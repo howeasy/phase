@@ -222,8 +222,8 @@ fn declare_no_attackers_with_parked_triggers_drains_at_declare_attackers_priorit
         Phase::DeclareAttackers,
         "CR 508.2: an empty declaration gets priority in the declare attackers step"
     );
-    // A3 — CR 511.1: end of combat has no turn-based actions; the active player
-    // gets priority. The stale declaration prompt must be gone.
+    // A3 — CR 508.2 + CR 117.3a: the declaration's continuation leaves priority
+    // in this step. The stale declaration prompt must be gone.
     assert!(
         !matches!(state.waiting_for, WaitingFor::DeclareAttackers { .. }),
         "the CR 508.1 declaration prompt must not survive the declaration, got {:?}",

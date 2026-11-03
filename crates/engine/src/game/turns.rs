@@ -4114,6 +4114,20 @@ fn auto_advance_once(state: &mut GameState, events: &mut Vec<GameEvent>) -> Auto
             });
         }
         Phase::DeclareAttackers => {
+            // CR 508.1 + CR 508.2: the declaration is a perform-once turn-based
+            // action. Once this combat's declaration is committed (attackers or
+            // none), the step is resting in its own priority window and
+            // `auto_advance` must not rebuild the prompt — re-offering it would
+            // re-run a turn-based action that already happened.
+            if state
+                .combat
+                .as_ref()
+                .is_some_and(|combat| combat.attackers_declared)
+            {
+                return AutoAdvanceStep::waiting(WaitingFor::Priority {
+                    player: state.active_player,
+                });
+            }
             // CR 508.1: Active player declares attackers as a turn-based action.
             // Built from the single engine constraints authority (per-attacker
             // legal map + aggregate compat + display badges).

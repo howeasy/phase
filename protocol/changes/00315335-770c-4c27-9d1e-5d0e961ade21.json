@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "CombatState::attackers_declared (CR 508.1/508.2) marks the perform-once attacker declaration so the step's priority window is not re-offered"
+}

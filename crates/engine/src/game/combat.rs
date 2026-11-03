@@ -389,6 +389,11 @@ pub struct CombatState {
         serialize_with = "crate::types::deterministic_serde::hash_set"
     )]
     pub creature_blocked_attackers_this_combat: HashSet<BlockHistoryPair>,
+    /// CR 508.1 + CR 508.2: this combat's declare attackers turn-based action
+    /// has been performed (declared attackers or none); the step's own priority
+    /// window follows it and `auto_advance` must not rebuild the prompt.
+    #[serde(default)]
+    pub attackers_declared: bool,
     /// CR 506.4 + CR 508.8: attackers removed from combat this combat, so a
     /// combat whose attackers all left still had creatures attack or enter
     /// attacking.
@@ -7047,6 +7052,10 @@ pub(super) fn commit_attack_declaration(
     let combat = state.combat.get_or_insert_with(CombatState::default);
     combat.attackers = attackers;
     combat.attacked_permanents = attacked_permanents;
+    // CR 508.1 + CR 508.2: the declare attackers turn-based action is performed
+    // once per combat, whether attackers were declared or none; the step's own
+    // priority window follows it.
+    combat.attackers_declared = true;
     state.players_attacked_this_step = combat
         .attackers
         .iter()
@@ -17139,9 +17148,9 @@ mod tests {
         }
     }
 
-    /// CR 508.8: an empty declaration is a legal declare-attackers turn-based
-    /// action, and the engine leaves the step immediately when it happens --
-    /// this drives that through the real engine rather than assuming it.
+    /// CR 508.2 + CR 508.8: an empty declaration is a legal declare-attackers
+    /// turn-based action, and the step's own priority window follows it -- this
+    /// drives that through the real engine rather than assuming it.
     #[test]
     fn declaration_pending_at_current_phase_survives_an_empty_declaration() {
         use crate::game::scenario::GameScenario;
@@ -17162,10 +17171,19 @@ mod tests {
             .declare_attackers(&[])
             .expect("CR 508.8: an empty declaration must be legal");
 
-        assert_ne!(
+        assert_eq!(
             runner.state().phase,
             Phase::DeclareAttackers,
-            "CR 508.8: an empty declaration must skip past declare-attackers"
+            "CR 508.2: the empty declaration leaves the step's own priority window"
+        );
+        assert!(
+            matches!(
+                runner.state().waiting_for,
+                crate::types::game_state::WaitingFor::Priority { player }
+                    if player == runner.state().active_player
+            ),
+            "CR 508.2: expected Priority for the active player, got {:?}",
+            runner.state().waiting_for
         );
         assert!(!declaration_pending_at_current_phase(runner.state()));
     }

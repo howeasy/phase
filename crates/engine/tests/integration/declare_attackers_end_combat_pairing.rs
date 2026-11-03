@@ -144,6 +144,66 @@ fn declare_no_attackers_gets_priority_in_declare_attackers() {
     );
 }
 
+/// Row 1b — CR 508.1 + CR 508.2: the declaration is a perform-once turn-based
+/// action, so `auto_advance` must not re-offer it once it has been committed;
+/// the step rests in its own priority window.
+///
+/// Revert-failing: without the `CombatState::attackers_declared` guard the
+/// auto-advance arm rebuilds the CR 508.1 declaration prompt here.
+#[test]
+fn auto_advance_does_not_re_offer_the_declaration() {
+    let (mut runner, _bear) = walk_to_declaration_prompt(GameScenario::new());
+
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![],
+            bands: vec![],
+        })
+        .expect("declaring no attackers must succeed");
+    assert_eq!(
+        runner.state().phase,
+        Phase::DeclareAttackers,
+        "CR 508.2: the timing window is open"
+    );
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == runner.state().active_player),
+        "CR 508.2: expected Priority for the active player, got {:?}",
+        runner.state().waiting_for
+    );
+
+    // The engine re-runs its auto-advance loop on every entry; it must see the
+    // committed declaration rather than a fresh CR 508.1 prompt.
+    let mut events = Vec::new();
+    let waiting = engine::game::turns::auto_advance(runner.state_mut(), &mut events);
+
+    assert!(
+        matches!(waiting, WaitingFor::Priority { player } if player == runner.state().active_player),
+        "CR 508.1: the declaration already happened, so auto-advance must leave \
+         the step's priority window alone, got {:?}",
+        waiting
+    );
+    assert_eq!(
+        runner.state().phase,
+        Phase::DeclareAttackers,
+        "the phase must not move while the step's own window is open"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, GameEvent::AttackersDeclared { .. })),
+        "CR 508.1: a turn-based action is performed once, not re-declared, got {:?}",
+        events
+    );
+    assert_eq!(
+        runner
+            .state()
+            .steps_started_this_turn
+            .count(Phase::DeclareAttackers),
+        1,
+        "the declare attackers step began exactly once"
+    );
+}
+
 /// Row 2 — CR 508.8 + CR 511.1: all-passing skips declare blockers **and**
 /// combat damage and lands in end of combat with exactly one priority window.
 #[test]
@@ -282,7 +342,7 @@ fn declare_attackers_step_timing_spell_is_castable_after_an_empty_declaration() 
 #[test]
 fn a_before_attackers_declared_ability_stays_illegal_in_the_window() {
     // Positive reach-guard, same fixture: the ability is legal in the precombat
-    // main phase (CR 503.1), so the refusal below is not a broken fixture.
+    // main phase (CR 505.6), so the refusal below is not a broken fixture.
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let veteran = scenario
@@ -300,7 +360,7 @@ fn a_before_attackers_declared_ability_stays_illegal_in_the_window() {
             payment_mode: CastPaymentMode::Auto,
         },
     )
-    .expect("CR 503.1: the ability is legal in the precombat main phase");
+    .expect("CR 505.6: the ability is legal in the precombat main phase");
     assert!(
         matches!(
             positive.waiting_for,
