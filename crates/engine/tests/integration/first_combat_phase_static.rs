@@ -51,7 +51,15 @@ fn empty_first_combat(r: &mut GameRunner, id: ObjectId) {
     ));
     assert_eq!(power(r, id), 4, "CR 611.3a: on as the first combat begins");
     r.declare_attackers(&[]).unwrap();
-    assert_eq!(r.state().phase, Phase::EndCombat);
+    // CR 508.2: the empty declaration is followed by the active player's
+    // priority window in the declare attackers step; the CR 508.8 skip of the
+    // declare blockers and combat damage steps is decided when this step ends.
+    assert_eq!(
+        r.state().phase,
+        Phase::DeclareAttackers,
+        "CR 508.2: the declaration gets priority in this step"
+    );
+    assert_priority(r);
     assert_eq!(
         r.state().combat.as_ref(),
         Some(&Default::default()),
@@ -60,8 +68,24 @@ fn empty_first_combat(r: &mut GameRunner, id: ObjectId) {
     assert_eq!(power(r, id), 4);
 }
 
+/// CR 508.8 + CR 511.1: both players pass the declaration's own window, the
+/// declare blockers and combat damage steps are skipped at step end, and the
+/// end of combat step begins with its own priority window.
+fn pass_into_end_combat(r: &mut GameRunner) {
+    for _ in 0..2 {
+        r.act(GameAction::PassPriority).unwrap();
+    }
+    assert_eq!(
+        r.state().phase,
+        Phase::EndCombat,
+        "CR 508.8 + CR 511.1: the skip lands in end of combat"
+    );
+    assert_priority(r);
+}
+
 /// Leaves combat for the postcombat main phase and checks the cached power against a forced full pass.
 fn assert_postcombat_power_is_fresh(r: &mut GameRunner, id: ObjectId) {
+    pass_into_end_combat(r);
     for _ in 0..2 {
         r.act(GameAction::PassPriority).unwrap();
     }
@@ -95,6 +119,7 @@ fn first_combat_static_ends_with_an_untouched_natural_combat() {
         .id();
     let mut r = s.build();
     empty_first_combat(&mut r, id);
+    pass_into_end_combat(&mut r);
     for _ in 0..2 {
         r.act(GameAction::PassPriority).unwrap();
     }
@@ -117,6 +142,7 @@ fn first_combat_static_that_removes_its_own_ability_ends_with_an_untouched_natur
         r.state().objects[&id].static_definitions.is_empty(),
         "the static removed itself from the live set"
     );
+    pass_into_end_combat(&mut r);
     for _ in 0..2 {
         r.act(GameAction::PassPriority).unwrap();
     }
@@ -208,7 +234,7 @@ fn first_combat_static_ends_when_an_added_combat_follows_an_untouched_one() {
     fund(&mut r, ManaType::Red, 5);
     r.cast(beating).modes(&[1]).resolve();
     assert_priority(&r);
-    assert_eq!(r.state().phase, Phase::EndCombat);
+    pass_into_end_combat(&mut r);
     for _ in 0..2 {
         r.act(GameAction::PassPriority).unwrap();
     }
@@ -233,9 +259,21 @@ fn untouched_combat_exit_full_passes(oracle: Option<&str>) -> u64 {
     let mut r = s.build();
     r.advance_to_combat();
     r.declare_attackers(&[]).unwrap();
+    // CR 508.2: one pass only moves priority inside the declare attackers step;
+    // CR 508.8's skip happens when both players have passed the step.
+    r.act(GameAction::PassPriority).unwrap();
+    assert_eq!(
+        r.state().phase,
+        Phase::DeclareAttackers,
+        "CR 508.2: the step's own window is still open"
+    );
     r.act(GameAction::PassPriority).unwrap();
     assert_eq!(r.state().phase, Phase::EndCombat);
     perf_counters::reset();
+    // CR 511.1: the end of combat window belongs to both players; the step ends
+    // once each has passed it, and the layer work of that exit is what this
+    // measurement covers.
+    r.act(GameAction::PassPriority).unwrap();
     r.act(GameAction::PassPriority).unwrap();
     let passes = perf_counters::snapshot().layers_full_eval;
     assert_eq!(r.state().phase, Phase::PostCombatMain);

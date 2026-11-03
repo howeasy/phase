@@ -1462,14 +1462,40 @@ fn a_free_for_as_long_as_exiled_lifetime_is_not_a_declinable_resolution_offer() 
         runner.state().objects[&fatty].casting_permissions
     );
 
-    // CR 117.1a: hand priority to the grant holder, on their own turn.
-    for _ in 0..4 {
-        if runner.state().active_player == P1 {
+    // CR 117.1a: hand priority to the grant holder, on their own turn. Driven
+    // one pass at a time: a paired walk checks the phase only every second pass,
+    // so the CR 508.2 window after the (here forced-empty) attacker declaration
+    // shifts the parity and a pair can carry the game past the step being waited
+    // for. The walk also records that it crossed that window, so the crossing is
+    // asserted rather than assumed.
+    let mut saw_declare_attackers_window = false;
+    for _ in 0..120 {
+        let state = runner.state();
+        if state.phase == Phase::DeclareAttackers
+            && matches!(state.waiting_for, WaitingFor::Priority { .. })
+        {
+            saw_declare_attackers_window = true;
+        }
+        if state.active_player == P1
+            && state.phase == Phase::PreCombatMain
+            && state.stack.is_empty()
+            && matches!(state.waiting_for, WaitingFor::Priority { player } if player == P1)
+        {
             break;
         }
-        runner.advance_to_phase(Phase::Cleanup);
-        runner.advance_to_phase(Phase::PreCombatMain);
+        assert!(
+            matches!(state.waiting_for, WaitingFor::Priority { .. }),
+            "the walk must stay in priority windows, got {:?}",
+            state.waiting_for
+        );
+        runner
+            .act(GameAction::PassPriority)
+            .expect("the priority holder must be able to pass");
     }
+    assert!(
+        saw_declare_attackers_window,
+        "CR 508.2: the walk must cross the declare attackers step's own priority window"
+    );
     assert_eq!(
         runner.state().active_player,
         P1,

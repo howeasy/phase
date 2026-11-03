@@ -11117,9 +11117,17 @@ fn bloodloop_state(players: u8) -> GameState {
 /// total (always pass at `Priority`, first legal answer otherwise), and no RNG is on the
 /// path. Re-run identical across runs. An offer beat is observable behaviour that this
 /// commit CHANGED; pinning it is what stops a later change from moving it silently.
+///
+/// Recount for CR 508.2: the empty attacker declaration now rests in the declare
+/// attackers step's own priority window (the active player gets priority there), so
+/// every combat the drive crosses costs one extra priority window — two passing
+/// beats — before the CR 508.8 skip lands in end of combat. Measured on the commit
+/// that added the window: 2p 37 -> **41**, 3p 76 -> **85**, 4p 129 -> **145**; the
+/// offer turns (4/5/6) are unchanged. The delta grows with the seat count because the
+/// drive's beat count includes each seat's pass in every window.
 #[test]
 fn bloodloop_mandatory_draw_cascade_offers_at_2p_3p_and_4p() {
-    for (players, expected_beat, expected_turn) in [(2u8, 37usize, 4u32), (3, 76, 5), (4, 129, 6)] {
+    for (players, expected_beat, expected_turn) in [(2u8, 41usize, 4u32), (3, 85, 5), (4, 145, 6)] {
         let mut state = bloodloop_state(players);
         let beat = drive_to_bounded_offer(&mut state, 400).unwrap_or_else(|| {
             panic!(

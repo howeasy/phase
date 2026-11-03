@@ -700,6 +700,13 @@ pub(crate) fn eliminate_players(
             if !players::is_alive(state, waiting_pid) {
                 let next = players::next_player(state, waiting_pid);
                 state.waiting_for = WaitingFor::Priority { player: next };
+                // CR 800.4a + CR 117.3d: priority passes to the next player in
+                // turn order who is still in the game, so the submitter must
+                // follow the re-pointed wait — `pass_priority_legality`
+                // compares the acting seat against `priority_player`, and a
+                // stale departed submitter would refuse every pass in the
+                // reinstalled window.
+                state.priority_player = next;
             }
         }
 
@@ -5159,6 +5166,58 @@ mod tests {
         assert_eq!(
             state.pending_trigger_construction_priority_recipient, None,
             "the site clears the recipient with the cursors, not only when the two coincide"
+        );
+    }
+
+    /// CR 800.4a + CR 117.3d: when the holder of a live priority window leaves
+    /// the game, the wait is re-pointed to the next living player AND the
+    /// submitter moves with it — the pair `(waiting_for, priority_player)` is
+    /// one authority and must never name two different players.
+    ///
+    /// Revert discriminator: without the submitter sync the pair disagrees
+    /// (`waiting_for` names the survivor, `priority_player` still names the
+    /// departed player), and the pass at the end is refused `NotYourPriority`.
+    /// The CR 508.2 window after an empty attacker declaration is what makes
+    /// this reachable in play, so the assertion is on the pair itself.
+    ///
+    /// CR 704.5a: the fixture uses the state-based-action entry point
+    /// (`eliminate_player`), not `concede` — the CR 104.3a concession path
+    /// re-synchronizes the pair further down, so only this route exposes the
+    /// dangling submitter.
+    #[test]
+    fn a_departing_priority_holder_hands_the_submitter_to_the_survivor_with_the_wait() {
+        let mut state = setup_three_player();
+        state.active_player = PlayerId(0);
+        state.priority_player = PlayerId(1);
+        state.waiting_for = WaitingFor::Priority {
+            player: PlayerId(1),
+        };
+
+        eliminate_player(&mut state, PlayerId(1), &mut Vec::new());
+
+        assert_eq!(
+            state.waiting_for,
+            WaitingFor::Priority {
+                player: PlayerId(2)
+            },
+            "CR 800.4a: the wait moves to the next living player in turn order"
+        );
+        assert_eq!(
+            state.priority_player,
+            state.waiting_for.acting_player().unwrap(),
+            "CR 117.3d: the submitter must follow the re-pointed wait — a departed \
+             submitter refuses every pass in the reinstalled window"
+        );
+        assert!(
+            players::is_alive(&state, state.priority_player),
+            "the submitter of the reinstalled window is a living player"
+        );
+
+        let holder = state.priority_player;
+        let passed = crate::game::engine::apply(&mut state, holder, GameAction::PassPriority);
+        assert!(
+            passed.is_ok(),
+            "the reinstalled window must accept a pass from its own holder: {passed:?}"
         );
     }
 

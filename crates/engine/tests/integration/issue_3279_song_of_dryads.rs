@@ -106,10 +106,31 @@ fn issue_3279_song_of_dryads_strips_enchanted_permanent_abilities() {
         "Forest land must tap for {{G}}, got {mana_options:?}"
     );
 
+    // CR 507.2: both players pass the precombat-main window and the
+    // beginning-of-combat window opens.
     runner.pass_both_players();
+    // CR 508.1a + CR 508.2: the forced empty declaration is auto-submitted and
+    // the declare attackers step's own priority window opens.
     runner.pass_both_players();
-    // CR 511.1: the no-attacker combat still enters EndCombat and exposes its
-    // priority window before PostCombatMain.
+    assert_eq!(
+        runner.state().phase,
+        Phase::DeclareAttackers,
+        "CR 508.2: the empty declaration gets priority in this step"
+    );
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
+        "CR 508.2: expected the step's priority window, got {:?}",
+        runner.state().waiting_for
+    );
+    // CR 508.8 + CR 511.1: declare blockers and combat damage are skipped at
+    // step end, and the end of combat window opens.
+    runner.pass_both_players();
+    assert_eq!(
+        runner.state().phase,
+        Phase::EndCombat,
+        "CR 511.1: the no-attacker combat still enters EndCombat"
+    );
+    // CR 511.1: the end of combat window is passed, then PostCombatMain.
     runner.pass_both_players();
     assert_eq!(runner.state().phase, Phase::PostCombatMain);
     assert!(
