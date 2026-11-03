@@ -1206,9 +1206,11 @@ fn declare_attackers_own_turn_stop_pauses_empty_attacker_submit() {
 fn declare_attackers_opponents_turns_stop_does_not_pause_on_own_turn() {
     // Matrix row 7 revert-discriminator: an OpponentsTurns stop does NOT fire on
     // the owner's own turn (owner == active_player P0), so the armed session
-    // auto-submits the empty attacker declaration and combat advances past
-    // Declare Attackers. Pre-scope code (`stops.contains(&phase)`) would have
-    // paused here — this assertion flips if the scope fix is reverted.
+    // auto-submits the empty attacker declaration (CR 508.1a) and then
+    // auto-passes the declaration's own priority window in the declare attackers
+    // step (CR 508.2), advancing past Declare Attackers. Pre-scope code
+    // (`stops.contains(&phase)`) would have paused here — this assertion flips
+    // if the scope fix is reverted.
     let waiting_for = WaitingFor::DeclareAttackers {
         player: PlayerId(0),
         valid_attacker_ids: vec![],
@@ -1243,7 +1245,8 @@ fn declare_attackers_opponents_turns_stop_does_not_pause_on_own_turn() {
     assert!(
         !matches!(result.waiting_for, WaitingFor::DeclareAttackers { .. }),
         "OpponentsTurns stop must not fire on the owner's own turn; empty \
-         attackers auto-submit and combat advances past Declare Attackers"
+         attackers auto-submit (CR 508.1a) and the session auto-passes the \
+         declaration's own priority window (CR 508.2)"
     );
 }
 
@@ -2992,6 +2995,10 @@ fn loop_gate_probes_all_living_players_not_just_current_holder() {
 /// which had to be clicked through every combat. The `DeclareBlockers` arm has
 /// always carried the equivalent "nothing to choose" escape; this pins the
 /// attacker side to the same rule.
+///
+/// After submission the engine stops in the declare attackers step's own
+/// priority window (CR 508.2); a seat with no auto-pass is no longer driven to
+/// end of combat.
 #[test]
 fn empty_attacker_set_auto_submits_without_any_auto_pass_mode() {
     let waiting_for = WaitingFor::DeclareAttackers {
@@ -3028,6 +3035,17 @@ fn empty_attacker_set_auto_submits_without_any_auto_pass_mode() {
         "CR 508.1a: the forced empty declaration must be submitted, not re-offered; got {:?}",
         result.waiting_for
     );
+    assert_eq!(
+        state.phase,
+        Phase::DeclareAttackers,
+        "CR 508.2: the auto-submitted declaration leaves the step's own priority window"
+    );
+    assert!(matches!(
+        result.waiting_for,
+        WaitingFor::Priority {
+            player: PlayerId(0)
+        }
+    ));
 }
 
 /// A legacy `UntilStackEmpty` ends when the stack is empty, and a Resolve-All session

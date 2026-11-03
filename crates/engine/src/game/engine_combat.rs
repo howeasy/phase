@@ -12,7 +12,6 @@ use crate::types::zones::Zone;
 use super::engine::{begin_pending_trigger_target_selection, EngineError};
 use super::priority;
 use super::triggers;
-use super::turns;
 
 pub(super) fn handle_declare_attackers(
     state: &mut GameState,
@@ -63,8 +62,8 @@ pub(super) fn handle_declare_attackers(
 /// and Enlist (CR 702.154) cost one at a time, deferring declaration triggers
 /// until the queue drains, then route through `finish_declare_attackers`.
 /// `attacks` is the ACTUALLY-committed set (after any incarnation-mismatch drops
-/// on the accept path), so exert/enlist candidates and the empty-combat check
-/// reflect what really became attacking.
+/// on the accept path), so exert/enlist candidates reflect what really became
+/// attacking.
 fn continue_declare_attackers_after_commit(
     state: &mut GameState,
     player: PlayerId,
@@ -89,7 +88,7 @@ fn continue_declare_attackers_after_commit(
         return Ok(waiting_for);
     }
 
-    finish_declare_attackers(state, events, declaration_start, attacks.is_empty())
+    finish_declare_attackers(state, events, declaration_start)
 }
 
 /// CR 508.1g–j + CR 701.43b: Snapshot each eligible ability occurrence before
@@ -347,13 +346,12 @@ fn process_declaration_triggers_with_delayed_phase(
 
 /// Post-declaration tail of `handle_declare_attackers`, shared with the exert
 /// prompt resumption: process attack/exert triggers, then route to trigger
-/// ordering, pending trigger-target selection, the no-attackers end-of-combat
-/// path, or priority.
+/// ordering, pending trigger-target selection, or the CR 508.2 priority window
+/// in the declare attackers step.
 pub(super) fn finish_declare_attackers(
     state: &mut GameState,
     events: &mut Vec<GameEvent>,
     declaration_start: usize,
-    attacks_empty: bool,
 ) -> Result<WaitingFor, EngineError> {
     // CR 508.2: process the buffered declaration events together with any
     // `CreatureExerted` events from the exert sub-step. In the common (no-exert)
@@ -387,14 +385,14 @@ pub(super) fn finish_declare_attackers(
         return Ok(waiting_for);
     }
 
-    if attacks_empty {
-        Ok(turns::advance_after_empty_attackers(state, events))
-    } else {
-        priority::reset_priority(state);
-        Ok(WaitingFor::Priority {
-            player: state.active_player,
-        })
-    }
+    // CR 508.2: Second, the active player gets priority — declared attackers or
+    // none. CR 508.8's skip of the declare blockers and combat damage steps is
+    // decided when this step ends (`turns::advance_phase_once`'s
+    // `combat_step_skipped`), never at the declaration.
+    priority::reset_priority(state);
+    Ok(WaitingFor::Priority {
+        player: state.active_player,
+    })
 }
 
 pub(super) fn handle_declare_blockers(
@@ -927,7 +925,10 @@ pub(super) fn handle_assign_blocker_damage(
     })
 }
 
-/// CR 508.8: If no creatures are declared as attackers, skip declare blockers and combat damage steps; when the declaration triggered, the skip is decided as this step ends (CR 508.2).
+/// CR 508.2: the declaration — empty here — is followed by the active player's
+/// priority in this step. CR 508.8: the declare blockers and combat damage steps
+/// are then skipped when this step ends (the skip is decided by
+/// `turns::combat_step_skipped`, not here).
 ///
 /// This helper is intentionally asymmetric with `handle_empty_blockers`:
 /// - CR 508.8 *explicitly* skips declare blockers and combat damage when there
@@ -960,7 +961,13 @@ pub(super) fn handle_empty_attackers(
         return Ok(waiting_for);
     }
 
-    Ok(turns::advance_after_empty_attackers(state, events))
+    // CR 508.2: the declaration—empty here—is followed by the active player's
+    // priority in this step. CR 508.8's skip of declare blockers and combat
+    // damage is decided when this step ends, never at the declaration.
+    priority::reset_priority(state);
+    Ok(WaitingFor::Priority {
+        player: state.active_player,
+    })
 }
 
 pub(super) fn handle_empty_blockers(

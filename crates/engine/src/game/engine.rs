@@ -16000,7 +16000,7 @@ fn apply_non_priority_pass_action(
                 // CR 508.1g + CR 701.43d: this action carries only the exert
                 // decision and the buffered declaration batch owns the events;
                 // the declaration span starts at this action's beginning.
-                engine_combat::finish_declare_attackers(state, &mut events, 0, false)?
+                engine_combat::finish_declare_attackers(state, &mut events, 0)?
             }
         }
         // CR 508.1g + CR 702.154a: the active player may tap up to one eligible
@@ -16038,7 +16038,7 @@ fn apply_non_priority_pass_action(
                 // CR 508.1g + CR 702.154a: this action carries only the enlist
                 // decision and the buffered declaration batch owns the events;
                 // the declaration span starts at this action's beginning.
-                engine_combat::finish_declare_attackers(state, &mut events, 0, false)?
+                engine_combat::finish_declare_attackers(state, &mut events, 0)?
             }
         }
         (

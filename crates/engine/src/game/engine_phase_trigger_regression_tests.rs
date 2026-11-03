@@ -158,8 +158,8 @@ fn begin_combat_window_precedes_forced_empty_attacker_declaration() {
     ));
 
     // Submit the only legal declaration through the production action path.
-    // CR 508.8 skips DeclareBlockers and CombatDamage, but CR 511.1 still
-    // begins EndCombat and grants priority.
+    // CR 508.2: the declaration — empty here — is followed by the active
+    // player's priority window in this step.
     let empty_declaration = apply_as_current(
         &mut state,
         GameAction::DeclareAttackers {
@@ -168,9 +168,21 @@ fn begin_combat_window_precedes_forced_empty_attacker_declaration() {
         },
     )
     .expect("the empty declaration offered by the engine must be submitable");
-    assert_eq!(state.phase, Phase::EndCombat);
+    assert_eq!(state.phase, Phase::DeclareAttackers);
     assert!(matches!(
         empty_declaration.waiting_for,
+        WaitingFor::Priority {
+            player: PlayerId(0)
+        }
+    ));
+
+    // CR 508.8 skips DeclareBlockers and CombatDamage when the step ends;
+    // CR 511.1 begins EndCombat with its own priority window.
+    apply_as_current(&mut state, GameAction::PassPriority).unwrap();
+    let end_combat = apply_as_current(&mut state, GameAction::PassPriority).unwrap();
+    assert_eq!(state.phase, Phase::EndCombat);
+    assert!(matches!(
+        end_combat.waiting_for,
         WaitingFor::Priority {
             player: PlayerId(0)
         }

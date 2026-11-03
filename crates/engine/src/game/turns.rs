@@ -639,19 +639,6 @@ fn discard_scheduled_units(state: &mut GameState) {
     state.extra_phase_resume.clear();
 }
 
-/// CR 508.8: Mark the end-of-combat step after no creature was declared as an
-/// attacker or put onto the battlefield attacking, so the caller can skip the
-/// blockers and combat-damage steps through the ordinary phase interpreter.
-pub(super) fn mark_empty_attackers_end_combat(state: &mut GameState, events: &mut Vec<GameEvent>) {
-    state.phase = Phase::EndCombat;
-    // CR 508.8 + CR 511.1: declare blockers and combat damage are skipped, but
-    // the end of combat step still begins.
-    record_step_begin(state, Phase::EndCombat);
-    events.push(GameEvent::PhaseChanged {
-        phase: Phase::EndCombat,
-    });
-}
-
 /// CR 508.8: the declare blockers and combat damage steps are skipped when no
 /// creature was declared as an attacker or put onto the battlefield attacking
 /// this combat; every such creature is still listed or was removed. The
@@ -661,24 +648,6 @@ fn combat_step_skipped(state: &GameState, step: Phase) -> bool {
         && state.combat.as_ref().is_some_and(|combat| {
             combat.attackers.is_empty() && combat.removed_attackers_this_combat.is_empty()
         })
-}
-
-/// The declaration-continuation form of [`mark_empty_attackers_end_combat`].
-/// CR 508.8 skips only Declare Blockers and Combat Damage; the normal End
-/// Combat step still begins and must run its triggers and priority window.
-pub(super) fn advance_after_empty_attackers(
-    state: &mut GameState,
-    events: &mut Vec<GameEvent>,
-) -> WaitingFor {
-    // CR 508.2 + CR 508.8: abilities triggered at the beginning of this step resolve in it; the skip is decided when the step ends (`advance_phase_once`).
-    if !state.stack.is_empty() {
-        priority::reset_priority(state);
-        return WaitingFor::Priority {
-            player: state.active_player,
-        };
-    }
-    mark_empty_attackers_end_combat(state, events);
-    auto_advance(state, events)
 }
 
 /// Enter a phase directly: set phase, run the CR 703.4q step-end empty
@@ -4481,9 +4450,13 @@ mod tests {
                 .lines()
                 .filter(|line| line.trim_start().starts_with("state.phase ="))
                 .count(),
-            4,
+            3,
             "a new direct phase assignment needs a B7 transition-authority row"
         );
+        // The retired fourth was `mark_empty_attackers_end_combat`'s direct
+        // `EndCombat` assignment — the empty declaration no longer fabricates a
+        // step (CR 508.2), and the CR 508.8 skip is decided at step end by
+        // `combat_step_skipped`.
 
         let combat_source = include_str!("engine_combat.rs");
         let combat_production_end = combat_source
@@ -4528,8 +4501,13 @@ mod tests {
         }
     }
 
+    /// CR 508.2 + CR 508.8 + CR 511.2 + CR 511.3: the state the empty
+    /// declaration's continuation now produces is the declare attackers step's
+    /// own priority window with the combat restriction still latched. The
+    /// restriction clears when the end of combat step ends — never at the
+    /// declaration.
     #[test]
-    fn empty_attacker_completion_clears_the_combat_restriction() {
+    fn empty_attacker_combat_clears_the_combat_restriction_when_end_of_combat_ends() {
         let mut state = setup();
         state.phase = Phase::DeclareAttackers;
         // CR 500.11: this combat began; a skipped one, as though it didn't exist,
@@ -4537,17 +4515,28 @@ mod tests {
         state.combat = Some(crate::game::combat::CombatState::default());
         state.current_combat_attacker_restriction = Some(TargetFilter::Any);
         state.current_combat_attacker_restriction_source = Some(ObjectId(99));
-        let mut events = Vec::new();
+        state.waiting_for = WaitingFor::Priority {
+            player: PlayerId(0),
+        };
+        state.priority_player = PlayerId(0);
 
-        let waiting = advance_after_empty_attackers(&mut state, &mut events);
-
-        assert_eq!(state.phase, Phase::EndCombat);
-        assert!(matches!(waiting, WaitingFor::Priority { .. }));
-        assert!(state.current_combat_attacker_restriction.is_some());
-
+        // CR 508.8 + CR 511.1: both players pass, so declare blockers and
+        // combat damage are skipped at step end and EndCombat begins.
         apply(&mut state, PlayerId(0), GameAction::PassPriority).unwrap();
         apply(&mut state, PlayerId(1), GameAction::PassPriority).unwrap();
 
+        // Reach guard: teardown happens at the end of the end of combat step
+        // (CR 511.3), not when the combat is skipped or when EndCombat begins.
+        assert_eq!(state.phase, Phase::EndCombat);
+        assert!(state.current_combat_attacker_restriction.is_some());
+        assert!(state.current_combat_attacker_restriction_source.is_some());
+
+        // CR 511.2 + CR 511.3: passing out of the end of combat step expires
+        // "until end of combat" effects.
+        apply(&mut state, PlayerId(0), GameAction::PassPriority).unwrap();
+        apply(&mut state, PlayerId(1), GameAction::PassPriority).unwrap();
+
+        assert_eq!(state.phase, Phase::PostCombatMain);
         assert!(state.current_combat_attacker_restriction.is_none());
         assert!(state.current_combat_attacker_restriction_source.is_none());
     }
@@ -5052,9 +5041,9 @@ card into your hand at the beginning of your next end step.";
 
     /// CR 500.1 + CR 500.8 + CR 500.9 + CR 508.8: every step begun in a driven
     /// turn is counted once, added ones included. The added combat has no legal
-    /// attacker (the 2/2 is tapped), so CR 508.8 skips its declare blockers and
-    /// combat damage steps while its end of combat step still begins (the
-    /// `mark_empty_attackers_end_combat` record).
+    /// attacker (the 2/2 is tapped), so the added combat goes straight from
+    /// declare attackers to end of combat (CR 508.8's step-end skip), while its
+    /// end of combat step still begins (CR 511.1).
     #[test]
     fn step_tally_counts_every_step_begun_in_a_driven_turn() {
         let (mut runner, bear) = tally_turn_runner();
@@ -11791,8 +11780,30 @@ card into your hand at the beginning of your next end step.";
         )
         .unwrap();
 
-        // CR 511.1: the empty-attacker path still enters EndCombat, whose
-        // priority window must be passed before PostCombatMain.
+        // CR 508.2: the declaration's own continuation leaves the active
+        // player's priority window in this step — declared attackers or none.
+        assert_eq!(state.phase, Phase::DeclareAttackers);
+        assert_eq!(
+            state.waiting_for,
+            WaitingFor::Priority {
+                player: PlayerId(0),
+            }
+        );
+
+        // CR 508.8 + CR 511.1: both players pass, so the declare blockers and
+        // combat damage steps are skipped at step end and the end of combat
+        // step begins with its own priority window.
+        apply(&mut state, PlayerId(0), GameAction::PassPriority).unwrap();
+        apply(&mut state, PlayerId(1), GameAction::PassPriority).unwrap();
+        assert_eq!(state.phase, Phase::EndCombat);
+        assert_eq!(
+            state.waiting_for,
+            WaitingFor::Priority {
+                player: PlayerId(0),
+            }
+        );
+
+        // One more pass per player closes the end of combat step.
         apply(&mut state, PlayerId(0), GameAction::PassPriority).unwrap();
         apply(&mut state, PlayerId(1), GameAction::PassPriority).unwrap();
         assert_eq!(state.phase, Phase::PostCombatMain);

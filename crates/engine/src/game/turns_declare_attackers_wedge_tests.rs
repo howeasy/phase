@@ -12,7 +12,7 @@
 //! by `zones::create_object`. **Everything downstream of seeding is the
 //! unmodified production pipeline** — `apply()` / `start_game_skip_mulligan()`
 //! → reducer → `handle_declare_attackers` / `handle_priority_pass` →
-//! `advance_after_empty_attackers` / `advance_phase_once` → `auto_advance` →
+//! `advance_phase_once` → `auto_advance` →
 //! `execute_cleanup` → `sync_waiting_for`.
 //!
 //! Why a fully-public seeding path is not used: `run_post_action_pipeline`
@@ -152,19 +152,20 @@ fn sole_stack_trigger_source(state: &GameState) -> ObjectId {
 /// stack when the phase interpreter crosses a phase boundary.
 /// A2: the queue is **drained, not cleared** — a `deferred_triggers.clear()`
 /// band-aid leaves the stack empty and fails here.
-/// A3 (CR 508.8 + CR 511.1): the stale `DeclareAttackers` prompt does not
-/// survive the advance past `Phase::DeclareAttackers`.
+/// A3 (CR 508.2): the stale `DeclareAttackers` prompt does not survive the
+/// declaration, which leaves the active player's priority window in this step.
 ///
 /// DISCRIMINATION BOUNDARY (mandatory — do not relabel this test).
-/// This test reds when **A-2** (the `current_trigger_prompt` narrowing) is
-/// reverted. It is **green** with A-2 applied and A-1 reverted: with the echo
-/// gone the arm falls through to `WaitingFor::Priority`, `apply_action`'s
-/// post-action gate admits the pipeline, and `engine_priority.rs`'s
-/// `Priority`-gated drain empties the queue one step later. It is therefore
-/// **not** A-1's discriminating test —
-/// `parked_queue_drains_at_first_upkeep_from_start_game` is.
+/// The assertion that discriminates *this change* is the phase: an empty
+/// declaration leaves `Phase::DeclareAttackers` + `Priority` (CR 508.2) instead
+/// of fabricating an end of combat step. The drain this test also asserts is the
+/// pre-existing `Priority`-gated one in `run_post_action_pipeline`: at the
+/// continuation the parked batch is still in `state.deferred_triggers` and the
+/// stack is empty, because `finish_declare_attackers` only scans the commit's
+/// own events. Historically this test was A-2's discriminating row; that
+/// mutation history no longer applies.
 #[test]
-fn declare_no_attackers_with_parked_triggers_drains_and_leaves_declare_attackers() {
+fn declare_no_attackers_with_parked_triggers_drains_at_declare_attackers_priority() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::DeclareAttackers);
     let altar = add_altar(&mut scenario, PlayerId(0));
@@ -214,23 +215,23 @@ fn declare_no_attackers_with_parked_triggers_drains_and_leaves_declare_attackers
     );
 
     let state = runner.state();
-    // CR 508.8: with no attackers, declare blockers and combat damage are
-    // skipped and the game advances to the end of combat step.
+    // CR 508.2: the declaration's own continuation leaves the active player's
+    // priority window in this step; the CR 508.8 skip is decided at step end.
     assert_eq!(
         state.phase,
-        Phase::EndCombat,
-        "CR 508.8: an empty declaration advances past combat"
+        Phase::DeclareAttackers,
+        "CR 508.2: an empty declaration gets priority in the declare attackers step"
     );
     // A3 — CR 511.1: end of combat has no turn-based actions; the active player
     // gets priority. The stale declaration prompt must be gone.
     assert!(
         !matches!(state.waiting_for, WaitingFor::DeclareAttackers { .. }),
-        "the CR 508.1 declaration prompt must not survive the CR 508.8 advance, got {:?}",
+        "the CR 508.1 declaration prompt must not survive the declaration, got {:?}",
         state.waiting_for
     );
     assert!(
         matches!(state.waiting_for, WaitingFor::Priority { player } if player == state.active_player),
-        "CR 511.1: expected Priority for the active player, got {:?}",
+        "CR 508.2: expected Priority for the active player, got {:?}",
         state.waiting_for
     );
     // A1 — CR 603.3: the parked batch was put on the stack.
@@ -256,10 +257,10 @@ fn declare_no_attackers_with_parked_triggers_drains_and_leaves_declare_attackers
 
 /// Row A5 — hostile, non-empty declaration.
 ///
-/// A parked queue plus a **real** attack declaration (`attacks_empty == false`)
-/// also drains and reaches `Priority` at `Phase::DeclareAttackers` (CR 508.2).
-/// This exercises `finish_declare_attackers`'s `else` arm, which never reaches
-/// `advance_after_empty_attackers`.
+/// A parked queue plus a **real** attack declaration also drains and reaches
+/// `Priority` at `Phase::DeclareAttackers` (CR 508.2). The empty declaration now
+/// takes the same continuation (CR 508.2); this row pins the non-empty half of
+/// the class.
 ///
 /// **Non-regression row, not revert-failing.** This path returns `Priority`
 /// directly, so the drain it exercises is `run_post_action_pipeline`'s —
@@ -350,7 +351,7 @@ fn two_parked_triggers_surface_cr_603_3b_ordering() {
     );
 
     let state = runner.state();
-    assert_eq!(state.phase, Phase::EndCombat, "CR 508.8");
+    assert_eq!(state.phase, Phase::DeclareAttackers, "CR 508.2");
     // CR 603.3b: two simultaneous triggers under one controller — that player
     // chooses the order they go on the stack.
     match &state.waiting_for {

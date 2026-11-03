@@ -5631,11 +5631,25 @@ fn integration_full_turn_cycle() {
     let _result = apply_as_current(&mut state, GameAction::PassPriority).unwrap();
     assert_eq!(state.phase, Phase::BeginCombat);
 
-    // Beginning of combat has its own priority window. With no attackers, the
-    // subsequent forced empty declaration skips blockers and damage, then
-    // reaches the normal EndCombat priority window.
+    // Beginning of combat has its own priority window (CR 507.2).
     apply_as_current(&mut state, GameAction::PassPriority).unwrap();
     apply_as_current(&mut state, GameAction::PassPriority).unwrap();
+    // CR 508.1a + CR 508.2: with no attackers the forced empty declaration is
+    // auto-submitted by the second pass, and the active player's own priority
+    // window in the declare attackers step opens.
+    assert_eq!(state.phase, Phase::DeclareAttackers);
+    assert!(matches!(
+        state.waiting_for,
+        WaitingFor::Priority {
+            player: PlayerId(0)
+        }
+    ));
+    // CR 508.8 + CR 511.1: both pass, blockers and damage are skipped, and the
+    // normal EndCombat priority window opens.
+    apply_as_current(&mut state, GameAction::PassPriority).unwrap();
+    apply_as_current(&mut state, GameAction::PassPriority).unwrap();
+    assert_eq!(state.phase, Phase::EndCombat);
+    // EndCombat window: both pass → postcombat main.
     apply_as_current(&mut state, GameAction::PassPriority).unwrap();
     apply_as_current(&mut state, GameAction::PassPriority).unwrap();
     assert_eq!(state.phase, Phase::PostCombatMain);
@@ -7590,10 +7604,24 @@ fn full_turn_integration_with_mulligan() {
     // PreCombatMain: P1 passes -> BeginCombat priority.
     apply_as_current(&mut state, GameAction::PassPriority).unwrap();
     assert_eq!(state.phase, Phase::BeginCombat);
-    // BeginCombat: both pass. No attackers are declared, so Declare Blockers
-    // and Combat Damage are skipped before the EndCombat priority window.
+    // BeginCombat: both pass. With no attackers the second pass auto-submits
+    // the forced empty declaration, and the declare attackers step's own
+    // priority window opens (CR 508.2).
     apply_as_current(&mut state, GameAction::PassPriority).unwrap();
     apply_as_current(&mut state, GameAction::PassPriority).unwrap();
+    assert_eq!(state.phase, Phase::DeclareAttackers);
+    assert!(matches!(
+        state.waiting_for,
+        WaitingFor::Priority {
+            player: PlayerId(0)
+        }
+    ));
+    // CR 508.8 + CR 511.1: both pass, so Declare Blockers and Combat Damage are
+    // skipped and the EndCombat priority window opens.
+    apply_as_current(&mut state, GameAction::PassPriority).unwrap();
+    apply_as_current(&mut state, GameAction::PassPriority).unwrap();
+    assert_eq!(state.phase, Phase::EndCombat);
+    // EndCombat: both pass → postcombat main.
     apply_as_current(&mut state, GameAction::PassPriority).unwrap();
     apply_as_current(&mut state, GameAction::PassPriority).unwrap();
     assert_eq!(state.phase, Phase::PostCombatMain);
