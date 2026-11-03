@@ -421,6 +421,18 @@ pub struct CombatState {
     pub regular_damage_done: bool,
 }
 
+/// Combat identity, not every bookkeeping field. Five fields are deliberately
+/// omitted: the four damage-accounting ones (`damage_assignments`,
+/// `damage_step_index`, `pending_damage`, `regular_damage_done`) and the
+/// step-local `attackers_declared` marker. They are transient within-combat
+/// bookkeeping, so two combats that agree on identity compare equal even when
+/// one is mid-damage or has already performed its CR 508.1 declaration.
+///
+/// `attackers_declared` is step bookkeeping consumed by `auto_advance` to
+/// decide whether the declare attackers prompt is still owed; it says nothing
+/// about which creatures are attacking, so a caller that means "no attackers
+/// were declared" must assert the marker explicitly rather than rely on this
+/// comparison.
 impl PartialEq for CombatState {
     fn eq(&self, other: &Self) -> bool {
         self.attackers == other.attackers

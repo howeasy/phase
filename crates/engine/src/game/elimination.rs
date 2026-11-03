@@ -699,14 +699,18 @@ pub(crate) fn eliminate_players(
         if let Some(waiting_pid) = state.waiting_for.acting_player() {
             if !players::is_alive(state, waiting_pid) {
                 let next = players::next_player(state, waiting_pid);
-                state.waiting_for = WaitingFor::Priority { player: next };
                 // CR 800.4a + CR 117.3d: priority passes to the next player in
                 // turn order who is still in the game, so the submitter must
                 // follow the re-pointed wait — `pass_priority_legality`
                 // compares the acting seat against `priority_player`, and a
                 // stale departed submitter would refuse every pass in the
-                // reinstalled window.
-                state.priority_player = next;
+                // reinstalled window. CR 723.5: the submitter is read through
+                // the documented authority, so a turn-control effect over the
+                // receiving seat is honored here exactly as it is by every
+                // other priority installation.
+                let submitter = super::turn_control::authorized_submitter_for_player(state, next);
+                state.waiting_for = WaitingFor::Priority { player: next };
+                state.priority_player = submitter;
             }
         }
 
@@ -5218,6 +5222,55 @@ mod tests {
         assert!(
             passed.is_ok(),
             "the reinstalled window must accept a pass from its own holder: {passed:?}"
+        );
+    }
+
+    /// CR 723.5: the re-pointed submitter is read through
+    /// `turn_control::authorized_submitter_for_player`, not from the raw
+    /// semantic seat. With a turn-control effect over the seat that receives
+    /// the window, the controller — not the seat — is the submitter, exactly as
+    /// for every other priority installation.
+    ///
+    /// Revert discriminator: assigning `next` directly leaves `priority_player`
+    /// on the seat while `pass_priority_legality` maps the actor through the
+    /// same authority, so the controller's pass is refused.
+    #[test]
+    fn a_departing_priority_holder_hands_the_controlled_seat_its_submitter() {
+        let mut state = setup_three_player();
+        // CR 723.1a: P0 controls the active seat's decisions. P2 is the active
+        // player and the seat the re-pointed window lands on.
+        state.active_player = PlayerId(2);
+        state.turn_decision_controller = Some(PlayerId(0));
+        state.priority_player = PlayerId(1);
+        state.waiting_for = WaitingFor::Priority {
+            player: PlayerId(1),
+        };
+
+        eliminate_player(&mut state, PlayerId(1), &mut Vec::new());
+
+        assert_eq!(
+            state.waiting_for,
+            WaitingFor::Priority {
+                player: PlayerId(2)
+            },
+            "CR 800.4a: the wait moves to the next living player in turn order"
+        );
+        let authority =
+            crate::game::turn_control::authorized_submitter_for_player(&state, PlayerId(2));
+        assert_eq!(
+            authority,
+            PlayerId(0),
+            "reach guard: the controlled seat's submitter is its controller"
+        );
+        assert_eq!(
+            state.priority_player, authority,
+            "CR 723.5: the submitter follows the documented authority, not the raw seat"
+        );
+
+        let passed = crate::game::engine::apply(&mut state, authority, GameAction::PassPriority);
+        assert!(
+            passed.is_ok(),
+            "the controller's pass must be accepted in the reinstalled window: {passed:?}"
         );
     }
 

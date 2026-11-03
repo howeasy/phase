@@ -1,6 +1,7 @@
 //! A static gated on the first combat phase follows every step boundary.
 
 use super::rules::{GameAction, GameRunner, GameScenario, ObjectId, Phase, WaitingFor, P0, P1};
+use engine::game::combat::CombatState;
 use engine::game::game_object::DisplayIdentity;
 use engine::game::layers::flush_layers;
 use engine::game::perf_counters;
@@ -60,10 +61,27 @@ fn empty_first_combat(r: &mut GameRunner, id: ObjectId) {
         "CR 508.2: the declaration gets priority in this step"
     );
     assert_priority(r);
+    // CR 508.1: the declaration is a performed turn-based action, empty or not,
+    // so the combat records it. `CombatState`'s hand-written `PartialEq`
+    // deliberately omits that marker (it is step bookkeeping consumed by
+    // `auto_advance`, not combat identity), so the comparison below is only
+    // meaningful beside this explicit assertion.
+    let combat = r
+        .state()
+        .combat
+        .as_ref()
+        .expect("the combat is in progress in the declare attackers step");
+    assert!(
+        combat.attackers_declared,
+        "CR 508.1: the empty attacker declaration is a performed turn-based action"
+    );
     assert_eq!(
         r.state().combat.as_ref(),
-        Some(&Default::default()),
-        "the combat stays untouched"
+        Some(&CombatState {
+            attackers_declared: true,
+            ..Default::default()
+        }),
+        "the combat is otherwise untouched: no attackers, blockers or damage"
     );
     assert_eq!(power(r, id), 4);
 }
