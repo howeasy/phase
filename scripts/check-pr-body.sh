@@ -24,7 +24,7 @@
 # from the template itself.
 #
 # Usage:
-#   scripts/check-pr-body.sh <body-file> [<head-sha>]
+#   scripts/check-pr-body.sh <body-file> [<head-sha> [<base-sha>]]
 #
 #   <body-file>  the file passed to `gh pr create --body-file`.
 #   <head-sha>   the PR's submitted head, 40 hex digits. When given, both head-bound
@@ -32,6 +32,11 @@
 #                present and name the same commit as each other. That mode binds the body
 #                to no commit, so it cannot tell a body that is stale for the branch
 #                from a current one: pass the head whenever it is known.
+#   <base-sha>   the PR's comparison base, 40 hex digits (needs <head-sha>). The changed
+#                files `git diff --name-only <base-sha> <head-sha>` are classified as the
+#                review loop does, because the audit accepts `Method: not-applicable`
+#                only when no engine, server or draft path changed. Without it,
+#                `Method: not-applicable` is refused as unverifiable.
 #
 # Exit status:
 #   0  PASS              - every template section present and unique, and the audit
@@ -41,7 +46,8 @@
 #   1  VIOLATION         - at least one missing/duplicate section, or any failure the
 #                          audit reports for the body.
 #   2  INSTRUMENT FAILURE - the template, the body, the audit module or `python3` could
-#                          not be read or run, or <head-sha> is not 40 hex digits.
+#                          not be read or run, or <head-sha> or <base-sha> is not 40 hex
+#                          digits, or the changed files cannot be listed.
 #
 # Tests: scripts/lib/pr_body_tests.sh, run by the Tiltfile `pr-body` resource. No CI job
 # invokes the gate — wiring it into CI is a separate decision.
@@ -52,12 +58,17 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 TEMPLATE="$REPO_ROOT/.github/PULL_REQUEST_TEMPLATE.md"
 AUDIT="$REPO_ROOT/scripts/pr_review.py"
 
-if [ $# -lt 1 ] || [ $# -gt 2 ]; then
-    printf 'usage: %s <body-file> [<head-sha>]\n' "$0" >&2
+if [ $# -lt 1 ] || [ $# -gt 3 ]; then
+    printf 'usage: %s <body-file> [<head-sha> [<base-sha>]]\n' "$0" >&2
     exit 2
 fi
 BODY="$1"
 HEAD_SHA="${2:-}"
+BASE_SHA="${3:-}"
+if [ $# -eq 3 ] && { [ -z "$HEAD_SHA" ] || ! [[ "$BASE_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; }; then
+    printf '✗ the base argument needs the head before it and must be 40 hex digits\n' >&2
+    exit 2
+fi
 if [ $# -eq 2 ] && [ -z "$HEAD_SHA" ]; then
     printf '✗ the head argument is empty; pass the 40-hex head or omit it\n' >&2
     exit 2
@@ -72,11 +83,11 @@ fi
 [ -f "$BODY" ] || { printf '✗ body file not found: %s\n' "$BODY" >&2; exit 2; }
 [ -f "$AUDIT" ] || { printf '✗ PR-body audit not found: %s\n' "$AUDIT" >&2; exit 2; }
 
-python3 -I - "$BODY" "$TEMPLATE" "$AUDIT" "$HEAD_SHA" <<'PY_CHECK'
+python3 -I - "$BODY" "$TEMPLATE" "$AUDIT" "$HEAD_SHA" "$BASE_SHA" "$REPO_ROOT" <<'PY_CHECK'
 import os
 import sys
 
-body_path, template_path, audit_path, head_sha = sys.argv[1:5]
+body_path, template_path, audit_path, head_sha, base_sha, repo_root = sys.argv[1:7]
 
 # The audit imports siblings (`pr_review_dashboard`), so its own directory goes on the
 # path and it is imported normally — one authority, not a copy of its parsing or rules.
@@ -112,12 +123,15 @@ if not required:
     print(f"✗ the template holds no `## ` section: {template_path}", file=sys.stderr)
     raise SystemExit(2)
 
-counts: dict[str, int] = {}
-for line in body.splitlines():
-    match = h2.match(line.strip())
-    if match:
-        key = match.group(1).casefold()
-        counts[key] = counts.get(key, 0) + 1
+# The audit's own counter, given the template's headings, so the two cannot drift.
+counts = audit.relevant_h2_heading_counts(body, tuple(dict.fromkeys(required)))
+
+# The skipped audit codes below assume the template carries every artifact heading the
+# audit requires; a template that drops one would leave a duplicate of it unchecked.
+for heading in audit.REQUIRED_ARTIFACT_H2_HEADINGS:
+    if heading not in required:
+        print(f"✗ the template lacks the audit's required heading: {heading}", file=sys.stderr)
+        raise SystemExit(2)
 
 for heading in required:
     if counts.get(heading, 0) == 0:
@@ -133,13 +147,43 @@ for heading in required:
 # two head-bound lines, the anchors and the implementation-method line. The audit binds
 # the lines to the PR's head (`headRefOid`); without a head argument the gate binds them
 # to Gate A's head, so the two lines must still agree with each other.
+# The audit accepts `Method: not-applicable` only when the changed files hold no engine,
+# server or draft path, so the gate classifies the PR's files the way the review loop
+# does when it is given the range (<head-sha> <base-sha>). Without the range the files
+# are unknown and `not-applicable` is refused rather than assumed harmless.
+files = None
+classification = None
+policy = audit.load_policy(audit.DEFAULT_POLICY)
+if head_sha and base_sha:
+    import subprocess
+
+    try:
+        listing = subprocess.run(
+            ["git", "-C", repo_root, "diff", "--name-only", base_sha, head_sha],
+            check=True, capture_output=True, text=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError) as error:
+        print(f"✗ could not list the changed files for {base_sha}..{head_sha}: {error}", file=sys.stderr)
+        raise SystemExit(2)
+    files = [line for line in listing.splitlines() if line]
+    classification = audit.classify_files(files, policy)
+
 def profile_for(head: str) -> dict:
-    return audit.artifact_profile({"body": body, "headRefOid": head}, audit.Policy({}))
+    return audit.artifact_profile(
+        {"body": body, "headRefOid": head}, policy, files, classification
+    )
 
 expected = head_sha.lower()
 profile = profile_for(expected)
 if not expected:
     profile = profile_for(profile["gate_a_head"] or "")
+if classification is None and any(
+    record.startswith("Method: not-applicable") for record in profile["method_records"]
+):
+    failures.append(
+        "Method: not-applicable cannot be checked without the PR's changed files:"
+        " pass <head-sha> <base-sha> so they can be classified"
+    )
 
 # The section-heading verdicts are covered above for every template section, a superset
 # of the audit's five artifact headings.
@@ -163,7 +207,7 @@ for code in profile["failures"]:
             failures.append(
                 f"Final review-impl names head {profile['final_review_head']}, but the submitted head is {expected}"
             )
-        else:
+        elif profile["gate_a_head"] is not None:
             failures.append(
                 "Gate A and Final review-impl name different heads: "
                 f"{profile['gate_a_head']} vs {profile['final_review_head']}"

@@ -165,6 +165,9 @@ marker = "- [x] Required checks ran clean"
 head, _, rest = body.partition(marker)
 sys.stdout.write(head + marker + rest.replace("\n", "\n- [ ] follow-up: none, this is a custom item\n", 1))
 PY
+grep -qF -- "- [ ] follow-up: none, this is a custom item" "$TMP/stray-box.md" \
+    && ok "reach: the custom unchecked item is in the fixture" \
+    || bad "reach: the custom unchecked item did not reach the fixture"
 expect "a custom unchecked item inside ## Verification is not a violation" 0 "$TMP/stray-box.md" "$HEAD_A"
 
 # ---------------------------------------------------------------- row 5: sections
@@ -211,6 +214,7 @@ for line in body.splitlines():
 sys.stdout.write("\n".join(lines) + "\n\n" + gate + "\n")
 PY
 expect "head-bound lines outside their section are refused" 1 "$TMP/misplaced.md" "$HEAD_A"
+expect_message "misplaced lines" "missing head-bound line in ## gate a"
 
 # A duplicated head-bound line naming the submitted head is a second claim: the audit
 # refuses it, so the gate must too.
@@ -235,6 +239,7 @@ body = open(sys.argv[1], encoding="utf-8").read()
 sys.stdout.write(body.replace(" base=" + "9b6e15ac7d6e2f0e8a4f0d1c6a7b3e5f2d8c9a10", ""))
 PY
 expect "a Gate A line without base is refused" 1 "$TMP/no-base.md" "$HEAD_A"
+expect_message "no base" "missing head-bound line in ## gate a"
 
 python3 - "$TMP/good.md" > "$TMP/uppercase.md" <<'PY'
 import re
@@ -255,12 +260,58 @@ sed -e 's|^Method: /engine-implementer$|Method: made it up|' "$TMP/good.md" > "$
 expect "an invalid Method line is refused" 1 "$TMP/bad-method.md" "$HEAD_A"
 expect_message "bad method" "Method:"
 
+# ---------------------------------------------------------------- row 6c: the changed files decide Method
+# `Method: not-applicable` is valid only when no engine/server/draft path changed. The gate
+# classifies `git diff --name-only <base> <head>` in its own repository, so the rows run in
+# a throwaway repository that holds a copy of the gate, the audit, the policy and the template.
+GIT_REPO="$TMP/gitrepo"
+mkdir -p "$GIT_REPO/scripts" "$GIT_REPO/.github" "$GIT_REPO/.agents"
+cp "$GATE" "$GIT_REPO/scripts/check-pr-body.sh"
+cp "$REPO_ROOT/scripts/pr_review.py" "$REPO_ROOT/scripts/pr_review_dashboard.py" "$GIT_REPO/scripts/"
+cp "$TEMPLATE" "$GIT_REPO/.github/PULL_REQUEST_TEMPLATE.md"
+cp "$REPO_ROOT/.agents/pr-review-policy.toml" "$GIT_REPO/.agents/"
+git_in() { git -C "$GIT_REPO" -c user.name=t -c user.email=t@example.invalid "$@"; }
+git_in init -q && git_in add -A && git_in commit -q -m base
+GIT_BASE="$(git_in rev-parse HEAD)"
+mkdir -p "$GIT_REPO/crates/engine/src"
+printf '// engine change\n' > "$GIT_REPO/crates/engine/src/lib.rs"
+git_in add -A && git_in commit -q -m engine
+GIT_ENGINE_HEAD="$(git_in rev-parse HEAD)"
+printf 'a note\n' > "$GIT_REPO/NOTES.txt"
+git_in add -A && git_in commit -q -m notes
+GIT_NOTES_HEAD="$(git_in rev-parse HEAD)"
+mkbody "$GIT_ENGINE_HEAD" "$TMP/engine-body.md"
+sed -i 's|^Method: /engine-implementer$|Method: not-applicable — scripts only|' "$TMP/engine-body.md"
+grep -qF "Method: not-applicable" "$TMP/engine-body.md" \
+    && ok "reach: the engine-PR fixture carries a not-applicable Method line" \
+    || bad "reach: the not-applicable Method line did not reach the fixture"
+LAST_OUT="$("$GIT_REPO/scripts/check-pr-body.sh" "$TMP/engine-body.md" "$GIT_ENGINE_HEAD" "$GIT_BASE" 2>&1)"; rc=$?
+if [ "$rc" -eq 1 ]; then ok "an engine PR cannot claim Method: not-applicable (exit 1)"; else bad "engine PR not-applicable: expected exit 1, got $rc"; fi
+expect_message "engine not-applicable" "valid \`Method:\` line"
+mkbody "$GIT_NOTES_HEAD" "$TMP/notes-body.md"
+sed -i 's|^Method: /engine-implementer$|Method: not-applicable — a note only|' "$TMP/notes-body.md"
+"$GIT_REPO/scripts/check-pr-body.sh" "$TMP/notes-body.md" "$GIT_NOTES_HEAD" "$GIT_ENGINE_HEAD" >/dev/null 2>&1; rc=$?
+if [ "$rc" -eq 0 ]; then ok "a PR whose files hold no engine path may claim Method: not-applicable"; else bad "notes-only not-applicable: expected exit 0, got $rc"; fi
+LAST_OUT="$("$GATE" "$TMP/notes-body.md" "$GIT_NOTES_HEAD" 2>&1)"; rc=$?
+if [ "$rc" -eq 1 ]; then ok "not-applicable without a base is refused as unverifiable (exit 1)"; else bad "not-applicable, no base: expected exit 1, got $rc"; fi
+expect_message "not-applicable no base" "cannot be checked without the PR's changed files"
+"$GATE" "$TMP/good.md" "$HEAD_A" "short" >/dev/null 2>&1; rc=$?
+if [ "$rc" -eq 2 ]; then ok "a malformed base is an instrument failure"; else bad "malformed base: expected exit 2, got $rc"; fi
+"$GATE" "$TMP/good.md" "" "$HEAD_B" >/dev/null 2>&1; rc=$?
+if [ "$rc" -eq 2 ]; then ok "a base without a head is an instrument failure"; else bad "base without head: expected exit 2, got $rc"; fi
+"$GIT_REPO/scripts/check-pr-body.sh" "$TMP/notes-body.md" "$GIT_NOTES_HEAD" "$HEAD_B" >/dev/null 2>&1; rc=$?
+if [ "$rc" -eq 2 ]; then ok "an unknown base commit is an instrument failure"; else bad "unknown base: expected exit 2, got $rc"; fi
+
 # ---------------------------------------------------------------- row 6b: heads agree with each other
 # With no head argument the two lines must still name one commit.
 sed "s|^Final review-impl PASS head=.*|Final review-impl PASS head=$HEAD_B|" "$TMP/good.md" > "$TMP/split-heads.md"
 expect "no head given, the two lines name different heads" 1 "$TMP/split-heads.md"
 expect_message "split heads" "name different heads"
 expect "no head given, the two lines agree" 0 "$TMP/good.md"
+# A missing Gate A line is reported as missing, not as a disagreement with a head that
+# does not exist.
+expect "no head given, a Gate A line without base is refused" 1 "$TMP/no-base.md"
+if printf '%s' "$LAST_OUT" | grep -qF "different heads"; then bad "no-base, no head: reported a false head mismatch"; else ok "no-base, no head: no false head mismatch"; fi
 
 # ---------------------------------------------------------------- row 7: instrument failures
 expect "a missing body file is an instrument failure" 2 "$TMP/absent.md" "$HEAD_A"

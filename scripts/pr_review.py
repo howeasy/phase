@@ -1938,8 +1938,10 @@ def markdown_sections(body: str | None) -> dict[str, list[str]]:
     return sections
 
 
-def relevant_h2_heading_counts(body: str | None) -> dict[str, int]:
-    counts = {heading: 0 for heading in REQUIRED_ARTIFACT_H2_HEADINGS}
+def relevant_h2_heading_counts(
+    body: str | None, headings: tuple[str, ...] = REQUIRED_ARTIFACT_H2_HEADINGS
+) -> dict[str, int]:
+    counts = {heading: 0 for heading in headings}
     for line in (body or "").splitlines():
         match = H2_HEADING_PATTERN.match(line.strip())
         if match:
