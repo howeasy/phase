@@ -239,16 +239,29 @@ sys.stdout.write(re.sub(r"(PASS head=)([0-9a-f]{40})", lambda m: m.group(1) + m.
 PY
 expect "an uppercase SHA is refused (the audit parses lowercase only)" 1 "$TMP/uppercase.md" "$HEAD_A"
 
+# ---------------------------------------------------------------- row 6b: heads agree with each other
+# With no head argument the two lines must still name one commit.
+sed "s|^Final review-impl PASS head=.*|Final review-impl PASS head=$HEAD_B|" "$TMP/good.md" > "$TMP/split-heads.md"
+expect "no head given, the two lines name different heads" 1 "$TMP/split-heads.md"
+expect_message "split heads" "name different heads"
+expect "no head given, the two lines agree" 0 "$TMP/good.md"
+
 # ---------------------------------------------------------------- row 7: instrument failures
 expect "a missing body file is an instrument failure" 2 "$TMP/absent.md" "$HEAD_A"
 "$GATE" "$TMP/good.md" "" >/dev/null 2>&1
 rc=$?
 if [ "$rc" -eq 2 ]; then ok "an explicitly empty head is an instrument failure"; else bad "empty head: expected exit 2, got $rc"; fi
+"$GATE" "$TMP/good.md" "4f12def" >/dev/null 2>&1
+rc=$?
+if [ "$rc" -eq 2 ]; then ok "a short head is an instrument failure"; else bad "short head: expected exit 2, got $rc"; fi
 "$GATE" >/dev/null 2>&1
 rc=$?
 if [ "$rc" -eq 2 ]; then ok "no arguments exits 2"; else bad "no arguments: expected exit 2, got $rc"; fi
 
-NO_PY="$(mktemp -d "${TMPDIR:-/tmp}/pr-body-nopy.XXXXXX")"
+# Under $TMP, whose allocation is checked above and which the EXIT trap removes: an
+# unchecked second `mktemp` would leave the variable empty and aim the writes at `/`.
+NO_PY="$TMP/nopy"
+mkdir -p "$NO_PY"
 for tool in bash grep mktemp tr cat dirname sed awk; do
     p="$(command -v "$tool" 2>/dev/null)" && ln -sf "$p" "$NO_PY/$tool"
 done
@@ -265,7 +278,7 @@ rm -rf "$NO_PY"
 # ---------------------------------------------------------------- row 9: missing audit module
 # The gate's rules come from `scripts/pr_review.py`; without it there is no verdict to
 # give, so the run is an instrument failure rather than a body violation.
-NO_AUDIT="$(mktemp -d "${TMPDIR:-/tmp}/pr-body-noaudit.XXXXXX")"
+NO_AUDIT="$TMP/noaudit"
 mkdir -p "$NO_AUDIT/scripts/lib" "$NO_AUDIT/.github"
 cp "$GATE" "$NO_AUDIT/scripts/check-pr-body.sh"
 cp "$TEMPLATE" "$NO_AUDIT/.github/PULL_REQUEST_TEMPLATE.md"

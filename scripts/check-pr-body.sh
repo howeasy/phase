@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PR-body gate: a pull request body must be the repository's template, filled, and
+# PR-body gate: a pull request body must be built from the repository's template and
 # head-bound — not the output of `gh pr create --fill`.
 #
 # Why this exists (issue #10461): `/ship-commits` used `gh pr create --fill`, which
@@ -9,15 +9,18 @@
 # carry the template's sections or the engine-implementer handoff block. The result was
 # a PR body with none of the fields the review loop, artifact audit and triage read.
 #
-# ONE AUTHORITY, ONE ADDITION. The PARSING and the line/box rules are the repository's
-# own PR-body audit (`scripts/pr_review.py`) and are imported from it — `markdown_sections`,
-# `section_text`, `GATE_A_PASS_PATTERN`, `FINAL_REVIEW_IMPL_PASS_PATTERN` and
-# `H2_HEADING_PATTERN`, `REQUIRED_VERIFICATION_CHECKBOX_LABELS` — so a change to the
-# audit's contract cannot leave a second, drifting copy here.
+# ONE AUTHORITY FOR THE VOCABULARY, ONE ADDITION. The parsing and the patterns are the
+# repository's own PR-body audit (`scripts/pr_review.py`) and are imported from it —
+# `markdown_sections`, `section_text`, `GATE_A_PASS_PATTERN`,
+# `FINAL_REVIEW_IMPL_PASS_PATTERN`, `H2_HEADING_PATTERN` and
+# `REQUIRED_VERIFICATION_CHECKBOX_LABELS` — so the heading, head-line and box-label
+# definitions cannot drift. The counting rules over them (a box checked exactly once and
+# never unchecked, one head line per section) are restated below to match
+# `artifact_profile` in that file; a change to those rules there needs the same change here.
 #
 # The addition is coverage: this gate requires EVERY `## ` section of the template, not
-# only the audit's five artifact headings, because "the body is the template, filled" is
-# what the issue asks. It therefore refuses two shapes the audit tolerates: a missing
+# only the audit's five artifact headings, because "the body is the template" is what
+# the issue asks. It checks that sections exist, not that their text is written. It therefore refuses two shapes the audit tolerates: a missing
 # non-artifact section, and a duplicated one (a heading quoted inside a fence counts as a
 # heading to the audit's own parser too, so quote the template without its `## ` prefix).
 # It does NOT check the artifact content the audit checks — anchor count, `Method:` line.
@@ -28,25 +31,26 @@
 #   scripts/check-pr-body.sh <body-file> [<head-sha>]
 #
 #   <body-file>  the file passed to `gh pr create --body-file`.
-#   <head-sha>   the PR's submitted head. When given, both head-bound lines must name
-#                exactly this commit; when omitted, they must still be present and
-#                parseable (the pre-PR authoring case).
+#   <head-sha>   the PR's submitted head, 40 hex digits. When given, both head-bound
+#                lines must name exactly this commit; when omitted, they must still be
+#                present and name the same commit as each other (the pre-PR authoring
+#                case).
 #
 # Exit status:
 #   0  PASS              - every template section present and unique, the audit's
 #                          verification boxes checked, and both head-bound lines present
-#                          and unique (naming <head-sha> when given). Artifact content
+#                          and unique (naming <head-sha> when given, else each other). Artifact content
 #                          the audit also checks (anchors, `Method:`) is out of scope
 #                          here; it is checked on the opened PR.
 #   1  VIOLATION         - at least one missing/duplicate section, unchecked or
 #                          duplicated box, missing/duplicated head-bound line, or a
 #                          head-bound line naming another commit.
 #   2  INSTRUMENT FAILURE - the template, the body, the audit module or `python3` could
-#                          not be read or run.
+#                          not be read or run, or <head-sha> is not 40 hex digits.
 #
 # Self-test: scripts/lib/pr_body_tests.sh, run by `--self-test`. No CI job invokes
 # either one — wiring this gate into CI is a separate decision, and until then the
-# suite runs when a contributor or a skill runs it.
+# suite runs when a contributor runs it.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -71,11 +75,16 @@ if [ $# -eq 2 ] && [ -z "$HEAD_SHA" ]; then
     exit 2
 fi
 
+if [ -n "$HEAD_SHA" ] && ! printf '%s' "$HEAD_SHA" | grep -qE '^[0-9a-fA-F]{40}$'; then
+    printf '✗ the head argument must be 40 hex digits, got: %s\n' "$HEAD_SHA" >&2
+    exit 2
+fi
+
 [ -f "$TEMPLATE" ] || { printf '✗ template not found: %s\n' "$TEMPLATE" >&2; exit 2; }
 [ -f "$BODY" ] || { printf '✗ body file not found: %s\n' "$BODY" >&2; exit 2; }
 [ -f "$AUDIT" ] || { printf '✗ PR-body audit not found: %s\n' "$AUDIT" >&2; exit 2; }
 
-python3 - "$BODY" "$TEMPLATE" "$AUDIT" "$HEAD_SHA" <<'PY_CHECK'
+python3 -I - "$BODY" "$TEMPLATE" "$AUDIT" "$HEAD_SHA" <<'PY_CHECK'
 import os
 import re
 import sys
@@ -150,6 +159,7 @@ for label in audit.REQUIRED_VERIFICATION_CHECKBOX_LABELS:
 gate_pattern = audit.GATE_A_PASS_PATTERN
 review_pattern = audit.FINAL_REVIEW_IMPL_PASS_PATTERN
 expected = head_sha.lower()
+named_heads: list[str] = []
 for label, heading, pattern in (
     ("Gate A", "gate a", gate_pattern),
     ("Final review-impl", "final review-impl", review_pattern),
@@ -161,14 +171,21 @@ for label, heading, pattern in (
     if len(matches) > 1:
         failures.append(f"duplicated head-bound line in ## {heading}: {label} PASS head=")
     named = matches[0][0] if isinstance(matches[0], tuple) else matches[0]
+    named_heads.append(named)
     if head_sha and named != expected:
         failures.append(f"{label} names head {named}, but the submitted head is {expected}")
+# Without a submitted head the two lines must still agree: a stale review paired with a
+# fresh Gate A (or the reverse) is the mismatch this gate exists to catch.
+if not head_sha and len(set(named_heads)) > 1:
+    failures.append(
+        f"Gate A and Final review-impl name different heads: {' vs '.join(named_heads)}"
+    )
 
 if failures:
     for failure in failures:
         print(f"✗ {failure}", file=sys.stderr)
     print(
-        "\nThe PR body must be .github/PULL_REQUEST_TEMPLATE.md, filled. `gh pr create"
+        "\nThe PR body must be built from .github/PULL_REQUEST_TEMPLATE.md. `gh pr create"
         " --fill` builds the body from commit messages and cannot satisfy this gate.",
         file=sys.stderr,
     )
