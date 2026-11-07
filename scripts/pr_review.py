@@ -237,16 +237,10 @@ REQUIRED_ARTIFACT_H2_HEADINGS = (
     "anchored on",
     "final review-impl",
 )
-# The H2 heading matcher both the artifact audit and `scripts/check-pr-body.sh` parse with:
-# one definition, so a body cannot be split one way for one reader and another way for the
+# The H2 heading matcher the section parsers and `scripts/check-pr-body.sh` share: one
+# definition, so a body cannot be split one way for one reader and another way for the
 # other.
 H2_HEADING_PATTERN = re.compile(r"^##\s+(.+?)\s*$")
-
-# The two head-bound PR-body lines, as AI-CONTRIBUTOR §5-6 prints them. Module constants
-# because a second reader (scripts/check-pr-body.sh) must test the SAME patterns the
-# artifact audit matches, rather than a copy that can drift.
-GATE_A_PASS_PATTERN = r"(?m)^Gate A PASS head=([0-9a-f]{40}) base=([0-9a-f]{40})$"
-FINAL_REVIEW_IMPL_PASS_PATTERN = r"(?m)^Final review-impl PASS head=([0-9a-f]{40})$"
 
 REQUIRED_VERIFICATION_CHECKBOX_LABELS = (
     "Required checks ran clean, or the exact CI-owned alternative is stated below.",
@@ -2009,11 +2003,11 @@ def artifact_profile(
         heading for heading, count in heading_counts.items() if count > 1
     )
     gate_matches = re.findall(
-        GATE_A_PASS_PATTERN,
+        r"(?m)^Gate A PASS head=([0-9a-f]{40}) base=([0-9a-f]{40})$",
         section_text(sections, "gate a"),
     )
     review_matches = re.findall(
-        FINAL_REVIEW_IMPL_PASS_PATTERN,
+        r"(?m)^Final review-impl PASS head=([0-9a-f]{40})$",
         section_text(sections, "final review-impl"),
     )
     anchor_pattern = re.compile(r"^-\s+([^\s:][^:]*):([1-9][0-9]*)\s+(?:—|-)\s+.+$")

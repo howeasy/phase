@@ -9,24 +9,19 @@
 # carry the template's sections or the engine-implementer handoff block. The result was
 # a PR body with none of the fields the review loop, artifact audit and triage read.
 #
-# ONE AUTHORITY FOR THE VOCABULARY, ONE ADDITION. The parsing and the patterns are the
-# repository's own PR-body audit (`scripts/pr_review.py`) and are imported from it —
-# `markdown_sections`, `section_text`, `GATE_A_PASS_PATTERN`,
-# `FINAL_REVIEW_IMPL_PASS_PATTERN`, `H2_HEADING_PATTERN` and
-# `REQUIRED_VERIFICATION_CHECKBOX_LABELS` — so the heading, head-line and box-label
-# definitions cannot drift. The counting rules over them (a box checked exactly once and
-# never unchecked, one head line per section) are restated below to match
-# `artifact_profile` in that file; a change to those rules there needs the same change here.
+# ONE AUTHORITY, ONE ADDITION. The verdict on the verification boxes, the two head-bound
+# lines, the anchors and the `Method:` line is the repository's own PR-body audit,
+# `artifact_profile` in `scripts/pr_review.py` (the function the review loop runs on the
+# opened PR), called rather than restated: a change to its rules changes this gate the
+# same day. This script only translates the audit's failure codes into messages.
 #
 # The addition is coverage: this gate requires EVERY `## ` section of the template, not
 # only the audit's five artifact headings, because "the body is the template" is what
 # the issue asks. It checks that sections exist, not that their text is written. It
-# therefore refuses two shapes the artifact audit (`artifact_profile`) tolerates: a
-# missing non-artifact section, and a duplicated one (a heading quoted inside a fence counts as a
-# heading to the audit's own parser too, so quote the template without its `## ` prefix).
-# It does NOT check the artifact content the audit checks — anchor count, `Method:` line.
-# Those are the audit's, and it runs on the opened PR. (The audit also surfaces the
-# `## Claimed parse impact` card list; it does not enforce it.)
+# therefore refuses two shapes the audit tolerates: a missing non-artifact section, and a
+# duplicated one (a heading quoted inside a fence counts as a heading to the audit's own
+# parser too, so quote the template without its `## ` prefix). The section list is read
+# from the template itself.
 #
 # Usage:
 #   scripts/check-pr-body.sh <body-file> [<head-sha>]
@@ -39,32 +34,23 @@
 #                from a current one: pass the head whenever it is known.
 #
 # Exit status:
-#   0  PASS              - every template section present and unique, the audit's
-#                          verification boxes checked, and both head-bound lines present
-#                          and unique (naming <head-sha> when given, else each other). Artifact content
-#                          the audit also checks (anchors, `Method:`) is out of scope
-#                          here; it is checked on the opened PR.
-#   1  VIOLATION         - at least one missing/duplicate section, unchecked or
-#                          duplicated box, missing/duplicated head-bound line, or a
-#                          head-bound line naming another commit.
+#   0  PASS              - every template section present and unique, and the audit
+#                          (`artifact_profile`) finds no failure: boxes checked, both
+#                          head-bound lines present and unique (naming <head-sha> when
+#                          given, else each other), two anchors, one `Method:` line.
+#   1  VIOLATION         - at least one missing/duplicate section, or any failure the
+#                          audit reports for the body.
 #   2  INSTRUMENT FAILURE - the template, the body, the audit module or `python3` could
 #                          not be read or run, or <head-sha> is not 40 hex digits.
 #
-# Self-test: scripts/lib/pr_body_tests.sh, run by `--self-test`. No CI job invokes
-# either one — wiring this gate into CI is a separate decision, and until then the
-# suite runs when a contributor runs it.
+# Tests: scripts/lib/pr_body_tests.sh, run by the Tiltfile `pr-body` resource. No CI job
+# invokes the gate — wiring it into CI is a separate decision.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 TEMPLATE="$REPO_ROOT/.github/PULL_REQUEST_TEMPLATE.md"
 AUDIT="$REPO_ROOT/scripts/pr_review.py"
-SUITE="$SCRIPT_DIR/lib/pr_body_tests.sh"
-
-if [ "${1:-}" = "--self-test" ]; then
-    # The suite's last row re-runs this entry point; the flag stops it recursing.
-    PR_BODY_SELFTEST=1 exec /bin/bash "$SUITE"
-fi
 
 if [ $# -lt 1 ] || [ $# -gt 2 ]; then
     printf 'usage: %s <body-file> [<head-sha>]\n' "$0" >&2
@@ -88,13 +74,12 @@ fi
 
 python3 -I - "$BODY" "$TEMPLATE" "$AUDIT" "$HEAD_SHA" <<'PY_CHECK'
 import os
-import re
 import sys
 
 body_path, template_path, audit_path, head_sha = sys.argv[1:5]
 
 # The audit imports siblings (`pr_review_dashboard`), so its own directory goes on the
-# path and it is imported normally — one authority, not a copy of its parsing.
+# path and it is imported normally — one authority, not a copy of its parsing or rules.
 sys.path.insert(0, os.path.dirname(os.path.abspath(audit_path)))
 try:
     import pr_review as audit
@@ -111,8 +96,8 @@ except OSError as error:
 
 failures: list[str] = []
 
-# The required section list is DERIVED from the template, never restated here: a
-# section added there is required the same day.
+# COVERAGE (this gate's one addition): the required section list is DERIVED from the
+# template, never restated here, so a section added there is required the same day.
 h2 = audit.H2_HEADING_PATTERN
 required: list[str] = []
 # Messages name the template's own spelling, not the casefolded key.
@@ -127,7 +112,6 @@ if not required:
     print(f"✗ the template holds no `## ` section: {template_path}", file=sys.stderr)
     raise SystemExit(2)
 
-sections = audit.markdown_sections(body)
 counts: dict[str, int] = {}
 for line in body.splitlines():
     match = h2.match(line.strip())
@@ -144,44 +128,62 @@ for heading in required:
             " (each template section must appear once)"
         )
 
-# The verification boxes, by the audit's own rule: each required label appears exactly
-# once as `- [x] <label>` in `## Verification`, and never as `- [ ] <label>`.
-verification = audit.section_text(sections, "verification")
-for label in audit.REQUIRED_VERIFICATION_CHECKBOX_LABELS:
-    checked = sum(1 for line in verification.splitlines() if line.strip() == f"- [x] {label}")
-    unchecked = sum(1 for line in verification.splitlines() if line.strip() == f"- [ ] {label}")
-    if unchecked:
-        failures.append(f"unchecked verification box: {label}")
-    if checked == 0:
-        failures.append(f"missing checked verification box: {label}")
-    elif checked > 1:
-        failures.append(f"duplicated checked verification box: {label}")
+# EVERYTHING ELSE is the audit's own verdict (`artifact_profile`, the function the review
+# loop runs on the opened PR), called rather than restated: the verification boxes, the
+# two head-bound lines, the anchors and the implementation-method line. The audit binds
+# the lines to the PR's head (`headRefOid`); without a head argument the gate binds them
+# to Gate A's head, so the two lines must still agree with each other.
+def profile_for(head: str) -> dict:
+    return audit.artifact_profile({"body": body, "headRefOid": head}, audit.Policy({}))
 
-# The head-bound lines, by the audit's own regexes, read from their own sections.
-gate_pattern = audit.GATE_A_PASS_PATTERN
-review_pattern = audit.FINAL_REVIEW_IMPL_PASS_PATTERN
 expected = head_sha.lower()
-named_heads: list[str] = []
-for label, heading, pattern in (
-    ("Gate A", "gate a", gate_pattern),
-    ("Final review-impl", "final review-impl", review_pattern),
-):
-    matches = re.findall(pattern, audit.section_text(sections, heading))
-    if not matches:
-        failures.append(f"missing head-bound line in ## {heading}: {label} PASS head=<40-hex sha>")
+profile = profile_for(expected)
+if not expected:
+    profile = profile_for(profile["gate_a_head"] or "")
+
+# The section-heading verdicts are covered above for every template section, a superset
+# of the audit's five artifact headings.
+SKIPPED_CODES = {"missing_required_h2_headings", "duplicate_required_h2_headings"}
+MESSAGES = {
+    "missing_gate_a_pass": "missing head-bound line in ## gate a: Gate A PASS head=<40-hex sha> base=<40-hex sha>",
+    "duplicate_gate_a_pass": "duplicated head-bound line in ## gate a: Gate A PASS head=",
+    "missing_final_review_impl_pass": "missing head-bound line in ## final review-impl: Final review-impl PASS head=<40-hex sha>",
+    "duplicate_final_review_impl_pass": "duplicated head-bound line in ## final review-impl: Final review-impl PASS head=",
+    "fewer_than_two_anchors": "## Anchored on needs at least two `path:line — note` anchors",
+    "invalid_implementation_method": "## Implementation method needs exactly one valid `Method:` line",
+}
+for code in profile["failures"]:
+    if code in SKIPPED_CODES:
         continue
-    if len(matches) > 1:
-        failures.append(f"duplicated head-bound line in ## {heading}: {label} PASS head=")
-    named = matches[0][0] if isinstance(matches[0], tuple) else matches[0]
-    named_heads.append(named)
-    if head_sha and named != expected:
-        failures.append(f"{label} names head {named}, but the submitted head is {expected}")
-# Without a submitted head the two lines must still agree: a stale review paired with a
-# fresh Gate A (or the reverse) is the mismatch this gate exists to catch.
-if not head_sha and len(set(named_heads)) > 1:
-    failures.append(
-        f"Gate A and Final review-impl name different heads: {' vs '.join(named_heads)}"
-    )
+    if code == "stale_gate_a_head":
+        submitted = expected or profile["gate_a_head"]
+        failures.append(f"Gate A names head {profile['gate_a_head']}, but the submitted head is {submitted}")
+    elif code == "stale_final_review_impl_head":
+        if expected:
+            failures.append(
+                f"Final review-impl names head {profile['final_review_head']}, but the submitted head is {expected}"
+            )
+        else:
+            failures.append(
+                "Gate A and Final review-impl name different heads: "
+                f"{profile['gate_a_head']} vs {profile['final_review_head']}"
+            )
+    elif code in MESSAGES:
+        failures.append(MESSAGES[code])
+    elif code in {"unchecked_required_verification", "invalid_required_verification_checkboxes", "missing_or_empty_verification"}:
+        pass  # itemised below from the audit's own counts
+    else:
+        failures.append(f"the PR-body audit refused the body: {code}")
+
+for line in profile["unchecked_required"]:
+    failures.append(f"unchecked verification box: {line.removeprefix('- [ ] ')}")
+for label, count in profile["required_verification_counts"].items():
+    if count == 0 and f"- [ ] {label}" not in profile["unchecked_required"]:
+        failures.append(f"missing checked verification box: {label}")
+    elif count > 1:
+        failures.append(f"duplicated checked verification box: {label}")
+if "missing_or_empty_verification" in profile["failures"]:
+    failures.append("## Verification is empty")
 
 if failures:
     for failure in failures:

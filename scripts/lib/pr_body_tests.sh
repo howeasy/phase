@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Fixture seams for scripts/check-pr-body.sh (issue #10461).
 #
-# The gate's rules are the repository PR-body audit's rules (`scripts/pr_review.py`), so
-# each row here states a body and the verdict the gate derives from that audit — except
-# two groups the audit has no verdict for: the rows for the gate's ONE documented
+# The gate calls the repository PR-body audit (`artifact_profile` in `scripts/pr_review.py`)
+# for its verdict, so each row here states a body and the verdict that audit gives it —
+# except two groups the audit has no verdict for: the rows for the gate's ONE documented
 # addition (every template section required and unique, which the audit tolerates), and
-# the instrument/self-test rows, which pin the gate's own exit codes. The positive
+# the instrument rows, which pin the gate's own exit codes. The positive
 # fixture is BUILT FROM .github/PULL_REQUEST_TEMPLATE.md, so a section added to the
 # template is required and exercised the same day — no second list to drift.
 #
@@ -246,6 +246,15 @@ PY
 expect "an uppercase SHA is refused (the audit parses lowercase only)" 1 "$TMP/uppercase.md" "$HEAD_A"
 expect_message "uppercase SHA" "missing head-bound line"
 
+# ---------------------------------------------------------------- row 6a: the audit's other rules
+# The gate inherits these by calling the audit; a row each proves the call reaches them.
+sed -e '/^- path\/to\/existing.rs:456/d' "$TMP/good.md" > "$TMP/one-anchor.md"
+expect "fewer than two anchors is refused" 1 "$TMP/one-anchor.md" "$HEAD_A"
+expect_message "one anchor" "needs at least two"
+sed -e 's|^Method: /engine-implementer$|Method: made it up|' "$TMP/good.md" > "$TMP/bad-method.md"
+expect "an invalid Method line is refused" 1 "$TMP/bad-method.md" "$HEAD_A"
+expect_message "bad method" "Method:"
+
 # ---------------------------------------------------------------- row 6b: heads agree with each other
 # With no head argument the two lines must still name one commit.
 sed "s|^Final review-impl PASS head=.*|Final review-impl PASS head=$HEAD_B|" "$TMP/good.md" > "$TMP/split-heads.md"
@@ -303,21 +312,6 @@ rc=$?
 if [ "$rc" -eq 2 ]; then ok "an unimportable audit module is an instrument failure"; else bad "unimportable audit: expected exit 2, got $rc"; fi
 expect_message "unimportable audit" "could not load the PR-body audit"
 rm -rf "$NO_AUDIT"
-
-# ---------------------------------------------------------------- row 8: self-test entry
-# `--self-test` re-runs this suite; the flag the entry point sets stops the recursion,
-# so the inner run skips this row and the outer run is the one that proves the entry.
-if [ "${PR_BODY_SELFTEST:-0}" = "1" ]; then
-    ok "reach: inner --self-test run (recursion row skipped)"
-else
-    "$GATE" --self-test >/dev/null 2>&1
-    rc=$?
-    if [ "$rc" -eq 0 ]; then
-        ok "--self-test runs this suite and passes"
-    else
-        bad "--self-test exited $rc"
-    fi
-fi
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1

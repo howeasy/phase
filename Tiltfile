@@ -400,6 +400,25 @@ local_resource('prelowered-ratchet',
     labels = ['lint'],
 )
 
+# PR-body gate suite (scripts/lib/pr_body_tests.sh). The gate calls
+# artifact_profile in scripts/pr_review.py and derives its section list from the PR
+# template, so a change to either must re-run these rows: without this resource a
+# rename there would turn the gate into a permanent exit 2 with no red signal.
+#
+# Same venue and limits as prelowered-ratchet above: Tilt under the 'lint' label,
+# local-only, bash and python3 against a mktemp dir, no cargo and no build lock.
+local_resource('pr-body',
+    cmd = '/bin/bash scripts/lib/pr_body_tests.sh',
+    deps = ['scripts/check-pr-body.sh',
+            'scripts/lib/pr_body_tests.sh',
+            'scripts/pr_review.py',
+            '.github/PULL_REQUEST_TEMPLATE.md'],
+    ignore = TMP_IGNORE,
+    allow_parallel = True,
+    auto_init = 'lint' in enabled,
+    labels = ['lint'],
+)
+
 # Gate H's full shell seams are local Tilt checks, not a separate CI suite.
 # Fixtures use the real gate/detector and the shared scanner's import dependency.
 local_resource('residue-ratchet',
