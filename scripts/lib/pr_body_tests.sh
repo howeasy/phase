@@ -88,6 +88,12 @@ mkbody() {
         "$TEMPLATE" > "$out"
 }
 
+# set_method <file> <replacement Method line>: portable in-place edit (`sed -i` takes a
+# backup suffix on BSD/macOS and none on GNU, so write to a temp file and move it).
+set_method() {
+    sed "s|^Method: /engine-implementer\$|$2|" "$1" > "$1.tmp" && mv "$1.tmp" "$1"
+}
+
 # ---------------------------------------------------------------- instrument
 [ -f "$TEMPLATE" ] || { printf 'FAIL template missing: %s\n' "$TEMPLATE" >&2; exit 1; }
 [ -x "$GATE" ] || { printf 'FAIL gate missing or not executable: %s\n' "$GATE" >&2; exit 1; }
@@ -270,7 +276,7 @@ expect_message "bad method" "Method:"
 
 # ---------------------------------------------------------------- row 6c: the changed files decide Method
 # `Method: not-applicable` is valid only when no engine/server/draft path changed. The gate
-# classifies `git diff --name-only <base> <head>` in its own repository, so the rows run in
+# lists `git diff --name-only -z <base>...<head>` in its own repository, so the rows run in
 # a throwaway repository that holds a copy of the gate, the audit, the policy and the template.
 GIT_REPO="$TMP/gitrepo"
 mkdir -p "$GIT_REPO/scripts" "$GIT_REPO/.github" "$GIT_REPO/.agents"
@@ -292,7 +298,7 @@ printf 'a note\n' > "$GIT_REPO/NOTES.txt"
 git_in add -A && git_in commit -q --no-verify -m notes
 GIT_NOTES_HEAD="$(git_in rev-parse HEAD)"
 mkbody "$GIT_ENGINE_HEAD" "$TMP/engine-body.md"
-sed -i 's|^Method: /engine-implementer$|Method: not-applicable — scripts only|' "$TMP/engine-body.md"
+set_method "$TMP/engine-body.md" 'Method: not-applicable — scripts only'
 grep -qF "Method: not-applicable" "$TMP/engine-body.md" \
     && ok "reach: the engine-PR fixture carries a not-applicable Method line" \
     || bad "reach: the not-applicable Method line did not reach the fixture"
@@ -300,7 +306,7 @@ LAST_OUT="$("$GIT_REPO/scripts/check-pr-body.sh" "$TMP/engine-body.md" "$GIT_ENG
 if [ "$rc" -eq 1 ]; then ok "an engine PR cannot claim Method: not-applicable (exit 1)"; else bad "engine PR not-applicable: expected exit 1, got $rc"; fi
 expect_message "engine not-applicable" "valid \`Method:\` line"
 mkbody "$GIT_NOTES_HEAD" "$TMP/notes-body.md"
-sed -i 's|^Method: /engine-implementer$|Method: not-applicable — a note only|' "$TMP/notes-body.md"
+set_method "$TMP/notes-body.md" 'Method: not-applicable — a note only'
 "$GIT_REPO/scripts/check-pr-body.sh" "$TMP/notes-body.md" "$GIT_NOTES_HEAD" "$GIT_ENGINE_HEAD" >/dev/null 2>&1; rc=$?
 if [ "$rc" -eq 0 ]; then ok "a PR whose files hold no engine path may claim Method: not-applicable"; else bad "notes-only not-applicable: expected exit 0, got $rc"; fi
 LAST_OUT="$("$GATE" "$TMP/notes-body.md" "$GIT_NOTES_HEAD" 2>&1)"; rc=$?
@@ -312,7 +318,7 @@ printf '// non-ascii engine file\n' > "$GIT_REPO/crates/engine/src/é.rs"
 git_in add -A && git_in commit -q --no-verify -m quoted
 GIT_QUOTED_HEAD="$(git_in rev-parse HEAD)"
 mkbody "$GIT_QUOTED_HEAD" "$TMP/quoted-body.md"
-sed -i 's|^Method: /engine-implementer$|Method: not-applicable — a note only|' "$TMP/quoted-body.md"
+set_method "$TMP/quoted-body.md" 'Method: not-applicable — a note only'
 "$GIT_REPO/scripts/check-pr-body.sh" "$TMP/quoted-body.md" "$GIT_QUOTED_HEAD" "$GIT_NOTES_HEAD" >/dev/null 2>&1; rc=$?
 if [ "$rc" -eq 1 ]; then ok "a non-ASCII engine path is still classified as engine (exit 1)"; else bad "quoted engine path not-applicable: expected exit 1, got $rc"; fi
 # A range that lists no file is an instrument failure, not permission.

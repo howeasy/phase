@@ -176,7 +176,7 @@ if head_sha and base_sha:
             check=True, capture_output=True, text=True,
         ).stdout
     except (OSError, subprocess.CalledProcessError) as error:
-        print(f"✗ could not list the changed files for {base_sha}..{head_sha}: {error}", file=sys.stderr)
+        print(f"✗ could not list the changed files for {base_sha}...{head_sha}: {error}", file=sys.stderr)
         raise SystemExit(2)
     files = [path for path in listing.split("\0") if path]
     if not files:
