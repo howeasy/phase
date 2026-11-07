@@ -141,7 +141,7 @@ for heading in required:
     elif counts[heading] > 1:
         failures.append(
             f"duplicate template section: {display.get(heading, heading)}"
-            " (a PR-body reader keeps only one)"
+            " (each template section must appear once)"
         )
 
 # The verification boxes, by the audit's own rule: each required label appears exactly

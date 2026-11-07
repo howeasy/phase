@@ -244,6 +244,7 @@ body = open(sys.argv[1], encoding="utf-8").read()
 sys.stdout.write(re.sub(r"(PASS head=)([0-9a-f]{40})", lambda m: m.group(1) + m.group(2).upper(), body))
 PY
 expect "an uppercase SHA is refused (the audit parses lowercase only)" 1 "$TMP/uppercase.md" "$HEAD_A"
+expect_message "uppercase SHA" "missing head-bound line"
 
 # ---------------------------------------------------------------- row 6b: heads agree with each other
 # With no head argument the two lines must still name one commit.
@@ -297,9 +298,10 @@ if [ "$rc" -eq 2 ]; then ok "a missing audit module is an instrument failure"; e
 # A present audit that fails to import takes the PYTHON-level handler, not the bash
 # pre-flight: a regression that reports an audit fault as a body violation must fail here.
 printf 'raise ImportError("unimportable audit fixture")\n' > "$NO_AUDIT/scripts/pr_review.py"
-"$NO_AUDIT/scripts/check-pr-body.sh" "$TMP/good.md" "$HEAD_A" >/dev/null 2>&1
+LAST_OUT="$("$NO_AUDIT/scripts/check-pr-body.sh" "$TMP/good.md" "$HEAD_A" 2>&1)"
 rc=$?
 if [ "$rc" -eq 2 ]; then ok "an unimportable audit module is an instrument failure"; else bad "unimportable audit: expected exit 2, got $rc"; fi
+expect_message "unimportable audit" "could not load the PR-body audit"
 rm -rf "$NO_AUDIT"
 
 # ---------------------------------------------------------------- row 8: self-test entry
