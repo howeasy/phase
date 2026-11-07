@@ -9,13 +9,19 @@
 # carry the template's sections or the engine-implementer handoff block. The result was
 # a PR body with none of the fields the review loop, artifact audit and triage read.
 #
-# ONE AUTHORITY, ONE ADDITION. The verdict on the verification boxes, the two head-bound
+# ONE AUTHORITY, TWO ADDITIONS. The verdict on the verification boxes, the two head-bound
 # lines, the anchors and the `Method:` line is the repository's own PR-body audit,
 # `artifact_profile` in `scripts/pr_review.py` (the function the review loop runs on the
 # opened PR), called rather than restated: a change to its rules changes this gate the
-# same day. This script only translates the audit's failure codes into messages.
+# same day. Apart from the two additions below, this script only translates the audit's
+# failure codes into messages.
 #
-# The addition is coverage: this gate requires EVERY `## ` section of the template, not
+# Addition 1, `Method: not-applicable` needs the files: the audit accepts it only when
+# the PR's changed files hold no engine, server or draft path, and it is given those
+# files by the review loop. With no file list the audit would accept it unchecked, so the
+# gate refuses it as unverifiable unless it is given the range (<head-sha> <base-sha>).
+#
+# Addition 2, coverage: this gate requires EVERY `## ` section of the template, not
 # only the audit's five artifact headings, because "the body is the template" is what
 # the issue asks. It checks that sections exist, not that their text is written. It
 # therefore refuses two shapes the audit tolerates: a missing non-artifact section, and a
@@ -33,21 +39,23 @@
 #                to no commit, so it cannot tell a body that is stale for the branch
 #                from a current one: pass the head whenever it is known.
 #   <base-sha>   the PR's comparison base, 40 hex digits (needs <head-sha>). The changed
-#                files `git diff --name-only <base-sha> <head-sha>` are classified as the
-#                review loop does, because the audit accepts `Method: not-applicable`
-#                only when no engine, server or draft path changed. Without it,
-#                `Method: not-applicable` is refused as unverifiable.
+#                files of `git diff --name-only -z <base-sha>...<head-sha>` (the merge-base
+#                diff GitHub lists for a PR, raw NUL-separated paths) are classified with
+#                the audit's classify_files and the repository's review policy. Without
+#                it, `Method: not-applicable` is refused as unverifiable.
 #
 # Exit status:
 #   0  PASS              - every template section present and unique, and the audit
 #                          (`artifact_profile`) finds no failure: boxes checked, both
 #                          head-bound lines present and unique (naming <head-sha> when
 #                          given, else each other), two anchors, one `Method:` line.
-#   1  VIOLATION         - at least one missing/duplicate section, or any failure the
-#                          audit reports for the body.
+#   1  VIOLATION         - at least one missing/duplicate section, any failure the
+#                          audit reports for the body, or `Method: not-applicable`
+#                          without a range to classify.
 #   2  INSTRUMENT FAILURE - the template, the body, the audit module or `python3` could
-#                          not be read or run, or <head-sha> or <base-sha> is not 40 hex
-#                          digits, or the changed files cannot be listed.
+#                          not be read or run, the review policy (.agents/pr-review-policy.toml)
+#                          is missing, <head-sha> or <base-sha> is not 40 hex digits, or the
+#                          changed files cannot be listed or the range lists none.
 #
 # Tests: scripts/lib/pr_body_tests.sh, run by the Tiltfile `pr-body` resource. No CI job
 # invokes the gate — wiring it into CI is a separate decision.
@@ -82,6 +90,10 @@ fi
 [ -f "$TEMPLATE" ] || { printf '✗ template not found: %s\n' "$TEMPLATE" >&2; exit 2; }
 [ -f "$BODY" ] || { printf '✗ body file not found: %s\n' "$BODY" >&2; exit 2; }
 [ -f "$AUDIT" ] || { printf '✗ PR-body audit not found: %s\n' "$AUDIT" >&2; exit 2; }
+# An absent policy would make the audit's loader fall back to an empty one, classifying no
+# path as engine and so letting `Method: not-applicable` through: fail instead.
+[ -f "$REPO_ROOT/.agents/pr-review-policy.toml" ] \
+    || { printf '✗ review policy not found: %s\n' "$REPO_ROOT/.agents/pr-review-policy.toml" >&2; exit 2; }
 
 python3 -I - "$BODY" "$TEMPLATE" "$AUDIT" "$HEAD_SHA" "$BASE_SHA" "$REPO_ROOT" <<'PY_CHECK'
 import os
@@ -149,8 +161,9 @@ for heading in required:
 # to Gate A's head, so the two lines must still agree with each other.
 # The audit accepts `Method: not-applicable` only when the changed files hold no engine,
 # server or draft path, so the gate classifies the PR's files the way the review loop
-# does when it is given the range (<head-sha> <base-sha>). Without the range the files
-# are unknown and `not-applicable` is refused rather than assumed harmless.
+# does (the merge-base diff, raw paths) when it is given the range (<head-sha> <base-sha>).
+# Without the range the files are unknown and `not-applicable` is refused rather than
+# assumed harmless.
 files = None
 classification = None
 policy = audit.load_policy(audit.DEFAULT_POLICY)
@@ -159,13 +172,16 @@ if head_sha and base_sha:
 
     try:
         listing = subprocess.run(
-            ["git", "-C", repo_root, "diff", "--name-only", base_sha, head_sha],
+            ["git", "-C", repo_root, "diff", "--name-only", "-z", f"{base_sha}...{head_sha}"],
             check=True, capture_output=True, text=True,
         ).stdout
     except (OSError, subprocess.CalledProcessError) as error:
         print(f"✗ could not list the changed files for {base_sha}..{head_sha}: {error}", file=sys.stderr)
         raise SystemExit(2)
-    files = [line for line in listing.splitlines() if line]
+    files = [path for path in listing.split("\0") if path]
+    if not files:
+        print(f"✗ no changed files in {base_sha}...{head_sha}: cannot classify an empty range", file=sys.stderr)
+        raise SystemExit(2)
     classification = audit.classify_files(files, policy)
 
 def profile_for(head: str) -> dict:

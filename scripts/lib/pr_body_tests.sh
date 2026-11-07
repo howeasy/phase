@@ -3,15 +3,23 @@
 #
 # The gate calls the repository PR-body audit (`artifact_profile` in `scripts/pr_review.py`)
 # for its verdict, so each row here states a body and the verdict that audit gives it —
-# except two groups the audit has no verdict for: the rows for the gate's ONE documented
-# addition (every template section required and unique, which the audit tolerates), and
-# the instrument rows, which pin the gate's own exit codes. The positive
+# except three groups the audit has no verdict for: the rows for the gate's TWO documented
+# additions (every template section required and unique, which the audit tolerates; and
+# `Method: not-applicable` refused when the changed files are unknown), and the
+# instrument rows, which pin the gate's own exit codes. The positive
 # fixture is BUILT FROM .github/PULL_REQUEST_TEMPLATE.md, so a section added to the
 # template is required and exercised the same day — no second list to drift.
 #
 # Usage: scripts/lib/pr_body_tests.sh   (exit 0 = all rows pass, 1 = a row failed)
 # No cargo, no network, no repo mutation: everything happens in a temp directory.
 set -uo pipefail
+# A caller may be a pre-commit hook. Never let its git environment redirect the throwaway
+# repository's writes (or the gate's `git -C`) to the caller's repository, or let global
+# hooks, signing or config touch the fixture commits.
+unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_PREFIX GIT_COMMON_DIR
+unset GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+unset GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -270,15 +278,18 @@ cp "$GATE" "$GIT_REPO/scripts/check-pr-body.sh"
 cp "$REPO_ROOT/scripts/pr_review.py" "$REPO_ROOT/scripts/pr_review_dashboard.py" "$GIT_REPO/scripts/"
 cp "$TEMPLATE" "$GIT_REPO/.github/PULL_REQUEST_TEMPLATE.md"
 cp "$REPO_ROOT/.agents/pr-review-policy.toml" "$GIT_REPO/.agents/"
-git_in() { git -C "$GIT_REPO" -c user.name=t -c user.email=t@example.invalid "$@"; }
-git_in init -q && git_in add -A && git_in commit -q -m base
+git_in() {
+    git -C "$GIT_REPO" -c user.name=t -c user.email=t@example.invalid \
+        -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"
+}
+git_in init -q && git_in add -A && git_in commit -q --no-verify -m base
 GIT_BASE="$(git_in rev-parse HEAD)"
 mkdir -p "$GIT_REPO/crates/engine/src"
 printf '// engine change\n' > "$GIT_REPO/crates/engine/src/lib.rs"
-git_in add -A && git_in commit -q -m engine
+git_in add -A && git_in commit -q --no-verify -m engine
 GIT_ENGINE_HEAD="$(git_in rev-parse HEAD)"
 printf 'a note\n' > "$GIT_REPO/NOTES.txt"
-git_in add -A && git_in commit -q -m notes
+git_in add -A && git_in commit -q --no-verify -m notes
 GIT_NOTES_HEAD="$(git_in rev-parse HEAD)"
 mkbody "$GIT_ENGINE_HEAD" "$TMP/engine-body.md"
 sed -i 's|^Method: /engine-implementer$|Method: not-applicable — scripts only|' "$TMP/engine-body.md"
@@ -295,6 +306,23 @@ if [ "$rc" -eq 0 ]; then ok "a PR whose files hold no engine path may claim Meth
 LAST_OUT="$("$GATE" "$TMP/notes-body.md" "$GIT_NOTES_HEAD" 2>&1)"; rc=$?
 if [ "$rc" -eq 1 ]; then ok "not-applicable without a base is refused as unverifiable (exit 1)"; else bad "not-applicable, no base: expected exit 1, got $rc"; fi
 expect_message "not-applicable no base" "cannot be checked without the PR's changed files"
+# An engine path with a non-ASCII name is the case git quotes without -z: it must still be
+# classified as engine.
+printf '// non-ascii engine file\n' > "$GIT_REPO/crates/engine/src/é.rs"
+git_in add -A && git_in commit -q --no-verify -m quoted
+GIT_QUOTED_HEAD="$(git_in rev-parse HEAD)"
+mkbody "$GIT_QUOTED_HEAD" "$TMP/quoted-body.md"
+sed -i 's|^Method: /engine-implementer$|Method: not-applicable — a note only|' "$TMP/quoted-body.md"
+"$GIT_REPO/scripts/check-pr-body.sh" "$TMP/quoted-body.md" "$GIT_QUOTED_HEAD" "$GIT_NOTES_HEAD" >/dev/null 2>&1; rc=$?
+if [ "$rc" -eq 1 ]; then ok "a non-ASCII engine path is still classified as engine (exit 1)"; else bad "quoted engine path not-applicable: expected exit 1, got $rc"; fi
+# A range that lists no file is an instrument failure, not permission.
+"$GIT_REPO/scripts/check-pr-body.sh" "$TMP/engine-body.md" "$GIT_ENGINE_HEAD" "$GIT_ENGINE_HEAD" >/dev/null 2>&1; rc=$?
+if [ "$rc" -eq 2 ]; then ok "an empty file range is an instrument failure"; else bad "empty range: expected exit 2, got $rc"; fi
+# A missing review policy would classify nothing as engine: instrument failure.
+mv "$GIT_REPO/.agents/pr-review-policy.toml" "$GIT_REPO/.agents/policy.gone"
+"$GIT_REPO/scripts/check-pr-body.sh" "$TMP/engine-body.md" "$GIT_ENGINE_HEAD" "$GIT_BASE" >/dev/null 2>&1; rc=$?
+mv "$GIT_REPO/.agents/policy.gone" "$GIT_REPO/.agents/pr-review-policy.toml"
+if [ "$rc" -eq 2 ]; then ok "a missing review policy is an instrument failure"; else bad "missing policy: expected exit 2, got $rc"; fi
 "$GATE" "$TMP/good.md" "$HEAD_A" "short" >/dev/null 2>&1; rc=$?
 if [ "$rc" -eq 2 ]; then ok "a malformed base is an instrument failure"; else bad "malformed base: expected exit 2, got $rc"; fi
 "$GATE" "$TMP/good.md" "" "$HEAD_B" >/dev/null 2>&1; rc=$?
@@ -349,7 +377,8 @@ rm -rf "$NO_PY"
 # The gate's rules come from `scripts/pr_review.py`; without it there is no verdict to
 # give, so the run is an instrument failure rather than a body violation.
 NO_AUDIT="$TMP/noaudit"
-mkdir -p "$NO_AUDIT/scripts/lib" "$NO_AUDIT/.github"
+mkdir -p "$NO_AUDIT/scripts/lib" "$NO_AUDIT/.github" "$NO_AUDIT/.agents"
+cp "$REPO_ROOT/.agents/pr-review-policy.toml" "$NO_AUDIT/.agents/"
 cp "$GATE" "$NO_AUDIT/scripts/check-pr-body.sh"
 cp "$TEMPLATE" "$NO_AUDIT/.github/PULL_REQUEST_TEMPLATE.md"
 "$NO_AUDIT/scripts/check-pr-body.sh" "$TMP/good.md" "$HEAD_A" >/dev/null 2>&1
