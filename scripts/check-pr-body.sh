@@ -2,8 +2,8 @@
 # PR-body gate: a pull request body must be built from the repository's template and
 # head-bound — not the output of `gh pr create --fill`.
 #
-# Why this exists (issue #10461): `/ship-commits` used `gh pr create --fill`, which
-# builds the body from commit messages. A commit message cannot carry the two lines
+# Why this exists (issue #10461): `/ship-commits` opens its PR with `gh pr create --fill`,
+# which builds the body from commit messages. A commit message cannot carry the two lines
 # AI-CONTRIBUTOR §5-6 measures (`Gate A PASS head=<sha>`, `Final review-impl PASS
 # head=<sha>`), because the SHA is the commit that carries the message. It also cannot
 # carry the template's sections or the engine-implementer handoff block. The result was
@@ -20,8 +20,9 @@
 #
 # The addition is coverage: this gate requires EVERY `## ` section of the template, not
 # only the audit's five artifact headings, because "the body is the template" is what
-# the issue asks. It checks that sections exist, not that their text is written. It therefore refuses two shapes the audit tolerates: a missing
-# non-artifact section, and a duplicated one (a heading quoted inside a fence counts as a
+# the issue asks. It checks that sections exist, not that their text is written. It
+# therefore refuses two shapes the artifact audit (`artifact_profile`) tolerates: a
+# missing non-artifact section, and a duplicated one (a heading quoted inside a fence counts as a
 # heading to the audit's own parser too, so quote the template without its `## ` prefix).
 # It does NOT check the artifact content the audit checks — anchor count, `Method:` line.
 # Those are the audit's, and it runs on the opened PR. (The audit also surfaces the
@@ -33,8 +34,9 @@
 #   <body-file>  the file passed to `gh pr create --body-file`.
 #   <head-sha>   the PR's submitted head, 40 hex digits. When given, both head-bound
 #                lines must name exactly this commit; when omitted, they must still be
-#                present and name the same commit as each other (the pre-PR authoring
-#                case).
+#                present and name the same commit as each other. That mode binds the body
+#                to no commit, so it cannot tell a body that is stale for the branch
+#                from a current one: pass the head whenever it is known.
 #
 # Exit status:
 #   0  PASS              - every template section present and unique, the audit's
@@ -75,7 +77,7 @@ if [ $# -eq 2 ] && [ -z "$HEAD_SHA" ]; then
     exit 2
 fi
 
-if [ -n "$HEAD_SHA" ] && ! printf '%s' "$HEAD_SHA" | grep -qE '^[0-9a-fA-F]{40}$'; then
+if [ -n "$HEAD_SHA" ] && ! [[ "$HEAD_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
     printf '✗ the head argument must be 40 hex digits, got: %s\n' "$HEAD_SHA" >&2
     exit 2
 fi
@@ -104,7 +106,7 @@ try:
     body = open(body_path, encoding="utf-8", errors="replace").read()
     template = open(template_path, encoding="utf-8").read()
 except OSError as error:
-    print(f"✗ could not read the body file: {error}", file=sys.stderr)
+    print(f"✗ could not read the body or template file: {error}", file=sys.stderr)
     raise SystemExit(2)
 
 failures: list[str] = []

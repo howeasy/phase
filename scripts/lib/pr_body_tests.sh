@@ -120,6 +120,12 @@ expect_message "no-head run" "PR body PASS ("
 expect "a body bound to another head is refused" 1 "$TMP/good.md" "$HEAD_B"
 expect_message "wrong head" "Gate A names head $HEAD_A, but the submitted head is $HEAD_B"
 
+# Final review-impl alone naming another commit is refused: a regression comparing only
+# Gate A against the head would otherwise pass every row.
+sed "s|^Final review-impl PASS head=.*|Final review-impl PASS head=$HEAD_B|" "$TMP/good.md" > "$TMP/stale-review.md"
+expect "a stale Final review-impl beside a current Gate A is refused" 1 "$TMP/stale-review.md" "$HEAD_A"
+expect_message "stale review" "Final review-impl names head $HEAD_B, but the submitted head is $HEAD_A"
+
 # ---------------------------------------------------------------- row 4: boxes
 # The audit's box rule: each required label exactly once as `- [x] <label>` inside
 # `## Verification`, never as `- [ ] <label>`.
@@ -136,7 +142,7 @@ import sys
 
 sys.stdout.write(open(sys.argv[1], encoding="utf-8").read().replace("- [x]", "- [X]"))
 PY
-expect "an uppercase checked box is refused (the audit reads lowercase only)" 1 "$TMP/upper-box.md" "$HEAD_A"
+expect "an uppercase checked box is refused (the artifact audit reads lowercase only)" 1 "$TMP/upper-box.md" "$HEAD_A"
 expect_message "uppercase box" "missing checked verification box"
 
 python3 - "$TMP/good.md" > "$TMP/dup-box.md" <<'PY'
@@ -150,7 +156,7 @@ expect "a duplicated checked box is refused" 1 "$TMP/dup-box.md" "$HEAD_A"
 expect_message "duplicated box" "duplicated checked verification box"
 
 # A stray unchecked item that is NOT one of the audit's required labels is the author's
-# business: the audit passes it, so the gate must too.
+# business: the artifact audit (`artifact_profile`) passes it, so the gate must too.
 python3 - "$TMP/good.md" > "$TMP/stray-box.md" <<'PY'
 import sys
 
@@ -251,6 +257,9 @@ expect "a missing body file is an instrument failure" 2 "$TMP/absent.md" "$HEAD_
 "$GATE" "$TMP/good.md" "" >/dev/null 2>&1
 rc=$?
 if [ "$rc" -eq 2 ]; then ok "an explicitly empty head is an instrument failure"; else bad "empty head: expected exit 2, got $rc"; fi
+"$GATE" "$TMP/good.md" "$HEAD_A"$'\n'"junk" >/dev/null 2>&1
+rc=$?
+if [ "$rc" -eq 2 ]; then ok "a multi-line head is an instrument failure"; else bad "multi-line head: expected exit 2, got $rc"; fi
 "$GATE" "$TMP/good.md" "4f12def" >/dev/null 2>&1
 rc=$?
 if [ "$rc" -eq 2 ]; then ok "a short head is an instrument failure"; else bad "short head: expected exit 2, got $rc"; fi
