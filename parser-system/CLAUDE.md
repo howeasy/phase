@@ -6,14 +6,24 @@ This folder is the project root. The repository above it is upstream phase and i
 
 ## Where things live
 
-- This folder is on branch `claude/parser-system`, a docs-and-tools worktree of phase. It is never pushed upstream.
+- **Home (decided with the user, 2026-11-14):** `/storage/projects/phase-handoff/parser-system/` on the minto hosts,
+  synced by Syncthing to all four. Everything workers read or write is there. The minto hosts are the workers and the
+  storage; the PC is for conversation only.
+- **Ownership, so nothing is edited on both sides:** the chief of staff (this session) authors `wiki/`, `docs/`,
+  `CLAUDE.md`, `GLOSSARY.md`, `briefs/` and `tools/`, and pushes them to the home by tar over ssh without deleting. Workers
+  author only `results/<ticket>/`, `out/`, and their own ticket's `## Answer`/`## Progress` and the map's Decisions line.
+  After the migration the home is the source of truth for tickets and the map; the PC branch `claude/parser-system` is
+  a git history of docs, refreshed from the home at milestones.
+- **Workers:** one fresh headless Claude session per ticket, started on an idle host with `tools/ticket-worker.sh <NN>`
+  (tmux, Sonnet by default, logs in `phase-handoff/wrangle/logs/ps-<NN>.*`). Procedure: `briefs/WORKER-COMMON.md`.
+  The chief of staff briefs, reads reports and checks; it does not do the work.
 - Product changes are made in **separate per-phase worktrees on the fleet** (`/storage/projects/parser-m0/wt/<phase>`),
   each branched from current `phase-rs/phase` main. One phase, one worktree, one PR.
-- `docs/ROADMAP.md` plan and verification loop. `docs/adr/` decisions. `docs/agents/` skill configuration.
-  `tools/` scripts (baseline, fix-order, corpus checks). `phases/` per-phase charter entries as they are cut.
-  `.scratch/` local tickets.
-- Peer research assets currently being written to `E:\Howard\phase-workspace\wrangle\{corpus,m0}` move into this
-  project when those peers finish.
+- `docs/ROADMAP.md` plan and verification loop. `docs/adr/` decisions. `docs/agents/` skill configuration. `wiki/`
+  the chief of staff's dated memory (start at `wiki/index.md`). `tools/` scripts. `charters/` the wave-1 charter once
+  cut. `.scratch/` local tickets and the map. `results/` and `out/` worker outputs.
+- Peer research assets (Qwen peers) are still written to `E:\Howard\phase-workspace\wrangle\{corpus,m0}` on the PC and
+  are copied to the home when judged.
 
 ## Rules
 

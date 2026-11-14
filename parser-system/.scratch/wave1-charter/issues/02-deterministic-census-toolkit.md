@@ -8,8 +8,11 @@ Label: wayfinder:task
 
 ## Question
 
-Build, as plain scripts in `tools/` that run on any coverage file, with no model in the loop: the fix-order ceiling
-(greedy over gap handlers, generalised from `fix_order.py`); seam churn from git history; a seam-drift check that tells
-whether cited `file:line` ranges changed since a base commit; the Comprehensive Rules citations that the parser source
-already carries, grouped by file, with exact text from the rules file; and one shared clause-splitting and
-normalisation module for phrase inventories. Verify each against the baseline from the first ticket.
+Scope reduced 2026-11-14 with the user: wave 1 needs only two scripts, not the full toolkit. Verify, on the fresh
+baseline, the two scripts already written in `tools/`: `fix_order.py` (greedy fix-order ceiling over gap handlers;
+usage `python3 fix_order.py <coverage-data.json>`) and `churn.py` (commits touching given files in the last N days;
+usage `python3 churn.py <repo> <days> <file>...`). Run both against `out/coverage-data.json` and the hub clone, fix any
+defect, add a short usage test for each under `tools/tests/`, and record their output for the base commit in
+`results/02/`. The seam-drift check, rules-from-source extraction and the shared inventory module are not part of this
+ticket: they are made just in time for a phase (the drift check at each phase's start), or the Qwen corpus already
+covers them.
