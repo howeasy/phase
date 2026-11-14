@@ -1,0 +1,56 @@
+# Wave-1 charter for the parser-system programme
+
+Label: wayfinder:map
+
+## Destination
+
+A **reviewed charter for wave 1**: up to six phases from `docs/ROADMAP.md`, chosen by measured single-gap cards unlocked
+at fresh `main` (minimum 15 each; ties broken by calmer seam files), each cut to one unit with literal scope paths,
+dependencies and a deferral list, sequenced under a cap of two phase PRs open upstream at once, with a witness-per-shape
+evidence bar (at most ten changed parse shapes per phase), that has passed charter-mode review. The map ends there.
+Executing the phases is outside it.
+
+## Notes
+
+Domain: raising the number of supported cards in `phase-rs/phase` through system-level parser and engine changes.
+Read `GLOSSARY.md`, `CLAUDE.md` and `docs/ROADMAP.md` first.
+
+Skills to consult: `engine-planner` (charter mode), `review-engine-plan` (charter mode), `oracle-parser`,
+`engine-implementer` (the phase-fit gate), `card-test`.
+
+Settled while charting (the user's answers, 2026-11-14):
+
+- Success is total supported cards across all formats; per-format counts are context only.
+- Wave 1 is up to six phases. No design proposal to the maintainer is part of this map.
+- At most two phase PRs open upstream at once.
+- Selection rule: single-gap cards unlocked at fresh main (minimum 15), highest first; ties broken by fewer commits to
+  the seam files in the last 14 days.
+- Phases touching `resolve_pronoun_target` or `parse_type_phrase_folding` may be in wave 1 but are sequenced after the
+  user's open PRs 10636 and 10637.
+- Evidence bar per phase: a runtime witness per distinct changed parse shape plus the exact card list matching the
+  hosted receipt, at most ten changed shapes per phase.
+
+Standing preferences: builds and tests only on minto hosts (`/storage/projects/parser-m0`, one worktree per phase
+under `wt/`), never on the PC. Perishable work (pools, line numbers, file counts, cuts) is done just in time. Local Qwen
+peers do text and rules facts only; verify their output. Never push, comment on GitHub or edit a PR without the user's
+say-so. Tickets with the type `task` earn their place only by unblocking a decision.
+
+## Decisions so far
+
+<!-- one line per resolved ticket: gist and link -->
+
+## Not yet specified
+
+- The cut and charter entry for each of the six chosen phases: which files, units and dependencies. Graduates into
+  tickets once the six are chosen and the prototype cut has shown what a cut costs.
+- Running the review of the assembled charter, and how many rounds. Graduates once a charter draft exists.
+- What happens when `main` moves between the charter and a phase's branch point (how stale a cut may be before it is
+  redone). Graduates once the prototype cut shows how fast cuts drift.
+
+## Out of scope
+
+- Executing any phase (implementation, PRs, address-review rounds): they run through phase's own pipeline.
+- Charters for waves 2 and later, and anything needing the maintainer's agreement (nested sub-clause identity).
+- The cost-grammar, Alchemy and long-tail clause-head tracks.
+- A design proposal to the maintainer (ruled out by the user).
+- Weighting the ranking by format.
