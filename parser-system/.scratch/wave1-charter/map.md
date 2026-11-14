@@ -39,6 +39,9 @@ say-so. Tickets with the type `task` earn their place only by unblocking a decis
 
 <!-- one line per resolved ticket: gist and link -->
 
+- [How a phase's newly supported cards are attributed and receipted](issues/06-attributing-and-receipting-supported-cards.md): the hosted comment never lists newly supported cards; the local run is the receipt (base and head, pinned inputs); "corrected but unsupported" must be assembled; no tool separates overlapping phases.
+- [In-flight PRs that touch the same seams](issues/07-in-flight-prs-on-the-same-seams.md): R1 is not blocked by 10636/10637 (neither edits its functions); N7a/N7b must follow 10637 and 10477; N1 to N3 collide with three community PRs; R2/R6 overlap four engine PRs.
+
 ## Not yet specified
 
 - The cut and charter entry for each of the six chosen phases: which files, units and dependencies. Graduates into
