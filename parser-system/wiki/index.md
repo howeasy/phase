@@ -11,10 +11,12 @@ by the chief of staff only; workers report to `results/` and the chief ingests.
 - [Wave-1 charter is the destination](decisions/wave1-charter-destination.md): what the map ends at, and the settled answers.
 - [Charter format and independent phases](decisions/charter-format-and-phase-independence.md): layout, certification, cap of two, drift.
 - [Minto is the home and the workers](decisions/minto-is-home-and-workers.md): storage, ownership, how workers run, skills.
+- [The six phases of wave 1](decisions/wave1-six-phases.md): N1, R4, C5, N4, Q3, P3 as three file-disjoint pairs, and why not the literal rule.
 
 ## Facts (dated measurements)
 
 - [Fresh baseline of 2026-11-14](facts/baseline-2026-11-14.md)
+- [Candidate pools at the baseline](facts/pools-2026-11-14.md)
 - [In-flight PRs on the same seams, 2026-11-14](facts/in-flight-prs-2026-11-14.md)
 
 ## Experiments

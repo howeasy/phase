@@ -44,12 +44,14 @@ say-so. Tickets with the type `task` earn their place only by unblocking a decis
 - [How a phase's newly supported cards are attributed and receipted](issues/06-attributing-and-receipting-supported-cards.md): the hosted comment never lists newly supported cards; the local run is the receipt (base and head, pinned inputs); "corrected but unsupported" must be assembled; no tool separates overlapping phases.
 - [In-flight PRs that touch the same seams](issues/07-in-flight-prs-on-the-same-seams.md): R1 is not blocked by 10636/10637 (neither edits its functions); N7a/N7b must follow 10637 and 10477; N1 to N3 collide with three community PRs; R2/R6 overlap four engine PRs.
 - [Deterministic census toolkit (two scripts)](issues/02-deterministic-census-toolkit.md): `fix_order.py` and `churn.py` verified at base 2e83200477, one defect fixed in each (name-keyed collapse of 5 entries; silent git failure), usage tests in `tools/tests/`, outputs in `results/02/`.
-- [Charter and addenda templates](issues/10-charter-and-addenda-templates.md): `charters/_TEMPLATE.md` and `charters/_ADDENDA-TEMPLATE.md` written to ticket 09's format, with rules R1-R7 for mechanical review; not yet compared with upstream's charter-mode checklist.
+- [Pool for every roadmap entry](issues/04-pool-for-every-roadmap-entry.md): at base 2e83200477, 47 entries: 30 candidates (union 2,165 single-gap cards, entries overlap), 11 below 15, 6 no pool; precision by hand 4/8 to 8/8, R1 weakest; `tools/pools.py`, `results/04/pools.md`.
+- [Charter and addenda templates](issues/10-charter-and-addenda-templates.md): `charters/_TEMPLATE.md` and `charters/_ADDENDA-TEMPLATE.md` written to ticket 09's format, with rules R1-R8 (R8, the premise record, added by the chief after comparing with upstream's charter-mode checklist).
+- [Choose the six wave-1 phases](issues/05-choose-the-six-wave-1-phases.md): chosen by the user on 2026-11-14: N1, R4, C5, N4, Q3, P3, queued as three file-disjoint pairs (N1+C5, R4+Q3, N4+P3); R2, R3, N2, N6c, R1 and P1a left to later waves with reasons recorded; the first cut is N1.
 
 ## Not yet specified
 
-- The cut and charter entry for each of the six chosen phases: which files, units and dependencies. Graduates into
-  tickets once the six are chosen and the prototype cut has shown what a cut costs.
+- The cut and charter entry for the five phases after N1 (C5, R4, Q3, N4, P3): which files, units (C5 picks one verb)
+  and dependencies. Graduates into one ticket each once the prototype cut of N1 has shown what a cut costs.
 - Running the review of the assembled charter, and how many rounds. Graduates once a charter draft exists.
 
 ## Out of scope

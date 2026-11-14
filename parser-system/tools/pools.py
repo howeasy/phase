@@ -1,10 +1,11 @@
 """Candidate pool for every docs/ROADMAP.md entry, measured against one coverage baseline.
 
 Usage:
-  python3 pools.py <coverage-data.json> <misparses.toml> <repo> <outdir> [--days N]
+  python3 pools.py <coverage-data.json> <misparses.toml> <repo> <outdir> [--days N] [--precision precision.json]
 
   <misparses.toml>  crates/phase-ast/data/confirmed-misparses.toml from the baseline worktree
   <repo>            the hub clone of upstream phase (for seam churn; read-only git)
+  <precision.json>  optional hand-judged {entry: {first, final, false_hits}} shown beside the numbers
   <outdir>          receives pools.json (card lists per entry) and pools.md (one table)
 
 A *gap clause* is the text of one gap of an unsupported card: the gap's `source_text` (the "[warning:...] Name - "
@@ -92,76 +93,56 @@ A1_RE = (r'perpetually (gets?|becomes?|gains?|has)\b.*\b(and|,)\s+(gains?|gets?|
 
 # name: dict(h=handler regex or None, p=clause regex, x=exclusion regex or None, v=verb regex or None)
 SELECTORS = {
-    'R1': dict(h=CHAIN, p=r'(^|[.,;:] |\bthen |\band )(it|they|that (creature|card|permanent|artifact|land))\b'),
-    'R2': dict(h=CHAIN, p=r'\b(search|look at the top|reveal|exile|return|put|dig|cast|discard|sacrifice)\b.*'
-                          r'\b(it|that (card|creature|permanent|land|spell)|them|those cards?)\b'),
-    'R3': dict(h=None, p=r"\b(that|its|the exiled|the sacrificed|the discarded|the revealed|the chosen|their)\b"
-                         r"[^.]{0,30}\b(mana value|mana cost|power|toughness)\b|\bthat much\b|\bthat many\b"),
+    'R1': dict(h=CHAIN, p=r"\b(this (creature|permanent|artifact|enchantment|land|vehicle|equipment|aura)|~)\b[^.]*[,.] (then )?it\b|^(then )?it\b"),
+    'R2': dict(h=CHAIN, p=r"\b(search|look at the top|reveal|exile|return|put|dig|cast|discard|sacrifice)\b.*\b(it|that (card|creature|permanent|land|spell))\b", x=r"\b(on|with|to|from) it\b|from among|\bit deals\b"),
+    'R3': dict(h=None, p=r"\b(that|its|the exiled|the sacrificed|the discarded|the revealed|the chosen|their)\b[^.]{0,30}\b(mana value|power|toughness)\b|\bthat much\b|\bthat many\b"),
     'R4': dict(h=PLAYER, p=r"\b(that player'?s?|defending player'?s?|their owners?'?s?|its owner'?s?|"
                            r"owners'|each player'?s)\b"),
     'R5': dict(h=None, p=r'\battach(ed)? (those|them|all|each of those)\b|\bthose equipment\b|\bthose auras\b'),
     'R6': dict(h=COND, p=r"\bif (it|that (card|creature|permanent)|the (chosen|revealed)|you chose)\b"
                          r"[^.]*\b(chosen|choose|chose|picked)\b|\bif (a|the) (chosen|choice)\b"),
-    'N1': dict(h=NP, p=r"\bnot named\b|\bother than\b|\banother\b|\bnon-?[a-z]+\b|you don't control|"
-                       r"\byour opponents? control|\bexcept\b"),
-    'N2': dict(h=NP, p=r"\bfrom (a|an|your|their|target|each|that|its owner's)? ?(opponent'?s? )?graveyards?\b|"
-                       r"\bfrom among\b|\bput there this turn\b|\bfrom a [a-z]+ source\b|"
-                       r"\bin an? (opponent'?s? )?graveyard\b"),
+    'N1': dict(h=NP, p=r"\bnot named\b|\bother than\b|\banother (target |creature|permanent|player|artifact|land|card)|\bnon-?[a-z]+ (creature|permanent|card|spell|land|token)s?\b|(you|opponents?|they|an opponent) (don't|doesn't|do not) control|\bnonland (permanent|card)\b", x=r"card name|flip"),
+    'N2': dict(h=NP, p=r"\b(cards?|permanents?|creatures?) from (a|an|your|their|target|each|that|its owner's)? ?(opponent'?s? )?graveyards?\b|\bfrom among\b|\bput there this turn\b|\bfrom a [a-z]+ source\b|\bin an? (opponent'?s? )?graveyard\b"),
     'N3': dict(h=NP, p=r"\band/or\b|\b(artifact|creature|enchantment|land|planeswalker|instant|sorcery), "
                        r"(artifact|creature|enchantment|land|planeswalker|instant|sorcery|or)\b|"
                        r"\bactivated or triggered\b|\b(artifact|creature|enchantment|land) or "
                        r"(artifact|creature|enchantment|land|planeswalker)\b"),
-    'N4': dict(h=NP, p=r"\bwith (a |an |no |one or more )?([a-z+/0-9-]+ )?(counters?)\b|"
-                       r"\bwith the (same|chosen)\b|\bwith (power|toughness|mana value|total)\b|"
-                       r"\bwith (flying|reach|haste|toxic|trample|deathtouch|lifelink|menace|vigilance)\b|"
-                       r"\bwith (the )?(a )?name\b|\bwith an? (activated|triggered)? ?ability\b"),
+    'N4': dict(h=NP, p=r"\bwith (a |an |no |one or more )?([a-z+/0-9-]+ )?(counters?)\b|\bwith the (same|chosen)\b|\bwith (power|toughness|mana value|total)\b|\bwith (flying|reach|haste|toxic|trample|deathtouch|lifelink|menace|vigilance)\b|\bwith (the )?(a )?name\b|\bwith an? (activated|triggered)? ?ability\b", x=r"\bcreates? (an?|one|two|three|x) "),
     'N5': dict(h=NP, p=r"\bthat (shares?|isn'?t|aren'?t|has|have|doesn'?t|didn'?t|wasn'?t|was|were|is|are) "
                        r"|\bwho has the initiative\b|\bwho (controls|has|owns)\b"),
-    'N6a': dict(h=r'Misparse:trigger_wrong|Effect:unrecognized_clause_head|Trigger:', p=r"^(when|whenever|at) .*"
-               r"(blocked by|becomes? |attacks|deals|dies|enters|leaves|cast|put into)\b.*(and/or|\bor\b|\bnon|other|another)"),
-    'N6b': dict(h=None, p=r"\bprevent\b.*\bdamage\b.*\b(that would be )?dealt to\b|\bdamage that would be dealt to\b|"
-                          r"\bdamage dealt to (creatures|each|all|target)\b"),
-    'N6c': dict(h=r'Effect:static_structure|Misparse:(dropped_qualifier|target_wrong|wrong_object)',
-                p=r"\b[a-z]+s? you control (get|gets|have|has|can't|cost|enter)|\bspells (you|your opponents?) cast\b|"
-                  r"\b(spells|abilities) (of|from) |\bcost \{?[0-9x]\}? (less|more)\b"),
+    'N6a': dict(h=r"Misparse:trigger_wrong|Effect:unrecognized_clause_head|Trigger:", p=r"^(when|whenever) .*(blocked by|(a|an|one or more) [a-z ,/-]+ (creature|spell|source|permanent)s? (an opponent |you )?(controls?|casts?)|and/or)", x=r"\benters or\b"),
+    'N6b': dict(h=None, p=r"\bprevent\b[^.]*\bdamage\b[^.]*\b(dealt to|to) (creatures|each|all|other|permanents|players|you and|up to|target (creature|player|permanent)|any target)"),
+    'N6c': dict(h=r"Effect:static_structure|Misparse:(dropped_qualifier|target_wrong|wrong_object)", p=r"\b[a-z]+s? you control (get|gets|have|has|can't|cost|enter)|\bspells (you|your opponents?) cast\b|\b(spells|abilities) (of|from) |\bcost \{?[0-9x]\}? (less|more)\b", x=r"^(whenever|when|at the beginning)\b"),
     'N6d': dict(h=None, p=r"\b(choose|name) an? (nonland|noncreature|creature|artifact|land|instant|sorcery|"
                           r"[a-z]+) card name\b|\bnonland card name\b|\bname a (nonland|noncreature|creature) card\b"),
     'C1': dict(h=r'Misparse:missing_effect|Effect:static_structure|Misparse:extra_effect',
                p=r"\band (can't|can only|can block|can attack|can't be|has|have|gains?|gets?) |\band (it|they|that "
                  r"creature) (can|gains?|has)\b"),
-    'C2': dict(h=None, p=r"\bblocks? (target|that|another|up to)\b|\bmust block\b|\bforce[sd]? .*\bblock\b|"
-                         r"\bcan't block (target|it|that)\b"),
-    'C4a': dict(h=r'Effect:unparsed_verb_arguments', v=r'^choose$', p=r'.'),
+    'C2': dict(h=None, p=r"\b(creature|creatures) blocks? (target|that|another|up to)\b|\bmust block\b|\bcan't block (target|it|that)\b", x=r"able to block"),
+    'C4a': dict(h=r"Effect:unparsed_verb_arguments", v=r"^choose$", p=r".", x=r"choose (a )?mode|choose which|choose .* at random"),
     'C4b': dict(h=None, p=r"\bchoose an? (color|creature type|card type|basic land type|type|land type)\b.*"
                           r"\b(of|among|from) (a|an|the|that|each|target)?\s?(permanent|creature|card|spell)"),
-    'C5': dict(h=r'Effect:unparsed_verb_arguments', v=r'^(create|reveal|put|spend|draw)$', p=r'.'),
-    'C6a': dict(h=r'Effect:unrecognized_clause_head', p=r"^(a|an|each|all|the|target|up to|another|your|enchanted|"
-                                                        r"equipped|creatures?|other|those|they|it|you|an opponent|that|"
-                                                        r"players?|opponents?)\b"),
+    'C5': dict(h=r"Effect:unparsed_verb_arguments", v=r"^(create|reveal|put|spend|draw)$", p=r"^([^:]*: )?(you (may )?|then )?(create|reveal|put|spend|draw)\b"),
+    'C6a': dict(h=r"Effect:unrecognized_clause_head", p=r"^(the|a|an|that|those|each|all|another|your|it|they) [a-z' ]{0,30}\b(perpetually |also |then |each |now )?(gains?|gets?|has|have|loses?|becomes?|can|can't|deals?|enters?|targets?|is|are|attacks?)\b"),
     'C7': dict(h=None, p=r"\brepeat this process\b|\buntil you reveal\b|\breveal cards from the top\b.*\buntil\b|"
                          r"\byou may repeat\b|\buntil (you|a player|an opponent)\b.*\b(reveal|exile|mill|put)"),
     'P1a': dict(h=COND, p=r"^(if|as long as|unless|then if)\b|\b(if|as long as) (you|an opponent|a player|it|that|"
                           r"there|your|this|a|an|no|each|the)\b", x=r"^(when|whenever|at the beginning)\b"),
-    'P1b': dict(h=COND, p=r"^(when|whenever|at the beginning)\b.*\b(if|unless|as long as)\b"),
+    'P1b': dict(h=COND, p=r"^(when|whenever|at) [^,]+, (if|unless|as long as)\b"),
     'P1c': dict(h=COND, p=r"\b(can't|cannot|may only|only if|activate only|cast .* only)\b.*"
                           r"\b(if|unless|as long as|only)\b|\bactivate (this ability )?only\b"),
-    'P2': dict(h=COND + r'|Effect:static_structure', p=r"\b(can't|cannot)\b.*\b(if|unless|as long as) (you control|"
-                                                     r"a |an |there is|an opponent controls)|\bactivate (this ability )?only "
-                                                     r"(if|as)\b|\bcast (this spell|spells)? ?.*\bonly (if|during)\b"),
+    'P2': dict(h=COND + r"|Effect:static_structure", p=r"\bactivate (this ability )?only (if|during .* and only if) .*\b(you|a player|an opponent|~|it|enchanted) (control|controls|own|owns|is|was blocked by|blocked by|has)\b", x=r"only as an"),
     'P3': dict(h=COND, p=r"\bif (it'?s|it is|it was|that (card|creature|permanent|spell)( is| was| has| had)?|"
                          r"a card .* this way|the (exiled|revealed|chosen) card)\b|\bhas the chosen name\b"),
     'P4': dict(h=r'Effect:Unsupported unless clause|Effect:unless_payment|' + COND, p=r"\bunless\b"),
     'P5': dict(h=COND, p=r"\bif (a|an|any|one or more|you|an opponent|a player|no|your opponents?|each)\b.*"
                          r"\b(cast|lost|gained|drew|attacked|died|dealt|sacrificed|put into|activated|played)\b.*"
                          r"\b(last turn|this turn|during (each|your|their|a|that) turn)\b"),
-    'Q1': dict(h=None, p=r"\bfor every (\w+ )?(\d+|two|three|four|five|six|seven|ten|x)\b|\bhalf\b.*\brounded\b|"
-                         r"\btwice\b|\bplus an additional\b|\bdoubled?\b|\bhalf (of )?(your|their|that|the)\b"),
-    'Q2a': dict(h=None, p=r"\bfor each (creature|permanent|player|object|target) (it|this spell|that ability|~) "
-                          r"targets\b|\bnumber of targets\b|\bfor each target\b"),
+    'Q1': dict(h=None, p=r"\bfor every (\w+ )?(\d+|two|three|four|five|six|seven|ten|x)\b|\bhalf\b.*\brounded\b|\btwice\b|\bplus an additional\b|\bdoubled?\b(?! team| strike|-faced)|\bhalf (of )?(your|their|that|the)\b", x=r"double team|double-faced"),
+    'Q2a': dict(h=None, p=r"\bfor each (creature|permanent|player|object|target) (it|this spell|that ability|~) targets\b|\bfor each target\b"),
     'Q2b': dict(h=None, p=r"\bfor each additional\b|\bfor each time (it|this spell|~|that spell) was (kicked|cast)\b|"
                           r"\badditional \{.*\} (you|was|were) paid\b|\bkicked (twice|X times)\b|\bfor each kick"),
-    'Q2c': dict(h=None, p=r"\bx can't be (greater|more)\b|\bmaximum x\b|\bx (is|can be) (no )?(more|greater)\b|"
-                          r"\bx can't exceed\b|\bchoose a number (between|from)\b"),
+    'Q2c': dict(h=None, p=r"\bx can't be (greater|more)\b|\bmaximum x\b|\bx (is|can be) (no )?(more|greater)\b|\bx can't exceed\b"),
     'Q3': dict(h=r'Effect:where_x_binding|Effect:unparsed_quantity|Misparse:wrong_count', p=r"\bwhere x is\b|\bx is (equal to|the)\b"),
     'X1a': dict(h=None, p=r"\bif that spell would be put into\b|\bif (the|that) (spell|card) would (be put|go)\b.*"
                           r"\binstead\b|\bcast\b.*\bwould be put into (a|your|its owner's) graveyard\b"),
@@ -173,10 +154,9 @@ SELECTORS = {
     'X3': dict(h=r'Effect:(prevent_damage_recipient_target_role|prevention_source_scope|prevent_damage_dealt_by_target|'
                  r'bidirectional_prevent_declared_target|blocked_attacker_damage_source)',
                p=r'.'),
-    'X4': dict(h=r'Effect:instead_condition|Swallow:Replacement_Instead|Misparse:extra_effect|Misparse:missing_effect',
-               p=r",? instead\b|\binstead,? "),
+    'X4': dict(h=r"Effect:instead_condition|Swallow:Replacement_Instead|Misparse:extra_effect|Misparse:missing_effect", p=r",? instead\b|\binstead,? ", x=r"\bwould\b|\binstead of\b"),
     'A1': dict(h=r'Effect:unbound_subject|Effect:perpetual_modify_pt|Misparse:|Swallow:', p=A1_RE),
-    'A2': dict(h=None, p=r'\bperpetual', x=A1_RE),
+    'A2': dict(h=r"Effect:unbound_subject|Effect:unparsed_verb_arguments|Misparse:wrong_object|Misparse:target_wrong|Effect:unrecognized_clause_head|Effect:perpetual", p=r"^(it|that card|those|the duplicate|they|them|that creature|the copy|those creatures|each of them)\b.*\bperpetual|\bperpetually\b.*\b(it|them)\b", x=A1_RE),
 }
 
 SWALLOW_PREFIX = re.compile(r'^\[warning:[^\]]*\]\s*\S+\s*—\s*')
@@ -253,7 +233,8 @@ def measure(cards, name):
     return matched, single, wordings
 
 
-def main(cov, toml_path, repo, outdir, days=14):
+def main(cov, toml_path, repo, outdir, days=14, precision=None):
+    prec = json.load(open(precision)) if precision else {}
     cards = load(cov, toml_path)
     base = os.popen(f'git -C {repo} rev-parse HEAD').read().strip()
     base_file = os.path.join(os.path.dirname(os.path.abspath(cov)), 'BASE_SHA.txt')
@@ -261,24 +242,31 @@ def main(cov, toml_path, repo, outdir, days=14):
         base = open(base_file).read().split()[0]
     entries = list(SEAMS) + [k for k in NO_POOL if k not in SEAMS]
     res, rows = {}, []
-    for name in sorted(entries, key=lambda n: (n[0], int(re.sub(r'\D', '', n) or 0), n)):
+    for name in sorted(entries, key=lambda n: ('MRNCPQXA'.index(n[0]), int(re.sub(r'\D', '', n) or 0), n)):
         if name in NO_POOL:
             res[name] = dict(status='no pool', note=NO_POOL[name])
-            rows.append((name, 'no pool', '-', '-', '-', '-', NO_POOL[name]))
+            rows.append((name, 'no pool', '-', '-', '-', '-', '-', '-', NO_POOL[name], '-'))
             continue
         matched, single, wordings = measure(cards, name)
         ch = churn(repo, days, SEAMS[name])
         status = 'below threshold' if len(single) < THRESHOLD else 'candidate'
         res[name] = dict(status=status, matched=len(matched), single_gap=len(single), distinct_wordings=len(wordings),
                          top_wordings=wordings.most_common(5), churn_14d=ch, seams=SEAMS[name],
-                         matched_cards=sorted(matched), single_gap_cards=sorted(s['card'] for s in single),
-                         single_gap_clauses=single)
-        rows.append((name, status, len(matched), len(single), len(wordings), ch, ', '.join(SEAMS[name])))
+                         matched_cards=sorted(matched), single_gap_cards=sorted(s['card'] for s in single))
+        p = prec.get(name, {})
+        res[name]['precision'] = p
+        rows.append((name, status, len(matched), len(single), len(wordings), ch, p.get('first', 'n/a'),
+                     p.get('final', 'n/a'), p.get('false_hits', ''), ', '.join(SEAMS[name])))
     json.dump(dict(base=base, days=days, entries=res), open(os.path.join(outdir, 'pools.json'), 'w'), indent=1,
               ensure_ascii=False)
     with open(os.path.join(outdir, 'pools.md'), 'w') as f:
         f.write(f'Base commit {base}; churn window {days} days.\n\n')
-        f.write('| Entry | Status | Matched | Single-gap | Distinct wordings | Churn | Seams (crates/) |\n|---|---|---|---|---|---|---|\n')
+        f.write('Matched = unsupported cards with any gap clause the selector accepts; single-gap = matched cards with '
+                'exactly one gap. Candidate pools, not forecasts: pools overlap, and precision is by hand (8 clauses '
+                'spread across the sorted single-gap pool, or all if fewer) for class membership only, not for '
+                'whether fixing the class supports the card. Churn = distinct commits in the window touching any of '
+                'the entry\'s seam files. Below threshold = fewer than 15 single-gap cards.\n\n')
+        f.write('| Entry | Status | Matched | Single-gap | Distinct wordings | Churn 14d | Precision first selector | Precision final | False hits / note | Seams (crates/) |\n|---|---|---|---|---|---|---|---|---|---|\n')
         for r in rows:
             f.write('| ' + ' | '.join(str(x) for x in r) + ' |\n')
     return res
@@ -291,4 +279,9 @@ if __name__ == '__main__':
         i = a.index('--days')
         d = int(a[i + 1])
         del a[i:i + 2]
-    main(a[0], a[1], a[2], a[3], d)
+    pr = None
+    if '--precision' in a:
+        i = a.index('--precision')
+        pr = a[i + 1]
+        del a[i:i + 2]
+    main(a[0], a[1], a[2], a[3], d, pr)
