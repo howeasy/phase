@@ -18,3 +18,14 @@ Skills: on 2026-11-14 the hosts had none of the PC's Matt Pocock skills and no n
 `claude -p` needs them. Four (`research`, `grilling`, `domain-modeling`, `prototype`, from `mattpocock/skills@d1478fcb`,
 v1.3.2) were put in the project folder's `.claude/skills/`; a headless session started there listed them (checked on
 minto-1). See the memory note `minto-workers-need-skills`.
+
+First results, 2026-11-14: workers for tickets 02 and 10 both exited 0 within about a minute of starting and wrote
+reports (`results/02/REPORT.md`, `results/10/REPORT.md`). The chief checked them: the ticket 02 scripts' tests pass and
+the fixed `fix_order.py` gives 6,937 unsupported cards on `out/coverage-data.json`; the ticket 10 worker could not compare
+its templates with upstream because the hub clone existed only on minto-1, and the chief found one gap against the
+charter-mode checklist (no premise record per phase), fixed in `charters/_TEMPLATE.md` rule R8. Fleet workers do not
+notify the chief when they finish; the chief learned this by looking, and arms a one-shot background watcher on each
+worker's `wrangle/logs/ps-<NN>.done` file.
+
+Upstream reference: `/storage/projects/parser-m0` is not synced. On 2026-11-14 `tools/ensure-hub.sh` created a hub clone of
+phase-rs/phase and a detached worktree `wt/baseline` at `2e83200477` on minto-2, -3 and -4 (minto-1 already had them).

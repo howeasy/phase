@@ -2,7 +2,7 @@
 
 Type: task
 Mode: AFK
-Status: open
+Status: claimed
 Blocked by: 02
 Label: wayfinder:task
 

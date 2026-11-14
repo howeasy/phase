@@ -1,0 +1,27 @@
+unsupported cards with gap info: 6937
+  + 584 cum   584  Misparse:dropped_qualifier
+  + 533 cum  1117  Effect:unrecognized_clause_head
+  + 542 cum  1659  Effect:unparsed_verb_arguments
+  + 497 cum  2156  Misparse:missing_effect
+  + 476 cum  2632  Misparse:wrong_object
+  + 292 cum  2924  Effect:unknown
+  + 254 cum  3178  Misparse:target_wrong
+  + 230 cum  3408  Effect:unparsed_quantity
+  + 218 cum  3626  Effect:unparsed_condition
+  + 204 cum  3830  Misparse:wrong_count
+  + 198 cum  4028  Misparse:wrong_player
+  + 196 cum  4224  Misparse:condition_wrong
+  + 196 cum  4420  Effect:static_structure
+  + 166 cum  4586  Swallow:Condition_If
+  + 151 cum  4737  Effect:unbound_subject
+  + 136 cum  4873  Misparse:wrong_duration
+  + 135 cum  5008  Swallow:DynamicQty
+  + 116 cum  5124  Misparse:wrong_zone
+  + 116 cum  5240  Misparse:cost_wrong
+  + 106 cum  5346  Effect:effect_structure
+  +  97 cum  5443  Misparse:trigger_wrong
+  +  71 cum  5514  Misparse:extra_effect
+  +  55 cum  5569  Effect:where_x_binding
+  +  52 cum  5621  Effect:unparsed_replacement
+  +  51 cum  5672  ParseWarning:target-fallback
+handler classes needed to flip half of the unsupported cards: 9

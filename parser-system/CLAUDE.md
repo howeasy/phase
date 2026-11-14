@@ -11,7 +11,9 @@ This folder is the project root. The repository above it is upstream phase and i
   storage; the PC is for conversation only.
 - **Ownership, so nothing is edited on both sides:** the chief of staff (this session) authors `wiki/`, `docs/`,
   `CLAUDE.md`, `GLOSSARY.md`, `briefs/` and `tools/`, and pushes them to the home by tar over ssh without deleting. Workers
-  author only `results/<ticket>/`, `out/`, and their own ticket's `## Answer`/`## Progress` and the map's Decisions line.
+  author only `results/<ticket>/`, `out/`, and their own ticket's `## Answer`/`## Progress`. The map (`map.md`) is
+  chief-owned: a worker's Decisions line goes in `results/<ticket>/map-line.md` and the chief merges it (two workers on
+  different hosts editing one synced file made Syncthing conflicts on 2026-11-14; `tools/merge_map_conflict.py` repairs one).
   After the migration the home is the source of truth for tickets and the map; the PC branch `claude/parser-system` is
   a git history of docs, refreshed from the home at milestones.
 - **Workers:** one fresh headless Claude session per ticket, started on an idle host with `tools/ticket-worker.sh <NN>`

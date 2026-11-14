@@ -8,9 +8,11 @@ import sys
 
 
 def commits(repo, days, paths):
-    out = subprocess.run(['git', '-C', repo, 'log', f'--since={days} days ago', '--format=%H', '--', *paths],
-                         capture_output=True, text=True).stdout.split()
-    return set(out)
+    r = subprocess.run(['git', '-C', repo, 'log', f'--since={days} days ago', '--format=%H', '--', *paths],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit(f'git log failed: {r.stderr.strip()}')
+    return set(r.stdout.split())
 
 
 def main(repo, days, files):

@@ -16,3 +16,10 @@ Recorded so the next session does not repeat them. Each is dated; the fix is the
   synced home, tested with a headless session.
 - Three of Claude's own tool calls writing the wiki were interrupted by the user mid-turn; the wiki was written afterwards
   once the skills question was settled.
+- Two workers on different hosts both appended a line to the synced `map.md` within seconds; Syncthing kept one version
+  and wrote two `map.sync-conflict-*` copies, and the ticket 10 line was missing from `map.md`. Repaired with
+  `tools/merge_map_conflict.py`. Fix: the map is chief-owned; workers write `results/<NN>/map-line.md`.
+- The ticket 10 worker ran on minto-4, where `/storage/projects/parser-m0` did not exist, so it could not read upstream.
+  Fix: `tools/ensure-hub.sh` on every host, and a line in the worker procedure.
+- Fleet tmux workers do not notify the chief when they finish; the chief found two finished workers only by looking.
+  Fix: a one-shot background watcher on each worker's `.done` file.

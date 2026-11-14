@@ -13,13 +13,15 @@ import sys
 
 def main(path, top_n=25):
     cards = json.load(open(path, encoding='utf-8'))['cards']
+    # Keyed by list index, not card_name: distinct entries can share a name (3 names, 5 entries at 2e83200477) and
+    # keying by name silently drops them from the count.
     need = {}
-    for c in cards:
+    for i, c in enumerate(cards):
         if c['supported']:
             continue
-        hs = frozenset(g['handler'] for g in c['gap_details'])
+        hs = frozenset(g['handler'] for g in c.get('gap_details', []))
         if hs:
-            need[c['card_name']] = hs
+            need[i] = hs
     fixed, flipped, order = set(), set(), []
     while True:
         cand = collections.Counter()
