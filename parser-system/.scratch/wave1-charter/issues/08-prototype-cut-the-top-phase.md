@@ -3,7 +3,7 @@
 Type: prototype
 Mode: HITL
 Status: open
-Blocked by: 05
+Blocked by: 05, 10
 Label: wayfinder:prototype
 
 ## Question

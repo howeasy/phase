@@ -36,6 +36,14 @@ _Avoid_: Batch, milestone, release
 The reviewed statement of a wave's phases: goal, scope as literal file paths, architecture decisions, dependencies and what each phase leaves to a later one.
 _Avoid_: Plan, spec, roadmap
 
+**Addendum**:
+One line in a phase's addenda file recording drift that leaves every charter decision standing. It names the decision it touches and what drifted.
+_Avoid_: Amendment, charter edit
+
+**Re-charter**:
+Re-running the charter and its review over the phases not yet accepted, because drift broke a decision the rest of the design rests on. Accepted phases are never reworked in place.
+_Avoid_: Replan, restart
+
 **Roadmap**:
 The agreed ordered list of system-level changes with their seams. It is research, not a charter: no phase in it is certified until it has been cut and reviewed.
 _Avoid_: Plan, charter

@@ -39,6 +39,7 @@ say-so. Tickets with the type `task` earn their place only by unblocking a decis
 
 <!-- one line per resolved ticket: gist and link -->
 
+- [Charter format, review loop and sequencing under the cap of two](issues/09-charter-format-and-review-loop.md): one charter file plus an addenda file per phase; Sol certifies (only corrections left, three rounds at most); queue with a window of two and a file-disjoint rule; upstream's addenda and re-charter rules plus a drift check at each phase start. Each phase runs as an ordinary single-phase run, not an upstream chartered run.
 - [How a phase's newly supported cards are attributed and receipted](issues/06-attributing-and-receipting-supported-cards.md): the hosted comment never lists newly supported cards; the local run is the receipt (base and head, pinned inputs); "corrected but unsupported" must be assembled; no tool separates overlapping phases.
 - [In-flight PRs that touch the same seams](issues/07-in-flight-prs-on-the-same-seams.md): R1 is not blocked by 10636/10637 (neither edits its functions); N7a/N7b must follow 10637 and 10477; N1 to N3 collide with three community PRs; R2/R6 overlap four engine PRs.
 
@@ -47,8 +48,6 @@ say-so. Tickets with the type `task` earn their place only by unblocking a decis
 - The cut and charter entry for each of the six chosen phases: which files, units and dependencies. Graduates into
   tickets once the six are chosen and the prototype cut has shown what a cut costs.
 - Running the review of the assembled charter, and how many rounds. Graduates once a charter draft exists.
-- What happens when `main` moves between the charter and a phase's branch point (how stale a cut may be before it is
-  redone). Graduates once the prototype cut shows how fast cuts drift.
 
 ## Out of scope
 
