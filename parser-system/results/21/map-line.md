@@ -1,0 +1,1 @@
+- [Reality check of the N2 pool](issues/21-reality-check-pool-n2.md): at base 2e83200477 of 118 single-gap cards 25 are real zone/source qualifier gaps, 35 already parsed, 28 belong to C4a/P/C5, 30 other (16 are per-type pick counts, not zone); largest unit 6 (put-there-this-turn, exiled-with), so N2 clears 15 only as a five-kind mix; heuristic, no parser run.

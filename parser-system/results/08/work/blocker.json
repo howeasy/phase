@@ -1,0 +1,1840 @@
+[
+ {
+  "card": "Aura Graft",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "another permanent it",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Mindlink Mech",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonlegendary creature that",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Uldaros Theorix",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "nonland card of",
+    1
+   ]
+  ],
+  "min_supported": 1
+ },
+ {
+  "card": "Coils of the Medusa",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "non-wall creatures blocking",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Venser's Diffusion",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonland permanent or",
+    1
+   ]
+  ],
+  "min_supported": 1
+ },
+ {
+  "card": "Don Andres, the Renegade",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "noncreature spell you",
+    4
+   ]
+  ],
+  "min_supported": 4
+ },
+ {
+  "card": "Wormhole Warp",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "nonland card",
+    301
+   ]
+  ],
+  "min_supported": 301
+ },
+ {
+  "card": "Crown of the Ages",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "another creature",
+    601
+   ]
+  ],
+  "min_supported": 601
+ },
+ {
+  "card": "Unnatural Selection",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "other than wall",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Lonis, Cryptozoologist",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonland permanent card",
+    29
+   ]
+  ],
+  "min_supported": 29
+ },
+ {
+  "card": "Mistform Mutant",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "other than wall",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Zzzyxas's Abyss",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonland permanents with",
+    3
+   ],
+   [
+    "nonland permanents",
+    87
+   ]
+  ],
+  "min_supported": 3
+ },
+ {
+  "card": "Legerdemain",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "another target permanent",
+    27
+   ]
+  ],
+  "min_supported": 27
+ },
+ {
+  "card": "Strength of the Tajuru",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "another target creature",
+    232
+   ]
+  ],
+  "min_supported": 232
+ },
+ {
+  "card": "Cytoshape",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "nonlegendary creature on",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Pie-roclasm",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "non-clown creature",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "The Grand Evolution",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "target creature you don't control",
+    102
+   ]
+  ],
+  "min_supported": 102
+ },
+ {
+  "card": "Fortune Teller's Talent",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "other than your hand",
+    21
+   ]
+  ],
+  "min_supported": 21
+ },
+ {
+  "card": "Hunter's Ambush",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nongreen creatures this",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Lexivore",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "other than this creature",
+    20
+   ]
+  ],
+  "min_supported": 20
+ },
+ {
+  "card": "Wall of Caltrops",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "non-wall creatures are",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Tilonalli's Skinshifter",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "another target nonlegendary",
+    1
+   ]
+  ],
+  "min_supported": 1
+ },
+ {
+  "card": "Sanar, Innovative First-Year",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonland cards",
+    26
+   ]
+  ],
+  "min_supported": 26
+ },
+ {
+  "card": "Gaea's Revenge",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "nongreen spells or",
+    0
+   ],
+   [
+    "nongreen sources",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Adarkar Valkyrie",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "other than this creature",
+    20
+   ]
+  ],
+  "min_supported": 20
+ },
+ {
+  "card": "The Doctor's Childhood Barn",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonland permanent that",
+    12
+   ]
+  ],
+  "min_supported": 12
+ },
+ {
+  "card": "Moonmist",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "other than werewolves and",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Standardize",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "other than wall",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Phyrexian Harvester",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "nonland cards",
+    26
+   ]
+  ],
+  "min_supported": 26
+ },
+ {
+  "card": "O-Kagachi, Vengeful Kami",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "nonland permanent that",
+    12
+   ]
+  ],
+  "min_supported": 12
+ },
+ {
+  "card": "Omega, Heartless Evolution",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonland permanent that",
+    12
+   ]
+  ],
+  "min_supported": 12
+ },
+ {
+  "card": "Last Rites",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonland card from",
+    74
+   ]
+  ],
+  "min_supported": 74
+ },
+ {
+  "card": "Armor of Thorns",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "nonblack creature",
+    77
+   ]
+  ],
+  "min_supported": 77
+ },
+ {
+  "card": "Venarian Glimmer",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "nonland card with",
+    37
+   ]
+  ],
+  "min_supported": 37
+ },
+ {
+  "card": "Distended Mindbender",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "nonland card with",
+    37
+   ]
+  ],
+  "min_supported": 37
+ },
+ {
+  "card": "Haunting Echoes",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "other than basic land",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Ludevic, Necro-Alchemist",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "other than you lost",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Dromoka's Command",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "target creature you don't control",
+    102
+   ]
+  ],
+  "min_supported": 102
+ },
+ {
+  "card": "Baaallerina",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "another target creature",
+    232
+   ]
+  ],
+  "min_supported": 232
+ },
+ {
+  "card": "Surgical Extraction",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "other than a basic",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Tolsimir, Friend to Wolves",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "target creature you don't control",
+    102
+   ]
+  ],
+  "min_supported": 102
+ },
+ {
+  "card": "Bioshift",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "another target creature",
+    232
+   ]
+  ],
+  "min_supported": 232
+ },
+ {
+  "card": "Ordinary Pony",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "non-horse creature you",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Ravager Wurm",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "target creature you don't control",
+    102
+   ]
+  ],
+  "min_supported": 102
+ },
+ {
+  "card": "Tunnel Ignus",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "another land enter",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Weathered Runestone",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "nonland permanent cards",
+    7
+   ]
+  ],
+  "min_supported": 7
+ },
+ {
+  "card": "Kitesail Skirmisher",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "another target creature",
+    232
+   ]
+  ],
+  "min_supported": 232
+ },
+ {
+  "card": "Dutiful Replicator",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "not named dutiful replicator",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Shield Broker",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "noncommander creature you",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Warbriar Blessing",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "target creature you don't control",
+    102
+   ]
+  ],
+  "min_supported": 102
+ },
+ {
+  "card": "Hint of Insanity",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "nonland cards with",
+    2
+   ],
+   [
+    "another card in",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Cult of the Waxing Moon",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "non-human creature",
+    54
+   ]
+  ],
+  "min_supported": 54
+ },
+ {
+  "card": "Invasion of Regatha",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "another target battle",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Every Last Vestige Shall Rot",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonland permanent target",
+    1
+   ]
+  ],
+  "min_supported": 1
+ },
+ {
+  "card": "Age of Ultron",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonartifact creature that",
+    2
+   ]
+  ],
+  "min_supported": 2
+ },
+ {
+  "card": "Sylvan Primordial",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "noncreature permanent that",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Gilt-Leaf Winnower",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "non-elf creature whose",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Flying Drone",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "another creature with",
+    18
+   ]
+  ],
+  "min_supported": 18
+ },
+ {
+  "card": "Double Deal",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "another player",
+    17
+   ]
+  ],
+  "min_supported": 17
+ },
+ {
+  "card": "Soovril, Patient Antiquarian",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonland card in",
+    14
+   ]
+  ],
+  "min_supported": 14
+ },
+ {
+  "card": "The Traveling Postman",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "other than a copy",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Ephara, God of the Polis",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "another creature enter",
+    33
+   ]
+  ],
+  "min_supported": 33
+ },
+ {
+  "card": "Feral Encounter",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "target creature you don't control",
+    102
+   ]
+  ],
+  "min_supported": 102
+ },
+ {
+  "card": "Saheeli, the Sun's Brilliance",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "another target creature",
+    232
+   ]
+  ],
+  "min_supported": 232
+ },
+ {
+  "card": "The Motherlode, Excavator",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "nonbasic lands that",
+    2
+   ]
+  ],
+  "min_supported": 2
+ },
+ {
+  "card": "Memory Vampire",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonland card from",
+    74
+   ]
+  ],
+  "min_supported": 74
+ },
+ {
+  "card": "Clever Conjurer",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "not named clever conjurer",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Stardew Valley",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "another player of",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Avacyn, Guardian Angel",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "another target creature",
+    232
+   ]
+  ],
+  "min_supported": 232
+ },
+ {
+  "card": "Frontline Strategist",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "non-soldier creatures would",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Steel Hellkite",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonland permanent with",
+    23
+   ]
+  ],
+  "min_supported": 23
+ },
+ {
+  "card": "Lineprancers",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "target creature you don't control",
+    102
+   ],
+   [
+    "other than lineprancers this",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Genesis of the Daleks",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "non-dalek creatures",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Discerning Financier",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "another player",
+    17
+   ]
+  ],
+  "min_supported": 17
+ },
+ {
+  "card": "Nimble Obstructionist",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "triggered ability you don't control",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Thrun, Breaker of Silence",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "nongreen spells your",
+    0
+   ],
+   [
+    "nongreen sources your",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Premature Burial",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonblack creature that",
+    3
+   ]
+  ],
+  "min_supported": 3
+ },
+ {
+  "card": "Invasion of Ravnica",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonland permanent an",
+    54
+   ]
+  ],
+  "min_supported": 54
+ },
+ {
+  "card": "Tevesh Szat, Doom of Fools",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "another card if",
+    1
+   ]
+  ],
+  "min_supported": 1
+ },
+ {
+  "card": "Jeskai Barricade",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "another target creature",
+    232
+   ]
+  ],
+  "min_supported": 232
+ },
+ {
+  "card": "The Key to the Vault",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonland card from",
+    74
+   ]
+  ],
+  "min_supported": 74
+ },
+ {
+  "card": "Spire Mechcycle",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "other than this vehicle",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Become the Pilot",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "noncommander creature",
+    1
+   ]
+  ],
+  "min_supported": 1
+ },
+ {
+  "card": "Invasion of Tolvada",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonbattle permanent card",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Seatower Imprisonment",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "or planeswalker you don't control",
+    10
+   ]
+  ],
+  "min_supported": 10
+ },
+ {
+  "card": "Fall",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "nonland card revealed",
+    9
+   ]
+  ],
+  "min_supported": 9
+ },
+ {
+  "card": "Whippoorwill",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "another permanent or",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Unruly Krasis",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "another target creature",
+    232
+   ]
+  ],
+  "min_supported": 232
+ },
+ {
+  "card": "Beifong's Bounty Hunters",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonland creature you",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Joust",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "target creature you don't control",
+    102
+   ]
+  ],
+  "min_supported": 102
+ },
+ {
+  "card": "Spider-Man, To the Rescue",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "another target nonattacking",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Simic Guildmage",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "another target creature",
+    232
+   ]
+  ],
+  "min_supported": 232
+ },
+ {
+  "card": "Counterflux",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "target spell you don't control",
+    1
+   ]
+  ],
+  "min_supported": 1
+ },
+ {
+  "card": "Vault 21: House Gambit",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "nonland cards from",
+    3
+   ]
+  ],
+  "min_supported": 3
+ },
+ {
+  "card": "Prismatic Wardrobe",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonartifact",
+    73
+   ],
+   [
+    "nonland permanent that",
+    12
+   ]
+  ],
+  "min_supported": 12
+ },
+ {
+  "card": "Colfenor, the Last Yew",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "another creature you",
+    261
+   ]
+  ],
+  "min_supported": 261
+ },
+ {
+  "card": "Old Man Willow",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "another creature or",
+    67
+   ]
+  ],
+  "min_supported": 67
+ },
+ {
+  "card": "Apocalypse Chime",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nontoken permanents with",
+    1
+   ]
+  ],
+  "min_supported": 1
+ },
+ {
+  "card": "Painful Bond",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "nonland cards in",
+    8
+   ]
+  ],
+  "min_supported": 8
+ },
+ {
+  "card": "Imagecrafter",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "other than wall",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Comet Storm",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "another target for",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Stormfront Riders",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "another creature is",
+    2
+   ]
+  ],
+  "min_supported": 2
+ },
+ {
+  "card": "Bladegriff Prototype",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonland permanent of",
+    11
+   ]
+  ],
+  "min_supported": 11
+ },
+ {
+  "card": "Kamahl's Will",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "target creature you don't control",
+    102
+   ]
+  ],
+  "min_supported": 102
+ },
+ {
+  "card": "The Best of Both Worlds",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "nonartifact creature an",
+    1
+   ]
+  ],
+  "min_supported": 1
+ },
+ {
+  "card": "The Mysterious Sphere",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "nonland card among",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Catacomb Dragon",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonartifact",
+    73
+   ],
+   [
+    "non-dragon creature",
+    8
+   ]
+  ],
+  "min_supported": 8
+ },
+ {
+  "card": "Geralf, the Fleshwright",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "other than your first",
+    1
+   ]
+  ],
+  "min_supported": 1
+ },
+ {
+  "card": "Inquisitor's Flail",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "another creature would",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Consuming Oni",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonland card in",
+    14
+   ]
+  ],
+  "min_supported": 14
+ },
+ {
+  "card": "Autumn-Tail, Kitsune Sage",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "another creature",
+    601
+   ]
+  ],
+  "min_supported": 601
+ },
+ {
+  "card": "Ruthless Instincts",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonattacking creature gains",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "The Pit",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "another creature",
+    601
+   ]
+  ],
+  "min_supported": 601
+ },
+ {
+  "card": "Faunsbane Troll",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "target creature you don't control",
+    102
+   ]
+  ],
+  "min_supported": 102
+ },
+ {
+  "card": "Glamer Spinners",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "another permanent with",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Unexpected Allies",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "another creature you",
+    261
+   ]
+  ],
+  "min_supported": 261
+ },
+ {
+  "card": "Blade of Shared Souls",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "another target creature",
+    232
+   ]
+  ],
+  "min_supported": 232
+ },
+ {
+  "card": "Savvy Trader",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "other than your hand",
+    21
+   ]
+  ],
+  "min_supported": 21
+ },
+ {
+  "card": "Herald of Vengeance",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "each permanent you don't control",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Creative Technique",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "nonland card",
+    301
+   ]
+  ],
+  "min_supported": 301
+ },
+ {
+  "card": "Staff of Eden, Vault's Key",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "not named staff of",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Enchantment Alteration",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "another permanent of",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Smell Fear",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "target creature you don't control",
+    102
+   ]
+  ],
+  "min_supported": 102
+ },
+ {
+  "card": "Serpentine Spike",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "another target creature",
+    232
+   ]
+  ],
+  "min_supported": 232
+ },
+ {
+  "card": "Bane, Lord of Darkness",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "another nontoken creature",
+    44
+   ]
+  ],
+  "min_supported": 44
+ },
+ {
+  "card": "Caught in the Crossfire",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "non-outlaw creature",
+    1
+   ]
+  ],
+  "min_supported": 1
+ },
+ {
+  "card": "Endless Detour",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonland permanent",
+    417
+   ]
+  ],
+  "min_supported": 417
+ },
+ {
+  "card": "Fortunate Few",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "nonland permanent they",
+    1
+   ]
+  ],
+  "min_supported": 1
+ },
+ {
+  "card": "Thorn Mammoth",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "another creature you",
+    261
+   ],
+   [
+    "target creature you don't control",
+    102
+   ]
+  ],
+  "min_supported": 102
+ },
+ {
+  "card": "Time Out",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "nonland permanent into",
+    4
+   ]
+  ],
+  "min_supported": 4
+ },
+ {
+  "card": "Saw",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "other than that creature",
+    1
+   ]
+  ],
+  "min_supported": 1
+ },
+ {
+  "card": "Foreboding Steamboat",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nontoken",
+    269
+   ],
+   [
+    "non-vehicle creatures they",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Fall of the First Civilization",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonland permanents they",
+    4
+   ],
+   [
+    "nonland permanents",
+    87
+   ]
+  ],
+  "min_supported": 4
+ },
+ {
+  "card": "Tasteful Offering",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "nonland card",
+    301
+   ]
+  ],
+  "min_supported": 301
+ },
+ {
+  "card": "Proficient Pyrodancer",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "another target creature",
+    232
+   ]
+  ],
+  "min_supported": 232
+ },
+ {
+  "card": "Naughty",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "another target player's",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Nice",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "another target player's",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Urborg Stalker",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "nonblack",
+    80
+   ],
+   [
+    "nonland permanent",
+    417
+   ]
+  ],
+  "min_supported": 80
+ },
+ {
+  "card": "Eye of Doom",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "nonland permanent",
+    417
+   ]
+  ],
+  "min_supported": 417
+ },
+ {
+  "card": "Crux of Mirrodin",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonland permanent cards",
+    7
+   ]
+  ],
+  "min_supported": 7
+ },
+ {
+  "card": "Suppression Bonds",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "nonland permanent",
+    417
+   ]
+  ],
+  "min_supported": 417
+ },
+ {
+  "card": "Deadly Dancer",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "another target creature",
+    232
+   ]
+  ],
+  "min_supported": 232
+ },
+ {
+  "card": "Body Launderer",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "another target non",
+    17
+   ]
+  ],
+  "min_supported": 17
+ },
+ {
+  "card": "Capricious Hellraiser",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "noncreature",
+    436
+   ],
+   [
+    "nonland card from",
+    74
+   ]
+  ],
+  "min_supported": 74
+ },
+ {
+  "card": "Stump Stomp",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "or planeswalker you don't control",
+    10
+   ]
+  ],
+  "min_supported": 10
+ },
+ {
+  "card": "Reenact the Crime",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonland card in",
+    14
+   ]
+  ],
+  "min_supported": 14
+ },
+ {
+  "card": "Sylvan Smite",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "target creature you don't control",
+    102
+   ]
+  ],
+  "min_supported": 102
+ },
+ {
+  "card": "Anafenza, the Foremost",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "nontoken creature an",
+    6
+   ]
+  ],
+  "min_supported": 6
+ },
+ {
+  "card": "Sivriss, Nightmare Speaker",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "another creature or",
+    67
+   ]
+  ],
+  "min_supported": 67
+ },
+ {
+  "card": "Wagon Wrecker",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "nonland card in",
+    14
+   ]
+  ],
+  "min_supported": 14
+ },
+ {
+  "card": "Advanced Reconstruction",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "other than your hand",
+    21
+   ]
+  ],
+  "min_supported": 21
+ },
+ {
+  "card": "Etched Slith",
+  "cat": "evidence_present",
+  "phrases": [
+   [
+    "another target permanent",
+    27
+   ]
+  ],
+  "min_supported": 27
+ },
+ {
+  "card": "Alex Wilder, Runaway",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "other than your hand",
+    21
+   ]
+  ],
+  "min_supported": 21
+ },
+ {
+  "card": "Shadow of the Goblin",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "other than your hand",
+    21
+   ]
+  ],
+  "min_supported": 21
+ },
+ {
+  "card": "Exterminator Magmarch",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "another opponent controls",
+    0
+   ],
+   [
+    "nonland permanents that",
+    4
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Guided Passage",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "noncreature",
+    436
+   ],
+   [
+    "nonland card",
+    301
+   ]
+  ],
+  "min_supported": 301
+ },
+ {
+  "card": "The Caretaker",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "nonland card",
+    301
+   ]
+  ],
+  "min_supported": 301
+ },
+ {
+  "card": "Confounding Conundrum",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "another land enter",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Extirpate",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "other than a basic",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Temur War Shaman",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "target creature you don't control",
+    102
+   ]
+  ],
+  "min_supported": 102
+ },
+ {
+  "card": "Haphazard Bombardment",
+  "cat": "unimplemented_or_unrecognized",
+  "phrases": [
+   [
+    "more permanents you don't control",
+    0
+   ]
+  ],
+  "min_supported": 0
+ },
+ {
+  "card": "Sage of the Beyond",
+  "cat": "evidence_missing",
+  "phrases": [
+   [
+    "other than your hand",
+    21
+   ]
+  ],
+  "min_supported": 21
+ }
+]

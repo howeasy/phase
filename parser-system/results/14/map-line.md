@@ -1,0 +1,1 @@
+- [Reality check of Q3's pool](issues/14-reality-check-pool-q3.md): at base 2e83200477 of 87 single-gap cards only 4 are verified binding-site gaps and 8 are census-only; 28 are parser-diagnosed operand misses and 47 cannot be split without a parser probe; no single unit reaches 15 (largest family 17, four shapes), so Q3 is not chartered as a 15+ unit until the probe is run.

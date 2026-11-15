@@ -1,0 +1,1 @@
+- [Reality check of C5's pool](issues/12-reality-check-pool-c5.md): at base 2e83200477 the 112 cards are create 38 (0 real; 19 are named tokens absent from the token catalog), spend 20 (a mana-spend-rider family in mana.rs, ~14 wordings, over the ten-shape cap), put 19 (largest shape 5), reveal 16, draw 19; no verb clears 15 as one verb-frame unit; none already parsed.

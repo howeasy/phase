@@ -1,0 +1,1 @@
+- [Reality check of the R4 pool](issues/11-reality-check-pool-r4.md): at base 2e83200477 of 145 single-gap cards 56 are real R4 gaps (15 possessed-zone owner binding at `ZoneQual::OtherPoss`, 41 projected-player-as-subject), 43 already present or owner-default, 44 belong to other seams; largest unit clears 15 only by count and mixed verbs, heuristic, no parser run.

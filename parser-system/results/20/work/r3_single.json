@@ -1,0 +1,1762 @@
+[
+ {
+  "card": "One with the Kami",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever enchanted creature or another modified creature you control dies, create X 1/1 colorless Spirit creature tokens, where X is that creature's power."
+ },
+ {
+  "card": "Soul-Scar Mage",
+  "handler": "Misparse:missing_effect",
+  "clause": "If a source you control would deal noncombat damage to a creature an opponent controls, put that many -1/-1 counters on that creature instead."
+ },
+ {
+  "card": "Yorvo, Lord of Garenbrig",
+  "handler": "Misparse:wrong_object",
+  "clause": "Then if that creature's power is greater than Yorvo's power, put another +1/+1 counter on Yorvo."
+ },
+ {
+  "card": "End-Blaze Epiphany",
+  "handler": "Misparse:wrong_duration",
+  "clause": "When that creature dies this turn, exile a number of cards from the top of your library equal to its power"
+ },
+ {
+  "card": "Quilled Greatwurm",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Whenever a creature you control deals combat damage during your turn, put that many +1/+1 counters on it."
+ },
+ {
+  "card": "Sworn Defender",
+  "handler": "Effect:unrecognized_clause_head",
+  "clause": "{1}: ~'s power becomes the toughness of target creature blocking or being blocked by ~ minus 1 until end of turn, and its toughness becomes 1 plus the power of that creature until end of turn."
+ },
+ {
+  "card": "Combo Attack",
+  "handler": "Effect:deal",
+  "clause": "Two target creatures your team controls each deal damage equal to their power to target creature."
+ },
+ {
+  "card": "Dr. Joseph M'Benga",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "If you would put one or more counters on a creature you control, put twice that many of each of those kinds of counters on that creature instead."
+ },
+ {
+  "card": "Bog Humbugs",
+  "handler": "Effect:unrecognized_clause_head",
+  "clause": "hum that many notes of a festive song"
+ },
+ {
+  "card": "Verrak, Warped Sengir",
+  "handler": "Effect:unparsed_verb_arguments",
+  "clause": "pay that much life again"
+ },
+ {
+  "card": "Eye of Duskmantle",
+  "handler": "Effect:static_structure",
+  "clause": "You may play lands and cast spells from among cards in your graveyard you've surveilled this turn. If you cast a spell this way, you pay life equal to its mana value rather than paying its mana cost."
+ },
+ {
+  "card": "Justice",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever a red creature or spell deals damage, this enchantment deals that much damage to that creature's or spell's controller."
+ },
+ {
+  "card": "Ian the Reckless",
+  "handler": "Effect:unparsed_verb_arguments",
+  "clause": "deal damage equal to its power to you and any target"
+ },
+ {
+  "card": "Primal Adversary",
+  "handler": "Effect:unrecognized_clause_head",
+  "clause": "When you pay this cost one or more times, put that many +1/+1 counters on ~, then up to that many target lands you control become 3/3 Wolf creatures with haste that are still lands"
+ },
+ {
+  "card": "Volatile Stormdrake",
+  "handler": "Misparse:wrong_object",
+  "clause": "then sacrifice that creature unless you pay an amount of {E} equal to its mana value."
+ },
+ {
+  "card": "Marina Vendrell's Grimoire",
+  "handler": "Misparse:extra_effect",
+  "clause": "Whenever you lose life, discard that many cards."
+ },
+ {
+  "card": "Leeches",
+  "handler": "Effect:unparsed_verb_arguments",
+  "clause": "Target player loses all poison counters. ~ deals that much damage to that player."
+ },
+ {
+  "card": "Prismari Apprentice",
+  "handler": "Swallow:Condition_If",
+  "clause": "Magecraft — Whenever you cast or copy an instant or sorcery spell, this creature can't be blocked this turn. If that spell has mana value "
+ },
+ {
+  "card": "Donna Noble",
+  "handler": "Trigger:Whenever ~ or a creature it's paired with is dealt damage",
+  "clause": "Whenever ~ or a creature it's paired with is dealt damage, ~ deals that much damage to target opponent."
+ },
+ {
+  "card": "Indoraptor, the Perfect Hybrid",
+  "handler": "Misparse:wrong_player",
+  "clause": "Indoraptor deals damage equal to its power to that player unless they sacrifice a nontoken creature of their choice."
+ },
+ {
+  "card": "Spectral Adversary",
+  "handler": "Effect:unrecognized_clause_head",
+  "clause": "When you pay this cost one or more times, put that many +1/+1 counters on ~, then up to that many other target artifacts, creatures, and/or enchantments phase out"
+ },
+ {
+  "card": "Refraction Trap",
+  "handler": "Misparse:target_wrong",
+  "clause": "If damage is prevented this way, Refraction Trap deals that much damage to any target."
+ },
+ {
+  "card": "Brad Boimler, Eager Ensign",
+  "handler": "Effect:unparsed_replacement",
+  "clause": "if one or more counters would be put on a permanent you control, that many plus one of each of those kinds of counters are put on that permanent instead"
+ },
+ {
+  "card": "Increasing Confusion",
+  "handler": "Misparse:wrong_object",
+  "clause": "If this spell was cast from a graveyard, that player mills twice that many cards instead."
+ },
+ {
+  "card": "Joven and Chandler",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "put a number of +1/+1 counters equal to that artifact's mana value on ~"
+ },
+ {
+  "card": "Expedited Inheritance",
+  "handler": "Misparse:wrong_player",
+  "clause": "Whenever a creature is dealt damage, its controller may exile that many cards from the top of their library."
+ },
+ {
+  "card": "Enigma Sphinx Avatar",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "search your library for a colored artifact card chosen at random whose mana value is less than that spell's mana value."
+ },
+ {
+  "card": "Whirlpool Rider",
+  "handler": "Misparse:wrong_count",
+  "clause": "When this creature enters, shuffle the cards from your hand into your library, then draw that many cards."
+ },
+ {
+  "card": "Requiem Monolith",
+  "handler": "Effect:unparsed_verb_arguments",
+  "clause": "draw that many cards and lose that much life"
+ },
+ {
+  "card": "Brainstealer Dragon",
+  "handler": "Misparse:wrong_player",
+  "clause": "Whenever a nonland permanent an opponent owns enters the battlefield under your control, they lose life equal to its mana value."
+ },
+ {
+  "card": "Nissa's Judgment",
+  "handler": "Misparse:wrong_object",
+  "clause": "Each creature you control with a +1/+1 counter on it deals damage equal to its power to that creature."
+ },
+ {
+  "card": "Nihiloor",
+  "handler": "Misparse:target_wrong",
+  "clause": "When you do, gain control of target creature that player controls with power less than or equal to the tapped creature's power for as long as you control Nihiloor."
+ },
+ {
+  "card": "Wrathful Red Dragon",
+  "handler": "Misparse:target_wrong",
+  "clause": "Whenever a Dragon you control is dealt damage, it deals that much damage to any target that isn't a Dragon."
+ },
+ {
+  "card": "Ambassador Blorpityblorpboop",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "have ~'s base power become equal to the total power of all stickers on permanents you control and its base toughness become equal to those stickers' total toughness"
+ },
+ {
+  "card": "Mark of Sakiko",
+  "handler": "Swallow:Duration_UntilEndOfTurn",
+  "clause": "Enchanted creature has \"Whenever this creature deals combat damage to a player, add that much {G}. Until end of turn, you don't lose this ma"
+ },
+ {
+  "card": "Planeswalker's Favor",
+  "handler": "Misparse:wrong_object",
+  "clause": "Target creature gets +X/+X until end of turn, where X is the revealed card's mana value."
+ },
+ {
+  "card": "Lobelia Sackville-Baggins",
+  "handler": "Misparse:wrong_count",
+  "clause": "then create X Treasure tokens, where X is the exiled card's power."
+ },
+ {
+  "card": "Magma Pummeler",
+  "handler": "Effect:static_structure",
+  "clause": "If damage would be dealt to ~ while it has a +1/+1 counter on it, prevent that damage and remove that many +1/+1 counters from it. When one or more counters are removed from ~ this way, it deals that much damage to any target."
+ },
+ {
+  "card": "Arni, Renowned Champion",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever another creature you control enters, Arni gets +X/+0 until end of turn, where X is that creature's power."
+ },
+ {
+  "card": "Vial Smasher the Fierce",
+  "handler": "Misparse:wrong_player",
+  "clause": "Vial Smasher deals damage equal to that spell's mana value to that player or a planeswalker that player controls."
+ },
+ {
+  "card": "Sekki, Seasons' Guide",
+  "handler": "Misparse:missing_effect",
+  "clause": "If damage would be dealt to Sekki, prevent that damage, remove that many +1/+1 counters from Sekki, and create that many 1/1 colorless Spirit creature tokens."
+ },
+ {
+  "card": "Wrathful Raptors",
+  "handler": "Misparse:target_wrong",
+  "clause": "it deals that much damage to any target that isn't a Dinosaur."
+ },
+ {
+  "card": "Asmoranomardicadaistinaculdacar's Kitchen",
+  "handler": "Effect:unparsed_verb_arguments",
+  "clause": "Draw that many cards and lose that much life"
+ },
+ {
+  "card": "Cogwork Progenitor",
+  "handler": "Effect:unbound_subject",
+  "clause": "That card perpetually has base power and toughness 1/1 and becomes a Gnome creature in addition to its other types"
+ },
+ {
+  "card": "Enchanter's Bane",
+  "handler": "Effect:Unsupported unless clause",
+  "clause": "target enchantment deals damage equal to its mana value to its controller unless that player sacrifices it (unless: that player sacrifices it)"
+ },
+ {
+  "card": "Bioessence Hydra",
+  "handler": "Misparse:wrong_count",
+  "clause": "Whenever one or more loyalty counters are put on planeswalkers you control, put that many +1/+1 counters on this creature."
+ },
+ {
+  "card": "Mandate of Abaddon",
+  "handler": "Misparse:wrong_object",
+  "clause": "Destroy all creatures with power less than that creature's power."
+ },
+ {
+  "card": "Entrapment Maneuver",
+  "handler": "Misparse:wrong_count",
+  "clause": "You create X 1/1 white Soldier creature tokens, where X is that creature's toughness."
+ },
+ {
+  "card": "Spark of Creativity",
+  "handler": "Misparse:wrong_object",
+  "clause": "You may have Spark of Creativity deal damage to that creature equal to the exiled card's mana value."
+ },
+ {
+  "card": "Eye for an Eye",
+  "handler": "Misparse:missing_effect",
+  "clause": "The next time a source of your choice would deal damage to you this turn, instead that source deals that much damage to you and Eye for an Eye deals that much damage to that source's controller."
+ },
+ {
+  "card": "Liesa, Shroud of Dusk",
+  "handler": "Effect:unknown",
+  "clause": "Rather than pay {2} for each previous time you've cast this spell from the command zone this game, pay 2 life that many times."
+ },
+ {
+  "card": "Wine of Blood and Iron",
+  "handler": "Misparse:wrong_object",
+  "clause": "{4}: Target creature gets +X/+0 until end of turn, where X is its power."
+ },
+ {
+  "card": "Goblin Sleigh Ride",
+  "handler": "Effect:unrecognized_clause_head",
+  "clause": "Target creature you control climbs into ~. You slide them on their merry way. If the creature stayed on, it deals damage equal to its toughness to each other creature touched during the slide."
+ },
+ {
+  "card": "The Wind Crystal",
+  "handler": "Misparse:wrong_player",
+  "clause": "If you would gain life, you gain twice that much life instead."
+ },
+ {
+  "card": "Wave of Reckoning",
+  "handler": "Misparse:wrong_object",
+  "clause": "Each creature deals damage to itself equal to its power."
+ },
+ {
+  "card": "Hit",
+  "handler": "Misparse:wrong_player",
+  "clause": "Hit deals damage to that player equal to that permanent's mana value."
+ },
+ {
+  "card": "Reject Imperfection",
+  "handler": "Swallow:Condition_If",
+  "clause": "Counter target spell. If that spell's mana value was 3 or less, proliferate. (Choose any number of permanents and/or players, then give each"
+ },
+ {
+  "card": "Bruvac the Grandiloquent",
+  "handler": "Misparse:wrong_player",
+  "clause": "If an opponent would mill one or more cards, they mill twice that many cards instead."
+ },
+ {
+  "card": "The Ruinous Powers",
+  "handler": "Misparse:trigger_wrong",
+  "clause": "When you cast a spell this way, its owner loses life equal to its mana value."
+ },
+ {
+  "card": "Chandra, Fire Artisan",
+  "handler": "Trigger:Whenever one or more loyalty counters are removed from ~",
+  "clause": "Whenever one or more loyalty counters are removed from ~, she deals that much damage to target opponent or planeswalker."
+ },
+ {
+  "card": "Disrupting Shoal",
+  "handler": "Misparse:wrong_count",
+  "clause": "Counter target spell if its mana value is X."
+ },
+ {
+  "card": "Goblin Bowling Team",
+  "handler": "Misparse:missing_effect",
+  "clause": "If this creature would deal damage to a permanent or player, it deals that much damage plus the result of a six-sided die roll to that permanent or player instead."
+ },
+ {
+  "card": "Dead Reckoning",
+  "handler": "Misparse:target_wrong",
+  "clause": "If you do, Dead Reckoning deals damage equal to that card's power to target creature."
+ },
+ {
+  "card": "Ochre Jelly",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if it had two or more +1/+1 counters on it, create a token that's a copy of it at the beginning of the next end step. The token enters with half that many +1/+1 counters on it, rounded down"
+ },
+ {
+  "card": "Kry Shield",
+  "handler": "Misparse:target_wrong",
+  "clause": "That creature gets +0/+X until end of turn, where X is its mana value."
+ },
+ {
+  "card": "Wall of Souls",
+  "handler": "Misparse:target_wrong",
+  "clause": "Whenever this creature is dealt combat damage, it deals that much damage to target opponent or planeswalker."
+ },
+ {
+  "card": "Serene Master",
+  "handler": "Effect:unparsed_verb_arguments",
+  "clause": "exchange its power and the power of target creature it's blocking"
+ },
+ {
+  "card": "Belligerent Yearling",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever another Dinosaur you control enters, you may have this creature's base power become equal to that creature's power until end of turn."
+ },
+ {
+  "card": "Zilortha, Strength Incarnate",
+  "handler": "Effect:unknown",
+  "clause": "Lethal damage dealt to creatures you control is determined by their power rather than their toughness."
+ },
+ {
+  "card": "Animate Artifact",
+  "handler": "Misparse:wrong_object",
+  "clause": "As long as enchanted artifact isn't a creature, it's an artifact creature with power and toughness each equal to its mana value."
+ },
+ {
+  "card": "Symmetry Matrix",
+  "handler": "Trigger:Whenever a creature you control with power equal to its toughness enters",
+  "clause": "Whenever a creature you control with power equal to its toughness enters, you may pay {1}. If you do, draw a card."
+ },
+ {
+  "card": "Phyrexian Harvester",
+  "handler": "Misparse:wrong_count",
+  "clause": "Whenever Phyrexian Harvester is dealt damage, seek that many nonland cards."
+ },
+ {
+  "card": "Earthshape",
+  "handler": "Swallow:DynamicQty",
+  "clause": "Earthbend 3. Then each creature you control with power less than or equal to that land's power gains hexproof and indestructible until end o"
+ },
+ {
+  "card": "Dying Wish",
+  "handler": "Misparse:wrong_object",
+  "clause": "When enchanted creature dies, target player loses X life and you gain X life, where X is its power."
+ },
+ {
+  "card": "Morphic Tide",
+  "handler": "Effect:unparsed_verb_arguments",
+  "clause": "reveal that many cards from the top of their library"
+ },
+ {
+  "card": "Scattering Stroke",
+  "handler": "Misparse:trigger_wrong",
+  "clause": "If you win, at the beginning of your next main phase, you may add an amount of {C} equal to that spell's mana value."
+ },
+ {
+  "card": "Dracoplasm",
+  "handler": "Effect:unknown",
+  "clause": "As ~ enters, sacrifice any number of creatures. ~'s power becomes the total power of those creatures and its toughness becomes their total toughness."
+ },
+ {
+  "card": "Osseous Sticktwister",
+  "handler": "Misparse:condition_wrong",
+  "clause": "Then this creature deals damage equal to its power to each opponent who didn't sacrifice a permanent or discard a card this way."
+ },
+ {
+  "card": "Mowu, Loyal Companion",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "If one or more +1/+1 counters would be put on Mowu, that many plus one +1/+1 counters are put on it instead."
+ },
+ {
+  "card": "Ornate Imitations",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "For each number between 1 and X, conjure a duplicate of a random creature card with that mana value onto the battlefield."
+ },
+ {
+  "card": "Mirrormind Crown",
+  "handler": "Effect:as_long_as_gate",
+  "clause": "As long as ~ is attached to a creature, the first time you would create one or more tokens each turn, you may instead create that many tokens that are copies of equipped creature."
+ },
+ {
+  "card": "Plasm Capture",
+  "handler": "Effect:unrecognized_clause_head",
+  "clause": "At the beginning of your next first main phase, add X mana in any combination of colors, where X is that spell's mana value"
+ },
+ {
+  "card": "Orim's Thunder",
+  "handler": "Misparse:target_wrong",
+  "clause": "If this spell was kicked, it deals damage equal to that permanent's mana value to target creature."
+ },
+ {
+  "card": "Undead Alchemist",
+  "handler": "Misparse:missing_effect",
+  "clause": "If a Zombie you control would deal combat damage to a player, instead that player mills that many cards."
+ },
+ {
+  "card": "Remnants of Beleren",
+  "handler": "Effect:replacement_structure",
+  "clause": "If you would empower Jace, you may instead put that many loyalty counters on a Jace you control."
+ },
+ {
+  "card": "Widespread Brutality",
+  "handler": "Swallow:DynamicQty",
+  "clause": "Amass Zombies 2, then the Army you amassed deals damage equal to its power to each non-Army creature. (To amass Zombies 2, put two +1/+1 cou"
+ },
+ {
+  "card": "Quest Compleated Beast",
+  "handler": "Misparse:missing_effect",
+  "clause": "Whenever Quest Compleated Beast deals combat damage to an opponent, it deals that much damage to target battle that player is protecting."
+ },
+ {
+  "card": "Bloodthirsty Adversary",
+  "handler": "Effect:unrecognized_clause_head",
+  "clause": "When you pay this cost one or more times, put that many +1/+1 counters on ~, then exile up to that many target instant and/or sorcery cards with mana value 3 or less from your graveyard and copy them"
+ },
+ {
+  "card": "A Premonition of Your Demise",
+  "handler": "Effect:reveal_this_way_reflexive_gate",
+  "clause": "When you reveal one or more nonland cards this way, this scheme deals damage equal to their total mana value to any target"
+ },
+ {
+  "card": "Twinning Staff",
+  "handler": "Swallow:Optional_YouMay",
+  "clause": "If you would copy a spell one or more times, instead copy it that many times plus an additional time. You may choose new targets for the add"
+ },
+ {
+  "card": "Beastie Beatdown",
+  "handler": "Effect:put_counter_tail",
+  "clause": "Delirium — If there are four or more card types among cards in your graveyard, put two +1/+1 counters on the creature you control.\nThe creature you control deals damage equal to its power to the creature an opponent controls."
+ },
+ {
+  "card": "Reyhan, Last of the Abzan",
+  "handler": "Trigger:Whenever a creature you control is put into the command zone",
+  "clause": "Whenever a creature you control is put into the command zone, if it had one or more +1/+1 counters on it, you may put that many +1/+1 counters on target creature."
+ },
+ {
+  "card": "Wand of Ith",
+  "handler": "Effect:Unsupported unless clause",
+  "clause": "the player discards it unless they pay life equal to its mana value (unless: they pay life equal to its mana value)"
+ },
+ {
+  "card": "Grenzo's Ruffians",
+  "handler": "Misparse:trigger_wrong",
+  "clause": "Whenever this creature deals combat damage to an opponent, it deals that much damage to each other opponent."
+ },
+ {
+  "card": "Sulfuric Vapors",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "If a red spell would deal damage to a permanent or player, it deals that much damage plus 1 to that permanent or player instead."
+ },
+ {
+  "card": "Solar Blaze",
+  "handler": "Misparse:wrong_object",
+  "clause": "Each creature deals damage to itself equal to its power."
+ },
+ {
+  "card": "Murder Investigation",
+  "handler": "Misparse:wrong_object",
+  "clause": "When enchanted creature dies, create X 1/1 white Soldier creature tokens, where X is its power."
+ },
+ {
+  "card": "Artillery Enthusiast",
+  "handler": "Misparse:wrong_object",
+  "clause": "If you do, seek a card with mana value equal to that card's mana value."
+ },
+ {
+  "card": "Rampaging Raptor",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Whenever this creature deals combat damage to an opponent, it deals that much damage to target planeswalker that player controls or battle that player protects."
+ },
+ {
+  "card": "Ravenous Slime",
+  "handler": "Misparse:wrong_object",
+  "clause": "If a creature an opponent controls would die, instead exile it and put a number of +1/+1 counters equal to that creature's power on this creature."
+ },
+ {
+  "card": "Summoner's Sending",
+  "handler": "Misparse:condition_wrong",
+  "clause": "Put a +1/+1 counter on it if the exiled card's mana value is 4 or greater."
+ },
+ {
+  "card": "All Will Be One",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever you put one or more counters on a permanent or player, this enchantment deals that much damage to target opponent, creature an opponent controls, or planeswalker an opponent controls."
+ },
+ {
+  "card": "The Aetherspark",
+  "handler": "Misparse:missing_effect",
+  "clause": "and has \"Whenever equipped creature deals combat damage during your turn, put that many loyalty counters on The Aetherspark.\""
+ },
+ {
+  "card": "Fear of Change",
+  "handler": "Effect:unrecognized_clause_head",
+  "clause": "conjure a duplicate of a random creature card with mana value X onto the battlefield, where X is 2 plus the exiled creature's mana value"
+ },
+ {
+  "card": "Tanuki Transplanter",
+  "handler": "Misparse:other",
+  "clause": "Whenever this creature or equipped creature attacks, add an amount of {G} equal to its power."
+ },
+ {
+  "card": "Mercy Killing",
+  "handler": "Misparse:wrong_player",
+  "clause": "then creates X 1/1 green and white Elf Warrior creature tokens, where X is that creature's power."
+ },
+ {
+  "card": "Lie in Wait",
+  "handler": "Misparse:target_wrong",
+  "clause": "Lie in Wait deals damage equal to that card's power to target creature."
+ },
+ {
+  "card": "Yennett, Cryptic Sovereign",
+  "handler": "Misparse:condition_wrong",
+  "clause": "You may cast it without paying its mana cost if its mana value is odd."
+ },
+ {
+  "card": "Pain for All",
+  "handler": "Misparse:wrong_object",
+  "clause": "When this Aura enters, enchanted creature deals damage equal to its power to any other target."
+ },
+ {
+  "card": "Infernal Kirin",
+  "handler": "Misparse:missing_effect",
+  "clause": "Whenever you cast a Spirit or Arcane spell, target player reveals their hand and discards all cards with that spell's mana value."
+ },
+ {
+  "card": "Disciples of the Inferno",
+  "handler": "Misparse:wrong_object",
+  "clause": "If a noncreature source you control would deal damage to a creature, battle, or opponent, it deals that much damage plus 2 instead."
+ },
+ {
+  "card": "Choice of Damnations",
+  "handler": "ParseWarning:target-fallback",
+  "clause": "[warning:target-fallback] parse_target could not classify 'but that many permanents of their choice'"
+ },
+ {
+  "card": "Warp World",
+  "handler": "Effect:unparsed_verb_arguments",
+  "clause": "reveal that many cards from the top of their library"
+ },
+ {
+  "card": "Susur Secundi, Void Altar",
+  "handler": "Misparse:condition_wrong",
+  "clause": "12+ | {1}{B}, {T}, Pay 2 life, Sacrifice a creature: Draw cards equal to the sacrificed creature's power."
+ },
+ {
+  "card": "Scythe Specter",
+  "handler": "Effect:unbound_subject",
+  "clause": "who discarded a card with the greatest mana value among cards discarded this way loses life equal to that mana value"
+ },
+ {
+  "card": "Planeswalker's Scorn",
+  "handler": "Misparse:wrong_object",
+  "clause": "Target creature gets -X/-X until end of turn, where X is the revealed card's mana value."
+ },
+ {
+  "card": "Golbez, Crystal Collector",
+  "handler": "Misparse:wrong_player",
+  "clause": "Then if you control eight or more artifacts, each opponent loses life equal to that card's power."
+ },
+ {
+  "card": "Breaching Dragonstorm",
+  "handler": "Misparse:wrong_object",
+  "clause": "You may cast it without paying its mana cost if that spell's mana value is 8 or less."
+ },
+ {
+  "card": "Mogg Maniac",
+  "handler": "Misparse:target_wrong",
+  "clause": "Whenever this creature is dealt damage, it deals that much damage to target opponent or planeswalker."
+ },
+ {
+  "card": "Zabaz, the Glimmerwasp",
+  "handler": "Effect:replacement_structure",
+  "clause": "If a modular triggered ability would put one or more +1/+1 counters on a creature you control, that many plus one +1/+1 counters are put on it instead."
+ },
+ {
+  "card": "Agadeem's Awakening",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Return from your graveyard to the battlefield any number of target creature cards that each have a different mana value X or less."
+ },
+ {
+  "card": "Bilbo, Birthday Celebrant",
+  "handler": "Misparse:wrong_player",
+  "clause": "If you would gain life, you gain that much life plus 1 instead."
+ },
+ {
+  "card": "Tephraderm",
+  "handler": "Misparse:trigger_wrong",
+  "clause": "Whenever a creature deals damage to this creature, this creature deals that much damage to that creature."
+ },
+ {
+  "card": "The Parting of the Ways",
+  "handler": "Misparse:missing_effect",
+  "clause": "For each nonland card exiled this way, put a number of time counters on that card equal to its mana value."
+ },
+ {
+  "card": "Aetherflux Car",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "put charge counters equal to four times that spell's mana value on ~"
+ },
+ {
+  "card": "Struggle for Project Purity",
+  "handler": "Misparse:missing_effect",
+  "clause": "Enclave — Whenever a player attacks you with one or more creatures, that player gets twice that many rad counters."
+ },
+ {
+  "card": "Souls of the Faultless",
+  "handler": "Effect:unparsed_verb_arguments",
+  "clause": "gain that much life and attacking player loses that much life"
+ },
+ {
+  "card": "Feral Encounter",
+  "handler": "Misparse:wrong_count",
+  "clause": "At the beginning of the next combat phase this turn, target creature you control deals damage equal to its power to up to one target creature you don't control."
+ },
+ {
+  "card": "Lich",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "If you would gain life, draw that many cards instead."
+ },
+ {
+  "card": "Jason Bright, Glowing Prophet",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if its power was different from its base power, draw a card"
+ },
+ {
+  "card": "Vivien's Invocation",
+  "handler": "Effect:zone_change_reflexive_unbound_referent",
+  "clause": "When a creature is put onto the battlefield this way, it deals damage equal to its power to target creature an opponent controls"
+ },
+ {
+  "card": "Marshland Bloodcaster",
+  "handler": "Effect:unrecognized_clause_head",
+  "clause": "{1}{B}, {T}: Rather than pay the mana cost of the next spell you cast this turn, you may pay life equal to that spell's mana value."
+ },
+ {
+  "card": "Goblin Crash Pilot",
+  "handler": "Effect:zone_change_reflexive_event_source",
+  "clause": "When you sacrifice a creature this way, it deals damage equal to its power to any target"
+ },
+ {
+  "card": "Kresh the Bloodbraided",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever another creature dies, you may put X +1/+1 counters on Kresh, where X is that creature's power."
+ },
+ {
+  "card": "Garruk the Slayer",
+  "handler": "Misparse:wrong_object",
+  "clause": "Put loyalty counters on Garruk the Slayer equal to that creature's toughness."
+ },
+ {
+  "card": "Polukranos, Unchained",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If damage would be dealt to Polukranos while it has a +1/+1 counter on it, prevent that damage and remove that many +1/+1 counters from it."
+ },
+ {
+  "card": "Force Bubble",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "If damage would be dealt to you, put that many depletion counters on this enchantment instead."
+ },
+ {
+  "card": "Phyrexian Totem",
+  "handler": "Effect:unparsed_verb_arguments",
+  "clause": "if it's a creature, sacrifice that many permanents"
+ },
+ {
+  "card": "Necrosynthesis",
+  "handler": "Misparse:wrong_object",
+  "clause": "When enchanted creature dies, look at the top X cards of your library, where X is its power."
+ },
+ {
+  "card": "The Bears of Littjara",
+  "handler": "Misparse:wrong_object",
+  "clause": "III — Choose up to one target creature or planeswalker. Each creature with power 4 or greater you control deals damage equal to its power to that permanent."
+ },
+ {
+  "card": "Doc Samson, Super Psychiatrist",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "If you would put one or more counters on a permanent you control, put that many plus one of each of those kinds of counters on that permanent instead."
+ },
+ {
+  "card": "Flourishing Grapple",
+  "handler": "Misparse:target_wrong",
+  "clause": "Target creature you control deals damage equal to its power to that permanent."
+ },
+ {
+  "card": "Ent's Fury",
+  "handler": "Misparse:wrong_object",
+  "clause": "Put a +1/+1 counter on target creature you control if its power is 4 or greater."
+ },
+ {
+  "card": "Induced Amnesia",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "When this enchantment enters, target player exiles all cards from their hand face down, then draws that many cards."
+ },
+ {
+  "card": "Prairie Dog",
+  "handler": "Effect:unparsed_replacement",
+  "clause": "{4}{W}: Until end of turn, if you would put one or more +1/+1 counters on a creature you control, put that many plus one +1/+1 counters on it instead."
+ },
+ {
+  "card": "Eriette, the Beguiler",
+  "handler": "Trigger:Whenever an Aura you control becomes attached to a nonland permanent an opponent controls with mana value less than or equal to that Aura's mana value",
+  "clause": "Whenever an Aura you control becomes attached to a nonland permanent an opponent controls with mana value less than or equal to that Aura's mana value, gain control of that permanent for as long as that Aura is attached to it."
+ },
+ {
+  "card": "Predator's Rapport",
+  "handler": "Effect:unparsed_verb_arguments",
+  "clause": "gain life equal to that creature's power plus its toughness"
+ },
+ {
+  "card": "Selenia, the Cursed Heart",
+  "handler": "Effect:unparsed_replacement",
+  "clause": "if enchanted player would lose life, they lose twice that much life instead."
+ },
+ {
+  "card": "Sin Prodder",
+  "handler": "Misparse:wrong_player",
+  "clause": "If a player does, this creature deals damage to that player equal to that card's mana value."
+ },
+ {
+  "card": "Barrowgoyf",
+  "handler": "Swallow:Condition_If",
+  "clause": "Whenever this creature deals combat damage to a player, you may mill that many cards. If you do, you may put a creature card from among them"
+ },
+ {
+  "card": "Mana Drain",
+  "handler": "Misparse:trigger_wrong",
+  "clause": "At the beginning of your next main phase, add an amount of {C} equal to that spell's mana value."
+ },
+ {
+  "card": "Craig Boone, Novac Guard",
+  "handler": "Misparse:target_wrong",
+  "clause": "When you do, Craig Boone deals damage equal to the number of quest counters on it to up to one target creature unless that creature's controller has Craig Boone deal that much damage to them."
+ },
+ {
+  "card": "Pir, Imaginative Rascal",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "If one or more counters would be put on a permanent your team controls, that many plus one of each of those kinds of counters are put on that permanent instead."
+ },
+ {
+  "card": "Zombie Cheese Magician",
+  "handler": "Effect:unknown",
+  "clause": "{TK}{TK}{TK}{TK} — Whenever ~ deals combat damage to a player, draw that many cards."
+ },
+ {
+  "card": "Ugin's Conjurant",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If damage would be dealt to this creature while it has a +1/+1 counter on it, prevent that damage and remove that many +1/+1 counters from this creature."
+ },
+ {
+  "card": "Disorienting Choice",
+  "handler": "Misparse:wrong_player",
+  "clause": "Then if one or more of the chosen permanents are still on the battlefield, you search your library for up to that many land cards, put them onto the battlefield tapped, then shuffle."
+ },
+ {
+  "card": "Creepy Puppeteer",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if you attacked with exactly one other creature this combat, you may have that creature's base power and toughness become 4/3 until end of turn"
+ },
+ {
+  "card": "Salvaged Imitations",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "For each number between 1 and X, conjure a random artifact card with that mana value onto the battlefield."
+ },
+ {
+  "card": "Jace, Mirror Mage",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "Remove a number of loyalty counters equal to that card's mana value from ~"
+ },
+ {
+  "card": "Selfless Squire",
+  "handler": "Trigger:Whenever damage that would be dealt to you is prevented",
+  "clause": "Whenever damage that would be dealt to you is prevented, put that many +1/+1 counters on ~."
+ },
+ {
+  "card": "Feast of the Victorious Dead",
+  "handler": "Effect:unparsed_verb_arguments",
+  "clause": "gain that much life and distribute that many +1/+1 counters among any number of creatures you control"
+ },
+ {
+  "card": "Lashknife Barrier",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "If a source would deal damage to a creature you control, it deals that much damage minus 1 to that creature instead."
+ },
+ {
+  "card": "Murderous Redcap Avatar",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Whenever a creature you control enters with a counter on it, you may have it deal damage equal to its power to any target."
+ },
+ {
+  "card": "Knight of Dawn's Light",
+  "handler": "Misparse:wrong_player",
+  "clause": "If you would gain life, you gain that much life plus 1 instead."
+ },
+ {
+  "card": "Herald of Ilharg",
+  "handler": "Swallow:Condition_If",
+  "clause": "Trample\nWhenever you cast a creature spell, put two +1/+1 counters on this creature. If that spell has mana value 5 or greater, this creatur"
+ },
+ {
+  "card": "Rankle and Torbran",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "If a source would deal damage to a player or battle this turn, it deals that much damage plus 2 instead."
+ },
+ {
+  "card": "Cerebral Eruption",
+  "handler": "Effect:unparsed_verb_arguments",
+  "clause": "deal damage equal to the revealed card's mana value to that player and each creature that player controls"
+ },
+ {
+  "card": "Crush Underfoot",
+  "handler": "Misparse:target_wrong",
+  "clause": "It deals damage equal to its power to target creature."
+ },
+ {
+  "card": "Consuming Blob",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "create a green Ooze creature token with \"~'s power is equal to the number of card types among cards in your graveyard and its toughness is equal to that number plus 1.\""
+ },
+ {
+  "card": "Yannik, Scavenging Sentinel",
+  "handler": "Misparse:wrong_object",
+  "clause": "When you do, distribute X +1/+1 counters among any number of target creatures, where X is the exiled creature's power."
+ },
+ {
+  "card": "Ichor Elixir",
+  "handler": "Effect:replacement_structure",
+  "clause": "If you would roll one or more planar dice, instead roll that many planar dice plus one and ignore one."
+ },
+ {
+  "card": "Shapeshifter",
+  "handler": "Effect:static_structure",
+  "clause": "~'s power is equal to the last chosen number and its toughness is equal to 7 minus that number."
+ },
+ {
+  "card": "Hero of Bretagard",
+  "handler": "Trigger:Whenever one or more cards are put into exile from your hand or a spell or ability you control exiles one or more permanents from the battlefield",
+  "clause": "Whenever one or more cards are put into exile from your hand or a spell or ability you control exiles one or more permanents from the battlefield, put that many +1/+1 counters on ~."
+ },
+ {
+  "card": "Tetravus",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "At the beginning of your upkeep, you may exile any number of tokens created with this creature. If you do, put that many +1/+1 counters on this creature."
+ },
+ {
+  "card": "Emperor Apatzec Intli IV",
+  "handler": "Misparse:condition_wrong",
+  "clause": "Whenever another creature enters under your control, that creature perpetually gains haste if its power is 4 or greater."
+ },
+ {
+  "card": "Beifong's Bounty Hunters",
+  "handler": "Misparse:wrong_count",
+  "clause": "Whenever a nonland creature you control dies, earthbend X, where X is that creature's power."
+ },
+ {
+  "card": "Gale's Redirection",
+  "handler": "Misparse:wrong_object",
+  "clause": "Exile target spell, then roll a d20 and add that spell's mana value."
+ },
+ {
+  "card": "Shadow Urchin",
+  "handler": "Trigger:Whenever a creature you control with one or more counters on it dies",
+  "clause": "Whenever a creature you control with one or more counters on it dies, exile that many cards from the top of your library. Until your next end step, you may play those cards."
+ },
+ {
+  "card": "Scour the Desert",
+  "handler": "Misparse:wrong_object",
+  "clause": "Create X 1/1 white Bird creature tokens with flying, where X is the exiled card's toughness."
+ },
+ {
+  "card": "Torrent Sculptor",
+  "handler": "Misparse:wrong_object",
+  "clause": "Put a number of +1/+1 counters on this creature equal to half that card's mana value, rounded up."
+ },
+ {
+  "card": "Flamethrower Sonata",
+  "handler": "Effect:zone_change_reflexive_event_source",
+  "clause": "When you discard an instant or sorcery card this way, ~ deals damage equal to that card's mana value to target creature or planeswalker you don't control"
+ },
+ {
+  "card": "Delif's Cone",
+  "handler": "Effect:unrecognized_clause_head",
+  "clause": "{T}, Sacrifice ~: This turn, when target creature you control attacks and isn't blocked, you may gain life equal to its power. If you do, it assigns no combat damage this turn."
+ },
+ {
+  "card": "Word of Blasting",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "deal damage equal to that Wall's mana value to the Wall's controller"
+ },
+ {
+  "card": "Berserk",
+  "handler": "Misparse:condition_wrong",
+  "clause": "Target creature gains trample and gets +X/+0 until end of turn, where X is its power."
+ },
+ {
+  "card": "Tainted Adversary",
+  "handler": "Misparse:missing_effect",
+  "clause": "When you pay this cost one or more times, put that many +1/+1 counters on this creature, then create twice that many 2/2 black Zombie creature tokens with decayed."
+ },
+ {
+  "card": "Exile",
+  "handler": "Effect:unrecognized_clause_head",
+  "clause": "~ target nonwhite attacking creature. You gain life equal to its toughness."
+ },
+ {
+  "card": "Draining Whelk",
+  "handler": "Misparse:wrong_object",
+  "clause": "Put X +1/+1 counters on this creature, where X is that spell's mana value."
+ },
+ {
+  "card": "Fruit of the First Tree",
+  "handler": "Misparse:wrong_object",
+  "clause": "When enchanted creature dies, you gain X life and draw X cards, where X is its toughness."
+ },
+ {
+  "card": "Vault 21: House Gambit",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "For each of those cards that has the same mana value as another card revealed this way, create a Treasure token."
+ },
+ {
+  "card": "Broken Visage",
+  "handler": "Misparse:missing_effect",
+  "clause": "Its power is equal to that creature's power and its toughness is equal to that creature's toughness."
+ },
+ {
+  "card": "Consuming Ferocity",
+  "handler": "Effect:target_has_unknown_keyword_condition",
+  "clause": "If that creature has three or more +1/+0 counters on it, it deals damage equal to its power to its controller, then destroy that creature"
+ },
+ {
+  "card": "Simic Manipulator",
+  "handler": "Swallow:DynamicQty",
+  "clause": "Evolve (Whenever a creature you control enters, if that creature has greater power or toughness than this creature, put a +1/+1 counter on t"
+ },
+ {
+  "card": "Ravenous Rotbelly",
+  "handler": "Effect:zone_change_reflexive_scoped_body",
+  "clause": "When you sacrifice one or more Zombies this way, each opponent sacrifices that many creatures of their choice"
+ },
+ {
+  "card": "First Responder",
+  "handler": "Misparse:wrong_object",
+  "clause": "then put a number of +1/+1 counters equal to that creature's power on this creature."
+ },
+ {
+  "card": "Devouring Hellion",
+  "handler": "Effect:enters_with_clause",
+  "clause": "As ~ enters, you may sacrifice any number of creatures and/or planeswalkers. If you do, it enters with twice that many +1/+1 counters on it."
+ },
+ {
+  "card": "Durkwood Tracker",
+  "handler": "Swallow:Condition_If",
+  "clause": "{1}{G}, {T}: If this creature is on the battlefield, it deals damage equal to its power to target attacking creature. That creature deals da"
+ },
+ {
+  "card": "Fiery Encore",
+  "handler": "Effect:zone_change_reflexive_event_source",
+  "clause": "When you discard a nonland card this way, ~ deals damage equal to that card's mana value to target creature or planeswalker"
+ },
+ {
+  "card": "Angel of Suffering",
+  "handler": "Misparse:missing_effect",
+  "clause": "and mill twice that many cards."
+ },
+ {
+  "card": "Winged Temple of Orazca",
+  "handler": "Misparse:wrong_object",
+  "clause": "{1}{G}{U}, {T}: Target creature you control gains flying and gets +X/+X until end of turn, where X is its power."
+ },
+ {
+  "card": "Thorin, Mountain-king",
+  "handler": "Misparse:trigger_wrong",
+  "clause": "When one or more Equipment become attached to that creature this way, that creature deals damage equal to its power to up to one target creature."
+ },
+ {
+  "card": "Park Re-Entry",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Return up to two target creature cards that each have a hat and/or mana value 3 or less from your graveyard to the battlefield."
+ },
+ {
+  "card": "Sawblade Skinripper",
+  "handler": "Misparse:wrong_count",
+  "clause": "At the beginning of your end step, if you sacrificed one or more permanents this turn, this creature deals that much damage to any target."
+ },
+ {
+  "card": "Sarkhan, Wanderer to Shiv",
+  "handler": "Effect:unrecognized_clause_head",
+  "clause": "[+1]: Dragon cards in your hand perpetually gain \"This spell costs {1} less to cast,\" and \"You may pay {X} rather than pay this spell's mana cost, where X is its mana value.\""
+ },
+ {
+  "card": "Captain Rex Nebula",
+  "handler": "Effect:unrecognized_clause_head",
+  "clause": "Crash Land — Whenever ~ deals damage, roll a six-sided die. If the result is equal to ~'s mana value, sacrifice ~, then it deals that much damage to any target."
+ },
+ {
+  "card": "Honor Troll",
+  "handler": "Misparse:wrong_player",
+  "clause": "If you would gain life, you gain that much life plus 1 instead."
+ },
+ {
+  "card": "Break Out",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "If that card has mana value 2 or less, you may put it onto the battlefield and it gains haste until end of turn."
+ },
+ {
+  "card": "Onward",
+  "handler": "Misparse:wrong_object",
+  "clause": "Target creature gets +X/+0 until end of turn, where X is its power."
+ },
+ {
+  "card": "Sif's Spearmaster",
+  "handler": "Misparse:target_wrong",
+  "clause": "{T}: This creature deals damage equal to its power to target opponent."
+ },
+ {
+  "card": "Phyrexian Vindicator",
+  "handler": "Effect:replacement_structure",
+  "clause": "If damage would be dealt to ~, prevent that damage. When damage is prevented this way, ~ deals that much damage to any other target."
+ },
+ {
+  "card": "Rakshasa Vizier",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Whenever one or more cards are put into exile from your graveyard, put that many +1/+1 counters on this creature."
+ },
+ {
+  "card": "Ashuza's Breath",
+  "handler": "Misparse:wrong_count",
+  "clause": "Ashuza's Breath deals that much damage to that creature."
+ },
+ {
+  "card": "Ravenous Tyrannosaurus",
+  "handler": "Swallow:Replacement_Instead",
+  "clause": "Whenever this creature attacks, it deals damage equal to its power to up to one other target creature. Excess damage is dealt to that creatu"
+ },
+ {
+  "card": "Judge Unworthy",
+  "handler": "Misparse:wrong_object",
+  "clause": "Judge Unworthy deals damage equal to that card's mana value to that creature."
+ },
+ {
+  "card": "Syr Vondam, Sunstar Exemplar",
+  "handler": "Misparse:condition_wrong",
+  "clause": "When Syr Vondam dies or is put into exile while its power is 4 or greater, destroy up to one target nonland permanent."
+ },
+ {
+  "card": "Surprise, Nerd!",
+  "handler": "Effect:static_structure",
+  "clause": "If a creature would get + some amount of power or toughness until end of turn, instead it gets - that amount of power or toughness."
+ },
+ {
+  "card": "Summon: Kujata",
+  "handler": "Effect:zone_change_reflexive_event_source",
+  "clause": "When you discard a card this way, ~ deals damage equal to that card's mana value to each opponent"
+ },
+ {
+  "card": "Teyo, Aegis Adept",
+  "handler": "Misparse:other",
+  "clause": "[+1]: Up to one target creature's base power perpetually becomes equal to its toughness."
+ },
+ {
+  "card": "Delirium",
+  "handler": "Misparse:wrong_player",
+  "clause": "That creature deals damage equal to its power to the player."
+ },
+ {
+  "card": "Parallectric Feedback",
+  "handler": "Misparse:target_wrong",
+  "clause": "Parallectric Feedback deals damage to target spell's controller equal to that spell's mana value."
+ },
+ {
+  "card": "Flesh Reaver",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Whenever this creature deals damage to a creature or opponent, this creature deals that much damage to you."
+ },
+ {
+  "card": "Flash Conscription",
+  "handler": "Effect:unrecognized_clause_head",
+  "clause": "the creature gains \"Whenever ~ deals combat damage, you gain that much life\""
+ },
+ {
+  "card": "Planeswalkerificate",
+  "handler": "Misparse:wrong_object",
+  "clause": "Its toughness becomes its loyalty."
+ },
+ {
+  "card": "Kamahl's Will",
+  "handler": "Misparse:target_wrong",
+  "clause": "Each creature you control deals damage equal to its power to that creature."
+ },
+ {
+  "card": "Pyretic Rebirth",
+  "handler": "Misparse:target_wrong",
+  "clause": "Pyretic Rebirth deals damage equal to that card's mana value to up to one target creature or planeswalker."
+ },
+ {
+  "card": "Niv-Mizzet, Ghost Counsel",
+  "handler": "Effect:unparsed_verb_arguments",
+  "clause": "pay that much life"
+ },
+ {
+  "card": "Augusta, Order Returned",
+  "handler": "Effect:zone_change_reflexive_event_source",
+  "clause": "When one or more nonland cards are exiled this way, put that many +1/+1 counters on target attacking creature"
+ },
+ {
+  "card": "Dragonspark Reactor",
+  "handler": "Misparse:target_wrong",
+  "clause": "{4}, Sacrifice this artifact: It deals damage equal to the number of charge counters on it to target player and that much damage to up to one target creature."
+ },
+ {
+  "card": "Morbid Bloom",
+  "handler": "Misparse:wrong_object",
+  "clause": "then create X 1/1 green Saproling creature tokens, where X is the exiled card's toughness."
+ },
+ {
+  "card": "Drach'Nyen",
+  "handler": "Misparse:wrong_object",
+  "clause": "Daemon Sword — Equipped creature has menace and gets +X/+0, where X is the exiled card's power."
+ },
+ {
+  "card": "Super State",
+  "handler": "Misparse:extra_effect",
+  "clause": "Whenever enchanted creature deals combat damage to an opponent, it deals that much damage to each other opponent."
+ },
+ {
+  "card": "Font of Agonies",
+  "handler": "Trigger:Whenever you pay life",
+  "clause": "Whenever you pay life, put that many blood counters on ~."
+ },
+ {
+  "card": "Life at Stake",
+  "handler": "Misparse:condition_wrong",
+  "clause": "Each player who chose the highest number loses that much life."
+ },
+ {
+  "card": "Idris, Soul of the TARDIS",
+  "handler": "Misparse:missing_effect",
+  "clause": "and gets +X/+X, where X is the exiled card's mana value."
+ },
+ {
+  "card": "Chomping Mastasaur",
+  "handler": "Effect:zone_change_reflexive_event_source",
+  "clause": "When you discard a card this way, ~ deals damage equal to the discarded card's mana value to any target"
+ },
+ {
+  "card": "Hamletback Goliath",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever another creature enters, you may put X +1/+1 counters on this creature, where X is that creature's power."
+ },
+ {
+  "card": "Voracious Brood",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Whenever one or more creature cards are put into your graveyard from anywhere, put that many +1/+1 counters on this creature."
+ },
+ {
+  "card": "Lydari Elephant",
+  "handler": "Effect:static_structure",
+  "clause": "As ~ enters, choose two numbers from 3 to 7 at random. ~'s power is equal to the first number chosen and its toughness equal to the second number chosen."
+ },
+ {
+  "card": "Tecutlan, the Searing Rift",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Whenever you cast a permanent spell using mana produced by Tecutlan, discover X, where X is that spell's mana value."
+ },
+ {
+  "card": "Shimatsu the Bloodcloaked",
+  "handler": "Effect:enters_with_clause",
+  "clause": "As ~ enters, sacrifice any number of permanents. ~ enters with that many +1/+1 counters on it."
+ },
+ {
+  "card": "Lich-Knights' Conquest",
+  "handler": "Misparse:wrong_object",
+  "clause": "Return that many creature cards from your graveyard to the battlefield."
+ },
+ {
+  "card": "Quickbeast Amulet",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever a creature you control enters, this Equipment intensifies by X, where X is that creature's power."
+ },
+ {
+  "card": "Carnivorous Canopy",
+  "handler": "Swallow:Condition_If",
+  "clause": "Destroy target artifact, enchantment, or creature with flying. If that permanent's mana value was 3 or less, proliferate. (Choose any number"
+ },
+ {
+  "card": "Probability Flux",
+  "handler": "Effect:replacement_structure",
+  "clause": "Until your next turn, if a player would roll one or more dice, instead they roll that many dice plus one and ignore one."
+ },
+ {
+  "card": "Mask of Griselbrand",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever equipped creature dies, you may pay X life, where X is its power. If you do, draw X cards."
+ },
+ {
+  "card": "Kusari-Gama",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever equipped creature deals damage to a blocking creature, this Equipment deals that much damage to each other creature defending player controls."
+ },
+ {
+  "card": "Cream of the Crop",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever a creature you control enters, you may look at the top X cards of your library, where X is that creature's power."
+ },
+ {
+  "card": "Intrepid Adversary",
+  "handler": "Effect:unrecognized_clause_head",
+  "clause": "When you pay this cost one or more times, put that many valor counters on ~"
+ },
+ {
+  "card": "Whirlpool Warrior",
+  "handler": "Misparse:extra_effect",
+  "clause": "When this creature enters, shuffle the cards from your hand into your library, then draw that many cards."
+ },
+ {
+  "card": "Narset of the Ancient Way",
+  "handler": "Effect:zone_change_reflexive_unbound_referent",
+  "clause": "When you discard a nonland card this way, ~ deals damage equal to that card's mana value to target creature or planeswalker"
+ },
+ {
+  "card": "Pantlaza, Sun-Favored",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever Pantlaza or another Dinosaur you control enters, you may discover X, where X is that creature's toughness."
+ },
+ {
+  "card": "Bamboozling Beeble",
+  "handler": "Effect:unparsed_replacement",
+  "clause": "{1}, {T}: The next time target player would roll one or more dice this turn, instead they roll that many dice plus one and you choose one of those rolls to ignore."
+ },
+ {
+  "card": "Must Be Knights",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if defending player controls an Enchanting Tale, ~ deals damage equal to its power to any target"
+ },
+ {
+  "card": "Pact Weapon",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "The creature gets +X/+X until end of turn and you lose X life, where X is that card's mana value."
+ },
+ {
+  "card": "Song of Inspiration",
+  "handler": "Effect:tracked_set_anaphor",
+  "clause": "You gain life equal to their total mana value"
+ },
+ {
+  "card": "Lozhan, Dragons' Legacy",
+  "handler": "Misparse:target_wrong",
+  "clause": "Whenever you cast an Adventure or Dragon spell, Lozhan deals damage equal to that spell's mana value to any target that isn't a commander."
+ },
+ {
+  "card": "Surestrike Trident",
+  "handler": "Effect:granter_reference_unreached",
+  "clause": "Equipped creature has first strike and \"{T}, Unattach ~: ~ deals damage equal to its power to target player or planeswalker.\""
+ },
+ {
+  "card": "Lae'zel, Vlaakith's Champion",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "If you would put one or more counters on a creature or planeswalker you control or on yourself, put that many plus one of each of those kinds of counters on that permanent or player instead."
+ },
+ {
+  "card": "Stonehewer Giant Avatar",
+  "handler": "ParseWarning:target-fallback",
+  "clause": "[warning:target-fallback] parse_target could not classify 'a random Equipment card with mana value less than that creature's mana value'"
+ },
+ {
+  "card": "Benthic Anomaly",
+  "handler": "Effect:per_opponent_choice_trailing_clause",
+  "clause": "Create a token that's a copy of one of those creatures, except its power is equal to the total power of those creatures, its toughness is equal to the total toughness of those creatures, and it's a colorless Eldrazi creature"
+ },
+ {
+  "card": "Luminate Primordial",
+  "handler": "Misparse:target_wrong",
+  "clause": "When this creature enters, for each opponent, exile up to one target creature that player controls and that player gains life equal to its power."
+ },
+ {
+  "card": "Seasoned Cryomancer",
+  "handler": "Effect:zone_change_reflexive_unbound_referent",
+  "clause": "When you discard one or more nonland cards this way, tap up to that many target creatures and put a stun counter on each of them"
+ },
+ {
+  "card": "Vengeful Archon",
+  "handler": "Misparse:wrong_count",
+  "clause": "If damage is prevented this way, this creature deals that much damage to target player or planeswalker."
+ },
+ {
+  "card": "Szadek, Lord of Secrets",
+  "handler": "Misparse:missing_effect",
+  "clause": "If Szadek would deal combat damage to a player, instead put that many +1/+1 counters on Szadek and that player mills that many cards."
+ },
+ {
+  "card": "Mangled Soulrager",
+  "handler": "Effect:unparsed_verb_arguments",
+  "clause": "get a twelve-time boon with \"Whenever a creature you control enters, switch its power and toughness.\""
+ },
+ {
+  "card": "Savage Swipe",
+  "handler": "Misparse:condition_wrong",
+  "clause": "Target creature you control gets +2/+2 until end of turn if its power is 2."
+ },
+ {
+  "card": "Mangara's Equity",
+  "handler": "Trigger:Whenever a creature of the chosen color deals damage to you or a white creature you control",
+  "clause": "Whenever a creature of the chosen color deals damage to you or a white creature you control, ~ deals that much damage to that creature."
+ },
+ {
+  "card": "Leyline of Hope",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "If you would gain life, you gain that much life plus 1 instead."
+ },
+ {
+  "card": "Talon Gates",
+  "handler": "Effect:static_structure",
+  "clause": "Any time you could cast a sorcery, you may exile a nonland card from your hand with X time counters on it, where X is its mana value. If the exiled card doesn't have suspend, it gains suspend."
+ },
+ {
+  "card": "Mister Negative",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If you lost life this way, draw that many cards."
+ },
+ {
+  "card": "Winding Constrictor",
+  "handler": "Effect:replacement_structure",
+  "clause": "If you would get one or more counters, you get that many plus one of each of those kinds of counters instead."
+ },
+ {
+  "card": "Fervent Mastery",
+  "handler": "Misparse:wrong_player",
+  "clause": "If the {2}{R}{R} cost was paid, an opponent discards any number of cards, then draws that many cards."
+ },
+ {
+  "card": "Lt. Cmdr. Geordi La Forge",
+  "handler": "Misparse:other",
+  "clause": "If you would put one or more charge counters on an artifact you control, put twice that many charge counters on that artifact instead."
+ },
+ {
+  "card": "The Wilds",
+  "handler": "Misparse:condition_wrong",
+  "clause": "You create two Food tokens instead if the sacrificed creature's toughness was 4 or greater."
+ },
+ {
+  "card": "Old Man of the Sea",
+  "handler": "Misparse:wrong_duration",
+  "clause": "{T}: Gain control of target creature with power less than or equal to this creature's power for as long as this creature remains tapped and that creature's power remains less than or equal to this creature's power."
+ },
+ {
+  "card": "Inferno of the Star Mounts",
+  "handler": "Misparse:trigger_wrong",
+  "clause": "When its power becomes 20 this way, it deals 20 damage to any target."
+ },
+ {
+  "card": "Ninja's Blades",
+  "handler": "Misparse:wrong_object",
+  "clause": "That player loses life equal to the discarded card's mana value.\""
+ },
+ {
+  "card": "Eldrazi Mimic",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever another colorless creature you control enters, you may have this creature's base power and toughness become equal to that creature's power and toughness until end of turn."
+ },
+ {
+  "card": "The Hippodrome",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever chaos ensues, you may destroy target creature if its power is 0 or less."
+ },
+ {
+  "card": "Cut Propulsion",
+  "handler": "Misparse:missing_effect",
+  "clause": "Target creature deals damage to itself equal to its power."
+ },
+ {
+  "card": "Ob Nixilis of the Black Oath",
+  "handler": "Effect:emblem_creation",
+  "clause": "[−8]: You get an emblem with \"{1}{B}, Sacrifice a creature: You gain X life and draw X cards, where X is the sacrificed creature's power.\""
+ },
+ {
+  "card": "Blast of Genius",
+  "handler": "Misparse:wrong_object",
+  "clause": "Blast of Genius deals damage equal to the discarded card's mana value to that permanent or player."
+ },
+ {
+  "card": "Rain of Gore",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "If a spell or ability would cause its controller to gain life, that player loses that much life instead."
+ },
+ {
+  "card": "Celestial Judgment",
+  "handler": "Effect:unparsed_verb_arguments",
+  "clause": "For each different power among creatures on the battlefield, choose a creature with that power. Destroy each creature not chosen this way."
+ },
+ {
+  "card": "Spirit Flare",
+  "handler": "Misparse:target_wrong",
+  "clause": "If you do, it deals damage equal to its power to target attacking or blocking creature an opponent controls."
+ },
+ {
+  "card": "Aggressive Instinct",
+  "handler": "Misparse:wrong_player",
+  "clause": "Target creature you control deals damage equal to its power to target creature you don't control."
+ },
+ {
+  "card": "Uncage the Menagerie",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Search your library for up to X creature cards with different names that each have mana value X, reveal them, put them into your hand, then shuffle."
+ },
+ {
+  "card": "Grenzo, Crooked Jailer",
+  "handler": "Effect:unknown",
+  "clause": "Once each turn, you may pay {0} rather than pay the mana cost for a spell you cast that you don't own with mana value 3 or less."
+ },
+ {
+  "card": "Aspiring Champion",
+  "handler": "Misparse:wrong_object",
+  "clause": "If that creature is a Demon, it deals damage equal to its power to each opponent."
+ },
+ {
+  "card": "Season's Beatings",
+  "handler": "Effect:each_source_unrepresentable_rider",
+  "clause": "Family gathering — Each creature target player controls deals damage equal to its power to another random creature that player controls."
+ },
+ {
+  "card": "Aurora Shifter",
+  "handler": "Misparse:missing_effect",
+  "clause": "When you do, this creature becomes a copy of another target creature you control, except it has this ability and \"Whenever this creature deals combat damage to a player, you get that many {E}.\""
+ },
+ {
+  "card": "Origin of Thor",
+  "handler": "Misparse:target_wrong",
+  "clause": "III — Target creature you control deals damage equal to its power to each opponent."
+ },
+ {
+  "card": "Hidetsugu, Devouring Chaos",
+  "handler": "Misparse:wrong_object",
+  "clause": "When you exile a nonland card this way, Hidetsugu deals damage equal to the exiled card's mana value to any target."
+ },
+ {
+  "card": "Alhammarret's Archive",
+  "handler": "Misparse:wrong_player",
+  "clause": "If you would gain life, you gain twice that much life instead."
+ },
+ {
+  "card": "Vindictive Triumph",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If that permanent's mana value was 3 or less, return it to the battlefield tapped under your control."
+ },
+ {
+  "card": "Imodane, the Pyrohammer",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Whenever an instant or sorcery spell you control that targets only a single creature deals damage to that creature, Imodane deals that much damage to each opponent."
+ },
+ {
+  "card": "Arni Metalbrow",
+  "handler": "Misparse:trigger_wrong",
+  "clause": "If you do, you may put a creature card with mana value less than that creature's mana value from your hand onto the battlefield tapped and attacking."
+ },
+ {
+  "card": "Nefarious Lich",
+  "handler": "Misparse:wrong_player",
+  "clause": "If damage would be dealt to you, exile that many cards from your graveyard instead."
+ },
+ {
+  "card": "Harnessed Lightning",
+  "handler": "Misparse:target_wrong",
+  "clause": "Harnessed Lightning deals that much damage to that creature."
+ },
+ {
+  "card": "Case of the Market Melee",
+  "handler": "Misparse:condition_wrong",
+  "clause": "Solved — Whenever you attack with one or more creatures, this Case deals that much damage divided as you choose among any number of targets."
+ },
+ {
+  "card": "Thought Prison",
+  "handler": "Misparse:condition_wrong",
+  "clause": "Whenever a player casts a spell that shares a color or mana value with the exiled card, this artifact deals 2 damage to that player."
+ },
+ {
+  "card": "Sound the Trumpets",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If that spell's mana value was 2 or less, recruit."
+ },
+ {
+  "card": "Transmute Artifact",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If that card's mana value is less than or equal to the sacrificed artifact's mana value, put it onto the battlefield."
+ },
+ {
+  "card": "Hardy of Myra's Marvels",
+  "handler": "Misparse:condition_wrong",
+  "clause": "Whenever you cast a spell with the chosen number of lines of flavor text, put that many +1/+1 counters on target creature."
+ },
+ {
+  "card": "Voracious Bibliophile",
+  "handler": "Misparse:trigger_wrong",
+  "clause": "Whenever you cast a spell with one or more targets, draw that many cards."
+ },
+ {
+  "card": "Doran, Besieged by Time",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Each creature spell you cast with toughness greater than its power costs {1} less to cast."
+ },
+ {
+  "card": "Desert Warfare",
+  "handler": "Misparse:wrong_count",
+  "clause": "At the beginning of combat on your turn, if you control five or more Deserts, create that many 1/1 red, green, and white Sand Warrior creature tokens."
+ },
+ {
+  "card": "Steal the Show",
+  "handler": "Misparse:wrong_count",
+  "clause": "Target player discards any number of cards, then draws that many cards."
+ },
+ {
+  "card": "Eye of Yawgmoth",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "{3}, {T}, Sacrifice a creature: Reveal a number of cards from the top of your library equal to the sacrificed creature's power. Put one into your hand and exile the rest."
+ },
+ {
+  "card": "Kaya, Geist Hunter",
+  "handler": "Swallow:Duration_UntilEndOfTurn",
+  "clause": "[−2]: Until end of turn, if one or more tokens would be created under your control, twice that many of those tokens are created instead."
+ },
+ {
+  "card": "Andrios, Roaming Explorer",
+  "handler": "Effect:unrecognized_clause_head",
+  "clause": "Creature spells you spend this mana to cast have their base power and toughness become 4/3"
+ },
+ {
+  "card": "Windmill Slam",
+  "handler": "Misparse:wrong_object",
+  "clause": "When you do, it deals damage equal to its power to any target."
+ },
+ {
+  "card": "Evolving Adaptive",
+  "handler": "Effect:target_has_unknown_keyword_condition",
+  "clause": "if that creature has greater power or toughness than ~, put an oil counter on ~"
+ },
+ {
+  "card": "Rage Extractor",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Whenever you cast a spell with {H} in its mana cost, this artifact deals damage equal to that spell's mana value to any target."
+ },
+ {
+  "card": "Dead Man's Chest",
+  "handler": "Swallow:DynamicQty",
+  "clause": "When enchanted creature dies, exile cards equal to its power from the top of its owner's library. You may cast spells from among those cards"
+ },
+ {
+  "card": "Underdark Beholder",
+  "handler": "Effect:replacement_structure",
+  "clause": "If ~ would be dealt damage, remove that many eyestalk counters from it instead. If you can't, sacrifice it."
+ },
+ {
+  "card": "Echogoyfs",
+  "handler": "Effect:static_structure",
+  "clause": "Actualize — ~'s power is equal to the number of spells you've cast this game that weren't from your starting deck and its toughness is equal to that number plus 1."
+ },
+ {
+  "card": "Stalking Yeti",
+  "handler": "Misparse:other",
+  "clause": "When this creature enters, if it's on the battlefield, it deals damage equal to its power to target creature an opponent controls and that creature deals damage equal to its power to this creature."
+ },
+ {
+  "card": "Flitwing, Lyev Detective",
+  "handler": "Swallow:Replacement_Instead",
+  "clause": "Flying\nIf you would create one or more tokens, you may create that many Clue tokens instead. (They're artifacts with \"{2}, Sacrifice this to"
+ },
+ {
+  "card": "Conductive Current",
+  "handler": "Misparse:missing_effect",
+  "clause": "It perpetually gains \"If this spell would deal noncombat damage to a permanent or player, it deals that much damage plus 2 instead.\""
+ },
+ {
+  "card": "Stump Stomp",
+  "handler": "Misparse:target_wrong",
+  "clause": "Target creature you control deals damage equal to its power to target creature or planeswalker you don't control."
+ },
+ {
+  "card": "Trendy Circus Pirate",
+  "handler": "Effect:unknown",
+  "clause": "{TK}{TK}{TK}{TK}{TK} — Whenever ~ deals combat damage to a player, create that many 1/1 green Squirrel creature tokens."
+ },
+ {
+  "card": "Sylvan Smite",
+  "handler": "Misparse:target_wrong",
+  "clause": "Then that creature deals damage equal to its power to target creature you don't control."
+ },
+ {
+  "card": "Glyph of Life",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Whenever that creature is dealt damage by an attacking creature this turn, you gain that much life."
+ },
+ {
+  "card": "Syrix, Carrier of the Flame",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if a creature card left your graveyard this turn, target Phoenix you control deals damage equal to its power to any target"
+ },
+ {
+  "card": "Phyrexian Ingester",
+  "handler": "Effect:static_structure",
+  "clause": "~ gets +X/+Y, where X is the exiled creature card's power and Y is its toughness."
+ },
+ {
+  "card": "Magnanimous Magistrate",
+  "handler": "Misparse:wrong_object",
+  "clause": "you may remove that many reprieve counters from this creature."
+ },
+ {
+  "card": "Elvish Impersonators",
+  "handler": "Effect:unknown",
+  "clause": "As ~ enters, roll a six-sided die twice. Its base power becomes the first result and its base toughness becomes the second result."
+ },
+ {
+  "card": "Captain Ripley Vance",
+  "handler": "Misparse:wrong_object",
+  "clause": "then it deals damage equal to its power to any target."
+ },
+ {
+  "card": "Galvanic Discharge",
+  "handler": "Misparse:wrong_object",
+  "clause": "Galvanic Discharge deals that much damage to that permanent."
+ },
+ {
+  "card": "Devouring Greed",
+  "handler": "Effect:unparsed_verb_arguments",
+  "clause": "Target player loses 2 life plus 2 life for each Spirit sacrificed this way. You gain that much life."
+ },
+ {
+  "card": "Venom, Deadly Devourer",
+  "handler": "Misparse:wrong_object",
+  "clause": "When you do, put X +1/+1 counters on target Symbiote, where X is the exiled card's toughness."
+ },
+ {
+  "card": "Rush of Blood",
+  "handler": "Misparse:wrong_object",
+  "clause": "Target creature gets +X/+0 until end of turn, where X is its power."
+ },
+ {
+  "card": "Cleric Class",
+  "handler": "Misparse:wrong_player",
+  "clause": "If you would gain life, you gain that much life plus 1 instead."
+ },
+ {
+  "card": "Narod, the Beige Flower",
+  "handler": "Effect:static_structure",
+  "clause": "Each creature assigns combat damage equal to its mana value rather than its power."
+ },
+ {
+  "card": "Vizkopa Guildmage",
+  "handler": "Misparse:wrong_duration",
+  "clause": "{1}{W}{B}: Whenever you gain life this turn, each opponent loses that much life."
+ },
+ {
+  "card": "Soul Separator",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "Create a black Zombie creature token with power equal to that card's power and toughness equal to that card's toughness"
+ },
+ {
+  "card": "Heron of Hope",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "If you would gain life, you gain that much life plus 1 instead."
+ },
+ {
+  "card": "Vincent Valentine",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever a creature an opponent controls dies, put a number of +1/+1 counters on Vincent Valentine equal to that creature's power."
+ },
+ {
+  "card": "Forgefire Automaton",
+  "handler": "Effect:unrecognized_clause_head",
+  "clause": "Its base power perpetually becomes equal to ~'s power"
+ },
+ {
+  "card": "Seeds of Innocence",
+  "handler": "Misparse:wrong_player",
+  "clause": "The controller of each of those artifacts gains life equal to its mana value."
+ },
+ {
+  "card": "Common Black Removal",
+  "handler": "Misparse:missing_effect",
+  "clause": "That creature's controller mills cards equal to its power."
+ },
+ {
+  "card": "Vivien on the Hunt",
+  "handler": "Misparse:wrong_object",
+  "clause": "If you do, search your library for a creature card with mana value equal to 1 plus the sacrificed creature's mana value, put it onto the battlefield, then shuffle."
+ },
+ {
+  "card": "Cragganwick Cremator",
+  "handler": "Misparse:target_wrong",
+  "clause": "If you discard a creature card this way, this creature deals damage equal to that card's power to target player or planeswalker."
+ },
+ {
+  "card": "Shape Stealer",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever this creature blocks or becomes blocked by a creature, this creature's base power and toughness become equal to that creature's power and toughness until end of turn."
+ },
+ {
+  "card": "Book Devourer",
+  "handler": "Misparse:wrong_count",
+  "clause": "If you do, draw that many cards."
+ },
+ {
+  "card": "Bloatfly Swarm",
+  "handler": "Swallow:DynamicQty",
+  "clause": "If damage would be dealt to this creature while it has a +1/+1 counter on it, prevent that damage, remove that many +1/+1 counters from it, "
+ },
+ {
+  "card": "Raphael, Ninja Destroyer",
+  "handler": "Misparse:missing_effect",
+  "clause": "Enrage — Whenever Raphael is dealt damage, add that much {R}."
+ },
+ {
+  "card": "Volcanic Vision",
+  "handler": "Misparse:wrong_object",
+  "clause": "Volcanic Vision deals damage equal to that card's mana value to each creature your opponents control."
+ },
+ {
+  "card": "Divine Deflection",
+  "handler": "Misparse:wrong_count",
+  "clause": "If damage is prevented this way, Divine Deflection deals that much damage to any target."
+ },
+ {
+  "card": "Harsh Justice",
+  "handler": "Effect:unrecognized_clause_head",
+  "clause": "This turn, whenever an attacking creature deals combat damage to you, it deals that much damage to its controller."
+ },
+ {
+  "card": "Kefka, Dancing Mad",
+  "handler": "Effect:unbound_subject",
+  "clause": "who owns a spell you cast this way loses life equal to its mana value"
+ },
+ {
+  "card": "Master Symmetrist",
+  "handler": "Trigger:Whenever a creature you control with power equal to its toughness attacks",
+  "clause": "Whenever a creature you control with power equal to its toughness attacks, it gains trample until end of turn."
+ }
+]

@@ -1,0 +1,1224 @@
+[
+ {
+  "card": "Old Way Phyrexian",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "keyword"
+  ],
+  "evidence": {
+   "keyword": true
+  },
+  "bucket": "b",
+  "why": "marker present for every kind",
+  "clause": "Creatures you control with toxic lose toxic and gain infect."
+ },
+ {
+  "card": "Uldaros Theorix",
+  "handler": "Effect:unparsed_condition",
+  "kinds": [
+   "mv_cmp"
+  ],
+  "evidence": {
+   "mv_cmp": false
+  },
+  "bucket": "c",
+  "why": "P-track condition envelope (P3/P1a/P4)",
+  "clause": "if you cast him, exile up to one target nonland card of each card type from your graveyard. Copy those cards. You may cast any number of spells with total mana value 6 or less from among the copies wi"
+ },
+ {
+  "card": "Storm, Windrider",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "keyword"
+  ],
+  "evidence": {
+   "keyword": true
+  },
+  "bucket": "b",
+  "why": "marker present for every kind",
+  "clause": "Creatures with flying can't attack you"
+ },
+ {
+  "card": "Flame Sweep",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "keyword"
+  ],
+  "evidence": {
+   "keyword": false
+  },
+  "bucket": "c",
+  "why": "N1 \"except for\" exclusion around the keyword filter",
+  "clause": "Flame Sweep deals 2 damage to each creature except for creatures you control with flying."
+ },
+ {
+  "card": "Henrika, Infernal Seer",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "keyword"
+  ],
+  "evidence": {
+   "keyword": true
+  },
+  "bucket": "b",
+  "why": "marker present for every kind",
+  "clause": "{1}{B}{B}: Each creature you control with flying, deathtouch, and/or lifelink gets +1/+0 until end of turn."
+ },
+ {
+  "card": "Lonis, Cryptozoologist",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "mv_cmp"
+  ],
+  "evidence": {
+   "mv_cmp": true
+  },
+  "bucket": "c",
+  "why": "N2 \"from among them\"",
+  "clause": "You may put a nonland permanent card with mana value X or less from among them onto the battlefield under your control."
+ },
+ {
+  "card": "Keldon Flamesage",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "mv_cmp"
+  ],
+  "evidence": {
+   "mv_cmp": true
+  },
+  "bucket": "c",
+  "why": "N2 \"from among them\"",
+  "clause": "You may exile an instant or sorcery card with mana value X or less from among them."
+ },
+ {
+  "card": "Queen Kayla bin-Kroog",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "mv_cmp"
+  ],
+  "evidence": {
+   "mv_cmp": false
+  },
+  "bucket": "c",
+  "why": "C4a choose frame (or N6d choice domain)",
+  "clause": "choose an artifact or creature card with mana value 1 you discarded this way, then do the same for artifact or creature cards with mana values 2 and 3"
+ },
+ {
+  "card": "Gallery of Legends",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [],
+  "evidence": {},
+  "bucket": "c",
+  "why": "C4a choose frame (or N6d choice domain)",
+  "clause": "choose a legendary creature card name with the same mana value as that card"
+ },
+ {
+  "card": "Ashiok's Erasure",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "same_name"
+  ],
+  "evidence": {
+   "same_name": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Your opponents can't cast spells with the same name as the exiled card."
+ },
+ {
+  "card": "Nihiloor",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "pt_cmp"
+  ],
+  "evidence": {
+   "pt_cmp": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "When you do, gain control of target creature that player controls with power less than or equal to the tapped creature's power for as long as you control Nihiloor."
+ },
+ {
+  "card": "Mirko, Obsessive Theorist",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "pt_cmp",
+   "counter"
+  ],
+  "evidence": {
+   "pt_cmp": false,
+   "counter": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "At the beginning of your end step, you may return target creature card with power less than Mirko's from your graveyard to the battlefield with a finality counter on it."
+ },
+ {
+  "card": "Light-Paws, Emperor's Voice",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "same_name",
+   "mv_cmp"
+  ],
+  "evidence": {
+   "same_name": true,
+   "mv_cmp": true
+  },
+  "bucket": "b",
+  "why": "marker present for every kind",
+  "clause": "you may search your library for an Aura card with mana value less than or equal to that Aura and with a different name than each Aura you control"
+ },
+ {
+  "card": "Tricky Mage",
+  "handler": "Effect:unparsed_condition",
+  "kinds": [
+   "mv_cmp"
+  ],
+  "evidence": {
+   "mv_cmp": false
+  },
+  "bucket": "c",
+  "why": "P-track condition envelope (P3/P1a/P4)",
+  "clause": "if you're on the Mirran team, search your library for an artifact card with mana value 2 or less, reveal it, put it into your hand, then shuffle. If you're on the Phyrexian team, search your library f"
+ },
+ {
+  "card": "Discover the Impossible",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "mv_cmp"
+  ],
+  "evidence": {
+   "mv_cmp": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "You may cast the exiled card without paying its mana cost if it's an instant spell with mana value 2 or less."
+ },
+ {
+  "card": "Standard Procedure",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "mv_cmp"
+  ],
+  "evidence": {
+   "mv_cmp": false
+  },
+  "bucket": "c",
+  "why": "other verb frame (C5 family)",
+  "clause": "{1}, Reveal ~ from your hand: Choose an instant or sorcery card with mana value 3 or less currently legal in the Standard format. ~ becomes that card until end of turn."
+ },
+ {
+  "card": "Rigo, Streetwise Mentor",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "pt_cmp"
+  ],
+  "evidence": {
+   "pt_cmp": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Whenever you attack a player or planeswalker with one or more creatures with power 1 or less, draw a card."
+ },
+ {
+  "card": "Nocturno of Myra's Marvels",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "chosen_name"
+  ],
+  "evidence": {
+   "chosen_name": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Whenever you cast a spell with the chosen word in its rules text, you draw a card and you lose 2 life."
+ },
+ {
+  "card": "Bioessence Hydra",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "counter"
+  ],
+  "evidence": {
+   "counter": false
+  },
+  "bucket": "d",
+  "why": "wrong count/quantity or from-among (Q-track / N2)",
+  "clause": "This creature enters with a +1/+1 counter on it for each loyalty counter on planeswalkers you control."
+ },
+ {
+  "card": "Ebony Fly",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "keyword"
+  ],
+  "evidence": {
+   "keyword": false
+  },
+  "bucket": "c",
+  "why": "C4a choose frame (or N6d choice domain)",
+  "clause": "have ~ become an X/X Insect artifact creature with flying, where X is the result"
+ },
+ {
+  "card": "Venarian Glimmer",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "mv_cmp"
+  ],
+  "evidence": {
+   "mv_cmp": false
+  },
+  "bucket": "c",
+  "why": "C4a choose frame (or N6d choice domain)",
+  "clause": "choose a nonland card with mana value X or less from it"
+ },
+ {
+  "card": "Distended Mindbender",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "mv_cmp"
+  ],
+  "evidence": {
+   "mv_cmp": false
+  },
+  "bucket": "c",
+  "why": "C4a choose frame (or N6d choice domain)",
+  "clause": "choose from it a nonland card with mana value 3 or less and a card with mana value 4 or greater"
+ },
+ {
+  "card": "Curse of Silence",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "chosen_name"
+  ],
+  "evidence": {
+   "chosen_name": true
+  },
+  "bucket": "b",
+  "why": "marker present for every kind",
+  "clause": "Spells with the chosen name enchanted player casts cost {2} more to cast."
+ },
+ {
+  "card": "Harness the Storm",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "same_name"
+  ],
+  "evidence": {
+   "same_name": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Whenever you cast an instant or sorcery spell from your hand, you may cast target card with the same name as that spell from your graveyard."
+ },
+ {
+  "card": "Haunting Echoes",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "same_name"
+  ],
+  "evidence": {
+   "same_name": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "For each card exiled this way, search that player's library for all cards with the same name as that card and exile them."
+ },
+ {
+  "card": "Baaallerina",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "chosen_name"
+  ],
+  "evidence": {
+   "chosen_name": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "{2}{U}: Another target creature with a name sticker on it gains flying until end of turn."
+ },
+ {
+  "card": "Bioshift",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "same_controller"
+  ],
+  "evidence": {
+   "same_controller": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Move any number of +1/+1 counters from target creature onto another target creature with the same controller."
+ },
+ {
+  "card": "Ravager Wurm",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "keyword"
+  ],
+  "evidence": {
+   "keyword": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Destroy target land with an activated ability that isn't a mana ability."
+ },
+ {
+  "card": "TARDIS Bay",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "mv_cmp"
+  ],
+  "evidence": {
+   "mv_cmp": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "The first spell you cast during each of your turns with mana value 2 or greater has cascade."
+ },
+ {
+  "card": "Killian, Spotlight Chaser",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "mv_cmp"
+  ],
+  "evidence": {
+   "mv_cmp": true
+  },
+  "bucket": "b",
+  "why": "marker present for every kind",
+  "clause": "Whenever a source you control deals noncombat damage to an opponent, seek a card with mana value equal to the damage dealt."
+ },
+ {
+  "card": "Michelangelo's Technique",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "mv_cmp"
+  ],
+  "evidence": {
+   "mv_cmp": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Put up to two creature cards with total mana value 6 or less from among them onto the battlefield and the rest on the bottom of your library in a random order."
+ },
+ {
+  "card": "Kayla's Reconstruction",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "mv_cmp"
+  ],
+  "evidence": {
+   "mv_cmp": true
+  },
+  "bucket": "c",
+  "why": "N2 \"from among them\"",
+  "clause": "Put up to X artifact and/or creature cards with mana value 3 or less from among them onto the battlefield."
+ },
+ {
+  "card": "Dawn Evangel",
+  "handler": "Effect:unparsed_condition",
+  "kinds": [
+   "mv_cmp"
+  ],
+  "evidence": {
+   "mv_cmp": false
+  },
+  "bucket": "c",
+  "why": "P-track condition envelope (P3/P1a/P4)",
+  "clause": "if an Aura you controlled was attached to it, return target creature card with mana value 2 or less from your graveyard to your hand"
+ },
+ {
+  "card": "Hint of Insanity",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "same_name"
+  ],
+  "evidence": {
+   "same_name": false
+  },
+  "bucket": "a",
+  "why": "search/discard \"cards with the same name\" (verb frame owns the args; qualifier is its only odd part)",
+  "clause": "discard all nonland cards with the same name as another card in their hand"
+ },
+ {
+  "card": "Scrap Welder",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "mv_cmp"
+  ],
+  "evidence": {
+   "mv_cmp": true
+  },
+  "bucket": "a",
+  "why": "mv_cmp marker is the sacrifice COST (Cmc EQ X); the return target has no Cmc (read by hand)",
+  "clause": "{T}, Sacrifice an artifact with mana value X: Return target artifact card with mana value less than X from your graveyard to the battlefield."
+ },
+ {
+  "card": "Every Last Vestige Shall Rot",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "mv_cmp"
+  ],
+  "evidence": {
+   "mv_cmp": true
+  },
+  "bucket": "d",
+  "why": "wrong count/quantity or from-among (Q-track / N2)",
+  "clause": "If you do, put each nonland permanent target player controls with mana value X or less on the bottom of its owner's library."
+ },
+ {
+  "card": "The Legend of Yangchen",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "mv_cmp"
+  ],
+  "evidence": {
+   "mv_cmp": false
+  },
+  "bucket": "c",
+  "why": "C4a choose frame (or N6d choice domain)",
+  "clause": "choose permanent with mana value 3 or greater from among permanents your opponents control"
+ },
+ {
+  "card": "Flying Drone",
+  "handler": "Effect:unparsed_condition",
+  "kinds": [
+   "keyword"
+  ],
+  "evidence": {
+   "keyword": false
+  },
+  "bucket": "c",
+  "why": "P-track condition envelope (P3/P1a/P4)",
+  "clause": "This ability costs {1}{U} less to activate if another creature with flying entered the battlefield under your control"
+ },
+ {
+  "card": "Invasive Surgery",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "same_name"
+  ],
+  "evidence": {
+   "same_name": false
+  },
+  "bucket": "c",
+  "why": "other verb frame (C5 family)",
+  "clause": "Delirium — If there are four or more card types among cards in your graveyard, search the graveyard, hand, and library of that spell's controller for any number of cards with the same name as that spe"
+ },
+ {
+  "card": "Ixalan's Binding",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "same_name"
+  ],
+  "evidence": {
+   "same_name": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Your opponents can't cast spells with the same name as the exiled card."
+ },
+ {
+  "card": "Exclusion Ritual",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "same_name"
+  ],
+  "evidence": {
+   "same_name": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Players can't cast spells with the same name as the exiled card."
+ },
+ {
+  "card": "Nethroi, Apex of Death",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "pt_cmp"
+  ],
+  "evidence": {
+   "pt_cmp": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Whenever this creature mutates, return any number of target creature cards with total power 10 or less from your graveyard to the battlefield."
+ },
+ {
+  "card": "Minamo's Meddling",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "same_name"
+  ],
+  "evidence": {
+   "same_name": false
+  },
+  "bucket": "a",
+  "why": "search/discard \"cards with the same name\" (verb frame owns the args; qualifier is its only odd part)",
+  "clause": "discard each card with the same name as a card spliced onto that spell"
+ },
+ {
+  "card": "Steel Hellkite",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "mv_cmp"
+  ],
+  "evidence": {
+   "mv_cmp": true
+  },
+  "bucket": "b",
+  "why": "marker present for every kind",
+  "clause": "{X}: Destroy each nonland permanent with mana value X whose controller was dealt combat damage by this creature this turn."
+ },
+ {
+  "card": "Airlift Chaplain",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "mv_cmp"
+  ],
+  "evidence": {
+   "mv_cmp": true
+  },
+  "bucket": "b",
+  "why": "marker present for every kind",
+  "clause": "You may put a Plains card or a creature card with mana value 3 or less from among the cards milled this way into your hand."
+ },
+ {
+  "card": "Sidisi, Regent of the Mire",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "mv_cmp"
+  ],
+  "evidence": {
+   "mv_cmp": true
+  },
+  "bucket": "d",
+  "why": "wrong count/quantity or from-among (Q-track / N2)",
+  "clause": "Return target creature card with mana value X plus 1 from your graveyard to the battlefield."
+ },
+ {
+  "card": "Hex, Kellan's Companion",
+  "handler": "Effect:unparsed_condition",
+  "kinds": [
+   "counter"
+  ],
+  "evidence": {
+   "counter": false
+  },
+  "bucket": "c",
+  "why": "P-track condition envelope (P3/P1a/P4)",
+  "clause": "if ~ is in exile with a fetch counter on it, put it onto the battlefield"
+ },
+ {
+  "card": "Yasova Dragonclaw",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "pt_cmp"
+  ],
+  "evidence": {
+   "pt_cmp": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "If you do, gain control of target creature an opponent controls with power less than Yasova Dragonclaw's power until end of turn"
+ },
+ {
+  "card": "Ulasht, the Hate Seed",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "counter"
+  ],
+  "evidence": {
+   "counter": false
+  },
+  "bucket": "d",
+  "why": "wrong count/quantity or from-among (Q-track / N2)",
+  "clause": "Ulasht enters with a +1/+1 counter on it for each other red creature you control and a +1/+1 counter on it for each other green creature you control."
+ },
+ {
+  "card": "Murderous Redcap Avatar",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "counter"
+  ],
+  "evidence": {
+   "counter": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Whenever a creature you control enters with a counter on it, you may have it deal damage equal to its power to any target."
+ },
+ {
+  "card": "Tolarian Contempt",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "counter"
+  ],
+  "evidence": {
+   "counter": true
+  },
+  "bucket": "b",
+  "why": "marker present for every kind",
+  "clause": "At the beginning of your end step, for each opponent, choose up to one target creature they control with a rejection counter on it."
+ },
+ {
+  "card": "Tasha, the Witch Queen",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "counter"
+  ],
+  "evidence": {
+   "counter": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "[−3]: You may cast a spell from among cards in exile with page counters on them without paying its mana cost."
+ },
+ {
+  "card": "Stroke of Luck",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "same_name"
+  ],
+  "evidence": {
+   "same_name": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Choose one of them and put all cards with the same name as the chosen card from among them into your hand."
+ },
+ {
+  "card": "Sacellum Godspeaker",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "pt_cmp"
+  ],
+  "evidence": {
+   "pt_cmp": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "{T}: Reveal any number of creature cards with power 5 or greater from your hand."
+ },
+ {
+  "card": "Simic Guildmage",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "same_controller"
+  ],
+  "evidence": {
+   "same_controller": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "{1}{G}: Move a +1/+1 counter from target creature onto another target creature with the same controller."
+ },
+ {
+  "card": "Chicago Loop",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "keyword"
+  ],
+  "evidence": {
+   "keyword": false
+  },
+  "bucket": "c",
+  "why": "other verb frame (C5 family)",
+  "clause": "{5}, {T}: Create your choice of a 3/1 green Dinosaur Skeleton creature token with trample, a 2/2 orange Bear token with haste, or a 1/1 white Bird token with flying."
+ },
+ {
+  "card": "Apocalypse Chime",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "chosen_name"
+  ],
+  "evidence": {
+   "chosen_name": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Destroy all nontoken permanents with a name originally printed in the Homelands expansion."
+ },
+ {
+  "card": "Painful Bond",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "mv_cmp"
+  ],
+  "evidence": {
+   "mv_cmp": false
+  },
+  "bucket": "c",
+  "why": "C5 verb frame (create/draw)",
+  "clause": "Draw two cards, then nonland cards in your hand with mana value 3 or less perpetually gain \"When you cast this spell, you lose 1 life.\""
+ },
+ {
+  "card": "Dispossess",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "chosen_name"
+  ],
+  "evidence": {
+   "chosen_name": true
+  },
+  "bucket": "c",
+  "why": "C4a choose frame (or N6d choice domain)",
+  "clause": "Choose an artifact card name. Search target opponent's graveyard, hand, and library for any number of cards with the chosen name and exile them. Then that player shuffles."
+ },
+ {
+  "card": "Churning Reservoir",
+  "handler": "Effect:unparsed_condition",
+  "kinds": [
+   "counter"
+  ],
+  "evidence": {
+   "counter": false
+  },
+  "bucket": "c",
+  "why": "P-track condition envelope (P3/P1a/P4)",
+  "clause": "Activate only if an oil counter was removed from a permanent you controlled this turn or a permanent with an oil counter on it was put into a graveyard"
+ },
+ {
+  "card": "Labyrinth Raptor",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "keyword"
+  ],
+  "evidence": {
+   "keyword": true
+  },
+  "bucket": "b",
+  "why": "marker present for every kind",
+  "clause": "Whenever a creature you control with menace becomes blocked, defending player sacrifices a creature of their choice that's blocking it."
+ },
+ {
+  "card": "Lobotomy",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "same_name"
+  ],
+  "evidence": {
+   "same_name": false
+  },
+  "bucket": "a",
+  "why": "search/discard \"cards with the same name\" (verb frame owns the args; qualifier is its only odd part)",
+  "clause": "Search that player's graveyard, hand, and library for all cards with the same name as the chosen card"
+ },
+ {
+  "card": "March of Burgeoning Life",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "mv_cmp"
+  ],
+  "evidence": {
+   "mv_cmp": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Choose target creature with mana value less than X."
+ },
+ {
+  "card": "Reap Intellect",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "same_name"
+  ],
+  "evidence": {
+   "same_name": false
+  },
+  "bucket": "a",
+  "why": "search/discard \"cards with the same name\" (verb frame owns the args; qualifier is its only odd part)",
+  "clause": "search that player's graveyard, hand, and library for any number of cards with the same name as that card and exile them"
+ },
+ {
+  "card": "Reunion of the House",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "pt_cmp"
+  ],
+  "evidence": {
+   "pt_cmp": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Return any number of target creature cards with total power 10 or less from your graveyard to the battlefield."
+ },
+ {
+  "card": "Zimone's Hypothesis",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "chosen_name"
+  ],
+  "evidence": {
+   "chosen_name": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Return each creature with power of the chosen quality to its owner's hand."
+ },
+ {
+  "card": "Plague Nurse",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "keyword"
+  ],
+  "evidence": {
+   "keyword": true
+  },
+  "bucket": "b",
+  "why": "marker present for every kind",
+  "clause": "{2}{G}: Each other creature you control with toxic gains toxic 1 until end of turn."
+ },
+ {
+  "card": "The Pit",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "keyword"
+  ],
+  "evidence": {
+   "keyword": false
+  },
+  "bucket": "c",
+  "why": "C5 verb frame (create/draw)",
+  "clause": "create their choice of a 3/3 white Angel creature token with flying or a 6/6 black Demon creature token with flying, trample, and \"At the beginning of your upkeep, sacrifice another creature. If you c"
+ },
+ {
+  "card": "Selective Adaptation",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "keyword"
+  ],
+  "evidence": {
+   "keyword": false
+  },
+  "bucket": "c",
+  "why": "C4a choose frame (or N6d choice domain)",
+  "clause": "Choose from among them a card with flying, a card with first strike, and so on for double strike, deathtouch, haste, hexproof, indestructible, lifelink, menace, reach, trample, and vigilance"
+ },
+ {
+  "card": "Glamer Spinners",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "same_controller"
+  ],
+  "evidence": {
+   "same_controller": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "When this creature enters, attach all Auras enchanting target permanent to another permanent with the same controller."
+ },
+ {
+  "card": "Pick the Brain",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "same_name"
+  ],
+  "evidence": {
+   "same_name": false
+  },
+  "bucket": "c",
+  "why": "other verb frame (C5 family)",
+  "clause": "Delirium — If there are four or more card types among cards in your graveyard, search that player's graveyard, hand, and library for any number of cards with the same name as the exiled card, exile th"
+ },
+ {
+  "card": "Goreclaw, Terror of Qal Sisma",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "pt_cmp"
+  ],
+  "evidence": {
+   "pt_cmp": true
+  },
+  "bucket": "b",
+  "why": "marker present for every kind",
+  "clause": "Creature spells you cast with power 4 or greater cost {2} less to cast."
+ },
+ {
+  "card": "Locket of Yesterdays",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "same_name"
+  ],
+  "evidence": {
+   "same_name": true
+  },
+  "bucket": "b",
+  "why": "marker present for every kind",
+  "clause": "Spells you cast cost {1} less to cast for each card with the same name as that spell in your graveyard."
+ },
+ {
+  "card": "Kotose, the Silent Spider",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "same_name"
+  ],
+  "evidence": {
+   "same_name": false
+  },
+  "bucket": "a",
+  "why": "search/discard \"cards with the same name\" (verb frame owns the args; qualifier is its only odd part)",
+  "clause": "Search that player's graveyard, hand, and library for any number of cards with the same name as that card and exile them"
+ },
+ {
+  "card": "Thunderkin Awakener",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "pt_cmp"
+  ],
+  "evidence": {
+   "pt_cmp": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Whenever this creature attacks, choose target Elemental creature card in your graveyard with toughness less than this creature's toughness."
+ },
+ {
+  "card": "Darigaaz Reincarnated",
+  "handler": "Effect:unparsed_condition",
+  "kinds": [
+   "counter"
+  ],
+  "evidence": {
+   "counter": false
+  },
+  "bucket": "c",
+  "why": "P-track condition envelope (P3/P1a/P4)",
+  "clause": "if this card is exiled with an egg counter on it, remove an egg counter from it. Then if this card has no egg counters on it, return it to the battlefield"
+ },
+ {
+  "card": "Dragon-Kami's Egg",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "counter"
+  ],
+  "evidence": {
+   "counter": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "you may cast a creature spell from among cards you own in exile with hatching counters on them without paying its mana cost."
+ },
+ {
+  "card": "Circu, Dimir Lobotomist",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "same_name"
+  ],
+  "evidence": {
+   "same_name": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Your opponents can't cast spells with the same name as a card exiled with Circu."
+ },
+ {
+  "card": "Team Mage",
+  "handler": "Effect:unparsed_condition",
+  "kinds": [
+   "mv_cmp"
+  ],
+  "evidence": {
+   "mv_cmp": false
+  },
+  "bucket": "c",
+  "why": "P-track condition envelope (P3/P1a/P4)",
+  "clause": "search you library for an artifact card with mana value 4 or greater if you're on Team Cloudspire or an artifact card with mana value 3 or less if you're on Team Speed Demons"
+ },
+ {
+  "card": "Flamewar, Brash Veteran",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "counter"
+  ],
+  "evidence": {
+   "counter": true
+  },
+  "bucket": "b",
+  "why": "marker present for every kind",
+  "clause": "{1}, Discard your hand: Put all exiled cards you own with intel counters on them into your hand."
+ },
+ {
+  "card": "Circle of Confinement",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "same_name"
+  ],
+  "evidence": {
+   "same_name": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Whenever an opponent casts a Vampire spell with the same name as a card exiled with this enchantment, you gain 2 life."
+ },
+ {
+  "card": "Smuggler Captain",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "chosen_name"
+  ],
+  "evidence": {
+   "chosen_name": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "When this creature enters, you may search your library for a card with a name you noted for cards named Smuggler Captain, reveal it, put it into your hand, then shuffle."
+ },
+ {
+  "card": "Doran, Besieged by Time",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "pt_cmp"
+  ],
+  "evidence": {
+   "pt_cmp": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Each creature spell you cast with toughness greater than its power costs {1} less to cast."
+ },
+ {
+  "card": "Godsend",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "same_name"
+  ],
+  "evidence": {
+   "same_name": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Your opponents can't cast spells with the same name as a card exiled with Godsend."
+ },
+ {
+  "card": "Silverquill Silencer",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "chosen_name"
+  ],
+  "evidence": {
+   "chosen_name": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Whenever an opponent casts a spell with the chosen name, they lose 3 life and you draw a card."
+ },
+ {
+  "card": "Profaner of the Dead",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "pt_cmp"
+  ],
+  "evidence": {
+   "pt_cmp": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "When this creature exploits a creature, return to their owners' hands all creatures your opponents control with toughness less than the exploited creature's toughness."
+ },
+ {
+  "card": "Wallop",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "keyword"
+  ],
+  "evidence": {
+   "keyword": true
+  },
+  "bucket": "b",
+  "why": "marker present for every kind",
+  "clause": "Destroy target blue or black creature with flying."
+ },
+ {
+  "card": "Bitter Work",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "pt_cmp"
+  ],
+  "evidence": {
+   "pt_cmp": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Whenever you attack a player with one or more creatures with power 4 or greater, draw a card."
+ },
+ {
+  "card": "Hunting Wilds",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "keyword"
+  ],
+  "evidence": {
+   "keyword": false
+  },
+  "bucket": "d",
+  "why": "false hit: \"with haste\" is an animation grant, not a filter",
+  "clause": "They become 3/3 green creatures with haste that are still lands."
+ },
+ {
+  "card": "All Hallow's Eve",
+  "handler": "Effect:unparsed_condition",
+  "kinds": [
+   "counter"
+  ],
+  "evidence": {
+   "counter": false
+  },
+  "bucket": "c",
+  "why": "P-track condition envelope (P3/P1a/P4)",
+  "clause": "if this card is exiled with a scream counter on it, remove a scream counter from it. If there are no more scream counters on it, put it into your graveyard and each player returns all creature cards f"
+ },
+ {
+  "card": "Vine Snare",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "pt_cmp"
+  ],
+  "evidence": {
+   "pt_cmp": true
+  },
+  "bucket": "b",
+  "why": "marker present for every kind",
+  "clause": "Prevent all combat damage that would be dealt this turn by creatures with power 4 or less."
+ },
+ {
+  "card": "Mindreaver",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "same_name"
+  ],
+  "evidence": {
+   "same_name": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "{U}{U}, Sacrifice this creature: Counter target spell with the same name as a card exiled with this creature."
+ },
+ {
+  "card": "Extirpate",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "same_name"
+  ],
+  "evidence": {
+   "same_name": true
+  },
+  "bucket": "b",
+  "why": "marker present for every kind",
+  "clause": "Search its owner's graveyard, hand, and library for all cards with the same name as that card and exile them."
+ },
+ {
+  "card": "Bloodbond March",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "same_name"
+  ],
+  "evidence": {
+   "same_name": false
+  },
+  "bucket": "a",
+  "why": "qualifier kind with no marker in parse",
+  "clause": "Whenever a player casts a creature spell, each player returns all cards with the same name as that spell from their graveyard to the battlefield."
+ }
+]

@@ -1,0 +1,524 @@
+[
+ {
+  "card": "Flesh",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "tracked_this_way",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Aven Shrine",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "same_name_spell",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Kaza, Roil Chaser",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "cast_time_snapshot",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Ellie and Alan, Paleontologists",
+  "bucket": "b",
+  "family": "tracked_this_way",
+  "handler": "Misparse:wrong_count"
+ },
+ {
+  "card": "Tax Hounds",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "commander_tax",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Vren, the Relentless",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "static_count_vocab",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Murgish Cemetery",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "rand",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Power Surge",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "turn_history",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Avenger of the Fallen",
+  "bucket": "b",
+  "family": "static_count_vocab",
+  "handler": "Misparse:wrong_count"
+ },
+ {
+  "card": "Quartzwood Crasher",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "tracked_this_way",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Lobelia Sackville-Baggins",
+  "bucket": "b",
+  "family": "tracked_this_way",
+  "handler": "Misparse:wrong_count"
+ },
+ {
+  "card": "Entrapment Maneuver",
+  "bucket": "b",
+  "family": "anaphor_that",
+  "handler": "Misparse:wrong_count"
+ },
+ {
+  "card": "Black Hole",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "turn_history",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Profane Transfusion",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "anaphor_that",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Maelstrom Muse",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "cast_time_snapshot",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Candlekeep Inspiration",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "static_count_vocab",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Fall of Cair Andros",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "event_damage_life",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Super-Duper Lost",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "doors",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Huntmaster Liger",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "mutated",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Thornmantle Striker",
+  "bucket": "a_site",
+  "family": "static_count_vocab",
+  "handler": "Misparse:wrong_count"
+ },
+ {
+  "card": "Cabal Shrine",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "same_name_spell",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Tangled Colony",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "event_damage_life",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Tax Sweeper",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "commander_tax",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Keldon Battlewagon",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "tracked_this_way",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Misty Salon",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "doors",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Storybook Ride",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "turn_history",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Mask of the Schemer",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "event_damage_life",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Psychic Allergy",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "static_count_vocab",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Corpse Cobble",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "tracked_this_way",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Li'l Giri Saves the Day",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "turn_history",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Alexander Clamilton",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "tracked_this_way",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Desmond Miles",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "event_damage_life",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Pair o' Dice Lost",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "tracked_this_way",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Velukan Dragon",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "tracked_this_way",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Serra's Hymn",
+  "bucket": "b",
+  "family": "static_count_vocab",
+  "handler": "Misparse:wrong_count"
+ },
+ {
+  "card": "Odric, Blood-Cursed",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "static_count_vocab",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Foul Renewal",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "tracked_this_way",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Call the Coppercoats",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "anaphor_that",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Havoc Eater",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "tracked_this_way",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Blazing Effigy",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "event_damage_life",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Guest List",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "anaphor_that",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Lifestream's Blessing",
+  "bucket": "a_site",
+  "family": "cast_time_snapshot",
+  "handler": "Misparse:wrong_count"
+ },
+ {
+  "card": "Bronze Cudgels",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "resolved_or_cast_hist",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Auspicious Starrix",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "mutated",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Pack Attack",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "turn_history",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Beifong's Bounty Hunters",
+  "bucket": "b",
+  "family": "anaphor_that",
+  "handler": "Misparse:wrong_count"
+ },
+ {
+  "card": "Cemetery Desecrator",
+  "bucket": "a_site",
+  "family": "tracked_this_way",
+  "handler": "Misparse:wrong_count"
+ },
+ {
+  "card": "Freelance Muscle",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "static_count_vocab",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Hurska Sweet-Tooth",
+  "bucket": "b",
+  "family": "event_damage_life",
+  "handler": "Misparse:wrong_count"
+ },
+ {
+  "card": "Overclocked Electromancer",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "event_damage_life",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Praetorhoof Behemoth",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "static_count_vocab",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Impact Resonance",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "event_damage_life",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Surveyor's Scope",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "static_count_vocab",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Catacomb Dragon",
+  "bucket": "b",
+  "family": "static_count_vocab",
+  "handler": "Misparse:wrong_count"
+ },
+ {
+  "card": "When Fluffy Bunnies Attack",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "anaphor_that",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Diabolic Formula",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "tracked_this_way",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Archipelagore",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "mutated",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "General Tazri",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "tracked_this_way",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Notorious Throng",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "event_damage_life",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Magus of the Mind",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "turn_history",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Convert to Slime",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "tracked_this_way",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Hapato's Might",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "rand",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Sagrada Familiar",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "anaphor_that",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Vault 12: The Necropolis",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "static_count_vocab",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Gnostro, Voice of the Crags",
+  "bucket": "a_site",
+  "family": "turn_history",
+  "handler": "Misparse:wrong_count"
+ },
+ {
+  "card": "Maralen of the Mornsong Avatar",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "event_damage_life",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Hydra Trainer",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "static_count_vocab",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Flametongue Kavu Avatar",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "rand",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Reverse Polarity",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "event_damage_life",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Anzrag's Rampage",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "turn_history",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Hazezon Tamar",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "cast_time_snapshot",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Starfleet Communicator",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "static_count_vocab",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Florian, Voldaren Scion",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "event_damage_life",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Custodi Soulcaller",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "turn_history",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Bound",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "anaphor_that",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Pygmy Giant",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "tracked_this_way",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Porcuparrot",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "mutated",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Free-Range Chicken",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "tracked_this_way",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Venerable Warsinger",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "event_damage_life",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Officious Interrogation",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "anaphor_that",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Concert Kaboomist",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "turn_history",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Study Hall",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "resolved_or_cast_hist",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Impelled Giant",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "tracked_this_way",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Dwarven Shrine",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "same_name_spell",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Spoils of War",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "cast_time_snapshot",
+  "handler": "Effect:unparsed_quantity"
+ },
+ {
+  "card": "Mount Velus Manticore",
+  "bucket": "ac_where_x_unimplemented",
+  "family": "tracked_this_way",
+  "handler": "Effect:where_x_binding"
+ },
+ {
+  "card": "Nantuko Shrine",
+  "bucket": "c_diagnosed_operand_miss",
+  "family": "same_name_spell",
+  "handler": "Effect:unparsed_quantity"
+ }
+]

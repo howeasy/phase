@@ -1,0 +1,702 @@
+[
+ {
+  "key": "bouncer's beatdown",
+  "class": "target_wrong",
+  "label": "PARSE-RIGHT",
+  "element": "",
+  "reason": "Exile-instead replacement bound to declared target (Any resolves to parent targets in add_target_replacement.rs)"
+ },
+ {
+  "key": "goblin haberdasher",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "hat-art qualifier",
+  "reason": "affected is all other creatures you control; \"wearing hats in their art\" dropped"
+ },
+ {
+  "key": "siren stormtamer",
+  "class": "target_wrong",
+  "label": "PARSE-WRONG",
+  "element": "target restriction",
+  "reason": "Counter target is any spell or ability; \"that targets you or a creature you control\" missing"
+ },
+ {
+  "key": "stolen vitality",
+  "class": "missing_effect",
+  "label": "PARSE-WRONG",
+  "element": "Otherwise branch",
+  "reason": "\"Otherwise, it gains first strike\" absent; only conditional trample present"
+ },
+ {
+  "key": "rahilda, wanted cutthroat",
+  "class": "wrong_duration",
+  "label": "PARSE-WRONG",
+  "element": "cast window/duration",
+  "reason": "Cast happens immediately with attack condition; \"during any turn\" later permission not represented"
+ },
+ {
+  "key": "river song's diary",
+  "class": "wrong_object",
+  "label": "UNSURE",
+  "element": "exile scope",
+  "reason": "ChooseFromZone shows no filter limiting to cards exiled with this artifact; settle: engine scoping"
+ },
+ {
+  "key": "dark salvation",
+  "class": "missing_effect",
+  "label": "PARSE-WRONG",
+  "element": "create tokens effect",
+  "reason": "\"Target player creates X 2/2 Zombies\" missing; only Pump targeting a Player present"
+ },
+ {
+  "key": "remedy",
+  "class": "wrong_count",
+  "label": "PARSE-WRONG",
+  "element": "divided/any number",
+  "reason": "Target is plain Any; \"any number of targets, divided as you choose\" missing"
+ },
+ {
+  "key": "archghoul of thraben",
+  "class": "condition_wrong",
+  "label": "PARSE-RIGHT",
+  "element": "",
+  "reason": "Dig, optional hand move, negated-optional graveyard move all present"
+ },
+ {
+  "key": "orah, skyclave hierophant",
+  "class": "wrong_object",
+  "label": "UNSURE",
+  "element": "lesser reference",
+  "reason": "Cmc LT reference scope is CostPaidObject; unsure it binds to the dying creature; settle: engine resolution"
+ },
+ {
+  "key": "glittering lion",
+  "class": "missing_effect",
+  "label": "PARSE-WRONG",
+  "element": "loses vs grants",
+  "reason": "\"loses\" ability is parsed as GrantAbility of the prevention; removal inverted"
+ },
+ {
+  "key": "obosh, the preypiercer",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "odd mana value",
+  "reason": "Replacement has no source filter; \"source you control with an odd mana value\" dropped"
+ },
+ {
+  "key": "dragon grip",
+  "class": "missing_effect",
+  "label": "PARSE-WRONG",
+  "element": "flash permission",
+  "reason": "Cast-as-though-flash parsed as an optional CastFromZone spell effect, not a cast-timing permission"
+ },
+ {
+  "key": "arm with aether",
+  "class": "trigger_wrong",
+  "label": "PARSE-RIGHT",
+  "element": "",
+  "reason": "Granted damage trigger with source, opponent target, optional bounce of that player's creature present"
+ },
+ {
+  "key": "nightsky mimic",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "spell colour condition",
+  "reason": "SpellCast trigger has no filter for \"both white and black\" spells"
+ },
+ {
+  "key": "team spirit",
+  "class": "target_wrong",
+  "label": "PARSE-WRONG",
+  "element": "team creatures scope",
+  "reason": "Pump targets Any; \"creatures target player's team controls\" not represented"
+ },
+ {
+  "key": "toph, greatest earthbender",
+  "class": "wrong_player",
+  "label": "PARSE-RIGHT",
+  "element": "",
+  "reason": "Earthbend animate, X counters from mana spent, return-on-death delayed trigger present"
+ },
+ {
+  "key": "shallow grave",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "top card ordering",
+  "reason": "Target is any creature card in graveyard; \"top\" qualifier dropped"
+ },
+ {
+  "key": "mastermind's acquisition",
+  "class": "wrong_zone",
+  "label": "PARSE-WRONG",
+  "element": "outside the game",
+  "reason": "Move to hand has no outside-the-game origin; only Owned card filter"
+ },
+ {
+  "key": "moku, meandering drummer",
+  "class": "wrong_object",
+  "label": "PARSE-WRONG",
+  "element": "haste scope",
+  "reason": "Haste and +2/+1 both applied to SelfRef; creatures you control gain haste missing"
+ },
+ {
+  "key": "wall of reverence",
+  "class": "target_wrong",
+  "label": "PARSE-WRONG",
+  "element": "target creature",
+  "reason": "GainLife reads Power of Target scope but no target creature you control is declared"
+ },
+ {
+  "key": "hidetsugu's second rite",
+  "class": "condition_wrong",
+  "label": "PARSE-WRONG",
+  "element": "exactly 10 life condition",
+  "reason": "Damage has no \"target player has exactly 10 life\" condition; target is TriggeringPlayer"
+ },
+ {
+  "key": "gadwick's first duel",
+  "class": "wrong_duration",
+  "label": "PARSE-WRONG",
+  "element": "this turn duration",
+  "reason": "Chapter III delayed trigger has no this-turn expiry shown"
+ },
+ {
+  "key": "goblin archaeologist",
+  "class": "condition_wrong",
+  "label": "PARSE-WRONG",
+  "element": "conditional untap/one flip",
+  "reason": "Untap runs unconditionally; \"lose\" half is a second separate coin flip"
+ },
+ {
+  "key": "pestilent haze",
+  "class": "target_wrong",
+  "label": "PARSE-WRONG",
+  "element": "each planeswalker",
+  "reason": "RemoveCounter uses single Typed target, not an all-matching variant; \"each\" lost"
+ },
+ {
+  "key": "domestication",
+  "class": "wrong_object",
+  "label": "PARSE-WRONG",
+  "element": "enchanted creature power",
+  "reason": "Condition reads Power of Source scope, i.e. the Aura, not the enchanted creature"
+ },
+ {
+  "key": "torrent of stone",
+  "class": "cost_wrong",
+  "label": "PARSE-WRONG",
+  "element": "splice cost",
+  "reason": "Splice keyword subtype holds \"Arcane—sacrifice two mountains.\" and cost is 0; sacrifice cost lost"
+ },
+ {
+  "key": "saw",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "other than exclusion",
+  "reason": "Sacrifice target is any permanent you control; exclusion of that creature and Equipment missing"
+ },
+ {
+  "key": "sorin's guide",
+  "class": "condition_wrong",
+  "label": "PARSE-WRONG",
+  "element": "search-library shuffle cond",
+  "reason": "Shuffle unconditional; \"if you search your library\" missing; hand move duplicated"
+ },
+ {
+  "key": "forerunner of the empire",
+  "class": "wrong_object",
+  "label": "PARSE-RIGHT",
+  "element": "",
+  "reason": "Search Dinosaur, reveal, shuffle, put on top all present; found-card binding is the standard idiom"
+ },
+ {
+  "key": "mage's attendant",
+  "class": "missing_effect",
+  "label": "PARSE-WRONG",
+  "element": "token granted ability",
+  "reason": "Wizard token carries no counter ability; unless_pay wrongly sits on the ETB trigger"
+ },
+ {
+  "key": "fatal grudge",
+  "class": "missing_effect",
+  "label": "PARSE-WRONG",
+  "element": "sacrifice effect",
+  "reason": "Effect is TargetOnly; the sacrifice by each opponent is missing"
+ },
+ {
+  "key": "mistform mutant",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "other than Wall",
+  "reason": "Choose creature type has no exclusion of Wall"
+ },
+ {
+  "key": "quiet contemplation",
+  "class": "wrong_duration",
+  "label": "UNSURE",
+  "element": "untap player",
+  "reason": "CantUntap duration player is Controller; unsure it means the creature's controller; settle: engine semantics"
+ },
+ {
+  "key": "increasing confusion",
+  "class": "wrong_object",
+  "label": "PARSE-WRONG",
+  "element": "replacement event",
+  "reason": "\"Twice that many\" is a CreateToken quantity replacement, not a mill amount doubling"
+ },
+ {
+  "key": "cylian sunsinger",
+  "class": "wrong_object",
+  "label": "PARSE-WRONG",
+  "element": "same-name creatures",
+  "reason": "Pump targets Any; \"this creature and each other creature with same name\" missing"
+ },
+ {
+  "key": "the war doctor",
+  "class": "dropped_qualifier",
+  "label": "PARSE-RIGHT",
+  "element": "",
+  "reason": "Exile-instead replacement bound to damaged target via declared-target binding, expiry end of turn"
+ },
+ {
+  "key": "evendo, waking haven",
+  "class": "condition_wrong",
+  "label": "PARSE-WRONG",
+  "element": "station threshold",
+  "reason": "Ability has no 12+ station-counter condition; always activatable"
+ },
+ {
+  "key": "sonar strike",
+  "class": "target_wrong",
+  "label": "PARSE-WRONG",
+  "element": "attacking/blocking/tapped",
+  "reason": "Damage target is an unfiltered Typed; attacking, blocking, or tapped restriction missing"
+ },
+ {
+  "key": "lizard, connors's curse",
+  "class": "missing_effect",
+  "label": "PARSE-WRONG",
+  "element": "Lizard subtype",
+  "reason": "Modifications set green and 4/4 but never add the Lizard creature type"
+ },
+ {
+  "key": "enlightened confidant",
+  "class": "condition_wrong",
+  "label": "PARSE-WRONG",
+  "element": "conditional hand return",
+  "reason": "Hand move is unconditional; mana value <= life gained and put-into-graveyard-this-way condition missing"
+ },
+ {
+  "key": "phyrexian revoker",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "nonland restriction",
+  "reason": "Choose CardName carries no nonland restriction"
+ },
+ {
+  "key": "the wrath of khan",
+  "class": "wrong_duration",
+  "label": "PARSE-WRONG",
+  "element": "next combat only",
+  "reason": "Delayed trigger is WheneverEvent (every combat), not next combat only; control duration not on GainControl"
+ },
+ {
+  "key": "night nurse, healer of heroes",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "put there this turn",
+  "reason": "Target lacks \"put there from anywhere this turn\" qualifier; also not a permanent-card filter"
+ },
+ {
+  "key": "the moonbase",
+  "class": "wrong_zone",
+  "label": "PARSE-WRONG",
+  "element": "origin zone/face down",
+  "reason": "ChangeZoneAll origin is Exile, not graveyard; face-down 2/2 Cyberman artifact creature missing"
+ },
+ {
+  "key": "the first doctor",
+  "class": "extra_effect",
+  "label": "PARSE-WRONG",
+  "element": "search-library shuffle cond",
+  "reason": "Shuffle unconditional; \"if you search your library\" missing; hand move duplicated"
+ },
+ {
+  "key": "diabolical salvation",
+  "class": "missing_effect",
+  "label": "PARSE-WRONG",
+  "element": "timing of tokens",
+  "reason": "Token creation is wrapped in the end-step delayed trigger; sacrifice at end step missing"
+ },
+ {
+  "key": "tardis bay",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "first spell, mana value",
+  "reason": "Static affects any spell you cast; \"first each turn\" and mana value 2+ missing"
+ },
+ {
+  "key": "bösium strip",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "top of graveyard/exile rider",
+  "reason": "\"Top of graveyard\" missing; exile-instead rider is an immediate move of the target to exile"
+ },
+ {
+  "key": "full throttle",
+  "class": "wrong_duration",
+  "label": "PARSE-WRONG",
+  "element": "this-turn duration",
+  "reason": "Delayed each-combat trigger has no this-turn expiry on the ability"
+ },
+ {
+  "key": "eumidian lifeseed",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "land-source restriction",
+  "reason": "Mana restriction is bare ActivateOnly; \"abilities of land sources\" qualifier absent"
+ },
+ {
+  "key": "crackling emergence",
+  "class": "missing_effect",
+  "label": "PARSE-WRONG",
+  "element": "haste",
+  "reason": "Modifications set type, colour, P/T and Spirit but omit haste"
+ },
+ {
+  "key": "lucky clover",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "Adventure qualifier",
+  "reason": "Adventure subtype attached only to Instant branch; Sorcery branch lacks it"
+ },
+ {
+  "key": "scheming symmetry",
+  "class": "wrong_player",
+  "label": "PARSE-WRONG",
+  "element": "each player searches",
+  "reason": "Search and shuffle apply to controller; \"each of them\" two targeted players not applied"
+ },
+ {
+  "key": "entangler",
+  "class": "missing_effect",
+  "label": "PARSE-RIGHT",
+  "element": "",
+  "reason": "ExtraBlockers static mode attached to enchanted creature"
+ },
+ {
+  "key": "the unknown wizard",
+  "class": "missing_effect",
+  "label": "PARSE-WRONG",
+  "element": "cost reduction and bottom/random",
+  "reason": "Eminence static has no cost reduction; playtest filter and bottom-random order absent"
+ },
+ {
+  "key": "knight of dawn's light",
+  "class": "wrong_player",
+  "label": "PARSE-RIGHT",
+  "element": "",
+  "reason": "GainLife replacement adds 1 to the event amount; no valid_player defaults to source's controller"
+ },
+ {
+  "key": "venser, fervent forger",
+  "class": "wrong_count",
+  "label": "PARSE-RIGHT",
+  "element": "",
+  "reason": "Delayed next-end-step sacrifice of the created copies is present"
+ },
+ {
+  "key": "detention sphere",
+  "class": "missing_effect",
+  "label": "PARSE-WRONG",
+  "element": "not named / same name",
+  "reason": "Target omits \"not named Detention Sphere\" and \"all other permanents with same name\""
+ },
+ {
+  "key": "hurska sweet-tooth",
+  "class": "wrong_count",
+  "label": "PARSE-WRONG",
+  "element": "X is life gained",
+  "reason": "X uses LifeGainedThisTurn total, not the amount gained in the triggering event"
+ },
+ {
+  "key": "enduring friendship",
+  "class": "extra_effect",
+  "label": "PARSE-WRONG",
+  "element": "Otters and/or enchantments",
+  "reason": "Pump target is unfiltered Any; the creature-type or enchantment qualifier is missing"
+ },
+ {
+  "key": "dollhouse of horrors",
+  "class": "missing_effect",
+  "label": "PARSE-WRONG",
+  "element": "haste",
+  "reason": "Copy token effect has no haste grant; \"It gains haste until end of turn\" missing"
+ },
+ {
+  "key": "market gnome",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "craft activation condition",
+  "reason": "Exiled trigger lacks the \"while you're activating a craft ability\" condition"
+ },
+ {
+  "key": "heartflame duelist",
+  "class": "wrong_object",
+  "label": "PARSE-WRONG",
+  "element": "instant spells",
+  "reason": "Instant parsed as Creature type with Instant subtype; instant spells not on the stack matched"
+ },
+ {
+  "key": "dizzying gaze",
+  "class": "wrong_object",
+  "label": "PARSE-WRONG",
+  "element": "damage source",
+  "reason": "Damage source is the Aura, not the enchanted creature; no source field"
+ },
+ {
+  "key": "gavel of the righteous",
+  "class": "wrong_object",
+  "label": "PARSE-WRONG",
+  "element": "counters on equipment",
+  "reason": "Condition reads recipient's counters (the creature, per layers.rs), not the Equipment's"
+ },
+ {
+  "key": "eriette's whisper",
+  "class": "target_wrong",
+  "label": "UNSURE",
+  "element": "up to one target",
+  "reason": "Token attach_to filter only; no declared target or optional count shown; settle: runtime targeting witness"
+ },
+ {
+  "key": "bombardment",
+  "class": "missing_effect",
+  "label": "PARSE-WRONG",
+  "element": "becomes Missile",
+  "reason": "Whole card-type/cost/name/ability transformation absent; only 2 damage parsed"
+ },
+ {
+  "key": "don andres, the renegade",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "noncreature, don't own",
+  "reason": "valid_card is Owned by Opponent; noncreature and \"don't own\" semantics lost"
+ },
+ {
+  "key": "nine-ringed bo",
+  "class": "wrong_object",
+  "label": "PARSE-RIGHT",
+  "element": "",
+  "reason": "Exile-instead replacement bound to the damaged Spirit target, expiry end of turn"
+ },
+ {
+  "key": "qasali ambusher",
+  "class": "missing_effect",
+  "label": "PARSE-WRONG",
+  "element": "as though flash",
+  "reason": "Cast without paying mana cost present; \"as though it had flash\" timing permission missing"
+ },
+ {
+  "key": "rise of the witch-king",
+  "class": "condition_wrong",
+  "label": "UNSURE",
+  "element": "sacrificed this way",
+  "reason": "CostPaidObjectMatchesFilter used for an effect sacrifice; also player_scope All on return; settle: runtime witness"
+ },
+ {
+  "key": "niv-mizzet, supreme",
+  "class": "wrong_object",
+  "label": "PARSE-WRONG",
+  "element": "affected cards",
+  "reason": "Static grants jump-start to SelfRef; graveyard instants/sorceries of exactly two colors not affected"
+ },
+ {
+  "key": "living lectern",
+  "class": "target_wrong",
+  "label": "UNSURE",
+  "element": "up to one target",
+  "reason": "Token attach_to filter with Another only; no declared target or optional count shown; settle: runtime witness"
+ },
+ {
+  "key": "mine layer",
+  "class": "wrong_count",
+  "label": "PARSE-WRONG",
+  "element": "all lands",
+  "reason": "RemoveCounter takes a single typed Land target; \"all mine counters from all lands\" not an all-matching effect"
+ },
+ {
+  "key": "swift reconfiguration",
+  "class": "missing_effect",
+  "label": "PARSE-WRONG",
+  "element": "crew 5",
+  "reason": "Sets Artifact and Vehicle subtype but no crew 5 ability granted"
+ },
+ {
+  "key": "done for the day",
+  "class": "condition_wrong",
+  "label": "PARSE-WRONG",
+  "element": "control all three",
+  "reason": "Sticker step has no condition requiring Employee, Performer and Robot all controlled"
+ },
+ {
+  "key": "kitsune palliator",
+  "class": "wrong_object",
+  "label": "PARSE-WRONG",
+  "element": "each creature and player",
+  "reason": "PreventDamage target is Creature only; each player not covered"
+ },
+ {
+  "key": "teferi's realm",
+  "class": "wrong_object",
+  "label": "PARSE-WRONG",
+  "element": "chosen type filter",
+  "reason": "Choice is labeled options but filter uses IsChosenCreatureType; chosen card type not applied"
+ },
+ {
+  "key": "lightning, army of one",
+  "class": "wrong_object",
+  "label": "PARSE-RIGHT",
+  "element": "",
+  "reason": "Double-damage shield to player and their permanents (engine default), until your next turn"
+ },
+ {
+  "key": "sylvan smite",
+  "class": "target_wrong",
+  "label": "UNSURE",
+  "element": "damage source and gating",
+  "reason": "damage_source Target binding and whether root starting-player condition also gates the damage sub-ability; settle: runtime witness"
+ },
+ {
+  "key": "lost days",
+  "class": "other",
+  "label": "PARSE-RIGHT",
+  "element": "",
+  "reason": "PutOnTopOrBottom with NthFromTop 2 and owner-framed default chooser; Clue created"
+ },
+ {
+  "key": "flare of malice",
+  "class": "wrong_player",
+  "label": "PARSE-RIGHT",
+  "element": "",
+  "reason": "Each opponent sacrifices creature or planeswalker with Cmc equal to max over both types"
+ },
+ {
+  "key": "ral, crackling wit",
+  "class": "wrong_zone",
+  "label": "PARSE-RIGHT",
+  "element": "",
+  "reason": "Emblem static grants storm to controller's instants/sorceries; engine adds Command zone"
+ },
+ {
+  "key": "rebel informer",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "white sources",
+  "reason": "CantBeTargeted has no spell/ability colour restriction; any source blocked"
+ },
+ {
+  "key": "dragon-kami's egg",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "owned, hatching counters",
+  "reason": "Exile creature filter lacks \"you own\" and hatching-counter qualifiers"
+ },
+ {
+  "key": "katabatic winds",
+  "class": "wrong_object",
+  "label": "PARSE-WRONG",
+  "element": "flying creatures",
+  "reason": "CantAttackOrBlock affects SelfRef; flying creatures and tap-ability clause missing"
+ },
+ {
+  "key": "reality twist",
+  "class": "missing_effect",
+  "label": "PARSE-WRONG",
+  "element": "land-type mana mapping",
+  "reason": "ProduceMana replacement has no Plains/Swamp/Mountain/Forest color mapping"
+ },
+ {
+  "key": "cursed rack",
+  "class": "wrong_player",
+  "label": "PARSE-WRONG",
+  "element": "chosen player",
+  "reason": "MaximumHandSize affects any Player; chosen opponent not referenced"
+ },
+ {
+  "key": "wakanda forever!",
+  "class": "missing_effect",
+  "label": "PARSE-WRONG",
+  "element": "battlefield with counter",
+  "reason": "Dig sends one card to hand; battlefield put with indestructible counter missing"
+ },
+ {
+  "key": "rush of blood",
+  "class": "wrong_object",
+  "label": "PARSE-WRONG",
+  "element": "its power",
+  "reason": "X reads Power at Source scope (the spell), not the targeted creature's power"
+ },
+ {
+  "key": "the myriad pools",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "becomes copy target",
+  "reason": "BecomeCopy target is the triggering spell; \"other target permanent you control\" is the one that should change"
+ },
+ {
+  "key": "planar overlay",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "one of each basic type",
+  "reason": "Land target has no \"of each basic land type\" selection; any lands bounced via TargetOnly"
+ },
+ {
+  "key": "goblin snowman",
+  "class": "target_wrong",
+  "label": "PARSE-WRONG",
+  "element": "it's blocking",
+  "reason": "Activated damage target is any Creature; \"it's blocking\" qualifier missing"
+ },
+ {
+  "key": "orcish captain",
+  "class": "wrong_object",
+  "label": "PARSE-WRONG",
+  "element": "lose-flip target",
+  "reason": "Lose branch pumps SelfRef (the Captain), not the targeted Orc (\"it\")"
+ },
+ {
+  "key": "sanctum of all",
+  "class": "condition_wrong",
+  "label": "PARSE-WRONG",
+  "element": "search-library shuffle cond",
+  "reason": "Shuffle unconditional; \"if you search your library\" condition missing"
+ },
+ {
+  "key": "make a wish",
+  "class": "wrong_count",
+  "label": "PARSE-WRONG",
+  "element": "two cards",
+  "reason": "ChangeZone random selection has no count of two"
+ },
+ {
+  "key": "grime gorger",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "each card type",
+  "reason": "Exile selection is up to one card total; one of each card type and defending player not represented"
+ },
+ {
+  "key": "flameblade angel",
+  "class": "trigger_wrong",
+  "label": "PARSE-WRONG",
+  "element": "permanent you control",
+  "reason": "Trigger valid_target is Controller only; damage to a permanent you control missing"
+ },
+ {
+  "key": "tainted adversary",
+  "class": "missing_effect",
+  "label": "PARSE-WRONG",
+  "element": "pay any number of times",
+  "reason": "PayCost once; counters missing and token-doubling modelled as CreateToken replacement"
+ }
+]

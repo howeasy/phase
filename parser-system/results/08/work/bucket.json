@@ -1,0 +1,974 @@
+[
+ {
+  "card": "Aura Graft",
+  "bucket": "D_attach_to_another",
+  "cat": "evidence_present",
+  "clause": "Attach it to another permanent it can enchant."
+ },
+ {
+  "card": "Mindlink Mech",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Whenever this Vehicle becomes crewed for the first time each turn, until end of turn, this Vehicle becomes a copy of target nonlegendary creature that crewed it this turn, except it's 4/3, it's a Vehicle artifact in addition to its other types, and it has flying."
+ },
+ {
+  "card": "Uldaros Theorix",
+  "bucket": "A_choose_verb_frame",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "if you cast him, exile up to one target nonland card of each card type from your graveyard. Copy those cards. You may cast any number of spells with total mana value 6 or less from among the copies without paying their mana costs"
+ },
+ {
+  "card": "Coils of the Medusa",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Sacrifice this Aura: Destroy all non-Wall creatures blocking enchanted creature."
+ },
+ {
+  "card": "Venser's Diffusion",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Return target nonland permanent or suspended card to its owner's hand."
+ },
+ {
+  "card": "Don Andres, the Renegade",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Whenever you cast a noncreature spell you don't own, create two tapped Treasure tokens."
+ },
+ {
+  "card": "Wormhole Warp",
+  "bucket": "A_choose_verb_frame",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "reveal cards from their sideboard at random until they reveal a nonland card"
+ },
+ {
+  "card": "Crown of the Ages",
+  "bucket": "D_attach_to_another",
+  "cat": "evidence_missing",
+  "clause": "{4}, {T}: Attach target Aura attached to a creature to another creature."
+ },
+ {
+  "card": "Unnatural Selection",
+  "bucket": "C_creature_type_other_than",
+  "cat": "evidence_missing",
+  "clause": "{1}: Choose a creature type other than Wall."
+ },
+ {
+  "card": "Lonis, Cryptozoologist",
+  "bucket": "A_choose_verb_frame",
+  "cat": "evidence_present",
+  "clause": "You may put a nonland permanent card with mana value X or less from among them onto the battlefield under your control."
+ },
+ {
+  "card": "Mistform Mutant",
+  "bucket": "C_creature_type_other_than",
+  "cat": "evidence_missing",
+  "clause": "{1}{U}: Choose a creature type other than Wall."
+ },
+ {
+  "card": "Zzzyxas's Abyss",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "At the beginning of your upkeep, destroy all nonland permanents with the first name alphabetically among nonland permanents."
+ },
+ {
+  "card": "Legerdemain",
+  "bucket": "Y_other_verb_frame_unimplemented",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "Exchange control of target artifact or creature and another target permanent that shares one of those types with it."
+ },
+ {
+  "card": "Strength of the Tajuru",
+  "bucket": "A_choose_verb_frame",
+  "cat": "evidence_present",
+  "clause": "Choose target creature, then choose another target creature for each time this spell was kicked."
+ },
+ {
+  "card": "Cytoshape",
+  "bucket": "A_choose_verb_frame",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "Choose a nonlegendary creature on the battlefield. Target creature becomes a copy of that creature until end of turn."
+ },
+ {
+  "card": "Pie-roclasm",
+  "bucket": "Y_other_verb_frame_unimplemented",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "~ deals π damage to each non-Clown creature."
+ },
+ {
+  "card": "The Grand Evolution",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "III — Until end of turn, creatures you control gain \"{1}: This creature fights target creature you don't control.\""
+ },
+ {
+  "card": "Fortune Teller's Talent",
+  "bucket": "B_cast_origin_other_than_hand",
+  "cat": "evidence_missing",
+  "clause": "Spells you cast from anywhere other than your hand cost {2} less to cast."
+ },
+ {
+  "card": "Hunter's Ambush",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Prevent all combat damage that would be dealt by nongreen creatures this turn."
+ },
+ {
+  "card": "Lexivore",
+  "bucket": "H_other_than_noun_list",
+  "cat": "evidence_present",
+  "clause": "Whenever this creature deals damage to a player, destroy target permanent other than this creature with the most lines of text in its text box."
+ },
+ {
+  "card": "Wall of Caltrops",
+  "bucket": "F_condition_envelope",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "if at least one other Wall creature is blocking that creature and no non-Wall creatures are blocking that creature, ~ gains banding until end of turn"
+ },
+ {
+  "card": "Tilonalli's Skinshifter",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Whenever this creature attacks, it becomes a copy of another target nonlegendary attacking creature until end of turn."
+ },
+ {
+  "card": "Sanar, Innovative First-Year",
+  "bucket": "A_choose_verb_frame",
+  "cat": "evidence_present",
+  "clause": "Vivid — At the beginning of your first main phase, reveal cards from the top of your library until you reveal X nonland cards, where X is the number of colors among permanents you control."
+ },
+ {
+  "card": "Gaea's Revenge",
+  "bucket": "X_residual_type_phrase_exclusion",
+  "cat": "evidence_missing",
+  "clause": "This creature can't be the target of nongreen spells or abilities from nongreen sources."
+ },
+ {
+  "card": "Adarkar Valkyrie",
+  "bucket": "H_other_than_noun_list",
+  "cat": "evidence_missing",
+  "clause": "{T}: When target creature other than this creature dies this turn, return that card to the battlefield under your control."
+ },
+ {
+  "card": "The Doctor's Childhood Barn",
+  "bucket": "A_choose_verb_frame",
+  "cat": "evidence_present",
+  "clause": "Whenever chaos ensues, for each opponent, choose up to one target nonland permanent that opponent controls."
+ },
+ {
+  "card": "Moonmist",
+  "bucket": "H_other_than_noun_list",
+  "cat": "evidence_missing",
+  "clause": "Prevent all combat damage that would be dealt this turn by creatures other than Werewolves and Wolves."
+ },
+ {
+  "card": "Standardize",
+  "bucket": "C_creature_type_other_than",
+  "cat": "evidence_missing",
+  "clause": "Choose a creature type other than Wall."
+ },
+ {
+  "card": "Phyrexian Harvester",
+  "bucket": "X_residual_type_phrase_exclusion",
+  "cat": "evidence_missing",
+  "clause": "Whenever Phyrexian Harvester is dealt damage, seek that many nonland cards."
+ },
+ {
+  "card": "O-Kagachi, Vengeful Kami",
+  "bucket": "F_condition_envelope",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "if that player attacked you during their last turn, exile target nonland permanent that player controls"
+ },
+ {
+  "card": "Omega, Heartless Evolution",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "When Omega enters, for each opponent, tap up to one target nonland permanent that opponent controls."
+ },
+ {
+  "card": "Last Rites",
+  "bucket": "A_choose_verb_frame",
+  "cat": "evidence_present",
+  "clause": "Target player reveals their hand, then you choose a nonland card from it for each card discarded this way."
+ },
+ {
+  "card": "Armor of Thorns",
+  "bucket": "E_enchant_line_non_or_dont_control",
+  "cat": "evidence_missing",
+  "clause": "Enchant nonblack creature"
+ },
+ {
+  "card": "Venarian Glimmer",
+  "bucket": "A_choose_verb_frame",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "choose a nonland card with mana value X or less from it"
+ },
+ {
+  "card": "Distended Mindbender",
+  "bucket": "A_choose_verb_frame",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "choose from it a nonland card with mana value 3 or less and a card with mana value 4 or greater"
+ },
+ {
+  "card": "Haunting Echoes",
+  "bucket": "H_other_than_noun_list",
+  "cat": "evidence_missing",
+  "clause": "Exile all cards from target player's graveyard other than basic land cards."
+ },
+ {
+  "card": "Ludevic, Necro-Alchemist",
+  "bucket": "F_condition_envelope",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "draw a card if a player other than you lost life"
+ },
+ {
+  "card": "Dromoka's Command",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Target creature you control fights target creature you don't control."
+ },
+ {
+  "card": "Baaallerina",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "{2}{U}: Another target creature with a name sticker on it gains flying until end of turn."
+ },
+ {
+  "card": "Surgical Extraction",
+  "bucket": "A_choose_verb_frame",
+  "cat": "evidence_missing",
+  "clause": "Choose target card in a graveyard other than a basic land card."
+ },
+ {
+  "card": "Tolsimir, Friend to Wolves",
+  "bucket": "Y_other_verb_frame_unimplemented",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "gain 3 life and that creature fights up to one target creature you don't control"
+ },
+ {
+  "card": "Bioshift",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Move any number of +1/+1 counters from target creature onto another target creature with the same controller."
+ },
+ {
+  "card": "Ordinary Pony",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "When this creature enters, you may exile target non-Horse creature you control that wasn't put onto the battlefield with this ability this turn, then return it to the battlefield under its owner's control."
+ },
+ {
+  "card": "Ravager Wurm",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "This creature fights target creature you don't control."
+ },
+ {
+  "card": "Tunnel Ignus",
+  "bucket": "F_condition_envelope",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "if that player had another land enter the battlefield under their control this turn, ~ deals 3 damage to that player"
+ },
+ {
+  "card": "Weathered Runestone",
+  "bucket": "X_residual_type_phrase_exclusion",
+  "cat": "evidence_missing",
+  "clause": "Nonland permanent cards in graveyards and libraries can't enter the battlefield."
+ },
+ {
+  "card": "Kitesail Skirmisher",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Whenever this creature attacks, another target creature attacking the same player or planeswalker gains flying until end of turn."
+ },
+ {
+  "card": "Dutiful Replicator",
+  "bucket": "G_not_named",
+  "cat": "evidence_missing",
+  "clause": "When you do, create a token that's a copy of target token you control not named Dutiful Replicator."
+ },
+ {
+  "card": "Shield Broker",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "When this creature enters, put a shield counter on target noncommander creature you don't control."
+ },
+ {
+  "card": "Warbriar Blessing",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "When this Aura enters, enchanted creature fights up to one target creature you don't control."
+ },
+ {
+  "card": "Hint of Insanity",
+  "bucket": "Y_other_verb_frame_unimplemented",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "discard all nonland cards with the same name as another card in their hand"
+ },
+ {
+  "card": "Cult of the Waxing Moon",
+  "bucket": "X_residual_type_phrase_exclusion",
+  "cat": "evidence_missing",
+  "clause": "Whenever a permanent you control transforms into a non-Human creature, create a 2/2 green Wolf creature token."
+ },
+ {
+  "card": "Invasion of Regatha",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "When this Siege enters, it deals 4 damage to another target battle or opponent"
+ },
+ {
+  "card": "Every Last Vestige Shall Rot",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "If you do, put each nonland permanent target player controls with mana value X or less on the bottom of its owner's library."
+ },
+ {
+  "card": "Age of Ultron",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "I — For each opponent, destroy up to one target nonartifact creature that player controls."
+ },
+ {
+  "card": "Sylvan Primordial",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "When this creature enters, for each opponent, destroy target noncreature permanent that player controls."
+ },
+ {
+  "card": "Gilt-Leaf Winnower",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "When this creature enters, you may destroy target non-Elf creature whose power and toughness aren't equal."
+ },
+ {
+  "card": "Flying Drone",
+  "bucket": "F_condition_envelope",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "This ability costs {1}{U} less to activate if another creature with flying entered the battlefield under your control"
+ },
+ {
+  "card": "Double Deal",
+  "bucket": "A_choose_verb_frame",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "Choose another player. ~ deals 3 damage to that player. At the beginning of the first upkeep in your next game with that player, ~ deals 3 damage to the player."
+ },
+ {
+  "card": "Soovril, Patient Antiquarian",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "{T}: Put two time counters on target nonland card in exile that was put there from your graveyard this turn."
+ },
+ {
+  "card": "The Traveling Postman",
+  "bucket": "A_choose_verb_frame",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "choose Magic cards at random until you find one that creates a token other than a copy"
+ },
+ {
+  "card": "Ephara, God of the Polis",
+  "bucket": "F_condition_envelope",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "if you had another creature enter the battlefield under your control last turn, draw a card"
+ },
+ {
+  "card": "Feral Encounter",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "At the beginning of the next combat phase this turn, target creature you control deals damage equal to its power to up to one target creature you don't control."
+ },
+ {
+  "card": "Saheeli, the Sun's Brilliance",
+  "bucket": "X_residual_type_phrase_exclusion",
+  "cat": "evidence_missing",
+  "clause": "{U}{R}, {T}: Create a token that's a copy of another target creature or artifact you control, except it's an artifact in addition to its other types."
+ },
+ {
+  "card": "The Motherlode, Excavator",
+  "bucket": "Y_other_verb_frame_unimplemented",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "get an amount of {E}  equal to the number of nonbasic lands that player controls"
+ },
+ {
+  "card": "Memory Vampire",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "When you do, you may cast target nonland card from defending player's graveyard without paying its mana cost."
+ },
+ {
+  "card": "Clever Conjurer",
+  "bucket": "G_not_named",
+  "cat": "evidence_missing",
+  "clause": "Mage Hand — {T}: Untap target permanent not named Clever Conjurer."
+ },
+ {
+  "card": "Stardew Valley",
+  "bucket": "Y_other_verb_frame_unimplemented",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "Draw a card, then another player of your choice may gain control of that permanent"
+ },
+ {
+  "card": "Avacyn, Guardian Angel",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "{1}{W}: Prevent all damage that would be dealt to another target creature this turn by sources of the color of your choice."
+ },
+ {
+  "card": "Frontline Strategist",
+  "bucket": "X_residual_type_phrase_exclusion",
+  "cat": "evidence_missing",
+  "clause": "When this creature is turned face up, prevent all combat damage non-Soldier creatures would deal this turn."
+ },
+ {
+  "card": "Steel Hellkite",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "{X}: Destroy each nonland permanent with mana value X whose controller was dealt combat damage by this creature this turn."
+ },
+ {
+  "card": "Lineprancers",
+  "bucket": "H_other_than_noun_list",
+  "cat": "evidence_missing",
+  "clause": "{3}{G}: Target creature you don't control blocks target creature you control with a power and toughness sticker on it other than Lineprancers this turn if able."
+ },
+ {
+  "card": "Genesis of the Daleks",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "IV — Target opponent faces a villainous choice — Destroy all Dalek creatures and each of your opponents loses life equal to the total power of Daleks that died this turn, or destroy all non-Dalek creatures."
+ },
+ {
+  "card": "Discerning Financier",
+  "bucket": "A_choose_verb_frame",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "{2}{W}: Choose another player. That player gains control of target Treasure you control. You draw a card."
+ },
+ {
+  "card": "Nimble Obstructionist",
+  "bucket": "X_residual_type_phrase_exclusion",
+  "cat": "evidence_missing",
+  "clause": "When you cycle this card, counter target activated or triggered ability you don't control."
+ },
+ {
+  "card": "Thrun, Breaker of Silence",
+  "bucket": "X_residual_type_phrase_exclusion",
+  "cat": "evidence_missing",
+  "clause": "Thrun can't be the target of nongreen spells your opponents control or abilities from nongreen sources your opponents control."
+ },
+ {
+  "card": "Premature Burial",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Destroy target nonblack creature that entered since your last turn ended."
+ },
+ {
+  "card": "Invasion of Ravnica",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "When this Siege enters, exile target nonland permanent an opponent controls that isn't exactly two colors."
+ },
+ {
+  "card": "Tevesh Szat, Doom of Fools",
+  "bucket": "F_condition_envelope",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "draw another card if the sacrificed permanent was a commander"
+ },
+ {
+  "card": "Jeskai Barricade",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "When this creature enters, you may return another target creature you control to its owner's hand."
+ },
+ {
+  "card": "The Key to the Vault",
+  "bucket": "A_choose_verb_frame",
+  "cat": "evidence_present",
+  "clause": "You may exile a nonland card from among them."
+ },
+ {
+  "card": "Spire Mechcycle",
+  "bucket": "H_other_than_noun_list",
+  "cat": "evidence_present",
+  "clause": "Put a +1/+1 counter on it for each Mount and/or Vehicle you control other than this Vehicle."
+ },
+ {
+  "card": "Become the Pilot",
+  "bucket": "E_enchant_line_non_or_dont_control",
+  "cat": "evidence_present",
+  "clause": "Enchant noncommander creature"
+ },
+ {
+  "card": "Invasion of Tolvada",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "When this Siege enters, return target nonbattle permanent card from your graveyard to the battlefield."
+ },
+ {
+  "card": "Seatower Imprisonment",
+  "bucket": "E_enchant_line_non_or_dont_control",
+  "cat": "evidence_missing",
+  "clause": "Enchant creature or planeswalker you don't control"
+ },
+ {
+  "card": "Fall",
+  "bucket": "Y_other_verb_frame_unimplemented",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "discard each nonland card revealed this way"
+ },
+ {
+  "card": "Whippoorwill",
+  "bucket": "X_residual_type_phrase_exclusion",
+  "cat": "evidence_missing",
+  "clause": "Damage that would be dealt to that creature this turn can't be prevented or dealt instead to another permanent or player."
+ },
+ {
+  "card": "Unruly Krasis",
+  "bucket": "Y_other_verb_frame_unimplemented",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "have the base power and toughness of another target creature you control become X/X"
+ },
+ {
+  "card": "Beifong's Bounty Hunters",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Whenever a nonland creature you control dies, earthbend X, where X is that creature's power."
+ },
+ {
+  "card": "Joust",
+  "bucket": "A_choose_verb_frame",
+  "cat": "evidence_present",
+  "clause": "Choose target creature you control and target creature you don't control."
+ },
+ {
+  "card": "Spider-Man, To the Rescue",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "When you do, another target nonattacking creature you control gains indestructible until end of turn."
+ },
+ {
+  "card": "Simic Guildmage",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "{1}{G}: Move a +1/+1 counter from target creature onto another target creature with the same controller."
+ },
+ {
+  "card": "Counterflux",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Counter target spell you don't control."
+ },
+ {
+  "card": "Vault 21: House Gambit",
+  "bucket": "X_residual_type_phrase_exclusion",
+  "cat": "evidence_missing",
+  "clause": "III — Reveal up to five nonland cards from your hand."
+ },
+ {
+  "card": "Prismatic Wardrobe",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Destroy target nonartifact, nonland permanent that doesn't share a color with clothing worn by its controller."
+ },
+ {
+  "card": "Colfenor, the Last Yew",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Whenever Colfenor or another creature you control dies, return up to one other target creature card with lesser toughness from your graveyard to your hand."
+ },
+ {
+  "card": "Old Man Willow",
+  "bucket": "Y_other_verb_frame_unimplemented",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "sacrifice another creature or a token"
+ },
+ {
+  "card": "Apocalypse Chime",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Destroy all nontoken permanents with a name originally printed in the Homelands expansion."
+ },
+ {
+  "card": "Painful Bond",
+  "bucket": "Y_other_verb_frame_unimplemented",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "Draw two cards, then nonland cards in your hand with mana value 3 or less perpetually gain \"When you cast this spell, you lose 1 life.\""
+ },
+ {
+  "card": "Imagecrafter",
+  "bucket": "C_creature_type_other_than",
+  "cat": "evidence_missing",
+  "clause": "{T}: Choose a creature type other than Wall."
+ },
+ {
+  "card": "Comet Storm",
+  "bucket": "A_choose_verb_frame",
+  "cat": "evidence_present",
+  "clause": "then choose another target for each time this spell was kicked."
+ },
+ {
+  "card": "Stormfront Riders",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Whenever this creature or another creature is returned to your hand from the battlefield, create a 1/1 white Soldier creature token."
+ },
+ {
+  "card": "Bladegriff Prototype",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Whenever this creature deals combat damage to a player, destroy target nonland permanent of that player's choice that one of your opponents controls."
+ },
+ {
+  "card": "Kamahl's Will",
+  "bucket": "A_choose_verb_frame",
+  "cat": "evidence_present",
+  "clause": "Choose target creature you don't control."
+ },
+ {
+  "card": "The Best of Both Worlds",
+  "bucket": "Y_other_verb_frame_unimplemented",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "Assimilate target nonartifact creature an opponent controls"
+ },
+ {
+  "card": "The Mysterious Sphere",
+  "bucket": "Y_other_verb_frame_unimplemented",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "create copies of each nonland card among them"
+ },
+ {
+  "card": "Catacomb Dragon",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Whenever this creature becomes blocked by a nonartifact, non-Dragon creature, that creature gets -X/-0 until end of turn, where X is half the creature's power, rounded down."
+ },
+ {
+  "card": "Geralf, the Fleshwright",
+  "bucket": "H_other_than_noun_list",
+  "cat": "evidence_present",
+  "clause": "Whenever you cast a spell during your turn other than your first spell that turn, create a 2/2 blue and black Zombie Rogue creature token."
+ },
+ {
+  "card": "Inquisitor's Flail",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "If another creature would deal combat damage to equipped creature, it deals double that damage to equipped creature instead."
+ },
+ {
+  "card": "Consuming Oni",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "At the beginning of your end step, a random nonland card in your hand perpetually gains \"When you cast this spell, you lose 3 life.\""
+ },
+ {
+  "card": "Autumn-Tail, Kitsune Sage",
+  "bucket": "D_attach_to_another",
+  "cat": "evidence_missing",
+  "clause": "{1}: Attach target Aura attached to a creature to another creature."
+ },
+ {
+  "card": "Ruthless Instincts",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Target nonattacking creature gains reach and deathtouch until end of turn."
+ },
+ {
+  "card": "The Pit",
+  "bucket": "Y_other_verb_frame_unimplemented",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "create their choice of a 3/3 white Angel creature token with flying or a 6/6 black Demon creature token with flying, trample, and \"At the beginning of your upkeep, sacrifice another creature. If you can't, ~ deals 6 damage to you.\""
+ },
+ {
+  "card": "Faunsbane Troll",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "{1}, Sacrifice an Aura attached to this creature: This creature fights target creature you don't control."
+ },
+ {
+  "card": "Glamer Spinners",
+  "bucket": "D_attach_to_another",
+  "cat": "evidence_present",
+  "clause": "When this creature enters, attach all Auras enchanting target permanent to another permanent with the same controller."
+ },
+ {
+  "card": "Unexpected Allies",
+  "bucket": "F_condition_envelope",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "gain first strike until end of turn if it has the same name as another creature you control or a creature card in your graveyard"
+ },
+ {
+  "card": "Blade of Shared Souls",
+  "bucket": "Y_other_verb_frame_unimplemented",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "have that creature become a copy of another target creature you control"
+ },
+ {
+  "card": "Savvy Trader",
+  "bucket": "B_cast_origin_other_than_hand",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "Spells you cast from anywhere other than your hand cost {1} less to cast."
+ },
+ {
+  "card": "Herald of Vengeance",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "When Herald of Vengeance enters the battlefield, destroy each permanent you don't control that has the same name as a permanent that dealt damage to you last turn."
+ },
+ {
+  "card": "Creative Technique",
+  "bucket": "A_choose_verb_frame",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "reveal cards from the top of it until you reveal a nonland card"
+ },
+ {
+  "card": "Staff of Eden, Vault's Key",
+  "bucket": "G_not_named",
+  "cat": "evidence_missing",
+  "clause": "When Staff of Eden enters, put target legendary permanent card not named Staff of Eden, Vault's Key from a graveyard onto the battlefield under your control."
+ },
+ {
+  "card": "Enchantment Alteration",
+  "bucket": "D_attach_to_another",
+  "cat": "evidence_missing",
+  "clause": "Attach target Aura attached to a creature or land to another permanent of that type."
+ },
+ {
+  "card": "Smell Fear",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Target creature you control fights up to one target creature you don't control."
+ },
+ {
+  "card": "Serpentine Spike",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Serpentine Spike deals 2 damage to target creature, 3 damage to another target creature, and 4 damage to a third target creature."
+ },
+ {
+  "card": "Bane, Lord of Darkness",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Whenever another nontoken creature you control dies, target opponent may have you draw a card. If they don't, you may put a creature card with equal or lesser toughness from your hand onto the battlefield."
+ },
+ {
+  "card": "Caught in the Crossfire",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "+ {1} — Caught in the Crossfire deals 2 damage to each non-outlaw creature."
+ },
+ {
+  "card": "Endless Detour",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "The owner of target spell, nonland permanent, or card in a graveyard puts it on their choice of the top or bottom of their library."
+ },
+ {
+  "card": "Fortunate Few",
+  "bucket": "A_choose_verb_frame",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "choose a nonland permanent they don't control that hasn't been chosen this way"
+ },
+ {
+  "card": "Thorn Mammoth",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Whenever this creature or another creature you control enters, this creature fights up to one target creature you don't control."
+ },
+ {
+  "card": "Time Out",
+  "bucket": "Y_other_verb_frame_unimplemented",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "Put target nonland permanent into its owner's library just beneath the top X cards of that library, where X is the result"
+ },
+ {
+  "card": "Saw",
+  "bucket": "H_other_than_noun_list",
+  "cat": "evidence_missing",
+  "clause": "Whenever equipped creature attacks, you may sacrifice a permanent other than that creature or this Equipment."
+ },
+ {
+  "card": "Foreboding Steamboat",
+  "bucket": "A_choose_verb_frame",
+  "cat": "evidence_present",
+  "clause": "When this Vehicle enters, each player chooses two nontoken, non-Vehicle creatures they control."
+ },
+ {
+  "card": "Fall of the First Civilization",
+  "bucket": "A_choose_verb_frame",
+  "cat": "evidence_present",
+  "clause": "III — Each player chooses three nonland permanents they control. Destroy all other nonland permanents."
+ },
+ {
+  "card": "Tasteful Offering",
+  "bucket": "Y_other_verb_frame_unimplemented",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "You get a two-time boon with \"Whenever you sacrifice one or more permanents, seek a nonland card.\" Create a Food token."
+ },
+ {
+  "card": "Proficient Pyrodancer",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "{2}{R}: Another target creature with an art sticker on it gets +2/+0 and gains menace until end of turn."
+ },
+ {
+  "card": "Naughty",
+  "bucket": "Y_other_verb_frame_unimplemented",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "Search another target player's library for a card and put that card into your hand. Then shuffle that player's library."
+ },
+ {
+  "card": "Nice",
+  "bucket": "Y_other_verb_frame_unimplemented",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "put it into another target player's hand"
+ },
+ {
+  "card": "Urborg Stalker",
+  "bucket": "F_condition_envelope",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "if that player controls a nonblack, nonland permanent, ~ deals 1 damage to that player"
+ },
+ {
+  "card": "Eye of Doom",
+  "bucket": "A_choose_verb_frame",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "choose a nonland permanent"
+ },
+ {
+  "card": "Crux of Mirrodin",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Destroy all nonland permanent cards originally printed in the Mirrodin, Darksteel, Fifth Dawn, and Scars of Mirrodin expansions."
+ },
+ {
+  "card": "Suppression Bonds",
+  "bucket": "E_enchant_line_non_or_dont_control",
+  "cat": "evidence_missing",
+  "clause": "Enchant nonland permanent"
+ },
+ {
+  "card": "Deadly Dancer",
+  "bucket": "X_residual_type_phrase_exclusion",
+  "cat": "evidence_missing",
+  "clause": "{R}{R}: This creature and another target creature each get +1/+0 until end of turn."
+ },
+ {
+  "card": "Body Launderer",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "When this creature dies, return another target non-Rogue creature card with equal or lesser power from your graveyard to the battlefield."
+ },
+ {
+  "card": "Capricious Hellraiser",
+  "bucket": "A_choose_verb_frame",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "Choose a noncreature, nonland card from among them and copy it"
+ },
+ {
+  "card": "Stump Stomp",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Target creature you control deals damage equal to its power to target creature or planeswalker you don't control."
+ },
+ {
+  "card": "Reenact the Crime",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Exile target nonland card in a graveyard that was put there from anywhere this turn."
+ },
+ {
+  "card": "Sylvan Smite",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Then that creature deals damage equal to its power to target creature you don't control."
+ },
+ {
+  "card": "Anafenza, the Foremost",
+  "bucket": "X_residual_type_phrase_exclusion",
+  "cat": "evidence_missing",
+  "clause": "If a nontoken creature an opponent owns would die or a creature card not on the battlefield would be put into an opponent's graveyard, exile that card instead."
+ },
+ {
+  "card": "Sivriss, Nightmare Speaker",
+  "bucket": "Y_other_verb_frame_unimplemented",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "{T}, Sacrifice another creature or an artifact: For each opponent, you mill a card, then return that card from your graveyard to your hand unless that player pays 3 life."
+ },
+ {
+  "card": "Wagon Wrecker",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "Whenever Wagon Wrecker deals combat damage to a player, a random nonland card in that player's hand perpetually gains \"When you cast this spell, you lose 2 life.\""
+ },
+ {
+  "card": "Advanced Reconstruction",
+  "bucket": "B_cast_origin_other_than_hand",
+  "cat": "evidence_missing",
+  "clause": "Spells you cast from anywhere other than your hand cost {2} less to cast."
+ },
+ {
+  "card": "Etched Slith",
+  "bucket": "Z_exclusion_already_in_parse",
+  "cat": "evidence_present",
+  "clause": "When you do, you may remove a counter from another target permanent or opponent."
+ },
+ {
+  "card": "Alex Wilder, Runaway",
+  "bucket": "B_cast_origin_other_than_hand",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "if you cast it from anywhere other than your hand, it gets +2/+0 and gains haste until end of turn"
+ },
+ {
+  "card": "Shadow of the Goblin",
+  "bucket": "B_cast_origin_other_than_hand",
+  "cat": "evidence_missing",
+  "clause": "Undying Vengeance — Whenever you play a land or cast a spell from anywhere other than your hand, this enchantment deals 1 damage to each opponent."
+ },
+ {
+  "card": "Exterminator Magmarch",
+  "bucket": "A_choose_verb_frame",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "if another opponent controls one or more nonland permanents that spell could target, choose one of those permanents. Copy that spell. The copy targets the chosen permanent"
+ },
+ {
+  "card": "Guided Passage",
+  "bucket": "A_choose_verb_frame",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "Reveal the cards in your library. An opponent chooses from among them a creature card, a land card, and a noncreature, nonland card. You put the chosen cards into your hand. Then shuffle."
+ },
+ {
+  "card": "The Caretaker",
+  "bucket": "F_condition_envelope",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "if you faced a dilemma this turn, target opponent exiles cards from the top of their library until they exile a nonland card. You may cast that card without paying its mana cost"
+ },
+ {
+  "card": "Confounding Conundrum",
+  "bucket": "F_condition_envelope",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "if that player had another land enter the battlefield under their control this turn, they return a land they control to its owner's hand"
+ },
+ {
+  "card": "Extirpate",
+  "bucket": "A_choose_verb_frame",
+  "cat": "evidence_missing",
+  "clause": "Choose target card in a graveyard other than a basic land card."
+ },
+ {
+  "card": "Temur War Shaman",
+  "bucket": "Y_other_verb_frame_unimplemented",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "if it's a creature, you may have it fight target creature you don't control"
+ },
+ {
+  "card": "Haphazard Bombardment",
+  "bucket": "F_condition_envelope",
+  "cat": "unimplemented_or_unrecognized",
+  "clause": "if two or more permanents you don't control have an aim counter on them, destroy one of those permanents at random"
+ },
+ {
+  "card": "Sage of the Beyond",
+  "bucket": "B_cast_origin_other_than_hand",
+  "cat": "evidence_missing",
+  "clause": "Spells you cast from anywhere other than your hand cost {2} less to cast."
+ }
+]

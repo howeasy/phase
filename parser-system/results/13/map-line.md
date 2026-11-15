@@ -1,0 +1,1 @@
+- [Reality check of the N4 pool](issues/13-reality-check-pool-n4.md): at base 2e83200477 of 94 pool cards 45 are real "with" gaps, 17 already parse, 27 belong to P/C4a/C5/N2/N1; largest unit is same-name at 9 (16 only as a mixed cut, ~9 paths); filter.rs already reads most qualifiers, failures sit in consumers, so N4 clears 15 only as a mixed cut.

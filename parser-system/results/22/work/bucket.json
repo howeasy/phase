@@ -1,0 +1,730 @@
+[
+ {
+  "card": "Advanced Reconstruction",
+  "bucket": "a",
+  "consumer": "cost_modification",
+  "need": "none (cast-origin)",
+  "note": "ModifyCost spell_filter null: 'from anywhere other than your hand'"
+ },
+ {
+  "card": "Archon of the Wild Rose",
+  "bucket": "b",
+  "consumer": "-",
+  "need": "-",
+  "note": "parsed card carries the qualifier; gap is the census row"
+ },
+ {
+  "card": "Armor Wars",
+  "bucket": "d",
+  "consumer": "this_turn_cost_effect",
+  "need": "-",
+  "note": "'this turn cost {N} less' as a chapter/loyalty effect: no ModifyCost parsed, effect-level"
+ },
+ {
+  "card": "Artifact Ward",
+  "bucket": "a",
+  "consumer": "targeting_restriction",
+  "need": "N2/P2 (source qualifier; none of N1-5 strictly)",
+  "note": "parsed CantBeTargeted with no source filter at all (unit variant)"
+ },
+ {
+  "card": "Arwen, Weaver of Hope",
+  "bucket": "b",
+  "consumer": "-",
+  "need": "-",
+  "note": "parsed card carries the qualifier; gap is the census row"
+ },
+ {
+  "card": "Ballad of the Black Flag",
+  "bucket": "d",
+  "consumer": "this_turn_cost_effect",
+  "need": "-",
+  "note": "'this turn cost {N} less' as a chapter/loyalty effect: no ModifyCost parsed, effect-level"
+ },
+ {
+  "card": "Bicycle Rack",
+  "bucket": "d",
+  "consumer": "misc",
+  "need": "-",
+  "note": "other: not a static affected set or restriction source"
+ },
+ {
+  "card": "Bloodspore Thrinax",
+  "bucket": "b",
+  "consumer": "-",
+  "need": "-",
+  "note": "parsed card carries the qualifier; gap is the census row"
+ },
+ {
+  "card": "Bramblewood Paragon",
+  "bucket": "b",
+  "consumer": "-",
+  "need": "-",
+  "note": "parsed card carries the qualifier; gap is the census row"
+ },
+ {
+  "card": "Brutal Suppression",
+  "bucket": "d",
+  "consumer": "misc",
+  "need": "-",
+  "note": "other: not a static affected set or restriction source"
+ },
+ {
+  "card": "Bösium Strip",
+  "bucket": "d",
+  "consumer": "misc",
+  "need": "-",
+  "note": "other: not a static affected set or restriction source"
+ },
+ {
+  "card": "Captain Kirk, Boldly Going",
+  "bucket": "a",
+  "consumer": "continuous_modification",
+  "need": "none",
+  "note": "[Artifact, Spacecraft] without Creature ('Spacecraft creatures')"
+ },
+ {
+  "card": "Cast Through Time",
+  "bucket": "a",
+  "consumer": "keyword_grant",
+  "need": "N3",
+  "note": "affected = Creature+Subtype 'Instant' OR Sorcery: 'instant and sorcery spells' misread"
+ },
+ {
+  "card": "Chandra, Dressed to Kill",
+  "bucket": "c",
+  "consumer": "N2 (from among)",
+  "need": "-",
+  "note": "cast permission 'from among them / cards exiled with ~'"
+ },
+ {
+  "card": "Cinnamon, Seasoned Steed",
+  "bucket": "a",
+  "consumer": "continuous_modification",
+  "need": "none",
+  "note": "[Artifact, Food] without Creature"
+ },
+ {
+  "card": "Clandestine Chameleon",
+  "bucket": "d",
+  "consumer": "ability_borrow",
+  "need": "-",
+  "note": "'has all (activated|loyalty) abilities of ...': new static, no qualifier gap per se"
+ },
+ {
+  "card": "Clement, the Worrywort",
+  "bucket": "b",
+  "consumer": "-",
+  "need": "-",
+  "note": "parsed card carries the qualifier; gap is the census row"
+ },
+ {
+  "card": "Curse of Silence",
+  "bucket": "a",
+  "consumer": "cost_modification",
+  "need": "none (enchanted player binder)",
+  "note": "HasChosenName kept; 'enchanted player casts' lost"
+ },
+ {
+  "card": "Darksteel Angel",
+  "bucket": "d",
+  "consumer": "misc",
+  "need": "-",
+  "note": "other: not a static affected set or restriction source"
+ },
+ {
+  "card": "Dawnhand Dissident",
+  "bucket": "c",
+  "consumer": "N2 (from among)",
+  "need": "-",
+  "note": "cast permission 'from among them / cards exiled with ~'"
+ },
+ {
+  "card": "Determined",
+  "bucket": "d",
+  "consumer": "misc",
+  "need": "-",
+  "note": "other: not a static affected set or restriction source"
+ },
+ {
+  "card": "Dionus, Elvish Archdruid",
+  "bucket": "b",
+  "consumer": "-",
+  "need": "-",
+  "note": "parsed card carries the qualifier; gap is the census row"
+ },
+ {
+  "card": "Drana and Linvala",
+  "bucket": "d",
+  "consumer": "ability_borrow",
+  "need": "-",
+  "note": "'has all (activated|loyalty) abilities of ...': new static, no qualifier gap per se"
+ },
+ {
+  "card": "Dungeon Delver",
+  "bucket": "b",
+  "consumer": "-",
+  "need": "-",
+  "note": "parsed card carries the qualifier; gap is the census row"
+ },
+ {
+  "card": "Ekthi, Contaminator Priest",
+  "bucket": "a",
+  "consumer": "continuous_modification",
+  "need": "none",
+  "note": "subtype 'Each Equipment' invented"
+ },
+ {
+  "card": "Essence of the Wild",
+  "bucket": "a",
+  "consumer": "replacement_enters_as_copy",
+  "need": "none",
+  "note": "no replacement parsed: 'enters as a copy of' for a subject set (replacement, not oracle_static)"
+ },
+ {
+  "card": "Eumidian Lifeseed",
+  "bucket": "a",
+  "consumer": "mana_spend_restriction",
+  "need": "none",
+  "note": "parsed ActivateOnly: 'of <type> sources' qualifier dropped (oracle_effect/mana.rs)"
+ },
+ {
+  "card": "Exiled Doomsayer",
+  "bucket": "d",
+  "consumer": "unset_or_unknown_quality",
+  "need": "-",
+  "note": "Un-set/playtest quality, flavor keyword or unknown keyword"
+ },
+ {
+  "card": "Eye of Duskmantle",
+  "bucket": "c",
+  "consumer": "N2 (from among)",
+  "need": "-",
+  "note": "cast permission 'from among them / cards exiled with ~'"
+ },
+ {
+  "card": "Fear of Sleep Paralysis",
+  "bucket": "c",
+  "consumer": "N6a",
+  "need": "-",
+  "note": "trigger participants"
+ },
+ {
+  "card": "Fortune Teller's Talent",
+  "bucket": "a",
+  "consumer": "cost_modification",
+  "need": "none (cast-origin)",
+  "note": "ModifyCost spell_filter null: 'from anywhere other than your hand'"
+ },
+ {
+  "card": "Gaea's Revenge",
+  "bucket": "a",
+  "consumer": "targeting_restriction",
+  "need": "N2/P2 (source qualifier; none of N1-5 strictly)",
+  "note": "parsed CantBeTargeted with no source filter at all (unit variant)"
+ },
+ {
+  "card": "Gond Gate",
+  "bucket": "b",
+  "consumer": "-",
+  "need": "-",
+  "note": "parsed card carries the qualifier; gap is the census row"
+ },
+ {
+  "card": "Gonti, Canny Acquisitor",
+  "bucket": "a",
+  "consumer": "cost_modification",
+  "need": "N1 (you do not own)",
+  "note": "spell_filter null"
+ },
+ {
+  "card": "Goreclaw, Terror of Qal Sisma",
+  "bucket": "a",
+  "consumer": "cost_modification",
+  "need": "N4 (with power)",
+  "note": "spell_filter null"
+ },
+ {
+  "card": "Gorma, the Gullet",
+  "bucket": "b",
+  "consumer": "-",
+  "need": "-",
+  "note": "parsed card carries the qualifier; gap is the census row"
+ },
+ {
+  "card": "Haldan, Avid Arcanist",
+  "bucket": "c",
+  "consumer": "N2 (from among)",
+  "need": "-",
+  "note": "cast permission 'from among them / cards exiled with ~'"
+ },
+ {
+  "card": "Heartflame Duelist",
+  "bucket": "a",
+  "consumer": "keyword_grant",
+  "need": "N3",
+  "note": "affected = Creature+Subtype 'Instant' OR Sorcery: 'instant and sorcery spells' misread"
+ },
+ {
+  "card": "High Troller",
+  "bucket": "d",
+  "consumer": "misc",
+  "need": "-",
+  "note": "other: not a static affected set or restriction source"
+ },
+ {
+  "card": "Immerwolf",
+  "bucket": "a",
+  "consumer": "other_consumer",
+  "need": "none",
+  "note": "'can't transform' restriction on non-Human Werewolves: only SelfRef Other parsed"
+ },
+ {
+  "card": "In Oketra's Name",
+  "bucket": "d",
+  "consumer": "misc",
+  "need": "-",
+  "note": "other: not a static affected set or restriction source"
+ },
+ {
+  "card": "Infectious Curse",
+  "bucket": "a",
+  "consumer": "cost_modification",
+  "need": "N5 (that target ...; nearest)",
+  "note": "spell_filter null"
+ },
+ {
+  "card": "Intellect Devourer",
+  "bucket": "c",
+  "consumer": "N2 (from among)",
+  "need": "-",
+  "note": "cast permission 'from among them / cards exiled with ~'"
+ },
+ {
+  "card": "Jiffy, Vehicle Repairer",
+  "bucket": "d",
+  "consumer": "misc",
+  "need": "-",
+  "note": "other: not a static affected set or restriction source"
+ },
+ {
+  "card": "Kasmina, Enigma Sage",
+  "bucket": "d",
+  "consumer": "ability_borrow",
+  "need": "-",
+  "note": "'has all (activated|loyalty) abilities of ...': new static, no qualifier gap per se"
+ },
+ {
+  "card": "Keeper of the Secret Lair",
+  "bucket": "d",
+  "consumer": "unset_or_unknown_quality",
+  "need": "-",
+  "note": "Un-set/playtest quality, flavor keyword or unknown keyword"
+ },
+ {
+  "card": "Kindly Cognician",
+  "bucket": "a",
+  "consumer": "cost_modification",
+  "need": "none",
+  "note": "spell_filter null: 'refer to artifacts in rules text'"
+ },
+ {
+  "card": "Kor Blademaster",
+  "bucket": "a",
+  "consumer": "continuous_modification",
+  "need": "none",
+  "note": "subtype 'Equipped Warrior' invented"
+ },
+ {
+  "card": "Laughing Jasper Flint",
+  "bucket": "c",
+  "consumer": "N2 (from among)",
+  "need": "-",
+  "note": "cast permission 'from among them / cards exiled with ~'"
+ },
+ {
+  "card": "Lila, Hospitality Hostess",
+  "bucket": "a",
+  "consumer": "other_consumer",
+  "need": "none",
+  "note": "TopOfLibraryCastPermission affected = Card: 'common' rarity lost"
+ },
+ {
+  "card": "Locket of Yesterdays",
+  "bucket": "a",
+  "consumer": "cost_modification",
+  "need": "N4 (same name)",
+  "note": "spell_filter null"
+ },
+ {
+  "card": "Lord of Atlanta",
+  "bucket": "a",
+  "consumer": "continuous_modification",
+  "need": "N3",
+  "note": "no static parsed: 'Merfolk and playtest creatures' (also unknown keyword townwalk)"
+ },
+ {
+  "card": "Mairsil, the Pretender",
+  "bucket": "d",
+  "consumer": "ability_borrow",
+  "need": "-",
+  "note": "'has all (activated|loyalty) abilities of ...': new static, no qualifier gap per se"
+ },
+ {
+  "card": "Meatsqueak, Hoard Lord",
+  "bucket": "c",
+  "consumer": "Q1",
+  "need": "-",
+  "note": "'for every seven Foods' grouped count"
+ },
+ {
+  "card": "Memnarchitect",
+  "bucket": "a",
+  "consumer": "keyword_grant",
+  "need": "N5 (nearest)",
+  "note": "keyword parameter / 'that weren't' lost"
+ },
+ {
+  "card": "Mercenary Informer",
+  "bucket": "a",
+  "consumer": "targeting_restriction",
+  "need": "N2/P2 (source qualifier; none of N1-5 strictly)",
+  "note": "parsed CantBeTargeted with no source filter at all (unit variant)"
+ },
+ {
+  "card": "Metagamer",
+  "bucket": "d",
+  "consumer": "unset_or_unknown_quality",
+  "need": "-",
+  "note": "Un-set/playtest quality, flavor keyword or unknown keyword"
+ },
+ {
+  "card": "Monastery Siege",
+  "bucket": "a",
+  "consumer": "cost_modification",
+  "need": "N5 (that target ...; nearest)",
+  "note": "spell_filter null"
+ },
+ {
+  "card": "Mothers Yamazaki",
+  "bucket": "a",
+  "consumer": "continuous_modification",
+  "need": "N3",
+  "note": "compound subject '~ and Samurai you control': only SelfRef parsed"
+ },
+ {
+  "card": "Narfi, Betrayer King",
+  "bucket": "a",
+  "consumer": "continuous_modification",
+  "need": "N3",
+  "note": "'snow and Zombie' read as Zombie AND snow"
+ },
+ {
+  "card": "Nicol Bolas, Dragon-God",
+  "bucket": "d",
+  "consumer": "ability_borrow",
+  "need": "-",
+  "note": "'has all (activated|loyalty) abilities of ...': new static, no qualifier gap per se"
+ },
+ {
+  "card": "Ninja Teen",
+  "bucket": "d",
+  "consumer": "misc",
+  "need": "-",
+  "note": "other: not a static affected set or restriction source"
+ },
+ {
+  "card": "Oona's Blackguard",
+  "bucket": "b",
+  "consumer": "-",
+  "need": "-",
+  "note": "parsed card carries the qualifier; gap is the census row"
+ },
+ {
+  "card": "Pestilent Spirit",
+  "bucket": "a",
+  "consumer": "keyword_grant",
+  "need": "N3",
+  "note": "affected = Creature+Subtype 'Instant' OR Sorcery: 'instant and sorcery spells' misread"
+ },
+ {
+  "card": "Phyrexian Adapter",
+  "bucket": "d",
+  "consumer": "misc",
+  "need": "-",
+  "note": "other: not a static affected set or restriction source"
+ },
+ {
+  "card": "Phyrexian Cytoshaper",
+  "bucket": "d",
+  "consumer": "unset_or_unknown_quality",
+  "need": "-",
+  "note": "Un-set/playtest quality, flavor keyword or unknown keyword"
+ },
+ {
+  "card": "Rebel Informer",
+  "bucket": "a",
+  "consumer": "targeting_restriction",
+  "need": "N2/P2 (source qualifier; none of N1-5 strictly)",
+  "note": "parsed CantBeTargeted with no source filter at all (unit variant)"
+ },
+ {
+  "card": "Rex, Cyber-Hound",
+  "bucket": "d",
+  "consumer": "ability_borrow",
+  "need": "-",
+  "note": "'has all (activated|loyalty) abilities of ...': new static, no qualifier gap per se"
+ },
+ {
+  "card": "Rinta, Cousin of Sitka",
+  "bucket": "d",
+  "consumer": "unset_or_unknown_quality",
+  "need": "-",
+  "note": "Un-set/playtest quality, flavor keyword or unknown keyword"
+ },
+ {
+  "card": "Rona, Disciple of Gix",
+  "bucket": "b",
+  "consumer": "-",
+  "need": "-",
+  "note": "parsed card carries the qualifier; gap is the census row"
+ },
+ {
+  "card": "Sage of the Beyond",
+  "bucket": "a",
+  "consumer": "cost_modification",
+  "need": "none (cast-origin)",
+  "note": "ModifyCost spell_filter null: 'from anywhere other than your hand'"
+ },
+ {
+  "card": "Samut, Tyrant of Naktamun",
+  "bucket": "a",
+  "consumer": "keyword_grant",
+  "need": "N3",
+  "note": "affected = Creature+Subtype 'Instant' OR Sorcery: 'instant and sorcery spells' misread"
+ },
+ {
+  "card": "Savvy Trader",
+  "bucket": "a",
+  "consumer": "cost_modification",
+  "need": "none (cast-origin)",
+  "note": "ModifyCost spell_filter null: 'from anywhere other than your hand'"
+ },
+ {
+  "card": "Shadow of the Enemy",
+  "bucket": "c",
+  "consumer": "N2 (from among)",
+  "need": "-",
+  "note": "cast permission 'from among them / cards exiled with ~'"
+ },
+ {
+  "card": "Shang-Chi, Master of Kung Fu",
+  "bucket": "a",
+  "consumer": "mana_spend_restriction",
+  "need": "none",
+  "note": "parsed ActivateOnly: 'of <type> sources' qualifier dropped (oracle_effect/mana.rs)"
+ },
+ {
+  "card": "Shared Fate",
+  "bucket": "c",
+  "consumer": "N2 (from among)",
+  "need": "-",
+  "note": "cast permission 'from among them / cards exiled with ~'"
+ },
+ {
+  "card": "Slinza, the Spiked Stampede",
+  "bucket": "b",
+  "consumer": "-",
+  "need": "-",
+  "note": "parsed card carries the qualifier; gap is the census row"
+ },
+ {
+  "card": "Sliver of Hope",
+  "bucket": "d",
+  "consumer": "unset_or_unknown_quality",
+  "need": "-",
+  "note": "Un-set/playtest quality, flavor keyword or unknown keyword"
+ },
+ {
+  "card": "Soldevi Machinist",
+  "bucket": "a",
+  "consumer": "mana_spend_restriction",
+  "need": "none",
+  "note": "parsed ActivateOnly: 'of <type> sources' qualifier dropped (oracle_effect/mana.rs)"
+ },
+ {
+  "card": "Soulless Jailer",
+  "bucket": "a",
+  "consumer": "other_consumer",
+  "need": "N3",
+  "note": "cast restriction on 'graveyards or exile' (zone list); parsed other statics only"
+ },
+ {
+  "card": "Spawnsire of Ulamog",
+  "bucket": "d",
+  "consumer": "misc",
+  "need": "-",
+  "note": "other: not a static affected set or restriction source"
+ },
+ {
+  "card": "Spellbane Centaur",
+  "bucket": "a",
+  "consumer": "targeting_restriction",
+  "need": "N2/P2 (source qualifier; none of N1-5 strictly)",
+  "note": "parsed CantBeTargeted with no source filter at all (unit variant)"
+ },
+ {
+  "card": "Squadron Carrier",
+  "bucket": "b",
+  "consumer": "-",
+  "need": "-",
+  "note": "parsed card carries the qualifier; gap is the census row"
+ },
+ {
+  "card": "Steelswarm Operator",
+  "bucket": "a",
+  "consumer": "mana_spend_restriction",
+  "need": "none",
+  "note": "parsed ActivateOnly: 'of <type> sources' qualifier dropped (oracle_effect/mana.rs)"
+ },
+ {
+  "card": "Sunken Citadel",
+  "bucket": "a",
+  "consumer": "mana_spend_restriction",
+  "need": "none",
+  "note": "parsed ActivateOnly: 'of <type> sources' qualifier dropped (oracle_effect/mana.rs)"
+ },
+ {
+  "card": "Super Secret Tech",
+  "bucket": "d",
+  "consumer": "unset_or_unknown_quality",
+  "need": "-",
+  "note": "Un-set/playtest quality, flavor keyword or unknown keyword"
+ },
+ {
+  "card": "Suq'Ata Firewalker",
+  "bucket": "a",
+  "consumer": "targeting_restriction",
+  "need": "N2/P2 (source qualifier; none of N1-5 strictly)",
+  "note": "parsed CantBeTargeted with no source filter at all (unit variant)"
+ },
+ {
+  "card": "Tale of Katara and Toph",
+  "bucket": "b",
+  "consumer": "-",
+  "need": "-",
+  "note": "parsed card carries the qualifier; gap is the census row"
+ },
+ {
+  "card": "The Curve Keeper",
+  "bucket": "d",
+  "consumer": "misc",
+  "need": "-",
+  "note": "other: not a static affected set or restriction source"
+ },
+ {
+  "card": "The Inspector Inspector",
+  "bucket": "a",
+  "consumer": "replacement_enters_as_copy",
+  "need": "none",
+  "note": "no replacement parsed: 'enters as a copy of' for a subject set (replacement, not oracle_static)"
+ },
+ {
+  "card": "The Master, Multiplied",
+  "bucket": "b",
+  "consumer": "-",
+  "need": "-",
+  "note": "parsed card carries the qualifier; gap is the census row"
+ },
+ {
+  "card": "The Pieces Are Coming Together",
+  "bucket": "d",
+  "consumer": "this_turn_cost_effect",
+  "need": "-",
+  "note": "'this turn cost {N} less' as a chapter/loyalty effect: no ModifyCost parsed, effect-level"
+ },
+ {
+  "card": "The Wandering Minstrel",
+  "bucket": "b",
+  "consumer": "-",
+  "need": "-",
+  "note": "parsed card carries the qualifier; gap is the census row"
+ },
+ {
+  "card": "Thrun, Breaker of Silence",
+  "bucket": "a",
+  "consumer": "targeting_restriction",
+  "need": "N2/P2 (source qualifier; none of N1-5 strictly)",
+  "note": "parsed CantBeTargeted with no source filter at all (unit variant)"
+ },
+ {
+  "card": "Thunderbond Vanguard",
+  "bucket": "a",
+  "consumer": "replacement_enters_as_copy",
+  "need": "none",
+  "note": "no replacement parsed: 'enters as a copy of' for a subject set (replacement, not oracle_static)"
+ },
+ {
+  "card": "Traveling Chocobo",
+  "bucket": "a",
+  "consumer": "other_consumer",
+  "need": "N3",
+  "note": "DoubleTriggers affected = Permanent: 'land or Bird' lost"
+ },
+ {
+  "card": "Treacherous Trapezist",
+  "bucket": "d",
+  "consumer": "unset_or_unknown_quality",
+  "need": "-",
+  "note": "Un-set/playtest quality, flavor keyword or unknown keyword"
+ },
+ {
+  "card": "Umbra Mystic",
+  "bucket": "a",
+  "consumer": "keyword_grant",
+  "need": "N5 (nearest)",
+  "note": "no static parsed: 'Auras attached to permanents you control'"
+ },
+ {
+  "card": "Urza, Planeswalker",
+  "bucket": "d",
+  "consumer": "this_turn_cost_effect",
+  "need": "-",
+  "note": "'this turn cost {N} less' as a chapter/loyalty effect: no ModifyCost parsed, effect-level"
+ },
+ {
+  "card": "Vampirism",
+  "bucket": "b",
+  "consumer": "-",
+  "need": "-",
+  "note": "parsed card carries the qualifier; gap is the census row"
+ },
+ {
+  "card": "Vazal, the Compleat",
+  "bucket": "d",
+  "consumer": "ability_borrow",
+  "need": "-",
+  "note": "'has all (activated|loyalty) abilities of ...': new static, no qualifier gap per se"
+ },
+ {
+  "card": "Wicker Picker",
+  "bucket": "d",
+  "consumer": "unset_or_unknown_quality",
+  "need": "-",
+  "note": "Un-set/playtest quality, flavor keyword or unknown keyword"
+ },
+ {
+  "card": "Yawgmoth's Day Planner",
+  "bucket": "c",
+  "consumer": "X1a",
+  "need": "-",
+  "note": "cast permission with spend/pay rider"
+ },
+ {
+  "card": "Zurgo, Thunder's Decree",
+  "bucket": "a",
+  "consumer": "continuous_modification",
+  "need": "none",
+  "note": "'During your end step' + token subtype: only SelfRef Other parsed"
+ }
+]

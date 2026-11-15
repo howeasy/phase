@@ -1,0 +1,119 @@
+dict_keys(['card', 'handler', 'clause'])
+Mindclaw Shaman | Misparse:dropped_qualifier | You may cast an instant or sorcery spell from among those cards without paying its mana cost.
+Uldaros Theorix | Effect:unparsed_condition | if you cast him, exile up to one target nonland card of each card type from your graveyard. Copy those cards. You may cast any number of spells with total mana value 6 or less from among the copies without paying their mana costs
+Green Sun's Twilight | Effect:unparsed_verb_arguments | Choose a creature card and/or a land card from among them
+Benefaction of Rhonas | Misparse:wrong_count | You may put a creature card and/or an enchantment card from among them into your hand.
+Cache Grab | Misparse:wrong_count | You may put a permanent card from among the cards milled this way into your hand.
+Abstruse Archaic | Misparse:dropped_qualifier | {1}, {T}: Copy target activated or triggered ability you control from a colorless source.
+Ghost of Ramirez DePietro | Misparse:dropped_qualifier | Whenever Ghost of Ramirez DePietro deals combat damage to a player, choose up to one target card in a graveyard that was discarded or put there from a library this turn.
+Kiora, Master of the Depths | Misparse:wrong_count | You may put a creature card and/or a land card from among them into your hand.
+Lonis, Cryptozoologist | Misparse:wrong_count | You may put a nonland permanent card with mana value X or less from among them onto the battlefield under your control.
+Keldon Flamesage | Misparse:wrong_count | You may exile an instant or sorcery card with mana value X or less from among them.
+Mysterious Confluence | Effect:unparsed_verb_arguments | Choose a card at random from among Righteous Confluence, Mystic Confluence, Wretched Confluence, Fiery Confluence, Verdant Confluence, Brokers Confluence, Cabaretti Confluence, Maestros Confluence, Obscura Confluence, and Riveteer
+Echo, Perceptive Prodigy | Misparse:dropped_qualifier | {1}, {T}: Copy target activated or triggered ability you control from a creature source.
+Command the Stage | Effect:unparsed_condition | if an opponent was dealt noncombat damage last turn, return this card from your graveyard to your hand
+In the Presence of Ages | Misparse:wrong_count | You may put a creature card and/or a land card from among them into your hand.
+The Grand Evolution | Misparse:wrong_count | Put up to two creature cards from among the milled cards onto the battlefield.
+Tracker's Instincts | Misparse:wrong_count | Put a creature card from among them into your hand and the rest into your graveyard.
+Laboratory Drudge | Effect:unparsed_condition | draw a card if you've cast a spell from a graveyard or activated an ability of a card in a graveyard
+Catch-Up Mechanic | Misparse:wrong_count | Reveal an artifact card from among them and put it into your hand.
+Only the Best | Misparse:dropped_qualifier | Return target Booster Fun card from your graveyard to your hand.
+Paradox Surveyor | Misparse:target_wrong | You may reveal a land card or a card with {X} in its mana cost from among them and put it into your hand.
+Gyruda, Doom of Depths | Misparse:dropped_qualifier | Put a creature card with an even mana value from among the milled cards onto the battlefield under your control.
+Sanar, Innovative First-Year | Misparse:dropped_qualifier | For each of those colors, you may exile a card of that color from among the revealed cards.
+Djeru and Hazoret | Misparse:wrong_count | You may exile a legendary creature card from among them.
+Rosheen, Roaring Prophet | Misparse:dropped_qualifier | You may put a card with {X} in its mana cost from among them into your hand.
+Fall of the Thran | Misparse:wrong_count | II, III — Each player returns two land cards from their graveyard to the battlefield.
+Gift of the Gargantuan | Misparse:wrong_count | You may reveal a creature card and/or a land card from among them and put the revealed cards into your hand.
+Galloping Lizrog | Effect:unparsed_verb_arguments | remove any number of +1/+1 counters from among creatures you control
+Kylox, Visionary Inventor | Misparse:wrong_count | You may cast any number of instant and/or sorcery spells from among the exiled cards without paying their mana costs.
+Inscribed Tablet | Misparse:dropped_qualifier | Put a land card from among them into your hand and the rest on the bottom of your library in a random order.
+Bind to Life | Misparse:wrong_count | Then put a creature card from among them onto the battlefield.
+Surgical Extraction | Misparse:target_wrong | Choose target card in a graveyard other than a basic land card.
+The Master, Transcendent | Misparse:dropped_qualifier | {T}: Put target creature card in a graveyard that was milled this turn onto the battlefield under your control.
+Rona, Disciple of Gix | Misparse:dropped_qualifier | You may cast spells from among cards exiled with Rona.
+Recall | Misparse:wrong_count | then return a card from your graveyard to your hand for each card discarded this way.
+Michelangelo's Technique | Misparse:dropped_qualifier | Put up to two creature cards with total mana value 6 or less from among them onto the battlefield and the rest on the bottom of your library in a random order.
+Kayla's Reconstruction | Misparse:wrong_count | Put up to X artifact and/or creature cards with mana value 3 or less from among them onto the battlefield.
+Bag of Devouring | Misparse:dropped_qualifier | Return up to X cards from among cards exiled with this artifact to their owners' hands, where X is the result.
+Chandra, Dressed to Kill | Misparse:dropped_qualifier | You may cast red spells from among them this turn.
+The Brewing Chef | Misparse:dropped_qualifier | You may reveal a card from among them that creates a token and put it into your hand.
+Stick Together | Effect:unparsed_verb_arguments | Each player chooses a party from among creatures they control, then sacrifices the rest.
+Champion of Stray Souls | Misparse:wrong_count | {3}{B}{B}, {T}, Sacrifice X other creatures: Return X target creature cards from your graveyard to the battlefield.
+Shadow of the Enemy | Misparse:target_wrong | You may cast spells from among those cards for as long as they remain exiled,
+Aurelia's Vindicator | Misparse:target_wrong | When this creature is turned face up, exile up to X other target creatures from the battlefield and/or creature cards from graveyards.
+Boiling Rock Rioter | Misparse:dropped_qualifier | Whenever this creature attacks, you may cast an Ally spell from among cards you own exiled with this creature.
+The Legend of Yangchen | Effect:unparsed_verb_arguments | choose permanent with mana value 3 or greater from among permanents your opponents control
+Itazura, Lingering Wick | Misparse:wrong_count | then they may cast a spell from among those cards without paying its mana cost.
+Cantor of the Refrain | Misparse:dropped_qualifier | When you cast a spell for its warp cost, return this card from your graveyard to the battlefield under its owner's control.
+Feral Encounter | Misparse:wrong_count | You may exile a creature card from among them.
+Follow the Lumarets | Misparse:dropped_qualifier | You may reveal a creature or land card from among them and put it into your hand.
+Smuggler's Surprise | Misparse:wrong_count | You may put up to two creature and/or land cards from among the milled cards into your hand.
+Meeting of the Five | Misparse:dropped_qualifier | You may cast spells with exactly three colors from among them this turn.
+Coralhelm Chronicler | Misparse:dropped_qualifier | When this creature enters, look at the top five cards of your library. You may reveal a card with a kicker ability from among them and put it into your hand.
+Hit It! | Misparse:wrong_count | Put a land card from among them onto the battlefield tapped and the rest into your graveyard.
+Lord of the Void | Misparse:wrong_count | then put a creature card from among them onto the battlefield under your control.
+Halana and Alena and Gisa and Geralf | Effect:unparsed_verb_arguments | choose a creature card from among them and cast it
+Chandra's Phoenix | Misparse:dropped_qualifier | Whenever an opponent is dealt damage by a red instant or sorcery spell you control or by a red planeswalker you control, return this card from your graveyard to your hand.
+Abyssal Harvester | Misparse:dropped_qualifier | {T}: Exile target creature card from a graveyard that was put there this turn.
+Fetch Quest | Misparse:wrong_count | Then put a creature, enchantment, or land card from among the milled cards onto the battlefield.
+Airlift Chaplain | Misparse:dropped_qualifier | You may put a Plains card or a creature card with mana value 3 or less from among the cards milled this way into your hand.
+Tato Farmer | Misparse:dropped_qualifier | {T}: Put target land card in a graveyard that was milled this turn onto the battlefield tapped under your control.
+Life Cloud | Misparse:wrong_count | returns X creatures from their graveyard to the battlefield
+The Key to the Vault | Misparse:wrong_count | You may exile a nonland card from among them.
+Kami of Transience | Effect:unparsed_condition | if an enchantment was put into your graveyard from the battlefield this turn, you may return this card from your graveyard to your hand
+Magic Designer | Misparse:dropped_qualifier | You may reveal a playtest card from among them and put it into your hand
+Invasion of Tolvada | Misparse:target_wrong | When this Siege enters, return target nonbattle permanent card from your graveyard to the battlefield.
+Lluwen, Imperfect Naturalist | Misparse:dropped_qualifier | When Lluwen enters, mill four cards, then you may put a creature or land card from among the milled cards on top of your library.
+Tasha, the Witch Queen | Misparse:dropped_qualifier | [−3]: You may cast a spell from among cards in exile with page counters on them without paying its mana cost.
+Stroke of Luck | Misparse:dropped_qualifier | Choose one of them and put all cards with the same name as the chosen card from among them into your hand.
+Forbidden Crypt | Misparse:dropped_qualifier | If you would draw a card, return a card from your graveyard to your hand instead.
+Dreams of Steel and Oil | Effect:unparsed_verb_arguments | choose an artifact or creature card from their graveyard
+Sensational Spider-Man | Effect:unparsed_verb_arguments | remove up to three stun counters from among all permanents
+Blanchwood Prowler | Misparse:wrong_count | You may put a land card from among the cards milled this way into your hand.
+Sorceress's Schemes | Misparse:target_wrong | Return target instant or sorcery card from your graveyard or exiled card with flashback you own to your hand.
+Sludge Titan | Misparse:wrong_count | You may put a creature card and/or a land card from among them into your hand.
+Cavalier of Thorns | Misparse:wrong_count | Put a land card from among them onto the battlefield and the rest into your graveyard.
+Hedonist's Trove | Misparse:dropped_qualifier | You may play lands from among cards exiled with this enchantment.
+Necrotic Plague | Misparse:target_wrong | Return this card from its owner's graveyard to the battlefield attached to that creature.
+Animal Magnetism | Effect:unparsed_verb_arguments | choose a creature card from among them
+Rickety Gazebo | Misparse:wrong_count | then return up to two permanent cards from among them to your hand.
+Spellpyre Phoenix | Effect:unparsed_condition | if you cycled two or more cards this turn, return this card from your graveyard to your hand
+Soul of Shandalar | Misparse:target_wrong | {3}{R}{R}, Exile this card from your graveyard: It deals 3 damage to target player or planeswalker and 3 damage to up to one target creature that player or that planeswalker's controller controls.
+Nashi, Searcher in the Dark | Misparse:target_wrong | You may put any number of legendary and/or enchantment cards from among them into your hand.
+Grenzo's Rebuttal | Effect:unparsed_verb_arguments | choose an artifact, a creature, and a land from among the permanents controlled by the player to their left
+Grave Scrabbler | Effect:unparsed_condition | if its madness cost was paid, you may return target creature card from a graveyard to its owner's hand
+Selective Adaptation | Effect:unparsed_verb_arguments | Choose from among them a card with flying, a card with first strike, and so on for double strike, deathtouch, haste, hexproof, indestructible, lifelink, menace, reach, trample, and vigilance
+Spawnsire of Ulamog | Misparse:dropped_qualifier | {20}: Cast any number of Eldrazi spells from among cards you own outside the game without paying their mana costs.
+Extract Brain | Effect:unparsed_verb_arguments | Target opponent chooses X cards from their hand. Look at those cards. You may cast a spell from among them without paying its mana cost.
+Rip, Spawn Hunter | Misparse:dropped_qualifier | Put any number of creature and/or Vehicle cards with different powers from among them into your hand.
+Call to the Kindred | Misparse:wrong_count | If you do, you may put a creature card that shares a creature type with enchanted creature from among them onto the battlefield,
+Sudden Reclamation | Misparse:wrong_count | Mill four cards, then return a creature card and a land card from your graveyard to your hand.
+Dragon-Kami's Egg | Misparse:dropped_qualifier | you may cast a creature spell from among cards you own in exile with hatching counters on them without paying its mana cost.
+Dissonant Wave | Misparse:dropped_qualifier | Counter target activated or triggered ability from a noncreature source.
+You Meet in a Tavern | Misparse:wrong_count | Form a Party — Look at the top five cards of your library. You may reveal any number of creature cards from among them and put them into your hand. Put the rest on the bottom of your library in a random order.
+The Mystery Raceway | Effect:unparsed_verb_arguments | Choose a playtest card from among them
+Immortal Coil | Effect:unparsed_verb_arguments | Exile a card from your graveyard for each 1 damage prevented this way
+Eivor, Wolf-Kissed | Misparse:wrong_count | You may put a Saga card and/or a land card from among them onto the battlefield.
+Overgrown Pest | Misparse:dropped_qualifier | You may reveal a land or double-faced card from among them and put that card into your hand.
+Captain N'ghathrod | Misparse:dropped_qualifier | At the beginning of your end step, choose target artifact or creature card in an opponent's graveyard that was put there from their library this turn. Put it onto the battlefield under your control.
+Relentless Pursuit | Misparse:wrong_count | You may put a creature card and/or a land card from among them into your hand.
+Endless Detour | Misparse:target_wrong | The owner of target spell, nonland permanent, or card in a graveyard puts it on their choice of the top or bottom of their library.
+Kami of Mourning | Misparse:target_wrong | Whenever this creature enters, target creature you control or creature card in your graveyard perpetually gains "Whenever a creature you control with greater mana value than this card dies, return this card from your graveyard to 
+Spirit of Resilience | Misparse:target_wrong | then you may have this creature become a copy of an artifact or creature card from among those cards until end of turn.
+Not Forgotten | Effect:unparsed_verb_arguments | Put target card from a graveyard on your choice of the top or bottom of its owner's library. Create a 1/1 white Spirit creature token with flying.
+Skywarp Skaab | Misparse:wrong_count | When this creature enters, you may exile two creature cards from your graveyard.
+Adéwalé, Breaker of Chains | Misparse:wrong_count | Put an Assassin, Pirate, or Vehicle card from among them into your hand
+Stream of Thought | Misparse:wrong_count | You shuffle up to four cards from your graveyard into your library.
+Akroma, Angel of Wrath Avatar | Misparse:wrong_count | Whenever a creature you control enters, it gains two abilities chosen at random from among flying, first strike, trample, haste, protection from black, protection from red, and vigilance.
+Capricious Hellraiser | Effect:unparsed_verb_arguments | Choose a noncreature, nonland card from among them and copy it
+Reenact the Crime | Misparse:dropped_qualifier | Exile target nonland card in a graveyard that was put there from anywhere this turn.
+All Hallow's Eve | Effect:unparsed_condition | if this card is exiled with a scream counter on it, remove a scream counter from it. If there are no more scream counters on it, put it into your graveyard and each player returns all creature cards from their graveyard to the bat
+Sivriss, Nightmare Speaker | Effect:unparsed_verb_arguments | {T}, Sacrifice another creature or an artifact: For each opponent, you mill a card, then return that card from your graveyard to your hand unless that player pays 3 life.
+Ojer Kaslem, Deepest Growth | Misparse:wrong_count | You may put a creature card and/or a land card from among them onto the battlefield.
+Sandstalker Moloch | Effect:unparsed_condition | if an opponent cast a blue and/or black spell this turn, look at the top four cards of your library. You may reveal a permanent card from among them and put it into your hand. Put the rest on the bottom of your library in a random
+Guided Passage | Effect:unparsed_verb_arguments | Reveal the cards in your library. An opponent chooses from among them a creature card, a land card, and a noncreature, nonland card. You put the chosen cards into your hand. Then shuffle.
+Silvan Rally | Misparse:wrong_count | Mill four cards, then put up to two land cards from among them into your hand.
+Extirpate | Misparse:target_wrong | Choose target card in a graveyard other than a basic land card.
+Perennial Gravewarden | Effect:unparsed_condition | if a creature entered and a creature died this turn, return this card from your graveyard to the battlefield tapped
+Nashi, Moon's Legacy | Misparse:target_wrong | Whenever Nashi attacks, exile up to one target legendary or Rat card from your graveyard and copy it.

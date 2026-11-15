@@ -1,0 +1,1622 @@
+[
+ {
+  "card": "Snarlfang Vermin",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if that creature is still on the battlefield, suspect that creature. It perpetually gains this ability",
+  "conds": [
+   "EventTime",
+   "SourceInZone"
+  ],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "if that creature is still on the battlefield, suspect that creature. It perpetually gains "
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "Rashmi, Eternities Crafter",
+  "handler": "Misparse:condition_wrong",
+  "clause": "You may cast it without paying its mana cost if it's a spell with lesser mana value.",
+  "conds": [
+   "Not",
+   "EffectOutcome"
+  ],
+  "unimpl": [],
+  "warn": null
+ },
+ {
+  "card": "Chief Montgomery Scott",
+  "handler": "Effect:unparsed_condition",
+  "clause": "It enters with X additional +1/+1 counters on it if it's a creature and X additional charge counters on it if it's a Spacecraft, where X is the number of differently named lands you control",
+  "conds": [],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "It enters with X additional +1/+1 counters on it if it's a creature and X additional charg"
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "The Zassacre Zirl",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if you cast them, destroy target commander an opponent controls. If its owner has two or more commanders, that card stops being a commander",
+  "conds": [],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "if you cast them, destroy target commander an opponent controls. If its owner has two or m"
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "Mighty Servant of Leuk-o",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if it was crewed by exactly two creatures, it gains \"Whenever ~ deals combat damage to a player, draw two cards\" until end of turn",
+  "conds": [],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "if it was crewed by exactly two creatures, it gains \"Whenever ~ deals combat damage to a p"
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "Prismari Apprentice",
+  "handler": "Swallow:Condition_If",
+  "clause": "Magecraft — Whenever you cast or copy an instant or sorcery spell, this creature can't be blocked this turn. If that spell has mana value ",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "Magecraft — Whenever you cast or copy an instant or sorcery spell, this creature can't be blocked this turn. If that spell has mana value ",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 191,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "that spell has mana value 5 or greater"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Tezzeret, Cruel Captain",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If it's an artifact creature, put a +1/+1 counter on it.",
+  "conds": [
+   "RevealedHasCardType",
+   "Not",
+   "TargetMatchesFilter"
+  ],
+  "unimpl": [],
+  "warn": null
+ },
+ {
+  "card": "Joint Assault",
+  "handler": "Swallow:Condition_If",
+  "clause": "Target creature gets +2/+2 until end of turn. If it's paired with a creature, that creature also gets +2/+2 until end of turn.",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "Target creature gets +2/+2 until end of turn. If it's paired with a creature, that creature also gets +2/+2 until end of turn.",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 126,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "it's paired with a creature"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Tetsuo, Imperial Champion",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if it's equipped",
+  "conds": [],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "if it's equipped"
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "Flesh Duplicate",
+  "handler": "Misparse:condition_wrong",
+  "clause": "You may have this creature enter as a copy of any creature on the battlefield, except it has vanishing 3 if that creature doesn't have vanishing.",
+  "conds": [],
+  "unimpl": [],
+  "warn": null
+ },
+ {
+  "card": "Tamiyo, Seasoned Scholar",
+  "handler": "Swallow:Condition_If",
+  "clause": "[−3]: Return target instant or sorcery card from your graveyard to your hand. If it's a green card, add one mana of any color.",
+  "conds": [
+   "WheneverEvent"
+  ],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "[−3]: Return target instant or sorcery card from your graveyard to your hand. If it's a green card, add one mana of any color.",
+    "line_index": 1,
+    "unit_span": {
+     "first_line": 1,
+     "last_line": 1,
+     "start_byte": 124,
+     "end_byte": 252,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     1
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "it's a green card"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Merciful Mandate",
+  "handler": "Swallow:Condition_If",
+  "clause": "Untap all creatures you control. If it's a combat phase, you may end the combat phase. (Remove all attackers and blockers from combat. Exile",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "Untap all creatures you control. If it's a combat phase, you may end the combat phase. (Remove all attackers and blockers from combat. Exile",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 204,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "it's a combat phase"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Chic",
+  "handler": "Swallow:Condition_If",
+  "clause": "Put a +1/+1 counter on target creature. It gains hexproof until end of turn. If it's sophisticated, draw a card. (A creature is sophisticate",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "Put a +1/+1 counter on target creature. It gains hexproof until end of turn. If it's sophisticated, draw a card. (A creature is sophisticate",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 188,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "it's sophisticated"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Reject Imperfection",
+  "handler": "Swallow:Condition_If",
+  "clause": "Counter target spell. If that spell's mana value was 3 or less, proliferate. (Choose any number of permanents and/or players, then give each",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "Counter target spell. If that spell's mana value was 3 or less, proliferate. (Choose any number of permanents and/or players, then give each",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 185,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "that spell's mana value was 3 or less"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Goblin Savant",
+  "handler": "Swallow:Condition_If",
+  "clause": "{T}: Exile the top card of your library. If that card is a Goblin or an artifact card, you may play it this turn.",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "{T}: Exile the top card of your library. If that card is a Goblin or an artifact card, you may play it this turn.",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 113,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "that card is a goblin or an artifact card"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Semblance Scanner",
+  "handler": "Misparse:condition_wrong",
+  "clause": "Whenever Semblance Scanner or equipped creature deals combat damage to a player, if it's not a token, conjure a duplicate of it into your hand.",
+  "conds": [
+   "SourceAttachedTo",
+   "ZoneChangeObjectMatchesFilter",
+   "SourceAttachedToCreature"
+  ],
+  "unimpl": [],
+  "warn": null
+ },
+ {
+  "card": "Ink-Treader Nephilim",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if that spell targets only ~, copy the spell for each other creature that spell could target. Each copy targets a different one of those creatures",
+  "conds": [],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "if that spell targets only ~, copy the spell for each other creature that spell could targ"
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "Semester's End",
+  "handler": "Effect:unparsed_condition",
+  "clause": "Each of them enters with an additional +1/+1 counter on it if it's a creature and an additional loyalty counter on it",
+  "conds": [
+   "AtNextPhase",
+   "RevealedHasCardType"
+  ],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "Each of them enters with an additional +1/+1 counter on it if it's a creature and an addit"
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "Vohar, Vodalian Desecrator",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If that spell would be put into your graveyard, exile it instead.",
+  "conds": [
+   "ZoneChangedThisWay"
+  ],
+  "unimpl": [],
+  "warn": null
+ },
+ {
+  "card": "Codespell Cleric",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if it was the second spell you cast this turn, put a +1/+1 counter on target creature",
+  "conds": [],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "if it was the second spell you cast this turn, put a +1/+1 counter on target creature"
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "Fisher's Talent",
+  "handler": "Misparse:condition_wrong",
+  "clause": "You may reveal it if it's a land card.",
+  "conds": [
+   "RevealedHasCardType",
+   "And",
+   "And"
+  ],
+  "unimpl": [],
+  "warn": null
+ },
+ {
+  "card": "Summoner's Sending",
+  "handler": "Misparse:condition_wrong",
+  "clause": "Put a +1/+1 counter on it if the exiled card's mana value is 4 or greater.",
+  "conds": [
+   "EffectOutcome",
+   "QuantityCheck"
+  ],
+  "unimpl": [],
+  "warn": null
+ },
+ {
+  "card": "Denied!",
+  "handler": "Swallow:Condition_If",
+  "clause": "Choose a card name, then target spell's controller reveals their hand. If a card with the chosen name is revealed this way, counter that spe",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "Choose a card name, then target spell's controller reveals their hand. If a card with the chosen name is revealed this way, counter that spe",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 143,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "a card with the chosen name is revealed this way"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Yennett, Cryptic Sovereign",
+  "handler": "Misparse:condition_wrong",
+  "clause": "You may cast it without paying its mana cost if its mana value is odd.",
+  "conds": [
+   "Not",
+   "EffectOutcome"
+  ],
+  "unimpl": [],
+  "warn": null
+ },
+ {
+  "card": "Cursed Scroll",
+  "handler": "Swallow:Condition_If",
+  "clause": "{3}, {T}: Choose a card name, then reveal a card at random from your hand. If that card has the chosen name, this artifact deals 2 damage to",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "{3}, {T}: Choose a card name, then reveal a card at random from your hand. If that card has the chosen name, this artifact deals 2 damage to",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 152,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "that card has the chosen name"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Jace, Telepath Unbound",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If that spell would be put into your graveyard, exile it instead.",
+  "conds": [],
+  "unimpl": [],
+  "warn": null
+ },
+ {
+  "card": "Jason Bright, Glowing Prophet",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if its power was different from its base power, draw a card",
+  "conds": [],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "if its power was different from its base power, draw a card"
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "Very Cryptic Command",
+  "handler": "Swallow:Condition_If",
+  "clause": "• Draw a card. If that card's art is by Wayne England, you may reveal it and draw another card.",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "• Draw a card. If that card's art is by Wayne England, you may reveal it and draw another card.",
+    "line_index": 3,
+    "unit_span": {
+     "first_line": 3,
+     "last_line": 3,
+     "start_byte": 131,
+     "end_byte": 228,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     2
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "that card's art is by wayne england"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Krond the Dawn-Clad",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if it's enchanted, exile target permanent",
+  "conds": [],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "if it's enchanted, exile target permanent"
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "Necropotence Avatar",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if it's not the first turn of the game, put a death counter on ~. You draw X cards and you lose X life, where X is the number of death counters on ~",
+  "conds": [],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "if it's not the first turn of the game, put a death counter on ~. You draw X cards and you"
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "The Flood of Mars",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If it's a creature, it becomes a copy of this creature.",
+  "conds": [
+   "RevealedHasCardType",
+   "TargetMatchesFilter"
+  ],
+  "unimpl": [],
+  "warn": null
+ },
+ {
+  "card": "Jenson Carthalion, Druid Exile",
+  "handler": "Swallow:Condition_If",
+  "clause": "Whenever you cast a multicolored spell, scry 1. If that spell was all colors, create a 4/4 white Angel creature token with flying and vigila",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "Whenever you cast a multicolored spell, scry 1. If that spell was all colors, create a 4/4 white Angel creature token with flying and vigila",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 144,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "that spell was all colors"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Zimone's Homework",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if your life total is on the lazy caterer's sequence, create a Food token. If it's a Fibonacci number, create a 0/0 green and blue Fractal creature token, then put a +1/+1 counter on each Fractal you control. If it's a square number, put three +1/+1 counters on each creature you control whose power and toughness are equal",
+  "conds": [],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "if your life total is on the lazy caterer's sequence, create a Food token. If it's a Fibon"
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "Well Done",
+  "handler": "Swallow:Condition_If",
+  "clause": "Well Done deals 5 damage to target creature. If that creature is rare or mythic rare, Well Done deals 3 damage to that creature's controller",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "Well Done deals 5 damage to target creature. If that creature is rare or mythic rare, Well Done deals 3 damage to that creature's controller",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 141,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "that creature is rare or mythic rare"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Sigil Captain",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if that creature is 1/1, put two +1/+1 counters on it",
+  "conds": [],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "if that creature is 1/1, put two +1/+1 counters on it"
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "Ouphe Vandals",
+  "handler": "Swallow:Condition_If",
+  "clause": "{G}, Sacrifice this creature: Counter target activated ability from an artifact source and destroy that artifact if it's on the battlefield.",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "{G}, Sacrifice this creature: Counter target activated ability from an artifact source and destroy that artifact if it's on the battlefield.",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 176,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "it's on the battlefield"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Herald of Ilharg",
+  "handler": "Swallow:Condition_If",
+  "clause": "Trample\nWhenever you cast a creature spell, put two +1/+1 counters on this creature. If that spell has mana value 5 or greater, this creatur",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "Trample\nWhenever you cast a creature spell, put two +1/+1 counters on this creature. If that spell has mana value 5 or greater, this creatur",
+    "line_index": 1,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 1,
+     "start_byte": 0,
+     "end_byte": 210,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "that spell has mana value 5 or greater"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Firkraag, Cunning Instigator",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if that creature had to attack this combat, you put a +1/+1 counter on ~ and you draw a card",
+  "conds": [],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "if that creature had to attack this combat, you put a +1/+1 counter on ~ and you draw a ca"
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "Emperor Apatzec Intli IV",
+  "handler": "Misparse:condition_wrong",
+  "clause": "Whenever another creature enters under your control, that creature perpetually gains haste if its power is 4 or greater.",
+  "conds": [
+   "QuantityComparison",
+   "QuantityCheck",
+   "QuantityCheck"
+  ],
+  "unimpl": [],
+  "warn": null
+ },
+ {
+  "card": "Frost Augur",
+  "handler": "Swallow:Condition_If",
+  "clause": "{S}, {T}: Look at the top card of your library. If it's a snow card, you may reveal it and put it into your hand. ({S} can be paid with one ",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "{S}, {T}: Look at the top card of your library. If it's a snow card, you may reveal it and put it into your hand. ({S} can be paid with one ",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 165,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "it's a snow card"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Toph, Hardheaded Teacher",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If that spell is a Lesson, put an additional +1/+1 counter on that land.",
+  "conds": [
+   "EffectOutcome",
+   "WhenDiesOrExiled"
+  ],
+  "unimpl": [],
+  "warn": null
+ },
+ {
+  "card": "Sins of the Past",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If that spell would be put into your graveyard, exile it instead.",
+  "conds": [],
+  "unimpl": [],
+  "warn": null
+ },
+ {
+  "card": "Rideable Mantis",
+  "handler": "Effect:unparsed_condition",
+  "clause": "gain flying until end of turn if it was saddled by a blue creature",
+  "conds": [],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "gain flying until end of turn if it was saddled by a blue creature"
+   ],
+   [
+    "unparsed_condition",
+    "gain trample until end of turn if it was saddled by a red creature"
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "Nalfeshnee",
+  "handler": "Swallow:Condition_If",
+  "clause": "Flying\nWhenever you cast a spell from exile, copy it. You may choose new targets for the copy. If it's a permanent spell, the copy gains has",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "Flying\nWhenever you cast a spell from exile, copy it. You may choose new targets for the copy. If it's a permanent spell, the copy gains has",
+    "line_index": 1,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 1,
+     "start_byte": 0,
+     "end_byte": 255,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "it's a permanent spell"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Fyndhorn Druid",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if it was blocked this turn, you gain 4 life",
+  "conds": [],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "if it was blocked this turn, you gain 4 life"
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "Magus of the Scroll",
+  "handler": "Swallow:Condition_If",
+  "clause": "{3}, {T}: Choose a card name, then reveal a card at random from your hand. If that card has the chosen name, this creature deals 2 damage to",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "{3}, {T}: Choose a card name, then reveal a card at random from your hand. If that card has the chosen name, this creature deals 2 damage to",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 152,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "that card has the chosen name"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Nivix, Aerie of the Firemind",
+  "handler": "Swallow:Condition_If",
+  "clause": "{2}{U}{R}, {T}: Exile the top card of your library. Until your next turn, you may cast it if it's an instant or sorcery spell.",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "{2}{U}{R}, {T}: Exile the top card of your library. Until your next turn, you may cast it if it's an instant or sorcery spell.",
+    "line_index": 1,
+    "unit_span": {
+     "first_line": 1,
+     "last_line": 1,
+     "start_byte": 14,
+     "end_byte": 140,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     1
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "it's an instant or sorcery spell"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Malfegor Avatar",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if it was unearthed, it gets +3/+0",
+  "conds": [],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "if it was unearthed, it gets +3/+0"
+   ],
+   [
+    "unparsed_condition",
+    "if it was unearthed, shuffle that card into its owner's library"
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "Curator's Ward",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if it was historic, draw two cards",
+  "conds": [],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "if it was historic, draw two cards"
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "Fetching Garden",
+  "handler": "Swallow:Condition_If",
+  "clause": "({T}: Add {G} or {W}.)\nFetching Garden enters the battlefield tapped if it was played from your hand.",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "({T}: Add {G} or {W}.)\nFetching Garden enters the battlefield tapped if it was played from your hand.",
+    "line_index": 1,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 1,
+     "start_byte": 0,
+     "end_byte": 101,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "it was played from your hand"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Jhoira's Timebug",
+  "handler": "Swallow:Condition_If",
+  "clause": "{T}: Choose target permanent you control or suspended card you own. If that permanent or card has a time counter on it, you may remove a tim",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "{T}: Choose target permanent you control or suspended card you own. If that permanent or card has a time counter on it, you may remove a tim",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 192,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "that permanent or card has a time counter on it"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Great Train Heist",
+  "handler": "Swallow:Condition_If",
+  "clause": "+ {2}{R} — Untap all creatures you control. If it's your combat phase, there is an additional combat phase after this phase.",
+  "conds": [
+   "WheneverEvent"
+  ],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "+ {2}{R} — Untap all creatures you control. If it's your combat phase, there is an additional combat phase after this phase.",
+    "line_index": 1,
+    "unit_span": {
+     "first_line": 1,
+     "last_line": 1,
+     "start_byte": 45,
+     "end_byte": 171,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "it's your combat phase"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Grave Scrabbler",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if its madness cost was paid, you may return target creature card from a graveyard to its owner's hand",
+  "conds": [],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "if its madness cost was paid, you may return target creature card from a graveyard to its "
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "Carnivorous Canopy",
+  "handler": "Swallow:Condition_If",
+  "clause": "Destroy target artifact, enchantment, or creature with flying. If that permanent's mana value was 3 or less, proliferate. (Choose any number",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "Destroy target artifact, enchantment, or creature with flying. If that permanent's mana value was 3 or less, proliferate. (Choose any number",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 230,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "that permanent's mana value was 3 or less"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Corpse Appraiser",
+  "handler": "Swallow:Condition_If",
+  "clause": "When this creature enters, exile up to one target creature card from a graveyard. If a card is put into exile this way, look at the top thre",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "When this creature enters, exile up to one target creature card from a graveyard. If a card is put into exile this way, look at the top thre",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 241,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "a card is put into exile this way"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Barrin's Unmaking",
+  "handler": "Swallow:Condition_If",
+  "clause": "Return target permanent to its owner's hand if that permanent shares a color with the most common color among all permanents or a color tied",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "Return target permanent to its owner's hand if that permanent shares a color with the most common color among all permanents or a color tied",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 157,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "that permanent shares a color with the most common color among all permanents or a color tied for most common"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Sokenzan",
+  "handler": "Swallow:Condition_If",
+  "clause": "Whenever chaos ensues, untap all creatures that attacked this turn. If it's a main phase, there is an additional combat phase after this pha",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "Whenever chaos ensues, untap all creatures that attacked this turn. If it's a main phase, there is an additional combat phase after this pha",
+    "line_index": 1,
+    "unit_span": {
+     "first_line": 1,
+     "last_line": 1,
+     "start_byte": 40,
+     "end_byte": 221,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     1
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "it's a main phase"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Tainted Monkey",
+  "handler": "Swallow:Condition_If",
+  "clause": "{T}: Choose a word. Target player mills a card. If a card with the chosen word in its text box was milled this way, they lose 3 life.",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "{T}: Choose a word. Target player mills a card. If a card with the chosen word in its text box was milled this way, they lose 3 life.",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 133,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "a card with the chosen word in its text box was milled this way"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Quintorius, Loremaster",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If that spell would be put into a graveyard, put it on the bottom of its owner's library instead.",
+  "conds": [],
+  "unimpl": [],
+  "warn": null
+ },
+ {
+  "card": "Savage Swipe",
+  "handler": "Misparse:condition_wrong",
+  "clause": "Target creature you control gets +2/+2 until end of turn if its power is 2.",
+  "conds": [
+   "QuantityCheck"
+  ],
+  "unimpl": [],
+  "warn": null
+ },
+ {
+  "card": "Marcus, Mutant Mayor",
+  "handler": "Effect:unparsed_condition",
+  "clause": "draw a card if that creature has a +1/+1 counter on it",
+  "conds": [],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "draw a card if that creature has a +1/+1 counter on it"
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "Howlpack Piper",
+  "handler": "Swallow:Condition_If",
+  "clause": "{1}{G}, {T}: You may put a creature card from your hand onto the battlefield. If it's a Wolf or Werewolf, untap this creature. Activate only",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "{1}{G}, {T}: You may put a creature card from your hand onto the battlefield. If it's a Wolf or Werewolf, untap this creature. Activate only",
+    "line_index": 1,
+    "unit_span": {
+     "first_line": 1,
+     "last_line": 1,
+     "start_byte": 31,
+     "end_byte": 185,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     1
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "it's a wolf or werewolf"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Awaken the Sleeper",
+  "handler": "Swallow:Condition_If",
+  "clause": "Gain control of target creature until end of turn. Untap that creature. It gains haste until end of turn. If it's equipped, you may destroy ",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "Gain control of target creature until end of turn. Untap that creature. It gains haste until end of turn. If it's equipped, you may destroy ",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 180,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "it's equipped"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Decorated Knight",
+  "handler": "Effect:unparsed_condition",
+  "clause": "draw a card from your original deck if it's outside the game",
+  "conds": [],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "draw a card from your original deck if it's outside the game"
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "Vindictive Triumph",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If that permanent's mana value was 3 or less, return it to the battlefield tapped under your control.",
+  "conds": [
+   "AtNextPhase"
+  ],
+  "unimpl": [],
+  "warn": null
+ },
+ {
+  "card": "Success!",
+  "handler": "Swallow:Condition_If",
+  "clause": "Target creature gets +2/+2 until end of turn. If it's a host or has augment, it gains lifelink until end of turn.",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "Target creature gets +2/+2 until end of turn. If it's a host or has augment, it gains lifelink until end of turn.",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 113,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "it's a host or has augment"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Botanical Brawler",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if it's the first time +1/+1 counters have been put on that permanent this turn, put a +1/+1 counter on ~",
+  "conds": [],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "if it's the first time +1/+1 counters have been put on that permanent this turn, put a +1/"
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "Sound the Trumpets",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If that spell's mana value was 2 or less, recruit.",
+  "conds": [
+   "DiscardedCardMatchesFilter"
+  ],
+  "unimpl": [],
+  "warn": null
+ },
+ {
+  "card": "Transmute Artifact",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If that card's mana value is less than or equal to the sacrificed artifact's mana value, put it onto the battlefield.",
+  "conds": [
+   "EffectOutcome",
+   "QuantityCheck",
+   "EffectOutcome",
+   "Not",
+   "EffectOutcome"
+  ],
+  "unimpl": [],
+  "warn": null
+ },
+ {
+  "card": "Warchanter Skald",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if it's enchanted or equipped, create a 2/1 red Dwarf Berserker creature token",
+  "conds": [],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "if it's enchanted or equipped, create a 2/1 red Dwarf Berserker creature token"
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "Diviner's Lockbox",
+  "handler": "Swallow:Condition_If",
+  "clause": "{1}, {T}: Choose a card name, then reveal the top card of your library. If that card has the chosen name, sacrifice this artifact and draw t",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "{1}, {T}: Choose a card name, then reveal the top card of your library. If that card has the chosen name, sacrifice this artifact and draw t",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 179,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "that card has the chosen name"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Showstopping Surprise",
+  "handler": "Effect:unparsed_condition",
+  "clause": "Turn it face up if it's face down",
+  "conds": [],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "Turn it face up if it's face down"
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "Enshrouding Mist",
+  "handler": "Swallow:Condition_If",
+  "clause": "Target creature gets +1/+1 until end of turn. Prevent all damage that would be dealt to it this turn. If it's renowned, untap it.",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "Target creature gets +1/+1 until end of turn. Prevent all damage that would be dealt to it this turn. If it's renowned, untap it.",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 129,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "it's renowned"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Mise",
+  "handler": "Swallow:Condition_If",
+  "clause": "Choose a nonland card name, then reveal the top card of your library. If that card has the chosen name, you draw three cards.",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "Choose a nonland card name, then reveal the top card of your library. If that card has the chosen name, you draw three cards.",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 125,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "that card has the chosen name"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Antique Collector",
+  "handler": "Effect:unparsed_condition",
+  "clause": "creatures you control perpetually gain \"When ~ dies, you may shuffle it into its owner's library if it's in your graveyard. If you do, investigate.\"",
+  "conds": [],
+  "unimpl": [
+   [
+    "unparsed_condition",
+    "creatures you control perpetually gain \"When ~ dies, you may shuffle it into its owner's l"
+   ]
+  ],
+  "warn": null
+ },
+ {
+  "card": "Petra Sphinx",
+  "handler": "Swallow:Condition_If",
+  "clause": "{T}: Target player chooses a card name, then reveals the top card of their library. If that card has the chosen name, that player puts it in",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "{T}: Target player chooses a card name, then reveals the top card of their library. If that card has the chosen name, that player puts it in",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 210,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "that card has the chosen name"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Storm Elemental",
+  "handler": "Swallow:Condition_If",
+  "clause": "{U}, Exile the top card of your library: If the exiled card is a snow land, this creature gets +1/+1 until end of turn.",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "{U}, Exile the top card of your library: If the exiled card is a snow land, this creature gets +1/+1 until end of turn.",
+    "line_index": 2,
+    "unit_span": {
+     "first_line": 2,
+     "last_line": 2,
+     "start_byte": 81,
+     "end_byte": 200,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     1
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "the exiled card is a snow land"
+    }
+   }
+  ]
+ },
+ {
+  "card": "Wrexial, the Risen Deep",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If that spell would be put into a graveyard, exile it instead.",
+  "conds": [],
+  "unimpl": [],
+  "warn": null
+ },
+ {
+  "card": "Scion of Draco",
+  "handler": "Swallow:Condition_If",
+  "clause": "Each creature you control has vigilance if it's white, hexproof if it's blue, lifelink if it's black, first strike if it's red, and trample ",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "Each creature you control has vigilance if it's white, hexproof if it's blue, lifelink if it's black, first strike if it's red, and trample ",
+    "line_index": 2,
+    "unit_span": {
+     "first_line": 2,
+     "last_line": 2,
+     "start_byte": 102,
+     "end_byte": 256,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ]
+   }
+  ]
+ },
+ {
+  "card": "Really Epic Punch",
+  "handler": "Swallow:Condition_If",
+  "clause": "Target creature you control gets +2/+2 if it's a host or has augment. Then it fights target creature you don't control.",
+  "conds": [],
+  "unimpl": [],
+  "warn": [
+   {
+    "type": "SwallowedClause",
+    "detector": "Condition_If",
+    "description": "Target creature you control gets +2/+2 if it's a host or has augment. Then it fights target creature you don't control.",
+    "line_index": 0,
+    "unit_span": {
+     "first_line": 0,
+     "last_line": 0,
+     "start_byte": 0,
+     "end_byte": 119,
+     "precision": "Exact",
+     "ordinal_within_span": 0
+    },
+    "items": [
+     0
+    ],
+    "gap": {
+     "kind": "unparsed_condition",
+     "guard": "it's a host or has augment"
+    }
+   }
+  ]
+ }
+]

@@ -1,0 +1,1 @@
+- [Census row audit, reader A](issues/16-census-row-audit-a.md): of a blind 100-row sample, 14 rows are wrong because the cited clause already parses (Wilson 95%: 8.5% to 22.1%), 79 are real gaps, 7 unsure; labels in `results/16/`.

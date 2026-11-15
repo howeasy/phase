@@ -1,0 +1,1390 @@
+[
+ {
+  "card": "Spike, Tournament Grinder",
+  "verb": "reveal",
+  "bucket": null,
+  "clause": "{B/P}{B/P}{B/P}{B/P}: Reveal a card you own from outside the game that has been banned or restricted in a Constructed format and put it into your hand.",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Reveal a card you own from outside the game that has been banned or restricted in a Constr"
+   ]
+  ]
+ },
+ {
+  "card": "Titans' Nest",
+  "verb": "spend",
+  "bucket": "c_mana_spend_restriction",
+  "clause": "Spend this mana only to cast a spell that's one or more colors without {X} in its mana cost",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Spend this mana only to cast a spell that's one or more colors without {X} in its mana cos"
+   ]
+  ]
+ },
+ {
+  "card": "Spry and Mighty",
+  "verb": "draw",
+  "bucket": "c_compound_draw_then_other_verb",
+  "clause": "draw X cards and the chosen creatures get +X/+X and gain trample",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "draw X cards and the chosen creatures get +X/+X and gain trample"
+   ]
+  ]
+ },
+ {
+  "card": "Karfell Harbinger",
+  "verb": "spend",
+  "bucket": "c_mana_spend_restriction",
+  "clause": "Spend this mana only to foretell a card from your hand or cast an instant or sorcery spell",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Spend this mana only to foretell a card from your hand or cast an instant or sorcery spell"
+   ]
+  ]
+ },
+ {
+  "card": "Wormhole Warp",
+  "verb": "reveal",
+  "bucket": null,
+  "clause": "reveal cards from their sideboard at random until they reveal a nonland card",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "reveal cards from their sideboard at random until they reveal a nonland card"
+   ]
+  ]
+ },
+ {
+  "card": "Spy Eye",
+  "verb": "draw",
+  "bucket": "a_draw_from_library",
+  "clause": "draw a card from that player's library",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "draw a card from that player's library"
+   ]
+  ]
+ },
+ {
+  "card": "Secret Base",
+  "verb": "spend",
+  "bucket": "c_mana_spend_restriction",
+  "clause": "Spend this mana only to cast a spell that shares a watermark with ~",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Spend this mana only to cast a spell that shares a watermark with ~"
+   ]
+  ]
+ },
+ {
+  "card": "Crypt Rats",
+  "verb": "spend",
+  "bucket": "c_mana_spend_restriction",
+  "clause": "Spend only black mana on X",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Spend only black mana on X"
+   ]
+  ]
+ },
+ {
+  "card": "Piracy",
+  "verb": "spend",
+  "bucket": "c_mana_spend_restriction",
+  "clause": "Spend this mana only to cast spells",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Spend this mana only to cast spells"
+   ]
+  ]
+ },
+ {
+  "card": "Jasmine Boreal of the Seven",
+  "verb": "spend",
+  "bucket": "c_mana_spend_restriction",
+  "clause": "Spend this mana only to cast creature spells with no abilities",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Spend this mana only to cast creature spells with no abilities"
+   ]
+  ]
+ },
+ {
+  "card": "Requiem Monolith",
+  "verb": "draw",
+  "bucket": "c_compound_draw_then_other_verb",
+  "clause": "draw that many cards and lose that much life",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "draw that many cards and lose that much life"
+   ]
+  ]
+ },
+ {
+  "card": "Worzel, the Protector",
+  "verb": "create",
+  "bucket": null,
+  "clause": "[−8]: Create ten Scryb Sprites tokens.",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Create ten Scryb Sprites tokens"
+   ]
+  ]
+ },
+ {
+  "card": "Underdark Rift",
+  "verb": "put",
+  "bucket": null,
+  "clause": "Put target artifact, creature, or planeswalker into its owner's library just beneath the top X cards of that library, where X is the result",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Put target artifact, creature, or planeswalker into its owner's library just beneath the t"
+   ]
+  ]
+ },
+ {
+  "card": "Sorcerer Class",
+  "verb": "spend",
+  "bucket": "c_mana_spend_restriction",
+  "clause": "Spend this mana only to cast an instant or sorcery spell or to gain a Class level",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Spend this mana only to cast an instant or sorcery spell or to gain a Class level"
+   ]
+  ]
+ },
+ {
+  "card": "Descendant of Soramaro",
+  "verb": "put",
+  "bucket": null,
+  "clause": "put them back in any order",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "put them back in any order"
+   ]
+  ]
+ },
+ {
+  "card": "Asmoranomardicadaistinaculdacar's Kitchen",
+  "verb": "draw",
+  "bucket": "c_compound_draw_then_other_verb",
+  "clause": "Draw that many cards and lose that much life",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Draw that many cards and lose that much life"
+   ]
+  ]
+ },
+ {
+  "card": "Leech Medic",
+  "verb": "create",
+  "bucket": "a_create_named_token_card",
+  "clause": "create a Leeches token card",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "create a Leeches token card"
+   ]
+  ]
+ },
+ {
+  "card": "Extrapolate the Impossible",
+  "verb": "reveal",
+  "bucket": null,
+  "clause": "You may reveal exactly two cards you own with different names from outside the game. An opponent chooses one of them. You put that card into your hand.",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "reveal exactly two cards you own with different names from outside the game"
+   ]
+  ]
+ },
+ {
+  "card": "Greensleeves",
+  "verb": "create",
+  "bucket": "a_create_named_token_card",
+  "clause": "[+2]: Create a Giant Badger token.",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Create a Giant Badger token"
+   ]
+  ]
+ },
+ {
+  "card": "Jeweled Lotus",
+  "verb": "spend",
+  "bucket": "c_mana_spend_restriction",
+  "clause": "Spend this mana only to cast your commander",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Spend this mana only to cast your commander"
+   ]
+  ]
+ },
+ {
+  "card": "Vendilion Clique",
+  "verb": "reveal",
+  "bucket": null,
+  "clause": "reveal the chosen card",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "reveal the chosen card"
+   ]
+  ]
+ },
+ {
+  "card": "Disa the Restless",
+  "verb": "create",
+  "bucket": "a_create_named_token_card",
+  "clause": "create a Tarmogoyf token",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "create a Tarmogoyf token"
+   ]
+  ]
+ },
+ {
+  "card": "Tarmogoyf Nest",
+  "verb": "create",
+  "bucket": "a_create_named_token_card",
+  "clause": "{1}{G}, {T}: Create a ~ token.",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Create a ~ token"
+   ]
+  ]
+ },
+ {
+  "card": "Thrilling Encore",
+  "verb": "put",
+  "bucket": null,
+  "clause": "Put onto the battlefield under your control all creature cards in all graveyards that were put there from the battlefield this turn.",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Put onto the battlefield under your control all creature cards in all graveyards that were"
+   ]
+  ]
+ },
+ {
+  "card": "Nivea, Beloved Battlemage",
+  "verb": "create",
+  "bucket": "a_create_named_token_card",
+  "clause": "{5}{W}{W}{W}, Sacrifice ~: Create an Akroma, Angel of Wrath token.",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Create an Akroma, Angel of Wrath token"
+   ]
+  ]
+ },
+ {
+  "card": "Morphic Tide",
+  "verb": "reveal",
+  "bucket": null,
+  "clause": "reveal that many cards from the top of their library",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "reveal that many cards from the top of their library"
+   ]
+  ]
+ },
+ {
+  "card": "Mindblaze",
+  "verb": "reveal",
+  "bucket": null,
+  "clause": "reveal their library",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "reveal their library"
+   ]
+  ]
+ },
+ {
+  "card": "Grothama, All-Devouring",
+  "verb": "draw",
+  "bucket": "a_draw_quantity_frame",
+  "clause": "draw cards equal to the amount of damage dealt to ~ this turn by sources they controlled",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "draw cards equal to the amount of damage dealt to ~ this turn by sources they controlled"
+   ]
+  ]
+ },
+ {
+  "card": "Conquest Mission",
+  "verb": "create",
+  "bucket": null,
+  "clause": "create two of those tokens",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "create two of those tokens"
+   ]
+  ]
+ },
+ {
+  "card": "Crimson Hellkite",
+  "verb": "spend",
+  "bucket": "c_mana_spend_restriction",
+  "clause": "Spend only red mana on X",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Spend only red mana on X"
+   ]
+  ]
+ },
+ {
+  "card": "Tahngarth's Glare",
+  "verb": "put",
+  "bucket": null,
+  "clause": "put them back in any order",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "put them back in any order"
+   ]
+  ]
+ },
+ {
+  "card": "Queen's Diamond",
+  "verb": "spend",
+  "bucket": "c_mana_spend_restriction",
+  "clause": "Spend this mana only to cast your commander",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Spend this mana only to cast your commander"
+   ]
+  ]
+ },
+ {
+  "card": "Myojin of Night's Reach and Grim Betrayal",
+  "verb": "put",
+  "bucket": null,
+  "clause": "Put onto the battlefield under your control all creature cards in all graveyards that were put there from anywhere",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Put onto the battlefield under your control all creature cards in all graveyards that were"
+   ]
+  ]
+ },
+ {
+  "card": "The Heron Moon",
+  "verb": "create",
+  "bucket": null,
+  "clause": "create a copy of Emrakul, the Promised End",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "create a copy of Emrakul, the Promised End"
+   ]
+  ]
+ },
+ {
+  "card": "Warp World",
+  "verb": "reveal",
+  "bucket": null,
+  "clause": "reveal that many cards from the top of their library",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "reveal that many cards from the top of their library"
+   ]
+  ]
+ },
+ {
+  "card": "Bone Rattler",
+  "verb": "create",
+  "bucket": "a_create_named_token_card",
+  "clause": "create four Reassembling Skeleton token cards",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "create four Reassembling Skeleton token cards"
+   ]
+  ]
+ },
+ {
+  "card": "Would You Have Done the Same?",
+  "verb": "create",
+  "bucket": null,
+  "clause": "create an Arrest token attached to a creature you control",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "create an Arrest token attached to a creature you control"
+   ]
+  ]
+ },
+ {
+  "card": "Mountain Mover",
+  "verb": "put",
+  "bucket": null,
+  "clause": "put a Mountain card from outside the game underneath it",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "put a Mountain card from outside the game underneath it"
+   ]
+  ]
+ },
+ {
+  "card": "Skull Saucer",
+  "verb": "put",
+  "bucket": null,
+  "clause": "put your head on the table",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "put your head on the table"
+   ]
+  ]
+ },
+ {
+  "card": "Ginger, Queen of Sweets",
+  "verb": "create",
+  "bucket": "a_create_named_token_card",
+  "clause": "create a Gingerbrute token",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "create a Gingerbrute token"
+   ]
+  ]
+ },
+ {
+  "card": "Hoarder's Greed",
+  "verb": "draw",
+  "bucket": "c_compound_draw_then_other_verb",
+  "clause": "draw two cards, then clash with an opponent",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "draw two cards, then clash with an opponent"
+   ]
+  ]
+ },
+ {
+  "card": "Forget",
+  "verb": "draw",
+  "bucket": "a_draw_quantity_frame",
+  "clause": "draw as many cards as they discarded this way",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "draw as many cards as they discarded this way"
+   ]
+  ]
+ },
+ {
+  "card": "Corrupted Crossroads",
+  "verb": "spend",
+  "bucket": "c_mana_spend_restriction",
+  "clause": "Spend this mana only to cast a spell with devoid",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Spend this mana only to cast a spell with devoid"
+   ]
+  ]
+ },
+ {
+  "card": "My Tendrils Run Deep",
+  "verb": "draw",
+  "bucket": "c_compound_draw_then_other_verb",
+  "clause": "draw two cards, then abandon this scheme",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "draw two cards, then abandon this scheme"
+   ]
+  ]
+ },
+ {
+  "card": "Gunk Slug",
+  "verb": "create",
+  "bucket": "a_create_named_token_card",
+  "clause": "create three Gunk token cards",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "create three Gunk token cards"
+   ]
+  ]
+ },
+ {
+  "card": "Q, Stacking the Deck",
+  "verb": "create",
+  "bucket": null,
+  "clause": "Exile a card from your hand: Create a copy of this card. You may cast the copy. Activate only during your turn and only if this card is exiled.",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Create a copy of this card"
+   ]
+  ]
+ },
+ {
+  "card": "Swarming Goblins",
+  "verb": "create",
+  "bucket": null,
+  "clause": "Create two of those tokens",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Create two of those tokens"
+   ],
+   [
+    "unparsed_verb_arguments",
+    "Create three of those tokens"
+   ]
+  ]
+ },
+ {
+  "card": "Stardew Valley",
+  "verb": "draw",
+  "bucket": "c_compound_draw_then_other_verb",
+  "clause": "Draw a card, then another player of your choice may gain control of that permanent",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Draw a card, then another player of your choice may gain control of that permanent"
+   ]
+  ]
+ },
+ {
+  "card": "Cultivator Drone",
+  "verb": "spend",
+  "bucket": "c_mana_spend_restriction",
+  "clause": "Spend this mana only to cast a colorless spell, activate an ability of a colorless permanent, or pay a cost that contains {C}",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Spend this mana only to cast a colorless spell, activate an ability of a colorless permane"
+   ]
+  ]
+ },
+ {
+  "card": "The Keeper of Four Scythes",
+  "verb": "create",
+  "bucket": null,
+  "clause": "create four Scythe tokens",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "create four Scythe tokens"
+   ]
+  ]
+ },
+ {
+  "card": "Feroz, Ulgrotha's Warden",
+  "verb": "create",
+  "bucket": "a_create_named_token_card",
+  "clause": "[−7]: Create a ~'s Ban token.",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Create a ~'s Ban token"
+   ]
+  ]
+ },
+ {
+  "card": "Land Station",
+  "verb": "reveal",
+  "bucket": null,
+  "clause": "reveal a basic land card from outside the game",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "reveal a basic land card from outside the game"
+   ]
+  ]
+ },
+ {
+  "card": "Interplanar Tunnel",
+  "verb": "reveal",
+  "bucket": null,
+  "clause": "reveal cards from the top of your planar deck until you reveal five plane cards",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "reveal cards from the top of your planar deck until you reveal five plane cards"
+   ],
+   [
+    "unparsed_verb_arguments",
+    "put the rest of the revealed cards on the bottom in a random order"
+   ]
+  ]
+ },
+ {
+  "card": "Hollow Specter",
+  "verb": "reveal",
+  "bucket": null,
+  "clause": "reveal X cards from their hand and you choose one of them",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "reveal X cards from their hand and you choose one of them"
+   ]
+  ]
+ },
+ {
+  "card": "Saproling Burst",
+  "verb": "create",
+  "bucket": "a_create_named_token_card",
+  "clause": "Remove a fade counter from ~: Create a green Saproling creature token. It has \"~'s power and toughness are each equal to the number of fade counters on Saproling Burst.\"",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Create a green Saproling creature token"
+   ]
+  ]
+ },
+ {
+  "card": "Sarkhan, the Dragonspeaker",
+  "verb": "draw",
+  "bucket": "a_draw_quantity_frame",
+  "clause": "draw two additional cards\" and \"At the beginning of your end step",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "draw two additional cards\" and \"At the beginning of your end step"
+   ]
+  ]
+ },
+ {
+  "card": "Underdome",
+  "verb": "spend",
+  "bucket": "c_mana_spend_restriction",
+  "clause": "Spend this mana only to pay Un-costs",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Spend this mana only to pay Un-costs"
+   ]
+  ]
+ },
+ {
+  "card": "Legion Angel",
+  "verb": "reveal",
+  "bucket": null,
+  "clause": "reveal a card you own named Legion Angel from outside the game",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "reveal a card you own named Legion Angel from outside the game"
+   ]
+  ]
+ },
+ {
+  "card": "Atalya, Samite Master",
+  "verb": "spend",
+  "bucket": "c_mana_spend_restriction",
+  "clause": "Spend only white mana on X",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Spend only white mana on X"
+   ],
+   [
+    "unparsed_verb_arguments",
+    "Spend only white mana on X"
+   ]
+  ]
+ },
+ {
+  "card": "Watermarket",
+  "verb": "spend",
+  "bucket": "c_mana_spend_restriction",
+  "clause": "Spend this mana only to cast spells with watermarks",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Spend this mana only to cast spells with watermarks"
+   ]
+  ]
+ },
+ {
+  "card": "Unblinking Observer",
+  "verb": "spend",
+  "bucket": "c_mana_spend_restriction",
+  "clause": "Spend this mana only to pay a disturb cost or cast an instant or sorcery spell",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Spend this mana only to pay a disturb cost or cast an instant or sorcery spell"
+   ]
+  ]
+ },
+ {
+  "card": "Treizeci, Sun of Serra",
+  "verb": "create",
+  "bucket": "a_create_named_token_card",
+  "clause": "create a Serra Angel token",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "create a Serra Angel token"
+   ]
+  ]
+ },
+ {
+  "card": "Myojin of Grim Betrayal",
+  "verb": "put",
+  "bucket": null,
+  "clause": "Remove an indestructible counter from ~: Put onto the battlefield under your control all creature cards in all graveyards that were put there from anywhere this turn.",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Put onto the battlefield under your control all creature cards in all graveyards that were"
+   ]
+  ]
+ },
+ {
+  "card": "Daxos the Returned",
+  "verb": "create",
+  "bucket": "a_create_named_token_card",
+  "clause": "{1}{W}{B}: Create a white and black Spirit enchantment creature token. It has \"~'s power and toughness are each equal to the number of experience counters you have.\"",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Create a white and black Spirit enchantment creature token"
+   ]
+  ]
+ },
+ {
+  "card": "Bag Check",
+  "verb": "draw",
+  "bucket": "c_compound_draw_then_other_verb",
+  "clause": "draw a card, then discard a card",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "draw a card, then discard a card"
+   ]
+  ]
+ },
+ {
+  "card": "Chicago Loop",
+  "verb": "create",
+  "bucket": null,
+  "clause": "{5}, {T}: Create your choice of a 3/1 green Dinosaur Skeleton creature token with trample, a 2/2 orange Bear token with haste, or a 1/1 white Bird token with flying.",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Create your choice of a 3/1 green Dinosaur Skeleton creature token with trample, a 2/2 ora"
+   ]
+  ]
+ },
+ {
+  "card": "Delina, Wild Mage",
+  "verb": "create",
+  "bucket": null,
+  "clause": "Create one of those tokens",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Create one of those tokens"
+   ],
+   [
+    "unparsed_verb_arguments",
+    "roll again"
+   ]
+  ]
+ },
+ {
+  "card": "Dathon, His Heart Open",
+  "verb": "put",
+  "bucket": null,
+  "clause": "Put another counter of that kind on it",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Put another counter of that kind on it"
+   ]
+  ]
+ },
+ {
+  "card": "Missy",
+  "verb": "draw",
+  "bucket": "c_compound_draw_then_other_verb",
+  "clause": "you draw a card and chaos ensues",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "draw a card and chaos ensues"
+   ]
+  ]
+ },
+ {
+  "card": "Fungal Shambler",
+  "verb": "draw",
+  "bucket": "c_compound_draw_then_other_verb",
+  "clause": "draw a card and that opponent discards a card",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "draw a card and that opponent discards a card"
+   ]
+  ]
+ },
+ {
+  "card": "Painful Bond",
+  "verb": "draw",
+  "bucket": "c_compound_draw_then_other_verb",
+  "clause": "Draw two cards, then nonland cards in your hand with mana value 3 or less perpetually gain \"When you cast this spell, you lose 1 life.\"",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Draw two cards, then nonland cards in your hand with mana value 3 or less perpetually gain"
+   ]
+  ]
+ },
+ {
+  "card": "Interrogation Robot",
+  "verb": "create",
+  "bucket": null,
+  "clause": "Create a copy of the card with the chosen name",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Create a copy of the card with the chosen name"
+   ]
+  ]
+ },
+ {
+  "card": "Ersta, Friend to All",
+  "verb": "create",
+  "bucket": null,
+  "clause": "Create a copy of the card with the chosen name",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Create a copy of the card with the chosen name"
+   ]
+  ]
+ },
+ {
+  "card": "North Pole Research Base",
+  "verb": "draw",
+  "bucket": "c_compound_draw_then_other_verb",
+  "clause": "draw a card and creates a Treasure token",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "draw a card and creates a Treasure token"
+   ]
+  ]
+ },
+ {
+  "card": "The Mysterious Sphere",
+  "verb": "create",
+  "bucket": null,
+  "clause": "create copies of each nonland card among them",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "create copies of each nonland card among them"
+   ]
+  ]
+ },
+ {
+  "card": "Arzakon",
+  "verb": "create",
+  "bucket": "a_create_named_token_card",
+  "clause": "[−3]: Create a Black Lotus token.",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Create a Black Lotus token"
+   ]
+  ]
+ },
+ {
+  "card": "Norn's Seedcore",
+  "verb": "reveal",
+  "bucket": null,
+  "clause": "reveal cards from the top of your planar deck until you reveal a plane card",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "reveal cards from the top of your planar deck until you reveal a plane card"
+   ],
+   [
+    "unparsed_verb_arguments",
+    "Planeswalk to it, except don't planeswalk away from any plane"
+   ]
+  ]
+ },
+ {
+  "card": "Quarry Colossus",
+  "verb": "put",
+  "bucket": null,
+  "clause": "put target creature into its owner's library just beneath the top X cards of that library, where X is the number of Plains you control",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "put target creature into its owner's library just beneath the top X cards of that library,"
+   ]
+  ]
+ },
+ {
+  "card": "Illuminating Detective",
+  "verb": "reveal",
+  "bucket": null,
+  "clause": "reveal all of their commanders",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "reveal all of their commanders"
+   ]
+  ]
+ },
+ {
+  "card": "Waste Land",
+  "verb": "create",
+  "bucket": "a_create_named_token_card",
+  "clause": "create a Wastes token",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "create a Wastes token"
+   ]
+  ]
+ },
+ {
+  "card": "The Pit",
+  "verb": "create",
+  "bucket": null,
+  "clause": "create their choice of a 3/3 white Angel creature token with flying or a 6/6 black Demon creature token with flying, trample, and \"At the beginning of your upkeep, sacrifice another creature. If you can't, ~ deals 6 damage to you.\"",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "create their choice of a 3/3 white Angel creature token with flying or a 6/6 black Demon c"
+   ]
+  ]
+ },
+ {
+  "card": "Thieving Varmint",
+  "verb": "spend",
+  "bucket": "c_mana_spend_restriction",
+  "clause": "Spend this mana only to cast spells you don't own",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Spend this mana only to cast spells you don't own"
+   ]
+  ]
+ },
+ {
+  "card": "Denry Klin, Editor in Chief",
+  "verb": "put",
+  "bucket": null,
+  "clause": "put the same number of each kind of counter on that creature",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "put the same number of each kind of counter on that creature"
+   ]
+  ]
+ },
+ {
+  "card": "The Mox Painter",
+  "verb": "create",
+  "bucket": "a_create_named_token_card",
+  "clause": "create a Mox Lotus token",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "create a Mox Lotus token"
+   ]
+  ]
+ },
+ {
+  "card": "Centrifuge",
+  "verb": "draw",
+  "bucket": "a_draw_from_library",
+  "clause": "draw a card from the library of the player to their right",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "draw a card from the library of the player to their right"
+   ]
+  ]
+ },
+ {
+  "card": "Creative Technique",
+  "verb": "reveal",
+  "bucket": null,
+  "clause": "reveal cards from the top of it until you reveal a nonland card",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "reveal cards from the top of it until you reveal a nonland card"
+   ]
+  ]
+ },
+ {
+  "card": "The Joiner of Cats",
+  "verb": "create",
+  "bucket": "a_create_named_token_card",
+  "clause": "create a token that's a tapped and attacking copy of Lurrus of the Dream-Den",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "create a token that's a tapped and attacking copy of Lurrus of the Dream-Den"
+   ]
+  ]
+ },
+ {
+  "card": "Dimir Machinations",
+  "verb": "put",
+  "bucket": null,
+  "clause": "put the rest back in any order",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "put the rest back in any order"
+   ]
+  ]
+ },
+ {
+  "card": "Two by Four",
+  "verb": "put",
+  "bucket": null,
+  "clause": "Put a base power 4 counter on target creature",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Put a base power 4 counter on target creature"
+   ],
+   [
+    "unparsed_verb_arguments",
+    "Put a base toughness 4 counter on target creature"
+   ]
+  ]
+ },
+ {
+  "card": "Brutal Command",
+  "verb": "create",
+  "bucket": "a_create_named_token_card",
+  "clause": "Create a Gingerbrute token",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Create a Gingerbrute token"
+   ],
+   [
+    "unparsed_verb_arguments",
+    "Create a Brute Suit token"
+   ],
+   [
+    "unparsed_verb_arguments",
+    "Create a The Brute token"
+   ]
+  ]
+ },
+ {
+  "card": "Moth Herb Elixir",
+  "verb": "put",
+  "bucket": null,
+  "clause": "{T}: Put an acquired taste counter on ~.",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Put an acquired taste counter on ~"
+   ]
+  ]
+ },
+ {
+  "card": "The Crafter",
+  "verb": "create",
+  "bucket": null,
+  "clause": "{T}, Sacrifice an artifact: Create an equipment token named Bling with \"Equipped creature gets +1/+0\" and \"Equip {1}.\"",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Create an equipment token named Bling with \"Equipped creature gets +1/+0\" and \"Equip {1}.\""
+   ]
+  ]
+ },
+ {
+  "card": "Dwarven Confluencer",
+  "verb": "create",
+  "bucket": "a_create_named_token_card",
+  "clause": "create a Mana Confluence token",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "create a Mana Confluence token"
+   ]
+  ]
+ },
+ {
+  "card": "Time Out",
+  "verb": "put",
+  "bucket": null,
+  "clause": "Put target nonland permanent into its owner's library just beneath the top X cards of that library, where X is the result",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Put target nonland permanent into its owner's library just beneath the top X cards of that"
+   ]
+  ]
+ },
+ {
+  "card": "Garth One-Eye",
+  "verb": "create",
+  "bucket": null,
+  "clause": "Create a copy of the card with the chosen name",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Create a copy of the card with the chosen name"
+   ]
+  ]
+ },
+ {
+  "card": "Pendant of Prosperity",
+  "verb": "draw",
+  "bucket": null,
+  "clause": "draw a card, then that player may put a land card from their hand onto the battlefield",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "draw a card, then that player may put a land card from their hand onto the battlefield"
+   ]
+  ]
+ },
+ {
+  "card": "Regicide",
+  "verb": "reveal",
+  "bucket": null,
+  "clause": "Reveal this card as you draft it. The player to your right chooses a color, you choose another color, then the player to your left chooses a third color.\nDestroy target creature that's one or more of the colors chosen as you drafted cards named Regicide.",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Reveal this card as you draft it"
+   ],
+   [
+    "unparsed_verb_arguments",
+    "choose another color, then the player to your left chooses a third color"
+   ]
+  ]
+ },
+ {
+  "card": "Ajani Goldmane",
+  "verb": "create",
+  "bucket": "a_create_named_token_card",
+  "clause": "[−6]: Create a white Avatar creature token. It has \"~'s power and toughness are each equal to your life total.\"",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Create a white Avatar creature token"
+   ]
+  ]
+ },
+ {
+  "card": "Not Forgotten",
+  "verb": "put",
+  "bucket": null,
+  "clause": "Put target card from a graveyard on your choice of the top or bottom of its owner's library. Create a 1/1 white Spirit creature token with flying.",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Put target card from a graveyard on your choice of the top or bottom of its owner's librar"
+   ]
+  ]
+ },
+ {
+  "card": "Qarsi Deceiver",
+  "verb": "spend",
+  "bucket": "c_mana_spend_restriction",
+  "clause": "Spend this mana only to cast a face-down creature spell, pay a mana cost to turn a manifested creature face up, or pay a morph cost",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Spend this mana only to cast a face-down creature spell, pay a mana cost to turn a manifes"
+   ]
+  ]
+ },
+ {
+  "card": "Nice",
+  "verb": "put",
+  "bucket": null,
+  "clause": "put it into another target player's hand",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "put it into another target player's hand"
+   ]
+  ]
+ },
+ {
+  "card": "Niko Defies Destiny",
+  "verb": "spend",
+  "bucket": "c_mana_spend_restriction",
+  "clause": "Spend this mana only to foretell cards or cast spells that have foretell",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Spend this mana only to foretell cards or cast spells that have foretell"
+   ]
+  ]
+ },
+ {
+  "card": "Bruna, Light of Alabaster",
+  "verb": "put",
+  "bucket": null,
+  "clause": "put onto the battlefield attached to it any number of Aura cards that could enchant it from your graveyard and/or hand",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "put onto the battlefield attached to it any number of Aura cards that could enchant it fro"
+   ]
+  ]
+ },
+ {
+  "card": "Volshe Tideturner",
+  "verb": "spend",
+  "bucket": "c_mana_spend_restriction",
+  "clause": "Spend this mana only to cast an instant or sorcery spell or a kicked spell",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Spend this mana only to cast an instant or sorcery spell or a kicked spell"
+   ]
+  ]
+ },
+ {
+  "card": "Wistful Puppeteer",
+  "verb": "create",
+  "bucket": null,
+  "clause": "create an Animated Role attached to up to one target noncreature artifact you control",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "create an Animated Role attached to up to one target noncreature artifact you control"
+   ]
+  ]
+ },
+ {
+  "card": "Time Sidewalk",
+  "verb": "create",
+  "bucket": "a_create_named_token_card",
+  "clause": "create four ~ Walk token cards",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "create four ~ Walk token cards"
+   ],
+   [
+    "unparsed_verb_arguments",
+    "shuffle them into your deck"
+   ]
+  ]
+ },
+ {
+  "card": "Guided Passage",
+  "verb": "reveal",
+  "bucket": null,
+  "clause": "Reveal the cards in your library. An opponent chooses from among them a creature card, a land card, and a noncreature, nonland card. You put the chosen cards into your hand. Then shuffle.",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Reveal the cards in your library"
+   ],
+   [
+    "unparsed_verb_arguments",
+    "choose from among them a creature card, a land card, and a noncreature, nonland card"
+   ]
+  ]
+ },
+ {
+  "card": "Master of the Wild Hunt Avatar",
+  "verb": "create",
+  "bucket": null,
+  "clause": "{2}{G}: Create a green creature token that's a 2/2 Wolf, a 2/3 Antelope with forestwalk, a 3/2 Cat with shroud, or a 4/4 Rhino with trample, chosen at random.",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Create a green creature token that's a 2/2 Wolf, a 2/3 Antelope with forestwalk, a 3/2 Cat"
+   ]
+  ]
+ },
+ {
+  "card": "Sinister Gnarlbark",
+  "verb": "draw",
+  "bucket": "c_compound_draw_then_other_verb",
+  "clause": "draw a card and blight 1",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "draw a card and blight 1"
+   ]
+  ]
+ },
+ {
+  "card": "Joraga Peach",
+  "verb": "put",
+  "bucket": null,
+  "clause": "Put its +1/+1 counters onto up to one target creature",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Put its +1/+1 counters onto up to one target creature"
+   ]
+  ]
+ },
+ {
+  "card": "Thomil, the Destroyer",
+  "verb": "create",
+  "bucket": "a_create_named_token_card",
+  "clause": "[−5]: Create a Lord of the Pit token.",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Create a Lord of the Pit token"
+   ]
+  ]
+ },
+ {
+  "card": "Commence the Endgame",
+  "verb": "draw",
+  "bucket": "c_compound_draw_then_other_verb",
+  "clause": "Draw two cards, then amass Zombies X, where X is the number of cards in your hand.",
+  "nodes": [
+   [
+    "unparsed_verb_arguments",
+    "Draw two cards, then amass Zombies X, where X is the number of cards in your hand"
+   ]
+  ]
+ }
+]

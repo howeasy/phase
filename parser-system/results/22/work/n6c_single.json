@@ -1,0 +1,532 @@
+[
+ {
+  "card": "Dungeon Delver",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Commander creatures you own have \"Room abilities of dungeons you own trigger an additional time.\""
+ },
+ {
+  "card": "Eye of Duskmantle",
+  "handler": "Effect:static_structure",
+  "clause": "You may play lands and cast spells from among cards in your graveyard you've surveilled this turn. If you cast a spell this way, you pay life equal to its mana value rather than paying its mana cost."
+ },
+ {
+  "card": "Kasmina, Enigma Sage",
+  "handler": "Effect:static_structure",
+  "clause": "Each other planeswalker you control has the loyalty abilities of ~."
+ },
+ {
+  "card": "Soldevi Machinist",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Spend this mana only to activate abilities of artifacts."
+ },
+ {
+  "card": "The Master, Multiplied",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Triggered abilities you control can't cause you to sacrifice or exile creature tokens you control."
+ },
+ {
+  "card": "Cast Through Time",
+  "handler": "Misparse:wrong_object",
+  "clause": "Instant and sorcery spells you control have rebound."
+ },
+ {
+  "card": "Vampirism",
+  "handler": "Misparse:wrong_object",
+  "clause": "Other creatures you control get -1/-1."
+ },
+ {
+  "card": "Wicker Picker",
+  "handler": "Effect:static_structure",
+  "clause": "Creature spells you cast have sticker kicker {1}."
+ },
+ {
+  "card": "Archon of the Wild Rose",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Other creatures you control that are enchanted by Auras you control have base power and toughness 4/4 and have flying."
+ },
+ {
+  "card": "Narfi, Betrayer King",
+  "handler": "Misparse:target_wrong",
+  "clause": "Other snow and Zombie creatures you control get +1/+1."
+ },
+ {
+  "card": "Kor Blademaster",
+  "handler": "Misparse:wrong_object",
+  "clause": "Equipped Warriors you control have double strike."
+ },
+ {
+  "card": "Armor Wars",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "II — Artifact spells you cast this turn cost {1} less to cast."
+ },
+ {
+  "card": "Fortune Teller's Talent",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Spells you cast from anywhere other than your hand cost {2} less to cast."
+ },
+ {
+  "card": "Bloodspore Thrinax",
+  "handler": "Misparse:wrong_object",
+  "clause": "Each other creature you control enters with an additional X +1/+1 counters on it, where X is the number of +1/+1 counters on this creature."
+ },
+ {
+  "card": "Squadron Carrier",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Spacecraft you control have \"Exhaust — {W}: Conjure a card named Starfighter Pilot onto the battlefield.\""
+ },
+ {
+  "card": "Yawgmoth's Day Planner",
+  "handler": "Effect:static_structure",
+  "clause": "You may cast spells from your graveyard. Only mana produced by abilities that caused you to lose life may be spent to cast spells this way."
+ },
+ {
+  "card": "Mothers Yamazaki",
+  "handler": "Misparse:wrong_object",
+  "clause": "and Samurai you control get +2/+2 and have vigilance and haste."
+ },
+ {
+  "card": "Monastery Siege",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Dragons — Spells your opponents cast that target you or a permanent you control cost {2} more to cast."
+ },
+ {
+  "card": "Mercenary Informer",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "This creature can't be the target of black spells or abilities from black sources."
+ },
+ {
+  "card": "Gaea's Revenge",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "This creature can't be the target of nongreen spells or abilities from nongreen sources."
+ },
+ {
+  "card": "Ninja Teen",
+  "handler": "Effect:static_structure",
+  "clause": "You may cast creature spells from your graveyard using their sneak abilities."
+ },
+ {
+  "card": "Dawnhand Dissident",
+  "handler": "Effect:static_structure",
+  "clause": "During your turn, you may cast creature spells from among cards you own exiled with ~ by removing three counters from among creatures you control in addition to paying their other costs."
+ },
+ {
+  "card": "Traveling Chocobo",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "If a land or Bird you control entering the battlefield causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time."
+ },
+ {
+  "card": "Bösium Strip",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "{3}, {T}: Until end of turn, you may cast instant and sorcery spells from the top of your graveyard."
+ },
+ {
+  "card": "Curse of Silence",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Spells with the chosen name enchanted player casts cost {2} more to cast."
+ },
+ {
+  "card": "Zurgo, Thunder's Decree",
+  "handler": "Misparse:wrong_object",
+  "clause": "During your end step, Warrior tokens you control have \"This token can't be sacrificed.\""
+ },
+ {
+  "card": "Immerwolf",
+  "handler": "Misparse:wrong_object",
+  "clause": "Non-Human Werewolves you control can't transform."
+ },
+ {
+  "card": "Heartflame Duelist",
+  "handler": "Misparse:wrong_object",
+  "clause": "Instant and sorcery spells you control have lifelink."
+ },
+ {
+  "card": "Rona, Disciple of Gix",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "You may cast spells from among cards exiled with Rona."
+ },
+ {
+  "card": "Gond Gate",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Gates you control enter untapped."
+ },
+ {
+  "card": "Chandra, Dressed to Kill",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "You may cast red spells from among them this turn."
+ },
+ {
+  "card": "The Pieces Are Coming Together",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Artifact spells you cast this turn cost {2} less to cast."
+ },
+ {
+  "card": "Sliver of Hope",
+  "handler": "Effect:static_structure",
+  "clause": "Slivers you control have hope."
+ },
+ {
+  "card": "Shadow of the Enemy",
+  "handler": "Misparse:target_wrong",
+  "clause": "You may cast spells from among those cards for as long as they remain exiled,"
+ },
+ {
+  "card": "Sunken Citadel",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Spend this mana only to activate abilities of land sources."
+ },
+ {
+  "card": "Metagamer",
+  "handler": "Effect:static_structure",
+  "clause": "Cards in the winning deck of the latest Mythic Championship cost {1} more to cast."
+ },
+ {
+  "card": "Captain Kirk, Boldly Going",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Spacecraft creatures you control get +3/+3."
+ },
+ {
+  "card": "Super Secret Tech",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Premium spells cost {1} less to cast."
+ },
+ {
+  "card": "Thunderbond Vanguard",
+  "handler": "Effect:static_structure",
+  "clause": "Each creature token you control enters as a copy of ~."
+ },
+ {
+  "card": "Meatsqueak, Hoard Lord",
+  "handler": "Misparse:wrong_object",
+  "clause": "For every seven Foods you control, Squirrels you control get +3/+3."
+ },
+ {
+  "card": "Clement, the Worrywort",
+  "handler": "Misparse:wrong_object",
+  "clause": "Frogs you control have \"{T}: Add {G} or {U}. Spend this mana only to cast a creature spell.\""
+ },
+ {
+  "card": "Nicol Bolas, Dragon-God",
+  "handler": "Effect:static_structure",
+  "clause": "~ has all loyalty abilities of all other planeswalkers on the battlefield."
+ },
+ {
+  "card": "Phyrexian Adapter",
+  "handler": "Effect:static_structure",
+  "clause": "All Incubator tokens you control become Food, Blood, Clue, Treasure, and Powerstone in addition to their other types, and have the respective abilities of those tokens."
+ },
+ {
+  "card": "Haldan, Avid Arcanist",
+  "handler": "Effect:static_structure",
+  "clause": "You may play lands and cast noncreature spells from among cards you exiled that have fetch counters on them, and you may spend mana as though it were mana of any color to cast those spells."
+ },
+ {
+  "card": "Kindly Cognician",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Spells you cast that refer to artifacts or Contraptions in their rules text cost {1} less to cast."
+ },
+ {
+  "card": "The Curve Keeper",
+  "handler": "Effect:static_structure",
+  "clause": "Creatures you control get +X/+0, where X is the greatest number of consecutive nonland, nontoken permanents in a mana curve you control."
+ },
+ {
+  "card": "Vazal, the Compleat",
+  "handler": "Effect:static_structure",
+  "clause": "~ has the activated abilities of all other permanents on the battlefield."
+ },
+ {
+  "card": "Shang-Chi, Master of Kung Fu",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Spend this mana only to activate abilities of creature sources."
+ },
+ {
+  "card": "The Inspector Inspector",
+  "handler": "Effect:static_structure",
+  "clause": "Other creatures you control enter the battlefield as a copy of Thraben Inspector."
+ },
+ {
+  "card": "Urza, Planeswalker",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "[+2]: Artifact, instant, and sorcery spells you cast this turn cost {2} less to cast."
+ },
+ {
+  "card": "Steelswarm Operator",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "{T}: Add {U}{U}. Spend this mana only to activate abilities of artifact sources."
+ },
+ {
+  "card": "Soulless Jailer",
+  "handler": "Effect:static_structure",
+  "clause": "Players can't cast noncreature spells from graveyards or exile."
+ },
+ {
+  "card": "Thrun, Breaker of Silence",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Thrun can't be the target of nongreen spells your opponents control or abilities from nongreen sources your opponents control."
+ },
+ {
+  "card": "Gonti, Canny Acquisitor",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Spells you cast but don't own cost {1} less to cast."
+ },
+ {
+  "card": "Exiled Doomsayer",
+  "handler": "Effect:static_structure",
+  "clause": "All morph costs cost {2} more."
+ },
+ {
+  "card": "Drana and Linvala",
+  "handler": "Effect:static_structure",
+  "clause": "~ has all activated abilities of all creatures your opponents control. You may spend mana as though it were mana of any color to activate those abilities."
+ },
+ {
+  "card": "Rex, Cyber-Hound",
+  "handler": "Effect:static_structure",
+  "clause": "~ has all activated abilities of all cards in exile with brain counters on them."
+ },
+ {
+  "card": "Tale of Katara and Toph",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Creatures you control have \"Whenever this creature becomes tapped for the first time during each of your turns, put a +1/+1 counter on it.\""
+ },
+ {
+  "card": "Rinta, Cousin of Sitka",
+  "handler": "Effect:static_structure",
+  "clause": "Playtest cards you cast cost {1} less to cast."
+ },
+ {
+  "card": "Infectious Curse",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Spells you cast that target enchanted player cost {1} less to cast."
+ },
+ {
+  "card": "Spellbane Centaur",
+  "handler": "Misparse:wrong_object",
+  "clause": "Creatures you control can't be the targets of blue spells or abilities from blue sources."
+ },
+ {
+  "card": "Pestilent Spirit",
+  "handler": "Misparse:wrong_object",
+  "clause": "Instant and sorcery spells you control have deathtouch."
+ },
+ {
+  "card": "Rebel Informer",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "This creature can't be the target of white spells or abilities from white sources."
+ },
+ {
+  "card": "Memnarchitect",
+  "handler": "Misparse:wrong_object",
+  "clause": "Spells you cast have affinity for artifact creatures that weren't originally artifact creatures."
+ },
+ {
+  "card": "Clandestine Chameleon",
+  "handler": "Effect:static_structure",
+  "clause": "~ has all abilities of ability stickers on other permanents you own and cards in your graveyard."
+ },
+ {
+  "card": "Eumidian Lifeseed",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Spend this mana only to activate abilities of land sources."
+ },
+ {
+  "card": "Slinza, the Spiked Stampede",
+  "handler": "Misparse:wrong_object",
+  "clause": "Each other Beast creature you control enters with an additional +1/+1 counter on it."
+ },
+ {
+  "card": "Treacherous Trapezist",
+  "handler": "Effect:static_structure",
+  "clause": "Other alliterative creatures you control have flying."
+ },
+ {
+  "card": "Bicycle Rack",
+  "handler": "Effect:static_structure",
+  "clause": "Chaos: Until end of turn, creatures you control have \"~ gets +1/+1 for each card you've discarded this turn.\""
+ },
+ {
+  "card": "Artifact Ward",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Enchanted creature can't be the target of abilities from artifact sources."
+ },
+ {
+  "card": "Essence of the Wild",
+  "handler": "Effect:static_structure",
+  "clause": "Creatures you control enter as a copy of ~."
+ },
+ {
+  "card": "Intellect Devourer",
+  "handler": "Effect:static_structure",
+  "clause": "Body Thief — You may play lands and cast spells from among cards exiled with ~. If you cast a spell this way, you may spend mana as though it were mana of any color to cast it."
+ },
+ {
+  "card": "Samut, Tyrant of Naktamun",
+  "handler": "Misparse:wrong_object",
+  "clause": "Instant and sorcery spells you control have split second."
+ },
+ {
+  "card": "Fear of Sleep Paralysis",
+  "handler": "Misparse:wrong_object",
+  "clause": "Eerie — Whenever this creature or another enchantment you control enters and whenever you fully unlock a Room, tap up to one target creature and put a stun counter on it."
+ },
+ {
+  "card": "Lila, Hospitality Hostess",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "You may cast common spells from the top of your library."
+ },
+ {
+  "card": "Gorma, the Gullet",
+  "handler": "Misparse:wrong_object",
+  "clause": "Nontoken creatures you control enter with an additional +1/+1 counter on them for each creature that died under your control this turn."
+ },
+ {
+  "card": "Phyrexian Cytoshaper",
+  "handler": "Effect:static_structure",
+  "clause": "Incubator tokens you control have artifact evolve."
+ },
+ {
+  "card": "Brutal Suppression",
+  "handler": "Effect:static_structure",
+  "clause": "Activated abilities of nontoken Rebels cost an additional \"Sacrifice a land\" to activate."
+ },
+ {
+  "card": "Cinnamon, Seasoned Steed",
+  "handler": "Misparse:wrong_object",
+  "clause": "Other Food creatures you control have horsemanship."
+ },
+ {
+  "card": "Oona's Blackguard",
+  "handler": "Misparse:wrong_object",
+  "clause": "Each other Rogue creature you control enters with an additional +1/+1 counter on it."
+ },
+ {
+  "card": "Spawnsire of Ulamog",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "{20}: Cast any number of Eldrazi spells from among cards you own outside the game without paying their mana costs."
+ },
+ {
+  "card": "Laughing Jasper Flint",
+  "handler": "Misparse:wrong_object",
+  "clause": "Until end of turn, you may cast spells from among those cards, and mana of any type can be spent to cast those spells."
+ },
+ {
+  "card": "Bramblewood Paragon",
+  "handler": "Misparse:wrong_object",
+  "clause": "Each other Warrior creature you control enters with an additional +1/+1 counter on it."
+ },
+ {
+  "card": "Goreclaw, Terror of Qal Sisma",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Creature spells you cast with power 4 or greater cost {2} less to cast."
+ },
+ {
+  "card": "Locket of Yesterdays",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Spells you cast cost {1} less to cast for each card with the same name as that spell in your graveyard."
+ },
+ {
+  "card": "Arwen, Weaver of Hope",
+  "handler": "Misparse:wrong_object",
+  "clause": "Each other creature you control enters with a number of additional +1/+1 counters on it equal to Arwen's toughness."
+ },
+ {
+  "card": "Umbra Mystic",
+  "handler": "Effect:static_structure",
+  "clause": "Auras attached to permanents you control have umbra armor."
+ },
+ {
+  "card": "Savvy Trader",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Spells you cast from anywhere other than your hand cost {1} less to cast."
+ },
+ {
+  "card": "Urza, Planeswalker",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "[+2]: Artifact, instant, and sorcery spells you cast this turn cost {2} less to cast."
+ },
+ {
+  "card": "Suq'Ata Firewalker",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "This creature can't be the target of red spells or abilities from red sources."
+ },
+ {
+  "card": "Darksteel Angel",
+  "handler": "Effect:static_structure",
+  "clause": "Creatures you control can't have -1/-1 counters put on them."
+ },
+ {
+  "card": "Dionus, Elvish Archdruid",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Elves you control have \"Whenever this creature becomes tapped during your turn, untap it and put a +1/+1 counter on it. This ability triggers only once each turn.\""
+ },
+ {
+  "card": "Urza, Planeswalker",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "[+2]: Artifact, instant, and sorcery spells you cast this turn cost {2} less to cast."
+ },
+ {
+  "card": "Determined",
+  "handler": "Misparse:wrong_object",
+  "clause": "Other spells you control can't be countered this turn."
+ },
+ {
+  "card": "Shared Fate",
+  "handler": "Effect:static_structure",
+  "clause": "Each player may look at cards they exiled with ~, and they may play lands and cast spells from among those cards."
+ },
+ {
+  "card": "Ekthi, Contaminator Priest",
+  "handler": "Misparse:wrong_object",
+  "clause": "Each Equipment you control has living weapon."
+ },
+ {
+  "card": "Jiffy, Vehicle Repairer",
+  "handler": "Effect:static_structure",
+  "clause": "Spells you cast with jump-start aren't exiled."
+ },
+ {
+  "card": "High Troller",
+  "handler": "Effect:static_structure",
+  "clause": "All targeted spells and abilities cost {2} less and have their targets chosen randomly."
+ },
+ {
+  "card": "The Wandering Minstrel",
+  "handler": "Misparse:wrong_object",
+  "clause": "Lands you control enter untapped."
+ },
+ {
+  "card": "Ballad of the Black Flag",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "IV — Historic spells you cast this turn cost {2} less to cast."
+ },
+ {
+  "card": "Mairsil, the Pretender",
+  "handler": "Effect:static_structure",
+  "clause": "~ has all activated abilities of all cards you own in exile with cage counters on them. You may activate each of those abilities only once each turn."
+ },
+ {
+  "card": "Advanced Reconstruction",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Spells you cast from anywhere other than your hand cost {2} less to cast."
+ },
+ {
+  "card": "Lord of Atlanta",
+  "handler": "Effect:static_structure",
+  "clause": "Other Merfolk and playtest creatures you control get +1/+1 and have townwalk."
+ },
+ {
+  "card": "In Oketra's Name",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Other creatures you control get +1/+1 until end of turn."
+ },
+ {
+  "card": "Sage of the Beyond",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Spells you cast from anywhere other than your hand cost {2} less to cast."
+ },
+ {
+  "card": "Keeper of the Secret Lair",
+  "handler": "Misparse:dropped_qualifier",
+  "clause": "Secret Lair spells you cast cost {1} less to cast."
+ }
+]

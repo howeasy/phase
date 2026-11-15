@@ -43,3 +43,11 @@ Produce under `results/08/`:
 No cargo or builds on a cut unless a new field or variant is proposed: then add it in a scratch worktree
 (`/storage/projects/parser-m0/wt/n1-scratch`, create from the baseline commit) and let the compiler list the broken sites,
 and say so in the log.
+
+## Progress
+
+Prototype cut of N1 done 2026-11-14 at base 2e83200477 (HITL, left claimed for the user's reaction). Artifacts in
+`results/08/`: `N1-entry.md`, `premise-N1.md`, `cut-log.md`, `REPORT.md`. Finding: N1 as chartered is four units over four
+consumers, each under 15 single-gap cards; 61 of 162 pool cards already carry the exclusion in their parse. T1 true, T2
+false. Open: the user's choice among keeping the narrow entry, picking another first phase, or widening N1. Not verified:
+causation (no parser run), counted paths (no compiler), PR overlap (no network).

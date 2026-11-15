@@ -1,0 +1,482 @@
+[
+ {
+  "card": "Snarlfang Vermin",
+  "bucket": "a",
+  "kind": "status",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "Rashmi, Eternities Crafter",
+  "bucket": "a",
+  "kind": "mv",
+  "handler": "Misparse:condition_wrong"
+ },
+ {
+  "card": "Chief Montgomery Scott",
+  "bucket": "a",
+  "kind": "type",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "The Zassacre Zirl",
+  "bucket": "d",
+  "kind": "other",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "Mighty Servant of Leuk-o",
+  "bucket": "a",
+  "kind": "status",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "Prismari Apprentice",
+  "bucket": "a",
+  "kind": "mv",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Tezzeret, Cruel Captain",
+  "bucket": "a",
+  "kind": "type",
+  "handler": "Misparse:condition_wrong"
+ },
+ {
+  "card": "Joint Assault",
+  "bucket": "a",
+  "kind": "status",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Tetsuo, Imperial Champion",
+  "bucket": "a",
+  "kind": "status",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "Flesh Duplicate",
+  "bucket": "d",
+  "kind": "other",
+  "handler": "Misparse:condition_wrong"
+ },
+ {
+  "card": "Tamiyo, Seasoned Scholar",
+  "bucket": "a",
+  "kind": "type",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Merciful Mandate",
+  "bucket": "c",
+  "kind": "P1a game-state condition (phase, life total)",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Chic",
+  "bucket": "d",
+  "kind": "other",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Reject Imperfection",
+  "bucket": "a",
+  "kind": "mv",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Goblin Savant",
+  "bucket": "a",
+  "kind": "type",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Semblance Scanner",
+  "bucket": "b",
+  "kind": "present",
+  "handler": "Misparse:condition_wrong"
+ },
+ {
+  "card": "Ink-Treader Nephilim",
+  "bucket": "d",
+  "kind": "other",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "Semester's End",
+  "bucket": "a",
+  "kind": "type",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "Vohar, Vodalian Desecrator",
+  "bucket": "c",
+  "kind": "X1a replacement (\"would be put into graveyard\")",
+  "handler": "Misparse:condition_wrong"
+ },
+ {
+  "card": "Codespell Cleric",
+  "bucket": "c",
+  "kind": "P5 event history",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "Fisher's Talent",
+  "bucket": "b",
+  "kind": "present",
+  "handler": "Misparse:condition_wrong"
+ },
+ {
+  "card": "Summoner's Sending",
+  "bucket": "b",
+  "kind": "present",
+  "handler": "Misparse:condition_wrong"
+ },
+ {
+  "card": "Denied!",
+  "bucket": "a",
+  "kind": "name",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Yennett, Cryptic Sovereign",
+  "bucket": "a",
+  "kind": "mv",
+  "handler": "Misparse:condition_wrong"
+ },
+ {
+  "card": "Cursed Scroll",
+  "bucket": "a",
+  "kind": "name",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Jace, Telepath Unbound",
+  "bucket": "c",
+  "kind": "X1a replacement (\"would be put into graveyard\")",
+  "handler": "Misparse:condition_wrong"
+ },
+ {
+  "card": "Jason Bright, Glowing Prophet",
+  "bucket": "a",
+  "kind": "ptctr",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "Very Cryptic Command",
+  "bucket": "d",
+  "kind": "other",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Krond the Dawn-Clad",
+  "bucket": "a",
+  "kind": "status",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "Necropotence Avatar",
+  "bucket": "c",
+  "kind": "P5 event history",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "The Flood of Mars",
+  "bucket": "b",
+  "kind": "present",
+  "handler": "Misparse:condition_wrong"
+ },
+ {
+  "card": "Jenson Carthalion, Druid Exile",
+  "bucket": "a",
+  "kind": "color",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Zimone's Homework",
+  "bucket": "c",
+  "kind": "P1a game-state condition (phase, life total)",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "Well Done",
+  "bucket": "d",
+  "kind": "other",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Sigil Captain",
+  "bucket": "a",
+  "kind": "ptctr",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "Ouphe Vandals",
+  "bucket": "a",
+  "kind": "status",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Herald of Ilharg",
+  "bucket": "a",
+  "kind": "mv",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Firkraag, Cunning Instigator",
+  "bucket": "c",
+  "kind": "P5 event history",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "Emperor Apatzec Intli IV",
+  "bucket": "b",
+  "kind": "present",
+  "handler": "Misparse:condition_wrong"
+ },
+ {
+  "card": "Frost Augur",
+  "bucket": "a",
+  "kind": "type",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Toph, Hardheaded Teacher",
+  "bucket": "a",
+  "kind": "type",
+  "handler": "Misparse:condition_wrong"
+ },
+ {
+  "card": "Sins of the Past",
+  "bucket": "c",
+  "kind": "X1a replacement (\"would be put into graveyard\")",
+  "handler": "Misparse:condition_wrong"
+ },
+ {
+  "card": "Rideable Mantis",
+  "bucket": "a",
+  "kind": "status",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "Nalfeshnee",
+  "bucket": "a",
+  "kind": "type",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Fyndhorn Druid",
+  "bucket": "c",
+  "kind": "P5 event history",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "Magus of the Scroll",
+  "bucket": "a",
+  "kind": "name",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Nivix, Aerie of the Firemind",
+  "bucket": "a",
+  "kind": "type",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Malfegor Avatar",
+  "bucket": "a",
+  "kind": "status",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "Curator's Ward",
+  "bucket": "a",
+  "kind": "status",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "Fetching Garden",
+  "bucket": "d",
+  "kind": "other",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Jhoira's Timebug",
+  "bucket": "a",
+  "kind": "ptctr",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Great Train Heist",
+  "bucket": "c",
+  "kind": "P1a game-state condition (phase, life total)",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Grave Scrabbler",
+  "bucket": "a",
+  "kind": "status",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "Carnivorous Canopy",
+  "bucket": "a",
+  "kind": "mv",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Corpse Appraiser",
+  "bucket": "d",
+  "kind": "other",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Barrin's Unmaking",
+  "bucket": "d",
+  "kind": "other",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Sokenzan",
+  "bucket": "c",
+  "kind": "P1a game-state condition (phase, life total)",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Tainted Monkey",
+  "bucket": "d",
+  "kind": "other",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Quintorius, Loremaster",
+  "bucket": "c",
+  "kind": "X1a replacement (\"would be put into graveyard\")",
+  "handler": "Misparse:condition_wrong"
+ },
+ {
+  "card": "Savage Swipe",
+  "bucket": "b",
+  "kind": "present",
+  "handler": "Misparse:condition_wrong"
+ },
+ {
+  "card": "Marcus, Mutant Mayor",
+  "bucket": "a",
+  "kind": "ptctr",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "Howlpack Piper",
+  "bucket": "a",
+  "kind": "type",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Awaken the Sleeper",
+  "bucket": "a",
+  "kind": "status",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Decorated Knight",
+  "bucket": "d",
+  "kind": "other",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "Vindictive Triumph",
+  "bucket": "a",
+  "kind": "mv",
+  "handler": "Misparse:condition_wrong"
+ },
+ {
+  "card": "Success!",
+  "bucket": "a",
+  "kind": "type",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Botanical Brawler",
+  "bucket": "c",
+  "kind": "P5 event history",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "Sound the Trumpets",
+  "bucket": "a",
+  "kind": "mv",
+  "handler": "Misparse:condition_wrong"
+ },
+ {
+  "card": "Transmute Artifact",
+  "bucket": "b",
+  "kind": "present",
+  "handler": "Misparse:condition_wrong"
+ },
+ {
+  "card": "Warchanter Skald",
+  "bucket": "a",
+  "kind": "status",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "Diviner's Lockbox",
+  "bucket": "a",
+  "kind": "name",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Showstopping Surprise",
+  "bucket": "a",
+  "kind": "status",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "Enshrouding Mist",
+  "bucket": "a",
+  "kind": "status",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Mise",
+  "bucket": "a",
+  "kind": "name",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Antique Collector",
+  "bucket": "d",
+  "kind": "other",
+  "handler": "Effect:unparsed_condition"
+ },
+ {
+  "card": "Petra Sphinx",
+  "bucket": "a",
+  "kind": "name",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Storm Elemental",
+  "bucket": "a",
+  "kind": "type",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Wrexial, the Risen Deep",
+  "bucket": "c",
+  "kind": "X1a replacement (\"would be put into graveyard\")",
+  "handler": "Misparse:condition_wrong"
+ },
+ {
+  "card": "Scion of Draco",
+  "bucket": "d",
+  "kind": "other",
+  "handler": "Swallow:Condition_If"
+ },
+ {
+  "card": "Really Epic Punch",
+  "bucket": "a",
+  "kind": "type",
+  "handler": "Swallow:Condition_If"
+ }
+]

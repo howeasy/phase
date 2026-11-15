@@ -1,0 +1,15 @@
+a 23 qualifier kind with no marker (or Unimplemented in parse) ['Mindclaw Shaman', 'Abstruse Archaic', 'Ghost of Ramirez DePietro', 'Echo, Perceptive Prodigy', 'The Master, Transcendent', 'Rona, Disciple of Gix', 'Bag of Devouring', 'Shadow of the Enemy', 'Boiling Rock Rioter', 'Meeting of the Five', "Chandra's Phoenix", 'Abyssal Harvester', 'Tato Farmer', 'Lluwen, Imperfect Naturalist', 'Tasha, the Witch Queen', 'Soul of Shandalar', 'Spawnsire of Ulamog', "Dragon-Kami's Egg", 'Dissonant Wave', "Captain N'ghathrod", 'Kami of Mourning', 'Spirit of Resilience', 'Reenact the Crime']
+a 2 qualifier kind with no marker (or Unimplemented in parse) [R4 possessed-zone owner binding ['Cantor of the Refrain', 'Necrotic Plague']
+b 35 marker present for every kind, no Unimplemented 
+c 16 C4a choose frame 
+c 9 P-track condition envelope (zone phrase only inside it) 
+c 3 other verb frame (C5 family) 
+d 16 per-type pick count ("X card and/or Y card from among them"): marker present, gap is the p 
+d 11 from-among marker present; another qualifier on the card (mana value, with, shares, total: 
+d 3 counter-removal / random-choice frame, not a zone qualifier 
+
+5 from_among_tracked ['Mindclaw Shaman', 'Shadow of the Enemy', 'Meeting of the Five', 'Lluwen, Imperfect Naturalist', 'Spirit of Resilience']
+3 source_qualifier ['Abstruse Archaic', 'Echo, Perceptive Prodigy', 'Dissonant Wave']
+6 put_there_this_turn+possessed_graveyard ['Ghost of Ramirez DePietro', 'The Master, Transcendent', 'Abyssal Harvester', 'Tato Farmer', "Captain N'ghathrod", 'Reenact the Crime']
+6 from_among_exiled_with ['Rona, Disciple of Gix', 'Bag of Devouring', 'Boiling Rock Rioter', 'Tasha, the Witch Queen', 'Spawnsire of Ulamog', "Dragon-Kami's Egg"]
+5 possessed_graveyard ['Cantor of the Refrain', "Chandra's Phoenix", 'Necrotic Plague', 'Soul of Shandalar', 'Kami of Mourning']

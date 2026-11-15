@@ -1,0 +1,1255 @@
+[
+ {
+  "card": "Soul-Scar Mage",
+  "bucket": "d_other",
+  "why": "no consuming effect found in parse",
+  "handler": "Misparse:missing_effect",
+  "clause": "If a source you control would deal noncombat damage to a creature an opponent controls, put that many -1/-1 counters on that creature instead."
+ },
+ {
+  "card": "The Foretold Soldier",
+  "bucket": "c_R1_self_referent",
+  "why": "referent is the source itself",
+  "handler": "Misparse:missing_effect",
+  "clause": "Whenever this creature deals damage, exile it face down."
+ },
+ {
+  "card": "Giant Oyster",
+  "bucket": "d_other",
+  "why": "no consuming effect found in parse",
+  "handler": "Misparse:missing_effect",
+  "clause": "and at the beginning of each of your draw steps, put a -1/-1 counter on that creature."
+ },
+ {
+  "card": "Corpseweaver Prodigy",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:wrong_object",
+  "clause": "If a creature an opponent controls would die, exile it instead."
+ },
+ {
+  "card": "Volatile Stormdrake",
+  "bucket": "c_R3",
+  "why": "referent-relative quantity",
+  "handler": "Misparse:wrong_object",
+  "clause": "then sacrifice that creature unless you pay an amount of {E} equal to its mana value."
+ },
+ {
+  "card": "Illuna, Apex of Wishes",
+  "bucket": "b_bound_by_marker",
+  "why": "change-zone/return/put onto battlefield; last consumer targets ParentTarget (not proven right)",
+  "handler": "Misparse:missing_effect",
+  "clause": "Put that card onto the battlefield or into your hand."
+ },
+ {
+  "card": "Wight",
+  "bucket": "a3_changezone_return",
+  "why": "change-zone/return/put onto battlefield; last consumer targets LastCreated",
+  "handler": "Misparse:wrong_object",
+  "clause": "and exile that card."
+ },
+ {
+  "card": "Detention Sphere",
+  "bucket": "c_P3_or_N4",
+  "why": "referent-state condition / same-name qualifier",
+  "handler": "Misparse:missing_effect",
+  "clause": "When this enchantment enters, you may exile target nonland permanent not named Detention Sphere and all other permanents with the same name as that permanent."
+ },
+ {
+  "card": "Hakka, Whispering Raven",
+  "bucket": "c_R1_self_referent",
+  "why": "referent is the source itself",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever Hakka deals combat damage to a player, return it to its owner's hand, then scry 2."
+ },
+ {
+  "card": "Gomazoa",
+  "bucket": "d_other",
+  "why": "no rule",
+  "handler": "Misparse:wrong_object",
+  "clause": "{T}: Put this creature and each creature it's blocking on top of their owners' libraries, then those players shuffle."
+ },
+ {
+  "card": "Aetherplasm",
+  "bucket": "a3_changezone_return",
+  "why": "change-zone/return/put onto battlefield; last consumer targets Typed",
+  "handler": "Misparse:missing_effect",
+  "clause": "If you do, you may put a creature card from your hand onto the battlefield blocking that creature."
+ },
+ {
+  "card": "Forerunner of the Empire",
+  "bucket": "b_search_forward_any",
+  "why": "search producer; engine forward target Any (put_on_top.rs; 794 supported cards use SearchLibrary->ChangeZone Any)",
+  "handler": "Misparse:wrong_object",
+  "clause": "When this creature enters, you may search your library for a Dinosaur card, reveal it, then shuffle and put that card on top."
+ },
+ {
+  "card": "Grim Reminder",
+  "bucket": "c_P3_or_N4",
+  "why": "referent-state condition / same-name qualifier",
+  "handler": "Effect:unbound_subject",
+  "clause": "who cast a spell this turn with the same name as that card loses 6 life"
+ },
+ {
+  "card": "Bot Bashing Time",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:target_wrong",
+  "clause": "If that creature would die this turn, exile it instead."
+ },
+ {
+  "card": "Liliana's Other Contract",
+  "bucket": "d_other",
+  "why": "no consuming effect found in parse",
+  "handler": "Misparse:missing_effect",
+  "clause": "If you would lose the game, instead exile Liliana's Other Contract, then return it to the battlefield transformed under your control."
+ },
+ {
+  "card": "Cackling Observer",
+  "bucket": "b_bound_by_marker",
+  "why": "dig/reveal/choose-from producer; last consumer targets ParentTarget (not proven right)",
+  "handler": "Misparse:wrong_zone",
+  "clause": "You choose one of those cards and exile it."
+ },
+ {
+  "card": "Optimus Prime, Hero",
+  "bucket": "c_R1_self_referent",
+  "why": "referent is the source itself",
+  "handler": "Misparse:missing_effect",
+  "clause": "When Optimus Prime dies, return it to the battlefield converted under its owner's control."
+ },
+ {
+  "card": "Chaos Mutation",
+  "bucket": "a2_dig_reveal_manifest_seek",
+  "why": "dig/reveal/choose-from producer; last consumer targets Typed",
+  "handler": "Misparse:wrong_zone",
+  "clause": "For each creature exiled this way, its controller reveals cards from the top of their library until they reveal a creature card, puts that card onto the battlefield, then puts the rest on the bottom of their library in a random order."
+ },
+ {
+  "card": "Dragon Grip",
+  "bucket": "d_cast_permission_or_cost",
+  "why": "selector false hit: no referent",
+  "handler": "Misparse:missing_effect",
+  "clause": "Ferocious — If you control a creature with power 4 or greater, you may cast this spell as though it had flash."
+ },
+ {
+  "card": "Murmurs from Beyond",
+  "bucket": "b_bound_by_marker",
+  "why": "dig/reveal/choose-from producer; last consumer targets ParentTarget (not proven right)",
+  "handler": "Misparse:wrong_zone",
+  "clause": "Put that card into your graveyard and the rest into your hand."
+ },
+ {
+  "card": "Banish into Fable",
+  "bucket": "d_other",
+  "why": "no rule",
+  "handler": "Misparse:wrong_zone",
+  "clause": "When you cast this spell from your hand, copy it if you control an artifact, then copy it if you control an enchantment."
+ },
+ {
+  "card": "Silumgar's Scorn",
+  "bucket": "d_other",
+  "why": "no rule",
+  "handler": "Misparse:wrong_object",
+  "clause": "If you revealed a Dragon card or controlled a Dragon as you cast this spell, counter that spell instead."
+ },
+ {
+  "card": "Dark Tutor",
+  "bucket": "a3_changezone_return",
+  "why": "change-zone/return/put onto battlefield; last consumer targets Any",
+  "handler": "Misparse:wrong_zone",
+  "clause": "put it into your hand or graveyard"
+ },
+ {
+  "card": "Boros Fury-Shield",
+  "bucket": "d_cast_permission_or_cost",
+  "why": "selector false hit: no referent",
+  "handler": "Misparse:target_wrong",
+  "clause": "If {R} was spent to cast this spell, Boros Fury-Shield deals damage to that creature's controller equal to the creature's power."
+ },
+ {
+  "card": "Durnan of the Yawning Portal",
+  "bucket": "d_cast_or_play_referent",
+  "why": "cast/play permission on the referent (X1a adjacent, not a listed entry)",
+  "handler": "Misparse:wrong_object",
+  "clause": "For as long as that card remains exiled, you may cast it."
+ },
+ {
+  "card": "Skyclave Shade",
+  "bucket": "d_cast_or_play_referent",
+  "why": "cast/play permission on the referent (X1a adjacent, not a listed entry)",
+  "handler": "Misparse:wrong_zone",
+  "clause": "Landfall — Whenever a land you control enters, if this card is in your graveyard and it's your turn, you may cast it from your graveyard this turn."
+ },
+ {
+  "card": "Narset's Rebuke",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:wrong_object",
+  "clause": "If that creature would die this turn, exile it instead."
+ },
+ {
+  "card": "Venture Forth",
+  "bucket": "a2_dig_reveal_manifest_seek",
+  "why": "dig/reveal/choose-from producer; last consumer targets SelfRef",
+  "handler": "Misparse:missing_effect",
+  "clause": "Put that card onto the battlefield and the rest on the bottom of your library in a random order."
+ },
+ {
+  "card": "Llanowar Sentinel",
+  "bucket": "b_search_forward_any",
+  "why": "search producer; engine forward target Any (put_on_top.rs; 794 supported cards use SearchLibrary->ChangeZone Any)",
+  "handler": "Misparse:wrong_object",
+  "clause": "If you do, search your library for a card named Llanowar Sentinel, put that card onto the battlefield, then shuffle."
+ },
+ {
+  "card": "Adarkar Valkyrie",
+  "bucket": "b_bound_by_marker",
+  "why": "change-zone/return/put onto battlefield; last consumer targets ParentTarget (not proven right)",
+  "handler": "Misparse:target_wrong",
+  "clause": "{T}: When target creature other than this creature dies this turn, return that card to the battlefield under your control."
+ },
+ {
+  "card": "Victor Timely, Wily Tycoon",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:missing_effect",
+  "clause": "If that spell would be put into your graveyard, exile it instead."
+ },
+ {
+  "card": "Silver Scrutiny",
+  "bucket": "d_cast_permission_or_cost",
+  "why": "selector false hit: no referent",
+  "handler": "Misparse:missing_effect",
+  "clause": "You may cast this spell as though it had flash if X is 3 or less."
+ },
+ {
+  "card": "Slimy Aquarium",
+  "bucket": "a2_dig_reveal_manifest_seek",
+  "why": "dig/reveal/choose-from producer; last consumer targets TriggeringSource",
+  "handler": "Misparse:wrong_object",
+  "clause": "When you unlock this door, manifest dread, then put a +1/+1 counter on that creature."
+ },
+ {
+  "card": "Suplex",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:target_wrong",
+  "clause": "If that creature would die this turn, exile it instead."
+ },
+ {
+  "card": "Galea, Kindler of Hope",
+  "bucket": "d_other",
+  "why": "no rule",
+  "handler": "Misparse:missing_effect",
+  "clause": "When you cast an Equipment spell this way, it gains \"When this Equipment enters, attach it to target creature you control.\""
+ },
+ {
+  "card": "Syncopate",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:wrong_zone",
+  "clause": "If that spell is countered this way, exile it instead of putting it into its owner's graveyard."
+ },
+ {
+  "card": "Disciple of Deceit",
+  "bucket": "c_P3_or_N4",
+  "why": "referent-state condition / same-name qualifier",
+  "handler": "Misparse:wrong_object",
+  "clause": "If you do, search your library for a card with the same mana value as that card, reveal it,"
+ },
+ {
+  "card": "Weight Room",
+  "bucket": "a2_dig_reveal_manifest_seek",
+  "why": "dig/reveal/choose-from producer; last consumer targets TriggeringSource",
+  "handler": "Misparse:wrong_object",
+  "clause": "When you unlock this door, manifest dread, then put three +1/+1 counters on that creature."
+ },
+ {
+  "card": "Bouncer's Beatdown",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:target_wrong",
+  "clause": "If that creature or planeswalker would die this turn, exile it instead."
+ },
+ {
+  "card": "Master of Death",
+  "bucket": "c_R1_self_referent",
+  "why": "referent is the source itself",
+  "handler": "Misparse:wrong_object",
+  "clause": "At the beginning of your upkeep, if this card is in your graveyard, you may pay 1 life. If you do, return it to your hand."
+ },
+ {
+  "card": "Hades, Sorcerer of Eld",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:wrong_object",
+  "clause": "If a card or token would be put into your graveyard from anywhere, exile it instead."
+ },
+ {
+  "card": "Intuition",
+  "bucket": "b_bound_by_marker",
+  "why": "dig/reveal/choose-from producer; last consumer targets TrackedSet (not proven right)",
+  "handler": "Misparse:wrong_zone",
+  "clause": "Put that card into your hand and the rest into your graveyard."
+ },
+ {
+  "card": "Yamabushi's Storm",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:wrong_object",
+  "clause": "If a creature dealt damage this way would die this turn, exile it instead."
+ },
+ {
+  "card": "Mythos of Illuna",
+  "bucket": "d_cast_permission_or_cost",
+  "why": "selector false hit: no referent",
+  "handler": "Misparse:missing_effect",
+  "clause": "If {R}{G} was spent to cast this spell, instead create a token that's a copy of that permanent, except the token has \"When this token enters, if it's a creature, it fights up to one target creature you don't control.\""
+ },
+ {
+  "card": "Forerunner of the Legion",
+  "bucket": "b_search_forward_any",
+  "why": "search producer; engine forward target Any (put_on_top.rs; 794 supported cards use SearchLibrary->ChangeZone Any)",
+  "handler": "Misparse:wrong_object",
+  "clause": "When this creature enters, you may search your library for a Vampire card, reveal it, then shuffle and put that card on top."
+ },
+ {
+  "card": "Ojutai Exemplars",
+  "bucket": "c_R1_self_referent",
+  "why": "referent is the source itself",
+  "handler": "Misparse:wrong_object",
+  "clause": "Exile this creature, then return it to the battlefield tapped under its owner's control."
+ },
+ {
+  "card": "Moonlight Bargain",
+  "bucket": "b_bound_by_marker",
+  "why": "change-zone/return/put onto battlefield; last consumer targets TrackedSet (not proven right)",
+  "handler": "Misparse:wrong_object",
+  "clause": "For each card, put that card into your graveyard unless you pay 2 life."
+ },
+ {
+  "card": "Khaaaaaaaaaaaannn!",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:wrong_object",
+  "clause": "If that creature would die this turn, exile it instead."
+ },
+ {
+  "card": "Geistlight Snare",
+  "bucket": "d_cast_permission_or_cost",
+  "why": "selector false hit: no referent",
+  "handler": "Effect:unbound_subject",
+  "clause": "This spell costs {1} less to cast if you control a Spirit. It also costs {1} less to cast if you control an enchantment.\nCounter target spell unless its controller pays {3}."
+ },
+ {
+  "card": "Ravenous Slime",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:wrong_object",
+  "clause": "If a creature an opponent controls would die, instead exile it and put a number of +1/+1 counters equal to that creature's power on this creature."
+ },
+ {
+  "card": "Spirited Simulacrum",
+  "bucket": "b_bound_by_marker",
+  "why": "dig/reveal/choose-from producer; last consumer targets ParentTarget (not proven right)",
+  "handler": "Misparse:wrong_object",
+  "clause": "When this creature enters, seek a land card and put it onto the battlefield tapped."
+ },
+ {
+  "card": "The Blue Spirit",
+  "bucket": "d_cast_permission_or_cost",
+  "why": "selector false hit: no referent",
+  "handler": "Misparse:missing_effect",
+  "clause": "You may cast the first creature spell you cast each turn as though it had flash."
+ },
+ {
+  "card": "Pinchy McStingbutt",
+  "bucket": "d_other",
+  "why": "no consuming effect found in parse",
+  "handler": "Misparse:wrong_object",
+  "clause": "and reveal it."
+ },
+ {
+  "card": "Brittle Blast",
+  "bucket": "c_A1_A2",
+  "why": "perpetual",
+  "handler": "Misparse:wrong_object",
+  "clause": "Creatures and planeswalkers your opponents control perpetually gain \"If this permanent would die, exile it instead.\""
+ },
+ {
+  "card": "Divine Purge",
+  "bucket": "c_A1_A2",
+  "why": "perpetual",
+  "handler": "Effect:unbound_subject",
+  "clause": "They perpetually gain \"This spell costs {2} more to cast\" and \"~ enters the battlefield tapped.\" For as long as each of them remain exiled, its owner may play it"
+ },
+ {
+  "card": "Lake Silencio",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:wrong_object",
+  "clause": "If a creature dealt damage this way would die this turn, exile it instead."
+ },
+ {
+  "card": "Quantum Reduction",
+  "bucket": "d_cast_permission_or_cost",
+  "why": "selector false hit: no referent",
+  "handler": "Misparse:missing_effect",
+  "clause": "You may cast this spell as though it had flash if it's cast using teamwork."
+ },
+ {
+  "card": "Infernal Kirin",
+  "bucket": "c_R3",
+  "why": "referent-relative quantity",
+  "handler": "Misparse:missing_effect",
+  "clause": "Whenever you cast a Spirit or Arcane spell, target player reveals their hand and discards all cards with that spell's mana value."
+ },
+ {
+  "card": "Back-Alley Gardener",
+  "bucket": "b_bound_by_marker",
+  "why": "change-zone/return/put onto battlefield; last consumer targets ParentTarget (not proven right)",
+  "handler": "Misparse:wrong_object",
+  "clause": "then put it onto the battlefield tapped."
+ },
+ {
+  "card": "Combustion Technique",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:wrong_object",
+  "clause": "If that creature would die this turn, exile it instead."
+ },
+ {
+  "card": "Loam Larva",
+  "bucket": "b_search_forward_any",
+  "why": "search producer; engine forward target Any (put_on_top.rs; 794 supported cards use SearchLibrary->ChangeZone Any)",
+  "handler": "Misparse:wrong_object",
+  "clause": "When this creature enters, you may search your library for a basic land card, reveal it, then shuffle and put that card on top."
+ },
+ {
+  "card": "Forgotten Cellar",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:missing_effect",
+  "clause": "and if a card would be put into your graveyard from anywhere this turn, exile it instead."
+ },
+ {
+  "card": "Breaching Dragonstorm",
+  "bucket": "d_cast_permission_or_cost",
+  "why": "selector false hit: no referent",
+  "handler": "Misparse:wrong_object",
+  "clause": "You may cast it without paying its mana cost if that spell's mana value is 8 or less."
+ },
+ {
+  "card": "Whip of Erebos",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:wrong_object",
+  "clause": "If it would leave the battlefield, exile it instead of putting it anywhere else."
+ },
+ {
+  "card": "Mosswood Dreadknight",
+  "bucket": "d_cast_or_play_referent",
+  "why": "cast/play permission on the referent (X1a adjacent, not a listed entry)",
+  "handler": "Misparse:wrong_zone",
+  "clause": "When this creature dies, you may cast it from your graveyard as an Adventure until the end of your next turn."
+ },
+ {
+  "card": "The Parting of the Ways",
+  "bucket": "c_R3",
+  "why": "referent-relative quantity",
+  "handler": "Misparse:missing_effect",
+  "clause": "For each nonland card exiled this way, put a number of time counters on that card equal to its mana value."
+ },
+ {
+  "card": "Kaya, Ghost Assassin",
+  "bucket": "b_bound_by_marker",
+  "why": "change-zone/return/put onto battlefield; last consumer targets ParentTarget (not proven right)",
+  "handler": "Misparse:target_wrong",
+  "clause": "Return that card to the battlefield under its owner's control at the beginning of your next upkeep."
+ },
+ {
+  "card": "Knowledge Exploitation",
+  "bucket": "d_cast_or_play_referent",
+  "why": "cast/play permission on the referent (X1a adjacent, not a listed entry)",
+  "handler": "Misparse:wrong_zone",
+  "clause": "You may cast that card without paying its mana cost."
+ },
+ {
+  "card": "Kresh the Bloodbraided",
+  "bucket": "c_R3",
+  "why": "referent-relative quantity",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever another creature dies, you may put X +1/+1 counters on Kresh, where X is that creature's power."
+ },
+ {
+  "card": "Garruk the Slayer",
+  "bucket": "c_R3",
+  "why": "referent-relative quantity",
+  "handler": "Misparse:wrong_object",
+  "clause": "Put loyalty counters on Garruk the Slayer equal to that creature's toughness."
+ },
+ {
+  "card": "Spellshift",
+  "bucket": "d_cast_or_play_referent",
+  "why": "cast/play permission on the referent (X1a adjacent, not a listed entry)",
+  "handler": "Misparse:wrong_zone",
+  "clause": "That player may cast that card without paying its mana cost."
+ },
+ {
+  "card": "Scour the Scene",
+  "bucket": "c_A1_A2",
+  "why": "perpetual",
+  "handler": "Misparse:wrong_zone",
+  "clause": "Whenever you sacrifice an artifact, choose a creature card in your hand or a creature you control. It perpetually gets +1/+0."
+ },
+ {
+  "card": "Lorcan, Warlock Collector",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:wrong_object",
+  "clause": "If a Warlock you control would die, exile it instead."
+ },
+ {
+  "card": "Kumano, Master Yamabushi",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:wrong_object",
+  "clause": "If a creature dealt damage by Kumano this turn would die, exile it instead."
+ },
+ {
+  "card": "Vivien's Grizzly",
+  "bucket": "b_bound_by_marker",
+  "why": "change-zone/return/put onto battlefield; last consumer targets ParentTarget (not proven right)",
+  "handler": "Misparse:missing_effect",
+  "clause": "If you don't put the card into your hand, put it on the bottom of your library."
+ },
+ {
+  "card": "Hildibrand Manderville",
+  "bucket": "d_cast_or_play_referent",
+  "why": "cast/play permission on the referent (X1a adjacent, not a listed entry)",
+  "handler": "Misparse:wrong_zone",
+  "clause": "When Hildibrand Manderville dies, you may cast it from your graveyard as an Adventure until the end of your next turn."
+ },
+ {
+  "card": "Inspiring Easel",
+  "bucket": "c_A1_A2",
+  "why": "perpetual",
+  "handler": "Effect:unbound_subject",
+  "clause": "It perpetually incorporates {U}{R} and gains \"When you cast this spell, copy it. You may choose new targets for the copy.\""
+ },
+ {
+  "card": "Brutal Expulsion",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:target_wrong",
+  "clause": "If that creature or planeswalker would die this turn, exile it instead."
+ },
+ {
+  "card": "Bilbo, Thief in the Night",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:missing_effect",
+  "clause": "If an instant or sorcery spell cast this way would be put into your graveyard, exile it instead."
+ },
+ {
+  "card": "Reweave",
+  "bucket": "c_P3_or_N4",
+  "why": "referent-state condition / same-name qualifier",
+  "handler": "Misparse:wrong_object",
+  "clause": "If the player does, they reveal cards from the top of their library until they reveal a permanent card that shares a card type with the sacrificed permanent, put that card onto the battlefield"
+ },
+ {
+  "card": "Yawgmoth's Testament",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Effect:unbound_subject",
+  "clause": "Until end of turn, you may play face-up cards you own from exile.\nIf a card would be put into your graveyard or exile from anywhere this turn, put it on the bottom of your library instead."
+ },
+ {
+  "card": "Blightwing Bandit",
+  "bucket": "c_R1_self_referent",
+  "why": "referent is the source itself",
+  "handler": "Misparse:missing_effect",
+  "clause": "Whenever you cast your first spell during each opponent's turn, look at the top card of that player's library, then exile it face down."
+ },
+ {
+  "card": "Planeswalker's Mischief",
+  "bucket": "c_P3_or_N4",
+  "why": "referent-state condition / same-name qualifier",
+  "handler": "Misparse:wrong_object",
+  "clause": "If it's an instant or sorcery card, exile it."
+ },
+ {
+  "card": "Krenko's Buzzcrusher",
+  "bucket": "c_R4_or_R3",
+  "why": "search by the referent's controller / referent quantity",
+  "handler": "Misparse:missing_effect",
+  "clause": "For each land destroyed this way, its controller may search their library for a basic land card, put it onto the battlefield tapped, then shuffle."
+ },
+ {
+  "card": "Valiant Farewell",
+  "bucket": "c_A1_A2",
+  "why": "perpetual",
+  "handler": "Misparse:missing_effect",
+  "clause": "When that creature leaves the battlefield this turn, you get a boon with \"When you cast your next creature spell, it perpetually gets +2/+0.\""
+ },
+ {
+  "card": "Kheru Lich Lord",
+  "bucket": "a3_changezone_return",
+  "why": "change-zone/return/put onto battlefield; last consumer targets SelfRef",
+  "handler": "Misparse:wrong_object",
+  "clause": "Exile that card at the beginning of your next end step."
+ },
+ {
+  "card": "Loyal Tutor",
+  "bucket": "b_search_forward_any",
+  "why": "search producer; engine forward target Any (put_on_top.rs; 794 supported cards use SearchLibrary->ChangeZone Any)",
+  "handler": "Misparse:wrong_object",
+  "clause": "and put that card on top."
+ },
+ {
+  "card": "Unfinished Business",
+  "bucket": "a3_changezone_return",
+  "why": "change-zone/return/put onto battlefield; last consumer targets Or",
+  "handler": "Misparse:missing_effect",
+  "clause": "then return up to two target Aura and/or Equipment cards from your graveyard to the battlefield attached to that creature."
+ },
+ {
+  "card": "Lazav, Dimir Mastermind",
+  "bucket": "d_other",
+  "why": "no rule",
+  "handler": "Misparse:missing_effect",
+  "clause": "Whenever a creature card is put into an opponent's graveyard from anywhere, you may have Lazav become a copy of that card, except its name is Lazav, Dimir Mastermind, it's legendary in addition to its other types, and it has hexproof and this ability."
+ },
+ {
+  "card": "Arcane Heist",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:missing_effect",
+  "clause": "If that spell would be put into their graveyard, exile it instead."
+ },
+ {
+  "card": "Radagast of Rhosgobel",
+  "bucket": "d_cast_permission_or_cost",
+  "why": "selector false hit: no referent",
+  "handler": "Misparse:missing_effect",
+  "clause": "and can be cast as though it had flash."
+ },
+ {
+  "card": "Kumano's Blessing",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:wrong_object",
+  "clause": "If a creature dealt damage by enchanted creature this turn would die, exile it instead."
+ },
+ {
+  "card": "Gale's Redirection",
+  "bucket": "c_R3",
+  "why": "referent-relative quantity",
+  "handler": "Misparse:wrong_object",
+  "clause": "Exile target spell, then roll a d20 and add that spell's mana value."
+ },
+ {
+  "card": "Experimental Lab",
+  "bucket": "b_bound_by_marker",
+  "why": "change-zone/return/put onto battlefield; last consumer targets ParentTarget (not proven right)",
+  "handler": "Misparse:wrong_object",
+  "clause": "then put two +1/+1 counters and a trample counter on that creature."
+ },
+ {
+  "card": "Hero's Uncle",
+  "bucket": "b_search_forward_any",
+  "why": "search producer; engine forward target Any (put_on_top.rs; 794 supported cards use SearchLibrary->ChangeZone Any)",
+  "handler": "Misparse:target_wrong",
+  "clause": "When Hero's Uncle dies, you may search your library for a legendary team-up creature, reveal it, put it into your hand, then shuffle."
+ },
+ {
+  "card": "Torrent Sculptor",
+  "bucket": "c_R3",
+  "why": "referent-relative quantity",
+  "handler": "Misparse:wrong_object",
+  "clause": "Put a number of +1/+1 counters on this creature equal to half that card's mana value, rounded up."
+ },
+ {
+  "card": "Fa'adiyah Seer",
+  "bucket": "d_other",
+  "why": "no consuming effect found in parse",
+  "handler": "Misparse:wrong_object",
+  "clause": "and reveal it."
+ },
+ {
+  "card": "Draining Whelk",
+  "bucket": "c_R3",
+  "why": "referent-relative quantity",
+  "handler": "Misparse:wrong_object",
+  "clause": "Put X +1/+1 counters on this creature, where X is that spell's mana value."
+ },
+ {
+  "card": "Assembly Hall",
+  "bucket": "c_P3_or_N4",
+  "why": "referent-state condition / same-name qualifier",
+  "handler": "Misparse:wrong_object",
+  "clause": "Search your library for a card with the same name as that card, reveal it, put it into your hand, then shuffle."
+ },
+ {
+  "card": "Rohirrim Chargers",
+  "bucket": "d_other",
+  "why": "no consuming effect found in parse",
+  "handler": "Misparse:missing_effect",
+  "clause": "Whenever you exert a creature, reveal cards from the top of your library until you reveal an Equipment card. Put that card onto the battlefield attached to that creature, then put the rest on the bottom of your library in a random order."
+ },
+ {
+  "card": "Klaw, Master of Sound",
+  "bucket": "c_R1_self_referent",
+  "why": "referent is the source itself",
+  "handler": "Misparse:missing_effect",
+  "clause": "Whenever Klaw deals combat damage to a player, look at the top card of that player's library, then exile it face down."
+ },
+ {
+  "card": "First Responder",
+  "bucket": "c_R3",
+  "why": "referent-relative quantity",
+  "handler": "Misparse:wrong_object",
+  "clause": "then put a number of +1/+1 counters equal to that creature's power on this creature."
+ },
+ {
+  "card": "Balshan Beguiler",
+  "bucket": "b_bound_by_marker",
+  "why": "dig/reveal/choose-from producer; last consumer targets ParentTarget (not proven right)",
+  "handler": "Misparse:wrong_zone",
+  "clause": "You choose one of those cards and put it into their graveyard."
+ },
+ {
+  "card": "Pinecone Strike",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:target_wrong",
+  "clause": "If that creature would die this turn, exile it instead."
+ },
+ {
+  "card": "Necrotic Plague",
+  "bucket": "c_R1_self_referent",
+  "why": "referent is the source itself",
+  "handler": "Misparse:target_wrong",
+  "clause": "Return this card from its owner's graveyard to the battlefield attached to that creature."
+ },
+ {
+  "card": "Vizkopa Confessor",
+  "bucket": "b_bound_by_marker",
+  "why": "dig/reveal/choose-from producer; last consumer targets ParentTarget (not proven right)",
+  "handler": "Misparse:wrong_zone",
+  "clause": "You choose one of them and exile it."
+ },
+ {
+  "card": "Draconic Intervention",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:wrong_object",
+  "clause": "If a creature dealt damage this way would die this turn, exile it instead."
+ },
+ {
+  "card": "Planeswalkerificate",
+  "bucket": "d_cast_or_play_referent",
+  "why": "cast/play permission on the referent (X1a adjacent, not a listed entry)",
+  "handler": "Misparse:wrong_object",
+  "clause": "[−1]: Exile the top card of your library. You may play it this turn."
+ },
+ {
+  "card": "Underworld Cerberus",
+  "bucket": "c_R1_self_referent",
+  "why": "referent is the source itself",
+  "handler": "Misparse:wrong_zone",
+  "clause": "When this creature dies, exile it and each player returns all creature cards from their graveyard to their hand."
+ },
+ {
+  "card": "The Dawning Archaic",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:missing_effect",
+  "clause": "If that spell would be put into your graveyard, exile it instead."
+ },
+ {
+  "card": "Dina's Guidance",
+  "bucket": "b_search_forward_any",
+  "why": "search producer; engine forward target Any (put_on_top.rs; 794 supported cards use SearchLibrary->ChangeZone Any)",
+  "handler": "Misparse:wrong_zone",
+  "clause": "Search your library for a creature card, reveal it, put it into your hand or graveyard, then shuffle."
+ },
+ {
+  "card": "Bringer of the Black Dawn",
+  "bucket": "b_search_forward_any",
+  "why": "search producer; engine forward target Any (put_on_top.rs; 794 supported cards use SearchLibrary->ChangeZone Any)",
+  "handler": "Misparse:wrong_zone",
+  "clause": "At the beginning of your upkeep, you may pay 2 life. If you do, search your library for a card, then shuffle and put that card on top."
+ },
+ {
+  "card": "Giant Ladybug",
+  "bucket": "b_search_forward_any",
+  "why": "search producer; engine forward target Any (put_on_top.rs; 794 supported cards use SearchLibrary->ChangeZone Any)",
+  "handler": "Misparse:wrong_object",
+  "clause": "then shuffle and put that card on top."
+ },
+ {
+  "card": "Void Maw",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:wrong_object",
+  "clause": "If another creature would die, exile it instead."
+ },
+ {
+  "card": "Harmonious Emergence",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:missing_effect",
+  "clause": "If enchanted land would be destroyed, instead sacrifice this Aura and that land gains indestructible until end of turn."
+ },
+ {
+  "card": "Hamletback Goliath",
+  "bucket": "c_R3",
+  "why": "referent-relative quantity",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever another creature enters, you may put X +1/+1 counters on this creature, where X is that creature's power."
+ },
+ {
+  "card": "Verdant Crescendo",
+  "bucket": "b_search_forward_any",
+  "why": "search producer; engine forward target Any (put_on_top.rs; 794 supported cards use SearchLibrary->ChangeZone Any)",
+  "handler": "Misparse:wrong_zone",
+  "clause": "Search your library and graveyard for a card named Nissa, Nature's Artisan, reveal it, put it into your hand, then shuffle."
+ },
+ {
+  "card": "Edward Kenway",
+  "bucket": "c_R1_self_referent",
+  "why": "referent is the source itself",
+  "handler": "Misparse:missing_effect",
+  "clause": "Whenever a Vehicle you control deals combat damage to a player, look at the top card of that player's library, then exile it face down."
+ },
+ {
+  "card": "Ajani's Aid",
+  "bucket": "b_bound_by_marker",
+  "why": "search producer; last consumer targets TrackedSet (not proven right)",
+  "handler": "Misparse:wrong_object",
+  "clause": "When this enchantment enters, you may search your library and/or graveyard for a card named Ajani, Valiant Protector, reveal it, and put it into your hand."
+ },
+ {
+  "card": "Enduring Courage",
+  "bucket": "c_R1_self_referent",
+  "why": "referent is the source itself",
+  "handler": "Misparse:target_wrong",
+  "clause": "When Enduring Courage dies, if it was a creature, return it to the battlefield under its owner's control."
+ },
+ {
+  "card": "Scion of the Ur-Dragon",
+  "bucket": "b_bound_by_marker",
+  "why": "search producer; last consumer targets ParentTarget (not proven right)",
+  "handler": "Misparse:wrong_object",
+  "clause": "{2}: Search your library for a Dragon permanent card and put it into your graveyard."
+ },
+ {
+  "card": "North Wind Avatar",
+  "bucket": "d_other",
+  "why": "no rule",
+  "handler": "Misparse:wrong_zone",
+  "clause": "When this creature enters, if you cast it, you may put a card you own from outside the game into your hand."
+ },
+ {
+  "card": "Embermouth Sentinel",
+  "bucket": "b_search_forward_any",
+  "why": "search producer; engine forward target Any (put_on_top.rs; 794 supported cards use SearchLibrary->ChangeZone Any)",
+  "handler": "Misparse:missing_effect",
+  "clause": "When this creature enters, you may search your library for a basic land card, reveal it, then shuffle and put that card on top."
+ },
+ {
+  "card": "Cream of the Crop",
+  "bucket": "c_R3",
+  "why": "referent-relative quantity",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever a creature you control enters, you may look at the top X cards of your library, where X is that creature's power."
+ },
+ {
+  "card": "Compass Gnome",
+  "bucket": "b_search_forward_any",
+  "why": "search producer; engine forward target Any (put_on_top.rs; 794 supported cards use SearchLibrary->ChangeZone Any)",
+  "handler": "Misparse:wrong_object",
+  "clause": "and put that card on top."
+ },
+ {
+  "card": "Jecht, Reluctant Guardian",
+  "bucket": "c_R1_self_referent",
+  "why": "referent is the source itself",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever Jecht deals combat damage to a player, you may exile it, then return it to the battlefield transformed under its owner's control."
+ },
+ {
+  "card": "Shove Aside",
+  "bucket": "d_cast_permission_or_cost",
+  "why": "selector false hit: no referent",
+  "handler": "Misparse:missing_effect",
+  "clause": "If you aren't the starting player, you may cast Shove Aside as though it had flash."
+ },
+ {
+  "card": "Hypnox",
+  "bucket": "d_other",
+  "why": "no rule",
+  "handler": "Misparse:wrong_zone",
+  "clause": "When this creature enters, if you cast it from your hand, exile all cards from target opponent's hand."
+ },
+ {
+  "card": "Dryad Militant",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:wrong_object",
+  "clause": "If an instant or sorcery card would be put into a graveyard from anywhere, exile it instead."
+ },
+ {
+  "card": "Killer Instinct",
+  "bucket": "a3_changezone_return",
+  "why": "change-zone/return/put onto battlefield; last consumer targets SelfRef",
+  "handler": "Misparse:wrong_object",
+  "clause": "Sacrifice it at the beginning of the next end step."
+ },
+ {
+  "card": "Cherished Hatchling",
+  "bucket": "d_other",
+  "why": "no rule",
+  "handler": "Misparse:missing_effect",
+  "clause": "and whenever you cast a Dinosaur spell this turn, it gains \"When this creature enters, you may have it fight another target creature.\""
+ },
+ {
+  "card": "Brutalizer Exarch",
+  "bucket": "b_search_forward_any",
+  "why": "search producer; engine forward target Any (put_on_top.rs; 794 supported cards use SearchLibrary->ChangeZone Any)",
+  "handler": "Misparse:wrong_object",
+  "clause": "Search your library for a creature card, reveal it, then shuffle and put that card on top."
+ },
+ {
+  "card": "Lozhan, Dragons' Legacy",
+  "bucket": "c_R3",
+  "why": "referent-relative quantity",
+  "handler": "Misparse:target_wrong",
+  "clause": "Whenever you cast an Adventure or Dragon spell, Lozhan deals damage equal to that spell's mana value to any target that isn't a commander."
+ },
+ {
+  "card": "Kheru Spellsnatcher",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:wrong_zone",
+  "clause": "If that spell is countered this way, exile it instead of putting it into its owner's graveyard."
+ },
+ {
+  "card": "Chaos Wrap",
+  "bucket": "b_bound_by_marker",
+  "why": "dig/reveal/choose-from producer; last consumer targets ParentTarget (not proven right)",
+  "handler": "Misparse:missing_effect",
+  "clause": "Then they may look at the top card of their library and may wrap it."
+ },
+ {
+  "card": "Ob Nixilis's Cruelty",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:target_wrong",
+  "clause": "If that creature would die this turn, exile it instead."
+ },
+ {
+  "card": "Magmablood Archaic",
+  "bucket": "d_other",
+  "why": "no rule",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever you cast an instant or sorcery spell, creatures you control get +1/+0 until end of turn for each color of mana spent to cast that spell."
+ },
+ {
+  "card": "Serpentine Spike",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:target_wrong",
+  "clause": "If a creature dealt damage this way would die this turn, exile it instead."
+ },
+ {
+  "card": "Crackling Emergence",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:missing_effect",
+  "clause": "If enchanted land would be destroyed, instead sacrifice this Aura and that land gains indestructible until end of turn."
+ },
+ {
+  "card": "Breathstealer's Crypt",
+  "bucket": "d_other",
+  "why": "no consuming effect found in parse",
+  "handler": "Misparse:wrong_object",
+  "clause": "If a player would draw a card, instead they draw a card and reveal it."
+ },
+ {
+  "card": "Qasali Ambusher",
+  "bucket": "d_cast_permission_or_cost",
+  "why": "selector false hit: no referent",
+  "handler": "Misparse:missing_effect",
+  "clause": "If a creature is attacking you and you control a Forest and a Plains, you may cast this creature without paying its mana cost and as though it had flash."
+ },
+ {
+  "card": "Conduit of Ruin",
+  "bucket": "b_search_forward_any",
+  "why": "search producer; engine forward target Any (put_on_top.rs; 794 supported cards use SearchLibrary->ChangeZone Any)",
+  "handler": "Misparse:wrong_object",
+  "clause": "When you cast this spell, you may search your library for a colorless creature card with mana value 7 or greater, reveal it, then shuffle and put that card on top."
+ },
+ {
+  "card": "Slogurk, the Overslime",
+  "bucket": "c_R1_self_referent",
+  "why": "referent is the source itself",
+  "handler": "Misparse:wrong_object",
+  "clause": "Remove three +1/+1 counters from Slogurk: Return it to its owner's hand."
+ },
+ {
+  "card": "Reezug, the Bonecobbler",
+  "bucket": "d_cast_or_play_referent",
+  "why": "cast/play permission on the referent (X1a adjacent, not a listed entry)",
+  "handler": "Misparse:wrong_object",
+  "clause": "You may cast that card this turn."
+ },
+ {
+  "card": "Sunforger",
+  "bucket": "d_cast_or_play_referent",
+  "why": "cast/play permission on the referent (X1a adjacent, not a listed entry)",
+  "handler": "Misparse:wrong_zone",
+  "clause": "{R}{W}, Unattach this Equipment: Search your library for a red or white instant card with mana value 4 or less and cast that card without paying its mana cost."
+ },
+ {
+  "card": "Thought-String Analyst",
+  "bucket": "d_cast_or_play_referent",
+  "why": "cast/play permission on the referent (X1a adjacent, not a listed entry)",
+  "handler": "Misparse:missing_effect",
+  "clause": "You may look at and play that card for as long as it remains exiled, and mana of any type can be spent to cast that spell."
+ },
+ {
+  "card": "Flaming Fist Duskguard",
+  "bucket": "c_A1_A2",
+  "why": "perpetual",
+  "handler": "Misparse:missing_effect",
+  "clause": "When Flaming Fist Duskguard enters the battlefield, you get a boon with \"When you cast your next creature spell, it perpetually gets +1/+0.\""
+ },
+ {
+  "card": "Gallifrey Falls",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:wrong_object",
+  "clause": "If a creature dealt damage this way would die this turn, exile it instead."
+ },
+ {
+  "card": "Forerunner of the Coalition",
+  "bucket": "b_search_forward_any",
+  "why": "search producer; engine forward target Any (put_on_top.rs; 794 supported cards use SearchLibrary->ChangeZone Any)",
+  "handler": "Misparse:wrong_object",
+  "clause": "When this creature enters, you may search your library for a Pirate card, reveal it, then shuffle and put that card on top."
+ },
+ {
+  "card": "Flamekin Harbinger",
+  "bucket": "b_search_forward_any",
+  "why": "search producer; engine forward target Any (put_on_top.rs; 794 supported cards use SearchLibrary->ChangeZone Any)",
+  "handler": "Misparse:wrong_object",
+  "clause": "then shuffle and put that card on top."
+ },
+ {
+  "card": "Wind Zendikon",
+  "bucket": "b_bound_by_marker",
+  "why": "change-zone/return/put onto battlefield; last consumer targets ParentTarget (not proven right)",
+  "handler": "Misparse:missing_effect",
+  "clause": "When enchanted land dies, return that card to its owner's hand."
+ },
+ {
+  "card": "Fool's Demise",
+  "bucket": "c_R1_self_referent",
+  "why": "referent is the source itself",
+  "handler": "Misparse:target_wrong",
+  "clause": "When this Aura is put into a graveyard from the battlefield, return it to its owner's hand."
+ },
+ {
+  "card": "Zur the Enchanter",
+  "bucket": "b_search_forward_any",
+  "why": "search producer; engine forward target Any (put_on_top.rs; 794 supported cards use SearchLibrary->ChangeZone Any)",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever Zur attacks, you may search your library for an enchantment card with mana value 3 or less, put it onto the battlefield, then shuffle."
+ },
+ {
+  "card": "Diminished Returner",
+  "bucket": "c_A1_A2",
+  "why": "perpetual",
+  "handler": "Misparse:wrong_object",
+  "clause": "{B}{B}: Diminished Returner perpetually gets -1/-1, then return it to the battlefield."
+ },
+ {
+  "card": "Cruel Tutor",
+  "bucket": "b_search_forward_any",
+  "why": "search producer; engine forward target Any (put_on_top.rs; 794 supported cards use SearchLibrary->ChangeZone Any)",
+  "handler": "Misparse:wrong_object",
+  "clause": "Search your library for a card, then shuffle and put that card on top."
+ },
+ {
+  "card": "Elsha of the Infinite",
+  "bucket": "d_cast_permission_or_cost",
+  "why": "selector false hit: no referent",
+  "handler": "Misparse:missing_effect",
+  "clause": "If you cast a spell this way, you may cast it as though it had flash."
+ },
+ {
+  "card": "Reins of the Vinesteed",
+  "bucket": "c_R1_self_referent",
+  "why": "referent is the source itself",
+  "handler": "Misparse:wrong_object",
+  "clause": "When enchanted creature dies, you may return this card from your graveyard to the battlefield attached to a creature that shares a creature type with that creature."
+ },
+ {
+  "card": "Sindbad",
+  "bucket": "d_other",
+  "why": "no consuming effect found in parse",
+  "handler": "Misparse:wrong_object",
+  "clause": "{T}: Draw a card and reveal it."
+ },
+ {
+  "card": "Embodiment of Spring",
+  "bucket": "b_search_forward_any",
+  "why": "search producer; engine forward target Any (put_on_top.rs; 794 supported cards use SearchLibrary->ChangeZone Any)",
+  "handler": "Misparse:wrong_object",
+  "clause": "Search your library for a basic land card, put it onto the battlefield tapped, then shuffle."
+ },
+ {
+  "card": "Mawloc",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:target_wrong",
+  "clause": "If that creature would die this turn, exile it instead."
+ },
+ {
+  "card": "Ainok Guide",
+  "bucket": "b_search_forward_any",
+  "why": "search producer; engine forward target Any (put_on_top.rs; 794 supported cards use SearchLibrary->ChangeZone Any)",
+  "handler": "Misparse:wrong_object",
+  "clause": "Search your library for a basic land card, reveal it, then shuffle and put that card on top."
+ },
+ {
+  "card": "Magnanimous Magistrate",
+  "bucket": "a3_changezone_return",
+  "why": "change-zone/return/put onto battlefield; last consumer targets SelfRef",
+  "handler": "Misparse:wrong_object",
+  "clause": "If you do, return that card to the battlefield under its owner's control."
+ },
+ {
+  "card": "Conduit of Worlds",
+  "bucket": "d_cast_permission_or_cost",
+  "why": "selector false hit: no referent",
+  "handler": "Misparse:missing_effect",
+  "clause": "If you haven't cast a spell this turn, you may cast that card."
+ },
+ {
+  "card": "Underworld Fires",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:wrong_object",
+  "clause": "If a permanent dealt damage this way would die this turn, exile it instead."
+ },
+ {
+  "card": "Acquire",
+  "bucket": "b_search_forward_any",
+  "why": "search producer; engine forward target Any (put_on_top.rs; 794 supported cards use SearchLibrary->ChangeZone Any)",
+  "handler": "Misparse:wrong_object",
+  "clause": "Search target opponent's library for an artifact card and put that card onto the battlefield under your control."
+ },
+ {
+  "card": "Ketria",
+  "bucket": "b_bound_by_marker",
+  "why": "change-zone/return/put onto battlefield; last consumer targets ParentTarget (not proven right)",
+  "handler": "Misparse:missing_effect",
+  "clause": "Put that card onto the battlefield or into your hand."
+ },
+ {
+  "card": "Vincent Valentine",
+  "bucket": "c_R3",
+  "why": "referent-relative quantity",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever a creature an opponent controls dies, put a number of +1/+1 counters on Vincent Valentine equal to that creature's power."
+ },
+ {
+  "card": "Feed the Flames",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:wrong_object",
+  "clause": "If that creature would die this turn, exile it instead."
+ },
+ {
+  "card": "Soul Ransom",
+  "bucket": "d_other",
+  "why": "no rule",
+  "handler": "Misparse:missing_effect",
+  "clause": "Discard two cards: This Aura's controller sacrifices it, then draws two cards."
+ },
+ {
+  "card": "Nine-Ringed Bo",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:wrong_object",
+  "clause": "If that creature would die this turn, exile it instead."
+ },
+ {
+  "card": "Vivien on the Hunt",
+  "bucket": "c_R4_or_R3",
+  "why": "search by the referent's controller / referent quantity",
+  "handler": "Misparse:wrong_object",
+  "clause": "If you do, search your library for a creature card with mana value equal to 1 plus the sacrificed creature's mana value, put it onto the battlefield, then shuffle."
+ },
+ {
+  "card": "Kumano's Pupils",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:wrong_object",
+  "clause": "If a creature dealt damage by this creature this turn would die, exile it instead."
+ },
+ {
+  "card": "Angelic Renewal",
+  "bucket": "a3_changezone_return",
+  "why": "change-zone/return/put onto battlefield; last consumer targets SelfRef",
+  "handler": "Misparse:wrong_object",
+  "clause": "If you do, return that card to the battlefield."
+ },
+ {
+  "card": "Frostwielder",
+  "bucket": "c_X1a_X1b",
+  "why": "replacement rider on referent (event referent)",
+  "handler": "Misparse:wrong_object",
+  "clause": "If a creature dealt damage by this creature this turn would die, exile it instead."
+ },
+ {
+  "card": "Cragganwick Cremator",
+  "bucket": "c_R3",
+  "why": "referent-relative quantity",
+  "handler": "Misparse:target_wrong",
+  "clause": "If you discard a creature card this way, this creature deals damage equal to that card's power to target player or planeswalker."
+ },
+ {
+  "card": "Homura, Human Ascendant",
+  "bucket": "c_R1_self_referent",
+  "why": "referent is the source itself",
+  "handler": "Misparse:missing_effect",
+  "clause": "When Homura dies, return it to the battlefield flipped."
+ },
+ {
+  "card": "Extirpate",
+  "bucket": "c_P3_or_N4",
+  "why": "referent-state condition / same-name qualifier",
+  "handler": "Misparse:target_wrong",
+  "clause": "Search its owner's graveyard, hand, and library for all cards with the same name as that card and exile them."
+ },
+ {
+  "card": "Lullmage's Domination",
+  "bucket": "d_cast_permission_or_cost",
+  "why": "selector false hit: no referent",
+  "handler": "Effect:unbound_subject",
+  "clause": "This spell costs {3} less to cast if it targets a creature whose controller has eight or more cards in their graveyard.\nGain control of target creature with mana value X."
+ },
+ {
+  "card": "Nashi, Moon's Legacy",
+  "bucket": "d_other",
+  "why": "no rule",
+  "handler": "Misparse:target_wrong",
+  "clause": "Whenever Nashi attacks, exile up to one target legendary or Rat card from your graveyard and copy it."
+ }
+]

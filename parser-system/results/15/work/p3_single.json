@@ -1,0 +1,402 @@
+[
+ {
+  "card": "Snarlfang Vermin",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if that creature is still on the battlefield, suspect that creature. It perpetually gains this ability"
+ },
+ {
+  "card": "Rashmi, Eternities Crafter",
+  "handler": "Misparse:condition_wrong",
+  "clause": "You may cast it without paying its mana cost if it's a spell with lesser mana value."
+ },
+ {
+  "card": "Chief Montgomery Scott",
+  "handler": "Effect:unparsed_condition",
+  "clause": "It enters with X additional +1/+1 counters on it if it's a creature and X additional charge counters on it if it's a Spacecraft, where X is the number of differently named lands you control"
+ },
+ {
+  "card": "The Zassacre Zirl",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if you cast them, destroy target commander an opponent controls. If its owner has two or more commanders, that card stops being a commander"
+ },
+ {
+  "card": "Mighty Servant of Leuk-o",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if it was crewed by exactly two creatures, it gains \"Whenever ~ deals combat damage to a player, draw two cards\" until end of turn"
+ },
+ {
+  "card": "Prismari Apprentice",
+  "handler": "Swallow:Condition_If",
+  "clause": "Magecraft — Whenever you cast or copy an instant or sorcery spell, this creature can't be blocked this turn. If that spell has mana value "
+ },
+ {
+  "card": "Tezzeret, Cruel Captain",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If it's an artifact creature, put a +1/+1 counter on it."
+ },
+ {
+  "card": "Joint Assault",
+  "handler": "Swallow:Condition_If",
+  "clause": "Target creature gets +2/+2 until end of turn. If it's paired with a creature, that creature also gets +2/+2 until end of turn."
+ },
+ {
+  "card": "Tetsuo, Imperial Champion",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if it's equipped"
+ },
+ {
+  "card": "Flesh Duplicate",
+  "handler": "Misparse:condition_wrong",
+  "clause": "You may have this creature enter as a copy of any creature on the battlefield, except it has vanishing 3 if that creature doesn't have vanishing."
+ },
+ {
+  "card": "Tamiyo, Seasoned Scholar",
+  "handler": "Swallow:Condition_If",
+  "clause": "[−3]: Return target instant or sorcery card from your graveyard to your hand. If it's a green card, add one mana of any color."
+ },
+ {
+  "card": "Merciful Mandate",
+  "handler": "Swallow:Condition_If",
+  "clause": "Untap all creatures you control. If it's a combat phase, you may end the combat phase. (Remove all attackers and blockers from combat. Exile"
+ },
+ {
+  "card": "Chic",
+  "handler": "Swallow:Condition_If",
+  "clause": "Put a +1/+1 counter on target creature. It gains hexproof until end of turn. If it's sophisticated, draw a card. (A creature is sophisticate"
+ },
+ {
+  "card": "Reject Imperfection",
+  "handler": "Swallow:Condition_If",
+  "clause": "Counter target spell. If that spell's mana value was 3 or less, proliferate. (Choose any number of permanents and/or players, then give each"
+ },
+ {
+  "card": "Goblin Savant",
+  "handler": "Swallow:Condition_If",
+  "clause": "{T}: Exile the top card of your library. If that card is a Goblin or an artifact card, you may play it this turn."
+ },
+ {
+  "card": "Semblance Scanner",
+  "handler": "Misparse:condition_wrong",
+  "clause": "Whenever Semblance Scanner or equipped creature deals combat damage to a player, if it's not a token, conjure a duplicate of it into your hand."
+ },
+ {
+  "card": "Ink-Treader Nephilim",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if that spell targets only ~, copy the spell for each other creature that spell could target. Each copy targets a different one of those creatures"
+ },
+ {
+  "card": "Semester's End",
+  "handler": "Effect:unparsed_condition",
+  "clause": "Each of them enters with an additional +1/+1 counter on it if it's a creature and an additional loyalty counter on it"
+ },
+ {
+  "card": "Vohar, Vodalian Desecrator",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If that spell would be put into your graveyard, exile it instead."
+ },
+ {
+  "card": "Codespell Cleric",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if it was the second spell you cast this turn, put a +1/+1 counter on target creature"
+ },
+ {
+  "card": "Fisher's Talent",
+  "handler": "Misparse:condition_wrong",
+  "clause": "You may reveal it if it's a land card."
+ },
+ {
+  "card": "Summoner's Sending",
+  "handler": "Misparse:condition_wrong",
+  "clause": "Put a +1/+1 counter on it if the exiled card's mana value is 4 or greater."
+ },
+ {
+  "card": "Denied!",
+  "handler": "Swallow:Condition_If",
+  "clause": "Choose a card name, then target spell's controller reveals their hand. If a card with the chosen name is revealed this way, counter that spe"
+ },
+ {
+  "card": "Yennett, Cryptic Sovereign",
+  "handler": "Misparse:condition_wrong",
+  "clause": "You may cast it without paying its mana cost if its mana value is odd."
+ },
+ {
+  "card": "Cursed Scroll",
+  "handler": "Swallow:Condition_If",
+  "clause": "{3}, {T}: Choose a card name, then reveal a card at random from your hand. If that card has the chosen name, this artifact deals 2 damage to"
+ },
+ {
+  "card": "Jace, Telepath Unbound",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If that spell would be put into your graveyard, exile it instead."
+ },
+ {
+  "card": "Jason Bright, Glowing Prophet",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if its power was different from its base power, draw a card"
+ },
+ {
+  "card": "Very Cryptic Command",
+  "handler": "Swallow:Condition_If",
+  "clause": "• Draw a card. If that card's art is by Wayne England, you may reveal it and draw another card."
+ },
+ {
+  "card": "Krond the Dawn-Clad",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if it's enchanted, exile target permanent"
+ },
+ {
+  "card": "Necropotence Avatar",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if it's not the first turn of the game, put a death counter on ~. You draw X cards and you lose X life, where X is the number of death counters on ~"
+ },
+ {
+  "card": "The Flood of Mars",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If it's a creature, it becomes a copy of this creature."
+ },
+ {
+  "card": "Jenson Carthalion, Druid Exile",
+  "handler": "Swallow:Condition_If",
+  "clause": "Whenever you cast a multicolored spell, scry 1. If that spell was all colors, create a 4/4 white Angel creature token with flying and vigila"
+ },
+ {
+  "card": "Zimone's Homework",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if your life total is on the lazy caterer's sequence, create a Food token. If it's a Fibonacci number, create a 0/0 green and blue Fractal creature token, then put a +1/+1 counter on each Fractal you control. If it's a square number, put three +1/+1 counters on each creature you control whose power and toughness are equal"
+ },
+ {
+  "card": "Well Done",
+  "handler": "Swallow:Condition_If",
+  "clause": "Well Done deals 5 damage to target creature. If that creature is rare or mythic rare, Well Done deals 3 damage to that creature's controller"
+ },
+ {
+  "card": "Sigil Captain",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if that creature is 1/1, put two +1/+1 counters on it"
+ },
+ {
+  "card": "Ouphe Vandals",
+  "handler": "Swallow:Condition_If",
+  "clause": "{G}, Sacrifice this creature: Counter target activated ability from an artifact source and destroy that artifact if it's on the battlefield."
+ },
+ {
+  "card": "Herald of Ilharg",
+  "handler": "Swallow:Condition_If",
+  "clause": "Trample\nWhenever you cast a creature spell, put two +1/+1 counters on this creature. If that spell has mana value 5 or greater, this creatur"
+ },
+ {
+  "card": "Firkraag, Cunning Instigator",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if that creature had to attack this combat, you put a +1/+1 counter on ~ and you draw a card"
+ },
+ {
+  "card": "Emperor Apatzec Intli IV",
+  "handler": "Misparse:condition_wrong",
+  "clause": "Whenever another creature enters under your control, that creature perpetually gains haste if its power is 4 or greater."
+ },
+ {
+  "card": "Frost Augur",
+  "handler": "Swallow:Condition_If",
+  "clause": "{S}, {T}: Look at the top card of your library. If it's a snow card, you may reveal it and put it into your hand. ({S} can be paid with one "
+ },
+ {
+  "card": "Toph, Hardheaded Teacher",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If that spell is a Lesson, put an additional +1/+1 counter on that land."
+ },
+ {
+  "card": "Sins of the Past",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If that spell would be put into your graveyard, exile it instead."
+ },
+ {
+  "card": "Rideable Mantis",
+  "handler": "Effect:unparsed_condition",
+  "clause": "gain flying until end of turn if it was saddled by a blue creature"
+ },
+ {
+  "card": "Nalfeshnee",
+  "handler": "Swallow:Condition_If",
+  "clause": "Flying\nWhenever you cast a spell from exile, copy it. You may choose new targets for the copy. If it's a permanent spell, the copy gains has"
+ },
+ {
+  "card": "Fyndhorn Druid",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if it was blocked this turn, you gain 4 life"
+ },
+ {
+  "card": "Magus of the Scroll",
+  "handler": "Swallow:Condition_If",
+  "clause": "{3}, {T}: Choose a card name, then reveal a card at random from your hand. If that card has the chosen name, this creature deals 2 damage to"
+ },
+ {
+  "card": "Nivix, Aerie of the Firemind",
+  "handler": "Swallow:Condition_If",
+  "clause": "{2}{U}{R}, {T}: Exile the top card of your library. Until your next turn, you may cast it if it's an instant or sorcery spell."
+ },
+ {
+  "card": "Malfegor Avatar",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if it was unearthed, it gets +3/+0"
+ },
+ {
+  "card": "Curator's Ward",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if it was historic, draw two cards"
+ },
+ {
+  "card": "Fetching Garden",
+  "handler": "Swallow:Condition_If",
+  "clause": "({T}: Add {G} or {W}.)\nFetching Garden enters the battlefield tapped if it was played from your hand."
+ },
+ {
+  "card": "Jhoira's Timebug",
+  "handler": "Swallow:Condition_If",
+  "clause": "{T}: Choose target permanent you control or suspended card you own. If that permanent or card has a time counter on it, you may remove a tim"
+ },
+ {
+  "card": "Great Train Heist",
+  "handler": "Swallow:Condition_If",
+  "clause": "+ {2}{R} — Untap all creatures you control. If it's your combat phase, there is an additional combat phase after this phase."
+ },
+ {
+  "card": "Grave Scrabbler",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if its madness cost was paid, you may return target creature card from a graveyard to its owner's hand"
+ },
+ {
+  "card": "Carnivorous Canopy",
+  "handler": "Swallow:Condition_If",
+  "clause": "Destroy target artifact, enchantment, or creature with flying. If that permanent's mana value was 3 or less, proliferate. (Choose any number"
+ },
+ {
+  "card": "Corpse Appraiser",
+  "handler": "Swallow:Condition_If",
+  "clause": "When this creature enters, exile up to one target creature card from a graveyard. If a card is put into exile this way, look at the top thre"
+ },
+ {
+  "card": "Barrin's Unmaking",
+  "handler": "Swallow:Condition_If",
+  "clause": "Return target permanent to its owner's hand if that permanent shares a color with the most common color among all permanents or a color tied"
+ },
+ {
+  "card": "Sokenzan",
+  "handler": "Swallow:Condition_If",
+  "clause": "Whenever chaos ensues, untap all creatures that attacked this turn. If it's a main phase, there is an additional combat phase after this pha"
+ },
+ {
+  "card": "Tainted Monkey",
+  "handler": "Swallow:Condition_If",
+  "clause": "{T}: Choose a word. Target player mills a card. If a card with the chosen word in its text box was milled this way, they lose 3 life."
+ },
+ {
+  "card": "Quintorius, Loremaster",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If that spell would be put into a graveyard, put it on the bottom of its owner's library instead."
+ },
+ {
+  "card": "Savage Swipe",
+  "handler": "Misparse:condition_wrong",
+  "clause": "Target creature you control gets +2/+2 until end of turn if its power is 2."
+ },
+ {
+  "card": "Marcus, Mutant Mayor",
+  "handler": "Effect:unparsed_condition",
+  "clause": "draw a card if that creature has a +1/+1 counter on it"
+ },
+ {
+  "card": "Howlpack Piper",
+  "handler": "Swallow:Condition_If",
+  "clause": "{1}{G}, {T}: You may put a creature card from your hand onto the battlefield. If it's a Wolf or Werewolf, untap this creature. Activate only"
+ },
+ {
+  "card": "Awaken the Sleeper",
+  "handler": "Swallow:Condition_If",
+  "clause": "Gain control of target creature until end of turn. Untap that creature. It gains haste until end of turn. If it's equipped, you may destroy "
+ },
+ {
+  "card": "Decorated Knight",
+  "handler": "Effect:unparsed_condition",
+  "clause": "draw a card from your original deck if it's outside the game"
+ },
+ {
+  "card": "Vindictive Triumph",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If that permanent's mana value was 3 or less, return it to the battlefield tapped under your control."
+ },
+ {
+  "card": "Success!",
+  "handler": "Swallow:Condition_If",
+  "clause": "Target creature gets +2/+2 until end of turn. If it's a host or has augment, it gains lifelink until end of turn."
+ },
+ {
+  "card": "Botanical Brawler",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if it's the first time +1/+1 counters have been put on that permanent this turn, put a +1/+1 counter on ~"
+ },
+ {
+  "card": "Sound the Trumpets",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If that spell's mana value was 2 or less, recruit."
+ },
+ {
+  "card": "Transmute Artifact",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If that card's mana value is less than or equal to the sacrificed artifact's mana value, put it onto the battlefield."
+ },
+ {
+  "card": "Warchanter Skald",
+  "handler": "Effect:unparsed_condition",
+  "clause": "if it's enchanted or equipped, create a 2/1 red Dwarf Berserker creature token"
+ },
+ {
+  "card": "Diviner's Lockbox",
+  "handler": "Swallow:Condition_If",
+  "clause": "{1}, {T}: Choose a card name, then reveal the top card of your library. If that card has the chosen name, sacrifice this artifact and draw t"
+ },
+ {
+  "card": "Showstopping Surprise",
+  "handler": "Effect:unparsed_condition",
+  "clause": "Turn it face up if it's face down"
+ },
+ {
+  "card": "Enshrouding Mist",
+  "handler": "Swallow:Condition_If",
+  "clause": "Target creature gets +1/+1 until end of turn. Prevent all damage that would be dealt to it this turn. If it's renowned, untap it."
+ },
+ {
+  "card": "Mise",
+  "handler": "Swallow:Condition_If",
+  "clause": "Choose a nonland card name, then reveal the top card of your library. If that card has the chosen name, you draw three cards."
+ },
+ {
+  "card": "Antique Collector",
+  "handler": "Effect:unparsed_condition",
+  "clause": "creatures you control perpetually gain \"When ~ dies, you may shuffle it into its owner's library if it's in your graveyard. If you do, investigate.\""
+ },
+ {
+  "card": "Petra Sphinx",
+  "handler": "Swallow:Condition_If",
+  "clause": "{T}: Target player chooses a card name, then reveals the top card of their library. If that card has the chosen name, that player puts it in"
+ },
+ {
+  "card": "Storm Elemental",
+  "handler": "Swallow:Condition_If",
+  "clause": "{U}, Exile the top card of your library: If the exiled card is a snow land, this creature gets +1/+1 until end of turn."
+ },
+ {
+  "card": "Wrexial, the Risen Deep",
+  "handler": "Misparse:condition_wrong",
+  "clause": "If that spell would be put into a graveyard, exile it instead."
+ },
+ {
+  "card": "Scion of Draco",
+  "handler": "Swallow:Condition_If",
+  "clause": "Each creature you control has vigilance if it's white, hexproof if it's blue, lifelink if it's black, first strike if it's red, and trample "
+ },
+ {
+  "card": "Really Epic Punch",
+  "handler": "Swallow:Condition_If",
+  "clause": "Target creature you control gets +2/+2 if it's a host or has augment. Then it fights target creature you don't control."
+ }
+]

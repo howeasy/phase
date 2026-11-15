@@ -1,0 +1,1307 @@
+[
+ {
+  "card": "Toluz, Clever Conductor",
+  "bucket": "c_R2_continuation_or_C5_verb_frame",
+  "why": "tracked-set / revealed-cards continuation",
+  "handler": "Misparse:wrong_object",
+  "clause": "When Toluz dies, put the cards exiled with it into their owner's hand.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Deglamer",
+  "bucket": "a5_owner_actor_effect",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "Its owner shuffles it into their library.",
+  "consumer": "K7_shuffle_or_pay_by_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Carrion Locust",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_player",
+  "clause": "If it was a creature card, that player loses 1 life.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Putrefying Rotboar",
+  "bucket": "c_A1_A2_alchemy",
+  "why": "perpetual",
+  "handler": "Misparse:wrong_player",
+  "clause": "Whenever a Boar you control attacks, each nonland card in defending player's hand perpetually gains \"When you cast this spell, you lose 1 life.\"",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "The Dalek Emperor",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_player",
+  "clause": "At the beginning of combat on your turn, each opponent faces a villainous choice — That player sacrifices a creature of their choice, or you create a 3/3 black Dalek artifact creature token with menace.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Devastating Mastery",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "If the {2}{W}{W} cost was paid, an opponent chooses up to two nonland permanents they control and returns them to their owner's hand.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Hakka, Whispering Raven",
+  "bucket": "b_projection_present",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever Hakka deals combat damage to a player, return it to its owner's hand, then scry 2.",
+  "consumer": "",
+  "effect_check": "owner_default_move"
+ },
+ {
+  "card": "Sealed Fate",
+  "bucket": "a1_possessed_zone_binding",
+  "why": "possessed-zone clause; card-level evidence is unreliable, all kept as gaps",
+  "handler": "Misparse:wrong_object",
+  "clause": "and put the rest back on top of that player's library in any order.",
+  "consumer": "K2_zone_scan_or_top_card",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Magebane Lizard",
+  "bucket": "b_projection_present",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Whenever a player casts a noncreature spell, this creature deals damage to that player equal to the number of noncreature spells they've cast this turn.",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Gomazoa",
+  "bucket": "a5_owner_actor_effect",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "{T}: Put this creature and each creature it's blocking on top of their owners' libraries, then those players shuffle.",
+  "consumer": "K7_shuffle_or_pay_by_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Indoraptor, the Perfect Hybrid",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_player",
+  "clause": "Indoraptor deals damage equal to its power to that player unless they sacrifice a nontoken creature of their choice.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Increasing Confusion",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_object",
+  "clause": "If this spell was cast from a graveyard, that player mills twice that many cards instead.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Captivating Glance",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Otherwise, that player gains control of enchanted creature.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "no_verb_rule"
+ },
+ {
+  "card": "Unravel the Aether",
+  "bucket": "a5_owner_actor_effect",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "Its owner shuffles it into their library.",
+  "consumer": "K7_shuffle_or_pay_by_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Aethermage's Touch",
+  "bucket": "b_projection_present",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "It gains \"At the beginning of your end step, return this creature to its owner's hand.\"",
+  "consumer": "",
+  "effect_check": "owner_default_move"
+ },
+ {
+  "card": "Ensnared by the Mara",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "or that player exiles the top four cards of their library",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "no_verb_rule"
+ },
+ {
+  "card": "Caldera Breaker",
+  "bucket": "c_R2_continuation_or_C5_verb_frame",
+  "why": "tracked-set / revealed-cards continuation",
+  "handler": "Misparse:wrong_player",
+  "clause": "When Caldera Breaker dies, put all cards exiled with it onto the battlefield under their owner's control.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Will of the Abzan",
+  "bucket": "a2_controller_of_referent",
+  "why": "no controller marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Any number of target opponents each sacrifice a creature with the greatest power among creatures that player controls and lose 3 life.",
+  "consumer": "K3_quantity_in_possessed_zone",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Darksteel Colossus",
+  "bucket": "a5_owner_actor_effect",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "If Darksteel Colossus would be put into a graveyard from anywhere, reveal Darksteel Colossus and shuffle it into its owner's library instead.",
+  "consumer": "K7_shuffle_or_pay_by_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Vial Smasher the Fierce",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "controller marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Vial Smasher deals damage equal to that spell's mana value to that player or a planeswalker that player controls.",
+  "consumer": "K8_damage_to_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Klaw, Sonic Subjugator",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "no player marker",
+  "handler": "Misparse:wrong_zone",
+  "clause": "That player discards that card.",
+  "consumer": "K1_discard_after_reveal_choose",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Aether Burst",
+  "bucket": "b_projection_present",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_zone",
+  "clause": "Return up to X target creatures to their owners' hands,",
+  "consumer": "",
+  "effect_check": "owner_default_move"
+ },
+ {
+  "card": "Pollen Lullaby",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_player",
+  "clause": "If you win, creatures that player controls don't untap during the player's next untap step.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Mana Breach",
+  "bucket": "b_projection_present",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Whenever a player casts a spell, that player returns a land they control to its owner's hand.",
+  "consumer": "",
+  "effect_check": "owner_default_move"
+ },
+ {
+  "card": "Citadel of Pain",
+  "bucket": "b_projection_present",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "At the beginning of each player's end step, this enchantment deals X damage to that player, where X is the number of untapped lands they control.",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Ley Line",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "no player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "At the beginning of each player's upkeep, that player may put a +1/+1 counter on target creature of their choice.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Hit",
+  "bucket": "b_projection_present",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Hit deals damage to that player equal to that permanent's mana value.",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Gravegouger",
+  "bucket": "c_R2_continuation_or_C5_verb_frame",
+  "why": "tracked-set / revealed-cards continuation",
+  "handler": "Misparse:wrong_zone",
+  "clause": "When this creature leaves the battlefield, return the exiled cards to their owner's graveyard.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Jovial Evil",
+  "bucket": "b_projection_present",
+  "why": "controller marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Jovial Evil deals X damage to target opponent, where X is twice the number of white creatures that player controls.",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Gilraen, Dúnedain Protector",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_zone",
+  "clause": "If you don't, at the beginning of the next end step, return that card to the battlefield under its owner's control with a vigilance counter and a lifelink counter on it.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Syncopate",
+  "bucket": "b_projection_present",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_zone",
+  "clause": "If that spell is countered this way, exile it instead of putting it into its owner's graveyard.",
+  "consumer": "",
+  "effect_check": "owner_default_move"
+ },
+ {
+  "card": "Acererak the Archlich",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_player",
+  "clause": "Whenever Acererak attacks, for each opponent, you create a 2/2 black Zombie creature token unless that player sacrifices a creature of their choice.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Curse of Bloodletting",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "no player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "If a source would deal damage to enchanted player, it deals double that damage to that player instead.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Traveling Plague",
+  "bucket": "b_projection_present",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "When enchanted creature leaves the battlefield, that creature's controller returns this Aura from its owner's graveyard to the battlefield.",
+  "consumer": "",
+  "effect_check": "owner_default_move"
+ },
+ {
+  "card": "Not Dead After All",
+  "bucket": "b_projection_present",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Until end of turn, target creature you control gains \"When this creature dies, return it to the battlefield tapped under its owner's control, then create a Wicked Role token attached to it.\"",
+  "consumer": "",
+  "effect_check": "owner_default_move"
+ },
+ {
+  "card": "The Moonbase",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_zone",
+  "clause": "Whenever chaos ensues, for each opponent, choose up to one target creature card in that player's graveyard.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Bala Ged Thief",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "no player marker",
+  "handler": "Misparse:wrong_zone",
+  "clause": "That player discards that card.",
+  "consumer": "K1_discard_after_reveal_choose",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Aether Tradewinds",
+  "bucket": "b_projection_present",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Return target permanent you control and target permanent you don't control to their owners' hands.",
+  "consumer": "",
+  "effect_check": "owner_default_move"
+ },
+ {
+  "card": "Mire's Toll",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "no player marker",
+  "handler": "Misparse:wrong_zone",
+  "clause": "That player discards that card.",
+  "consumer": "K1_discard_after_reveal_choose",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Kraven the Hunter",
+  "bucket": "b_projection_present",
+  "why": "controller marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Whenever a creature an opponent controls with the greatest power among creatures that player controls dies, draw a card and put a +1/+1 counter on Kraven the Hunter.",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Starscream, Seeker Leader",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_player",
+  "clause": "Whenever Starscream deals combat damage to a player, if there is no monarch, that player becomes the monarch.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Telemin Performance",
+  "bucket": "c_R2_continuation_or_C5_verb_frame",
+  "why": "tracked-set / revealed-cards continuation",
+  "handler": "Misparse:wrong_object",
+  "clause": "That player puts all noncreature cards revealed this way into their graveyard, then you put the creature card onto the battlefield under your control.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Bonus Round",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "no player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Until end of turn, whenever a player casts an instant or sorcery spell, that player copies it and may choose new targets for the copy.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "The Black Gate",
+  "bucket": "a2_controller_of_referent",
+  "why": "no controller marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Target creature can't be blocked by creatures that player controls this turn.",
+  "consumer": "K5_controller_of_referent",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Ojutai Exemplars",
+  "bucket": "b_projection_present",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "Exile this creature, then return it to the battlefield tapped under its owner's control.",
+  "consumer": "",
+  "effect_check": "owner_default_move"
+ },
+ {
+  "card": "The Mouth of Sauron",
+  "bucket": "a1_possessed_zone_binding",
+  "why": "possessed-zone clause; card-level evidence is unreliable, all kept as gaps",
+  "handler": "Misparse:wrong_player",
+  "clause": "Then amass Orcs X, where X is the number of instant and sorcery cards in that player's graveyard.",
+  "consumer": "K3_quantity_in_possessed_zone",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Forbidden Ritual",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_player",
+  "clause": "If you do, target opponent loses 2 life unless that player sacrifices a permanent of their choice or discards a card.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Thieving Sprite",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "no player marker",
+  "handler": "Misparse:wrong_zone",
+  "clause": "That player discards that card.",
+  "consumer": "K1_discard_after_reveal_choose",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Skullsnatcher",
+  "bucket": "a1_possessed_zone_binding",
+  "why": "possessed-zone clause; card-level evidence is unreliable, all kept as gaps",
+  "handler": "Misparse:wrong_player",
+  "clause": "Whenever this creature deals combat damage to a player, exile up to two target cards from that player's graveyard.",
+  "consumer": "K4_target_card_in_possessed_zone",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Livio, Oathsworn Sentinel",
+  "bucket": "c_R2_continuation_or_C5_verb_frame",
+  "why": "tracked-set / revealed-cards continuation",
+  "handler": "Misparse:wrong_player",
+  "clause": "{2}{W}, {T}: Return all exiled cards with aegis counters on them to the battlefield under their owners' control.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Sentinel of the Eternal Watch",
+  "bucket": "b_projection_present",
+  "why": "controller marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "At the beginning of combat on each opponent's turn, tap target creature that player controls.",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Case the Joint",
+  "bucket": "a1_possessed_zone_binding",
+  "why": "possessed-zone clause; card-level evidence is unreliable, all kept as gaps",
+  "handler": "Misparse:wrong_player",
+  "clause": "then look at the top card of each player's library.",
+  "consumer": "K2_zone_scan_or_top_card",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Clement, the Worrywort",
+  "bucket": "b_projection_present",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever Clement or another creature you control enters, return up to one target creature you control with lesser mana value to its owner's hand.",
+  "consumer": "",
+  "effect_check": "owner_default_move"
+ },
+ {
+  "card": "Lightning, Army of One",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "controller marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "until your next turn, if a source would deal damage to that player or a permanent that player controls, it deals double that damage instead.",
+  "consumer": "K8_damage_to_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Mystifying Maze",
+  "bucket": "b_projection_present",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "At the beginning of the next end step, return it to the battlefield tapped under its owner's control.",
+  "consumer": "",
+  "effect_check": "owner_default_move"
+ },
+ {
+  "card": "Thought Hemorrhage",
+  "bucket": "a1_possessed_zone_binding",
+  "why": "possessed-zone clause; card-level evidence is unreliable, all kept as gaps",
+  "handler": "Misparse:wrong_object",
+  "clause": "Search that player's graveyard, hand, and library for all cards with that name and exile them.",
+  "consumer": "K2_zone_scan_or_top_card",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Ink-Eyes, Servant of Oni",
+  "bucket": "a1_possessed_zone_binding",
+  "why": "possessed-zone clause; card-level evidence is unreliable, all kept as gaps",
+  "handler": "Misparse:wrong_player",
+  "clause": "Whenever Ink-Eyes deals combat damage to a player, you may put target creature card from that player's graveyard onto the battlefield under your control.",
+  "consumer": "K4_target_card_in_possessed_zone",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Teferi, Temporal Pilgrim",
+  "bucket": "b_projection_present",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "[−12]: Target opponent chooses a permanent they control and returns it to its owner's hand.",
+  "consumer": "",
+  "effect_check": "marker_some"
+ },
+ {
+  "card": "Public Execution",
+  "bucket": "b_projection_present",
+  "why": "controller marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Each other creature that player controls gets -2/-0 until end of turn.",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Dakra Mystic",
+  "bucket": "c_R2_continuation_or_C5_verb_frame",
+  "why": "tracked-set / revealed-cards continuation",
+  "handler": "Misparse:wrong_zone",
+  "clause": "You may put the revealed cards into their owners' graveyards.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Spellshift",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "player marker",
+  "handler": "Misparse:wrong_zone",
+  "clause": "That player may cast that card without paying its mana cost.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "effect_absent"
+ },
+ {
+  "card": "Sword of Fire and Ice and War and Peace",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "player marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "Then, it deals damage to defending player equal to the number of cards in their hand and you gain 1 life for each card in your hand.",
+  "consumer": "K8_damage_to_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Peel from Reality",
+  "bucket": "b_projection_present",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Return target creature you control and target creature you don't control to their owners' hands.",
+  "consumer": "",
+  "effect_check": "owner_default_move"
+ },
+ {
+  "card": "Hofri Ghostforge",
+  "bucket": "c_R2_continuation_or_C5_verb_frame",
+  "why": "tracked-set / revealed-cards continuation",
+  "handler": "Misparse:wrong_zone",
+  "clause": "and it has \"When this token leaves the battlefield, return the exiled card to its owner's graveyard.\"",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Skullpiercer Gnat",
+  "bucket": "c_A1_A2_alchemy",
+  "why": "perpetual",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever Skullpiercer Gnat deals combat damage to a player, a random nonland card in that player's hand perpetually gains \"When you cast this spell, you get a poison counter.\"",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Rootwater Thief",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_player",
+  "clause": "Whenever this creature deals combat damage to a player, you may pay {2}. If you do, search that player's library for a card and exile it, then the player shuffles.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Inferno Hellion",
+  "bucket": "a5_owner_actor_effect",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "At the beginning of each end step, if this creature attacked or blocked this turn, its owner shuffles it into their library.",
+  "consumer": "K7_shuffle_or_pay_by_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Nascent Metamorph",
+  "bucket": "c_R2_continuation_or_C5_verb_frame",
+  "why": "tracked-set / revealed-cards continuation",
+  "handler": "Misparse:wrong_zone",
+  "clause": "Then that player puts all cards revealed this way on the bottom of their library in a random order.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Laquatus's Champion",
+  "bucket": "b_projection_present",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "When this creature leaves the battlefield, that player gains 6 life.",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Turnabout",
+  "bucket": "b_projection_present",
+  "why": "controller marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "or untap all tapped permanents of that type that player controls.",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Sin Prodder",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_player",
+  "clause": "If a player does, this creature deals damage to that player equal to that card's mana value.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Clash of Elements",
+  "bucket": "a3_owner_projection",
+  "why": "no marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Its owner may put it on top of their library.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Dragonsoul Prodigy",
+  "bucket": "a5_owner_actor_effect",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "At the beginning of the next end step, shuffle it into its owner's library.",
+  "consumer": "K7_shuffle_or_pay_by_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Planeswalker's Mischief",
+  "bucket": "d_unimplemented_elsewhere",
+  "why": "Unimplemented/Unrecognized in parse",
+  "handler": "Misparse:wrong_object",
+  "clause": "At the beginning of the next end step, if you haven't cast it, return it to its owner's hand.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Mimeofacture",
+  "bucket": "a1_possessed_zone_binding",
+  "why": "possessed-zone clause; card-level evidence is unreliable, all kept as gaps",
+  "handler": "Misparse:wrong_player",
+  "clause": "Search that player's library for a card with the same name and put it onto the battlefield under your control.",
+  "consumer": "K2_zone_scan_or_top_card",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Disorienting Choice",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_player",
+  "clause": "For each opponent, choose up to one target artifact or enchantment that player controls.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Living Library",
+  "bucket": "a5_owner_actor_effect",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "Its owner shuffles it into their library.",
+  "consumer": "K7_shuffle_or_pay_by_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Mana Web",
+  "bucket": "b_projection_present",
+  "why": "controller marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Whenever a land an opponent controls is tapped for mana, tap all lands that player controls that could produce any type of mana that land could produce.",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Enslave",
+  "bucket": "b_projection_present",
+  "why": "marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "At the beginning of your upkeep, enchanted creature deals 1 damage to its owner.",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Mega Flare",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_player",
+  "clause": "For each opponent, choose up to one target creature that player controls.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Perish the Thought",
+  "bucket": "a5_owner_actor_effect",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "That player shuffles that card into their library.",
+  "consumer": "K7_shuffle_or_pay_by_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Animus of Night's Reach",
+  "bucket": "a1_possessed_zone_binding",
+  "why": "possessed-zone clause; card-level evidence is unreliable, all kept as gaps",
+  "handler": "Misparse:wrong_player",
+  "clause": "Whenever this creature attacks, it gets +X/+0 until end of turn, where X is the number of creature cards in defending player's graveyard.",
+  "consumer": "K3_quantity_in_possessed_zone",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Hideous Taskmaster",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_object",
+  "clause": "When you cast this spell, for each opponent, gain control of up to one target creature that player controls until end of turn.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Esper Origins",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_player",
+  "clause": "If this spell was cast from a graveyard, exile it, then put it onto the battlefield transformed under its owner's control with a finality counter on it.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Dalek Drone",
+  "bucket": "b_projection_present",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "That player loses 3 life.",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Nurgle's Conscription",
+  "bucket": "a1_possessed_zone_binding",
+  "why": "possessed-zone clause; card-level evidence is unreliable, all kept as gaps",
+  "handler": "Misparse:wrong_object",
+  "clause": "then exile that player's graveyard.",
+  "consumer": "K2_zone_scan_or_top_card",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Leshrac's Sigil",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_player",
+  "clause": "If you do, look at that player's hand and choose a card from it. The player discards that card.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Teferi's Realm",
+  "bucket": "c_R2_continuation_or_C5_verb_frame",
+  "why": "tracked-set / revealed-cards continuation",
+  "handler": "Misparse:wrong_object",
+  "clause": "At the beginning of each player's upkeep, that player chooses artifact, creature, land, or non-Aura enchantment.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Enduring Innocence",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_player",
+  "clause": "When Enduring Innocence dies, if it was a creature, return it to the battlefield under its owner's control.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Fire Lord Sozin",
+  "bucket": "a1_possessed_zone_binding",
+  "why": "possessed-zone clause; card-level evidence is unreliable, all kept as gaps",
+  "handler": "Misparse:wrong_player",
+  "clause": "When you do, put any number of target creature cards with total mana value X or less from that player's graveyard onto the battlefield under your control.",
+  "consumer": "K3_quantity_in_possessed_zone",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Fire Nation Salvagers",
+  "bucket": "a1_possessed_zone_binding",
+  "why": "possessed-zone clause; card-level evidence is unreliable, all kept as gaps",
+  "handler": "Misparse:wrong_player",
+  "clause": "Whenever one or more creatures you control with counters on them deal combat damage to a player, put target creature or Vehicle card from that player's graveyard onto the battlefield under your control.",
+  "consumer": "K4_target_card_in_possessed_zone",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Delirium",
+  "bucket": "a2_controller_of_referent",
+  "why": "no controller marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Tap target creature that player controls.",
+  "consumer": "K5_controller_of_referent",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Bamboozle",
+  "bucket": "c_R2_continuation_or_C5_verb_frame",
+  "why": "tracked-set / revealed-cards continuation",
+  "handler": "Misparse:wrong_zone",
+  "clause": "You choose two of those cards and put them into that player's graveyard.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Breathkeeper Seraph",
+  "bucket": "b_projection_present",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "As long as Breathkeeper Seraph is paired with another creature, each of those creatures has \"When this creature dies, you may return it to the battlefield under its owner's control at the beginning of your next upkeep.\"",
+  "consumer": "",
+  "effect_check": "owner_default_move"
+ },
+ {
+  "card": "Crashing Boars",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "no player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Whenever this creature attacks, defending player chooses an untapped creature they control.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Pardic Dragon",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Whenever an opponent casts a spell, if this card is suspended, that player may put a time counter on this card.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "no_verb_rule"
+ },
+ {
+  "card": "Thada Adel, Acquisitor",
+  "bucket": "a1_possessed_zone_binding",
+  "why": "possessed-zone clause; card-level evidence is unreliable, all kept as gaps",
+  "handler": "Misparse:wrong_player",
+  "clause": "Whenever Thada Adel deals combat damage to a player, search that player's library for an artifact card and exile it.",
+  "consumer": "K2_zone_scan_or_top_card",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Sirocco",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_object",
+  "clause": "For each blue instant card revealed this way, that player discards that card unless they pay 4 life.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Mnemonic Betrayal",
+  "bucket": "c_R2_continuation_or_C5_verb_frame",
+  "why": "tracked-set / revealed-cards continuation",
+  "handler": "Misparse:wrong_zone",
+  "clause": "At the beginning of the next end step, if any of those cards remain exiled, return them to their owners' graveyards.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Mark for Death",
+  "bucket": "b_projection_present",
+  "why": "controller marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Other creatures that player controls can't block this turn.",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Archfiend of Depravity",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "player marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "At the beginning of each opponent's end step, that player chooses up to two creatures they control, then sacrifices the rest.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Witch-king, Bringer of Ruin",
+  "bucket": "b_projection_present",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Whenever Witch-king attacks, defending player sacrifices a creature with the least power among creatures they control.",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Dinrova Horror",
+  "bucket": "b_projection_present",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "When this creature enters, return target permanent to its owner's hand, then that player discards a card.",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Wildfire Devils",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "That player exiles an instant or sorcery card from their graveyard.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "no_verb_rule"
+ },
+ {
+  "card": "Kusari-Gama",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "player marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever equipped creature deals damage to a blocking creature, this Equipment deals that much damage to each other creature defending player controls.",
+  "consumer": "K8_damage_to_projected_player",
+  "effect_check": "effect_absent"
+ },
+ {
+  "card": "Stranglehold",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "no player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "If an opponent would begin an extra turn, that player skips that turn instead.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Fraying Line",
+  "bucket": "a5_owner_actor_effect",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "At the beginning of each player's upkeep, that player may pay {2}.",
+  "consumer": "K7_shuffle_or_pay_by_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Jecht, Reluctant Guardian",
+  "bucket": "b_projection_present",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever Jecht deals combat damage to a player, you may exile it, then return it to the battlefield transformed under its owner's control.",
+  "consumer": "",
+  "effect_check": "owner_default_move"
+ },
+ {
+  "card": "Jester's Mask",
+  "bucket": "c_R2_continuation_or_C5_verb_frame",
+  "why": "tracked-set / revealed-cards continuation",
+  "handler": "Misparse:wrong_object",
+  "clause": "That player puts those cards into their hand, then shuffles.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Lavabrink Floodgates",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "no player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "At the beginning of each player's upkeep, that player may put a doom counter on this artifact or remove a doom counter from it.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Silver Surfer, Galactus's Herald",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Whenever Silver Surfer deals combat damage to a player, until the end of your next turn, target creature attacks that player each combat if able.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "no_verb_rule"
+ },
+ {
+  "card": "Kheru Spellsnatcher",
+  "bucket": "d_unimplemented_elsewhere",
+  "why": "Unimplemented/Unrecognized in parse",
+  "handler": "Misparse:wrong_zone",
+  "clause": "If that spell is countered this way, exile it instead of putting it into its owner's graveyard.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Noggin Whack",
+  "bucket": "c_R2_continuation_or_C5_verb_frame",
+  "why": "tracked-set / revealed-cards continuation",
+  "handler": "Misparse:wrong_zone",
+  "clause": "That player discards those cards.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Umbilicus",
+  "bucket": "a5_owner_actor_effect",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "At the beginning of each player's upkeep, that player may pay 2 life.",
+  "consumer": "K7_shuffle_or_pay_by_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Breathstealer's Crypt",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_object",
+  "clause": "If it's a creature card, that player discards it unless they pay 3 life.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Zara, Renegade Recruiter",
+  "bucket": "a1_possessed_zone_binding",
+  "why": "possessed-zone clause; card-level evidence is unreliable, all kept as gaps",
+  "handler": "Misparse:wrong_zone",
+  "clause": "Whenever Zara attacks, look at defending player's hand.",
+  "consumer": "K2_zone_scan_or_top_card",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Ninja's Blades",
+  "bucket": "b_projection_present",
+  "why": "player marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "That player loses life equal to the discarded card's mana value.\"",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Kuroki, Thief of Talents",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_player",
+  "clause": "If they do, look at that player's hand and you may cast a spell from their hand without paying its mana cost.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Slogurk, the Overslime",
+  "bucket": "b_projection_present",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "Remove three +1/+1 counters from Slogurk: Return it to its owner's hand.",
+  "consumer": "",
+  "effect_check": "owner_default_move"
+ },
+ {
+  "card": "Vanish into Memory",
+  "bucket": "b_projection_present",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "At the beginning of your next upkeep, return that card to the battlefield under its owner's control.",
+  "consumer": "",
+  "effect_check": "owner_default_move"
+ },
+ {
+  "card": "Soul Scourge",
+  "bucket": "b_projection_present",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "When this creature leaves the battlefield, that player gains 3 life.",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Reincarnation",
+  "bucket": "b_projection_present",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "return a creature card from its owner's graveyard to the battlefield under the control of that creature's owner.",
+  "consumer": "",
+  "effect_check": "owner_default_move"
+ },
+ {
+  "card": "Disciple of Phenax",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "no player marker",
+  "handler": "Misparse:wrong_zone",
+  "clause": "That player discards that card.",
+  "consumer": "K1_discard_after_reveal_choose",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Ember Gale",
+  "bucket": "b_projection_present",
+  "why": "controller marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Ember Gale deals 1 damage to each white and/or blue creature that player controls.",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Flames of the Raze-Boar",
+  "bucket": "b_projection_present",
+  "why": "controller marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Then Flames of the Raze-Boar deals 2 damage to each other creature that player controls if you control a creature with power 4 or greater.",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Grasping Tentacles",
+  "bucket": "a1_possessed_zone_binding",
+  "why": "possessed-zone clause; card-level evidence is unreliable, all kept as gaps",
+  "handler": "Misparse:wrong_player",
+  "clause": "You may put an artifact card from that player's graveyard onto the battlefield under your control.",
+  "consumer": "K4_target_card_in_possessed_zone",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Gideon's Triumph",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "no player marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "If you control a Gideon planeswalker, that player sacrifices two of those creatures of their choice instead.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Craterous Stomp",
+  "bucket": "b_projection_present",
+  "why": "controller marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Each other creature that player controls becomes a Coward in addition to its other types and gains \"This creature can't block Giants or Warriors.\"",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Mind Whip",
+  "bucket": "b_projection_present",
+  "why": "player marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "At the beginning of the upkeep of enchanted creature's controller, that player may pay {3}.",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Mogis, God of Slaughter",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_player",
+  "clause": "At the beginning of each opponent's upkeep, Mogis deals 2 damage to that player unless they sacrifice a creature of their choice.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Tunnel of Love",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_object",
+  "clause": "If you do, return them to the battlefield under their owners' control at the beginning of the next end step.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Curious Herd",
+  "bucket": "b_projection_present",
+  "why": "controller marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "You create X 3/3 green Beast creature tokens, where X is the number of artifacts that player controls.",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Gifts Given",
+  "bucket": "c_R2_continuation_or_C5_verb_frame",
+  "why": "tracked-set / revealed-cards continuation",
+  "handler": "Misparse:wrong_zone",
+  "clause": "That player chooses two of those cards.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Ivory Gargoyle",
+  "bucket": "b_projection_present",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "When this creature dies, return it to the battlefield under its owner's control at the beginning of the next end step",
+  "consumer": "",
+  "effect_check": "owner_default_move"
+ },
+ {
+  "card": "Magnanimous Magistrate",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_object",
+  "clause": "If you do, return that card to the battlefield under its owner's control.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Crackling Doom",
+  "bucket": "b_projection_present",
+  "why": "controller marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Each opponent sacrifices a creature with the greatest power among creatures that player controls.",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Blood Clock",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_player",
+  "clause": "At the beginning of each player's upkeep, that player returns a permanent they control to its owner's hand unless they pay 2 life.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Trepanation Blade",
+  "bucket": "c_R2_continuation_or_C5_verb_frame",
+  "why": "tracked-set / revealed-cards continuation",
+  "handler": "Misparse:wrong_zone",
+  "clause": "Whenever equipped creature attacks, defending player reveals cards from the top of their library until they reveal a land card.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Curse of the Pierced Heart",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "controller marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "At the beginning of enchanted player's upkeep, this Aura deals 1 damage to that player or a planeswalker that player controls.",
+  "consumer": "K8_damage_to_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Trouble in Pairs",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "If an opponent would begin an extra turn, that player skips that turn instead.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "no_verb_rule"
+ },
+ {
+  "card": "Shellshock",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_player",
+  "clause": "For each opponent, choose up to one target creature that player controls.",
+  "consumer": "",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Blink",
+  "bucket": "b_projection_present",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "Its owner shuffles it into their library, then investigates.",
+  "consumer": "",
+  "effect_check": "marker"
+ },
+ {
+  "card": "Thieving Amalgam",
+  "bucket": "a1_possessed_zone_binding",
+  "why": "possessed-zone clause; card-level evidence is unreliable, all kept as gaps",
+  "handler": "Misparse:wrong_zone",
+  "clause": "At the beginning of each opponent's upkeep, you manifest the top card of that player's library.",
+  "consumer": "K2_zone_scan_or_top_card",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Lembas",
+  "bucket": "a5_owner_actor_effect",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "When this artifact is put into a graveyard from the battlefield, its owner shuffles it into their library.",
+  "consumer": "K7_shuffle_or_pay_by_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Cemetery Gatekeeper",
+  "bucket": "c_per_player_iteration_or_P-track_condition",
+  "why": "for-each-opponent choose / unless / referent-state condition",
+  "handler": "Misparse:wrong_object",
+  "clause": "Whenever a player plays a land or casts a spell, if it shares a card type with the exiled card, this creature deals 2 damage to that player.",
+  "consumer": "",
+  "effect_check": "n/a"
+ }
+]

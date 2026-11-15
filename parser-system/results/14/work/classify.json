@@ -1,0 +1,1342 @@
+[
+ {
+  "card": "Flesh",
+  "handler": "Effect:where_x_binding",
+  "operand": "the power of the card you exiled",
+  "referent": "this_way_obj",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the power of the card you exiled"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Aven Shrine",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "the number of cards in all graveyards with the same name as that spell",
+  "referent": "anaphor_obj_stat",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "gain X life, where X is the number of cards in all graveyards with the same name"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Kaza, Roil Chaser",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "the number of Wizards you control as this ability resolves",
+  "referent": "cast_time_lki",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "The next instant or sorcery spell you cast this turn costs {X} less to cast, whe"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Ellie and Alan, Paleontologists",
+  "handler": "Misparse:wrong_count",
+  "operand": "the mana value of the exiled card",
+  "referent": "this_way_obj",
+  "bucket": "b_census_only_or_bound",
+  "unimpl": [],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Tax Hounds",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "your highest commander tax among your commanders",
+  "referent": "commander",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "Create X 1/1 white Dog creature tokens, where X is your highest commander tax am"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Vren, the Relentless",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "the number of creatures that were exiled under your opponents' control",
+  "referent": "static_count",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "create X 1/1 black Rat creature tokens with \"~ gets +1/+1 for each other Rat you"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Murgish Cemetery",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "a number from 2 to 6 chosen at random",
+  "referent": "random",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "Create an X/X black Zombie creature token, where X is a number from 2 to 6 chose"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Power Surge",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of untapped lands they controlled at the beginning of this turn",
+  "referent": "turn_history",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of untapped lands they controlled at the beginning of this"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Avenger of the Fallen",
+  "handler": "Misparse:wrong_count",
+  "operand": "the number of creature cards in your graveyard",
+  "referent": "static_count",
+  "bucket": "b_census_only_or_bound",
+  "unimpl": [],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Quartzwood Crasher",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "the amount of damage those creatures dealt to that player",
+  "referent": "this_way_obj",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "create an X/X green Dinosaur Beast creature token with trample, where X is the a"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Lobelia Sackville-Baggins",
+  "handler": "Misparse:wrong_count",
+  "operand": "the exiled card's power",
+  "referent": "this_way_obj",
+  "bucket": "b_census_only_or_bound",
+  "unimpl": [],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Entrapment Maneuver",
+  "handler": "Misparse:wrong_count",
+  "operand": "that creature's toughness",
+  "referent": "anaphor_obj_stat",
+  "bucket": "b_census_only_or_bound",
+  "unimpl": [],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Black Hole",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of Attractions you've visited this turn",
+  "referent": "turn_history",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of Attractions you've visited this turn"
+   ]
+  ],
+  "varX": 2,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Profane Transfusion",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "the difference between those players' life totals",
+  "referent": "anaphor_obj_stat",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "create an X/X colorless Horror artifact creature token, where X is the differenc"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Maelstrom Muse",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "~'s power as this ability resolves",
+  "referent": "cast_time_lki",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "the next instant or sorcery spell you cast this turn costs {X} less to cast, whe"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Candlekeep Inspiration",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "the number of cards you own in exile and in your graveyard that are instant cards, are sorcery cards, and/or have an Adventure",
+  "referent": "static_count",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "creatures you control have base power and toughness X/X, where X is the number o"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Fall of Cair Andros",
+  "handler": "Effect:where_x_binding",
+  "operand": "that excess damage",
+  "referent": "event_damage_life",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is that excess damage"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Super-Duper Lost",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "the number of doors you can see from your seat",
+  "referent": "static_count",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "Put target creature into its owner's library just beneath the top X cards of tha"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Huntmaster Liger",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of times ~ has mutated",
+  "referent": "self_counter_hist",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of times ~ has mutated"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Thornmantle Striker",
+  "handler": "Misparse:wrong_count",
+  "operand": "the number of Elves you control",
+  "referent": "static_count",
+  "bucket": "a_binding_lost_in_parse",
+  "unimpl": [],
+  "varX": 0,
+  "fixed0": 1,
+  "otext": ""
+ },
+ {
+  "card": "Cabal Shrine",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "the number of cards in all graveyards with the same name as that spell",
+  "referent": "anaphor_obj_stat",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "discard X cards, where X is the number of cards in all graveyards with the same "
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Tangled Colony",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "the amount of damage dealt to it",
+  "referent": "event_damage_life",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "create X 1/1 black Rat creature tokens with \"~ can't block,\" where X is the amou"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Tax Sweeper",
+  "handler": "Effect:where_x_binding",
+  "operand": "your highest commander tax among your commanders",
+  "referent": "commander",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is your highest commander tax among your commanders"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Keldon Battlewagon",
+  "handler": "Effect:where_x_binding",
+  "operand": "the power of the creature tapped this way",
+  "referent": "this_way_obj",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the power of the creature tapped this way"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Misty Salon",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "the number of unlocked doors among Rooms you control",
+  "referent": "static_count",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "create an X/X blue Spirit creature token with flying, where X is the number of u"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Storybook Ride",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of Attractions you've visited this turn",
+  "referent": "turn_history",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of Attractions you've visited this turn"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Mask of the Schemer",
+  "handler": "Effect:where_x_binding",
+  "operand": "the amount of damage it dealt to that player",
+  "referent": "event_damage_life",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the amount of damage it dealt to that player"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Psychic Allergy",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of nontoken permanents of the chosen color they control",
+  "referent": "static_count",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of nontoken permanents of the chosen color they control"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Corpse Cobble",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "the total power of the sacrificed creatures",
+  "referent": "this_way_obj",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "Create an X/X blue and black Zombie creature token with menace, where X is the t"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Li'l Giri Saves the Day",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of times you've rolled the planar die this turn",
+  "referent": "turn_history",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of times you've rolled the planar die this turn"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Alexander Clamilton",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of lines of rules text of the revealed card",
+  "referent": "this_way_obj",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of lines of rules text of the revealed card"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Desmond Miles",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "the amount of damage it dealt to that player",
+  "referent": "event_damage_life",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "surveil X, where X is the amount of damage it dealt to that player"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Pair o' Dice Lost",
+  "handler": "Effect:where_x_binding",
+  "operand": "the total of those results",
+  "referent": "this_way_obj",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the total of those results"
+   ]
+  ],
+  "varX": 2,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Velukan Dragon",
+  "handler": "Effect:where_x_binding",
+  "operand": "the result minus 1",
+  "referent": "this_way_obj",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the result minus 1"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Serra's Hymn",
+  "handler": "Misparse:wrong_count",
+  "operand": "the number of verse counters on this enchantment",
+  "referent": "static_count",
+  "bucket": "b_census_only_or_bound",
+  "unimpl": [],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Odric, Blood-Cursed",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "the number of abilities from among flying, first strike, double strike, deathtouch, haste, hexproof, indestructible, lifelink, menace, reach, trample, and vigilance found among creatures you control",
+  "referent": "static_count",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "create X Blood tokens, where X is the number of abilities from among flying, fir"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Foul Renewal",
+  "handler": "Effect:where_x_binding",
+  "operand": "the toughness of the card returned this way",
+  "referent": "this_way_obj",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the toughness of the card returned this way"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Call the Coppercoats",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "the number of creatures those opponents control",
+  "referent": "anaphor_obj_stat",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "Create X 1/1 white Human Soldier creature tokens, where X is the number of creat"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Havoc Eater",
+  "handler": "Effect:where_x_binding",
+  "operand": "the total power of creatures goaded this way",
+  "referent": "this_way_obj",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the total power of creatures goaded this way"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Blazing Effigy",
+  "handler": "Effect:where_x_binding",
+  "operand": "3 plus the amount of damage dealt to ~ this turn by other sources named Blazing Effigy",
+  "referent": "event_damage_life",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is 3 plus the amount of damage dealt to ~ this turn by other sources nam"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Guest List",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of creature cards in its controller's graveyard",
+  "referent": "anaphor_obj_stat",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of creature cards in its controller's graveyard"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Lifestream's Blessing",
+  "handler": "Misparse:wrong_count",
+  "operand": "the greatest power among creatures you controlled as you cast this spell",
+  "referent": "turn_history",
+  "bucket": "a_binding_lost_in_parse",
+  "unimpl": [],
+  "varX": 2,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Bronze Cudgels",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of times this ability has resolved this turn",
+  "referent": "self_counter_hist",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of times this ability has resolved this turn"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Auspicious Starrix",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of times ~ has mutated",
+  "referent": "self_counter_hist",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of times ~ has mutated"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Pack Attack",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of players being attacked",
+  "referent": "turn_history",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of players being attacked"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Beifong's Bounty Hunters",
+  "handler": "Misparse:wrong_count",
+  "operand": "that creature's power",
+  "referent": "anaphor_obj_stat",
+  "bucket": "b_census_only_or_bound",
+  "unimpl": [],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Cemetery Desecrator",
+  "handler": "Misparse:wrong_count",
+  "operand": "the mana value of the exiled card",
+  "referent": "this_way_obj",
+  "bucket": "a_binding_lost_in_parse",
+  "unimpl": [],
+  "varX": 0,
+  "fixed0": 2,
+  "otext": ""
+ },
+ {
+  "card": "Freelance Muscle",
+  "handler": "Effect:where_x_binding",
+  "operand": "the greatest power and/or toughness among other creatures you control",
+  "referent": "static_count",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the greatest power and/or toughness among other creatures you control"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Hurska Sweet-Tooth",
+  "handler": "Misparse:wrong_count",
+  "operand": "the amount of life you gained",
+  "referent": "event_damage_life",
+  "bucket": "b_census_only_or_bound",
+  "unimpl": [],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Overclocked Electromancer",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "that excess damage",
+  "referent": "event_damage_life",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "get X {E}, where X is that excess damage"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Praetorhoof Behemoth",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of Praetors you have showing from among your hand, library, battlefield, and graveyard",
+  "referent": "static_count",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of Praetors you have showing from among your hand, library"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Impact Resonance",
+  "handler": "Effect:where_x_binding",
+  "operand": "the greatest amount of damage dealt by a source to a permanent or player this turn",
+  "referent": "event_damage_life",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the greatest amount of damage dealt by a source to a permanent or pla"
+   ]
+  ],
+  "varX": 2,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Surveyor's Scope",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of players who control at least two more lands than you",
+  "referent": "static_count",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of players who control at least two more lands than you"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Catacomb Dragon",
+  "handler": "Misparse:wrong_count",
+  "operand": "half the creature's power, rounded down",
+  "referent": "static_count",
+  "bucket": "b_census_only_or_bound",
+  "unimpl": [],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "When Fluffy Bunnies Attack",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of times the letter of your choice appears in that creature's name",
+  "referent": "anaphor_obj_stat",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of times the letter of your choice appears in that creatur"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Diabolic Formula",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "the greatest mana value among those cards",
+  "referent": "this_way_obj",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "conjure a random creature card with mana value X onto the battlefield, where X i"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Archipelagore",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of times ~ has mutated",
+  "referent": "self_counter_hist",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of times ~ has mutated"
+   ]
+  ],
+  "varX": 2,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "General Tazri",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of colors among those creatures",
+  "referent": "this_way_obj",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of colors among those creatures"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Notorious Throng",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "the damage dealt to your opponents this turn",
+  "referent": "event_damage_life",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "Create X 1/1 black Faerie Rogue creature tokens with flying, where X is the dama"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Magus of the Mind",
+  "handler": "Effect:where_x_binding",
+  "operand": "one plus the number of spells cast this turn",
+  "referent": "turn_history",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is one plus the number of spells cast this turn"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Convert to Slime",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "the total mana value of permanents destroyed this way",
+  "referent": "this_way_obj",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "create an X/X green Ooze creature token, where X is the total mana value of perm"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Hapato's Might",
+  "handler": "Effect:where_x_binding",
+  "operand": "a number from 0 to 6 chosen at random",
+  "referent": "random",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is a number from 0 to 6 chosen at random"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Sagrada Familiar",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "the number of colors of that commander",
+  "referent": "anaphor_obj_stat",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "create X 1/1 Stained Glass artifact creature tokens that are all colors, where X"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Vault 12: The Necropolis",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "the total number of rad counters among players",
+  "referent": "static_count",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "Create X 2/2 black Zombie Mutant creature tokens, where X is the total number of"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Gnostro, Voice of the Crags",
+  "handler": "Misparse:wrong_count",
+  "operand": "the number of spells you've cast this turn",
+  "referent": "turn_history",
+  "bucket": "a_binding_lost_in_parse",
+  "unimpl": [],
+  "varX": 6,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Maralen of the Mornsong Avatar",
+  "handler": "Effect:where_x_binding",
+  "operand": "the amount of life paid with ~",
+  "referent": "event_damage_life",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the amount of life paid with ~"
+   ]
+  ],
+  "varX": 2,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Hydra Trainer",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of counters on permanents you control",
+  "referent": "static_count",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of counters on permanents you control"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Flametongue Kavu Avatar",
+  "handler": "Effect:where_x_binding",
+  "operand": "a number chosen at random from 0 to 4",
+  "referent": "random",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is a number chosen at random from 0 to 4"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Reverse Polarity",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "twice the damage dealt to you so far this turn by artifacts",
+  "referent": "event_damage_life",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "gain X life, where X is twice the damage dealt to you so far this turn by artifa"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Anzrag's Rampage",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of artifacts that were put into graveyards from the battlefield this turn",
+  "referent": "turn_history",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of artifacts that were put into graveyards from the battle"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Hazezon Tamar",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "the number of lands you control at that time",
+  "referent": "static_count",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "create X 1/1 Sand Warrior creature tokens that are red, green, and white at the "
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Starfleet Communicator",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of other creatures you control with a Communicator attached to them",
+  "referent": "static_count",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of other creatures you control with a Communicator attache"
+   ],
+   [
+    "where_x_binding",
+    "where X is the number of other creatures you control with a Communicator attache"
+   ]
+  ],
+  "varX": 2,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Florian, Voldaren Scion",
+  "handler": "Effect:where_x_binding",
+  "operand": "the total amount of life your opponents lost this turn",
+  "referent": "event_damage_life",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the total amount of life your opponents lost this turn"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Custodi Soulcaller",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of players you attacked this combat",
+  "referent": "turn_history",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of players you attacked this combat"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Bound",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of colors that creature was",
+  "referent": "anaphor_obj_stat",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of colors that creature was"
+   ]
+  ],
+  "varX": 2,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Pygmy Giant",
+  "handler": "Effect:where_x_binding",
+  "operand": "a number in the sacrificed creature's text box",
+  "referent": "this_way_obj",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is a number in the sacrificed creature's text box"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Porcuparrot",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of times ~ has mutated",
+  "referent": "self_counter_hist",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of times ~ has mutated"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Free-Range Chicken",
+  "handler": "Effect:where_x_binding",
+  "operand": "that result",
+  "referent": "this_way_obj",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is that result"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Venerable Warsinger",
+  "handler": "Effect:where_x_binding",
+  "operand": "the amount of damage ~ dealt to that player",
+  "referent": "event_damage_life",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the amount of damage ~ dealt to that player"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Officious Interrogation",
+  "handler": "Effect:where_x_binding",
+  "operand": "the total number of creatures those players control",
+  "referent": "anaphor_obj_stat",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the total number of creatures those players control"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Concert Kaboomist",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of noncreature spells you've cast since the beginning of your last turn",
+  "referent": "turn_history",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of noncreature spells you've cast since the beginning of y"
+   ],
+   [
+    "where_x_binding",
+    "where X is the number of noncreature spells you've cast since the beginning of y"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Study Hall",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "the number of times it's been cast from the command zone this game",
+  "referent": "self_counter_hist",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "When you spend this mana to cast your commander, scry X, where X is the number o"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Impelled Giant",
+  "handler": "Effect:where_x_binding",
+  "operand": "the power of the creature tapped this way",
+  "referent": "this_way_obj",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the power of the creature tapped this way"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Dwarven Shrine",
+  "handler": "Effect:where_x_binding",
+  "operand": "twice the number of cards in all graveyards with the same name as that spell",
+  "referent": "anaphor_obj_stat",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is twice the number of cards in all graveyards with the same name as tha"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Spoils of War",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "the number of artifact and/or creature cards in an opponent's graveyard as you cast this spell.\nDistribute X +1/+1 counters among any number of target creatures",
+  "referent": "turn_history",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "X is the number of artifact and/or creature cards in an opponent's graveyard as "
+   ]
+  ],
+  "varX": 4,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Mount Velus Manticore",
+  "handler": "Effect:where_x_binding",
+  "operand": "the number of card types the discarded card has",
+  "referent": "this_way_obj",
+  "bucket": "where_x_unimplemented",
+  "unimpl": [
+   [
+    "where_x_binding",
+    "where X is the number of card types the discarded card has"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ },
+ {
+  "card": "Nantuko Shrine",
+  "handler": "Effect:unparsed_quantity",
+  "operand": "the number of cards in all graveyards with the same name as that spell",
+  "referent": "anaphor_obj_stat",
+  "bucket": "c_operand_unrecognised",
+  "unimpl": [
+   [
+    "unparsed_quantity",
+    "create X 1/1 green Squirrel creature tokens, where X is the number of cards in a"
+   ]
+  ],
+  "varX": 0,
+  "fixed0": 0,
+  "otext": ""
+ }
+]

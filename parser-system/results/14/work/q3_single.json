@@ -1,0 +1,437 @@
+[
+ {
+  "card": "Flesh",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the power of the card you exiled"
+ },
+ {
+  "card": "Aven Shrine",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "gain X life, where X is the number of cards in all graveyards with the same name as that spell"
+ },
+ {
+  "card": "Kaza, Roil Chaser",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "{T}: The next instant or sorcery spell you cast this turn costs {X} less to cast, where X is the number of Wizards you control as this ability resolves."
+ },
+ {
+  "card": "Ellie and Alan, Paleontologists",
+  "handler": "Misparse:wrong_count",
+  "clause": "Discover X, where X is the mana value of the exiled card."
+ },
+ {
+  "card": "Tax Hounds",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "Create X 1/1 white Dog creature tokens, where X is your highest commander tax among your commanders."
+ },
+ {
+  "card": "Vren, the Relentless",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "create X 1/1 black Rat creature tokens with \"~ gets +1/+1 for each other Rat you control,\" where X is the number of creatures that were exiled under your opponents' control"
+ },
+ {
+  "card": "Murgish Cemetery",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "{3}{B}, Discard a card: Create an X/X black Zombie creature token, where X is a number from 2 to 6 chosen at random."
+ },
+ {
+  "card": "Power Surge",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the number of untapped lands they controlled at the beginning of this turn"
+ },
+ {
+  "card": "Avenger of the Fallen",
+  "handler": "Misparse:wrong_count",
+  "clause": "Mobilize X, where X is the number of creature cards in your graveyard."
+ },
+ {
+  "card": "Quartzwood Crasher",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "create an X/X green Dinosaur Beast creature token with trample, where X is the amount of damage those creatures dealt to that player"
+ },
+ {
+  "card": "Lobelia Sackville-Baggins",
+  "handler": "Misparse:wrong_count",
+  "clause": "then create X Treasure tokens, where X is the exiled card's power."
+ },
+ {
+  "card": "Entrapment Maneuver",
+  "handler": "Misparse:wrong_count",
+  "clause": "You create X 1/1 white Soldier creature tokens, where X is that creature's toughness."
+ },
+ {
+  "card": "Black Hole",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the number of Attractions you've visited this turn"
+ },
+ {
+  "card": "Profane Transfusion",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "create an X/X colorless Horror artifact creature token, where X is the difference between those players' life totals"
+ },
+ {
+  "card": "Maelstrom Muse",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "the next instant or sorcery spell you cast this turn costs {X} less to cast, where X is ~'s power as this ability resolves"
+ },
+ {
+  "card": "Candlekeep Inspiration",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "Until end of turn, creatures you control have base power and toughness X/X, where X is the number of cards you own in exile and in your graveyard that are instant cards, are sorcery cards, and/or have an Adventure."
+ },
+ {
+  "card": "Fall of Cair Andros",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is that excess damage"
+ },
+ {
+  "card": "Super-Duper Lost",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "Put target creature into its owner's library just beneath the top X cards of that library, where X is the number of doors you can see from your seat."
+ },
+ {
+  "card": "Huntmaster Liger",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the number of times ~ has mutated"
+ },
+ {
+  "card": "Thornmantle Striker",
+  "handler": "Misparse:wrong_count",
+  "clause": "Remove X counters from target permanent, where X is the number of Elves you control."
+ },
+ {
+  "card": "Cabal Shrine",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "discard X cards, where X is the number of cards in all graveyards with the same name as that spell"
+ },
+ {
+  "card": "Tangled Colony",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "create X 1/1 black Rat creature tokens with \"~ can't block,\" where X is the amount of damage dealt to it"
+ },
+ {
+  "card": "Tax Sweeper",
+  "handler": "Effect:where_x_binding",
+  "clause": "Creatures get -X/-X until end of turn, where X is your highest commander tax among your commanders."
+ },
+ {
+  "card": "Keldon Battlewagon",
+  "handler": "Effect:where_x_binding",
+  "clause": "Tap an untapped creature you control: ~ gets +X/+0 until end of turn, where X is the power of the creature tapped this way."
+ },
+ {
+  "card": "Misty Salon",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "create an X/X blue Spirit creature token with flying, where X is the number of unlocked doors among Rooms you control"
+ },
+ {
+  "card": "Storybook Ride",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the number of Attractions you've visited this turn"
+ },
+ {
+  "card": "Mask of the Schemer",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the amount of damage it dealt to that player"
+ },
+ {
+  "card": "Psychic Allergy",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the number of nontoken permanents of the chosen color they control"
+ },
+ {
+  "card": "Corpse Cobble",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "Create an X/X blue and black Zombie creature token with menace, where X is the total power of the sacrificed creatures."
+ },
+ {
+  "card": "Li'l Giri Saves the Day",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the number of times you've rolled the planar die this turn"
+ },
+ {
+  "card": "Alexander Clamilton",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the number of lines of rules text of the revealed card"
+ },
+ {
+  "card": "Desmond Miles",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "surveil X, where X is the amount of damage it dealt to that player"
+ },
+ {
+  "card": "Pair o' Dice Lost",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the total of those results"
+ },
+ {
+  "card": "Velukan Dragon",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the result minus 1"
+ },
+ {
+  "card": "Serra's Hymn",
+  "handler": "Misparse:wrong_count",
+  "clause": "Sacrifice this enchantment: Prevent the next X damage that would be dealt this turn to any number of targets, divided as you choose, where X is the number of verse counters on this enchantment."
+ },
+ {
+  "card": "Odric, Blood-Cursed",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "create X Blood tokens, where X is the number of abilities from among flying, first strike, double strike, deathtouch, haste, hexproof, indestructible, lifelink, menace, reach, trample, and vigilance found among creatures you control"
+ },
+ {
+  "card": "Foul Renewal",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the toughness of the card returned this way"
+ },
+ {
+  "card": "Call the Coppercoats",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "Create X 1/1 white Human Soldier creature tokens, where X is the number of creatures those opponents control"
+ },
+ {
+  "card": "Havoc Eater",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the total power of creatures goaded this way"
+ },
+ {
+  "card": "Blazing Effigy",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is 3 plus the amount of damage dealt to ~ this turn by other sources named Blazing Effigy"
+ },
+ {
+  "card": "Guest List",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the number of creature cards in its controller's graveyard"
+ },
+ {
+  "card": "Lifestream's Blessing",
+  "handler": "Misparse:wrong_count",
+  "clause": "Draw X cards, where X is the greatest power among creatures you controlled as you cast this spell."
+ },
+ {
+  "card": "Bronze Cudgels",
+  "handler": "Effect:where_x_binding",
+  "clause": "{2}: Until end of turn, equipped creature gets +X/+0, where X is the number of times this ability has resolved this turn."
+ },
+ {
+  "card": "Auspicious Starrix",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the number of times ~ has mutated"
+ },
+ {
+  "card": "Pack Attack",
+  "handler": "Effect:where_x_binding",
+  "clause": "Attacking creatures get +X/+0 until end of turn, where X is the number of players being attacked.\nDraw a card."
+ },
+ {
+  "card": "Beifong's Bounty Hunters",
+  "handler": "Misparse:wrong_count",
+  "clause": "Whenever a nonland creature you control dies, earthbend X, where X is that creature's power."
+ },
+ {
+  "card": "Cemetery Desecrator",
+  "handler": "Misparse:wrong_count",
+  "clause": "Remove X counters from target permanent, where X is the mana value of the exiled card."
+ },
+ {
+  "card": "Freelance Muscle",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the greatest power and/or toughness among other creatures you control"
+ },
+ {
+  "card": "Hurska Sweet-Tooth",
+  "handler": "Misparse:wrong_count",
+  "clause": "When you do, target creature gets +X/+X until end of turn, where X is the amount of life you gained."
+ },
+ {
+  "card": "Overclocked Electromancer",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "get X {E}, where X is that excess damage"
+ },
+ {
+  "card": "Praetorhoof Behemoth",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the number of Praetors you have showing from among your hand, library, battlefield, and graveyard"
+ },
+ {
+  "card": "Impact Resonance",
+  "handler": "Effect:where_x_binding",
+  "clause": "~ deals X damage divided as you choose among any number of target creatures, where X is the greatest amount of damage dealt by a source to a permanent or player this turn."
+ },
+ {
+  "card": "Surveyor's Scope",
+  "handler": "Effect:where_x_binding",
+  "clause": "{T}, Exile ~: Search your library for up to X basic land cards, where X is the number of players who control at least two more lands than you. Put those cards onto the battlefield, then shuffle."
+ },
+ {
+  "card": "Catacomb Dragon",
+  "handler": "Misparse:wrong_count",
+  "clause": "Whenever this creature becomes blocked by a nonartifact, non-Dragon creature, that creature gets -X/-0 until end of turn, where X is half the creature's power, rounded down."
+ },
+ {
+  "card": "When Fluffy Bunnies Attack",
+  "handler": "Effect:where_x_binding",
+  "clause": "Target creature gets -X/-X until end of turn, where X is the number of times the letter of your choice appears in that creature's name."
+ },
+ {
+  "card": "Diabolic Formula",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "conjure a random creature card with mana value X onto the battlefield, where X is the greatest mana value among those cards"
+ },
+ {
+  "card": "Archipelagore",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the number of times ~ has mutated"
+ },
+ {
+  "card": "General Tazri",
+  "handler": "Effect:where_x_binding",
+  "clause": "{W}{U}{B}{R}{G}: Ally creatures you control get +X/+X until end of turn, where X is the number of colors among those creatures."
+ },
+ {
+  "card": "Notorious Throng",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "Create X 1/1 black Faerie Rogue creature tokens with flying, where X is the damage dealt to your opponents this turn. If this spell's prowl cost was paid, take an extra turn after this one."
+ },
+ {
+  "card": "Magus of the Mind",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is one plus the number of spells cast this turn"
+ },
+ {
+  "card": "Convert to Slime",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "Delirium — Then if there are four or more card types among cards in your graveyard, create an X/X green Ooze creature token, where X is the total mana value of permanents destroyed this way."
+ },
+ {
+  "card": "Hapato's Might",
+  "handler": "Effect:where_x_binding",
+  "clause": "Target creature gets +X/+0 until end of turn, where X is a number from 0 to 6 chosen at random."
+ },
+ {
+  "card": "Sagrada Familiar",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "create X 1/1 Stained Glass artifact creature tokens that are all colors, where X is the number of colors of that commander"
+ },
+ {
+  "card": "Vault 12: The Necropolis",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "Create X 2/2 black Zombie Mutant creature tokens, where X is the total number of rad counters among players"
+ },
+ {
+  "card": "Gnostro, Voice of the Crags",
+  "handler": "Misparse:wrong_count",
+  "clause": "X is the number of spells you've cast this turn."
+ },
+ {
+  "card": "Maralen of the Mornsong Avatar",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the amount of life paid with ~"
+ },
+ {
+  "card": "Hydra Trainer",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the number of counters on permanents you control"
+ },
+ {
+  "card": "Flametongue Kavu Avatar",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is a number chosen at random from 0 to 4"
+ },
+ {
+  "card": "Reverse Polarity",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "You gain X life, where X is twice the damage dealt to you so far this turn by artifacts."
+ },
+ {
+  "card": "Anzrag's Rampage",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the number of artifacts that were put into graveyards from the battlefield this turn"
+ },
+ {
+  "card": "Hazezon Tamar",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "create X 1/1 Sand Warrior creature tokens that are red, green, and white at the beginning of your next upkeep, where X is the number of lands you control at that time"
+ },
+ {
+  "card": "Starfleet Communicator",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the number of other creatures you control with a Communicator attached to them"
+ },
+ {
+  "card": "Florian, Voldaren Scion",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the total amount of life your opponents lost this turn"
+ },
+ {
+  "card": "Custodi Soulcaller",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the number of players you attacked this combat"
+ },
+ {
+  "card": "Bound",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the number of colors that creature was"
+ },
+ {
+  "card": "Pygmy Giant",
+  "handler": "Effect:where_x_binding",
+  "clause": "{R}, {T}, Sacrifice a creature: ~ deals X damage to target creature, where X is a number in the sacrificed creature's text box."
+ },
+ {
+  "card": "Porcuparrot",
+  "handler": "Effect:where_x_binding",
+  "clause": "{T}: ~ deals X damage to any target, where X is the number of times ~ has mutated."
+ },
+ {
+  "card": "Free-Range Chicken",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is that result"
+ },
+ {
+  "card": "Venerable Warsinger",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the amount of damage ~ dealt to that player"
+ },
+ {
+  "card": "Officious Interrogation",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the total number of creatures those players control"
+ },
+ {
+  "card": "Concert Kaboomist",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the number of noncreature spells you've cast since the beginning of your last turn"
+ },
+ {
+  "card": "Study Hall",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "When you spend this mana to cast your commander, scry X, where X is the number of times it's been cast from the command zone this game"
+ },
+ {
+  "card": "Impelled Giant",
+  "handler": "Effect:where_x_binding",
+  "clause": "Tap an untapped red creature you control other than ~: ~ gets +X/+0 until end of turn, where X is the power of the creature tapped this way."
+ },
+ {
+  "card": "Dwarven Shrine",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is twice the number of cards in all graveyards with the same name as that spell"
+ },
+ {
+  "card": "Spoils of War",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "X is the number of artifact and/or creature cards in an opponent's graveyard as you cast this spell.\nDistribute X +1/+1 counters among any number of target creatures."
+ },
+ {
+  "card": "Mount Velus Manticore",
+  "handler": "Effect:where_x_binding",
+  "clause": "where X is the number of card types the discarded card has"
+ },
+ {
+  "card": "Nantuko Shrine",
+  "handler": "Effect:unparsed_quantity",
+  "clause": "create X 1/1 green Squirrel creature tokens, where X is the number of cards in all graveyards with the same name as that spell"
+ }
+]

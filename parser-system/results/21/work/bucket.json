@@ -1,0 +1,1700 @@
+[
+ {
+  "card": "Mindclaw Shaman",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": false
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse)",
+  "clause": "You may cast an instant or sorcery spell from among those cards without paying its mana cost."
+ },
+ {
+  "card": "Uldaros Theorix",
+  "handler": "Effect:unparsed_condition",
+  "kinds": [
+   "from_among_tracked",
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "from_among_tracked": false,
+   "possessed_graveyard": false
+  },
+  "unimpl": [
+   "unparsed_condition"
+  ],
+  "bucket": "c",
+  "why": "P-track condition envelope (zone phrase only inside it)",
+  "clause": "if you cast him, exile up to one target nonland card of each card type from your graveyard. Copy those cards. You may cast any number of spells with total mana value 6 or less from among the copies wi"
+ },
+ {
+  "card": "Green Sun's Twilight",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [
+   "unparsed_verb_arguments"
+  ],
+  "bucket": "c",
+  "why": "C4a choose frame",
+  "clause": "Choose a creature card and/or a land card from among them"
+ },
+ {
+  "card": "Benefaction of Rhonas",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "per-type pick count (\"X card and/or Y card from among them\"): marker present, gap is the pick count (N3 lists / Q-track), not a zone qualifier",
+  "clause": "You may put a creature card and/or an enchantment card from among them into your hand."
+ },
+ {
+  "card": "Cache Grab",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "You may put a permanent card from among the cards milled this way into your hand."
+ },
+ {
+  "card": "Abstruse Archaic",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "source_qualifier"
+  ],
+  "evidence": {
+   "source_qualifier": false
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse)",
+  "clause": "{1}, {T}: Copy target activated or triggered ability you control from a colorless source."
+ },
+ {
+  "card": "Ghost of Ramirez DePietro",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "put_there_this_turn",
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "put_there_this_turn": false,
+   "possessed_graveyard": true
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse)",
+  "clause": "Whenever Ghost of Ramirez DePietro deals combat damage to a player, choose up to one target card in a graveyard that was discarded or put there from a library this turn."
+ },
+ {
+  "card": "Kiora, Master of the Depths",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "per-type pick count (\"X card and/or Y card from among them\"): marker present, gap is the pick count (N3 lists / Q-track), not a zone qualifier",
+  "clause": "You may put a creature card and/or a land card from among them into your hand."
+ },
+ {
+  "card": "Lonis, Cryptozoologist",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "from-among marker present; another qualifier on the card (mana value, with, shares, total: N4 family)",
+  "clause": "You may put a nonland permanent card with mana value X or less from among them onto the battlefield under your control."
+ },
+ {
+  "card": "Keldon Flamesage",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "from-among marker present; another qualifier on the card (mana value, with, shares, total: N4 family)",
+  "clause": "You may exile an instant or sorcery card with mana value X or less from among them."
+ },
+ {
+  "card": "Mysterious Confluence",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [],
+  "evidence": {},
+  "unimpl": [
+   "unparsed_verb_arguments",
+   "unparsed_verb_arguments"
+  ],
+  "bucket": "c",
+  "why": "C4a choose frame",
+  "clause": "Choose a card at random from among Righteous Confluence, Mystic Confluence, Wretched Confluence, Fiery Confluence, Verdant Confluence, Brokers Confluence, Cabaretti Confluence, Maestros Confluence, Ob"
+ },
+ {
+  "card": "Echo, Perceptive Prodigy",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "source_qualifier"
+  ],
+  "evidence": {
+   "source_qualifier": false
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse)",
+  "clause": "{1}, {T}: Copy target activated or triggered ability you control from a creature source."
+ },
+ {
+  "card": "Command the Stage",
+  "handler": "Effect:unparsed_condition",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": false
+  },
+  "unimpl": [
+   "unparsed_condition"
+  ],
+  "bucket": "c",
+  "why": "P-track condition envelope (zone phrase only inside it)",
+  "clause": "if an opponent was dealt noncombat damage last turn, return this card from your graveyard to your hand"
+ },
+ {
+  "card": "In the Presence of Ages",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "per-type pick count (\"X card and/or Y card from among them\"): marker present, gap is the pick count (N3 lists / Q-track), not a zone qualifier",
+  "clause": "You may put a creature card and/or a land card from among them into your hand."
+ },
+ {
+  "card": "The Grand Evolution",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "Put up to two creature cards from among the milled cards onto the battlefield."
+ },
+ {
+  "card": "Tracker's Instincts",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "Put a creature card from among them into your hand and the rest into your graveyard."
+ },
+ {
+  "card": "Laboratory Drudge",
+  "handler": "Effect:unparsed_condition",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": false
+  },
+  "unimpl": [
+   "unparsed_condition"
+  ],
+  "bucket": "c",
+  "why": "P-track condition envelope (zone phrase only inside it)",
+  "clause": "draw a card if you've cast a spell from a graveyard or activated an ability of a card in a graveyard"
+ },
+ {
+  "card": "Catch-Up Mechanic",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "Reveal an artifact card from among them and put it into your hand."
+ },
+ {
+  "card": "Only the Best",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "Return target Booster Fun card from your graveyard to your hand."
+ },
+ {
+  "card": "Paradox Surveyor",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "from-among marker present; another qualifier on the card (mana value, with, shares, total: N4 family)",
+  "clause": "You may reveal a land card or a card with {X} in its mana cost from among them and put it into your hand."
+ },
+ {
+  "card": "Gyruda, Doom of Depths",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "from-among marker present; another qualifier on the card (mana value, with, shares, total: N4 family)",
+  "clause": "Put a creature card with an even mana value from among the milled cards onto the battlefield under your control."
+ },
+ {
+  "card": "Sanar, Innovative First-Year",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "from-among marker present; another qualifier on the card (mana value, with, shares, total: N4 family)",
+  "clause": "For each of those colors, you may exile a card of that color from among the revealed cards."
+ },
+ {
+  "card": "Djeru and Hazoret",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "You may exile a legendary creature card from among them."
+ },
+ {
+  "card": "Rosheen, Roaring Prophet",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "from-among marker present; another qualifier on the card (mana value, with, shares, total: N4 family)",
+  "clause": "You may put a card with {X} in its mana cost from among them into your hand."
+ },
+ {
+  "card": "Fall of the Thran",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "II, III — Each player returns two land cards from their graveyard to the battlefield."
+ },
+ {
+  "card": "Gift of the Gargantuan",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "per-type pick count (\"X card and/or Y card from among them\"): marker present, gap is the pick count (N3 lists / Q-track), not a zone qualifier",
+  "clause": "You may reveal a creature card and/or a land card from among them and put the revealed cards into your hand."
+ },
+ {
+  "card": "Galloping Lizrog",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [],
+  "evidence": {},
+  "unimpl": [
+   "unparsed_verb_arguments"
+  ],
+  "bucket": "d",
+  "why": "counter-removal / random-choice frame, not a zone qualifier",
+  "clause": "remove any number of +1/+1 counters from among creatures you control"
+ },
+ {
+  "card": "Kylox, Visionary Inventor",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "per-type pick count (\"X card and/or Y card from among them\"): marker present, gap is the pick count (N3 lists / Q-track), not a zone qualifier",
+  "clause": "You may cast any number of instant and/or sorcery spells from among the exiled cards without paying their mana costs."
+ },
+ {
+  "card": "Inscribed Tablet",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "Put a land card from among them into your hand and the rest on the bottom of your library in a random order."
+ },
+ {
+  "card": "Bind to Life",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "Then put a creature card from among them onto the battlefield."
+ },
+ {
+  "card": "Surgical Extraction",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": true
+  },
+  "unimpl": [],
+  "bucket": "c",
+  "why": "C4a choose frame",
+  "clause": "Choose target card in a graveyard other than a basic land card."
+ },
+ {
+  "card": "The Master, Transcendent",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "put_there_this_turn",
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "put_there_this_turn": false,
+   "possessed_graveyard": true
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse)",
+  "clause": "{T}: Put target creature card in a graveyard that was milled this turn onto the battlefield under your control."
+ },
+ {
+  "card": "Rona, Disciple of Gix",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_exiled_with"
+  ],
+  "evidence": {
+   "from_among_exiled_with": false
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse)",
+  "clause": "You may cast spells from among cards exiled with Rona."
+ },
+ {
+  "card": "Recall",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "then return a card from your graveyard to your hand for each card discarded this way."
+ },
+ {
+  "card": "Michelangelo's Technique",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "from-among marker present; another qualifier on the card (mana value, with, shares, total: N4 family)",
+  "clause": "Put up to two creature cards with total mana value 6 or less from among them onto the battlefield and the rest on the bottom of your library in a random order."
+ },
+ {
+  "card": "Kayla's Reconstruction",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "per-type pick count (\"X card and/or Y card from among them\"): marker present, gap is the pick count (N3 lists / Q-track), not a zone qualifier",
+  "clause": "Put up to X artifact and/or creature cards with mana value 3 or less from among them onto the battlefield."
+ },
+ {
+  "card": "Bag of Devouring",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_exiled_with"
+  ],
+  "evidence": {
+   "from_among_exiled_with": false
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse)",
+  "clause": "Return up to X cards from among cards exiled with this artifact to their owners' hands, where X is the result."
+ },
+ {
+  "card": "Chandra, Dressed to Kill",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "You may cast red spells from among them this turn."
+ },
+ {
+  "card": "The Brewing Chef",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "from-among marker present; another qualifier on the card (mana value, with, shares, total: N4 family)",
+  "clause": "You may reveal a card from among them that creates a token and put it into your hand."
+ },
+ {
+  "card": "Stick Together",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [],
+  "evidence": {},
+  "unimpl": [
+   "unparsed_verb_arguments"
+  ],
+  "bucket": "c",
+  "why": "C4a choose frame",
+  "clause": "Each player chooses a party from among creatures they control, then sacrifices the rest."
+ },
+ {
+  "card": "Champion of Stray Souls",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "{3}{B}{B}, {T}, Sacrifice X other creatures: Return X target creature cards from your graveyard to the battlefield."
+ },
+ {
+  "card": "Shadow of the Enemy",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": false
+  },
+  "unimpl": [
+   null,
+   null
+  ],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse)",
+  "clause": "You may cast spells from among those cards for as long as they remain exiled,"
+ },
+ {
+  "card": "Aurelia's Vindicator",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "When this creature is turned face up, exile up to X other target creatures from the battlefield and/or creature cards from graveyards."
+ },
+ {
+  "card": "Boiling Rock Rioter",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_exiled_with"
+  ],
+  "evidence": {
+   "from_among_exiled_with": false
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse)",
+  "clause": "Whenever this creature attacks, you may cast an Ally spell from among cards you own exiled with this creature."
+ },
+ {
+  "card": "The Legend of Yangchen",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [],
+  "evidence": {},
+  "unimpl": [
+   "unparsed_verb_arguments"
+  ],
+  "bucket": "c",
+  "why": "C4a choose frame",
+  "clause": "choose permanent with mana value 3 or greater from among permanents your opponents control"
+ },
+ {
+  "card": "Itazura, Lingering Wick",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "then they may cast a spell from among those cards without paying its mana cost."
+ },
+ {
+  "card": "Cantor of the Refrain",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": false
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse) [R4 possessed-zone owner binding]",
+  "clause": "When you cast a spell for its warp cost, return this card from your graveyard to the battlefield under its owner's control."
+ },
+ {
+  "card": "Feral Encounter",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "You may exile a creature card from among them."
+ },
+ {
+  "card": "Follow the Lumarets",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "per-type pick count (\"X card and/or Y card from among them\"): marker present, gap is the pick count (N3 lists / Q-track), not a zone qualifier",
+  "clause": "You may reveal a creature or land card from among them and put it into your hand."
+ },
+ {
+  "card": "Smuggler's Surprise",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "per-type pick count (\"X card and/or Y card from among them\"): marker present, gap is the pick count (N3 lists / Q-track), not a zone qualifier",
+  "clause": "You may put up to two creature and/or land cards from among the milled cards into your hand."
+ },
+ {
+  "card": "Meeting of the Five",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": false
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse)",
+  "clause": "You may cast spells with exactly three colors from among them this turn."
+ },
+ {
+  "card": "Coralhelm Chronicler",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "from-among marker present; another qualifier on the card (mana value, with, shares, total: N4 family)",
+  "clause": "When this creature enters, look at the top five cards of your library. You may reveal a card with a kicker ability from among them and put it into your hand."
+ },
+ {
+  "card": "Hit It!",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "Put a land card from among them onto the battlefield tapped and the rest into your graveyard."
+ },
+ {
+  "card": "Lord of the Void",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "then put a creature card from among them onto the battlefield under your control."
+ },
+ {
+  "card": "Halana and Alena and Gisa and Geralf",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": false
+  },
+  "unimpl": [
+   "unparsed_verb_arguments"
+  ],
+  "bucket": "c",
+  "why": "C4a choose frame",
+  "clause": "choose a creature card from among them and cast it"
+ },
+ {
+  "card": "Chandra's Phoenix",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": false
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse)",
+  "clause": "Whenever an opponent is dealt damage by a red instant or sorcery spell you control or by a red planeswalker you control, return this card from your graveyard to your hand."
+ },
+ {
+  "card": "Abyssal Harvester",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "put_there_this_turn",
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "put_there_this_turn": false,
+   "possessed_graveyard": true
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse)",
+  "clause": "{T}: Exile target creature card from a graveyard that was put there this turn."
+ },
+ {
+  "card": "Fetch Quest",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "per-type pick count (\"X card and/or Y card from among them\"): marker present, gap is the pick count (N3 lists / Q-track), not a zone qualifier",
+  "clause": "Then put a creature, enchantment, or land card from among the milled cards onto the battlefield."
+ },
+ {
+  "card": "Airlift Chaplain",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "from-among marker present; another qualifier on the card (mana value, with, shares, total: N4 family)",
+  "clause": "You may put a Plains card or a creature card with mana value 3 or less from among the cards milled this way into your hand."
+ },
+ {
+  "card": "Tato Farmer",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "put_there_this_turn",
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "put_there_this_turn": false,
+   "possessed_graveyard": true
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse)",
+  "clause": "{T}: Put target land card in a graveyard that was milled this turn onto the battlefield tapped under your control."
+ },
+ {
+  "card": "Life Cloud",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "returns X creatures from their graveyard to the battlefield"
+ },
+ {
+  "card": "The Key to the Vault",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "You may exile a nonland card from among them."
+ },
+ {
+  "card": "Kami of Transience",
+  "handler": "Effect:unparsed_condition",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": false
+  },
+  "unimpl": [
+   "unparsed_condition"
+  ],
+  "bucket": "c",
+  "why": "P-track condition envelope (zone phrase only inside it)",
+  "clause": "if an enchantment was put into your graveyard from the battlefield this turn, you may return this card from your graveyard to your hand"
+ },
+ {
+  "card": "Magic Designer",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "You may reveal a playtest card from among them and put it into your hand"
+ },
+ {
+  "card": "Invasion of Tolvada",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "When this Siege enters, return target nonbattle permanent card from your graveyard to the battlefield."
+ },
+ {
+  "card": "Lluwen, Imperfect Naturalist",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": false
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse)",
+  "clause": "When Lluwen enters, mill four cards, then you may put a creature or land card from among the milled cards on top of your library."
+ },
+ {
+  "card": "Tasha, the Witch Queen",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_exiled_with"
+  ],
+  "evidence": {
+   "from_among_exiled_with": false
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse)",
+  "clause": "[−3]: You may cast a spell from among cards in exile with page counters on them without paying its mana cost."
+ },
+ {
+  "card": "Stroke of Luck",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "c",
+  "why": "C4a choose frame",
+  "clause": "Choose one of them and put all cards with the same name as the chosen card from among them into your hand."
+ },
+ {
+  "card": "Forbidden Crypt",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "If you would draw a card, return a card from your graveyard to your hand instead."
+ },
+ {
+  "card": "Dreams of Steel and Oil",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": false
+  },
+  "unimpl": [
+   "unparsed_verb_arguments"
+  ],
+  "bucket": "c",
+  "why": "C4a choose frame",
+  "clause": "choose an artifact or creature card from their graveyard"
+ },
+ {
+  "card": "Sensational Spider-Man",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [],
+  "evidence": {},
+  "unimpl": [
+   "unparsed_verb_arguments"
+  ],
+  "bucket": "d",
+  "why": "counter-removal / random-choice frame, not a zone qualifier",
+  "clause": "remove up to three stun counters from among all permanents"
+ },
+ {
+  "card": "Blanchwood Prowler",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "You may put a land card from among the cards milled this way into your hand."
+ },
+ {
+  "card": "Sorceress's Schemes",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "Return target instant or sorcery card from your graveyard or exiled card with flashback you own to your hand."
+ },
+ {
+  "card": "Sludge Titan",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "per-type pick count (\"X card and/or Y card from among them\"): marker present, gap is the pick count (N3 lists / Q-track), not a zone qualifier",
+  "clause": "You may put a creature card and/or a land card from among them into your hand."
+ },
+ {
+  "card": "Cavalier of Thorns",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "Put a land card from among them onto the battlefield and the rest into your graveyard."
+ },
+ {
+  "card": "Hedonist's Trove",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_exiled_with"
+  ],
+  "evidence": {
+   "from_among_exiled_with": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "You may play lands from among cards exiled with this enchantment."
+ },
+ {
+  "card": "Necrotic Plague",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": false
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse) [R4 possessed-zone owner binding]",
+  "clause": "Return this card from its owner's graveyard to the battlefield attached to that creature."
+ },
+ {
+  "card": "Animal Magnetism",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [
+   "unparsed_verb_arguments"
+  ],
+  "bucket": "c",
+  "why": "C4a choose frame",
+  "clause": "choose a creature card from among them"
+ },
+ {
+  "card": "Rickety Gazebo",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "then return up to two permanent cards from among them to your hand."
+ },
+ {
+  "card": "Spellpyre Phoenix",
+  "handler": "Effect:unparsed_condition",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": true
+  },
+  "unimpl": [
+   "unparsed_condition"
+  ],
+  "bucket": "c",
+  "why": "P-track condition envelope (zone phrase only inside it)",
+  "clause": "if you cycled two or more cards this turn, return this card from your graveyard to your hand"
+ },
+ {
+  "card": "Soul of Shandalar",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": false
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse)",
+  "clause": "{3}{R}{R}, Exile this card from your graveyard: It deals 3 damage to target player or planeswalker and 3 damage to up to one target creature that player or that planeswalker's controller controls."
+ },
+ {
+  "card": "Nashi, Searcher in the Dark",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "per-type pick count (\"X card and/or Y card from among them\"): marker present, gap is the pick count (N3 lists / Q-track), not a zone qualifier",
+  "clause": "You may put any number of legendary and/or enchantment cards from among them into your hand."
+ },
+ {
+  "card": "Grenzo's Rebuttal",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [],
+  "evidence": {},
+  "unimpl": [
+   "unparsed_verb_arguments"
+  ],
+  "bucket": "c",
+  "why": "C4a choose frame",
+  "clause": "choose an artifact, a creature, and a land from among the permanents controlled by the player to their left"
+ },
+ {
+  "card": "Grave Scrabbler",
+  "handler": "Effect:unparsed_condition",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": false
+  },
+  "unimpl": [
+   "unparsed_condition"
+  ],
+  "bucket": "c",
+  "why": "P-track condition envelope (zone phrase only inside it)",
+  "clause": "if its madness cost was paid, you may return target creature card from a graveyard to its owner's hand"
+ },
+ {
+  "card": "Selective Adaptation",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [
+   "unparsed_verb_arguments"
+  ],
+  "bucket": "c",
+  "why": "C4a choose frame",
+  "clause": "Choose from among them a card with flying, a card with first strike, and so on for double strike, deathtouch, haste, hexproof, indestructible, lifelink, menace, reach, trample, and vigilance"
+ },
+ {
+  "card": "Spawnsire of Ulamog",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_exiled_with"
+  ],
+  "evidence": {
+   "from_among_exiled_with": false
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse)",
+  "clause": "{20}: Cast any number of Eldrazi spells from among cards you own outside the game without paying their mana costs."
+ },
+ {
+  "card": "Extract Brain",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": false
+  },
+  "unimpl": [
+   "unparsed_verb_arguments",
+   "unparsed_verb_arguments"
+  ],
+  "bucket": "c",
+  "why": "C4a choose frame",
+  "clause": "Target opponent chooses X cards from their hand. Look at those cards. You may cast a spell from among them without paying its mana cost."
+ },
+ {
+  "card": "Rip, Spawn Hunter",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "per-type pick count (\"X card and/or Y card from among them\"): marker present, gap is the pick count (N3 lists / Q-track), not a zone qualifier",
+  "clause": "Put any number of creature and/or Vehicle cards with different powers from among them into your hand."
+ },
+ {
+  "card": "Call to the Kindred",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "from-among marker present; another qualifier on the card (mana value, with, shares, total: N4 family)",
+  "clause": "If you do, you may put a creature card that shares a creature type with enchanted creature from among them onto the battlefield,"
+ },
+ {
+  "card": "Sudden Reclamation",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "Mill four cards, then return a creature card and a land card from your graveyard to your hand."
+ },
+ {
+  "card": "Dragon-Kami's Egg",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_exiled_with"
+  ],
+  "evidence": {
+   "from_among_exiled_with": false
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse)",
+  "clause": "you may cast a creature spell from among cards you own in exile with hatching counters on them without paying its mana cost."
+ },
+ {
+  "card": "Dissonant Wave",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "source_qualifier"
+  ],
+  "evidence": {
+   "source_qualifier": false
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse)",
+  "clause": "Counter target activated or triggered ability from a noncreature source."
+ },
+ {
+  "card": "You Meet in a Tavern",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "Form a Party — Look at the top five cards of your library. You may reveal any number of creature cards from among them and put them into your hand. Put the rest on the bottom of your library in a rand"
+ },
+ {
+  "card": "The Mystery Raceway",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": false
+  },
+  "unimpl": [
+   "unparsed_verb_arguments"
+  ],
+  "bucket": "c",
+  "why": "C4a choose frame",
+  "clause": "Choose a playtest card from among them"
+ },
+ {
+  "card": "Immortal Coil",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": false
+  },
+  "unimpl": [
+   "unparsed_verb_arguments"
+  ],
+  "bucket": "c",
+  "why": "other verb frame (C5 family)",
+  "clause": "Exile a card from your graveyard for each 1 damage prevented this way"
+ },
+ {
+  "card": "Eivor, Wolf-Kissed",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "per-type pick count (\"X card and/or Y card from among them\"): marker present, gap is the pick count (N3 lists / Q-track), not a zone qualifier",
+  "clause": "You may put a Saga card and/or a land card from among them onto the battlefield."
+ },
+ {
+  "card": "Overgrown Pest",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "per-type pick count (\"X card and/or Y card from among them\"): marker present, gap is the pick count (N3 lists / Q-track), not a zone qualifier",
+  "clause": "You may reveal a land or double-faced card from among them and put that card into your hand."
+ },
+ {
+  "card": "Captain N'ghathrod",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "put_there_this_turn",
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "put_there_this_turn": false,
+   "possessed_graveyard": true
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse)",
+  "clause": "At the beginning of your end step, choose target artifact or creature card in an opponent's graveyard that was put there from their library this turn. Put it onto the battlefield under your control."
+ },
+ {
+  "card": "Relentless Pursuit",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "per-type pick count (\"X card and/or Y card from among them\"): marker present, gap is the pick count (N3 lists / Q-track), not a zone qualifier",
+  "clause": "You may put a creature card and/or a land card from among them into your hand."
+ },
+ {
+  "card": "Endless Detour",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "The owner of target spell, nonland permanent, or card in a graveyard puts it on their choice of the top or bottom of their library."
+ },
+ {
+  "card": "Kami of Mourning",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": false
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse)",
+  "clause": "Whenever this creature enters, target creature you control or creature card in your graveyard perpetually gains \"Whenever a creature you control with greater mana value than this card dies, return thi"
+ },
+ {
+  "card": "Spirit of Resilience",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": false
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse)",
+  "clause": "then you may have this creature become a copy of an artifact or creature card from among those cards until end of turn."
+ },
+ {
+  "card": "Not Forgotten",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": false
+  },
+  "unimpl": [
+   "unparsed_verb_arguments"
+  ],
+  "bucket": "c",
+  "why": "other verb frame (C5 family)",
+  "clause": "Put target card from a graveyard on your choice of the top or bottom of its owner's library. Create a 1/1 white Spirit creature token with flying."
+ },
+ {
+  "card": "Skywarp Skaab",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "When this creature enters, you may exile two creature cards from your graveyard."
+ },
+ {
+  "card": "Adéwalé, Breaker of Chains",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "Put an Assassin, Pirate, or Vehicle card from among them into your hand"
+ },
+ {
+  "card": "Stream of Thought",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "You shuffle up to four cards from your graveyard into your library."
+ },
+ {
+  "card": "Akroma, Angel of Wrath Avatar",
+  "handler": "Misparse:wrong_count",
+  "kinds": [],
+  "evidence": {},
+  "unimpl": [],
+  "bucket": "d",
+  "why": "counter-removal / random-choice frame, not a zone qualifier",
+  "clause": "Whenever a creature you control enters, it gains two abilities chosen at random from among flying, first strike, trample, haste, protection from black, protection from red, and vigilance."
+ },
+ {
+  "card": "Capricious Hellraiser",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": false
+  },
+  "unimpl": [
+   "unparsed_verb_arguments"
+  ],
+  "bucket": "c",
+  "why": "C4a choose frame",
+  "clause": "Choose a noncreature, nonland card from among them and copy it"
+ },
+ {
+  "card": "Reenact the Crime",
+  "handler": "Misparse:dropped_qualifier",
+  "kinds": [
+   "put_there_this_turn",
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "put_there_this_turn": false,
+   "possessed_graveyard": true
+  },
+  "unimpl": [],
+  "bucket": "a",
+  "why": "qualifier kind with no marker (or Unimplemented in parse)",
+  "clause": "Exile target nonland card in a graveyard that was put there from anywhere this turn."
+ },
+ {
+  "card": "All Hallow's Eve",
+  "handler": "Effect:unparsed_condition",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": false
+  },
+  "unimpl": [
+   "unparsed_condition"
+  ],
+  "bucket": "c",
+  "why": "P-track condition envelope (zone phrase only inside it)",
+  "clause": "if this card is exiled with a scream counter on it, remove a scream counter from it. If there are no more scream counters on it, put it into your graveyard and each player returns all creature cards f"
+ },
+ {
+  "card": "Sivriss, Nightmare Speaker",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": false
+  },
+  "unimpl": [
+   "unparsed_verb_arguments"
+  ],
+  "bucket": "c",
+  "why": "other verb frame (C5 family)",
+  "clause": "{T}, Sacrifice another creature or an artifact: For each opponent, you mill a card, then return that card from your graveyard to your hand unless that player pays 3 life."
+ },
+ {
+  "card": "Ojer Kaslem, Deepest Growth",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "d",
+  "why": "per-type pick count (\"X card and/or Y card from among them\"): marker present, gap is the pick count (N3 lists / Q-track), not a zone qualifier",
+  "clause": "You may put a creature card and/or a land card from among them onto the battlefield."
+ },
+ {
+  "card": "Sandstalker Moloch",
+  "handler": "Effect:unparsed_condition",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": false
+  },
+  "unimpl": [
+   "unparsed_condition"
+  ],
+  "bucket": "c",
+  "why": "P-track condition envelope (zone phrase only inside it)",
+  "clause": "if an opponent cast a blue and/or black spell this turn, look at the top four cards of your library. You may reveal a permanent card from among them and put it into your hand. Put the rest on the bott"
+ },
+ {
+  "card": "Guided Passage",
+  "handler": "Effect:unparsed_verb_arguments",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [
+   "unparsed_verb_arguments",
+   "unparsed_verb_arguments"
+  ],
+  "bucket": "c",
+  "why": "C4a choose frame",
+  "clause": "Reveal the cards in your library. An opponent chooses from among them a creature card, a land card, and a noncreature, nonland card. You put the chosen cards into your hand. Then shuffle."
+ },
+ {
+  "card": "Silvan Rally",
+  "handler": "Misparse:wrong_count",
+  "kinds": [
+   "from_among_tracked"
+  ],
+  "evidence": {
+   "from_among_tracked": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "Mill four cards, then put up to two land cards from among them into your hand."
+ },
+ {
+  "card": "Extirpate",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": true
+  },
+  "unimpl": [],
+  "bucket": "c",
+  "why": "C4a choose frame",
+  "clause": "Choose target card in a graveyard other than a basic land card."
+ },
+ {
+  "card": "Perennial Gravewarden",
+  "handler": "Effect:unparsed_condition",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": false
+  },
+  "unimpl": [
+   "unparsed_condition"
+  ],
+  "bucket": "c",
+  "why": "P-track condition envelope (zone phrase only inside it)",
+  "clause": "if a creature entered and a creature died this turn, return this card from your graveyard to the battlefield tapped"
+ },
+ {
+  "card": "Nashi, Moon's Legacy",
+  "handler": "Misparse:target_wrong",
+  "kinds": [
+   "possessed_graveyard"
+  ],
+  "evidence": {
+   "possessed_graveyard": true
+  },
+  "unimpl": [],
+  "bucket": "b",
+  "why": "marker present for every kind, no Unimplemented",
+  "clause": "Whenever Nashi attacks, exile up to one target legendary or Rat card from your graveyard and copy it."
+ }
+]

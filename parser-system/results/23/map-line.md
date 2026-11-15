@@ -1,0 +1,1 @@
+- [Census pilot runtime tests](issues/23-census-pilot-runtime-tests.md): at base 2e83200477 all four rows both readers called parse-right (arm with aether, entangler, lost days, ral, crackling wit) behave as their Oracle text says in 6 passing runtime tests; so those census rows are false positives; `results/23/`.

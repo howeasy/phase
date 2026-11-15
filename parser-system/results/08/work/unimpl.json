@@ -1,0 +1,492 @@
+{
+ "Uldaros Theorix": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_condition",
+    "if you cast him, exile up to one target nonland card of each card type from your graveyard. Copy those cards. You may cast any number of spells with total mana value 6 or less from among the copies without paying their mana costs"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Wormhole Warp": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "reveal cards from their sideboard at random until they reveal a nonland card"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Legerdemain": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "Exchange control of target artifact or creature and another target permanent that shares one of those types with it"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Cytoshape": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "Choose a nonlegendary creature on the battlefield"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Pie-roclasm": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "deal π damage to each non-Clown creature"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Wall of Caltrops": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_condition",
+    "if at least one other Wall creature is blocking that creature and no non-Wall creatures are blocking that creature, ~ gains banding until end of turn"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "O-Kagachi, Vengeful Kami": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_condition",
+    "if that player attacked you during their last turn, exile target nonland permanent that player controls"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Venarian Glimmer": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "choose a nonland card with mana value X or less from it"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Distended Mindbender": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "choose from it a nonland card with mana value 3 or less and a card with mana value 4 or greater"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Ludevic, Necro-Alchemist": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_condition",
+    "draw a card if a player other than you lost life"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Tolsimir, Friend to Wolves": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "gain 3 life and that creature fights up to one target creature you don't control"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Tunnel Ignus": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_condition",
+    "if that player had another land enter the battlefield under their control this turn, ~ deals 3 damage to that player"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Hint of Insanity": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "discard all nonland cards with the same name as another card in their hand"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Flying Drone": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_condition",
+    "This ability costs {1}{U} less to activate if another creature with flying entered the battlefield under your control"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Double Deal": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "Choose another player"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "The Traveling Postman": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "choose Magic cards at random until you find one that creates a token other than a copy"
+   ],
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "Create a token of the type of your choice that card can create"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Ephara, God of the Polis": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_condition",
+    "if you had another creature enter the battlefield under your control last turn, draw a card"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "The Motherlode, Excavator": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "get an amount of {E}  equal to the number of nonbasic lands that player controls"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Stardew Valley": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "Draw a card, then another player of your choice may gain control of that permanent"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Discerning Financier": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "Choose another player"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Tevesh Szat, Doom of Fools": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_condition",
+    "draw another card if the sacrificed permanent was a commander"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Fall": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "discard each nonland card revealed this way"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Unruly Krasis": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "have the base power and toughness of another target creature you control become X/X"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Old Man Willow": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "sacrifice another creature or a token"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Painful Bond": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "Draw two cards, then nonland cards in your hand with mana value 3 or less perpetually gain \"When you cast this spell, you lose 1 life.\""
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "The Best of Both Worlds": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "Assimilate target nonartifact creature an opponent controls"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "The Mysterious Sphere": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "create copies of each nonland card among them"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "The Pit": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "create their choice of a 3/3 white Angel creature token with flying or a 6/6 black Demon creature token with flying, trample, and \"At the beginning of your upkeep, sacrifice another creature. If you can't, ~ deals 6 damage to you.\""
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Unexpected Allies": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_condition",
+    "gain first strike until end of turn if it has the same name as another creature you control or a creature card in your graveyard"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Blade of Shared Souls": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "have that creature become a copy of another target creature you control"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Savvy Trader": {
+  "nodes": [
+   [
+    "R",
+    null,
+    "it remains exiled"
+   ]
+  ],
+  "exclusion_inside": false
+ },
+ "Creative Technique": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "reveal cards from the top of it until you reveal a nonland card"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Fortunate Few": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "choose a nonland permanent they don't control that hasn't been chosen this way"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Time Out": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "Put target nonland permanent into its owner's library just beneath the top X cards of that library, where X is the result"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Tasteful Offering": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "get a two-time boon with \"Whenever you sacrifice one or more permanents, seek a nonland card.\""
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Naughty": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "Search another target player's library for a card and put that card into your hand"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Nice": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "put it into another target player's hand"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Urborg Stalker": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_condition",
+    "if that player controls a nonblack, nonland permanent, ~ deals 1 damage to that player"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Eye of Doom": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "choose a nonland permanent"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Capricious Hellraiser": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "Choose a noncreature, nonland card from among them and copy it"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Sivriss, Nightmare Speaker": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "mill a card, then return that card from your graveyard to your hand"
+   ]
+  ],
+  "exclusion_inside": false
+ },
+ "Alex Wilder, Runaway": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_condition",
+    "if you cast it from anywhere other than your hand, it gets +2/+0 and gains haste until end of turn"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Exterminator Magmarch": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_condition",
+    "if another opponent controls one or more nonland permanents that spell could target, choose one of those permanents. Copy that spell. The copy targets the chosen permanent"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Guided Passage": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "Reveal the cards in your library"
+   ],
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "choose from among them a creature card, a land card, and a noncreature, nonland card"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "The Caretaker": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_condition",
+    "if you faced a dilemma this turn, target opponent exiles cards from the top of their library until they exile a nonland card. You may cast that card without paying its mana cost"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Confounding Conundrum": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_condition",
+    "if that player had another land enter the battlefield under their control this turn, they return a land they control to its owner's hand"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Temur War Shaman": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_verb_arguments",
+    "if it's a creature, you may have it fight target creature you don't control"
+   ]
+  ],
+  "exclusion_inside": true
+ },
+ "Haphazard Bombardment": {
+  "nodes": [
+   [
+    "U",
+    "unparsed_condition",
+    "if two or more permanents you don't control have an aim counter on them, destroy one of those permanents at random"
+   ]
+  ],
+  "exclusion_inside": true
+ }
+}

@@ -1,0 +1,1 @@
+- [Census row audit, reader B](issues/17-census-row-audit-b.md): blind sample of 100 rows at base 2e83200477: 71 PARSE-WRONG, 6 PARSE-RIGHT (6%, Wilson 95% 2.8-12.5%), 23 UNSURE; census rows are mostly valid, so phases that flip single-gap cards must fix the clause, not just delete the row; `results/17/labels.json`.

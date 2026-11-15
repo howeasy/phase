@@ -1,0 +1,1019 @@
+[
+ {
+  "card": "Dungeon Delver",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "continuous_mod",
+  "clause": "Commander creatures you own have \"Room abilities of dungeons you own trigger an additional time.\"",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"Typed\", \"type_filters\": [\"Creature\"], \"controller\": null, \"properties\": [{\"type\": \"IsCommander\"}, {\"type\": \"Owned\", \"controller\": \"You\"}]} mods=['GrantStaticAbility']"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Eye of Duskmantle",
+  "handler": "Effect:static_structure",
+  "family": "cast_permission",
+  "clause": "You may play lands and cast spells from among cards in your graveyard you've surveilled this turn. If you cast a spell this way, you pay life equal to its mana value rather than paying its mana cost.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "Kasmina, Enigma Sage",
+  "handler": "Effect:static_structure",
+  "family": "ability_copy_all",
+  "clause": "Each other planeswalker you control has the loyalty abilities of ~.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "Soldevi Machinist",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "mana_spend_restriction",
+  "clause": "Spend this mana only to activate abilities of artifacts.",
+  "parsed": [],
+  "unimpl": 0
+ },
+ {
+  "card": "The Master, Multiplied",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "other",
+  "clause": "Triggered abilities you control can't cause you to sacrifice or exile creature tokens you control.",
+  "parsed": [
+   "S:LegendRuleDoesntApply aff={\"type\": \"Typed\", \"type_filters\": [\"Creature\"], \"controller\": \"You\", \"properties\": [{\"type\": \"Token\"}]} mods=[]",
+   "S:CantCauseSacrificeOrExile aff={\"type\": \"Typed\", \"type_filters\": [\"Creature\"], \"controller\": \"You\", \"properties\": [{\"type\": \"Token\"}]} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Cast Through Time",
+  "handler": "Misparse:wrong_object",
+  "family": "continuous_mod",
+  "clause": "Instant and sorcery spells you control have rebound.",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"Or\", \"filters\": [{\"type\": \"Typed\", \"type_filters\": [\"Creature\", {\"Subtype\": \"Instant\"}], \"controller\": \"You\", \"properties\": []}, {\"type\": \"And\", \"filt mods=['AddKeyword']"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Vampirism",
+  "handler": "Misparse:wrong_object",
+  "family": "continuous_mod",
+  "clause": "Other creatures you control get -1/-1.",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"Typed\", \"type_filters\": [\"Creature\"], \"controller\": null, \"properties\": [{\"type\": \"EnchantedBy\"}]} mods=['AddDynamicPower', 'AddDynamicToughness']",
+   "S:Continuous aff={\"type\": \"Typed\", \"type_filters\": [\"Creature\"], \"controller\": \"You\", \"properties\": [{\"type\": \"Another\"}]} mods=['AddPower', 'AddToughness']"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Wicker Picker",
+  "handler": "Effect:static_structure",
+  "family": "continuous_mod",
+  "clause": "Creature spells you cast have sticker kicker {1}.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "Archon of the Wild Rose",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "continuous_mod",
+  "clause": "Other creatures you control that are enchanted by Auras you control have base power and toughness 4/4 and have flying.",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"Typed\", \"type_filters\": [\"Creature\"], \"controller\": \"You\", \"properties\": [{\"type\": \"HasAttachment\", \"kind\": \"Aura\"}, {\"type\": \"Another\"}]} mods=['SetPower', 'SetToughness', 'AddKeyword']"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Narfi, Betrayer King",
+  "handler": "Misparse:target_wrong",
+  "family": "continuous_mod",
+  "clause": "Other snow and Zombie creatures you control get +1/+1.",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"Typed\", \"type_filters\": [\"Creature\", {\"Subtype\": \"Zombie\"}], \"controller\": \"You\", \"properties\": [{\"type\": \"Another\"}, {\"type\": \"HasSupertype\", \"value\" mods=['AddPower', 'AddToughness']"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Kor Blademaster",
+  "handler": "Misparse:wrong_object",
+  "family": "continuous_mod",
+  "clause": "Equipped Warriors you control have double strike.",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"Typed\", \"type_filters\": [\"Creature\", {\"Subtype\": \"Equipped Warrior\"}], \"controller\": \"You\", \"properties\": []} mods=['AddKeyword']"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Armor Wars",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cost_modification",
+  "clause": "II — Artifact spells you cast this turn cost {1} less to cast.",
+  "parsed": [
+   "R:Moved valid={\"type\": \"SelfRef\"}"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Fortune Teller's Talent",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cost_modification",
+  "clause": "Spells you cast from anywhere other than your hand cost {2} less to cast.",
+  "parsed": [
+   "S:MayLookAtTopOfLibrary aff={\"type\": \"Typed\", \"type_filters\": [], \"controller\": \"You\", \"properties\": []} mods=[]",
+   "S:TopOfLibraryCastPermission aff={\"type\": \"Typed\", \"type_filters\": [\"Card\"], \"controller\": null, \"properties\": []} mods=[]",
+   "S:ModifyCost aff={\"type\": \"Typed\", \"type_filters\": [\"Card\"], \"controller\": \"You\", \"properties\": []} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Bloodspore Thrinax",
+  "handler": "Misparse:wrong_object",
+  "family": "enters_replacement",
+  "clause": "Each other creature you control enters with an additional X +1/+1 counters on it, where X is the number of +1/+1 counters on this creature.",
+  "parsed": [
+   "R:ChangeZone valid={\"type\": \"Typed\", \"type_filters\": [\"Creature\"], \"controller\": \"You\", \"properties\": [{\"type\": \"Another\"}]}",
+   "R:Moved valid={\"type\": \"SelfRef\"}"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Squadron Carrier",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "continuous_mod",
+  "clause": "Spacecraft you control have \"Exhaust — {W}: Conjure a card named Starfighter Pilot onto the battlefield.\"",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"Typed\", \"type_filters\": [\"Artifact\", {\"Subtype\": \"Spacecraft\"}], \"controller\": \"You\", \"properties\": []} mods=['GrantAbility']",
+   "S:Continuous aff={\"type\": \"Typed\", \"type_filters\": [\"Creature\"], \"controller\": \"You\", \"properties\": []} mods=['AddKeyword']",
+   "S:Continuous aff={\"type\": \"SelfRef\"} mods=['AddType', 'SetPower', 'SetToughness']"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Yawgmoth's Day Planner",
+  "handler": "Effect:static_structure",
+  "family": "cast_permission",
+  "clause": "You may cast spells from your graveyard. Only mana produced by abilities that caused you to lose life may be spent to cast spells this way.",
+  "parsed": [
+   "R:Moved valid={\"type\": \"Typed\", \"type_filters\": [], \"controller\": null, \"properties\": [{\"type\": \"Owned\", \"controller\": \"You\"}, {\"type\": \"NonToken\"}]}"
+  ],
+  "unimpl": 1
+ },
+ {
+  "card": "Mothers Yamazaki",
+  "handler": "Misparse:wrong_object",
+  "family": "continuous_mod",
+  "clause": "and Samurai you control get +2/+2 and have vigilance and haste.",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"SelfRef\"} mods=['AddPower', 'AddToughness', 'AddKeyword', 'AddKeyword']"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Monastery Siege",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cost_modification",
+  "clause": "Dragons — Spells your opponents cast that target you or a permanent you control cost {2} more to cast.",
+  "parsed": [
+   "S:ModifyCost aff={\"type\": \"Typed\", \"type_filters\": [\"Card\"], \"controller\": \"Opponent\", \"properties\": []} mods=[]",
+   "R:Moved valid={\"type\": \"SelfRef\"}"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Mercenary Informer",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "targeting_restriction",
+  "clause": "This creature can't be the target of black spells or abilities from black sources.",
+  "parsed": [
+   "S:CantBeTargeted aff={\"type\": \"SelfRef\"} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Gaea's Revenge",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "targeting_restriction",
+  "clause": "This creature can't be the target of nongreen spells or abilities from nongreen sources.",
+  "parsed": [
+   "S:CantBeCountered aff={\"type\": \"SelfRef\"} mods=[]",
+   "S:CantBeTargeted aff={\"type\": \"SelfRef\"} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Ninja Teen",
+  "handler": "Effect:static_structure",
+  "family": "cast_permission",
+  "clause": "You may cast creature spells from your graveyard using their sneak abilities.",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"Typed\", \"type_filters\": [\"Creature\"], \"controller\": \"You\", \"properties\": []} mods=['AddPower', 'AddToughness', 'AddKeyword']",
+   "S:Continuous aff={\"type\": \"Typed\", \"type_filters\": [\"Creature\"], \"controller\": \"You\", \"properties\": [{\"type\": \"InZone\", \"zone\": \"Graveyard\"}]} mods=['AddKeyword']"
+  ],
+  "unimpl": 1
+ },
+ {
+  "card": "Dawnhand Dissident",
+  "handler": "Effect:static_structure",
+  "family": "cast_permission",
+  "clause": "During your turn, you may cast creature spells from among cards you own exiled with ~ by removing three counters from among creatures you control in addition to paying their other costs.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "Traveling Chocobo",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "other",
+  "clause": "If a land or Bird you control entering the battlefield causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.",
+  "parsed": [
+   "S:MayLookAtTopOfLibrary aff={\"type\": \"Typed\", \"type_filters\": [], \"controller\": \"You\", \"properties\": []} mods=[]",
+   "S:TopOfLibraryCastPermission aff={\"type\": \"Or\", \"filters\": [{\"type\": \"Typed\", \"type_filters\": [\"Land\"], \"controller\": null, \"properties\": []}, {\"type\": \"Typed\", \"type_filters\": [{\"Subtype\": \"Bi mods=[]",
+   "S:DoubleTriggers aff={\"type\": \"Typed\", \"type_filters\": [\"Permanent\"], \"controller\": \"You\", \"properties\": []} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Bösium Strip",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cast_permission",
+  "clause": "{3}, {T}: Until end of turn, you may cast instant and sorcery spells from the top of your graveyard.",
+  "parsed": [],
+  "unimpl": 0
+ },
+ {
+  "card": "Curse of Silence",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cost_modification",
+  "clause": "Spells with the chosen name enchanted player casts cost {2} more to cast.",
+  "parsed": [
+   "S:ModifyCost aff={\"type\": \"Typed\", \"type_filters\": [\"Card\"], \"controller\": null, \"properties\": []} mods=[]",
+   "R:Moved valid={\"type\": \"SelfRef\"}"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Zurgo, Thunder's Decree",
+  "handler": "Misparse:wrong_object",
+  "family": "continuous_mod",
+  "clause": "During your end step, Warrior tokens you control have \"This token can't be sacrificed.\"",
+  "parsed": [
+   "S:Other aff={\"type\": \"SelfRef\"} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Immerwolf",
+  "handler": "Misparse:wrong_object",
+  "family": "other",
+  "clause": "Non-Human Werewolves you control can't transform.",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"And\", \"filters\": [{\"type\": \"And\", \"filters\": [{\"type\": \"Typed\", \"type_filters\": [\"Creature\"], \"controller\": \"You\", \"properties\": []}, {\"type\": \"Or\", \" mods=['AddPower', 'AddToughness']",
+   "S:Other aff={\"type\": \"SelfRef\"} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Heartflame Duelist",
+  "handler": "Misparse:wrong_object",
+  "family": "continuous_mod",
+  "clause": "Instant and sorcery spells you control have lifelink.",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"Or\", \"filters\": [{\"type\": \"Typed\", \"type_filters\": [\"Creature\", {\"Subtype\": \"Instant\"}], \"controller\": \"You\", \"properties\": []}, {\"type\": \"And\", \"filt mods=['AddKeyword']"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Rona, Disciple of Gix",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cast_permission",
+  "clause": "You may cast spells from among cards exiled with Rona.",
+  "parsed": [
+   "S:ExileCastPermission aff={\"type\": \"Typed\", \"type_filters\": [\"Card\"], \"controller\": null, \"properties\": []} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Gond Gate",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "enters_replacement",
+  "clause": "Gates you control enter untapped.",
+  "parsed": [
+   "R:ChangeZone valid={\"type\": \"Typed\", \"type_filters\": [{\"Subtype\": \"Gate\"}], \"controller\": \"You\", \"properties\": []}"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Chandra, Dressed to Kill",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cast_permission",
+  "clause": "You may cast red spells from among them this turn.",
+  "parsed": [],
+  "unimpl": 0
+ },
+ {
+  "card": "The Pieces Are Coming Together",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cost_modification",
+  "clause": "Artifact spells you cast this turn cost {2} less to cast.",
+  "parsed": [],
+  "unimpl": 0
+ },
+ {
+  "card": "Sliver of Hope",
+  "handler": "Effect:static_structure",
+  "family": "continuous_mod",
+  "clause": "Slivers you control have hope.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "Shadow of the Enemy",
+  "handler": "Misparse:target_wrong",
+  "family": "cast_permission",
+  "clause": "You may cast spells from among those cards for as long as they remain exiled,",
+  "parsed": [],
+  "unimpl": 0
+ },
+ {
+  "card": "Sunken Citadel",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "mana_spend_restriction",
+  "clause": "Spend this mana only to activate abilities of land sources.",
+  "parsed": [
+   "R:Moved valid={\"type\": \"SelfRef\"}",
+   "R:Moved valid={\"type\": \"SelfRef\"}"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Metagamer",
+  "handler": "Effect:static_structure",
+  "family": "cost_modification",
+  "clause": "Cards in the winning deck of the latest Mythic Championship cost {1} more to cast.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "Captain Kirk, Boldly Going",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "continuous_mod",
+  "clause": "Spacecraft creatures you control get +3/+3.",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"Typed\", \"type_filters\": [\"Artifact\", {\"Subtype\": \"Spacecraft\"}], \"controller\": \"You\", \"properties\": []} mods=['AddPower', 'AddToughness']"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Super Secret Tech",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cost_modification",
+  "clause": "Premium spells cost {1} less to cast.",
+  "parsed": [
+   "S:ModifyCost aff={\"type\": \"Typed\", \"type_filters\": [\"Card\"], \"controller\": null, \"properties\": []} mods=[]",
+   "S:Continuous aff={\"type\": \"Typed\", \"type_filters\": [\"Creature\", {\"Subtype\": \"Premium\"}], \"controller\": null, \"properties\": []} mods=['AddPower', 'AddToughness']"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Thunderbond Vanguard",
+  "handler": "Effect:static_structure",
+  "family": "enters_replacement",
+  "clause": "Each creature token you control enters as a copy of ~.",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"SelfRef\"} mods=['SetDynamicPower', 'SetDynamicToughness']"
+  ],
+  "unimpl": 1
+ },
+ {
+  "card": "Meatsqueak, Hoard Lord",
+  "handler": "Misparse:wrong_object",
+  "family": "continuous_mod",
+  "clause": "For every seven Foods you control, Squirrels you control get +3/+3.",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"SelfRef\"} mods=['AddPower', 'AddToughness']"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Clement, the Worrywort",
+  "handler": "Misparse:wrong_object",
+  "family": "mana_spend_restriction",
+  "clause": "Frogs you control have \"{T}: Add {G} or {U}. Spend this mana only to cast a creature spell.\"",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"Typed\", \"type_filters\": [\"Creature\", {\"Subtype\": \"Frog\"}], \"controller\": \"You\", \"properties\": []} mods=['GrantAbility']"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Nicol Bolas, Dragon-God",
+  "handler": "Effect:static_structure",
+  "family": "ability_copy_all",
+  "clause": "~ has all loyalty abilities of all other planeswalkers on the battlefield.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "Phyrexian Adapter",
+  "handler": "Effect:static_structure",
+  "family": "continuous_mod",
+  "clause": "All Incubator tokens you control become Food, Blood, Clue, Treasure, and Powerstone in addition to their other types, and have the respective abilities of those tokens.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "Haldan, Avid Arcanist",
+  "handler": "Effect:static_structure",
+  "family": "cast_permission",
+  "clause": "You may play lands and cast noncreature spells from among cards you exiled that have fetch counters on them, and you may spend mana as though it were mana of any color to cast those spells.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "Kindly Cognician",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cost_modification",
+  "clause": "Spells you cast that refer to artifacts or Contraptions in their rules text cost {1} less to cast.",
+  "parsed": [
+   "S:ModifyCost aff={\"type\": \"Typed\", \"type_filters\": [\"Card\"], \"controller\": \"You\", \"properties\": []} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "The Curve Keeper",
+  "handler": "Effect:static_structure",
+  "family": "continuous_mod",
+  "clause": "Creatures you control get +X/+0, where X is the greatest number of consecutive nonland, nontoken permanents in a mana curve you control.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "Vazal, the Compleat",
+  "handler": "Effect:static_structure",
+  "family": "ability_copy_all",
+  "clause": "~ has the activated abilities of all other permanents on the battlefield.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "Shang-Chi, Master of Kung Fu",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "mana_spend_restriction",
+  "clause": "Spend this mana only to activate abilities of creature sources.",
+  "parsed": [
+   "S:CanActivateAbilitiesAsThoughHaste aff={\"type\": \"Typed\", \"type_filters\": [\"Creature\"], \"controller\": \"You\", \"properties\": []} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "The Inspector Inspector",
+  "handler": "Effect:static_structure",
+  "family": "enters_replacement",
+  "clause": "Other creatures you control enter the battlefield as a copy of Thraben Inspector.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "Urza, Planeswalker",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cost_modification",
+  "clause": "[+2]: Artifact, instant, and sorcery spells you cast this turn cost {2} less to cast.",
+  "parsed": [
+   "S:ModifyActivationLimit aff={\"type\": \"SelfRef\"} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Steelswarm Operator",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "mana_spend_restriction",
+  "clause": "{T}: Add {U}{U}. Spend this mana only to activate abilities of artifact sources.",
+  "parsed": [],
+  "unimpl": 0
+ },
+ {
+  "card": "Soulless Jailer",
+  "handler": "Effect:static_structure",
+  "family": "cast_permission",
+  "clause": "Players can't cast noncreature spells from graveyards or exile.",
+  "parsed": [
+   "S:CantEnterBattlefieldFrom aff={\"type\": \"Typed\", \"type_filters\": [], \"controller\": null, \"properties\": [{\"type\": \"InAnyZone\", \"zones\": [\"Graveyard\"]}]} mods=[]"
+  ],
+  "unimpl": 1
+ },
+ {
+  "card": "Thrun, Breaker of Silence",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "targeting_restriction",
+  "clause": "Thrun can't be the target of nongreen spells your opponents control or abilities from nongreen sources your opponents control.",
+  "parsed": [
+   "S:CantBeCountered aff={\"type\": \"SelfRef\"} mods=[]",
+   "S:Continuous aff={\"type\": \"SelfRef\"} mods=['AddKeyword']",
+   "S:Continuous aff={\"type\": \"SelfRef\"} mods=['AddKeyword']"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Gonti, Canny Acquisitor",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cost_modification",
+  "clause": "Spells you cast but don't own cost {1} less to cast.",
+  "parsed": [
+   "S:ModifyCost aff={\"type\": \"Typed\", \"type_filters\": [\"Card\"], \"controller\": \"You\", \"properties\": []} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Exiled Doomsayer",
+  "handler": "Effect:static_structure",
+  "family": "cost_modification",
+  "clause": "All morph costs cost {2} more.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "Drana and Linvala",
+  "handler": "Effect:static_structure",
+  "family": "ability_copy_all",
+  "clause": "~ has all activated abilities of all creatures your opponents control. You may spend mana as though it were mana of any color to activate those abilities.",
+  "parsed": [
+   "S:CantBeActivated aff=null mods=[]"
+  ],
+  "unimpl": 1
+ },
+ {
+  "card": "Rex, Cyber-Hound",
+  "handler": "Effect:static_structure",
+  "family": "ability_copy_all",
+  "clause": "~ has all activated abilities of all cards in exile with brain counters on them.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "Tale of Katara and Toph",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "continuous_mod",
+  "clause": "Creatures you control have \"Whenever this creature becomes tapped for the first time during each of your turns, put a +1/+1 counter on it.\"",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"Typed\", \"type_filters\": [\"Creature\"], \"controller\": \"You\", \"properties\": []} mods=['GrantTrigger']"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Rinta, Cousin of Sitka",
+  "handler": "Effect:static_structure",
+  "family": "cost_modification",
+  "clause": "Playtest cards you cast cost {1} less to cast.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "Infectious Curse",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cost_modification",
+  "clause": "Spells you cast that target enchanted player cost {1} less to cast.",
+  "parsed": [
+   "S:ModifyCost aff={\"type\": \"Typed\", \"type_filters\": [\"Card\"], \"controller\": \"You\", \"properties\": []} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Spellbane Centaur",
+  "handler": "Misparse:wrong_object",
+  "family": "targeting_restriction",
+  "clause": "Creatures you control can't be the targets of blue spells or abilities from blue sources.",
+  "parsed": [
+   "S:CantBeTargeted aff={\"type\": \"SelfRef\"} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Pestilent Spirit",
+  "handler": "Misparse:wrong_object",
+  "family": "continuous_mod",
+  "clause": "Instant and sorcery spells you control have deathtouch.",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"Or\", \"filters\": [{\"type\": \"Typed\", \"type_filters\": [\"Creature\", {\"Subtype\": \"Instant\"}], \"controller\": \"You\", \"properties\": []}, {\"type\": \"And\", \"filt mods=['AddKeyword']"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Rebel Informer",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "targeting_restriction",
+  "clause": "This creature can't be the target of white spells or abilities from white sources.",
+  "parsed": [
+   "S:CantBeTargeted aff={\"type\": \"SelfRef\"} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Memnarchitect",
+  "handler": "Misparse:wrong_object",
+  "family": "continuous_mod",
+  "clause": "Spells you cast have affinity for artifact creatures that weren't originally artifact creatures.",
+  "parsed": [
+   "S:CastWithKeyword aff={\"type\": \"Typed\", \"type_filters\": [\"Card\"], \"controller\": \"You\", \"properties\": []} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Clandestine Chameleon",
+  "handler": "Effect:static_structure",
+  "family": "ability_copy_all",
+  "clause": "~ has all abilities of ability stickers on other permanents you own and cards in your graveyard.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "Eumidian Lifeseed",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "mana_spend_restriction",
+  "clause": "Spend this mana only to activate abilities of land sources.",
+  "parsed": [],
+  "unimpl": 0
+ },
+ {
+  "card": "Slinza, the Spiked Stampede",
+  "handler": "Misparse:wrong_object",
+  "family": "enters_replacement",
+  "clause": "Each other Beast creature you control enters with an additional +1/+1 counter on it.",
+  "parsed": [
+   "S:ModifyCost aff={\"type\": \"Typed\", \"type_filters\": [\"Card\"], \"controller\": \"You\", \"properties\": []} mods=[]",
+   "R:ChangeZone valid={\"type\": \"Typed\", \"type_filters\": [\"Creature\", {\"Subtype\": \"Beast\"}], \"controller\": \"You\", \"properties\": [{\"type\": \"Another\"}]}"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Treacherous Trapezist",
+  "handler": "Effect:static_structure",
+  "family": "continuous_mod",
+  "clause": "Other alliterative creatures you control have flying.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "Bicycle Rack",
+  "handler": "Effect:static_structure",
+  "family": "continuous_mod",
+  "clause": "Chaos: Until end of turn, creatures you control have \"~ gets +1/+1 for each card you've discarded this turn.\"",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"Typed\", \"type_filters\": [\"Card\"], \"controller\": null, \"properties\": [{\"type\": \"InZone\", \"zone\": \"Hand\"}]} mods=['AddKeyword']"
+  ],
+  "unimpl": 1
+ },
+ {
+  "card": "Artifact Ward",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "targeting_restriction",
+  "clause": "Enchanted creature can't be the target of abilities from artifact sources.",
+  "parsed": [
+   "S:CantBeBlockedBy aff={\"type\": \"Typed\", \"type_filters\": [\"Creature\"], \"controller\": null, \"properties\": [{\"type\": \"EnchantedBy\"}]} mods=[]",
+   "S:CantBeTargeted aff={\"type\": \"Typed\", \"type_filters\": [\"Creature\"], \"controller\": null, \"properties\": [{\"type\": \"EnchantedBy\"}]} mods=[]",
+   "R:DamageDone valid={\"type\": \"Typed\", \"type_filters\": [\"Creature\"], \"controller\": null, \"properties\": [{\"type\": \"EnchantedBy\"}]}"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Essence of the Wild",
+  "handler": "Effect:static_structure",
+  "family": "enters_replacement",
+  "clause": "Creatures you control enter as a copy of ~.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "Intellect Devourer",
+  "handler": "Effect:static_structure",
+  "family": "cast_permission",
+  "clause": "Body Thief — You may play lands and cast spells from among cards exiled with ~. If you cast a spell this way, you may spend mana as though it were mana of any color to cast it.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "Samut, Tyrant of Naktamun",
+  "handler": "Misparse:wrong_object",
+  "family": "continuous_mod",
+  "clause": "Instant and sorcery spells you control have split second.",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"Or\", \"filters\": [{\"type\": \"Typed\", \"type_filters\": [\"Creature\", {\"Subtype\": \"Instant\"}], \"controller\": \"You\", \"properties\": []}, {\"type\": \"And\", \"filt mods=['AddKeyword']"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Fear of Sleep Paralysis",
+  "handler": "Misparse:wrong_object",
+  "family": "other",
+  "clause": "Eerie — Whenever this creature or another enchantment you control enters and whenever you fully unlock a Room, tap up to one target creature and put a stun counter on it.",
+  "parsed": [
+   "S:CountersCantBeRemoved aff={\"type\": \"Typed\", \"type_filters\": [\"Permanent\"], \"controller\": \"Opponent\", \"properties\": []} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Lila, Hospitality Hostess",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cast_permission",
+  "clause": "You may cast common spells from the top of your library.",
+  "parsed": [
+   "S:MayLookAtTopOfLibrary aff={\"type\": \"Typed\", \"type_filters\": [], \"controller\": \"You\", \"properties\": []} mods=[]",
+   "S:TopOfLibraryCastPermission aff={\"type\": \"Typed\", \"type_filters\": [], \"controller\": null, \"properties\": []} mods=[]",
+   "S:Continuous aff={\"type\": \"Typed\", \"type_filters\": [\"Creature\", {\"Subtype\": \"Guest\"}], \"controller\": \"You\", \"properties\": []} mods=['AddPower', 'AddToughness']"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Gorma, the Gullet",
+  "handler": "Misparse:wrong_object",
+  "family": "enters_replacement",
+  "clause": "Nontoken creatures you control enter with an additional +1/+1 counter on them for each creature that died under your control this turn.",
+  "parsed": [
+   "R:ChangeZone valid={\"type\": \"Typed\", \"type_filters\": [\"Creature\"], \"controller\": \"You\", \"properties\": [{\"type\": \"NonToken\"}]}"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Phyrexian Cytoshaper",
+  "handler": "Effect:static_structure",
+  "family": "continuous_mod",
+  "clause": "Incubator tokens you control have artifact evolve.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "Brutal Suppression",
+  "handler": "Effect:static_structure",
+  "family": "cost_modification",
+  "clause": "Activated abilities of nontoken Rebels cost an additional \"Sacrifice a land\" to activate.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "Cinnamon, Seasoned Steed",
+  "handler": "Misparse:wrong_object",
+  "family": "continuous_mod",
+  "clause": "Other Food creatures you control have horsemanship.",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"Typed\", \"type_filters\": [\"Artifact\", {\"Subtype\": \"Food\"}], \"controller\": \"You\", \"properties\": [{\"type\": \"Another\"}]} mods=['AddKeyword']"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Oona's Blackguard",
+  "handler": "Misparse:wrong_object",
+  "family": "enters_replacement",
+  "clause": "Each other Rogue creature you control enters with an additional +1/+1 counter on it.",
+  "parsed": [
+   "R:ChangeZone valid={\"type\": \"Typed\", \"type_filters\": [\"Creature\", {\"Subtype\": \"Rogue\"}], \"controller\": \"You\", \"properties\": [{\"type\": \"Another\"}]}"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Spawnsire of Ulamog",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cast_permission",
+  "clause": "{20}: Cast any number of Eldrazi spells from among cards you own outside the game without paying their mana costs.",
+  "parsed": [],
+  "unimpl": 0
+ },
+ {
+  "card": "Laughing Jasper Flint",
+  "handler": "Misparse:wrong_object",
+  "family": "cast_permission",
+  "clause": "Until end of turn, you may cast spells from among those cards, and mana of any type can be spent to cast those spells.",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"Typed\", \"type_filters\": [\"Creature\"], \"controller\": \"You\", \"properties\": [{\"type\": \"Owned\", \"controller\": \"Opponent\"}]} mods=['AddSubtype']"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Bramblewood Paragon",
+  "handler": "Misparse:wrong_object",
+  "family": "enters_replacement",
+  "clause": "Each other Warrior creature you control enters with an additional +1/+1 counter on it.",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"Typed\", \"type_filters\": [\"Creature\"], \"controller\": \"You\", \"properties\": [{\"type\": \"Counters\", \"counters\": {\"type\": \"OfType\", \"data\": \"P1P1\"}, \"compar mods=['AddKeyword']",
+   "R:ChangeZone valid={\"type\": \"Typed\", \"type_filters\": [\"Creature\", {\"Subtype\": \"Warrior\"}], \"controller\": \"You\", \"properties\": [{\"type\": \"Another\"}]}"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Goreclaw, Terror of Qal Sisma",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cost_modification",
+  "clause": "Creature spells you cast with power 4 or greater cost {2} less to cast.",
+  "parsed": [
+   "S:ModifyCost aff={\"type\": \"Typed\", \"type_filters\": [\"Card\"], \"controller\": \"You\", \"properties\": []} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Locket of Yesterdays",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cost_modification",
+  "clause": "Spells you cast cost {1} less to cast for each card with the same name as that spell in your graveyard.",
+  "parsed": [
+   "S:ModifyCost aff={\"type\": \"Typed\", \"type_filters\": [\"Card\"], \"controller\": \"You\", \"properties\": []} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Arwen, Weaver of Hope",
+  "handler": "Misparse:wrong_object",
+  "family": "enters_replacement",
+  "clause": "Each other creature you control enters with a number of additional +1/+1 counters on it equal to Arwen's toughness.",
+  "parsed": [
+   "R:ChangeZone valid={\"type\": \"Typed\", \"type_filters\": [\"Creature\"], \"controller\": \"You\", \"properties\": [{\"type\": \"Another\"}]}"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Umbra Mystic",
+  "handler": "Effect:static_structure",
+  "family": "continuous_mod",
+  "clause": "Auras attached to permanents you control have umbra armor.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "Savvy Trader",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cost_modification",
+  "clause": "Spells you cast from anywhere other than your hand cost {1} less to cast.",
+  "parsed": [
+   "S:ModifyCost aff={\"type\": \"Typed\", \"type_filters\": [\"Card\"], \"controller\": \"You\", \"properties\": []} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Urza, Planeswalker",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cost_modification",
+  "clause": "[+2]: Artifact, instant, and sorcery spells you cast this turn cost {2} less to cast.",
+  "parsed": [
+   "S:ModifyActivationLimit aff={\"type\": \"SelfRef\"} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Suq'Ata Firewalker",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "targeting_restriction",
+  "clause": "This creature can't be the target of red spells or abilities from red sources.",
+  "parsed": [
+   "S:CantBeTargeted aff={\"type\": \"SelfRef\"} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Darksteel Angel",
+  "handler": "Effect:static_structure",
+  "family": "continuous_mod",
+  "clause": "Creatures you control can't have -1/-1 counters put on them.",
+  "parsed": [
+   "S:CantLoseTheGame aff={\"type\": \"Typed\", \"type_filters\": [], \"controller\": \"You\", \"properties\": []} mods=[]",
+   "S:CantWinTheGame aff={\"type\": \"Typed\", \"type_filters\": [], \"controller\": \"Opponent\", \"properties\": []} mods=[]"
+  ],
+  "unimpl": 1
+ },
+ {
+  "card": "Dionus, Elvish Archdruid",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "continuous_mod",
+  "clause": "Elves you control have \"Whenever this creature becomes tapped during your turn, untap it and put a +1/+1 counter on it. This ability triggers only once each turn.\"",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"Typed\", \"type_filters\": [\"Creature\", {\"Subtype\": \"Elf\"}], \"controller\": \"You\", \"properties\": []} mods=['GrantTrigger']"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Urza, Planeswalker",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cost_modification",
+  "clause": "[+2]: Artifact, instant, and sorcery spells you cast this turn cost {2} less to cast.",
+  "parsed": [
+   "S:ModifyActivationLimit aff={\"type\": \"SelfRef\"} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Determined",
+  "handler": "Misparse:wrong_object",
+  "family": "other",
+  "clause": "Other spells you control can't be countered this turn.",
+  "parsed": [],
+  "unimpl": 0
+ },
+ {
+  "card": "Shared Fate",
+  "handler": "Effect:static_structure",
+  "family": "cast_permission",
+  "clause": "Each player may look at cards they exiled with ~, and they may play lands and cast spells from among those cards.",
+  "parsed": [
+   "R:Draw valid=null"
+  ],
+  "unimpl": 1
+ },
+ {
+  "card": "Ekthi, Contaminator Priest",
+  "handler": "Misparse:wrong_object",
+  "family": "continuous_mod",
+  "clause": "Each Equipment you control has living weapon.",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"Typed\", \"type_filters\": [\"Creature\", {\"Subtype\": \"Phyrexian\"}], \"controller\": \"You\", \"properties\": [{\"type\": \"Another\"}]} mods=['AddPower', 'AddToughness']",
+   "S:Continuous aff={\"type\": \"Typed\", \"type_filters\": [\"Creature\", {\"Subtype\": \"Each Equipment\"}], \"controller\": \"You\", \"properties\": []} mods=['AddKeyword']"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Jiffy, Vehicle Repairer",
+  "handler": "Effect:static_structure",
+  "family": "other",
+  "clause": "Spells you cast with jump-start aren't exiled.",
+  "parsed": [
+   "S:Continuous aff={\"type\": \"Typed\", \"type_filters\": [{\"Subtype\": \"Vehicle\"}], \"controller\": \"You\", \"properties\": [{\"type\": \"InZone\", \"zone\": \"Graveyard\"}]} mods=['AddKeyword']"
+  ],
+  "unimpl": 1
+ },
+ {
+  "card": "High Troller",
+  "handler": "Effect:static_structure",
+  "family": "cost_modification",
+  "clause": "All targeted spells and abilities cost {2} less and have their targets chosen randomly.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "The Wandering Minstrel",
+  "handler": "Misparse:wrong_object",
+  "family": "enters_replacement",
+  "clause": "Lands you control enter untapped.",
+  "parsed": [
+   "R:ChangeZone valid={\"type\": \"Typed\", \"type_filters\": [\"Land\"], \"controller\": \"You\", \"properties\": []}"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Ballad of the Black Flag",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cost_modification",
+  "clause": "IV — Historic spells you cast this turn cost {2} less to cast.",
+  "parsed": [
+   "R:Moved valid={\"type\": \"SelfRef\"}"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Mairsil, the Pretender",
+  "handler": "Effect:static_structure",
+  "family": "ability_copy_all",
+  "clause": "~ has all activated abilities of all cards you own in exile with cage counters on them. You may activate each of those abilities only once each turn.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "Advanced Reconstruction",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cost_modification",
+  "clause": "Spells you cast from anywhere other than your hand cost {2} less to cast.",
+  "parsed": [
+   "S:ModifyCost aff={\"type\": \"Typed\", \"type_filters\": [\"Card\"], \"controller\": \"You\", \"properties\": []} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Lord of Atlanta",
+  "handler": "Effect:static_structure",
+  "family": "continuous_mod",
+  "clause": "Other Merfolk and playtest creatures you control get +1/+1 and have townwalk.",
+  "parsed": [],
+  "unimpl": 1
+ },
+ {
+  "card": "In Oketra's Name",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "continuous_mod",
+  "clause": "Other creatures you control get +1/+1 until end of turn.",
+  "parsed": [],
+  "unimpl": 0
+ },
+ {
+  "card": "Sage of the Beyond",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cost_modification",
+  "clause": "Spells you cast from anywhere other than your hand cost {2} less to cast.",
+  "parsed": [
+   "S:ModifyCost aff={\"type\": \"Typed\", \"type_filters\": [\"Card\"], \"controller\": \"You\", \"properties\": []} mods=[]"
+  ],
+  "unimpl": 0
+ },
+ {
+  "card": "Keeper of the Secret Lair",
+  "handler": "Misparse:dropped_qualifier",
+  "family": "cost_modification",
+  "clause": "Secret Lair spells you cast cost {1} less to cast.",
+  "parsed": [
+   "S:CastWithKeyword aff={\"type\": \"Typed\", \"type_filters\": [], \"controller\": \"You\", \"properties\": []} mods=[]",
+   "S:ModifyCost aff={\"type\": \"Typed\", \"type_filters\": [\"Card\"], \"controller\": \"You\", \"properties\": []} mods=[]"
+  ],
+  "unimpl": 0
+ }
+]

@@ -1,0 +1,475 @@
+{
+ "Flesh": {
+  "operand": "the power of the card you exiled",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Aven Shrine": {
+  "operand": "the number of cards in all graveyards with the same name as that spell",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Kaza, Roil Chaser": {
+  "operand": "the number of wizards you control as this ability resolves",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Ellie and Alan, Paleontologists": {
+  "operand": "the mana value of the exiled card",
+  "exact_supported": 2,
+  "examples": [
+   "Severance Priest",
+   "Skyclave Apparition"
+  ]
+ },
+ "Tax Hounds": {
+  "operand": "your highest commander tax among your commanders",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Vren, the Relentless": {
+  "operand": "the number of creatures that were exiled under your opponents' control",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Murgish Cemetery": {
+  "operand": "a number from 2 to 6 chosen at random",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Power Surge": {
+  "operand": "the number of untapped lands they controlled at the beginning of this turn",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Avenger of the Fallen": {
+  "operand": "the number of creature cards in your graveyard",
+  "exact_supported": 25,
+  "examples": [
+   "Ghoul's Feast",
+   "Gnarlroot Pallbearer",
+   "Strength from the Fallen"
+  ]
+ },
+ "Quartzwood Crasher": {
+  "operand": "the amount of damage those creatures dealt to that player",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Lobelia Sackville-Baggins": {
+  "operand": "the exiled card's power",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Entrapment Maneuver": {
+  "operand": "that creature's toughness",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Black Hole": {
+  "operand": "the number of attractions you've visited this turn",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Profane Transfusion": {
+  "operand": "the difference between those players' life totals",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Maelstrom Muse": {
+  "operand": "~'s power as this ability resolves",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Candlekeep Inspiration": {
+  "operand": "the number of cards you own in exile and in your graveyard that are instant cards, are sorcery cards, and/or have an adventure",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Fall of Cair Andros": {
+  "operand": "that excess damage",
+  "exact_supported": 3,
+  "examples": [
+   "Bolg of the North",
+   "Contest of Claws",
+   "Violent Echoes"
+  ]
+ },
+ "Super-Duper Lost": {
+  "operand": "the number of doors you can see from your seat",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Huntmaster Liger": {
+  "operand": "the number of times ~ has mutated",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Thornmantle Striker": {
+  "operand": "the number of elves you control",
+  "exact_supported": 4,
+  "examples": [
+   "Elvish Branchbender",
+   "Gloom Ripper",
+   "Lys Alana Scarblade"
+  ]
+ },
+ "Cabal Shrine": {
+  "operand": "the number of cards in all graveyards with the same name as that spell",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Tangled Colony": {
+  "operand": "the amount of damage dealt to it",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Tax Sweeper": {
+  "operand": "your highest commander tax among your commanders",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Keldon Battlewagon": {
+  "operand": "the power of the creature tapped this way",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Misty Salon": {
+  "operand": "the number of unlocked doors among rooms you control",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Storybook Ride": {
+  "operand": "the number of attractions you've visited this turn",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Mask of the Schemer": {
+  "operand": "the amount of damage it dealt to that player",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Psychic Allergy": {
+  "operand": "the number of nontoken permanents of the chosen color they control",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Corpse Cobble": {
+  "operand": "the total power of the sacrificed creatures",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Li'l Giri Saves the Day": {
+  "operand": "the number of times you've rolled the planar die this turn",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Alexander Clamilton": {
+  "operand": "the number of lines of rules text of the revealed card",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Desmond Miles": {
+  "operand": "the amount of damage it dealt to that player",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Pair o' Dice Lost": {
+  "operand": "the total of those results",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Velukan Dragon": {
+  "operand": "the result minus 1",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Serra's Hymn": {
+  "operand": "the number of verse counters on ~",
+  "exact_supported": 8,
+  "examples": [
+   "Recantation",
+   "Serra's Liturgy",
+   "Rumbling Crescendo"
+  ]
+ },
+ "Odric, Blood-Cursed": {
+  "operand": "the number of abilities from among flying, first strike, double strike, deathtouch, haste, hexproof, indestructible, lifelink, menace, reach, trample, and vigilance found among creatures you control",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Foul Renewal": {
+  "operand": "the toughness of the card returned this way",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Call the Coppercoats": {
+  "operand": "the number of creatures those opponents control",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Havoc Eater": {
+  "operand": "the total power of creatures goaded this way",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Blazing Effigy": {
+  "operand": "3 plus the amount of damage dealt to ~ this turn by other sources named ~",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Guest List": {
+  "operand": "the number of creature cards in its controller's graveyard",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Lifestream's Blessing": {
+  "operand": "the greatest power among creatures you controlled as you cast ~",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Bronze Cudgels": {
+  "operand": "the number of times this ability has resolved this turn",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Auspicious Starrix": {
+  "operand": "the number of times ~ has mutated",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Pack Attack": {
+  "operand": "the number of players being attacked",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Beifong's Bounty Hunters": {
+  "operand": "that creature's power",
+  "exact_supported": 10,
+  "examples": [
+   "Shadowheart, Dark Justiciar",
+   "Disciple of Freyalise",
+   "Minsc & Boo, Timeless Heroes"
+  ]
+ },
+ "Cemetery Desecrator": {
+  "operand": "the mana value of the exiled card",
+  "exact_supported": 2,
+  "examples": [
+   "Severance Priest",
+   "Skyclave Apparition"
+  ]
+ },
+ "Freelance Muscle": {
+  "operand": "the greatest power and/or toughness among other creatures you control",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Hurska Sweet-Tooth": {
+  "operand": "the amount of life you gained",
+  "exact_supported": 18,
+  "examples": [
+   "Essence Pulse",
+   "Hope Estheim",
+   "Assemble the Entmoot"
+  ]
+ },
+ "Overclocked Electromancer": {
+  "operand": "that excess damage",
+  "exact_supported": 3,
+  "examples": [
+   "Bolg of the North",
+   "Contest of Claws",
+   "Violent Echoes"
+  ]
+ },
+ "Praetorhoof Behemoth": {
+  "operand": "the number of praetors you have showing from among your hand, library, battlefield, and graveyard",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Impact Resonance": {
+  "operand": "the greatest amount of damage dealt by a source to a permanent or player this turn",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Surveyor's Scope": {
+  "operand": "the number of players who control at least two more lands than you",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Catacomb Dragon": {
+  "operand": "half the creature's power, rounded down",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "When Fluffy Bunnies Attack": {
+  "operand": "the number of times the letter of your choice appears in that creature's name",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Diabolic Formula": {
+  "operand": "the greatest mana value among those cards",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Archipelagore": {
+  "operand": "the number of times ~ has mutated",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "General Tazri": {
+  "operand": "the number of colors among those creatures",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Notorious Throng": {
+  "operand": "the damage dealt to your opponents this turn",
+  "exact_supported": 1,
+  "examples": [
+   "Petrified Wood-Kin"
+  ]
+ },
+ "Magus of the Mind": {
+  "operand": "one plus the number of spells cast this turn",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Convert to Slime": {
+  "operand": "the total mana value of permanents destroyed this way",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Hapato's Might": {
+  "operand": "a number from 0 to 6 chosen at random",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Sagrada Familiar": {
+  "operand": "the number of colors of that commander",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Vault 12: The Necropolis": {
+  "operand": "the total number of rad counters among players",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Gnostro, Voice of the Crags": {
+  "operand": "the number of spells you've cast this turn",
+  "exact_supported": 1,
+  "examples": [
+   "Volcanic Torrent"
+  ]
+ },
+ "Maralen of the Mornsong Avatar": {
+  "operand": "the amount of life paid with ~",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Hydra Trainer": {
+  "operand": "the number of counters on permanents you control",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Flametongue Kavu Avatar": {
+  "operand": "a number chosen at random from 0 to 4",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Reverse Polarity": {
+  "operand": "twice the damage dealt to you so far this turn by artifacts",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Anzrag's Rampage": {
+  "operand": "the number of artifacts that were put into graveyards from the battlefield this turn",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Hazezon Tamar": {
+  "operand": "the number of lands you control at that time",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Starfleet Communicator": {
+  "operand": "the number of other creatures you control with a communicator attached to them",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Florian, Voldaren Scion": {
+  "operand": "the total amount of life your opponents lost this turn",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Custodi Soulcaller": {
+  "operand": "the number of players you attacked this combat",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Bound": {
+  "operand": "the number of colors that creature was",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Pygmy Giant": {
+  "operand": "a number in the sacrificed creature's text box",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Porcuparrot": {
+  "operand": "the number of times ~ has mutated",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Free-Range Chicken": {
+  "operand": "that result",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Venerable Warsinger": {
+  "operand": "the amount of damage ~ dealt to that player",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Officious Interrogation": {
+  "operand": "the total number of creatures those players control",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Concert Kaboomist": {
+  "operand": "the number of noncreature spells you've cast since the beginning of your last turn",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Study Hall": {
+  "operand": "the number of times it's been cast from the command zone this game",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Impelled Giant": {
+  "operand": "the power of the creature tapped this way",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Dwarven Shrine": {
+  "operand": "twice the number of cards in all graveyards with the same name as that spell",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Spoils of War": {
+  "operand": "the number of artifact and/or creature cards in an opponent's graveyard as you cast ~. distribute x +1/+1 counters among any number of target creatures",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Mount Velus Manticore": {
+  "operand": "the number of card types the discarded card has",
+  "exact_supported": 0,
+  "examples": []
+ },
+ "Nantuko Shrine": {
+  "operand": "the number of cards in all graveyards with the same name as that spell",
+  "exact_supported": 0,
+  "examples": []
+ }
+}
