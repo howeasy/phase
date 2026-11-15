@@ -1,0 +1,1223 @@
+[
+ {
+  "key": "can't quite recall",
+  "class": "target_wrong",
+  "single_gap": true,
+  "gap_count": 1,
+  "support": 59,
+  "group": "ability:draw[count=#]{} || ability:draw[count=#]{}",
+  "kind": "ability+ability",
+  "clauses": [
+   "Forbidden",
+   "Target player draws three cards."
+  ],
+  "card_name": "Can't Quite Recall",
+  "oracle_text": "Forbidden (This card can't be in your starting deck. Yes, you read that right. You need to figure out a way to get it into the game without it being in your deck.)\nTarget player draws three cards.",
+  "parse_details": [
+   {
+    "category": "ability",
+    "label": "Draw",
+    "source_text": "Forbidden\nTarget player draws three cards.",
+    "supported": true,
+    "details": [
+     [
+      "count",
+      "3"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "key": "frost trickster",
+  "class": "wrong_player",
+  "single_gap": true,
+  "gap_count": 1,
+  "support": 7,
+  "group": "trigger:changeszone[watches=self;to=battlefield;active in=battlefield]{ability:tap[target=opponent controls creature]{ability:cantuntap[duration=until next untap (you);target=parent target;grants=cantuntap;affects=parent target]{static:cantuntap[affects=parent target;mods=cantuntap]{}}}}",
+  "kind": "trigger",
+  "clauses": [
+   "That creature doesn't untap during its controller's next untap step."
+  ],
+  "card_name": "Frost Trickster",
+  "oracle_text": "Flying\nWhen this creature enters, tap target creature an opponent controls. That creature doesn't untap during its controller's next untap step.",
+  "parse_details": [
+   {
+    "category": "keyword",
+    "label": "Flying",
+    "supported": true
+   },
+   {
+    "category": "trigger",
+    "label": "ChangesZone",
+    "source_text": "When ~ enters, tap target creature an opponent controls. That creature doesn't untap during its controller's next untap step.",
+    "supported": true,
+    "details": [
+     [
+      "watches",
+      "self"
+     ],
+     [
+      "to",
+      "battlefield"
+     ],
+     [
+      "active in",
+      "battlefield"
+     ]
+    ],
+    "children": [
+     {
+      "category": "ability",
+      "label": "Tap",
+      "supported": true,
+      "details": [
+       [
+        "target",
+        "opponent controls creature"
+       ]
+      ],
+      "children": [
+       {
+        "category": "ability",
+        "label": "CantUntap",
+        "supported": true,
+        "details": [
+         [
+          "duration",
+          "until next untap (you)"
+         ],
+         [
+          "target",
+          "parent target"
+         ],
+         [
+          "grants",
+          "CantUntap"
+         ],
+         [
+          "affects",
+          "parent target"
+         ]
+        ],
+        "children": [
+         {
+          "category": "static",
+          "label": "CantUntap",
+          "source_text": "doesn't untap during its controller's next untap step",
+          "supported": true,
+          "details": [
+           [
+            "affects",
+            "parent target"
+           ],
+           [
+            "mods",
+            "CantUntap"
+           ]
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "key": "obosh, the preypiercer",
+  "class": "dropped_qualifier",
+  "single_gap": true,
+  "gap_count": 1,
+  "support": 3,
+  "group": "replacement:damagedone[damage mod=double]{}",
+  "kind": "replacement",
+  "clauses": [
+   "If a source you control with an odd mana value would deal damage to a permanent or player, it deals double that damage to that permanent or player instead."
+  ],
+  "card_name": "Obosh, the Preypiercer",
+  "oracle_text": "Companion — Your starting deck contains only cards with odd mana values and land cards. (If this card is your chosen companion, you may put it into your hand from outside the game for {3} as a sorcery.)\nIf a source you control with an odd mana value would deal damage to a permanent or player, it deals double that damage to that permanent or player instead.",
+  "parse_details": [
+   {
+    "category": "keyword",
+    "label": "Companion",
+    "supported": true
+   },
+   {
+    "category": "replacement",
+    "label": "DamageDone",
+    "source_text": "If a source you control with an odd mana value would deal damage to a permanent or player, it deals double that damage to that permanent or player instead.",
+    "supported": true,
+    "details": [
+     [
+      "damage mod",
+      "Double"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "key": "pillar of flame",
+  "class": "dropped_qualifier",
+  "single_gap": true,
+  "gap_count": 1,
+  "support": 3,
+  "group": "ability:dealdamage[amount=#;target=any target]{ability:addtargetreplacement[event=moved;destination=graveyard;expiry=endofturn]{ability:changezone[from=battlefield;to=exile;target=self]{}}}",
+  "kind": "ability",
+  "clauses": [
+   "If a creature dealt damage this way would die this turn, exile it instead."
+  ],
+  "card_name": "Pillar of Flame",
+  "oracle_text": "Pillar of Flame deals 2 damage to any target. If a creature dealt damage this way would die this turn, exile it instead.",
+  "parse_details": [
+   {
+    "category": "ability",
+    "label": "DealDamage",
+    "source_text": "~ deals 2 damage to any target. If a creature dealt damage this way would die this turn, exile it instead.",
+    "supported": true,
+    "details": [
+     [
+      "amount",
+      "2"
+     ],
+     [
+      "target",
+      "any target"
+     ]
+    ],
+    "children": [
+     {
+      "category": "ability",
+      "label": "AddTargetReplacement",
+      "supported": true,
+      "details": [
+       [
+        "event",
+        "Moved"
+       ],
+       [
+        "destination",
+        "Graveyard"
+       ],
+       [
+        "expiry",
+        "EndOfTurn"
+       ]
+      ],
+      "children": [
+       {
+        "category": "ability",
+        "label": "ChangeZone",
+        "supported": true,
+        "details": [
+         [
+          "from",
+          "battlefield"
+         ],
+         [
+          "to",
+          "exile"
+         ],
+         [
+          "target",
+          "self"
+         ]
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "key": "warning tremor",
+  "class": "dropped_qualifier",
+  "single_gap": true,
+  "gap_count": 1,
+  "support": 134,
+  "group": "static:reducecost[affects=you control card]{}",
+  "kind": "static",
+  "clauses": [
+   "The next Dragon spell you cast costs {2} less to cast."
+  ],
+  "card_name": "Warning Tremor",
+  "oracle_text": "Warning Tremor deals 2 damage to any target.\nThe next Dragon spell you cast costs {2} less to cast.",
+  "parse_details": [
+   {
+    "category": "ability",
+    "label": "DealDamage",
+    "source_text": "~ deals 2 damage to any target.",
+    "supported": true,
+    "details": [
+     [
+      "amount",
+      "2"
+     ],
+     [
+      "target",
+      "any target"
+     ]
+    ]
+   },
+   {
+    "category": "static",
+    "label": "ReduceCost",
+    "source_text": "The next Dragon spell you cast costs {2} less to cast.",
+    "supported": true,
+    "details": [
+     [
+      "affects",
+      "you control card"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "key": "moradin's disciples",
+  "class": "extra_effect",
+  "single_gap": true,
+  "gap_count": 1,
+  "support": 4,
+  "group": "trigger:attacks[watches=self]{ability:copytokenof[copies=self;attacking=yes]{}}",
+  "kind": "trigger",
+  "clauses": [
+   "Double team"
+  ],
+  "card_name": "Moradin's Disciples",
+  "oracle_text": "Double team (When this creature attacks, conjure a duplicate into your hand, then both of them perpetually lose double team.)\nWhenever Moradin's Disciples attacks, tap target creature defending player controls.",
+  "parse_details": [
+   {
+    "category": "keyword",
+    "label": "DoubleTeam",
+    "supported": true
+   },
+   {
+    "category": "trigger",
+    "label": "Attacks",
+    "source_text": "Whenever ~ attacks, tap target creature defending player controls.",
+    "supported": true,
+    "details": [
+     [
+      "watches",
+      "self"
+     ],
+     [
+      "active in",
+      "battlefield"
+     ]
+    ],
+    "children": [
+     {
+      "category": "ability",
+      "label": "Tap",
+      "supported": true,
+      "details": [
+       [
+        "target",
+        "defending player controls creature"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "category": "trigger",
+    "label": "Attacks",
+    "source_text": "Double team — whenever this creature attacks, create a tapped and attacking token that's a copy of it.",
+    "supported": true,
+    "details": [
+     [
+      "watches",
+      "self"
+     ]
+    ],
+    "children": [
+     {
+      "category": "ability",
+      "label": "CopyTokenOf",
+      "source_text": "Create a tapped attacking token copy of this creature",
+      "supported": true,
+      "details": [
+       [
+        "copies",
+        "self"
+       ],
+       [
+        "attacking",
+        "yes"
+       ]
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "key": "naturalize 2",
+  "class": "target_wrong",
+  "single_gap": true,
+  "gap_count": 1,
+  "support": 14,
+  "group": "ability:destroy[target=artifact or enchantment]{}",
+  "kind": "ability",
+  "clauses": [
+   "Destroy target artifact, enchantment, emblem, or gameplay tracker."
+  ],
+  "card_name": "Naturalize 2",
+  "oracle_text": "Destroy target artifact, enchantment, emblem, or gameplay tracker. (Trackers include play aids such as dungeons, city's blessing, and monarch. When you destroy it, the associated object or designation is removed from the game.)",
+  "parse_details": [
+   {
+    "category": "ability",
+    "label": "Destroy",
+    "source_text": "Destroy target artifact, enchantment, emblem, or gameplay tracker.",
+    "supported": true,
+    "details": [
+     [
+      "target",
+      "artifact or enchantment"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "key": "stalactite dagger",
+  "class": "missing_effect",
+  "single_gap": true,
+  "gap_count": 1,
+  "support": 168,
+  "group": "static:continuous[affects=equipped by self creature;mods=power +#, toughness +#]{}",
+  "kind": "static",
+  "clauses": [
+   "and is all creature types."
+  ],
+  "card_name": "Stalactite Dagger",
+  "oracle_text": "When this Equipment enters, create a 1/1 colorless Shapeshifter creature token with changeling. (It's every creature type.)\nEquipped creature gets +1/+1 and is all creature types.\nEquip {2} ({2}: Attach to target creature you control. Equip only as a sorcery.)",
+  "parse_details": [
+   {
+    "category": "ability",
+    "label": "Attach",
+    "source_text": "Equip {2}",
+    "supported": true,
+    "details": [
+     [
+      "target",
+      "you control creature"
+     ],
+     [
+      "kind",
+      "activated"
+     ],
+     [
+      "timing",
+      "sorcery speed"
+     ]
+    ]
+   },
+   {
+    "category": "trigger",
+    "label": "ChangesZone",
+    "source_text": "When ~ enters, create a 1/1 colorless Shapeshifter creature token with changeling.",
+    "supported": true,
+    "details": [
+     [
+      "watches",
+      "self"
+     ],
+     [
+      "to",
+      "battlefield"
+     ],
+     [
+      "active in",
+      "battlefield"
+     ]
+    ],
+    "children": [
+     {
+      "category": "ability",
+      "label": "Token",
+      "supported": true,
+      "details": [
+       [
+        "token",
+        "+1/+1 Shapeshifter (Creature Shapeshifter) with Changeling"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "category": "static",
+    "label": "Continuous",
+    "source_text": "Equipped creature gets +1/+1 and is all creature types.",
+    "supported": true,
+    "details": [
+     [
+      "affects",
+      "equipped by self creature"
+     ],
+     [
+      "mods",
+      "power +1, toughness +1"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "key": "doran, besieged by time",
+  "class": "dropped_qualifier",
+  "single_gap": true,
+  "gap_count": 1,
+  "support": 134,
+  "group": "static:reducecost[affects=you control card]{}",
+  "kind": "static",
+  "clauses": [
+   "Each creature spell you cast with toughness greater than its power costs {1} less to cast."
+  ],
+  "card_name": "Doran, Besieged by Time",
+  "oracle_text": "Each creature spell you cast with toughness greater than its power costs {1} less to cast.\nWhenever a creature you control attacks or blocks, it gets +X/+X until end of turn, where X is the difference between its power and toughness.",
+  "parse_details": [
+   {
+    "category": "trigger",
+    "label": "AttacksOrBlocks",
+    "source_text": "Whenever a creature you control attacks or blocks, it gets +X/+X until end of turn, where X is the difference between its power and toughness.",
+    "supported": true,
+    "details": [
+     [
+      "watches",
+      "you control creature"
+     ],
+     [
+      "active in",
+      "battlefield"
+     ]
+    ],
+    "children": [
+     {
+      "category": "ability",
+      "label": "Pump",
+      "supported": true,
+      "details": [
+       [
+        "p/t",
+        "+|recipient's power - recipient's toughness|/+|recipient's power - recipient's toughness|"
+       ],
+       [
+        "target",
+        "triggering source"
+       ],
+       [
+        "duration",
+        "until end of turn"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "category": "static",
+    "label": "ReduceCost",
+    "source_text": "Each creature spell you cast with toughness greater than its power costs {1} less to cast.",
+    "supported": true,
+    "details": [
+     [
+      "affects",
+      "you control card"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "key": "nagao, bound by honor",
+  "class": "wrong_duration",
+  "single_gap": true,
+  "gap_count": 1,
+  "support": 32,
+  "group": "ability:pump[p/t=+#/+#;target=self]{}",
+  "kind": "trigger",
+  "clauses": [
+   "Bushido 1"
+  ],
+  "card_name": "Nagao, Bound by Honor",
+  "oracle_text": "Bushido 1 (Whenever this creature blocks or becomes blocked, it gets +1/+1 until end of turn.)\nWhenever Nagao attacks, Samurai creatures you control get +1/+1 until end of turn.",
+  "parse_details": [
+   {
+    "category": "keyword",
+    "label": "Bushido",
+    "supported": true
+   },
+   {
+    "category": "trigger",
+    "label": "Attacks",
+    "source_text": "Whenever ~ attacks, Samurai creatures you control get +1/+1 until end of turn.",
+    "supported": true,
+    "details": [
+     [
+      "watches",
+      "self"
+     ],
+     [
+      "active in",
+      "battlefield"
+     ]
+    ],
+    "children": [
+     {
+      "category": "ability",
+      "label": "PumpAll",
+      "supported": true,
+      "details": [
+       [
+        "p/t",
+        "+1/+1"
+       ],
+       [
+        "filter",
+        "you control creature Samurai"
+       ],
+       [
+        "duration",
+        "until end of turn"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "category": "trigger",
+    "label": "Blocks",
+    "source_text": "CR 702.45a: Bushido 1 — whenever this creature blocks or becomes blocked, it gets +1/+1 until end of turn.",
+    "supported": true,
+    "details": [
+     [
+      "watches",
+      "self"
+     ]
+    ],
+    "children": [
+     {
+      "category": "ability",
+      "label": "Pump",
+      "source_text": "CR 702.45a: Bushido 1 — +1/+1 until end of turn",
+      "supported": true,
+      "details": [
+       [
+        "p/t",
+        "+1/+1"
+       ],
+       [
+        "target",
+        "self"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "category": "trigger",
+    "label": "BecomesBlocked",
+    "source_text": "CR 702.45a: Bushido 1 — whenever this creature blocks or becomes blocked, it gets +1/+1 until end of turn.",
+    "supported": true,
+    "details": [
+     [
+      "watches",
+      "self"
+     ]
+    ],
+    "children": [
+     {
+      "category": "ability",
+      "label": "Pump",
+      "source_text": "CR 702.45a: Bushido 1 — +1/+1 until end of turn",
+      "supported": true,
+      "details": [
+       [
+        "p/t",
+        "+1/+1"
+       ],
+       [
+        "target",
+        "self"
+       ]
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "key": "amphibious kavu",
+  "class": "dropped_qualifier",
+  "single_gap": true,
+  "gap_count": 1,
+  "support": 3,
+  "group": "trigger:blocksorbecomesblocked[watches=self;active in=battlefield]{ability:pump[p/t=+#/+#;target=self;duration=until end of turn]{}}",
+  "kind": "trigger",
+  "clauses": [
+   "Whenever this creature blocks or becomes blocked by one or more blue and/or black creatures, this creature gets +3/+3 until end of turn."
+  ],
+  "card_name": "Amphibious Kavu",
+  "oracle_text": "Whenever this creature blocks or becomes blocked by one or more blue and/or black creatures, this creature gets +3/+3 until end of turn.",
+  "parse_details": [
+   {
+    "category": "trigger",
+    "label": "BlocksOrBecomesBlocked",
+    "source_text": "Whenever ~ blocks or becomes blocked by one or more blue and/or black creatures, ~ gets +3/+3 until end of turn.",
+    "supported": true,
+    "details": [
+     [
+      "watches",
+      "self"
+     ],
+     [
+      "active in",
+      "battlefield"
+     ]
+    ],
+    "children": [
+     {
+      "category": "ability",
+      "label": "Pump",
+      "supported": true,
+      "details": [
+       [
+        "p/t",
+        "+3/+3"
+       ],
+       [
+        "target",
+        "self"
+       ],
+       [
+        "duration",
+        "until end of turn"
+       ]
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "key": "ludevic, necrogenius",
+  "class": "cost_wrong",
+  "single_gap": true,
+  "gap_count": 1,
+  "support": 38,
+  "group": "ability:transform[target=self;kind=activated;timing=sorcery speed]{}",
+  "kind": "ability",
+  "clauses": [
+   "{X}{U}{U}{B}{B}, Exile X creature cards from your graveyard: Transform Ludevic."
+  ],
+  "card_name": "Ludevic, Necrogenius",
+  "oracle_text": "Whenever Ludevic enters or attacks, mill a card.\n{X}{U}{U}{B}{B}, Exile X creature cards from your graveyard: Transform Ludevic. X can't be 0. Activate only as a sorcery.",
+  "parse_details": [
+   {
+    "category": "ability",
+    "label": "Transform",
+    "source_text": "{X}{U}{U}{B}{B}, Exile X creature cards from your graveyard: Transform ~. Activate only as a sorcery.",
+    "supported": true,
+    "details": [
+     [
+      "target",
+      "self"
+     ],
+     [
+      "kind",
+      "activated"
+     ],
+     [
+      "timing",
+      "sorcery speed"
+     ]
+    ]
+   },
+   {
+    "category": "trigger",
+    "label": "EntersOrAttacks",
+    "source_text": "Whenever ~ enters or attacks, mill a card.",
+    "supported": true,
+    "details": [
+     [
+      "watches",
+      "self"
+     ],
+     [
+      "to",
+      "battlefield"
+     ],
+     [
+      "active in",
+      "battlefield"
+     ]
+    ],
+    "children": [
+     {
+      "category": "ability",
+      "label": "Mill",
+      "supported": true,
+      "details": [
+       [
+        "count",
+        "1"
+       ],
+       [
+        "target",
+        "controller"
+       ]
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "key": "sunspring expedition",
+  "class": "cost_wrong",
+  "single_gap": true,
+  "gap_count": 1,
+  "support": 83,
+  "group": "ability:gainlife[amount=#;kind=activated]{}",
+  "kind": "ability",
+  "clauses": [
+   "Remove three quest counters from this enchantment and sacrifice it: You gain 8 life."
+  ],
+  "card_name": "Sunspring Expedition",
+  "oracle_text": "Landfall — Whenever a land you control enters, you may put a quest counter on this enchantment.\nRemove three quest counters from this enchantment and sacrifice it: You gain 8 life.",
+  "parse_details": [
+   {
+    "category": "ability",
+    "label": "GainLife",
+    "source_text": "Remove three quest counters from ~ and sacrifice it: You gain 8 life.",
+    "supported": true,
+    "details": [
+     [
+      "amount",
+      "8"
+     ],
+     [
+      "kind",
+      "activated"
+     ]
+    ]
+   },
+   {
+    "category": "trigger",
+    "label": "ChangesZone",
+    "source_text": "Whenever a land you control enters, you may put a quest counter on ~.",
+    "supported": true,
+    "details": [
+     [
+      "watches",
+      "you control land"
+     ],
+     [
+      "to",
+      "battlefield"
+     ],
+     [
+      "active in",
+      "battlefield"
+     ],
+     [
+      "optional",
+      "yes"
+     ]
+    ],
+    "children": [
+     {
+      "category": "ability",
+      "label": "PutCounter",
+      "supported": true,
+      "details": [
+       [
+        "counter",
+        "1 quest"
+       ],
+       [
+        "target",
+        "self"
+       ]
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "key": "tinder wall",
+  "class": "dropped_qualifier",
+  "single_gap": true,
+  "gap_count": 1,
+  "support": 38,
+  "group": "ability:dealdamage[amount=#;target=creature;kind=activated]{}",
+  "kind": "ability",
+  "clauses": [
+   "{R}, Sacrifice this creature: It deals 2 damage to target creature it's blocking."
+  ],
+  "card_name": "Tinder Wall",
+  "oracle_text": "Defender (This creature can't attack.)\nSacrifice this creature: Add {R}{R}.\n{R}, Sacrifice this creature: It deals 2 damage to target creature it's blocking.",
+  "parse_details": [
+   {
+    "category": "keyword",
+    "label": "Defender",
+    "supported": true
+   },
+   {
+    "category": "ability",
+    "label": "Mana",
+    "source_text": "Sacrifice ~: Add {R}{R}.",
+    "supported": true,
+    "details": [
+     [
+      "mana",
+      "{R}{R}"
+     ],
+     [
+      "kind",
+      "activated"
+     ]
+    ]
+   },
+   {
+    "category": "ability",
+    "label": "DealDamage",
+    "source_text": "{R}, Sacrifice ~: It deals 2 damage to target creature it's blocking.",
+    "supported": true,
+    "details": [
+     [
+      "amount",
+      "2"
+     ],
+     [
+      "target",
+      "creature"
+     ],
+     [
+      "kind",
+      "activated"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "key": "frontline medic",
+  "class": "target_wrong",
+  "single_gap": true,
+  "gap_count": 1,
+  "support": 20,
+  "group": "ability:counter[target=spell on stack;kind=activated]{}",
+  "kind": "ability",
+  "clauses": [
+   "Sacrifice this creature: Counter target spell with {X} in its mana cost unless its controller pays {3}."
+  ],
+  "card_name": "Frontline Medic",
+  "oracle_text": "Battalion — Whenever this creature and at least two other creatures attack, creatures you control gain indestructible until end of turn.\nSacrifice this creature: Counter target spell with {X} in its mana cost unless its controller pays {3}.",
+  "parse_details": [
+   {
+    "category": "ability",
+    "label": "Counter",
+    "source_text": "Sacrifice ~: Counter target spell with {X} in its mana cost unless its controller pays {3}.",
+    "supported": true,
+    "details": [
+     [
+      "target",
+      "spell on stack"
+     ],
+     [
+      "kind",
+      "activated"
+     ]
+    ]
+   },
+   {
+    "category": "trigger",
+    "label": "Attacks",
+    "source_text": "Whenever ~ and at least two other creatures attack, creatures you control gain indestructible until end of turn.",
+    "supported": true,
+    "details": [
+     [
+      "watches",
+      "self"
+     ],
+     [
+      "active in",
+      "battlefield"
+     ],
+     [
+      "condition",
+      "with 2+ other attackers"
+     ]
+    ],
+    "children": [
+     {
+      "category": "ability",
+      "label": "grant Indestructible",
+      "supported": true,
+      "details": [
+       [
+        "duration",
+        "until end of turn"
+       ],
+       [
+        "grants",
+        "grant Indestructible"
+       ],
+       [
+        "affects",
+        "you control creature"
+       ]
+      ],
+      "children": [
+       {
+        "category": "static",
+        "label": "Continuous",
+        "source_text": "gain indestructible",
+        "supported": true,
+        "details": [
+         [
+          "affects",
+          "you control creature"
+         ],
+         [
+          "mods",
+          "grant Indestructible"
+         ]
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "key": "lizardfolk librarians",
+  "class": "extra_effect",
+  "single_gap": true,
+  "gap_count": 1,
+  "support": 4,
+  "group": "trigger:attacks[watches=self]{ability:copytokenof[copies=self;attacking=yes]{}}",
+  "kind": "trigger",
+  "clauses": [
+   "Double team"
+  ],
+  "card_name": "Lizardfolk Librarians",
+  "oracle_text": "Double team (When this creature attacks, conjure a duplicate into your hand, then both of them perpetually lose double team.)\nWhen Lizardfolk Librarians enters the battlefield, scry 2.",
+  "parse_details": [
+   {
+    "category": "keyword",
+    "label": "DoubleTeam",
+    "supported": true
+   },
+   {
+    "category": "trigger",
+    "label": "ChangesZone",
+    "source_text": "When ~ enters the battlefield, scry 2.",
+    "supported": true,
+    "details": [
+     [
+      "watches",
+      "self"
+     ],
+     [
+      "to",
+      "battlefield"
+     ],
+     [
+      "active in",
+      "battlefield"
+     ]
+    ],
+    "children": [
+     {
+      "category": "ability",
+      "label": "Scry",
+      "supported": true,
+      "details": [
+       [
+        "count",
+        "2"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "category": "trigger",
+    "label": "Attacks",
+    "source_text": "Double team — whenever this creature attacks, create a tapped and attacking token that's a copy of it.",
+    "supported": true,
+    "details": [
+     [
+      "watches",
+      "self"
+     ]
+    ],
+    "children": [
+     {
+      "category": "ability",
+      "label": "CopyTokenOf",
+      "source_text": "Create a tapped attacking token copy of this creature",
+      "supported": true,
+      "details": [
+       [
+        "copies",
+        "self"
+       ],
+       [
+        "attacking",
+        "yes"
+       ]
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "key": "zombie assassin",
+  "class": "cost_wrong",
+  "single_gap": true,
+  "gap_count": 1,
+  "support": 7,
+  "group": "ability:destroy[target=non-black creature;kind=activated]{}",
+  "kind": "ability",
+  "clauses": [
+   "{T}, Exile two cards from your graveyard and this creature:"
+  ],
+  "card_name": "Zombie Assassin",
+  "oracle_text": "{T}, Exile two cards from your graveyard and this creature: Destroy target nonblack creature. It can't be regenerated.",
+  "parse_details": [
+   {
+    "category": "ability",
+    "label": "Destroy",
+    "source_text": "{T}, Exile two cards from your graveyard and ~: Destroy target nonblack creature. It can't be regenerated.",
+    "supported": true,
+    "details": [
+     [
+      "target",
+      "non-black creature"
+     ],
+     [
+      "kind",
+      "activated"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "key": "sphinx of the chimes",
+  "class": "cost_wrong",
+  "single_gap": true,
+  "gap_count": 1,
+  "support": 46,
+  "group": "ability:draw[count=#;kind=activated]{}",
+  "kind": "ability",
+  "clauses": [
+   "Discard two nonland cards with the same name"
+  ],
+  "card_name": "Sphinx of the Chimes",
+  "oracle_text": "Flying\nDiscard two nonland cards with the same name: Draw four cards.",
+  "parse_details": [
+   {
+    "category": "keyword",
+    "label": "Flying",
+    "supported": true
+   },
+   {
+    "category": "ability",
+    "label": "Draw",
+    "source_text": "Discard two nonland cards with the same name: Draw four cards.",
+    "supported": true,
+    "details": [
+     [
+      "count",
+      "4"
+     ],
+     [
+      "kind",
+      "activated"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "key": "duh",
+  "class": "dropped_qualifier",
+  "single_gap": true,
+  "gap_count": 1,
+  "support": 28,
+  "group": "ability:destroy[target=creature]{}",
+  "kind": "ability",
+  "clauses": [
+   "Destroy target creature with reminder text."
+  ],
+  "card_name": "Duh",
+  "oracle_text": "Destroy target creature with reminder text. (Reminder text is any italicized text in parentheses that explains rules you already know.)",
+  "parse_details": [
+   {
+    "category": "ability",
+    "label": "Destroy",
+    "source_text": "Destroy target creature with reminder text.",
+    "supported": true,
+    "details": [
+     [
+      "target",
+      "creature"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "key": "titanic brawl",
+  "class": "wrong_player",
+  "single_gap": true,
+  "gap_count": 1,
+  "support": 5,
+  "group": "ability:fight[target=opponent controls creature]{}",
+  "kind": "ability",
+  "clauses": [
+   "Target creature you control fights target creature you don't control."
+  ],
+  "card_name": "Titanic Brawl",
+  "oracle_text": "This spell costs {1} less to cast if it targets a creature you control with a +1/+1 counter on it.\nTarget creature you control fights target creature you don't control. (Each deals damage equal to its power to the other.)",
+  "parse_details": [
+   {
+    "category": "ability",
+    "label": "Fight",
+    "source_text": "Target creature you control fights target creature you don't control.",
+    "supported": true,
+    "details": [
+     [
+      "target",
+      "opponent controls creature"
+     ]
+    ]
+   },
+   {
+    "category": "static",
+    "label": "ReduceCost",
+    "source_text": "This spell costs {1} less to cast if it targets a creature you control with a +1/+1 counter on it.",
+    "supported": true,
+    "details": [
+     [
+      "affects",
+      "self"
+     ]
+    ]
+   }
+  ]
+ }
+]

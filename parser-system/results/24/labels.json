@@ -1,0 +1,162 @@
+[
+ {
+  "key": "can't quite recall",
+  "class": "target_wrong",
+  "label": "PARSE-WRONG",
+  "element": "target player",
+  "reason": "Draw target is Controller; 'target player' not targeted (card-data.json)",
+  "group": "ability:draw[count=#]{} || ability:draw[count=#]{}"
+ },
+ {
+  "key": "frost trickster",
+  "class": "wrong_player",
+  "label": "UNSURE",
+  "element": "duration owner",
+  "reason": "Duration shows 'until next untap (you)'; its controller is the opponent; engine semantics unread",
+  "group": "trigger:changeszone[watches=self;to=battlefield;active in=battlefield]{ability:tap[target=opponent controls creature]{ab"
+ },
+ {
+  "key": "obosh, the preypiercer",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "source qualifier",
+  "reason": "odd mana value source filter absent from DamageDone",
+  "group": "replacement:damagedone[damage mod=double]{}"
+ },
+ {
+  "key": "pillar of flame",
+  "class": "dropped_qualifier",
+  "label": "PARSE-RIGHT",
+  "element": "",
+  "reason": "AddTargetReplacement Moved to exile, end-of-turn expiry, as clause says",
+  "group": "ability:dealdamage[amount=#;target=any target]{ability:addtargetreplacement[event=moved;destination=graveyard;expiry=end"
+ },
+ {
+  "key": "warning tremor",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "Dragon filter, next-only",
+  "reason": "ReduceCost shows no Dragon qualifier or one-shot",
+  "group": "static:reducecost[affects=you control card]{}"
+ },
+ {
+  "key": "moradin's disciples",
+  "class": "extra_effect",
+  "label": "PARSE-WRONG",
+  "element": "effect",
+  "reason": "Double team parsed as tapped attacking token copy, not conjure duplicate",
+  "group": "trigger:attacks[watches=self]{ability:copytokenof[copies=self;attacking=yes]{}}"
+ },
+ {
+  "key": "naturalize 2",
+  "class": "target_wrong",
+  "label": "PARSE-WRONG",
+  "element": "target types",
+  "reason": "target artifact or enchantment; emblem and gameplay tracker missing",
+  "group": "ability:destroy[target=artifact or enchantment]{}"
+ },
+ {
+  "key": "stalactite dagger",
+  "class": "missing_effect",
+  "label": "PARSE-WRONG",
+  "element": "all creature types",
+  "reason": "static mods power/toughness only; all creature types missing",
+  "group": "static:continuous[affects=equipped by self creature;mods=power +#, toughness +#]{}"
+ },
+ {
+  "key": "doran, besieged by time",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "spell filter, amount",
+  "reason": "ReduceCost shows no toughness>power filter or amount",
+  "group": "static:reducecost[affects=you control card]{}"
+ },
+ {
+  "key": "nagao, bound by honor",
+  "class": "wrong_duration",
+  "label": "UNSURE",
+  "element": "duration",
+  "reason": "Bushido pumps have duration null in card-data; default for null Pump unread",
+  "group": "ability:pump[p/t=+#/+#;target=self]{}"
+ },
+ {
+  "key": "amphibious kavu",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "blocked-by qualifier",
+  "reason": "trigger watches self only; blue and/or black creature qualifier absent",
+  "group": "trigger:blocksorbecomesblocked[watches=self;active in=battlefield]{ability:pump[p/t=+#/+#;target=self;duration=until end"
+ },
+ {
+  "key": "ludevic, necrogenius",
+  "class": "cost_wrong",
+  "label": "UNSURE",
+  "element": "cost count X",
+  "reason": "Exile cost count 0 with min_x_value 1; whether count 0 means X unread",
+  "group": "ability:transform[target=self;kind=activated;timing=sorcery speed]{}"
+ },
+ {
+  "key": "sunspring expedition",
+  "class": "cost_wrong",
+  "label": "PARSE-RIGHT",
+  "element": "",
+  "reason": "cost RemoveCounter 3 quest plus Sacrifice self; GainLife 8",
+  "group": "ability:gainlife[amount=#;kind=activated]{}"
+ },
+ {
+  "key": "tinder wall",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "target restriction",
+  "reason": "target creature; 'it's blocking' qualifier absent",
+  "group": "ability:dealdamage[amount=#;target=creature;kind=activated]{}"
+ },
+ {
+  "key": "frontline medic",
+  "class": "target_wrong",
+  "label": "PARSE-WRONG",
+  "element": "target qualifier, unless cost",
+  "reason": "target spell on stack; {X}-in-cost filter absent",
+  "group": "ability:counter[target=spell on stack;kind=activated]{}"
+ },
+ {
+  "key": "lizardfolk librarians",
+  "class": "extra_effect",
+  "label": "PARSE-WRONG",
+  "element": "effect",
+  "reason": "Double team parsed as token copy, not conjure duplicate",
+  "group": "trigger:attacks[watches=self]{ability:copytokenof[copies=self;attacking=yes]{}}"
+ },
+ {
+  "key": "zombie assassin",
+  "class": "cost_wrong",
+  "label": "PARSE-WRONG",
+  "element": "cost",
+  "reason": "second Exile is any graveyard card; clause exiles this creature",
+  "group": "ability:destroy[target=non-black creature;kind=activated]{}"
+ },
+ {
+  "key": "sphinx of the chimes",
+  "class": "cost_wrong",
+  "label": "PARSE-WRONG",
+  "element": "cost filter",
+  "reason": "Discard count 2 with null filter; nonland and same name missing",
+  "group": "ability:draw[count=#;kind=activated]{}"
+ },
+ {
+  "key": "duh",
+  "class": "dropped_qualifier",
+  "label": "PARSE-WRONG",
+  "element": "target qualifier",
+  "reason": "target creature; 'with reminder text' absent",
+  "group": "ability:destroy[target=creature]{}"
+ },
+ {
+  "key": "titanic brawl",
+  "class": "wrong_player",
+  "label": "PARSE-RIGHT",
+  "element": "",
+  "reason": "Fight target opponent creature, subject creature you control",
+  "group": "ability:fight[target=opponent controls creature]{}"
+ }
+]

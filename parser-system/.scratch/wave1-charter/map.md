@@ -39,6 +39,9 @@ say-so. Tickets with the type `task` earn their place only by unblocking a decis
 
 <!-- one line per resolved ticket: gist and link -->
 
+- [Judge the Qwen corpus output and adopt what holds](issues/03-judge-qwen-corpus-output.md): adopted into `corpus/`; 412 of 420 blind cross-validation labels agree (98%), no fabricated fact; use inventories, rule texts, rulings, tags; corpus selectors do not define pools.
+- [Prototype: cut the top wave-1 phase end to end](issues/08-prototype-cut-the-top-phase.md): a cut costs about three to four minutes of worker tool time; N1 as chartered is four units each under 15 and 61 of its 162 pool cards already parsed, so raw pools overstate what a phase unlocks.
+- [Re-choose wave 1 from the checked pools](issues/18-rechoose-wave-1.md): user chose on 2026-11-14 three parser phases (R4 projected-player unit 28, P3 machinery unit 28, damage-event replacements about 21 after a parser probe) as file-disjoint pairs, plus a worker-run census-release track; the signature shortcut for releasing rows does not beat chance.
 - [Fresh coverage baseline at current main](issues/01-fresh-coverage-baseline.md): done at base 2e83200477: 36,287 cards, 6,937 unsupported (same total as 2026-11-10), 6,204 single-gap; outputs on minto-1 under `/storage/projects/parser-m0/out/`.
 - [Charter format, review loop and sequencing under the cap of two](issues/09-charter-format-and-review-loop.md): one charter file plus an addenda file per phase; Sol certifies (only corrections left, three rounds at most); queue with a window of two and a file-disjoint rule; upstream's addenda and re-charter rules plus a drift check at each phase start. Each phase runs as an ordinary single-phase run, not an upstream chartered run.
 - [How a phase's newly supported cards are attributed and receipted](issues/06-attributing-and-receipting-supported-cards.md): the hosted comment never lists newly supported cards; the local run is the receipt (base and head, pinned inputs); "corrected but unsupported" must be assembled; no tool separates overlapping phases.
@@ -59,15 +62,18 @@ say-so. Tickets with the type `task` earn their place only by unblocking a decis
 - [Reality check of the N2 pool](issues/21-reality-check-pool-n2.md): at base 2e83200477 of 118 single-gap cards 25 are real zone/source qualifier gaps, 35 already parsed, 28 belong to C4a/P/C5, 30 other (16 are per-type pick counts, not zone); largest unit 6 (put-there-this-turn, exiled-with), so N2 clears 15 only as a five-kind mix; heuristic, no parser run.
 - [Reality check of the N6c pool](issues/22-reality-check-pool-n6c.md): at base 2e83200477 of 104 unique pool cards 44 are real static affected-set or restriction-source gaps (cost modification 11, continuous 8, targeting 7, keyword grant 6, mana-spend 5), 17 already parse, 11 belong to N2/N6a/Q1/X1a, 32 other; 16 of the 44 need N3/N5/N4/N1, 21 need none, 7 are source qualifiers (N2/P2); no unit reaches 15 (largest 11), targeting needs an engine variant payload.
 - [Census pilot runtime tests](issues/23-census-pilot-runtime-tests.md): at base 2e83200477 all four rows both readers called parse-right (arm with aether, entangler, lost days, ral, crackling wit) behave as their Oracle text says in 6 passing runtime tests; so those census rows are false positives; `results/23/`.
+- [Census release by parse signature](issues/24-census-release-by-signature.md): at base 2e83200477 only 250 of 2,998 rows (all single-gap, 143 groups, top 10 = 67 cards) share a parse signature with 3+ supported cards; 20-row precision 3 RIGHT / 14 WRONG / 3 UNSURE (15%, Wilson 5-36%), no better than the 6-14% base rate because signatures cannot see dropped qualifiers; `tools/census_signatures.py`, `results/24/`.
+- [Replacement amount-modifier family](issues/25-replacement-amount-modifier-family.md): at base 2e83200477 the selector finds 80 unsupported cards (70 single-gap); arithmetic already exists in `QuantityModification`/`DamageModification`; 42 real gaps (mostly dropped qualifiers or unparsed damage replacements), 13 already parse right (census rows), 13 gap elsewhere; only candidate is a mixed 21-card damage-event unit, no single-kind 15+ unit; by reading, no parser run; `tools/amount_modifier_pool.py`, `results/25/`.
+- [Cut phase R4 (projected-player unit)](issues/26-cut-phase-r4-projected-player.md): cut by reading at base 2e83200477: 23 of the 28 cards in 10 shapes (at the evidence-bar limit), 12 scope paths, five shapes deferred to a new phase R4b; PR overlap and parser behaviour not verified; `results/26/`.
+- [Cut phase P3](issues/27-cut-phase-p3-referent-conditions.md): at base 2e83200477 P3 cuts to one grammar-widening unit of 15 cards (exactly the floor, 10 shapes, no new FilterProp, T1/T2 do not fire, by reading); chosen-name and picked/moved referents deferred to R6/R2, source-referent and trigger P/T to P1b, counters to P1a; Curator's Ward (trigger envelope) is the weak card, so the unit can drop to 14; `results/27/`.
+- [Probe and cut of the damage-event replacements](issues/28-probe-and-cut-damage-event-replacements.md): at base 2e83200477 a parser probe of 34 cards finds 24 real damage-event gaps (qualifier drops and unparsed "instead, that many" forms; Force Bubble and Nefarious Lich parse right); cut DE1 is 17 cards in 10 AST shapes with 8-10 scope paths (7 deferred to DE2), clearing 15 by 2 and only under the AST reading of "shape"; `results/28/`.
 
 ## Not yet specified
 
-- The cut and charter entry for each phase wave 1 ends up with. Graduates into one ticket each once the wave is
-  re-chosen (see "Re-choose wave 1 from the checked pools"), because the prototype cut of N1 on 2026-11-14 showed the raw
-  pools overstate what a phase can unlock (N1: 61 of 162 pool cards already parsed, 59 belonged to other entries' seams).
-- Whether releasing census rows that turn out to be wrong (cards that already parse correctly) is a phase. Graduates once
-  the two blind audit tickets report a false-positive rate.
-- Running the review of the assembled charter, and how many rounds. Graduates once a charter draft exists.
+- Running the review of the assembled charter, and how many rounds. Graduates once the three cuts (tickets 26 to 28) exist
+  and are written into `charters/wave-1.md`.
+- How the census-release track's batches enter upstream (which PR shape the maintainer accepts for releasing rows).
+  Graduates once the audit has produced a first verified batch (ticket 31).
 
 ## Out of scope
 

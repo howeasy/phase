@@ -2,7 +2,7 @@
 
 Type: task
 Mode: AFK
-Status: claimed
+Status: resolved
 Blocked by: none
 Label: wayfinder:task
 
@@ -28,3 +28,12 @@ rate among flagged rows next to the 6% to 14% base rate from tickets 16 and 17.
 Write `tools/census_signatures.py` (repeatable on a later baseline), `results/24/REPORT.md` (the standard report),
 `results/24/groups.json`, and `results/24/labels.json` for the 20. No rows are deleted or edited, nothing is posted, no
 builds. List what you could not verify.
+
+## Answer
+
+At base 2e83200477, `tools/census_signatures.py` located the cited clause for 2,573 of 2,998 rows (382 unlocated, 43 dirty).
+250 rows (all single-gap cards) in 143 signature groups share a signature with at least 3 supported cards; 46 groups hold 2+ cards,
+the 10 largest hold 67 cards (fits one PR at 10 shapes), largest group 10. Precision is poor: of 20 random flagged rows 3 are
+PARSE-RIGHT (15%, Wilson 5.2% to 36.0%), 14 WRONG, 3 UNSURE, no better than the 6% to 14% base rate, because the signature
+cannot see dropped qualifiers. So a signature release is not a phase on its own. Files: `results/24/` (REPORT, groups.json,
+labels.json, sample.json). Not verified: runtime, n=20, unlocated rows, text-aware signature.

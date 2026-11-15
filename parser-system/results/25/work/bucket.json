@@ -1,0 +1,913 @@
+[
+ {
+  "name": "Soul-Scar Mage",
+  "bucket": "a",
+  "kind": "replace",
+  "why": "DamageDone {} no modification; 'put that many -1/-1 counters instead'",
+  "kinds_auto": [
+   "other"
+  ],
+  "handler": [
+   "Misparse:missing_effect"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Dr. Joseph M'Benga",
+  "bucket": "b",
+  "kind": "times",
+  "why": "Times 2, valid_player You, Actor",
+  "kinds_auto": [
+   "times"
+  ],
+  "handler": [
+   "Misparse:dropped_qualifier"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Brad Boimler, Eager Ensign",
+  "bucket": "a",
+  "kind": "plus",
+  "why": "until-EOT counters plus one granted by trigger: unparsed_replacement",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Effect:unparsed_replacement"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "I Call for Slaughter",
+  "bucket": "d",
+  "kind": "-",
+  "why": "gap 'They gain haste'; the plus-1 sentence is not parsed either (second defect)",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Misparse:missing_effect"
+  ],
+  "in_family_auto": false
+ },
+ {
+  "name": "Elderscale Wurm",
+  "bucket": "d",
+  "kind": "-",
+  "why": "life floor (set-to), not arithmetic: Swallow Replacement_Instead",
+  "kinds_auto": [
+   "other"
+  ],
+  "handler": [
+   "Swallow:Replacement_Instead"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Eye for an Eye",
+  "bucket": "a",
+  "kind": "replace",
+  "why": "DamageDone {} no modification; reflect damage",
+  "kinds_auto": [
+   "other"
+  ],
+  "handler": [
+   "Misparse:missing_effect"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "The Wind Crystal",
+  "bucket": "b",
+  "kind": "times",
+  "why": "GainLife Multiply 2 of EventContextAmount, same shape as supported Rhox Faithmender",
+  "kinds_auto": [
+   "times"
+  ],
+  "handler": [
+   "Misparse:wrong_player"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Bruvac the Grandiloquent",
+  "bucket": "b",
+  "kind": "times",
+  "why": "Mill x2, valid_player Opponent",
+  "kinds_auto": [
+   "times"
+  ],
+  "handler": [
+   "Misparse:wrong_player"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Goblin Bowling Team",
+  "bucket": "a",
+  "kind": "plus",
+  "why": "DamageDone {}; plus a die roll (dynamic addend)",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Misparse:missing_effect"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Curse of Bloodletting",
+  "bucket": "a",
+  "kind": "times",
+  "why": "target 'enchanted player' parsed as any player",
+  "kinds_auto": [
+   "times"
+  ],
+  "handler": [
+   "Misparse:wrong_player"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Mowu, Loyal Companion",
+  "bucket": "a",
+  "kind": "plus",
+  "why": "no valid_card: applies to any permanent, 'Mowu' lost",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Misparse:dropped_qualifier"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Mirrormind Crown",
+  "bucket": "c",
+  "kind": "X-track",
+  "why": "as-long-as gate + first-time-each-turn token replacement",
+  "kinds_auto": [
+   "other"
+  ],
+  "handler": [
+   "Effect:as_long_as_gate"
+  ],
+  "in_family_auto": false
+ },
+ {
+  "name": "Undead Alchemist",
+  "bucket": "a",
+  "kind": "replace",
+  "why": "DamageDone {}; 'that player mills that many'",
+  "kinds_auto": [
+   "other"
+  ],
+  "handler": [
+   "Misparse:missing_effect"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Remnants of Beleren",
+  "bucket": "a",
+  "kind": "replace",
+  "why": "'would empower Jace ... that many loyalty counters instead': replacement_structure (new event?)",
+  "kinds_auto": [
+   "other"
+  ],
+  "handler": [
+   "Effect:replacement_structure"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Twinning Staff",
+  "bucket": "d",
+  "kind": "-",
+  "why": "gap is the 'you may choose new targets' clause; CopySpell Plus 1 parsed",
+  "kinds_auto": [
+   "additional",
+   "plus"
+  ],
+  "handler": [
+   "Swallow:Optional_YouMay"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Sulfuric Vapors",
+  "bucket": "a",
+  "kind": "plus",
+  "why": "'red spell' parsed as red Card (not StackSpell)",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Misparse:dropped_qualifier"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Disciples of the Inferno",
+  "bucket": "a",
+  "kind": "plus",
+  "why": "target 'creature, battle, or opponent' parsed CreatureOnly",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Misparse:wrong_object"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Overblaze",
+  "bucket": "a",
+  "kind": "times",
+  "why": "Double kept, source qualifier 'target permanent' dropped",
+  "kinds_auto": [
+   "times"
+  ],
+  "handler": [
+   "Misparse:dropped_qualifier"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Zabaz, the Glimmerwasp",
+  "bucket": "a",
+  "kind": "plus",
+  "why": "modular-trigger counters: replacement_structure",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Effect:replacement_structure"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Bilbo, Birthday Celebrant",
+  "bucket": "b",
+  "kind": "plus",
+  "why": "same as Leyline of Hope",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Misparse:wrong_player"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Lightning, Army of One",
+  "bucket": "a",
+  "kind": "times",
+  "why": "no replacement parsed (until your next turn, double)",
+  "kinds_auto": [
+   "times"
+  ],
+  "handler": [
+   "Misparse:wrong_object"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Lich",
+  "bucket": "d",
+  "kind": "-",
+  "why": "gaps are lose-game clauses; GainLife->Draw parsed",
+  "kinds_auto": [
+   "other"
+  ],
+  "handler": [
+   "Misparse:dropped_qualifier"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Blind Fury",
+  "bucket": "c",
+  "kind": "clause-head",
+  "why": "gap clause is 'All creatures lose trample'; replacement parsed right",
+  "kinds_auto": [
+   "times"
+  ],
+  "handler": [
+   "Misparse:missing_effect"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Force Bubble",
+  "bucket": "b",
+  "kind": "replace",
+  "why": "DealtDamage Prevention All + PutCounter EventContextAmount (unsure)",
+  "kinds_auto": [
+   "other"
+  ],
+  "handler": [
+   "Misparse:dropped_qualifier"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Obosh, the Preypiercer",
+  "bucket": "a",
+  "kind": "times",
+  "why": "Double kept, 'odd mana value' qualifier dropped",
+  "kinds_auto": [
+   "times"
+  ],
+  "handler": [
+   "Misparse:dropped_qualifier"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Doc Samson, Super Psychiatrist",
+  "bucket": "b",
+  "kind": "plus",
+  "why": "Plus 1, valid_player You, Actor",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Misparse:dropped_qualifier"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Prairie Dog",
+  "bucket": "a",
+  "kind": "plus",
+  "why": "until-EOT counters plus one granted by ability: unparsed_replacement",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Effect:unparsed_replacement"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Quest for Pure Flame",
+  "bucket": "d",
+  "kind": "-",
+  "why": "gap is the cost; replacement carried by AddTargetReplacement",
+  "kinds_auto": [
+   "times"
+  ],
+  "handler": [
+   "Misparse:cost_wrong"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Selenia, the Cursed Heart",
+  "bucket": "a",
+  "kind": "times",
+  "why": "lose-life half unparsed_replacement ('enchanted player would lose life')",
+  "kinds_auto": [
+   "times"
+  ],
+  "handler": [
+   "Effect:unparsed_replacement"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Pir, Imaginative Rascal",
+  "bucket": "a",
+  "kind": "plus",
+  "why": "'your team controls' not carried (no valid_card/player)",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Misparse:dropped_qualifier"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Lashknife Barrier",
+  "bucket": "a",
+  "kind": "plus",
+  "why": "minus 1: 'creature you control' parsed CreatureOnly, controller lost",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Misparse:dropped_qualifier"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Knight of Dawn's Light",
+  "bucket": "b",
+  "kind": "plus",
+  "why": "same as Leyline of Hope",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Misparse:wrong_player"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Rankle and Torbran",
+  "bucket": "d",
+  "kind": "-",
+  "why": "gap is the modal trigger; the plus-2 mode is not parsed either",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Misparse:dropped_qualifier"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Ichor Elixir",
+  "bucket": "a",
+  "kind": "plus",
+  "why": "planar dice 'that many plus one and ignore one': replacement_structure",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Effect:replacement_structure"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Jolene, the Plunder Queen",
+  "bucket": "d",
+  "kind": "-",
+  "why": "gap is the attack trigger; the family sentence parsed right",
+  "kinds_auto": [
+   "additional"
+  ],
+  "handler": [
+   "Misparse:dropped_qualifier"
+  ],
+  "in_family_auto": false
+ },
+ {
+  "name": "Don't Try This at Home",
+  "bucket": "d",
+  "kind": "-",
+  "why": "gap is the 'twice the number of hot cards' quantity; replacement parsed right",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Effect:unparsed_quantity"
+  ],
+  "in_family_auto": false
+ },
+ {
+  "name": "Solid Ground",
+  "bucket": "d",
+  "kind": "-",
+  "why": "gap is 'earthbend 3'; the family sentence parsed right",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Misparse:wrong_player"
+  ],
+  "in_family_auto": false
+ },
+ {
+  "name": "Ghosts of the Innocent",
+  "bucket": "a",
+  "kind": "half",
+  "why": "DamageDone {}; DamageModification has no Half variant (engine)",
+  "kinds_auto": [
+   "half"
+  ],
+  "handler": [
+   "Misparse:missing_effect"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Honor Troll",
+  "bucket": "b",
+  "kind": "plus",
+  "why": "same as Leyline of Hope",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Misparse:wrong_player"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Aether Refinery",
+  "bucket": "d",
+  "kind": "-",
+  "why": "gap is 'pay one or more {E}' cost",
+  "kinds_auto": [
+   "times"
+  ],
+  "handler": [
+   "Effect:unparsed_verb_arguments"
+  ],
+  "in_family_auto": false
+ },
+ {
+  "name": "Inquisitor's Flail",
+  "bucket": "a",
+  "kind": "times",
+  "why": "second entry loses 'to equipped creature' target filter",
+  "kinds_auto": [
+   "times"
+  ],
+  "handler": [
+   "Misparse:dropped_qualifier"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Anthem of Rakdos",
+  "bucket": "a",
+  "kind": "times",
+  "why": "Hellbent as-long-as gate + double: Swallow Replacement_Instead",
+  "kinds_auto": [
+   "times"
+  ],
+  "handler": [
+   "Swallow:Replacement_Instead"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Jeska, Thrice Reborn",
+  "bucket": "a",
+  "kind": "times",
+  "why": "'that creature' combat damage triple: unparsed_replacement",
+  "kinds_auto": [
+   "times"
+  ],
+  "handler": [
+   "Effect:unparsed_replacement"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Probability Flux",
+  "bucket": "a",
+  "kind": "plus",
+  "why": "dice 'that many plus one and ignore one': replacement_structure",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Effect:replacement_structure"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Bamboozling Beeble",
+  "bucket": "a",
+  "kind": "plus",
+  "why": "dice 'that many plus one and ignore one': unparsed_replacement",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Effect:unparsed_replacement"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Triple Threat",
+  "bucket": "a",
+  "kind": "times",
+  "why": "commander damage triple: replacement_structure",
+  "kinds_auto": [
+   "times"
+  ],
+  "handler": [
+   "Effect:replacement_structure"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Equal Treatment",
+  "bucket": "a",
+  "kind": "replace",
+  "why": "'deals 2 damage instead' (set-to) : unparsed_replacement",
+  "kinds_auto": [
+   "other"
+  ],
+  "handler": [
+   "Effect:unparsed_replacement"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Lae'zel, Vlaakith's Champion",
+  "bucket": "a",
+  "kind": "plus",
+  "why": "'creature or planeswalker ... or yourself' type scope not carried (unsure)",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Misparse:dropped_qualifier"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Szadek, Lord of Secrets",
+  "bucket": "a",
+  "kind": "replace",
+  "why": "DamageDone {}; counters + mill that many",
+  "kinds_auto": [
+   "other"
+  ],
+  "handler": [
+   "Misparse:missing_effect"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Lyzolda, the Blood Witch Avatar",
+  "bucket": "a",
+  "kind": "times",
+  "why": "Hellbent as-long-as gate + double: Swallow Replacement_Instead",
+  "kinds_auto": [
+   "times"
+  ],
+  "handler": [
+   "Swallow:Replacement_Instead"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Leyline of Hope",
+  "bucket": "b",
+  "kind": "plus",
+  "why": "GainLife Offset +1, same shape as supported Pest Rescuer",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Misparse:dropped_qualifier"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Winding Constrictor",
+  "bucket": "a",
+  "kind": "plus",
+  "why": "2nd sentence (you get counters) is replacement_structure",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Effect:replacement_structure"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "The Countdown Is at One",
+  "bucket": "a",
+  "kind": "times",
+  "why": "target 'player who didn't win the subgame' parsed as any player; duration",
+  "kinds_auto": [
+   "times"
+  ],
+  "handler": [
+   "Swallow:Condition_If"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Lt. Cmdr. Geordi La Forge",
+  "bucket": "a",
+  "kind": "times",
+  "why": "no replacement parsed (charge counters on artifact)",
+  "kinds_auto": [
+   "times"
+  ],
+  "handler": [
+   "Misparse:other"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Rain of Gore",
+  "bucket": "b",
+  "kind": "replace",
+  "why": "GainLife -> LoseLife EventContextAmount (engine tests exist for this card)",
+  "kinds_auto": [
+   "other"
+  ],
+  "handler": [
+   "Misparse:dropped_qualifier"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Goldnight Castigator",
+  "bucket": "a",
+  "kind": "times",
+  "why": "second DamageDone Double has no filter ('this creature' dropped)",
+  "kinds_auto": [
+   "times"
+  ],
+  "handler": [
+   "Misparse:dropped_qualifier"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Alhammarret's Archive",
+  "bucket": "b",
+  "kind": "times",
+  "why": "GainLife x2 and Draw x2 except-first both parsed",
+  "kinds_auto": [
+   "times"
+  ],
+  "handler": [
+   "Misparse:wrong_player"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Nefarious Lich",
+  "bucket": "a",
+  "kind": "replace",
+  "why": "'exile that many cards instead' parsed as Prevention All + ChangeZone (unsure)",
+  "kinds_auto": [
+   "other"
+  ],
+  "handler": [
+   "Misparse:wrong_player"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Desperate Gambit",
+  "bucket": "d",
+  "kind": "-",
+  "why": "coin-flip structure, no replacement parsed",
+  "kinds_auto": [
+   "times"
+  ],
+  "handler": [
+   "Misparse:extra_effect"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Kaya, Geist Hunter",
+  "bucket": "a",
+  "kind": "times",
+  "why": "until-EOT token doubling via ability: Swallow Duration (parsed as AddTargetReplacement)",
+  "kinds_auto": [
+   "times"
+  ],
+  "handler": [
+   "Swallow:Duration_UntilEndOfTurn"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Vuzzle Spaceship",
+  "bucket": "a",
+  "kind": "replace",
+  "why": "'remove that many counters instead': Effect:unknown",
+  "kinds_auto": [
+   "other"
+  ],
+  "handler": [
+   "Effect:unknown"
+  ],
+  "in_family_auto": false
+ },
+ {
+  "name": "Bitter Feud",
+  "bucket": "a",
+  "kind": "times",
+  "why": "Double kept, chosen-player source/target filters dropped",
+  "kinds_auto": [
+   "times"
+  ],
+  "handler": [
+   "Effect:unknown"
+  ],
+  "in_family_auto": false
+ },
+ {
+  "name": "Clamilton Estate",
+  "bucket": "d",
+  "kind": "-",
+  "why": "other chaos-ensues clauses; trigger-doubling not parsed",
+  "kinds_auto": [
+   "additional"
+  ],
+  "handler": [
+   "Misparse:missing_effect"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Underdark Beholder",
+  "bucket": "a",
+  "kind": "replace",
+  "why": "'remove that many eyestalk counters instead': replacement_structure",
+  "kinds_auto": [
+   "other"
+  ],
+  "handler": [
+   "Effect:replacement_structure"
+  ],
+  "in_family_auto": false
+ },
+ {
+  "name": "Flitwing, Lyev Detective",
+  "bucket": "a",
+  "kind": "replace",
+  "why": "'create that many Clue tokens instead': Swallow Replacement_Instead",
+  "kinds_auto": [
+   "other"
+  ],
+  "handler": [
+   "Swallow:Replacement_Instead"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Conductive Current",
+  "bucket": "d",
+  "kind": "-",
+  "why": "gap is perpetual/choose clauses (A1/A2); inner damage-plus-2 parsed right",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Misparse:missing_effect"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "The Command Zone",
+  "bucket": "a",
+  "kind": "additional",
+  "why": "'ability triggers an additional time' (trigger doubling): unrecognized_clause_head",
+  "kinds_auto": [
+   "additional"
+  ],
+  "handler": [
+   "Effect:unrecognized_clause_head"
+  ],
+  "in_family_auto": false
+ },
+ {
+  "name": "The Valeyard",
+  "bucket": "a",
+  "kind": "additional",
+  "why": "'face that choice an additional time': Swallow Optional_YouMay",
+  "kinds_auto": [
+   "additional"
+  ],
+  "handler": [
+   "Swallow:Optional_YouMay"
+  ],
+  "in_family_auto": false
+ },
+ {
+  "name": "Cleric Class",
+  "bucket": "b",
+  "kind": "plus",
+  "why": "same as Leyline of Hope",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Misparse:wrong_player"
+  ],
+  "in_family_auto": true
+ },
+ {
+  "name": "Heron of Hope",
+  "bucket": "b",
+  "kind": "plus",
+  "why": "same as Leyline of Hope",
+  "kinds_auto": [
+   "plus"
+  ],
+  "handler": [
+   "Misparse:dropped_qualifier"
+  ],
+  "in_family_auto": true
+ }
+]

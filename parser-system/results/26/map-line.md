@@ -1,0 +1,1 @@
+- [Cut phase R4 (projected-player unit)](issues/26-cut-phase-r4-projected-player.md): cut by reading at base 2e83200477: 23 of the 28 cards in 10 shapes (at the evidence-bar limit), 12 scope paths, five shapes deferred to a new phase R4b; PR overlap and parser behaviour not verified; `results/26/`.

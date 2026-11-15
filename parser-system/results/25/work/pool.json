@@ -1,0 +1,1403 @@
+[
+ {
+  "name": "Soul-Scar Mage",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:missing_effect"
+  ],
+  "gap_clauses": [
+   "If a source you control would deal noncombat damage to a creature an opponent controls, put that many -1/-1 counters on that creature instead."
+  ],
+  "kinds": [
+   "other"
+  ],
+  "sentences": [
+   "If a source you control would deal noncombat damage to a creature an opponent controls, put that many -1/-1 counters on that creature instead."
+  ]
+ },
+ {
+  "name": "Dr. Joseph M'Benga",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:dropped_qualifier"
+  ],
+  "gap_clauses": [
+   "If you would put one or more counters on a creature you control, put twice that many of each of those kinds of counters on that creature instead."
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "If you would put one or more counters on a creature you control, put twice that many of each of those kinds of counters on that creature instead."
+  ]
+ },
+ {
+  "name": "Brad Boimler, Eager Ensign",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Effect:unparsed_replacement"
+  ],
+  "gap_clauses": [
+   "if one or more counters would be put on a permanent you control, that many plus one of each of those kinds of counters are put on that permanent instead"
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "Whenever Brad Boimler becomes tapped, until end of turn, if one or more counters would be put on a permanent you control, that many plus one of each of those kinds of counters are put on that permanent instead."
+  ]
+ },
+ {
+  "name": "I Call for Slaughter",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:missing_effect"
+  ],
+  "gap_clauses": [
+   "They gain haste until end of turn."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "If a source you control would deal damage this turn, it deals that much damage plus 1 instead."
+  ]
+ },
+ {
+  "name": "Elderscale Wurm",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Swallow:Replacement_Instead"
+  ],
+  "gap_clauses": [
+   "As long as you have 7 or more life, damage that would reduce your life total to less than 7 reduces it to 7 instead."
+  ],
+  "kinds": [
+   "other"
+  ],
+  "sentences": [
+   "As long as you have 7 or more life, damage that would reduce your life total to less than 7 reduces it to 7 instead."
+  ]
+ },
+ {
+  "name": "Eye for an Eye",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:missing_effect"
+  ],
+  "gap_clauses": [
+   "The next time a source of your choice would deal damage to you this turn, instead that source deals that much damage to you and Eye for an Eye deals that much damage to that source's controller."
+  ],
+  "kinds": [
+   "other"
+  ],
+  "sentences": [
+   "The next time a source of your choice would deal damage to you this turn, instead that source deals that much damage to you and Eye for an Eye deals that much damage to that source's controller."
+  ]
+ },
+ {
+  "name": "The Wind Crystal",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:wrong_player"
+  ],
+  "gap_clauses": [
+   "If you would gain life, you gain twice that much life instead."
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "If you would gain life, you gain twice that much life instead."
+  ]
+ },
+ {
+  "name": "Bruvac the Grandiloquent",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:wrong_player"
+  ],
+  "gap_clauses": [
+   "If an opponent would mill one or more cards, they mill twice that many cards instead."
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "If an opponent would mill one or more cards, they mill twice that many cards instead."
+  ]
+ },
+ {
+  "name": "Goblin Bowling Team",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:missing_effect"
+  ],
+  "gap_clauses": [
+   "If this creature would deal damage to a permanent or player, it deals that much damage plus the result of a six-sided die roll to that permanent or player instead."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "If this creature would deal damage to a permanent or player, it deals that much damage plus the result of a six-sided die roll to that permanent or player instead."
+  ]
+ },
+ {
+  "name": "Curse of Bloodletting",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:wrong_player"
+  ],
+  "gap_clauses": [
+   "If a source would deal damage to enchanted player, it deals double that damage to that player instead."
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "If a source would deal damage to enchanted player, it deals double that damage to that player instead."
+  ]
+ },
+ {
+  "name": "Mowu, Loyal Companion",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:dropped_qualifier"
+  ],
+  "gap_clauses": [
+   "If one or more +1/+1 counters would be put on Mowu, that many plus one +1/+1 counters are put on it instead."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "If one or more +1/+1 counters would be put on Mowu, that many plus one +1/+1 counters are put on it instead."
+  ]
+ },
+ {
+  "name": "Mirrormind Crown",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Effect:as_long_as_gate"
+  ],
+  "gap_clauses": [
+   "As long as ~ is attached to a creature, the first time you would create one or more tokens each turn, you may instead create that many tokens that are copies of equipped creature."
+  ],
+  "kinds": [
+   "other"
+  ],
+  "sentences": [
+   "As long as this Equipment is attached to a creature, the first time you would create one or more tokens each turn, you may instead create that many tokens that are copies of equipped creature."
+  ]
+ },
+ {
+  "name": "Undead Alchemist",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:missing_effect"
+  ],
+  "gap_clauses": [
+   "If a Zombie you control would deal combat damage to a player, instead that player mills that many cards."
+  ],
+  "kinds": [
+   "other"
+  ],
+  "sentences": [
+   "If a Zombie you control would deal combat damage to a player, instead that player mills that many cards."
+  ]
+ },
+ {
+  "name": "Remnants of Beleren",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Effect:replacement_structure"
+  ],
+  "gap_clauses": [
+   "If you would empower Jace, you may instead put that many loyalty counters on a Jace you control."
+  ],
+  "kinds": [
+   "other"
+  ],
+  "sentences": [
+   "If you would empower Jace, you may instead put that many loyalty counters on a Jace you control."
+  ]
+ },
+ {
+  "name": "Twinning Staff",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Swallow:Optional_YouMay"
+  ],
+  "gap_clauses": [
+   "If you would copy a spell one or more times, instead copy it that many times plus an additional time. You may choose new targets for the add"
+  ],
+  "kinds": [
+   "additional",
+   "plus"
+  ],
+  "sentences": [
+   "If you would copy a spell one or more times, instead copy it that many times plus an additional time."
+  ]
+ },
+ {
+  "name": "Sulfuric Vapors",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:dropped_qualifier"
+  ],
+  "gap_clauses": [
+   "If a red spell would deal damage to a permanent or player, it deals that much damage plus 1 to that permanent or player instead."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "If a red spell would deal damage to a permanent or player, it deals that much damage plus 1 to that permanent or player instead."
+  ]
+ },
+ {
+  "name": "Disciples of the Inferno",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:wrong_object"
+  ],
+  "gap_clauses": [
+   "If a noncreature source you control would deal damage to a creature, battle, or opponent, it deals that much damage plus 2 instead."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "If a noncreature source you control would deal damage to a creature, battle, or opponent, it deals that much damage plus 2 instead."
+  ]
+ },
+ {
+  "name": "Overblaze",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:dropped_qualifier"
+  ],
+  "gap_clauses": [
+   "Each time target permanent would deal damage to a permanent or player this turn, it deals double that damage to that permanent or player instead."
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "Each time target permanent would deal damage to a permanent or player this turn, it deals double that damage to that permanent or player instead."
+  ]
+ },
+ {
+  "name": "Zabaz, the Glimmerwasp",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Effect:replacement_structure"
+  ],
+  "gap_clauses": [
+   "If a modular triggered ability would put one or more +1/+1 counters on a creature you control, that many plus one +1/+1 counters are put on it instead."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "If a modular triggered ability would put one or more +1/+1 counters on a creature you control, that many plus one +1/+1 counters are put on it instead."
+  ]
+ },
+ {
+  "name": "Bilbo, Birthday Celebrant",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:wrong_player"
+  ],
+  "gap_clauses": [
+   "If you would gain life, you gain that much life plus 1 instead."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "If you would gain life, you gain that much life plus 1 instead."
+  ]
+ },
+ {
+  "name": "Lightning, Army of One",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:wrong_object"
+  ],
+  "gap_clauses": [
+   "until your next turn, if a source would deal damage to that player or a permanent that player controls, it deals double that damage instead."
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "Stagger — Whenever Lightning deals combat damage to a player, until your next turn, if a source would deal damage to that player or a permanent that player controls, it deals double that damage instead."
+  ]
+ },
+ {
+  "name": "Lich",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:dropped_qualifier"
+  ],
+  "gap_clauses": [
+   "You don't lose the game for having 0 or less life.",
+   "If you would gain life, draw that many cards instead.",
+   "If you can't, you lose the game."
+  ],
+  "kinds": [
+   "other"
+  ],
+  "sentences": [
+   "If you would gain life, draw that many cards instead."
+  ]
+ },
+ {
+  "name": "Squid Fire Knight",
+  "gap_count": 3,
+  "single": false,
+  "handlers": [
+   "Effect:unknown",
+   "Effect:unparsed_replacement",
+   "ResolverFeature:structural:inert_protection_quality_grant"
+  ],
+  "gap_clauses": [
+   "{TK}{TK} — 4/1",
+   "{TK}{TK} — {T}: The next time target player would roll one or more dice this turn, instead they roll that many dice plus one, then you choose one of those rolls to ignore."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "{TK}{TK} — {T}: The next time target player would roll one or more dice this turn, instead they roll that many dice plus one, then you choose one of those rolls to ignore."
+  ]
+ },
+ {
+  "name": "Blind Fury",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:missing_effect"
+  ],
+  "gap_clauses": [
+   "All creatures lose trample until end of turn.",
+   "If a creature would deal combat damage to a creature this turn, it deals double that damage to that creature instead."
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "If a creature would deal combat damage to a creature this turn, it deals double that damage to that creature instead."
+  ]
+ },
+ {
+  "name": "Force Bubble",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:dropped_qualifier"
+  ],
+  "gap_clauses": [
+   "If damage would be dealt to you, put that many depletion counters on this enchantment instead."
+  ],
+  "kinds": [
+   "other"
+  ],
+  "sentences": [
+   "If damage would be dealt to you, put that many depletion counters on this enchantment instead."
+  ]
+ },
+ {
+  "name": "Dual Doomsuits",
+  "gap_count": 2,
+  "single": false,
+  "handlers": [
+   "Effect:unparsed_verb_arguments",
+   "ParseWarning:target-fallback"
+  ],
+  "gap_clauses": [
+   "deal damage",
+   "[warning:target-fallback] parse_target could not classify 'instead'"
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "Whenever you crank this Contraption, each time a source you control would deal damage this turn, it deals double that damage instead."
+  ]
+ },
+ {
+  "name": "Ashiok, Wicked Manipulator",
+  "gap_count": 2,
+  "single": false,
+  "handlers": [
+   "Effect:static_structure",
+   "Effect:unparsed_condition"
+  ],
+  "gap_clauses": [
+   "If you would pay life while your library has at least that many cards in it, exile that many cards from the top of your library instead.",
+   "if a card was put into exile this turn, put a +1/+1 counter on ~"
+  ],
+  "kinds": [
+   "other"
+  ],
+  "sentences": [
+   "If you would pay life while your library has at least that many cards in it, exile that many cards from the top of your library instead."
+  ]
+ },
+ {
+  "name": "Obosh, the Preypiercer",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:dropped_qualifier"
+  ],
+  "gap_clauses": [
+   "If a source you control with an odd mana value would deal damage to a permanent or player, it deals double that damage to that permanent or player instead."
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "If a source you control with an odd mana value would deal damage to a permanent or player, it deals double that damage to that permanent or player instead."
+  ]
+ },
+ {
+  "name": "Doc Samson, Super Psychiatrist",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:dropped_qualifier"
+  ],
+  "gap_clauses": [
+   "If you would put one or more counters on a permanent you control, put that many plus one of each of those kinds of counters on that permanent instead."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "If you would put one or more counters on a permanent you control, put that many plus one of each of those kinds of counters on that permanent instead."
+  ]
+ },
+ {
+  "name": "Izzet Generatorium",
+  "gap_count": 2,
+  "single": false,
+  "handlers": [
+   "Effect:replacement_structure",
+   "Effect:unparsed_condition"
+  ],
+  "gap_clauses": [
+   "If you would get one or more {E} , you get that many plus one {E} instead.",
+   "Activate only if you've paid or lost four or more {E}"
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "If you would get one or more {E} (energy counters), you get that many plus one {E} instead."
+  ]
+ },
+ {
+  "name": "Melira, the Living Cure",
+  "gap_count": 2,
+  "single": false,
+  "handlers": [
+   "Effect:replacement_structure",
+   "Effect:unrecognized_clause_head"
+  ],
+  "gap_clauses": [
+   "If you would get one or more poison counters, instead you get one poison counter and you can't get additional poison counters this turn.",
+   "When it's put into a graveyard this turn, return that card to the battlefield under its owner's control"
+  ],
+  "kinds": [
+   "other"
+  ],
+  "sentences": [
+   "If you would get one or more poison counters, instead you get one poison counter and you can't get additional poison counters this turn."
+  ]
+ },
+ {
+  "name": "Prairie Dog",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Effect:unparsed_replacement"
+  ],
+  "gap_clauses": [
+   "{4}{W}: Until end of turn, if you would put one or more +1/+1 counters on a creature you control, put that many plus one +1/+1 counters on it instead."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "{4}{W}: Until end of turn, if you would put one or more +1/+1 counters on a creature you control, put that many plus one +1/+1 counters on it instead."
+  ]
+ },
+ {
+  "name": "Quest for Pure Flame",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:cost_wrong"
+  ],
+  "gap_clauses": [
+   "Remove four quest counters from this enchantment and sacrifice it:",
+   "If any source you control would deal damage to a permanent or player this turn, it deals double that damage to that permanent or player instead."
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "Remove four quest counters from this enchantment and sacrifice it: If any source you control would deal damage to a permanent or player this turn, it deals double that damage to that permanent or player instead."
+  ]
+ },
+ {
+  "name": "Selenia, the Cursed Heart",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Effect:unparsed_replacement"
+  ],
+  "gap_clauses": [
+   "if enchanted player would lose life, they lose twice that much life instead."
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "If you would gain life, you gain twice that much life instead.",
+   "The token has enchant player and \"If enchanted player would lose life, they lose twice that much life instead.\""
+  ]
+ },
+ {
+  "name": "Pir, Imaginative Rascal",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:dropped_qualifier"
+  ],
+  "gap_clauses": [
+   "If one or more counters would be put on a permanent your team controls, that many plus one of each of those kinds of counters are put on that permanent instead."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "If one or more counters would be put on a permanent your team controls, that many plus one of each of those kinds of counters are put on that permanent instead."
+  ]
+ },
+ {
+  "name": "Hosting Season",
+  "gap_count": 2,
+  "single": false,
+  "handlers": [
+   "Effect:replacement_structure",
+   "Effect:unknown"
+  ],
+  "gap_clauses": [
+   "While it's October 26th or 27th, 2024, if one or more tokens would be created under your control, instead twice that many tokens are created and each of them enters with a +1/+1 counter on it.",
+   "While it's October 25th, 2024, whenever you cast your commander, create a token that's a copy of it except it isn't legendary."
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "While it's October 26th or 27th, 2024, if one or more tokens would be created under your control, instead twice that many tokens are created and each of them enters with a +1/+1 counter on it."
+  ]
+ },
+ {
+  "name": "Lashknife Barrier",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:dropped_qualifier"
+  ],
+  "gap_clauses": [
+   "If a source would deal damage to a creature you control, it deals that much damage minus 1 to that creature instead."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "If a source would deal damage to a creature you control, it deals that much damage minus 1 to that creature instead."
+  ]
+ },
+ {
+  "name": "Knight of Dawn's Light",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:wrong_player"
+  ],
+  "gap_clauses": [
+   "If you would gain life, you gain that much life plus 1 instead."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "If you would gain life, you gain that much life plus 1 instead."
+  ]
+ },
+ {
+  "name": "Rankle and Torbran",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:dropped_qualifier"
+  ],
+  "gap_clauses": [
+   "Whenever Rankle and Torbran deals combat damage to a player or battle, choose any number —",
+   "If a source would deal damage to a player or battle this turn, it deals that much damage plus 2 instead."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "• If a source would deal damage to a player or battle this turn, it deals that much damage plus 2 instead."
+  ]
+ },
+ {
+  "name": "Ichor Elixir",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Effect:replacement_structure"
+  ],
+  "gap_clauses": [
+   "If you would roll one or more planar dice, instead roll that many planar dice plus one and ignore one."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "If you would roll one or more planar dice, instead roll that many planar dice plus one and ignore one."
+  ]
+ },
+ {
+  "name": "Jolene, the Plunder Queen",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:dropped_qualifier"
+  ],
+  "gap_clauses": [
+   "Whenever a player attacks one or more of your opponents, that attacking player creates a Treasure token."
+  ],
+  "kinds": [
+   "additional"
+  ],
+  "sentences": [
+   "If you would create one or more Treasure tokens, instead create those tokens plus an additional Treasure token."
+  ]
+ },
+ {
+  "name": "Don't Try This at Home",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Effect:unparsed_quantity"
+  ],
+  "gap_clauses": [
+   "{1}{R}, Sacrifice ~: It deals damage equal to twice the number of hot cards in your graveyard to target creature or planeswalker."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "If a hot source you control would deal damage to a permanent or player, it deals that much damage plus 1 instead."
+  ]
+ },
+ {
+  "name": "Solid Ground",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:wrong_player"
+  ],
+  "gap_clauses": [
+   "When this enchantment enters, earthbend 3."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "If one or more +1/+1 counters would be put on a permanent you control, that many plus one +1/+1 counters are put on it instead."
+  ]
+ },
+ {
+  "name": "Ghosts of the Innocent",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:missing_effect"
+  ],
+  "gap_clauses": [
+   "If a source would deal damage to a permanent or player, it deals half that damage, rounded down, to that permanent or player instead."
+  ],
+  "kinds": [
+   "half"
+  ],
+  "sentences": [
+   "If a source would deal damage to a permanent or player, it deals half that damage, rounded down, to that permanent or player instead."
+  ]
+ },
+ {
+  "name": "Honor Troll",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:wrong_player"
+  ],
+  "gap_clauses": [
+   "If you would gain life, you gain that much life plus 1 instead."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "If you would gain life, you gain that much life plus 1 instead."
+  ]
+ },
+ {
+  "name": "Aether Refinery",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Effect:unparsed_verb_arguments"
+  ],
+  "gap_clauses": [
+   "pay one or more {E}"
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "If you would get one or more {E} (energy counters), you get twice that many {E} instead."
+  ]
+ },
+ {
+  "name": "Inquisitor's Flail",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:dropped_qualifier"
+  ],
+  "gap_clauses": [
+   "If another creature would deal combat damage to equipped creature, it deals double that damage to equipped creature instead."
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "If equipped creature would deal combat damage, it deals double that damage instead.",
+   "If another creature would deal combat damage to equipped creature, it deals double that damage to equipped creature instead."
+  ]
+ },
+ {
+  "name": "Anthem of Rakdos",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Swallow:Replacement_Instead"
+  ],
+  "gap_clauses": [
+   "Hellbent — As long as you have no cards in hand, if a source you control would deal damage to a permanent or player, it deals double that "
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "Hellbent — As long as you have no cards in hand, if a source you control would deal damage to a permanent or player, it deals double that damage to that permanent or player instead."
+  ]
+ },
+ {
+  "name": "Vedalken Squirrel-Whacker",
+  "gap_count": 2,
+  "single": false,
+  "handlers": [
+   "Effect:replacement_structure",
+   "Effect:unknown"
+  ],
+  "gap_clauses": [
+   "If you would roll one or more six-sided dice, instead roll them and you may exchange one result with ~'s base power or base toughness.",
+   "As ~ enters, roll a six-sided die twice. Its base power becomes the first result and its base toughness becomes the second result."
+  ],
+  "kinds": [
+   "other"
+  ],
+  "sentences": [
+   "If you would roll one or more six-sided dice, instead roll them and you may exchange one result with this creature's base power or base toughness."
+  ]
+ },
+ {
+  "name": "Jeska, Thrice Reborn",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Effect:unparsed_replacement"
+  ],
+  "gap_clauses": [
+   "if that creature would deal combat damage to one of your opponents, it deals triple that damage to that player instead"
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "Until your next turn, if that creature would deal combat damage to one of your opponents, it deals triple that damage to that player instead."
+  ]
+ },
+ {
+  "name": "Probability Flux",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Effect:replacement_structure"
+  ],
+  "gap_clauses": [
+   "Until your next turn, if a player would roll one or more dice, instead they roll that many dice plus one and ignore one."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "Until your next turn, if a player would roll one or more dice, instead they roll that many dice plus one and ignore one."
+  ]
+ },
+ {
+  "name": "Approach My Molten Realm",
+  "gap_count": 2,
+  "single": false,
+  "handlers": [
+   "Effect:unparsed_replacement",
+   "ParseWarning:target-fallback"
+  ],
+  "gap_clauses": [
+   "if a source would deal damage, it deals double that damage instead",
+   "[warning:target-fallback] parse_target could not classify 'instead'"
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "When you set this scheme in motion, until your next turn, if a source would deal damage, it deals double that damage instead."
+  ]
+ },
+ {
+  "name": "Aether Revolt",
+  "gap_count": 2,
+  "single": false,
+  "handlers": [
+   "Swallow:Condition_AsLongAs",
+   "Swallow:Condition_If"
+  ],
+  "gap_clauses": [
+   "Revolt — As long as a permanent left the battlefield under your control this turn, if a source you control would deal noncombat damage to ",
+   "Revolt — As long as a permanent left the battlefield under your control this turn, if a source you control would deal noncombat damage to "
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "Revolt — As long as a permanent left the battlefield under your control this turn, if a source you control would deal noncombat damage to an opponent or a permanent an opponent controls, it deals that much damage plus 2 instead."
+  ]
+ },
+ {
+  "name": "Bamboozling Beeble",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Effect:unparsed_replacement"
+  ],
+  "gap_clauses": [
+   "{1}, {T}: The next time target player would roll one or more dice this turn, instead they roll that many dice plus one and you choose one of those rolls to ignore."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "{1}, {T}: The next time target player would roll one or more dice this turn, instead they roll that many dice plus one and you choose one of those rolls to ignore."
+  ]
+ },
+ {
+  "name": "Triple Threat",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Effect:replacement_structure"
+  ],
+  "gap_clauses": [
+   "If an opponent would be dealt commander damage, they receive triple that amount of commander damage instead."
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "If an opponent would be dealt commander damage, they receive triple that amount of commander damage instead."
+  ]
+ },
+ {
+  "name": "Equal Treatment",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Effect:unparsed_replacement"
+  ],
+  "gap_clauses": [
+   "If any source would deal 1 or more damage to a permanent or player this turn, it deals 2 damage to that permanent or player instead.\nDraw a card."
+  ],
+  "kinds": [
+   "other"
+  ],
+  "sentences": [
+   "If any source would deal 1 or more damage to a permanent or player this turn, it deals 2 damage to that permanent or player instead."
+  ]
+ },
+ {
+  "name": "Lae'zel, Vlaakith's Champion",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:dropped_qualifier"
+  ],
+  "gap_clauses": [
+   "If you would put one or more counters on a creature or planeswalker you control or on yourself, put that many plus one of each of those kinds of counters on that permanent or player instead."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "If you would put one or more counters on a creature or planeswalker you control or on yourself, put that many plus one of each of those kinds of counters on that permanent or player instead."
+  ]
+ },
+ {
+  "name": "Szadek, Lord of Secrets",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:missing_effect"
+  ],
+  "gap_clauses": [
+   "If Szadek would deal combat damage to a player, instead put that many +1/+1 counters on Szadek and that player mills that many cards."
+  ],
+  "kinds": [
+   "other"
+  ],
+  "sentences": [
+   "If Szadek would deal combat damage to a player, instead put that many +1/+1 counters on Szadek and that player mills that many cards."
+  ]
+ },
+ {
+  "name": "Lyzolda, the Blood Witch Avatar",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Swallow:Replacement_Instead"
+  ],
+  "gap_clauses": [
+   "Hellbent — As long as you have no cards in hand, if a source you control would deal damage to a permanent or player, it deals double that "
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "Hellbent — As long as you have no cards in hand, if a source you control would deal damage to a permanent or player, it deals double that damage to that permanent or player instead."
+  ]
+ },
+ {
+  "name": "Leyline of Hope",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:dropped_qualifier"
+  ],
+  "gap_clauses": [
+   "If you would gain life, you gain that much life plus 1 instead."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "If you would gain life, you gain that much life plus 1 instead."
+  ]
+ },
+ {
+  "name": "Winding Constrictor",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Effect:replacement_structure"
+  ],
+  "gap_clauses": [
+   "If you would get one or more counters, you get that many plus one of each of those kinds of counters instead."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "If one or more counters would be put on an artifact or creature you control, that many plus one of each of those kinds of counters are put on that permanent instead.",
+   "If you would get one or more counters, you get that many plus one of each of those kinds of counters instead."
+  ]
+ },
+ {
+  "name": "The Countdown Is at One",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Swallow:Condition_If"
+  ],
+  "gap_clauses": [
+   "Players play a Magic subgame, starting at 1 life and using their libraries as their decks. For the rest of the main game, if a source would "
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "For the rest of the main game, if a source would deal damage to a player who didn't win the subgame, it deals double that damage to that player instead."
+  ]
+ },
+ {
+  "name": "Lt. Cmdr. Geordi La Forge",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:other"
+  ],
+  "gap_clauses": [
+   "If you would put one or more charge counters on an artifact you control, put twice that many charge counters on that artifact instead."
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "If you would put one or more charge counters on an artifact you control, put twice that many charge counters on that artifact instead."
+  ]
+ },
+ {
+  "name": "Rain of Gore",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:dropped_qualifier"
+  ],
+  "gap_clauses": [
+   "If a spell or ability would cause its controller to gain life, that player loses that much life instead."
+  ],
+  "kinds": [
+   "other"
+  ],
+  "sentences": [
+   "If a spell or ability would cause its controller to gain life, that player loses that much life instead."
+  ]
+ },
+ {
+  "name": "Goldnight Castigator",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:dropped_qualifier"
+  ],
+  "gap_clauses": [
+   "If a source would deal damage to this creature, it deals double that damage to this creature instead."
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "If a source would deal damage to you, it deals double that damage to you instead.",
+   "If a source would deal damage to this creature, it deals double that damage to this creature instead."
+  ]
+ },
+ {
+  "name": "Alhammarret's Archive",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:wrong_player"
+  ],
+  "gap_clauses": [
+   "If you would gain life, you gain twice that much life instead.",
+   "If you would draw a card except the first one you draw in each of your draw steps, draw two cards instead."
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "If you would gain life, you gain twice that much life instead."
+  ]
+ },
+ {
+  "name": "Nefarious Lich",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:wrong_player"
+  ],
+  "gap_clauses": [
+   "If damage would be dealt to you, exile that many cards from your graveyard instead.",
+   "If you can't, you lose the game.",
+   "If you would gain life, draw that many cards instead."
+  ],
+  "kinds": [
+   "other"
+  ],
+  "sentences": [
+   "If damage would be dealt to you, exile that many cards from your graveyard instead.",
+   "If you would gain life, draw that many cards instead."
+  ]
+ },
+ {
+  "name": "Desperate Gambit",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:extra_effect"
+  ],
+  "gap_clauses": [
+   "Choose a source you control and flip a coin.",
+   "If you win the flip, the next time that source would deal damage this turn, it deals double that damage instead.",
+   "If you lose the flip, the next time it would deal damage this turn, prevent that damage."
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "If you win the flip, the next time that source would deal damage this turn, it deals double that damage instead."
+  ]
+ },
+ {
+  "name": "Kaya, Geist Hunter",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Swallow:Duration_UntilEndOfTurn"
+  ],
+  "gap_clauses": [
+   "[−2]: Until end of turn, if one or more tokens would be created under your control, twice that many of those tokens are created instead."
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "[−2]: Until end of turn, if one or more tokens would be created under your control, twice that many of those tokens are created instead."
+  ]
+ },
+ {
+  "name": "Vuzzle Spaceship",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Effect:unknown"
+  ],
+  "gap_clauses": [
+   "Spaceship 6"
+  ],
+  "kinds": [
+   "other"
+  ],
+  "sentences": [
+   "If it would be dealt damage, remove that many +1/+1 counters instead."
+  ]
+ },
+ {
+  "name": "Bitter Feud",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Effect:unknown"
+  ],
+  "gap_clauses": [
+   "As ~ enters, choose two players."
+  ],
+  "kinds": [
+   "times"
+  ],
+  "sentences": [
+   "If a source controlled by one of the chosen players would deal damage to the other chosen player or a permanent that player controls, that source deals double that damage to that player or permanent instead."
+  ]
+ },
+ {
+  "name": "Clamilton Estate",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:missing_effect"
+  ],
+  "gap_clauses": [
+   "If a wordy permanent entering the battlefield would cause an ability of that permanent or another wordy permanent to trigger, that ability triggers an additional time.",
+   "Whenever Chaos ensues, exile cards from the top of your library until you exile a wordy nonland card,",
+   "Put each card not cast this way on the bottom of your library in a random order."
+  ],
+  "kinds": [
+   "additional"
+  ],
+  "sentences": [
+   "If a wordy permanent entering the battlefield would cause an ability of that permanent or another wordy permanent to trigger, that ability triggers an additional time."
+  ]
+ },
+ {
+  "name": "Underdark Beholder",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Effect:replacement_structure"
+  ],
+  "gap_clauses": [
+   "If ~ would be dealt damage, remove that many eyestalk counters from it instead. If you can't, sacrifice it."
+  ],
+  "kinds": [
+   "other"
+  ],
+  "sentences": [
+   "If Underdark Beholder would be dealt damage, remove that many eyestalk counters from it instead."
+  ]
+ },
+ {
+  "name": "Flitwing, Lyev Detective",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Swallow:Replacement_Instead"
+  ],
+  "gap_clauses": [
+   "Flying\nIf you would create one or more tokens, you may create that many Clue tokens instead. (They're artifacts with \"{2}, Sacrifice this to"
+  ],
+  "kinds": [
+   "other"
+  ],
+  "sentences": [
+   "If you would create one or more tokens, you may create that many Clue tokens instead."
+  ]
+ },
+ {
+  "name": "Conductive Current",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:missing_effect"
+  ],
+  "gap_clauses": [
+   "Conductive Current deals 3 damage to each creature.",
+   "Choose an instant or sorcery card in your hand.",
+   "It perpetually gains \"If this spell would deal noncombat damage to a permanent or player, it deals that much damage plus 2 instead.\""
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "It perpetually gains \"If this spell would deal noncombat damage to a permanent or player, it deals that much damage plus 2 instead.\""
+  ]
+ },
+ {
+  "name": "The Command Zone",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Effect:unrecognized_clause_head"
+  ],
+  "gap_clauses": [
+   "Other players may put their commander from ~ onto the battlefield"
+  ],
+  "kinds": [
+   "additional"
+  ],
+  "sentences": [
+   "If an ability of your commander would trigger during your turn, that ability triggers an additional time."
+  ]
+ },
+ {
+  "name": "The Valeyard",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Swallow:Optional_YouMay"
+  ],
+  "gap_clauses": [
+   "While voting, you may vote an additional time."
+  ],
+  "kinds": [
+   "additional"
+  ],
+  "sentences": [
+   "If an opponent would face a villainous choice, they face that choice an additional time."
+  ]
+ },
+ {
+  "name": "False Dawn",
+  "gap_count": 2,
+  "single": false,
+  "handlers": [
+   "Effect:unparsed_replacement",
+   "Effect:unrepresentable_mana_spend_concession"
+  ],
+  "gap_clauses": [
+   "Until end of turn, spells and abilities you control that would add colored mana instead add that much white mana. Until end of turn, you may spend white mana as though it were mana of any color.\nDraw a card.",
+   "you may spend white mana as though it were mana of any color"
+  ],
+  "kinds": [
+   "other"
+  ],
+  "sentences": [
+   "Until end of turn, spells and abilities you control that would add colored mana instead add that much white mana."
+  ]
+ },
+ {
+  "name": "Cleric Class",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:wrong_player"
+  ],
+  "gap_clauses": [
+   "If you would gain life, you gain that much life plus 1 instead."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "If you would gain life, you gain that much life plus 1 instead."
+  ]
+ },
+ {
+  "name": "Heron of Hope",
+  "gap_count": 1,
+  "single": true,
+  "handlers": [
+   "Misparse:dropped_qualifier"
+  ],
+  "gap_clauses": [
+   "If you would gain life, you gain that much life plus 1 instead."
+  ],
+  "kinds": [
+   "plus"
+  ],
+  "sentences": [
+   "If you would gain life, you gain that much life plus 1 instead."
+  ]
+ }
+]

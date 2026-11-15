@@ -18,6 +18,7 @@ by the chief of staff only; workers report to `results/` and the chief ingests.
 - [Fresh baseline of 2026-11-14](facts/baseline-2026-11-14.md)
 - [Candidate pools at the baseline](facts/pools-2026-11-14.md)
 - [Pool reality checks](facts/pool-reality-checks-2026-11-14.md): what each pool really is; the pools overstate real gaps.
+- [The three wave-1 cuts](facts/wave1-cuts-2026-11-14.md): R4 23 cards, DE1 17, P3 15, all at their limits; queue P3+DE1 then R4.
 - [Census row audit and pilot](facts/census-audit-2026-11-14.md): 6% to 14% of sampled rows look right; four confirmed at runtime.
 - [In-flight PRs on the same seams, 2026-11-14](facts/in-flight-prs-2026-11-14.md)
 

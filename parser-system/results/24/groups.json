@@ -1,0 +1,1398 @@
+{
+ "sig_version": 1,
+ "min_supported": 3,
+ "stats": {
+  "rows_ok": 2573,
+  "rows_located": 2573,
+  "rows_unlocated": 382,
+  "rows_dirty": 43
+ },
+ "rows_total": 2998,
+ "flagged_rows": 250,
+ "flagged_single_gap_cards": 250,
+ "distinct_signatures_all_located_rows": 2372,
+ "groups_flagged": 143,
+ "groups_with_ge2_single_gap": 46,
+ "top40": [
+  {
+   "signature": "static:continuous[affects=self;mods=add type land]{}",
+   "kind": "ability",
+   "rows": 10,
+   "single_gap_cards": 10,
+   "supported_sharing": 37,
+   "example_card": "Genju of the Cedars",
+   "example_clause": [
+    "It's still a land."
+   ],
+   "classes": {
+    "wrong_object": 7,
+    "extra_effect": 3
+   },
+   "keys": [
+    "genju of the cedars",
+    "genju of the falls",
+    "genju of the realm",
+    "genju of the spires",
+    "life",
+    "natural affinity",
+    "nissa, sage animist",
+    "nissa, worldwaker",
+    "thelonite druid",
+    "waker of the wilds"
+   ]
+  },
+  {
+   "signature": "static:continuous[affects=enchanted by self creature;mods=power +#, toughness +#]{}",
+   "kind": "static",
+   "rows": 8,
+   "single_gap_cards": 8,
+   "supported_sharing": 139,
+   "example_card": "Errantry",
+   "example_clause": [
+    "and can only attack alone."
+   ],
+   "classes": {
+    "missing_effect": 6,
+    "dropped_qualifier": 2
+   },
+   "keys": [
+    "errantry",
+    "plot armor",
+    "predatory impetus",
+    "sightless brawler",
+    "sinister strength",
+    "spectral shield",
+    "street savvy",
+    "toddler's rage"
+   ]
+  },
+  {
+   "signature": "static:reducecost[affects=you control card]{}",
+   "kind": "static",
+   "rows": 8,
+   "single_gap_cards": 8,
+   "supported_sharing": 134,
+   "example_card": "Cheap Ass",
+   "example_clause": [
+    "Spells you cast cost {½} less to cast."
+   ],
+   "classes": {
+    "cost_wrong": 1,
+    "dropped_qualifier": 7
+   },
+   "keys": [
+    "cheap ass",
+    "doran, besieged by time",
+    "goreclaw, terror of qal sisma",
+    "infectious curse",
+    "kindly cognician",
+    "sage of the beyond",
+    "savvy trader",
+    "warning tremor"
+   ]
+  },
+  {
+   "signature": "trigger:attacks[watches=self]{ability:copytokenof[copies=self;attacking=yes]{}}",
+   "kind": "trigger",
+   "rows": 8,
+   "single_gap_cards": 8,
+   "supported_sharing": 4,
+   "example_card": "Dragonblood Twins",
+   "example_clause": [
+    "Double team"
+   ],
+   "classes": {
+    "extra_effect": 8
+   },
+   "keys": [
+    "dragonblood twins",
+    "genasi rabble-rouser",
+    "giant fire beetles",
+    "lizardfolk librarians",
+    "moradin's disciples",
+    "soldiers of the watch",
+    "tiefling outcasts",
+    "warriors of tiamat"
+   ]
+  },
+  {
+   "signature": "ability:copyspell[target=ability you control on stack;kind=activated]{}",
+   "kind": "ability",
+   "rows": 6,
+   "single_gap_cards": 6,
+   "supported_sharing": 4,
+   "example_card": "Abstruse Archaic",
+   "example_clause": [
+    "{1}, {T}: Copy target activated or triggered ability you control from a colorless source."
+   ],
+   "classes": {
+    "dropped_qualifier": 4,
+    "target_wrong": 2
+   },
+   "keys": [
+    "abstruse archaic",
+    "echo, perceptive prodigy",
+    "scientist supreme of a.i.m.",
+    "tawnos, urza's apprentice",
+    "the peregrine dynamo",
+    "weaver of harmony"
+   ]
+  },
+  {
+   "signature": "ability:preventdamage[amount=all;target=any target;scope=combatdamage;kind=activated;duration=until end of turn]{}",
+   "kind": "ability",
+   "rows": 6,
+   "single_gap_cards": 6,
+   "supported_sharing": 5,
+   "example_card": "Dawnstrider",
+   "example_clause": [
+    "Prevent all combat damage that would be dealt this turn."
+   ],
+   "classes": {
+    "wrong_object": 3,
+    "dropped_qualifier": 2,
+    "target_wrong": 1
+   },
+   "keys": [
+    "dawnstrider",
+    "glacial crevasses",
+    "heroism",
+    "kami of false hope",
+    "knight-captain of eos",
+    "radiant kavu"
+   ]
+  },
+  {
+   "signature": "replacement:moved[scope=self;mode=optional;to zone=battlefield]{ability:becomecopy[target=creature]{}}",
+   "kind": "replacement",
+   "rows": 6,
+   "single_gap_cards": 6,
+   "supported_sharing": 12,
+   "example_card": "Altered Ego",
+   "example_clause": [
+    "You may have this creature enter as a copy of any creature on the battlefield, except it enters with X additional +1/+1 counters on it."
+   ],
+   "classes": {
+    "missing_effect": 3,
+    "condition_wrong": 3
+   },
+   "keys": [
+    "altered ego",
+    "flesh duplicate",
+    "higher level zone monster",
+    "protean raider",
+    "undercover operative",
+    "vizier of many faces"
+   ]
+  },
+  {
+   "signature": "ability:cantblock[duration=until end of turn;target=creature;grants=cantblock;affects=parent target;kind=activated]{static:cantblock[affects=parent target;mods=cantblock]{}}",
+   "kind": "ability",
+   "rows": 5,
+   "single_gap_cards": 5,
+   "supported_sharing": 17,
+   "example_card": "Duct Crawler",
+   "example_clause": [
+    "{1}{R}: Target creature can't block this creature this turn."
+   ],
+   "classes": {
+    "dropped_qualifier": 5
+   },
+   "keys": [
+    "duct crawler",
+    "kozilek's pathfinder",
+    "screeching griffin",
+    "shrewd hatchling",
+    "spin engine"
+   ]
+  },
+  {
+   "signature": "ability:mana[mana=# of {w}{u}{b}{r}{g};kind=activated]{}",
+   "kind": "ability",
+   "rows": 5,
+   "single_gap_cards": 5,
+   "supported_sharing": 272,
+   "example_card": "City of Ass",
+   "example_clause": [
+    "{T}: Add one and one-half mana of any one color."
+   ],
+   "classes": {
+    "wrong_count": 1,
+    "dropped_qualifier": 4
+   },
+   "keys": [
+    "city of ass",
+    "harvester druid",
+    "reflective gate",
+    "star compass",
+    "the big top"
+   ]
+  },
+  {
+   "signature": "replacement:moved[scope=self;to zone=battlefield]{ability:choose[choice=card name;persist=yes]{}}",
+   "kind": "replacement",
+   "rows": 5,
+   "single_gap_cards": 5,
+   "supported_sharing": 4,
+   "example_card": "Meddling Mage",
+   "example_clause": [
+    "As this creature enters, choose a nonland card name."
+   ],
+   "classes": {
+    "dropped_qualifier": 5
+   },
+   "keys": [
+    "meddling mage",
+    "nevermore",
+    "phyrexian revoker",
+    "skyseer's chariot",
+    "voidstone gargoyle"
+   ]
+  },
+  {
+   "signature": "ability:tap[target=parent target]{}",
+   "kind": "ability",
+   "rows": 4,
+   "single_gap_cards": 4,
+   "supported_sharing": 42,
+   "example_card": "Dream Trawler",
+   "example_clause": [
+    "Tap it."
+   ],
+   "classes": {
+    "wrong_object": 4
+   },
+   "keys": [
+    "dream trawler",
+    "guardian of new benalia",
+    "prosperity tycoon",
+    "tyvar, the pummeler"
+   ]
+  },
+  {
+   "signature": "replacement:damagedone[scope=self;shield=prevention { amount: all }]{}",
+   "kind": "replacement",
+   "rows": 4,
+   "single_gap_cards": 4,
+   "supported_sharing": 4,
+   "example_card": "Frodo, Determined Hero",
+   "example_clause": [
+    "During your turn, prevent all damage that would be dealt to Frodo."
+   ],
+   "classes": {
+    "dropped_qualifier": 2,
+    "condition_wrong": 1,
+    "missing_effect": 1
+   },
+   "keys": [
+    "frodo, determined hero",
+    "gideon blackblade",
+    "guardian naga",
+    "sekki, seasons' guide"
+   ]
+  },
+  {
+   "signature": "ability:counter[target=spell on stack;kind=activated]{}",
+   "kind": "ability",
+   "rows": 3,
+   "single_gap_cards": 3,
+   "supported_sharing": 20,
+   "example_card": "Frontline Medic",
+   "example_clause": [
+    "Sacrifice this creature: Counter target spell with {X} in its mana cost unless its controller pays {3}."
+   ],
+   "classes": {
+    "target_wrong": 2,
+    "cost_wrong": 1
+   },
+   "keys": [
+    "frontline medic",
+    "mindreaver",
+    "mundungu"
+   ]
+  },
+  {
+   "signature": "ability:dealdamage[amount=#;target=any target]{ability:addtargetreplacement[event=moved;destination=graveyard;expiry=endofturn]{ability:changezone[from=battlefield;to=exile;target=self]{}}}",
+   "kind": "ability",
+   "rows": 3,
+   "single_gap_cards": 3,
+   "supported_sharing": 3,
+   "example_card": "Annihilating Fire",
+   "example_clause": [
+    "If a creature dealt damage this way would die this turn, exile it instead."
+   ],
+   "classes": {
+    "dropped_qualifier": 3
+   },
+   "keys": [
+    "annihilating fire",
+    "pillar of flame",
+    "yamabushi's flame"
+   ]
+  },
+  {
+   "signature": "ability:dealdamage[amount=#;target=creature;kind=activated]{}",
+   "kind": "ability",
+   "rows": 3,
+   "single_gap_cards": 3,
+   "supported_sharing": 38,
+   "example_card": "Flowstone Salamander",
+   "example_clause": [
+    "{R}: This creature deals 1 damage to target creature blocking it."
+   ],
+   "classes": {
+    "dropped_qualifier": 2,
+    "target_wrong": 1
+   },
+   "keys": [
+    "flowstone salamander",
+    "godo's irregulars",
+    "tinder wall"
+   ]
+  },
+  {
+   "signature": "ability:draw[count=#;kind=activated]{}",
+   "kind": "ability",
+   "rows": 3,
+   "single_gap_cards": 3,
+   "supported_sharing": 46,
+   "example_card": "Ior Ruin Expedition",
+   "example_clause": [
+    "Remove three quest counters from this enchantment and sacrifice it: Draw two cards."
+   ],
+   "classes": {
+    "cost_wrong": 3
+   },
+   "keys": [
+    "ior ruin expedition",
+    "key to the side-door",
+    "sphinx of the chimes"
+   ]
+  },
+  {
+   "signature": "ability:pump[p/t=+#/+#;target=self;kind=activated;duration=until end of turn]{}",
+   "kind": "ability",
+   "rows": 3,
+   "single_gap_cards": 3,
+   "supported_sharing": 350,
+   "example_card": "Mossbridge Troll",
+   "example_clause": [
+    "Tap any number of untapped creatures you control other than this creature with total power 10 or greater:"
+   ],
+   "classes": {
+    "cost_wrong": 3
+   },
+   "keys": [
+    "mossbridge troll",
+    "necratog",
+    "rift elemental"
+   ]
+  },
+  {
+   "signature": "ability:putcounter[counter=# p#p#;target=self;kind=activated]{}",
+   "kind": "ability",
+   "rows": 3,
+   "single_gap_cards": 3,
+   "supported_sharing": 88,
+   "example_card": "Aerial Doombot",
+   "example_clause": [
+    "Power-up — {5}{U}: Put three +1/+1 counters on this creature."
+   ],
+   "classes": {
+    "cost_wrong": 3
+   },
+   "keys": [
+    "aerial doombot",
+    "nivmagus elemental",
+    "volcanic villain"
+   ]
+  },
+  {
+   "signature": "replacement:damagedone[damage mod=double]{}",
+   "kind": "replacement",
+   "rows": 3,
+   "single_gap_cards": 3,
+   "supported_sharing": 3,
+   "example_card": "Goldnight Castigator",
+   "example_clause": [
+    "If a source would deal damage to this creature, it deals double that damage to this creature instead."
+   ],
+   "classes": {
+    "dropped_qualifier": 3
+   },
+   "keys": [
+    "goldnight castigator",
+    "obosh, the preypiercer",
+    "overblaze"
+   ]
+  },
+  {
+   "signature": "static:continuous[affects=equipped by self creature;mods=power +#, toughness +#]{}",
+   "kind": "static",
+   "rows": 3,
+   "single_gap_cards": 3,
+   "supported_sharing": 168,
+   "example_card": "Spy Kit",
+   "example_clause": [
+    "and has all names of nonlegendary creature cards in addition to its name."
+   ],
+   "classes": {
+    "missing_effect": 3
+   },
+   "keys": [
+    "spy kit",
+    "stalactite dagger",
+    "vectis gloves"
+   ]
+  },
+  {
+   "signature": "static:hexproof[affects=you]{}",
+   "kind": "static",
+   "rows": 3,
+   "single_gap_cards": 3,
+   "supported_sharing": 8,
+   "example_card": "Metropolis Reformer",
+   "example_clause": [
+    "You have hexproof."
+   ],
+   "classes": {
+    "wrong_player": 1,
+    "wrong_object": 2
+   },
+   "keys": [
+    "metropolis reformer",
+    "orbs of warding",
+    "spirit of the hearth"
+   ]
+  },
+  {
+   "signature": "trigger:blocksorbecomesblocked[watches=self;active in=battlefield]{ability:pump[p/t=+#/+#;target=self;duration=until end of turn]{}}",
+   "kind": "trigger",
+   "rows": 3,
+   "single_gap_cards": 3,
+   "supported_sharing": 3,
+   "example_card": "Amphibious Kavu",
+   "example_clause": [
+    "Whenever this creature blocks or becomes blocked by one or more blue and/or black creatures, this creature gets +3/+3 until end of turn."
+   ],
+   "classes": {
+    "dropped_qualifier": 3
+   },
+   "keys": [
+    "amphibious kavu",
+    "dwarven soldier",
+    "serra inquisitors"
+   ]
+  },
+  {
+   "signature": "ability:changezone[from=graveyard;to=hand;target=in graveyard you control card]{}",
+   "kind": "ability",
+   "rows": 2,
+   "single_gap_cards": 2,
+   "supported_sharing": 8,
+   "example_card": "Fossil Find",
+   "example_clause": [
+    "then reorder your graveyard as you choose."
+   ],
+   "classes": {
+    "missing_effect": 1,
+    "wrong_count": 1
+   },
+   "keys": [
+    "fossil find",
+    "make a wish"
+   ]
+  },
+  {
+   "signature": "ability:counter[target=spell on stack]{}",
+   "kind": "ability",
+   "rows": 2,
+   "single_gap_cards": 2,
+   "supported_sharing": 71,
+   "example_card": "Double Negative",
+   "example_clause": [
+    "Counter up to two target spells."
+   ],
+   "classes": {
+    "wrong_count": 1,
+    "dropped_qualifier": 1
+   },
+   "keys": [
+    "double negative",
+    "wash away"
+   ]
+  },
+  {
+   "signature": "ability:dealdamage[amount=#;target=any target;kind=activated]{}",
+   "kind": "ability",
+   "rows": 2,
+   "single_gap_cards": 2,
+   "supported_sharing": 147,
+   "example_card": "Bullseye, Death Dealer",
+   "example_clause": [
+    "{3}, {T}, Sacrifice an artifact or discard a nonland card: Bullseye deals 2 damage to any target."
+   ],
+   "classes": {
+    "cost_wrong": 1,
+    "missing_effect": 1
+   },
+   "keys": [
+    "bullseye, death dealer",
+    "reveka, wizard savant"
+   ]
+  },
+  {
+   "signature": "ability:dealdamage[amount=#;target=creature]{ability:addtargetreplacement[event=moved;destination=graveyard;expiry=endofturn]{ability:changezone[from=battlefield;to=exile;target=self]{}}}",
+   "kind": "ability",
+   "rows": 2,
+   "single_gap_cards": 2,
+   "supported_sharing": 7,
+   "example_card": "Bot Bashing Time",
+   "example_clause": [
+    "If that creature would die this turn, exile it instead."
+   ],
+   "classes": {
+    "target_wrong": 1,
+    "wrong_object": 1
+   },
+   "keys": [
+    "bot bashing time",
+    "feed the flames"
+   ]
+  },
+  {
+   "signature": "ability:destroy[target=creature]{}",
+   "kind": "ability",
+   "rows": 2,
+   "single_gap_cards": 2,
+   "supported_sharing": 28,
+   "example_card": "Duh",
+   "example_clause": [
+    "Destroy target creature with reminder text."
+   ],
+   "classes": {
+    "dropped_qualifier": 2
+   },
+   "keys": [
+    "duh",
+    "sheoldred's terror"
+   ]
+  },
+  {
+   "signature": "ability:destroyall[filter=creature]{}",
+   "kind": "ability",
+   "rows": 2,
+   "single_gap_cards": 2,
+   "supported_sharing": 10,
+   "example_card": "Extinction",
+   "example_clause": [
+    "Destroy all creatures of the creature type of your choice."
+   ],
+   "classes": {
+    "dropped_qualifier": 2
+   },
+   "keys": [
+    "extinction",
+    "iridian maelstrom"
+   ]
+  },
+  {
+   "signature": "ability:pump[p/t=+# of each opponent you attacked this combat/+# of each opponent you attacked this combat;target=self]{}",
+   "kind": "trigger",
+   "rows": 2,
+   "single_gap_cards": 2,
+   "supported_sharing": 8,
+   "example_card": "Skyhunter Strike Force",
+   "example_clause": [
+    "Melee"
+   ],
+   "classes": {
+    "wrong_duration": 2
+   },
+   "keys": [
+    "skyhunter strike force",
+    "wings of the guard"
+   ]
+  },
+  {
+   "signature": "ability:pump[p/t=+#*max(# of blocking source creature+-#, #)/+#*max(# of blocking source creature+-#, #);target=self]{}",
+   "kind": "trigger",
+   "rows": 2,
+   "single_gap_cards": 2,
+   "supported_sharing": 10,
+   "example_card": "Eldest Dragon Highlander",
+   "example_clause": [
+    "Rampage 2"
+   ],
+   "classes": {
+    "wrong_duration": 2
+   },
+   "keys": [
+    "eldest dragon highlander",
+    "hunding gjornersen"
+   ]
+  },
+  {
+   "signature": "ability:pump[p/t=+#/+#;target=self]{}",
+   "kind": "trigger",
+   "rows": 2,
+   "single_gap_cards": 2,
+   "supported_sharing": 32,
+   "example_card": "Cursed Ronin",
+   "example_clause": [
+    "Bushido 1"
+   ],
+   "classes": {
+    "wrong_duration": 2
+   },
+   "keys": [
+    "cursed ronin",
+    "nagao, bound by honor"
+   ]
+  },
+  {
+   "signature": "ability:pumpall[p/t=+#/+#;filter=attacking another creature]{}",
+   "kind": "trigger",
+   "rows": 2,
+   "single_gap_cards": 2,
+   "supported_sharing": 11,
+   "example_card": "Goblin Wardriver",
+   "example_clause": [
+    "Battle cry"
+   ],
+   "classes": {
+    "wrong_duration": 2
+   },
+   "keys": [
+    "goblin wardriver",
+    "primaris chaplain"
+   ]
+  },
+  {
+   "signature": "ability:pumpall[p/t=+#/+#;filter=enchanted by self creature;kind=activated;duration=until end of turn]{}",
+   "kind": "ability",
+   "rows": 2,
+   "single_gap_cards": 2,
+   "supported_sharing": 15,
+   "example_card": "Crown of Vigor",
+   "example_clause": [
+    "Sacrifice this Aura: Enchanted creature and other creatures that share a creature type with it get +1/+1 until end of turn."
+   ],
+   "classes": {
+    "wrong_object": 1,
+    "cost_wrong": 1
+   },
+   "keys": [
+    "crown of vigor",
+    "nature's kiss"
+   ]
+  },
+  {
+   "signature": "ability:tap[target=creature;kind=activated]{}",
+   "kind": "ability",
+   "rows": 2,
+   "single_gap_cards": 2,
+   "supported_sharing": 69,
+   "example_card": "Old Guard",
+   "example_clause": [
+    "{W}, {T}: Tap target creature without reminder text."
+   ],
+   "classes": {
+    "dropped_qualifier": 1,
+    "cost_wrong": 1
+   },
+   "keys": [
+    "old guard",
+    "t.a.p.p.e.r."
+   ]
+  },
+  {
+   "signature": "ability:tap[target=creature;targets=#-#]{ability:cantuntap[duration=until next untap (you);grants=cantuntap;affects=parent target]{static:cantuntap[affects=parent target;mods=cantuntap]{}}}",
+   "kind": "ability",
+   "rows": 2,
+   "single_gap_cards": 2,
+   "supported_sharing": 5,
+   "example_card": "Permafrost Trap",
+   "example_clause": [
+    "Those creatures don't untap during their controller's next untap step."
+   ],
+   "classes": {
+    "wrong_duration": 1,
+    "wrong_player": 1
+   },
+   "keys": [
+    "permafrost trap",
+    "will of the naga"
+   ]
+  },
+  {
+   "signature": "replacement:damagedone[scope=self;shield=prevention { amount: all }]{ability:removecounter[counter=# p#p#;target=self]{}}",
+   "kind": "replacement",
+   "rows": 2,
+   "single_gap_cards": 2,
+   "supported_sharing": 8,
+   "example_card": "Oathsworn Knight",
+   "example_clause": [
+    "If damage would be dealt to this creature while it has a +1/+1 counter on it, prevent that damage and remove a +1/+1 counter from it."
+   ],
+   "classes": {
+    "condition_wrong": 2
+   },
+   "keys": [
+    "oathsworn knight",
+    "undergrowth champion"
+   ]
+  },
+  {
+   "signature": "replacement:moved[scope=self;to zone=battlefield]{ability:putcounter[counter=objectcount { filter: typed(typedfilter { type_filters: [card], controller: some(you), properties: [inzone { zone: hand }, another, sharesquality { quality: creaturetype, reference: some(selfref), relation: shares }] }) } p#p#;target=self]{}}",
+   "kind": "replacement",
+   "rows": 2,
+   "single_gap_cards": 2,
+   "supported_sharing": 5,
+   "example_card": "Canopy Crawler",
+   "example_clause": [
+    "Amplify 1"
+   ],
+   "classes": {
+    "dropped_qualifier": 1,
+    "extra_effect": 1
+   },
+   "keys": [
+    "canopy crawler",
+    "embalmed brawler"
+   ]
+  },
+  {
+   "signature": "replacement:moved[scope=self;to zone=battlefield]{ability:tap[target=self]{}}",
+   "kind": "replacement",
+   "rows": 2,
+   "single_gap_cards": 2,
+   "supported_sharing": 567,
+   "example_card": "Potential Horizon",
+   "example_clause": [
+    "If you were the starting player, this land enters tapped."
+   ],
+   "classes": {
+    "condition_wrong": 2
+   },
+   "keys": [
+    "potential horizon",
+    "rising chicane"
+   ]
+  },
+  {
+   "signature": "replacement:moved[scope=self;to zone=graveyard]{ability:changezone[to=library;target=self]{ability:reveal[target=self]{ability:shuffle[target=owner]{}}}}",
+   "kind": "replacement",
+   "rows": 2,
+   "single_gap_cards": 2,
+   "supported_sharing": 3,
+   "example_card": "Darksteel Colossus",
+   "example_clause": [
+    "If Darksteel Colossus would be put into a graveyard from anywhere, reveal Darksteel Colossus and shuffle it into its owner's library instead."
+   ],
+   "classes": {
+    "wrong_player": 1,
+    "other": 1
+   },
+   "keys": [
+    "darksteel colossus",
+    "nexus of fate"
+   ]
+  },
+  {
+   "signature": "static:cantbecountered[affects=self]{} || static:cantbecountered[affects=self]{}",
+   "kind": "static+static",
+   "rows": 2,
+   "single_gap_cards": 2,
+   "supported_sharing": 75,
+   "example_card": "Cunning Nightbonder",
+   "example_clause": [
+    "Spells with flash you cast cost {1} less to cast",
+    "and can't be countered."
+   ],
+   "classes": {
+    "missing_effect": 2
+   },
+   "keys": [
+    "cunning nightbonder",
+    "thryx, the sudden storm"
+   ]
+  }
+ ],
+ "top10_single_gap_cards": 67,
+ "top40_single_gap_cards": 141,
+ "all_groups_sizes": [
+  [
+   10,
+   10
+  ],
+  [
+   8,
+   8
+  ],
+  [
+   8,
+   8
+  ],
+  [
+   8,
+   8
+  ],
+  [
+   6,
+   6
+  ],
+  [
+   6,
+   6
+  ],
+  [
+   6,
+   6
+  ],
+  [
+   5,
+   5
+  ],
+  [
+   5,
+   5
+  ],
+  [
+   5,
+   5
+  ],
+  [
+   4,
+   4
+  ],
+  [
+   4,
+   4
+  ],
+  [
+   3,
+   3
+  ],
+  [
+   3,
+   3
+  ],
+  [
+   3,
+   3
+  ],
+  [
+   3,
+   3
+  ],
+  [
+   3,
+   3
+  ],
+  [
+   3,
+   3
+  ],
+  [
+   3,
+   3
+  ],
+  [
+   3,
+   3
+  ],
+  [
+   3,
+   3
+  ],
+  [
+   3,
+   3
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ],
+  [
+   1,
+   1
+  ]
+ ]
+}

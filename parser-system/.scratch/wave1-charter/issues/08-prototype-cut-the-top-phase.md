@@ -2,7 +2,7 @@
 
 Type: prototype
 Mode: HITL
-Status: claimed
+Status: resolved
 Blocked by: 05, 10
 Label: wayfinder:prototype
 
@@ -51,3 +51,14 @@ Prototype cut of N1 done 2026-11-14 at base 2e83200477 (HITL, left claimed for t
 consumers, each under 15 single-gap cards; 61 of 162 pool cards already carry the exclusion in their parse. T1 true, T2
 false. Open: the user's choice among keeping the narrow entry, picking another first phase, or widening N1. Not verified:
 causation (no parser run), counted paths (no compiler), PR overlap (no network).
+
+## Answer (chief, 2026-11-14)
+
+The user reacted to the prototype cut of N1 (`results/08/`) on 2026-11-14 by choosing to reality-check all pools before
+choosing wave 1. What a cut costs: about three to four minutes of tool time for a worker on a fleet host, mostly reading
+the seam and bucketing the pool; scripts do the pool, clause extraction, bucketing once the rules are written, and the
+premise record; a model is needed for the bucket rules, reading the seam and deciding the units. Reliable: whether a seam
+exists and what the parsed card shows. Not reliable without a parser run: whether a clause fails because of its
+qualifier. The result that matters: as chartered in the roadmap N1 is four units each under 15 single-gap cards, and 61 of
+its 162 pool cards already carried the exclusion in their parse, so raw pools overstate what a phase can unlock. The
+recommendation to add one parser probe per unit on a fleet host is adopted for the damage-event replacement cut.

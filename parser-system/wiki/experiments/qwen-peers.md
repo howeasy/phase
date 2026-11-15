@@ -16,3 +16,11 @@ cap (qualifiers matched 52% of cards, clauses about half). Peer c reported that 
 `scripts/common.py`. No stop rule had fired at the time of writing; wave 2 had not reported.
 
 Ticket 03 (`.scratch/wave1-charter/issues/03-*.md`) judges and adopts the output.
+
+Outcome, 2026-11-14 20:30 (superseding the "no stop rule had fired at the time of writing" line above): all three peers
+reported wave 2. The chief recomputed the blind cross-validation from the label files: a on b 58/60 and 60/60, b on c 60/60
+and 59/60, c on a 56/60, 60/60 and 59/60; 412 of 420 labels agree (98%). The cross-validation found real label errors and a
+comma-window truncation in peer a's families; peer b redid its families after the correction note. No stop rule fired. The
+output was adopted into the project home as `corpus/` (187 files): use inventories, verified rule texts, verbatim rulings
+digests, tags and gold sets (known mislabels flagged); do not use the selectors to define pools. Confirmed guidance is in the
+memory note `qwen-peers-guidance`.

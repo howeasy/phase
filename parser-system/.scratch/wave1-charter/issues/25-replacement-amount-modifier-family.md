@@ -2,7 +2,7 @@
 
 Type: task
 Mode: AFK
-Status: open
+Status: resolved
 Blocked by: none
 Label: wayfinder:task
 
@@ -24,3 +24,13 @@ carries them (`ReplacementDefinition`, `ReplacementEvent`, quantity modification
 what existing authority they extend. (4) Per unit: counted scope paths by reading (no compiler), whether it clears 15
 single-gap cards, the seams by name (not line numbers), and which open PRs in ticket 07's answer overlap them.
 Write `results/25/REPORT.md` (the standard report) and scripts in `results/25/work/`. No builds. List what you could not verify.
+
+## Answer
+
+Resolved 2026-11-14 at base 2e83200477 (reading only, no parser run). Report: `results/25/REPORT.md`.
+- Selector `tools/amount_modifier_pool.py`: 80 unsupported cards, 70 single-gap (ticket 20's 34 was too narrow).
+- The arithmetic engine exists (`QuantityModification`, `DamageModification`, 144 supported cards use it). Of 70: 42 real gaps (13 are
+  dropped/widened qualifiers, 29 unparsed), 13 already parse right (census rows only, including the gain-life "wrong_player" rows),
+  2 other entries, 13 whose gap is another clause.
+- Only candidate unit: damage-event replacements, 21 single-gap cards, mixed kinds, about 5 paths, one engine variant (Half); other
+  event groups are 9 or fewer. Not a 15+ unit by modification kind. Not verified: parser behaviour, open-PR overlap, about 10 unsure labels.

@@ -1,0 +1,254 @@
+[
+ {
+  "card": "Deglamer",
+  "bucket": "a5_owner_actor_effect",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "Its owner shuffles it into their library.",
+  "consumer": "K7_shuffle_or_pay_by_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Devastating Mastery",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "If the {2}{W}{W} cost was paid, an opponent chooses up to two nonland permanents they control and returns them to their owner's hand.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Gomazoa",
+  "bucket": "a5_owner_actor_effect",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "{T}: Put this creature and each creature it's blocking on top of their owners' libraries, then those players shuffle.",
+  "consumer": "K7_shuffle_or_pay_by_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Captivating Glance",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Otherwise, that player gains control of enchanted creature.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "no_verb_rule"
+ },
+ {
+  "card": "Unravel the Aether",
+  "bucket": "a5_owner_actor_effect",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "Its owner shuffles it into their library.",
+  "consumer": "K7_shuffle_or_pay_by_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Ensnared by the Mara",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "or that player exiles the top four cards of their library",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "no_verb_rule"
+ },
+ {
+  "card": "Darksteel Colossus",
+  "bucket": "a5_owner_actor_effect",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "If Darksteel Colossus would be put into a graveyard from anywhere, reveal Darksteel Colossus and shuffle it into its owner's library instead.",
+  "consumer": "K7_shuffle_or_pay_by_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Ley Line",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "no player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "At the beginning of each player's upkeep, that player may put a +1/+1 counter on target creature of their choice.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Curse of Bloodletting",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "no player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "If a source would deal damage to enchanted player, it deals double that damage to that player instead.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Bonus Round",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "no player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Until end of turn, whenever a player casts an instant or sorcery spell, that player copies it and may choose new targets for the copy.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Spellshift",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "player marker",
+  "handler": "Misparse:wrong_zone",
+  "clause": "That player may cast that card without paying its mana cost.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "effect_absent"
+ },
+ {
+  "card": "Inferno Hellion",
+  "bucket": "a5_owner_actor_effect",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "At the beginning of each end step, if this creature attacked or blocked this turn, its owner shuffles it into their library.",
+  "consumer": "K7_shuffle_or_pay_by_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Clash of Elements",
+  "bucket": "a3_owner_projection",
+  "why": "no marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Its owner may put it on top of their library.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Dragonsoul Prodigy",
+  "bucket": "a5_owner_actor_effect",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "At the beginning of the next end step, shuffle it into its owner's library.",
+  "consumer": "K7_shuffle_or_pay_by_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Living Library",
+  "bucket": "a5_owner_actor_effect",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "Its owner shuffles it into their library.",
+  "consumer": "K7_shuffle_or_pay_by_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Perish the Thought",
+  "bucket": "a5_owner_actor_effect",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "That player shuffles that card into their library.",
+  "consumer": "K7_shuffle_or_pay_by_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Crashing Boars",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "no player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Whenever this creature attacks, defending player chooses an untapped creature they control.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Pardic Dragon",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Whenever an opponent casts a spell, if this card is suspended, that player may put a time counter on this card.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "no_verb_rule"
+ },
+ {
+  "card": "Archfiend of Depravity",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "player marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "At the beginning of each opponent's end step, that player chooses up to two creatures they control, then sacrifices the rest.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Wildfire Devils",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "That player exiles an instant or sorcery card from their graveyard.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "no_verb_rule"
+ },
+ {
+  "card": "Stranglehold",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "no player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "If an opponent would begin an extra turn, that player skips that turn instead.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Fraying Line",
+  "bucket": "a5_owner_actor_effect",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "At the beginning of each player's upkeep, that player may pay {2}.",
+  "consumer": "K7_shuffle_or_pay_by_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Lavabrink Floodgates",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "no player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "At the beginning of each player's upkeep, that player may put a doom counter on this artifact or remove a doom counter from it.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Silver Surfer, Galactus's Herald",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "Whenever Silver Surfer deals combat damage to a player, until the end of your next turn, target creature attacks that player each combat if able.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "no_verb_rule"
+ },
+ {
+  "card": "Umbilicus",
+  "bucket": "a5_owner_actor_effect",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "At the beginning of each player's upkeep, that player may pay 2 life.",
+  "consumer": "K7_shuffle_or_pay_by_projected_player",
+  "effect_check": "controller_default"
+ },
+ {
+  "card": "Gideon's Triumph",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "no player marker",
+  "handler": "Misparse:wrong_object",
+  "clause": "If you control a Gideon planeswalker, that player sacrifices two of those creatures of their choice instead.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "n/a"
+ },
+ {
+  "card": "Trouble in Pairs",
+  "bucket": "a4_that_player_actor_or_recipient",
+  "why": "player marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "If an opponent would begin an extra turn, that player skips that turn instead.",
+  "consumer": "K6_that_player_actor_or_recipient",
+  "effect_check": "no_verb_rule"
+ },
+ {
+  "card": "Lembas",
+  "bucket": "a5_owner_actor_effect",
+  "why": "owner marker",
+  "handler": "Misparse:wrong_player",
+  "clause": "When this artifact is put into a graveyard from the battlefield, its owner shuffles it into their library.",
+  "consumer": "K7_shuffle_or_pay_by_projected_player",
+  "effect_check": "controller_default"
+ }
+]
