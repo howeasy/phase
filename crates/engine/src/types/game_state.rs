@@ -8284,11 +8284,15 @@ impl PendingBatchDeliveries {
         let Some(link) = self.component_delivery_parent.take() else {
             return;
         };
+        self.retain_component_local_arrangements(&link.inherited_arrangements);
+    }
+
+    fn retain_component_local_arrangements(&mut self, inherited: &[StagedLibraryArrangement]) {
         let Some(staged) = self.staged.as_mut() else {
             return;
         };
         for arrangement in &mut staged.arrangements {
-            if link.inherited_arrangements.contains(arrangement) {
+            if inherited.contains(arrangement) {
                 arrangement.batch.members.retain(|entry| {
                     staged
                         .members
@@ -8309,6 +8313,14 @@ impl PendingBatchDeliveries {
         let Some(link) = self.component_delivery_parent.as_mut() else {
             return;
         };
+        // CR 800.4a: abandonment removes this member's placements from its
+        // parent's order, not the handback owed to the parent frame. Preserve
+        // the component order already submitted for any local entries.
+        if abandoned.contains(&link.member) {
+            let inherited = std::mem::take(&mut link.inherited_arrangements);
+            self.retain_component_local_arrangements(&inherited);
+            return;
+        }
         for inherited in &mut link.inherited_arrangements {
             let live = self.staged.as_mut().and_then(|staged| {
                 staged

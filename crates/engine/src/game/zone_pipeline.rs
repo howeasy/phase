@@ -5383,14 +5383,7 @@ pub(crate) fn reconcile_staged_batch_after_departure(
     }
 
     // The staged owner may be buried below a top PostReplacement delivery child.
-    let mut buried = None;
-    if !state
-        .resolution_stack
-        .visit_staged_batch_owner_mut(&identity, |pending| buried = Some(pending.clone()))
-    {
-        return Ok(crate::game::engine_resolution_choices::DepartureSettlement::NotSettled);
-    }
-    let Some(mut owner) = buried else {
+    let Some(mut owner) = state.resolution_stack.staged_batch_owner(&identity).cloned() else {
         return Ok(crate::game::engine_resolution_choices::DepartureSettlement::NotSettled);
     };
     let run_start = events.len();
@@ -5404,9 +5397,9 @@ pub(crate) fn reconcile_staged_batch_after_departure(
         let approval_end = events.len();
         park_staged_run_events(state, &mut owner, events, run_start, approval_end);
     }
-    state
-        .resolution_stack
-        .visit_staged_batch_owner_mut(&identity, |pending| *pending = owner.clone());
+    if let Some(pending) = state.resolution_stack.staged_batch_owner_mut(&identity) {
+        *pending = owner;
+    }
     // A buried owner is not settled here: the child frame owns the stack, so
     // its own resume performs the settlement and the owed final part is still
     // outstanding for the ordinary convergence.

@@ -2795,46 +2795,53 @@ impl ResolutionStack {
     /// visitor never searches for a buried owner.
     pub(crate) fn visit_active_zone_change_owners_mut(
         &mut self,
+        visit: impl FnMut(ZoneChangeOwnerMut<'_>),
+    ) {
+        self.visit_zone_change_owners_mut(None, visit);
+    }
+
+    /// CR 800.4a: also reach the bounded staged owner when a delivery child
+    /// hides it. A staged batch that is active or is the linked parent must not
+    /// be visited a second time.
+    pub(crate) fn visit_departure_zone_change_owners_mut(
+        &mut self,
+        visit: impl FnMut(ZoneChangeOwnerMut<'_>),
+    ) {
+        self.visit_zone_change_owners_mut(self.bounded_staged_owner_slot(), visit);
+    }
+
+    fn visit_zone_change_owners_mut(
+        &mut self,
+        staged: Option<FrameSlot>,
         mut visit: impl FnMut(ZoneChangeOwnerMut<'_>),
     ) {
         let Some(top) = self.frames.top() else {
             return;
         };
-        let link = match self.frames.get(top) {
-            Some(ResolutionFrame::BatchDelivery(child)) => child.component_delivery_parent.clone(),
-            _ => None,
+        let parent = if let Some(ResolutionFrame::BatchDelivery(child)) = self.frames.get(top) {
+            child.component_delivery_parent.as_ref().and_then(|link| {
+                self.frames.below(top).filter(|&slot| {
+                    self.frames
+                        .get(slot)
+                        .and_then(Self::zone_change_owner)
+                        .is_some_and(|(group, _)| group.logical_group_id == link.parent_group_id)
+                })
+            })
+        } else {
+            None
         };
-        if let Some(link) = link {
-            if let Some(below) = self.frames.below(top) {
-                match self.frames.get_mut(below) {
-                    Some(ResolutionFrame::BatchDelivery(parent))
-                        if parent.logical_zone_change_group.logical_group_id
-                            == link.parent_group_id =>
-                    {
-                        visit(ZoneChangeOwnerMut::Batch(parent.as_mut()));
-                    }
-                    Some(ResolutionFrame::ChangeZone(frame)) => {
-                        if let Some(parent) = frame.pending.as_mut().filter(|pending| {
-                            pending.logical_zone_change_group.logical_group_id
-                                == link.parent_group_id
-                        }) {
-                            visit(ZoneChangeOwnerMut::ChangeZone(parent));
-                        }
-                    }
-                    _ => {}
-                }
+        let buried = staged.filter(|&slot| slot != top && Some(slot) != parent);
+        for slot in [parent, Some(top), buried].into_iter().flatten() {
+            let Some(frame) = self.frames.get_mut(slot) else {
+                continue;
+            };
+            if let ResolutionFrame::BatchDelivery(batch) = frame {
+                visit(ZoneChangeOwnerMut::Batch(batch));
+            } else if let ResolutionFrame::ChangeZone(frame) = frame
+                && let Some(pending) = frame.pending.as_mut()
+            {
+                visit(ZoneChangeOwnerMut::ChangeZone(pending));
             }
-        }
-        match self.frames.get_mut(top) {
-            Some(ResolutionFrame::BatchDelivery(batch)) => {
-                visit(ZoneChangeOwnerMut::Batch(batch.as_mut()));
-            }
-            Some(ResolutionFrame::ChangeZone(frame)) => {
-                if let Some(pending) = frame.pending.as_mut() {
-                    visit(ZoneChangeOwnerMut::ChangeZone(pending));
-                }
-            }
-            _ => {}
         }
     }
 
@@ -2861,15 +2868,13 @@ impl ResolutionStack {
                 .and_then(|below| owners.get(below).copied().flatten())
                 == Some(link.parent_group_id);
             if !owner_present {
-                child.component_delivery_parent = None;
+                child.detach_component_parent();
             }
         }
     }
 
-    /// Identify the staged owner of this action in the bounded top window: the
-    /// stack top when it is a staged batch, or the immediate predecessor of a
-    /// top `PostReplacement` delivery child. Never a scan and never a root
-    /// census.
+    /// Identify the staged owner of this action in the bounded top window:
+    /// the top or its immediate predecessor, never a root census.
     pub(crate) fn staged_owner_identity(&self) -> Option<StagedOwnerIdentity> {
         let slot = self.bounded_staged_owner_slot()?;
         let Some(ResolutionFrame::BatchDelivery(batch)) = self.frames.get(slot) else {
@@ -2896,65 +2901,37 @@ impl ResolutionStack {
             })
     }
 
-    /// R4b elimination seam: mutably visit exactly the identified staged
-    /// BatchDelivery owner, and detach the component handoffs of any member that
-    /// visit abandoned. Returns whether a frame was visited.
-    pub(crate) fn visit_staged_batch_owner_mut(
-        &mut self,
-        identity: &StagedOwnerIdentity,
-        mut visit: impl FnMut(&mut PendingBatchDeliveries),
-    ) -> bool {
-        let Some(slot) = self.bounded_staged_owner_slot() else {
-            return false;
-        };
-        let selected = matches!(
+    fn identified_staged_owner_slot(&self, identity: &StagedOwnerIdentity) -> Option<FrameSlot> {
+        let slot = self.bounded_staged_owner_slot()?;
+        matches!(
             self.frames.get(slot),
             Some(ResolutionFrame::BatchDelivery(batch))
-                if batch.staged.is_some()
-                    && batch.logical_zone_change_group.logical_group_id == identity.group
+                if batch.logical_zone_change_group.logical_group_id == identity.group
                     && batch.component_delivery_parent == identity.component
-        );
-        if !selected {
-            return false;
-        }
-        let mut abandoned = Vec::new();
-        if let Some(ResolutionFrame::BatchDelivery(frame)) = self.frames.get_mut(slot) {
-            visit(frame);
-            if let Some(staged) = &frame.staged {
-                abandoned = staged
-                    .members
-                    .iter()
-                    .filter(|member| {
-                        matches!(
-                            member.state,
-                            crate::types::game_state::StagedBatchMemberState::Abandoned
-                        )
-                    })
-                    .map(|member| member.identity)
-                    .collect();
-            }
-        }
-        // CR 800.4a: a component child's validated parent boundary is gone once
-        // the parent member is pruned. Detach exactly those links so the
-        // post-elimination save validates without inventing a parent pause.
-        if !abandoned.is_empty() {
-            for frame in self.frames.iter_mut() {
-                if let ResolutionFrame::BatchDelivery(child) = frame {
-                    if let Some(link) = child
-                        .component_delivery_parent
-                        .as_ref()
-                        .filter(|link| link.parent_group_id == identity.group)
-                    {
-                        if abandoned.contains(&link.member) {
-                            child.detach_component_parent();
-                        } else {
-                            child.prune_inherited_entries(&abandoned);
-                        }
-                    }
-                }
-            }
-        }
-        true
+        )
+        .then_some(slot)
+    }
+
+    pub(crate) fn staged_batch_owner(
+        &self,
+        identity: &StagedOwnerIdentity,
+    ) -> Option<&PendingBatchDeliveries> {
+        let slot = self.identified_staged_owner_slot(identity)?;
+        let Some(ResolutionFrame::BatchDelivery(owner)) = self.frames.get(slot) else {
+            return None;
+        };
+        Some(owner)
+    }
+
+    pub(crate) fn staged_batch_owner_mut(
+        &mut self,
+        identity: &StagedOwnerIdentity,
+    ) -> Option<&mut PendingBatchDeliveries> {
+        let slot = self.identified_staged_owner_slot(identity)?;
+        let Some(ResolutionFrame::BatchDelivery(owner)) = self.frames.get_mut(slot) else {
+            return None;
+        };
+        Some(owner)
     }
 
     /// Mutably accesses a BatchDelivery owner while its exact active
