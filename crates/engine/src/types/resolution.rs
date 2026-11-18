@@ -2837,10 +2837,10 @@ impl ResolutionStack {
             };
             if let ResolutionFrame::BatchDelivery(batch) = frame {
                 visit(ZoneChangeOwnerMut::Batch(batch));
-            } else if let ResolutionFrame::ChangeZone(frame) = frame
-                && let Some(pending) = frame.pending.as_mut()
-            {
-                visit(ZoneChangeOwnerMut::ChangeZone(pending));
+            } else if let ResolutionFrame::ChangeZone(frame) = frame {
+                if let Some(pending) = frame.pending.as_mut() {
+                    visit(ZoneChangeOwnerMut::ChangeZone(pending));
+                }
             }
         }
     }
