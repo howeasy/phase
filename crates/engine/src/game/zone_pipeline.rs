@@ -5383,7 +5383,11 @@ pub(crate) fn reconcile_staged_batch_after_departure(
     }
 
     // The staged owner may be buried below a top PostReplacement delivery child.
-    let Some(mut owner) = state.resolution_stack.staged_batch_owner(&identity).cloned() else {
+    let Some(mut owner) = state
+        .resolution_stack
+        .staged_batch_owner(&identity)
+        .cloned()
+    else {
         return Ok(crate::game::engine_resolution_choices::DepartureSettlement::NotSettled);
     };
     let run_start = events.len();
