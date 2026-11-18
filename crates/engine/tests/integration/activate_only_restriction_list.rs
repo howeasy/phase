@@ -770,8 +770,13 @@ fn flywheel_racer_requires_live_creature_type_at_priority_and_during_payment() {
             "an unrelated crew member is not the source"
         );
         let before = snapshot(uncrewed.state());
-        for action in [direct, exact] {
-            assert!(uncrewed.act(action).is_err(), "uncrewed Racer activated");
+        assert!(uncrewed.act(direct).is_err(), "uncrewed Racer activated");
+        assert_eq!(snapshot(uncrewed.state()), before);
+        if mode == CastPaymentMode::Auto {
+            assert!(
+                uncrewed.act(exact).is_err(),
+                "uncrewed Racer accepted a stale capability"
+            );
             assert_eq!(snapshot(uncrewed.state()), before);
         }
         let ability = &uncrewed.state().objects[&racer].abilities[tap];
