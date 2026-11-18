@@ -5382,6 +5382,18 @@ pub(crate) fn reconcile_staged_batch_after_departure(
         return Ok(crate::game::engine_resolution_choices::DepartureSettlement::NotSettled);
     }
 
+    // CR 730.3 + CR 800.4a: a linked component child still owes the
+    // announcing owner its completed occurrences. Running the buried
+    // delivery cursor before that handback could preempt the original
+    // incarnation (already moved by the child) and erase its exact pause.
+    if state
+        .active_batch_delivery()
+        .and_then(|child| child.component_delivery_parent.as_ref())
+        .is_some_and(|link| link.parent_group_id == identity.group)
+    {
+        return Ok(crate::game::engine_resolution_choices::DepartureSettlement::NotSettled);
+    }
+
     // The staged owner may be buried below a top PostReplacement delivery child.
     let Some(mut owner) = state
         .resolution_stack
