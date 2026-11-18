@@ -9,17 +9,21 @@
 //! leaf (CR 509.1g) through both its consumers: Grizzled Wolverine's
 //! activation restriction and Rampaging Cyclops' static (CR 611.3a).
 
+use engine::ai_support::legal_actions_full;
 use engine::game::casting::can_activate_ability_now;
 use engine::game::combat::AttackTarget;
+use engine::game::mana_sources::activatable_mana_source_selections;
+use engine::game::restrictions::ability_usage_key;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::{
     AbilityDefinition, ActivationRestriction, Comparator, Effect, FilterProp, ParsedCondition,
     QuantityExpr, QuantityRef, TargetFilter, TypeFilter, TypedFilter,
 };
 use engine::types::actions::GameAction;
-use engine::types::game_state::{CastPaymentMode, GameState, WaitingFor};
+use engine::types::card_type::CoreType;
+use engine::types::game_state::{CastPaymentMode, GameState, ManaChoice, WaitingFor};
 use engine::types::identifiers::ObjectId;
-use engine::types::mana::{ManaType, ManaUnit};
+use engine::types::mana::{parse_mtgjson_mana_cost, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 
@@ -490,6 +494,293 @@ fn rampaging_cyclops_weakened_by_two_blockers() {
             runner.state().objects[&cyclops].power,
             Some(expected_power),
             "{blockers} blocker(s)"
+        );
+    }
+}
+
+/// Verbatim MTGJSON Oracle text.
+const CHRONATOG_TOTEM: &str = "{T}: Add {U}.\n{1}{U}: This artifact becomes a 1/2 blue Atog artifact creature until end of turn.\n{0}: This creature gets +3/+3 until end of turn. You skip your next turn. Activate only once each turn and only if this permanent is a creature.";
+
+#[test]
+fn chronatog_totem_requires_its_own_animation_and_one_unused_activation() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let totem = scenario
+        .add_artifact_from_oracle(P0, "Chronatog Totem", CHRONATOG_TOTEM)
+        .with_mana_cost(parse_mtgjson_mana_cost("{3}"))
+        .id();
+    scenario.add_vanilla(P0, 1, 1); // Another creature cannot satisfy the gate.
+    let mut runner = scenario.build();
+    let pump = ability_index(runner.state(), totem, |effect| {
+        matches!(effect, Effect::Pump { .. })
+    });
+    let printed = &runner.state().objects[&totem];
+    assert_eq!(printed.base_card_types.core_types, [CoreType::Artifact]);
+    assert!(printed.base_card_types.subtypes.is_empty());
+    assert_eq!((printed.base_power, printed.base_toughness), (None, None));
+    let key = ability_usage_key(runner.state(), totem, pump).expect("printed pump slot");
+    let snapshot = |state: &GameState| {
+        let object = &state.objects[&totem];
+        (
+            state.players[0].mana_pool.total(),
+            object.tapped,
+            object.zone,
+            state
+                .activated_abilities_this_turn
+                .get(&key)
+                .copied()
+                .unwrap_or(0),
+            state
+                .activated_abilities_this_game
+                .get(&key)
+                .copied()
+                .unwrap_or(0),
+            state.stack.len(),
+            state.pending_cast.is_some(),
+            state.waiting_for.variant_name(),
+        )
+    };
+    let refuse = |runner: &mut GameRunner| {
+        let before = snapshot(runner.state());
+        assert!(!can_activate_ability_now(runner.state(), P0, totem, pump));
+        refuse_activation(runner, totem, pump);
+        assert_eq!(snapshot(runner.state()), before);
+    };
+    add_mana(&mut runner, ManaType::Colorless, 1);
+    runner.activate(totem, 0).resolve();
+    assert_eq!(
+        runner.state().players[0]
+            .mana_pool
+            .count_color(ManaType::Blue),
+        1
+    );
+    refuse(&mut runner);
+    let ability = &runner.state().objects[&totem].abilities[pump];
+    assert!(!has_unimplemented(ability) && ability.condition.is_none());
+    assert_eq!(
+        ability.activation_restrictions,
+        [
+            ActivationRestriction::RequiresCondition {
+                condition: Some(ParsedCondition::SourceIsCreature),
+            },
+            ActivationRestriction::OnlyOnceEachTurn,
+        ],
+    );
+
+    runner.activate(totem, 1).resolve();
+    let animated = &runner.state().objects[&totem];
+    assert!(animated.card_types.core_types.contains(&CoreType::Creature));
+    assert_eq!((animated.power, animated.toughness), (Some(1), Some(2)));
+    assert_eq!(runner.state().players[0].mana_pool.total(), 0);
+    assert!(can_activate_ability_now(runner.state(), P0, totem, pump));
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: totem,
+            ability_index: pump,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .unwrap();
+    assert_eq!(runner.state().stack.len(), 1);
+    refuse(&mut runner);
+    runner.advance_until_stack_empty();
+    let powered = &runner.state().objects[&totem];
+    assert_eq!((powered.power, powered.toughness), (Some(4), Some(5)));
+    assert_eq!(runner.state().turns_to_skip.as_slice(), &[1, 0]);
+    assert_eq!(
+        runner.state().activated_abilities_this_turn.get(&key),
+        Some(&1)
+    );
+    assert_eq!(
+        runner.state().activated_abilities_this_game.get(&key),
+        Some(&1)
+    );
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player: P0 }
+    ));
+    refuse(&mut runner);
+}
+
+/// Verbatim MTGJSON Oracle text.
+const FLYWHEEL_RACER: &str = "Vigilance\n{T}: Add one mana of any color. Activate only if this permanent is a creature.\nCrew 1 (Tap any number of creatures you control with total power 1 or more: This Vehicle becomes an artifact creature until end of turn.)";
+const OPT: &str = "Scry 1. (Look at the top card of your library. You may put that card on the bottom.)\nDraw a card.";
+
+#[test]
+fn flywheel_racer_requires_live_creature_type_at_priority_and_during_payment() {
+    for mode in [CastPaymentMode::Auto, CastPaymentMode::Manual] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let racer = scenario
+            .add_creature(P0, "Flywheel Racer", 3, 2)
+            .as_artifact()
+            .with_subtypes(vec!["Vehicle"])
+            .with_mana_cost(parse_mtgjson_mana_cost("{2}"))
+            .from_oracle_text_with_keywords(&["Vigilance", "Crew"], FLYWHEEL_RACER)
+            .id();
+        let pilot = scenario.add_vanilla(P0, 1, 1);
+        let opt = scenario
+            .add_spell_to_hand_from_oracle(P0, "Opt", true, OPT)
+            .with_mana_cost(parse_mtgjson_mana_cost("{U}"))
+            .id();
+        let uncrewed = scenario.build();
+        let printed = &uncrewed.state().objects[&racer];
+        assert_eq!(printed.base_card_types.core_types, [CoreType::Artifact]);
+        assert_eq!(printed.base_card_types.subtypes, ["Vehicle"]);
+        assert_eq!(
+            (printed.base_power, printed.base_toughness),
+            (Some(3), Some(2))
+        );
+        assert_eq!(
+            uncrewed.state().objects[&opt].base_card_types.core_types,
+            [CoreType::Instant]
+        );
+        let tap = ability_index(uncrewed.state(), racer, |effect| {
+            matches!(effect, Effect::Mana { .. })
+        });
+        let key = ability_usage_key(uncrewed.state(), racer, tap).expect("printed mana slot");
+        let cast_opt = |runner: &mut GameRunner| {
+            // Leave a legal payment path even if Racer cannot activate.
+            add_mana(runner, ManaType::Blue, 1);
+            let card_id = runner.state().objects[&opt].card_id;
+            runner
+                .act(GameAction::CastSpell {
+                    object_id: opt,
+                    card_id,
+                    targets: vec![],
+                    payment_mode: CastPaymentMode::Manual,
+                })
+                .unwrap();
+            assert!(matches!(
+                runner.state().waiting_for,
+                WaitingFor::ManaPayment { player: P0, .. }
+            ));
+        };
+        let direct = GameAction::ActivateAbility {
+            source_id: racer,
+            ability_index: tap,
+            payment_mode: CastPaymentMode::Auto,
+        };
+        let offered = |runner: &GameRunner| {
+            let (flat, _, grouped) = legal_actions_full(runner.state());
+            flat.iter()
+                .chain(grouped.get(&racer).into_iter().flatten())
+                .any(|action| {
+                    matches!(
+                        action,
+                        GameAction::ActivateAbility { source_id, ability_index, payment_mode: _ }
+                            if *source_id == racer && *ability_index == tap
+                    ) || matches!(
+                        action,
+                        GameAction::ActivateManaSource { selection } if selection.source.object_id == racer
+                    )
+                })
+        };
+        let snapshot = |state: &GameState| {
+            (
+                state.objects[&racer].tapped,
+                state.objects[&racer].zone,
+                state.players[0].mana_pool.total(),
+                state
+                    .activated_abilities_this_turn
+                    .get(&key)
+                    .copied()
+                    .unwrap_or(0),
+                state
+                    .activated_abilities_this_game
+                    .get(&key)
+                    .copied()
+                    .unwrap_or(0),
+                state.stack.len(),
+                state.pending_cast.is_some(),
+                state.waiting_for.variant_name(),
+            )
+        };
+        let mut crewed = GameRunner::from_state(uncrewed.state().clone());
+        crewed
+            .act(GameAction::CrewVehicle {
+                vehicle_id: racer,
+                creature_ids: vec![],
+            })
+            .unwrap();
+        crewed
+            .act(GameAction::CrewVehicle {
+                vehicle_id: racer,
+                creature_ids: vec![pilot],
+            })
+            .unwrap();
+        crewed.advance_until_stack_empty();
+        assert!(crewed.state().objects[&racer]
+            .card_types
+            .core_types
+            .contains(&CoreType::Creature));
+        let exact = activatable_mana_source_selections(crewed.state(), P0)
+            .into_iter()
+            .find(|selection| selection.source.object_id == racer)
+            .map(|selection| GameAction::ActivateManaSource { selection })
+            .expect("crewed mana source offers its exact capability");
+        if mode == CastPaymentMode::Manual {
+            cast_opt(&mut crewed);
+        }
+        assert!(offered(&crewed));
+        let activation = if mode == CastPaymentMode::Manual {
+            direct.clone()
+        } else {
+            exact.clone()
+        };
+        crewed.act(activation).unwrap();
+        assert!(matches!(
+            crewed.state().waiting_for,
+            WaitingFor::ChooseManaColor { .. }
+        ));
+        crewed
+            .act(GameAction::ChooseManaColor {
+                choice: ManaChoice::SingleColor(ManaType::Blue),
+                count: 1,
+            })
+            .unwrap();
+        if mode == CastPaymentMode::Manual {
+            assert!(matches!(
+                crewed.state().waiting_for,
+                WaitingFor::ManaPayment { player: P0, .. }
+            ));
+            crewed.act(GameAction::PassPriority).unwrap();
+            assert_eq!(crewed.state().objects[&opt].zone, Zone::Stack);
+            assert_eq!(crewed.state().stack.len(), 1);
+        } else {
+            assert!(crewed.state().stack.is_empty());
+        }
+        assert!(matches!(
+            crewed.state().waiting_for,
+            WaitingFor::Priority { .. }
+        ));
+        assert!(crewed.state().objects[&racer].tapped);
+        assert_eq!(
+            crewed.state().players[0]
+                .mana_pool
+                .count_color(ManaType::Blue),
+            1
+        );
+
+        let mut uncrewed = uncrewed;
+        if mode == CastPaymentMode::Manual {
+            cast_opt(&mut uncrewed);
+        }
+        assert!(
+            !offered(&uncrewed),
+            "an unrelated crew member is not the source"
+        );
+        let before = snapshot(uncrewed.state());
+        for action in [direct, exact] {
+            assert!(uncrewed.act(action).is_err(), "uncrewed Racer activated");
+            assert_eq!(snapshot(uncrewed.state()), before);
+        }
+        let ability = &uncrewed.state().objects[&racer].abilities[tap];
+        assert!(!has_unimplemented(ability) && ability.condition.is_none());
+        assert_eq!(
+            ability.activation_restrictions,
+            [ActivationRestriction::RequiresCondition {
+                condition: Some(ParsedCondition::SourceIsCreature),
+            }]
         );
     }
 }

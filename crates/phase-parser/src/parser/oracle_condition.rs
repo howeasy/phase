@@ -13,7 +13,7 @@ use super::oracle_nom::primitives as nom_primitives;
 use super::oracle_target::parse_type_phrase_folding;
 use crate::types::ability::{
     Comparator, FilterProp, ParsedCondition, QuantityExpr, QuantityRef, StaticCondition,
-    TargetFilter, TypedFilter,
+    TargetFilter, TypeFilter, TypedFilter,
 };
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterMatch;
@@ -292,6 +292,22 @@ fn static_condition_to_restriction_condition(
         StaticCondition::SourceIsAttacking => Some(ParsedCondition::SourceIsAttacking),
         StaticCondition::SourceIsBlocked => Some(ParsedCondition::SourceIsBlocked),
         StaticCondition::SourceEnteredThisTurn => Some(ParsedCondition::SourceEnteredThisTurn),
+        // CR 602.5: an unqualified creature test is exactly the source's live
+        // core type. Extra types, a controller, or properties must not be lost.
+        StaticCondition::SourceMatchesFilter { filter } => {
+            let TargetFilter::Typed(TypedFilter {
+                type_filters,
+                controller,
+                properties,
+            }) = filter
+            else {
+                return None;
+            };
+            (type_filters.as_slice() == [TypeFilter::Creature]
+                && controller.is_none()
+                && properties.is_empty())
+            .then_some(ParsedCondition::SourceIsCreature)
+        }
         // CR 301.5 + CR 602.5b: "this permanent is attached to a creature" (Reconfigure).
         StaticCondition::SourceAttachedToCreature => Some(ParsedCondition::SourceAttachedTo {
             required_type: CoreType::Creature,
@@ -386,13 +402,8 @@ fn static_condition_to_restriction_condition(
         // the shared grammar understands, but `ParsedCondition` has no variant that
         // means the same thing, and approximating it would change what the card does.
         //
-        // `SourceMatchesFilter` / `IsTapped` / `DefendingPlayerControls` carry an
-        // arbitrary `TargetFilter`; `ParsedCondition`'s source predicates are fixed
-        // leaves (`SourceIsCreature`, `SourceIsColor`, …) that cannot hold one. Picking
-        // off individual filter shapes would build for the card, not the class.
-        //
-        // Closing any of these gaps means aligning the two vocabularies (a separate
-        // migration), NOT adding a fallback here.
+        // `IsTapped` and `DefendingPlayerControls` carry arbitrary filters that
+        // their restriction-side counterparts cannot represent.
         StaticCondition::DevotionGE { .. }
         | StaticCondition::IsPresent { filter: None }
         // An arithmetic quality ("a prime number of …") has no `ParsedCondition`
@@ -428,13 +439,11 @@ fn static_condition_to_restriction_condition(
         | StaticCondition::SourceIsEnchanted
         | StaticCondition::SourceIsMonstrous
         | StaticCondition::SourceIsHarnessed
-        | StaticCondition::SourceMatchesFilter { .. }
         // CR 401.1 (#5692): "as long as the top card of your library is a <filter>"
         // (Vampire Nocturnus, Conspicuous Snoop). Another filter-carrying condition with
         // no `ParsedCondition` counterpart — same vocabulary asymmetry as
-        // `SourceMatchesFilter`, and it lands in the same follow-up. Rejected rather than
-        // approximated; a cast/activation gate that silently ignored the filter would be
-        // a permissive lie.
+        // unspecialized source filters. Rejected rather than approximated: a gate
+        // that silently ignored the filter would be permissive.
         | StaticCondition::TopOfLibraryMatches { .. }
         | StaticCondition::SourceIsPaired
         | StaticCondition::AdditionalCostPaid
@@ -862,7 +871,7 @@ mod tests {
     use super::*;
     use crate::types::ability::{
         AggregateFunction, CommanderOwnership, ControllerRef, CountScope, PlayerScope,
-        SharedQuality, TypeFilter,
+        SharedQuality,
     };
     use crate::types::card_type::Supertype;
     use crate::types::counter::CounterType;
@@ -1116,46 +1125,63 @@ mod tests {
     // Conversion is exhaustive: recognized-but-nonrepresentable must FAIL, not fall back
     // -----------------------------------------------------------------------
 
-    /// A `StaticCondition` the restriction evaluator cannot represent exactly must yield
-    /// `Unsupported` — and `parse_restriction_condition` must return `None` rather than
-    /// let the restriction-only grammar produce a weaker reading of the same words.
-    ///
-    /// "~ is a creature" is the witness: the shared grammar reads it as the
-    /// filter-carrying `SourceMatchesFilter`, which `ParsedCondition` has no variant to
-    /// hold.
-    ///
-    /// Fail-on-revert: routing `Unsupported` back into `parse_restriction_only_condition`
-    /// makes this `Some(..)` again.
     #[test]
-    fn recognized_but_nonrepresentable_condition_fails_the_parse() {
-        // Assert WHICH `StaticCondition` is rejected by running the conversion directly.
-        // That is a sharper claim than "the tri-state said Unsupported", and it lets
-        // `Unsupported` stay payload-free — a field only tests read is dead weight in
-        // every production build.
-        fn shared_static(text: &str) -> StaticCondition {
-            all_consuming(nom_condition::parse_inner_condition)
-                .parse(text)
-                .unwrap_or_else(|_| panic!("{text:?}: the shared grammar must RECOGNIZE this"))
-                .1
+    fn bare_source_creature_converts_to_the_live_type_gate() {
+        assert_eq!(
+            shared("this permanent is a creature"),
+            ParsedCondition::SourceIsCreature
+        );
+        let (rest, source) = nom_condition::parse_inner_condition("~ is a creature").unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(
+            source,
+            StaticCondition::SourceMatchesFilter {
+                filter: TargetFilter::Typed(TypedFilter {
+                    type_filters: vec![TypeFilter::Creature],
+                    controller: None,
+                    properties: vec![],
+                }),
+            }
+        );
+        assert_eq!(shared("~ is a creature"), ParsedCondition::SourceIsCreature);
+    }
+
+    /// A recognized source filter with any extra constraint must not fall back
+    /// to the restriction-only parser or lose that constraint.
+    #[test]
+    fn qualified_source_creature_filters_fail_closed() {
+        for phrase in ["~ is an artifact creature", "~ is modified"] {
+            let (rest, condition) = nom_condition::parse_inner_condition(phrase)
+                .unwrap_or_else(|_| panic!("{phrase}: expected a shared condition"));
+            assert!(rest.is_empty(), "{phrase}: leftover text {rest:?}");
+            assert!(matches!(
+                condition,
+                StaticCondition::SourceMatchesFilter { filter: _ }
+            ));
+            assert!(matches!(
+                parse_shared_restriction_condition(phrase),
+                SharedRestrictionParse::Unsupported
+            ));
+            assert_eq!(parse_restriction_condition(phrase), None);
         }
 
-        // "~ is a creature" is read by the shared grammar as the filter-carrying
-        // SourceMatchesFilter, which `ParsedCondition` has no variant to hold.
-        let creature = shared_static("~ is a creature");
-        assert!(matches!(
-            creature,
-            StaticCondition::SourceMatchesFilter { .. }
-        ));
         assert_eq!(
-            static_condition_to_restriction_condition(creature),
+            static_condition_to_restriction_condition(StaticCondition::SourceMatchesFilter {
+                filter: TargetFilter::Typed(TypedFilter {
+                    type_filters: vec![TypeFilter::Creature],
+                    controller: Some(ControllerRef::You),
+                    properties: vec![],
+                }),
+            }),
             None,
-            "a filter-carrying source predicate has no exact restriction representation"
+            "a controller-qualified creature test cannot become a bare creature test"
         );
-        assert!(matches!(
-            parse_shared_restriction_condition("~ is a creature"),
-            SharedRestrictionParse::Unsupported
-        ));
-        assert_eq!(parse_restriction_condition("~ is a creature"), None);
+        assert_eq!(
+            static_condition_to_restriction_condition(StaticCondition::SourceMatchesFilter {
+                filter: TargetFilter::SelfRef,
+            }),
+            None
+        );
     }
 
     /// CR 903.3 / CR 903.3d: both commander-control phrasings now convert to the
