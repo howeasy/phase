@@ -5725,6 +5725,28 @@ impl BattlefieldEntrantProjection {
     /// event delivered earlier is moved back on a copy first ([`Self::pre_event_board`]);
     /// `None` also when such a member has no entry record (not expected).
     pub(crate) fn for_proposed_entry(state: &GameState, event: &ProposedEvent) -> Option<Self> {
+        if !matches!(
+            event,
+            ProposedEvent::ZoneChange {
+                with_entry_effect: Some(_),
+                to: Zone::Battlefield,
+                ..
+            }
+        ) {
+            return None;
+        }
+        #[cfg(test)]
+        PROPOSED_ENTRY_PROJECTION_BUILDS.with(|builds| builds.set(builds.get() + 1));
+        Self::for_card_entry(state, event)
+    }
+
+    /// CR 614.12: check whether a staged copy still has its own replacement
+    /// abilities once the pre-existing continuous effects apply.
+    pub(super) fn for_copied_card_entry(state: &GameState, event: &ProposedEvent) -> Option<Self> {
+        Self::for_card_entry(state, event)
+    }
+
+    fn for_card_entry(state: &GameState, event: &ProposedEvent) -> Option<Self> {
         let ProposedEvent::ZoneChange {
             object_id,
             to: Zone::Battlefield,
@@ -5734,15 +5756,13 @@ impl BattlefieldEntrantProjection {
             chain_referent,
             enter_as_copy,
             enter_with_choices,
-            with_entry_effect: Some(effect),
+            with_entry_effect,
             co_entrants,
             ..
         } = event
         else {
             return None;
         };
-        #[cfg(test)]
-        PROPOSED_ENTRY_PROJECTION_BUILDS.with(|builds| builds.set(builds.get() + 1));
         // CR 614.12 + CR 614.4: the continuous effects that "already exist" are those of the
         // board before the event; a member of this event delivered earlier is not on it.
         let pre_event = Self::pre_event_board(state, co_entrants.as_deref())?;
@@ -5762,7 +5782,7 @@ impl BattlefieldEntrantProjection {
             scratch,
             Some((&*pre_event, Some(origin))),
             *object_id,
-            Some(effect),
+            with_entry_effect.as_deref(),
         ))
     }
 
@@ -5858,11 +5878,20 @@ impl BattlefieldEntrantProjection {
         entrant: ObjectId,
         staging: &EntrantStaging<'_>,
     ) -> Option<(GameState, Zone)> {
-        let origin = state.entering_or_live_object(entrant)?.zone;
-        if state.liminal_entries.contains_key(&entrant) {
-            return None;
+        let origin = state.objects.get(&entrant)?.zone;
+        if let Some(entry) = state.liminal_entries.get(&entrant) {
+            if !matches!(
+                entry.kind,
+                crate::types::game_state::LiminalEntryKind::CopiedCardEntry {
+                    original_replacement_count: _,
+                }
+            ) || staging.enter_as_copy.is_none()
+            {
+                return None;
+            }
         }
         let mut scratch = state.clone();
+        scratch.liminal_entries.remove(&entrant);
         let mut events = Vec::new();
         // CR 708.3 + CR 400.4a: a face-down entrant is turned face down before the move, by
         // delivery's own preflight, so a face-down instant or sorcery card is placed.

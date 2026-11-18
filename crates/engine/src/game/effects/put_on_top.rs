@@ -568,13 +568,21 @@ pub fn resolve(
         && !target_filter.references_exiled_by_source()
         && position_can_be_arranged
     {
+        if arranger_filter.is_none()
+            && zone_pipeline::is_physical_library_population(state, to_place, &position)
+        {
+            zone_pipeline::move_physical_library_population(
+                state,
+                to_place.to_vec(),
+                position,
+                ability.source_id,
+                ability.controller,
+                events,
+            );
+            return Ok(());
+        }
         let owner_batches = super::change_zone::group_object_ids_by_owner_apnap(state, to_place);
         if owner_batches.iter().any(|(_, cards)| cards.len() >= 2) {
-            // CR 401.4 + CR 101.1 + CR 608.2c + CR 608.2d: the arranger the
-            // instruction names is determined now, at resolution, and snapshotted
-            // onto each owner's batch. A named arranger that resolves to no player
-            // leaves the owner default standing; that fallback is unreachable for
-            // every current producer, whose `Controller` always resolves.
             let arranger = arranger_filter
                 .as_ref()
                 .and_then(|filter| super::resolve_player_for_context_ref(state, ability, filter));

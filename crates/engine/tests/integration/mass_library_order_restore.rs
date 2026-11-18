@@ -209,10 +209,13 @@ fn turn15_legacy_mass_order_survives_save_reload_and_both_owners_complete() {
         vec![ObjectId(161), ObjectId(189), ObjectId(216), ObjectId(211)]
     );
     assert_select_cards_is_publicly_legal(&state, &successor_cards);
+    // The old offer order is not the order the owner submits.
+    let mut submitted = successor_cards;
+    submitted.swap(0, 1);
     apply_as_current(
         &mut state,
         GameAction::SelectCards {
-            cards: successor_cards,
+            cards: submitted,
         },
     )
     .expect("successor owner can submit the promoted ordering");
@@ -229,6 +232,18 @@ fn turn15_legacy_mass_order_survives_save_reload_and_both_owners_complete() {
             "CR 111.7 + CR 704.5d: a token put into a library ceases to exist"
         );
     }
+    assert_eq!(state.players[0].library.back(), Some(&ObjectId(199)));
+    assert_eq!(
+        state.players[1]
+            .library
+            .iter()
+            .rev()
+            .take(3)
+            .copied()
+            .collect::<Vec<_>>(),
+        [ObjectId(161), ObjectId(189), ObjectId(181)],
+        "the restored Bottom choice appends the submitted order, behind the prior bottom"
+    );
     assert!(
         matches!(state.waiting_for, WaitingFor::Priority { .. }),
         "completing every legacy batch must finish the resolving spell"

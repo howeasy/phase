@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Persist staged physical library ordering and the exact merged departure on component proposals so the live permanent and its replacement choices survive save and resume."
+}

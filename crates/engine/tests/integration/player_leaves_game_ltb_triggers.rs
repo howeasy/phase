@@ -11,12 +11,16 @@ use engine::game::scenario_db::GameScenarioDbExt;
 use engine::game::triggers::drain_order_triggers_with_identity;
 use engine::game::zones::apply_resolved_zone_change;
 use engine::types::ability::{
-    DelayedTriggerCondition, Effect, QuantityExpr, ResolvedAbility, TargetFilter,
+    ChoiceType, ChosenAttribute, CopyTargetPurpose, DelayedTriggerCondition, Effect, QuantityExpr,
+    ResolvedAbility, TargetFilter, TargetRef,
 };
 use engine::types::actions::GameAction;
-use engine::types::game_state::{DelayedTrigger, WaitingFor, ZoneDeparture};
+use engine::types::card_type::CoreType;
+use engine::types::game_state::{
+    DelayedTrigger, PersistedGameState, WaitingFor, ZoneChangeRecord, ZoneDeparture,
+};
 use engine::types::identifiers::ObjectId;
-use engine::types::mana::{ManaType, ManaUnit};
+use engine::types::mana::{parse_mtgjson_mana_cost, ManaColor, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::resolved_commands::{ResolvedRulesCommand, ResolvedZoneChangeCommand};
@@ -1401,195 +1405,467 @@ fn a_from_anywhere_observer_that_left_with_its_owner_does_not_trigger() {
     );
 }
 
-/// The board of the two Rise of the Dark Realms rows: P0 controls P2's Twilight
-/// Diviner ("Whenever one or more other creatures you control enter, if they
-/// entered or were cast from a graveyard, create a token that's a copy of one
-/// of them.") through Turn Against and casts Rise of the Dark Realms ("Put all
-/// creature cards from all graveyards onto the battlefield under your
-/// control."). Phyrexian Metamorph is in P0's graveyard; its optional copy
-/// replacement pauses the move. `entered_first` puts a Grizzly Bears card in
-/// the graveyard too, which enters before the pause; otherwise a Bears is
-/// already on the battlefield for the Metamorph to copy. `suppressor` gives P2
-/// Hushbringer ("Creatures entering or dying don't cause abilities to
-/// trigger."). P2 concedes at the Metamorph's prompt, so the Diviner (and
-/// Hushbringer) leave the game, and P0 then has the Metamorph enter as a copy
-/// of the Bears. Returns how many Diviner triggers wait or are on the stack.
-/// Whose Hushbringer is on the board of the Rise rows, if any.
-#[derive(Clone, Copy, PartialEq)]
-enum RiseSuppressor {
+#[derive(Clone, Copy, Debug)]
+enum EntrySpell {
+    Rise,
+    Tooth,
+}
+
+impl EntrySpell {
+    fn origin(self) -> Zone {
+        match self {
+            Self::Rise => Zone::Graveyard,
+            Self::Tooth => Zone::Hand,
+        }
+    }
+
+    fn observer(self) -> &'static str {
+        match self {
+            Self::Rise => "Twilight Diviner",
+            Self::Tooth => "Welcoming Vampire",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum EntryOrder {
+    BearsFirst,
+    MetamorphFirst,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum EntryTiming {
+    Together(EntryOrder),
+    Separately,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum EntrySuppressor {
     None,
-    /// P2 owns and controls it, and the Diviner is P2's too (stolen by P0).
     OwnedByLeaver,
-    /// P0 owns it and P2 controls it through Turn Against; the Diviner is P0's.
     BorrowedByLeaver,
+    ReanimatedByLeaver,
 }
 
-fn diviner_triggers_after_its_owner_leaves_mid_rise(
-    entered_first: bool,
-    suppressor: RiseSuppressor,
-) -> usize {
-    // The members of the simultaneous return are delivered in the engine's
-    // order; use the board on which the Bears is on the battlefield when the
-    // Metamorph's prompt opens.
-    [false, true]
-        .into_iter()
-        .find_map(|metamorph_added_first| {
-            diviner_triggers_on_board(entered_first, suppressor, metamorph_added_first)
-        })
-        .expect("reach guard: one board has the Bears on the battlefield at the pause")
+fn pass_at_most_one_round_until(runner: &mut GameRunner, expected: impl Fn(&WaitingFor) -> bool) {
+    for _ in 0..3 {
+        if expected(&runner.state().waiting_for) {
+            return;
+        }
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { .. }
+        ));
+        runner.act(GameAction::PassPriority).expect("pass priority");
+    }
+    assert!(
+        expected(&runner.state().waiting_for),
+        "required prompt or priority was not reached: {:?}",
+        runner.state().waiting_for
+    );
 }
 
-fn diviner_triggers_on_board(
-    entered_first: bool,
-    suppressor: RiseSuppressor,
-    metamorph_added_first: bool,
-) -> Option<usize> {
+fn select_tooth_entrants(runner: &mut GameRunner, spell: ObjectId, entrants: Vec<ObjectId>) {
+    runner.cast(spell).modes(&[1]).commit();
+    pass_at_most_one_round_until(runner, |waiting| {
+        matches!(waiting, WaitingFor::EffectZoneChoice { player: P0, .. })
+    });
+    let WaitingFor::EffectZoneChoice {
+        cards,
+        zone: from,
+        destination,
+        up_to,
+        ..
+    } = &runner.state().waiting_for
+    else {
+        unreachable!("the hand-mode prompt was just checked");
+    };
+    assert_eq!(
+        (*from, *destination, *up_to),
+        (Zone::Hand, Some(Zone::Battlefield), true)
+    );
+    assert!(entrants.iter().all(|id| cards.contains(id)));
+    runner
+        .act(GameAction::SelectCards { cards: entrants })
+        .expect("select the creature cards for Tooth and Nail's battlefield mode");
+}
+
+fn battlefield_entry(runner: &GameRunner, object: ObjectId, origin: Zone) -> &ZoneChangeRecord {
+    let mut entries = runner
+        .state()
+        .zone_changes_this_turn
+        .iter()
+        .filter(|record| {
+            record.object_id == object
+                && record.from_zone == Some(origin)
+                && record.to_zone == Zone::Battlefield
+        });
+    let entry = entries.next().expect("an actual battlefield arrival");
+    assert!(
+        entries.next().is_none(),
+        "the card must arrive exactly once"
+    );
+    assert_eq!(entry.arrival.controller, P0);
+    entry
+}
+
+fn assert_observer_triggers(runner: &GameRunner, source: ObjectId, count: usize) {
+    assert_eq!(triggers_from(runner, source), count);
+    assert!(
+        runner
+            .state()
+            .stack
+            .iter()
+            .filter(|entry| entry.source_id == source)
+            .all(|entry| entry.controller == P0),
+        "the survivor controls every trigger from this source"
+    );
+}
+
+fn metamorph_copy_choices(runner: &GameRunner, metamorph: ObjectId) -> &[ObjectId] {
+    let WaitingFor::CopyTargetChoice {
+        player: P0,
+        source_id,
+        valid_targets,
+        max_mana_value: None,
+        purpose: CopyTargetPurpose::BecomeCopy,
+    } = &runner.state().waiting_for
+    else {
+        panic!(
+            "expected Metamorph's copy choice, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(*source_id, metamorph);
+    valid_targets
+}
+
+/// CR 707.5 + CR 614.12a: one instruction puts its creatures onto the battlefield
+/// together, after the copy choice. A completed earlier entry, in contrast, can
+/// already have triggered (CR 603.3a) or been suppressed when concession happens.
+fn assert_entry_across_concession(
+    spell: EntrySpell,
+    timing: EntryTiming,
+    observer_owner: PlayerId,
+    suppressor_kind: EntrySuppressor,
+    triggers_before: usize,
+    triggers_after: usize,
+) {
     let db = shared_card_db().expect("integration card fixture must load");
     let mut scenario = GameScenario::new_n_player(3, 42);
     scenario.at_phase(Phase::PreCombatMain);
-    let mut borrowed_hushbringer = None;
-    if suppressor == RiseSuppressor::BorrowedByLeaver {
-        borrowed_hushbringer =
-            Some(scenario.add_real_card(P0, "Hushbringer", Zone::Battlefield, db));
-    }
-    let diviner_owner = if suppressor == RiseSuppressor::BorrowedByLeaver {
-        P0
-    } else {
-        P2
+    let donor_name = match (spell, timing) {
+        (EntrySpell::Rise, EntryTiming::Together(_)) => "Grizzly Bears",
+        (EntrySpell::Rise, EntryTiming::Separately) | (EntrySpell::Tooth, _) => "Sol Ring",
     };
-    let diviner = scenario.add_real_card(diviner_owner, "Twilight Diviner", Zone::Battlefield, db);
-    if suppressor == RiseSuppressor::OwnedByLeaver {
-        scenario.add_real_card(P2, "Hushbringer", Zone::Battlefield, db);
-    }
-    let bears_zone = if entered_first {
-        Zone::Graveyard
-    } else {
-        Zone::Battlefield
+    let donor = scenario.add_real_card(P0, donor_name, Zone::Battlefield, db);
+    let observer = scenario.add_real_card(observer_owner, spell.observer(), Zone::Battlefield, db);
+    let suppressor = match suppressor_kind {
+        EntrySuppressor::None => None,
+        EntrySuppressor::OwnedByLeaver => {
+            Some(scenario.add_real_card(P2, "Hushbringer", Zone::Battlefield, db))
+        }
+        EntrySuppressor::BorrowedByLeaver => {
+            Some(scenario.add_real_card(P0, "Hushbringer", Zone::Battlefield, db))
+        }
+        EntrySuppressor::ReanimatedByLeaver => {
+            Some(scenario.add_real_card(P0, "Hushbringer", Zone::Graveyard, db))
+        }
     };
-    let (metamorph, bears) = if metamorph_added_first {
-        let metamorph = scenario.add_real_card(P0, "Phyrexian Metamorph", Zone::Graveyard, db);
-        (
-            metamorph,
-            scenario.add_real_card(P0, "Grizzly Bears", bears_zone, db),
-        )
-    } else {
-        let bears = scenario.add_real_card(P0, "Grizzly Bears", bears_zone, db);
-        (
-            scenario.add_real_card(P0, "Phyrexian Metamorph", Zone::Graveyard, db),
-            bears,
-        )
+    let leaver_spell = match suppressor_kind {
+        EntrySuppressor::None | EntrySuppressor::OwnedByLeaver => None,
+        EntrySuppressor::BorrowedByLeaver => {
+            scenario.with_mana_pool(P2, red_mana(5));
+            Some(scenario.add_real_card(P2, "Turn Against", Zone::Hand, db))
+        }
+        EntrySuppressor::ReanimatedByLeaver => {
+            scenario.add_real_card(P2, "Leyline of Anticipation", Zone::Battlefield, db);
+            scenario.with_mana_pool(P2, black_mana(1));
+            Some(scenario.add_real_card(P2, "Reanimate", Zone::Hand, db))
+        }
     };
-    // An ordinary creature delivery after the Metamorph's copy pause: in the
-    // borrowed-suppressor board it enters through the owner's settlement.
-    if suppressor == RiseSuppressor::BorrowedByLeaver {
-        scenario.add_real_card(P0, "Runeclaw Bear", Zone::Graveyard, db);
-    }
-    let turn_against = scenario.add_real_card(P0, "Turn Against", Zone::Hand, db);
-    // P2's own Turn Against, cast on P0's Hushbringer during P0's turn.
-    let p2_turn_against = scenario.add_real_card(P2, "Turn Against", Zone::Hand, db);
-    scenario.with_mana_pool(P2, red_mana(6));
-    let rise = scenario.add_real_card(P0, "Rise of the Dark Realms", Zone::Hand, db);
-    let mut pool = red_mana(5);
-    pool.extend((0..9).map(|_| ManaUnit::new(ManaType::Black, ObjectId(0), false, vec![])));
+    let steal_observer =
+        (observer_owner == P2).then(|| scenario.add_real_card(P0, "Turn Against", Zone::Hand, db));
+    let origin = spell.origin();
+    let (bears, metamorph) = match timing {
+        EntryTiming::Together(EntryOrder::MetamorphFirst) => {
+            let metamorph = scenario.add_real_card(P0, "Phyrexian Metamorph", origin, db);
+            let bears = scenario.add_real_card(P0, "Grizzly Bears", origin, db);
+            (bears, metamorph)
+        }
+        EntryTiming::Together(EntryOrder::BearsFirst) | EntryTiming::Separately => {
+            let bears = scenario.add_real_card(P0, "Grizzly Bears", origin, db);
+            let metamorph = scenario.add_real_card(P0, "Phyrexian Metamorph", origin, db);
+            (bears, metamorph)
+        }
+    };
+    let spell_name = match (spell, timing) {
+        (EntrySpell::Rise, EntryTiming::Together(_)) => "Rise of the Dark Realms",
+        (EntrySpell::Rise, EntryTiming::Separately) => "Reanimate",
+        (EntrySpell::Tooth, EntryTiming::Together(_) | EntryTiming::Separately) => "Tooth and Nail",
+    };
+    let entry_spell = scenario.add_real_card(P0, spell_name, Zone::Hand, db);
+    let earlier_spell = match timing {
+        EntryTiming::Together(_) => None,
+        EntryTiming::Separately => {
+            // Let P0 cast the second sorcery in response to an already-stacked
+            // observer trigger without changing priority or resolving the trigger.
+            scenario.add_real_card(P0, "Leyline of Anticipation", Zone::Battlefield, db);
+            Some(scenario.add_real_card(P0, spell_name, Zone::Hand, db))
+        }
+    };
+    let mut pool = red_mana(15);
+    pool.extend(black_mana(9));
+    pool.extend((0..4).map(|_| ManaUnit::new(ManaType::Green, ObjectId(0), false, vec![])));
     scenario.with_mana_pool(P0, pool);
-    scenario.with_library_top(P0, &["Forest", "Forest", "Forest"]);
     let mut runner = scenario.build();
-    if let Some(hushbringer) = borrowed_hushbringer {
-        // CR 117.3d: stage P2's priority after the preceding players pass; P2
-        // casts Turn Against ("Gain control of target creature until end of
-        // turn.") at instant speed through the public action path, then
-        // priority returns to P0.
-        {
-            let state = runner.state_mut();
-            state.priority_player = P2;
-            state.waiting_for = WaitingFor::Priority { player: P2 };
-        }
-        runner
-            .cast(p2_turn_against)
-            .target_object(hushbringer)
-            .resolve();
-        {
-            let state = runner.state_mut();
-            state.priority_player = P0;
-            state.waiting_for = WaitingFor::Priority { player: P0 };
-        }
-        assert_eq!(
-            runner.state().objects[&hushbringer].controller,
-            P2,
-            "reach guard: P2 controls P0's Hushbringer through Turn Against"
-        );
-    }
-    if diviner_owner != P0 {
-        runner.cast(turn_against).target_object(diviner).resolve();
-    }
-    assert_eq!(runner.state().objects[&diviner].controller, P0);
 
-    runner.cast(rise).commit();
-    for _ in 0..4 {
-        if !matches!(runner.state().waiting_for, WaitingFor::Priority { .. }) {
-            break;
-        }
-        runner
-            .act(GameAction::PassPriority)
-            .expect("priority passes while Rise of the Dark Realms resolves");
+    if let Some(spell_id) = leaver_spell {
+        let hushbringer = suppressor.expect("P2's control spell needs a Hushbringer");
+        pass_at_most_one_round_until(&mut runner, |waiting| {
+            matches!(waiting, WaitingFor::Priority { player: P2 })
+        });
+        runner.cast(spell_id).target_object(hushbringer).resolve();
+        assert_eq!(runner.state().objects[&hushbringer].controller, P2);
     }
+    if let Some(spell_id) = steal_observer {
+        runner.cast(spell_id).target_object(observer).resolve();
+    }
+    assert_eq!(runner.state().objects[&observer].controller, P0);
+    if let Some(hushbringer) = suppressor {
+        assert_eq!(zone(&runner, hushbringer), Zone::Battlefield);
+    }
+
+    if let Some(earlier) = earlier_spell {
+        match spell {
+            EntrySpell::Rise => {
+                runner.cast(earlier).target_object(bears).commit();
+                // The fluent resolve loop would also resolve the observer
+                // trigger; stop as soon as Reanimate itself resolves.
+                for _ in 0..3 {
+                    runner
+                        .act(GameAction::PassPriority)
+                        .expect("resolve only Reanimate");
+                }
+                assert_eq!(zone(&runner, earlier), Zone::Graveyard);
+            }
+            EntrySpell::Tooth => select_tooth_entrants(&mut runner, earlier, vec![bears]),
+        }
+        assert_eq!(zone(&runner, bears), Zone::Battlefield);
+        assert!(battlefield_entry(&runner, bears, origin)
+            .co_entered
+            .is_empty());
+        assert_observer_triggers(&runner, observer, triggers_before);
+    }
+
+    match (spell, timing) {
+        (EntrySpell::Rise, EntryTiming::Together(_)) => {
+            runner.cast(entry_spell).commit();
+            pass_at_most_one_round_until(&mut runner, |waiting| {
+                matches!(waiting, WaitingFor::ReplacementChoice { player: P0, .. })
+            });
+        }
+        (EntrySpell::Rise, EntryTiming::Separately) => {
+            runner.cast(entry_spell).target_object(metamorph).commit();
+            pass_at_most_one_round_until(&mut runner, |waiting| {
+                matches!(waiting, WaitingFor::ReplacementChoice { player: P0, .. })
+            });
+        }
+        (EntrySpell::Tooth, EntryTiming::Together(order)) => {
+            let cards = match order {
+                EntryOrder::BearsFirst => vec![bears, metamorph],
+                EntryOrder::MetamorphFirst => vec![metamorph, bears],
+            };
+            select_tooth_entrants(&mut runner, entry_spell, cards);
+        }
+        (EntrySpell::Tooth, EntryTiming::Separately) => {
+            select_tooth_entrants(&mut runner, entry_spell, vec![metamorph]);
+        }
+    }
+    let bears_zone = match timing {
+        EntryTiming::Together(_) => origin,
+        EntryTiming::Separately => Zone::Battlefield,
+    };
+    assert_eq!(zone(&runner, bears), bears_zone);
+    assert_eq!(zone(&runner, metamorph), origin);
+    assert_observer_triggers(&runner, observer, triggers_before);
     assert!(
         matches!(
             runner.state().waiting_for,
             WaitingFor::ReplacementChoice { player: P0, .. }
         ),
-        "reach guard: the Metamorph's copy replacement pauses the move: {:?}",
-        runner.state().waiting_for
+        "{spell:?} / {timing:?}: the as-enters replacement must pause"
     );
-    assert_eq!(zone(&runner, metamorph), Zone::Graveyard);
-    if zone(&runner, bears) != Zone::Battlefield {
-        return None;
+    let open_donor_choice = |runner: &mut GameRunner| {
+        runner
+            .act(GameAction::ChooseReplacement { index: 0 })
+            .expect("apply the optional copy");
+    };
+    let assert_cohort_parked = |runner: &GameRunner| {
+        for id in [bears, metamorph] {
+            assert_eq!(
+                zone(runner, id),
+                origin,
+                "no entrant moves before the copy is chosen"
+            );
+            assert!(!runner.state().battlefield.contains(&id));
+        }
+    };
+    // Test both interruption boundaries: the optional applicability prompt
+    // in one order and the actual donor prompt in the other.
+    if matches!(timing, EntryTiming::Together(_)) {
+        assert_cohort_parked(&runner);
+    }
+    let already_asked_for_donor =
+        matches!(timing, EntryTiming::Together(EntryOrder::MetamorphFirst));
+    if already_asked_for_donor {
+        open_donor_choice(&mut runner);
+        assert_cohort_parked(&runner);
+        let choices = metamorph_copy_choices(&runner, metamorph);
+        assert!(choices.contains(&donor));
+        assert!(!choices.contains(&bears));
+        if let Some(hushbringer) = suppressor {
+            assert!(choices.contains(&hushbringer));
+        }
+        if observer_owner == P2 {
+            assert!(choices.contains(&observer));
+        }
+    }
+
+    // CR 800.4a: P2's own objects leave; effects giving P2 control end;
+    // a reanimated Hushbringer still under P2's control really goes to exile.
+    runner
+        .act(GameAction::Concede { player_id: P2 })
+        .expect("P2 concedes during P0's choice");
+    assert!(runner.state().eliminated_players.contains(&P2));
+    let assert_departure = |id, departure| {
+        assert_eq!(zone(&runner, id), Zone::Exile);
+        assert!(runner.state().zone_changes_this_turn.iter().any(|record| {
+            record.object_id == id
+                && record.from_zone == Some(Zone::Battlefield)
+                && record.to_zone == Zone::Exile
+                && record.departure == departure
+        }));
+    };
+    if observer_owner == P2 {
+        assert_departure(observer, ZoneDeparture::LeftGame);
+    } else {
+        assert_eq!(zone(&runner, observer), Zone::Battlefield);
+    }
+    match suppressor_kind {
+        EntrySuppressor::None => {}
+        EntrySuppressor::OwnedByLeaver => {
+            assert_departure(suppressor.unwrap(), ZoneDeparture::LeftGame);
+        }
+        EntrySuppressor::BorrowedByLeaver => {
+            let hushbringer = &runner.state().objects[&suppressor.unwrap()];
+            assert_eq!(
+                (hushbringer.zone, hushbringer.controller),
+                (Zone::Battlefield, P0)
+            );
+        }
+        EntrySuppressor::ReanimatedByLeaver => {
+            let hushbringer = suppressor.unwrap();
+            assert_departure(hushbringer, ZoneDeparture::Moved);
+            assert_eq!(runner.state().objects[&hushbringer].owner, P0);
+        }
+    }
+    if !already_asked_for_donor {
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::ReplacementChoice { player: P0, .. }
+        ));
+        open_donor_choice(&mut runner);
+    }
+    let choices = metamorph_copy_choices(&runner, metamorph);
+    assert!(
+        choices.contains(&donor),
+        "the pre-existing {donor_name} is eligible"
+    );
+    if observer_owner == P2 {
+        assert!(
+            !choices.contains(&observer),
+            "the departed observer cannot be copied"
+        );
+    }
+    if let Some(hushbringer) = suppressor {
+        assert_eq!(
+            choices.contains(&hushbringer),
+            matches!(suppressor_kind, EntrySuppressor::BorrowedByLeaver),
+        );
+    }
+    match timing {
+        EntryTiming::Together(_) => {
+            assert_cohort_parked(&runner);
+            assert!(
+                !choices.contains(&bears),
+                "a co-entrant is not a copy choice"
+            );
+        }
+        EntryTiming::Separately => {
+            assert!(
+                choices.contains(&bears),
+                "the separately entered Bears is eligible"
+            );
+        }
     }
 
     runner
-        .act(GameAction::Concede { player_id: P2 })
-        .expect("P2 concedes");
-    if diviner_owner == P2 {
-        assert_eq!(zone(&runner, diviner), Zone::Exile);
-    } else {
-        assert_eq!(zone(&runner, diviner), Zone::Battlefield);
-    }
-
-    for _ in 0..6 {
-        match runner.state().waiting_for.clone() {
-            WaitingFor::ReplacementChoice { .. } => {
-                runner
-                    .act(GameAction::ChooseReplacement { index: 0 })
-                    .expect("P0 has the Metamorph enter as a copy");
-            }
-            WaitingFor::CopyTargetChoice { valid_targets, .. } => {
-                runner
-                    .act(GameAction::ChooseTarget {
-                        target: Some(engine::types::ability::TargetRef::Object(valid_targets[0])),
-                    })
-                    .expect("P0 copies the Bears");
-            }
-            _ => break,
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(donor)),
+        })
+        .expect("choose the pre-existing donor");
+    assert_eq!(zone(&runner, bears), Zone::Battlefield);
+    let copy = &runner.state().objects[&metamorph];
+    assert_eq!((copy.zone, copy.controller), (Zone::Battlefield, P0));
+    assert_eq!(copy.name, donor_name);
+    let types = &copy.card_types.core_types;
+    assert!(types.contains(&CoreType::Artifact));
+    match (spell, timing) {
+        (EntrySpell::Rise, EntryTiming::Together(_)) => {
+            assert_eq!(types.len(), 2);
+            assert!(types.contains(&CoreType::Creature));
+            assert_eq!((copy.power, copy.toughness), (Some(2), Some(2)));
+        }
+        (EntrySpell::Rise, EntryTiming::Separately) | (EntrySpell::Tooth, _) => {
+            assert_eq!(types.as_slice(), [CoreType::Artifact]);
         }
     }
-    assert_eq!(zone(&runner, metamorph), Zone::Battlefield);
-    let queued = runner
-        .state()
-        .pending_trigger_order
-        .iter()
-        .flat_map(|order| order.groups.iter())
-        .flat_map(|group| group.triggers.iter())
-        .chain(runner.state().deferred_triggers.iter())
-        .filter(|context| context.pending.source_id == diviner)
-        .count();
-    let announcing = runner
-        .state()
-        .pending_trigger
-        .iter()
-        .filter(|pending| pending.source_id == diviner)
-        .count();
-    // An ability being announced is already a stack entry; count it once.
-    Some(queued + triggers_from(&runner, diviner).max(announcing))
+    let bear_entry = battlefield_entry(&runner, bears, origin);
+    let copy_entry = battlefield_entry(&runner, metamorph, origin);
+    match timing {
+        EntryTiming::Together(_) => {
+            assert_eq!(bear_entry.co_entered, [metamorph]);
+            assert_eq!(copy_entry.co_entered, [bears]);
+        }
+        EntryTiming::Separately => {
+            assert!(bear_entry.co_entered.is_empty());
+            assert!(copy_entry.co_entered.is_empty());
+        }
+    }
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player: P0 }
+    ));
+    assert_observer_triggers(&runner, observer, triggers_after);
+}
+
+fn assert_simultaneous_entry(
+    spell: EntrySpell,
+    observer_owner: PlayerId,
+    suppressor: EntrySuppressor,
+    expected_triggers: usize,
+) {
+    for order in [EntryOrder::BearsFirst, EntryOrder::MetamorphFirst] {
+        assert_entry_across_concession(
+            spell,
+            EntryTiming::Together(order),
+            observer_owner,
+            suppressor,
+            0,
+            expected_triggers,
+        );
+    }
 }
 
 /// CR 603.6c + CR 603.10: a "from anywhere" ability is read in the game after
@@ -2340,251 +2616,281 @@ fn an_earlier_checks_trigger_leaves_with_its_controller_who_loses_in_the_next_ch
     assert_eq!(queued + triggers_from(&runner, memento), 0);
 }
 
-/// Welcoming Vampire ("Whenever one or more other creatures you control with
-/// power 2 or less enter, draw a card. This ability triggers only once each
-/// turn.") and Sol Ring on P0's side; with `suppressor`, Hushbringer
-/// ("Creatures entering or dying don't cause abilities to trigger.") is P2's.
-/// P0 casts Tooth and Nail for its hand mode ("Put up to two creature cards
-/// from your hand onto the battlefield."), choosing Grizzly Bears and then
-/// Phyrexian Metamorph, whose optional copy replacement pauses the move. P2
-/// concedes there, and P0 has the Metamorph enter as a copy of Sol Ring.
-/// Returns how many Vampire triggers wait or are on the stack.
-fn vampire_triggers_after_a_concession_mid_tooth_and_nail(
-    suppressor_owner: Option<PlayerId>,
-    vampire_owner: PlayerId,
-) -> usize {
+/// Hushbringer suppresses an actual earlier hand entry, not the later event.
+#[test]
+fn a_departed_suppressor_still_applies_to_the_hand_entry_completed_before_its_owner_left() {
+    assert_entry_across_concession(
+        EntrySpell::Tooth,
+        EntryTiming::Separately,
+        P0,
+        EntrySuppressor::OwnedByLeaver,
+        0,
+        0,
+    );
+}
+
+#[test]
+fn a_hand_entry_completed_before_a_concession_triggers_the_survivors_observer_once() {
+    assert_entry_across_concession(
+        EntrySpell::Tooth,
+        EntryTiming::Separately,
+        P0,
+        EntrySuppressor::None,
+        1,
+        1,
+    );
+}
+
+#[test]
+fn a_suppressor_exiled_under_the_leavers_control_still_applies_to_the_completed_entry() {
+    assert_entry_across_concession(
+        EntrySpell::Tooth,
+        EntryTiming::Separately,
+        P0,
+        EntrySuppressor::ReanimatedByLeaver,
+        0,
+        0,
+    );
+}
+
+#[test]
+fn a_suppressor_whose_control_reverts_when_its_controller_concedes_keeps_suppressing() {
+    assert_simultaneous_entry(EntrySpell::Rise, P0, EntrySuppressor::BorrowedByLeaver, 0);
+    assert_simultaneous_entry(EntrySpell::Tooth, P0, EntrySuppressor::BorrowedByLeaver, 0);
+}
+
+#[test]
+fn a_stolen_observer_keeps_its_trigger_for_the_hand_entry_completed_before_its_owner_left() {
+    assert_entry_across_concession(
+        EntrySpell::Tooth,
+        EntryTiming::Separately,
+        P2,
+        EntrySuppressor::None,
+        1,
+        1,
+    );
+}
+
+#[test]
+fn a_departed_observer_does_not_trigger_for_an_entry_after_it_left() {
+    assert_simultaneous_entry(EntrySpell::Rise, P2, EntrySuppressor::None, 0);
+    assert_simultaneous_entry(EntrySpell::Tooth, P2, EntrySuppressor::None, 0);
+}
+
+#[test]
+fn a_departed_observer_keeps_its_trigger_for_an_entry_completed_before_it_left() {
+    assert_entry_across_concession(
+        EntrySpell::Rise,
+        EntryTiming::Separately,
+        P2,
+        EntrySuppressor::None,
+        1,
+        1,
+    );
+}
+
+#[test]
+fn a_departed_suppressor_still_applies_to_the_entry_completed_before_its_owner_left() {
+    assert_entry_across_concession(
+        EntrySpell::Rise,
+        EntryTiming::Separately,
+        P2,
+        EntrySuppressor::OwnedByLeaver,
+        0,
+        0,
+    );
+}
+
+/// A suppressor present at announcement but gone before simultaneous entry
+/// cannot suppress it. Same observer, copy donor, and entry population above.
+#[test]
+fn a_departed_suppressor_does_not_apply_to_simultaneous_entries_after_concession() {
+    assert_simultaneous_entry(EntrySpell::Rise, P0, EntrySuppressor::OwnedByLeaver, 1);
+    assert_simultaneous_entry(EntrySpell::Tooth, P0, EntrySuppressor::OwnedByLeaver, 1);
+    assert_simultaneous_entry(
+        EntrySpell::Tooth,
+        P0,
+        EntrySuppressor::ReanimatedByLeaver,
+        1,
+    );
+}
+
+fn rise_to_copied_color_choice(owner: PlayerId) -> (GameRunner, ObjectId, ObjectId) {
     let db = shared_card_db().expect("integration card fixture must load");
     let mut scenario = GameScenario::new_n_player(3, 42);
     scenario.at_phase(Phase::PreCombatMain);
-    let vampire = scenario.add_real_card(vampire_owner, "Welcoming Vampire", Zone::Battlefield, db);
-    scenario.add_real_card(P0, "Sol Ring", Zone::Battlefield, db);
-    // `Some(P2)`: P2 owns and controls the Hushbringer. `Some(P0)`: it is in P0's
-    // graveyard and P2 reanimates it below, so P0 owns it and P2 controls it.
-    let reanimated = suppressor_owner == Some(P0);
-    let suppressor = suppressor_owner.map(|_| {
-        if reanimated {
-            scenario.add_real_card(P0, "Hushbringer", Zone::Graveyard, db)
-        } else {
-            scenario.add_real_card(P2, "Hushbringer", Zone::Battlefield, db)
-        }
-    });
-    let reanimate = reanimated.then(|| {
-        scenario.add_real_card(P0, "Leyline of Anticipation", Zone::Battlefield, db);
-        scenario.with_mana_pool(P2, black_mana(3));
-        scenario.add_real_card(P2, "Reanimate", Zone::Hand, db)
-    });
-    let bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Hand, db);
-    let metamorph = scenario.add_real_card(P0, "Phyrexian Metamorph", Zone::Hand, db);
-    let tooth_and_nail = scenario.add_real_card(P0, "Tooth and Nail", Zone::Hand, db);
-    let turn_against = scenario.add_real_card(P0, "Turn Against", Zone::Hand, db);
-    let mut pool = red_mana(8);
-    pool.extend((0..8).map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![])));
-    pool.extend((0..4).map(|_| ManaUnit::new(ManaType::Green, ObjectId(0), false, vec![])));
-    scenario.with_mana_pool(P0, pool);
+    let painter = scenario.add_real_card(P0, "Painter's Servant", Zone::Hand, db);
+    let bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Graveyard, db);
+    let metamorph = scenario.add_real_card(owner, "Phyrexian Metamorph", Zone::Graveyard, db);
+    let rise = scenario.add_real_card(P0, "Rise of the Dark Realms", Zone::Hand, db);
+    scenario.with_mana_pool(P0, black_mana(11));
     let mut runner = scenario.build();
-    if let (Some(hushbringer), Some(reanimate)) = (suppressor, reanimate) {
-        // CR 117.1a: it is P2's turn and main phase, so P2 casts the sorcery
-        // Reanimate through the public path; P0 then casts with Leyline's flash.
-        {
-            let state = runner.state_mut();
-            state.active_player = P2;
-            state.priority_player = P2;
-            state.waiting_for = WaitingFor::Priority { player: P2 };
+    runner.cast(painter).choose_option("White").resolve();
+    assert_eq!(zone(&runner, painter), Zone::Battlefield);
+    runner.cast(rise).commit();
+    pass_at_most_one_round_until(&mut runner, |waiting| {
+        matches!(waiting, WaitingFor::ReplacementChoice { player: P0, .. })
+    });
+    runner
+        .act(GameAction::ChooseReplacement { index: 0 })
+        .expect("accept the copy replacement");
+    assert!(metamorph_copy_choices(&runner, metamorph).contains(&painter));
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(painter)),
+        })
+        .expect("choose Painter's Servant as the donor");
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::NamedChoice {
+            player: P0,
+            choice_type: ChoiceType::Color,
+            ..
         }
-        runner.cast(reanimate).target_object(hushbringer).resolve();
-        {
-            let state = runner.state_mut();
-            state.priority_player = P0;
-            state.waiting_for = WaitingFor::Priority { player: P0 };
+    ));
+    (runner, bears, metamorph)
+}
+
+/// CR 707.5 + CR 614.12a: the copied as-enters replacement is a new
+/// consultation on the same proposed arrival, not a post-entry effect.
+#[test]
+fn a_copied_as_enters_choice_keeps_the_staged_cohort_parked_across_restore() {
+    let (mut runner, bears, metamorph) = rise_to_copied_color_choice(P0);
+
+    let saved = PersistedGameState::capture(runner.state().clone());
+    let wire = serde_json::to_vec(&saved).expect("the coupled approval serializes");
+    let restored = serde_json::from_slice::<PersistedGameState>(&wire)
+        .expect("the coupled approval decodes")
+        .into_game_state()
+        .expect("the coupled approval passes checked restore");
+    runner = GameRunner::from_state(restored);
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::NamedChoice {
+            player: P0,
+            choice_type: ChoiceType::Color,
+            ..
         }
-        let object = &runner.state().objects[&hushbringer];
-        assert_eq!(
-            (object.zone, object.owner, object.controller),
-            (Zone::Battlefield, P0, P2),
-            "reach guard: P2 reanimated P0's Hushbringer and controls it"
-        );
-    }
-    if vampire_owner != P0 {
-        runner.cast(turn_against).target_object(vampire).resolve();
-        assert_eq!(runner.state().objects[&vampire].controller, P0);
-    }
-    runner.cast(tooth_and_nail).modes(&[1]).commit();
-    for _ in 0..8 {
-        if matches!(
-            runner.state().waiting_for,
-            WaitingFor::EffectZoneChoice { .. }
-        ) {
-            break;
-        }
-        runner
-            .act(GameAction::PassPriority)
-            .expect("priority passes while Tooth and Nail resolves");
+    ));
+    for id in [bears, metamorph] {
+        assert_eq!(zone(&runner, id), Zone::Graveyard);
+        assert!(!runner.state().battlefield.contains(&id));
     }
     runner
-        .act(GameAction::SelectCards {
-            cards: vec![bears, metamorph],
+        .act(GameAction::ChooseOption {
+            choice: "Red".to_string(),
         })
-        .expect("P0 puts the Bears and then the Metamorph onto the battlefield");
-    assert!(
-        matches!(
-            runner.state().waiting_for,
-            WaitingFor::ReplacementChoice { player: P0, .. }
-        ),
-        "reach guard: the Metamorph's copy replacement pauses the move: {:?}",
-        runner.state().waiting_for
+        .expect("choose the copy's color, not its donor's color");
+    let copy = &runner.state().objects[&metamorph];
+    assert_eq!(
+        (copy.zone, copy.name.as_str()),
+        (Zone::Battlefield, "Painter's Servant")
     );
-    assert_eq!(zone(&runner, bears), Zone::Battlefield);
-    assert_eq!(zone(&runner, metamorph), Zone::Hand);
+    assert!(copy
+        .chosen_attributes
+        .contains(&ChosenAttribute::Color(ManaColor::Red)));
+    assert_eq!(
+        battlefield_entry(&runner, bears, Zone::Graveyard).co_entered,
+        [metamorph]
+    );
+    assert_eq!(
+        battlefield_entry(&runner, metamorph, Zone::Graveyard).co_entered,
+        [bears]
+    );
+}
 
+/// CR 800.4a: the owner of the entering copy can depart during another
+/// player's inherited choice. The surviving arrival still resolves.
+#[test]
+fn departure_retires_the_copied_as_enters_choice_with_its_entrant() {
+    let (mut runner, bears, metamorph) = rise_to_copied_color_choice(P2);
     runner
         .act(GameAction::Concede { player_id: P2 })
-        .expect("P2 concedes");
-    if reanimated {
-        // CR 800.4a: the permanent P2 still controls is exiled with them.
-        assert_eq!(zone(&runner, suppressor.unwrap()), Zone::Exile);
-        assert_eq!(runner.state().objects[&suppressor.unwrap()].owner, P0);
-    }
-    for _ in 0..6 {
-        match runner.state().waiting_for.clone() {
-            WaitingFor::ReplacementChoice { .. } => {
-                runner
-                    .act(GameAction::ChooseReplacement { index: 0 })
-                    .expect("P0 has the Metamorph enter as a copy");
-            }
-            WaitingFor::CopyTargetChoice { valid_targets, .. } => {
-                let sol_ring = valid_targets
-                    .iter()
-                    .copied()
-                    .find(|id| runner.state().objects[id].name == "Sol Ring")
-                    .expect("Sol Ring is a legal copy choice");
-                runner
-                    .act(GameAction::ChooseTarget {
-                        target: Some(engine::types::ability::TargetRef::Object(sol_ring)),
-                    })
-                    .expect("P0 copies Sol Ring");
-            }
-            _ => break,
-        }
-    }
+        .expect("P2 leaves during P0's copied color choice");
+    assert!(runner.state().eliminated_players.contains(&P2));
+    assert_eq!(zone(&runner, metamorph), Zone::Exile);
+    assert!(!runner.state().liminal_entries.contains_key(&metamorph));
+    assert!(battlefield_entry(&runner, bears, Zone::Graveyard)
+        .co_entered
+        .is_empty());
+}
+
+/// CR 614.12 + CR 613.1f: the copied Painter would be a creature under
+/// Humility and so does not have a replacement ability to choose a color.
+#[test]
+fn a_staged_copy_consults_its_own_replacements_after_ability_removal() {
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let painter = scenario.add_real_card(P0, "Painter's Servant", Zone::Hand, db);
+    let humility = scenario.add_real_card(P0, "Humility", Zone::Hand, db);
+    let ring = scenario.add_real_card(P0, "Sol Ring", Zone::Graveyard, db);
+    let mirror = scenario.add_real_card(P0, "Mirrormade", Zone::Graveyard, db);
+    let vaults = scenario.add_real_card(P0, "Open the Vaults", Zone::Hand, db);
+    scenario.with_mana_pool(
+        P0,
+        (0..12)
+            .map(|_| ManaUnit::new(ManaType::White, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = scenario.build();
+    runner.cast(painter).choose_option("White").resolve();
+    runner.cast(humility).resolve();
+    assert_eq!(zone(&runner, humility), Zone::Battlefield);
+    runner.cast(vaults).commit();
+    pass_at_most_one_round_until(&mut runner, |waiting| {
+        matches!(waiting, WaitingFor::ReplacementChoice { player: P0, .. })
+    });
+    runner
+        .act(GameAction::ChooseReplacement { index: 0 })
+        .expect("accept Mirrormade's copy replacement");
+    assert!(metamorph_copy_choices(&runner, mirror).contains(&painter));
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(painter)),
+        })
+        .expect("copy Painter's Servant without inheriting its color choice under Humility");
+    assert_eq!(zone(&runner, mirror), Zone::Battlefield);
+    assert_eq!(runner.state().objects[&mirror].name, "Painter's Servant");
+    assert!(runner.state().objects[&mirror].chosen_attributes.is_empty());
+    assert_eq!(
+        battlefield_entry(&runner, ring, Zone::Graveyard).co_entered,
+        [mirror]
+    );
+}
+
+/// CR 707.9b + CR 614.12: Root Maze sees the copy's additional artifact type
+/// even though its donor and co-entrant are both ordinary Grizzly Bears.
+#[test]
+fn staged_entry_replacements_see_the_copy_type_exception() {
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario
+        .add_enchantment_from_oracle(P0, "Root Maze", "Artifacts and lands enter tapped.")
+        .with_mana_cost(parse_mtgjson_mana_cost("{G}"));
+    let donor = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
+    let bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Hand, db);
+    let metamorph = scenario.add_real_card(P0, "Phyrexian Metamorph", Zone::Hand, db);
+    let tooth = scenario.add_real_card(P0, "Tooth and Nail", Zone::Hand, db);
+    let mut pool = red_mana(5);
+    pool.extend((0..2).map(|_| ManaUnit::new(ManaType::Green, ObjectId(0), false, vec![])));
+    scenario.with_mana_pool(P0, pool);
+    let mut runner = scenario.build();
+    select_tooth_entrants(&mut runner, tooth, vec![bears, metamorph]);
+    runner
+        .act(GameAction::ChooseReplacement { index: 0 })
+        .expect("accept the copy replacement before Root Maze");
+    assert!(metamorph_copy_choices(&runner, metamorph).contains(&donor));
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(donor)),
+        })
+        .expect("choose the pre-existing Bears");
     assert_eq!(zone(&runner, metamorph), Zone::Battlefield);
-    let queued = runner
-        .state()
-        .pending_trigger_order
-        .iter()
-        .flat_map(|order| order.groups.iter())
-        .flat_map(|group| group.triggers.iter())
-        .chain(runner.state().deferred_triggers.iter())
-        .filter(|context| context.pending.source_id == vampire)
-        .count();
-    let announcing = runner
-        .state()
-        .pending_trigger
-        .iter()
-        .filter(|pending| pending.source_id == vampire)
-        .count();
-    // An ability being announced is already a stack entry; count it once.
-    queued + triggers_from(&runner, vampire).max(announcing)
-}
-
-/// CR 603.6a + CR 603.10 + CR 603.2g: a suppressor that applied when an entry
-/// happened still applies to it after its owner leaves, on the hand-to-
-/// battlefield path too, where the game after the entry is read at final
-/// settlement. The Bears entered under Hushbringer, so Welcoming Vampire does
-/// not trigger for it.
-#[test]
-fn a_departed_suppressor_still_applies_to_the_hand_entry_completed_before_its_owner_left() {
-    assert_eq!(
-        vampire_triggers_after_a_concession_mid_tooth_and_nail(Some(P2), P0),
-        0
-    );
-}
-
-/// CR 603.6a + CR 603.3a: the positive control of the row above, with the same
-/// concession and the same noncreature copy: without Hushbringer the Bears'
-/// entry triggers Welcoming Vampire, once.
-#[test]
-fn a_hand_entry_completed_before_a_concession_triggers_the_survivors_observer_once() {
-    assert_eq!(
-        vampire_triggers_after_a_concession_mid_tooth_and_nail(None, P0),
-        1
-    );
-}
-
-/// CR 800.4a + CR 603.6a + CR 603.10: a suppressor P0 owns that P2 controls
-/// (P2 returned it with Reanimate: "Put target creature card from a graveyard
-/// onto the battlefield under your control.") is exiled when P2 concedes, with
-/// the objects P2 controls, and still suppressed the entry completed before
-/// that: the Bears entered under Hushbringer, so Welcoming Vampire does not
-/// trigger for it. P2 casts Reanimate in their own main phase through the public
-/// path; the row checks ownership, control and the exile.
-#[test]
-fn a_suppressor_exiled_under_the_leavers_control_still_applies_to_the_completed_entry() {
-    assert_eq!(
-        vampire_triggers_after_a_concession_mid_tooth_and_nail(Some(P0), P0),
-        0
-    );
-}
-
-/// CR 800.4a + CR 603.6a + CR 603.10: a suppressor that survives the
-/// concession keeps suppressing. P0 owns Twilight Diviner and Hushbringer; P2
-/// controls the Hushbringer through Turn Against, which ends when P2 concedes
-/// (CR 800.4a: control effects end before anything still controlled is exiled),
-/// so it stays on the battlefield under P0. P0's Rise of the Dark Realms pauses
-/// at the Metamorph's copy choice before anything has entered, and P2 concedes;
-/// the Hushbringer still suppresses the Metamorph's later entry and the Runeclaw
-/// Bear's, which enters after it, so the Diviner does not trigger.
-#[test]
-fn a_suppressor_whose_control_reverts_when_its_controller_concedes_keeps_suppressing() {
-    assert_eq!(
-        diviner_triggers_after_its_owner_leaves_mid_rise(false, RiseSuppressor::BorrowedByLeaver),
-        0
-    );
-}
-
-/// CR 603.6a + CR 603.10 + CR 603.3a: a survivor-controlled observer whose
-/// source leaves with its owner keeps the trigger for the entry completed
-/// before it left, on the hand-to-battlefield path. P0 controls P2's Welcoming
-/// Vampire (Turn Against); the Bears enters, P2 concedes at the Metamorph's
-/// copy choice, and the Vampire triggers for P0 once.
-#[test]
-fn a_stolen_observer_keeps_its_trigger_for_the_hand_entry_completed_before_its_owner_left() {
-    assert_eq!(
-        vampire_triggers_after_a_concession_mid_tooth_and_nail(None, P2),
-        1
-    );
-}
-
-/// CR 603.10a + CR 800.4a: a departed observer cannot trigger for an event that
-/// happens after it left. Nothing had entered when P2 conceded, so the Diviner
-/// does not trigger for the Metamorph's later entry.
-#[test]
-fn a_departed_observer_does_not_trigger_for_an_entry_after_it_left() {
-    assert_eq!(
-        diviner_triggers_after_its_owner_leaves_mid_rise(false, RiseSuppressor::None),
-        0
-    );
-}
-
-/// CR 603.3a: the positive control of the two rows around it. The Bears entered
-/// from the graveyard while P0 controlled the Diviner, before P2 conceded, so
-/// that ability triggered for P0 and is kept, once.
-#[test]
-fn a_departed_observer_keeps_its_trigger_for_an_entry_completed_before_it_left() {
-    assert_eq!(
-        diviner_triggers_after_its_owner_leaves_mid_rise(true, RiseSuppressor::None),
-        1
-    );
-}
-
-/// CR 603.10a + CR 603.2g: a suppressor that applied when an occurrence
-/// happened still applies to it after its owner leaves. The Bears entered under
-/// Hushbringer, so the Diviner's retained trigger does not fire for it.
-#[test]
-fn a_departed_suppressor_still_applies_to_the_entry_completed_before_its_owner_left() {
-    assert_eq!(
-        diviner_triggers_after_its_owner_leaves_mid_rise(true, RiseSuppressor::OwnedByLeaver),
-        0
-    );
+    assert_eq!(zone(&runner, bears), Zone::Battlefield);
+    assert!(runner.state().objects[&metamorph].tapped);
+    assert!(!runner.state().objects[&bears].tapped);
 }
 
 /// CR 704.3 + CR 603.3b + CR 603.10a: a player who loses at the state-based

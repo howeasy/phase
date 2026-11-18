@@ -2470,21 +2470,31 @@ impl ResolutionStack {
         }
     }
 
-    /// CR 730.3 + CR 800.4a: the objects the active batch delivery still holds —
-    /// its paused member and its undelivered tail. For a merged permanent's
-    /// component batch, linked to an announcing owner or not, the absorbed
-    /// components among them are in no zone list until delivered, yet they are
-    /// objects their owner owns.
+    /// CR 730.3 + CR 800.4a: an absorbed component still held by an active
+    /// mover can be in no zone list. For a staged mover the full cohort is
+    /// authoritative: the compatibility request suffix omits approved cards.
     pub(crate) fn active_batch_held_objects(&self) -> Vec<ObjectId> {
-        let Some(ResolutionFrame::BatchDelivery(batch)) = self.last() else {
-            return Vec::new();
-        };
-        batch
-            .paused_current
-            .iter()
-            .map(|paused| paused.member.object_id)
-            .chain(batch.remaining.iter().copied())
-            .chain(batch.requests.iter().map(|request| request.object_id))
+        let legacy = self.active_batch_delivery().filter(|batch| batch.staged.is_none());
+        let staged = self.bounded_staged_owner_slot().and_then(|slot| {
+            if let ResolutionFrame::BatchDelivery(batch) = self.frames.get(slot)? {
+                batch.staged.as_ref()
+            } else {
+                None
+            }
+        });
+        legacy
+            .into_iter()
+            .flat_map(|batch| {
+                batch
+                    .paused_current
+                    .iter()
+                    .map(|paused| paused.member.object_id)
+                    .chain(batch.remaining.iter().copied())
+                    .chain(batch.requests.iter().map(|request| request.object_id))
+            })
+            .chain(staged.into_iter().flat_map(|staged| {
+                staged.members.iter().map(|member| member.identity.object_id)
+            }))
             .collect()
     }
 

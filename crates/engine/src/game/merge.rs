@@ -492,11 +492,6 @@ pub fn split_merged_permanent_on_leave(
     // (it lands in `default_dest == dest` via `move_to_zone`).
     let card_route = state.merged_card_component_route;
 
-    // CR 730.3 + CR 400.7: before the surviving object changes zone, drop the
-    // merge's layer-1 copy effect and flush layers so it leaves as its own card.
-    remove_merge_layer_effect(state, merged_id);
-    crate::game::layers::flush_layers(state);
-
     for component_id in components {
         // The surviving object itself rides the normal `move_to_zone` flow; only
         // the absorbed (non-survivor) components need explicit routing here.
@@ -520,14 +515,7 @@ pub fn split_merged_permanent_on_leave(
             Some(route) => route.default_dest,
             None => dest,
         };
-        put_component_into_zone(state, component_id, component_dest, events);
-        // CR 730.3c: record which surviving object this component split from, so an
-        // effect that later finds "the object the merged permanent became" (a
-        // flicker/blink return) brings this component back too, not just the
-        // survivor. See `expand_returned_merge_components`.
-        if let Some(obj) = state.objects.get_mut(&component_id) {
-            obj.split_from_merge_survivor = Some(survivor_successor);
-        }
+        put_component_into_zone(state, component_id, component_dest, survivor_successor, events);
     }
 
     // The surviving object's merge identity is cleared by its own
@@ -597,71 +585,84 @@ pub(crate) fn move_merged_permanent_for_parent(
     parent: Option<crate::types::game_state::PendingComponentDeliveryParent>,
     events: &mut Vec<GameEvent>,
 ) -> BatchMoveResult {
-    let Some(survivor) = state.objects.get(&merged_id) else {
-        return BatchMoveResult::Done;
+    let live_merge = if dest == Zone::Library
+        && library_shuffle == LibraryShuffleMode::PerObject
+        && matches!(
+            library_placement,
+            Some(LibraryPosition::Top | LibraryPosition::Bottom)
+        )
+        && parent
+            .as_ref()
+            .is_none_or(|link| link.inherited_arrangements.is_empty())
+    {
+        state.objects.get(&merged_id).map(ObjectIncarnationRef::from_object)
+    } else {
+        None
     };
-    if survivor.merged_components.is_empty() {
+    let requests = merged_departure_requests(
+        state,
+        merged_id,
+        dest,
+        library_placement,
+        library_shuffle,
+        applied,
+        performed_by,
+    );
+    if requests.is_empty() {
         return BatchMoveResult::Done;
     }
-    let components = survivor.merged_components.clone();
-    let survivor_successor = leave_successor(survivor);
-
-    // CR 730.3 + CR 400.7: restore each physical card's own characteristics
-    // before proposing its destination. Clearing this list also prevents the
-    // survivor's ordinary delivery at the tail of this batch from recursively
-    // entering the raw split seam in `zones::move_to_zone`.
-    remove_merge_layer_effect(state, merged_id);
-    crate::game::layers::flush_layers(state);
-    if let Some(survivor) = state.objects.get_mut(&merged_id) {
-        survivor.merged_components.clear();
-        survivor.merge_kind = None;
+    if live_merge.is_none() {
+        prepare_legacy_component_delivery(state, merged_id);
     }
+    zone_pipeline::move_component_batch_then(state, requests, parent, live_merge, events)
+}
 
-    let requests = components
-        .into_iter()
-        .map(|component_id| {
-            if component_id != merged_id {
-                // This live marker distinguishes the absorbed component's
-                // pipeline delivery from an ordinary Battlefield departure.
-                // `put_component_into_zone` restores it after CR 400.7 cleanup.
-                state
-                    .objects
-                    .get_mut(&component_id)
-                    .expect("merged component exists")
-                    .split_from_merge_survivor = Some(survivor_successor);
-            }
-            // CR 730.3: every component inherits the final approved destination
-            // and position; its own replacement consult may redirect it again.
-            let placement = match (dest, library_placement) {
-                (Zone::Library, Some(position)) => Some(position.clone()),
-                _ => None,
-            };
+/// CR 730.3d: derive the component proposals, without changing what is
+/// visible on the battlefield or detaching any part of the permanent.
+pub(crate) fn merged_departure_requests(
+    state: &GameState,
+    merged_id: ObjectId,
+    dest: Zone,
+    library_placement: Option<&LibraryPosition>,
+    library_shuffle: LibraryShuffleMode,
+    applied: &HashSet<AppliedReplacementKey>,
+    performed_by: Option<crate::types::player::PlayerId>,
+) -> Vec<ZoneMoveRequest> {
+    let Some(survivor) = state.objects.get(&merged_id) else {
+        return Vec::new();
+    };
+    survivor
+        .merged_components
+        .iter()
+        .map(|&component_id| {
+            let placement = (dest == Zone::Library)
+                .then(|| library_placement.cloned())
+                .flatten();
             ZoneMoveRequest::merged_component(component_id, dest, placement, library_shuffle)
                 .with_replacement_applied(applied.clone())
-                // CR 608.2c + CR 730.3: every component is moved by the
-                // player who performed the merged permanent's move, so each card
-                // that reaches exile records that player as its exiler. No
-                // ownership input is carried, as before: a component goes to its
-                // own owner's zone.
                 .actors(zone_pipeline::MoveActors {
                     performed_by,
                     ownership_actor: None,
                 })
         })
-        .collect();
-
-    zone_pipeline::move_component_batch_then(state, requests, None, parent, events)
+        .collect()
 }
 
-/// CR 730.2d + CR 400.7 + CR 111.7: restore the survivor's intrinsic token-ness
-/// after the leave-event snapshot captures the merged permanent's topmost-derived
-/// token-ness, but before the object lands outside the battlefield. This lets
-/// "creature token dies" filters see the object as it existed immediately before
-/// leaving while still letting the restored token host cease to exist.
-pub(crate) fn restore_pre_merge_tokenness_for_leave(state: &mut GameState, merged_id: ObjectId) {
-    if let Some(survivor) = state.objects.get_mut(&merged_id) {
-        if let Some(intrinsic) = survivor.pre_merge_is_token.take() {
-            survivor.is_token = intrinsic;
+/// Legacy, non-ordinary placement carriers retain their existing delivery
+/// path. Ordinary Top/Bottom delivery never calls this before approval.
+fn prepare_legacy_component_delivery(state: &mut GameState, merged_id: ObjectId) {
+    let successor = leave_successor(&state.objects[&merged_id]);
+    remove_merge_layer_effect(state, merged_id);
+    crate::game::layers::flush_layers(state);
+    let survivor = state.objects.get_mut(&merged_id).expect("live merged permanent");
+    survivor.merge_kind = None;
+    for id in std::mem::take(&mut survivor.merged_components) {
+        if id != merged_id {
+            state
+                .objects
+                .get_mut(&id)
+                .expect("live merged component")
+                .split_from_merge_survivor = Some(successor);
         }
     }
 }
@@ -921,6 +922,7 @@ pub(crate) fn put_component_into_zone(
     state: &mut GameState,
     component_id: ObjectId,
     dest: Zone,
+    survivor_successor: ObjectIncarnationRef,
     events: &mut Vec<GameEvent>,
 ) {
     // CR 603.10a: snapshot the component's characteristics BEFORE the CR 400.7
@@ -935,21 +937,10 @@ pub(crate) fn put_component_into_zone(
     else {
         return;
     };
-    let split_from_merge_survivor = state
-        .objects
-        .get(&component_id)
-        .and_then(|obj| obj.split_from_merge_survivor);
-
     crate::game::zones::route_component(state, component_id, dest);
 
-    // CR 730.3c: `route_component` performs CR 400.7 cleanup and therefore
-    // clears the live marker used to select this special delivery. Restore the
-    // continuity link only after the component has actually reached its new
-    // zone, so a paused replacement cannot expose it as already split.
-    if let Some(survivor_id) = split_from_merge_survivor {
-        if let Some(obj) = state.objects.get_mut(&component_id) {
-            obj.split_from_merge_survivor = Some(survivor_id);
-        }
+    if let Some(obj) = state.objects.get_mut(&component_id) {
+        obj.split_from_merge_survivor = Some(survivor_successor);
     }
 
     crate::game::restrictions::record_zone_change(state, &mut record);

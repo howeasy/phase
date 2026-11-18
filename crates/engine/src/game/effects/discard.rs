@@ -64,6 +64,7 @@ pub(crate) fn complete_discard_to_graveyard(
     // their consult. A plain discard previously moved raw and never saw them.
     let proposed = ProposedEvent::ZoneChange {
         library_placement: None,
+        merged_departure: None,
         object_id,
         from: Zone::Hand,
         to: Zone::Graveyard,

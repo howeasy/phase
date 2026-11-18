@@ -317,8 +317,11 @@ pub(crate) fn finish_meld_delivery(
                 *attack_target,
                 entry.replacement_applied.clone(),
             )),
-            LiminalEntryKind::Token => None,
-            LiminalEntryKind::TransformedEntry => None,
+            LiminalEntryKind::Token
+            | LiminalEntryKind::TransformedEntry
+            | LiminalEntryKind::CopiedCardEntry {
+                original_replacement_count: _,
+            } => None,
         })
         .unwrap_or((context, attack_target, Default::default()));
     state.liminal_entries.remove(&context.source_id);

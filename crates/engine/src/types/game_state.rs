@@ -8373,6 +8373,17 @@ impl PendingBatchDeliveries {
         if staged.population_devour_snapshot.is_some() && !self.is_change_zone_population() {
             return Err("only a ChangeZone population owns a Devour snapshot".to_string());
         }
+        if staged.library_order == StagedLibraryOrder::AfterPhysicalApproval
+            && (self.component_delivery_parent.is_some()
+                || !matches!(
+                    self.library_placement,
+                    Some(LibraryPosition::Top | LibraryPosition::Bottom)
+                )
+                || matches!(staged.stage, BatchDeliveryStage::Approving)
+                    && !staged.arrangements.is_empty())
+        {
+            return Err("physical library approval requires an unseeded positional owner".into());
+        }
         let members = &staged.members;
         if members.is_empty() {
             return Err("staged batch delivery has no members".to_string());
@@ -8382,6 +8393,22 @@ impl PendingBatchDeliveries {
         }
         if staged.arrangement_cursor > staged.arrangements.len() {
             return Err("staged arrangement cursor is past its groups".to_string());
+        }
+        if staged.library_order == StagedLibraryOrder::AfterPhysicalApproval {
+            let announced = self.logical_zone_change_group.announced_members();
+            let Some((logical, components)) = members.split_at_checked(announced.len()) else {
+                return Err("physical library batch lost part of its logical announcement".into());
+            };
+            if announced.len() < 2
+                || !logical.iter().map(|member| member.identity).eq(announced.iter().copied())
+                || components.iter().any(|member| {
+                    member
+                        .merged_departure
+                        .is_none_or(|survivor| !announced.contains(&survivor))
+                })
+            {
+                return Err("physical library batch does not preserve its logical announcement".into());
+            }
         }
 
         let mut object_ids = HashSet::new();
@@ -8394,6 +8421,16 @@ impl PendingBatchDeliveries {
             }
             if member.request.object_id != member.identity.object_id {
                 return Err("staged member request names another object".to_string());
+            }
+            if let Some(survivor) = member.merged_departure {
+                if member.request.cause != PendingBatchZoneChangeCause::MergedComponentRouting
+                    || member.expected_origin != Some(Zone::Battlefield)
+                    || !members[..=index].iter().any(|host| {
+                        host.identity == survivor && host.merged_departure == Some(survivor)
+                    })
+                {
+                    return Err("a physical component must follow its exact merged survivor".into());
+                }
             }
             Self::validate_staged_member(member)?;
         }
@@ -8647,12 +8684,17 @@ impl PendingBatchDeliveries {
     }
 
     fn validate_staged_member(member: &StagedBatchMember) -> Result<(), String> {
-        let approved_object = |event: &ProposedEvent| match event {
-            ProposedEvent::ZoneChange { object_id, .. } => *object_id == member.identity.object_id,
-            ProposedEvent::Destroy { object_id, .. } => *object_id == member.identity.object_id,
-            _ => false,
+        let approved_object = |event: &ProposedEvent| {
+            let (ProposedEvent::ZoneChange { object_id, .. }
+            | ProposedEvent::Destroy { object_id, .. }) = event
+            else {
+                return false;
+            };
+            *object_id == member.identity.object_id
+                && event.merged_departure() == member.merged_departure
         };
         if let Some(drains) = &member.approved_post_replacement {
+            let physical_consult = member.merged_departure.is_some();
             let approved = match member.state {
                 StagedBatchMemberState::Approved => true,
                 StagedBatchMemberState::OuterConsulting => matches!(
@@ -8666,16 +8708,17 @@ impl PendingBatchDeliveries {
                         member.pending_outcome,
                         Some(StagedMemberOutcome::Approved(_))
                     ) || (member.pending_outcome.is_none()
-                        && matches!(
-                            member.operation,
-                            StagedMemberOperation::Destroy(StagedDestroyOperation {
-                                outer: StagedDestroyOuterApproval::Approved,
-                                ..
-                            })
-                        ))
+                        && (physical_consult
+                            || matches!(
+                                member.operation,
+                                StagedMemberOperation::Destroy(StagedDestroyOperation {
+                                    outer: StagedDestroyOuterApproval::Approved,
+                                    ..
+                                })
+                            )))
                 }
-                StagedBatchMemberState::Unconsulted
-                | StagedBatchMemberState::PreventedWithChild
+                StagedBatchMemberState::Unconsulted => physical_consult,
+                StagedBatchMemberState::PreventedWithChild
                 | StagedBatchMemberState::Terminal
                 | StagedBatchMemberState::Abandoned => false,
             };
@@ -9269,7 +9312,12 @@ pub struct PendingBatchZoneMoveRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StagedBatchDelivery {
     pub stage: BatchDeliveryStage,
-    /// Original membership in announcement order; fixed length after entry.
+    /// CR 730.3a + CR 401.4: whether the staged owner also retains the
+    /// physical cohort of a simultaneous owner-library instruction.
+    #[serde(default, skip_serializing_if = "StagedLibraryOrder::is_retained")]
+    pub library_order: StagedLibraryOrder,
+    /// Logical announcement order followed by absorbed component members
+    /// (added after the original departures are approved, before delivery).
     pub members: Vec<StagedBatchMember>,
     /// Next member to consult for the first time (`Approving`) or to deliver
     /// (`Delivering`). The approval sweep walks the members in announcement
@@ -9293,6 +9341,21 @@ pub struct StagedBatchDelivery {
         serialize_with = "crate::types::deterministic_serde::option_hash_set"
     )]
     pub population_devour_snapshot: Option<HashSet<ObjectId>>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StagedLibraryOrder {
+    /// Keep the producer's submitted or derived ordering contract.
+    #[default]
+    Retained,
+    /// Make one owner order over final physical approvals, not logical moves.
+    AfterPhysicalApproval,
+}
+
+impl StagedLibraryOrder {
+    fn is_retained(&self) -> bool {
+        *self == Self::Retained
+    }
 }
 
 /// The three distinct stages of one admitted batch. Consultation and
@@ -9343,6 +9406,10 @@ pub struct StagedBatchMember {
     pub announcement_index: u32,
     pub request: PendingBatchZoneMoveRequest,
     pub identity: ObjectIncarnationRef,
+    /// The unchanged battlefield permanent this physical placement will split
+    /// at delivery. The survivor also carries its own old incarnation here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged_departure: Option<ObjectIncarnationRef>,
     /// CR 400.7: the origin zone the producer snapshotted for this
     /// member. A member that is no longer there must not be consulted for a
     /// replacement, exactly as the ordinary path refuses it before proposing.
@@ -26998,6 +27065,10 @@ pub enum LiminalEntryKind {
     /// `replacement::replace_event` / `continue_replacement`; never present
     /// at delivery.
     TransformedEntry,
+    /// CR 614.12 + CR 707.5: a card whose donor was selected during approval.
+    /// The copy's definitions are distinct from the original card's already
+    /// consulted definitions, even when both occupy the same printed slot.
+    CopiedCardEntry { original_replacement_count: usize },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -63444,6 +63515,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
     fn abandoned_destroy_member_with_outer_approval_validates() {
         let member = StagedBatchMember {
             announcement_index: 0,
+            merged_departure: None,
             expected_origin: None,
             request: PendingBatchZoneMoveRequest {
                 object_id: ObjectId(1),
@@ -63504,6 +63576,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
         );
         StagedBatchMember {
             announcement_index: 0,
+            merged_departure: None,
             expected_origin: None,
             request: PendingBatchZoneMoveRequest {
                 object_id,
@@ -63729,6 +63802,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             deferred_events: Vec::new(),
             staged: Some(StagedBatchDelivery {
                 stage: BatchDeliveryStage::Delivering,
+                library_order: StagedLibraryOrder::Retained,
                 members,
                 cursor,
                 arrangements: Vec::new(),

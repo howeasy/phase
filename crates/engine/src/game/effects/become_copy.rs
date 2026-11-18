@@ -404,6 +404,20 @@ fn fold_admitted_copy_exceptions_into_values(
     true
 }
 
+/// CR 707.9b: Type additions are part of the copiable values. Staged entry
+/// exposes them to replacement consultation, rather than only at delivery.
+pub(crate) fn fold_staged_entry_copy_types(copy: &mut crate::types::proposed_event::CopyTokenSpec) {
+    for modification in copy.additional_modifications.drain(..) {
+        let ContinuousModification::AddType { core_type } = modification else {
+            unreachable!("staged copy consultation admits only copy-type additions");
+        };
+        FoldableCopyException::AddType {
+            core_type: &core_type,
+        }
+        .apply(&mut copy.values, None, &[]);
+    }
+}
+
 /// One compiler-audited classification of every copy exception modification.
 ///
 /// The public `ContinuousModification` enum also serves effects that cannot

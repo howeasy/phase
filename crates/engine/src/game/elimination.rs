@@ -1434,7 +1434,9 @@ fn exile_owned_objects_on_player_left_game(
             state
                 .objects
                 .get(id)
-                .is_some_and(|obj| obj.zone == Zone::Battlefield)
+                .is_some_and(|obj| {
+                    obj.zone == Zone::Battlefield && obj.split_from_merge_survivor.is_some()
+                })
                 && !state.battlefield.contains(id)
         })
         .collect();
@@ -1603,6 +1605,18 @@ fn move_object_for_player_left_game(
         .get(&object_id)
         .map(ObjectIncarnationRef::from_object);
     if let Some(identity) = identity {
+        // CR 730.3 + CR 800.4a: the whole permanent leaves, including
+        // components held for a still-pending physical placement. Retire
+        // those plans before the rule procedure, which owns this exile.
+        let absorbed: Vec<_> = state.objects[&object_id]
+            .merged_components
+            .iter()
+            .filter(|&&id| id != object_id)
+            .filter_map(|id| state.objects.get(id).map(ObjectIncarnationRef::from_object))
+            .collect();
+        for component in absorbed {
+            abandon_pending_zone_change_member_for_player_left(state, component, leaving_player);
+        }
         abandon_pending_zone_change_member_for_player_left(state, identity, leaving_player);
     }
     let req = crate::game::zone_pipeline::ZoneMoveRequest::player_left_game(object_id, Zone::Exile);
@@ -1618,6 +1632,9 @@ fn abandon_pending_zone_change_member_for_player_left(
     identity: ObjectIncarnationRef,
     leaving_player: PlayerId,
 ) {
+    // CR 800.4a: pruning can remove the last holder of a pre-entry prompt.
+    // Retire its projection here before discarding that member or its pause.
+    super::replacement::retire_card_entry_projection(state, identity.object_id);
     let mut canceled_pauses = Vec::new();
     // CR 730.3: under a merged permanent's component child this visits the
     // child and the batch or ChangeZone owner that announced the departure.
@@ -6532,6 +6549,7 @@ mod r4b_staged_elimination_tests {
         }
         StagedBatchMember {
             announcement_index: index,
+            merged_departure: None,
             expected_origin: None,
             request: PendingBatchZoneMoveRequest {
                 object_id: id,
@@ -6650,6 +6668,7 @@ mod r4b_staged_elimination_tests {
             deferred_events: Vec::new(),
             staged: Some(StagedBatchDelivery {
                 stage: BatchDeliveryStage::Delivering,
+                library_order: Default::default(),
                 cursor: 0,
                 members,
                 arrangements: arrangements.clone(),
@@ -6734,6 +6753,7 @@ mod r4b_staged_elimination_tests {
         }];
         let staged = StagedBatchDelivery {
             stage: BatchDeliveryStage::Arranging,
+            library_order: Default::default(),
             cursor: 0,
             members,
             arrangements,
@@ -6882,6 +6902,7 @@ mod r4b_staged_elimination_tests {
             deferred_events: Vec::new(),
             staged: Some(StagedBatchDelivery {
                 stage: BatchDeliveryStage::Arranging,
+                library_order: Default::default(),
                 cursor: 0,
                 members,
                 arrangements,

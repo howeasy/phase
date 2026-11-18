@@ -10621,6 +10621,20 @@ fn finish_effect_zone_put_at_library_position(
     library_position: LibraryPosition,
     events: &mut Vec<GameEvent>,
 ) {
+    record_effect_zone_library_placement(state, source_id, chosen, library_position, events);
+    finish_with_continuation(state, player, events);
+}
+
+/// CR 608.2c: also used when approval and placement finish synchronously,
+/// before the producer has returned control to its own resolution chain.
+pub(crate) fn record_effect_zone_library_placement(
+    state: &mut GameState,
+    source_id: ObjectId,
+    chosen: Vec<ObjectId>,
+    library_position: LibraryPosition,
+    events: &mut Vec<GameEvent>,
+) {
+    let count = chosen.len() as i32;
     if state.active_ability_continuation().is_some() {
         let tracked = if matches!(library_position, LibraryPosition::Bottom) {
             state
@@ -10637,7 +10651,7 @@ fn finish_effect_zone_put_at_library_position(
                 })
                 .collect()
         } else {
-            chosen.clone()
+            chosen
         };
         // This seam's placement fixes its producer: it resolves as
         // `PutAtLibraryPosition`, which names no "<verb>ed this way" set and
@@ -10645,13 +10659,12 @@ fn finish_effect_zone_put_at_library_position(
         let cause = effects::this_way_cause_for_action(EffectKind::PutAtLibraryPosition, None);
         effects::publish_fresh_tracked_set_with_causes(state, tracked, cause);
     }
-    state.last_effect_count = Some(chosen.len() as i32);
+    state.last_effect_count = Some(count);
     events.push(GameEvent::EffectResolved {
         kind: EffectKind::PutAtLibraryPosition,
         source_id,
         subject: None,
     });
-    finish_with_continuation(state, player, events);
 }
 
 /// Settle an elected resolution cast that never reaches successful

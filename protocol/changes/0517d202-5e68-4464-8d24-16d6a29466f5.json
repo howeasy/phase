@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Persist the projected card and its copied replacement namespace during staged as-enters consultation"
+}

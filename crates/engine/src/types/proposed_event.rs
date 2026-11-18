@@ -531,6 +531,10 @@ pub enum ProposedEvent {
         object_id: ObjectId,
         from: Zone,
         to: Zone,
+        /// CR 730.3: The still-merged battlefield object's old incarnation.
+        /// Present on each physical component's proposal, including its own row.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        merged_departure: Option<ObjectIncarnationRef>,
         /// Final placement carried by this proposal. Explicit null is authoritative;
         /// only save migration may import a missing field from a legacy carrier.
         /// Boxed: `LibraryPosition` is 96 B and only library moves carry one, so
@@ -1233,6 +1237,7 @@ impl ProposedEvent {
             object_id,
             from,
             to,
+            merged_departure: None,
             library_placement: None,
             cause,
             attach_to: None,
@@ -1417,6 +1422,13 @@ impl ProposedEvent {
             | ProposedEvent::Planeswalk { .. }
             | ProposedEvent::Attach { .. } => None,
         }
+    }
+
+    pub(crate) fn merged_departure(&self) -> Option<ObjectIncarnationRef> {
+        let Self::ZoneChange { merged_departure, .. } = self else {
+            return None;
+        };
+        *merged_departure
     }
 
     pub fn battlefield_entry_tap_state_mut(&mut self) -> Option<&mut EtbTapState> {
@@ -1708,6 +1720,17 @@ impl ProposedEvent {
 
     pub fn affected_player(&self, state: &crate::types::game_state::GameState) -> PlayerId {
         match self {
+            // CR 616.1 + CR 730.3: the owner orders a physical component's
+            // replacements, not the controller of the still-merged permanent.
+            ProposedEvent::ZoneChange {
+                object_id,
+                merged_departure: Some(_),
+                ..
+            } => state
+                .objects
+                .get(object_id)
+                .map(|o| o.owner)
+                .unwrap_or(PlayerId(0)),
             // CR 614.12 + CR 109.4: A permanent entering under another player's
             // control (Tergrid's "onto the battlefield under your control",
             // reanimation "under your control", etc.) carries a

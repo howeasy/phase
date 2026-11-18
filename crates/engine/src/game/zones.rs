@@ -189,6 +189,91 @@ fn clear_exert_history_on_zone_change(
     }
 }
 
+/// CR 400.7 + CR 730.2d-e: Restore the moving object's own token status and
+/// face rather than the status it had as part of a merged permanent.
+fn restore_zone_exit_identity(object: &mut GameObject, from: Zone, to: Zone) {
+    if from == Zone::Battlefield {
+        if let Some(intrinsic) = object.pre_merge_is_token.take() {
+            object.is_token = intrinsic;
+        }
+        if let Some(intrinsic) = object.component_face_down.take() {
+            object.face_down = intrinsic;
+        }
+    }
+
+    // CR 601.2b + CR 400.7: a move other than onto the stack ends the cast's
+    // choice of face. A later cast must offer the choice afresh.
+    if to != Zone::Stack {
+        object.cast_face_committed = false;
+    }
+
+    // CR 712.8a: restore the front face. A modal back face also remains
+    // valid on the stack or battlefield. A swap stashes only copiable
+    // characteristics, not the outgoing face's layer modifications.
+    if object.transformed && object.back_face.is_some() {
+        swap_object_faces(object);
+        object.transformed = false;
+    }
+    if object.modal_back_face
+        && to != Zone::Stack
+        && to != Zone::Battlefield
+        && object.back_face.is_some()
+    {
+        swap_object_faces(object);
+        object.modal_back_face = false;
+    }
+
+    // CR 708.9: reveal a face-down permanent on exit, or a face-down spell
+    // that is not becoming a permanent.
+    if object.face_down
+        && (from == Zone::Battlefield || (from == Zone::Stack && to != Zone::Battlefield))
+    {
+        object.face_down = false;
+        if let Some(stored) = object.back_face.take() {
+            apply_back_face_to_object(object, stored);
+        }
+    }
+
+    // CR 710.4: A flipped permanent turned face down keeps its normal half
+    // in the same stash. Reveal that face first; flip cleanup can then just
+    // clear the flag rather than stashing and restoring the face-down shell.
+    crate::game::flip::revert_flip_on_zone_exit(object);
+}
+
+/// CR 400.7 + CR 730.3d: a replacement that sees a component being put into
+/// a new zone reads the component's own characteristics, not the departing
+/// permanent's. Keep the old zone and occurrence for origin filters; only
+/// this detached view changes while replacement choices are pending.
+pub(crate) fn project_departing_merge_component(object: &GameObject) -> GameObject {
+    let mut component = object.clone();
+    // Any ordinary nonbattlefield destination ends these face and cast forms.
+    restore_zone_exit_identity(&mut component, Zone::Battlefield, Zone::Exile);
+    component.reset_for_battlefield_exit();
+    super::casting::revert_bestow_aura_form(&mut component);
+    super::casting::revert_cleave_text_change(&mut component);
+    // The base reset also restores the mana cost, color and P/T of a prototype.
+    component.prototype_form = None;
+    component.revert_layered_characteristics_to_base();
+
+    component.split_from_merge_survivor = None;
+    component.counters.clear();
+    component.tapped = false;
+    component.face_down_cause = None;
+    component.phase_status = Default::default();
+    component.attached_to = None;
+    component.attachments.clear();
+    component.paired_with = None;
+    component.pair_controller = None;
+    component.chosen_attributes.clear();
+    component.entered_battlefield_turn = None;
+    component.summoning_sick = false;
+    component.has_summoning_sickness = false;
+    component.echo_due = false;
+    component.case_state = None;
+    component.class_level = None;
+    component
+}
+
 /// CR 400.7: Snapshot LKI and apply all cleanup side effects when an object
 /// leaves its current zone. Shared by `move_to_zone` and `move_to_library_at_index`.
 ///
@@ -393,6 +478,13 @@ pub(crate) fn apply_zone_exit_cleanup(
     // their `excluded_zones`; every other object follows the CR 122.2 default.
     let preserve_counters = counters_persist_on_move(state, object_id, to);
 
+    // Both the event record and the cached LKI describe the logical permanent
+    // leaving. Keep its active copy effect through those snapshots, then remove
+    // it before the battlefield reset forgets the effect's id.
+    if from == Zone::Battlefield {
+        super::merge::remove_merge_layer_effect(state, object_id);
+    }
+
     // CR 722.3c: the prepare-face copy remains in exile only while its linked
     // permanent remains on the battlefield with the prepared designation.
     if from == Zone::Battlefield {
@@ -410,76 +502,12 @@ pub(crate) fn apply_zone_exit_cleanup(
         // return, Lilah's plot).
         obj_mut.exile_from_stack_rider = None;
 
-        // CR 400.7 + CR 730.3c: a component split out of a merged permanent is a
-        // new object on every zone change, so its survivor back-link is
-        // meaningful only while it stays in the zone it split into. Clear it on
-        // ANY exit (it is re-set by `merge::split_merged_permanent_on_leave` if it
-        // re-leaves a merged permanent) so it cannot wrongly re-collect on a later
-        // continuity return after moving between non-battlefield zones (e.g.
-        // exile → graveyard). The split sets the link AFTER this cleanup runs, so
-        // this never clobbers the initial set.
+        // CR 400.7 + CR 730.3c: the continuity link only identifies the
+        // incarnation created by the split. Clear it on every zone exit;
+        // component delivery installs the new link after this cleanup.
         obj_mut.split_from_merge_survivor = None;
 
-        // CR 712.8a + CR 400.7: Transformed permanents revert to front face on any
-        // zone exit (transform DFCs are only valid in transformed state on the battlefield).
-        // `swap_object_faces` stores the face shown on the battlefield or stack as
-        // its copiable values (CR 707.2), so the card in its new zone keeps no
-        // anthem, counter or granted ability in it.
-        if obj_mut.transformed && obj_mut.back_face.is_some() {
-            swap_object_faces(obj_mut);
-            obj_mut.transformed = false;
-        }
-
-        // CR 601.2b + CR 400.7 (#7565): the cast conversation ends with any
-        // move that is not onto the stack (resolve, counter, discard, bounce,
-        // battlefield entry) — a later cast must offer the face choice afresh.
-        if to != Zone::Stack {
-            obj_mut.cast_face_committed = false;
-        }
-
-        // CR 712.8a + CR 400.7: MDFC objects showing their back face revert to
-        // front face in any zone other than the stack or battlefield (back face is
-        // valid on the stack while the spell is being cast, and on the battlefield).
-        // `swap_object_faces` stores the face shown on the battlefield or stack as
-        // its copiable values (CR 707.2), so the card in its new zone keeps no
-        // anthem, counter or granted ability in it.
-        if obj_mut.modal_back_face
-            && to != Zone::Stack
-            && to != Zone::Battlefield
-            && obj_mut.back_face.is_some()
-        {
-            swap_object_faces(obj_mut);
-            obj_mut.modal_back_face = false;
-        }
-
-        // CR 708.9: A face-down permanent leaving the battlefield, or a
-        // face-down spell leaving the stack for a zone other than the battlefield,
-        // is revealed to all players. Restore its stored identity so public zones
-        // show the real card instead of a face-down 2/2 shell.
-        if obj_mut.face_down
-            && (from == Zone::Battlefield || (from == Zone::Stack && to != Zone::Battlefield))
-        {
-            obj_mut.face_down = false;
-            if let Some(back_face) = obj_mut.back_face.take() {
-                apply_back_face_to_object(obj_mut, back_face);
-            }
-        }
-
-        // CR 710.4 + CR 110.5: A flipped permanent that leaves the battlefield
-        // retains no memory of its status, and in every zone other than the
-        // battlefield a flip card has only its normal characteristics
-        // (CR 710.2). Restore the normal half and clear the flipped status.
-        //
-        // Ordered AFTER the CR 708.9 face-down restore on purpose: a flipped
-        // permanent that was then turned face down (Ixidron, Cyber Conversion)
-        // shares this one `back_face` slot between both statuses.
-        // `effects::turn_face_down` keeps the flip stash (the normal half) in
-        // it, so the face-down restore above already puts the normal half back
-        // on the object; this call then only has to clear the flipped status
-        // (its `back_face == None` branch). Running it first would instead
-        // consume the flip stash and leave the face-down 2/2 shell to be
-        // restored into the graveyard.
-        crate::game::flip::revert_flip_on_zone_exit(obj_mut);
+        restore_zone_exit_identity(obj_mut, from, to);
 
         clear_cast_origin_off_provenance_zones(obj_mut, to);
 
@@ -1653,18 +1681,11 @@ pub fn move_to_zone(
 /// guard below. It is a synchronous parameter for this one delivery — never a
 /// stored/written `GameState` field.
 ///
-/// WHY a parameter rather than a transient `obj.transformed` marker: CR 712.8a
-/// (the `obj_mut.transformed && obj_mut.back_face.is_some()` guard in
-/// `zones::apply_zone_exit_cleanup`) reverts a transformed permanent to its front face on any
-/// non-battlefield zone exit, and the post-move face swap itself (the CR
-/// 712.14a `enter_back_face_up` call in
-/// `zone_pipeline::deliver_replaced_zone_change`) executes the same
-/// face swap when the object reaches the battlefield. A pre-move transient
-/// `transformed` flag would survive into that authoritative swap and
-/// double-corrupt the face (CR 712.8a exit revert + post-move face swap both
-/// mutating `back_face`/the live face). The parameter carries the intent without
-/// touching object state. (The `modal_back_face` revert, also in
-/// `zones::apply_zone_exit_cleanup`, is a SEPARATE MDFC mechanism and is not implicated.)
+/// A transient `obj.transformed` marker would collide with
+/// `restore_zone_exit_identity` (CR 712.8a), which restores a transformed
+/// object's front face on exit. The CR 712.14a `enter_back_face_up` call in
+/// `zone_pipeline::deliver_replaced_zone_change` is the only entry-face swap;
+/// carry the intent without changing the exiting object's state.
 ///
 /// SF1 asymmetry: a single-faced object (`back_face.is_none()`) instructed to
 /// enter transformed can never enter that way — CR 712.14a (2nd sentence)
@@ -1734,7 +1755,10 @@ pub(crate) fn move_to_zone_with_entry_flags(
                     // are released before the caller delivers the move (see
                     // `replacement::release_transformed_entry_projection`).
                     // This arm exists for exhaustiveness only.
-                    crate::types::game_state::LiminalEntryKind::TransformedEntry => None,
+                    crate::types::game_state::LiminalEntryKind::TransformedEntry
+                    | crate::types::game_state::LiminalEntryKind::CopiedCardEntry {
+                        original_replacement_count: _,
+                    } => None,
                 })
         })
         .flatten();
@@ -1800,19 +1824,16 @@ pub(crate) fn move_to_zone_with_entry_flags(
         }
     }
 
-    // CR 730.3: When a merged permanent leaves the battlefield, each absorbed
-    // component is routed to its own owner's destination zone before the surviving
-    // object completes its move. No-op for non-merged objects. Done here (while
-    // the object is still on the battlefield with its `merged_components` intact,
-    // before `apply_zone_exit_cleanup` clears them).
-    {
-        let leaving_battlefield = state
+    // CR 730.3: A consult-exempt departure (e.g. CR 800.4a exile) may reach
+    // this mover with the pile still intact. Route the absorbed cards without
+    // another consult; the host's merge effect remains until LKI is captured.
+    if to != Zone::Battlefield
+        && state
             .objects
             .get(&object_id)
-            .is_some_and(|o| o.zone == Zone::Battlefield && !o.merged_components.is_empty());
-        if leaving_battlefield {
-            super::merge::split_merged_permanent_on_leave(state, object_id, to, events);
-        }
+            .is_some_and(|obj| obj.zone == Zone::Battlefield && !obj.merged_components.is_empty())
+    {
+        super::merge::split_merged_permanent_on_leave(state, object_id, to, events);
     }
 
     let obj = state.objects.get(&object_id).expect("object exists");
@@ -1925,13 +1946,6 @@ pub(crate) fn move_to_zone_with_entry_flags(
     zone_change_record.sync_trigger_source_context();
 
     let severed_attachments = sever_battlefield_attachment_graph_on_exit(state, object_id);
-    // CR 730.2d + CR 111.7: for a merged permanent whose topmost component
-    // temporarily changed the survivor's token-ness, the ZoneChanged record above
-    // must retain the merged permanent's event-time token-ness. Restore the
-    // survivor only after that snapshot so the moved token component can cease to
-    // exist without corrupting leave-trigger filters.
-    super::merge::restore_pre_merge_tokenness_for_leave(state, object_id);
-
     // CR 608.2h: hand the LKI the PRE-SEVER attachment set captured above — the sever
     // has already emptied the live object's attachment list by this point.
     apply_zone_exit_cleanup(

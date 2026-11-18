@@ -636,6 +636,9 @@ fn settle_replacement_after_departure_inner(
         ) {
             return Ok(DepartureSettlement::NotSettled);
         }
+        if let ProposedEvent::ZoneChange { object_id, .. } = &pending.proposed {
+            super::replacement::retire_card_entry_projection(state, *object_id);
+        }
         state.pending_replacement = None;
         state.pending_single_discard = None;
         state.replacement_may_cost_paused = false;
@@ -679,6 +682,18 @@ fn settle_replacement_after_departure_inner(
         })?;
         state.waiting_for = waiting;
         return Ok(replacement_departure_settlement(state));
+    }
+    // CR 614.12a + CR 800.4a: a surviving entrant still needs its copy
+    // choice, but permanents that left may no longer be offered as donors.
+    if super::replacement::pending_entry_copy_is_live(state) {
+        if !super::replacement::held_entry_prompt_is_current(state, pending, &state.waiting_for) {
+            let waiting = resolve_pending_replacement(state, events, |state, events| {
+                super::replacement::resume_entry_copy(state, None, events)
+            })?;
+            state.waiting_for = waiting;
+            return Ok(replacement_departure_settlement(state));
+        }
+        return Ok(DepartureSettlement::NotSettled);
     }
     if interrupted.replacement_choice.is_none()
         || state
@@ -3812,6 +3827,29 @@ pub(super) fn handle_copy_target_choice(
     target: Option<TargetRef>,
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
+    if super::replacement::pending_entry_copy_is_live(state) {
+        let WaitingFor::CopyTargetChoice { valid_targets, .. } = &waiting_for else {
+            unreachable!("live pre-entry copy consultation has a donor prompt");
+        };
+        let Some(TargetRef::Object(donor)) = target else {
+            return Err(EngineError::InvalidAction(
+                "Invalid copy target".to_string(),
+            ));
+        };
+        if !valid_targets.contains(&donor)
+            || state
+                .objects
+                .get(&donor)
+                .is_none_or(|object| object.zone != Zone::Battlefield)
+        {
+            return Err(EngineError::InvalidAction(
+                "Invalid copy target".to_string(),
+            ));
+        }
+        return resolve_pending_replacement(state, events, |state, events| {
+            super::replacement::resume_entry_copy(state, Some(donor), events)
+        });
+    }
     let action_event_start = events.len();
     let waiting_for = apply_copy_target_choice(state, waiting_for, target, events)?;
     state.waiting_for = waiting_for;
@@ -7593,6 +7631,7 @@ mod tests {
         // Moved replacement (as Rest in Peace would do).
         let event = ProposedEvent::ZoneChange {
             library_placement: None,
+            merged_departure: None,
             object_id: victim,
             from: Zone::Battlefield,
             to: Zone::Exile,
@@ -9960,6 +9999,7 @@ mod tests {
         let mut events = Vec::new();
         let proposed = ProposedEvent::ZoneChange {
             library_placement: None,
+            merged_departure: None,
             object_id: callidus,
             from: Zone::Stack,
             to: Zone::Battlefield,
@@ -10176,6 +10216,7 @@ mod tests {
         let mut events = Vec::new();
         let proposed = ProposedEvent::ZoneChange {
             library_placement: None,
+            merged_departure: None,
             object_id: copy_ench,
             from: Zone::Stack,
             to: Zone::Battlefield,
@@ -10308,6 +10349,7 @@ mod tests {
         let mut events = Vec::new();
         let proposed = ProposedEvent::ZoneChange {
             library_placement: None,
+            merged_departure: None,
             object_id: copy_ench,
             from: Zone::Stack,
             to: Zone::Battlefield,
@@ -10782,6 +10824,7 @@ mod tests {
         let mut events = Vec::new();
         let proposed = ProposedEvent::ZoneChange {
             library_placement: None,
+            merged_departure: None,
             object_id: denry,
             from: Zone::Stack,
             to: Zone::Battlefield,

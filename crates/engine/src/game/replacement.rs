@@ -1,5 +1,6 @@
 use indexmap::IndexMap;
 use sha2::{Digest, Sha256};
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
@@ -23,7 +24,7 @@ use crate::types::counter::CounterType;
 use super::filter::{
     matches_target_filter, matches_target_filter_on_battlefield_entry,
     matches_target_filter_on_damage_record_source, matches_target_filter_on_event_snapshot,
-    FilterContext,
+    matches_target_filter_on_object, FilterContext,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
@@ -338,18 +339,59 @@ fn is_commander_hand_or_library_return_replacement(rid: ReplacementId) -> bool {
     rid.index == COMMANDER_HAND_OR_LIBRARY_RETURN_INDEX
 }
 
-/// Prefer a prospective object's liminal projection when one exists, so a
-/// replacement redirected to Hand/Library still sees the entering card's
-/// command-zone identity.
+/// A physical commander keeps its own role while the survivor is still merged.
+/// Otherwise prefer the liminal entrant, which can be redirected to Hand/Library.
 fn commander_hand_or_library_return_object(
     state: &GameState,
     object_id: ObjectId,
+    merged_departure: Option<ObjectIncarnationRef>,
 ) -> Option<&GameObject> {
+    if let Some(departure) = merged_departure {
+        return live_merged_departure_component(state, departure, object_id);
+    }
     state
         .liminal_entries
         .get(&object_id)
         .map(|entry| entry.object.projected())
         .or_else(|| state.objects.get(&object_id))
+}
+
+/// The physical component is still part of this exact battlefield permanent
+/// while its replacement choices are pending, including on a reconsult.
+fn live_merged_departure_component(
+    state: &GameState,
+    departure: ObjectIncarnationRef,
+    component: ObjectId,
+) -> Option<&GameObject> {
+    let survivor = state.objects.get(&departure.object_id)?;
+    if ObjectIncarnationRef::from_object(survivor) != departure
+        || survivor.zone != Zone::Battlefield
+        || !survivor.merged_components.contains(&component)
+    {
+        return None;
+    }
+    if component == survivor.id {
+        Some(survivor)
+    } else {
+        state
+            .objects
+            .get(&component)
+            .filter(|object| object.zone == Zone::Battlefield)
+    }
+}
+
+/// A discovery pass reads a detached component only when a candidate needs
+/// its characteristics. The same projection serves every candidate scan.
+struct DepartingComponent<'a> {
+    live: &'a GameObject,
+    projection: OnceCell<GameObject>,
+}
+
+impl DepartingComponent<'_> {
+    fn projected(&self) -> &GameObject {
+        self.projection
+            .get_or_init(|| super::zones::project_departing_merge_component(self.live))
+    }
 }
 
 /// CR 903.9b: The rules-source replacement is available only in a command-zone
@@ -360,20 +402,21 @@ fn commander_hand_or_library_return_applies(state: &GameState, event: &ProposedE
         object_id,
         from,
         to,
+        merged_departure,
         ..
     } = event
     else {
         return false;
     };
-    matches!(to, Zone::Hand | Zone::Library)
-        && *from != *to
-        && state.format_config.command_zone
-        && commander_hand_or_library_return_object(state, *object_id).is_some_and(|object| {
-            // CR 903.9c: a merged/melded commander does not redirect the
-            // undivided permanent to Command. Its leave delivery is expanded
-            // into component requests, where each commander independently
-            // receives the CR 903.9b choice before reaching Hand/Library.
-            object.uses_command_zone_rules() && object.merged_components.is_empty()
+    if !matches!(to, Zone::Hand | Zone::Library) || from == to || !state.format_config.command_zone {
+        return false;
+    }
+    // CR 903.9c: The undivided permanent does not go to Command. The physical
+    // commander can choose even when its row is also the still-merged survivor.
+    commander_hand_or_library_return_object(state, *object_id, *merged_departure)
+        .is_some_and(|object| {
+            object.uses_command_zone_rules()
+                && (merged_departure.is_some() || object.merged_components.is_empty())
         })
 }
 
@@ -1478,6 +1521,9 @@ pub fn replacement_choice_waiting_for(player: PlayerId, state: &GameState) -> Wa
     if pending_entry_payment_is_live(state) {
         return state.waiting_for.clone();
     }
+    if pending_entry_copy_is_live(state) {
+        return state.waiting_for.clone();
+    }
     // CR 616.1 / CR 614: each option carries its source object so the frontend
     // can show which object (or rule-based virtual replacement) creates it,
     // mirroring the `PendingTriggerSummary` payload for CR 603.3b trigger
@@ -2137,6 +2183,23 @@ pub(crate) fn replacement_event_survives(state: &GameState, proposed: &ProposedE
             from,
             to,
             controller_override,
+            merged_departure: Some(departure),
+            ..
+        } => {
+            *from == Zone::Battlefield
+                && live_merged_departure_component(state, *departure, *object_id).is_some_and(
+                    |object| {
+                        alive(object.owner)
+                            && (!matches!(to, Zone::Battlefield | Zone::Stack)
+                                || alive(controller_override.unwrap_or(object.owner)))
+                    },
+                )
+        }
+        ProposedEvent::ZoneChange {
+            object_id,
+            from,
+            to,
+            controller_override,
             ..
         } => state.objects.get(object_id).is_some_and(|object| {
             alive(object.owner)
@@ -2253,7 +2316,7 @@ fn replacement_choice_player(
     rid: ReplacementId,
 ) -> Option<PlayerId> {
     if is_commander_hand_or_library_return_replacement(rid) {
-        return commander_hand_or_library_return_object(state, rid.source)
+        return commander_hand_or_library_return_object(state, rid.source, proposed.merged_departure())
             .map(|obj| obj.owner)
             .filter(|owner| super::players::is_alive(state, *owner));
     }
@@ -2653,6 +2716,7 @@ fn discard_applier(
             ..
         } => ApplyResult::Modified(ProposedEvent::ZoneChange {
             library_placement: None,
+            merged_departure: None,
             object_id,
             from: Zone::Hand,
             to: Zone::Graveyard,
@@ -4064,6 +4128,7 @@ fn apply_finality_counter_replacement(
         object_id,
         from,
         to,
+        merged_departure: None,
         library_placement,
         applied,
         ..
@@ -5848,14 +5913,32 @@ fn create_entry_copy_spec_for_replacement(
     else {
         return None;
     };
-    let (values, display) = if let Some(source) = state.objects.get(copy_source) {
+    snapshot_entry_copy(
+        state,
+        *copy_source,
+        replacement_source,
+        controller,
+        duration.as_ref(),
+        additional_modifications,
+    )
+}
+
+fn snapshot_entry_copy(
+    state: &GameState,
+    copy_source: ObjectId,
+    replacement_source: ObjectId,
+    controller: PlayerId,
+    duration: Option<&Duration>,
+    additional_modifications: &[crate::types::ability::ContinuousModification],
+) -> Option<CopyTokenSpec> {
+    let (values, display) = if let Some(source) = state.objects.get(&copy_source) {
         (
-            crate::game::layers::compute_current_copiable_values(state, *copy_source)?,
+            crate::game::layers::compute_current_copiable_values(state, copy_source)?,
             source.display_identity(),
         )
     } else {
-        let values = state.lki_copiable_values.get(copy_source)?.clone();
-        let lki = state.lki_cache.get(copy_source);
+        let values = state.lki_copiable_values.get(&copy_source)?.clone();
+        let lki = state.lki_cache.get(&copy_source);
         (
             values,
             crate::game::game_object::DisplayIdentity {
@@ -5879,11 +5962,11 @@ fn create_entry_copy_spec_for_replacement(
         values: Box::new(values),
         display,
         extra_keywords: Vec::new(),
-        additional_modifications: additional_modifications.clone(),
+        additional_modifications: additional_modifications.to_vec(),
         tapped: false,
         enters_attacking: false,
         attack_request: TokenAttackRequest::Unspecified,
-        sacrifice_at: duration.clone(),
+        sacrifice_at: duration.cloned(),
         source_id: replacement_source,
         controller,
         // Forwards BecomeCopy mods, but no BecomeCopy+halving card exists, so the
@@ -5922,6 +6005,24 @@ fn retarget_intrinsic_entry_counters_to_copy(
                 &copy_spec.values.card_types,
             ),
         );
+    }
+}
+
+fn stamp_entry_copy(proposed: &mut ProposedEvent, copy: CopyTokenSpec) {
+    if let ProposedEvent::ZoneChange {
+        to: Zone::Battlefield,
+        enter_as_copy,
+        enter_with_counters,
+        with_entry_effect,
+        ..
+    } = proposed
+    {
+        retarget_intrinsic_entry_counters_to_copy(
+            enter_with_counters,
+            &copy,
+            crate::types::proposed_event::EntrantAbilities::of(with_entry_effect.as_deref()),
+        );
+        *enter_as_copy = Some(Box::new(copy));
     }
 }
 
@@ -7301,6 +7402,11 @@ fn replacement_condition_quantity_ctx(
         // condition context is frozen on the original subject, never read from
         // the current object at the reused storage id.
         ProposedEvent::Connive { subject, .. } => Some(subject.controller),
+        ProposedEvent::ZoneChange {
+            object_id,
+            merged_departure: Some(_),
+            ..
+        } => state.objects.get(object_id).map(|object| object.owner),
         _ => affected_object_id
             .and_then(|id| state.objects.get(&id))
             .map(replacement_source_player),
@@ -7323,8 +7429,9 @@ fn replacement_condition_quantity_ctx(
 }
 
 /// CR 400.7 + CR 614.1d: determine whether a replacement's `valid_card`
-/// predicate matches the event subject. Connive carries its own exact snapshot;
-/// all other events retain their established live or entry-snapshot paths.
+/// predicate matches the event subject. Connive carries its exact snapshot;
+/// CR 730.3 departure plans match each physical component without changing
+/// the live replacement sources. Other events use the live or entry view.
 fn replacement_valid_card_matches(
     repl_def: &ReplacementDefinition,
     event: &ProposedEvent,
@@ -7332,6 +7439,7 @@ fn replacement_valid_card_matches(
     filter: &TargetFilter,
     source_id: ObjectId,
     controller: Option<PlayerId>,
+    departing_component: Option<&DepartingComponent<'_>>,
 ) -> bool {
     // CR 400.7 + CR 614.1c: a cast-triggered rider modifies only its pinned
     // spell's entry. Check the pre-move object, not a future incarnation or a
@@ -7354,6 +7462,9 @@ fn replacement_valid_card_matches(
     let ctx = &repl_def.valid_card_context(state, source_id, controller);
     if let ProposedEvent::Connive { subject, .. } = event {
         return matches_target_filter_on_event_snapshot(state, subject, filter, ctx);
+    }
+    if let Some(component) = departing_component {
+        return matches_target_filter_on_object(state, component.projected(), filter, ctx);
     }
     if repl_def.event == ReplacementEvent::ChangeZone
         || (matches!(event, ProposedEvent::TokenEntry { .. })
@@ -7391,15 +7502,15 @@ fn replacement_valid_card_matches(
         .unwrap_or(false)
 }
 
-/// CR 400.7: an exact Connive snapshot must not be converted back into a raw
-/// object id for condition evaluation. Conditions that need unavailable facts
-/// fail closed; controller-scoped quantities use the snapshot in
-/// [`replacement_condition_quantity_ctx`].
+/// CR 400.7 + CR 730.3: neither a Connive snapshot nor a departing physical
+/// component may borrow the live row's cast or damage history. A condition on
+/// the event's origin can still read the proposal's `from`; scoped quantities
+/// use the subject's controller or owner in `replacement_condition_quantity_ctx`.
 fn replacement_condition_affected_object_id(event: &ProposedEvent) -> Option<ObjectId> {
-    match event {
-        ProposedEvent::Connive { .. } => None,
-        _ => event.affected_object_id(),
+    if event.merged_departure().is_some() || matches!(event, ProposedEvent::Connive { .. }) {
+        return None;
     }
+    event.affected_object_id()
 }
 
 /// CR 102.1: Whether the replacement source controller's relative turn role
@@ -8000,6 +8111,7 @@ fn apply_state_level_gates(
     source: ObjectId,
     source_controller: PlayerId,
     state: &GameState,
+    departing_component: Option<&DepartingComponent<'_>>,
 ) -> bool {
     // CR 614.1: valid_card filter — the event's affected object must match.
     if let Some(ref filter) = repl_def.valid_card {
@@ -8010,6 +8122,7 @@ fn apply_state_level_gates(
             filter,
             source,
             Some(source_controller),
+            departing_component,
         );
         if !matches {
             return false;
@@ -8242,15 +8355,22 @@ fn object_replacement_candidate_applies_on_entry_board(
     registry: &IndexMap<ReplacementEvent, ReplacementHandlerEntry>,
     rid: ReplacementId,
     entry_board: Option<&GameState>,
+    departing_component: Option<&DepartingComponent<'_>>,
 ) -> bool {
-    let liminal_obj = liminal_entry_ref(event)
+    let liminal = liminal_entry_ref(event)
         .filter(|entry_ref| *entry_ref == rid.source)
-        .and_then(|entry_ref| state.liminal_entries.get(&entry_ref))
-        .map(|entry| entry.object.projected());
-    let Some(obj) = liminal_obj.or_else(|| state.objects.get(&rid.source)) else {
+        .and_then(|entry_ref| state.liminal_entries.get(&entry_ref));
+    let Some(obj) = liminal
+        .map(|entry| entry.object.projected())
+        .or_else(|| state.objects.get(&rid.source))
+    else {
         return false;
     };
-    let Some(repl_def) = obj.replacement_definitions.get(rid.index) else {
+    let Some(repl_def) = rid
+        .index
+        .checked_sub(liminal.map_or(0, replacement_index_offset))
+        .and_then(|index| obj.replacement_definitions.get(index))
+    else {
         return false;
     };
 
@@ -8513,6 +8633,7 @@ fn object_replacement_candidate_applies_on_entry_board(
             filter,
             obj.id,
             Some(replacement_player),
+            departing_component,
         );
         if !matches {
             return false;
@@ -8893,12 +9014,10 @@ fn object_replacement_candidate_applies_on_entry_board(
         }
     }
 
-    // CR 614.12 + CR 613.1f: last, so the projection is built only for an own entry
-    // candidate every cheaper check kept — the liminal token must still have it as it
-    // would exist on the battlefield.
+    // CR 614.12 + CR 613.1f: after the cheaper checks, confirm the entrant
+    // still has this ability under the existing continuous effects.
     if is_liminal_source
         && is_entering
-        && matches!(event, ProposedEvent::TokenEntry { .. })
         && !entrant_retains_own_entry_replacement_on_entry_board(
             state,
             event,
@@ -8918,13 +9037,26 @@ fn object_replacement_candidate_applies_on_entry_board(
 /// (`token_copy::entering_token_co_entrants`). An ability-removing effect that would apply to
 /// it (Humility, Overwhelming Splendor on its controller) leaves its "as enters" and
 /// "enters with" abilities unapplied (Overwhelming Splendor ruling 2017-09-29).
-/// Token entries only; every other event keeps today's answer (`true`).
+/// Only liminal tokens and staged copied cards use this full layer projection.
 fn entrant_retains_own_entry_replacement_on_entry_board(
     state: &GameState,
     event: &ProposedEvent,
     def: &ReplacementDefinition,
     entry_board: Option<&GameState>,
 ) -> bool {
+    if matches!(
+        liminal_entry_ref(event)
+            .and_then(|id| state.liminal_entries.get(&id))
+            .map(|entry| &entry.kind),
+        Some(LiminalEntryKind::CopiedCardEntry {
+            original_replacement_count: _,
+        })
+    ) {
+        return crate::game::filter::BattlefieldEntrantProjection::for_copied_card_entry(
+            state, event,
+        )
+        .is_some_and(|projection| projection.retains_replacement(def));
+    }
     let ProposedEvent::TokenEntry { entry_ref, .. } = event else {
         return true;
     };
@@ -9000,6 +9132,20 @@ fn stored_entrant_superseded_by_projection(
     liminal_entry_ref(event) == Some(source) && state.liminal_entries.contains_key(&source)
 }
 
+fn replacement_index_offset(entry: &LiminalEntry) -> usize {
+    match &entry.kind {
+        LiminalEntryKind::CopiedCardEntry {
+            original_replacement_count,
+        } => *original_replacement_count,
+        LiminalEntryKind::TransformedEntry
+        | LiminalEntryKind::Token
+        | LiminalEntryKind::Meld {
+            context: _,
+            attack_target: _,
+        } => 0,
+    }
+}
+
 /// CR 614.12 + CR 712.8c + CR 712.11a + CR 712.13 + CR 712.14a: stage the
 /// back-face projection for a transformed battlefield entry so the
 /// replacement pipeline consults the face the permanent will have on the
@@ -9025,15 +9171,7 @@ fn stage_transformed_entry_projection(
         ..
     } = event
     {
-        if matches!(
-            state
-                .liminal_entries
-                .get(object_id)
-                .map(|entry| &entry.kind),
-            Some(LiminalEntryKind::TransformedEntry)
-        ) {
-            state.liminal_entries.remove(object_id);
-        }
+        retire_card_entry_projection(state, *object_id);
     }
 
     let entrant = transformed_entry_entrant(state, event)?;
@@ -9066,6 +9204,22 @@ fn stage_transformed_entry_projection(
     // allow-raw-zone: sets the zone of a detached projection clone staged in `liminal_entries`; the stored object and zone containers are untouched, so no zone change occurs (CR 614.12).
     projected.zone = Zone::Battlefield;
     projected.controller = controller_override.unwrap_or(projected.owner);
+    park_card_entry_projection(
+        state,
+        projected,
+        enters_attacking,
+        LiminalEntryKind::TransformedEntry,
+    );
+    Some(entrant)
+}
+
+fn park_card_entry_projection(
+    state: &mut GameState,
+    projected: GameObject,
+    enters_attacking: bool,
+    kind: LiminalEntryKind,
+) {
+    let entrant = projected.id;
     let name = projected.name.clone();
     let controller = projected.controller;
 
@@ -9086,17 +9240,50 @@ fn stage_transformed_entry_projection(
             spec_resume: None,
             enter_tapped: crate::types::proposed_event::EtbTapState::Unspecified,
             enter_with_counters: Vec::new(),
-            kind: LiminalEntryKind::TransformedEntry,
+            kind,
             replacement_applied: HashSet::new(),
         },
     );
-    Some(entrant)
 }
 
-/// CR 614.12: release a staged `TransformedEntry` projection once the
-/// replacement pipeline has settled the event. `NeedsChoice` keeps it — the
-/// pause owns it until it resumes through `continue_replacement`.
-fn release_transformed_entry_projection(
+/// CR 614.12 + CR 616.1f: the copied card supplies its own replacement
+/// definitions to this entry consultation without moving the stored card.
+fn stage_copied_card_entry(state: &mut GameState, event: &ProposedEvent) -> Option<ObjectId> {
+    let ProposedEvent::ZoneChange {
+        object_id,
+        to: Zone::Battlefield,
+        enter_as_copy: Some(copy),
+        controller_override,
+        enters_attacking,
+        ..
+    } = event
+    else {
+        return None;
+    };
+    let mut projected = state.objects.get(object_id)?.clone();
+    let original_replacement_count = projected.replacement_definitions.len();
+    super::effects::token::apply_copiable_values_to_liminal_object(
+        &mut projected,
+        &copy.values,
+        &copy.display,
+    );
+    // allow-raw-zone: this detached projection does not move the stored card.
+    projected.zone = Zone::Battlefield;
+    projected.controller = controller_override.unwrap_or(projected.owner);
+    park_card_entry_projection(
+        state,
+        projected,
+        *enters_attacking,
+        LiminalEntryKind::CopiedCardEntry {
+            original_replacement_count,
+        },
+    );
+    Some(*object_id)
+}
+
+/// CR 614.12: an approval pause keeps its detached card projection until
+/// the next answer; delivery reads the approved event, not that projection.
+fn release_card_entry_projection(
     state: &mut GameState,
     staged: Option<ObjectId>,
     result: &ReplacementResult,
@@ -9107,63 +9294,67 @@ fn release_transformed_entry_projection(
     if matches!(result, ReplacementResult::NeedsChoice(_)) {
         return;
     }
+    retire_card_entry_projection(state, entrant);
+}
+
+pub(super) fn retire_card_entry_projection(state: &mut GameState, entrant: ObjectId) {
     if matches!(
         state.liminal_entries.get(&entrant).map(|entry| &entry.kind),
-        Some(LiminalEntryKind::TransformedEntry)
+        Some(
+            LiminalEntryKind::TransformedEntry
+                | LiminalEntryKind::CopiedCardEntry {
+                    original_replacement_count: _,
+                }
+        )
     ) {
         state.liminal_entries.remove(&entrant);
     }
 }
 
-/// CR 614.12: an object whose pending `ZoneChange` no longer proposes a
-/// transformed battlefield entry (a replacement redirected it off the
-/// battlefield during an earlier pause) but whose
-/// `TransformedEntry` projection is still resident. `continue_replacement`
-/// hands this object to `release_transformed_entry_projection` so the
-/// projection is removed by the same resume that finally delivers the event,
-/// instead of staying resident because the event it was built for no longer
-/// matches `transformed_entry_entrant`.
-fn stranded_transformed_entry_projection(
-    state: &GameState,
-    event: &ProposedEvent,
-) -> Option<ObjectId> {
+/// Also find a projection whose current proposal has since been redirected
+/// off the battlefield: it is still owed retirement at settlement.
+fn resident_card_entry_projection(state: &GameState, event: &ProposedEvent) -> Option<ObjectId> {
     let ProposedEvent::ZoneChange { object_id, .. } = event else {
         return None;
     };
-    if matches!(
-        state
-            .liminal_entries
-            .get(object_id)
-            .map(|entry| &entry.kind),
-        Some(LiminalEntryKind::TransformedEntry)
-    ) {
-        return Some(*object_id);
-    }
-    None
+    state
+        .liminal_entries
+        .get(object_id)
+        .and_then(|entry| match entry.kind {
+            LiminalEntryKind::TransformedEntry
+            | LiminalEntryKind::CopiedCardEntry {
+                original_replacement_count: _,
+            } => Some(*object_id),
+            LiminalEntryKind::Token
+            | LiminalEntryKind::Meld {
+                context: _,
+                attack_target: _,
+            } => None,
+        })
 }
 
-/// CR 614.12 + CR 616.1f: re-derive a resident `TransformedEntry` projection's
-/// controller from the entry event as it now stands. Replacement effects check
-/// the permanent as it would exist on the battlefield, "taking into account
-/// replacement effects that have already modified how it enters", and the
-/// choice process repeats after each applied effect, so an applied
-/// entry-controller replacement (CR 110.2a) must be visible to the ones that
-/// apply after it. Same derivation as `stage_transformed_entry_projection`.
-fn align_transformed_entry_projection_controller(state: &mut GameState, event: &ProposedEvent) {
-    let Some(entrant) = transformed_entry_entrant(state, event) else {
-        return;
-    };
+/// CR 614.12 + CR 616.1f: follow an entry-controller change on the resident
+/// card projection so the remaining replacements observe the new controller.
+fn align_card_entry_projection_controller(state: &mut GameState, event: &ProposedEvent) {
     let ProposedEvent::ZoneChange {
+        object_id,
+        to: Zone::Battlefield,
         controller_override,
         ..
     } = event
     else {
         return;
     };
-    let Some(entry) = state.liminal_entries.get_mut(&entrant) else {
+    let Some(entry) = state.liminal_entries.get_mut(object_id) else {
         return;
     };
-    if !matches!(entry.kind, LiminalEntryKind::TransformedEntry) {
+    if !matches!(
+        entry.kind,
+        LiminalEntryKind::TransformedEntry
+            | LiminalEntryKind::CopiedCardEntry {
+                original_replacement_count: _
+            }
+    ) {
         return;
     }
     let crate::types::game_state::LiminalEntrant::Card(projected) = &mut entry.object else {
@@ -9174,13 +9365,55 @@ fn align_transformed_entry_projection_controller(state: &mut GameState, event: &
     entry.controller = controller;
 }
 
+/// CR 616.1f: a later replacement can overwrite the copy or redirect the
+/// entry. Do not consult abilities from a snapshot the event no longer uses.
+fn refresh_card_entry_projection(
+    state: &mut GameState,
+    before: &ProposedEvent,
+    after: &ProposedEvent,
+) {
+    let ProposedEvent::ZoneChange {
+        object_id,
+        to: Zone::Battlefield,
+        enter_as_copy: old_copy,
+        ..
+    } = before
+    else {
+        return;
+    };
+    let has_copied_projection = matches!(
+        state
+            .liminal_entries
+            .get(object_id)
+            .map(|entry| &entry.kind),
+        Some(LiminalEntryKind::CopiedCardEntry {
+            original_replacement_count: _,
+        })
+    );
+    if has_copied_projection
+        && !matches!(
+            after,
+            ProposedEvent::ZoneChange {
+                object_id: entrant,
+                to: Zone::Battlefield,
+                enter_as_copy,
+                ..
+            } if entrant == object_id && enter_as_copy == old_copy
+        )
+    {
+        retire_card_entry_projection(state, *object_id);
+        stage_copied_card_entry(state, after);
+    }
+    align_card_entry_projection_controller(state, after);
+}
+
 #[cfg(test)]
 fn legacy_object_replacement_candidates(
     state: &GameState,
     event: &ProposedEvent,
     registry: &IndexMap<ReplacementEvent, ReplacementHandlerEntry>,
 ) -> Vec<ReplacementId> {
-    legacy_object_replacement_candidates_on_entry_board(state, event, registry, None)
+    legacy_object_replacement_candidates_on_entry_board(state, event, registry, None, None)
 }
 
 fn legacy_object_replacement_candidates_on_entry_board(
@@ -9188,6 +9421,7 @@ fn legacy_object_replacement_candidates_on_entry_board(
     event: &ProposedEvent,
     registry: &IndexMap<ReplacementEvent, ReplacementHandlerEntry>,
     entry_board: Option<&GameState>,
+    departing_component: Option<&DepartingComponent<'_>>,
 ) -> Vec<ReplacementId> {
     let mut candidates: Vec<_> = super::functioning_abilities::active_replacements(state)
         .filter_map(|(index, obj, _)| {
@@ -9207,6 +9441,7 @@ fn legacy_object_replacement_candidates_on_entry_board(
                 registry,
                 rid,
                 entry_board,
+                departing_component,
             )
             .then_some(rid)
         })
@@ -9223,7 +9458,7 @@ fn legacy_object_replacement_candidates_on_entry_board(
                     .filter_map(|(index, _)| {
                         let rid = ReplacementId {
                             source: entry_ref,
-                            index,
+                            index: index.checked_add(replacement_index_offset(entry))?,
                         };
                         object_replacement_candidate_applies_on_entry_board(
                             state,
@@ -9231,6 +9466,7 @@ fn legacy_object_replacement_candidates_on_entry_board(
                             registry,
                             rid,
                             entry_board,
+                            departing_component,
                         )
                         .then_some(rid)
                     }),
@@ -9252,7 +9488,13 @@ fn indexed_object_replacement_candidates_from_index(
     event: &ProposedEvent,
     registry: &IndexMap<ReplacementEvent, ReplacementHandlerEntry>,
 ) -> Vec<ReplacementId> {
-    indexed_object_replacement_candidates_from_index_on_entry_board(state, event, registry, None)
+    indexed_object_replacement_candidates_from_index_on_entry_board(
+        state,
+        event,
+        registry,
+        None,
+        None,
+    )
 }
 
 fn indexed_object_replacement_candidates_from_index_on_entry_board(
@@ -9260,6 +9502,7 @@ fn indexed_object_replacement_candidates_from_index_on_entry_board(
     event: &ProposedEvent,
     registry: &IndexMap<ReplacementEvent, ReplacementHandlerEntry>,
     entry_board: Option<&GameState>,
+    departing_component: Option<&DepartingComponent<'_>>,
 ) -> Vec<ReplacementId> {
     let mut entries: Vec<ReplacementIndexEntry> = replacement_event_keys_for_event(event)
         .iter()
@@ -9284,6 +9527,7 @@ fn indexed_object_replacement_candidates_from_index_on_entry_board(
                 registry,
                 entry.id,
                 entry_board,
+                departing_component,
             )
             .then_some(entry.id)
         })
@@ -9301,7 +9545,7 @@ fn indexed_object_replacement_candidates_from_index_on_entry_board(
                     .filter_map(|(index, _)| {
                         let rid = ReplacementId {
                             source: entry_ref,
-                            index,
+                            index: index.checked_add(replacement_index_offset(entry))?,
                         };
                         object_replacement_candidate_applies_on_entry_board(
                             state,
@@ -9309,6 +9553,7 @@ fn indexed_object_replacement_candidates_from_index_on_entry_board(
                             registry,
                             rid,
                             entry_board,
+                            departing_component,
                         )
                         .then_some(rid)
                     }),
@@ -9325,7 +9570,7 @@ fn indexed_object_replacement_candidates(
     event: &ProposedEvent,
     registry: &IndexMap<ReplacementEvent, ReplacementHandlerEntry>,
 ) -> Vec<ReplacementId> {
-    indexed_object_replacement_candidates_on_entry_board(state, event, registry, None)
+    indexed_object_replacement_candidates_on_entry_board(state, event, registry, None, None)
 }
 
 fn indexed_object_replacement_candidates_on_entry_board(
@@ -9333,6 +9578,7 @@ fn indexed_object_replacement_candidates_on_entry_board(
     event: &ProposedEvent,
     registry: &IndexMap<ReplacementEvent, ReplacementHandlerEntry>,
     entry_board: Option<&GameState>,
+    departing_component: Option<&DepartingComponent<'_>>,
 ) -> Vec<ReplacementId> {
     #[cfg(test)]
     INDEXED_OBJECT_REPLACEMENT_CANDIDATE_CONSULTS.with(|consults| {
@@ -9344,6 +9590,7 @@ fn indexed_object_replacement_candidates_on_entry_board(
         event,
         registry,
         entry_board,
+        departing_component,
     );
 
     #[cfg(all(debug_assertions, not(test)))]
@@ -9353,6 +9600,7 @@ fn indexed_object_replacement_candidates_on_entry_board(
             event,
             registry,
             entry_board,
+            departing_component,
         );
         debug_assert_eq!(
             candidates, legacy,
@@ -9365,6 +9613,7 @@ fn indexed_object_replacement_candidates_on_entry_board(
             event,
             registry,
             entry_board,
+            departing_component,
         );
         assert_eq!(
             candidates, legacy,
@@ -9380,14 +9629,27 @@ fn object_replacement_candidates_on_entry_board(
     event: &ProposedEvent,
     registry: &IndexMap<ReplacementEvent, ReplacementHandlerEntry>,
     entry_board: Option<&GameState>,
+    departing_component: Option<&DepartingComponent<'_>>,
 ) -> Vec<ReplacementId> {
     if state.replacement_index.pipeline_active
         && state.replacement_index.initialized
         && !state.replacement_index.dirty
     {
-        indexed_object_replacement_candidates_on_entry_board(state, event, registry, entry_board)
+        indexed_object_replacement_candidates_on_entry_board(
+            state,
+            event,
+            registry,
+            entry_board,
+            departing_component,
+        )
     } else {
-        legacy_object_replacement_candidates_on_entry_board(state, event, registry, entry_board)
+        legacy_object_replacement_candidates_on_entry_board(
+            state,
+            event,
+            registry,
+            entry_board,
+            departing_component,
+        )
     }
 }
 
@@ -9443,6 +9705,44 @@ fn find_applicable_replacements_on_entry_board(
     event: &ProposedEvent,
     registry: &IndexMap<ReplacementEvent, ReplacementHandlerEntry>,
     entry_board: Option<&GameState>,
+) -> Vec<ReplacementId> {
+    if let ProposedEvent::ZoneChange {
+        object_id,
+        merged_departure: Some(departure),
+        ..
+    } = event
+    {
+        let Some(component) = live_merged_departure_component(state, *departure, *object_id) else {
+            return Vec::new();
+        };
+        return find_component_replacements(state, event, registry, entry_board, component);
+    }
+    collect_applicable_replacements(state, event, registry, entry_board, None)
+}
+
+// Only this uncommon branch reserves space for a detached GameObject. Reuse
+// it across all three scans if one of the candidates reads characteristics.
+#[cold]
+fn find_component_replacements(
+    state: &GameState,
+    event: &ProposedEvent,
+    registry: &IndexMap<ReplacementEvent, ReplacementHandlerEntry>,
+    entry_board: Option<&GameState>,
+    component: &GameObject,
+) -> Vec<ReplacementId> {
+    let subject = DepartingComponent {
+        live: component,
+        projection: OnceCell::new(),
+    };
+    collect_applicable_replacements(state, event, registry, entry_board, Some(&subject))
+}
+
+fn collect_applicable_replacements(
+    state: &GameState,
+    event: &ProposedEvent,
+    registry: &IndexMap<ReplacementEvent, ReplacementHandlerEntry>,
+    entry_board: Option<&GameState>,
+    departing_component: Option<&DepartingComponent<'_>>,
 ) -> Vec<ReplacementId> {
     // CR 616.1 + CR 616.1f + CR 616.2: a compound token event (a replacement
     // added batches to it) is still one event, so its applicable replacements
@@ -9508,6 +9808,7 @@ fn find_applicable_replacements_on_entry_board(
             object_id,
             from: Zone::Battlefield,
             to: Zone::Graveyard,
+            merged_departure: None,
             ..
         } if object_has_finality_counter(state, *object_id) => {
             let rid = finality_counter_replacement_id(*object_id);
@@ -9850,6 +10151,7 @@ fn find_applicable_replacements_on_entry_board(
         event,
         registry,
         entry_board,
+        departing_component,
     ));
 
     // CR 614.1a + CR 615.3: Also scan game-state-level (floating) replacements
@@ -9981,6 +10283,7 @@ fn find_applicable_replacements_on_entry_board(
                             vc,
                             source_host,
                             repl_def.source_controller,
+                            None,
                         ) {
                             continue;
                         }
@@ -10076,6 +10379,7 @@ fn find_applicable_replacements_on_entry_board(
                         source_host,
                         source_controller,
                         state,
+                        departing_component,
                     ) {
                         continue;
                     }
@@ -11318,13 +11622,26 @@ fn stored_replacement_definition(
     if rid.source == ObjectId(0) {
         state.pending_damage_replacements.get(rid.index)
     } else {
-        state
-            .liminal_entries
-            .get(&rid.source)
-            .map(|entry| entry.object.projected())
-            .or_else(|| state.objects.get(&rid.source))
-            .and_then(|obj| obj.replacement_definitions.get(rid.index))
+        object_replacement_definition(state, rid)
     }
+}
+
+fn object_replacement_definition(
+    state: &GameState,
+    rid: ReplacementId,
+) -> Option<&ReplacementDefinition> {
+    if let Some(entry) = state.liminal_entries.get(&rid.source) {
+        return entry
+            .object
+            .projected()
+            .replacement_definitions
+            .get(rid.index.checked_sub(replacement_index_offset(entry))?);
+    }
+    state
+        .objects
+        .get(&rid.source)?
+        .replacement_definitions
+        .get(rid.index)
 }
 
 /// CR 614.1 + CR 616.1: whether a stored candidate still names something the
@@ -11570,11 +11887,9 @@ fn apply_single_replacement(
         match repl_def_ref {
             Some(repl_def) => {
                 let replacement_controller = replacement_ability_controller(state, rid, repl_def);
-                // CR 614.12a + CR 707.2: only ChangeZone entry-copy shields
-                // (Mystic Reflection) precompute the copy payload into the
-                // event. Moved self-replacements still drain as post-effects so
-                // their entry event can pause on `CopyTargetChoice` before the
-                // final copy snapshot is chosen.
+                // CR 614.12a + CR 707.2: ChangeZone shields (Mystic Reflection)
+                // precompute an already selected copy source here. A simultaneous
+                // optional Moved copy with a donor choice stamps it at the answer.
                 //
                 // CR 614.6: the copy payload is read from `execute`, so it is the
                 // accept branch's outcome; a declined optional replacement enters
@@ -12215,30 +12530,12 @@ fn apply_single_replacement(
                         *cause = Some(rid.source);
                     }
                 }
-                if let (Some(copy_spec), ProposedEvent::CreateToken { copy, .. }) =
-                    (entry_copy.clone(), &mut new_event)
-                {
-                    *copy = Some(Box::new(copy_spec));
-                }
-                if let (
-                    Some(copy_spec),
-                    ProposedEvent::ZoneChange {
-                        to: Zone::Battlefield,
-                        enter_as_copy,
-                        enter_with_counters,
-                        with_entry_effect,
-                        ..
-                    },
-                ) = (entry_copy.clone(), &mut new_event)
-                {
-                    retarget_intrinsic_entry_counters_to_copy(
-                        enter_with_counters,
-                        &copy_spec,
-                        crate::types::proposed_event::EntrantAbilities::of(
-                            with_entry_effect.as_deref(),
-                        ),
-                    );
-                    *enter_as_copy = Some(Box::new(copy_spec));
+                if let Some(copy_spec) = entry_copy {
+                    if let ProposedEvent::CreateToken { copy, .. } = &mut new_event {
+                        *copy = Some(Box::new(copy_spec));
+                    } else {
+                        stamp_entry_copy(&mut new_event, copy_spec);
+                    }
                 }
                 // CR 614.1c: Applied branch carries ETB counter data; add to the zone change.
                 if !modifiers.etb_counters.is_empty() {
@@ -12548,10 +12845,9 @@ fn apply_single_replacement_and_dirty(
             }
         }
     }
-    // CR 614.12 + CR 616.1f: every applied replacement passes here, so this is
-    // where a rewritten entry controller reaches the staged projection.
+    // CR 614.12 + CR 616.1f: align the detached entrant with the new event.
     if let Ok(after) = &result {
-        align_transformed_entry_projection_controller(state, after);
+        refresh_card_entry_projection(state, &before, after);
     }
     dirty_replacement_index(state);
     result
@@ -13366,6 +13662,7 @@ impl CounterPlacementProhibitions {
                         replacement_registry(),
                         *rid,
                         None,
+                        None,
                     )
                 })
         };
@@ -13453,12 +13750,7 @@ fn replacement_definition_for_id(
     state: &GameState,
     rid: ReplacementId,
 ) -> Option<&ReplacementDefinition> {
-    state
-        .liminal_entries
-        .get(&rid.source)
-        .map(|entry| entry.object.projected())
-        .or_else(|| state.objects.get(&rid.source))
-        .and_then(|obj| obj.replacement_definitions.get(rid.index))
+    object_replacement_definition(state, rid)
         // CR 121.2: an instruction to draw multiple cards is performed as that many
         // individual draws, and CR 121.2a modifies the instruction's count *before* any
         // individual draw happens. A Draw replacement must therefore declare which of the
@@ -14999,7 +15291,7 @@ pub(crate) fn replace_event_on_entry_board(
     prepare_replacement_index_for_pipeline(state);
     let result = pipeline_loop(state, proposed, 0, registry, events, entry_board);
     clear_replacement_index_pipeline(state);
-    release_transformed_entry_projection(state, staged, &result);
+    release_card_entry_projection(state, staged, &result);
     result
 }
 
@@ -15622,6 +15914,207 @@ fn continue_search_found_after_decline(
     }
 }
 
+/// CR 614.12a + CR 707.5: consult an optional self-copy from the battlefield
+/// before delivering a cohort. Only a standalone copy link is handled here;
+/// paid choices, copy riders and copy-from-other-zone effects have other owners.
+fn simultaneous_entry_copy<'a>(
+    state: &'a GameState,
+    pending: &PendingReplacement,
+) -> Option<(
+    ReplacementId,
+    &'a TargetFilter,
+    &'a [crate::types::ability::ContinuousModification],
+)> {
+    let ProposedEvent::ZoneChange {
+        object_id,
+        to: Zone::Battlefield,
+        enter_as_copy: None,
+        enter_transformed: false,
+        face_down_profile: None,
+        co_entrants: Some(_),
+        ..
+    } = &pending.proposed
+    else {
+        return None;
+    };
+    let [rid] = pending.candidates.as_slice() else {
+        return None;
+    };
+    if !pending.is_optional || rid.source != *object_id {
+        return None;
+    }
+    let definition = replacement_definition_for_id(state, *rid)?;
+    if definition.event != ReplacementEvent::Moved
+        || !matches!(definition.mode, ReplacementMode::Optional { decline: None })
+    {
+        return None;
+    }
+    let execute = definition.execute.as_deref()?;
+    let Effect::BecomeCopy {
+        target,
+        recipient: crate::types::ability::CopyRecipient::Source,
+        duration: None,
+        mana_value_limit: None,
+        additional_modifications,
+    } = execute.effect.as_ref()
+    else {
+        return None;
+    };
+    if execute.sub_ability.is_some()
+        || execute.condition.is_some()
+        || matches!(target, TargetFilter::ExiledCardByIndex { index: _ })
+        || target
+            .extract_in_zone()
+            .is_some_and(|zone| zone != Zone::Battlefield)
+        || !additional_modifications.iter().all(|modification| {
+            matches!(
+                modification,
+                crate::types::ability::ContinuousModification::AddType { core_type: _ }
+            )
+        })
+    {
+        return None;
+    }
+    Some((*rid, target, additional_modifications))
+}
+
+fn simultaneous_entry_copy_prompt(
+    state: &GameState,
+    pending: &PendingReplacement,
+) -> Option<WaitingFor> {
+    let (rid, filter, _) = simultaneous_entry_copy(state, pending)?;
+    let player = replacement_choice_player(state, &pending.proposed, rid)?;
+    let ProposedEvent::ZoneChange {
+        co_entrants: Some(cohort),
+        ..
+    } = &pending.proposed
+    else {
+        unreachable!("a simultaneous entry copy has a cohort");
+    };
+    let delivered: Vec<_> = cohort
+        .as_slice()
+        .iter()
+        .filter_map(|member| {
+            state
+                .objects
+                .get(&member.object_id)
+                .filter(|object| {
+                    object.zone == Zone::Battlefield
+                        && ObjectIncarnationRef::from_object(object) != *member
+                })
+                .map(|object| object.id)
+        })
+        .collect();
+    let board = super::filter::pre_entry_board(state, &delivered);
+    let mut valid_targets =
+        super::engine_replacement::find_copy_targets(&board, filter, rid.source, player, None);
+    valid_targets.sort_unstable();
+    Some(WaitingFor::CopyTargetChoice {
+        player,
+        source_id: rid.source,
+        valid_targets,
+        max_mana_value: None,
+        purpose: crate::types::ability::CopyTargetPurpose::BecomeCopy,
+    })
+}
+
+/// A pre-entry copy prompt still owns its original replacement record. Late
+/// copy prompts use the post-replacement dispatch instead.
+pub(super) fn pending_entry_copy_is_live(state: &GameState) -> bool {
+    let WaitingFor::CopyTargetChoice {
+        source_id,
+        purpose: crate::types::ability::CopyTargetPurpose::BecomeCopy,
+        ..
+    } = &state.waiting_for
+    else {
+        return false;
+    };
+    state.pending_replacement.as_ref().is_some_and(|pending| {
+        simultaneous_entry_copy(state, pending).is_some_and(|(rid, _, _)| rid.source == *source_id)
+    })
+}
+
+/// Complete the parked entry consult, or re-offer its donor question after
+/// a departure. Losing every eligible donor leaves the entry unmodified.
+pub(super) fn resume_entry_copy(
+    state: &mut GameState,
+    donor: Option<ObjectId>,
+    events: &mut Vec<GameEvent>,
+) -> ReplacementResult {
+    resume_pending_replacement(state, events, |state, events| {
+        let mut pending = state
+            .pending_replacement
+            .take()
+            .expect("the donor choice owns a replacement");
+        let registry = replacement_registry();
+        prepare_replacement_index_for_pipeline(state);
+        let Some((rid, _, modifications)) = simultaneous_entry_copy(state, &pending) else {
+            return pipeline_loop(
+                state,
+                pending.proposed,
+                pending.depth,
+                registry,
+                events,
+                None,
+            );
+        };
+        let snapshot = if let Some(donor) = donor {
+            replacement_choice_player(state, &pending.proposed, rid).and_then(|controller| {
+                snapshot_entry_copy(state, donor, rid.source, controller, None, modifications)
+            })
+        } else {
+            if let Some(prompt) = simultaneous_entry_copy_prompt(state, &pending) {
+                if let Some(player) = nonempty_copy_chooser(&prompt) {
+                    state.pending_replacement = Some(pending);
+                    state.waiting_for = prompt;
+                    return ReplacementResult::NeedsChoice(player);
+                }
+            }
+            None
+        };
+        pending.proposed.mark_applied(rid);
+        let branch = if snapshot.is_some() {
+            ReplacementBranch::Execute
+        } else {
+            ReplacementBranch::Decline
+        };
+        let mut proposed = match apply_single_replacement_and_dirty(
+            state,
+            pending.proposed,
+            rid,
+            branch,
+            registry,
+            events,
+        ) {
+            Ok(proposed) => proposed,
+            Err(ApplyResult::Prevented) => return ReplacementResult::Prevented,
+            Err(ApplyResult::Modified(_)) => unreachable!(),
+        };
+        let staged = if let Some(mut copy) = snapshot {
+            super::effects::become_copy::fold_staged_entry_copy_types(&mut copy);
+            stamp_entry_copy(&mut proposed, copy);
+            stage_copied_card_entry(state, &proposed)
+        } else {
+            None
+        };
+        let result = pipeline_loop(state, proposed, pending.depth + 1, registry, events, None);
+        release_card_entry_projection(state, staged, &result);
+        result
+    })
+}
+
+fn nonempty_copy_chooser(prompt: &WaitingFor) -> Option<PlayerId> {
+    let WaitingFor::CopyTargetChoice {
+        player,
+        valid_targets,
+        ..
+    } = prompt
+    else {
+        unreachable!("the entry copy consultation produces only donor choices");
+    };
+    (!valid_targets.is_empty()).then_some(*player)
+}
+
 fn continue_replacement_impl(
     state: &mut GameState,
     chosen_index: usize,
@@ -15704,6 +16197,17 @@ fn continue_replacement_impl(
             proposed.mark_applied(rid);
             return pipeline_loop(state, proposed, pending.depth + 1, registry, events, None);
         };
+        let mut chosen_index = chosen_index;
+        if chosen_index == 0 {
+            if let Some(prompt) = simultaneous_entry_copy_prompt(state, &pending) {
+                if let Some(player) = nonempty_copy_chooser(&prompt) {
+                    state.pending_replacement = Some(pending);
+                    state.waiting_for = prompt;
+                    return ReplacementResult::NeedsChoice(player);
+                }
+                chosen_index = 1;
+            }
+        }
         // CR 614.12a: a `true` flag means this is the post-choice resume of an
         // accept whose `MayCost` payment paused for an interactive sub-choice
         // (e.g. a `DiscardChoice`). Re-park fields are captured up front so a
@@ -16427,6 +16931,9 @@ pub(crate) fn held_entry_prompt_is_current(
                 terms_max > 0 && payer == *player && terms_max == *max
             })
         }
+        WaitingFor::CopyTargetChoice { .. } => {
+            simultaneous_entry_copy_prompt(state, pending).as_ref() == Some(prompt)
+        }
         _ => false,
     }
 }
@@ -16495,38 +17002,17 @@ fn resume_pending_replacement(
     events: &mut Vec<GameEvent>,
     operation: impl FnOnce(&mut GameState, &mut Vec<GameEvent>) -> ReplacementResult,
 ) -> ReplacementResult {
-    // CR 614.12: a resumed pause reuses its own resident `TransformedEntry`
-    // projection (staged when the pause first parked, still needed by the
-    // resume's label/choice reads) rather than rebuilding it. Any pending
-    // event that is still a transformed battlefield entry but has no resident
-    // projection runs the ordinary stage/stale-guard path instead — this is
-    // how a projection released during a MayCost `PausedForChoice` pause
-    // (`continue_replacement_impl`'s re-park through `pending_replacement`)
-    // gets restaged. A pending event that no longer proposes a transformed
-    // battlefield entry at all (an earlier pause redirected its destination
-    // off the battlefield) still hands a
-    // resident projection to `stranded_transformed_entry_projection`, so the
-    // terminal result below releases it instead of leaving it resident past
-    // this event's delivery. The reused projection's controller already follows
-    // the pending event: every applied replacement realigns it in
-    // `apply_single_replacement_and_dirty`, and an entry-controller answer
-    // written onto the pending event is applied through that same seam before
-    // anything reads the projection.
+    // A parked approval owns its detached projection. Reuse it after a
+    // choice, including when a redirect is about to retire that proposal.
+    // A transformed entry whose earlier pause released its projection can
+    // still be restaged from the stored object's back face.
     let pending_event = state
         .pending_replacement
         .as_ref()
         .map(|pending| pending.proposed.clone());
     let staged = pending_event.as_ref().and_then(|proposed| {
-        if let Some(entrant) = transformed_entry_entrant(state, proposed) {
-            if matches!(
-                state.liminal_entries.get(&entrant).map(|entry| &entry.kind),
-                Some(LiminalEntryKind::TransformedEntry)
-            ) {
-                return Some(entrant);
-            }
-        }
-        stage_transformed_entry_projection(state, proposed)
-            .or_else(|| stranded_transformed_entry_projection(state, proposed))
+        resident_card_entry_projection(state, proposed)
+            .or_else(|| stage_transformed_entry_projection(state, proposed))
     });
     // The parked record is consumed by the impl; capture the stamp the resume
     // answers to so a record it re-parks cannot lose it.
@@ -16546,7 +17032,7 @@ fn resume_pending_replacement(
     // A remaining prompt belongs to a nested decision, not the chosen ordering.
     state.replacement_auto_choice_tail = None;
     clear_replacement_index_pipeline(state);
-    release_transformed_entry_projection(state, staged, &result);
+    release_card_entry_projection(state, staged, &result);
     result
 }
 
@@ -18666,6 +19152,7 @@ mod tests {
         let mut events = Vec::new();
         let proposed = ProposedEvent::ZoneChange {
             library_placement: None,
+            merged_departure: None,
             object_id: ObjectId(30),
             from: Zone::Battlefield,
             to: Zone::Graveyard,
@@ -22741,6 +23228,7 @@ mod tests {
 
         let proposed = ProposedEvent::ZoneChange {
             library_placement: None,
+            merged_departure: None,
             object_id: ObjectId(99),
             from: Zone::Battlefield,
             to: Zone::Graveyard,
@@ -23516,7 +24004,7 @@ mod tests {
 
         let first_pass = ReplacementDefinition::new(ReplacementEvent::Connive);
         assert!(
-            apply_state_level_gates(&first_pass, &event, ObjectId(0), PlayerId(0), &state),
+            apply_state_level_gates(&first_pass, &event, ObjectId(0), PlayerId(0), &state, None),
             "reach guard: the first Connive replacement pass applies"
         );
 
@@ -23534,7 +24022,7 @@ mod tests {
             TypedFilter::creature().controller(ControllerRef::You),
         ));
         assert!(
-            apply_state_level_gates(&second_pass, &event, ObjectId(0), PlayerId(0), &state),
+            apply_state_level_gates(&second_pass, &event, ObjectId(0), PlayerId(0), &state, None),
             "the second pass reads the original P0 creature snapshot, not the P1 same-id return"
         );
     }
@@ -24224,6 +24712,7 @@ mod tests {
 
         let proposed = ProposedEvent::ZoneChange {
             library_placement: None,
+            merged_departure: None,
             object_id: ObjectId(20),
             from: Zone::Hand,
             to: Zone::Battlefield,
@@ -27800,6 +28289,7 @@ mod tests {
 
         let cast_event = ProposedEvent::ZoneChange {
             library_placement: None,
+            merged_departure: None,
             object_id: cast_creature,
             from: Zone::Hand,
             to: Zone::Battlefield,
@@ -27858,6 +28348,7 @@ mod tests {
 
         let put_event = ProposedEvent::ZoneChange {
             library_placement: None,
+            merged_departure: None,
             object_id: put_creature,
             from: Zone::Hand,
             to: Zone::Battlefield,

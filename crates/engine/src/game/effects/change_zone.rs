@@ -3117,8 +3117,8 @@ pub(crate) fn open_owner_library_arrangement(
     track_exiled_by_source: bool,
     duration: Option<Duration>,
 ) {
-    // Numbered arrangements rank physical cards. Legacy Top/Bottom prompts
-    // retain the supplied logical permanent population and per-member timing.
+    // Numbered arrangements rank physical cards. Top/Bottom merged cohorts
+    // use staged physical approval before opening an order.
     let owner_batches = if matches!(
         library_position,
         LibraryPosition::NthFromTop { .. } | LibraryPosition::BeneathTop { .. }
@@ -3992,6 +3992,22 @@ pub fn resolve_all(
         && !random_order
         && matching.len() > 1
     {
+        let position = effect_library_position
+            .clone()
+            .expect("library-order branch requires an explicit library position");
+        if library_shuffle == LibraryShuffleMode::PerObject
+            && crate::game::zone_pipeline::is_physical_library_population(state, &matching, &position)
+        {
+            crate::game::zone_pipeline::move_physical_library_population(
+                state,
+                matching,
+                position,
+                ability.source_id,
+                ability.controller,
+                events,
+            );
+            return Ok(());
+        }
         // `matching.len() > 1` guarantees at least one owner batch.
         let owner_batches = group_object_ids_by_owner_apnap(state, &matching);
         // CR 401.4: a mass move names no arranger; each owner orders their own.
@@ -4000,9 +4016,7 @@ pub fn resolve_all(
             owner_batches,
             None,
             ability.source_id,
-            effect_library_position
-                .clone()
-                .expect("library-order branch requires an explicit library position"),
+            position,
             track_exiled_by_source,
             ability.duration.clone(),
         );

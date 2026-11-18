@@ -16,6 +16,7 @@
 //!    put it onto the battlefield."
 //!   Rebuking Ceremony: "Put two target artifacts on top of their owners'
 //!    libraries."
+//!   Rebuild: "Return all artifacts to their owners' hands. / Cycling {2} (...)"
 //!   Kederekt Leviathan: "When this creature enters, return all other nonland
 //!    permanents to their owners' hands. / Unearth {6}{U} (...)"
 //!   Dryad Arbor: a 1/1 Land Creature — Forest Dryad.
@@ -63,21 +64,25 @@
 use engine::game::merge::{merge_object_onto, MergeSide};
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
+use engine::game::visibility::filter_state_for_viewer;
 use engine::types::ability::{
-    AbilityDefinition, AbilityKind, Effect, ReplacementDefinition, ReplacementMode, TargetFilter,
+    AbilityDefinition, AbilityKind, DigRestSplitScope, Effect, ReplacementDefinition, ReplacementMode,
+    TargetFilter,
 };
 use engine::types::actions::{AlternativeCastDecision, GameAction};
 use engine::types::card_type::{CoreType, Supertype};
 use engine::types::events::{GameEvent, PlayerActionKind};
 use engine::types::format::FormatConfig;
 use engine::types::game_state::{
-    ActionResult, CastingVariant, GameState, PersistedGameState, StackEntryKind, WaitingFor,
+    ActionResult, CastingVariant, CollectedZoneChange, GameState, PersistedGameState, StackEntryKind,
+    WaitingFor,
 };
-use engine::types::identifiers::ObjectId;
-use engine::types::mana::{ManaType, ManaUnit};
+use engine::types::identifiers::{ObjectId, ObjectIncarnationRef};
+use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::replacements::ReplacementEvent;
+use engine::types::resolution::ResolutionFrame;
 use engine::types::zones::{EtbTapState, Zone};
 
 use crate::support::shared_card_db;
@@ -114,6 +119,22 @@ fn add_pile(scenario: &mut GameScenario, owner: PlayerId) -> (ObjectId, ObjectId
     let mender = scenario.add_real_card(owner, "Circuit Mender", Zone::Battlefield, db);
     let brokkos = scenario.add_real_card(owner, "Brokkos, Apex of Forever", Zone::Battlefield, db);
     (mender, brokkos)
+}
+
+fn add_rebuild(scenario: &mut GameScenario) -> ObjectId {
+    // Source: https://scryfall.com/card/mh1/66/rebuild. Not in the card fixture.
+    scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Rebuild",
+            true,
+            "Return all artifacts to their owners' hands.\nCycling {2} ({2}, Discard this card: Draw a card.)",
+        )
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 2,
+        })
+        .id()
 }
 
 /// CR 702.140c + CR 730.2: stage the mutate and the commander designation.
@@ -198,10 +219,65 @@ fn assert_commander_prompt(state: &GameState, chooser: PlayerId, brokkos: Object
 }
 
 fn answer(runner: &mut GameRunner, index: usize) -> Vec<GameEvent> {
-    runner
+    let mut events = runner
         .act(GameAction::ChooseReplacement { index })
         .expect("the parked replacement choice is answered")
+        .events;
+    events.extend(finish_optional_component_top_order(runner));
+    events
+}
+
+/// These preservation rows test the result of replacement or departure, not
+/// whether the new order prompt exists. Replay against the old writer too.
+fn finish_optional_component_top_order(runner: &mut GameRunner) -> Vec<GameEvent> {
+    let WaitingFor::DigRestSplitChoice {
+        player,
+        library_owner,
+        cards,
+        top_count,
+        bottom_count: 0,
+        scope: DigRestSplitScope::OrderOnly,
+        ..
+    } = &runner.state().waiting_for
+    else {
+        return Vec::new();
+    };
+    assert_eq!(player, library_owner);
+    assert_eq!(*top_count, cards.len());
+    assert!(cards.len() >= 2, "a single arrival must not prompt for order");
+    let cards = cards.clone();
+    runner
+        .act(GameAction::SelectCards { cards })
+        .expect("the library owner submits the component order")
         .events
+}
+
+/// Rebuking Ceremony's mixed cohort orders only the two physical arrivals
+/// left after the owner declines the command-zone redirect.
+fn submit_mixed_pile_top_order(runner: &mut GameRunner, owner: PlayerId, pile: &MergedCommander) {
+    let WaitingFor::DigRestSplitChoice {
+        player,
+        library_owner,
+        cards,
+        top_count: 2,
+        bottom_count: 0,
+        scope: DigRestSplitScope::OrderOnly,
+        ..
+    } = &runner.state().waiting_for
+    else {
+        panic!(
+            "expected the merged owner's order: {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!((*player, *library_owner), (owner, owner));
+    assert_eq!(cards.len(), 2);
+    assert!(cards.contains(&pile.mender) && cards.contains(&pile.brokkos));
+    runner
+        .act(GameAction::SelectCards {
+            cards: vec![pile.mender, pile.brokkos],
+        })
+        .expect("the mixed cohort takes its one remaining library order");
 }
 
 /// Serialize and restore the whole game at the parked prompt.
@@ -210,6 +286,16 @@ fn save_and_restore(runner: &mut GameRunner) {
     let mut restored: GameState = serde_json::from_value(wire).expect("parked prompt restores");
     restored.rehydrate_rng();
     *runner.state_mut() = restored;
+}
+
+fn checked_save_and_restore(runner: &mut GameRunner) {
+    let saved = PersistedGameState::capture(runner.state().clone());
+    let wire = serde_json::to_vec(&saved).expect("parked prompt serializes");
+    let restored = serde_json::from_slice::<PersistedGameState>(&wire)
+        .expect("parked prompt decodes")
+        .into_game_state()
+        .expect("parked prompt passes checked restore");
+    *runner = GameRunner::from_state(restored);
 }
 
 /// The triggered abilities waiting to be put on the stack, as (controller,
@@ -346,7 +432,10 @@ fn totally_lost_collects_the_merged_departure_once_for_each_commander_answer() {
 
         cast_until_resolved_or_asked(&mut runner, lost, &[pile.survivor]);
         let brokkos_zone = match answer_index {
-            None => Zone::Library,
+            None => {
+                finish_optional_component_top_order(&mut runner);
+                Zone::Library
+            }
             Some(index) => {
                 assert_commander_prompt(runner.state(), P0, pile.brokkos);
                 answer(&mut runner, index);
@@ -370,6 +459,156 @@ fn totally_lost_collects_the_merged_departure_once_for_each_commander_answer() {
     }
 }
 
+enum FirstComponent {
+    CircuitMender,
+    Brokkos,
+}
+
+/// CR 730.3a + CR 401.4: both top-down orders are legal for the
+/// same merged permanent. Its one departure trigger draws only the first
+/// card; a separate draw spell takes the second.
+fn totally_lost_draws_the_submitted_component_order(first_component: FirstComponent) {
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let mender = scenario.add_real_card(P0, "Circuit Mender", Zone::Battlefield, db);
+    let brokkos = scenario.add_real_card(P0, "Brokkos, Apex of Forever", Zone::Hand, db);
+    let lost = scenario.add_real_card(P0, "Totally Lost", Zone::Hand, db);
+    let draw = scenario.add_real_card(P0, "Reach Through Mists", Zone::Hand, db);
+    let sentinel = scenario.add_real_card(P0, "Island", Zone::Library, db);
+    // {2}{U/B}{G}{G}, then {4}{U}, then {U}. Give the generic costs
+    // colorless mana so neither later blue pip depends on the payment order.
+    let mut pool = mana(ManaType::Blue, 3);
+    pool.extend(mana(ManaType::Green, 2));
+    pool.extend(mana(ManaType::Colorless, 6));
+    scenario.with_mana_pool(P0, pool);
+    let mut runner = scenario.build();
+    let objects = &runner.state().objects;
+    assert_eq!(
+        objects[&mender].card_types.core_types,
+        [CoreType::Artifact, CoreType::Creature]
+    );
+    assert_eq!(objects[&brokkos].card_types.core_types, [CoreType::Creature]);
+    assert_eq!(objects[&brokkos].card_types.supertypes, [Supertype::Legendary]);
+    assert_eq!(objects[&lost].card_types.core_types, [CoreType::Instant]);
+    assert_eq!(objects[&draw].card_types.core_types, [CoreType::Instant]);
+    assert_eq!(objects[&draw].card_types.subtypes, ["Arcane"]);
+    assert_eq!(objects[&sentinel].card_types.core_types, [CoreType::Land]);
+
+    let mutate = runner
+        .cast(brokkos)
+        .alternative_cast(AlternativeCastDecision::Alternative)
+        .casting_variant(CastingVariant::Mutate)
+        .target_object(mender)
+        .resolve();
+    assert!(matches!(
+        mutate.final_waiting_for(),
+        WaitingFor::MutateMergeChoice { player: P0, .. }
+    ));
+    runner
+        .act(GameAction::ChooseMutateMergeSide {
+            side: MergeSide::Bottom,
+        })
+        .expect("Brokkos mutates under Circuit Mender");
+    assert_eq!(
+        runner.state().objects[&mender].merged_components,
+        [mender, brokkos]
+    );
+
+    cast_until_resolved_or_asked(&mut runner, lost, &[mender]);
+    let WaitingFor::DigRestSplitChoice {
+        player: P0,
+        library_owner: P0,
+        cards,
+        top_count: 2,
+        bottom_count: 0,
+        scope: DigRestSplitScope::OrderOnly,
+        ..
+    } = &runner.state().waiting_for
+    else {
+        panic!(
+            "both physical cards must be offered for their owner's top arrangement: {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let mut offered = cards.clone();
+    offered.sort_unstable();
+    let mut expected = [mender, brokkos];
+    expected.sort_unstable();
+    assert_eq!(offered, expected);
+    assert!(
+        runner.state().players[0].library.iter().copied().eq([sentinel]),
+        "neither card arrives before the owner chooses"
+    );
+    let [first, second] = match first_component {
+        FirstComponent::CircuitMender => [mender, brokkos],
+        FirstComponent::Brokkos => [brokkos, mender],
+    };
+    runner
+        .act(GameAction::SelectCards {
+            cards: vec![first, second],
+        })
+        .expect("P0 submits the top-down order");
+
+    resolution_finished(runner.state());
+    assert_eq!(runner.state().objects[&lost].zone, Zone::Graveyard);
+    assert_eq!(mender_departure_triggers(runner.state()), [P0]);
+    assert_eq!(
+        runner.state().stack.len(),
+        1,
+        "only Mender's departure triggered"
+    );
+    let mut events = Vec::new();
+    for _ in 0..2 {
+        events.extend(runner.act(GameAction::PassPriority).unwrap().events);
+    }
+    assert!(runner.state().stack.is_empty());
+    assert_eq!(
+        drawn_by_p0(&events),
+        [first],
+        "the one trigger draws the first submitted card"
+    );
+    assert_eq!(runner.state().objects[&first].zone, Zone::Hand);
+    assert_eq!(runner.state().objects[&second].zone, Zone::Library);
+
+    let outcome = runner.cast(draw).resolve();
+    assert_eq!(
+        drawn_by_p0(outcome.events()),
+        [second],
+        "the next draw takes the second card"
+    );
+    assert_eq!(runner.state().objects[&second].zone, Zone::Hand);
+    assert_eq!(runner.state().players[0].library.front(), Some(&sentinel));
+}
+
+fn drawn_by_p0(events: &[GameEvent]) -> Vec<ObjectId> {
+    events
+        .iter()
+        .filter_map(|event| {
+            let GameEvent::CardDrawn {
+                player_id: P0,
+                object_id,
+                nth_in_turn: _,
+                nth_in_step: _,
+            } = event
+            else {
+                return None;
+            };
+            Some(*object_id)
+        })
+        .collect()
+}
+
+#[test]
+fn totally_lost_draws_circuit_mender_before_brokkos() {
+    totally_lost_draws_the_submitted_component_order(FirstComponent::CircuitMender);
+}
+
+#[test]
+fn totally_lost_draws_brokkos_before_circuit_mender() {
+    totally_lost_draws_the_submitted_component_order(FirstComponent::Brokkos);
+}
+
 /// The Circuit Mender departure triggers `spell` produces on the same pile when
 /// Brokkos is not a commander, so nothing parks the split: the synchronous
 /// control the parked runs must match.
@@ -387,6 +626,7 @@ fn unparked_control_triggers(spell_name: &str, pile_shape: Pile) -> Vec<PlayerId
     let mut runner = scenario.build();
     let pile = merge_pile(&mut runner, pile_shape, mender, brokkos, false);
     cast_until_resolved_or_asked(&mut runner, spell, &[pile.survivor]);
+    finish_optional_component_top_order(&mut runner);
     resolution_finished(runner.state());
     assert_eq!(
         patrol_triggers(runner.state()),
@@ -540,27 +780,25 @@ fn chaos_warp_hands_a_parked_component_back_to_the_owner_iteration() {
     }
 }
 
-/// CR 800.4a + CR 117.2e + CR 730.3: Rebuking Ceremony targets a surviving
-/// artifact and P1's merged artifact commander; the merged one is placed first.
-/// Brokkos's CR 903.9b prompt parks the split, and P1 — the commander's owner
-/// and the prompt's chooser — concedes. P1's objects leave the game, including
-/// the parked component, and within that concession the ceremony finishes: the
-/// surviving artifact goes on top of its owner's library before any player has
-/// priority. Both pile shapes; in `MenderOverBrokkos` the departure also cancels
-/// the original permanent's own pending member.
+/// CR 800.4a + CR 117.2e + CR 730.3: Rebuking Ceremony targets P2's artifact
+/// and P1's merged artifact commander. Brokkos's CR 903.9b choice comes before
+/// the order or any delivery. P1 concedes while choosing, and both physical cards
+/// leave the game with P1. P2 now has the sole arrival, so the ceremony puts
+/// it on top without asking P2 for an order and finishes before priority.
 #[test]
-fn rebuking_ceremony_concession_during_the_prompt_places_the_surviving_artifact_first() {
+fn rebuking_ceremony_concession_during_the_prompt_places_the_singleton_without_order() {
     for pile_shape in [Pile::BrokkosUnderMender, Pile::MenderOverBrokkos] {
         let db = shared_card_db().expect("integration card fixture must load");
         let mut scenario = GameScenario::new_with_format(FormatConfig::commander(), 3, 7);
         scenario.at_phase(Phase::PreCombatMain);
-        let (mender, brokkos) = add_pile(&mut scenario, P1);
         let surviving = scenario.add_real_card(P2, "Circuit Mender", Zone::Battlefield, db);
+        let (mender, brokkos) = add_pile(&mut scenario, P1);
         scenario.add_real_card(P0, "Super Shredder", Zone::Battlefield, db);
         let stolen_demon = scenario.add_real_card(P0, "Extractor Demon", Zone::Battlefield, db);
         let turn_against = scenario.add_real_card(P1, "Turn Against", Zone::Hand, db);
         let ceremony = scenario.add_real_card(P0, "Rebuking Ceremony", Zone::Hand, db);
-        scenario.with_library_top(P2, &["Library Card A"]);
+        scenario.add_real_card(P2, "Future Sight", Zone::Battlefield, db);
+        let p2_top = scenario.add_real_card(P2, "Island", Zone::Library, db);
         scenario.with_library_top(P1, &["Library Card B"]);
         scenario.with_mana_pool(P0, mana(ManaType::Green, 5));
         scenario.with_mana_pool(P1, mana(ManaType::Red, 5));
@@ -569,13 +807,66 @@ fn rebuking_ceremony_concession_during_the_prompt_places_the_surviving_artifact_
         let label = format!("{pile_shape:?}");
         steal_for(&mut runner, P1, turn_against, stolen_demon);
 
-        // Rebuking Ceremony's top-of-library placement delivers its targets
-        // last first, so the merged permanent (second target) moves before the
-        // surviving artifact.
+        let physical = [surviving, pile.mender, pile.brokkos]
+            .map(|id| (id, runner.state().objects[&id].incarnation));
+        let rider = if pile.survivor == pile.mender {
+            pile.brokkos
+        } else {
+            pile.mender
+        };
+        let host_successor = ObjectIncarnationRef::of(
+            pile.survivor,
+            runner.state().objects[&pile.survivor].incarnation + 1,
+        );
         cast_until_resolved_or_asked(&mut runner, ceremony, &[surviving, pile.survivor]);
-        assert_commander_prompt(runner.state(), P1, pile.brokkos);
-        assert_eq!(runner.state().objects[&surviving].zone, Zone::Battlefield);
-        save_and_restore(&mut runner);
+        let assert_parked = |state: &GameState| {
+            assert_commander_prompt(state, P1, pile.brokkos);
+            let owner = state
+                .resolution_stack
+                .active_batch_delivery()
+                .expect("the mixed operation owns its component choice");
+            let staged = owner.staged.as_ref().expect("mixed batch is staged");
+            assert!(owner.component_delivery_parent.is_none());
+            let group = &owner.logical_zone_change_group;
+            assert!(group.all_origin_occurrences.is_empty(), "{label}");
+            let members = &group.prospective_battlefield_members;
+            assert_eq!(members.len(), 2, "{label}");
+            for (id, incarnation) in physical
+                .into_iter()
+                .filter(|(id, _)| *id == surviving || *id == pile.survivor)
+            {
+                assert!(members.iter().any(|member| {
+                    member.identity.object_id == id && member.identity.incarnation == incarnation
+                }));
+            }
+            assert_eq!(staged.members.len(), 3, "{label}");
+            for (id, incarnation) in physical {
+                assert!(
+                    staged.members.iter().any(|member| {
+                        member.identity.object_id == id && member.identity.incarnation == incarnation
+                    }),
+                    "{label}: the staged owner retains the original physical incarnation"
+                );
+                let object = &state.objects[&id];
+                assert_eq!(
+                    (object.zone, object.incarnation),
+                    (Zone::Battlefield, incarnation)
+                );
+            }
+            assert!(
+                state.objects[&pile.survivor].merged_components.contains(&rider)
+                    && state.objects[&rider].split_from_merge_survivor.is_none(),
+                "{label}: the pending replacement must not detach the rider"
+            );
+            assert_eq!(state.players[2].library.front(), Some(&p2_top));
+            group.logical_group_id
+        };
+        let group = assert_parked(runner.state());
+        let spectator = filter_state_for_viewer(runner.state(), P0);
+        assert_eq!(spectator.players[2].library.front(), Some(&p2_top));
+        assert_eq!(spectator.objects[&p2_top].name, "Island");
+        checked_save_and_restore(&mut runner);
+        assert_eq!(assert_parked(runner.state()), group, "{label}");
 
         let conceded = engine::game::engine::apply(
             runner.state_mut(),
@@ -598,19 +889,34 @@ fn rebuking_ceremony_concession_during_the_prompt_places_the_surviving_artifact_
             Some(&surviving),
             "{label}: the surviving artifact is on top of its owner's library"
         );
-        assert!(
-            conceded.events.iter().any(|event| matches!(
-                *event,
-                GameEvent::ZoneChanged { object_id, from: Some(Zone::Battlefield), to: Zone::Library, .. }
-                    if object_id == surviving
-            )),
-            "{label}: the ceremony's own placement moved it in the concession"
+        assert_eq!(
+            conceded
+                .events
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    GameEvent::ZoneChanged {
+                        object_id,
+                        from: Some(Zone::Battlefield),
+                        to: Zone::Library,
+                        ..
+                    } if *object_id == surviving
+                ))
+                .count(),
+            1,
+            "{label}: the ceremony's own placement moved it once in the concession"
         );
         assert_eq!(runner.state().objects[&ceremony].zone, Zone::Graveyard);
+        assert_eq!(runner.state().objects[&pile.mender].zone, Zone::Exile);
         assert_eq!(
             runner.state().objects[&pile.brokkos].zone,
             Zone::Exile,
             "{label}: CR 800.4a: the parked component leaves the game with its owner"
+        );
+        assert_eq!(
+            runner.state().objects[&rider].split_from_merge_survivor,
+            Some(host_successor),
+            "{label}: the exempt exile pins the actual split successor"
         );
         assert_eq!(
             mender_departure_triggers(runner.state()),
@@ -625,10 +931,9 @@ fn rebuking_ceremony_concession_during_the_prompt_places_the_surviving_artifact_
         assert_eq!(
             demon_triggers(runner.state()),
             1,
-            "{label}: CR 603.10a + CR 800.4d: the Extractor Demon P1 had stolen looked back to a \
-             source P1 controlled for the merged permanent's retained departure and the parked \
-             component that left with P1, so those triggers were P1's; it triggers once, for the \
-             surviving artifact that left after P1 did"
+            "{label}: CR 603.10a + CR 800.4d: the Extractor Demon was under P1's control \
+             for the merged permanent's departure with P1. Its one surviving trigger is for \
+             P2's artifact, which the ceremony moved after P1 left"
         );
     }
 }
@@ -883,33 +1188,33 @@ fn concession_resume_that_ends_the_game_leaves_nothing_owed() {
 /// finished before anyone receives priority, and the departure's own leave
 /// triggers must still be collected. P1 is at 0 life
 /// with Platinum Angel and owns the merged commander pile; P1's graveyard holds
-/// the only graveyard card, and P0 controls Lord of Extinction. Rebuking
-/// Ceremony targets the pile and the Angel, and P1 arranges them (CR 401.4);
-/// the Angel moves first, Circuit Mender follows and Brokkos's CR 903.9b prompt
+/// the only graveyard card, and P0 controls Lord of Extinction. Rebuild returns
+/// the Angel first, Circuit Mender follows and Brokkos's CR 903.9b prompt
 /// parks the split. At that action's boundary P1 loses, which cancels the
-/// prompt; the ceremony is
-/// finished and put into P0's graveyard before the remaining state-based
+/// prompt; Rebuild is put into P0's graveyard before the remaining state-based
 /// actions, so the Lord survives and nothing is parked when priority is given.
 /// P0 also has an Extractor Demon that P1 stole: P0's own Super Shredder, the
 /// unstolen observer, triggers once for each permanent that left, and the stolen
 /// Demon triggers for none, because the departure is collected once, against the
 /// observers as they were before P1 left.
+/// Rebuild exercises the unpositioned, nonstaged owner, not the pinned staged
+/// batch on which the original player-loss bug was reproduced.
 #[test]
 fn player_loss_during_the_prompt_finishes_the_resolution_before_priority() {
     let db = shared_card_db().expect("integration card fixture must load");
     let mut scenario = GameScenario::new_with_format(FormatConfig::commander(), 3, 7);
     scenario.at_phase(Phase::PreCombatMain);
-    let (mender, brokkos) = add_pile(&mut scenario, P1);
     let angel = scenario.add_real_card(P1, "Platinum Angel", Zone::Battlefield, db);
+    let (mender, brokkos) = add_pile(&mut scenario, P1);
     scenario.add_real_card(P1, "Circuit Mender", Zone::Graveyard, db);
     let lord = scenario.add_real_card(P0, "Lord of Extinction", Zone::Battlefield, db);
     let shredder = scenario.add_real_card(P0, "Super Shredder", Zone::Battlefield, db);
     let stolen_demon = scenario.add_real_card(P0, "Extractor Demon", Zone::Battlefield, db);
     let turn_against = scenario.add_real_card(P1, "Turn Against", Zone::Hand, db);
     let patrol = scenario.add_real_card(P1, "Ninth Bridge Patrol", Zone::Battlefield, db);
-    let ceremony = scenario.add_real_card(P0, "Rebuking Ceremony", Zone::Hand, db);
+    let rebuild = add_rebuild(&mut scenario);
     scenario.with_life(P1, 0);
-    scenario.with_mana_pool(P0, mana(ManaType::Green, 5));
+    scenario.with_mana_pool(P0, mana(ManaType::Blue, 3));
     scenario.with_mana_pool(P1, mana(ManaType::Red, 5));
     let mut runner = scenario.build();
     let pile = merge_pile(&mut runner, Pile::BrokkosUnderMender, mender, brokkos, true);
@@ -917,20 +1222,32 @@ fn player_loss_during_the_prompt_finishes_the_resolution_before_priority() {
 
     steal_for(&mut runner, P1, turn_against, stolen_demon);
 
-    cast_until_resolved_or_asked(&mut runner, ceremony, &[pile.survivor, angel]);
-    // CR 401.4: both cards go on top of P1's library, so P1 arranges them.
-    let WaitingFor::EffectZoneChoice {
-        player: P1, cards, ..
-    } = &runner.state().waiting_for
-    else {
-        panic!("{:?}", runner.state().waiting_for);
-    };
-    assert_eq!(cards.len(), 2);
-    runner
-        .act(GameAction::SelectCards {
-            cards: vec![pile.survivor, angel],
-        })
-        .expect("P1 arranges the two cards");
+    let events = cast_until_resolved_or_asked(&mut runner, rebuild, &[]);
+    for id in [angel, pile.mender] {
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    GameEvent::ZoneChanged {
+                        object_id,
+                        from: Some(Zone::Battlefield),
+                        to: Zone::Hand,
+                        ..
+                    } if *object_id == id
+                ))
+                .count(),
+            1,
+            "{id:?} returned once before the paused resolution finished"
+        );
+    }
+    assert!(
+        !events.iter().any(|event| matches!(
+            event,
+            GameEvent::ZoneChanged { object_id, to: Zone::Hand, .. } if *object_id == pile.brokkos
+        )),
+        "Brokkos left with P1 instead of being delivered by Rebuild"
+    );
 
     assert!(
         runner.state().players[1].is_eliminated,
@@ -945,12 +1262,12 @@ fn player_loss_during_the_prompt_finishes_the_resolution_before_priority() {
         runner.state().waiting_for
     );
     resolution_finished(runner.state());
-    assert_eq!(runner.state().objects[&ceremony].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&rebuild].zone, Zone::Graveyard);
     assert_eq!(runner.state().objects[&pile.brokkos].zone, Zone::Exile);
     assert_eq!(
         runner.state().objects[&lord].zone,
         Zone::Battlefield,
-        "CR 608.2n + CR 704.4: the ceremony was in a graveyard when the state-based actions ran"
+        "CR 608.2n + CR 704.4: Rebuild was in a graveyard when state-based actions ran"
     );
     assert_eq!(runner.state().objects[&lord].toughness, Some(1));
     assert_eq!(runner.state().objects[&patrol].zone, Zone::Exile);
@@ -1090,10 +1407,10 @@ fn unsummon_concession_during_the_prompt_exiles_the_held_component() {
 }
 
 /// CR 800.4a + CR 730.3: the spell's controller concedes while the
-/// owner of the merged pile is choosing. P0's spell leaves with P0; P1's prompt,
-/// the component child and the owner beneath it (a ChangeZone iteration for
-/// Chaos Warp, a batch for Rebuking Ceremony) are untouched, and after P1's
-/// answer nothing is left parked.
+/// owner of the merged pile is choosing. P0's spell leaves with P0; P1's
+/// replacement prompt and its owner (the Chaos Warp iteration and its
+/// component child, or the single staged Rebuking Ceremony batch) are untouched.
+/// P1 answers any remaining choices and nothing is left parked.
 #[test]
 fn spell_controller_concession_during_the_owners_prompt_leaves_nothing_parked() {
     for spell_name in ["Chaos Warp", "Rebuking Ceremony"] {
@@ -1101,8 +1418,8 @@ fn spell_controller_concession_during_the_owners_prompt_leaves_nothing_parked() 
             let db = shared_card_db().expect("integration card fixture must load");
             let mut scenario = GameScenario::new_with_format(FormatConfig::commander(), 3, 7);
             scenario.at_phase(Phase::PreCombatMain);
-            let (mender, brokkos) = add_pile(&mut scenario, P1);
             let karn = scenario.add_real_card(P2, "Karn, Silver Golem", Zone::Battlefield, db);
+            let (mender, brokkos) = add_pile(&mut scenario, P1);
             let spell = scenario.add_real_card(P0, spell_name, Zone::Hand, db);
             scenario.with_library_top(P1, &["Library Card A", "Library Card B"]);
             let mut pool = mana(ManaType::Red, 5);
@@ -1129,7 +1446,20 @@ fn spell_controller_concession_during_the_owners_prompt_leaves_nothing_parked() 
                 conceded.waiting_for
             );
             assert_commander_prompt(runner.state(), P1, pile.brokkos);
-            let events = answer(&mut runner, answer_index);
+            let events = if spell_name == "Chaos Warp" {
+                answer(&mut runner, answer_index)
+            } else {
+                let events = runner
+                    .act(GameAction::ChooseReplacement { index: answer_index })
+                    .unwrap()
+                    .events;
+                if answer_index == 1 {
+                    assert_eq!(runner.state().objects[&karn].zone, Zone::Battlefield);
+                    submit_mixed_pile_top_order(&mut runner, P1, &pile);
+                }
+                assert_eq!(runner.state().objects[&karn].zone, Zone::Library);
+                events
+            };
             // CR 608.2m: a resolution under way continues to resolve fully, so
             // Chaos Warp's tail shuffles and reveals once for the owner.
             let expected_tail = usize::from(spell_name == "Chaos Warp");
@@ -1235,8 +1565,8 @@ fn chaos_warp_owner_concession_during_the_prompt_finishes_before_priority() {
 
 /// CR 800.4a + CR 730.3: another seat concedes while the commander's owner is
 /// choosing. P2's surviving artifact leaves the game with P2 and drops out of
-/// the ceremony; the parked component and its owner are untouched, the prompt
-/// stays with P1, and either answer finishes the ceremony with the merged
+/// Rebuild; the parked component and its owner are untouched, the prompt
+/// stays with P1, and either answer finishes the spell with the merged
 /// departure collected once.
 #[test]
 fn another_seat_concession_leaves_the_commander_prompt_and_its_owner_intact() {
@@ -1248,17 +1578,18 @@ fn another_seat_concession_leaves_the_commander_prompt_and_its_owner_intact() {
         let surviving = scenario.add_real_card(P2, "Circuit Mender", Zone::Battlefield, db);
         let stolen_demon = scenario.add_real_card(P0, "Extractor Demon", Zone::Battlefield, db);
         let turn_against = scenario.add_real_card(P2, "Turn Against", Zone::Hand, db);
-        let ceremony = scenario.add_real_card(P0, "Rebuking Ceremony", Zone::Hand, db);
-        scenario.with_library_top(P1, &["Library Card A"]);
-        scenario.with_mana_pool(P0, mana(ManaType::Green, 5));
+        let rebuild = add_rebuild(&mut scenario);
+        scenario.with_mana_pool(P0, mana(ManaType::Blue, 3));
         scenario.with_mana_pool(P2, mana(ManaType::Red, 5));
         let mut runner = scenario.build();
         let pile = merge_pile(&mut runner, Pile::BrokkosUnderMender, mender, brokkos, true);
         let label = format!("answer {answer_index}");
         steal_for(&mut runner, P2, turn_against, stolen_demon);
 
-        cast_until_resolved_or_asked(&mut runner, ceremony, &[surviving, pile.survivor]);
+        cast_until_resolved_or_asked(&mut runner, rebuild, &[]);
         assert_commander_prompt(runner.state(), P1, pile.brokkos);
+        assert_eq!(runner.state().objects[&pile.mender].zone, Zone::Hand);
+        assert_eq!(runner.state().objects[&surviving].zone, Zone::Battlefield);
         concede(&mut runner, P2);
         assert_commander_prompt(runner.state(), P1, pile.brokkos);
         assert_eq!(
@@ -1272,13 +1603,13 @@ fn another_seat_concession_leaves_the_commander_prompt_and_its_owner_intact() {
         answer(&mut runner, answer_index);
         resolution_finished(runner.state());
         assert_eq!(
-            runner.state().objects[&ceremony].zone,
+            runner.state().objects[&rebuild].zone,
             Zone::Graveyard,
             "{label}"
         );
         assert_eq!(
             runner.state().objects[&pile.mender].zone,
-            Zone::Library,
+            Zone::Hand,
             "{label}"
         );
         assert_eq!(
@@ -1379,9 +1710,10 @@ fn kor_skyfisher_selection_hands_a_parked_component_back_to_its_loop() {
 
 /// CR 603.2 + CR 603.10a + CR 603.3a: the observer leaves with the leaver, but its
 /// trigger is a survivor's. P0 takes control of P2's Extractor Demon with Turn
-/// Against; P0's Totally Lost moves P1's merged commander pile and Brokkos's
-/// CR 903.9b prompt parks the split. P2 concedes while P1's prompt is open, and
-/// the Demon leaves the game with its owner. The Demon's ability had already
+/// Against; P0's Rebuild moves P1's merged commander pile and Brokkos's
+/// CR 903.9b prompt parks the split after the surviving artifact has moved.
+/// P2 concedes while P1's prompt is open, and the Demon leaves the game with
+/// its owner. The Demon's ability had already
 /// triggered for the merged permanent's departure under P0, so after P1 answers
 /// P0 is putting it on the stack, exactly once.
 #[test]
@@ -1393,8 +1725,7 @@ fn a_survivors_trigger_survives_its_source_leaving_with_another_seat() {
         let (mender, brokkos) = add_pile(&mut scenario, P1);
         let demon = scenario.add_real_card(P2, "Extractor Demon", Zone::Battlefield, db);
         let turn_against = scenario.add_real_card(P0, "Turn Against", Zone::Hand, db);
-        let lost = scenario.add_real_card(P0, "Totally Lost", Zone::Hand, db);
-        scenario.with_library_top(P1, &["Library Card A"]);
+        let rebuild = add_rebuild(&mut scenario);
         let mut pool = mana(ManaType::Blue, 5);
         pool.extend(mana(ManaType::Red, 5));
         scenario.with_mana_pool(P0, pool);
@@ -1403,8 +1734,10 @@ fn a_survivors_trigger_survives_its_source_leaving_with_another_seat() {
         let label = format!("answer {answer_index}");
         steal_for(&mut runner, P0, turn_against, demon);
 
-        cast_until_resolved_or_asked(&mut runner, lost, &[pile.survivor]);
+        cast_until_resolved_or_asked(&mut runner, rebuild, &[]);
         assert_commander_prompt(runner.state(), P1, pile.brokkos);
+        assert_eq!(runner.state().objects[&pile.mender].zone, Zone::Hand);
+        assert_eq!(runner.state().objects[&demon].zone, Zone::Battlefield);
         concede(&mut runner, P2);
         assert_eq!(runner.state().objects[&demon].zone, Zone::Exile, "{label}");
         assert_commander_prompt(runner.state(), P1, pile.brokkos);
@@ -1445,10 +1778,13 @@ fn a_survivors_trigger_survives_its_source_leaving_with_another_seat() {
 
 /// CR 603.2c + CR 603.3a: the batched sibling of the row above. P0 controls
 /// P2's Nefarious Imp and P1's merged commander pile (Turn Against and Act of
-/// Treason). P0's Totally Lost moves the pile; Brokkos's CR 903.9b prompt parks it.
+/// Treason). P0's Rebuild moves the pile; Brokkos's CR 903.9b prompt parks it
+/// after the artifact has moved.
 /// P2 concedes and the Imp leaves with its owner. After P1 answers, P0 has two
 /// Imp triggers: one for the merged permanent P0 controlled, latched on the
 /// owner before P2 left, and one for the Imp itself leaving the battlefield.
+/// Rebuild preserves the early-occurrence and checked-restore coverage on the
+/// nonstaged owner; it does not replace the pinned staged-parent mutant replay.
 #[test]
 fn a_survivors_batched_trigger_survives_its_source_leaving_with_another_seat() {
     survivors_batched_trigger_after_another_seat_concedes(0);
@@ -1471,13 +1807,14 @@ fn survivors_batched_trigger_after_another_seat_concedes(answer_index: usize) {
     let imp = scenario.add_real_card(P2, "Nefarious Imp", Zone::Battlefield, db);
     let take_imp = scenario.add_real_card(P0, "Turn Against", Zone::Hand, db);
     let take_pile = scenario.add_real_card(P0, "Act of Treason", Zone::Hand, db);
-    let lost = scenario.add_real_card(P0, "Totally Lost", Zone::Hand, db);
-    scenario.with_library_top(P1, &["Library Card A"]);
-    let mut pool = mana(ManaType::Blue, 5);
-    pool.extend(mana(ManaType::Red, 8));
+    let rebuild = add_rebuild(&mut scenario);
+    let mut pool = mana(ManaType::Blue, 1);
+    pool.extend(mana(ManaType::Red, 2));
+    pool.extend(mana(ManaType::Colorless, 8));
     scenario.with_mana_pool(P0, pool);
-    let mut mutate_pool = mana(ManaType::Green, 4);
+    let mut mutate_pool = mana(ManaType::Green, 2);
     mutate_pool.extend(mana(ManaType::Blue, 1));
+    mutate_pool.extend(mana(ManaType::Colorless, 2));
     scenario.with_mana_pool(P1, mutate_pool);
     let mut runner = scenario.build();
     let objects = &runner.state().objects;
@@ -1497,7 +1834,7 @@ fn survivors_batched_trigger_after_another_seat_concedes(answer_index: usize) {
         (leyline, CoreType::Enchantment),
         (take_imp, CoreType::Instant),
         (take_pile, CoreType::Sorcery),
-        (lost, CoreType::Instant),
+        (rebuild, CoreType::Instant),
     ] {
         assert_eq!(objects[&id].card_types.core_types, [kind]);
     }
@@ -1527,20 +1864,50 @@ fn survivors_batched_trigger_after_another_seat_concedes(answer_index: usize) {
     let label = format!("answer {answer_index}");
     steal_for(&mut runner, P0, take_imp, imp);
     steal_for(&mut runner, P0, take_pile, mender);
-    cast_until_resolved_or_asked(&mut runner, lost, &[mender]);
-    assert_commander_prompt(runner.state(), P1, brokkos);
+    cast_until_resolved_or_asked(&mut runner, rebuild, &[]);
+    let assert_held_departure = |state: &GameState| {
+        assert_commander_prompt(state, P1, brokkos);
+        assert_eq!(state.objects[&mender].zone, Zone::Hand);
+        let child = state
+            .resolution_stack
+            .active_batch_delivery()
+            .expect("the component child holds the commander choice");
+        let link = child
+            .component_delivery_parent
+            .as_ref()
+            .expect("Rebuild is the announcing owner");
+        assert_eq!(link.member.object_id, mender);
+        let parent = state
+            .resolution_stack
+            .iter()
+            .find_map(|frame| {
+                let ResolutionFrame::BatchDelivery(batch) = frame else {
+                    return None;
+                };
+                (batch.logical_zone_change_group.logical_group_id == link.parent_group_id)
+                    .then_some(batch)
+            })
+            .expect("the component links back to Rebuild's batch");
+        assert!(parent.staged.is_none());
+        let occurrences = &child.logical_zone_change_group.all_origin_occurrences;
+        assert_eq!(occurrences.len(), 1);
+        assert_eq!(
+            CollectedZoneChange::of(&occurrences[0].event),
+            Some(CollectedZoneChange {
+                object_id: mender,
+                from: Some(Zone::Battlefield),
+                to: Zone::Hand,
+            })
+        );
+    };
+    assert_held_departure(runner.state());
+    assert_eq!(runner.state().objects[&imp].zone, Zone::Battlefield);
     concede(&mut runner, P2);
     assert_eq!(runner.state().objects[&imp].zone, Zone::Exile, "{label}");
     assert_commander_prompt(runner.state(), P1, brokkos);
 
-    let state = PersistedGameState::capture(runner.state().clone());
-    let wire = serde_json::to_vec(&state).expect("the survivor's prompt serializes");
-    let restored = serde_json::from_slice::<PersistedGameState>(&wire)
-        .expect("the survivor's prompt decodes")
-        .into_game_state()
-        .expect("the survivor's prompt passes checked restore");
-    runner = GameRunner::from_state(restored);
-    assert_commander_prompt(runner.state(), P1, brokkos);
+    checked_save_and_restore(&mut runner);
+    assert_held_departure(runner.state());
     answer(&mut runner, answer_index);
     assert!(runner.state().resolution_stack.is_empty(), "{label}");
     let imp_controllers: Vec<PlayerId> = waiting_triggers(runner.state())
@@ -1597,13 +1964,13 @@ fn a_forged_record_of_departures_collected_before_a_player_left_is_rejected_on_l
     let mut scenario = GameScenario::new_with_format(FormatConfig::commander(), 3, 7);
     scenario.at_phase(Phase::PreCombatMain);
     let (mender, brokkos) = add_pile(&mut scenario, P1);
-    let lost = scenario.add_real_card(P0, "Totally Lost", Zone::Hand, db);
-    scenario.with_library_top(P1, &["Library Card A"]);
+    let rebuild = add_rebuild(&mut scenario);
     scenario.with_mana_pool(P0, mana(ManaType::Blue, 5));
     let mut runner = scenario.build();
     let pile = merge_pile(&mut runner, Pile::BrokkosUnderMender, mender, brokkos, true);
-    cast_until_resolved_or_asked(&mut runner, lost, &[pile.survivor]);
+    cast_until_resolved_or_asked(&mut runner, rebuild, &[]);
     assert_commander_prompt(runner.state(), P1, pile.brokkos);
+    assert_eq!(runner.state().objects[&pile.mender].zone, Zone::Hand);
     concede(&mut runner, P2);
 
     let saved = serde_json::to_value(PersistedGameState::capture(runner.state().clone()))
@@ -1759,8 +2126,8 @@ fn a_departed_batched_observer_does_not_trigger_for_a_later_departure() {
 
 /// CR 603.10a + CR 603.3a + CR 800.4d: a second player leaves the same turn.
 /// In a four-player game P3 concedes first, so an earlier departure is already
-/// recorded this turn. P2 then steals P0's Extractor Demon, P0's Rebuking
-/// Ceremony starts moving P1's merged commander pile, and Brokkos's CR 903.9b
+/// recorded this turn. P2 then steals P0's Extractor Demon, P0's Rebuild
+/// starts moving P1's merged commander pile, and Brokkos's CR 903.9b
 /// prompt parks the owner. P2 concedes while P1's prompt is open, the Demon goes
 /// back to P0, and P1 answers: the merged permanent's retained departure was
 /// collected under the controllers before P2 left, so the Demon triggers nothing.
@@ -1775,10 +2142,9 @@ fn a_second_leaver_in_the_turn_still_retires_its_stolen_observers_retained_trigg
         let (mender, brokkos) = add_pile(&mut scenario, P1);
         let stolen_demon = scenario.add_real_card(P0, "Extractor Demon", Zone::Battlefield, db);
         let turn_against = scenario.add_real_card(P2, "Turn Against", Zone::Hand, db);
-        let ceremony = scenario.add_real_card(P0, "Rebuking Ceremony", Zone::Hand, db);
+        let rebuild = add_rebuild(&mut scenario);
         let surviving = scenario.add_real_card(P2, "Circuit Mender", Zone::Battlefield, db);
-        scenario.with_library_top(P1, &["Library Card A"]);
-        scenario.with_mana_pool(P0, mana(ManaType::Green, 5));
+        scenario.with_mana_pool(P0, mana(ManaType::Blue, 3));
         scenario.with_mana_pool(P2, mana(ManaType::Red, 5));
         let mut runner = scenario.build();
         let pile = merge_pile(&mut runner, Pile::BrokkosUnderMender, mender, brokkos, true);
@@ -1787,8 +2153,10 @@ fn a_second_leaver_in_the_turn_still_retires_its_stolen_observers_retained_trigg
         concede(&mut runner, PlayerId(3));
         assert!(runner.state().players[3].is_eliminated, "{label}");
         steal_for(&mut runner, P2, turn_against, stolen_demon);
-        cast_until_resolved_or_asked(&mut runner, ceremony, &[surviving, pile.survivor]);
+        cast_until_resolved_or_asked(&mut runner, rebuild, &[]);
         assert_commander_prompt(runner.state(), P1, pile.brokkos);
+        assert_eq!(runner.state().objects[&pile.mender].zone, Zone::Hand);
+        assert_eq!(runner.state().objects[&surviving].zone, Zone::Battlefield);
         concede(&mut runner, P2);
         assert!(runner.state().players[2].is_eliminated, "{label}");
         assert_commander_prompt(runner.state(), P1, pile.brokkos);
@@ -1883,23 +2251,22 @@ fn another_seat_concession_leaves_a_parked_owner_iteration_intact() {
     }
 }
 
-/// CR 730.3 + CR 903.9b + CR 616.1: a batch owner that is resumed and then
-/// reaches a merged member whose component prompts. Rebuking Ceremony targets
-/// P2's merged commander pile and Karn, Silver Golem (P1's commander); Karn
-/// moves first and parks on P1's choice. After that answer, the resumed batch
-/// delivers the pile and Brokkos's prompt parks it again, and after either
-/// answer the batch records the merged departure once and finishes. Super
-/// Shredder sees each departure once. Covered with a save/restore at both
-/// prompts, both pile shapes, and both answers at each prompt.
+/// CR 730.3 + CR 903.9b + CR 616.1: a staged batch consults the original
+/// targets of Rebuking Ceremony, P1's commander Karn and P2's merged pile,
+/// then asks about Brokkos. Nobody moves before either choice. Only declining
+/// Brokkos's redirect leaves two cards for the same owner to arrange, never
+/// Karn as a singleton. Super Shredder observes each departure once.
+/// Save and restore at both replacement prompts, with both pile shapes and
+/// both answers at each prompt.
 #[test]
-fn resumed_batch_owner_hands_a_later_merged_member_to_its_component_batch() {
+fn resumed_batch_consults_the_merged_component_before_delivery() {
     for pile_shape in [Pile::BrokkosUnderMender, Pile::MenderOverBrokkos] {
         for (karn_answer, brokkos_answer) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
             let db = shared_card_db().expect("integration card fixture must load");
             let mut scenario = GameScenario::new_with_format(FormatConfig::commander(), 3, 7);
             scenario.at_phase(Phase::PreCombatMain);
-            let karn = scenario.add_real_card(P1, "Karn, Silver Golem", Zone::Battlefield, db);
             let (mender, brokkos) = add_pile(&mut scenario, P2);
+            let karn = scenario.add_real_card(P1, "Karn, Silver Golem", Zone::Battlefield, db);
             scenario.add_real_card(P2, "Ninth Bridge Patrol", Zone::Battlefield, db);
             scenario.add_real_card(P0, "Super Shredder", Zone::Battlefield, db);
             let ceremony = scenario.add_real_card(P0, "Rebuking Ceremony", Zone::Hand, db);
@@ -1916,11 +2283,25 @@ fn resumed_batch_owner_hands_a_later_merged_member_to_its_component_batch() {
 
             cast_until_resolved_or_asked(&mut runner, ceremony, &[pile.survivor, karn]);
             assert_commander_prompt(runner.state(), P1, karn);
-            save_and_restore(&mut runner);
-            answer(&mut runner, karn_answer);
+            checked_save_and_restore(&mut runner);
+            runner
+                .act(GameAction::ChooseReplacement {
+                    index: karn_answer,
+                })
+                .unwrap();
             assert_commander_prompt(runner.state(), P2, pile.brokkos);
-            save_and_restore(&mut runner);
-            answer(&mut runner, brokkos_answer);
+            assert_eq!(runner.state().objects[&karn].zone, Zone::Battlefield);
+            assert_eq!(runner.state().objects[&pile.survivor].zone, Zone::Battlefield);
+            checked_save_and_restore(&mut runner);
+            runner
+                .act(GameAction::ChooseReplacement {
+                    index: brokkos_answer,
+                })
+                .unwrap();
+            if brokkos_answer == 1 {
+                assert_eq!(runner.state().objects[&karn].zone, Zone::Battlefield);
+                submit_mixed_pile_top_order(&mut runner, P2, &pile);
+            }
 
             resolution_finished(runner.state());
             assert!(
@@ -1936,6 +2317,18 @@ fn resumed_batch_owner_hands_a_later_merged_member_to_its_component_batch() {
                 Zone::Graveyard,
                 "{label}"
             );
+            assert_eq!(runner.state().objects[&pile.mender].zone, Zone::Library);
+            for (id, index) in [(karn, karn_answer), (pile.brokkos, brokkos_answer)] {
+                assert_eq!(
+                    runner.state().objects[&id].zone,
+                    if index == 0 {
+                        Zone::Command
+                    } else {
+                        Zone::Library
+                    },
+                    "{label}"
+                );
+            }
             assert_eq!(
                 patrol_triggers(runner.state()),
                 vec![P2],
@@ -1950,18 +2343,17 @@ fn resumed_batch_owner_hands_a_later_merged_member_to_its_component_batch() {
     }
 }
 
-/// CR 800.4a + CR 117.2e: the same resumed batch, reached through a concession.
-/// P1 concedes at Karn's prompt; the resumed ceremony reaches P2's merged pile,
-/// whose Brokkos prompt parks it again within the concession, and P2's answer
-/// finishes it.
+/// CR 800.4a + CR 117.2e: the same staged batch, reached through a concession.
+/// P1 concedes at Karn's prompt. Brokkos's replacement choice keeps it parked;
+/// P2 declines, arranges the two remaining arrivals, and finishes the ceremony.
 #[test]
 fn concession_resume_reaching_a_merged_member_parks_on_its_component() {
     for pile_shape in [Pile::BrokkosUnderMender, Pile::MenderOverBrokkos] {
         let db = shared_card_db().expect("integration card fixture must load");
         let mut scenario = GameScenario::new_with_format(FormatConfig::commander(), 3, 7);
         scenario.at_phase(Phase::PreCombatMain);
-        let karn = scenario.add_real_card(P1, "Karn, Silver Golem", Zone::Battlefield, db);
         let (mender, brokkos) = add_pile(&mut scenario, P2);
+        let karn = scenario.add_real_card(P1, "Karn, Silver Golem", Zone::Battlefield, db);
         scenario.add_real_card(P2, "Ninth Bridge Patrol", Zone::Battlefield, db);
         let ceremony = scenario.add_real_card(P0, "Rebuking Ceremony", Zone::Hand, db);
         scenario.with_mana_pool(P0, mana(ManaType::Green, 5));
@@ -1987,7 +2379,10 @@ fn concession_resume_reaching_a_merged_member_parks_on_its_component() {
             conceded.waiting_for
         );
         assert_commander_prompt(runner.state(), P2, pile.brokkos);
-        answer(&mut runner, 1);
+        runner
+            .act(GameAction::ChooseReplacement { index: 1 })
+            .unwrap();
+        submit_mixed_pile_top_order(&mut runner, P2, &pile);
         resolution_finished(runner.state());
         assert_eq!(
             runner.state().objects[&ceremony].zone,
