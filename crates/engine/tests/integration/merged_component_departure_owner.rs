@@ -45,8 +45,9 @@
 //!   Karn, Silver Golem and Traxos, Scourge of Kroog: legendary artifact
 //!    creatures, each its owner's commander in the two-commander row.
 //!
-//! The mutate itself is staged with `merge_object_onto` (mutate casting is not
-//! under test). Brokkos is a legendary creature and the designated commander
+//! Most rows stage the mutate with `merge_object_onto`; the Nefarious Imp
+//! answer rows cast the commander for its mutate cost and choose the merge side.
+//! Brokkos is a legendary creature and the designated commander
 //! (CR 903.3); CR 903.9b offers its owner the command zone when it would be put
 //! into a library.
 //!
@@ -65,11 +66,12 @@ use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::ability::{
     AbilityDefinition, AbilityKind, Effect, ReplacementDefinition, ReplacementMode, TargetFilter,
 };
-use engine::types::actions::GameAction;
+use engine::types::actions::{AlternativeCastDecision, GameAction};
+use engine::types::card_type::{CoreType, Supertype};
 use engine::types::events::{GameEvent, PlayerActionKind};
 use engine::types::format::FormatConfig;
 use engine::types::game_state::{
-    ActionResult, GameState, PersistedGameState, StackEntryKind, WaitingFor,
+    ActionResult, CastingVariant, GameState, PersistedGameState, StackEntryKind, WaitingFor,
 };
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaType, ManaUnit};
@@ -1442,52 +1444,116 @@ fn a_survivors_trigger_survives_its_source_leaving_with_another_seat() {
 }
 
 /// CR 603.2c + CR 603.3a: the batched sibling of the row above. P0 controls
-/// P2's Nefarious Imp and P1's merged commander pile (two Turn Against); P0's
-/// Totally Lost moves the pile and Brokkos's CR 903.9b prompt parks the split.
+/// P2's Nefarious Imp and P1's merged commander pile (Turn Against and Act of
+/// Treason). P0's Totally Lost moves the pile; Brokkos's CR 903.9b prompt parks it.
 /// P2 concedes and the Imp leaves with its owner. After P1 answers, P0 has two
 /// Imp triggers: one for the merged permanent P0 controlled, latched on the
 /// owner before P2 left, and one for the Imp itself leaving the battlefield.
 #[test]
 fn a_survivors_batched_trigger_survives_its_source_leaving_with_another_seat() {
-    for answer_index in [0, 1] {
-        let db = shared_card_db().expect("integration card fixture must load");
-        let mut scenario = GameScenario::new_with_format(FormatConfig::commander(), 3, 7);
-        scenario.at_phase(Phase::PreCombatMain);
-        let (mender, brokkos) = add_pile(&mut scenario, P1);
-        let imp = scenario.add_real_card(P2, "Nefarious Imp", Zone::Battlefield, db);
-        let take_imp = scenario.add_real_card(P0, "Turn Against", Zone::Hand, db);
-        let take_pile = scenario.add_real_card(P0, "Turn Against", Zone::Hand, db);
-        let lost = scenario.add_real_card(P0, "Totally Lost", Zone::Hand, db);
-        scenario.with_library_top(P1, &["Library Card A"]);
-        let mut pool = mana(ManaType::Blue, 5);
-        pool.extend(mana(ManaType::Red, 10));
-        scenario.with_mana_pool(P0, pool);
-        let mut runner = scenario.build();
-        let pile = merge_pile(&mut runner, Pile::BrokkosUnderMender, mender, brokkos, true);
-        let label = format!("answer {answer_index}");
-        steal_for(&mut runner, P0, take_imp, imp);
-        steal_for(&mut runner, P0, take_pile, pile.survivor);
+    survivors_batched_trigger_after_another_seat_concedes(0);
+}
 
-        cast_until_resolved_or_asked(&mut runner, lost, &[pile.survivor]);
-        assert_commander_prompt(runner.state(), P1, pile.brokkos);
-        concede(&mut runner, P2);
-        assert_eq!(runner.state().objects[&imp].zone, Zone::Exile, "{label}");
-        assert_commander_prompt(runner.state(), P1, pile.brokkos);
+// Separate cases so a panic on one answer cannot hide the other.
+#[test]
+fn a_survivors_batched_trigger_survives_its_source_leaving_with_another_seat_other_answer() {
+    survivors_batched_trigger_after_another_seat_concedes(1);
+}
 
-        answer(&mut runner, answer_index);
-        assert!(runner.state().resolution_stack.is_empty(), "{label}");
-        let imp_controllers: Vec<PlayerId> = waiting_triggers(runner.state())
-            .into_iter()
-            .filter(|(_, text)| text.contains("one or more permanents you control leave"))
-            .map(|(controller, _)| controller)
-            .collect();
-        assert_eq!(
-            imp_controllers,
-            vec![P0, P0],
-            "{label}: {:?}",
-            runner.state().waiting_for
-        );
+fn survivors_batched_trigger_after_another_seat_concedes(answer_index: usize) {
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new_with_format(FormatConfig::commander(), 3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let mender = scenario.add_real_card(P1, "Circuit Mender", Zone::Battlefield, db);
+    let brokkos = scenario.add_real_card(P1, "Brokkos, Apex of Forever", Zone::Command, db);
+    scenario.with_commander(brokkos);
+    let leyline = scenario.add_real_card(P1, "Leyline of Anticipation", Zone::Battlefield, db);
+    let imp = scenario.add_real_card(P2, "Nefarious Imp", Zone::Battlefield, db);
+    let take_imp = scenario.add_real_card(P0, "Turn Against", Zone::Hand, db);
+    let take_pile = scenario.add_real_card(P0, "Act of Treason", Zone::Hand, db);
+    let lost = scenario.add_real_card(P0, "Totally Lost", Zone::Hand, db);
+    scenario.with_library_top(P1, &["Library Card A"]);
+    let mut pool = mana(ManaType::Blue, 5);
+    pool.extend(mana(ManaType::Red, 8));
+    scenario.with_mana_pool(P0, pool);
+    let mut mutate_pool = mana(ManaType::Green, 4);
+    mutate_pool.extend(mana(ManaType::Blue, 1));
+    scenario.with_mana_pool(P1, mutate_pool);
+    let mut runner = scenario.build();
+    let objects = &runner.state().objects;
+    assert_eq!(
+        objects[&mender].card_types.core_types,
+        [CoreType::Artifact, CoreType::Creature]
+    );
+    assert_eq!(objects[&mender].card_types.subtypes, ["Insect"]);
+    let brokkos_type = &objects[&brokkos].card_types;
+    assert_eq!(brokkos_type.core_types, [CoreType::Creature]);
+    assert_eq!(brokkos_type.supertypes, [Supertype::Legendary]);
+    assert_eq!(brokkos_type.subtypes, ["Nightmare", "Beast", "Elemental"]);
+    let imp_type = &objects[&imp].card_types;
+    assert_eq!(imp_type.core_types, [CoreType::Creature]);
+    assert_eq!(imp_type.subtypes, ["Imp"]);
+    for (id, kind) in [
+        (leyline, CoreType::Enchantment),
+        (take_imp, CoreType::Instant),
+        (take_pile, CoreType::Sorcery),
+        (lost, CoreType::Instant),
+    ] {
+        assert_eq!(objects[&id].card_types.core_types, [kind]);
     }
+
+    // CR 702.8a + CR 702.140a: Leyline lets P1 cast Brokkos on P0's turn.
+    runner.act(GameAction::PassPriority).unwrap();
+    let outcome = runner
+        .cast(brokkos)
+        .alternative_cast(AlternativeCastDecision::Alternative)
+        .casting_variant(CastingVariant::Mutate)
+        .target_object(mender)
+        .resolve();
+    assert!(matches!(
+        outcome.final_waiting_for(),
+        WaitingFor::MutateMergeChoice { player: P1, .. }
+    ));
+    runner
+        .act(GameAction::ChooseMutateMergeSide {
+            side: MergeSide::Bottom,
+        })
+        .unwrap();
+    assert_eq!(
+        runner.state().objects[&mender].merged_components,
+        [mender, brokkos]
+    );
+
+    let label = format!("answer {answer_index}");
+    steal_for(&mut runner, P0, take_imp, imp);
+    steal_for(&mut runner, P0, take_pile, mender);
+    cast_until_resolved_or_asked(&mut runner, lost, &[mender]);
+    assert_commander_prompt(runner.state(), P1, brokkos);
+    concede(&mut runner, P2);
+    assert_eq!(runner.state().objects[&imp].zone, Zone::Exile, "{label}");
+    assert_commander_prompt(runner.state(), P1, brokkos);
+
+    let state = PersistedGameState::capture(runner.state().clone());
+    let wire = serde_json::to_vec(&state).expect("the survivor's prompt serializes");
+    let restored = serde_json::from_slice::<PersistedGameState>(&wire)
+        .expect("the survivor's prompt decodes")
+        .into_game_state()
+        .expect("the survivor's prompt passes checked restore");
+    runner = GameRunner::from_state(restored);
+    assert_commander_prompt(runner.state(), P1, brokkos);
+    answer(&mut runner, answer_index);
+    assert!(runner.state().resolution_stack.is_empty(), "{label}");
+    let imp_controllers: Vec<PlayerId> = waiting_triggers(runner.state())
+        .into_iter()
+        .filter(|(_, text)| text.contains("one or more permanents you control leave"))
+        .map(|(controller, _)| controller)
+        .collect();
+    assert_eq!(
+        imp_controllers,
+        vec![P0, P0],
+        "{label}: {:?}",
+        runner.state().waiting_for
+    );
 }
 
 /// Add `entry` to the `collected_before_departure` lists in a saved game: to
