@@ -280,7 +280,7 @@ fn fists_does_not_draw_if_its_only_target_is_illegal() {
     assert_draws(out.events(), P0, &[]);
 }
 
-/// CR 121.3 + CR 608.2c: no draw does not cancel an independent keyword grant.
+/// CR 101.2 + CR 609.3: Maralen prevents the draw, not the independent keyword grant.
 #[test]
 fn fists_grants_trample_at_zero_actual_draws() {
     use ManaType::{Colorless, Red};

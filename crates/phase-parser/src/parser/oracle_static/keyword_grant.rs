@@ -1399,17 +1399,13 @@ fn parse_keyword_led_controller_draw_pump(input: &str) -> Option<Vec<ContinuousM
     ))
     .parse(input)
     .ok()?;
-    // Find a complete pump at a conjunction boundary before parsing any
-    // keyword atoms. Scan in order so an Oxford comma belongs to the suffix.
-    let mut parse_pump = preceded(
-        additive_keyword_conjunction,
-        super::anthem::parse_controller_draw_pump,
-    );
-    let (keywords, ((power, toughness), qty)) =
-        rest.match_indices([' ', ',']).find_map(|(offset, _)| {
-            let (_, pump) = parse_pump.parse(&rest[offset..]).ok()?;
-            Some((&rest[..offset], pump))
-        })?;
+    // Validate the whole pump before allocating any keyword modifications.
+    let (prefix, ((power, toughness), qty), _) = nom_primitives::scan_preceded(rest, |input| {
+        preceded(tag("and "), super::anthem::parse_controller_draw_pump).parse(input)
+    })?;
+    let keywords = prefix
+        .strip_suffix(", ")
+        .or_else(|| prefix.strip_suffix(' '))?;
     let (_, mut modifications) = all_consuming(separated_list1(
         additive_keyword_separator,
         parse_bare_keyword_grant,

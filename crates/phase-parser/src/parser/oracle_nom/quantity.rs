@@ -784,9 +784,7 @@ pub(crate) fn parse_number_of_cards_drawn_this_turn(input: &str) -> OracleResult
             },
             tag("your opponents have drawn this turn"),
         ),
-        // CR 121.1: A bare past-participle clause inherits the ability
-        // controller: "cards drawn this turn" (Fists of Flame) omits an
-        // explicit possessive but still counts that controller's draws.
+        // CR 121.1: A bare past-participle clause counts the ability controller's draws.
         value(PlayerScope::Controller, drawn_this_turn),
         // CR 121.1: the caster's own draws this turn.
         value(
