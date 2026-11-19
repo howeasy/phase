@@ -8575,13 +8575,10 @@ fn zone_change_filter_inner_with_departure(
                 }
             }
 
-            properties.iter().all(|prop| match prop {
-                FilterProp::Owned { controller } => {
-                    zone_axis_admits(state, licensed, record.arrival.owner, |owner| {
-                        owned_axis_admits(state, &source_ctx, controller, owner)
-                    })
-                }
-                _ => zone_change_record_matches_observed_property(prop, state, record, &source_ctx, departure),
+            properties.iter().all(|prop| {
+                zone_change_record_matches_observed_property(
+                    prop, state, record, &source_ctx, licensed, departure,
+                )
             })
         }
         TargetFilter::Not { filter: inner } => {
@@ -12076,7 +12073,7 @@ fn zone_change_record_matches_property(
     record: &ZoneChangeRecord,
     source: &SourceContext<'_>,
 ) -> bool {
-    zone_change_record_matches_observed_property(prop, state, record, source, None)
+    zone_change_record_matches_observed_property(prop, state, record, source, None, None)
 }
 
 // An exact LKI projection can supply the departed subject separately from the
@@ -12086,6 +12083,7 @@ fn zone_change_record_matches_observed_property(
     state: &GameState,
     record: &ZoneChangeRecord,
     source: &SourceContext<'_>,
+    licensed: Option<Zone>,
     departure: Option<ObjectIncarnationRef>,
 ) -> bool {
     match prop {
@@ -12114,7 +12112,14 @@ fn zone_change_record_matches_observed_property(
                 || record.subtypes.iter().any(|s| s == "Saga")
         }
         FilterProp::NotHistoric => {
-            !zone_change_record_matches_observed_property(&FilterProp::Historic, state, record, source, departure)
+            !zone_change_record_matches_observed_property(
+                &FilterProp::Historic,
+                state,
+                record,
+                source,
+                None,
+                departure,
+            )
         }
         // CR 201.2: Name match (case-insensitive) on the event-time object.
         FilterProp::Named { name } => card_names_match(&record.name, name),
@@ -12213,9 +12218,12 @@ fn zone_change_record_matches_observed_property(
         // which cannot match any specific origin zone — correct for triggers
         // like "from the graveyard" that must not fire on tokens.
         FilterProp::InZone { zone } => record.from_zone == Some(*zone),
-        // CR 109.5: Ownership relative to the source's controller.
+        // CR 109.5 + CR 400.1: Try the installed owner first, then other seats
+        // reading the same container when the enclosing filter licenses a zone.
         FilterProp::Owned { controller } => {
-            owned_axis_admits(state, source, controller, record.arrival.owner)
+            zone_axis_admits(state, licensed, record.arrival.owner, |owner| {
+                owned_axis_admits(state, source, controller, owner)
+            })
         }
         // CR 205.3e + CR 205.3m + CR 702.73a: Source's chosen creature type
         // applied to the snapshot subtypes, including changeling snapshots.
@@ -12577,14 +12585,15 @@ fn zone_change_record_matches_observed_property(
         // — a zone-change snapshot cannot represent it. Fail closed.
         | FilterProp::NameMatchesAnyPermanent { .. } => false,
 
-        // Disjunctive composite: recurse into inner props under the same record.
-        FilterProp::AnyOf { props } => props
-            .iter()
-            .any(|p| zone_change_record_matches_observed_property(p, state, record, source, departure)),
-        // CR 608.2c: Logical negation — recurse under the same record and invert.
-        FilterProp::Not { prop } => {
-            !zone_change_record_matches_observed_property(prop, state, record, source, departure)
-        }
+        // A composite's children observe the same record and departure, but
+        // only a direct property receives the enclosing filter's zone license.
+        FilterProp::AnyOf { props } => props.iter().any(|prop| {
+            zone_change_record_matches_observed_property(prop, state, record, source, None, departure)
+        }),
+        // CR 608.2c: Logical negation under the same unlicensed child context.
+        FilterProp::Not { prop } => !zone_change_record_matches_observed_property(
+            prop, state, record, source, None, departure,
+        ),
 
         // -------- Group 4: not-yet-supported (known conservative gaps) --------
         // These could be snapshotted (e.g. suspected status, damage-dealt-this-turn)
@@ -25741,6 +25750,18 @@ mod tests {
             &vanilla_record,
             &source_ctx,
         ));
+        assert!(zone_change_record_matches_property(
+            &FilterProp::NotHistoric,
+            &state,
+            &vanilla_record,
+            &source_ctx,
+        ));
+        assert!(!zone_change_record_matches_property(
+            &FilterProp::NotHistoric,
+            &state,
+            &artifact_record,
+            &source_ctx,
+        ));
     }
 
     /// CR 110.5 + CR 110.5d + CR 400.7: the tap-status LKI-lookback arms of
@@ -29018,6 +29039,68 @@ mod dandan_axis_collapse_tests {
             OWNER_ONLY,
             "the controller at departure from a per-seat zone"
         );
+    }
+
+    #[test]
+    fn record_property_composites_do_not_inherit_the_zone_license() {
+        let state = dandan();
+        let moved = record(Some(Zone::Graveyard));
+        let owned_you = owned(ControllerRef::You);
+        let direct = typed(None, vec![owned_you.clone()]);
+        let disjunction = typed(
+            None,
+            vec![FilterProp::AnyOf {
+                props: vec![owned_you.clone()],
+            }],
+        );
+        let negation = typed(
+            None,
+            vec![FilterProp::Not {
+                prop: Box::new(owned_you),
+            }],
+        );
+        assert_eq!(record_admitted(&state, &moved, &direct), BOTH);
+        assert_eq!(
+            [
+                record_admitted(&state, &moved, &disjunction),
+                record_admitted(&state, &moved, &negation),
+            ],
+            [OWNER_ONLY, OPPONENT_ONLY],
+            "property disjunction and negation still compare the installed owner"
+        );
+    }
+
+    #[test]
+    fn record_property_composites_keep_the_exact_departure() {
+        let mut state = standard();
+        let moved = record(Some(Zone::Battlefield));
+        // Like a synthesized LKI record, this has no embedded departure.
+        let departed = ObjectIncarnationRef::of(moved.object_id, 1);
+        let replacement = ObjectIncarnationRef::of(moved.object_id, 2);
+        state.attackers_blocked_this_turn.insert(departed);
+        let ctx = FilterContext::from_source_with_controller(SOURCE, P0);
+        let disjunction = typed(
+            None,
+            vec![FilterProp::AnyOf {
+                props: vec![FilterProp::WasBlockedThisTurn],
+            }],
+        );
+        let negation = typed(
+            None,
+            vec![FilterProp::Not {
+                prop: Box::new(FilterProp::WasBlockedThisTurn),
+            }],
+        );
+        for (stamp, expected) in [
+            (Some(departed), [true, false]),
+            (Some(replacement), [false, true]),
+            (None, [false, true]),
+        ] {
+            let actual = [&disjunction, &negation].map(|filter| {
+                zone_change_filter_inner_with_departure(&state, &moved, None, filter, &ctx, stamp)
+            });
+            assert_eq!(actual, expected, "property composites for {stamp:?}");
+        }
     }
 
     fn departed_admitted(
