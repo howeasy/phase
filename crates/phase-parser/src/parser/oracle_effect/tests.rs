@@ -104,7 +104,9 @@ fn fists_of_flame_lowers_one_targeted_draw_scaled_grant() {
 
 /// SHAPE: only an intact, additive grant and a complete controller draw
 /// multiplier can enter the new compound branch. The other strings are
-/// parser-only perturbations of Fists of Flame.
+/// parser-only perturbations of Fists of Flame. No printed card has these
+/// perturbed texts; they are negative controls and the nearest printed card
+/// is Fists of Flame itself.
 #[test]
 fn fists_of_flame_keyword_led_pump_requires_bounded_bare_atoms() {
     let modifications = crate::parser::oracle_static::parse_continuous_modifications;
@@ -317,7 +319,9 @@ fn cerebral_vortex_lowers_immediate_damage_for_the_declared_drawer() {
 }
 
 /// SHAPE: synthetic extra declaration for Cerebral Vortex; the parser must
-/// retain the nearer group, not the first announced player (CR 608.2c).
+/// retain the nearer group, not the first announced player (CR 608.2c). No
+/// printed card places a second player declaration before this damage clause;
+/// the nearest printed card is Cerebral Vortex itself.
 #[test]
 fn cerebral_vortex_recipient_operand_uses_the_nearest_singleton() {
     let oracle = format!("Target player draws a card. {CEREBRAL_VORTEX_ORACLE}");
@@ -352,7 +356,9 @@ fn cerebral_vortex_recipient_operand_uses_the_nearest_singleton() {
 }
 
 /// SHAPE: ownership survives rejected binding and malformed syntax; none
-/// of these parser-only variants can acquire an effect duration or damage.
+/// of these parser-only variants can acquire an effect duration or damage. No
+/// printed card has these texts; they are negative controls and the nearest
+/// printed card is Cerebral Vortex itself.
 #[test]
 fn cerebral_vortex_rejected_recipient_operands_keep_the_history_window() {
     let damage = "Cerebral Vortex deals damage to that player equal to the number of cards they've drawn this turn.";
