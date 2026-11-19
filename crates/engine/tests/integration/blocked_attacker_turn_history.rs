@@ -549,10 +549,19 @@ fn new_incarnation_does_not_inherit_history_but_the_original_trigger_still_resol
     assert_eq!(runner.state().stack[0].id, original_entry);
     assert_trigger(runner.state(), old, P0);
     assert_eq!(life(&runner, P0), before);
-    // A position with the fact on the replacement incarnation cannot stand
-    // in for one whose pending original trigger can still gain life.
+    // The pending trigger makes the departed stamp observable to a loop
+    // comparison. A removal-only control cannot be distinguished by any
+    // replacement's live history if pruning loses the departed stamp.
     let mut wrong_epoch = runner.state().clone();
+    assert!(loop_states_equal_modulo_resources(
+        runner.state(),
+        &wrong_epoch
+    ));
     assert!(wrong_epoch.attackers_blocked_this_turn.remove(&old));
+    assert!(
+        !loop_states_equal_modulo_resources(runner.state(), &wrong_epoch),
+        "loop projection dropped the pending trigger's departed blocked attacker"
+    );
     assert!(wrong_epoch.attackers_blocked_this_turn.insert(new));
     assert!(!loop_states_equal_modulo_resources(
         runner.state(),
