@@ -2151,6 +2151,8 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     state.creatures_attacked_this_turn.clear();
     state.attacker_declarations_this_turn.clear();
     state.creatures_blocked_this_turn.clear();
+    // CR 509.1h + CR 608.2i: passive block history lasts until the next turn.
+    state.attackers_blocked_this_turn.clear();
     state.creature_blocked_attackers_this_turn.clear();
     state.players_who_created_token_this_turn.clear();
     // CR 705.3: a new turn reopens each player's "first time you flip … each

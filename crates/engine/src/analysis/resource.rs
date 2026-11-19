@@ -5593,6 +5593,7 @@ history_members! {
         AssassinOrCommanderDealtCombatDamageThisTurn => assassin_or_commander_dealt_combat_damage_this_turn: false,
         AttackedDefendersThisTurn => attacked_defenders_this_turn: false,
         AttackerDeclarationsThisTurn => attacker_declarations_this_turn: true,
+        AttackersBlockedThisTurn => attackers_blocked_this_turn: false,
         AttackingCreaturesThisTurn => attacking_creatures_this_turn: true,
         BatchedZoneChangeTriggerFired => batched_zone_change_trigger_fired: true,
         CardsDiscardedThisTurnByPlayer => cards_discarded_this_turn_by_player: true,

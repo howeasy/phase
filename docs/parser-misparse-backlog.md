@@ -1002,7 +1002,6 @@ The full-Oracle controls establish these clauses, not complete support for every
 - Frontier Mastodon
 - Full Bore
 - Furnace Oriflamme
-- Fyndhorn Druid
 - Galadriel of Lothlórien
 - Galvanoth
 - Gandalf, Friend of the Shire

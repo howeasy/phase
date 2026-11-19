@@ -28020,6 +28020,12 @@ declare_game_state! {
     #[serde(default, skip_serializing_if = "HashSet::is_empty")]
     #[serde(serialize_with = "crate::types::deterministic_serde::hash_set")]
     pub creatures_fought_this_turn: HashSet<ObjectIncarnationRef>,
+    /// CR 509.1h + CR 400.7: exact attacker incarnations that became blocked
+    /// this turn, by declaration, effect, or placement of a blocker. Separate
+    /// from the declared-blocker set and the current combat's blocked flags.
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
+    #[serde(serialize_with = "crate::types::deterministic_serde::hash_set")]
+    pub attackers_blocked_this_turn: HashSet<ObjectIncarnationRef>,
     /// CR 606.1 + CR 606.3 + CR 603.4: Per-player count of loyalty-ability
     /// activations this turn. Incremented in
     /// `planeswalker::finalize_loyalty_activation` whenever any loyalty ability
@@ -38265,6 +38271,7 @@ impl GameState {
             crew_resolved_this_turn: HashSet::new(),
             crew_history_this_turn: HashSet::new(),
             creatures_fought_this_turn: HashSet::new(),
+            attackers_blocked_this_turn: HashSet::new(),
             loyalty_abilities_activated_this_turn: HashMap::new(),
             extra_loyalty_activations_this_turn: HashMap::new(),
             exerted_this_turn: std::collections::HashSet::new(),
@@ -39994,7 +40001,7 @@ impl GameState {
         // read as its own copy source are history, not position — pruned against
         // the set captured above, before the identities were erased.
         clone.retain_own_copy_source_values(&retained_copy_sources);
-        clone.retain_observable_fighters();
+        clone.retain_observable_combat_history();
         if rank == LoopIdentityRank::Ranked {
             clone.canonicalize_loop_identities();
         }
@@ -40201,20 +40208,24 @@ impl GameState {
             retain_named_incarnations(std::mem::take(&mut self.lki_by_incarnation), sources);
     }
 
-    /// CR 701.14a + CR 400.7: a fight entry is read only for the live object at the incarnation
-    /// that fought, or through a carried zone-change record's departing identity; any other
-    /// entry is spent history, not position.
-    fn retain_observable_fighters(&mut self) {
-        if self.creatures_fought_this_turn.is_empty() {
+    /// CR 701.14a + CR 509.1h + CR 400.7: only current or still named
+    /// incarnations can answer these turn-history queries. Spent entries are
+    /// history, not part of a repeating position (CR 104.4b).
+    fn retain_observable_combat_history(&mut self) {
+        if self.creatures_fought_this_turn.is_empty() && self.attackers_blocked_this_turn.is_empty()
+        {
             return;
         }
         let mut recorded = HashSet::new();
-        self.for_each_trigger_event_carrier_mut(&mut |event| {
+        let remember_departure = |recorded: &mut HashSet<_>, event: &mut GameEvent| {
             if let GameEvent::ZoneChanged { record, .. } = event {
                 if let Some(context) = record.trigger_source_context() {
                     recorded.insert(context.identity.reference);
                 }
             }
+        };
+        self.for_each_trigger_event_carrier_mut(&mut |event| {
+            remember_departure(&mut recorded, event)
         });
         let objects = &self.objects;
         self.creatures_fought_this_turn.retain(|fighter| {
@@ -40223,6 +40234,25 @@ impl GameState {
                     .get(&fighter.object_id)
                     .is_some_and(|object| ObjectIncarnationRef::from_object(object) == *fighter)
         });
+        if !self.attackers_blocked_this_turn.is_empty() {
+            // The source-subject lookup reads the original source pin
+            // even after the triggered or activated source has left.
+            self.for_each_loop_ability_carrier_mut(&mut |object_id, ability| {
+                if let Some(incarnation) = ability.source_incarnation {
+                    recorded.insert(ObjectIncarnationRef::of(object_id, incarnation));
+                }
+                ability.for_each_creation_lookback_event_mut(&mut |event| {
+                    remember_departure(&mut recorded, event);
+                });
+            });
+            let objects = &self.objects;
+            self.attackers_blocked_this_turn.retain(|attacker| {
+                recorded.contains(attacker)
+                    || objects.get(&attacker.object_id).is_some_and(|object| {
+                        ObjectIncarnationRef::from_object(object) == *attacker
+                    })
+            });
+        }
     }
 
     /// CR 104.4b + CR 608.2h: keeps only the `departed_stack_spells` records a spell-cast
@@ -41465,6 +41495,7 @@ impl GameState {
             .iter()
             .chain(self.crew_resolved_this_turn.iter())
             .chain(self.creatures_fought_this_turn.iter())
+            .chain(self.attackers_blocked_this_turn.iter())
         {
             present
                 .entry(reference.object_id)
@@ -41811,6 +41842,10 @@ impl GameState {
             std::mem::take(&mut self.creatures_fought_this_turn),
             &mut |reference| rank_incarnation(reference),
         );
+        self.attackers_blocked_this_turn = rank_hash_set(
+            std::mem::take(&mut self.attackers_blocked_this_turn),
+            &mut |reference| rank_incarnation(reference),
+        );
         self.crew_history_this_turn = rank_hash_set(
             std::mem::take(&mut self.crew_history_this_turn),
             &mut |pair| {
@@ -41960,6 +41995,7 @@ impl GameState {
             crew_resolved_this_turn: _,
             crew_history_this_turn: _,
             creatures_fought_this_turn: _,
+            attackers_blocked_this_turn: _,
             modal_modes_chosen_this_turn: _,
             modal_modes_chosen_this_game: _,
             attacker_declarations_this_turn: _,
@@ -43808,6 +43844,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         crew_resolved_this_turn: _,
         crew_history_this_turn: _,
         creatures_fought_this_turn: _,
+        attackers_blocked_this_turn: _,
         loyalty_abilities_activated_this_turn: _,
         extra_loyalty_activations_this_turn: _,
         exerted_this_turn: _,
@@ -44519,6 +44556,7 @@ impl PartialEq for GameState {
             && self.crew_resolved_this_turn == other.crew_resolved_this_turn
             && self.crew_history_this_turn == other.crew_history_this_turn
             && self.creatures_fought_this_turn == other.creatures_fought_this_turn
+            && self.attackers_blocked_this_turn == other.attackers_blocked_this_turn
             && self.loyalty_abilities_activated_this_turn
                 == other.loyalty_abilities_activated_this_turn
             && self.extra_loyalty_activations_this_turn == other.extra_loyalty_activations_this_turn

@@ -666,6 +666,7 @@ fn parse_event_history_conditions(input: &str) -> OracleResult<'_, StaticConditi
         // damage-history arms require a damage predicate), so the placement is
         // order-independent.
         parse_source_attacked_this_turn,
+        parse_source_was_blocked_this_turn,
         parse_source_didnt_this_turn,
         parse_was_cast_condition,
         parse_entered_this_turn,
@@ -10470,6 +10471,25 @@ fn attacked_this_turn_source_filter() -> TargetFilter {
     TargetFilter::Typed(
         TypedFilter::default().properties(vec![FilterProp::AttackedThisTurn { defender: None }]),
     )
+}
+
+/// CR 509.1h + CR 608.2i: The past passive predicate concerns the
+/// attacker, not a creature that declared a block.
+pub(crate) fn parse_passive_block_history(input: &str) -> OracleResult<'_, ()> {
+    value((), (tag("was "), tag("blocked "), tag("this turn"))).parse(input)
+}
+
+fn parse_source_was_blocked_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = parse_explicit_self_source_subject(input)?;
+    let (rest, ()) = parse_passive_block_history(rest)?;
+    Ok((
+        rest,
+        StaticCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(
+                TypedFilter::default().properties(vec![FilterProp::WasBlockedThisTurn]),
+            ),
+        },
+    ))
 }
 
 fn parse_source_didnt_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {

@@ -376,6 +376,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::WasBlockedThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -953,6 +954,7 @@ fn filter_prop_characteristic_reads_at(prop: &FilterProp, depth: u32) -> Charact
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::WasBlockedThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::HasSingleTarget
         | FilterProp::Modal
@@ -1217,6 +1219,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::WasBlockedThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -3141,6 +3144,7 @@ fn filter_prop_contains_input(
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
+            | FilterProp::WasBlockedThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
             | FilterProp::CountersPutOnThisTurn { .. }
             | FilterProp::FaceDown
@@ -3928,6 +3932,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::WasBlockedThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -4515,6 +4520,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::WasBlockedThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -6911,7 +6917,12 @@ pub fn matches_target_filter_on_lki_snapshot(
     ctx: &FilterContext<'_>,
 ) -> bool {
     matches_target_filter_on_lki_snapshot_with_incarnation(
-        state, object_id, lki, filter, ctx, None, None,
+        state,
+        object_id,
+        lki,
+        filter,
+        ctx,
+        LkiRecordPosition::default(),
     )
 }
 
@@ -6935,8 +6946,10 @@ pub fn matches_target_filter_on_departed_battlefield_lki(
         lki,
         filter,
         ctx,
-        None,
-        Some(Zone::Battlefield),
+        LkiRecordPosition {
+            departed_from: Some(Zone::Battlefield),
+            ..LkiRecordPosition::default()
+        },
     )
 }
 
@@ -6972,27 +6985,20 @@ pub(crate) fn source_subject_matches_filter(
             // would act against a condition that is no longer true. Falls back
             // to the trigger-time snapshot when no exit record survives for the
             // incarnation.
-            let exit_lki = exit_lki_for_incarnation(
+            let reference = source.identity.reference;
+            let lki = exit_lki_for_incarnation(state, reference.object_id, reference.incarnation)
+                .unwrap_or(&source.lki);
+            matches_target_filter_on_lki_snapshot_with_incarnation(
                 state,
-                source.identity.reference.object_id,
-                source.identity.reference.incarnation,
-            );
-            match exit_lki {
-                Some(lki) => matches_target_filter_on_lki_snapshot(
-                    state,
-                    source.identity.reference.object_id,
-                    lki,
-                    filter,
-                    &context,
-                ),
-                None => matches_target_filter_on_lki_snapshot(
-                    state,
-                    source.identity.reference.object_id,
-                    &source.lki,
-                    filter,
-                    &context,
-                ),
-            }
+                reference.object_id,
+                lki,
+                filter,
+                &context,
+                LkiRecordPosition {
+                    departed: Some(reference),
+                    ..LkiRecordPosition::default()
+                },
+            )
         }
     }
 }
@@ -7051,8 +7057,27 @@ pub(crate) fn source_incarnation_matches_filter(
         return matches_target_filter(state, object_id, filter, context);
     }
     exit_lki_for_incarnation(state, object_id, incarnation).is_some_and(|lki| {
-        matches_target_filter_on_lki_snapshot(state, object_id, lki, filter, context)
+        matches_target_filter_on_lki_snapshot_with_incarnation(
+            state,
+            object_id,
+            lki,
+            filter,
+            context,
+            LkiRecordPosition {
+                departed: Some(ObjectIncarnationRef::of(object_id, incarnation)),
+                ..LkiRecordPosition::default()
+            },
+        )
     })
+}
+
+#[derive(Default)]
+struct LkiRecordPosition {
+    /// The source incarnation named by an exact departure lookup.
+    departed: Option<ObjectIncarnationRef>,
+    departed_from: Option<Zone>,
+    /// A separate ETB observation used by event-relative filters.
+    entered_incarnation: Option<u64>,
 }
 
 /// CR 400.7 + CR 608.2h: Evaluate a target filter against LKI for a known
@@ -7067,8 +7092,7 @@ fn matches_target_filter_on_lki_snapshot_with_incarnation(
     lki: &LKISnapshot,
     filter: &TargetFilter,
     ctx: &FilterContext<'_>,
-    entered_incarnation: Option<u64>,
-    departed_from: Option<Zone>,
+    position: LkiRecordPosition,
 ) -> bool {
     let record = ZoneChangeRecord {
         object_id,
@@ -7093,7 +7117,7 @@ fn matches_target_filter_on_lki_snapshot_with_incarnation(
             owner: lki.owner,
             controller: lki.controller,
         },
-        from_zone: departed_from,
+        from_zone: position.departed_from,
         cast_from_zone: None,
         played_from_zone: None,
         to_zone: Zone::Battlefield,
@@ -7116,7 +7140,7 @@ fn matches_target_filter_on_lki_snapshot_with_incarnation(
         co_entered: Vec::new(),
         instruction_lead: None,
         attached_to: None,
-        entered_incarnation,
+        entered_incarnation: position.entered_incarnation,
         turn_zone_change_index: 0,
         recorded_turn_number: 0,
         // CR 701.60b: Carry suspected status from the LKI snapshot so
@@ -7128,7 +7152,14 @@ fn matches_target_filter_on_lki_snapshot_with_incarnation(
         was_prepared: lki.was_prepared,
         departure: crate::types::game_state::ZoneDeparture::Moved,
     };
-    matches_target_filter_on_zone_change_record(state, &record, filter, ctx)
+    zone_change_filter_inner_with_departure(
+        state,
+        &record,
+        record.from_zone,
+        filter,
+        ctx,
+        position.departed,
+    )
 }
 
 /// CR 608.2k + CR 608.2h: Evaluate a target filter against an ability's
@@ -7384,8 +7415,11 @@ pub fn matches_zone_change_event_object_filter(
                 lki,
                 filter,
                 ctx,
-                record.entered_incarnation,
-                origin,
+                LkiRecordPosition {
+                    departed_from: origin,
+                    entered_incarnation: record.entered_incarnation,
+                    ..LkiRecordPosition::default()
+                },
             )
         } else {
             // No exit LKI cached (defensive — a battlefield exit always caches
@@ -8329,6 +8363,17 @@ fn zone_change_filter_inner(
     filter: &TargetFilter,
     ctx: &FilterContext<'_>,
 ) -> bool {
+    zone_change_filter_inner_with_departure(state, record, licensed, filter, ctx, None)
+}
+
+fn zone_change_filter_inner_with_departure(
+    state: &GameState,
+    record: &ZoneChangeRecord,
+    licensed: Option<Zone>,
+    filter: &TargetFilter,
+    ctx: &FilterContext<'_>,
+    departure: Option<ObjectIncarnationRef>,
+) -> bool {
     let source_id = ctx.source_id;
     let source_controller = ctx.source_controller;
     let ability = ctx.ability;
@@ -8536,18 +8581,18 @@ fn zone_change_filter_inner(
                         owned_axis_admits(state, &source_ctx, controller, owner)
                     })
                 }
-                _ => zone_change_record_matches_property(prop, state, record, &source_ctx),
+                _ => zone_change_record_matches_observed_property(prop, state, record, &source_ctx, departure),
             })
         }
         TargetFilter::Not { filter: inner } => {
-            !zone_change_filter_inner(state, record, licensed, inner, ctx)
+            !zone_change_filter_inner_with_departure(state, record, licensed, inner, ctx, departure)
         }
         TargetFilter::Or { filters } => filters
             .iter()
-            .any(|inner| zone_change_filter_inner(state, record, licensed, inner, ctx)),
+            .any(|inner| zone_change_filter_inner_with_departure(state, record, licensed, inner, ctx, departure)),
         TargetFilter::And { filters } => filters
             .iter()
-            .all(|inner| zone_change_filter_inner(state, record, licensed, inner, ctx)),
+            .all(|inner| zone_change_filter_inner_with_departure(state, record, licensed, inner, ctx, departure)),
         TargetFilter::SpecificObject { id } => record.object_id == *id,
         // SpecificPlayer scopes to players, not objects — a zone-change record
         // is always an object transition.
@@ -8672,7 +8717,7 @@ fn zone_change_filter_inner(
                             .is_some_and(|member_cause| member_cause == cause),
                     }
             });
-            in_set && zone_change_filter_inner(state, record, licensed, inner, ctx)
+            in_set && zone_change_filter_inner_with_departure(state, record, licensed, inner, ctx, departure)
         }
         TargetFilter::LastCreated
         | TargetFilter::LastRevealed
@@ -9805,6 +9850,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::WasBlockedThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         // CR 122.6: A spell on the stack hasn't received counters as a
         // permanent — fail closed against the spell-cast snapshot.
@@ -11791,6 +11837,10 @@ fn matches_filter_prop(
         },
         // CR 509.1a: Creature was declared as a blocker this turn.
         FilterProp::BlockedThisTurn => state.creatures_blocked_this_turn.contains(&object_id),
+        // CR 509.1h + CR 400.7: An attacker became blocked this turn.
+        FilterProp::WasBlockedThisTurn => state
+            .attackers_blocked_this_turn
+            .contains(&ObjectIncarnationRef::from_object(obj)),
         // CR 701.14a + CR 400.7: fought this turn, keyed by exact incarnation.
         FilterProp::FoughtThisTurn => state
             .creatures_fought_this_turn
@@ -12019,11 +12069,24 @@ pub(crate) fn source_has_chosen_name(
 ///    zone, so these are semantically not applicable and return `false`.
 /// 5. **Not-yet-supported.** Could plausibly be snapshotted or cross-referenced but
 ///    are not currently required. Returning `false` is a known conservative gap.
+#[cfg(test)]
 fn zone_change_record_matches_property(
     prop: &FilterProp,
     state: &GameState,
     record: &ZoneChangeRecord,
     source: &SourceContext<'_>,
+) -> bool {
+    zone_change_record_matches_observed_property(prop, state, record, source, None)
+}
+
+// An exact LKI projection can supply the departed subject separately from the
+// record. Never use the record's arrival incarnation as a departure identity.
+fn zone_change_record_matches_observed_property(
+    prop: &FilterProp,
+    state: &GameState,
+    record: &ZoneChangeRecord,
+    source: &SourceContext<'_>,
+    departure: Option<ObjectIncarnationRef>,
 ) -> bool {
     match prop {
         // -------- Group 1: snapshot-derivable --------
@@ -12051,7 +12114,7 @@ fn zone_change_record_matches_property(
                 || record.subtypes.iter().any(|s| s == "Saga")
         }
         FilterProp::NotHistoric => {
-            !zone_change_record_matches_property(&FilterProp::Historic, state, record, source)
+            !zone_change_record_matches_observed_property(&FilterProp::Historic, state, record, source, departure)
         }
         // CR 201.2: Name match (case-insensitive) on the event-time object.
         FilterProp::Named { name } => card_names_match(&record.name, name),
@@ -12450,6 +12513,11 @@ fn zone_change_record_matches_property(
         // CR 509.1a + CR 608.2h: sibling of `AttackedThisTurn` — same durable id-keyed ledger,
         // same look-back reasoning.
         FilterProp::BlockedThisTurn => state.creatures_blocked_this_turn.contains(&record.object_id),
+        // CR 608.2h + CR 400.7: An LKI projection carries the exact source
+        // stamp separately; a real event carries its own departure context.
+        FilterProp::WasBlockedThisTurn => departure
+            .or_else(|| record.trigger_source_context().map(|context| context.identity.reference))
+            .is_some_and(|candidate| state.attackers_blocked_this_turn.contains(&candidate)),
         // CR 701.14a + CR 608.2h: answer from the record's own departing
         // incarnation; a record without one fails closed.
         FilterProp::FoughtThisTurn => record
@@ -12512,10 +12580,10 @@ fn zone_change_record_matches_property(
         // Disjunctive composite: recurse into inner props under the same record.
         FilterProp::AnyOf { props } => props
             .iter()
-            .any(|p| zone_change_record_matches_property(p, state, record, source)),
+            .any(|p| zone_change_record_matches_observed_property(p, state, record, source, departure)),
         // CR 608.2c: Logical negation — recurse under the same record and invert.
         FilterProp::Not { prop } => {
-            !zone_change_record_matches_property(prop, state, record, source)
+            !zone_change_record_matches_observed_property(prop, state, record, source, departure)
         }
 
         // -------- Group 4: not-yet-supported (known conservative gaps) --------
@@ -25447,8 +25515,10 @@ mod tests {
                 &lki,
                 &filter,
                 &ctx,
-                Some(3),
-                None,
+                LkiRecordPosition {
+                    entered_incarnation: Some(3),
+                    ..LkiRecordPosition::default()
+                },
             ),
             "the original triggering incarnation is not another object"
         );
@@ -25459,8 +25529,10 @@ mod tests {
                 &lki,
                 &filter,
                 &ctx,
-                Some(4),
-                None,
+                LkiRecordPosition {
+                    entered_incarnation: Some(4),
+                    ..LkiRecordPosition::default()
+                },
             ),
             "a later incarnation at the same storage id is another object"
         );
@@ -28147,6 +28219,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::ZoneChangedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
+            | FilterProp::WasBlockedThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
             | FilterProp::CountersPutOnThisTurn { .. }
             | FilterProp::FaceDown

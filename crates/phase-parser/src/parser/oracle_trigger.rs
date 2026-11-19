@@ -37,6 +37,7 @@ use super::oracle_ir::trigger::{
 };
 use super::oracle_modal::try_parse_inline_modal_ir;
 use super::oracle_nom::bridge::nom_on_lower;
+use super::oracle_nom::condition::parse_passive_block_history;
 use super::oracle_nom::condition::{
     parse_affirmative_reflexive_connector, parse_elided_subject_state_condition, parse_havent,
 };
@@ -11058,6 +11059,11 @@ fn try_extract_intervening(
         if let Some(tail) = source_zone_contraction_tail(cond_fragment, source_is_self) {
             normalized_fragment = format!("this creature is{tail}");
             normalized_fragment.as_str()
+        } else if let Some(tail) =
+            source_block_history_pronoun_tail(cond_fragment, source_is_self && is_leading)
+        {
+            normalized_fragment = format!("~ {tail}");
+            normalized_fragment.as_str()
         } else {
             cond_fragment
         };
@@ -11094,9 +11100,8 @@ fn try_extract_intervening(
     let Some(inner) = static_condition_to_trigger_condition(&sc).map(wrap) else {
         return InterveningExtraction::Absent;
     };
-    // `source_zone_contraction_tail` changes only the consumed subject/copula;
-    // the unconsumed suffix is byte-for-byte the original suffix, so its length
-    // gives the correct span in `cond_fragment` for `strip_condition_clause`.
+    // The source rewrites change only the consumed prefix; the unconsumed
+    // suffix stays byte-for-byte identical to the original clause.
     let consumed = cond_fragment.len() - rest.len();
     InterveningExtraction::Hoisted(
         strip_condition_clause(text, pos, keyword.len() + consumed),
@@ -11129,6 +11134,19 @@ fn source_zone_contraction_tail(input: &str, source_is_self: bool) -> Option<&st
     .parse(tail)
     .ok()?;
     Some(tail)
+}
+
+/// CR 603.4 + CR 509.1h: Only a proven self-trigger can bind the pronoun
+/// in the passive blocked-history predicate to the source. Leave all other
+/// pronouns and blocking predicates to their existing binders.
+fn source_block_history_pronoun_tail(input: &str, source_is_self: bool) -> Option<&str> {
+    if !source_is_self {
+        return None;
+    }
+    preceded(tag("it "), peek(parse_passive_block_history))
+        .parse(input)
+        .ok()
+        .map(|(tail, ())| tail)
 }
 
 /// CR 702.49a + CR 702.142b: Parse "whenever you activate a [keyword] ability" triggers.

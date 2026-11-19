@@ -1045,6 +1045,12 @@ fn record_combat_membership_edit(
         .expect("resolved combat membership must have a live journal cause");
 }
 
+/// CR 509.1h + CR 400.7: Remember the exact attacker that became blocked,
+/// independently of who blocked it (if anyone) or how combat later ends.
+fn record_attacker_became_blocked(state: &mut GameState, attacker: ObjectIncarnationRef) {
+    state.attackers_blocked_this_turn.insert(attacker);
+}
+
 /// CR 509.1g + CR 400.7: Records one (blocker, attacker) pair into the
 /// block-history windows. `declare_blockers_for_player` is the only caller:
 /// CR 509.4 keeps a creature put onto the battlefield blocking out of this
@@ -1071,6 +1077,7 @@ fn record_block_history(
         combat.creature_blocked_attackers_this_combat.insert(pair);
     }
     state.creature_blocked_attackers_this_turn.insert(pair);
+    record_attacker_became_blocked(state, attacker_ref);
 }
 
 /// CR 509.4: entering blocking never counts as having blocked. Repair saves
@@ -1556,9 +1563,16 @@ pub fn place_blocking(
     // CR 509.3c: only an unblocked attacker becomes blocked for the bare form.
     if !expected_attacker_blocked {
         // CR 400.7: stamp the incarnation that became blocked.
+        let attacker = state
+            .objects
+            .get(&attacker_id)
+            .map(ObjectIncarnationRef::from_object);
+        if let Some(attacker) = attacker {
+            record_attacker_became_blocked(state, attacker);
+        }
         events.push(GameEvent::AttackerBecameBlocked {
             attacker: attacker_id,
-            attacker_incarnation: state.objects.get(&attacker_id).map(|obj| obj.incarnation),
+            attacker_incarnation: attacker.map(|reference| reference.incarnation),
         });
     }
     // CR 509.3d + CR 509.4: every entering blocker supplies a creature-bound
@@ -1597,6 +1611,7 @@ pub fn mark_attacker_blocked(state: &mut GameState, oid: ObjectId) -> bool {
     // CR 733: journal only the false-to-true transition, so the applier can
     // require the bit is still clear before installing it.
     if let Some(reference) = reference.filter(|_| !already_blocked) {
+        record_attacker_became_blocked(state, reference);
         record_combat_membership_edit(state, reference, ResolvedCombatMembershipEdit::MarkBlocked);
     }
     true
@@ -1742,6 +1757,17 @@ pub fn apply_resolved_combat_membership(
                 .entry(*resulting_attacker)
                 .or_default()
                 .push(object_id);
+            if !expected_attacker_blocked {
+                // The command has already matched this attacker in the
+                // predecessor combat. Record that exact live incarnation.
+                if let Some(attacker) = state
+                    .objects
+                    .get(resulting_attacker)
+                    .map(ObjectIncarnationRef::from_object)
+                {
+                    record_attacker_became_blocked(state, attacker);
+                }
+            }
         }
         ResolvedCombatMembershipEdit::MarkBlocked => {
             let combat = state
@@ -1767,6 +1793,7 @@ pub fn apply_resolved_combat_membership(
                 );
             }
             info.blocked = true;
+            record_attacker_became_blocked(state, found);
         }
         ResolvedCombatMembershipEdit::Remove {
             expected_participation,

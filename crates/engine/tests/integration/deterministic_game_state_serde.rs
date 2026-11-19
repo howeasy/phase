@@ -209,6 +209,7 @@ fn expected_manifest() -> BTreeMap<String, OwnerSpec> {
         "crew_resolved_this_turn",
         "crew_history_this_turn",
         "creatures_fought_this_turn",
+        "attackers_blocked_this_turn",
         "exerted_this_turn",
         "graveyard_cast_permissions_used",
         "graveyard_cast_permissions_used_per_type",
