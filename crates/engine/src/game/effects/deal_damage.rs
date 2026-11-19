@@ -3216,24 +3216,24 @@ fn resolve_with_splice(
     // CR 608.2b + CR 608.2h: read the draw count from exactly the live player
     // this instruction damages. Another announced player cannot stand in for
     // an unavailable declared recipient.
-    let declared_recipient = match (target_filter, amount) {
-        (
-            TargetFilter::DeclaredPlayer { group },
-            QuantityExpr::Ref {
-                qty:
-                    QuantityRef::CardsDrawnThisTurn {
-                        player: PlayerScope::Target,
-                    },
-            },
-        ) => {
-            let Some(player) =
-                crate::game::targeting::resolve_live_declared_player(state, ability, *group)
-            else {
-                return Ok(DamageTail::Caller);
-            };
-            Some(TargetRef::Player(player))
-        }
-        _ => None,
+    let declared_recipient = if let (
+        TargetFilter::DeclaredPlayer { group },
+        QuantityExpr::Ref {
+            qty:
+                QuantityRef::CardsDrawnThisTurn {
+                    player: PlayerScope::Target,
+                },
+        },
+    ) = (target_filter, amount)
+    {
+        let Some(player) =
+            crate::game::targeting::resolve_live_declared_player(state, ability, *group)
+        else {
+            return Ok(DamageTail::Caller);
+        };
+        Some(TargetRef::Player(player))
+    } else {
+        None
     };
     let num_dmg = match &declared_recipient {
         Some(target) => resolve_quantity_with_targets_slice(
@@ -3256,7 +3256,7 @@ fn resolve_with_splice(
     // a single-source target slice so `Power{Target}` reads that member, not the
     // first slot. Diverges from the single-source `Target` path (which reads
     // `targets[0]` and damages `targets[1..]`), so it is handled separately.
-    if declared_recipient.is_none() && matches!(damage_source, Some(DamageSource::EachTarget)) {
+    if matches!(damage_source, Some(DamageSource::EachTarget)) {
         return resolve_each_target_power_damage(state, ability, target_filter, events);
     }
 
@@ -3274,7 +3274,7 @@ fn resolve_with_splice(
 
     // CR 608.2d + CR 115.10a: an untargeted division is chosen while the effect
     // is applied — pause (or auto-apply) before any of its damage is dealt.
-    if declared_recipient.is_none() && ability.distribution.is_none() {
+    if ability.distribution.is_none() {
         if let Some(unit) = crate::game::ability_utils::resolution_time_division(ability) {
             return pause_for_resolution_division(state, ability, unit.clone(), num_dmg, events)
                 .map(|()| DamageTail::Caller);
@@ -3286,11 +3286,7 @@ fn resolve_with_splice(
     // CR 608.2c + CR 616.1: a rider that left its prompt standing holds the remaining
     // recipients behind its answer (`park_recipients_behind_paused_rider`).
     let boundary = state.resolution_stack.capture_child_boundary();
-    if let Some(distribution) = ability
-        .distribution
-        .as_ref()
-        .filter(|_| declared_recipient.is_none())
-    {
+    if let Some(distribution) = &ability.distribution {
         for (i, (target, amount)) in distribution.iter().enumerate() {
             match apply_damage_to_target(state, &ctx, target.clone(), *amount, false, events)? {
                 DamageResult::Applied(_)

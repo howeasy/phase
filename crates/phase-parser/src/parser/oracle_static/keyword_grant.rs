@@ -1390,17 +1390,32 @@ fn parse_bare_keyword_grant(input: &str) -> OracleResult<'_, ContinuousModificat
 /// CR 613.1f + CR 613.4c: the additive keyword list and scaled P/T form
 /// one complete predicate. A non-list rider or unconsumed pump tail must
 /// leave the legacy branches in charge.
-fn parse_keyword_led_controller_draw_pump(
-    input: &str,
-) -> OracleResult<'_, Vec<ContinuousModification>> {
-    let (rest, _) = alt((tag("gains "), tag("gain "), tag("has "), tag("have "))).parse(input)?;
-    let (rest, mut modifications) =
-        separated_list1(additive_keyword_separator, parse_bare_keyword_grant).parse(rest)?;
-    let (rest, ((power, toughness), qty)) = preceded(
+fn parse_keyword_led_controller_draw_pump(input: &str) -> Option<Vec<ContinuousModification>> {
+    let (rest, _) = alt((
+        tag::<_, _, OracleError<'_>>("gains "),
+        tag("gain "),
+        tag("has "),
+        tag("have "),
+    ))
+    .parse(input)
+    .ok()?;
+    // Find a complete pump at a conjunction boundary before parsing any
+    // keyword atoms. Scan in order so an Oxford comma belongs to the suffix.
+    let mut parse_pump = preceded(
         additive_keyword_conjunction,
         super::anthem::parse_controller_draw_pump,
-    )
-    .parse(rest)?;
+    );
+    let (keywords, ((power, toughness), qty)) =
+        rest.match_indices([' ', ',']).find_map(|(offset, _)| {
+            let (_, pump) = parse_pump.parse(&rest[offset..]).ok()?;
+            Some((&rest[..offset], pump))
+        })?;
+    let (_, mut modifications) = all_consuming(separated_list1(
+        additive_keyword_separator,
+        parse_bare_keyword_grant,
+    ))
+    .parse(keywords)
+    .ok()?;
 
     push_dynamic_pt_modifications(
         &mut modifications,
@@ -1408,7 +1423,7 @@ fn parse_keyword_led_controller_draw_pump(
         toughness,
         QuantityExpr::Ref { qty },
     );
-    Ok((rest, modifications))
+    Some(modifications)
 }
 
 pub(crate) fn parse_continuous_modifications(text: &str) -> Vec<ContinuousModification> {
@@ -1529,7 +1544,7 @@ pub(crate) fn parse_continuous_modifications(text: &str) -> Vec<ContinuousModifi
 
     if let Some(dynamic_mods) = parse_dynamic_for_each_pt_modifications(&unquoted_text) {
         modifications.extend(dynamic_mods);
-    } else if let Ok((_, compound)) = parse_keyword_led_controller_draw_pump(text_tp.lower) {
+    } else if let Some(compound) = parse_keyword_led_controller_draw_pump(text_tp.lower) {
         return compound;
     } else if let Some(rest_tp) =
         nom_tag_tp(&unquoted_tp, "gets ").or_else(|| nom_tag_tp(&unquoted_tp, "get "))

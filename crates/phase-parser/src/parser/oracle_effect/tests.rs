@@ -144,7 +144,7 @@ fn fists_of_flame_keyword_led_pump_requires_bounded_bare_atoms() {
         assert!(
             mods.iter().all(|modification| !matches!(
                 modification,
-                ContinuousModification::AddDynamicPower { .. }
+                ContinuousModification::AddDynamicPower { value: _ }
             )),
             "{predicate}: {mods:?}"
         );
@@ -155,7 +155,13 @@ fn fists_of_flame_keyword_led_pump_requires_bounded_bare_atoms() {
     let [draw] = parsed.abilities.as_slice() else {
         panic!("expected one spell: {parsed:#?}");
     };
-    assert!(matches!(draw.effect.as_ref(), Effect::Draw { .. }));
+    assert!(matches!(
+        draw.effect.as_ref(),
+        Effect::Draw {
+            count: QuantityExpr::Fixed { value: 1 },
+            target: TargetFilter::Controller,
+        }
+    ));
     let grant = draw
         .sub_ability
         .as_deref()
@@ -222,7 +228,12 @@ fn fists_of_flame_keeps_non_draw_and_fixed_grants_on_legacy_paths() {
             [
                 ContinuousModification::AddDynamicPower {
                     value: QuantityExpr::Ref {
-                        qty: QuantityRef::ZoneCardCount { .. }
+                        qty: QuantityRef::ZoneCardCount {
+                            zone: _,
+                            card_types: _,
+                            filter: _,
+                            scope: _,
+                        }
                     },
                 },
                 ContinuousModification::AddKeyword {

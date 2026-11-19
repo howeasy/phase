@@ -412,6 +412,133 @@ fn vortex_uses_actual_draws_after_notion_thief_redirects_its_instruction() {
     assert_damage(&out, spell, P1, 2);
 }
 
+/// CR 104.3a + CR 608.2c + CR 800.4a: the announced player can leave while
+/// Notion Thief's substitute draw is paused on another player's Abundance.
+#[test]
+fn vortex_finishes_without_damage_if_its_target_concedes_during_the_draw() {
+    use ManaType::{Black, Blue, Colorless, Red};
+    let seats = [P0, P1, P2];
+    let mut scenario = GameScenario::new_n_player(3, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    fund(
+        &mut scenario,
+        P0,
+        &[Black, Black, Blue, Blue, Colorless, Red],
+    );
+    fund(&mut scenario, P2, &[Black, Blue, Colorless, Colorless]);
+    for seat in seats {
+        library(&mut scenario, seat);
+    }
+    let reach = printed(&mut scenario, P0, "Reach Through Mists", Zone::Hand);
+    let sign = printed(&mut scenario, P0, "Sign in Blood", Zone::Hand);
+    let thief = printed(&mut scenario, P2, "Notion Thief", Zone::Hand);
+    let abundance = printed(&mut scenario, P2, "Abundance", Zone::Battlefield);
+    let spell = vortex(&mut scenario);
+    let mut runner = scenario.build();
+
+    // Both P1 and a wrongly substituted P0 already have draws to count.
+    let out = runner.cast(reach).resolve();
+    resolved(&out, reach);
+    assert_draws(out.events(), P0, &[1]);
+    let out = runner.cast(sign).target_player(P1).resolve();
+    resolved(&out, sign);
+    assert_draws(out.events(), P1, &[1, 2]);
+    for _ in 0..2 {
+        runner
+            .act(GameAction::PassPriority)
+            .expect("pass priority to P2");
+    }
+    let out = runner.cast(thief).resolve();
+    out.assert_zone(&[thief], Zone::Battlefield);
+
+    let mut pending = runner.cast(spell).target_player(P1).commit();
+    announced(&pending, spell, TargetRef::Player(P1));
+    let life_before = seats.map(|seat| pending.state().players[seat.0 as usize].life);
+    let mut events = Vec::new();
+    for _ in 0..2 {
+        events.extend(
+            pending
+                .act(GameAction::PassPriority)
+                .expect("pass priority")
+                .events,
+        );
+    }
+    let paused = pending
+        .act(GameAction::PassPriority)
+        .expect("begin resolving Cerebral Vortex");
+    let WaitingFor::ReplacementChoice {
+        player: P2,
+        candidates,
+        ..
+    } = &paused.waiting_for
+    else {
+        panic!(
+            "Notion Thief must give P2 an Abundance prompt: {:?}",
+            paused.waiting_for
+        );
+    };
+    let decline = candidates
+        .iter()
+        .position(|option| option.source_id == abundance && option.description == "Decline")
+        .expect("P2 can decline Abundance");
+    assert_eq!(pending.state().objects[&spell].zone, Zone::Stack);
+
+    let departure = pending
+        .act(GameAction::Concede { player_id: P1 })
+        .expect("P1 may concede while P2 has the choice");
+    assert_eq!(departure.waiting_for, paused.waiting_for);
+    events.extend(paused.events);
+    events.extend(departure.events);
+    events.extend(
+        pending
+            .act(GameAction::ChooseReplacement { index: decline })
+            .expect("P2 declines Abundance and finishes the draw")
+            .events,
+    );
+
+    let mut ordered = events.iter().filter(|event| {
+        matches!(
+            event,
+            GameEvent::PlayerEliminated { .. }
+                | GameEvent::CardDrawn { .. }
+                | GameEvent::StackResolved { .. }
+        )
+    });
+    assert!(matches!(
+        ordered.next(),
+        Some(GameEvent::PlayerEliminated { player_id: P1 })
+    ));
+    assert!(matches!(
+        ordered.next(),
+        Some(GameEvent::CardDrawn {
+            player_id: P2,
+            nth_in_turn: 1,
+            ..
+        })
+    ));
+    assert!(matches!(
+        ordered.next(),
+        Some(GameEvent::StackResolved { object_id }) if *object_id == spell
+    ));
+    assert!(ordered.next().is_none(), "no second draw or resolution");
+    assert!(!events.iter().any(|event| matches!(
+        event,
+        GameEvent::DamageDealt { .. } | GameEvent::LifeChanged { .. }
+    )));
+    let state = pending.state();
+    assert_eq!(state.players[P1.0 as usize].cards_drawn_this_turn, 2);
+    assert_eq!(
+        seats.map(|seat| state.players[seat.0 as usize].life),
+        life_before
+    );
+    assert_eq!(state.objects[&spell].zone, Zone::Graveyard);
+    assert!(state.stack.is_empty());
+    assert!(matches!(
+        state.waiting_for,
+        WaitingFor::Priority { player: P0 | P2 }
+    ));
+}
+
 /// CR 121.2b: only the first of Vortex's two draws is allowed by Spirit.
 #[test]
 fn vortex_does_not_count_a_prevented_draw() {
