@@ -8140,10 +8140,9 @@ fn value_quantity_clause_owns_this_turn_suffix(lower: &str) -> bool {
         declared_player_damage_amount_frame,
         nom_quantity::parse_recipient_draw_history_window,
     ));
-    nom_primitives::scan_at_word_boundaries(clause, |i| {
-        recipient_draw_window
-            .parse(i)
-            .or_else(|err| parse_quantity_ref(i).map(|_| (i, ())).ok_or(err))
+    nom_primitives::scan_at_word_boundaries(clause, |i| match parse_quantity_ref(i) {
+        Some(_) => Ok((i, ())),
+        None => recipient_draw_window.parse(i),
     })
     .is_some()
 }
