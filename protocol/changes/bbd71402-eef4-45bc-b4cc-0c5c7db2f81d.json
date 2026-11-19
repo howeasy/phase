@@ -1,0 +1,6 @@
+{
+  "surfaces": [
+    "full"
+  ],
+  "reason": "Persist displaced and child-paused simultaneous departure consultations without losing their approved replacement state"
+}

@@ -1003,6 +1003,16 @@ pub enum ReplacementResult {
     NeedsChoice(PlayerId),
 }
 
+/// After an ordering answer consumes its pending record, a new record or
+/// a non-ordering prompt belongs to the substitute that just ran.
+pub(crate) fn prevented_has_live_child(state: &GameState) -> bool {
+    state.pending_replacement.is_some()
+        || !matches!(
+            state.waiting_for,
+            WaitingFor::Priority { .. } | WaitingFor::ReplacementChoice { .. }
+        )
+}
+
 /// CR 614.1: the applier's post-replacement verdict for one event.
 ///
 /// Same shape and same reasoning as [`ReplacementResult`]: `Modified` carries
@@ -1622,7 +1632,26 @@ pub(crate) fn departure_choice_is_current(
 
 /// Reconsult the existing event after a departure. Its modification, applied
 /// replacement IDs, and pipeline depth survive the change of chooser.
-pub(crate) fn repropose_departure_choice(
+pub(crate) fn resume_deferred_departure_choice(
+    state: &mut GameState,
+    resume: crate::types::game_state::DeferredDepartureChoice,
+    events: &mut Vec<GameEvent>,
+) -> ReplacementResult {
+    if let Some(rider) = resume.rider {
+        state.install_post_replacement_drain(rider, ResidentDrainPolicy::KeepResident);
+    }
+    state.replacement_auto_choice_tail = resume.auto_choice_tail;
+    let pending = resume.choice;
+    if departure_choice_is_current(state, &pending, resume.chooser) {
+        // The same optional branch may already have been selected from an
+        // ordering. Preserve that branch and its peers when it is still live.
+        state.pending_replacement = Some(pending);
+        return replay_pending_replacement(state, resume.chooser, events);
+    }
+    reconsult_after_player_leave(state, pending, events)
+}
+
+pub(crate) fn reconsult_after_player_leave(
     state: &mut GameState,
     pending: PendingReplacement,
     events: &mut Vec<GameEvent>,
@@ -15572,6 +15601,15 @@ pub(crate) fn preview_departure_replacement(
     let _recorder =
         ProposedEventRecorderGuard(PROPOSED_EVENT_RECORDER.with(|cell| cell.borrow_mut().take()));
     replace_event(board.to_mut(), proposed, &mut Vec::new())
+}
+
+pub(crate) fn preview_deferred_departure_choice(
+    board: &mut std::borrow::Cow<'_, GameState>,
+    resume: &crate::types::game_state::DeferredDepartureChoice,
+) -> ReplacementResult {
+    let _recorder =
+        ProposedEventRecorderGuard(PROPOSED_EVENT_RECORDER.with(|cell| cell.borrow_mut().take()));
+    resume_deferred_departure_choice(board.to_mut(), resume.clone(), &mut Vec::new())
 }
 
 pub(crate) fn replace_event_on_entry_board(

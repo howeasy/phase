@@ -13,8 +13,9 @@ use crate::types::ability::{
 use crate::types::events::GameEvent;
 pub(crate) use crate::types::game_state::SimultaneousDeparture;
 use crate::types::game_state::{
-    DepartureCause, DepartureRiderCustody, GameState, MemberOrderPurpose,
-    PendingSimultaneousDeparture, QueuedSimultaneousDeparture, ResidentDrainPolicy,
+    DeferredDepartureChoice, DepartureCause, DepartureRiderCustody, GameState, MemberOrderPurpose,
+    PendingDepartureConsult, PendingSimultaneousDeparture, PostReplacementDrain,
+    QueuedSimultaneousDeparture, RegenerationPolicy, ResidentDrainPolicy,
     SimultaneousDepartureConsultStep as ConsultStep, SimultaneousDepartureMember,
     SimultaneousDepartureOwner, SimultaneousDepartureStage, WaitingFor,
 };
@@ -255,13 +256,6 @@ pub fn resolve(
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
-    let cant_regenerate = matches!(
-        &ability.effect,
-        Effect::Destroy {
-            cant_regenerate: true,
-            ..
-        }
-    );
     // CR 701.8a + CR 608.2c: "destroy them" destroys every target at once
     // (Decimate). Each target passes the same guards as a single destruction,
     // then the whole set departs as one simultaneous event, so a choice for
@@ -291,7 +285,6 @@ pub fn resolve(
             producer: after_destroy_slots(ability).unwrap_or_else(|| Box::new(ability.clone())),
         },
         Some(ability.source_id),
-        cant_regenerate,
         events,
     );
 
@@ -396,12 +389,9 @@ pub fn resolve_all(
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
-    let (target_filter, cant_regenerate) = match &ability.effect {
-        Effect::DestroyAll {
-            target,
-            cant_regenerate,
-        } => (target.clone(), *cant_regenerate),
-        _ => (crate::types::ability::TargetFilter::Any, false),
+    let target_filter = match &ability.effect {
+        Effect::DestroyAll { target, .. } => target.clone(),
+        _ => TargetFilter::Any,
     };
 
     // Use a creature filter as default if the effect's target is None
@@ -484,7 +474,6 @@ pub fn resolve_all(
             producer: Box::new(ability.clone()),
         },
         Some(ability.source_id),
-        cant_regenerate,
         events,
     );
 
@@ -519,7 +508,7 @@ pub(crate) fn co_departing_replacement_applies(
     state: &GameState,
     members: &[SimultaneousDepartureMember],
     source: Option<ObjectId>,
-    cant_regenerate: bool,
+    regeneration: RegenerationPolicy,
 ) -> bool {
     let member_ids: HashSet<ObjectId> = members.iter().map(|member| member.object_id).collect();
     let registry = replacement::replacement_registry();
@@ -531,7 +520,7 @@ pub(crate) fn co_departing_replacement_applies(
             SimultaneousDeparture::Destroy => Some(ProposedEvent::Destroy {
                 object_id,
                 source,
-                cant_regenerate,
+                cant_regenerate: regeneration.into(),
                 applied: HashSet::new(),
             }),
             SimultaneousDeparture::PutIntoGraveyard => None,
@@ -574,15 +563,31 @@ pub(crate) fn depart_simultaneously(
     members: &[SimultaneousDepartureMember],
     owner: SimultaneousDepartureOwner,
     source: Option<ObjectId>,
-    cant_regenerate: bool,
     events: &mut Vec<GameEvent>,
 ) -> SimultaneousDepartureOutcome {
+    let regeneration = match &owner {
+        SimultaneousDepartureOwner::Destruction { producer } => RegenerationPolicy::from(matches!(
+            &producer.effect,
+            Effect::Destroy {
+                cant_regenerate: true,
+                ..
+            } | Effect::DestroyAll {
+                cant_regenerate: true,
+                ..
+            }
+        )),
+        SimultaneousDepartureOwner::StateBasedDeaths => RegenerationPolicy::Allowed,
+    };
     let pending = PendingSimultaneousDeparture {
         owner,
         source,
-        cant_regenerate,
+        regeneration,
         announced: members.iter().map(|member| member.object_id).collect(),
-        unconsulted: members.to_vec(),
+        unconsulted: members
+            .iter()
+            .copied()
+            .map(PendingDepartureConsult::Fresh)
+            .collect(),
         queued: Vec::new(),
         stage: None,
         delivered: Vec::new(),
@@ -629,6 +634,19 @@ pub(crate) fn drain_pending_simultaneous_departure(
         // when the answer arrived), so that member's departure already
         // happened; the rest of the batch continues.
         Some(SimultaneousDepartureStage::Consulting { .. }) => {}
+        Some(SimultaneousDepartureStage::PreventedWithChild {
+            member,
+            binding,
+            step,
+        }) => {
+            let child_start = state.resolution_stack.capture_child_boundary();
+            if settle_prevented_member(state, &mut pending, member, binding, step, events)
+                == ConsultFlow::Paused
+            {
+                park_simultaneous_departure(state, pending, child_start, 0, events);
+                return;
+            }
+        }
         Some(SimultaneousDepartureStage::Delivering { member }) => {
             // CR 614.5 + CR 614.6: a token-choice substitute accepted during
             // that member's delivery (Jinnie Fay's Cats) seeded its applied set
@@ -653,6 +671,7 @@ pub(crate) fn drain_pending_simultaneous_departure(
 /// departure's consult is parked on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ParkedDepartureConsult {
+    slot: crate::types::resolution::DepartureConsultSlot,
     rider_custody: DepartureRiderCustody,
     binding: ObjectIdentityBinding,
     step: ConsultStep,
@@ -665,44 +684,18 @@ pub(crate) fn parked_departure_consult(
     state: &GameState,
     answered_object: Option<ObjectId>,
 ) -> Option<ParkedDepartureConsult> {
-    let pending = parked_departure_frame(state)?;
+    let (slot, pending) = state.resolution_stack.departure_consult_parent()?;
     match &pending.stage {
         Some(SimultaneousDepartureStage::Consulting {
             member,
             binding,
             step,
         }) if Some(member.object_id) == answered_object => Some(ParkedDepartureConsult {
+            slot,
             rider_custody: pending.rider_custody,
             binding: *binding,
             step: *step,
         }),
-        _ => None,
-    }
-}
-
-/// The simultaneous departure a consult is parked in: the active frame, or the
-/// frame directly beneath a drain frame that holds only not-yet-run replacing
-/// instructions. A replacement applied earlier in the same member's consult
-/// (CR 616.1f) stashes its instructions there before the choice is raised;
-/// they belong to the member, exactly as the answer's own do, and
-/// [`resume_parked_departure_consult`] lifts them off.
-fn parked_departure_frame(state: &GameState) -> Option<&PendingSimultaneousDeparture> {
-    if let Some(pending) = state.active_simultaneous_departure() {
-        return Some(pending);
-    }
-    match (
-        state.resolution_stack.last(),
-        state.resolution_stack.active_predecessor(),
-    ) {
-        (
-            Some(ResolutionFrame::PostReplacement(drains)),
-            Some(ResolutionFrame::SimultaneousDeparture(pending)),
-        ) if drains
-            .drains()
-            .all(|drain| drain.ready_continuation().is_some()) =>
-        {
-            Some(pending)
-        }
         _ => None,
     }
 }
@@ -723,9 +716,39 @@ pub(crate) fn resume_parked_departure_consult(
     result: ReplacementResult,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), Box<ReplacementResult>> {
-    let Some(pending) = take_departure_consult_frame(state, parked, true) else {
+    if matches!(result, ReplacementResult::Prevented)
+        && replacement::prevented_has_live_child(state)
+    {
+        let Some(parent) = state
+            .resolution_stack
+            .departure_consult_parent_mut(parked.slot)
+        else {
+            return Err(Box::new(result));
+        };
+        let Some(SimultaneousDepartureStage::Consulting {
+            member,
+            binding,
+            step,
+        }) = parent.stage.as_ref()
+        else {
+            return Err(Box::new(result));
+        };
+        if *binding != parked.binding || *step != parked.step {
+            return Err(Box::new(result));
+        }
+        parent.stage = Some(SimultaneousDepartureStage::PreventedWithChild {
+            member: *member,
+            binding: *binding,
+            step: *step,
+        });
+        return Ok(());
+    }
+    let Some((pending, rider)) = take_departure_consult_frame(state, parked) else {
         return Err(Box::new(result));
     };
+    if let Some(rider) = rider {
+        state.install_post_replacement_drain(rider, ResidentDrainPolicy::KeepResident);
+    }
     state.waiting_for = WaitingFor::Priority {
         player: state.active_player,
     };
@@ -736,21 +759,20 @@ pub(crate) fn resume_parked_departure_consult(
 fn take_departure_consult_frame(
     state: &mut GameState,
     parked: ParkedDepartureConsult,
-    keep_member_rider: bool,
-) -> Option<PendingSimultaneousDeparture> {
-    // Applying the answer may have stashed the chosen replacement's
-    // instructions in a drain frame above the batch. They belong to this
-    // member; lift them off so the batch is reachable, then reinstall them for
-    // the consult to queue with the member.
+) -> Option<(PendingSimultaneousDeparture, Option<PostReplacementDrain>)> {
+    // Keep the member's ready rider beside the frame. The caller reinstalls
+    // it for an answer, or carries it with the member while it is rescheduled.
     let rider = match parked.rider_custody {
         DepartureRiderCustody::OuterPending => None,
         DepartureRiderCustody::PerMember => state.take_ready_post_replacement_drain(),
     };
-    let taken = state.take_active_simultaneous_departure().ok().flatten();
-    if let Some(rider) = rider.filter(|_| keep_member_rider || taken.is_none()) {
+    if let Ok(Some(frame)) = state.take_active_simultaneous_departure() {
+        return Some((frame, rider));
+    }
+    if let Some(rider) = rider {
         state.install_post_replacement_drain(rider, ResidentDrainPolicy::KeepResident);
     }
-    taken
+    None
 }
 
 fn finish_departure_consult(
@@ -769,7 +791,15 @@ fn finish_departure_consult(
         unreachable!("a parked departure consult owns a Consulting stage");
     };
     let child_stack_start = state.resolution_stack.capture_child_boundary();
-    match settle_consult(state, &mut pending, member, binding, step, result, events) {
+    match settle_consult(
+        state,
+        &mut pending,
+        member,
+        binding,
+        (step, result),
+        None,
+        events,
+    ) {
         ConsultFlow::Paused => {
             park_simultaneous_departure(state, pending, child_stack_start, consult_start, events);
         }
@@ -790,6 +820,92 @@ pub(crate) fn departure_choice_in_flight(state: &GameState) -> bool {
         && state.pending_replacement.as_ref().is_some_and(|pending| {
             parked_departure_consult(state, pending.proposed.affected_object_id()).is_some()
         })
+}
+
+/// A zone move opened inline by a prevented consult has no independent frame:
+/// the replacement record is the child's cursor, and the death batch owns
+/// the tail that follows it.
+pub(crate) fn has_pending_prevented_child_move(state: &GameState) -> bool {
+    state.active_simultaneous_departure().is_some_and(|parent| {
+        matches!(
+            parent.stage,
+            Some(SimultaneousDepartureStage::PreventedWithChild { .. })
+        )
+    }) && state
+        .pending_replacement
+        .as_ref()
+        .is_some_and(|choice| matches!(choice.proposed, ProposedEvent::ZoneChange { .. }))
+}
+
+pub(crate) fn capture_prevented_child_move(
+    state: &GameState,
+) -> Option<(ObjectIdentityBinding, PlayerId)> {
+    let WaitingFor::ReplacementChoice { player, .. } = state.waiting_for else {
+        return None;
+    };
+    if !has_pending_prevented_child_move(state) {
+        return None;
+    }
+    let child = state
+        .pending_replacement
+        .as_ref()?
+        .proposed
+        .affected_object_id()?;
+    Some((
+        ObjectIdentityBinding::from_object(state.objects.get(&child)?),
+        player,
+    ))
+}
+
+/// After every leaver's ownership and control effects have settled, cancel a
+/// departed child's move, or reconsult the surviving move with its new chooser
+/// and candidates. The concession's own events stay outside the parked batch.
+pub(crate) fn reconcile_prevented_child_move(
+    state: &mut GameState,
+    (child, chooser): (ObjectIdentityBinding, PlayerId),
+) -> bool {
+    if !has_pending_prevented_child_move(state) {
+        return false;
+    }
+    let choice = state
+        .pending_replacement
+        .as_ref()
+        .expect("checked the child's move");
+    if choice.proposed.affected_object_id() != Some(child.reference.object_id) {
+        return false;
+    }
+    if !child.is_current(state) {
+        state.pending_replacement = None;
+    } else if replacement::departure_choice_is_current(state, choice, chooser) {
+        return false;
+    }
+    state.replacement_auto_choice_tail = None;
+    state.waiting_for = WaitingFor::Priority {
+        player: state.active_player,
+    };
+    true
+}
+
+/// Conceding is not an answer to another seat's replacement choice. Keep its
+/// interaction ID only while the same consult, proposal and submitter own it.
+pub(crate) fn concession_kept_replacement_choice(before: &GameState, after: &GameState) -> bool {
+    let WaitingFor::ReplacementChoice { player, .. } = before.waiting_for else {
+        return false;
+    };
+    let Some(choice) = before.pending_replacement.as_ref() else {
+        return false;
+    };
+    let object = choice.proposed.affected_object_id();
+    let Some(parked) = parked_departure_consult(before, object) else {
+        return false;
+    };
+    before.waiting_for == after.waiting_for
+        && after.pending_replacement.as_ref() == Some(choice)
+        && parked_departure_consult(after, object) == Some(parked)
+        && can_resume_departure_consult(after, parked.binding, parked.step, &choice.proposed)
+        && replacement::departure_choice_is_current(after, choice, player)
+        && crate::game::turn_control::authorized_submitters(before)
+            == crate::game::turn_control::authorized_submitters(after)
 }
 
 /// CR 101.4 + CR 800.4a: while an event is still being consulted, a leave
@@ -818,10 +934,37 @@ fn destruction_became_impossible(before: &ObjectMap, after: &ObjectMap, id: Obje
     before.get(&id).is_some_and(is_destroyable) && !after.get(&id).is_some_and(is_destroyable)
 }
 
-/// CR 616.1f + CR 800.4a: the object, its controller, or applicable
-/// replacements may have changed during the leave sweep. Keep the consult's
-/// already-modified event, and retain its rider only for an eligible member.
-pub(crate) fn reconcile_departure_consult_after_player_leave(state: &mut GameState) -> bool {
+fn can_resume_departure_consult(
+    state: &GameState,
+    binding: ObjectIdentityBinding,
+    step: ConsultStep,
+    proposed: &ProposedEvent,
+) -> bool {
+    // CR 614.6: a move substituted for the outer Destroy is already a
+    // different event. Only the Destroy itself or its own inner graveyard
+    // leg still requires destruction to be possible.
+    let owes_destruction = match step {
+        ConsultStep::Destruction => matches!(proposed, ProposedEvent::Destroy { .. }),
+        ConsultStep::GraveyardMove { cause, .. } => cause == DepartureCause::Destruction,
+    };
+    proposed.affected_object_id() == Some(binding.reference.object_id)
+        && binding.is_current(state)
+        && state
+            .objects
+            .get(&binding.reference.object_id)
+            .is_some_and(|obj| {
+                if owes_destruction {
+                    is_destroyable(obj)
+                } else {
+                    obj.is_phased_in_permanent()
+                }
+            })
+}
+
+/// CR 616.1f: keep a still-valid prompt unless a different member now has
+/// an earlier chooser. That can change when a seat leaves or when a saved
+/// replacement becomes manual again.
+fn reconcile_open_departure_consult(state: &mut GameState) -> bool {
     let WaitingFor::ReplacementChoice { player, .. } = state.waiting_for else {
         return false;
     };
@@ -831,28 +974,26 @@ pub(crate) fn reconcile_departure_consult_after_player_leave(state: &mut GameSta
     let Some(parked) = parked_departure_consult(state, choice.proposed.affected_object_id()) else {
         return false;
     };
-    // CR 614.6: a move substituted for the outer Destroy is already a
-    // different event. Only the Destroy itself or its own inner graveyard
-    // leg still requires destruction to be possible.
-    let owes_destruction = match parked.step {
-        ConsultStep::Destruction => matches!(choice.proposed, ProposedEvent::Destroy { .. }),
-        ConsultStep::GraveyardMove { cause, .. } => cause == DepartureCause::Destruction,
-    };
-    let eligible = parked.binding.is_current(state)
+    let eligible =
+        can_resume_departure_consult(state, parked.binding, parked.step, &choice.proposed);
+    if eligible
+        && replacement::departure_choice_is_current(state, choice, player)
         && state
-            .objects
-            .get(&parked.binding.reference.object_id)
-            .is_some_and(|obj| {
-                if owes_destruction {
-                    is_destroyable(obj)
-                } else {
-                    obj.is_phased_in_permanent()
-                }
-            });
-    if eligible && replacement::departure_choice_is_current(state, choice, player) {
+            .resolution_stack
+            .departure_consult_parent()
+            .is_some_and(|(_, frame)| {
+                let rank = crate::game::topology::apnap_team_rank(state, player);
+                rank == 0
+                    || !frame
+                        .unconsulted
+                        .iter()
+                        .filter_map(|entry| departure_chooser(state, frame, entry))
+                        .any(|other| crate::game::topology::apnap_team_rank(state, other) < rank)
+            })
+    {
         return false;
     }
-    let Some(mut frame) = take_departure_consult_frame(state, parked, eligible) else {
+    let Some((mut frame, rider)) = take_departure_consult_frame(state, parked) else {
         return false;
     };
     let choice = state
@@ -862,16 +1003,29 @@ pub(crate) fn reconcile_departure_consult_after_player_leave(state: &mut GameSta
     state.waiting_for = WaitingFor::Priority {
         player: state.active_player,
     };
+    let auto_choice_tail = state.replacement_auto_choice_tail.take();
+    let Some(SimultaneousDepartureStage::Consulting { binding, step, .. }) = frame.stage.take()
+    else {
+        unreachable!("the parked replacement was matched to its consulting member")
+    };
     if eligible {
-        // Only this consult's events are held back for simultaneous delivery.
-        // Concession and player-loss events remain in the departure's buffer.
-        let mut events = Vec::new();
-        let result = replacement::repropose_departure_choice(state, choice, &mut events);
-        finish_departure_consult(state, frame, result, 0, &mut events);
-    } else {
-        frame.stage = None;
-        state.resolution_stack.push_simultaneous_departure(frame);
+        // CR 616.1: the remaining players choose in APNAP order. Give this
+        // unanswered proposal back to the batch alongside the other members.
+        frame.unconsulted.insert(
+            0,
+            PendingDepartureConsult::Resume {
+                resume: Box::new(DeferredDepartureChoice {
+                    binding,
+                    step,
+                    chooser: player,
+                    choice,
+                    auto_choice_tail,
+                    rider,
+                }),
+            },
+        );
     }
+    state.resolution_stack.push_simultaneous_departure(frame);
     true
 }
 
@@ -885,7 +1039,7 @@ fn departure_proposal(
             ProposedEvent::Destroy {
                 object_id: member.object_id,
                 source: pending.source,
-                cant_regenerate: pending.cant_regenerate,
+                cant_regenerate: pending.regeneration.into(),
                 applied: HashSet::new(),
             },
         ),
@@ -937,6 +1091,56 @@ enum NextDeparture {
     },
 }
 
+fn consult_binding(
+    state: &GameState,
+    entry: &PendingDepartureConsult,
+) -> Option<ObjectIdentityBinding> {
+    match entry {
+        PendingDepartureConsult::Fresh(member) => state
+            .objects
+            .get(&member.object_id)
+            .filter(|obj| can_depart(obj, member.departure))
+            .map(ObjectIdentityBinding::from_object),
+        PendingDepartureConsult::Resume { resume } => can_resume_departure_consult(
+            state,
+            resume.binding,
+            resume.step,
+            &resume.choice.proposed,
+        )
+        .then_some(resume.binding),
+    }
+}
+
+fn departure_chooser(
+    state: &GameState,
+    pending: &PendingSimultaneousDeparture,
+    entry: &PendingDepartureConsult,
+) -> Option<PlayerId> {
+    consult_binding(state, entry)?;
+    let mut board = Cow::Borrowed(state);
+    let (step, first) = match entry {
+        PendingDepartureConsult::Fresh(member) => {
+            let (step, proposed) = departure_proposal(pending, *member);
+            (
+                step,
+                replacement::preview_departure_replacement(&mut board, proposed),
+            )
+        }
+        PendingDepartureConsult::Resume { resume } => (
+            resume.step,
+            replacement::preview_deferred_departure_choice(&mut board, resume),
+        ),
+    };
+    match consult_graveyard_move(step, first, |event| {
+        replacement::preview_departure_replacement(&mut board, event)
+    })
+    .1
+    {
+        ReplacementResult::NeedsChoice(chooser) => Some(chooser),
+        ReplacementResult::Execute(_) | ReplacementResult::Prevented => None,
+    }
+}
+
 /// CR 616.1 + CR 101.4 + CR 805.6: only a member actually awaiting a
 /// replacement choice competes for APNAP order. The pipeline names the chooser,
 /// including a choice owed by the replacement's source controller.
@@ -947,37 +1151,23 @@ fn next_departure_consult(
     if pending.unconsulted.len() < 2 {
         return NextDeparture::Consult(0);
     }
-    let chooser = |member: SimultaneousDepartureMember| {
-        let obj = state.objects.get(&member.object_id)?;
-        if !can_depart(obj, member.departure) {
-            return None;
-        }
-        let mut board = Cow::Borrowed(state);
-        let mut preview = |event| replacement::preview_departure_replacement(&mut board, event);
-        let (step, proposed) = departure_proposal(pending, member);
-        let first = preview(proposed);
-        match consult_graveyard_move(step, first, preview).1 {
-            ReplacementResult::NeedsChoice(chooser) => Some(chooser),
-            ReplacementResult::Execute(_) | ReplacementResult::Prevented => None,
-        }
-    };
-    let Some(mut first_chooser) = chooser(pending.unconsulted[0]) else {
+    let Some(mut first_chooser) = departure_chooser(state, pending, &pending.unconsulted[0]) else {
         return NextDeparture::Consult(0);
     };
     let mut earliest = crate::game::topology::apnap_team_rank(state, first_chooser);
     let mut order_chooser = first_chooser;
     let mut next = 0;
     let mut choices = Vec::new();
-    for (index, &member) in pending.unconsulted.iter().enumerate().skip(1) {
-        let Some(other) = chooser(member) else {
+    for (index, entry) in pending.unconsulted.iter().enumerate().skip(1) {
+        let Some(other) = departure_chooser(state, pending, entry) else {
             continue;
         };
         let rank = crate::game::topology::apnap_team_rank(state, other);
         if rank == earliest {
             if choices.is_empty() {
-                choices.push(pending.unconsulted[next].object_id);
+                choices.push(pending.unconsulted[next].member().object_id);
             }
-            choices.push(member.object_id);
+            choices.push(entry.member().object_id);
             if other != first_chooser {
                 // CR 805.2 + CR 805.6: the shared-turn representative submits
                 // the team's chosen order. Consulting the selected member
@@ -1008,10 +1198,17 @@ pub(crate) enum DepartureOrderChange {
     ReplacementPreferenceRemoved,
 }
 
+pub(crate) fn reconcile_departure_choices(
+    state: &mut GameState,
+    change: DepartureOrderChange,
+) -> bool {
+    reconcile_open_departure_consult(state) || retire_departure_order(state, change)
+}
+
 /// Release a posted choice whose departure batch needs to be scheduled again.
 /// Player departure can invalidate an offered incarnation even when the chooser
 /// survives; a preference edit changes only which replacements ask for input.
-pub(crate) fn retire_departure_order(state: &mut GameState, change: DepartureOrderChange) -> bool {
+fn retire_departure_order(state: &mut GameState, change: DepartureOrderChange) -> bool {
     let WaitingFor::MemberOrderChoice {
         player,
         choices,
@@ -1082,7 +1279,7 @@ fn advance_simultaneous_departure(
             pending
                 .unconsulted
                 .iter()
-                .position(|member| member.object_id == id)
+                .position(|entry| entry.member().object_id == id)
         }) {
             Some(index) => index,
             None => match next_departure_consult(state, &pending) {
@@ -1100,22 +1297,37 @@ fn advance_simultaneous_departure(
                 }
             },
         };
-        let member = pending.unconsulted.remove(next);
+        let entry = pending.unconsulted.remove(next);
         // CR 400.7: an earlier member's replacing instructions may have moved
         // this one already; it is no longer on the battlefield to depart.
-        let Some(binding) = state
-            .objects
-            .get(&member.object_id)
-            .filter(|obj| can_depart(obj, member.departure))
-            .map(ObjectIdentityBinding::from_object)
-        else {
+        let Some(binding) = consult_binding(state, &entry) else {
             continue;
         };
         let child_stack_start = state.resolution_stack.capture_child_boundary();
-        let (step, proposed) = departure_proposal(&pending, member);
-        let result = replacement::replace_event(state, proposed, events);
-        if settle_consult(state, &mut pending, member, binding, step, result, events)
-            == ConsultFlow::Paused
+        let member = entry.member();
+        // A caller can still show the prompt whose answer started this batch.
+        // Only a newly opened prompt belongs to the replacement below.
+        let prior_prompt =
+            replacement::prevented_has_live_child(state).then(|| state.waiting_for.clone());
+        let (step, result) = match entry {
+            PendingDepartureConsult::Fresh(_) => {
+                let (step, proposed) = departure_proposal(&pending, member);
+                (step, replacement::replace_event(state, proposed, events))
+            }
+            PendingDepartureConsult::Resume { resume } => (
+                resume.step,
+                replacement::resume_deferred_departure_choice(state, *resume, events),
+            ),
+        };
+        if settle_consult(
+            state,
+            &mut pending,
+            member,
+            binding,
+            (step, result),
+            prior_prompt.as_ref(),
+            events,
+        ) == ConsultFlow::Paused
         {
             park_simultaneous_departure(state, pending, child_stack_start, stamp_from, events);
             return SimultaneousDepartureOutcome::Paused;
@@ -1186,14 +1398,26 @@ fn settle_consult(
     pending: &mut PendingSimultaneousDeparture,
     member: SimultaneousDepartureMember,
     binding: ObjectIdentityBinding,
-    step: ConsultStep,
-    result: ReplacementResult,
+    (step, result): (ConsultStep, ReplacementResult),
+    prior_prompt: Option<&WaitingFor>,
     events: &mut Vec<GameEvent>,
 ) -> ConsultFlow {
     let (step, result) = consult_graveyard_move(step, result, |event| {
         replacement::replace_event(state, event, events)
     });
     match (step, result) {
+        (_, ReplacementResult::Prevented)
+            if replacement::prevented_has_live_child(state)
+                && (state.pending_replacement.is_some()
+                    || prior_prompt != Some(&state.waiting_for)) =>
+        {
+            pending.stage = Some(SimultaneousDepartureStage::PreventedWithChild {
+                member,
+                binding,
+                step,
+            });
+            ConsultFlow::Paused
+        }
         (_, ReplacementResult::NeedsChoice(player)) => {
             state.waiting_for = replacement::replacement_choice_waiting_for(player, state);
             pending.stage = Some(SimultaneousDepartureStage::Consulting {
@@ -1224,20 +1448,33 @@ fn settle_consult(
         // instructions run now, before the next member is consulted. Nothing of
         // this member's departure remains, so a prompt they raise parks the
         // batch with no member in flight.
-        (ConsultStep::Destruction, ReplacementResult::Prevented) => {
-            match run_prevented_destruction_continuation(state, events) {
-                Some(waiting_for) => {
-                    state.waiting_for = waiting_for;
-                    ConsultFlow::Paused
-                }
-                None => ConsultFlow::Continue,
-            }
+        (_, ReplacementResult::Prevented) => {
+            settle_prevented_member(state, pending, member, binding, step, events)
         }
         (ConsultStep::GraveyardMove { source, cause }, ReplacementResult::Execute(event)) => {
             queue_departure(state, pending, member, binding, source, Some(event), cause);
             ConsultFlow::Continue
         }
-        (ConsultStep::GraveyardMove { source, cause }, ReplacementResult::Prevented) => {
+    }
+}
+
+fn settle_prevented_member(
+    state: &mut GameState,
+    pending: &mut PendingSimultaneousDeparture,
+    member: SimultaneousDepartureMember,
+    binding: ObjectIdentityBinding,
+    step: ConsultStep,
+    events: &mut Vec<GameEvent>,
+) -> ConsultFlow {
+    match step {
+        ConsultStep::Destruction => match run_prevented_destruction_continuation(state, events) {
+            Some(waiting_for) => {
+                state.waiting_for = waiting_for;
+                ConsultFlow::Paused
+            }
+            None => ConsultFlow::Continue,
+        },
+        ConsultStep::GraveyardMove { source, cause } => {
             queue_departure(state, pending, member, binding, source, None, cause);
             ConsultFlow::Continue
         }

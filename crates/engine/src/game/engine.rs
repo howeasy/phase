@@ -2648,13 +2648,14 @@ fn reject_or_publish_departure(
         previous_slots,
         submitted_owner,
     } = interaction_handoff;
-    if interaction::rebind_interaction_slots_after_action(
-        state,
-        &previous_waiting,
-        previous_slots.clone(),
-        submitted_owner,
-    )
-    .is_err()
+    if effects::destroy::concession_kept_replacement_choice(&snapshot, state)
+        || interaction::rebind_interaction_slots_after_action(
+            state,
+            &previous_waiting,
+            previous_slots.clone(),
+            submitted_owner,
+        )
+        .is_err()
     {
         interaction::preserve_interaction_slots(state, previous_slots);
     }
@@ -2686,7 +2687,7 @@ fn finalize_action_rules_state(state: &mut GameState, events: &mut Vec<GameEvent
     finalize_rules_state(state);
     let start = events.len();
     if super::layers::publish_layer_control_changes(state, events) > 0 {
-        let origin = engine_priority::parked_batch_origin(&state.waiting_for);
+        let origin = engine_priority::parked_batch_origin(state);
         super::triggers::collect_parked_triggers_into_deferred_observing(
             state,
             &events[start..],
@@ -2868,7 +2869,9 @@ fn finish_action_boundary_with_lifecycle(
     } else {
         super::log::resolve_log_entries(&result.events, &boundary_snapshot, state)
     };
-    if preserve_interaction && !auto_pass_advanced {
+    let kept_departure_choice = committed_departure.is_some()
+        && effects::destroy::concession_kept_replacement_choice(&boundary_snapshot, state);
+    if (preserve_interaction || kept_departure_choice) && !auto_pass_advanced {
         interaction::preserve_interaction_slots(state, previous_interaction_slots.clone());
     } else if interaction::rebind_interaction_slots_after_action(
         state,
@@ -3037,7 +3040,16 @@ fn settle_resolution_resumed_after_departure(
     scan_from: usize,
 ) {
     let mut resumed = Vec::new();
-    if let Err(error) = resume_pending_continuation_if_priority(state, &mut resumed) {
+    let interrupted_child = matches!(state.waiting_for, WaitingFor::Priority { .. })
+        && effects::destroy::has_pending_prevented_child_move(state);
+    let child_result = if interrupted_child {
+        super::engine_replacement::reconsult_prevented_child_move(state, &mut resumed)
+    } else {
+        Ok(())
+    };
+    if let Err(error) =
+        child_result.and_then(|()| resume_pending_continuation_if_priority(state, &mut resumed))
+    {
         tracing::error!(%error, "a resolution resumed after a departure did not finish");
         debug_assert!(
             false,
@@ -11741,7 +11753,7 @@ fn apply_action(
             record.key.player != actor || selector.as_ref().is_some_and(|id| record.id != *id)
         });
         if state.replacement_auto_choices.len() != before
-            && effects::destroy::retire_departure_order(
+            && effects::destroy::reconcile_departure_choices(
                 state,
                 effects::destroy::DepartureOrderChange::ReplacementPreferenceRemoved,
             )

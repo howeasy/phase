@@ -92,6 +92,10 @@ fn mid_resolution_entry_pauses_sba(state: &GameState) -> bool {
     let paused_on_prompt = state.resolving_stack_entry.is_some()
         && !matches!(state.waiting_for, WaitingFor::Priority { .. });
     paused_on_prompt
+        // CR 704.3: a standalone death batch can park on the choice of
+        // member before it opens an individual replacement. This guard runs
+        // after player losses, including when a second check enters the pass.
+        || state.resolution_stack.has_parked_state_based_deaths()
         || state.pending_replacement.is_some()
         || matches!(state.waiting_for, WaitingFor::ReturnAsAuraTarget { .. })
 }
@@ -349,7 +353,11 @@ fn run_state_based_action_iterations(
         if has_battlefield_sbas {
             // CR 704.5f-h: Zero-toughness and lethal/deathtouch creature deaths
             // are simultaneous and share one replacement-aware batch.
-            check_creature_deaths(state, events, &mut any_performed, &battlefield_snapshot);
+            if check_creature_deaths(state, events, &mut any_performed, &battlefield_snapshot)
+                == SbaPassControl::Stop
+            {
+                return DepartureResume::Settled;
+            }
         }
 
         // CR 614.3 / CR 701.19b: If a regeneration replacement choice is pending, pause SBA evaluation.
@@ -1014,7 +1022,7 @@ fn check_creature_deaths(
     events: &mut Vec<GameEvent>,
     any_performed: &mut bool,
     battlefield_snapshot: &[ObjectId],
-) {
+) -> SbaPassControl {
     let mut to_die: Vec<_> = battlefield_snapshot
         .iter()
         .copied()
@@ -1032,7 +1040,7 @@ fn check_creature_deaths(
             .map(CreatureDeathSba::Destroy),
     );
 
-    perform_creature_deaths(state, events, any_performed, &to_die);
+    perform_creature_deaths(state, events, any_performed, &to_die)
 }
 
 /// CR 704.5g / CR 704.5h: A creature with lethal damage (or deathtouch damage) is destroyed.
@@ -1071,7 +1079,7 @@ fn check_lethal_damage(
         .into_iter()
         .map(CreatureDeathSba::Destroy)
         .collect();
-    perform_creature_deaths(state, events, any_performed, &to_die);
+    let _ = perform_creature_deaths(state, events, any_performed, &to_die);
 }
 
 /// CR 704.3 + CR 704.5g: a state-based death redirected back to the
@@ -1092,7 +1100,7 @@ fn perform_creature_deaths(
     events: &mut Vec<GameEvent>,
     any_performed: &mut bool,
     to_die: &[CreatureDeathSba],
-) {
+) -> SbaPassControl {
     // CR 704.3 + CR 614.6: zero-toughness and lethal-damage SBAs are
     // simultaneous. When a co-dying creature is the source of a replacement
     // that applies to another one's death (Etching of Kumano, Kalitas, Dr.
@@ -1103,8 +1111,11 @@ fn perform_creature_deaths(
     // co-dying source has gone.
     use crate::game::effects::destroy::{
         co_departing_replacement_applies, depart_simultaneously, SimultaneousDeparture,
+        SimultaneousDepartureOutcome,
     };
-    use crate::types::game_state::{SimultaneousDepartureMember, SimultaneousDepartureOwner};
+    use crate::types::game_state::{
+        RegenerationPolicy, SimultaneousDepartureMember, SimultaneousDepartureOwner,
+    };
     let members: Vec<_> = to_die
         .iter()
         .map(|&death| SimultaneousDepartureMember {
@@ -1117,17 +1128,20 @@ fn perform_creature_deaths(
         })
         .collect();
     // CR 704.5g / CR 704.5h: a state-based destruction has no destroying source.
-    if members.len() > 1 && co_departing_replacement_applies(state, &members, None, false) {
+    if members.len() > 1
+        && co_departing_replacement_applies(state, &members, None, RegenerationPolicy::Allowed)
+    {
         *any_performed = true;
-        let _ = depart_simultaneously(
+        return match depart_simultaneously(
             state,
             &members,
             SimultaneousDepartureOwner::StateBasedDeaths,
             None,
-            false,
             events,
-        );
-        return;
+        ) {
+            SimultaneousDepartureOutcome::Completed => SbaPassControl::Continue,
+            SimultaneousDepartureOutcome::Paused => SbaPassControl::Stop,
+        };
     }
 
     // CR 701.19b: Route a single death (or a batch with no co-dying replacement
@@ -1142,7 +1156,7 @@ fn perform_creature_deaths(
         }
         if !death.is_destroy() {
             if move_to_graveyard_via_pipeline(state, id, events) {
-                return;
+                return SbaPassControl::Stop;
             }
             performed_ids.push(id);
             *any_performed = true;
@@ -1192,7 +1206,7 @@ fn perform_creature_deaths(
                                 if let ZoneDeliveryResult::NeedsChoice(_) =
                                     zone_pipeline::deliver(state, approved, ctx, events)
                                 {
-                                    return;
+                                    return SbaPassControl::Stop;
                                 }
                                 // Degenerate-self-redirect guard: a Moved replacement
                                 // that lands the dying creature back on the
@@ -1239,7 +1253,7 @@ fn perform_creature_deaths(
                         ReplacementResult::NeedsChoice(player) => {
                             state.waiting_for =
                                 replacement::replacement_choice_waiting_for(player, state);
-                            return;
+                            return SbaPassControl::Stop;
                         }
                     }
                     // CR 704.5g / CR 704.5h: a state-based destruction has no destroying source.
@@ -1260,12 +1274,12 @@ fn perform_creature_deaths(
                     )
                 {
                     state.waiting_for = waiting_for;
-                    return;
+                    return SbaPassControl::Stop;
                 }
             }
             ReplacementResult::NeedsChoice(player) => {
                 state.waiting_for = replacement::replacement_choice_waiting_for(player, state);
-                return;
+                return SbaPassControl::Stop;
             }
         }
     }
@@ -1275,6 +1289,7 @@ fn perform_creature_deaths(
     // CR 701.19a/b: a creature whose destruction was Prevented (regeneration)
     // stays on the battlefield, so `departed_subset` excludes it from the group.
     zones::mark_simultaneous_departures(events, &zones::departed_subset(state, &performed_ids));
+    SbaPassControl::Continue
 }
 
 /// CR 704.5j: A legendary permanent is exempt from the legend rule while an

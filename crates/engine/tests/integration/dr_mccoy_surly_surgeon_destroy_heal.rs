@@ -16,6 +16,7 @@ use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
 use engine::types::identifiers::ObjectId;
 use engine::types::phase::Phase;
+use engine::types::ReplacementEvent;
 
 const MCCOY: &str = "When Dr. McCoy enters, put a +1/+1 counter on another target creature you control.\nIf another creature you control with a +1/+1 counter on it would be destroyed, instead remove all +1/+1 counters from it and all damage already dealt to it is healed.";
 const MURDER: &str = "Destroy target creature.";
@@ -40,6 +41,21 @@ fn contains_unimplemented(def: &AbilityDefinition) -> bool {
             .is_some_and(contains_unimplemented)
 }
 
+fn assert_mccoy_destroy_replacement(runner: &GameRunner, mccoy: ObjectId) {
+    let obj = &runner.state().objects[&mccoy];
+    let replacement = obj
+        .replacement_definitions
+        .iter_all()
+        .find(|r| r.event == ReplacementEvent::Destroy)
+        .expect("McCoy must have his destroy replacement");
+    let execute = replacement
+        .execute
+        .as_deref()
+        .expect("McCoy must have replacing instructions");
+    assert!(!contains_unimplemented(execute));
+    assert!(!obj.abilities.iter().any(contains_unimplemented));
+}
+
 /// McCoy plus a Bear carrying `counters` +1/+1 counters and 1 marked damage;
 /// then P0 destroys the Bear. Returns (runner, mccoy, bear).
 fn destroy_bear(counters: u32) -> (GameRunner, ObjectId, ObjectId) {
@@ -54,16 +70,7 @@ fn destroy_bear(counters: u32) -> (GameRunner, ObjectId, ObjectId) {
         .add_spell_to_hand_from_oracle(P0, "Murder", true, MURDER)
         .id();
     let mut runner = scenario.build();
-    // Reach guard: the replacement parsed with no Unimplemented residue.
-    let obj = &runner.state().objects[&mccoy];
-    assert!(
-        obj.replacement_definitions
-            .iter_all()
-            .any(|r| r.execute.is_some()),
-        "McCoy must parse a destroy replacement, got abilities {:?}",
-        obj.abilities
-    );
-    assert!(!obj.abilities.iter().any(contains_unimplemented));
+    assert_mccoy_destroy_replacement(&runner, mccoy);
     runner
         .state_mut()
         .objects
@@ -107,6 +114,7 @@ fn mccoy_himself_with_counter_is_destroyed() {
         .add_spell_to_hand_from_oracle(P0, "Murder", true, MURDER)
         .id();
     let mut runner = scenario.build();
+    assert_mccoy_destroy_replacement(&runner, mccoy);
     runner.cast(murder).target_object(mccoy).resolve();
     assert!(
         !runner.state().battlefield.contains(&mccoy),

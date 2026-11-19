@@ -15131,7 +15131,9 @@ fn parse_destroy_instead_remove_counters_heal_replacement(
     let (before, rest) = nom_primitives::scan_split_at_phrase(norm_lower, |i| {
         tag::<_, _, OracleError<'_>>("would be destroyed, instead ").parse(i)
     })?;
-    let subject = before.trim_end().strip_prefix("if ")?; // allow-noncombinator: structural lead-in strip before the shared type-phrase parser
+    let (subject, _) = tag::<_, _, OracleError<'_>>("if ")
+        .parse(before.trim_end())
+        .ok()?;
     let subject = nom_primitives::parse_article
         .parse(subject)
         .map_or(subject, |(rest, _)| rest)
@@ -39790,13 +39792,12 @@ mod parent_controller_population_tests {
     /// own source.
     #[test]
     fn destroy_instead_remove_counters_heal_binds_it_to_parent_target() {
-        let def = parse_replacement_line(
-            "If another creature you control with a +1/+1 counter on it would be \
-             destroyed, instead remove all +1/+1 counters from it and all damage already \
-             dealt to it is healed.",
-            "Dr. McCoy, Surly Surgeon",
-        )
-        .expect("destroy-instead heal must parse to a replacement");
+        let body = "another creature you control with a +1/+1 counter on it would be \
+                    destroyed, instead remove all +1/+1 counters from it and all damage already \
+                    dealt to it is healed.";
+        assert!(parse_destroy_instead_remove_counters_heal_replacement(body, body).is_none());
+        let def = parse_replacement_line(&format!("If {body}"), "Dr. McCoy, Surly Surgeon")
+            .expect("destroy-instead heal must parse to a replacement");
         assert_eq!(def.event, ReplacementEvent::Destroy);
         let execute = def.execute.as_deref().expect("execute present");
         let Effect::RemoveCounter {

@@ -57,6 +57,7 @@ fn process_combat_damage_triggers(
     damage_events: &[GameEvent],
     all_events: &mut Vec<GameEvent>,
     include_phase_event: bool,
+    action_event_start: usize,
 ) {
     // Step 1: Collect triggers from damage events while creatures are still alive.
     // CR 603.2: Triggers fire at the moment the event occurs — process_triggers
@@ -125,6 +126,20 @@ fn process_combat_damage_triggers(
     // player before constructing the APNAP ordering pass.
     pending.retain(|ctx| crate::game::players::is_alive(state, ctx.pending.controller));
 
+    if state.resolution_stack.has_parked_state_based_deaths() {
+        // CR 510.3 + CR 704.3 + CR 603.3b: the damage has occurred, but
+        // nobody gets priority or constructs triggers until its death batch
+        // finishes. Preserve the pre-death observations for that boundary.
+        let origin = super::engine_priority::parked_batch_origin(state);
+        triggers::queue_parked_trigger_contexts(state, pending, origin);
+        triggers::collect_parked_delayed_triggers_into_deferred(
+            state,
+            &before_priority_events,
+            origin,
+        );
+        triggers::claim_events_for_ordinary_collection(state, all_events, action_event_start);
+        return;
+    }
     triggers::process_collected_triggers_with_delayed_events(
         state,
         pending,
@@ -232,6 +247,7 @@ pub fn resolve_combat_damage(
                     CombatDamageSubStep::FirstStrike,
                     &damage_events,
                     events,
+                    batch_event_start,
                 );
             }
         }
@@ -273,6 +289,7 @@ pub fn resolve_combat_damage(
             CombatDamageSubStep::Regular,
             &damage_events,
             events,
+            batch_event_start,
         ),
     }
 }
@@ -287,6 +304,7 @@ fn finish_combat_damage_sub_step(
     sub_step: CombatDamageSubStep,
     damage_events: &[GameEvent],
     events: &mut Vec<GameEvent>,
+    action_event_start: usize,
 ) -> Option<WaitingFor> {
     // CR 104.1: a rider ended the game inside the batch ("A game ends immediately when a player
     // wins"), so nothing after the batch happens: no sub-step bookkeeping, no state-based
@@ -333,7 +351,13 @@ fn finish_combat_damage_sub_step(
             }
 
             // CR 510.4: SBAs and triggers run between first-strike and regular damage sub-steps.
-            process_combat_damage_triggers(state, damage_events, events, include_phase_event);
+            process_combat_damage_triggers(
+                state,
+                damage_events,
+                events,
+                include_phase_event,
+                action_event_start,
+            );
 
             // CR 510.4 + CR 603.3b: if the first-strike sub-step produced a same-
             // controller trigger-ordering prompt, surface it now — before the regular
@@ -375,7 +399,13 @@ fn finish_combat_damage_sub_step(
                 c.damage_step_index = None;
             }
 
-            process_combat_damage_triggers(state, damage_events, events, include_phase_event);
+            process_combat_damage_triggers(
+                state,
+                damage_events,
+                events,
+                include_phase_event,
+                action_event_start,
+            );
             pending_combat_damage_waiting(state)
         }
     }
@@ -461,13 +491,20 @@ pub(crate) fn resume_pending_combat_lifelink(
         }
         CombatDamageBatch::Complete(damage_events) => {
             events.extend_from_slice(&damage_events[owed_from..]);
-            let waiting_for =
-                finish_combat_damage_sub_step(state, sub_step, &damage_events, events);
-            claim_combat_lifelink_batch_events_for_ordinary_collection(
+            let waiting_for = finish_combat_damage_sub_step(
                 state,
+                sub_step,
+                &damage_events,
                 events,
                 action_event_start,
             );
+            if !state.resolution_stack.has_parked_state_based_deaths() {
+                claim_combat_lifelink_batch_events_for_ordinary_collection(
+                    state,
+                    events,
+                    action_event_start,
+                );
+            }
             // CR 510.3 + CR 510.4: a completed batch ends its combat damage step with
             // the active player's priority window. A first-strike batch already
             // returned that window (or a prompt that must come first) from
@@ -502,6 +539,9 @@ fn claim_combat_lifelink_batch_events_for_ordinary_collection(
 /// replacing them with a fresh priority window.
 fn pending_combat_damage_waiting(state: &GameState) -> Option<WaitingFor> {
     match &state.waiting_for {
+        _ if state.resolution_stack.has_parked_state_based_deaths() => {
+            Some(state.waiting_for.clone())
+        }
         WaitingFor::OrderTriggers { .. } | WaitingFor::GameOver { .. } => {
             Some(state.waiting_for.clone())
         }

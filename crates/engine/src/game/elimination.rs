@@ -558,6 +558,7 @@ pub(crate) fn eliminate_players(
         .is_some()
         .then(|| state.resolution_stack.active_zone_change_owner_pause())
         .flatten();
+    let nested_departure_move = super::effects::destroy::capture_prevented_child_move(state);
 
     let interrupted_ordinary_search = state
         .pending_scoped_library_search
@@ -940,12 +941,16 @@ pub(crate) fn eliminate_players(
         // have left. Reconsult the batch from the caller's fresh event buffer:
         // re-parking it must never capture the concession's own events.
         if !leaving_set.is_empty()
-            && (super::effects::destroy::reconcile_departure_consult_after_player_leave(state)
-                || super::effects::destroy::retire_departure_order(
-                    state,
-                    super::effects::destroy::DepartureOrderChange::PlayerLeft,
-                ))
+            && super::effects::destroy::reconcile_departure_choices(
+                state,
+                super::effects::destroy::DepartureOrderChange::PlayerLeft,
+            )
         {
+            resume = DepartureResume::ParkedZoneChangeTail;
+        }
+        if nested_departure_move.is_some_and(|child| {
+            super::effects::destroy::reconcile_prevented_child_move(state, child)
+        }) {
             resume = DepartureResume::ParkedZoneChangeTail;
         }
 
@@ -2140,6 +2145,7 @@ fn do_eliminate(
         // A selected destruction/death member retains its in-flight proposal
         // until every leaver's objects and control effects have been removed.
         && !super::effects::destroy::departure_choice_in_flight(state)
+        && !super::effects::destroy::has_pending_prevented_child_move(state)
         // CR 800.4a + CR 616.1f: a combat-damage leg's choice is not abandoned
         // with its chooser: the damaged permanent may survive the departure (a
         // Control Magic host returns to its owner), so the event is lifted back

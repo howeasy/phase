@@ -14,6 +14,11 @@ use serde_json::{Map, Value};
 pub use frame_vec::ChildStackDepth;
 use frame_vec::{FrameSlot, FrameVec};
 
+/// The location of a consulting departure before its replacement answer can
+/// push child work above it. Used only within that answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DepartureConsultSlot(FrameSlot);
+
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::types::ability::{
     AbilityDefinition, ContinuousEffectOnset, DieResultBranch, DieRollIgnoreRule, DieRollModifier,
@@ -3079,6 +3084,49 @@ impl ResolutionStack {
             Some(ResolutionFrame::SimultaneousDeparture(frame)) => Some(frame),
             Some(_) | None => None,
         }
+    }
+
+    /// The consulted member can already have ready replacing instructions
+    /// immediately above its frame, from an earlier replacement in its scan.
+    pub(crate) fn departure_consult_parent(
+        &self,
+    ) -> Option<(DepartureConsultSlot, &PendingSimultaneousDeparture)> {
+        let top = self.frames.top()?;
+        let slot = match self.frames.get(top)? {
+            ResolutionFrame::PostReplacement(drains)
+                if drains
+                    .drains()
+                    .all(|drain| drain.ready_continuation().is_some()) =>
+            {
+                self.frames.below(top)?
+            }
+            ResolutionFrame::SimultaneousDeparture(_) => top,
+            _ => return None,
+        };
+        match self.frames.get(slot)? {
+            ResolutionFrame::SimultaneousDeparture(frame) => {
+                Some((DepartureConsultSlot(slot), frame))
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn departure_consult_parent_mut(
+        &mut self,
+        slot: DepartureConsultSlot,
+    ) -> Option<&mut PendingSimultaneousDeparture> {
+        match self.frames.get_mut(slot.0)? {
+            ResolutionFrame::SimultaneousDeparture(frame) => Some(frame),
+            _ => None,
+        }
+    }
+
+    /// CR 704.3: the current set of state-based deaths must finish before
+    /// another object check. Its replacement or delivery choice can own a
+    /// child above the batch, so the death frame need not be the stack top.
+    pub(crate) fn has_parked_state_based_deaths(&self) -> bool {
+        self.iter().any(|frame| matches!(frame, ResolutionFrame::SimultaneousDeparture(batch)
+            if matches!(batch.owner, crate::types::game_state::SimultaneousDepartureOwner::StateBasedDeaths)))
     }
 
     /// CR 101.4 + CR 608.2f + CR 614.17a: each simultaneous event commits

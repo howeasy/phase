@@ -4287,7 +4287,7 @@ fn park_step_entry_triggers(state: &mut GameState, events: &[GameEvent]) {
     if matches!(state.waiting_for, WaitingFor::GameOver { .. }) {
         return;
     }
-    let origin = super::engine_priority::parked_batch_origin(&state.waiting_for);
+    let origin = super::engine_priority::parked_batch_origin(state);
     let (contexts, delayed_events) = step_entry_trigger_batch(state, events);
     super::triggers::queue_parked_trigger_contexts(state, contexts, origin);
     // CR 603.7a: `process_phase_triggers` scans `delayed_events` for phase-keyed delayed

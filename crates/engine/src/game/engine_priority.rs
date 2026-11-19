@@ -568,7 +568,7 @@ fn run_post_action_pipeline_core(
             // answered; otherwise its ZoneChanged events are never scanned.
             // CR 104.1: GameOver is terminal, so elimination's cleanup must not
             // be repopulated from the events that ended the game.
-            let origin = parked_batch_origin(&state.waiting_for);
+            let origin = parked_batch_origin(state);
             if !matches!(state.waiting_for, WaitingFor::GameOver { .. })
                 && events.len() > events_before
             {
@@ -1012,7 +1012,7 @@ pub(crate) fn queue_collected_triggers(
     events: &[GameEvent],
     collection: triggers::PendingActivationTriggerCollection,
 ) {
-    let origin = parked_batch_origin(&state.waiting_for);
+    let origin = parked_batch_origin(state);
     let mut contexts = Vec::new();
     collection.commit_into(state, &mut contexts);
     let first_new_context = state.deferred_triggers.len();
@@ -1025,10 +1025,10 @@ pub(crate) fn queue_collected_triggers(
 /// choices merge with their answer; any other wait keeps the batch its own.
 /// The single authority for both parkers: this pipeline's SBA pass and the
 /// turn interpreter's step-entry park (`turns::park_step_entry_triggers`).
-pub(crate) fn parked_batch_origin(
-    waiting_for: &WaitingFor,
-) -> triggers::DeferredTriggerBatchOrigin {
-    if sba_choice_requires_combined_trigger_batch(waiting_for) {
+pub(crate) fn parked_batch_origin(state: &GameState) -> triggers::DeferredTriggerBatchOrigin {
+    if state.resolution_stack.has_parked_state_based_deaths()
+        || sba_choice_requires_combined_trigger_batch(&state.waiting_for)
+    {
         triggers::DeferredTriggerBatchOrigin::StateBasedActionChoice
     } else {
         triggers::DeferredTriggerBatchOrigin::PriorityBoundary
@@ -1063,8 +1063,8 @@ fn pass_hold_origin(state: &GameState) -> triggers::DeferredTriggerBatchOrigin {
 
 /// CR 903.9a + CR 704.5j + CR 310.11: SBA-owned commander, legend, and
 /// battle-protector choices park a trigger batch that must merge with answer
-/// events before CR 603.3b ordering. Replacement choices are instead owned by
-/// `pending_replacement`'s resolution path and must not join this batch.
+/// events before CR 603.3b ordering. A replacement prompt alone does not
+/// establish SBA ownership; the simultaneous death frame supplies that fact.
 fn sba_choice_requires_combined_trigger_batch(waiting_for: &WaitingFor) -> bool {
     matches!(
         waiting_for,

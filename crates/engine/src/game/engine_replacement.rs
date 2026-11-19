@@ -431,7 +431,7 @@ pub(super) fn handle_replacement_choice(
     });
     let waiting_for = if parked_for_rejection {
         let (inner, window) = within_ingress_life_window(state, |state| {
-            handle_replacement_choice_inner(state, index, events)
+            handle_replacement_choice_inner(state, ReplacementInput::Answer(index), events)
         });
         let waiting_for = inner?;
         if let Some(player) = window.failed_player {
@@ -439,7 +439,7 @@ pub(super) fn handle_replacement_choice(
         }
         waiting_for
     } else {
-        handle_replacement_choice_inner(state, index, events)?
+        handle_replacement_choice_inner(state, ReplacementInput::Answer(index), events)?
     };
     // CR 616.1f: a second ordering choice, or any nested prompt, leaves the record
     // parked for the next answer; only a settled round trip may close the batch.
@@ -560,12 +560,30 @@ fn validate_replacement_choice_index(state: &GameState, index: usize) -> Result<
     Ok(())
 }
 
+enum ReplacementInput {
+    Answer(usize),
+    ReconsultChildMove,
+}
+
+/// Re-evaluate the parked move through the same delivery, prompt and
+/// continuation dispatch that handles its ordinary ordering answer.
+pub(super) fn reconsult_prevented_child_move(
+    state: &mut GameState,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EngineError> {
+    state.waiting_for =
+        handle_replacement_choice_inner(state, ReplacementInput::ReconsultChildMove, events)?;
+    Ok(())
+}
+
 fn handle_replacement_choice_inner(
     state: &mut GameState,
-    index: usize,
+    input: ReplacementInput,
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
-    validate_replacement_choice_index(state, index)?;
+    if let ReplacementInput::Answer(index) = input {
+        validate_replacement_choice_index(state, index)?;
+    }
     // CR 614.17c: a parked replacement (optional or a mandatory ordering
     // candidate) for a draw that can no longer happen cannot be applied. Settle
     // the event with no replacement: the draw is clamped and its payment
@@ -734,20 +752,31 @@ fn handle_replacement_choice_inner(
         .flatten();
     // CR 616.1 + CR 615.5: an answer a parked damage batch awaits is one of its original
     // choices, so the chosen replacement's action or rider waits with the batch's held work.
-    let (result, viewed_choice) = if impossible_parked_draw {
-        let proposed = state
-            .pending_replacement
-            .as_ref()
-            .expect("the impossible parked draw is still live")
-            .proposed
-            .clone();
-        state.pending_replacement = None;
-        (
-            super::replacement::ReplacementResult::Execute(proposed),
-            None,
-        )
-    } else {
-        match pre_entry {
+    let (result, viewed_choice) = match input {
+        ReplacementInput::ReconsultChildMove => {
+            let pending = state
+                .pending_replacement
+                .take()
+                .expect("the prevented child's zone move is pending");
+            (
+                super::replacement::reconsult_after_player_leave(state, pending, events),
+                None,
+            )
+        }
+        ReplacementInput::Answer(_) if impossible_parked_draw => {
+            let proposed = state
+                .pending_replacement
+                .as_ref()
+                .expect("the impossible parked draw is still live")
+                .proposed
+                .clone();
+            state.pending_replacement = None;
+            (
+                super::replacement::ReplacementResult::Execute(proposed),
+                None,
+            )
+        }
+        ReplacementInput::Answer(index) => match pre_entry {
             Some(view) => {
                 let viewed = view.replace(
                     state,
@@ -764,7 +793,7 @@ fn handle_replacement_choice_inner(
                 }),
                 None,
             ),
-        }
+        },
     };
     // CR 614.12a: an optional `MayCost` accept whose payment surfaced an
     // interactive sub-choice (e.g. Mox Diamond's "discard a land card" with
@@ -2261,12 +2290,7 @@ fn handle_replacement_choice_inner(
             // parked nested ordering choice — surface it so the next
             // `ChooseReplacement` resumes the CR 616.1f repeat instead of orphaning
             // the record and dropping replacements C onward.
-            if state.pending_replacement.is_some()
-                || !matches!(
-                    state.waiting_for,
-                    WaitingFor::Priority { .. } | WaitingFor::ReplacementChoice { .. }
-                )
-            {
+            if super::replacement::prevented_has_live_child(state) {
                 return Ok(state.waiting_for.clone());
             }
             // CR 101.4 + CR 614.6: the answer replaced a life-gain cost

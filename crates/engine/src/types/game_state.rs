@@ -6614,6 +6614,13 @@ pub enum SimultaneousDepartureStage {
         binding: ObjectIdentityBinding,
         step: SimultaneousDepartureConsultStep,
     },
+    /// The original event is prevented. Its substitute opened a child prompt
+    /// inline, and that child must finish before this member settles.
+    PreventedWithChild {
+        member: SimultaneousDepartureMember,
+        binding: ObjectIdentityBinding,
+        step: SimultaneousDepartureConsultStep,
+    },
     /// CR 614.6 + CR 608.2c: a member's delivery (its move, or the replacing
     /// instructions run with it) surfaced a choice. The delivery itself
     /// finishes through that choice's own owner; the batch then records the
@@ -6638,6 +6645,96 @@ pub enum SimultaneousDepartureOwner {
     StateBasedDeaths,
 }
 
+/// A parked destruction keeps the legacy `cant_regenerate` boolean on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "bool", into = "bool")]
+pub enum RegenerationPolicy {
+    Allowed,
+    Forbidden,
+}
+
+impl From<bool> for RegenerationPolicy {
+    fn from(cant_regenerate: bool) -> Self {
+        if cant_regenerate {
+            Self::Forbidden
+        } else {
+            Self::Allowed
+        }
+    }
+}
+
+impl From<RegenerationPolicy> for bool {
+    fn from(policy: RegenerationPolicy) -> Self {
+        match policy {
+            RegenerationPolicy::Allowed => false,
+            RegenerationPolicy::Forbidden => true,
+        }
+    }
+}
+
+/// An unstarted member or an unanswered consult returned for APNAP scheduling.
+/// Fresh members retain their original persisted representation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum PendingDepartureConsult {
+    Fresh(SimultaneousDepartureMember),
+    Resume {
+        #[serde(deserialize_with = "DeferredDepartureChoice::deserialize_for_member")]
+        resume: Box<DeferredDepartureChoice>,
+    },
+}
+
+impl PendingDepartureConsult {
+    pub(crate) fn member(&self) -> SimultaneousDepartureMember {
+        match self {
+            Self::Fresh(member) => *member,
+            Self::Resume { resume } => SimultaneousDepartureMember {
+                object_id: resume.binding.reference.object_id,
+                departure: match resume.step {
+                    SimultaneousDepartureConsultStep::Destruction
+                    | SimultaneousDepartureConsultStep::GraveyardMove {
+                        cause: DepartureCause::Destruction,
+                        ..
+                    } => SimultaneousDeparture::Destroy,
+                    SimultaneousDepartureConsultStep::GraveyardMove {
+                        cause: DepartureCause::Move,
+                        ..
+                    } => SimultaneousDeparture::PutIntoGraveyard,
+                },
+            },
+        }
+    }
+}
+
+/// The exact proposal at a displaced replacement choice. Its applied set and
+/// depth belong to this member, as do any queued rider and remaining saved order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeferredDepartureChoice {
+    pub binding: ObjectIdentityBinding,
+    pub step: SimultaneousDepartureConsultStep,
+    pub chooser: PlayerId,
+    pub choice: PendingReplacement,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_choice_tail: Option<ReplacementAutoChoiceTail>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rider: Option<PostReplacementDrain>,
+}
+
+impl DeferredDepartureChoice {
+    fn deserialize_for_member<'de, D>(deserializer: D) -> Result<Box<Self>, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let resume = Box::<Self>::deserialize(deserializer)?;
+        if resume.choice.proposed.affected_object_id() != Some(resume.binding.reference.object_id) {
+            return Err(serde::de::Error::custom(
+                "deferred departure proposal names a different member",
+            ));
+        }
+        Ok(resume)
+    }
+}
+
 /// CR 614.1a + CR 614.6 + CR 616.1 + CR 704.3: a simultaneous departure (a
 /// "destroy all" instruction, a state-based-action death batch) parked on a
 /// player's choice. Holds every member not yet consulted, every consulted
@@ -6650,13 +6747,14 @@ pub struct PendingSimultaneousDeparture {
     pub owner: SimultaneousDepartureOwner,
     /// The destroying source, if any (none for a state-based action).
     pub source: Option<ObjectId>,
-    /// Whether the destruction "can't be regenerated" (Wrath of God).
-    pub cant_regenerate: bool,
+    #[serde(rename = "cant_regenerate")]
+    pub regeneration: RegenerationPolicy,
     /// Every announced member, for the co-departure stamp (CR 603.10a).
     pub announced: Vec<ObjectId>,
-    /// Members not yet consulted, in announcement order.
+    /// Members whose consults are outstanding. A displaced choice rejoins
+    /// the front so it retains precedence among otherwise equal choices.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unconsulted: Vec<SimultaneousDepartureMember>,
+    pub unconsulted: Vec<PendingDepartureConsult>,
     /// Consulted members awaiting delivery, in consult order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queued: Vec<QueuedSimultaneousDeparture>,
@@ -6685,7 +6783,8 @@ impl PendingSimultaneousDeparture {
             None
             | Some(
                 SimultaneousDepartureStage::SelectedForConsult { .. }
-                | SimultaneousDepartureStage::Consulting { .. },
+                | SimultaneousDepartureStage::Consulting { .. }
+                | SimultaneousDepartureStage::PreventedWithChild { .. },
             ) => true,
             Some(SimultaneousDepartureStage::Delivering { .. }) => false,
         }

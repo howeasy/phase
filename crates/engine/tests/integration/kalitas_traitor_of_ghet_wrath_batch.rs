@@ -16,7 +16,9 @@ use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
-use engine::types::game_state::{GameState, WaitingFor};
+use engine::types::game_state::{
+    GameState, PendingSimultaneousDeparture, RegenerationPolicy, WaitingFor,
+};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaType, ManaUnit};
 use engine::types::phase::Phase;
@@ -27,6 +29,15 @@ use crate::support::shared_card_db;
 const KALITAS: &str = "Lifelink\nIf a nontoken creature an opponent controls would die, instead exile that card and create a 2/2 black Zombie creature token.\n{2}{B}, Sacrifice another Vampire or Zombie: Put two +1/+1 counters on Kalitas.";
 const WRATH_OF_GOD: &str = "Destroy all creatures. They can't be regenerated.";
 const REST_IN_PEACE: &str = "When this enchantment enters, exile all graveyards.\nIf a card or token would be put into a graveyard from anywhere, exile it instead.";
+
+fn assert_saved_regeneration(state: &GameState, legacy_flag: bool, policy: RegenerationPolicy) {
+    let batch = state.active_simultaneous_departure().expect("parked batch");
+    let wire = serde_json::to_value(batch).expect("serialize departure batch");
+    assert_eq!(wire["cant_regenerate"].as_bool(), Some(legacy_flag));
+    let restored: PendingSimultaneousDeparture =
+        serde_json::from_value(wire).expect("read legacy regeneration flag");
+    assert_eq!(restored.regeneration, policy);
+}
 
 fn zombies(events: &[GameEvent]) -> usize {
     events
@@ -127,6 +138,23 @@ fn zombies_on_battlefield(state: &GameState) -> Vec<ObjectId> {
 /// choices visible. Clearing P0's record restores P0's first decision before P1 acts.
 #[test]
 fn clearing_a_remembered_replacement_reschedules_the_parked_wrath() {
+    clearing_a_saved_wrath_choice(P0, true);
+}
+
+#[test]
+fn clearing_a_remembered_replacement_preempts_an_unanswered_wrath_choice() {
+    clearing_a_saved_wrath_choice(P0, false);
+}
+
+#[test]
+fn clearing_a_later_seats_preference_keeps_the_open_wrath_choice_and_receipt() {
+    clearing_a_saved_wrath_choice(P1, false);
+}
+
+fn clearing_a_saved_wrath_choice(
+    saved_by: engine::types::player::PlayerId,
+    two_manual_bears: bool,
+) {
     use engine::game::engine::apply;
     use engine::types::actions::ReplacementAutoChoice;
     use engine::types::player::PlayerId;
@@ -135,10 +163,12 @@ fn clearing_a_remembered_replacement_reschedules_the_parked_wrath() {
         let p2 = PlayerId(2);
         let mut scenario = GameScenario::new_n_player(3, 42);
         scenario.at_phase(Phase::PreCombatMain);
-        let first = scenario.add_creature(P1, "Grizzly Bears", 2, 2).id();
-        let later = scenario.add_creature(P1, "Runeclaw Bear", 2, 2).id();
-        let active_bear = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
-        let murder_target = scenario.add_creature(P0, "Runeclaw Bear", 2, 2).id();
+        let manual = if saved_by == P0 { P1 } else { P0 };
+        let first = scenario.add_creature(manual, "Grizzly Bears", 2, 2).id();
+        let later =
+            two_manual_bears.then(|| scenario.add_creature(manual, "Runeclaw Bear", 2, 2).id());
+        let saved_bear = scenario.add_creature(saved_by, "Grizzly Bears", 2, 2).id();
+        let murder_target = scenario.add_creature(saved_by, "Runeclaw Bear", 2, 2).id();
         let kalitas = scenario
             .add_creature_from_oracle(p2, "Kalitas, Traitor of Ghet", 3, 4, KALITAS)
             .id();
@@ -160,7 +190,7 @@ fn clearing_a_remembered_replacement_reschedules_the_parked_wrath() {
         else {
             panic!("Murder must ask which replacement applies");
         };
-        assert_eq!(*player, P0);
+        assert_eq!(*player, saved_by);
         assert_eq!(candidates.len(), 2);
         let rip_index = candidates
             .iter()
@@ -188,17 +218,32 @@ fn clearing_a_remembered_replacement_reschedules_the_parked_wrath() {
         .unwrap();
         let original_slots = runner.state().active_interaction_slots.clone();
         assert_eq!(original_slots.len(), 1);
-        assert_eq!(original_slots[0].semantic_owner, P1.0);
-        assert!(
-            matches!(&posted, WaitingFor::MemberOrderChoice { player, choices, .. }
-            if *player == P1 && choices.as_slice() == [first, later]),
-            "Wrath's first manual choices are P1's: {posted:?}"
-        );
+        assert_eq!(original_slots[0].semantic_owner, manual.0);
+        if let Some(later) = later {
+            assert!(
+                matches!(&posted, WaitingFor::MemberOrderChoice { player, choices, .. }
+                if *player == manual && choices.as_slice() == [first, later]),
+                "{posted:?}"
+            );
+        } else {
+            assert!(
+                matches!(&posted, WaitingFor::ReplacementChoice { player, .. } if *player == manual),
+                "{posted:?}"
+            );
+            assert_eq!(
+                runner
+                    .state()
+                    .pending_replacement
+                    .as_ref()
+                    .and_then(|p| p.proposed.affected_object_id()),
+                Some(first)
+            );
+        }
 
-        // P1 may change their own preferences but cannot remove P0's record.
+        // The current chooser cannot remove the other player's record.
         let unchanged = apply(
             runner.state_mut(),
-            P1,
+            manual,
             GameAction::SetReplacementAutoChoice {
                 selector: Some(id.clone()),
             },
@@ -211,7 +256,7 @@ fn clearing_a_remembered_replacement_reschedules_the_parked_wrath() {
 
         let refreshed = apply(
             runner.state_mut(),
-            P0,
+            saved_by,
             GameAction::SetReplacementAutoChoice {
                 selector: (!clear_all).then_some(id),
             },
@@ -220,30 +265,47 @@ fn clearing_a_remembered_replacement_reschedules_the_parked_wrath() {
         assert!(runner.state().replacement_auto_choices.is_empty());
         assert!(
             matches!(refreshed.waiting_for, WaitingFor::ReplacementChoice { player, .. } if player == P0),
-            "P0 now owes the earliest manual replacement decision: {:?}",
+            "the active player owes the earliest manual replacement decision: {:?}",
             refreshed.waiting_for
         );
         events.extend(refreshed.events);
         let replacement_slots = &runner.state().active_interaction_slots;
         assert_eq!(replacement_slots.len(), 1);
         assert_eq!(replacement_slots[0].semantic_owner, P0.0);
-        assert_ne!(
-            replacement_slots[0].interaction_id,
-            original_slots[0].interaction_id
-        );
-        events.extend(choose_replacement_from(&mut runner, rip));
-        assert_eq!(runner.state().waiting_for, posted);
-        events.extend(
-            runner
-                .act(GameAction::SelectCards { cards: vec![later] })
-                .unwrap()
-                .events,
-        );
-        events.extend(choose_replacement_from(&mut runner, kalitas));
-        events.extend(choose_replacement_from(&mut runner, rip));
+        if saved_by == P0 {
+            assert_ne!(
+                replacement_slots[0].interaction_id,
+                original_slots[0].interaction_id
+            );
+            events.extend(choose_replacement_from(&mut runner, rip));
+            assert_eq!(runner.state().waiting_for, posted);
+            if let Some(later) = later {
+                events.extend(
+                    runner
+                        .act(GameAction::SelectCards { cards: vec![later] })
+                        .unwrap()
+                        .events,
+                );
+                events.extend(choose_replacement_from(&mut runner, kalitas));
+                events.extend(choose_replacement_from(&mut runner, rip));
+            } else {
+                events.extend(choose_replacement_from(&mut runner, kalitas));
+            }
+        } else {
+            // P1 removed a real record, but still comes after P0. The
+            // identical P0 decision and its interaction ID remain live.
+            assert_eq!(runner.state().waiting_for, posted);
+            assert_eq!(replacement_slots, &original_slots);
+            events.extend(choose_replacement_from(&mut runner, kalitas));
+            assert!(matches!(
+                runner.state().waiting_for,
+                WaitingFor::ReplacementChoice { player: P1, .. }
+            ));
+            events.extend(choose_replacement_from(&mut runner, rip));
+        }
         runner.advance_until_stack_empty();
 
-        for id in [first, later, active_bear, kalitas] {
+        for id in [first, saved_bear, kalitas].into_iter().chain(later) {
             assert_eq!(runner.state().objects[&id].zone, Zone::Exile);
             assert_eq!(zone_changes_of(&events, id), 1);
         }
@@ -251,6 +313,198 @@ fn clearing_a_remembered_replacement_reschedules_the_parked_wrath() {
         assert_eq!(tokens.len(), 1);
         assert_eq!(runner.state().objects[&tokens[0]].controller, p2);
     }
+}
+
+fn parked_state_based_death_count(state: &GameState) -> usize {
+    use engine::types::game_state::SimultaneousDepartureOwner;
+    use engine::types::resolution::ResolutionFrame;
+
+    state
+        .resolution_stack
+        .iter()
+        .filter(|frame| {
+            matches!(
+                frame, ResolutionFrame::SimultaneousDeparture(pending)
+                    if matches!(pending.owner, SimultaneousDepartureOwner::StateBasedDeaths)
+            )
+        })
+        .count()
+}
+
+/// CR 704.3 + CR 616.1: when a standalone state-based death batch asks
+/// which permanent to consult, another SBA pass cannot announce the same deaths.
+#[test]
+fn standalone_sba_fixpoint_keeps_one_parked_member_order_until_answered() {
+    use engine::game::sba::check_state_based_actions;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let first = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let second = scenario.add_creature(P0, "Runeclaw Bear", 2, 2).id();
+    let kalitas = scenario
+        .add_creature_from_oracle(P1, "Kalitas, Traitor of Ghet", 3, 4, KALITAS)
+        .id();
+    let rest = scenario
+        .add_enchantment_from_oracle(P1, "Rest in Peace", REST_IN_PEACE)
+        .id();
+    let mut runner = scenario.build();
+    // Start immediately after damage and before the public SBA fixpoint.
+    for (id, damage) in [(first, 2), (second, 2), (kalitas, 4)] {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&id)
+            .unwrap()
+            .damage_marked = damage;
+    }
+    assert!(runner.state().stack.is_empty());
+    assert!(runner.state().resolving_stack_entry.is_none());
+    let mut events = Vec::new();
+    check_state_based_actions(runner.state_mut(), &mut events);
+    let first_prompt = runner.state().waiting_for.clone();
+    assert_saved_regeneration(runner.state(), false, RegenerationPolicy::Allowed);
+    assert!(
+        matches!(&first_prompt, WaitingFor::MemberOrderChoice { player: P0, choices, .. }
+        if choices.len() == 2 && choices.contains(&first) && choices.contains(&second))
+    );
+    assert!(runner.state().pending_replacement.is_none());
+    let initial_count = parked_state_based_death_count(runner.state());
+    check_state_based_actions(runner.state_mut(), &mut events);
+    assert_eq!(runner.state().waiting_for, first_prompt);
+    assert_eq!(
+        (
+            initial_count,
+            parked_state_based_death_count(runner.state())
+        ),
+        (1, 1),
+        "one batch after the first fixpoint and after re-entry before the choice"
+    );
+
+    events.extend(
+        runner
+            .act(GameAction::SelectCards {
+                cards: vec![second],
+            })
+            .unwrap()
+            .events,
+    );
+    for (member, source) in [(second, kalitas), (first, rest)] {
+        assert_eq!(
+            runner
+                .state()
+                .pending_replacement
+                .as_ref()
+                .unwrap()
+                .proposed
+                .affected_object_id(),
+            Some(member)
+        );
+        events.extend(choose_replacement_from(&mut runner, source));
+    }
+    assert_eq!(parked_state_based_death_count(runner.state()), 0);
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
+    for id in [first, second, kalitas] {
+        assert_eq!(runner.state().objects[&id].zone, Zone::Exile);
+        assert_eq!(zone_changes_of(&events, id), 1);
+    }
+    assert_eq!(zombies(&events), 1);
+}
+
+/// CR 510.2–3 + CR 704.3: combat's own SBA pass surfaces the death prompt
+/// before priority and holds the combat lifegain trigger until the deaths settle.
+#[test]
+fn combat_damage_holds_its_lifelink_trigger_until_the_death_batch_completes() {
+    use engine::game::combat::AttackTarget;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::BeginCombat);
+    let kalitas = scenario
+        .add_creature_from_oracle(P0, "Kalitas, Traitor of Ghet", 3, 4, KALITAS)
+        .id();
+    let giant_a = scenario.add_creature(P0, "Hill Giant", 3, 3).id();
+    let giant_b = scenario.add_creature(P0, "Hill Giant", 3, 3).id();
+    let pridemate = scenario
+        .add_creature_from_oracle(
+            P0,
+            "Ajani's Pridemate",
+            2,
+            2,
+            "Whenever you gain life, put a +1/+1 counter on this creature.",
+        )
+        .id();
+    let rest = scenario
+        .add_enchantment_from_oracle(P1, "Rest in Peace", REST_IN_PEACE)
+        .id();
+    let baloth = scenario.add_creature(P1, "Rumbling Baloth", 4, 4).id();
+    let first = scenario.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    let second = scenario.add_creature(P1, "Runeclaw Bear", 2, 2).id();
+    let mut runner = scenario.build();
+    let mut events = Vec::new();
+    for _ in 0..24 {
+        let result = match &runner.state().waiting_for {
+            WaitingFor::DeclareAttackers { .. } => runner.declare_attackers(&[
+                (kalitas, AttackTarget::Player(P1)),
+                (giant_a, AttackTarget::Player(P1)),
+                (giant_b, AttackTarget::Player(P1)),
+            ]),
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[(baloth, kalitas), (first, giant_a), (second, giant_b)])
+            }
+            WaitingFor::Priority { .. } if runner.state().phase != Phase::CombatDamage => {
+                runner.act(GameAction::PassPriority)
+            }
+            WaitingFor::MemberOrderChoice { .. } => break,
+            unexpected => panic!("combat advanced past the state-based deaths: {unexpected:?}"),
+        };
+        events.extend(result.unwrap().events);
+    }
+    assert!(
+        matches!(&runner.state().waiting_for, WaitingFor::MemberOrderChoice {player: P1, choices, ..}
+        if choices.len() == 2 && choices.contains(&first) && choices.contains(&second))
+    );
+    assert_eq!(runner.state().phase, Phase::CombatDamage);
+    assert_eq!(parked_state_based_death_count(runner.state()), 1);
+    assert!(
+        runner.state().stack.is_empty(),
+        "the lifegain trigger waits behind the death batch"
+    );
+    events.extend(
+        runner
+            .act(GameAction::SelectCards {
+                cards: vec![second],
+            })
+            .unwrap()
+            .events,
+    );
+    for source in [kalitas, rest] {
+        assert!(
+            runner.state().stack.is_empty(),
+            "all death choices precede trigger placement"
+        );
+        events.extend(choose_replacement_from(&mut runner, source));
+    }
+    for member in [first, second, kalitas] {
+        assert_eq!(runner.state().objects[&member].zone, Zone::Exile);
+        assert_eq!(zone_changes_of(&events, member), 1);
+    }
+    assert_eq!(parked_state_based_death_count(runner.state()), 0);
+    assert_eq!(zombies(&events), 1);
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
+    assert_eq!(
+        runner
+            .state()
+            .stack
+            .iter()
+            .filter(|entry| entry.source_id == pridemate)
+            .count(),
+        1
+    );
 }
 
 /// CR 616.1 + CR 101.4: both Kalitas controllers choose between the opposing
@@ -350,6 +604,7 @@ fn wrath_lets_the_affected_player_choose_which_bear_to_consult_first() {
                 runner.state().waiting_for
             );
         };
+        assert_saved_regeneration(runner.state(), true, RegenerationPolicy::Forbidden);
         assert_eq!(*player, P0);
         assert_eq!(choices.len(), 2);
         assert!(choices.contains(&first) && choices.contains(&later));
@@ -426,6 +681,263 @@ fn wrath_lets_the_affected_player_choose_which_bear_to_consult_first() {
     }
 }
 
+/// CR 800.4a + CR 616.1 + CR 101.4: returning a borrowed creature to its
+/// owner can move its outstanding decision behind another surviving seat's.
+#[test]
+fn wrath_reschedules_an_unanswered_replacement_behind_an_earlier_surviving_seat() {
+    use engine::game::effects::attach::attach_to;
+    use engine::game::layers::evaluate_layers;
+    use engine::types::game_state::{PersistedGameState, PersistedRestoreFinalization};
+    use engine::types::player::PlayerId;
+
+    let p2 = PlayerId(2);
+    let p3 = PlayerId(3);
+    let mut scenario = GameScenario::new_n_player(4, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let borrowed = scenario.add_creature(p3, "Grizzly Bears", 2, 2).id();
+    let other = scenario.add_creature(p2, "Runeclaw Bear", 2, 2).id();
+    let aura = add_control_magic(&mut scenario);
+    let kalitas = scenario
+        .add_creature_from_oracle(P0, "Kalitas, Traitor of Ghet", 3, 4, KALITAS)
+        .id();
+    let rest = scenario
+        .add_enchantment_from_oracle(P0, "Rest in Peace", REST_IN_PEACE)
+        .id();
+    let wrath = scenario
+        .add_spell_to_hand_from_oracle(P0, "Wrath of God", false, WRATH_OF_GOD)
+        .id();
+    let mut runner = scenario.build();
+    attach_to(runner.state_mut(), aura, borrowed);
+    evaluate_layers(runner.state_mut());
+    assert_eq!(runner.state().objects[&borrowed].controller, P1);
+    let incarnation = runner.state().objects[&borrowed].incarnation;
+
+    let assert_choice = |state: &GameState, expected_player, expected_bear| {
+        let WaitingFor::ReplacementChoice {
+            player, candidates, ..
+        } = &state.waiting_for
+        else {
+            panic!(
+                "expected a replacement for {expected_bear:?}, got {:?}",
+                state.waiting_for
+            );
+        };
+        assert_eq!(*player, expected_player, "earliest surviving chooser");
+        assert_eq!(
+            state
+                .pending_replacement
+                .as_ref()
+                .and_then(|p| p.proposed.affected_object_id()),
+            Some(expected_bear)
+        );
+        assert!(candidates.iter().any(|c| c.source_id == kalitas));
+        assert!(candidates.iter().any(|c| c.source_id == rest));
+        for id in [borrowed, other] {
+            assert_eq!(state.objects[&id].zone, Zone::Battlefield);
+        }
+    };
+
+    let mut events = runner.cast(wrath).commit().resolve().events().to_vec();
+    assert_choice(runner.state(), P1, borrowed);
+    engine::game::interaction::bind_interaction_authority(
+        runner.state_mut(),
+        engine::types::interaction::InteractionSessionId("transferred-wrath-choice".to_owned()),
+    )
+    .unwrap();
+    let p1_slot = runner.state().active_interaction_slots[0].clone();
+    assert_eq!(p1_slot.semantic_owner, P1.0);
+    events.extend(
+        runner
+            .act(GameAction::Concede { player_id: P1 })
+            .unwrap()
+            .events,
+    );
+    assert_eq!(runner.state().objects[&borrowed].controller, p3);
+    assert_eq!(runner.state().objects[&borrowed].incarnation, incarnation);
+    assert_choice(runner.state(), p2, other);
+    let p2_slot = runner.state().active_interaction_slots[0].clone();
+    assert_eq!(p2_slot.semantic_owner, p2.0);
+    assert_ne!(p2_slot.interaction_id, p1_slot.interaction_id);
+    // A further concession by the owner of the displaced Bear removes that
+    // member but leaves P2's outstanding decision on the other Bear intact.
+    {
+        let mut unaffected = GameRunner::from_state(runner.state().clone());
+        let posted = unaffected.state().waiting_for.clone();
+        engine::game::engine::apply(
+            unaffected.state_mut(),
+            p3,
+            GameAction::Concede { player_id: p3 },
+        )
+        .unwrap();
+        assert_eq!(unaffected.state().waiting_for, posted);
+        assert_eq!(
+            unaffected.state().active_interaction_slots.as_slice(),
+            std::slice::from_ref(&p2_slot)
+        );
+        assert!(
+            matches!(
+                engine::game::engine::apply(
+                    unaffected.state_mut(),
+                    P0,
+                    GameAction::ChooseReplacement { index: 0 },
+                ),
+                Err(engine::game::engine::EngineError::WrongPlayer)
+            ),
+            "P0 cannot answer the surviving P2 interaction"
+        );
+        choose_replacement_from(&mut unaffected, kalitas);
+        unaffected.advance_until_stack_empty();
+        assert_eq!(unaffected.state().objects[&other].zone, Zone::Exile);
+    }
+    // P2's prompt and P3's displaced consult both survive persistence.
+    {
+        use engine::game::game_object::ObjectIdentityBindingExt;
+        use engine::types::game_state::{PendingDepartureConsult, SimultaneousDepartureMember};
+        let frame = runner.state().active_simultaneous_departure().unwrap();
+        let mut retained = frame
+            .unconsulted
+            .iter()
+            .find(|entry| matches!(entry, PendingDepartureConsult::Resume { .. }))
+            .expect("P3's unanswered proposal is held while P2 chooses")
+            .clone();
+        let saved = serde_json::to_value(&retained).unwrap();
+        assert!(
+            serde_json::from_value::<SimultaneousDepartureMember>(saved).is_err(),
+            "a legacy reader cannot silently restart an already-consulted member"
+        );
+        let PendingDepartureConsult::Resume { resume } = &mut retained else {
+            unreachable!()
+        };
+        assert_eq!(resume.choice.proposed.affected_object_id(), Some(borrowed));
+        // Both Bears are still present, so simple liveness checks on the
+        // substituted binding cannot detect this cross-member save.
+        resume.binding = engine::types::identifiers::ObjectIdentityBinding::from_object(
+            &runner.state().objects[&other],
+        );
+        assert!(serde_json::from_value::<PendingDepartureConsult>(
+            serde_json::to_value(retained).unwrap()
+        )
+        .is_err());
+        let fresh = PendingDepartureConsult::Fresh(SimultaneousDepartureMember {
+            object_id: other,
+            departure: engine::types::game_state::SimultaneousDeparture::Destroy,
+        });
+        let old = serde_json::from_value::<SimultaneousDepartureMember>(
+            serde_json::to_value(&fresh).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::from_value::<PendingDepartureConsult>(serde_json::to_value(old).unwrap())
+                .unwrap(),
+            fresh
+        );
+    }
+    let bytes = serde_json::to_vec(&PersistedGameState::capture(runner.state().clone())).unwrap();
+    let state = serde_json::from_slice::<PersistedGameState>(&bytes)
+        .unwrap()
+        .prepare_for_restore(PersistedRestoreFinalization::DeferUntilRehydrated)
+        .unwrap()
+        .finalize_after_rehydration(|_| Ok(()))
+        .unwrap();
+    runner = GameRunner::from_state(state);
+    assert_choice(runner.state(), p2, other);
+    events.extend(choose_replacement_from(&mut runner, kalitas));
+    assert_choice(runner.state(), p3, borrowed);
+    events.extend(choose_replacement_from(&mut runner, rest));
+    runner.advance_until_stack_empty();
+
+    for id in [other, borrowed, kalitas] {
+        assert_eq!(runner.state().objects[&id].zone, Zone::Exile);
+        assert_eq!(zone_changes_of(&events, id), 1);
+    }
+    assert_eq!(zombies(&events), 1);
+    assert_eq!(zombies_on_battlefield(runner.state()).len(), 1);
+    assert_eq!(runner.state().objects[&wrath].zone, Zone::Exile);
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
+}
+
+/// Two concessions can leave two already-proposed moves with the same new
+/// chooser. Neither move restarts, and the chooser orders their decisions.
+#[test]
+fn two_displaced_wrath_consults_survive_until_their_shared_choosers_turn() {
+    use engine::game::effects::attach::attach_to;
+    use engine::game::layers::evaluate_layers;
+    use engine::types::player::PlayerId;
+
+    let (p2, p3, p4) = (PlayerId(2), PlayerId(3), PlayerId(4));
+    let mut scenario = GameScenario::new_n_player(5, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let first = scenario.add_creature(p4, "Grizzly Bears", 2, 2).id();
+    let second = scenario.add_creature(p4, "Runeclaw Bear", 2, 2).id();
+    let third = scenario.add_creature(p3, "Grizzly Bears", 2, 2).id();
+    let aura1 = add_control_magic(&mut scenario);
+    let aura2 = add_control_magic_for(&mut scenario, p2);
+    let kalitas = scenario
+        .add_creature_from_oracle(P0, "Kalitas, Traitor of Ghet", 3, 4, KALITAS)
+        .id();
+    let rest = scenario
+        .add_enchantment_from_oracle(P0, "Rest in Peace", REST_IN_PEACE)
+        .id();
+    let wrath = scenario
+        .add_spell_to_hand_from_oracle(P0, "Wrath of God", false, WRATH_OF_GOD)
+        .id();
+    let mut runner = scenario.build();
+    attach_to(runner.state_mut(), aura1, first);
+    attach_to(runner.state_mut(), aura2, second);
+    evaluate_layers(runner.state_mut());
+    assert_eq!(runner.state().objects[&first].controller, P1);
+    assert_eq!(runner.state().objects[&second].controller, p2);
+
+    let assert_prompt = |state: &GameState, who, bear| {
+        assert!(
+            matches!(&state.waiting_for, WaitingFor::ReplacementChoice { player, .. } if *player == who)
+        );
+        assert_eq!(
+            state
+                .pending_replacement
+                .as_ref()
+                .and_then(|p| p.proposed.affected_object_id()),
+            Some(bear)
+        );
+    };
+    let mut events = runner.cast(wrath).resolve().events().to_vec();
+    for (chooser, bear) in [(P1, first), (p2, second)] {
+        assert_prompt(runner.state(), chooser, bear);
+        events.extend(
+            runner
+                .act(GameAction::Concede { player_id: chooser })
+                .unwrap()
+                .events,
+        );
+        assert_eq!(runner.state().objects[&bear].controller, p4);
+    }
+    assert_prompt(runner.state(), p3, third);
+    events.extend(choose_replacement_from(&mut runner, rest));
+    assert!(
+        matches!(&runner.state().waiting_for, WaitingFor::MemberOrderChoice { player, choices, .. }
+        if *player == p4 && choices.len() == 2 && choices.contains(&first) && choices.contains(&second))
+    );
+    events.extend(
+        runner
+            .act(GameAction::SelectCards { cards: vec![first] })
+            .unwrap()
+            .events,
+    );
+    for (bear, choice) in [(first, kalitas), (second, rest)] {
+        assert_prompt(runner.state(), p4, bear);
+        events.extend(choose_replacement_from(&mut runner, choice));
+    }
+    runner.advance_until_stack_empty();
+    for bear in [first, second, third] {
+        assert_eq!(runner.state().objects[&bear].zone, Zone::Exile);
+        assert_eq!(zone_changes_of(&events, bear), 1);
+    }
+    assert_eq!(zombies(&events), 1);
+}
+
 /// CR 800.4a + CR 616.1: leaving after selecting a permanent does not
 /// answer its replacement choice. Reconsult the same proposed move using
 /// the surviving controller and replacement effects before allowing priority.
@@ -491,12 +1003,19 @@ fn add_avacyn(scenario: &mut GameScenario) -> ObjectId {
 }
 
 fn add_control_magic(scenario: &mut GameScenario) -> ObjectId {
+    add_control_magic_for(scenario, P1)
+}
+
+fn add_control_magic_for(
+    scenario: &mut GameScenario,
+    controller: engine::types::player::PlayerId,
+) -> ObjectId {
     use engine::types::ability::TypedFilter;
     use engine::types::keywords::Keyword;
 
     scenario
         .add_enchantment_from_oracle(
-            P1,
+            controller,
             "Control Magic",
             "Enchant creature\nYou control enchanted creature.",
         )
@@ -1185,22 +1704,16 @@ fn answer_jinnie_offers(
                 assert!(candidates.iter().any(|c| c.source_id == jinnie));
                 offers += 1;
                 if offers == 1 {
-                    0
+                    candidates
+                        .iter()
+                        .position(|c| c.source_id == jinnie && c.description != "Decline")
+                        .expect("accept Jinnie's first optional replacement")
                 } else {
                     candidates
                         .iter()
                         .position(|c| c.description == "Decline")
                         .expect("an optional replacement offers Decline")
                 }
-            }
-            WaitingFor::ChooseOneOfBranch { .. } => {
-                events.extend(
-                    runner
-                        .act(GameAction::ChooseBranch { index: 0 })
-                        .expect("choose the first substitute")
-                        .events,
-                );
-                continue;
             }
             WaitingFor::Priority { .. } => return offers,
             other => panic!("unexpected prompt during the departure: {other:?}"),
@@ -1211,6 +1724,26 @@ fn answer_jinnie_offers(
                 .expect("answer Jinnie's offer")
                 .events,
         );
+        if offers == 1 {
+            assert!(
+                matches!(&runner.state().waiting_for,
+                WaitingFor::ChooseOneOfBranch { player: P0, branches, .. } if branches.len() == 2),
+                "accepting Jinnie must immediately offer the Cat and Dog substitutes, got {:?}",
+                runner.state().waiting_for
+            );
+            events.extend(
+                runner
+                    .act(GameAction::ChooseBranch { index: 0 })
+                    .expect("choose the first substitute")
+                    .events,
+            );
+            assert!(
+                matches!(&runner.state().waiting_for,
+                WaitingFor::ReplacementChoice { player: P0, candidates, .. }
+                if candidates.iter().any(|candidate| candidate.source_id == jinnie)),
+                "answering the nested choice must resume the remaining Bear's Zombie delivery"
+            );
+        }
         assert!(offers <= 8, "runaway offers");
     }
 }
@@ -1613,6 +2146,69 @@ fn decimate_destroys_every_target_after_an_ordering_choice() {
     assert_eq!(state.objects[&zombie_tokens[0]].controller, P1);
     assert!(state.stack.is_empty());
     assert!(matches!(state.waiting_for, WaitingFor::Priority { .. }));
+}
+
+#[test]
+fn decimate_spends_one_shield_on_an_artifact_creature_chosen_for_two_slots() {
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let thopter = scenario.add_real_card(P1, "Ornithopter", Zone::Battlefield, db);
+    let enchantment = scenario.add_real_card(P1, "Glorious Anthem", Zone::Battlefield, db);
+    let forest = scenario.add_real_card(P1, "Forest", Zone::Battlefield, db);
+    let decimate = scenario.add_real_card(P0, "Decimate", Zone::Hand, db);
+    scenario.with_counter(thopter, CounterType::Shield, 1);
+    scenario.with_mana_pool(
+        P0,
+        [
+            ManaType::Red,
+            ManaType::Green,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ]
+        .into_iter()
+        .map(|color| ManaUnit::new(color, ObjectId(0), false, vec![]))
+        .collect(),
+    );
+    let mut runner = scenario.build();
+    let incarnation = runner.state().objects[&thopter].incarnation;
+
+    // CR 115.3 + CR 122.1c: the same object fills two legal slots. A second
+    // destruction consult would find its only shield already spent.
+    let outcome = runner
+        .cast(decimate)
+        .target_objects(&[thopter, thopter, enchantment, forest])
+        .commit()
+        .resolve();
+    let events = outcome.events();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(event, GameEvent::CounterRemoved {
+        object_id, counter_type: CounterType::Shield, count: 1, ..
+    } if *object_id == thopter))
+            .count(),
+        1
+    );
+    assert_eq!(zone_changes_of(events, thopter), 0);
+    assert!(!events.iter().any(|event| matches!(event, GameEvent::CreatureDestroyed { object_id, .. } if *object_id == thopter)));
+    let state = runner.state();
+    let survivor = &state.objects[&thopter];
+    assert_eq!(survivor.zone, Zone::Battlefield);
+    assert_eq!(survivor.incarnation, incarnation);
+    assert_eq!(
+        survivor
+            .counters
+            .get(&CounterType::Shield)
+            .copied()
+            .unwrap_or(0),
+        0
+    );
+    for target in [enchantment, forest] {
+        assert_eq!(state.objects[&target].zone, Zone::Graveyard);
+        assert_eq!(zone_changes_of(events, target), 1);
+    }
+    assert_eq!(state.objects[&decimate].zone, Zone::Graveyard);
 }
 
 #[test]
