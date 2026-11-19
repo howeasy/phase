@@ -7,11 +7,11 @@
 use crate::parser::oracle_nom::error::OracleError;
 use nom::branch::alt;
 use nom::bytes::complete::{tag, tag_no_case, take_until, take_while1};
-use nom::character::complete::{multispace1, satisfy};
+use nom::character::complete::{alpha1, multispace1, satisfy};
 use nom::combinator::{
     all_consuming, consumed, eof, map, map_opt, map_res, not, opt, peek, value, verify,
 };
-use nom::multi::{many0, many1, separated_list1};
+use nom::multi::{many0, many0_count, many1, separated_list1};
 use nom::sequence::{pair, preceded, terminated};
 use nom::Parser;
 
@@ -753,6 +753,14 @@ fn parse_pre_controller_chosen_filter_suffix(input: &str) -> OracleResult<'_, Fi
     .parse(input)
 }
 
+fn draw_count_card_noun(input: &str) -> OracleResult<'_, ()> {
+    value((), (tag("card"), opt(tag("s")), tag(" "))).parse(input)
+}
+
+fn drawn_this_turn(input: &str) -> OracleResult<'_, &str> {
+    tag("drawn this turn").parse(input)
+}
+
 /// CR 121.1 + CR 109.5: "card(s) [you('ve) / your opponents have /
 /// that player has] drawn this turn". Reuses the runtime `CardsDrawnThisTurn`
 /// quantity ref already wired for condition checks (Duelist of the Mind CDA)
@@ -765,10 +773,8 @@ fn parse_pre_controller_chosen_filter_suffix(input: &str) -> OracleResult<'_, Fi
 /// more-specific phrase wins over the controller arms (longest-match-first,
 /// avoiding a controller arm shadowing the opponents phrase on the shared
 /// "card[s] " prefix).
-fn parse_number_of_cards_drawn_this_turn(input: &str) -> OracleResult<'_, QuantityRef> {
-    let (rest, _) = tag("card").parse(input)?;
-    let (rest, _) = opt(tag("s")).parse(rest)?;
-    let (rest, _) = tag(" ").parse(rest)?;
+pub(crate) fn parse_number_of_cards_drawn_this_turn(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, ()) = draw_count_card_noun(input)?;
     let (rest, player) = alt((
         // CR 121.1 + CR 102.2/102.3: opponents' draws this turn, summed across
         // all opponents.
@@ -781,10 +787,12 @@ fn parse_number_of_cards_drawn_this_turn(input: &str) -> OracleResult<'_, Quanti
         // CR 121.1: A bare past-participle clause inherits the ability
         // controller: "cards drawn this turn" (Fists of Flame) omits an
         // explicit possessive but still counts that controller's draws.
-        value(PlayerScope::Controller, tag("drawn this turn")),
+        value(PlayerScope::Controller, drawn_this_turn),
         // CR 121.1: the caster's own draws this turn.
-        value(PlayerScope::Controller, tag("you've drawn this turn")),
-        value(PlayerScope::Controller, tag("you have drawn this turn")),
+        value(
+            PlayerScope::Controller,
+            preceded(alt((tag("you've "), tag("you have "))), drawn_this_turn),
+        ),
         // CR 109.5 + CR 121.1: "that player" is the live per-recipient scope
         // of effects such as `DamageEachPlayer`, rather than the caster.
         value(
@@ -794,6 +802,82 @@ fn parse_number_of_cards_drawn_this_turn(input: &str) -> OracleResult<'_, Quanti
     ))
     .parse(rest)?;
     Ok((rest, QuantityRef::CardsDrawnThisTurn { player }))
+}
+
+fn recipient_draw_count_head(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (tag("the number of "), draw_count_card_noun, tag("they")),
+    )
+    .parse(input)
+}
+
+/// CR 608.2h + CR 121.1: the exact operand of an already-declared player's
+/// damage instruction. The caller proves the antecedent and owns end-of-input.
+pub(crate) fn parse_recipient_cards_drawn_this_turn(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            recipient_draw_count_head,
+            alt((tag("'ve "), tag(" have "))),
+            drawn_this_turn,
+        ),
+    )
+    .parse(input)
+}
+
+fn recipient_draw_window_end(input: &str) -> OracleResult<'_, ()> {
+    terminated(
+        value(
+            (),
+            alt((
+                drawn_this_turn,
+                preceded(alt((tag("draw"), tag("drew"))), tag(" this turn")),
+            )),
+        ),
+        peek(alt((tag(" "), eof))),
+    )
+    .parse(input)
+}
+
+/// Duration ownership is looser than amount lowering: even "they've already
+/// drawn this turn" owns its history window. It cannot cross another window,
+/// punctuation, or a clause connector to claim a later "this turn".
+pub(crate) fn parse_recipient_draw_history_window(input: &str) -> OracleResult<'_, ()> {
+    let (rest, ()) = recipient_draw_count_head(input)?;
+    let (rest, _) = alt((tag("'ve "), tag(" "))).parse(rest)?;
+    let (rest, _) = many0_count(preceded(
+        not(alt((
+            recipient_draw_window_end,
+            value((), tag("this turn ")),
+        ))),
+        terminated(
+            verify(alpha1, |word: &str| {
+                !matches!(
+                    word,
+                    "and"
+                        | "or"
+                        | "then"
+                        | "where"
+                        | "if"
+                        | "unless"
+                        | "otherwise"
+                        | "until"
+                        | "when"
+                        | "whenever"
+                        | "except"
+                        | "but"
+                        | "while"
+                        | "after"
+                        | "before"
+                        | "because"
+                )
+            }),
+            tag(" "),
+        ),
+    ))
+    .parse(rest)?;
+    recipient_draw_window_end(rest)
 }
 
 /// CR 121.1 + CR 102.2/102.3: the maximum number drawn this turn by one

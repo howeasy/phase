@@ -49,10 +49,10 @@ use crate::types::ability::{
     CountBinding, DamageChannel, DamageSource, DelayedTriggerCondition, Duration, Effect,
     EffectScope, ExiledSpellRider, FilterProp, GameRestriction, LibraryPosition, MultiTargetSpec,
     NameStickerSet, ObjectProperty, ObjectScope, PermissionGrantee, PlayerFilter, PlayerRelation,
-    PreventionAmount, PreventionScope, PropertyAggregate, PtValue, QuantityExpr, QuantityRef,
-    RestrictionPlayerScope, RoundingMode, SpellStackToGraveyardReplacement, StaticCondition,
-    StaticDefinition, SubAbilityLink, TargetChoiceTiming, TargetFilter, TargetSelectionMode,
-    TypeFilter, TypedFilter,
+    PlayerScope, PreventionAmount, PreventionScope, PropertyAggregate, PtValue, QuantityExpr,
+    QuantityRef, RestrictionPlayerScope, RoundingMode, SpellStackToGraveyardReplacement,
+    StaticCondition, StaticDefinition, SubAbilityLink, TargetChoiceTiming, TargetFilter,
+    TargetSelectionMode, TypeFilter, TypedFilter,
 };
 use crate::types::ability_visit::nodes_mut::visit_ability_def;
 use crate::types::ability_visit::DefinitionNodeMut;
@@ -8104,6 +8104,10 @@ fn quantity_clause_owns_this_turn_suffix(lower: &str) -> bool {
         || value_quantity_clause_owns_this_turn_suffix(lower)
 }
 
+fn declared_player_damage_amount_frame(input: &str) -> OracleResult<'_, &str> {
+    tag("damage to that player equal to ").parse(input)
+}
+
 /// CR 400.7 + CR 700.4: True when the trailing " this turn" is part of a dynamic
 /// VALUE quantity (e.g. "loses life equal to the total power of Daleks that died
 /// this turn") rather than an effect duration. The end-of-string and mid-clause
@@ -8132,12 +8136,14 @@ fn value_quantity_clause_owns_this_turn_suffix(lower: &str) -> bool {
     // whole-string match, so a successful tail necessarily consumes through
     // " this turn" (the end of `clause`). Mirrors the `where_x` / `for_each`
     // ownership helpers, generalized to any `QuantityRef`.
-    nom_primitives::scan_at_word_boundaries(clause, |i| match parse_quantity_ref(i) {
-        Some(_) => Ok((i, ())),
-        None => Err(nom::Err::Error(OracleError::new(
-            i,
-            nom::error::ErrorKind::Fail,
-        ))),
+    let mut recipient_draw_window = all_consuming(preceded(
+        declared_player_damage_amount_frame,
+        nom_quantity::parse_recipient_draw_history_window,
+    ));
+    nom_primitives::scan_at_word_boundaries(clause, |i| {
+        recipient_draw_window
+            .parse(i)
+            .or_else(|err| parse_quantity_ref(i).map(|_| (i, ())).ok_or(err))
     })
     .is_some()
 }
@@ -11104,6 +11110,44 @@ pub(super) fn try_parse_damage_with_remainder<'a>(
     };
     let after = &text[pos + verb_len..];
     let after_lower = &lower[pos + verb_len..];
+
+    if let Ok((operand, _)) = declared_player_damage_amount_frame(after_lower) {
+        let operand = operand.trim_end_matches('.').trim();
+        if all_consuming(nom_quantity::parse_recipient_cards_drawn_this_turn)
+            .parse(operand)
+            .is_ok()
+        {
+            // CR 601.2c + CR 608.2b + CR 608.2c: reuse the earlier singleton
+            // declaration for the damage recipient and its draw count.
+            let Some(ControllerRef::DeclaredPlayer { group }) = ctx.declared_player_scope else {
+                return None;
+            };
+            if !ctx.prior_player_declaration {
+                return None;
+            }
+            return Some((
+                Effect::DealDamage {
+                    amount: QuantityExpr::Ref {
+                        qty: QuantityRef::CardsDrawnThisTurn {
+                            player: PlayerScope::Target,
+                        },
+                    },
+                    target: TargetFilter::DeclaredPlayer { group },
+                    damage_source: None,
+                    excess: None,
+                },
+                "",
+            ));
+        }
+        // Ownership alone preserves the operand for an honest quantity gap.
+        // Do not let the generic amount parser claim a malformed draw window.
+        if all_consuming(nom_quantity::parse_recipient_draw_history_window)
+            .parse(operand)
+            .is_ok()
+        {
+            return None;
+        }
+    }
 
     let (amount, after_target) = if let Some((qty, rest)) = parse_count_expr(after_lower) {
         if tag::<_, _, OracleError<'_>>("damage").parse(rest).is_ok() {

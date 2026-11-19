@@ -14,9 +14,9 @@ use crate::game::replacement::{self, ReplacementResult};
 use crate::types::ability::{
     names_resolution_chosen_recipient, quantity_expr_uses_recipient, DamageContextSnapshot,
     DamageSource, DeferredDamageChoice, EachDamageRecipient, Effect, EffectError, EffectKind,
-    EventOutcomes, ExcessRecipient, ParkedDamageBatch, PlayerFilter, QuantityExpr,
-    RawDamagePortion, ReplacedDamagePortion, ResolvedAbility, SplitDamagePortion, SubAbilityLink,
-    TargetChoiceTiming, TargetDamageSourceBinding, TargetFilter, TargetRef,
+    EventOutcomes, ExcessRecipient, ParkedDamageBatch, PlayerFilter, PlayerScope, QuantityExpr,
+    QuantityRef, RawDamagePortion, ReplacedDamagePortion, ResolvedAbility, SplitDamagePortion,
+    SubAbilityLink, TargetChoiceTiming, TargetDamageSourceBinding, TargetFilter, TargetRef,
 };
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterType;
@@ -3202,20 +3202,50 @@ fn resolve_with_splice(
     splice: RemainingDamageSplice,
     events: &mut Vec<GameEvent>,
 ) -> Result<DamageTail, EffectError> {
-    let (num_dmg, damage_source, target_filter): (u32, Option<DamageSource>, &TargetFilter) =
-        match &ability.effect {
-            Effect::DealDamage {
-                amount,
-                damage_source,
-                target,
-                excess: _,
-            } => (
-                resolve_quantity_with_targets(state, amount, ability).max(0) as u32,
-                *damage_source,
-                target,
-            ),
-            _ => return Err(EffectError::MissingParam("DealDamage amount".to_string())),
-        };
+    let Effect::DealDamage {
+        amount,
+        damage_source,
+        target: target_filter,
+        excess,
+    } = &ability.effect
+    else {
+        return Err(EffectError::MissingParam("DealDamage amount".to_string()));
+    };
+    let damage_source = *damage_source;
+
+    // CR 608.2b + CR 608.2h: read the draw count from exactly the live player
+    // this instruction damages. Another announced player cannot stand in for
+    // an unavailable declared recipient.
+    let declared_recipient = match (target_filter, amount) {
+        (
+            TargetFilter::DeclaredPlayer { group },
+            QuantityExpr::Ref {
+                qty:
+                    QuantityRef::CardsDrawnThisTurn {
+                        player: PlayerScope::Target,
+                    },
+            },
+        ) => {
+            let Some(player) =
+                crate::game::targeting::resolve_live_declared_player(state, ability, *group)
+            else {
+                return Ok(DamageTail::Caller);
+            };
+            Some(TargetRef::Player(player))
+        }
+        _ => None,
+    };
+    let num_dmg = match &declared_recipient {
+        Some(target) => resolve_quantity_with_targets_slice(
+            state,
+            amount,
+            ability.controller,
+            ability.source_id,
+            std::slice::from_ref(target),
+        ),
+        None => resolve_quantity_with_targets(state, amount, ability),
+    }
+    .max(0) as u32;
 
     // CR 120.1 + CR 601.2c + CR 208.1 + CR 608.2: Multi-source per-power damage —
     // "up to N / any number of target creatures you control each deal damage
@@ -3226,7 +3256,7 @@ fn resolve_with_splice(
     // a single-source target slice so `Power{Target}` reads that member, not the
     // first slot. Diverges from the single-source `Target` path (which reads
     // `targets[0]` and damages `targets[1..]`), so it is handled separately.
-    if matches!(damage_source, Some(DamageSource::EachTarget)) {
+    if declared_recipient.is_none() && matches!(damage_source, Some(DamageSource::EachTarget)) {
         return resolve_each_target_power_damage(state, ability, target_filter, events);
     }
 
@@ -3240,38 +3270,27 @@ fn resolve_with_splice(
     // this DealDamage so `apply_damage_after_replacement` can redirect excess to
     // the target's controller. Keyword-gated riders read the resolved damage
     // source (for DamageSource::Target, the first object target), not the spell.
-    if let Effect::DealDamage { excess, .. } = &ability.effect {
-        ctx.excess_recipient = active_excess_recipient(state, &ctx, *excess);
-    }
+    ctx.excess_recipient = active_excess_recipient(state, &ctx, *excess);
 
     // CR 608.2d + CR 115.10a: an untargeted division is chosen while the effect
     // is applied — pause (or auto-apply) before any of its damage is dealt.
-    if ability.distribution.is_none() {
+    if declared_recipient.is_none() && ability.distribution.is_none() {
         if let Some(unit) = crate::game::ability_utils::resolution_time_division(ability) {
             return pause_for_resolution_division(state, ability, unit.clone(), num_dmg, events)
                 .map(|()| DamageTail::Caller);
         }
     }
 
-    // CR 120.1 + CR 608.2c: Resolve effective damage targets.
-    //
-    // `SelfRef` is the printed-name anaphor (`~`) — always resolves to the
-    // source object regardless of `ability.targets`. Short-circuit BEFORE the
-    // `ability.targets.is_empty()` fallback so chained
-    // `DealDamage { target: SelfRef }` sub-abilities don't inherit the
-    // parent's targets via chain propagation in
-    // `effects::mod.rs::resolve_ability_chain` (issue #323 class).
-    //
-    // Other implicit-target filters (`Controller`) keep the pre-existing
-    // "fall back when targets are empty" semantic.
-    let effective_targets = damage_recipients(state, ability);
-
     // CR 601.2d: If the caster distributed damage among targets at cast time,
     // apply per-target amounts from ability.distribution instead of uniform damage.
     // CR 608.2c + CR 616.1: a rider that left its prompt standing holds the remaining
     // recipients behind its answer (`park_recipients_behind_paused_rider`).
     let boundary = state.resolution_stack.capture_child_boundary();
-    if let Some(distribution) = &ability.distribution {
+    if let Some(distribution) = ability
+        .distribution
+        .as_ref()
+        .filter(|_| declared_recipient.is_none())
+    {
         for (i, (target, amount)) in distribution.iter().enumerate() {
             match apply_damage_to_target(state, &ctx, target.clone(), *amount, false, events)? {
                 DamageResult::Applied(_)
@@ -3299,6 +3318,24 @@ fn resolve_with_splice(
             }
         }
     } else {
+        // CR 120.1 + CR 608.2c: Resolve effective damage targets.
+        //
+        // `SelfRef` is the printed-name anaphor (`~`) — always resolves to the
+        // source object regardless of `ability.targets`. Short-circuit BEFORE the
+        // `ability.targets.is_empty()` fallback so chained
+        // `DealDamage { target: SelfRef }` sub-abilities don't inherit the
+        // parent's targets via chain propagation in
+        // `effects::mod.rs::resolve_ability_chain` (issue #323 class).
+        //
+        // Other implicit-target filters (`Controller`) keep the pre-existing
+        // "fall back when targets are empty" semantic.
+        let other_targets;
+        let effective_targets = if let Some(target) = &declared_recipient {
+            std::slice::from_ref(target)
+        } else {
+            other_targets = damage_recipients(state, ability);
+            other_targets.as_slice()
+        };
         for (i, target) in effective_targets.iter().enumerate() {
             match apply_damage_to_target(state, &ctx, target.clone(), num_dmg, false, events)? {
                 DamageResult::Applied(_)

@@ -5,6 +5,8 @@ use super::prelude::*;
 #[allow(unused_imports)]
 use super::support::*;
 use crate::parser::oracle_ir::ast::AnaphorNumber;
+use crate::types::ability::PlayerScope;
+use nom::combinator::verify;
 
 /// Try to parse "[Subtype] creatures you control get/have ..." patterns.
 /// `text` is the original-case text starting at the subtype word.
@@ -1175,6 +1177,32 @@ pub(crate) fn parse_dynamic_for_each_pt_modifications(
     text: &str,
 ) -> Option<Vec<ContinuousModification>> {
     parse_dynamic_for_each_pt_term(text, PumpTermVerb::Own)
+}
+
+/// CR 608.2h + CR 613.4c: the strict P/T term used after an additive keyword
+/// list. Unlike pump-first parsing, it cannot leave a tail or read any other
+/// multiplier.
+pub(super) fn parse_controller_draw_pump(
+    input: &str,
+) -> OracleResult<'_, ((i32, i32), QuantityRef)> {
+    all_consuming(preceded(
+        parse_pump_verb,
+        (
+            nom_primitives::parse_pt_modifier,
+            preceded(
+                tag(" for each "),
+                verify(nom_quantity::parse_number_of_cards_drawn_this_turn, |qty| {
+                    matches!(
+                        qty,
+                        QuantityRef::CardsDrawnThisTurn {
+                            player: PlayerScope::Controller,
+                        }
+                    )
+                }),
+            ),
+        ),
+    ))
+    .parse(input)
 }
 
 /// Where a dynamic pump term's verb — and with it the static subject's

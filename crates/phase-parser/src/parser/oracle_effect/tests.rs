@@ -31,6 +31,408 @@ use crate::types::card_type::CoreType;
 use crate::types::mana::{ManaCost, ManaCostShard};
 use crate::types::statics::CostModifyMode;
 
+const FISTS_OF_FLAME_ORACLE: &str = "Draw a card. Until end of turn, target creature gains trample and gets +1/+0 for each card you've drawn this turn. (A creature with trample can deal excess combat damage to the player or planeswalker it's attacking.)";
+const CEREBRAL_VORTEX_ORACLE: &str = "Target player draws two cards, then Cerebral Vortex deals damage to that player equal to the number of cards they've drawn this turn.";
+
+fn controller_draw_power() -> ContinuousModification {
+    ContinuousModification::AddDynamicPower {
+        value: QuantityExpr::Ref {
+            qty: QuantityRef::CardsDrawnThisTurn {
+                player: crate::types::ability::PlayerScope::Controller,
+            },
+        },
+    }
+}
+
+/// SHAPE: CR 601.2c + CR 608.2c + CR 611.2a: one draw precedes one
+/// duration-bound grant and pump on one independently announced creature.
+#[test]
+fn fists_of_flame_lowers_one_targeted_draw_scaled_grant() {
+    let parsed = parse_oracle_text(
+        FISTS_OF_FLAME_ORACLE,
+        "Fists of Flame",
+        &[],
+        &["Instant".into()],
+        &[],
+    );
+    let [draw] = parsed.abilities.as_slice() else {
+        panic!("expected one spell: {parsed:#?}");
+    };
+    assert!(matches!(
+        draw.effect.as_ref(),
+        Effect::Draw {
+            count: QuantityExpr::Fixed { value: 1 },
+            target: TargetFilter::Controller,
+        }
+    ));
+    let grant = draw
+        .sub_ability
+        .as_deref()
+        .expect("draw precedes the grant");
+    assert!(grant.sub_ability.is_none() && grant.else_ability.is_none());
+    assert_eq!(grant.sub_link, SubAbilityLink::SequentialSibling);
+    assert_eq!(grant.duration, Some(Duration::UntilEndOfTurn));
+    let Effect::GenericEffect {
+        target: Some(TargetFilter::Typed(target)),
+        static_abilities,
+        duration: Some(Duration::UntilEndOfTurn),
+        ..
+    } = grant.effect.as_ref()
+    else {
+        panic!("expected one duration-bound targeted grant: {grant:#?}");
+    };
+    assert_eq!(target.type_filters, [TypeFilter::Creature]);
+    let [modifier] = static_abilities.as_slice() else {
+        panic!("expected one static modifier: {static_abilities:#?}");
+    };
+    assert_eq!(modifier.affected, Some(TargetFilter::ParentTarget));
+    assert_eq!(
+        modifier.modifications,
+        [
+            ContinuousModification::AddKeyword {
+                keyword: Keyword::Trample
+            },
+            controller_draw_power(),
+        ],
+    );
+    assert!(
+        !has_dynamic_qty_warning(&parsed),
+        "{:#?}",
+        parsed.parse_warnings
+    );
+}
+
+/// SHAPE: only an intact, additive grant and a complete controller draw
+/// multiplier can enter the new compound branch. The other strings are
+/// parser-only perturbations of Fists of Flame.
+#[test]
+fn fists_of_flame_keyword_led_pump_requires_bounded_bare_atoms() {
+    let modifications = crate::parser::oracle_static::parse_continuous_modifications;
+    assert_eq!(
+        modifications("gains flying, first strike, and trample and gets +1/+0 for each card you've drawn this turn"),
+        [
+            ContinuousModification::AddKeyword { keyword: Keyword::Flying },
+            ContinuousModification::AddKeyword { keyword: Keyword::FirstStrike },
+            ContinuousModification::AddKeyword { keyword: Keyword::Trample },
+            controller_draw_power(),
+        ],
+    );
+    let pump = "and gets +1/+0 for each card you've drawn this turn";
+    for prefix in [
+        "gains , trample",
+        "gains flying, , trample",
+        "gains flying or trample",
+        "gains flying and/or trample",
+        "gains trample while attacking",
+        r#"gains trample "This creature can't block""#,
+    ] {
+        let predicate = format!("{prefix} {pump}");
+        assert!(
+            !modifications(&predicate).contains(&controller_draw_power()),
+            "{predicate}"
+        );
+    }
+    for tail in [
+        "gets +1/+0 for each card you've already drawn this turn",
+        "gets +1/+0 and attacks for each card you've drawn this turn",
+        "gets +1/+0 for each card you've drawn this turn plus one",
+        "gets +1/+0 for each card your opponents have drawn this turn",
+        "gets +1/+0 for each card that player has drawn this turn",
+    ] {
+        let predicate = format!("gain trample and {tail}");
+        let mods = modifications(&predicate);
+        assert!(
+            mods.iter().all(|modification| !matches!(
+                modification,
+                ContinuousModification::AddDynamicPower { .. }
+            )),
+            "{predicate}: {mods:?}"
+        );
+    }
+
+    let oracle = FISTS_OF_FLAME_ORACLE.replacen("trample", "trample while attacking", 1);
+    let parsed = parse_oracle_text(&oracle, "Fists of Flame", &[], &["Instant".into()], &[]);
+    let [draw] = parsed.abilities.as_slice() else {
+        panic!("expected one spell: {parsed:#?}");
+    };
+    assert!(matches!(draw.effect.as_ref(), Effect::Draw { .. }));
+    let grant = draw
+        .sub_ability
+        .as_deref()
+        .expect("the fallback sees the second clause");
+    match grant.effect.as_ref() {
+        Effect::GenericEffect {
+            target: Some(TargetFilter::Typed(target)),
+            static_abilities,
+            ..
+        } => {
+            assert_eq!(target.type_filters, [TypeFilter::Creature]);
+            assert!(
+                static_abilities
+                    .iter()
+                    .all(|modifier| !modifier.modifications.contains(&controller_draw_power())),
+                "{grant:#?}",
+            );
+        }
+        Effect::Pump {
+            target: TargetFilter::Typed(target),
+            ..
+        } => {
+            assert_eq!(target.type_filters, [TypeFilter::Creature]);
+        }
+        other
+            if other.unimplemented_description().is_some_and(|text| {
+                text.contains("trample while attacking") && text.contains("for each card")
+            }) => {}
+        other => panic!("the legacy creature modification should still be reached: {other:?}"),
+    }
+}
+
+/// SHAPE: CR 613.1f + CR 613.4c: the new branch must not reinterpret other
+/// leading grants, including Ursine Monstrosity's existing fixed-P/T shape.
+#[test]
+fn fists_of_flame_keeps_non_draw_and_fixed_grants_on_legacy_paths() {
+    let ursine = parse_effect_chain(
+        "Until end of turn, this creature gains indestructible and gets +1/+1 for each card type among cards in your graveyard.",
+        AbilityKind::Spell,
+    );
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = ursine.effect.as_ref()
+    else {
+        panic!("expected the existing compound static: {ursine:#?}");
+    };
+    assert_eq!(
+        static_abilities[0].modifications,
+        [
+            ContinuousModification::AddPower { value: 1 },
+            ContinuousModification::AddToughness { value: 1 },
+            ContinuousModification::AddKeyword {
+                keyword: Keyword::Indestructible
+            },
+        ],
+    );
+    let glamdring = crate::parser::oracle_static::parse_static_line(
+        "Equipped creature has first strike and gets +1/+0 for each instant and sorcery card in your graveyard.",
+    )
+    .expect("Glamdring's attached static still parses");
+    assert!(
+        matches!(
+            glamdring.modifications.as_slice(),
+            [
+                ContinuousModification::AddDynamicPower {
+                    value: QuantityExpr::Ref {
+                        qty: QuantityRef::ZoneCardCount { .. }
+                    },
+                },
+                ContinuousModification::AddKeyword {
+                    keyword: Keyword::FirstStrike
+                },
+            ]
+        ),
+        "{glamdring:#?}"
+    );
+    assert_eq!(
+        crate::parser::oracle_static::parse_continuous_modifications(
+            "gains trample and gets +1/+0"
+        ),
+        [
+            ContinuousModification::AddPower { value: 1 },
+            ContinuousModification::AddToughness { value: 0 },
+            ContinuousModification::AddKeyword {
+                keyword: Keyword::Trample
+            },
+        ],
+    );
+}
+
+fn assert_vortex_damage_uses_declaration(damage: &AbilityDefinition, group: ChosenGroupId) {
+    assert_eq!(damage.duration, None);
+    assert_eq!(damage.declares_chosen_group, None);
+    assert!(damage.multi_target.is_none() && damage.sub_ability.is_none());
+    assert!(
+        matches!(
+            damage.effect.as_ref(),
+            Effect::DealDamage {
+                amount: QuantityExpr::Ref {
+                    qty: QuantityRef::CardsDrawnThisTurn {
+                        player: crate::types::ability::PlayerScope::Target,
+                    },
+                },
+                target: TargetFilter::DeclaredPlayer { group: recipient },
+                damage_source: None,
+                excess: None,
+            } if *recipient == group
+        ),
+        "expected immediate damage bound to {group:?}: {damage:#?}"
+    );
+}
+
+/// SHAPE: CR 601.2c + CR 608.2c + CR 608.2h: the only target slot is the
+/// earlier draw's declaration, and the following amount names its recipient.
+#[test]
+fn cerebral_vortex_lowers_immediate_damage_for_the_declared_drawer() {
+    for oracle in [
+        CEREBRAL_VORTEX_ORACLE.to_string(),
+        CEREBRAL_VORTEX_ORACLE.replace("they've", "they have"),
+    ] {
+        let parsed = parse_oracle_text(&oracle, "Cerebral Vortex", &[], &["Instant".into()], &[]);
+        let [draw] = parsed.abilities.as_slice() else {
+            panic!("expected one spell: {parsed:#?}");
+        };
+        assert!(matches!(
+            draw.effect.as_ref(),
+            Effect::Draw {
+                count: QuantityExpr::Fixed { value: 2 },
+                target: TargetFilter::Player,
+            }
+        ));
+        assert_eq!(draw.target_choice_timing, TargetChoiceTiming::Stack);
+        assert!(draw.multi_target.is_none());
+        let group = draw
+            .declares_chosen_group
+            .expect("the draw declares a player");
+        let damage = draw
+            .sub_ability
+            .as_deref()
+            .expect("the draw precedes damage");
+        assert_vortex_damage_uses_declaration(damage, group);
+        assert!(
+            !has_dynamic_qty_warning(&parsed),
+            "{:#?}",
+            parsed.parse_warnings
+        );
+    }
+}
+
+/// SHAPE: synthetic extra declaration for Cerebral Vortex; the parser must
+/// retain the nearer group, not the first announced player (CR 608.2c).
+#[test]
+fn cerebral_vortex_recipient_operand_uses_the_nearest_singleton() {
+    let oracle = format!("Target player draws a card. {CEREBRAL_VORTEX_ORACLE}");
+    let parsed = parse_oracle_text(&oracle, "Cerebral Vortex", &[], &["Instant".into()], &[]);
+    let [root] = parsed.abilities.as_slice() else {
+        panic!("expected one spell: {parsed:#?}");
+    };
+    let defs = chain_defs(root);
+    let [first, nearer, damage] = defs.as_slice() else {
+        panic!("expected two draws followed by damage: {defs:#?}");
+    };
+    for (draw, count) in [(first, 1), (nearer, 2)] {
+        assert!(
+            matches!(
+                draw.effect.as_ref(),
+                Effect::Draw {
+                    count: QuantityExpr::Fixed { value },
+                    target: TargetFilter::Player,
+                } if *value == count
+            ),
+            "each of the two groups must come from an actual draw: {draw:#?}"
+        );
+    }
+    let first = first
+        .declares_chosen_group
+        .expect("the first draw declares a player");
+    let nearer = nearer
+        .declares_chosen_group
+        .expect("the second draw declares a player");
+    assert_ne!(first, nearer);
+    assert_vortex_damage_uses_declaration(damage, nearer);
+}
+
+/// SHAPE: ownership survives rejected binding and malformed syntax; none
+/// of these parser-only variants can acquire an effect duration or damage.
+#[test]
+fn cerebral_vortex_rejected_recipient_operands_keep_the_history_window() {
+    let damage = "Cerebral Vortex deals damage to that player equal to the number of cards they've drawn this turn.";
+    let plural = format!("Choose two target players. {damage}");
+    let malformed = CEREBRAL_VORTEX_ORACLE.replace("drawn this turn", "already drawn this turn");
+    for oracle in [damage, plural.as_str(), malformed.as_str()] {
+        let parsed = parse_oracle_text(oracle, "Cerebral Vortex", &[], &["Instant".into()], &[]);
+        let [root] = parsed.abilities.as_slice() else {
+            panic!("expected one spell: {parsed:#?}");
+        };
+        if oracle == plural.as_str() {
+            assert!(
+                matches!(
+                    root.multi_target
+                        .as_ref()
+                        .and_then(|spec| spec.max.as_ref()),
+                    Some(QuantityExpr::Fixed { value: 2 })
+                ),
+                "the earlier clause must actually announce two targets: {root:#?}"
+            );
+        }
+        if oracle == malformed.as_str() {
+            assert!(matches!(
+                root.effect.as_ref(),
+                Effect::Draw {
+                    target: TargetFilter::Player,
+                    ..
+                }
+            ));
+            assert!(root.declares_chosen_group.is_some());
+        }
+        let defs = chain_defs(root);
+        let gap = defs.last().expect("the damage clause is present");
+        assert_eq!(gap.duration, None);
+        assert_eq!(unimplemented_name(gap), Some("unparsed_quantity"));
+        let fragment = gap
+            .effect
+            .unimplemented_description()
+            .expect("unparsed damage text");
+        let ClauseGap::Quantity { operand } = diagnose_clause_gap(fragment) else {
+            panic!("expected the amount, not the recipient, to remain a gap: {fragment}");
+        };
+        assert_eq!(
+            operand,
+            if oracle == malformed.as_str() {
+                "the number of cards they've already drawn this turn"
+            } else {
+                "the number of cards they've drawn this turn"
+            },
+        );
+    }
+}
+
+/// SHAPE: the history window owns only its candidate suffix, never a later
+/// genuine expiry (CR 611.2a). Check both mid-clause boundaries directly.
+#[test]
+fn cerebral_vortex_history_window_does_not_claim_a_later_duration() {
+    let damage =
+        "~ deals damage to that player equal to the number of cards they've drawn this turn";
+    for tail in [
+        ", or draw a card",
+        ", where X is the number of creatures you control",
+    ] {
+        let text = format!("{damage}{tail}");
+        assert_eq!(strip_trailing_duration(&text), (text.as_str(), None));
+    }
+    let outer = format!("{damage} until end of turn");
+    assert_eq!(
+        strip_trailing_duration(&outer),
+        (damage, Some(Duration::UntilEndOfTurn))
+    );
+
+    let earlier = format!("{damage}, then target creature gets +1/+1");
+    let later = format!("{earlier} this turn");
+    assert_eq!(
+        strip_trailing_duration(&later),
+        (earlier.as_str(), Some(Duration::UntilEndOfTurn))
+    );
+
+    let intervening_window = format!("{damage} drew");
+    let later = format!("{intervening_window} this turn");
+    assert_eq!(
+        strip_trailing_duration(&later),
+        (intervening_window.as_str(), Some(Duration::UntilEndOfTurn)),
+    );
+    assert_eq!(
+        strip_trailing_duration("target creature gets +1/+1 this turn, or draw a card"),
+        ("target creature gets +1/+1", Some(Duration::UntilEndOfTurn)),
+    );
+}
+
 #[test]
 fn oblation_draw_retains_the_terminal_shuffle_owner_population() {
     let parsed = parse_oracle_text(

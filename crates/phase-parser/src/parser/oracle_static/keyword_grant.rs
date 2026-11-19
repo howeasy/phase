@@ -4,8 +4,9 @@
 use super::prelude::*;
 #[allow(unused_imports)]
 use super::support::*;
-use nom::character::complete::alphanumeric1;
-use nom::combinator::not;
+use nom::character::complete::{alphanumeric1, anychar};
+use nom::combinator::{map_opt, map_parser, not};
+use nom::multi::many1_count;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RuleStaticPredicate {
@@ -1365,6 +1366,51 @@ fn parse_last_chosen_characteristic_list(
     .parse(input)
 }
 
+fn additive_keyword_conjunction(input: &str) -> OracleResult<'_, &str> {
+    alt((tag(", and "), tag(" and "))).parse(input)
+}
+
+fn additive_keyword_separator(input: &str) -> OracleResult<'_, &str> {
+    alt((additive_keyword_conjunction, tag(", "))).parse(input)
+}
+
+fn parse_bare_keyword_grant(input: &str) -> OracleResult<'_, ContinuousModification> {
+    map_parser(
+        recognize(many1_count(preceded(
+            not(additive_keyword_separator),
+            anychar,
+        ))),
+        map_opt(all_consuming(nom_primitives::parse_keyword_name), |name| {
+            map_keyword(name).map(|keyword| ContinuousModification::AddKeyword { keyword })
+        }),
+    )
+    .parse(input)
+}
+
+/// CR 613.1f + CR 613.4c: the additive keyword list and scaled P/T form
+/// one complete predicate. A non-list rider or unconsumed pump tail must
+/// leave the legacy branches in charge.
+fn parse_keyword_led_controller_draw_pump(
+    input: &str,
+) -> OracleResult<'_, Vec<ContinuousModification>> {
+    let (rest, _) = alt((tag("gains "), tag("gain "), tag("has "), tag("have "))).parse(input)?;
+    let (rest, mut modifications) =
+        separated_list1(additive_keyword_separator, parse_bare_keyword_grant).parse(rest)?;
+    let (rest, ((power, toughness), qty)) = preceded(
+        additive_keyword_conjunction,
+        super::anthem::parse_controller_draw_pump,
+    )
+    .parse(rest)?;
+
+    push_dynamic_pt_modifications(
+        &mut modifications,
+        power,
+        toughness,
+        QuantityExpr::Ref { qty },
+    );
+    Ok((rest, modifications))
+}
+
 pub(crate) fn parse_continuous_modifications(text: &str) -> Vec<ContinuousModification> {
     // Strip "where X is [quantity]" before parsing modifications,
     // but only if the text doesn't contain quoted abilities (which have their
@@ -1483,6 +1529,8 @@ pub(crate) fn parse_continuous_modifications(text: &str) -> Vec<ContinuousModifi
 
     if let Some(dynamic_mods) = parse_dynamic_for_each_pt_modifications(&unquoted_text) {
         modifications.extend(dynamic_mods);
+    } else if let Ok((_, compound)) = parse_keyword_led_controller_draw_pump(text_tp.lower) {
+        return compound;
     } else if let Some(rest_tp) =
         nom_tag_tp(&unquoted_tp, "gets ").or_else(|| nom_tag_tp(&unquoted_tp, "get "))
     {

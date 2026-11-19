@@ -370,6 +370,7 @@ mod cultivate_split_destination;
 mod culvert_ambusher_turn_face_up_force_block;
 mod cumber_stone_opponent_debuff;
 mod cumulative_upkeep_discard;
+mod current_turn_draw_amount;
 mod curse_attack_triggers;
 mod curse_co_departed_enchanted_player_trigger;
 mod curse_misc_triggers;
