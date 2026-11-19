@@ -11030,50 +11030,26 @@ fn try_parse_put_counters_on_token_followup(lower: &str) -> Option<ContinuationA
     })
 }
 
-/// Parse a keyword-list tail: one or more keyword names joined by `", "`,
-/// `" and "`, or `", and "`, optionally terminated by `.`.
-///
-/// Composed from `parse_keyword_name` (the single keyword authority) +
-/// `alt`-of-separators — one `alt()` call per axis of variation, never an
-/// enumeration of full phrases. Unrecognized words abort the list, so the
-/// combinator only accepts a clean, fully-keyword sequence.
-fn parse_keyword_list(input: &str) -> nom::IResult<&str, Vec<Keyword>, OracleError<'_>> {
-    let separator = |i| -> nom::IResult<&str, (), OracleError<'_>> {
-        alt((
-            value((), tag::<_, _, OracleError<'_>>(", and ")),
-            value((), tag(", ")),
-            value((), tag(" and ")),
-        ))
-        .parse(i)
-    };
-    // A single keyword: name → `Keyword`. `parse_keyword_name` only matches
-    // evergreen-vocabulary words, so the `FromStr` parse below cannot fail.
-    let one_keyword = |i| -> nom::IResult<&str, Keyword, OracleError<'_>> {
-        let (rest, name) = parse_keyword_name(i)?;
-        let keyword: Keyword = name
-            .parse()
-            .map_err(|_| nom::Err::Error(nom::error::Error::new(i, nom::error::ErrorKind::Fail)))?;
-        Ok((rest, keyword))
-    };
-    let (mut rest, first) = one_keyword(input)?;
-    let mut keywords = vec![first];
-    while let Ok((after_sep, ())) = separator(rest) {
-        let Ok((after_kw, keyword)) = one_keyword(after_sep) else {
-            break;
-        };
-        keywords.push(keyword);
-        rest = after_kw;
-    }
-    Ok((rest, keywords))
+/// Parse one or more bare keyword names joined by `", "`, `" and "`, or `", and "`.
+/// The mapper builds each list item directly; returning `None` rejects that
+/// keyword. Any unconsumed separator or tail is left for the caller.
+pub(in crate::parser) fn parse_keyword_list<T>(
+    input: &str,
+    mut map_item: impl FnMut(Keyword) -> Option<T>,
+) -> OracleResult<'_, Vec<T>> {
+    separated_list1(
+        alt((tag(", and "), tag(", "), tag(" and "))),
+        map_opt(parse_keyword_name, |name: &str| {
+            name.parse().ok().and_then(&mut map_item)
+        }),
+    )
+    .parse(input)
 }
 
 /// Parse a trailing evergreen keyword grant list (e.g. "deathtouch and lifelink").
 /// The input must start at the first keyword; returns unconsumed tail.
 pub(super) fn parse_keyword_grant_list(input: &str) -> Option<(Vec<Keyword>, &str)> {
-    let (rest, keywords) = parse_keyword_list(input).ok()?;
-    if keywords.is_empty() {
-        return None;
-    }
+    let (rest, keywords) = parse_keyword_list(input, Some).ok()?;
     Some((keywords, rest))
 }
 
@@ -11091,7 +11067,7 @@ pub(crate) fn try_parse_same_is_true_continuation(text: &str) -> Option<Vec<Keyw
     let lower = text.to_lowercase();
     let (keywords, rest) = nom_on_lower(text, &lower, |i| {
         let (i, _) = tag("the same is true for ").parse(i)?;
-        parse_keyword_list(i)
+        parse_keyword_list(i, Some)
     })?;
     // The sentence must be fully consumed by the keyword list (modulo a
     // trailing period) — a leftover tail means this is not a pure
@@ -11123,7 +11099,7 @@ pub(super) fn try_parse_repeat_process_for_keywords(text: &str) -> Option<Vec<Ke
             tag("do the same for "),
         ))
         .parse(i)?;
-        parse_keyword_list(i)
+        parse_keyword_list(i, Some)
     })?;
     // The sentence must be fully consumed by the keyword list (modulo a trailing
     // period) — a leftover tail means this is some other "repeat this process …"

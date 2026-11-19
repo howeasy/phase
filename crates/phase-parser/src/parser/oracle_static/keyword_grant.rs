@@ -4,9 +4,9 @@
 use super::prelude::*;
 #[allow(unused_imports)]
 use super::support::*;
-use nom::character::complete::{alphanumeric1, anychar};
-use nom::combinator::{map_opt, map_parser, not};
-use nom::multi::many1_count;
+use crate::parser::oracle_effect::sequence::parse_keyword_list;
+use nom::character::complete::alphanumeric1;
+use nom::combinator::not;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RuleStaticPredicate {
@@ -1366,27 +1366,6 @@ fn parse_last_chosen_characteristic_list(
     .parse(input)
 }
 
-fn additive_keyword_conjunction(input: &str) -> OracleResult<'_, &str> {
-    alt((tag(", and "), tag(" and "))).parse(input)
-}
-
-fn additive_keyword_separator(input: &str) -> OracleResult<'_, &str> {
-    alt((additive_keyword_conjunction, tag(", "))).parse(input)
-}
-
-fn parse_bare_keyword_grant(input: &str) -> OracleResult<'_, ContinuousModification> {
-    map_parser(
-        recognize(many1_count(preceded(
-            not(additive_keyword_separator),
-            anychar,
-        ))),
-        map_opt(all_consuming(nom_primitives::parse_keyword_name), |name| {
-            map_keyword(name).map(|keyword| ContinuousModification::AddKeyword { keyword })
-        }),
-    )
-    .parse(input)
-}
-
 /// CR 613.1f + CR 613.4c: the additive keyword list and scaled P/T form
 /// one complete predicate. A non-list rider or unconsumed pump tail must
 /// leave the legacy branches in charge.
@@ -1403,14 +1382,16 @@ fn parse_keyword_led_controller_draw_pump(input: &str) -> Option<Vec<ContinuousM
     let (prefix, ((power, toughness), qty), _) = nom_primitives::scan_preceded(rest, |input| {
         preceded(tag("and "), super::anthem::parse_controller_draw_pump).parse(input)
     })?;
-    let keywords = prefix
-        .strip_suffix(", ")
-        .or_else(|| prefix.strip_suffix(' '))?;
-    let (_, mut modifications) = all_consuming(separated_list1(
-        additive_keyword_separator,
-        parse_bare_keyword_grant,
+    let (_, mut modifications) = all_consuming(terminated(
+        |input| {
+            parse_keyword_list(input, |keyword| match keyword {
+                Keyword::Unknown(_) => None,
+                keyword => Some(ContinuousModification::AddKeyword { keyword }),
+            })
+        },
+        alt((tag(", "), tag(" "))),
     ))
-    .parse(keywords)
+    .parse(prefix)
     .ok()?;
 
     push_dynamic_pt_modifications(

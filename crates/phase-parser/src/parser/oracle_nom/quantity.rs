@@ -847,32 +847,31 @@ pub(crate) fn parse_recipient_draw_history_window(input: &str) -> OracleResult<'
     let (rest, _) = many0_count(preceded(
         not(alt((
             recipient_draw_window_end,
-            value((), tag("this turn ")),
+            // The trailing space keeps connectors from matching longer words.
+            value(
+                (),
+                alt((
+                    tag("this turn "),
+                    tag("and "),
+                    tag("or "),
+                    tag("then "),
+                    tag("where "),
+                    tag("if "),
+                    tag("unless "),
+                    tag("otherwise "),
+                    tag("until "),
+                    tag("when "),
+                    tag("whenever "),
+                    tag("except "),
+                    tag("but "),
+                    tag("while "),
+                    tag("after "),
+                    tag("before "),
+                    tag("because "),
+                )),
+            ),
         ))),
-        terminated(
-            verify(alpha1, |word: &str| {
-                !matches!(
-                    word,
-                    "and"
-                        | "or"
-                        | "then"
-                        | "where"
-                        | "if"
-                        | "unless"
-                        | "otherwise"
-                        | "until"
-                        | "when"
-                        | "whenever"
-                        | "except"
-                        | "but"
-                        | "while"
-                        | "after"
-                        | "before"
-                        | "because"
-                )
-            }),
-            tag(" "),
-        ),
+        terminated(alpha1, tag(" ")),
     ))
     .parse(rest)?;
     recipient_draw_window_end(rest)
