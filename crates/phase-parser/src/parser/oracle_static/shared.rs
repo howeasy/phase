@@ -3737,7 +3737,7 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
 
     // CR 701.21: "<grant or restriction> and can't be sacrificed" (Assault Suit)
     // + CR 101.2 / CR 604.1: "<restriction> and can't be beamed up" (Marooned;
-    // beam me up rule number needs manual verification) pair a first clause with
+    // CR 702.196b) pair a first clause with
     // a terminal object prohibition under one subject. Split so the
     // prohibition clause is not dropped.
     if let Some(defs) = try_split_and_terminal_object_prohibition(&stripped) {

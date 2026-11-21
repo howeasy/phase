@@ -11893,8 +11893,7 @@ fn encode_declaration_exit(
 ///   stack has its combined mana value).
 /// - CR 702.81a: Retrace's land discard.
 /// - CR 702.133a: Jump-start's discard.
-/// - Beam me up's return of a creature you control (CR 118.8; rule number
-///   needs manual verification).
+/// - Beam me up's return of a creature you control (CR 702.196a).
 /// - A card's own compound alternative cost (`alternative_cost_residual`),
 ///   including Escape's exile clause.
 ///
@@ -14708,7 +14707,7 @@ pub(super) fn can_pay_jumpstart_additional_cost(
 /// The single constructor of beam me up's additional cost, read by both the
 /// payment residual (`cast_variant_cost_residual`) and the affordability
 /// precheck (`can_pay_beam_me_up_additional_cost`), so they cannot diverge.
-// CR 118.8 + CR 601.2h: "if you also return a creature you control to its owner's hand"; CR 101.2: FilterProp::CanBeBeamedUp honors "can't be beamed up". Beam me up rule number needs manual verification.
+// CR 702.196a + CR 601.2h: "if you also return a creature you control to its owner's hand"; CR 702.196b: FilterProp::CanBeBeamedUp honors "can't be beamed up".
 pub(super) fn beam_me_up_return_creature_cost() -> AbilityCost {
     AbilityCost::ReturnToHand {
         count: 1,

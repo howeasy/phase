@@ -27201,8 +27201,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         )
     }
 
-    /// The cast route landed (CR 601.3 + CR 118.9; the keyword's rule number
-    /// needs manual verification): each printed carrier is supported in every
+    /// The cast route landed (CR 702.196a): each printed carrier is supported in every
     /// coverage consumer.
     #[test]
     fn beam_me_up_cards_are_supported_in_every_coverage_consumer() {
@@ -29108,7 +29107,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
 
     /// CR 101.2 + CR 604.1: Marooned's "… and can't be beamed up." parses to a
     /// nullary `CantBeBeamedUp` static that `is_data_carrying_static()` counts
-    /// as supported (beam me up rule number needs manual verification).
+    /// as supported (CR 702.196b).
     /// Removing that arm reports `CantBeBeamedUp` as a coverage gap.
     #[test]
     fn cant_be_beamed_up_static_has_no_coverage_gap() {

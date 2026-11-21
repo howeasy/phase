@@ -6,7 +6,7 @@
 //! CR 118.8, paid per CR 601.2h; CR 400.3 owner's hand, CR 400.7 new object).
 //! The spell is exiled whenever it would leave the stack: on resolution, when
 //! countered (CR 701.6a) and when every target is illegal (CR 608.2b). The
-//! beam me up rule number needs manual verification. Oracle text verbatim from
+//! Beam me up is CR 702.196a/b (comprehensive rules effective 2026-11-06). Oracle text verbatim from
 //! MTGJSON / Scryfall.
 
 use std::collections::BTreeSet;

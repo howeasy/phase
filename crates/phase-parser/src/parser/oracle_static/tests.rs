@@ -3452,7 +3452,7 @@ fn is_enchanted_permanent_scope(affected: &Option<TargetFilter>) -> bool {
 /// CR 502.3 + CR 101.2 + CR 604.1: Marooned's "Enchanted permanent doesn't
 /// untap during its controller's untap step and can't be beamed up." splits
 /// into the untap restriction plus a `CantBeBeamedUp` prohibition sharing the
-/// same affected set (beam me up rule number needs manual verification). Base
+/// same affected set (CR 702.196b). Base
 /// yields one def (the prohibition was silently dropped). The typographic
 /// U+2019 apostrophe in the "can't be beamed up" tail takes the same arm.
 #[test]

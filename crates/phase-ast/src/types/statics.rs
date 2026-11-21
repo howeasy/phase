@@ -2415,7 +2415,7 @@ pub enum StaticMode {
     /// CR 101.2 + CR 604.1: prohibition — the permanents matched by
     /// `StaticDefinition::affected` can't be returned to pay a beam me up cost
     /// (Marooned: "Enchanted permanent … can't be beamed up."). The beam me up
-    /// rule number is unpublished — needs manual verification. Nullary; scope
+    /// rule is CR 702.196b. Nullary; scope
     /// rides `affected`. Enforced only by
     /// `engine::game::keywords::can_be_beamed_up`.
     CantBeBeamedUp,

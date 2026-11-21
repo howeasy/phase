@@ -181,7 +181,7 @@ pub fn stack_has_split_second(state: &GameState) -> bool {
 /// applies to it (Marooned: "Enchanted permanent … can't be beamed up."). The
 /// single reader of that mode; `FilterProp::CanBeBeamedUp` delegates here. The
 /// static's `affected` resolves from its own source, so `EnchantedBy` binds to
-/// the Aura's live host. Beam me up rule number: needs manual verification.
+/// the Aura's live host. CR 702.196b: a creature that can't be beamed up can't be returned to pay a beam me up cost.
 pub fn can_be_beamed_up(state: &GameState, object_id: ObjectId) -> bool {
     !check_static_ability(
         state,
@@ -375,7 +375,7 @@ pub fn effective_harmonize_cost(state: &GameState, object_id: ObjectId) -> Optio
 /// `Keyword::BeamMeUp`. Resolves `ManaCost::SelfManaCost` (a grant whose cost
 /// equals the card's mana cost, e.g. Scotty, Miracle Worker) via
 /// `resolve_keyword_mana_cost`, mirroring `effective_harmonize_cost`. The
-/// keyword's rule number needs manual verification.
+/// CR 702.196a.
 pub fn effective_beam_me_up_cost(state: &GameState, object_id: ObjectId) -> Option<ManaCost> {
     let keyword = effective_keyword_for_object(state, object_id, KeywordKind::BeamMeUp)?;
     match keyword {

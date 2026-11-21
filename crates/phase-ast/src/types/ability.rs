@@ -7674,7 +7674,7 @@ pub enum FilterProp {
     /// CR 101.2 + CR 611.3a: Matches objects no functioning
     /// `StaticMode::CantBeBeamedUp` applies to. Live, board-reading (reads
     /// other permanents' statics); evaluated per query, never snapshotted.
-    /// Carried by the beam me up return cost (needs manual verification).
+    /// Carried by the beam me up return cost (CR 702.196b).
     CanBeBeamedUp,
     /// CR 722.3a: Matches permanents with the prepared designation. A permanent
     /// can only gain this designation if it has a prepare spell, and only while

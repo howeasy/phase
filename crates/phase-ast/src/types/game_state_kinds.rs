@@ -377,8 +377,8 @@ pub enum CastingVariant {
     /// alternative cost, CR 118.9) by also returning a creature you control to
     /// its owner's hand (an additional cost, CR 118.8, paid per CR 601.2h).
     /// Like `Flashback`, exiled instead of going anywhere else any time it
-    /// would leave the stack (reminder "Then exile this spell"). The keyword's
-    /// rule number needs manual verification.
+    /// would leave the stack (reminder "Then exile this spell"). The keyword is
+    /// CR 702.196a.
     BeamMeUp,
     /// CR 702.102a-d: Both halves of a split card cast from hand as a fused
     /// split spell. The mana cost is the combined cost of both halves
@@ -519,7 +519,7 @@ impl CastingVariant {
             // {3} rather than the printed mana cost — an alternative cost, so only
             // one alternative casting method may apply (CR 118.9a).
             | CastingVariant::FaceDown
-            // CR 118.9 + CR 118.9a: the beam me up cost is paid rather than the mana cost, so no other alternative cost may apply (beam me up rule number needs manual verification).
+            // CR 118.9 + CR 118.9a: the beam me up cost is paid rather than the mana cost, so no other alternative cost may apply (CR 702.196a).
             | CastingVariant::BeamMeUp
             | CastingVariant::Freerunning => true,
             CastingVariant::Normal
@@ -624,7 +624,7 @@ impl CastingVariant {
                 // else any time it would leave the stack."
                 | CastingVariant::JumpStart
                 // Beam me up: reminder "Then exile this spell"; mirrors
-                // CR 702.180a — beam me up rule number needs manual verification.
+                // CR 702.196a (beam me up).
                 | CastingVariant::BeamMeUp
         )
     }
