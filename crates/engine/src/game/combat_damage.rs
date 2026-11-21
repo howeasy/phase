@@ -2900,9 +2900,7 @@ pub(crate) fn sorted_prevention_entries(
             } => (3, source.0, index, controller.0),
             // An enter-as-copy key never reaches a damage-prevention tally;
             // the arm only keeps the match exhaustive and the rank total.
-            AppliedReplacementKey::EnterAsCopyFrom { source, index, .. } => {
-                (5, source.0, index as u64, 0)
-            }
+            AppliedReplacementKey::EnterAsCopyFrom { source, index, .. } => (5, source.0, index, 0),
             // Protection aggregates last; it has no rider and no registry
             // address, so its rank only needs determinism, not order meaning.
             // The matched quality rides whole (R8-F1): same quality stays

@@ -419,7 +419,7 @@ pub(crate) fn snapshot_copied_counter_exceptions(
                     |(counter_type, count)| ContinuousModification::AddCounterOnEnter {
                         counter_type: counter_type.clone(),
                         count: crate::types::ability::QuantityExpr::Fixed {
-                            value: i32::try_from(*count).unwrap_or(i32::MAX),
+                            value: crate::game::arithmetic::u32_to_i32_saturating(*count),
                         },
                         if_type: None,
                     },

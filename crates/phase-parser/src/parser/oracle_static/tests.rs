@@ -84,6 +84,7 @@ fn dynamic_power_value(modification: &ContinuousModification) -> Option<&Quantit
         | ContinuousModification::RemoveSupertype { .. }
         | ContinuousModification::AddCounterOnEnter { .. }
         | ContinuousModification::SetStartingLoyalty { .. }
+        | ContinuousModification::AddCopiedCountersOnEnter
         | ContinuousModification::RemoveManaCost => None,
     }
 }

@@ -164,7 +164,7 @@ pub enum AppliedReplacementKey {
     /// the object the token copies.
     EnterAsCopyFrom {
         source: ObjectId,
-        index: usize,
+        index: u64,
         copied: ObjectIncarnationRef,
     },
     /// CR 702.16e + CR 615.13 (Matt F4, keyed by ability in R8-F1):
@@ -201,7 +201,7 @@ enum TaggedAppliedReplacementKey {
     },
     EnterAsCopyFrom {
         source: ObjectId,
-        index: usize,
+        index: u64,
         copied: ObjectIncarnationRef,
     },
     Protection {

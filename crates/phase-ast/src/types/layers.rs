@@ -97,6 +97,7 @@ impl ContinuousModification {
                 | ContinuousModification::RetainPrintedTriggerFromSource { .. }
                 | ContinuousModification::RetainPrintedAbilityFromSource { .. }
                 | ContinuousModification::RetainAllOtherAbilitiesFromSource
+                | ContinuousModification::AddCopiedCountersOnEnter
         )
     }
 

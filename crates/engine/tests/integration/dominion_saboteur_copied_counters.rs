@@ -1,75 +1,219 @@
-//! Dominion Saboteur: "You may have this creature enter as a copy of any
-//! artifact or creature on the battlefield, except it isn't legendary. If you
-//! do, it enters with additional counters on it equal to the same number and
-//! kinds of counters the copied permanent has on it."
+//! Dominion Saboteur's copied-counters clone rider, and the copy replacements an
+//! entering permanent acquires by becoming a copy.
 //!
-//! CR 707.2: counters are not copiable values, so the rider reproduces the
-//! copied permanent's counters explicitly (CR 122.6 entry counters), and only
-//! when the copy happens (CR 614.12a choice).
+//! Every card here is a printed card loaded through `add_real_card` from the
+//! integration card fixture, so a parser regression breaks these tests:
+//!
+//! - Dominion Saboteur {4}{U} Creature — Shapeshifter 3/3: "You may have this
+//!   creature enter as a copy of any artifact or creature on the battlefield,
+//!   except it isn't legendary. If you do, it enters with additional counters on
+//!   it equal to the same number and kinds of counters the copied permanent has
+//!   on it."
+//! - Sculpting Steel {3} Artifact: "You may have this artifact enter as a copy of
+//!   any artifact on the battlefield."
+//! - Clone {3}{U} Creature — Shapeshifter 0/0: "You may have this creature enter
+//!   as a copy of any creature on the battlefield."
+//! - Callidus Assassin {4}{U}{B} Creature — Human Shapeshifter Assassin 3/3:
+//!   "Flash\nPolymorphine — You may have this creature enter tapped as a copy of
+//!   any creature on the battlefield, except it has \"When this creature enters,
+//!   destroy up to one other target creature with the same name as this
+//!   creature.\""
+//! - Mystic Reflection {1}{U} Instant: "Choose target nonlegendary creature. The
+//!   next time one or more creatures or planeswalkers enter this turn, they enter
+//!   as copies of the chosen creature."
+//!
+//! REVERT DISCRIMINATORS: drop the copied-counters snapshot in
+//! `snapshot_copied_counter_exceptions`, admit only a direct `BecomeCopy` root in
+//! `acquired_enter_as_copy_replacement`, drop the tap the accepted offer applies,
+//! or drop either `report_unoffered_acquired_copy_replacement` call, and the
+//! tests named for those behaviours fail.
 
+use crate::support::shared_card_db as load_db;
+use engine::game::rehydrate_game_from_card_db;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
-use engine::types::card_type::Supertype;
+use engine::types::card_type::{CoreType, Supertype};
 use engine::types::counter::CounterType;
 use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
+use engine::types::mana::{ManaType, ManaUnit};
 use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 
-const DOMINION_SABOTEUR: &str = "You may have this creature enter as a copy of any artifact or creature on the battlefield, except it isn't legendary. If you do, it enters with additional counters on it equal to the same number and kinds of counters the copied permanent has on it.";
-
-/// Golden Egg {2} Artifact — Food — verbatim Oracle text.
-const GOLDEN_EGG: &str = "When this artifact enters, draw a card.\n{1}, {T}, Sacrifice this artifact: Add one mana of any color.\n{2}, {T}, Sacrifice this artifact: You gain 3 life.";
-/// Isamaru, Hound of Konda {W} Legendary Creature — Dog 2/2 — no rules text.
-const ISAMARU: &str = "Isamaru, Hound of Konda";
-
-/// Puts Golden Egg onto `owner`'s battlefield. A copy of it draws a card for
-/// P0 as it enters, so P0's library is stocked to keep that draw legal.
-fn add_golden_egg(scenario: &mut GameScenario, owner: engine::types::player::PlayerId) -> ObjectId {
-    let egg = scenario
-        .add_artifact_from_oracle(owner, "Golden Egg", GOLDEN_EGG)
-        .with_subtypes(vec!["Food"])
-        .id();
-    scenario.with_library_top(P0, &["Island", "Island"]);
-    egg
+macro_rules! db {
+    () => {
+        match load_db() {
+            Some(db) => db,
+            None => {
+                eprintln!("skipping: integration card fixture not available");
+                return;
+            }
+        }
+    };
 }
 
-fn cast_to_copy_offer(runner: &mut GameRunner, saboteur: ObjectId) {
-    let card_id = runner.state().objects[&saboteur].card_id;
+const DOMINION_SABOTEUR: &str = "Dominion Saboteur";
+const SCULPTING_STEEL: &str = "Sculpting Steel";
+const CLONE: &str = "Clone";
+const CALLIDUS_ASSASSIN: &str = "Callidus Assassin";
+const MYSTIC_REFLECTION: &str = "Mystic Reflection";
+const CACKLING_COUNTERPART: &str = "Cackling Counterpart";
+const ZOMBIFY: &str = "Zombify";
+const GOLDEN_EGG: &str = "Golden Egg";
+const GRIZZLY_BEARS: &str = "Grizzly Bears";
+const ISAMARU: &str = "Isamaru, Hound of Konda";
+
+/// The mana each printed cost needs, as the pool units paid at cast.
+const DOMINION_COST: &[ManaType] = &[
+    ManaType::Blue,
+    ManaType::Colorless,
+    ManaType::Colorless,
+    ManaType::Colorless,
+    ManaType::Colorless,
+];
+const STEEL_COST: &[ManaType] = &[ManaType::Colorless; 3];
+const CLONE_COST: &[ManaType] = &[
+    ManaType::Blue,
+    ManaType::Colorless,
+    ManaType::Colorless,
+    ManaType::Colorless,
+];
+const CALLIDUS_COST: &[ManaType] = &[
+    ManaType::Blue,
+    ManaType::Black,
+    ManaType::Colorless,
+    ManaType::Colorless,
+    ManaType::Colorless,
+    ManaType::Colorless,
+];
+const COUNTERPART_COST: &[ManaType] = &[ManaType::Blue, ManaType::Blue, ManaType::Colorless];
+const ZOMBIFY_COST: &[ManaType] = &[
+    ManaType::Black,
+    ManaType::Colorless,
+    ManaType::Colorless,
+    ManaType::Colorless,
+];
+const REFLECTION_COST: &[ManaType] = &[ManaType::Blue, ManaType::Colorless];
+const BEARS_COST: &[ManaType] = &[ManaType::Green, ManaType::Colorless];
+const ISAMARU_COST: &[ManaType] = &[ManaType::White];
+
+/// Precombat main, P0's library stocked so a copied draw trigger stays legal.
+fn new_scenario() -> GameScenario {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["Island", "Island", "Island", "Island"]);
+    scenario
+}
+
+fn build(scenario: GameScenario, db: &engine::database::CardDatabase) -> GameRunner {
+    let mut runner = scenario.build();
+    rehydrate_game_from_card_db(runner.state_mut(), db);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    runner
+}
+
+fn give(runner: &mut GameRunner, mana: &[ManaType]) {
+    let pool = &mut runner
+        .state_mut()
+        .players
+        .iter_mut()
+        .find(|player| player.id == P0)
+        .expect("P0 exists")
+        .mana_pool;
+    for unit in mana {
+        pool.add(ManaUnit::new(*unit, ObjectId(0), false, vec![]));
+    }
+}
+
+/// Pays `cost` from the pool and casts the permanent spell `card`, then runs the
+/// stack until a prompt or an empty stack.
+fn cast_permanent(runner: &mut GameRunner, card: ObjectId, cost: &[ManaType]) {
+    give(runner, cost);
+    let card_id = runner.state().objects[&card].card_id;
     runner
         .act(GameAction::CastSpell {
-            object_id: saboteur,
+            object_id: card,
             card_id,
             targets: vec![],
             payment_mode: CastPaymentMode::Auto,
         })
-        .expect("cast Dominion Saboteur");
+        .expect("cast the permanent spell");
     runner.advance_until_stack_empty();
-    let WaitingFor::ReplacementChoice { candidates, .. } = &runner.state().waiting_for else {
+}
+
+/// CR 614.12a: the entering permanent's controller is offered its optional
+/// "enter as a copy" replacement, with an explicit decline.
+fn expect_copy_offer(runner: &GameRunner, chooser: PlayerId, entrant: ObjectId) {
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = &runner.state().waiting_for
+    else {
         panic!(
-            "Dominion Saboteur must offer its optional enter-as-copy replacement, got {:?}",
+            "expected the enter-as-copy offer for {entrant:?}, got {:?}",
             runner.state().waiting_for
         );
     };
     assert_eq!(
+        *player, chooser,
+        "the entering permanent's controller chooses"
+    );
+    assert_eq!(
         candidates.len(),
         2,
-        "copy offer includes an explicit decline"
+        "the offer includes an explicit decline"
+    );
+    assert!(
+        candidates
+            .iter()
+            .all(|candidate| candidate.source_id == entrant),
+        "the offered replacement belongs to the entering permanent: {candidates:?}"
     );
 }
 
-fn accept_copy_of(runner: &mut GameRunner, donor: ObjectId) {
+fn answer(runner: &mut GameRunner, index: usize) {
     runner
-        .act(GameAction::ChooseReplacement { index: 0 })
-        .expect("accept the copy replacement");
-    let WaitingFor::CopyTargetChoice { valid_targets, .. } = &runner.state().waiting_for else {
+        .act(GameAction::ChooseReplacement { index })
+        .expect("answer the replacement offer");
+}
+
+/// The copy-source prompt: `chooser` picks for `entrant` among `legal`, and
+/// none of `illegal` is offered.
+fn expect_copy_prompt(
+    runner: &GameRunner,
+    chooser: PlayerId,
+    entrant: ObjectId,
+    legal: &[ObjectId],
+    illegal: &[ObjectId],
+) {
+    let WaitingFor::CopyTargetChoice {
+        player,
+        source_id,
+        valid_targets,
+        ..
+    } = &runner.state().waiting_for
+    else {
         panic!(
-            "accepting must prompt for the copy source, got {:?}",
+            "expected the copy-source prompt for {entrant:?}, got {:?}",
             runner.state().waiting_for
         );
     };
-    assert!(valid_targets.contains(&donor));
+    assert_eq!(*player, chooser);
+    assert_eq!(*source_id, entrant);
+    for donor in legal {
+        assert!(valid_targets.contains(donor), "{donor:?} must be offered");
+    }
+    for donor in illegal {
+        assert!(
+            !valid_targets.contains(donor),
+            "{donor:?} must not be offered"
+        );
+    }
+}
+
+fn choose_source(runner: &mut GameRunner, donor: ObjectId) {
     runner
         .act(GameAction::ChooseTarget {
             target: Some(TargetRef::Object(donor)),
@@ -77,6 +221,7 @@ fn accept_copy_of(runner: &mut GameRunner, donor: ObjectId) {
         .expect("choose the copy source");
 }
 
+/// The stack is empty and a player holds priority: nothing is left owed.
 fn assert_settled(runner: &mut GameRunner) {
     runner.advance_until_stack_empty();
     assert!(
@@ -84,25 +229,71 @@ fn assert_settled(runner: &mut GameRunner) {
         "entry did not reach priority: {:?}",
         runner.state().waiting_for
     );
-    assert!(runner.state().stack.is_empty());
+    assert!(runner.state().stack.is_empty(), "the stack must be empty");
 }
 
+/// Casts `card`, declines its own copy replacement and settles: the card is on
+/// the battlefield as itself, through the real cast path.
+fn enter_uncopied(runner: &mut GameRunner, card: ObjectId, cost: &[ManaType]) {
+    cast_permanent(runner, card, cost);
+    expect_copy_offer(runner, P0, card);
+    answer(runner, 1);
+    assert_settled(runner);
+    assert_eq!(runner.state().objects[&card].zone, Zone::Battlefield);
+}
+
+fn put_counters(runner: &mut GameRunner, object: ObjectId, counter: CounterType, count: u32) {
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&object)
+        .expect("object exists")
+        .counters
+        .insert(counter, count);
+}
+
+fn counters_of(runner: &GameRunner, object: ObjectId, counter: &CounterType) -> Option<u32> {
+    runner.state().objects[&object]
+        .counters
+        .get(counter)
+        .copied()
+}
+
+fn oracle_id_of(runner: &GameRunner, object: ObjectId) -> String {
+    runner.state().objects[&object]
+        .printed_ref
+        .as_ref()
+        .expect("a printed card has a printed ref")
+        .oracle_id
+        .clone()
+}
+
+/// Whether the run recorded unsupported behaviour for the printed card `card`.
+fn reported_unsupported(runner: &GameRunner, card: ObjectId) -> bool {
+    runner
+        .state()
+        .unimplemented_oracle_ids
+        .contains(&oracle_id_of(runner, card))
+}
+
+// ── The rider: "it enters with additional counters equal to the copied permanent's" ──
+
+/// CR 707.9b + CR 707.2 + CR 122.6: the copy is not legendary, and enters with
+/// the donor's counters, which are not copiable values.
 #[test]
 fn copying_a_legendary_creature_drops_legendary_and_mirrors_its_counters() {
-    let mut scenario = GameScenario::new();
-    scenario.at_phase(Phase::PreCombatMain);
-    let donor = scenario
-        .add_creature_from_oracle(P1, ISAMARU, 2, 2, "")
-        .as_legendary()
-        .id();
+    let db = db!();
+    let mut scenario = new_scenario();
+    let donor = scenario.add_real_card(P1, ISAMARU, Zone::Battlefield, db);
     scenario.with_counter(donor, CounterType::Plus1Plus1, 2);
-    let saboteur = scenario
-        .add_creature_to_hand_from_oracle(P0, "Dominion Saboteur", 3, 3, DOMINION_SABOTEUR)
-        .id();
-    let mut runner = scenario.build();
+    let saboteur = scenario.add_real_card(P0, DOMINION_SABOTEUR, Zone::Hand, db);
+    let mut runner = build(scenario, db);
 
-    cast_to_copy_offer(&mut runner, saboteur);
-    accept_copy_of(&mut runner, donor);
+    cast_permanent(&mut runner, saboteur, DOMINION_COST);
+    expect_copy_offer(&runner, P0, saboteur);
+    answer(&mut runner, 0);
+    expect_copy_prompt(&runner, P0, saboteur, &[donor], &[saboteur]);
+    choose_source(&mut runner, donor);
     assert_settled(&mut runner);
 
     let entered = &runner.state().objects[&saboteur];
@@ -116,285 +307,310 @@ fn copying_a_legendary_creature_drops_legendary_and_mirrors_its_counters() {
         "CR 707.9b: the copy exception removes legendary"
     );
     assert_eq!(
-        entered.counters.get(&CounterType::Plus1Plus1).copied(),
+        counters_of(&runner, saboteur, &CounterType::Plus1Plus1),
         Some(2),
         "the copy enters with the donor's two +1/+1 counters"
     );
     assert_eq!(entered.counters.len(), 1);
     assert_eq!((entered.power, entered.toughness), (Some(4), Some(4)));
-    // The donor keeps its own counters; the rider adds, it does not move.
+    // The donor keeps its counters; the rider adds, it does not move.
     assert_eq!(
-        runner.state().objects[&donor]
-            .counters
-            .get(&CounterType::Plus1Plus1)
-            .copied(),
+        counters_of(&runner, donor, &CounterType::Plus1Plus1),
         Some(2)
     );
-    // The legend rule never applies: the copy is not legendary.
+    // CR 704.5j: the legend rule never applies, the copy not being legendary.
     assert_eq!(runner.state().objects[&donor].zone, Zone::Battlefield);
 }
 
+/// CR 122.6: every kind of counter on the donor is mirrored, and the copied
+/// entry trigger observes the entry once.
 #[test]
 fn copying_an_artifact_mirrors_every_counter_kind() {
-    let mut scenario = GameScenario::new();
-    scenario.at_phase(Phase::PreCombatMain);
-    let donor = add_golden_egg(&mut scenario, P0);
+    let db = db!();
+    let mut scenario = new_scenario();
+    let donor = scenario.add_real_card(P0, GOLDEN_EGG, Zone::Battlefield, db);
     let charge = CounterType::Generic("charge".to_string());
     scenario.with_counter(donor, charge.clone(), 3);
     scenario.with_counter(donor, CounterType::Plus1Plus1, 1);
-    let saboteur = scenario
-        .add_creature_to_hand_from_oracle(P0, "Dominion Saboteur", 3, 3, DOMINION_SABOTEUR)
-        .id();
-    let mut runner = scenario.build();
+    let saboteur = scenario.add_real_card(P0, DOMINION_SABOTEUR, Zone::Hand, db);
+    let mut runner = build(scenario, db);
+    let hand_before = runner.state().players[0].hand.len();
 
-    cast_to_copy_offer(&mut runner, saboteur);
-    accept_copy_of(&mut runner, donor);
+    cast_permanent(&mut runner, saboteur, DOMINION_COST);
+    expect_copy_offer(&runner, P0, saboteur);
+    answer(&mut runner, 0);
+    expect_copy_prompt(&runner, P0, saboteur, &[donor], &[]);
+    choose_source(&mut runner, donor);
     assert_settled(&mut runner);
 
     let entered = &runner.state().objects[&saboteur];
     assert_eq!(entered.zone, Zone::Battlefield);
-    assert_eq!(entered.name, "Golden Egg");
-    assert_eq!(entered.counters.get(&charge).copied(), Some(3));
+    assert_eq!(entered.name, GOLDEN_EGG);
+    assert!(entered.card_types.core_types.contains(&CoreType::Artifact));
+    assert!(!entered.card_types.core_types.contains(&CoreType::Creature));
+    assert_eq!(counters_of(&runner, saboteur, &charge), Some(3));
     assert_eq!(
-        entered.counters.get(&CounterType::Plus1Plus1).copied(),
+        counters_of(&runner, saboteur, &CounterType::Plus1Plus1),
         Some(1)
     );
     assert_eq!(entered.counters.len(), 2);
+    // Dominion left the hand to cast (-1) and Golden Egg's copied trigger drew one (+1).
+    assert_eq!(
+        runner.state().players[0].hand.len(),
+        hand_before,
+        "the copied \"When this artifact enters, draw a card\" fires exactly once"
+    );
 }
 
+/// CR 608.2c: "If you do" — declining the copy puts none of the donor's counters
+/// on Dominion Saboteur, which enters as itself.
 #[test]
 fn declining_the_copy_enters_a_plain_creature_without_counters() {
-    let mut scenario = GameScenario::new();
-    scenario.at_phase(Phase::PreCombatMain);
-    let donor = scenario
-        .add_creature_from_oracle(P1, ISAMARU, 2, 2, "")
-        .as_legendary()
-        .id();
+    let db = db!();
+    let mut scenario = new_scenario();
+    let donor = scenario.add_real_card(P1, ISAMARU, Zone::Battlefield, db);
     scenario.with_counter(donor, CounterType::Plus1Plus1, 2);
-    let saboteur = scenario
-        .add_creature_to_hand_from_oracle(P0, "Dominion Saboteur", 3, 3, DOMINION_SABOTEUR)
-        .id();
-    let mut runner = scenario.build();
+    let saboteur = scenario.add_real_card(P0, DOMINION_SABOTEUR, Zone::Hand, db);
+    let mut runner = build(scenario, db);
 
-    cast_to_copy_offer(&mut runner, saboteur);
-    runner
-        .act(GameAction::ChooseReplacement { index: 1 })
-        .expect("decline the copy replacement");
-    assert_settled(&mut runner);
+    enter_uncopied(&mut runner, saboteur, DOMINION_COST);
 
     let entered = &runner.state().objects[&saboteur];
-    assert_eq!(entered.zone, Zone::Battlefield);
-    assert_eq!(entered.name, "Dominion Saboteur");
+    assert_eq!(entered.name, DOMINION_SABOTEUR);
     assert!(
         entered.counters.is_empty(),
         "\"If you do\": no counters without the copy, got {:?}",
         entered.counters
     );
     assert_eq!((entered.power, entered.toughness), (Some(3), Some(3)));
+    assert_eq!(
+        counters_of(&runner, donor, &CounterType::Plus1Plus1),
+        Some(2)
+    );
 }
 
-/// Zombify {3}{B} Sorcery — verbatim Oracle text.
-const ZOMBIFY: &str = "Return target creature card from your graveyard to the battlefield.";
-/// Cackling Counterpart {1}{U}{U} Instant — verbatim Oracle text.
-const CACKLING_COUNTERPART: &str = "Create a token that's a copy of target creature you control.\nFlashback {5}{U}{U} (You may cast this card from your graveyard for its flashback cost. Then exile it.)";
-
-/// CR 614.1c + CR 614.12a: the enter-as-copy replacement applies however the
-/// creature enters, not only when it is cast. Returned from the graveyard by
-/// an effect, it still copies the chosen permanent and its counters.
+/// CR 614.1c + CR 614.12a: the replacement applies however the creature enters,
+/// not only when it is cast. Returned from the graveyard by Zombify, it still
+/// copies the chosen permanent and its counters.
 #[test]
 fn returned_from_the_graveyard_it_still_copies_the_counters() {
-    let mut scenario = GameScenario::new();
-    scenario.at_phase(Phase::PreCombatMain);
-    let donor = scenario
-        .add_creature_from_oracle(P1, ISAMARU, 2, 2, "")
-        .as_legendary()
-        .id();
+    let db = db!();
+    let mut scenario = new_scenario();
+    let donor = scenario.add_real_card(P1, ISAMARU, Zone::Battlefield, db);
     scenario.with_counter(donor, CounterType::Plus1Plus1, 2);
-    let saboteur = scenario
-        .add_creature_to_graveyard(P0, "Dominion Saboteur", 3, 3)
-        .from_oracle_text(DOMINION_SABOTEUR)
-        .id();
-    let zombify = scenario
-        .add_spell_to_hand_from_oracle(P0, "Zombify", false, ZOMBIFY)
-        .id();
-    let mut runner = scenario.build();
+    let saboteur = scenario.add_real_card(P0, DOMINION_SABOTEUR, Zone::Graveyard, db);
+    let zombify = scenario.add_real_card(P0, ZOMBIFY, Zone::Hand, db);
+    let mut runner = build(scenario, db);
 
-    let outcome = runner
-        .cast(zombify)
-        .target_object(saboteur)
-        .replacement_choice(0)
-        .copy_target(donor)
-        .resolve();
-    assert_eq!(outcome.zone_of(saboteur), Zone::Battlefield);
+    give(&mut runner, ZOMBIFY_COST);
+    let _ = runner.cast(zombify).target_object(saboteur).commit();
+    runner.advance_until_stack_empty();
+    expect_copy_offer(&runner, P0, saboteur);
+    answer(&mut runner, 0);
+    expect_copy_prompt(&runner, P0, saboteur, &[donor], &[]);
+    choose_source(&mut runner, donor);
+    assert_settled(&mut runner);
 
     let entered = &runner.state().objects[&saboteur];
+    assert_eq!(entered.zone, Zone::Battlefield);
     assert_eq!(entered.name, ISAMARU);
     assert!(!entered
         .card_types
         .supertypes
         .contains(&Supertype::Legendary));
     assert_eq!(
-        entered.counters.get(&CounterType::Plus1Plus1).copied(),
+        counters_of(&runner, saboteur, &CounterType::Plus1Plus1),
         Some(2)
     );
     assert_eq!(entered.counters.len(), 1);
     assert_eq!((entered.power, entered.toughness), (Some(4), Some(4)));
 }
 
+/// The copy replacement offered to the token a Cackling Counterpart is creating:
+/// returns the token's id after asserting the offer.
+fn expect_token_copy_offer(runner: &GameRunner) -> ObjectId {
+    let WaitingFor::ReplacementChoice { candidates, .. } = &runner.state().waiting_for else {
+        panic!(
+            "the token copy offers Saboteur's replacement, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let token = candidates[0].source_id;
+    expect_copy_offer(runner, P0, token);
+    token
+}
+
 /// CR 707.2 + CR 614.1c: a token copy of an uncopied Dominion Saboteur has its
-/// enter-as-copy ability as it enters, so the token may itself enter as a copy
-/// of another permanent, with that permanent's counters.
+/// enter-as-copy ability as it enters, so the token may itself enter as a copy of
+/// another permanent, with that permanent's counters.
 #[test]
 fn a_token_copy_created_by_an_effect_copies_the_counters() {
-    let mut scenario = GameScenario::new();
-    scenario.at_phase(Phase::PreCombatMain);
-    let donor = add_golden_egg(&mut scenario, P1);
+    let db = db!();
+    let mut scenario = new_scenario();
+    let donor = scenario.add_real_card(P1, GOLDEN_EGG, Zone::Battlefield, db);
     let charge = CounterType::Generic("charge".to_string());
     scenario.with_counter(donor, charge.clone(), 3);
-    let saboteur = scenario
-        .add_creature_from_oracle(P0, "Dominion Saboteur", 3, 3, DOMINION_SABOTEUR)
-        .id();
-    let counterpart = scenario
-        .add_spell_to_hand_from_oracle(P0, "Cackling Counterpart", true, CACKLING_COUNTERPART)
-        .id();
-    let mut runner = scenario.build();
+    let saboteur = scenario.add_real_card(P0, DOMINION_SABOTEUR, Zone::Hand, db);
+    let counterpart = scenario.add_real_card(P0, CACKLING_COUNTERPART, Zone::Hand, db);
+    let mut runner = build(scenario, db);
+    enter_uncopied(&mut runner, saboteur, DOMINION_COST);
 
-    let _ = runner
-        .cast(counterpart)
-        .target_object(saboteur)
-        .replacement_choice(0)
-        .copy_target(donor)
-        .resolve();
+    give(&mut runner, COUNTERPART_COST);
+    let _ = runner.cast(counterpart).target_object(saboteur).commit();
+    runner.advance_until_stack_empty();
+    let token = expect_token_copy_offer(&runner);
+    answer(&mut runner, 0);
+    expect_copy_prompt(&runner, P0, token, &[donor], &[]);
+    choose_source(&mut runner, donor);
     assert_settled(&mut runner);
 
-    let state = runner.state();
-    let tokens: Vec<_> = state
+    let tokens: Vec<_> = runner
+        .state()
         .objects
         .values()
         .filter(|object| object.is_token && object.zone == Zone::Battlefield)
         .collect();
     assert_eq!(tokens.len(), 1, "exactly one token copy enters");
-    let token = tokens[0];
-    assert_eq!(token.name, "Golden Egg");
+    assert_eq!(tokens[0].id, token);
+    assert_eq!(tokens[0].name, GOLDEN_EGG);
     assert_eq!(
-        token.counters.get(&charge).copied(),
+        tokens[0].counters.get(&charge).copied(),
         Some(3),
         "the token enters with the copied artifact's three charge counters"
     );
-    assert_eq!(token.counters.len(), 1);
+    assert_eq!(tokens[0].counters.len(), 1);
     // The uncopied Saboteur the token copied is untouched.
-    let original = &state.objects[&saboteur];
-    assert_eq!(original.name, "Dominion Saboteur");
+    let original = &runner.state().objects[&saboteur];
+    assert_eq!(original.name, DOMINION_SABOTEUR);
     assert!(original.counters.is_empty());
+}
+
+/// CR 614.5 + CR 616.1f: a token copy of an uncopied Dominion Saboteur has
+/// Saboteur's replacement because it copies that Saboteur. Using it to copy that
+/// same Saboteur acquires no new replacement — the one it would acquire already
+/// applied — so the entry completes with the copied Saboteur's counters and
+/// nothing is reported unsupported.
+#[test]
+fn a_token_copying_the_saboteur_it_copies_is_not_offered_that_replacement_again() {
+    let db = db!();
+    let mut scenario = new_scenario();
+    // A legal copy source, or Saboteur's own offer would be a dominated choice.
+    scenario.add_real_card(P1, GRIZZLY_BEARS, Zone::Battlefield, db);
+    let saboteur = scenario.add_real_card(P0, DOMINION_SABOTEUR, Zone::Hand, db);
+    let counterpart = scenario.add_real_card(P0, CACKLING_COUNTERPART, Zone::Hand, db);
+    let mut runner = build(scenario, db);
+    enter_uncopied(&mut runner, saboteur, DOMINION_COST);
+    put_counters(&mut runner, saboteur, CounterType::Plus1Plus1, 1);
+
+    give(&mut runner, COUNTERPART_COST);
+    let _ = runner.cast(counterpart).target_object(saboteur).commit();
+    runner.advance_until_stack_empty();
+    let token = expect_token_copy_offer(&runner);
+    answer(&mut runner, 0);
+    expect_copy_prompt(&runner, P0, token, &[saboteur], &[]);
+    choose_source(&mut runner, saboteur);
+    assert_settled(&mut runner);
+
+    let tokens: Vec<_> = runner
+        .state()
+        .objects
+        .values()
+        .filter(|object| object.is_token && object.zone == Zone::Battlefield)
+        .collect();
+    assert_eq!(tokens.len(), 1, "exactly one token copy enters");
+    assert_eq!(tokens[0].name, DOMINION_SABOTEUR);
+    assert_eq!(
+        tokens[0].counters.get(&CounterType::Plus1Plus1).copied(),
+        Some(1),
+        "the copied Saboteur's counter is added by the one applied rider"
+    );
+    assert_eq!(tokens[0].counters.len(), 1);
+    assert!(
+        !reported_unsupported(&runner, saboteur),
+        "no acquired replacement was left unoffered"
+    );
 }
 
 // ── Acquired enter-as-copy replacements (CR 614.12 + CR 616.1f + CR 707.9e) ──
 
-/// Sculpting Steel {3} Artifact — verbatim Oracle text.
-const SCULPTING_STEEL: &str =
-    "You may have this artifact enter as a copy of any artifact on the battlefield.";
-
-/// Answers the copy-source prompt with `donor`, asserting it is a legal choice.
-fn choose_copy_source(runner: &mut GameRunner, donor: ObjectId) {
-    let WaitingFor::CopyTargetChoice { valid_targets, .. } = &runner.state().waiting_for else {
-        panic!(
-            "expected a copy-source prompt, got {:?}",
-            runner.state().waiting_for
-        );
-    };
-    assert!(
-        valid_targets.contains(&donor),
-        "{donor:?} must be a legal copy source"
-    );
-    runner
-        .act(GameAction::ChooseTarget {
-            target: Some(TargetRef::Object(donor)),
-        })
-        .expect("choose the copy source");
-}
-
-/// CR 614.12 + CR 616.1f: entering as a copy of an uncopied Sculpting Steel
-/// gives the entering permanent Steel's own optional "enter as a copy"
-/// replacement, which now applies to the same entry. Asserts that offer, with
-/// its explicit decline, is raised for the entrant.
-fn assert_acquired_copy_offer(runner: &GameRunner, entrant: ObjectId) {
-    let WaitingFor::ReplacementChoice { candidates, .. } = &runner.state().waiting_for else {
-        panic!(
-            "the acquired enter-as-copy replacement must be offered, got {:?}",
-            runner.state().waiting_for
-        );
-    };
-    assert_eq!(candidates.len(), 2, "the acquired offer includes a decline");
-    assert!(
-        candidates
-            .iter()
-            .all(|candidate| candidate.source_id == entrant),
-        "the acquired replacement belongs to the entering permanent: {candidates:?}"
-    );
-}
-
-struct AcquiredCopyBoard {
+/// An uncopied Sculpting Steel with two +1/+1 counters (it entered through the
+/// real cast path and declined its own copy), a Golden Egg with three charge
+/// counters, and Dominion Saboteur in hand.
+struct SteelBoard {
     runner: GameRunner,
     saboteur: ObjectId,
     steel: ObjectId,
     egg: ObjectId,
 }
 
-/// An uncopied Sculpting Steel with two +1/+1 counters, a Golden Egg (with
-/// an entry trigger) with three charge counters, and Dominion Saboteur in hand.
-fn acquired_copy_board() -> AcquiredCopyBoard {
-    let mut scenario = GameScenario::new();
-    scenario.at_phase(Phase::PreCombatMain);
-    let steel = scenario
-        .add_artifact_from_oracle(P1, "Sculpting Steel", SCULPTING_STEEL)
-        .id();
-    scenario.with_counter(steel, CounterType::Plus1Plus1, 2);
-    let egg = add_golden_egg(&mut scenario, P1);
+fn steel_board(db: &engine::database::CardDatabase) -> SteelBoard {
+    let mut scenario = new_scenario();
+    let egg = scenario.add_real_card(P1, GOLDEN_EGG, Zone::Battlefield, db);
     scenario.with_counter(egg, CounterType::Generic("charge".to_string()), 3);
-    let saboteur = scenario
-        .add_creature_to_hand_from_oracle(P0, "Dominion Saboteur", 3, 3, DOMINION_SABOTEUR)
-        .id();
-    AcquiredCopyBoard {
-        runner: scenario.build(),
+    let steel = scenario.add_real_card(P0, SCULPTING_STEEL, Zone::Hand, db);
+    let saboteur = scenario.add_real_card(P0, DOMINION_SABOTEUR, Zone::Hand, db);
+    let mut runner = build(scenario, db);
+    enter_uncopied(&mut runner, steel, STEEL_COST);
+    put_counters(&mut runner, steel, CounterType::Plus1Plus1, 2);
+    SteelBoard {
+        runner,
         saboteur,
         steel,
         egg,
     }
 }
 
+/// Dominion Saboteur copies the uncopied Steel and is offered the replacement it
+/// acquired.
+fn copy_steel_and_reach_acquired_offer(board: &mut SteelBoard) {
+    cast_permanent(&mut board.runner, board.saboteur, DOMINION_COST);
+    expect_copy_offer(&board.runner, P0, board.saboteur);
+    answer(&mut board.runner, 0);
+    expect_copy_prompt(
+        &board.runner,
+        P0,
+        board.saboteur,
+        &[board.steel, board.egg],
+        &[],
+    );
+    choose_source(&mut board.runner, board.steel);
+    // The copied Steel's own "enter as a copy" replacement, offered to the entrant.
+    expect_copy_offer(&board.runner, P0, board.saboteur);
+}
+
 /// CR 616.1c + CR 616.1f + CR 707.9e: Dominion Saboteur copies an uncopied
 /// Sculpting Steel, then applies the copy replacement it acquired from Steel to
-/// copy Golden Egg. The later copy retires the Saboteur exception's
-/// additional counters, and Steel's own replacement copies no counters.
+/// copy Golden Egg. The later copy retires the Saboteur exception's additional
+/// counters, and Steel's own replacement copies no counters.
 #[test]
 fn copying_an_uncopied_sculpting_steel_offers_its_copy_replacement_too() {
-    let AcquiredCopyBoard {
-        mut runner,
-        saboteur,
-        steel,
-        egg,
-        ..
-    } = acquired_copy_board();
-    let library_before = runner.state().players[0].library.len();
-
-    cast_to_copy_offer(&mut runner, saboteur);
-    accept_copy_of(&mut runner, steel);
-    assert_acquired_copy_offer(&runner, saboteur);
-    runner
-        .act(GameAction::ChooseReplacement { index: 0 })
-        .expect("apply the acquired copy replacement");
-    choose_copy_source(&mut runner, egg);
-    assert_settled(&mut runner);
-    assert_eq!(
-        runner.state().players[0].library.len(),
-        library_before - 1,
-        "CR 614.12a + CR 603.6a: the entry is observed once, as the final copy — \
-         Golden Egg's copied entry trigger draws exactly one card"
+    let db = db!();
+    let mut board = steel_board(db);
+    let hand_before = board.runner.state().players[0].hand.len();
+    copy_steel_and_reach_acquired_offer(&mut board);
+    answer(&mut board.runner, 0);
+    expect_copy_prompt(
+        &board.runner,
+        P0,
+        board.saboteur,
+        &[board.egg],
+        &[board.saboteur],
     );
+    choose_source(&mut board.runner, board.egg);
+    assert_settled(&mut board.runner);
 
-    let entered = &runner.state().objects[&saboteur];
+    let SteelBoard {
+        runner, saboteur, ..
+    } = &board;
+    assert_eq!(
+        runner.state().players[0].hand.len(),
+        hand_before,
+        "CR 614.12a + CR 603.6a: the entry is observed once, as the final copy — \
+         Golden Egg's copied entry trigger draws exactly one card (-1 cast, +1 draw)"
+    );
+    let entered = &runner.state().objects[saboteur];
     assert_eq!(entered.zone, Zone::Battlefield);
-    assert_eq!(entered.name, "Golden Egg", "the winning copy is Golden Egg");
+    assert_eq!(entered.name, GOLDEN_EGG, "the winning copy is Golden Egg");
     assert!(
         entered.counters.is_empty(),
         "CR 707.9e: the later copy retires Saboteur's copied counters, and \
@@ -411,26 +627,17 @@ fn copying_an_uncopied_sculpting_steel_offers_its_copy_replacement_too() {
 /// copy standing, so Saboteur's exception still adds Steel's counters.
 #[test]
 fn declining_the_acquired_copy_replacement_keeps_the_first_copy_and_its_counters() {
-    let AcquiredCopyBoard {
-        mut runner,
-        saboteur,
-        steel,
-        ..
-    } = acquired_copy_board();
+    let db = db!();
+    let mut board = steel_board(db);
+    copy_steel_and_reach_acquired_offer(&mut board);
+    answer(&mut board.runner, 1);
+    assert_settled(&mut board.runner);
 
-    cast_to_copy_offer(&mut runner, saboteur);
-    accept_copy_of(&mut runner, steel);
-    assert_acquired_copy_offer(&runner, saboteur);
-    runner
-        .act(GameAction::ChooseReplacement { index: 1 })
-        .expect("decline the acquired copy replacement");
-    assert_settled(&mut runner);
-
-    let entered = &runner.state().objects[&saboteur];
+    let entered = &board.runner.state().objects[&board.saboteur];
     assert_eq!(entered.zone, Zone::Battlefield);
-    assert_eq!(entered.name, "Sculpting Steel");
+    assert_eq!(entered.name, SCULPTING_STEEL);
     assert_eq!(
-        entered.counters.get(&CounterType::Plus1Plus1).copied(),
+        counters_of(&board.runner, board.saboteur, &CounterType::Plus1Plus1),
         Some(2),
         "the surviving first copy keeps Saboteur's copied counters"
     );
@@ -442,24 +649,22 @@ fn declining_the_acquired_copy_replacement_keeps_the_first_copy_and_its_counters
 /// chain instead of offering its replacement a second time.
 #[test]
 fn copying_the_same_steel_again_ends_the_acquired_copy_chain() {
-    let AcquiredCopyBoard {
-        mut runner,
-        saboteur,
-        steel,
-        ..
-    } = acquired_copy_board();
+    let db = db!();
+    let mut board = steel_board(db);
+    copy_steel_and_reach_acquired_offer(&mut board);
+    answer(&mut board.runner, 0);
+    expect_copy_prompt(
+        &board.runner,
+        P0,
+        board.saboteur,
+        &[board.steel],
+        &[board.saboteur],
+    );
+    choose_source(&mut board.runner, board.steel);
+    assert_settled(&mut board.runner);
 
-    cast_to_copy_offer(&mut runner, saboteur);
-    accept_copy_of(&mut runner, steel);
-    assert_acquired_copy_offer(&runner, saboteur);
-    runner
-        .act(GameAction::ChooseReplacement { index: 0 })
-        .expect("apply the acquired copy replacement");
-    choose_copy_source(&mut runner, steel);
-    assert_settled(&mut runner);
-
-    let entered = &runner.state().objects[&saboteur];
-    assert_eq!(entered.name, "Sculpting Steel");
+    let entered = &board.runner.state().objects[&board.saboteur];
+    assert_eq!(entered.name, SCULPTING_STEEL);
     assert!(
         entered.counters.is_empty(),
         "CR 707.9e: the second copy retired Saboteur's copied counters; got {:?}",
@@ -468,191 +673,65 @@ fn copying_the_same_steel_again_ends_the_acquired_copy_chain() {
 }
 
 /// CR 707.9e (Altered Ego / Clone example) for the Clone family itself: a cast
-/// Sculpting Steel that copies an uncopied Sculpting Steel may then copy
-/// another artifact with the replacement it acquired.
+/// Sculpting Steel that copies an uncopied Sculpting Steel may then copy another
+/// artifact with the replacement it acquired.
 #[test]
 fn a_sculpting_steel_copying_an_uncopied_steel_may_copy_again() {
-    let mut scenario = GameScenario::new();
-    scenario.at_phase(Phase::PreCombatMain);
-    let resident = scenario
-        .add_artifact_from_oracle(P1, "Sculpting Steel", SCULPTING_STEEL)
-        .id();
-    let egg = add_golden_egg(&mut scenario, P1);
-    let entering = scenario
-        .add_artifact_to_hand_from_oracle(P0, "Sculpting Steel", SCULPTING_STEEL)
-        .id();
-    let mut runner = scenario.build();
+    let db = db!();
+    let mut scenario = new_scenario();
+    let egg = scenario.add_real_card(P1, GOLDEN_EGG, Zone::Battlefield, db);
+    let resident = scenario.add_real_card(P0, SCULPTING_STEEL, Zone::Hand, db);
+    let entering = scenario.add_real_card(P0, SCULPTING_STEEL, Zone::Hand, db);
+    let mut runner = build(scenario, db);
+    enter_uncopied(&mut runner, resident, STEEL_COST);
 
-    cast_to_copy_offer(&mut runner, entering);
-    accept_copy_of(&mut runner, resident);
-    assert_acquired_copy_offer(&runner, entering);
-    runner
-        .act(GameAction::ChooseReplacement { index: 0 })
-        .expect("apply the acquired copy replacement");
-    choose_copy_source(&mut runner, egg);
+    cast_permanent(&mut runner, entering, STEEL_COST);
+    expect_copy_offer(&runner, P0, entering);
+    answer(&mut runner, 0);
+    expect_copy_prompt(&runner, P0, entering, &[resident, egg], &[entering]);
+    choose_source(&mut runner, resident);
+    expect_copy_offer(&runner, P0, entering);
+    answer(&mut runner, 0);
+    expect_copy_prompt(&runner, P0, entering, &[egg], &[entering]);
+    choose_source(&mut runner, egg);
     assert_settled(&mut runner);
 
     let entered = &runner.state().objects[&entering];
     assert_eq!(entered.zone, Zone::Battlefield);
-    assert_eq!(entered.name, "Golden Egg");
-}
-
-/// CR 614.12 + CR 616.1f on the token path: a token copy of an uncopied
-/// Dominion Saboteur copies an uncopied Sculpting Steel and then, through the
-/// replacement acquired from it, Golden Egg — with no counters (CR 707.9e).
-#[test]
-fn a_token_copy_also_offers_the_acquired_copy_replacement() {
-    let mut scenario = GameScenario::new();
-    scenario.at_phase(Phase::PreCombatMain);
-    let steel = scenario
-        .add_artifact_from_oracle(P1, "Sculpting Steel", SCULPTING_STEEL)
-        .id();
-    scenario.with_counter(steel, CounterType::Plus1Plus1, 2);
-    let egg = add_golden_egg(&mut scenario, P1);
-    scenario.with_counter(egg, CounterType::Generic("charge".to_string()), 3);
-    let saboteur = scenario
-        .add_creature_from_oracle(P0, "Dominion Saboteur", 3, 3, DOMINION_SABOTEUR)
-        .id();
-    let counterpart = scenario
-        .add_spell_to_hand_from_oracle(P0, "Cackling Counterpart", true, CACKLING_COUNTERPART)
-        .id();
-    let mut runner = scenario.build();
-    let library_before = runner.state().players[0].library.len();
-    let _ = runner.cast(counterpart).target_object(saboteur).commit();
-    runner.advance_until_stack_empty();
-    assert!(
-        matches!(
-            runner.state().waiting_for,
-            WaitingFor::ReplacementChoice { .. }
-        ),
-        "the token copy offers Saboteur's replacement, got {:?}",
-        runner.state().waiting_for
-    );
-    accept_copy_of(&mut runner, steel);
-    let token = {
-        let WaitingFor::ReplacementChoice { candidates, .. } = &runner.state().waiting_for else {
-            panic!(
-                "the token's acquired enter-as-copy replacement must be offered, got {:?}",
-                runner.state().waiting_for
-            );
-        };
-        candidates[0].source_id
-    };
-    assert_acquired_copy_offer(&runner, token);
-    runner
-        .act(GameAction::ChooseReplacement { index: 0 })
-        .expect("apply the acquired copy replacement");
-    choose_copy_source(&mut runner, egg);
-    assert_settled(&mut runner);
-
-    let state = runner.state();
-    let tokens: Vec<_> = state
-        .objects
-        .values()
-        .filter(|object| object.is_token && object.zone == Zone::Battlefield)
-        .collect();
-    assert_eq!(tokens.len(), 1, "exactly one token copy enters");
-    assert_eq!(tokens[0].id, token);
-    assert_eq!(tokens[0].name, "Golden Egg");
-    assert!(
-        tokens[0].counters.is_empty(),
-        "CR 707.9e: no copied counters survive the later copy; got {:?}",
-        tokens[0].counters
-    );
-    assert_eq!(
-        runner.state().players[0].library.len(),
-        library_before - 1,
-        "CR 603.6a: the token's entry is observed once, as the Golden Egg copy"
-    );
-}
-
-/// Clone {3}{U} Creature — Shapeshifter 0/0 — verbatim Oracle text.
-const CLONE: &str =
-    "You may have this creature enter as a copy of any creature on the battlefield.";
-/// Rite of Replication {2}{U}{U} Sorcery — verbatim Oracle text.
-const RITE_OF_REPLICATION: &str = "Kicker {5} (You may pay an additional {5} as you cast this spell.)\nCreate a token that's a copy of target creature. If this spell was kicked, create five of those tokens instead.";
-
-/// CR 614.5 + CR 616.1f: a token copy of an uncopied Dominion Saboteur has
-/// Saboteur's replacement because it copies that Saboteur. Using it to copy
-/// that same Saboteur acquires no new replacement — the one it would acquire
-/// is the one that already applied — so the entry completes, with the copied
-/// Saboteur's counters, and is not offered Saboteur's replacement again.
-#[test]
-fn a_token_copying_the_saboteur_it_copies_is_not_offered_that_replacement_again() {
-    let mut scenario = GameScenario::new();
-    scenario.at_phase(Phase::PreCombatMain);
-    let saboteur = scenario
-        .add_creature_from_oracle(P0, "Dominion Saboteur", 3, 3, DOMINION_SABOTEUR)
-        .id();
-    scenario.with_counter(saboteur, CounterType::Plus1Plus1, 1);
-    let counterpart = scenario
-        .add_spell_to_hand_from_oracle(P0, "Cackling Counterpart", true, CACKLING_COUNTERPART)
-        .id();
-    let mut runner = scenario.build();
-
-    let _ = runner.cast(counterpart).target_object(saboteur).commit();
-    runner.advance_until_stack_empty();
-    assert!(
-        matches!(
-            runner.state().waiting_for,
-            WaitingFor::ReplacementChoice { .. }
-        ),
-        "the token copy offers Saboteur's replacement, got {:?}",
-        runner.state().waiting_for
-    );
-    accept_copy_of(&mut runner, saboteur);
-    assert_settled(&mut runner);
-
-    let state = runner.state();
-    let tokens: Vec<_> = state
-        .objects
-        .values()
-        .filter(|object| object.is_token && object.zone == Zone::Battlefield)
-        .collect();
-    assert_eq!(tokens.len(), 1, "exactly one token copy enters");
-    assert_eq!(tokens[0].name, "Dominion Saboteur");
-    assert_eq!(
-        tokens[0].counters.get(&CounterType::Plus1Plus1).copied(),
-        Some(1),
-        "the copied Saboteur's counter is added by the one applied rider"
-    );
-    assert_eq!(tokens[0].counters.len(), 1);
+    assert_eq!(entered.name, GOLDEN_EGG);
 }
 
 /// CR 616.1f + CR 707.9e (second half): Clone copies an uncopied Dominion
-/// Saboteur and so acquires Saboteur's replacement; applying it to copy
-/// Grizzly Bears, that later copy's own exception adds the Bears' counters.
+/// Saboteur and so acquires Saboteur's replacement; applying it to copy Grizzly
+/// Bears, that later copy's own exception adds the Bears' counters.
 #[test]
 fn clone_copying_an_uncopied_saboteur_then_copies_with_the_saboteur_rider() {
-    let mut scenario = GameScenario::new();
-    scenario.at_phase(Phase::PreCombatMain);
-    let saboteur = scenario
-        .add_creature_from_oracle(P1, "Dominion Saboteur", 3, 3, DOMINION_SABOTEUR)
-        .id();
-    scenario.with_counter(saboteur, CounterType::Plus1Plus1, 1);
-    let bears = scenario
-        .add_creature_from_oracle(P1, "Grizzly Bears", 2, 2, "")
-        .id();
+    let db = db!();
+    let mut scenario = new_scenario();
+    let bears = scenario.add_real_card(P1, GRIZZLY_BEARS, Zone::Battlefield, db);
     scenario.with_counter(bears, CounterType::Plus1Plus1, 2);
-    let clone = scenario
-        .add_creature_to_hand_from_oracle(P0, "Clone", 0, 0, CLONE)
-        .id();
-    let mut runner = scenario.build();
+    let saboteur = scenario.add_real_card(P0, DOMINION_SABOTEUR, Zone::Hand, db);
+    let clone = scenario.add_real_card(P0, CLONE, Zone::Hand, db);
+    let mut runner = build(scenario, db);
+    enter_uncopied(&mut runner, saboteur, DOMINION_COST);
+    put_counters(&mut runner, saboteur, CounterType::Plus1Plus1, 1);
 
-    cast_to_copy_offer(&mut runner, clone);
-    accept_copy_of(&mut runner, saboteur);
-    assert_acquired_copy_offer(&runner, clone);
-    runner
-        .act(GameAction::ChooseReplacement { index: 0 })
-        .expect("apply the replacement Clone acquired from Saboteur");
-    choose_copy_source(&mut runner, bears);
+    cast_permanent(&mut runner, clone, CLONE_COST);
+    expect_copy_offer(&runner, P0, clone);
+    answer(&mut runner, 0);
+    expect_copy_prompt(&runner, P0, clone, &[saboteur, bears], &[clone]);
+    choose_source(&mut runner, saboteur);
+    expect_copy_offer(&runner, P0, clone);
+    answer(&mut runner, 0);
+    expect_copy_prompt(&runner, P0, clone, &[bears], &[clone]);
+    choose_source(&mut runner, bears);
     assert_settled(&mut runner);
 
     let entered = &runner.state().objects[&clone];
     assert_eq!(entered.zone, Zone::Battlefield);
-    assert_eq!(entered.name, "Grizzly Bears");
+    assert_eq!(entered.name, GRIZZLY_BEARS);
     assert_eq!(
-        entered.counters.get(&CounterType::Plus1Plus1).copied(),
+        counters_of(&runner, clone, &CounterType::Plus1Plus1),
         Some(2),
         "the later copy's own exception adds the Bears' two counters, and \
          Clone's copy of Saboteur placed none"
@@ -661,171 +740,256 @@ fn clone_copying_an_uncopied_saboteur_then_copies_with_the_saboteur_rider() {
     assert_eq!((entered.power, entered.toughness), (Some(4), Some(4)));
 }
 
-/// How a token in the Rite of Replication batch answers the offer of the
-/// replacement it acquired from Sculpting Steel.
-#[derive(Clone, Copy)]
-enum AcquiredAnswer {
-    Decline,
-    AcceptCopying(ObjectId),
-}
+// ── A composed acquired replacement: "enter tapped as a copy" (Callidus Assassin) ──
 
-/// Casts kicked Rite of Replication on Dominion Saboteur and drives every
-/// token through: accept Saboteur's own replacement, copy the uncopied
-/// Sculpting Steel, then answer the replacement acquired from Steel per
-/// `answer`. Returns how many own and acquired offers were made.
-fn drive_kicked_rite_batch(
-    runner: &mut GameRunner,
-    rite: ObjectId,
+/// A Callidus Assassin that entered through the real cast path and declined its
+/// own copy (a 3/3 with one +1/+1 counter), a lone Grizzly Bears, and Dominion
+/// Saboteur in hand.
+struct CallidusBoard {
+    runner: GameRunner,
     saboteur: ObjectId,
-    steel: ObjectId,
-    answer: AcquiredAnswer,
-) -> (usize, usize) {
-    let _ = runner
-        .cast(rite)
-        .target_object(saboteur)
-        .accept_optional()
-        .commit();
-    runner.advance_until_stack_empty();
-
-    let (mut own_offers, mut acquired_offers) = (0, 0);
-    for _ in 0..96 {
-        let waiting_for = runner.state().waiting_for.clone();
-        match waiting_for {
-            WaitingFor::ReplacementChoice { candidates, .. } => {
-                // A token still entering (liminal, shaped as Saboteur) is
-                // offered its own replacement; a token that entered as a Steel
-                // copy is offered the replacement it acquired from Steel.
-                let offerer = candidates[0].source_id;
-                let index = if runner.state().liminal_entries.contains_key(&offerer) {
-                    own_offers += 1;
-                    0
-                } else {
-                    let object = &runner.state().objects[&offerer];
-                    assert!(object.is_token, "only the tokens are offered a copy");
-                    assert_eq!(object.name, "Sculpting Steel");
-                    acquired_offers += 1;
-                    match answer {
-                        AcquiredAnswer::Decline => 1,
-                        AcquiredAnswer::AcceptCopying(_) => 0,
-                    }
-                };
-                runner
-                    .act(GameAction::ChooseReplacement { index })
-                    .expect("answer the enter-as-copy offer");
-            }
-            WaitingFor::CopyTargetChoice { source_id, .. } => {
-                let chooser_is_steel_copy = runner
-                    .state()
-                    .objects
-                    .get(&source_id)
-                    .is_some_and(|object| object.name == "Sculpting Steel");
-                let donor = match answer {
-                    AcquiredAnswer::AcceptCopying(donor) if chooser_is_steel_copy => donor,
-                    _ => steel,
-                };
-                choose_copy_source(runner, donor);
-            }
-            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
-            WaitingFor::Priority { .. } => runner.advance_until_stack_empty(),
-            other => panic!("unexpected prompt in the token batch: {other:?}"),
-        }
-    }
-    assert_settled(runner);
-    (own_offers, acquired_offers)
+    callidus: ObjectId,
+    bears: ObjectId,
 }
 
-/// An uncopied Sculpting Steel with two +1/+1 counters, Golden Egg, Dominion
-/// Saboteur, and kicked-castable Rite of Replication in hand.
-fn kicked_rite_board() -> (GameRunner, ObjectId, ObjectId, ObjectId, ObjectId) {
-    let mut scenario = GameScenario::new();
-    scenario.at_phase(Phase::PreCombatMain);
-    let steel = scenario
-        .add_artifact_from_oracle(P1, "Sculpting Steel", SCULPTING_STEEL)
-        .id();
-    scenario.with_counter(steel, CounterType::Plus1Plus1, 2);
-    let egg = add_golden_egg(&mut scenario, P1);
-    scenario.with_library_top(P0, &["Island"; 6]);
-    let saboteur = scenario
-        .add_creature_from_oracle(P0, "Dominion Saboteur", 3, 3, DOMINION_SABOTEUR)
-        .id();
-    let rite = scenario
-        .add_spell_to_hand_from_oracle(P0, "Rite of Replication", false, RITE_OF_REPLICATION)
-        .id();
-    for _ in 0..5 {
-        scenario.add_basic_land(P0, engine::types::mana::ManaColor::Blue);
-    }
-    (scenario.build(), rite, saboteur, steel, egg)
-}
-
-fn battlefield_tokens(runner: &GameRunner) -> Vec<&engine::game::game_object::GameObject> {
-    runner
-        .state()
-        .objects
-        .values()
-        .filter(|object| object.is_token && object.zone == Zone::Battlefield)
-        .collect()
-}
-
-/// CR 616.1f + CR 707.9e across a token batch: kicked Rite of Replication makes
-/// five token copies of Dominion Saboteur. Each copies an uncopied Sculpting
-/// Steel and declines the replacement it acquired, so each keeps Saboteur's
-/// copied counters, and the batch continues past every parked offer.
-#[test]
-fn a_kicked_rite_of_replication_batch_completes_through_each_declined_offer() {
-    let (mut runner, rite, saboteur, steel, _) = kicked_rite_board();
-    let (own_offers, acquired_offers) =
-        drive_kicked_rite_batch(&mut runner, rite, saboteur, steel, AcquiredAnswer::Decline);
-    assert_eq!(
-        own_offers, 5,
-        "each of the five tokens is offered Saboteur's copy"
-    );
-    assert_eq!(acquired_offers, 5, "each token is offered what it acquired");
-
-    let tokens = battlefield_tokens(&runner);
-    assert_eq!(tokens.len(), 5, "kicked: five token copies enter");
-    for token in tokens {
-        assert_eq!(token.name, "Sculpting Steel");
-        assert_eq!(
-            token.counters.get(&CounterType::Plus1Plus1).copied(),
-            Some(2),
-            "a declined acquired offer keeps Saboteur's copied counters on {:?}",
-            token.id
-        );
-        assert_eq!(token.counters.len(), 1);
-    }
-}
-
-/// CR 616.1f + CR 707.9e across a token batch, accepting: each of the five
-/// tokens copies Steel, then Golden Egg through the replacement it acquired.
-/// The later copy retires Saboteur's counters, and the batch continues past
-/// every resumed copy chain.
-#[test]
-fn a_kicked_rite_of_replication_batch_completes_through_each_accepted_offer() {
-    let (mut runner, rite, saboteur, steel, egg) = kicked_rite_board();
-    let (own_offers, acquired_offers) = drive_kicked_rite_batch(
-        &mut runner,
-        rite,
+fn callidus_board(db: &engine::database::CardDatabase) -> CallidusBoard {
+    let mut scenario = new_scenario();
+    let bears = scenario.add_real_card(P1, GRIZZLY_BEARS, Zone::Battlefield, db);
+    let callidus = scenario.add_real_card(P0, CALLIDUS_ASSASSIN, Zone::Hand, db);
+    let saboteur = scenario.add_real_card(P0, DOMINION_SABOTEUR, Zone::Hand, db);
+    let mut runner = build(scenario, db);
+    enter_uncopied(&mut runner, callidus, CALLIDUS_COST);
+    put_counters(&mut runner, callidus, CounterType::Plus1Plus1, 1);
+    CallidusBoard {
+        runner,
         saboteur,
-        steel,
-        AcquiredAnswer::AcceptCopying(egg),
-    );
-    assert_eq!(own_offers, 5);
-    assert_eq!(acquired_offers, 5);
-
-    // The five copies' entry draws are deliberately not counted here: a liminal
-    // copy-token batch observes only its first token's entry today (the same
-    // count when the tokens copy Golden Egg directly, with no acquired chain).
-    // That pre-existing batch-ETB defect is tracked separately; the single-token
-    // draw is asserted in `a_token_copy_also_offers_the_acquired_copy_replacement`.
-    let tokens = battlefield_tokens(&runner);
-    assert_eq!(tokens.len(), 5, "kicked: five token copies enter");
-    for token in &tokens {
-        assert_eq!(token.name, "Golden Egg");
-        assert!(
-            token.counters.is_empty(),
-            "CR 707.9e: no copied counters survive the later copy on {:?}: {:?}",
-            token.id,
-            token.counters
-        );
+        callidus,
+        bears,
     }
+}
+
+/// Dominion Saboteur copies the uncopied Callidus Assassin and is offered the
+/// "enter tapped as a copy" replacement it acquired.
+fn copy_callidus_and_reach_acquired_offer(board: &mut CallidusBoard) {
+    cast_permanent(&mut board.runner, board.saboteur, DOMINION_COST);
+    expect_copy_offer(&board.runner, P0, board.saboteur);
+    answer(&mut board.runner, 0);
+    expect_copy_prompt(
+        &board.runner,
+        P0,
+        board.saboteur,
+        &[board.callidus, board.bears],
+        &[board.saboteur],
+    );
+    choose_source(&mut board.runner, board.callidus);
+    expect_copy_offer(&board.runner, P0, board.saboteur);
+}
+
+/// CR 614.12 + CR 616.1c + CR 616.1f + CR 707.9e + CR 614.1c: Dominion Saboteur
+/// copies an uncopied Callidus Assassin, applies the composed "enter tapped as a
+/// copy" replacement it acquired to copy Grizzly Bears, and so enters tapped as
+/// Bears, with the granted "destroy up to one other creature with the same name"
+/// trigger, and without the first copy's counters.
+#[test]
+fn an_acquired_enter_tapped_as_a_copy_replacement_keeps_its_tap_and_its_granted_trigger() {
+    let db = db!();
+    let mut board = callidus_board(db);
+    copy_callidus_and_reach_acquired_offer(&mut board);
+    answer(&mut board.runner, 0);
+    expect_copy_prompt(
+        &board.runner,
+        P0,
+        board.saboteur,
+        &[board.bears],
+        &[board.saboteur],
+    );
+    choose_source(&mut board.runner, board.bears);
+
+    // The copy's granted entry trigger asks its controller for its one optional target.
+    let WaitingFor::TriggerTargetSelection {
+        player,
+        target_slots,
+        selection,
+        ..
+    } = board.runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the granted entry trigger must ask for its target, got {:?}",
+            board.runner.state().waiting_for
+        );
+    };
+    assert_eq!(player, P0);
+    let legal = &target_slots[selection.current_slot].legal_targets;
+    assert_eq!(
+        legal,
+        &vec![TargetRef::Object(board.bears)],
+        "only the other creature with the same name is legal"
+    );
+    board
+        .runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(board.bears)),
+        })
+        .expect("choose the trigger target");
+    assert_settled(&mut board.runner);
+
+    let state = board.runner.state();
+    let entered = &state.objects[&board.saboteur];
+    assert_eq!(entered.zone, Zone::Battlefield);
+    assert_eq!(
+        entered.name, GRIZZLY_BEARS,
+        "the winning copy is Grizzly Bears"
+    );
+    assert!(
+        entered.tapped,
+        "CR 614.1c: the acquired \"enter tapped as a copy\" replacement enters it tapped"
+    );
+    assert!(
+        entered.counters.is_empty(),
+        "CR 707.9e: the later copy retires the first copy's counters; got {:?}",
+        entered.counters
+    );
+    assert_eq!((entered.power, entered.toughness), (Some(2), Some(2)));
+    assert_eq!(
+        state.objects[&board.bears].zone,
+        Zone::Graveyard,
+        "the granted trigger destroyed the other Grizzly Bears"
+    );
+    // The uncopied Callidus the Saboteur copied is untouched.
+    let original = &state.objects[&board.callidus];
+    assert_eq!(original.name, CALLIDUS_ASSASSIN);
+    assert!(!original.tapped);
+    assert_eq!(
+        original.counters.get(&CounterType::Plus1Plus1).copied(),
+        Some(1)
+    );
+}
+
+/// CR 616.1e + CR 707.9e: declining the acquired replacement leaves the first
+/// copy standing — untapped, since the entry modifier belongs to the declined
+/// replacement — and keeps Saboteur's copied counter.
+#[test]
+fn declining_the_acquired_enter_tapped_replacement_keeps_the_callidus_copy_untapped() {
+    let db = db!();
+    let mut board = callidus_board(db);
+    copy_callidus_and_reach_acquired_offer(&mut board);
+    answer(&mut board.runner, 1);
+    assert_settled(&mut board.runner);
+
+    let state = board.runner.state();
+    let entered = &state.objects[&board.saboteur];
+    assert_eq!(entered.zone, Zone::Battlefield);
+    assert_eq!(entered.name, CALLIDUS_ASSASSIN);
+    assert!(!entered.tapped, "the declined replacement taps nothing");
+    assert_eq!(
+        entered.counters.get(&CounterType::Plus1Plus1).copied(),
+        Some(1),
+        "the surviving first copy keeps the copied counter"
+    );
+    assert_eq!((entered.power, entered.toughness), (Some(4), Some(4)));
+    assert_eq!(state.objects[&board.bears].zone, Zone::Battlefield);
+}
+
+// ── Copy routes that cannot raise the acquired replacement report it ──
+
+/// CR 614.12 + CR 616.1f: Mystic Reflection's predetermined copy source enters
+/// the next creature as a copy of an uncopied Dominion Saboteur, which acquires
+/// Saboteur's optional copy replacement. That route cannot offer it, so it is
+/// reported as unsupported behaviour for Dominion Saboteur rather than finished
+/// silently.
+#[test]
+fn a_predetermined_copy_of_an_uncopied_saboteur_reports_the_unoffered_replacement() {
+    let db = db!();
+    let mut scenario = new_scenario();
+    // A legal copy source, or Saboteur's own offer would be a dominated choice.
+    scenario.add_real_card(P1, ISAMARU, Zone::Battlefield, db);
+    let saboteur = scenario.add_real_card(P0, DOMINION_SABOTEUR, Zone::Hand, db);
+    let reflection = scenario.add_real_card(P0, MYSTIC_REFLECTION, Zone::Hand, db);
+    let bears = scenario.add_real_card(P0, GRIZZLY_BEARS, Zone::Hand, db);
+    let mut runner = build(scenario, db);
+    enter_uncopied(&mut runner, saboteur, DOMINION_COST);
+
+    give(&mut runner, REFLECTION_COST);
+    let _ = runner.cast(reflection).target_object(saboteur).commit();
+    runner.advance_until_stack_empty();
+    assert_settled(&mut runner);
+    assert!(
+        !reported_unsupported(&runner, saboteur),
+        "nothing is reported before the copy installs"
+    );
+
+    cast_permanent(&mut runner, bears, BEARS_COST);
+    assert_settled(&mut runner);
+
+    let entered = &runner.state().objects[&bears];
+    assert_eq!(entered.zone, Zone::Battlefield);
+    assert_eq!(
+        entered.name, DOMINION_SABOTEUR,
+        "the entering creature became a copy of the chosen Saboteur"
+    );
+    assert!(
+        reported_unsupported(&runner, saboteur),
+        "the copy replacement the entrant acquired was not offered, and must be reported"
+    );
+}
+
+/// Control for the report above: a predetermined copy of a creature with no copy
+/// replacement of its own reports nothing.
+#[test]
+fn a_predetermined_copy_of_a_plain_creature_reports_nothing() {
+    let db = db!();
+    let mut scenario = new_scenario();
+    let resident = scenario.add_real_card(P1, GRIZZLY_BEARS, Zone::Battlefield, db);
+    let reflection = scenario.add_real_card(P0, MYSTIC_REFLECTION, Zone::Hand, db);
+    let entering = scenario.add_real_card(P0, ISAMARU, Zone::Hand, db);
+    let mut runner = build(scenario, db);
+
+    give(&mut runner, REFLECTION_COST);
+    let _ = runner.cast(reflection).target_object(resident).commit();
+    runner.advance_until_stack_empty();
+    assert_settled(&mut runner);
+    cast_permanent(&mut runner, entering, ISAMARU_COST);
+    assert_settled(&mut runner);
+
+    let entered = &runner.state().objects[&entering];
+    assert_eq!(entered.zone, Zone::Battlefield);
+    assert_eq!(entered.name, GRIZZLY_BEARS);
+    assert!(!reported_unsupported(&runner, resident));
+    assert!(runner.state().unimplemented_oracle_ids.is_empty());
+}
+
+/// CR 614.12 + CR 616.1f on the token route: a token copy of an uncopied Dominion
+/// Saboteur enters as a copy of an uncopied Sculpting Steel and acquires Steel's
+/// copy replacement, which the liminal-token route cannot offer; it is reported
+/// as unsupported behaviour for Sculpting Steel.
+#[test]
+fn a_token_copy_of_an_uncopied_steel_reports_the_unoffered_replacement() {
+    let db = db!();
+    let mut scenario = new_scenario();
+    // A legal artifact copy source, or Steel's own offer would be a dominated choice.
+    scenario.add_real_card(P1, GOLDEN_EGG, Zone::Battlefield, db);
+    let saboteur = scenario.add_real_card(P0, DOMINION_SABOTEUR, Zone::Hand, db);
+    let steel = scenario.add_real_card(P0, SCULPTING_STEEL, Zone::Hand, db);
+    let counterpart = scenario.add_real_card(P0, CACKLING_COUNTERPART, Zone::Hand, db);
+    let mut runner = build(scenario, db);
+    enter_uncopied(&mut runner, steel, STEEL_COST);
+    enter_uncopied(&mut runner, saboteur, DOMINION_COST);
+
+    give(&mut runner, COUNTERPART_COST);
+    let _ = runner.cast(counterpart).target_object(saboteur).commit();
+    runner.advance_until_stack_empty();
+    let token = expect_token_copy_offer(&runner);
+    answer(&mut runner, 0);
+    expect_copy_prompt(&runner, P0, token, &[steel], &[token]);
+    choose_source(&mut runner, steel);
+    assert_settled(&mut runner);
+
+    let entered = &runner.state().objects[&token];
+    assert!(entered.is_token);
+    assert_eq!(entered.zone, Zone::Battlefield);
+    assert_eq!(entered.name, SCULPTING_STEEL);
+    assert!(
+        reported_unsupported(&runner, steel),
+        "the copy replacement the token acquired from Steel was not offered, and must be reported"
+    );
 }

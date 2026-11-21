@@ -3783,6 +3783,9 @@ fn complete_token_entry_after_copy(
         .map_or(0, |entry| entry.created_ids.len() + 1);
     // Captured before the settlement may rewrite the entry's copy description.
     let copy_continuation = token::liminal_copy_token_continuation(state, source_id);
+    // CR 614.5 + CR 616.1f: the enter-as-copy replacements already applied to this
+    // entry, read while the liminal entry still names the token's donor.
+    let copy_chain = enter_as_copy_chain(state, source_id);
     // CR 403.3 + CR 603.6a: the commit applies the token's enter-with-counters, which can
     // PAUSE on a CR 616.1 ordering choice between two AddCounter replacements. On that pause
     // the only stashed post-action is the entry finalization, and its `Suppress` emission mode
@@ -3885,10 +3888,12 @@ fn complete_token_entry_after_copy(
     ) {
         return Ok(state.waiting_for.clone());
     }
-    let entrant_pin = state
-        .objects
-        .get(&source_id)
-        .map(crate::types::identifiers::ObjectIncarnationRef::from_object);
+    let copy_mark = state.objects.get(&source_id).map(|entrant| {
+        effects::become_copy::CopyInstallMark::before(
+            state,
+            crate::types::identifiers::ObjectIncarnationRef::from_object(entrant),
+        )
+    });
     // CR 614.12a: the copy target was chosen before the token entered; the
     // `BecomeCopy` here overwrites the token's copiable values with the
     // chosen source's values, then layers/consumes the folded copy
@@ -3938,13 +3943,17 @@ fn complete_token_entry_after_copy(
     }
     // CR 707.9f: type-gated exceptions apply only to an installed copy,
     // not to the uncopied entrant if installation failed.
-    let copy_applied =
-        entrant_pin.is_some_and(|pin| effects::become_copy::has_installed_copy_effect(state, pin));
+    let copy_applied = copy_mark.is_some_and(|mark| mark.copy_installed(state));
     let held_exceptions: &[crate::types::ability::ContinuousModification] = if copy_applied {
         entry_counter_exceptions
     } else {
         &[]
     };
+    // CR 614.12 + CR 616.1f: this liminal-token route does not raise the copy
+    // replacement the realized copy acquired.
+    if let (true, false, Some((_, _, copied))) = (copy_applied, acquired_settled, &captured) {
+        report_unoffered_acquired_copy_replacement(state, source_id, *copied, &copy_chain);
+    }
     // CR 608.2c + CR 614.12a: the selected copy and its rider chain have
     // completed. Retire their paused dispatch before entry-counter or
     // named-choice children can hide the CopyToken owner.
@@ -4379,14 +4388,12 @@ fn apply_copy_target_choice(
     // batch's continuation (an acquired-copy chain resumed here for a token),
     // whose next token raises its own entry prompt. Only this answered copy
     // prompt, or priority, is spent; keep any other live prompt.
-    let answered_prompt_is_spent = match &state.waiting_for {
-        WaitingFor::Priority { .. } => true,
-        WaitingFor::CopyTargetChoice {
-            source_id: prompt_source,
-            ..
-        } => *prompt_source == source_id,
-        _ => false,
-    };
+    let answered_prompt_is_spent = matches!(&state.waiting_for, WaitingFor::Priority { .. })
+        || matches!(
+            &state.waiting_for,
+            WaitingFor::CopyTargetChoice { source_id: prompt_source, .. }
+                if *prompt_source == source_id
+        );
     if !answered_prompt_is_spent {
         return Ok(state.waiting_for.clone());
     }
@@ -4506,6 +4513,7 @@ fn enter_as_copy_chain(state: &GameState, entrant: ObjectId) -> HashSet<AppliedR
             )
             .is_some_and(|real_work| matches!(&*real_work.effect, Effect::BecomeCopy { .. }))
         })
+        .and_then(|position| u64::try_from(position).ok())
         .unwrap_or_default();
     HashSet::from([AppliedReplacementKey::EnterAsCopyFrom {
         source: entrant,
@@ -4608,7 +4616,10 @@ fn acquired_enter_as_copy_replacement(
                         )
                 }
                 crate::types::ability::ReplacementMode::Optional { decline: Some(_) }
-                | crate::types::ability::ReplacementMode::MayCost { .. }
+                | crate::types::ability::ReplacementMode::MayCost {
+                    cost: _,
+                    decline: _,
+                }
                 | crate::types::ability::ReplacementMode::Mandatory => false,
             };
             if !carried {
@@ -4624,6 +4635,30 @@ fn acquired_enter_as_copy_replacement(
             .is_empty();
             has_source.then_some(AcquiredCopyReplacement::Offerable(rid))
         })
+}
+
+/// CR 614.12 + CR 616.1f: an entry whose copy installed on a route that cannot
+/// raise the copy replacement the copy gave the entrant (a liminal token, or a
+/// predetermined copy source such as Mystic Reflection's) completes without it.
+/// Report that as unsupported behaviour instead of finishing silently; the
+/// ordinary entry path offers it through
+/// [`offer_acquired_enter_as_copy_replacement`].
+pub(crate) fn report_unoffered_acquired_copy_replacement(
+    state: &mut GameState,
+    entrant: ObjectId,
+    copied: crate::types::identifiers::ObjectIncarnationRef,
+    chain: &HashSet<AppliedReplacementKey>,
+) {
+    crate::game::layers::mark_layers_full(state);
+    crate::game::layers::flush_layers(state);
+    if acquired_enter_as_copy_replacement(state, entrant, copied, chain).is_some() {
+        // The unsupported ability is the copied card's, so the record names it.
+        effects::record_runtime_unimplemented(
+            state,
+            copied.object_id,
+            "acquired_enter_as_copy_replacement",
+        );
+    }
 }
 
 /// CR 616.1c + CR 616.1f: before an enter-as-copy entry completes, offer the
@@ -4657,7 +4692,7 @@ fn offer_acquired_enter_as_copy_replacement(
             // this offer cannot apply; report it instead of finishing silently.
             effects::record_runtime_unimplemented(
                 state,
-                source_id,
+                copied.object_id,
                 "acquired_enter_as_copy_replacement",
             );
             return None;
@@ -4733,7 +4768,7 @@ fn answer_acquired_copy_offer(
             state
                 .objects
                 .get(&rid.source)
-                .and_then(|object| object.replacement_definitions.get(rid.index))
+                .and_then(|object| object.replacement_definitions.get_by_rid(rid))
                 .and_then(|replacement| {
                     super::replacement::EventModifiers::first_non_modifier_ability(
                         replacement.execute.as_deref(),
@@ -4768,7 +4803,9 @@ fn answer_acquired_copy_offer(
                 applied: applied.clone(),
                 event_source: None,
                 event_target: None,
+                event_amount: None,
                 controller: pending.choice_player,
+                parked_entrants: Vec::new(),
             },
             crate::types::game_state::ResidentDrainPolicy::Replace,
         );
@@ -4804,15 +4841,15 @@ fn answer_acquired_copy_offer(
     let surviving_exceptions: Vec<crate::types::ability::ContinuousModification> =
         exception_counters
             .into_iter()
-            .map(
-                |(counter_type, count)| crate::types::ability::ContinuousModification::AddCounterOnEnter {
+            .map(|(counter_type, count)| {
+                crate::types::ability::ContinuousModification::AddCounterOnEnter {
                     counter_type,
                     count: crate::types::ability::QuantityExpr::Fixed {
-                        value: i32::try_from(count).unwrap_or(i32::MAX),
+                        value: u32_to_i32_saturating(count),
                     },
                     if_type: None,
-                },
-            )
+                }
+            })
             .collect();
     if let Some(waiting_for) = finish_copy_target_choice_entry(
         state,
@@ -4984,6 +5021,7 @@ fn finish_copy_target_choice_entry_counters(
                 .objects
                 .get(&source_id)
                 .ok_or_else(|| EngineError::InvalidAction("Missing entering copy".to_string()))?;
+            let controller = entrant.controller;
             let witness = crate::types::identifiers::ObjectIncarnationRef::from_object(entrant);
             let intrinsic = if entrant
                 .card_types

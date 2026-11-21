@@ -5197,6 +5197,21 @@ fn deliver_replaced_batch_member(
             // the object's characteristics (e.g., a manifested land becomes a creature).
             // Update the battlefield entry record to reflect the entry-time state.
             crate::game::restrictions::update_battlefield_entry_record_for_object(state, object_id);
+            // CR 614.12 + CR 616.1f: this predetermined copy source does not go
+            // through the interactive copy choice that offers the copy replacement
+            // the copy gave the entrant (Mystic Reflection naming an uncopied
+            // Dominion Saboteur or Clone); report it as unsupported behaviour. Only
+            // the delivery reports: the CR 614.12 projection runs the installer on
+            // a scratch state.
+            if let Some(copy) = enter_as_copy.as_deref() {
+                let own = ObjectIncarnationRef::from_object(&state.objects[&object_id]);
+                crate::game::engine_replacement::report_unoffered_acquired_copy_replacement(
+                    state,
+                    object_id,
+                    copy.donor.unwrap_or(own),
+                    &std::collections::HashSet::new(),
+                );
+            }
         }
         // CR 614.1c + CR 611.2a + CR 616.1: install every "and with …" entry
         // grant the applied replacements folded onto this event, in

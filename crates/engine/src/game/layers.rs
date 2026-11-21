@@ -34860,6 +34860,13 @@ mod tests {
             ),
             // CR 707.2c: parse-time marker whose apply arm is an explicit no-op.
             (ContinuousModification::CopyChosen, false, false),
+            // CR 707.2 + CR 122.6: the copied-counters rider is ordered with the
+            // copy effect it rides on and writes no `static_definitions`.
+            (
+                ContinuousModification::AddCopiedCountersOnEnter,
+                false,
+                false,
+            ),
         ];
         for (modification, expected_any, expected_copy_layer) in &copy_layer_cases {
             assert_eq!(
