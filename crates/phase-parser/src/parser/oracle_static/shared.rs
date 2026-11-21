@@ -846,6 +846,11 @@ pub(crate) enum GrantedCastKeywordKind {
     /// concretizes `Keyword::Embalm(EmbalmCost::Mana(SelfManaCost))`; this was
     /// a pure parser-recognition gap.
     Embalm,
+    /// Beam me up (TRK): Scotty, Miracle Worker ("During your main phase, each
+    /// card in your graveyard has beam me up. The beam me up cost is equal to
+    /// that spell's mana cost."). Cast route: `CastingVariant::BeamMeUp`. The
+    /// keyword is CR 702.196a.
+    BeamMeUp,
 }
 
 impl GrantedCastKeywordKind {
@@ -867,6 +872,9 @@ impl GrantedCastKeywordKind {
             GrantedCastKeywordKind::Scavenge => matches!(keyword, Keyword::Scavenge(_)),
             GrantedCastKeywordKind::Encore => matches!(keyword, Keyword::Encore(_)),
             GrantedCastKeywordKind::Embalm => matches!(keyword, Keyword::Embalm(_)),
+            GrantedCastKeywordKind::BeamMeUp => {
+                keyword.kind() == crate::types::keywords::KeywordKind::BeamMeUp
+            }
             // CR 702.143a / CR 702.94a: hand-zone cast keywords.
             GrantedCastKeywordKind::Foretell => {
                 keyword.kind() == crate::types::keywords::KeywordKind::Foretell
@@ -887,7 +895,8 @@ impl GrantedCastKeywordKind {
             | GrantedCastKeywordKind::Mayhem
             | GrantedCastKeywordKind::Scavenge
             | GrantedCastKeywordKind::Encore
-            | GrantedCastKeywordKind::Embalm => Zone::Graveyard,
+            | GrantedCastKeywordKind::Embalm
+            | GrantedCastKeywordKind::BeamMeUp => Zone::Graveyard,
             GrantedCastKeywordKind::Foretell | GrantedCastKeywordKind::Miracle => Zone::Hand,
         }
     }
@@ -1267,6 +1276,7 @@ impl<'a> ZoneConditionNode<'a> {
             | StaticCondition::Unrecognized { .. }
             | StaticCondition::DuringYourTurn
             | StaticCondition::FirstCombatPhaseOfTurn
+            | StaticCondition::CurrentPhaseIs { .. }
             | StaticCondition::DuringOpponentsTurn
             | StaticCondition::SharesColorWithMostCommonColorAmongPermanents
             | StaticCondition::SourceEnteredThisTurn
@@ -1432,7 +1442,7 @@ fn prop_zone_truth(prop: &FilterProp, zone: Zone) -> SourceZoneTruth {
         | FilterProp::Suspected
         | FilterProp::Renowned
         | FilterProp::Goaded
-        | FilterProp::CanBeBeamedUp
+        | FilterProp::CanBeBeamedUp { .. }
         | FilterProp::Prepared
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerExceedsBase

@@ -10,6 +10,7 @@ use crate::parser::oracle_nom::target::{controller_phrase_among_mixed_case, Cont
 use crate::parser::oracle_target::scope_target_spell_phrase;
 #[allow(unused_imports)]
 use crate::types::ability::AttachmentReferent;
+use crate::types::statics::BeamMeUpProhibitionScope;
 
 /// CR 509.1b / CR 702.111b: "<N> or more creatures" minimum-blocker phrase.
 /// Composed from `parse_number` + `tag(" or more creatures")`.
@@ -1737,7 +1738,12 @@ pub(crate) fn try_split_and_terminal_object_prohibition(
                     tag::<_, _, VE>("sacrificed"),
                 ),
                 // CR 101.2 + CR 604.1: Marooned (CR 702.196b).
-                value(StaticMode::CantBeBeamedUp, tag::<_, _, VE>("beamed up")),
+                value(
+                    StaticMode::CantBeBeamedUp {
+                        scope: BeamMeUpProhibitionScope::AnyCast,
+                    },
+                    tag::<_, _, VE>("beamed up"),
+                ),
             )),
         )
         .parse(i)

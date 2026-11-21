@@ -1817,19 +1817,21 @@ fn graveyard_spell_objects_available_to_cast(
         // CR 702.34 / CR 702.81 / CR 702.127 / CR 702.138 / CR 702.180:
         // Cards in graveyard with graveyard-cast keywords. Escape, Retrace,
         // Jump-start and beam me up must have enough eligible non-mana
-        // additional-cost material available.
-        if has_effective_graveyard_cast_keyword(state, player, obj_id, obj)
+        // additional-cost material available. Beam me up restricts the SPELL,
+        // not the card, so it is judged per face the player may cast
+        // (`beam_me_up_offered_from_graveyard`).
+        if (has_effective_graveyard_cast_keyword(state, player, obj_id, obj)
             && (has_harmonize_keyword(state, obj_id)
                 || has_flashback_keyword(state, obj_id)
                 || has_aftermath_keyword(state, obj_id)
                 || has_disturb_keyword(state, obj_id)
                 || retrace_has_discardable_land(state, player, obj_id)
                 || jumpstart_has_discardable_card(state, player, obj_id)
-                || beam_me_up_has_returnable_creature(state, player, obj_id)
                 || can_pay_escape_additional_cost(state, player, obj_id)
                 // CR 702.187b: Mayhem is eligible only while the card was
                 // discarded this turn.
-                || mayhem_castable_from_graveyard(state, player, obj_id))
+                || mayhem_castable_from_graveyard(state, player, obj_id)))
+            || beam_me_up_offered_from_graveyard(state, player, obj_id)
         {
             keyword_objects.push(obj_id);
         }
@@ -1998,26 +2000,97 @@ fn jumpstart_has_discardable_card(
 }
 
 /// CR 601.3: beam me up is a permission to cast the card from a graveyard,
-/// keyed on the effective (printed or granted) keyword cost. Unlike CR 702.133a,
-/// the printed reminder carries no instant/sorcery gate, so none is imposed
-/// here; a grant that restricts card types carries its own restriction
-/// (CR 702.196a).
+/// keyed on the effective (printed or granted) keyword cost. Like CR 702.34a
+/// and CR 702.133a, it applies only if the resulting spell is an instant or
+/// sorcery spell (CR 702.196a): Scotty, Miracle Worker's reminder text — which, per CR
+/// 207.2a, summarizes the beam me up rule rather than adding one — reads "Only
+/// instant and sorcery spells can be cast this way." Every printed beam me up
+/// card is a sorcery, so the gate only binds a granted beam me up (Scotty grants
+/// it to every card in your graveyard). The gate reads the face being cast
+/// (CR 712.11c): a chosen modal DFC back face is swapped in before
+/// preparation, and discovery tries each face the player may choose
+/// (`beam_me_up_offered_from_graveyard`). CR 702.196a.
 fn beam_me_up_castable_from_graveyard(state: &GameState, object_id: ObjectId) -> bool {
     state.objects.get(&object_id).is_some_and(|obj| {
         obj.zone == Zone::Graveyard
+            && obj.card_types.core_types.iter().any(|ct| {
+                matches!(
+                    ct,
+                    crate::types::card_type::CoreType::Instant
+                        | crate::types::card_type::CoreType::Sorcery
+                )
+            })
             && super::keywords::effective_beam_me_up_cost(state, object_id).is_some()
     })
 }
 
+/// CR 712.11b + CR 712.11c: beam me up casts only instant and sorcery SPELLS,
+/// and the caster of a spell//spell split card or modal DFC chooses the face
+/// cast, so the graveyard route is offered when SOME face the player may cast
+/// is beam-me-up castable — Journey to the Oracle, the sorcery back face of
+/// Jadzi, Oracle of Arcavios, though the card in the graveyard is a creature
+/// (CR 712.8a). Discovery only: once the face is chosen, preparation and the
+/// beam me up cost read the chosen face's own characteristics and mana cost
+/// (`beam_me_up_castable_from_graveyard`, `keywords::beam_me_up_instances`).
+fn beam_me_up_offered_from_graveyard(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+) -> bool {
+    some_prospective_spell_face(state, object_id, |state| {
+        beam_me_up_has_returnable_creature(state, player, object_id)
+    })
+}
+
+/// CR 709.3 + CR 712.11b + CR 712.11c: whether `admits` holds for some spell
+/// face `object_id` may be cast as from its current zone — the face it shows
+/// now, and, for a spell//spell split card or modal DFC whose face choice is
+/// offered there (`cast_spell_face_choice_offered_from_zone`), the other face
+/// simulated as chosen on a clone (`simulate_chosen_split_spell_back_face`, the
+/// swap the `ModalFaceChoice` handler performs). Each face is evaluated alone,
+/// as only the face put on the stack is evaluated to determine if it can be
+/// cast.
+fn some_prospective_spell_face(
+    state: &GameState,
+    object_id: ObjectId,
+    admits: impl Fn(&GameState) -> bool,
+) -> bool {
+    if admits(state) {
+        return true;
+    }
+    let Some(obj) = state.objects.get(&object_id) else {
+        return false;
+    };
+    if !cast_spell_face_choice_offered_from_zone(state, obj) {
+        return false;
+    }
+    let mut chosen_back = state.clone();
+    let Some(back) = chosen_back.objects.get_mut(&object_id) else {
+        return false;
+    };
+    simulate_chosen_split_spell_back_face(back);
+    admits(&chosen_back)
+}
+
 /// CR 118.3 + CR 601.2h: a beam me up cast also returns a creature you control
-/// that can be beamed up, so it is offered only while one exists.
+/// that can be beamed up, so it is offered only while one exists for some
+/// announceable beam me up cost.
 fn beam_me_up_has_returnable_creature(
     state: &GameState,
     player: PlayerId,
     object_id: ObjectId,
 ) -> bool {
     beam_me_up_castable_from_graveyard(state, object_id)
-        && casting_costs::can_pay_beam_me_up_additional_cost(state, player, object_id)
+        && super::keywords::beam_me_up_cast_options(state, object_id)
+            .into_iter()
+            .any(|option| {
+                casting_costs::can_pay_beam_me_up_additional_cost(
+                    state,
+                    player,
+                    object_id,
+                    option.granted_by,
+                )
+            })
 }
 
 /// CR 702.146: Check if an object has the Disturb keyword.
@@ -6779,6 +6852,7 @@ fn holder_bound_condition_is_modeled(condition: &StaticCondition) -> bool {
         StaticCondition::DuringYourTurn
         | StaticCondition::DuringOpponentsTurn
         | StaticCondition::FirstCombatPhaseOfTurn
+        | StaticCondition::CurrentPhaseIs { .. }
         | StaticCondition::IsPresent { .. } => true,
         StaticCondition::And { conditions } | StaticCondition::Or { conditions } => {
             conditions.iter().all(holder_bound_condition_is_modeled)
@@ -9001,7 +9075,7 @@ fn apply_casting_variant_characteristics(
         | CastingVariant::Freerunning
         | CastingVariant::Prowl
         | CastingVariant::JumpStart
-        | CastingVariant::BeamMeUp
+        | CastingVariant::BeamMeUp { .. }
         | CastingVariant::Surge => {}
         CastingVariant::Fuse => {
             if let Some(object) = state.objects.get_mut(&object_id) {
@@ -9677,8 +9751,16 @@ fn casting_candidates(
         if jumpstart_castable_from_graveyard(state, object_id) {
             candidates.push(CastingVariant::JumpStart);
         }
+        // CR 118.9 + CR 601.2b: one beam me up option per distinct cost, so a
+        // printed beam me up and Scotty's mana-cost grant are both offered.
         if beam_me_up_castable_from_graveyard(state, object_id) {
-            candidates.push(CastingVariant::BeamMeUp);
+            candidates.extend(
+                super::keywords::beam_me_up_cast_options(state, object_id)
+                    .into_iter()
+                    .map(|option| CastingVariant::BeamMeUp {
+                        granted_by: option.granted_by,
+                    }),
+            );
         }
         if super::keywords::effective_disturb_cost(state, object_id).is_some() {
             candidates.push(CastingVariant::Disturb);
@@ -10686,8 +10768,11 @@ fn prepare_spell_cast_announced(
             CastingVariant::Aftermath
         } else if graveyard_keywords_open && jumpstart_castable_from_graveyard(state, object_id) {
             CastingVariant::JumpStart
-        } else if beam_me_up_cost.is_some() {
-            CastingVariant::BeamMeUp
+        } else if beam_me_up_cost.is_some() && beam_me_up_castable_from_graveyard(state, object_id)
+        {
+            CastingVariant::BeamMeUp {
+                granted_by: super::keywords::beam_me_up_granted_by(state, object_id),
+            }
         } else if disturb_cost.is_some() {
             CastingVariant::Disturb
         } else if let Some(resolution) = graveyard_permission_route
@@ -11224,10 +11309,14 @@ fn prepare_spell_cast_announced(
     } else {
         None
     };
-    let effective_beam_me_up_cost_for_path = if casting_variant == CastingVariant::BeamMeUp {
-        beam_me_up_cost
-    } else {
-        None
+    // CR 601.2b + CR 601.2f: the cost of the beam me up instance announced,
+    // not the first one listed, so Scotty's grant on a card with a printed
+    // beam me up pays its own cost.
+    let effective_beam_me_up_cost_for_path = match casting_variant {
+        CastingVariant::BeamMeUp { granted_by } if beam_me_up_cost.is_some() => {
+            super::keywords::beam_me_up_cost_for(state, object_id, granted_by)
+        }
+        _ => None,
     };
     let mut mana_cost = if energy_cost_from_exile
         || hand_cast_free
@@ -22761,10 +22850,15 @@ fn can_cast_prepared_now_with_probe(
 
     // CR 118.3 + CR 601.2h: beam me up requires a creature you control that
     // can be beamed up, to return as its additional cost.
-    if prepared.casting_variant == CastingVariant::BeamMeUp
-        && !casting_costs::can_pay_beam_me_up_additional_cost(state, player, prepared.object_id)
-    {
-        return false;
+    if let CastingVariant::BeamMeUp { granted_by } = prepared.casting_variant {
+        if !casting_costs::can_pay_beam_me_up_additional_cost(
+            state,
+            player,
+            prepared.object_id,
+            granted_by,
+        ) {
+            return false;
+        }
     }
 
     // CR 702.187b: Mayhem requires that you discarded this card this turn.
@@ -34895,7 +34989,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::Prepared
         | FilterProp::Renowned
         | FilterProp::Goaded
-        | FilterProp::CanBeBeamedUp
+        | FilterProp::CanBeBeamedUp { .. }
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerExceedsBase
         | FilterProp::InTrackedSet { .. }

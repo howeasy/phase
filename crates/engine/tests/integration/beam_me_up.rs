@@ -12,12 +12,16 @@
 use std::collections::BTreeSet;
 
 use engine::ai_support::legal_actions;
-use engine::game::casting::current_casting_variant_choice_options;
+use engine::game::casting::{can_cast_modal_face_now, current_casting_variant_choice_options};
 use engine::game::filter::{matches_target_filter, FilterContext};
-use engine::game::game_object::AttachTarget;
-use engine::game::keywords::{can_be_beamed_up, effective_beam_me_up_cost};
+use engine::game::game_object::{AttachTarget, ObjectIncarnationRefExt};
+use engine::game::keywords::{
+    beam_me_up_granted_by, beam_me_up_instances, can_be_beamed_up, effective_beam_me_up_cost,
+    object_has_effective_keyword_kind, BeamMeUpInstance,
+};
 use engine::game::layers::evaluate_layers;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::ability::{
     DigRestOrder, Effect, FilterProp, TargetFilter, TargetRef, TypedFilter,
 };
@@ -28,15 +32,23 @@ use engine::types::game_state::{
     CastPaymentMode, CastingVariant, CastingVariantChoiceOption, ConvokeMode, PayCostKind,
     StackEntryKind, WaitingFor,
 };
-use engine::types::identifiers::ObjectId;
-use engine::types::keywords::Keyword;
+use engine::types::identifiers::{ObjectId, ObjectIncarnationRef};
+use engine::types::keywords::{Keyword, KeywordKind};
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
-use engine::types::statics::StaticMode;
+use engine::types::statics::{BeamMeUpProhibitionScope, StaticMode};
 use engine::types::zones::Zone;
 
+use engine::database::CardDatabase;
+
+use crate::support::shared_card_db;
+
 const MAROONED: &str = "Enchant artifact or creature\nWhen this Aura enters, you may pay {3}. If you do, tap enchanted permanent.\nEnchanted permanent doesn't untap during its controller's untap step and can't be beamed up.";
+/// Marooned's blanket prohibition (every beam me up cast).
+const MAROONED_PROHIBITION: StaticMode = StaticMode::CantBeBeamedUp {
+    scope: BeamMeUpProhibitionScope::AnyCast,
+};
 const MALFUNCTION: &str = "Enchant artifact or creature\nWhen this Aura enters, tap enchanted permanent.\nEnchanted permanent doesn't untap during its controller's untap step.";
 
 /// Stage an Aura on the battlefield with its Oracle text run through the
@@ -91,7 +103,9 @@ fn detach(runner: &mut GameRunner, attachment: ObjectId, host: ObjectId) {
 
 /// The beam me up eligibility probe: "creature … that can be beamed up".
 fn beamable_creature() -> TargetFilter {
-    TargetFilter::Typed(TypedFilter::creature().properties(vec![FilterProp::CanBeBeamedUp]))
+    TargetFilter::Typed(
+        TypedFilter::creature().properties(vec![FilterProp::CanBeBeamedUp { granted_by: None }]),
+    )
 }
 
 fn probe_admits(runner: &GameRunner, source: ObjectId, id: ObjectId) -> bool {
@@ -146,18 +160,18 @@ fn marooned_host_cannot_be_beamed_up_but_another_creature_can() {
         aura,
     } = board(P1, "Marooned", MAROONED);
     assert!(
-        has_static(&runner, aura, &StaticMode::CantBeBeamedUp),
+        has_static(&runner, aura, &MAROONED_PROHIBITION),
         "REACH: Marooned must carry the parsed CantBeBeamedUp static"
     );
 
     // Reach control: unattached Marooned names no host.
-    assert!(can_be_beamed_up(runner.state(), a));
+    assert!(can_be_beamed_up(runner.state(), a, None));
     assert!(probe_admits(&runner, a, a));
 
     attach(&mut runner, aura, a);
 
     assert!(
-        !can_be_beamed_up(runner.state(), a),
+        !can_be_beamed_up(runner.state(), a, None),
         "Marooned's host can't be beamed up"
     );
     assert!(
@@ -165,7 +179,7 @@ fn marooned_host_cannot_be_beamed_up_but_another_creature_can() {
         "FilterProp::CanBeBeamedUp must reject Marooned's host"
     );
     // Paired positive: the evaluator runs and answers true for another creature.
-    assert!(can_be_beamed_up(runner.state(), b));
+    assert!(can_be_beamed_up(runner.state(), b, None));
     assert!(probe_admits(&runner, a, b));
 }
 
@@ -184,13 +198,13 @@ fn malfunction_host_can_still_be_beamed_up() {
         has_static(&runner, aura, &StaticMode::CantUntap),
         "REACH: Malfunction must carry its parsed CantUntap static"
     );
-    assert!(!has_static(&runner, aura, &StaticMode::CantBeBeamedUp));
+    assert!(!has_static(&runner, aura, &MAROONED_PROHIBITION));
 
     attach(&mut runner, aura, a);
 
-    assert!(can_be_beamed_up(runner.state(), a));
+    assert!(can_be_beamed_up(runner.state(), a, None));
     assert!(probe_admits(&runner, a, a));
-    assert!(can_be_beamed_up(runner.state(), b));
+    assert!(can_be_beamed_up(runner.state(), b, None));
 }
 
 /// P1-R7a (CR 611.3a): the binding is live and source-relative. Moving Marooned
@@ -204,19 +218,19 @@ fn moving_marooned_moves_the_prohibition() {
         aura,
     } = board(P1, "Marooned", MAROONED);
     attach(&mut runner, aura, a);
-    assert!(!can_be_beamed_up(runner.state(), a));
-    assert!(can_be_beamed_up(runner.state(), b));
+    assert!(!can_be_beamed_up(runner.state(), a, None));
+    assert!(can_be_beamed_up(runner.state(), b, None));
 
     detach(&mut runner, aura, a);
     attach(&mut runner, aura, b);
 
     assert!(
-        can_be_beamed_up(runner.state(), a),
+        can_be_beamed_up(runner.state(), a, None),
         "A is no longer enchanted by Marooned"
     );
     assert!(probe_admits(&runner, a, a));
     assert!(
-        !can_be_beamed_up(runner.state(), b),
+        !can_be_beamed_up(runner.state(), b, None),
         "Marooned's new host can't be beamed up"
     );
     assert!(!probe_admits(&runner, a, b));
@@ -234,9 +248,9 @@ fn own_marooned_still_blocks_its_host() {
     } = board(P0, "Marooned", MAROONED);
     attach(&mut runner, aura, a);
 
-    assert!(!can_be_beamed_up(runner.state(), a));
+    assert!(!can_be_beamed_up(runner.state(), a, None));
     assert!(!probe_admits(&runner, a, a));
-    assert!(can_be_beamed_up(runner.state(), b));
+    assert!(can_be_beamed_up(runner.state(), b, None));
 }
 
 const OPEN_COMMUNICATIONS: &str = "Draw a card.\nBeam me up {2}{U} (You may cast this card from your graveyard for {2}{U} if you also return a creature you control to its owner's hand. Then exile this spell.)";
@@ -384,6 +398,12 @@ fn cast_with(runner: &mut GameRunner, card: ObjectId, intent: CastIntent<'_>) ->
             payment_mode: CastPaymentMode::Auto,
         })
         .unwrap_or_else(|err| panic!("cast {card:?}: {err:?}"));
+    drive_cast(runner, card, intent)
+}
+
+/// Answer every cast-time prompt of the cast of `card` already begun, through
+/// `apply()`, until the spell is on the stack (CR 601.2b-i).
+fn drive_cast(runner: &mut GameRunner, card: ObjectId, intent: CastIntent<'_>) -> CastRecord {
     let mut record = CastRecord::default();
     let mut remaining_targets: Vec<TargetRef> = intent.targets.to_vec();
     let mut targeted = false;
@@ -1288,7 +1308,7 @@ fn kess_offers_printed_and_beam_me_up_casts_of_a_graveyard_sorcery() {
     assert_eq!(options.len(), 2, "two methods: {options:?}");
     let beam: Vec<_> = options
         .iter()
-        .filter(|o| o.variant == CastingVariant::BeamMeUp)
+        .filter(|o| matches!(o.variant, CastingVariant::BeamMeUp { granted_by: None }))
         .collect();
     assert_eq!(beam.len(), 1, "one beam me up option");
     assert_eq!(beam[0].mana_cost, cost(3, &[ManaCostShard::Blue]));
@@ -1336,7 +1356,7 @@ fn kess_offers_printed_and_beam_me_up_casts_of_a_graveyard_sorcery() {
             targets: &targets,
             returned: Some(bear),
             distribution: None,
-            variant: Some(|v| *v == CastingVariant::BeamMeUp),
+            variant: Some(|v| matches!(v, CastingVariant::BeamMeUp { granted_by: None })),
         },
     );
     assert_eq!(
@@ -1456,7 +1476,7 @@ fn marooned_host_is_not_a_beam_me_up_choice() {
     evaluate_layers(runner.state_mut());
     attach(&mut runner, aura, a);
     assert!(
-        !can_be_beamed_up(runner.state(), a),
+        !can_be_beamed_up(runner.state(), a, None),
         "REACH: A is Marooned's host"
     );
     cast_with(
@@ -2166,3 +2186,950 @@ fn beam_me_up_sparing_sacrificial_mana_offers_the_treasure_for_the_shortfall() {
     );
     assert_eq!(zone(&runner, treasure), Zone::Battlefield);
 }
+
+// ---------------------------------------------------------------------------
+// Scotty, Miracle Worker: a granted beam me up (CR 613.1f grant of a keyword to
+// graveyard cards, CR 113.6b), gated to your main phase (CR 505.1 + CR 109.5),
+// at the spell's own mana cost (CR 118.9), only for instants and sorceries, and
+// never returning Scotty itself ("Scotty can't be beamed up to cast a spell this
+// way"; CR 101.2). Beam me up is CR 702.196a/b.
+// ---------------------------------------------------------------------------
+
+const SCOTTY: &str = "During your main phase, each card in your graveyard has beam me up. The beam me up cost is equal to that spell's mana cost. Scotty can't be beamed up to cast a spell this way. (Only instant and sorcery spells can be cast this way. You may cast a card from your graveyard for its beam me up cost if you also return another creature you control to its owner's hand. Then exile that spell.)";
+const DIVINATION: &str = "Draw two cards.";
+const QUICK_STUDY: &str = "Draw two cards.";
+
+struct ScottyBoard {
+    runner: GameRunner,
+    scotty: ObjectId,
+    bears: Option<ObjectId>,
+    sorcery: ObjectId,
+    instant: ObjectId,
+    creature_card: ObjectId,
+}
+
+/// P0 controls Scotty (full Oracle text through the production parser) and,
+/// when `with_bears`, Grizzly Bears. P0's graveyard holds Divination ({2}{U}
+/// sorcery), Quick Study ({2}{U} instant) and a Grizzly Bears creature card
+/// ({1}{G}) — none with a printed beam me up. P0 has `blue` blue mana and two
+/// green.
+fn scotty_board(phase: Phase, with_bears: bool, blue: usize) -> ScottyBoard {
+    let mut sc = GameScenario::new();
+    sc.at_phase(phase);
+    let scotty = sc
+        .add_creature_from_oracle(P0, "Scotty, Miracle Worker", 2, 3, SCOTTY)
+        .as_legendary()
+        .with_mana_cost(cost(1, &[ManaCostShard::Blue, ManaCostShard::Blue]))
+        .id();
+    let bears = with_bears.then(|| sc.add_creature(P0, "Grizzly Bears", 2, 2).id());
+    let sorcery = sorcery_in_graveyard(
+        &mut sc,
+        P0,
+        "Divination",
+        cost(2, &[ManaCostShard::Blue]),
+        DIVINATION,
+    );
+    let instant = sc
+        .add_spell_to_graveyard(P0, "Quick Study", true)
+        .with_mana_cost(cost(2, &[ManaCostShard::Blue]))
+        .from_oracle_text(QUICK_STUDY)
+        .id();
+    let creature_card = sc
+        .add_creature_to_graveyard(P0, "Grizzly Bears", 2, 2)
+        .with_mana_cost(cost(1, &[ManaCostShard::Green]))
+        .id();
+    sc.add_card_to_library_top(P0, "Library Card A");
+    sc.add_card_to_library_top(P0, "Library Card B");
+    let mut pool = mana(ManaType::Blue, blue);
+    pool.extend(mana(ManaType::Green, 2));
+    sc.with_mana_pool(P0, pool);
+    let mut runner = sc.build();
+    runner.state_mut().layers_dirty.mark_full();
+    evaluate_layers(runner.state_mut());
+    ScottyBoard {
+        runner,
+        scotty,
+        bears,
+        sorcery,
+        instant,
+        creature_card,
+    }
+}
+
+/// S1 (CR 118.9 + CR 601.2h + CR 400.3): during your main phase a graveyard
+/// sorcery is cast for its own mana cost by returning another creature; Scotty
+/// is not a return choice, and the spell is exiled after it resolves.
+#[test]
+fn scotty_casts_a_graveyard_sorcery_for_its_mana_cost_returning_another_creature() {
+    let ScottyBoard {
+        mut runner,
+        scotty,
+        bears,
+        sorcery,
+        ..
+    } = scotty_board(Phase::PreCombatMain, true, 3);
+    let bears = bears.unwrap();
+    let scotty_ref = ObjectIncarnationRef::of(scotty, runner.state().objects[&scotty].incarnation);
+    assert_eq!(
+        effective_beam_me_up_cost(runner.state(), sorcery),
+        Some(cost(2, &[ManaCostShard::Blue])),
+        "the beam me up cost is the spell's own mana cost"
+    );
+    assert_eq!(
+        beam_me_up_granted_by(runner.state(), sorcery),
+        Some(scotty_ref),
+        "the grant is Scotty's"
+    );
+    assert!(offers_cast_of(&runner, sorcery), "Divination is offered");
+
+    let record = cast_with(&mut runner, sorcery, CastIntent::returning(bears));
+    assert_eq!(
+        record.return_choices,
+        Some(vec![bears]),
+        "Scotty can't be beamed up to cast a spell this way"
+    );
+    assert_eq!(zone(&runner, bears), Zone::Hand, "Bears returned");
+    assert_eq!(zone(&runner, scotty), Zone::Battlefield, "Scotty stays");
+    assert_eq!(
+        pool_total(&runner, P0),
+        2,
+        "exactly {{2}}{{U}} paid: three blue gone, two green left"
+    );
+
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert_eq!(hand(&runner, P0).len(), 3, "Bears plus two drawn cards");
+    assert_eq!(zone(&runner, sorcery), Zone::Exile, "then exile that spell");
+}
+
+/// S2 (CR 505.1 + CR 109.5): the grant applies only during your main phase —
+/// both main phases offer the graveyard instant; your end step and an
+/// opponent's main phase do not, and the card then has no beam me up at all.
+#[test]
+fn scotty_grant_applies_only_during_your_main_phase() {
+    for phase in [Phase::PreCombatMain, Phase::PostCombatMain] {
+        let board = scotty_board(phase, true, 3);
+        assert!(
+            offers_cast_of(&board.runner, board.instant),
+            "{phase:?}: Quick Study is offered"
+        );
+    }
+
+    let board = scotty_board(Phase::End, true, 3);
+    assert!(
+        effective_beam_me_up_cost(board.runner.state(), board.instant).is_none(),
+        "no beam me up outside your main phase"
+    );
+    assert!(
+        !offers_cast_of(&board.runner, board.instant),
+        "your end step: not offered"
+    );
+
+    // An opponent's precombat main phase, P0 holding priority.
+    let mut board = scotty_board(Phase::PreCombatMain, true, 3);
+    let state = board.runner.state_mut();
+    state.active_player = P1;
+    state.priority_player = P0;
+    state.waiting_for = WaitingFor::Priority { player: P0 };
+    state.layers_dirty.mark_full();
+    evaluate_layers(state);
+    assert!(
+        effective_beam_me_up_cost(board.runner.state(), board.instant).is_none(),
+        "an opponent's main phase is not your main phase"
+    );
+    assert!(
+        !offers_cast_of(&board.runner, board.instant),
+        "an opponent's main phase: not offered"
+    );
+}
+
+/// S3 (CR 207.2a reminder: "Only instant and sorcery spells can be cast this
+/// way."): every card in your graveyard has beam me up, but a creature card
+/// can't be cast with it.
+#[test]
+fn scotty_grant_casts_only_instants_and_sorceries() {
+    let board = scotty_board(Phase::PreCombatMain, true, 3);
+    assert_eq!(
+        effective_beam_me_up_cost(board.runner.state(), board.creature_card),
+        Some(cost(1, &[ManaCostShard::Green])),
+        "REACH: the creature card has beam me up too"
+    );
+    assert!(
+        !offers_cast_of(&board.runner, board.creature_card),
+        "a creature card is not cast with beam me up"
+    );
+    assert!(
+        offers_cast_of(&board.runner, board.sorcery),
+        "paired positive: the sorcery is"
+    );
+}
+
+/// S4 (CR 118.3 + CR 101.2): with Scotty as your only creature the cost can't
+/// be paid — Scotty is never the returned creature — so nothing is offered;
+/// without the spell's mana cost it is unpayable too.
+#[test]
+fn scotty_alone_or_short_mana_offers_nothing() {
+    let board = scotty_board(Phase::PreCombatMain, false, 3);
+    assert!(
+        !can_be_beamed_up(
+            board.runner.state(),
+            board.scotty,
+            beam_me_up_granted_by(board.runner.state(), board.sorcery)
+        ),
+        "Scotty can't be beamed up through its own grant"
+    );
+    assert!(
+        !offers_cast_of(&board.runner, board.sorcery),
+        "no other creature"
+    );
+    assert!(
+        !offers_cast_of(&board.runner, board.instant),
+        "no other creature"
+    );
+
+    // Two green and no blue can't pay {2}{U}.
+    let board = scotty_board(Phase::PreCombatMain, true, 0);
+    assert!(
+        !offers_cast_of(&board.runner, board.sorcery),
+        "short of {{2}}{{U}}"
+    );
+}
+
+/// S5 (CR 101.2 + CR 400.7): Scotty's prohibition is scoped to its own grant.
+/// A printed beam me up or another object's grant may return Scotty, and a
+/// stale incarnation of the granter binds nothing.
+#[test]
+fn scotty_prohibition_binds_only_casts_through_scottys_grant() {
+    let board = scotty_board(Phase::PreCombatMain, true, 3);
+    let state = board.runner.state();
+    let scotty_ref =
+        ObjectIncarnationRef::of(board.scotty, state.objects[&board.scotty].incarnation);
+    assert!(!can_be_beamed_up(state, board.scotty, Some(scotty_ref)));
+    assert!(
+        can_be_beamed_up(state, board.scotty, None),
+        "a printed beam me up may return Scotty"
+    );
+    assert!(
+        can_be_beamed_up(state, board.bears.unwrap(), Some(scotty_ref)),
+        "another creature may be returned through Scotty's grant"
+    );
+    let stale = ObjectIncarnationRef::of(board.scotty, scotty_ref.incarnation + 1);
+    assert!(
+        can_be_beamed_up(state, board.scotty, Some(stale)),
+        "a different incarnation is not the granter"
+    );
+}
+
+/// S6 (CR 101.2): Marooned's blanket prohibition composes with Scotty's
+/// "this way" one: with Marooned on Bears, Scotty excluded and no third
+/// creature, nothing is offered; adding Savannah Lions makes it the only
+/// return choice.
+#[test]
+fn scotty_and_marooned_prohibitions_compose() {
+    fn stage(with_lions: bool) -> (GameRunner, ObjectId, Option<ObjectId>) {
+        let mut sc = GameScenario::new();
+        sc.at_phase(Phase::PreCombatMain);
+        sc.add_creature_from_oracle(P0, "Scotty, Miracle Worker", 2, 3, SCOTTY)
+            .as_legendary();
+        let bears = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
+        let lions = with_lions.then(|| sc.add_creature(P0, "Savannah Lions", 2, 1).id());
+        let aura = aura_on_battlefield(&mut sc, P1, "Marooned", MAROONED);
+        let sorcery = sorcery_in_graveyard(
+            &mut sc,
+            P0,
+            "Divination",
+            cost(2, &[ManaCostShard::Blue]),
+            DIVINATION,
+        );
+        sc.add_card_to_library_top(P0, "Library Card A");
+        sc.add_card_to_library_top(P0, "Library Card B");
+        sc.with_mana_pool(P0, mana(ManaType::Blue, 3));
+        let mut runner = sc.build();
+        runner.state_mut().layers_dirty.mark_full();
+        evaluate_layers(runner.state_mut());
+        attach(&mut runner, aura, bears);
+        (runner, sorcery, lions)
+    }
+
+    let (runner, sorcery, _) = stage(false);
+    assert!(
+        !offers_cast_of(&runner, sorcery),
+        "Marooned's host and Scotty are both excluded"
+    );
+
+    let (mut runner, sorcery, lions) = stage(true);
+    let lions = lions.unwrap();
+    let record = cast_with(&mut runner, sorcery, CastIntent::returning(lions));
+    assert_eq!(record.return_choices, Some(vec![lions]));
+}
+
+/// Remove `id` from the battlefield to its owner's graveyard the way a
+/// destroy effect would (CR 400.7: it becomes a new object), then recompute
+/// layers so the off-zone grant is re-derived.
+fn send_to_graveyard(runner: &mut GameRunner, id: ObjectId) {
+    let mut events = Vec::new();
+    engine::game::zones::move_to_zone(runner.state_mut(), id, Zone::Graveyard, &mut events);
+    runner.state_mut().layers_dirty.mark_full();
+    evaluate_layers(runner.state_mut());
+}
+
+/// S7 (CR 400.7 + CR 601.2a-b + CR 608.2n): the grant is latched at
+/// announcement. Scotty leaving the battlefield after Divination is announced
+/// via its grant but before the return is paid does not undo the cast: the
+/// return is still paid with a creature you control, the spell resolves, and
+/// then "exile that spell" applies. The latched incarnation is
+/// stale, so it binds nothing, and a new Scotty incarnation is not the granter.
+#[test]
+fn scotty_leaving_before_the_return_is_paid_leaves_the_cast_intact() {
+    let ScottyBoard {
+        mut runner,
+        scotty,
+        bears,
+        sorcery,
+        ..
+    } = scotty_board(Phase::PreCombatMain, true, 3);
+    let bears = bears.unwrap();
+    let scotty_ref = ObjectIncarnationRef::of(scotty, runner.state().objects[&scotty].incarnation);
+    let card_id = runner.state().objects[&sorcery].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: sorcery,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("announce the granted beam me up");
+    // Drive to the return prompt (CR 601.2h), then Scotty dies before answering.
+    for _ in 0..8 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::PayCost {
+                kind: PayCostKind::ReturnToHand,
+                ..
+            } => break,
+            WaitingFor::ManaPayment { .. } => {
+                runner.act(GameAction::PassPriority).expect("pay mana");
+            }
+            other => panic!("unexpected prompt before the return: {other:?}"),
+        }
+    }
+    let WaitingFor::PayCost {
+        kind: PayCostKind::ReturnToHand,
+        choices,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "never reached the return prompt: {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(choices, vec![bears], "Scotty is never a return choice");
+    // Deliberate shortcut: the legal mid-cast exit is a mana ability that
+    // sacrifices Scotty (CR 601.2g), which comes before the return prompt is
+    // answered (CR 601.2h). Moving Scotty directly while the prompt is open is
+    // the latest point the granter can leave, so it stresses the latch harder
+    // than any legal route; it stands for that route, not a game action.
+    send_to_graveyard(&mut runner, scotty);
+    assert!(
+        !scotty_ref.is_current(runner.state()),
+        "the latched granter incarnation is stale"
+    );
+
+    select(&mut runner, vec![bears]);
+    for _ in 0..4 {
+        if matches!(runner.state().waiting_for, WaitingFor::ManaPayment { .. }) {
+            runner.act(GameAction::PassPriority).expect("pay mana");
+        }
+    }
+    assert_eq!(zone(&runner, bears), Zone::Hand, "Bears returned");
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert_eq!(hand(&runner, P0).len(), 3, "Bears plus two drawn cards");
+    assert_eq!(zone(&runner, sorcery), Zone::Exile, "then exile that spell");
+
+    // With Scotty gone, no other card in the graveyard keeps a beam me up.
+    let other = runner
+        .state()
+        .objects
+        .values()
+        .find(|o| o.zone == Zone::Graveyard && o.name == "Quick Study")
+        .map(|o| o.id)
+        .expect("Quick Study still in the graveyard");
+    assert!(
+        effective_beam_me_up_cost(runner.state(), other).is_none(),
+        "the grant ended with its source"
+    );
+}
+
+/// S8 (CR 400.7 + CR 608.2n): Scotty leaving after the cast is complete (the
+/// spell is on the stack, return paid) does not stop the spell resolving, and
+/// it is still exiled afterward.
+#[test]
+fn scotty_leaving_with_the_spell_on_the_stack_still_exiles_it() {
+    let ScottyBoard {
+        mut runner,
+        scotty,
+        bears,
+        sorcery,
+        ..
+    } = scotty_board(Phase::PreCombatMain, true, 3);
+    cast_with(&mut runner, sorcery, CastIntent::returning(bears.unwrap()));
+    send_to_graveyard(&mut runner, scotty);
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert_eq!(hand(&runner, P0).len(), 3, "Bears plus two drawn cards");
+    assert_eq!(zone(&runner, sorcery), Zone::Exile, "then exile that spell");
+}
+
+/// S9 (CR 613.1f + CR 113.2c + CR 601.2b): two Scottys. Each grants its own
+/// beam me up instance with the same cost, so a card is offered exactly once
+/// and the cast raises no variant choice; each Scotty is barred from being
+/// returned only through its own grant, so the return prompt offers both and
+/// either may be chosen, latching the other Scotty's grant; and when one
+/// leaves, the other's grant keeps the card castable.
+#[test]
+fn two_scottys_grant_once_and_one_leaving_keeps_the_other_grant() {
+    fn stage() -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+        let mut sc = GameScenario::new();
+        sc.at_phase(Phase::PreCombatMain);
+        let first = sc
+            .add_creature_from_oracle(P0, "Scotty, Miracle Worker", 2, 3, SCOTTY)
+            .as_legendary()
+            .id();
+        // A non-legendary second source avoids the legend rule (CR 704.5j)
+        // while carrying the identical Oracle text.
+        let second = sc
+            .add_creature_from_oracle(P0, "Scotty, Miracle Worker Copy", 2, 3, SCOTTY)
+            .id();
+        let sorcery = sorcery_in_graveyard(
+            &mut sc,
+            P0,
+            "Divination",
+            cost(2, &[ManaCostShard::Blue]),
+            DIVINATION,
+        );
+        sc.add_card_to_library_top(P0, "Library Card A");
+        sc.add_card_to_library_top(P0, "Library Card B");
+        sc.with_mana_pool(P0, mana(ManaType::Blue, 6));
+        let mut runner = sc.build();
+        runner.state_mut().layers_dirty.mark_full();
+        evaluate_layers(runner.state_mut());
+        (runner, first, second, sorcery)
+    }
+
+    // Each Scotty grants its own instance (CR 113.2c): through one Scotty's
+    // grant the other is returnable, so the single return prompt offers both,
+    // and choosing either latches the grant that makes that return legal.
+    for returned_index in [0, 1] {
+        let (mut runner, first, second, sorcery) = stage();
+        let pair = [first, second];
+        let returned = pair[returned_index];
+        let kept = pair[1 - returned_index];
+        assert_eq!(
+            effective_beam_me_up_cost(runner.state(), sorcery),
+            Some(cost(2, &[ManaCostShard::Blue])),
+            "one beam me up cost, not two"
+        );
+        assert_eq!(
+            beam_me_up_instances(runner.state(), sorcery).len(),
+            2,
+            "each Scotty grants its own instance"
+        );
+        let casts = legal_actions(runner.state())
+            .iter()
+            .filter(
+                |a| matches!(a, GameAction::CastSpell { object_id, .. } if *object_id == sorcery),
+            )
+            .count();
+        assert_eq!(casts, 1, "the cast is offered exactly once");
+        let record = cast_with(&mut runner, sorcery, CastIntent::returning(returned));
+        assert_eq!(
+            record.return_choices.as_deref().map(set),
+            Some(set(&pair)),
+            "either Scotty is returnable through the other's grant"
+        );
+        assert!(record.variant_options.is_none(), "no variant choice raised");
+        let kept_ref = ObjectIncarnationRef::of(kept, runner.state().objects[&kept].incarnation);
+        let latched = runner
+            .state()
+            .stack
+            .iter()
+            .find_map(|entry| match entry.kind {
+                StackEntryKind::Spell {
+                    casting_variant: CastingVariant::BeamMeUp { granted_by },
+                    ..
+                } if entry.id == sorcery => Some(granted_by),
+                _ => None,
+            });
+        assert_eq!(
+            latched,
+            Some(Some(kept_ref)),
+            "the cast latched the grant of the Scotty that stayed"
+        );
+        pass_until_prompt(&mut runner);
+        assert_settled(&runner);
+        assert_eq!(zone(&runner, sorcery), Zone::Exile);
+        assert_eq!(zone(&runner, returned), Zone::Hand);
+        assert_eq!(zone(&runner, kept), Zone::Battlefield);
+    }
+
+    // One granter leaves: the other's grant stays in place.
+    for leaving_index in [0, 1] {
+        let (mut runner, first, second, sorcery) = stage();
+        let pair = [first, second];
+        let leaving = pair[leaving_index];
+        let remaining = pair[1 - leaving_index];
+        send_to_graveyard(&mut runner, leaving);
+        let granter = beam_me_up_granted_by(runner.state(), sorcery)
+            .expect("the remaining Scotty still grants beam me up");
+        assert_eq!(granter.object_id, remaining);
+        assert_eq!(
+            effective_beam_me_up_cost(runner.state(), sorcery),
+            Some(cost(2, &[ManaCostShard::Blue]))
+        );
+        // The remaining Scotty is its own grant's only creature, so nothing is
+        // returnable and the cast is not offered.
+        assert!(
+            !offers_cast_of(&runner, sorcery),
+            "the sole remaining Scotty cannot be returned through its own grant"
+        );
+    }
+}
+
+/// S10 (CR 113.2c + CR 118.9 + CR 601.2b + CR 601.2f): a card with a printed
+/// beam me up and Scotty's grant has two beam me up instances with different
+/// costs, and each is its own alternative cost. Transporter Malfunction's
+/// printed {3}{R}{R}{R} and Scotty's {1}{R} (its mana cost) are both offered,
+/// each showing its own engine-provided cost, and the AI's legal actions name
+/// both. Scotty's option pays {1}{R} and returns another creature (Scotty
+/// can't be beamed up to cast a spell this way); the printed option pays
+/// {3}{R}{R}{R} and may return Scotty, whose prohibition binds only its own
+/// grant.
+#[test]
+fn printed_and_scotty_beam_me_up_costs_are_both_offered() {
+    fn stage() -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+        let mut sc = GameScenario::new();
+        sc.at_phase(Phase::PreCombatMain);
+        let scotty = sc
+            .add_creature_from_oracle(P0, "Scotty, Miracle Worker", 2, 3, SCOTTY)
+            .as_legendary()
+            .with_mana_cost(cost(1, &[ManaCostShard::Blue, ManaCostShard::Blue]))
+            .id();
+        let bears = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
+        let card = sorcery_in_graveyard(
+            &mut sc,
+            P0,
+            "Transporter Malfunction",
+            cost(1, &[ManaCostShard::Red]),
+            TRANSPORTER_MALFUNCTION,
+        );
+        sc.with_mana_pool(P0, mana(ManaType::Red, 6));
+        let mut runner = sc.build();
+        runner.state_mut().layers_dirty.mark_full();
+        evaluate_layers(runner.state_mut());
+        (runner, scotty, bears, card)
+    }
+    let printed_cost = cost(3, &[ManaCostShard::Red; 3]);
+    let scotty_cost = cost(1, &[ManaCostShard::Red]);
+
+    // The method menu: one option per cost, each carrying its own cost.
+    let (mut runner, scotty, _, card) = stage();
+    let scotty_ref = ObjectIncarnationRef::of(scotty, runner.state().objects[&scotty].incarnation);
+    let card_id = runner.state().objects[&card].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: card,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast Transporter Malfunction");
+    let WaitingFor::CastingVariantChoice { options, .. } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected a method menu, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let offered: Vec<_> = options
+        .iter()
+        .map(|o| (o.variant, o.mana_cost.clone()))
+        .collect();
+    assert_eq!(
+        offered,
+        vec![
+            (
+                CastingVariant::BeamMeUp { granted_by: None },
+                printed_cost.clone()
+            ),
+            (
+                CastingVariant::BeamMeUp {
+                    granted_by: Some(scotty_ref)
+                },
+                scotty_cost.clone()
+            ),
+        ],
+        "both beam me up costs are offered, each with its own cost"
+    );
+    let ai_choices: BTreeSet<usize> = legal_actions(runner.state())
+        .iter()
+        .filter_map(|a| match a {
+            GameAction::ChooseCastingVariant { index } => Some(*index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        ai_choices,
+        BTreeSet::from([0, 1]),
+        "legal actions name both"
+    );
+
+    // Scotty's option: {1}{R}, and Scotty is not a return choice.
+    let (mut runner, scotty, bears, card) = stage();
+    let life = runner.life(P1);
+    let targets = [TargetRef::Player(P1)];
+    let record = cast_with(
+        &mut runner,
+        card,
+        CastIntent {
+            targets: &targets,
+            returned: Some(bears),
+            distribution: None,
+            variant: Some(|v| {
+                matches!(
+                    v,
+                    CastingVariant::BeamMeUp {
+                        granted_by: Some(_)
+                    }
+                )
+            }),
+        },
+    );
+    assert_eq!(record.variant_options.map(|o| o.len()), Some(2));
+    assert_eq!(
+        record.return_choices,
+        Some(vec![bears]),
+        "Scotty can't be beamed up to cast a spell this way"
+    );
+    assert_eq!(pool_total(&runner, P0), 4, "{{1}}{{R}} paid");
+    assert_eq!(zone(&runner, bears), Zone::Hand);
+    assert_eq!(zone(&runner, scotty), Zone::Battlefield);
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert_eq!(runner.life(P1), life - 3);
+    assert_eq!(zone(&runner, card), Zone::Exile);
+
+    // The printed option: {3}{R}{R}{R}, and Scotty may be returned.
+    let (mut runner, scotty, bears, card) = stage();
+    let life = runner.life(P1);
+    let record = cast_with(
+        &mut runner,
+        card,
+        CastIntent {
+            targets: &targets,
+            returned: Some(scotty),
+            distribution: None,
+            variant: Some(|v| matches!(v, CastingVariant::BeamMeUp { granted_by: None })),
+        },
+    );
+    assert_eq!(
+        record.return_choices.as_deref().map(set),
+        Some(set(&[scotty, bears])),
+        "Scotty's prohibition binds only casts through its grant"
+    );
+    assert_eq!(pool_total(&runner, P0), 0, "{{3}}{{R}}{{R}}{{R}} paid");
+    assert_eq!(zone(&runner, scotty), Zone::Hand);
+    assert_eq!(zone(&runner, bears), Zone::Battlefield);
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert_eq!(runner.life(P1), life - 3);
+    assert_eq!(zone(&runner, card), Zone::Exile);
+}
+
+const ANCESTRAL_VISION: &str = "Suspend 4—{U} (Rather than cast this card from your hand, pay {U} and exile it with four time counters on it. At the beginning of your upkeep, remove a time counter. When the last is removed, you may cast it without paying its mana cost.)\nTarget player draws three cards.";
+const PACT_OF_THE_TITAN: &str = "Create a 4/4 red Giant creature token.\nAt the beginning of your next upkeep, pay {4}{R}. If you don't, you lose the game.";
+
+/// P0 controls Scotty (full Oracle text) and Grizzly Bears, has `pool` in its
+/// mana pool, and it is P0's precombat main phase. `graveyard` stages P0's
+/// graveyard; a `db` rehydrates real cards (CR 712.8a back faces) before layers
+/// are evaluated.
+fn scotty_board_with(
+    pool: Vec<ManaUnit>,
+    db: Option<&CardDatabase>,
+    graveyard: impl FnOnce(&mut GameScenario) -> Vec<ObjectId>,
+) -> (GameRunner, ObjectId, ObjectId, Vec<ObjectId>) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let scotty = sc
+        .add_creature_from_oracle(P0, "Scotty, Miracle Worker", 2, 3, SCOTTY)
+        .as_legendary()
+        .with_mana_cost(cost(1, &[ManaCostShard::Blue, ManaCostShard::Blue]))
+        .id();
+    let bears = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let cards = graveyard(&mut sc);
+    sc.add_card_to_library_top(P0, "Library Card A");
+    sc.add_card_to_library_top(P0, "Library Card B");
+    sc.with_mana_pool(P0, pool);
+    let mut runner = sc.build();
+    if let Some(db) = db {
+        engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    }
+    runner.state_mut().layers_dirty.mark_full();
+    evaluate_layers(runner.state_mut());
+    (runner, scotty, bears, cards)
+}
+
+/// S11 (CR 712.8a + CR 712.11b + CR 712.11c): Jadzi, Oracle of Arcavios is a
+/// creature card in the graveyard, but its modal back face, Journey to the
+/// Oracle, is a sorcery. Scotty's beam me up casts only instant and sorcery
+/// spells and "the beam me up cost is equal to that spell's mana cost", so the
+/// card is offered, only the Journey face may be chosen, and it is cast for
+/// Journey's own {2}{G}{G} — not the front face's {6}{U}{U} — returning
+/// another creature, then exiled after it resolves.
+#[test]
+fn scotty_casts_a_modal_dfc_sorcery_back_face_for_that_faces_mana_cost() {
+    let Some(db) = shared_card_db() else { return };
+    // Eight mana that could pay {6}{U}{U}: the creature face is refused for its
+    // type, not its cost.
+    let mut pool = mana(ManaType::Blue, 2);
+    pool.extend(mana(ManaType::Green, 6));
+    let (mut runner, scotty, bears, cards) = scotty_board_with(pool, Some(db), |sc| {
+        vec![sc.add_real_card(P0, "Jadzi, Oracle of Arcavios", Zone::Graveyard, db)]
+    });
+    let jadzi = cards[0];
+
+    // REACH: in the graveyard the card has only its creature front face, and
+    // Scotty's grant reads that face's {6}{U}{U}.
+    let front = &runner.state().objects[&jadzi];
+    assert_eq!(front.name, "Jadzi, Oracle of Arcavios");
+    assert!(front.card_types.core_types.contains(&CoreType::Creature));
+    assert_eq!(
+        front.back_face.as_ref().map(|back| back.name.as_str()),
+        Some("Journey to the Oracle"),
+        "the modal back face is hydrated"
+    );
+    assert_eq!(
+        effective_beam_me_up_cost(runner.state(), jadzi),
+        Some(cost(6, &[ManaCostShard::Blue, ManaCostShard::Blue]))
+    );
+
+    assert!(
+        offers_cast_of(&runner, jadzi),
+        "Journey to the Oracle is offered"
+    );
+    assert!(
+        can_cast_modal_face_now(runner.state(), P0, jadzi, true),
+        "the sorcery back face can be cast with beam me up"
+    );
+    assert!(
+        !can_cast_modal_face_now(runner.state(), P0, jadzi, false),
+        "the creature front face can't be cast with beam me up"
+    );
+
+    let card_id = runner.state().objects[&jadzi].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: jadzi,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast Jadzi // Journey");
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::ModalFaceChoice { .. }
+        ),
+        "the caster chooses the face: {:?}",
+        runner.state().waiting_for
+    );
+    let actions = legal_actions(runner.state());
+    assert!(actions.contains(&GameAction::ChooseModalFace { back_face: true }));
+    assert!(
+        !actions.contains(&GameAction::ChooseModalFace { back_face: false }),
+        "the creature face is not a legal choice: {actions:?}"
+    );
+    runner
+        .act(GameAction::ChooseModalFace { back_face: true })
+        .expect("choose Journey to the Oracle");
+
+    let record = drive_cast(&mut runner, jadzi, CastIntent::returning(bears));
+    assert_eq!(
+        record.return_choices,
+        Some(vec![bears]),
+        "Scotty can't be beamed up to cast a spell this way"
+    );
+    assert_eq!(zone(&runner, bears), Zone::Hand, "Bears returned");
+    assert_eq!(zone(&runner, scotty), Zone::Battlefield, "Scotty stays");
+    assert_eq!(
+        pool_total(&runner, P0),
+        4,
+        "exactly Journey's {{2}}{{G}}{{G}} paid out of eight"
+    );
+
+    // Journey to the Oracle resolves: "You may put any number of land cards
+    // from your hand onto the battlefield." — declined, with no land in hand.
+    pass_until_prompt(&mut runner);
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::OptionalEffectChoice { player: P0, .. }
+        ),
+        "Journey to the Oracle's optional land drop: {:?}",
+        runner.state().waiting_for
+    );
+    runner
+        .act(GameAction::DecideOptionalEffect { accept: false })
+        .expect("decline the land drop");
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert_eq!(zone(&runner, jadzi), Zone::Exile, "then exile that spell");
+}
+
+/// S14 (CR 712.11c + CR 601.2a): choosing Jadzi's creature front face at the
+/// face prompt of a beam me up cast is refused by `apply()` itself, not only
+/// left out of the legal actions, and the refusal changes nothing: the card
+/// stays in the graveyard, no creature is returned and no mana is spent.
+#[test]
+fn scotty_refuses_the_modal_dfc_creature_face_through_apply() {
+    let Some(db) = shared_card_db() else { return };
+    let mut pool = mana(ManaType::Blue, 2);
+    pool.extend(mana(ManaType::Green, 6));
+    let (mut runner, _scotty, bears, cards) = scotty_board_with(pool, Some(db), |sc| {
+        vec![sc.add_real_card(P0, "Jadzi, Oracle of Arcavios", Zone::Graveyard, db)]
+    });
+    let jadzi = cards[0];
+
+    let card_id = runner.state().objects[&jadzi].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: jadzi,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast Jadzi // Journey");
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::ModalFaceChoice { .. }
+        ),
+        "REACH: the face prompt is up: {:?}",
+        runner.state().waiting_for
+    );
+    let pool_before = pool_total(&runner, P0);
+
+    let refused = runner.act(GameAction::ChooseModalFace { back_face: false });
+    assert!(
+        refused.is_err(),
+        "the creature face can't be cast with beam me up: {refused:?}"
+    );
+    assert_eq!(zone(&runner, jadzi), Zone::Graveyard, "Jadzi stays put");
+    assert_eq!(zone(&runner, bears), Zone::Battlefield, "nothing returned");
+    assert_eq!(pool_total(&runner, P0), pool_before, "no mana spent");
+    assert!(runner.state().stack.is_empty(), "nothing was cast");
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::ModalFaceChoice { .. }
+        ),
+        "the face prompt is still up: {:?}",
+        runner.state().waiting_for
+    );
+}
+
+/// S12 (CR 118.6 + CR 202.1b): Scotty's grant on Ancestral Vision, which has no
+/// mana cost, is based on the mana cost of an object with no mana cost, so it
+/// is unpayable and Ancestral Vision is not cast for free. A {0} mana cost is
+/// payable: Pact of the Titan is cast for {0}.
+#[test]
+fn scotty_grant_on_a_card_with_no_mana_cost_is_unpayable() {
+    let (mut runner, _scotty, bears, cards) =
+        scotty_board_with(mana(ManaType::Blue, 3), None, |sc| {
+            let vision = sc
+                .add_spell_to_graveyard(P0, "Ancestral Vision", false)
+                .with_mana_cost(ManaCost::NoCost)
+                .from_oracle_text(ANCESTRAL_VISION)
+                .id();
+            let pact = sc
+                .add_spell_to_graveyard(P0, "Pact of the Titan", true)
+                .with_mana_cost(cost(0, &[]))
+                .from_oracle_text(PACT_OF_THE_TITAN)
+                .id();
+            vec![vision, pact]
+        });
+    let (vision, pact) = (cards[0], cards[1]);
+
+    assert!(
+        object_has_effective_keyword_kind(runner.state(), vision, KeywordKind::BeamMeUp),
+        "REACH: Scotty grants Ancestral Vision beam me up"
+    );
+    assert!(
+        beam_me_up_instances(runner.state(), vision).is_empty(),
+        "its only instance costs an unpayable mana cost"
+    );
+    assert_eq!(effective_beam_me_up_cost(runner.state(), vision), None);
+    assert!(
+        !offers_cast_of(&runner, vision),
+        "Ancestral Vision is not cast for free"
+    );
+
+    assert_eq!(
+        effective_beam_me_up_cost(runner.state(), pact),
+        Some(cost(0, &[])),
+        "a {{0}} mana cost is a payable beam me up cost"
+    );
+    assert!(
+        offers_cast_of(&runner, pact),
+        "Pact of the Titan is offered"
+    );
+    let record = cast_with(&mut runner, pact, CastIntent::returning(bears));
+    assert_eq!(record.return_choices, Some(vec![bears]));
+    assert_eq!(pool_total(&runner, P0), 3, "nothing paid for {{0}}");
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert_eq!(zone(&runner, pact), Zone::Exile, "then exile that spell");
+    assert!(
+        runner
+            .state()
+            .battlefield
+            .iter()
+            .any(|id| runner.state().objects[id].name == "Giant"),
+        "Pact of the Titan resolved"
+    );
+}
+
+/// S13 (CR 118.6 + CR 113.2c): dropping Scotty's unpayable instance leaves an
+/// independent printed beam me up on the same card. SYNTHETIC: no printed card
+/// has both no mana cost and beam me up; this is Open Communications' verbatim
+/// text on a card with no mana cost.
+#[test]
+fn unpayable_scotty_grant_leaves_a_printed_beam_me_up() {
+    let (mut runner, _scotty, bears, cards) =
+        scotty_board_with(mana(ManaType::Blue, 3), None, |sc| {
+            vec![sc
+                .add_spell_to_graveyard(P0, "Open Communications", false)
+                .with_mana_cost(ManaCost::NoCost)
+                .from_oracle_text(OPEN_COMMUNICATIONS)
+                .id()]
+        });
+    let card = cards[0];
+
+    assert_eq!(
+        beam_me_up_instances(runner.state(), card),
+        vec![BeamMeUpInstance {
+            cost: cost(2, &[ManaCostShard::Blue]),
+            granted_by: None,
+        }],
+        "only the printed instance remains"
+    );
+    assert!(offers_cast_of(&runner, card), "the printed cost is offered");
+    let record = cast_with(&mut runner, card, CastIntent::returning(bears));
+    assert_eq!(record.variant_options, None, "one beam me up option");
+    assert_eq!(pool_total(&runner, P0), 0, "{{2}}{{U}} paid");
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert_eq!(hand(&runner, P0).len(), 2, "Bears plus the drawn card");
+    assert_eq!(zone(&runner, card), Zone::Exile);
+}
+

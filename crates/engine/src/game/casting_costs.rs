@@ -6765,6 +6765,23 @@ pub(crate) fn handle_return_to_hand_for_cost(
             ));
         }
     }
+    // CR 113.2c: the return choice offered every creature some same-cost beam
+    // me up instance admits; latch the instance that makes this return legal,
+    // so the cast records the grant it was paid through. Instances with the
+    // same cost are interchangeable apart from their own "this way"
+    // prohibition, so re-latching here is equivalent to having announced that
+    // instance (CR 601.2b) in the first place; it never changes the cost.
+    if let (CastingVariant::BeamMeUp { granted_by }, [returned]) = (pending.casting_variant, chosen)
+    {
+        pending.casting_variant = CastingVariant::BeamMeUp {
+            granted_by: super::keywords::beam_me_up_granter_for_return(
+                state,
+                pending.object_id,
+                granted_by,
+                *returned,
+            ),
+        };
+    }
 
     // CR 601.2f + CR 601.2g + CR 601.2h: a spell's return cost is part of its
     // total cost. The selected permanents stay on the battlefield while the
@@ -11927,7 +11944,11 @@ fn cast_variant_cost_residual(
     match casting_variant {
         CastingVariant::Retrace => return Ok(Some(retrace_discard_land_cost())),
         CastingVariant::JumpStart => return Ok(Some(jumpstart_discard_card_cost())),
-        CastingVariant::BeamMeUp => return Ok(Some(beam_me_up_return_creature_cost())),
+        CastingVariant::BeamMeUp { granted_by } => {
+            return Ok(Some(beam_me_up_return_creature_cost(
+                &super::keywords::beam_me_up_return_granters(state, object_id, granted_by),
+            )))
+        }
         _ => {}
     }
     alternative_cost_residual(
@@ -14708,27 +14729,52 @@ pub(super) fn can_pay_jumpstart_additional_cost(
 /// The single constructor of beam me up's additional cost, read by both the
 /// payment residual (`cast_variant_cost_residual`) and the affordability
 /// precheck (`can_pay_beam_me_up_additional_cost`), so they cannot diverge.
-// CR 702.196a + CR 601.2h: "if you also return a creature you control to its owner's hand"; CR 702.196b: FilterProp::CanBeBeamedUp honors "can't be beamed up".
-pub(super) fn beam_me_up_return_creature_cost() -> AbilityCost {
-    AbilityCost::ReturnToHand {
-        count: 1,
-        filter: Some(TargetFilter::Typed(
+/// `granters` are the interchangeable beam me up instances the cast may be
+/// paid through (`keywords::beam_me_up_return_granters`; `None` for a printed
+/// one). Each scopes its own "can't be beamed up to cast a spell this way"
+/// prohibition (Scotty, Miracle Worker's "return another creature"), and a
+/// creature is a legal return when any instance admits it, so with two
+/// Scottys either one may be returned through the other's grant.
+// CR 702.196a + CR 601.2h: "if you also return a creature you control to its owner's hand"; CR 702.196b: FilterProp::CanBeBeamedUp honors "can't be beamed up"; CR 113.2c: each instance functions independently.
+pub(super) fn beam_me_up_return_creature_cost(
+    granters: &[Option<crate::types::identifiers::ObjectIncarnationRef>],
+) -> AbilityCost {
+    let returnable = |granted_by| {
+        TargetFilter::Typed(
             TypedFilter::creature()
                 .controller(crate::types::ability::ControllerRef::You)
-                .properties(vec![crate::types::ability::FilterProp::CanBeBeamedUp]),
-        )),
+                .properties(vec![crate::types::ability::FilterProp::CanBeBeamedUp {
+                    granted_by,
+                }]),
+        )
+    };
+    let filter = match granters {
+        [] => returnable(None),
+        [granted_by] => returnable(*granted_by),
+        _ => TargetFilter::Or {
+            filters: granters.iter().copied().map(returnable).collect(),
+        },
+    };
+    AbilityCost::ReturnToHand {
+        count: 1,
+        filter: Some(filter),
         from_zone: None,
     }
 }
 
 /// CR 118.3: a beam me up cast is legal only while its additional cost can be
-/// paid fully — a creature you control that can be beamed up.
+/// paid fully — a creature you control that some interchangeable beam me up
+/// instance lets you return.
 pub(super) fn can_pay_beam_me_up_additional_cost(
     state: &GameState,
     player: PlayerId,
     object_id: ObjectId,
+    granted_by: Option<crate::types::identifiers::ObjectIncarnationRef>,
 ) -> bool {
-    beam_me_up_return_creature_cost().is_payable_for_spell(state, player, object_id)
+    beam_me_up_return_creature_cost(&super::keywords::beam_me_up_return_granters(
+        state, object_id, granted_by,
+    ))
+    .is_payable_for_spell(state, player, object_id)
 }
 
 /// CR 601.2f: What the lock seam at the head of [`pay_and_push_with_lock`] needs
