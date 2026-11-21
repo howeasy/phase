@@ -9135,7 +9135,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::MayLookAtTopOfLibrary
         | StaticMode::MayLookAtFaceDown
         | StaticMode::CantBeTurnedFaceUp
-        | StaticMode::CantBeBeamedUp
+        | StaticMode::CantBeBeamedUp { .. }
         | StaticMode::MayChooseNotToUntap
         | StaticMode::AdditionalLandDrop { .. }
         | StaticMode::EmblemStatic
