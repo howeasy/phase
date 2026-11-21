@@ -1384,8 +1384,7 @@ pub enum Keyword {
     WebSlinging(ManaCost),
     /// Beam me up [cost] (TRK): "You may cast this card from your graveyard for
     /// [cost] if you also return a creature you control to its owner's hand.
-    /// Then exile this spell." The keyword's CR number is unpublished — needs
-    /// manual verification. The cost is an alternative cost (CR 118.9), the
+    /// Then exile this spell." The keyword is CR 702.196a. The cost is an alternative cost (CR 118.9), the
     /// return is an additional cost (CR 118.8) paid per CR 601.2h, and the
     /// keyword is the CR 601.3 permission to cast from the graveyard.
     /// Runtime: `CastingVariant::BeamMeUp` (`engine::game::casting`), cost via
@@ -3257,9 +3256,13 @@ impl FromStr for Keyword {
                     )))
                 }
                 "harmonize" => return Ok(Keyword::Harmonize(parse_keyword_mana_cost(p))),
-                // Beam me up [cost] (TRK; rule number needs manual verification).
+                // CR 702.196a: beam me up [cost]. A cost with a symbol the mana
+                // grammar does not know is `Keyword::Unknown`, never a free cast.
                 "beam me up" | "beammeup" => {
-                    return Ok(Keyword::BeamMeUp(parse_keyword_mana_cost(p)))
+                    return Ok(match crate::types::mana::parse_strict_braced_mana_cost(p) {
+                        Some(cost) => Keyword::BeamMeUp(cost),
+                        None => Keyword::Unknown(s.to_string()),
+                    })
                 }
                 "escape" => {
                     // CR 702.138a: MTGJSON's keywords array carries only the bare
@@ -6604,6 +6607,14 @@ mod tests {
             Keyword::from_str("beam me up").unwrap(),
             Keyword::Unknown(_)
         ));
+        // CR 702.196a: SHAPE: a cost symbol the mana grammar does not know is
+        // `Unknown`, never a zero-cost keyword.
+        for text in ["beam me up:{Q}", "BeamMeUp:{2}{Q}", "beam me up:three"] {
+            assert!(
+                matches!(Keyword::from_str(text).unwrap(), Keyword::Unknown(_)),
+                "[SHAPE] {text:?}"
+            );
+        }
 
         let kw = Keyword::BeamMeUp(parse_keyword_mana_cost("{3}{R}{R}{R}"));
         assert_eq!(kw.kind(), KeywordKind::BeamMeUp);

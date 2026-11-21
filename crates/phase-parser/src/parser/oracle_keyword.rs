@@ -1983,14 +1983,21 @@ pub(crate) fn parse_keyword_line_core(text: &str) -> Option<(Keyword, &str)> {
         }
     }
 
-    // Beam me up [cost] (TRK; the keyword's CR number is unpublished — needs
-    // manual verification): the line carries the beam me up alternative cost
-    // (CR 118.9). The reminder text is stripped by the router (CR 207.2a).
+    // CR 702.196a: "beam me up [cost]" — the line carries the beam me up
+    // alternative cost (CR 118.9). The reminder text is stripped by the router
+    // (CR 207.2a). The cost is read with the typed mana-cost grammar, not the
+    // lenient MTGJSON loader (which skips a symbol it does not know and yields a
+    // zero cost): a cost the grammar cannot read leaves the line unrouted, so it
+    // stays unimplemented instead of becoming a free cast.
     if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("beam me up ").parse(text) {
         let cost_str = rest.trim();
-        if !cost_str.is_empty() {
-            let cost = crate::types::mana::parse_mtgjson_mana_cost(cost_str);
-            return Some((Keyword::BeamMeUp(cost), mana_cost_remainder(cost_str)));
+        if let Ok((unconsumed, cost)) =
+            nom_primitives::parse_mana_cost(&cost_str.to_ascii_uppercase())
+        {
+            return Some((
+                Keyword::BeamMeUp(cost),
+                &cost_str[cost_str.len() - unconsumed.len()..],
+            ));
         }
     }
 
@@ -4320,6 +4327,33 @@ mod tests {
             bare.tail.permitted_remainder,
             PermittedKeywordRemainder::None
         );
+    }
+
+    /// CR 702.196a: the router reads the beam me up cost with the typed mana
+    /// grammar. SHAPE: a cost with a symbol the grammar does not know is not
+    /// routed (it must never become a free `BeamMeUp({0})`); the printed costs
+    /// of Final Frontier `{1}{G}` and Transporter Malfunction `{3}{R}{R}{R}` are
+    /// the positive controls that reach the same branch.
+    #[test]
+    fn beam_me_up_with_an_unknown_cost_symbol_is_not_routed() {
+        for line in [
+            "Beam me up {Q}",
+            "Beam me up {2}{Q}",
+            "Beam me up three",
+            "Beam me up {2}{W",
+        ] {
+            assert!(
+                parse_router_keyword_line(line).is_none(),
+                "[SHAPE] {line:?} must stay unimplemented, not a zero-cost keyword"
+            );
+        }
+        for (line, cost) in [
+            ("Beam me up {1}{G}", "{1}{G}"),
+            ("Beam me up {3}{R}{R}{R}", "{3}{R}{R}{R}"),
+        ] {
+            let routed = parse_router_keyword_line(line).expect("positive control is routed");
+            assert_eq!(routed.keyword, Some(Keyword::BeamMeUp(mc(cost))));
+        }
     }
 
     /// A bare "beam me up" (no cost) and Scotty's grant sentence are not the

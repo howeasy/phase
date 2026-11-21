@@ -2134,6 +2134,25 @@ pub fn parse_mtgjson_mana_cost(s: &str) -> ManaCost {
     ManaCost::Cost { shards, generic }
 }
 
+/// Parse a braced mana cost string ("{2}{W}") only when EVERY symbol is known:
+/// a bare number is generic mana, any other symbol must map through
+/// [`ManaCostShard::from_str`] (CR 107.4). Unlike [`parse_mtgjson_mana_cost`],
+/// an unknown symbol, text outside braces or an empty string is `None` rather
+/// than a silently cheaper cost.
+pub fn parse_strict_braced_mana_cost(s: &str) -> Option<ManaCost> {
+    let inner = s.trim().strip_prefix('{')?.strip_suffix('}')?;
+    let mut generic: u32 = 0;
+    let mut shards = Vec::new();
+    for symbol in inner.split("}{") {
+        let symbol = symbol.to_ascii_uppercase();
+        match ManaCostShard::from_str(&symbol) {
+            Ok(shard) => shards.push(shard),
+            Err(_) => generic += symbol.parse::<u32>().ok()?,
+        }
+    }
+    Some(ManaCost::Cost { shards, generic })
+}
+
 impl Default for ManaCost {
     fn default() -> Self {
         ManaCost::zero()
