@@ -23,7 +23,7 @@ use engine::game::layers::evaluate_layers;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::ability::{
-    DigRestOrder, Effect, FilterProp, TargetFilter, TargetRef, TypedFilter,
+    CastingPermission, DigRestOrder, Effect, FilterProp, TargetFilter, TargetRef, TypedFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::{CoreType, Supertype};
@@ -44,27 +44,10 @@ use engine::database::CardDatabase;
 
 use crate::support::shared_card_db;
 
-const MAROONED: &str = "Enchant artifact or creature\nWhen this Aura enters, you may pay {3}. If you do, tap enchanted permanent.\nEnchanted permanent doesn't untap during its controller's untap step and can't be beamed up.";
 /// Marooned's blanket prohibition (every beam me up cast).
 const MAROONED_PROHIBITION: StaticMode = StaticMode::CantBeBeamedUp {
     scope: BeamMeUpProhibitionScope::AnyCast,
 };
-const MALFUNCTION: &str = "Enchant artifact or creature\nWhen this Aura enters, tap enchanted permanent.\nEnchanted permanent doesn't untap during its controller's untap step.";
-
-/// Stage an Aura on the battlefield with its Oracle text run through the
-/// production parser (mirrors `attachment_host_reference_untargeted.rs`).
-fn aura_on_battlefield(
-    sc: &mut GameScenario,
-    player: PlayerId,
-    name: &str,
-    text: &str,
-) -> ObjectId {
-    sc.add_creature(player, name, 0, 0)
-        .as_enchantment()
-        .with_subtypes(vec!["Aura"])
-        .from_oracle_text_with_keywords(&["enchant"], text)
-        .id()
-}
 
 /// CR 303.4b: attach `attachment` to `host` and re-derive the board.
 fn attach(runner: &mut GameRunner, attachment: ObjectId, host: ObjectId) {
@@ -125,17 +108,33 @@ struct Board {
     aura: ObjectId,
 }
 
+/// Put `id` on the battlefield unattached, for a printed Aura loaded through
+/// `add_real_card(Zone::Graveyard)`: the database load is the production path,
+/// the unattached placement is test staging (the same raw zone primitive
+/// `send_to_graveyard` uses), and `attach()` binds the host where the test
+/// wants one.
+fn place_unattached_on_battlefield(runner: &mut GameRunner, id: ObjectId) {
+    engine::game::zones::move_to_zone(runner.state_mut(), id, Zone::Battlefield, &mut Vec::new());
+    runner.state_mut().layers_dirty.mark_full();
+    evaluate_layers(runner.state_mut());
+}
+
 /// P0 controls Grizzly Bears (A) and Savannah Lions (B); `aura_controller`
-/// controls the Aura (`aura_text`), staged unattached on the battlefield.
-fn board(aura_controller: PlayerId, aura_name: &str, aura_text: &str) -> Board {
+/// controls the printed Aura `aura` (loaded from the card database), staged
+/// unattached on the battlefield: `add_real_card` routes a battlefield Aura
+/// through the CR 303.4f host choice (auto-attaching to the sole legal host, or
+/// refusing the entry), and these boards stage the Aura unattached, so the card
+/// is loaded into the graveyard and raw-moved onto the battlefield after the
+/// build; `attach()` binds the host where each test wants one.
+fn board(aura_controller: PlayerId, aura: &'static str) -> Board {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
     let a = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
     let b = sc.add_creature(P0, "Savannah Lions", 2, 1).id();
-    let aura = aura_on_battlefield(&mut sc, aura_controller, aura_name, aura_text);
+    let db = shared_card_db().expect("the integration card database");
+    let aura = sc.add_real_card(aura_controller, aura, Zone::Graveyard, db);
     let mut runner = sc.build();
-    runner.state_mut().layers_dirty.mark_full();
-    evaluate_layers(runner.state_mut());
+    place_unattached_on_battlefield(&mut runner, aura);
     Board { runner, a, b, aura }
 }
 
@@ -158,7 +157,7 @@ fn marooned_host_cannot_be_beamed_up_but_another_creature_can() {
         a,
         b,
         aura,
-    } = board(P1, "Marooned", MAROONED);
+    } = board(P1, "Marooned");
     assert!(
         has_static(&runner, aura, &MAROONED_PROHIBITION),
         "REACH: Marooned must carry the parsed CantBeBeamedUp static"
@@ -184,19 +183,19 @@ fn marooned_host_cannot_be_beamed_up_but_another_creature_can() {
 }
 
 /// P1-R6: the prohibition is keyed on the `CantBeBeamedUp` static, not on the
-/// Aura's other static or its attachment. Malfunction carries the identical
+/// Aura's other static or its attachment. Claustrophobia carries the identical
 /// `CantUntap` on the enchanted permanent but prints no beam me up clause.
 #[test]
-fn malfunction_host_can_still_be_beamed_up() {
+fn claustrophobia_host_can_still_be_beamed_up() {
     let Board {
         mut runner,
         a,
         b,
         aura,
-    } = board(P1, "Malfunction", MALFUNCTION);
+    } = board(P1, "Claustrophobia");
     assert!(
         has_static(&runner, aura, &StaticMode::CantUntap),
-        "REACH: Malfunction must carry its parsed CantUntap static"
+        "REACH: Claustrophobia must carry its parsed CantUntap static"
     );
     assert!(!has_static(&runner, aura, &MAROONED_PROHIBITION));
 
@@ -216,7 +215,7 @@ fn moving_marooned_moves_the_prohibition() {
         a,
         b,
         aura,
-    } = board(P1, "Marooned", MAROONED);
+    } = board(P1, "Marooned");
     attach(&mut runner, aura, a);
     assert!(!can_be_beamed_up(runner.state(), a, None));
     assert!(can_be_beamed_up(runner.state(), b, None));
@@ -245,7 +244,7 @@ fn own_marooned_still_blocks_its_host() {
         a,
         b,
         aura,
-    } = board(P0, "Marooned", MAROONED);
+    } = board(P0, "Marooned");
     attach(&mut runner, aura, a);
 
     assert!(!can_be_beamed_up(runner.state(), a, None));
@@ -253,25 +252,7 @@ fn own_marooned_still_blocks_its_host() {
     assert!(can_be_beamed_up(runner.state(), b, None));
 }
 
-const OPEN_COMMUNICATIONS: &str = "Draw a card.\nBeam me up {2}{U} (You may cast this card from your graveyard for {2}{U} if you also return a creature you control to its owner's hand. Then exile this spell.)";
-const ENERGIZE: &str = "Return target creature an opponent controls to its owner's hand.\nBeam me up {3}{U} (You may cast this card from your graveyard for {3}{U} if you also return a creature you control to its owner's hand. Then exile this spell.)";
-const PURE_ENERGY: &str = "Distribute two +1/+1 counters among one or two target creatures.\nBeam me up {2}{W} (You may cast this card from your graveyard for {2}{W} if you also return a creature you control to its owner's hand. Then exile this spell.)";
-const FINAL_FRONTIER: &str = "Search your library for a basic land card or Planet card, put it onto the battlefield tapped, then shuffle.\nBeam me up {1}{G} (You may cast this card from your graveyard for {1}{G} if you also return a creature you control to its owner's hand. Then exile this spell.)";
-const ADVERSARY_BY_ALGORITHM: &str = "Create a 3/3 colorless Illusion artifact creature token.\nBeam me up {3}{G} (You may cast this card from your graveyard for {3}{G} if you also return a creature you control to its owner's hand. Then exile this spell.)";
-const COFFEE: &str = "Look at the top five cards of your library. You may reveal a Plains card or nonland permanent card with mana value 3 or less from among them and put it into your hand. Put the rest on the bottom in a random order.\nBeam me up {2}{W} (You may cast this card from your graveyard for {2}{W} if you also return a creature you control to its owner's hand. Then exile this spell.)";
-const BOARDING_ACTION: &str = "Create a 2/1 red Klingon Warrior creature token with haste.\nBeam me up {2}{R} (You may cast this card from your graveyard for {2}{R} if you also return a creature you control to its owner's hand. Then exile this spell.)";
-const FEDERATION_RESUPPLY: &str = "Search your library for an Aura, Equipment, or Spacecraft card, reveal it, put it into your hand, then shuffle.\nBeam me up {3}{W} (You may cast this card from your graveyard for {3}{W} if you also return a creature you control to its owner's hand. Then exile this spell.)";
-const PATTERN_BUFFER_PRESERVATION: &str = "Look at the top two cards of your library. Put one of them into your hand and the other into your graveyard.\nBeam me up {1}{B} (You may cast this card from your graveyard for {1}{B} if you also return a creature you control to its owner's hand. Then exile this spell.)";
-const TRANSPORTER_MALFUNCTION: &str = "Transporter Malfunction deals 3 damage to any target.\nBeam me up {3}{R}{R}{R} (You may cast this card from your graveyard for {3}{R}{R}{R} if you also return a creature you control to its owner's hand. Then exile this spell.)";
-const KESS: &str = "Flying\nOnce during each of your turns, you may cast an instant or sorcery spell from your graveyard. If a spell cast this way would be put into your graveyard, exile it instead.";
-const FAMILIARS_RUSE: &str = "As an additional cost to cast this spell, return a creature you control to its owner's hand.\nCounter target spell.";
-const COUNTERSPELL: &str = "Counter target spell.";
-const LLANOWAR_ELVES: &str = "{T}: Add {G}.";
-const GOBLIN_ELECTROMANCER: &str = "Instant and sorcery spells you cast cost {1} less to cast.";
-const BIRDS_OF_PARADISE: &str = "Flying\n{T}: Add one mana of any color.";
-const INSPIRING_STATUARY: &str = "Nonartifact spells you cast have improvise. (Your artifacts can help cast those spells. Each artifact you tap after you're done activating mana abilities pays for {1}.)";
 const TREASURE: &str = "{T}, Sacrifice this artifact: Add one mana of any color.";
-const TINKER: &str = "As an additional cost to cast this spell, sacrifice an artifact.\nSearch your library for an artifact card, put that card onto the battlefield, then shuffle.";
 
 fn cost(generic: u32, shards: &[ManaCostShard]) -> ManaCost {
     ManaCost::Cost {
@@ -290,18 +271,15 @@ fn offers_cast_of(runner: &GameRunner, object: ObjectId) -> bool {
     )
 }
 
-/// Stage a printed beam me up sorcery in `owner`'s graveyard.
+/// Stage a printed beam me up card in `owner`'s graveyard, loaded from the
+/// integration card database through the production path.
 fn sorcery_in_graveyard(
     sc: &mut GameScenario,
     owner: PlayerId,
     name: &str,
-    printed: ManaCost,
-    text: &str,
+    db: &CardDatabase,
 ) -> ObjectId {
-    sc.add_spell_to_graveyard(owner, name, false)
-        .with_mana_cost(printed)
-        .from_oracle_text(text)
-        .id()
+    sc.add_real_card(owner, name, Zone::Graveyard, db)
 }
 
 fn zone(runner: &GameRunner, id: ObjectId) -> Zone {
@@ -371,6 +349,16 @@ struct CastIntent<'a> {
 }
 
 impl<'a> CastIntent<'a> {
+    /// No target, no returned creature, no menu: the cast must need none.
+    fn default_choices() -> Self {
+        CastIntent {
+            targets: &[],
+            returned: None,
+            distribution: None,
+            variant: None,
+        }
+    }
+
     fn returning(returned: ObjectId) -> Self {
         CastIntent {
             targets: &[],
@@ -543,31 +531,29 @@ fn beam_me_up_is_offered_from_the_graveyard_only_with_mana_and_a_returnable_crea
     fn stage(board: OfferBoard) -> (GameRunner, ObjectId) {
         let mut sc = GameScenario::new();
         sc.at_phase(Phase::PreCombatMain);
+        let db = shared_card_db().expect("the integration card database");
         let owner = if board == OfferBoard::OpponentsGraveyard {
             P1
         } else {
             P0
         };
-        let card = sorcery_in_graveyard(
-            &mut sc,
-            owner,
-            "Open Communications",
-            cost(0, &[ManaCostShard::Blue]),
-            OPEN_COMMUNICATIONS,
-        );
+        let card = sorcery_in_graveyard(&mut sc, owner, "Open Communications", db);
         let bear = (board != OfferBoard::NoCreature)
             .then(|| sc.add_creature(P0, "Grizzly Bears", 2, 2).id());
         if board == OfferBoard::OpponentsGraveyard {
             sc.add_creature(P1, "Savannah Lions", 2, 1);
         }
         let aura = (board == OfferBoard::MaroonedOnlyCreature)
-            .then(|| aura_on_battlefield(&mut sc, P1, "Marooned", MAROONED));
+            .then(|| sc.add_real_card(P1, "Marooned", Zone::Graveyard, db));
         sc.add_card_to_library_top(P0, "Library Card");
         let blue = if board == OfferBoard::ShortMana { 2 } else { 3 };
         sc.with_mana_pool(P0, mana(ManaType::Blue, blue));
         let mut runner = sc.build();
-        if let (Some(aura), Some(bear)) = (aura, bear) {
-            attach(&mut runner, aura, bear);
+        if let Some(aura) = aura {
+            place_unattached_on_battlefield(&mut runner, aura);
+            if let Some(bear) = bear {
+                attach(&mut runner, aura, bear);
+            }
         }
         (runner, card)
     }
@@ -601,11 +587,9 @@ fn beam_me_up_is_offered_from_the_graveyard_only_with_mana_and_a_returnable_crea
     // Sibling: a hand copy casts for its printed {U} and goes to the graveyard.
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
+    let db = shared_card_db().expect("the integration card database");
     sc.add_creature(P0, "Grizzly Bears", 2, 2);
-    let in_hand = sc
-        .add_spell_to_hand_from_oracle(P0, "Open Communications", false, OPEN_COMMUNICATIONS)
-        .with_mana_cost(cost(0, &[ManaCostShard::Blue]))
-        .id();
+    let in_hand = sc.add_real_card(P0, "Open Communications", Zone::Hand, db);
     sc.add_card_to_library_top(P0, "Library Card");
     sc.with_mana_pool(P0, mana(ManaType::Blue, 1));
     let mut runner = sc.build();
@@ -628,13 +612,8 @@ fn beam_me_up_is_offered_from_the_graveyard_only_with_mana_and_a_returnable_crea
 fn beam_me_up_returns_the_chosen_creature_and_exiles_the_spell() {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
-    let card = sorcery_in_graveyard(
-        &mut sc,
-        P0,
-        "Open Communications",
-        cost(0, &[ManaCostShard::Blue]),
-        OPEN_COMMUNICATIONS,
-    );
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Open Communications", db);
     let a = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
     let b = sc.add_creature(P0, "Savannah Lions", 2, 1).id();
     let top = sc.add_card_to_library_top(P0, "Library Card");
@@ -672,13 +651,8 @@ fn beam_me_up_returns_the_chosen_creature_and_exiles_the_spell() {
 fn beam_me_up_returns_a_stolen_creature_to_its_owners_hand() {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
-    let card = sorcery_in_graveyard(
-        &mut sc,
-        P0,
-        "Open Communications",
-        cost(0, &[ManaCostShard::Blue]),
-        OPEN_COMMUNICATIONS,
-    );
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Open Communications", db);
     let a = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
     let stolen = sc
         .add_creature(P1, "Savannah Lions", 2, 1)
@@ -709,13 +683,8 @@ fn beam_me_up_returns_a_stolen_creature_to_its_owners_hand() {
 fn energize_cast_with_beam_me_up_bounces_and_is_exiled() {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
-    let card = sorcery_in_graveyard(
-        &mut sc,
-        P0,
-        "Energize",
-        cost(1, &[ManaCostShard::Blue]),
-        ENERGIZE,
-    );
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Energize", db);
     let mine = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
     let theirs = sc.add_creature(P1, "Savannah Lions", 2, 1).id();
     sc.with_mana_pool(P0, mana(ManaType::Blue, 4));
@@ -739,13 +708,8 @@ fn energize_cast_with_beam_me_up_bounces_and_is_exiled() {
 fn pure_energy_cast_with_beam_me_up_distributes_counters_and_is_exiled() {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
-    let card = sorcery_in_graveyard(
-        &mut sc,
-        P0,
-        "Pure Energy",
-        cost(1, &[ManaCostShard::White]),
-        PURE_ENERGY,
-    );
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Pure Energy", db);
     let returned = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
     let first = sc.add_creature(P0, "Savannah Lions", 2, 1).id();
     let second = sc.add_creature(P1, "Elite Vanguard", 2, 1).id();
@@ -778,13 +742,8 @@ fn pure_energy_cast_with_beam_me_up_distributes_counters_and_is_exiled() {
 fn final_frontier_cast_with_beam_me_up_fetches_a_tapped_basic_and_is_exiled() {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
-    let card = sorcery_in_graveyard(
-        &mut sc,
-        P0,
-        "Final Frontier",
-        cost(2, &[ManaCostShard::Green]),
-        FINAL_FRONTIER,
-    );
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Final Frontier", db);
     let returned = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
     for name in ["Filler A", "Filler B", "Filler C"] {
         sc.add_card_to_library_top(P0, name);
@@ -829,13 +788,8 @@ fn final_frontier_cast_with_beam_me_up_fetches_a_tapped_basic_and_is_exiled() {
 fn adversary_by_algorithm_cast_with_beam_me_up_makes_an_illusion_and_is_exiled() {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
-    let card = sorcery_in_graveyard(
-        &mut sc,
-        P0,
-        "Adversary by Algorithm",
-        cost(2, &[ManaCostShard::Green]),
-        ADVERSARY_BY_ALGORITHM,
-    );
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Adversary by Algorithm", db);
     let returned = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
     sc.with_mana_pool(P0, mana(ManaType::Green, 4));
     let mut runner = sc.build();
@@ -868,13 +822,8 @@ fn adversary_by_algorithm_cast_with_beam_me_up_makes_an_illusion_and_is_exiled()
 fn coffee_cast_with_beam_me_up_digs_and_randomizes_the_rest() {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
-    let card = sorcery_in_graveyard(
-        &mut sc,
-        P0,
-        "There's Coffee in that Nebula",
-        cost(1, &[ManaCostShard::White]),
-        COFFEE,
-    );
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "There's Coffee in that Nebula", db);
     let returned = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
     // Library, top first: Plains, MV-4 creature, MV-2 creature, Island,
     // sorcery; marker below them.
@@ -954,13 +903,8 @@ fn coffee_cast_with_beam_me_up_digs_and_randomizes_the_rest() {
 fn boarding_action_cast_with_beam_me_up_makes_a_klingon_and_is_exiled() {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
-    let card = sorcery_in_graveyard(
-        &mut sc,
-        P0,
-        "Boarding Action",
-        cost(1, &[ManaCostShard::Red]),
-        BOARDING_ACTION,
-    );
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Boarding Action", db);
     let returned = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
     sc.with_mana_pool(P0, mana(ManaType::Red, 3));
     let mut runner = sc.build();
@@ -990,13 +934,8 @@ fn boarding_action_cast_with_beam_me_up_makes_a_klingon_and_is_exiled() {
 fn federation_resupply_cast_with_beam_me_up_tutors_equipment_and_is_exiled() {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
-    let card = sorcery_in_graveyard(
-        &mut sc,
-        P0,
-        "Federation Resupply",
-        cost(1, &[ManaCostShard::White]),
-        FEDERATION_RESUPPLY,
-    );
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Federation Resupply", db);
     let returned = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
     for name in ["Filler A", "Filler B"] {
         sc.add_card_to_library_top(P0, name);
@@ -1034,13 +973,8 @@ fn federation_resupply_cast_with_beam_me_up_tutors_equipment_and_is_exiled() {
 fn pattern_buffer_preservation_cast_with_beam_me_up_splits_two_and_is_exiled() {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
-    let card = sorcery_in_graveyard(
-        &mut sc,
-        P0,
-        "Pattern Buffer Preservation",
-        cost(1, &[ManaCostShard::Black]),
-        PATTERN_BUFFER_PRESERVATION,
-    );
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Pattern Buffer Preservation", db);
     let returned = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
     sc.add_card_to_library_top(P0, "Third Card");
     let second = sc.add_card_to_library_top(P0, "Second Card");
@@ -1068,13 +1002,8 @@ fn pattern_buffer_preservation_cast_with_beam_me_up_splits_two_and_is_exiled() {
 fn transporter_malfunction_cast_with_beam_me_up_deals_three_and_is_exiled() {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
-    let card = sorcery_in_graveyard(
-        &mut sc,
-        P0,
-        "Transporter Malfunction",
-        cost(1, &[ManaCostShard::Red]),
-        TRANSPORTER_MALFUNCTION,
-    );
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Transporter Malfunction", db);
     let returned = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
     sc.with_mana_pool(P0, mana(ManaType::Red, 6));
     let mut runner = sc.build();
@@ -1101,30 +1030,14 @@ fn countered_beam_me_up_spell_is_exiled() {
     fn countered(from_graveyard: bool) -> (GameRunner, ObjectId, i32) {
         let mut sc = GameScenario::new();
         sc.at_phase(Phase::PreCombatMain);
-        let printed = cost(1, &[ManaCostShard::Red]);
+        let db = shared_card_db().expect("the integration card database");
         let card = if from_graveyard {
-            sorcery_in_graveyard(
-                &mut sc,
-                P0,
-                "Transporter Malfunction",
-                printed,
-                TRANSPORTER_MALFUNCTION,
-            )
+            sorcery_in_graveyard(&mut sc, P0, "Transporter Malfunction", db)
         } else {
-            sc.add_spell_to_hand_from_oracle(
-                P0,
-                "Transporter Malfunction",
-                false,
-                TRANSPORTER_MALFUNCTION,
-            )
-            .with_mana_cost(printed)
-            .id()
+            sc.add_real_card(P0, "Transporter Malfunction", Zone::Hand, db)
         };
         let returned = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
-        let counterspell = sc
-            .add_spell_to_hand_from_oracle(P1, "Counterspell", true, COUNTERSPELL)
-            .with_mana_cost(cost(0, &[ManaCostShard::Blue, ManaCostShard::Blue]))
-            .id();
+        let counterspell = sc.add_real_card(P1, "Counterspell", Zone::Hand, db);
         sc.with_mana_pool(P0, mana(ManaType::Red, 6));
         sc.with_mana_pool(P1, mana(ManaType::Blue, 2));
         let mut runner = sc.build();
@@ -1188,13 +1101,8 @@ fn countered_beam_me_up_spell_is_exiled() {
 fn fizzled_beam_me_up_spell_is_exiled() {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
-    let card = sorcery_in_graveyard(
-        &mut sc,
-        P0,
-        "Pure Energy",
-        cost(1, &[ManaCostShard::White]),
-        PURE_ENERGY,
-    );
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Pure Energy", db);
     let a = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
     let b = sc.add_creature(P0, "Savannah Lions", 2, 1).id();
     sc.with_mana_pool(P0, mana(ManaType::White, 3));
@@ -1244,23 +1152,10 @@ fn kess_offers_printed_and_beam_me_up_casts_of_a_graveyard_sorcery() {
     fn stage() -> KessBoard {
         let mut sc = GameScenario::new();
         sc.at_phase(Phase::PreCombatMain);
-        let energize = sorcery_in_graveyard(
-            &mut sc,
-            P0,
-            "Energize",
-            cost(1, &[ManaCostShard::Blue]),
-            ENERGIZE,
-        );
-        let open_communications = sorcery_in_graveyard(
-            &mut sc,
-            P0,
-            "Open Communications",
-            cost(0, &[ManaCostShard::Blue]),
-            OPEN_COMMUNICATIONS,
-        );
-        let kess = sc
-            .add_creature_from_oracle(P0, "Kess, Dissident Mage", 3, 4, KESS)
-            .id();
+        let db = shared_card_db().expect("the integration card database");
+        let energize = sorcery_in_graveyard(&mut sc, P0, "Energize", db);
+        let open_communications = sorcery_in_graveyard(&mut sc, P0, "Open Communications", db);
+        let kess = sc.add_real_card(P0, "Kess, Dissident Mage", Zone::Battlefield, db);
         let bear = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
         let theirs = sc.add_creature(P1, "Savannah Lions", 2, 1).id();
         let mut pool = mana(ManaType::Blue, 2);
@@ -1394,21 +1289,15 @@ fn marooned_host_is_not_a_beam_me_up_choice() {
     fn stage(aura_controller: PlayerId, attached: bool) -> MaroonedBoard {
         let mut sc = GameScenario::new();
         sc.at_phase(Phase::PreCombatMain);
-        let card = sorcery_in_graveyard(
-            &mut sc,
-            P0,
-            "Open Communications",
-            cost(0, &[ManaCostShard::Blue]),
-            OPEN_COMMUNICATIONS,
-        );
+        let db = shared_card_db().expect("the integration card database");
+        let card = sorcery_in_graveyard(&mut sc, P0, "Open Communications", db);
         let a = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
         let b = sc.add_creature(P0, "Savannah Lions", 2, 1).id();
-        let aura = aura_on_battlefield(&mut sc, aura_controller, "Marooned", MAROONED);
+        let aura = sc.add_real_card(aura_controller, "Marooned", Zone::Graveyard, db);
         sc.add_card_to_library_top(P0, "Library Card");
         sc.with_mana_pool(P0, mana(ManaType::Blue, 3));
         let mut runner = sc.build();
-        runner.state_mut().layers_dirty.mark_full();
-        evaluate_layers(runner.state_mut());
+        place_unattached_on_battlefield(&mut runner, aura);
         if attached {
             attach(&mut runner, aura, a);
         }
@@ -1458,22 +1347,16 @@ fn marooned_host_is_not_a_beam_me_up_choice() {
     // Scope hostile: Familiar's Ruse's return cost may return Marooned's host.
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
+    let db = shared_card_db().expect("the integration card database");
     let a = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
     sc.add_creature(P0, "Savannah Lions", 2, 1);
-    let aura = aura_on_battlefield(&mut sc, P1, "Marooned", MAROONED);
-    let open_communications = sc
-        .add_spell_to_hand_from_oracle(P0, "Open Communications", false, OPEN_COMMUNICATIONS)
-        .with_mana_cost(cost(0, &[ManaCostShard::Blue]))
-        .id();
-    let ruse = sc
-        .add_spell_to_hand_from_oracle(P0, "Familiar's Ruse", true, FAMILIARS_RUSE)
-        .with_mana_cost(cost(0, &[ManaCostShard::Blue, ManaCostShard::Blue]))
-        .id();
+    let aura = sc.add_real_card(P1, "Marooned", Zone::Graveyard, db);
+    let open_communications = sc.add_real_card(P0, "Open Communications", Zone::Hand, db);
+    let ruse = sc.add_real_card(P0, "Familiar's Ruse", Zone::Hand, db);
     sc.add_card_to_library_top(P0, "Library Card");
     sc.with_mana_pool(P0, mana(ManaType::Blue, 3));
     let mut runner = sc.build();
-    runner.state_mut().layers_dirty.mark_full();
-    evaluate_layers(runner.state_mut());
+    place_unattached_on_battlefield(&mut runner, aura);
     attach(&mut runner, aura, a);
     assert!(
         !can_be_beamed_up(runner.state(), a, None),
@@ -1536,16 +1419,9 @@ fn activate_for_mana(runner: &mut GameRunner, source: ObjectId) {
 fn final_frontier_with_elf_and_forest() -> (GameRunner, ObjectId, ObjectId, ObjectId) {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
-    let card = sorcery_in_graveyard(
-        &mut sc,
-        P0,
-        "Final Frontier",
-        cost(2, &[ManaCostShard::Green]),
-        FINAL_FRONTIER,
-    );
-    let elf = sc
-        .add_creature_from_oracle(P0, "Llanowar Elves", 1, 1, LLANOWAR_ELVES)
-        .id();
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Final Frontier", db);
+    let elf = sc.add_real_card(P0, "Llanowar Elves", Zone::Battlefield, db);
     let forest = sc.add_basic_land(P0, ManaColor::Green);
     sc.add_card_to_library_top(P0, "Library Card");
     (sc.build(), card, elf, forest)
@@ -1653,16 +1529,9 @@ fn beam_me_up_returned_elf_stays_through_the_mana_window() {
 fn beam_me_up_returned_electromancer_keeps_its_cost_reduction() {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
-    let card = sorcery_in_graveyard(
-        &mut sc,
-        P0,
-        "Open Communications",
-        cost(0, &[ManaCostShard::Blue]),
-        OPEN_COMMUNICATIONS,
-    );
-    let electromancer = sc
-        .add_creature_from_oracle(P0, "Goblin Electromancer", 2, 2, GOBLIN_ELECTROMANCER)
-        .id();
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Open Communications", db);
+    let electromancer = sc.add_real_card(P0, "Goblin Electromancer", Zone::Battlefield, db);
     let islands = [
         sc.add_basic_land(P0, ManaColor::Blue),
         sc.add_basic_land(P0, ManaColor::Blue),
@@ -1747,17 +1616,10 @@ fn beam_me_up_returned_electromancer_keeps_its_cost_reduction() {
 fn familiars_ruse_returned_birds_taps_for_mana_first() {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
-    let open_communications = sc
-        .add_spell_to_hand_from_oracle(P0, "Open Communications", false, OPEN_COMMUNICATIONS)
-        .with_mana_cost(cost(0, &[ManaCostShard::Blue]))
-        .id();
-    let ruse = sc
-        .add_spell_to_hand_from_oracle(P0, "Familiar's Ruse", true, FAMILIARS_RUSE)
-        .with_mana_cost(cost(0, &[ManaCostShard::Blue, ManaCostShard::Blue]))
-        .id();
-    let birds = sc
-        .add_creature_from_oracle(P0, "Birds of Paradise", 0, 1, BIRDS_OF_PARADISE)
-        .id();
+    let db = shared_card_db().expect("the integration card database");
+    let open_communications = sc.add_real_card(P0, "Open Communications", Zone::Hand, db);
+    let ruse = sc.add_real_card(P0, "Familiar's Ruse", Zone::Hand, db);
+    let birds = sc.add_real_card(P0, "Birds of Paradise", Zone::Battlefield, db);
     let island = sc.add_basic_land(P0, ManaColor::Blue);
     let bears = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
     sc.add_card_to_library_top(P0, "Library Card");
@@ -1852,13 +1714,8 @@ fn beam_me_up_cancelled_in_the_mana_window_returns_nothing() {
 fn beam_me_up_returned_commander_offers_the_command_zone_at_the_commit() {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
-    let card = sorcery_in_graveyard(
-        &mut sc,
-        P0,
-        "Final Frontier",
-        cost(2, &[ManaCostShard::Green]),
-        FINAL_FRONTIER,
-    );
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Final Frontier", db);
     let commander = sc.add_creature(P0, "Commander Bear", 2, 2).id();
     sc.with_commander(commander);
     sc.add_card_to_library_top(P0, "Library Card");
@@ -1939,16 +1796,9 @@ fn improvise_with(runner: &mut GameRunner, artifact: ObjectId) {
 fn beam_me_up_mana_window_keeps_a_granted_improvise() {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
-    let card = sorcery_in_graveyard(
-        &mut sc,
-        P0,
-        "Final Frontier",
-        cost(2, &[ManaCostShard::Green]),
-        FINAL_FRONTIER,
-    );
-    let statuary = sc
-        .add_artifact_from_oracle(P0, "Inspiring Statuary", INSPIRING_STATUARY)
-        .id();
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Final Frontier", db);
+    let statuary = sc.add_real_card(P0, "Inspiring Statuary", Zone::Battlefield, db);
     let forest = sc.add_basic_land(P0, ManaColor::Green);
     let bears = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
     sc.add_card_to_library_top(P0, "Library Card");
@@ -2011,16 +1861,10 @@ fn beam_me_up_mana_window_keeps_a_granted_improvise() {
 fn tinker_sacrificed_artifact_can_improvise_first() {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
-    let tinker = sc
-        .add_spell_to_hand_from_oracle(P0, "Tinker", false, TINKER)
-        .with_mana_cost(cost(2, &[ManaCostShard::Blue]))
-        .id();
-    let kept = sc
-        .add_artifact_from_oracle(P0, "Inspiring Statuary", INSPIRING_STATUARY)
-        .id();
-    let sacrificed = sc
-        .add_artifact_from_oracle(P0, "Inspiring Statuary", INSPIRING_STATUARY)
-        .id();
+    let db = shared_card_db().expect("the integration card database");
+    let tinker = sc.add_real_card(P0, "Tinker", Zone::Hand, db);
+    let kept = sc.add_real_card(P0, "Inspiring Statuary", Zone::Battlefield, db);
+    let sacrificed = sc.add_real_card(P0, "Inspiring Statuary", Zone::Battlefield, db);
     let island = sc.add_basic_land(P0, ManaColor::Blue);
     let mut runner = sc.build();
 
@@ -2083,13 +1927,8 @@ fn tinker_sacrificed_artifact_can_improvise_first() {
 fn final_frontier_with_treasure(second_land: bool) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
-    let card = sorcery_in_graveyard(
-        &mut sc,
-        P0,
-        "Final Frontier",
-        cost(2, &[ManaCostShard::Green]),
-        FINAL_FRONTIER,
-    );
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Final Frontier", db);
     let bears = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
     sc.add_basic_land(P0, ManaColor::Green);
     if second_land {
@@ -2195,9 +2034,6 @@ fn beam_me_up_sparing_sacrificial_mana_offers_the_treasure_for_the_shortfall() {
 // way"; CR 101.2). Beam me up is CR 702.196a/b.
 // ---------------------------------------------------------------------------
 
-const SCOTTY: &str = "During your main phase, each card in your graveyard has beam me up. The beam me up cost is equal to that spell's mana cost. Scotty can't be beamed up to cast a spell this way. (Only instant and sorcery spells can be cast this way. You may cast a card from your graveyard for its beam me up cost if you also return another creature you control to its owner's hand. Then exile that spell.)";
-const DIVINATION: &str = "Draw two cards.";
-const QUICK_STUDY: &str = "Draw two cards.";
 
 struct ScottyBoard {
     runner: GameRunner,
@@ -2216,24 +2052,11 @@ struct ScottyBoard {
 fn scotty_board(phase: Phase, with_bears: bool, blue: usize) -> ScottyBoard {
     let mut sc = GameScenario::new();
     sc.at_phase(phase);
-    let scotty = sc
-        .add_creature_from_oracle(P0, "Scotty, Miracle Worker", 2, 3, SCOTTY)
-        .as_legendary()
-        .with_mana_cost(cost(1, &[ManaCostShard::Blue, ManaCostShard::Blue]))
-        .id();
+    let db = shared_card_db().expect("the integration card database");
+    let scotty = sc.add_real_card(P0, "Scotty, Miracle Worker", Zone::Battlefield, db);
     let bears = with_bears.then(|| sc.add_creature(P0, "Grizzly Bears", 2, 2).id());
-    let sorcery = sorcery_in_graveyard(
-        &mut sc,
-        P0,
-        "Divination",
-        cost(2, &[ManaCostShard::Blue]),
-        DIVINATION,
-    );
-    let instant = sc
-        .add_spell_to_graveyard(P0, "Quick Study", true)
-        .with_mana_cost(cost(2, &[ManaCostShard::Blue]))
-        .from_oracle_text(QUICK_STUDY)
-        .id();
+    let sorcery = sorcery_in_graveyard(&mut sc, P0, "Divination", db);
+    let instant = sc.add_real_card(P0, "Quick Study", Zone::Graveyard, db);
     let creature_card = sc
         .add_creature_to_graveyard(P0, "Grizzly Bears", 2, 2)
         .with_mana_cost(cost(1, &[ManaCostShard::Green]))
@@ -2429,24 +2252,17 @@ fn scotty_and_marooned_prohibitions_compose() {
     fn stage(with_lions: bool) -> (GameRunner, ObjectId, Option<ObjectId>) {
         let mut sc = GameScenario::new();
         sc.at_phase(Phase::PreCombatMain);
-        sc.add_creature_from_oracle(P0, "Scotty, Miracle Worker", 2, 3, SCOTTY)
-            .as_legendary();
+        let db = shared_card_db().expect("the integration card database");
+        sc.add_real_card(P0, "Scotty, Miracle Worker", Zone::Battlefield, db);
         let bears = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
         let lions = with_lions.then(|| sc.add_creature(P0, "Savannah Lions", 2, 1).id());
-        let aura = aura_on_battlefield(&mut sc, P1, "Marooned", MAROONED);
-        let sorcery = sorcery_in_graveyard(
-            &mut sc,
-            P0,
-            "Divination",
-            cost(2, &[ManaCostShard::Blue]),
-            DIVINATION,
-        );
+        let aura = sc.add_real_card(P1, "Marooned", Zone::Graveyard, db);
+        let sorcery = sorcery_in_graveyard(&mut sc, P0, "Divination", db);
         sc.add_card_to_library_top(P0, "Library Card A");
         sc.add_card_to_library_top(P0, "Library Card B");
         sc.with_mana_pool(P0, mana(ManaType::Blue, 3));
         let mut runner = sc.build();
-        runner.state_mut().layers_dirty.mark_full();
-        evaluate_layers(runner.state_mut());
+        place_unattached_on_battlefield(&mut runner, aura);
         attach(&mut runner, aura, bears);
         (runner, sorcery, lions)
     }
@@ -2592,26 +2408,24 @@ fn two_scottys_grant_once_and_one_leaving_keeps_the_other_grant() {
     fn stage() -> (GameRunner, ObjectId, ObjectId, ObjectId) {
         let mut sc = GameScenario::new();
         sc.at_phase(Phase::PreCombatMain);
-        let first = sc
-            .add_creature_from_oracle(P0, "Scotty, Miracle Worker", 2, 3, SCOTTY)
-            .as_legendary()
-            .id();
-        // A non-legendary second source avoids the legend rule (CR 704.5j)
-        // while carrying the identical Oracle text.
-        let second = sc
-            .add_creature_from_oracle(P0, "Scotty, Miracle Worker Copy", 2, 3, SCOTTY)
-            .id();
-        let sorcery = sorcery_in_graveyard(
-            &mut sc,
-            P0,
-            "Divination",
-            cost(2, &[ManaCostShard::Blue]),
-            DIVINATION,
-        );
+        let db = shared_card_db().expect("the integration card database");
+        let first = sc.add_real_card(P0, "Scotty, Miracle Worker", Zone::Battlefield, db);
+        let second = sc.add_real_card(P0, "Scotty, Miracle Worker", Zone::Battlefield, db);
+        let sorcery = sorcery_in_graveyard(&mut sc, P0, "Divination", db);
         sc.add_card_to_library_top(P0, "Library Card A");
         sc.add_card_to_library_top(P0, "Library Card B");
         sc.with_mana_pool(P0, mana(ManaType::Blue, 6));
         let mut runner = sc.build();
+        // The second printed Scotty is staged non-legendary only so the legend
+        // rule (CR 704.5j) does not remove one of the two granters this test
+        // compares; its parsed abilities are the card database's.
+        retype(
+            &mut runner,
+            second,
+            &[CoreType::Creature],
+            &[],
+            &["Human", "Artificer"],
+        );
         runner.state_mut().layers_dirty.mark_full();
         evaluate_layers(runner.state_mut());
         (runner, first, second, sorcery)
@@ -2710,19 +2524,10 @@ fn printed_and_scotty_beam_me_up_costs_are_both_offered() {
     fn stage() -> (GameRunner, ObjectId, ObjectId, ObjectId) {
         let mut sc = GameScenario::new();
         sc.at_phase(Phase::PreCombatMain);
-        let scotty = sc
-            .add_creature_from_oracle(P0, "Scotty, Miracle Worker", 2, 3, SCOTTY)
-            .as_legendary()
-            .with_mana_cost(cost(1, &[ManaCostShard::Blue, ManaCostShard::Blue]))
-            .id();
+        let db = shared_card_db().expect("the integration card database");
+        let scotty = sc.add_real_card(P0, "Scotty, Miracle Worker", Zone::Battlefield, db);
         let bears = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
-        let card = sorcery_in_graveyard(
-            &mut sc,
-            P0,
-            "Transporter Malfunction",
-            cost(1, &[ManaCostShard::Red]),
-            TRANSPORTER_MALFUNCTION,
-        );
+        let card = sorcery_in_graveyard(&mut sc, P0, "Transporter Malfunction", db);
         sc.with_mana_pool(P0, mana(ManaType::Red, 6));
         let mut runner = sc.build();
         runner.state_mut().layers_dirty.mark_full();
@@ -2846,32 +2651,26 @@ fn printed_and_scotty_beam_me_up_costs_are_both_offered() {
     assert_eq!(zone(&runner, card), Zone::Exile);
 }
 
-const ANCESTRAL_VISION: &str = "Suspend 4—{U} (Rather than cast this card from your hand, pay {U} and exile it with four time counters on it. At the beginning of your upkeep, remove a time counter. When the last is removed, you may cast it without paying its mana cost.)\nTarget player draws three cards.";
-const PACT_OF_THE_TITAN: &str = "Create a 4/4 red Giant creature token.\nAt the beginning of your next upkeep, pay {4}{R}. If you don't, you lose the game.";
-
 /// P0 controls Scotty (full Oracle text) and Grizzly Bears, has `pool` in its
 /// mana pool, and it is P0's precombat main phase. `graveyard` stages P0's
-/// graveyard; a `db` rehydrates real cards (CR 712.8a back faces) before layers
-/// are evaluated.
+/// graveyard; `rehydrate` rehydrates real cards (CR 712.8a back faces) before
+/// layers are evaluated.
 fn scotty_board_with(
     pool: Vec<ManaUnit>,
-    db: Option<&CardDatabase>,
+    rehydrate: Option<&CardDatabase>,
     graveyard: impl FnOnce(&mut GameScenario) -> Vec<ObjectId>,
 ) -> (GameRunner, ObjectId, ObjectId, Vec<ObjectId>) {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
-    let scotty = sc
-        .add_creature_from_oracle(P0, "Scotty, Miracle Worker", 2, 3, SCOTTY)
-        .as_legendary()
-        .with_mana_cost(cost(1, &[ManaCostShard::Blue, ManaCostShard::Blue]))
-        .id();
+    let db = shared_card_db().expect("the integration card database");
+    let scotty = sc.add_real_card(P0, "Scotty, Miracle Worker", Zone::Battlefield, db);
     let bears = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
     let cards = graveyard(&mut sc);
     sc.add_card_to_library_top(P0, "Library Card A");
     sc.add_card_to_library_top(P0, "Library Card B");
     sc.with_mana_pool(P0, pool);
     let mut runner = sc.build();
-    if let Some(db) = db {
+    if let Some(db) = rehydrate {
         engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
     }
     runner.state_mut().layers_dirty.mark_full();
@@ -3044,18 +2843,11 @@ fn scotty_refuses_the_modal_dfc_creature_face_through_apply() {
 /// payable: Pact of the Titan is cast for {0}.
 #[test]
 fn scotty_grant_on_a_card_with_no_mana_cost_is_unpayable() {
+    let db = shared_card_db().expect("the integration card database");
     let (mut runner, _scotty, bears, cards) =
         scotty_board_with(mana(ManaType::Blue, 3), None, |sc| {
-            let vision = sc
-                .add_spell_to_graveyard(P0, "Ancestral Vision", false)
-                .with_mana_cost(ManaCost::NoCost)
-                .from_oracle_text(ANCESTRAL_VISION)
-                .id();
-            let pact = sc
-                .add_spell_to_graveyard(P0, "Pact of the Titan", true)
-                .with_mana_cost(cost(0, &[]))
-                .from_oracle_text(PACT_OF_THE_TITAN)
-                .id();
+            let vision = sc.add_real_card(P0, "Ancestral Vision", Zone::Graveyard, db);
+            let pact = sc.add_real_card(P0, "Pact of the Titan", Zone::Graveyard, db);
             vec![vision, pact]
         });
     let (vision, pact) = (cards[0], cards[1]);
@@ -3101,17 +2893,16 @@ fn scotty_grant_on_a_card_with_no_mana_cost_is_unpayable() {
 
 /// S13 (CR 118.6 + CR 113.2c): dropping Scotty's unpayable instance leaves an
 /// independent printed beam me up on the same card. SYNTHETIC: no printed card
-/// has both no mana cost and beam me up; this is Open Communications' verbatim
-/// text on a card with no mana cost.
+/// has both no mana cost and beam me up; this is the printed Open Communications
+/// loaded from the card database with its mana cost removed.
 #[test]
 fn unpayable_scotty_grant_leaves_a_printed_beam_me_up() {
     let (mut runner, _scotty, bears, cards) =
         scotty_board_with(mana(ManaType::Blue, 3), None, |sc| {
-            vec![sc
-                .add_spell_to_graveyard(P0, "Open Communications", false)
-                .with_mana_cost(ManaCost::NoCost)
-                .from_oracle_text(OPEN_COMMUNICATIONS)
-                .id()]
+            let db = shared_card_db().expect("the integration card database");
+            let card = sorcery_in_graveyard(sc, P0, "Open Communications", db);
+            sc.state_mut().objects.get_mut(&card).unwrap().mana_cost = ManaCost::NoCost;
+            vec![card]
         });
     let card = cards[0];
 
@@ -3133,3 +2924,213 @@ fn unpayable_scotty_grant_leaves_a_printed_beam_me_up() {
     assert_eq!(zone(&runner, card), Zone::Exile);
 }
 
+
+// ---------------------------------------------------------------------------
+// A milled card's play grant and a free resolution cast (maintainer review of
+// #10654: the printed-cost cast stays offered under an object-attached
+// `PlayFromExile` grant, and a cast bound to a resolution offer's grant never
+// elects the card's own beam me up cost, CR 118.9a + CR 608.2g).
+// ---------------------------------------------------------------------------
+
+/// P0 holds Ark of Hunger ("{T}: Mill a card. You may play that card this
+/// turn.") and Open Communications on top of the library, with `blue` blue
+/// mana floating and, when `with_bears`, a Grizzly Bears to return.
+fn ark_board(with_bears: bool, blue: usize) -> (GameRunner, ObjectId, ObjectId, Option<ObjectId>) {
+    let db = crate::support::shared_card_db().expect("the integration card database");
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let ark = sc.add_real_card(P0, "Ark of Hunger", Zone::Battlefield, db);
+    let bears = with_bears.then(|| sc.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db));
+    sc.add_card_to_library_top(P0, "Library Card");
+    let card = sc.add_real_card(P0, "Open Communications", Zone::Library, db);
+    sc.with_mana_pool(P0, mana(ManaType::Blue, blue));
+    (sc.build(), ark, card, bears)
+}
+
+/// Activate Ark of Hunger and resolve it: the milled card is in the graveyard
+/// with the play grant.
+fn mill_with_ark(runner: &mut GameRunner, ark: ObjectId, card: ObjectId) {
+    assert_eq!(
+        runner.state().players[0].library.first().copied(),
+        Some(card),
+        "REACH: Open Communications is the top card Ark mills"
+    );
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: ark,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("activate Ark of Hunger");
+    runner.act(GameAction::PassPriority).expect("P0 passes");
+    runner.act(GameAction::PassPriority).expect("P1 passes");
+    assert_eq!(
+        zone(runner, card),
+        Zone::Graveyard,
+        "REACH: the milled card is in the graveyard"
+    );
+    assert!(
+        runner.state().objects[&card]
+            .casting_permissions
+            .iter()
+            .any(|p| matches!(p, CastingPermission::PlayFromExile { .. })),
+        "REACH: the milled card carries Ark's play grant"
+    );
+}
+
+/// F3, CR 601.2a + CR 701.17d: with no creature to return, the beam me up cost
+/// is unpayable (CR 702.196b), but the play grant still lets the card be cast
+/// for its printed {U}: the printed-cost cast is its own option.
+#[test]
+fn ark_milled_beam_me_up_card_still_casts_for_its_printed_cost_without_a_creature() {
+    let (mut runner, ark, card, _) = ark_board(false, 1);
+    mill_with_ark(&mut runner, ark, card);
+    assert!(
+        offers_cast_of(&runner, card),
+        "the printed-cost cast is offered with no creature to return"
+    );
+    let options = current_casting_variant_choice_options(runner.state(), P0, card);
+    assert_eq!(options.len(), 1, "exactly the printed-cost option: {options:?}");
+    assert!(matches!(options[0].variant, CastingVariant::Normal));
+
+    let record = cast_with(&mut runner, card, CastIntent::default_choices());
+    assert!(record.variant_options.is_none(), "one option: no menu");
+    assert!(record.return_choices.is_none(), "no creature is returned");
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert_eq!(pool_total(&runner, P0), 0, "{{U}} was paid");
+    assert_eq!(
+        zone(&runner, card),
+        Zone::Graveyard,
+        "a printed-cost cast resolves to the graveyard (no beam me up exile)"
+    );
+    assert_eq!(hand(&runner, P0).len(), 1, "Draw a card resolved");
+}
+
+/// F3: with a creature to return, both authorities are offered side by side
+/// (CR 601.2b: the player announces one), and each runs its own cost.
+#[test]
+fn ark_milled_beam_me_up_card_offers_the_printed_cost_and_beam_me_up_side_by_side() {
+    let (mut runner, ark, card, bears) = ark_board(true, 3);
+    let bears = bears.expect("a creature to return");
+    mill_with_ark(&mut runner, ark, card);
+    let options = current_casting_variant_choice_options(runner.state(), P0, card);
+    assert_eq!(options.len(), 2, "printed cost and beam me up: {options:?}");
+    assert!(options
+        .iter()
+        .any(|o| matches!(o.variant, CastingVariant::Normal)));
+    assert!(options
+        .iter()
+        .any(|o| matches!(o.variant, CastingVariant::BeamMeUp { .. })));
+
+    // The printed-cost option: {U} paid, nothing returned, no exile.
+    let record = cast_with(
+        &mut runner,
+        card,
+        CastIntent {
+            variant: Some(|v| matches!(v, CastingVariant::Normal)),
+            ..CastIntent::default_choices()
+        },
+    );
+    assert!(record.return_choices.is_none());
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert_eq!(pool_total(&runner, P0), 2, "only {{U}} of three was paid");
+    assert_eq!(zone(&runner, bears), Zone::Battlefield);
+    assert_eq!(zone(&runner, card), Zone::Graveyard);
+}
+
+/// F3: electing the beam me up option under the same grant still returns the
+/// creature, pays {2}{U} and exiles the spell (CR 702.196a).
+#[test]
+fn ark_milled_beam_me_up_card_elected_through_beam_me_up_returns_and_exiles() {
+    let (mut runner, ark, card, bears) = ark_board(true, 3);
+    let bears = bears.expect("a creature to return");
+    mill_with_ark(&mut runner, ark, card);
+    let record = cast_with(
+        &mut runner,
+        card,
+        CastIntent {
+            returned: Some(bears),
+            variant: Some(|v| matches!(v, CastingVariant::BeamMeUp { .. })),
+            ..CastIntent::default_choices()
+        },
+    );
+    assert_eq!(record.return_choices, Some(vec![bears]));
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert_eq!(pool_total(&runner, P0), 0, "{{2}}{{U}} was paid");
+    assert_eq!(zone(&runner, bears), Zone::Hand);
+    assert_eq!(zone(&runner, card), Zone::Exile);
+}
+
+/// P0 holds Invoke Calamity in hand and Open Communications in the graveyard,
+/// with five red mana for Invoke Calamity ({1}{R}{R}{R}{R}).
+fn invoke_board(with_bears: bool) -> (GameRunner, ObjectId, ObjectId, Option<ObjectId>) {
+    let db = crate::support::shared_card_db().expect("the integration card database");
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let invoke = sc.add_real_card(P0, "Invoke Calamity", Zone::Hand, db);
+    let card = sc.add_real_card(P0, "Open Communications", Zone::Graveyard, db);
+    let bears = with_bears.then(|| sc.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db));
+    sc.add_card_to_library_top(P0, "Library Card");
+    sc.with_mana_pool(P0, mana(ManaType::Red, 5));
+    (sc.build(), invoke, card, bears)
+}
+
+/// F4, CR 608.2g + CR 118.9a: Invoke Calamity's free cast is bound to its own
+/// offer; it never elects Open Communications' beam me up cost, so no creature
+/// is returned and no mana is paid (CR 118.9a: one alternative cost per spell).
+fn free_cast_open_communications(with_bears: bool) {
+    let (mut runner, invoke, card, bears) = invoke_board(with_bears);
+    cast_with(&mut runner, invoke, CastIntent::default_choices());
+    runner.act(GameAction::PassPriority).expect("P0 passes");
+    runner.act(GameAction::PassPriority).expect("P1 passes");
+    let waiting = &runner.state().waiting_for;
+    assert!(
+        matches!(waiting, WaitingFor::CastOffer { .. })
+            && format!("{waiting:?}").contains(&format!("candidates: [{card:?}]")),
+        "REACH: Invoke Calamity offers the graveyard sorcery: {waiting:?}"
+    );
+    runner
+        .act(GameAction::FreeCastWindowChoice {
+            selection: Some(card),
+        })
+        .expect("the free cast");
+    assert!(
+        !matches!(
+            runner.state().waiting_for,
+            WaitingFor::PayCost {
+                kind: PayCostKind::ReturnToHand,
+                ..
+            }
+        ),
+        "a free cast returns no creature: {:?}",
+        runner.state().waiting_for
+    );
+    runner.advance_until_stack_empty();
+    assert_settled(&runner);
+    if let Some(bears) = bears {
+        assert_eq!(
+            zone(&runner, bears),
+            Zone::Battlefield,
+            "the creature was not returned"
+        );
+    }
+    assert_eq!(hand(&runner, P0).len(), 1, "Draw a card resolved");
+    assert_eq!(
+        zone(&runner, card),
+        Zone::Exile,
+        "Invoke Calamity exiles the spells it cast instead of the graveyard"
+    );
+}
+
+#[test]
+fn a_free_cast_of_a_beam_me_up_card_returns_no_creature() {
+    free_cast_open_communications(true);
+}
+
+#[test]
+fn a_free_cast_of_a_beam_me_up_card_needs_no_creature_at_all() {
+    free_cast_open_communications(false);
+}
