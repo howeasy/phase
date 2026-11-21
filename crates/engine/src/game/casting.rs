@@ -2000,8 +2000,8 @@ fn jumpstart_has_discardable_card(
 /// CR 601.3: beam me up is a permission to cast the card from a graveyard,
 /// keyed on the effective (printed or granted) keyword cost. Unlike CR 702.133a,
 /// the printed reminder carries no instant/sorcery gate, so none is imposed
-/// here; a grant that restricts card types carries its own restriction. The
-/// keyword's rule number needs manual verification.
+/// here; a grant that restricts card types carries its own restriction
+/// (CR 702.196a).
 fn beam_me_up_castable_from_graveyard(state: &GameState, object_id: ObjectId) -> bool {
     state.objects.get(&object_id).is_some_and(|obj| {
         obj.zone == Zone::Graveyard
@@ -2683,7 +2683,7 @@ pub(crate) fn complete_foretell_cost_move(
 
 // CR 702.34 (Flashback) / CR 702.81 (Retrace) / CR 702.127 (Aftermath) /
 // CR 702.133 (Jump-start) / CR 702.138 (Escape) / CR 702.146 (Disturb) /
-// CR 702.180 (Harmonize) / beam me up (rule number needs manual verification):
+// CR 702.180 (Harmonize) / CR 702.196a (beam me up):
 // graveyard-cast alternative permissions. Sneak
 // (CR 702.190a) is a HAND-cast alt-cost and is deliberately NOT listed here —
 // including it would misclassify graveyard objects with a granted Sneak as
@@ -4414,8 +4414,8 @@ pub(crate) fn castable_from_current_zone(
                         .keywords
                         .iter()
                         .any(|k| matches!(k, crate::types::keywords::Keyword::Madness(_))))))
-        // CR 109.5 + CR 702.34 / CR 702.81 / CR 702.138 / CR 702.180 (and beam me
-        // up, rule number needs manual verification): graveyard-cast
+        // CR 109.5 + CR 702.34 / CR 702.81 / CR 702.138 / CR 702.180 / CR 702.196a (beam me
+        // up): graveyard-cast
         // keywords and timed graveyard grants read "your graveyard" as the
         // container the caster reads, so this sits outside the owner block above.
         || (state.object_in_players_zone(obj, Zone::Graveyard, player)
@@ -5712,6 +5712,42 @@ fn has_graveyard_timed_alt_cost_permission(
         && obj.casting_permissions.iter().any(|permission| {
             exile_alt_cost_permission_supports_cast(state, obj, player, permission, None)
         })
+}
+
+/// CR 601.2a + CR 701.17d: an object-tagged
+/// [`CastingPermission::PlayFromExile`] grant on a GRAVEYARD card — a mill
+/// effect's "You may play that card this turn." attaches the grant to the
+/// milled card in the graveyard (Ark of Hunger, Tablet of Discovery) — is its
+/// own printed-cost authority, consulted exactly as from exile. The twin of
+/// [`has_graveyard_timed_alt_cost_permission`] (the Emry-class
+/// `ExileWithAltCost` arm): CR 118.9a admits only a paid, rider-free impulse
+/// grant (`is_normal_cost_authority_for_rider`); a "without paying its mana
+/// cost" / `alt_ability_cost` grant is itself the cast's one alternative cost,
+/// and a land/look companion has no cast authority. The per-index consult is
+/// the same validator the cast election uses
+/// (`play_from_exile_permission_source_at_index`), so grantee, mode, printed
+/// filter, single-use and once-per-turn slots are all enforced here too.
+fn has_graveyard_play_from_exile_permission(
+    state: &GameState,
+    obj: &crate::game::game_object::GameObject,
+    player: PlayerId,
+) -> bool {
+    play_from_exile_object_in_cast_path(obj)
+        && obj
+            .casting_permissions
+            .iter()
+            .enumerate()
+            .any(|(index, permission)| {
+                permission.is_normal_cost_authority_for_rider()
+                    && play_from_exile_permission_source_at_index(
+                        state,
+                        obj,
+                        player,
+                        CastingPermissionIndex(index),
+                        Some(CardPlayMode::Cast),
+                    )
+                    .is_some()
+            })
 }
 
 /// CR 601.2a: Object-level alt-cost grants that allow casting a chosen card
@@ -9671,10 +9707,18 @@ fn casting_candidates(
             .collect();
         let riders = graveyard_rider_candidates(state, player, object_id, obj);
         let timed_alt_cost = has_graveyard_timed_alt_cost_permission(state, obj, player);
+        // CR 601.2a + CR 701.17d: an object-tagged `PlayFromExile` grant on a
+        // milled graveyard card is a second printed-cost authority beside the
+        // keyword candidates above (beam me up, flashback, ...). Without this
+        // candidate a keyword alternative is the only option, and an unpayable
+        // one (beam me up with no returnable creature, CR 702.196b) hides the
+        // separately authorized printed-cost cast entirely.
+        let play_from_exile_printed = has_graveyard_play_from_exile_permission(state, obj, player);
         let fold_rider = match (printed.as_slice(), riders.as_slice()) {
             ([printed], [rider]) => {
                 candidates.is_empty()
                     && !timed_alt_cost
+                    && !play_from_exile_printed
                     && printed.announcement.as_ref().map(|a| a.permission)
                         == rider.announcement.as_ref().map(|a| a.permission)
             }
@@ -9685,7 +9729,11 @@ fn casting_candidates(
         if !fold_rider {
             graveyard_permission_options.extend(riders);
         }
-        if timed_alt_cost {
+        // CR 118.9b: the printed-cost Normal option stands beside each keyword
+        // alternative (one announcement per authority, CR 601.2a);
+        // `choice_set_from_candidates` drops it via `can_cast_prepared_now`
+        // when its printed cost is unaffordable.
+        if timed_alt_cost || play_from_exile_printed {
             candidates.push(CastingVariant::Normal);
         }
     }
@@ -10072,10 +10120,10 @@ fn prepare_spell_cast_announced(
     let graveyard_keywords_open = graveyard_keyword_routes_open(state, obj, player);
     // CR 118.9a + CR 608.2g: a cast bound to a resolution offer's grant pays that
     // grant's cost. A graveyard keyword whose own alternative cost would be a
-    // second one (Flashback, Escape, Harmonize, Mayhem, Disturb) is not its
-    // route, so no instance of it is elected. Routes with no alternative cost of
-    // their own (Retrace, Jump-start, Aftermath) and exile routes (Suspend) keep
-    // their meaning.
+    // second one (Flashback, Escape, Harmonize, Mayhem, Disturb, Beam me up) is
+    // not its route, so no instance of it is elected. Routes with no alternative
+    // cost of their own (Retrace, Jump-start, Aftermath) and exile routes
+    // (Suspend) keep their meaning.
     let keyword_alternative_costs_open =
         graveyard_keywords_open && casting_permission_index_override.is_none();
     let has_escape = keyword_alternative_costs_open
@@ -10512,9 +10560,12 @@ fn prepare_spell_cast_announced(
         None
     };
 
-    // CR 118.9 + CR 601.3: beam me up — use the beam me up cost when casting
-    // from your graveyard (rule number needs manual verification).
-    let beam_me_up_cost = if graveyard_keywords_open {
+    // CR 702.196a + CR 118.9a: beam me up — use the beam me up cost when
+    // casting from your graveyard. Like the graveyard alternative costs above,
+    // it is not a route for a cast bound to a resolution offer's grant
+    // (CR 608.2g): that cast pays the elected permission's cost, and a second
+    // alternative cost of the card's own is refused (CR 118.9a).
+    let beam_me_up_cost = if keyword_alternative_costs_open {
         super::keywords::effective_beam_me_up_cost(state, object_id)
     } else {
         None
