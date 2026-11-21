@@ -3019,9 +3019,18 @@ fn ark_milled_beam_me_up_card_offers_the_printed_cost_and_beam_me_up_side_by_sid
     assert!(options
         .iter()
         .any(|o| matches!(o.variant, CastingVariant::Normal)));
+    let beam = options
+        .iter()
+        .find(|o| matches!(o.variant, CastingVariant::BeamMeUp { .. }))
+        .expect("the beam me up option");
+    assert!(
+        beam.additional_cost.is_some(),
+        "the beam me up option shows the creature return: {beam:?}"
+    );
     assert!(options
         .iter()
-        .any(|o| matches!(o.variant, CastingVariant::BeamMeUp { .. })));
+        .find(|o| matches!(o.variant, CastingVariant::Normal))
+        .is_some_and(|o| o.additional_cost.is_none()));
 
     // The printed-cost option: {U} paid, nothing returned, no exile.
     let record = cast_with(

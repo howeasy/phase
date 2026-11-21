@@ -11942,11 +11942,6 @@ fn cast_variant_cost_residual(
     match casting_variant {
         CastingVariant::Retrace => return Ok(Some(retrace_discard_land_cost())),
         CastingVariant::JumpStart => return Ok(Some(jumpstart_discard_card_cost())),
-        CastingVariant::BeamMeUp { granted_by } => {
-            return Ok(Some(beam_me_up_return_creature_cost(
-                &super::keywords::beam_me_up_return_granters(state, object_id, granted_by),
-            )))
-        }
         _ => {}
     }
     alternative_cost_residual(
@@ -12152,6 +12147,11 @@ pub(super) fn alternative_cost_residual(
             Keyword::Blitz(cost) => Some(super::casting::split_blitz_cost_components(cost).1),
             _ => None,
         }),
+        // CR 702.196a: the creature return is part of the beam me up cost, so
+        // the menu shows it and payment charges it from this one authority.
+        CastingVariant::BeamMeUp { granted_by } => Some(beam_me_up_return_creature_cost(
+            &super::keywords::beam_me_up_return_granters(state, object_id, granted_by),
+        )),
         _ => None,
     })
 }
