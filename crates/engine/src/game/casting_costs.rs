@@ -38287,6 +38287,7 @@ its replicate cost was paid.)\nDraw a card.";
             pending.deferred_sacrificed_permanents = vec![DeferredSpellSacrifice::Selected {
                 object_id: victim,
                 filter: TargetFilter::Typed(TypedFilter::creature().controller(ControllerRef::You)),
+                action: DeferredPermanentCostAction::Sacrifice,
             }];
             for _ in 0..2 {
                 state.players[0].mana_pool.add(ManaUnit::new(

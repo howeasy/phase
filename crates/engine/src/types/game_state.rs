@@ -71276,6 +71276,7 @@ mod restored_exact_attack_authority_tests {
                             phyrexian_choices: None,
                             pre_payment_checks: Box::new(pre_payment_checks()),
                         },
+                        requested_cost_count: None,
                         deferred_cost_events: vec![],
                         departure_record_indices: vec![],
                     });
