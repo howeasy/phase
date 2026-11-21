@@ -669,7 +669,7 @@ pub fn instance_elected_kind(variant: CastingVariant) -> Option<KeywordKind> {
         | CastingVariant::Mayhem
         | CastingVariant::Aftermath
         | CastingVariant::Disturb
-        | CastingVariant::BeamMeUp
+        | CastingVariant::BeamMeUp { .. }
         | CastingVariant::GraveyardPermission { .. }
         | CastingVariant::HandPermission { .. }
         | CastingVariant::ExilePermission { .. }
