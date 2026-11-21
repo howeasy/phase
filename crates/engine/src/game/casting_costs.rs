@@ -2915,7 +2915,6 @@ pub(crate) fn finish_pending_cost_or_cast(
             state,
             player,
             pending,
-            AutoPaymentEntry::ThroughPaymentStep,
             events,
         );
     }
@@ -2926,7 +2925,6 @@ pub(crate) fn finish_pending_cost_or_cast(
             state,
             player,
             pending,
-            AutoPaymentEntry::ThroughPaymentStep,
             events,
         );
     }
@@ -15174,31 +15172,20 @@ pub(super) fn pay_and_push_adventure(
     pay_locked_spell_automatically(state, player, pending, events)
 }
 
-/// How an automatic (`CastPaymentMode::Auto`) payment that needs no input is
-/// entered by [`enter_locked_spell_payment`].
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum AutoPaymentEntry {
-    /// An ordinary cast: offer assist and pay at once.
-    PayNow,
-    /// A cast that already committed a sacrifice, return or hand-discard
-    /// selection to its payment commit: the payment step decides, so an
-    /// unpayable total leaves the mana window open rather than unwinding the
-    /// selection (CR 601.2g).
-    ThroughPaymentStep,
-}
-
 /// CR 601.2g + CR 601.2h: the entry into the mana payment of a cast that keeps
 /// a sacrifice, return or hand-discard cost until the payment commit, once its
 /// total cost is locked in (CR 601.2f). Classifies the route exactly as
 /// `pay_and_push_adventure` does, with the cast's own root published so the
 /// probes see its kept selections (which no mana ability may consume), and
 /// opens the mana-ability window with the spell's tap-payment mode when the
-/// payment needs input; otherwise pays automatically per `auto`.
+/// payment needs input. A kept selection's payment step classifies `Auto` and
+/// `Manual` itself (and offers assist), so an unpayable total leaves the window
+/// open rather than unwinding the selection (CR 601.2g); only the
+/// sacrificial-mana preference is applied in `pay_locked_spell_automatically`.
 fn enter_locked_spell_payment(
     state: &mut GameState,
     player: PlayerId,
     pending: PendingCast,
-    auto: AutoPaymentEntry,
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
     let PaymentPreparation {
@@ -15218,12 +15205,7 @@ fn enter_locked_spell_payment(
         state.pending_cast = Some(Box::new(pending));
         return enter_payment_step(state, player, convoke_mode, events);
     }
-    // A kept selection's payment step classifies `Auto` and `Manual` itself
-    // (and offers assist); only the sacrificial-mana preference is applied in
-    // `pay_locked_spell_automatically`.
-    if auto == AutoPaymentEntry::ThroughPaymentStep
-        && pending.payment_mode != CastPaymentMode::AutoExceptSacrificialMana
-    {
+    if pending.payment_mode != CastPaymentMode::AutoExceptSacrificialMana {
         state.pending_cast = Some(Box::new(pending));
         return enter_payment_step(state, player, None, events);
     }
