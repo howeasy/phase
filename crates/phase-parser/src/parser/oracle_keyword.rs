@@ -4258,8 +4258,7 @@ mod tests {
         }
     }
 
-    /// Beam me up [cost] (TRK; the keyword's rule number needs manual
-    /// verification): every printed carrier's full Oracle text parses to the
+    /// Beam me up [cost] (CR 702.196a): every printed carrier's full Oracle text parses to the
     /// typed keyword with no `Unimplemented` node, and the keyword paragraph
     /// contributes no ability (CR 113.2c: each paragraph is its own ability;
     /// CR 207.2a: the parenthetical is reminder text).

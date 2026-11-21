@@ -1253,8 +1253,7 @@ impl<'de> Deserialize<'de> for RequiredDefender {
 }
 
 /// CR 101.2 + CR 604.1: which beam me up casts a `StaticMode::CantBeBeamedUp`
-/// prohibition binds. The beam me up rule number is unpublished — needs manual
-/// verification.
+/// prohibition binds. The beam me up rule is CR 702.196b.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum BeamMeUpProhibitionScope {
     /// "can't be beamed up" — no beam me up cast may return the affected

@@ -2783,8 +2783,7 @@ fn has_effective_graveyard_cast_keyword(
 }
 
 /// CR 109.5 + CR 702.34a / CR 702.81a / CR 702.127a / CR 702.133a / CR 702.138a /
-/// CR 702.146a / CR 702.180a (and beam me up, rule number needs manual
-/// verification): each graveyard-cast keyword means "you may cast
+/// CR 702.146a / CR 702.180a / CR 702.196a (beam me up): each graveyard-cast keyword means "you may cast
 /// this card from your graveyard", and "you" is the player attempting the cast,
 /// whose graveyard is the container that player reads (the shared pile when the
 /// format shares graveyards). A card outside it (castable only through an

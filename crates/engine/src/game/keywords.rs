@@ -432,8 +432,7 @@ pub struct BeamMeUpInstance {
 /// mana cost (Scotty, Miracle Worker's grant on Ancestral Vision) is unpayable,
 /// so it is not listed: it would otherwise concretize to `ManaCost::NoCost` and
 /// read as free. A payable instance on the same card (a printed beam me up, or
-/// a {0} mana cost) is unaffected. Beam me up rule number: needs manual
-/// verification.
+/// a {0} mana cost) is unaffected. CR 702.196a.
 pub fn beam_me_up_instances(state: &GameState, object_id: ObjectId) -> Vec<BeamMeUpInstance> {
     let mut instances: Vec<BeamMeUpInstance> = Vec::new();
     let contributions =
@@ -479,8 +478,7 @@ pub fn beam_me_up_instances(state: &GameState, object_id: ObjectId) -> Vec<BeamM
 /// leave mid-cast (a mana ability that sacrifices it), and the latched
 /// incarnation then binds nothing (CR 400.7). The return choice may move the
 /// latch to another instance with the same cost
-/// (`beam_me_up_granter_for_return`). Beam me up rule number: needs manual
-/// verification.
+/// (`beam_me_up_granter_for_return`). CR 702.196a.
 pub fn beam_me_up_granted_by(
     state: &GameState,
     object_id: ObjectId,

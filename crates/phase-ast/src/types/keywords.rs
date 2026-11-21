@@ -2593,8 +2593,7 @@ impl Keyword {
     ///   uses, so two identical grants (two Scotty, Miracle Workers) are two
     ///   instances whose granters both matter: through either one's grant the
     ///   other Scotty is a legal return. Deduping them would leave only one
-    ///   granter and bar one return. Beam me up rule number needs manual
-    ///   verification.
+    ///   granter and bar one return (CR 702.196a).
     ///
     /// Distinct from `instances_function_separately` (which gates per-instance
     /// TRIGGER installation, and deliberately excludes Sunburst because its
@@ -6595,8 +6594,7 @@ mod tests {
         }
     }
 
-    /// Beam me up [cost] (TRK; the keyword's rule number needs manual
-    /// verification): both `FromStr` spellings, the kind and classifications,
+    /// Beam me up [cost] (CR 702.196a): both `FromStr` spellings, the kind and classifications,
     /// and tagged deserialization (not the `Unknown` fallthrough).
     #[test]
     fn beam_me_up_from_str_kind_and_tagged_round_trip() {
