@@ -3449,6 +3449,25 @@ fn is_enchanted_permanent_scope(affected: &Option<TargetFilter>) -> bool {
     )
 }
 
+/// CR 604.2: a leading condition on the line gates the split-off prohibition
+/// too (maintainer review of #10654: "preserve conditions when extending that
+/// class"). Reach guard: the untap restriction carries the condition.
+#[test]
+fn cant_be_beamed_up_split_keeps_the_lines_condition() {
+    let defs = parse_static_line_multi(
+        "As long as it's your turn, enchanted permanent doesn't untap during its controller's untap step and can't be beamed up.",
+    );
+    assert_eq!(defs.len(), 2, "split into two definitions: {defs:?}");
+    assert!(
+        defs[0].condition.is_some(),
+        "REACH: the untap restriction carries the line's condition: {defs:?}"
+    );
+    assert_eq!(
+        defs[1].condition, defs[0].condition,
+        "the prohibition shares the condition"
+    );
+}
+
 /// CR 502.3 + CR 101.2 + CR 604.1: Marooned's "Enchanted permanent doesn't
 /// untap during its controller's untap step and can't be beamed up." splits
 /// into the untap restriction plus a `CantBeBeamedUp` prohibition sharing the

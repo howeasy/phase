@@ -1384,9 +1384,9 @@ pub enum Keyword {
     WebSlinging(ManaCost),
     /// Beam me up [cost] (TRK): "You may cast this card from your graveyard for
     /// [cost] if you also return a creature you control to its owner's hand.
-    /// Then exile this spell." The keyword is CR 702.196a. The cost is an alternative cost (CR 118.9), the
-    /// return is an additional cost (CR 118.8) paid per CR 601.2h, and the
-    /// keyword is the CR 601.3 permission to cast from the graveyard.
+    /// Then exile this spell." The keyword is CR 702.196a: the beam me up cost, including the
+    /// creature return, is one alternative cost (CR 118.9) paid per CR 601.2h,
+    /// and the keyword is the permission to cast from the graveyard.
     /// Runtime: `CastingVariant::BeamMeUp` (`engine::game::casting`), cost via
     /// `keywords::effective_beam_me_up_cost`.
     BeamMeUp(ManaCost),

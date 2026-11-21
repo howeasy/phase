@@ -375,7 +375,8 @@ pub enum CastingVariant {
     JumpStart,
     /// Beam me up (TRK): cast from a graveyard for the beam me up cost (an
     /// alternative cost, CR 118.9) by also returning a creature you control to
-    /// its owner's hand (an additional cost, CR 118.8, paid per CR 601.2h).
+    /// its owner's hand, which CR 702.196a makes part of that cost (paid per
+    /// CR 601.2h).
     /// Like `Flashback`, exiled instead of going anywhere else any time it
     /// would leave the stack (reminder "Then exile this spell"). The keyword is
     /// CR 702.196a.

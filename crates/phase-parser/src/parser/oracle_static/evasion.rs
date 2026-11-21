@@ -1769,11 +1769,16 @@ pub(crate) fn try_split_and_terminal_object_prohibition(
     }
 
     let affected = defs[0].affected.clone()?;
-    defs.push(
-        StaticDefinition::new(mode)
-            .affected(affected)
-            .description(text.to_string()),
-    );
+    let condition = defs[0].condition.clone();
+    // CR 604.2: the prohibition is part of the same static ability line, so it
+    // is gated by the line's condition like its sibling definition.
+    let mut prohibition = StaticDefinition::new(mode)
+        .affected(affected)
+        .description(text.to_string());
+    if let Some(condition) = condition {
+        prohibition = prohibition.condition(condition);
+    }
+    defs.push(prohibition);
     Some(defs)
 }
 
