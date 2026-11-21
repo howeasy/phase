@@ -3888,6 +3888,7 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::MayLookAtTopOfLibrary
         | StaticMode::MayLookAtFaceDown
         | StaticMode::CantBeTurnedFaceUp
+        | StaticMode::CantBeBeamedUp
         | StaticMode::MayChooseNotToUntap
         | StaticMode::AdditionalLandDrop { .. }
         | StaticMode::EmblemStatic

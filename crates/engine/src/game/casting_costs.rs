@@ -5299,6 +5299,7 @@ fn pay_deferred_spell_sacrifices_at_commit(
                 phyrexian_choices,
                 pre_payment_checks,
             },
+            None,
             cost_event_start,
             false,
             CostMoveLedger::default(),
