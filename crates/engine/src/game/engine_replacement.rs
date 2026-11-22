@@ -4383,18 +4383,6 @@ fn apply_copy_target_choice(
     )? {
         return Ok(waiting_for);
     }
-    // CR 616.1 + CR 614.12a: completing the entry can drain a parked token
-    // batch's continuation, whose next token raises its own entry prompt. Only
-    // this answered copy prompt, or priority, is spent; keep any other live prompt.
-    let answered_prompt_is_spent = matches!(&state.waiting_for, WaitingFor::Priority { .. })
-        || matches!(
-            &state.waiting_for,
-            WaitingFor::CopyTargetChoice { source_id: prompt_source, .. }
-                if *prompt_source == source_id
-        );
-    if !answered_prompt_is_spent {
-        return Ok(state.waiting_for.clone());
-    }
     state.waiting_for = WaitingFor::Priority {
         player: state.active_player,
     };
@@ -4610,7 +4598,8 @@ fn acquired_enter_as_copy_replacement(
                                 state, source_id, rid
                             ),
                             AcquiredCopyEntryModifiers::CopyOnly
-                                | AcquiredCopyEntryModifiers::Tap(_)
+                                | AcquiredCopyEntryModifiers::EntersTapped
+                                | AcquiredCopyEntryModifiers::EntersUntapped
                         )
                 }
                 crate::types::ability::ReplacementMode::Optional { decline: Some(_) }
@@ -4771,9 +4760,14 @@ fn answer_acquired_copy_offer(
         // CR 614.1c + CR 614.12: the entry modifiers composed ahead of the copy step
         // ("enter tapped as a copy") apply to this entry as the accepted replacement
         // does; only the copy step itself runs as post-replacement work below.
-        if let super::replacement::AcquiredCopyEntryModifiers::Tap(tapped) =
-            super::replacement::acquired_copy_entry_modifiers(state, entrant, rid)
+        let entry_tap = match super::replacement::acquired_copy_entry_modifiers(state, entrant, rid)
         {
+            super::replacement::AcquiredCopyEntryModifiers::EntersTapped => Some(true),
+            super::replacement::AcquiredCopyEntryModifiers::EntersUntapped => Some(false),
+            super::replacement::AcquiredCopyEntryModifiers::CopyOnly
+            | super::replacement::AcquiredCopyEntryModifiers::Unmodeled => None,
+        };
+        if let Some(tapped) = entry_tap {
             crate::game::object_state::resolve_and_apply_object_edit(
                 state,
                 entrant,
@@ -4845,12 +4839,6 @@ fn answer_acquired_copy_offer(
         },
     )? {
         return Ok(waiting_for);
-    }
-    // CR 616.1 + CR 614.12a: completing the entry can drain a parked token
-    // batch's continuation, whose next token raises its own entry prompt.
-    // `waiting_for` was reset above, so anything else is that live prompt.
-    if !matches!(state.waiting_for, WaitingFor::Priority { .. }) {
-        return Ok(state.waiting_for.clone());
     }
     super::engine::resume_pending_continuation_if_priority(state, events)?;
     Ok(state.waiting_for.clone())

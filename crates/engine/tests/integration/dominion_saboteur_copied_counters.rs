@@ -65,6 +65,8 @@ const ZOMBIFY: &str = "Zombify";
 const GOLDEN_EGG: &str = "Golden Egg";
 const GRIZZLY_BEARS: &str = "Grizzly Bears";
 const ISAMARU: &str = "Isamaru, Hound of Konda";
+const GLORIOUS_ANTHEM: &str = "Glorious Anthem";
+const THE_MIMEOPLASM: &str = "The Mimeoplasm";
 
 /// The mana each printed cost needs, as the pool units paid at cast.
 const DOMINION_COST: &[ManaType] = &[
@@ -99,6 +101,14 @@ const ZOMBIFY_COST: &[ManaType] = &[
 const REFLECTION_COST: &[ManaType] = &[ManaType::Blue, ManaType::Colorless];
 const BEARS_COST: &[ManaType] = &[ManaType::Green, ManaType::Colorless];
 const ISAMARU_COST: &[ManaType] = &[ManaType::White];
+const ANTHEM_COST: &[ManaType] = &[ManaType::White, ManaType::White, ManaType::Colorless];
+const MIMEOPLASM_COST: &[ManaType] = &[
+    ManaType::Black,
+    ManaType::Green,
+    ManaType::Blue,
+    ManaType::Colorless,
+    ManaType::Colorless,
+];
 
 /// Precombat main, P0's library stocked so a copied draw trigger stays legal.
 fn new_scenario() -> GameScenario {
@@ -990,5 +1000,45 @@ fn a_token_copy_of_an_uncopied_steel_reports_the_unoffered_replacement() {
     assert!(
         reported_unsupported(&runner, steel),
         "the copy replacement the token acquired from Steel was not offered, and must be reported"
+    );
+}
+
+/// CR 614.12a + CR 118.12 on the interactive route: Dominion Saboteur copies an
+/// uncopied The Mimeoplasm (kept alive by Glorious Anthem after it declined to
+/// exile two creature cards) and so acquires its cost-paying copy replacement,
+/// which the acquired offer does not pay. It is reported as unsupported
+/// behaviour for The Mimeoplasm, and the entry completes as the copy.
+#[test]
+fn a_copy_of_an_uncopied_mimeoplasm_reports_its_unmodeled_cost_replacement() {
+    let db = db!();
+    let mut scenario = new_scenario();
+    scenario.add_real_card(P1, ISAMARU, Zone::Graveyard, db);
+    scenario.add_real_card(P1, ISAMARU, Zone::Graveyard, db);
+    let anthem = scenario.add_real_card(P0, GLORIOUS_ANTHEM, Zone::Hand, db);
+    let mimeoplasm = scenario.add_real_card(P0, THE_MIMEOPLASM, Zone::Hand, db);
+    let saboteur = scenario.add_real_card(P0, DOMINION_SABOTEUR, Zone::Hand, db);
+    let mut runner = build(scenario, db);
+    cast_permanent(&mut runner, anthem, ANTHEM_COST);
+    assert_settled(&mut runner);
+    // The Mimeoplasm declines its own cost-paying copy and survives as a 0/0 under the Anthem.
+    enter_uncopied(&mut runner, mimeoplasm, MIMEOPLASM_COST);
+    assert!(
+        !reported_unsupported(&runner, mimeoplasm),
+        "nothing is reported before a copy acquires its replacement"
+    );
+
+    cast_permanent(&mut runner, saboteur, DOMINION_COST);
+    expect_copy_offer(&runner, P0, saboteur);
+    answer(&mut runner, 0);
+    expect_copy_prompt(&runner, P0, saboteur, &[mimeoplasm], &[saboteur]);
+    choose_source(&mut runner, mimeoplasm);
+    assert_settled(&mut runner);
+
+    let entered = &runner.state().objects[&saboteur];
+    assert_eq!(entered.zone, Zone::Battlefield);
+    assert_eq!(entered.name, THE_MIMEOPLASM);
+    assert!(
+        reported_unsupported(&runner, mimeoplasm),
+        "the cost-paying copy replacement the entrant acquired was not offered, and must be reported"
     );
 }

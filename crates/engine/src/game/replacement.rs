@@ -12107,8 +12107,10 @@ pub(super) fn self_enter_optional_replacements(
 pub(super) enum AcquiredCopyEntryModifiers {
     /// The copy step stands alone ("enter as a copy").
     CopyOnly,
-    /// "Enter tapped as a copy" (Callidus Assassin, Vesuva): the entry's tap state.
-    Tap(bool),
+    /// "Enter tapped as a copy" (Callidus Assassin, Vesuva).
+    EntersTapped,
+    /// An untap modifier ahead of the copy step.
+    EntersUntapped,
     /// Entry counters or a redirect ride the chain; the acquired offer does not
     /// model them.
     Unmodeled,
@@ -12138,8 +12140,8 @@ pub(super) fn acquired_copy_entry_modifiers(
     }
     match modifiers.etb_tap_state {
         EtbTapState::Unspecified => AcquiredCopyEntryModifiers::CopyOnly,
-        EtbTapState::Tapped => AcquiredCopyEntryModifiers::Tap(true),
-        EtbTapState::Untapped => AcquiredCopyEntryModifiers::Tap(false),
+        EtbTapState::Tapped => AcquiredCopyEntryModifiers::EntersTapped,
+        EtbTapState::Untapped => AcquiredCopyEntryModifiers::EntersUntapped,
     }
 }
 
