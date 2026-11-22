@@ -27,7 +27,7 @@ use engine::game::zones::move_to_zone;
 use engine::types::ability::{EffectKind, TargetRef};
 use engine::types::actions::GameAction;
 use engine::types::events::{GameEvent, PlayerActionKind};
-use engine::types::game_state::{TargetSelectionSlot, WaitingFor};
+use engine::types::game_state::{CastPaymentMode, TargetSelectionSlot, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaType, ManaUnit};
 use engine::types::phase::Phase;
@@ -84,6 +84,7 @@ fn golbez_table(
     }
     let bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Graveyard, db());
     let giant = scenario.add_real_card(P0, "Hill Giant", Zone::Graveyard, db());
+    add_hostile_graveyard_cards(&mut scenario);
     let players: Vec<PlayerId> = match table {
         Table::Duel => vec![P0, P1],
         Table::ThreePlayer => vec![P0, P1, P2],
@@ -94,6 +95,14 @@ fn golbez_table(
         }
     }
     (scenario.build(), sol_rings, bears, giant)
+}
+
+/// Cards the end-step trigger must never offer: a creature card in an OPPONENT'S
+/// graveyard ("your graveyard", CR 109.5) and a noncreature card in P0's own
+/// graveyard ("creature card"). The prompt assertion fails if either is offered.
+fn add_hostile_graveyard_cards(scenario: &mut GameScenario) {
+    scenario.add_real_card(P1, "Hill Giant", Zone::Graveyard, db());
+    scenario.add_real_card(P0, "Sol Ring", Zone::Graveyard, db());
 }
 
 fn zone_of(r: &GameRunner, id: ObjectId) -> Zone {
@@ -169,16 +178,28 @@ fn walk_to_end_step_prompt(r: &mut GameRunner, bears: ObjectId, giant: ObjectId)
             WaitingFor::DeclareAttackers { .. } => pass_empty_attackers(r),
             WaitingFor::TriggerTargetSelection {
                 player,
-                trigger_controller: _,
+                trigger_controller,
                 trigger_event: _,
                 trigger_events: _,
                 target_slots,
                 mode_labels: _,
                 target_constraints: _,
                 selection: _,
-                source_id: _,
+                source_id,
                 description: _,
             } => {
+                assert_eq!(
+                    trigger_controller,
+                    Some(P0),
+                    "the end-step trigger is controlled by Golbez's controller"
+                );
+                assert_eq!(
+                    source_id
+                        .and_then(|id| r.state().objects.get(&id))
+                        .map(|object| object.name.as_str()),
+                    Some("Golbez, Crystal Collector"),
+                    "the end-step trigger's source is Golbez"
+                );
                 assert_end_step_prompt(r, player, &target_slots, bears, giant);
                 return;
             }
@@ -268,7 +289,7 @@ fn settle_opponent_end_step(r: &mut GameRunner, active: PlayerId) {
         match waiting {
             WaitingFor::DeclareAttackers { .. } => pass_empty_attackers(r),
             WaitingFor::TriggerTargetSelection { .. } => panic!(
-                "no trigger-target prompt expected before P{active:?}'s end step: {waiting:?}"
+                "no trigger-target prompt expected before {active:?}'s end step: {waiting:?}"
             ),
             WaitingFor::Priority { .. } => {
                 if r.state().phase == Phase::End
@@ -279,10 +300,10 @@ fn settle_opponent_end_step(r: &mut GameRunner, active: PlayerId) {
                 }
                 r.act(GameAction::PassPriority).expect("pass priority");
             }
-            other => panic!("unexpected prompt while walking to P{active:?}'s end step: {other:?}"),
+            other => panic!("unexpected prompt while walking to {active:?}'s end step: {other:?}"),
         }
     }
-    panic!("P{active:?}'s end step never settled");
+    panic!("{active:?}'s end step never settled");
 }
 
 /// CR 608.2c: chose Grizzly Bears (power 2) with eight artifacts — Bears is
@@ -613,18 +634,19 @@ fn opponents_end_step_does_not_trigger() {
 }
 
 /// The printed first line: casting P0's own Sol Ring surveils 1, because the
-/// artifact enters under Golbez's controller. The cast driver answers the
-/// surveil prompt with its default keep-on-top policy, so the witness is the
-/// event stream.
+/// artifact enters under Golbez's controller. The surveil prompt is asserted
+/// with its actor and options (exactly one card, the top of P0's library: the
+/// count of "surveil 1"), then answered by putting that card into the graveyard
+/// (CR 701.25a).
 #[test]
 fn own_artifact_entering_surveils_one() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     scenario.add_real_card(P0, "Golbez, Crystal Collector", Zone::Battlefield, db());
     let sol_ring = scenario.add_real_card(P0, "Sol Ring", Zone::Hand, db());
-    for _ in 0..3 {
-        scenario.add_real_card(P0, "Island", Zone::Library, db());
-    }
+    let islands: Vec<ObjectId> = (0..3)
+        .map(|_| scenario.add_real_card(P0, "Island", Zone::Library, db()))
+        .collect();
     scenario.with_mana_pool(
         P0,
         vec![ManaUnit::new(
@@ -635,37 +657,75 @@ fn own_artifact_entering_surveils_one() {
         )],
     );
     let mut runner = scenario.build();
-    let outcome = runner.cast(sol_ring).resolve();
+    let library_top = |r: &GameRunner| {
+        r.state()
+            .players
+            .iter()
+            .find(|p| p.id == P0)
+            .and_then(|p| p.library.front().copied())
+    };
+    assert_eq!(
+        library_top(&runner),
+        Some(islands[0]),
+        "the first Island added is the top of P0's library"
+    );
+    let card_id = runner.state().objects[&sol_ring].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: sol_ring,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast Sol Ring");
+    let mut offered = None;
+    for _ in 0..12 {
+        let waiting = runner.state().waiting_for.clone();
+        match waiting {
+            WaitingFor::SurveilChoice { player, cards } => {
+                offered = Some((player, cards));
+                break;
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass priority");
+            }
+            other => panic!("unexpected prompt while resolving Sol Ring: {other:?}"),
+        }
+    }
+    let (player, cards) = offered.expect("Golbez's surveil prompt opened");
+    assert_eq!(
+        player, P0,
+        "the surveil prompt belongs to Golbez's controller"
+    );
+    assert_eq!(
+        cards,
+        vec![islands[0]],
+        "surveil 1 offers exactly the top card of P0's library"
+    );
     assert_eq!(
         zone_of(&runner, sol_ring),
         Zone::Battlefield,
-        "Sol Ring entered the battlefield"
+        "Sol Ring entered the battlefield before the surveil"
     );
-    assert!(
-        outcome.events().iter().any(|event| matches!(
-            event,
-            GameEvent::PlayerPerformedAction {
-                player_id,
-                action: PlayerActionKind::Surveil,
-                look_count: _,
-                scry_bottom_count: _,
-                scry_top_count: _,
-            } if *player_id == P0
-        )),
-        "P0 surveilled 1 when their own artifact entered: {:?}",
-        outcome.events()
+    // Keep nothing on top: the looked-at card goes to the graveyard.
+    runner
+        .act(GameAction::SelectCards { cards: vec![] })
+        .expect("answer the surveil prompt");
+    for _ in 0..4 {
+        if runner.state().stack.is_empty() {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("pass priority");
+    }
+    assert_eq!(
+        zone_of(&runner, islands[0]),
+        Zone::Graveyard,
+        "the surveilled card was put into the graveyard"
     );
-    assert!(
-        outcome.events().iter().any(|event| matches!(
-            event,
-            GameEvent::EffectResolved {
-                kind: EffectKind::Surveil,
-                source_id: _,
-                subject: _,
-            }
-        )),
-        "the surveil effect resolved: {:?}",
-        outcome.events()
+    assert_eq!(
+        library_top(&runner),
+        Some(islands[1]),
+        "only one card was looked at: the next Island is the new top"
     );
     assert_settled(&runner, "own artifact surveils");
 }
@@ -744,6 +804,7 @@ fn single_graveyard_target_is_auto_selected_without_a_prompt() {
         scenario.add_real_card(P0, "Sol Ring", Zone::Battlefield, db());
     }
     let bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Graveyard, db());
+    add_hostile_graveyard_cards(&mut scenario);
     for player in [P0, P1, P2] {
         for _ in 0..LIBRARY_FILLERS {
             scenario.add_real_card(player, "Island", Zone::Library, db());
