@@ -737,6 +737,46 @@ fn pure_energy_cast_with_beam_me_up_distributes_counters_and_is_exiled() {
     assert_eq!(zone(&runner, card), Zone::Exile);
 }
 
+/// R4 Pure Energy (CR 608.2b): the creature returned as the beam me up cost is
+/// also one of the two targets. It is an illegal target on resolution, so only
+/// the legal target gets its counter and the card in hand gets none.
+#[test]
+fn pure_energy_cast_with_beam_me_up_gives_no_counter_to_the_returned_target() {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Pure Energy", db);
+    let returned = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let first = sc.add_creature(P0, "Savannah Lions", 2, 1).id();
+    sc.with_mana_pool(P0, mana(ManaType::White, 3));
+    let mut runner = sc.build();
+
+    let targets = [TargetRef::Object(returned), TargetRef::Object(first)];
+    let mut intent = CastIntent::returning(returned).targeting(&targets);
+    intent.distribution = Some(vec![
+        (TargetRef::Object(returned), 1),
+        (TargetRef::Object(first), 1),
+    ]);
+    cast_with(&mut runner, card, intent);
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    let p1p1 = |id: ObjectId| {
+        runner.state().objects[&id]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0)
+    };
+    assert_eq!(
+        zone(&runner, returned),
+        Zone::Hand,
+        "REACH: returned as the cost"
+    );
+    assert_eq!(p1p1(first), 1, "the legal target gets its counter");
+    assert_eq!(p1p1(returned), 0, "the returned (illegal) target gets none");
+    assert_eq!(zone(&runner, card), Zone::Exile);
+}
+
 /// R4 Final Frontier: a basic land from the library enters tapped, then the
 /// library is shuffled.
 #[test]
@@ -956,10 +996,10 @@ fn federation_resupply_cast_with_beam_me_up_tutors_equipment_and_is_exiled() {
     for name in ["Filler A", "Filler B"] {
         sc.add_card_to_library_top(P0, name);
     }
-    // Stand-in library card: textless "Bonesplitter", retyped below to
+    // Stand-in library card: textless "Equipment Stand-in", retyped below to
     // Artifact — Equipment for the type filter only, without the printed
     // card's abilities; not the printed card.
-    let equipment = sc.add_card_to_library_top(P0, "Bonesplitter");
+    let equipment = sc.add_card_to_library_top(P0, "Equipment Stand-in");
     sc.with_mana_pool(P0, mana(ManaType::White, 4));
     let mut runner = sc.build();
     retype(
@@ -3121,6 +3161,50 @@ fn ark_milled_beam_me_up_card_elected_through_beam_me_up_returns_and_exiles() {
     assert_eq!(pool_total(&runner, P0), 0, "{{2}}{{U}} was paid");
     assert_eq!(zone(&runner, bears), Zone::Hand);
     assert_eq!(zone(&runner, card), Zone::Exile);
+}
+
+/// F3 outside beam me up: Ark's play grant on a milled card with printed
+/// Flashback (Think Twice, {1}{U}, Flashback {2}{U}) leaves both authorities
+/// offered: the printed cost beside the flashback cost, each its own price.
+#[test]
+fn ark_milled_flashback_card_offers_the_printed_cost_beside_flashback() {
+    let db = crate::support::shared_card_db().expect("the integration card database");
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let ark = sc.add_real_card(P0, "Ark of Hunger", Zone::Battlefield, db);
+    sc.add_card_to_library_top(P0, "Library Card");
+    let card = sc.add_real_card(P0, "Think Twice", Zone::Library, db);
+    sc.with_mana_pool(P0, mana(ManaType::Blue, 5));
+    let mut runner = sc.build();
+    let library = &mut runner.state_mut().players[0].library;
+    library.retain(|&id| id != card);
+    library.insert(0, card);
+    mill_with_ark(&mut runner, ark, card);
+
+    let options = current_casting_variant_choice_options(runner.state(), P0, card);
+    assert_eq!(options.len(), 2, "printed cost and flashback: {options:?}");
+    assert!(options
+        .iter()
+        .any(|o| matches!(o.variant, CastingVariant::Normal)));
+    assert!(options
+        .iter()
+        .any(|o| matches!(o.variant, CastingVariant::Flashback)));
+
+    let mut intent = CastIntent::default_choices();
+    intent.variant = Some(|variant| matches!(variant, CastingVariant::Normal));
+    cast_with(&mut runner, card, intent);
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert_eq!(
+        pool_total(&runner, P0),
+        3,
+        "the printed {{1}}{{U}} was paid"
+    );
+    assert_eq!(
+        zone(&runner, card),
+        Zone::Graveyard,
+        "a printed-cost cast resolves to the graveyard, not exile"
+    );
 }
 
 /// P0 holds Invoke Calamity in hand and Open Communications in the graveyard,

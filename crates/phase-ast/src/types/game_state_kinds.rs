@@ -382,9 +382,10 @@ pub enum CastingVariant {
     /// CR 702.196a.
     ///
     /// `granted_by` latches, at announcement (CR 601.2b), the exact object whose
-    /// static granted the beam me up being used — the card leaves the graveyard
-    /// for the stack (CR 601.2a), so the grant no longer applies when the
-    /// creature is chosen at payment (CR 601.2h). It scopes that object's "can't
+    /// static granted the beam me up being used, so the grant is still read
+    /// (and its holder still identified) when the creature is chosen at payment
+    /// (CR 601.2h): the engine keeps the card in its graveyard until the cast
+    /// finalizes (`keywords.rs`). It scopes that object's "can't
     /// be beamed up to cast a spell this way" prohibition (Scotty, Miracle
     /// Worker). `None` for a printed beam me up.
     BeamMeUp {

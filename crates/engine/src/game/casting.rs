@@ -2035,10 +2035,10 @@ fn beam_me_up_castable_from_graveyard(state: &GameState, object_id: ObjectId) ->
     })
 }
 
-/// CR 712.11b + CR 712.11c: beam me up casts only instant and sorcery SPELLS,
-/// and the caster of a spell//spell split card or modal DFC chooses the face
-/// cast, so the graveyard route is offered when SOME face the player may cast
-/// is beam-me-up castable — Journey to the Oracle, the sorcery back face of
+/// CR 712.11b + CR 712.11c (pinned numbering, modal DFC) and CR 709.3 (split
+/// card): beam me up casts only instant and sorcery SPELLS, and the caster
+/// chooses the face cast, so the graveyard route is offered when SOME face the
+/// player may cast is beam-me-up castable — Journey to the Oracle, the sorcery back face of
 /// Jadzi, Oracle of Arcavios, though the card in the graveyard is a creature
 /// (CR 712.8a). Discovery only: once the face is chosen, preparation and the
 /// beam me up cost read the chosen face's own characteristics and mana cost
@@ -11338,12 +11338,13 @@ fn prepare_spell_cast_announced(
     // CR 601.2b + CR 601.2f: the cost of the beam me up instance announced,
     // not the first one listed, so Scotty's grant on a card with a printed
     // beam me up pays its own cost.
-    let effective_beam_me_up_cost_for_path = match casting_variant {
-        CastingVariant::BeamMeUp { granted_by } if beam_me_up_cost.is_some() => {
-            super::keywords::beam_me_up_cost_for(state, object_id, granted_by)
-        }
-        _ => None,
-    };
+    let effective_beam_me_up_cost_for_path =
+        if let CastingVariant::BeamMeUp { granted_by } = casting_variant {
+            beam_me_up_cost
+                .and_then(|_| super::keywords::beam_me_up_cost_for(state, object_id, granted_by))
+        } else {
+            None
+        };
     let mut mana_cost = if energy_cost_from_exile
         || hand_cast_free
         || next_spell_without_paying

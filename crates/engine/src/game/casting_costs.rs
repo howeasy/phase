@@ -6706,14 +6706,15 @@ fn deferred_spell_return_filter(
     if pending.activation_ability_index.is_some() {
         return None;
     }
-    match paid_cost?.cost {
-        AbilityCost::ReturnToHand {
-            filter,
-            from_zone: None | Some(Zone::Battlefield),
-            ..
-        } => Some(filter.clone().unwrap_or(TargetFilter::Any)),
-        _ => None,
-    }
+    let AbilityCost::ReturnToHand {
+        filter,
+        from_zone: None | Some(Zone::Battlefield),
+        ..
+    } = paid_cost?.cost
+    else {
+        return None;
+    };
+    Some(filter.clone().unwrap_or(TargetFilter::Any))
 }
 
 /// CR 118.3 + CR 601.2b: Complete return-to-hand-as-cost after player selection.

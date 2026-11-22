@@ -2043,6 +2043,11 @@ pub fn resolve_add(
     let additions: Vec<PendingCounterAddition> = if let Some(distribution) = &ability.distribution {
         distribution
             .iter()
+            // CR 608.2b: a target that became illegal (left the battlefield, or was
+            // returned as the spell's own cost) is not affected: the legal-target
+            // pruning keeps `ability.targets` current, so a distribution entry
+            // whose target was pruned gets no counters.
+            .filter(|(target, _)| ability.targets.is_empty() || ability.targets.contains(target))
             .filter_map(|(target, count)| {
                 if let crate::types::ability::TargetRef::Object(obj_id) = target {
                     Some(object_counter_addition(
