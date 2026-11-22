@@ -2900,11 +2900,12 @@ fn unpayable_scotty_grant_leaves_a_printed_beam_me_up() {
     let (mut runner, _scotty, bears, cards) =
         scotty_board_with(mana(ManaType::Blue, 3), None, |sc| {
             let db = shared_card_db().expect("the integration card database");
-            let card = sorcery_in_graveyard(sc, P0, "Open Communications", db);
-            sc.state_mut().objects.get_mut(&card).unwrap().mana_cost = ManaCost::NoCost;
-            vec![card]
+            vec![sorcery_in_graveyard(sc, P0, "Open Communications", db)]
         });
     let card = cards[0];
+    runner.state_mut().objects.get_mut(&card).unwrap().mana_cost = ManaCost::NoCost;
+    runner.state_mut().layers_dirty.mark_full();
+    evaluate_layers(runner.state_mut());
 
     assert_eq!(
         beam_me_up_instances(runner.state(), card),
@@ -2951,7 +2952,7 @@ fn ark_board(with_bears: bool, blue: usize) -> (GameRunner, ObjectId, ObjectId, 
 /// with the play grant.
 fn mill_with_ark(runner: &mut GameRunner, ark: ObjectId, card: ObjectId) {
     assert_eq!(
-        runner.state().players[0].library.first().copied(),
+        runner.state().players[0].library.iter().next().copied(),
         Some(card),
         "REACH: Open Communications is the top card Ark mills"
     );
