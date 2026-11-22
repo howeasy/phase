@@ -2900,7 +2900,11 @@ pub(crate) fn sorted_prevention_entries(
             } => (3, source.0, index, controller.0),
             // An enter-as-copy key never reaches a damage-prevention tally;
             // the arm only keeps the match exhaustive and the rank total.
-            AppliedReplacementKey::EnterAsCopyFrom { source, index, .. } => (5, source.0, index, 0),
+            AppliedReplacementKey::EnterAsCopyFrom {
+                source,
+                index,
+                copied: _,
+            } => (5, source.0, index, 0),
             // Protection ranks 4 (the enter-as-copy key above ranks after it and
             // is never present); it has no rider and no registry
             // address, so its rank only needs determinism, not order meaning.
