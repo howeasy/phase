@@ -318,7 +318,6 @@ fn copying_a_legendary_creature_drops_legendary_and_mirrors_its_counters() {
         counters_of(&runner, donor, &CounterType::Plus1Plus1),
         Some(2)
     );
-    // CR 704.5j: the legend rule never applies, the copy not being legendary.
     assert_eq!(runner.state().objects[&donor].zone, Zone::Battlefield);
 }
 

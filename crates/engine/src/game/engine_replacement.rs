@@ -4367,7 +4367,6 @@ fn apply_copy_target_choice(
             copied,
             &copy_chain,
             &exception_counters,
-            &mut Vec::new(),
         ) {
             return Ok(waiting_for);
         }
@@ -4385,9 +4384,8 @@ fn apply_copy_target_choice(
         return Ok(waiting_for);
     }
     // CR 616.1 + CR 614.12a: completing the entry can drain a parked token
-    // batch's continuation (an acquired-copy chain resumed here for a token),
-    // whose next token raises its own entry prompt. Only this answered copy
-    // prompt, or priority, is spent; keep any other live prompt.
+    // batch's continuation, whose next token raises its own entry prompt. Only
+    // this answered copy prompt, or priority, is spent; keep any other live prompt.
     let answered_prompt_is_spent = matches!(&state.waiting_for, WaitingFor::Priority { .. })
         || matches!(
             &state.waiting_for,
@@ -4672,16 +4670,13 @@ pub(crate) fn report_unoffered_acquired_copy_replacement(
 /// offered replacement's provenance key, and in `enter_with_counters` this
 /// copy's realized exception counters: a decline keeps the copy, and with it
 /// those counters; an accept applies a later copy effect, which retires them
-/// (CR 707.9e). A liminal token caller's completion post-actions are stashed
-/// exactly as the copied payment and Aura-host pauses stash them, and are
-/// drained when the chain finally completes.
+/// (CR 707.9e).
 fn offer_acquired_enter_as_copy_replacement(
     state: &mut GameState,
     source_id: ObjectId,
     copied: crate::types::identifiers::ObjectIncarnationRef,
     chain: &HashSet<AppliedReplacementKey>,
     exception_counters: &[(CounterType, u32)],
-    counter_pause_post_actions: &mut Vec<PendingCounterPostAction>,
 ) -> Option<WaitingFor> {
     crate::game::layers::mark_layers_full(state);
     crate::game::layers::flush_layers(state);
@@ -4698,14 +4693,6 @@ fn offer_acquired_enter_as_copy_replacement(
             return None;
         }
     };
-    if !counter_pause_post_actions.is_empty() {
-        effects::counters::stash_pending_counter_post_actions(
-            state,
-            EffectKind::CopyTokenOf,
-            source_id,
-            std::mem::take(counter_pause_post_actions),
-        );
-    }
     let mut applied = chain.clone();
     applied.insert(AppliedReplacementKey::EnterAsCopyFrom {
         source: source_id,
@@ -4739,23 +4726,25 @@ fn answer_acquired_copy_offer(
     index: usize,
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
-    let (entrant, exception_counters, rid) = match state.pending_replacement.as_ref() {
-        Some(PendingReplacement {
-            proposed:
-                ProposedEvent::ZoneChange {
-                    object_id,
-                    enter_with_counters,
-                    ..
-                },
-            candidates,
-            ..
-        }) if candidates.len() == 1 => (*object_id, enter_with_counters.clone(), candidates[0]),
-        _ => {
-            return Err(EngineError::InvalidAction(
-                "acquired copy offer has no single parked entry candidate".to_string(),
-            ))
-        }
+    let Some(parked) = state.pending_replacement.as_ref() else {
+        return Err(EngineError::InvalidAction(
+            "acquired copy offer has no parked replacement".to_string(),
+        ));
     };
+    let (
+        ProposedEvent::ZoneChange {
+            object_id: entrant,
+            enter_with_counters,
+            ..
+        },
+        [rid],
+    ) = (&parked.proposed, parked.candidates.as_slice())
+    else {
+        return Err(EngineError::InvalidAction(
+            "acquired copy offer has no single parked entry candidate".to_string(),
+        ));
+    };
+    let (entrant, exception_counters, rid) = (*entrant, enter_with_counters.clone(), *rid);
     let pending = state
         .pending_replacement
         .take()
@@ -4842,13 +4831,7 @@ fn answer_acquired_copy_offer(
         exception_counters
             .into_iter()
             .map(|(counter_type, count)| {
-                crate::types::ability::ContinuousModification::AddCounterOnEnter {
-                    counter_type,
-                    count: crate::types::ability::QuantityExpr::Fixed {
-                        value: u32_to_i32_saturating(count),
-                    },
-                    if_type: None,
-                }
+                effects::become_copy::fixed_entry_counter_exception(counter_type, count)
             })
             .collect();
     if let Some(waiting_for) = finish_copy_target_choice_entry(
@@ -15994,5 +15977,113 @@ mod entry_continuation_release_tests {
         let mut events = Vec::new();
         flush_deferred_entry_events_into_priority_scan(&mut state, x, &mut events);
         assert_eq!(events, vec![bound]);
+    }
+}
+
+/// CR 614.12 + CR 616.1f: which copy replacement an entering permanent acquired
+/// from a copy source is offered, reported, or ignored — on printed cards.
+#[cfg(test)]
+mod acquired_copy_replacement_tests {
+    use super::*;
+    use crate::game::deck_loading::create_object_from_card_face;
+    use crate::game::zones::{add_to_zone, remove_from_zone};
+    use crate::types::identifiers::ObjectIncarnationRef;
+
+    fn on_battlefield(state: &mut GameState, name: &str, player: PlayerId) -> ObjectId {
+        let db = crate::test_support::shared_card_db();
+        let face = db
+            .get_face_by_name(name)
+            .unwrap_or_else(|| panic!("{name} must be in the integration fixture"));
+        let id = create_object_from_card_face(state, face, player);
+        remove_from_zone(state, id, Zone::Library, player);
+        add_to_zone(state, id, Zone::Battlefield, player);
+        state.objects.get_mut(&id).expect("just created").zone = Zone::Battlefield;
+        id
+    }
+
+    fn incarnation(state: &GameState, id: ObjectId) -> ObjectIncarnationRef {
+        ObjectIncarnationRef::from_object(&state.objects[&id])
+    }
+
+    /// An entrant that just copied `donor` and carries printed card `name`'s
+    /// replacements, over a board holding a legal creature and artifact source.
+    fn board(name: &str) -> (GameState, ObjectId, ObjectIncarnationRef) {
+        let mut state = GameState::new_two_player(7);
+        let donor = on_battlefield(&mut state, "Isamaru, Hound of Konda", PlayerId(1));
+        on_battlefield(&mut state, "Golden Egg", PlayerId(1));
+        let entrant = on_battlefield(&mut state, name, PlayerId(0));
+        let copied = incarnation(&state, donor);
+        (state, entrant, copied)
+    }
+
+    /// Clone's optional copy replacement is offerable.
+    #[test]
+    fn a_plain_optional_copy_replacement_is_offerable() {
+        let (state, entrant, copied) = board("Clone");
+        assert!(matches!(
+            acquired_enter_as_copy_replacement(&state, entrant, copied, &HashSet::new()),
+            Some(AcquiredCopyReplacement::Offerable(_))
+        ));
+    }
+
+    /// Callidus Assassin's "enter tapped as a copy" (`SetTapState -> BecomeCopy`)
+    /// is offerable through its first non-modifier effect.
+    #[test]
+    fn a_composed_enter_tapped_copy_replacement_is_offerable() {
+        let (state, entrant, copied) = board("Callidus Assassin");
+        assert!(matches!(
+            acquired_enter_as_copy_replacement(&state, entrant, copied, &HashSet::new()),
+            Some(AcquiredCopyReplacement::Offerable(_))
+        ));
+    }
+
+    /// CR 614.5: the replacement of a source whose provenance already applied to
+    /// this entry is not offered again.
+    #[test]
+    fn a_replacement_whose_provenance_already_applied_is_not_offered() {
+        let (state, entrant, copied) = board("Clone");
+        let rid = match acquired_enter_as_copy_replacement(&state, entrant, copied, &HashSet::new())
+        {
+            Some(AcquiredCopyReplacement::Offerable(rid)) => rid,
+            _ => panic!("Clone's replacement must be offerable before it applies"),
+        };
+        let chain = HashSet::from([AppliedReplacementKey::EnterAsCopyFrom {
+            source: entrant,
+            index: rid.index,
+            copied,
+        }]);
+        assert!(acquired_enter_as_copy_replacement(&state, entrant, copied, &chain).is_none());
+    }
+
+    /// CR 614.12a + CR 118.12: The Mimeoplasm's copy replacement pays a cost
+    /// (`MayCost`); the acquired offer does not pay it, so it is reported, and
+    /// the report names the copied card.
+    #[test]
+    fn a_may_cost_copy_replacement_is_unmodeled_and_reported() {
+        let (mut state, entrant, copied) = board("The Mimeoplasm");
+        assert!(matches!(
+            acquired_enter_as_copy_replacement(&state, entrant, copied, &HashSet::new()),
+            Some(AcquiredCopyReplacement::Unmodeled)
+        ));
+        assert!(state.unimplemented_oracle_ids.is_empty());
+        report_unoffered_acquired_copy_replacement(&mut state, entrant, copied, &HashSet::new());
+        let donor_oracle_id = state.objects[&copied.object_id]
+            .printed_ref
+            .as_ref()
+            .expect("printed card")
+            .oracle_id
+            .clone();
+        assert!(state.unimplemented_oracle_ids.contains(&donor_oracle_id));
+    }
+
+    /// Control: an entrant with no copy replacement of its own reports nothing.
+    #[test]
+    fn an_entrant_without_a_copy_replacement_reports_nothing() {
+        let (mut state, entrant, copied) = board("Grizzly Bears");
+        assert!(
+            acquired_enter_as_copy_replacement(&state, entrant, copied, &HashSet::new()).is_none()
+        );
+        report_unoffered_acquired_copy_replacement(&mut state, entrant, copied, &HashSet::new());
+        assert!(state.unimplemented_oracle_ids.is_empty());
     }
 }

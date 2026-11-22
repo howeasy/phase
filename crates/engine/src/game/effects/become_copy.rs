@@ -370,6 +370,21 @@ pub(crate) fn partition_entry_counter_exceptions(
     })
 }
 
+/// CR 122.6 + CR 614.1c: an ungated "enters with additional counters" copy
+/// exception placing exactly `count` counters of `counter_type`.
+pub(crate) fn fixed_entry_counter_exception(
+    counter_type: crate::types::counter::CounterType,
+    count: u32,
+) -> ContinuousModification {
+    ContinuousModification::AddCounterOnEnter {
+        counter_type,
+        count: crate::types::ability::QuantityExpr::Fixed {
+            value: crate::game::arithmetic::u32_to_i32_saturating(count),
+        },
+        if_type: None,
+    }
+}
+
 /// CR 707.2 + CR 122.6 + CR 614.12a: realize every "enters with additional
 /// counters equal to the same number and kinds of counters the copied
 /// permanent has" rider (`AddCopiedCountersOnEnter`) as concrete
@@ -415,15 +430,9 @@ pub(crate) fn snapshot_copied_counter_exceptions(
         .flat_map(|modification| match modification {
             ContinuousModification::AddCopiedCountersOnEnter => copied
                 .iter()
-                .map(
-                    |(counter_type, count)| ContinuousModification::AddCounterOnEnter {
-                        counter_type: counter_type.clone(),
-                        count: crate::types::ability::QuantityExpr::Fixed {
-                            value: crate::game::arithmetic::u32_to_i32_saturating(*count),
-                        },
-                        if_type: None,
-                    },
-                )
+                .map(|(counter_type, count)| {
+                    fixed_entry_counter_exception(counter_type.clone(), *count)
+                })
                 .collect::<Vec<_>>(),
             other => vec![other],
         })
