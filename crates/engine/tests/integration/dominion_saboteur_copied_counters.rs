@@ -27,7 +27,7 @@
 //! REVERT DISCRIMINATORS: drop the copied-counters snapshot in
 //! `snapshot_copied_counter_exceptions`, admit only a direct `BecomeCopy` root in
 //! `acquired_enter_as_copy_replacement`, drop the tap the accepted offer applies,
-//! or drop either `report_unoffered_acquired_copy_replacement` call, and the
+//! or drop any of the three `report_unoffered_acquired_copy_replacement` calls, and the
 //! tests named for those behaviours fail.
 
 use crate::support::shared_card_db as load_db;
@@ -1059,7 +1059,7 @@ fn a_copy_of_an_uncopied_mimeoplasm_reports_its_unmodeled_cost_replacement() {
     );
 }
 
-// ── Reconciliation witnesses against the reviewed plan (rows V1..V6b) ──
+// ── Further witnesses: counters, chain end, effect-made entry, routes ──
 //
 // Every expected value below is derived from the printed Oracle text and the
 // Comprehensive Rules (cited per test), not from observed behaviour.
@@ -1354,7 +1354,7 @@ fn mirror_board(
     (runner, clone, mirror, bears)
 }
 
-/// CR 109.5 + CR 609.3 + CR 614.7: Mirror Image's "a creature you control" is read
+/// CR 109.5 + CR 609.3: Mirror Image's "a creature you control" is read
 /// for the entering Clone's controller. (i) With a creature of its own to copy
 /// Clone is offered the acquired replacement, and the opponent's Mirror Image (the
 /// donor) is not a legal choice; (ii) with none the replacement has nothing to
