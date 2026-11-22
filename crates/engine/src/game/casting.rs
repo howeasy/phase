@@ -15434,6 +15434,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::WithoutKeyword { .. }
                 | FilterProp::WithoutKeywordKind { .. }
                 | FilterProp::CanEnchant { .. }
+                | FilterProp::CanBeBeamedUp { .. }
                 | FilterProp::Counters { .. }
                 | FilterProp::Cmc { .. }
                 | FilterProp::ManaValueParity { .. }

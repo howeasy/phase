@@ -9666,6 +9666,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::WithoutKeyword { .. }
             | FilterProp::WithoutKeywordKind { .. }
             | FilterProp::CanEnchant { .. }
+            | FilterProp::CanBeBeamedUp { .. }
             | FilterProp::Counters { .. }
             | FilterProp::Cmc { .. }
             | FilterProp::ManaValueParity { .. }
