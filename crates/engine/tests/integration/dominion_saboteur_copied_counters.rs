@@ -1,8 +1,11 @@
 //! Dominion Saboteur's copied-counters clone rider, and the copy replacements an
 //! entering permanent acquires by becoming a copy.
 //!
-//! Every card here is a printed card loaded through `add_real_card` from the
-//! integration card fixture, so a parser regression breaks these tests:
+//! Every card here is a printed card, loaded through `add_real_card` from the
+//! integration card fixture except two creatures built from their verbatim Oracle
+//! text with their printed subtype and cost (Mirror Image and a Clone on the
+//! battlefield, see `mirror_board` and the Warstorm Surge test), so a parser
+//! regression breaks these tests:
 //!
 //! - Dominion Saboteur {4}{U} Creature — Shapeshifter 3/3: "You may have this
 //!   creature enter as a copy of any artifact or creature on the battlefield,
@@ -40,7 +43,7 @@ use engine::types::card_type::{CoreType, Supertype};
 use engine::types::counter::CounterType;
 use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
-use engine::types::mana::{ManaType, ManaUnit};
+use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
@@ -73,8 +76,8 @@ const HILL_GIANT: &str = "Hill Giant";
 const REANIMATE: &str = "Reanimate";
 const WARSTORM_SURGE: &str = "Warstorm Surge";
 const MIRROR_IMAGE: &str = "Mirror Image";
-/// MTGJSON Oracle text of Mirror Image ({2}{U}, Creature - Shapeshifter, 0/0), which the
-/// integration card fixture does not carry.
+/// MTGJSON Oracle text of Mirror Image ({2}{U}, Creature - Shapeshifter, 0/0), built
+/// with its printed subtype and cost where it is placed directly on the battlefield.
 const MIRROR_IMAGE_TEXT: &str =
     "You may have this creature enter as a copy of a creature you control.";
 /// MTGJSON Oracle text of Clone ({3}{U}, Creature - Shapeshifter, 0/0). An uncopied Clone
@@ -1343,6 +1346,11 @@ fn mirror_board(
     scenario.add_real_card(P1, GLORIOUS_ANTHEM, Zone::Battlefield, db);
     let mirror = scenario
         .add_creature_from_oracle(P1, MIRROR_IMAGE, 0, 0, MIRROR_IMAGE_TEXT)
+        .with_subtypes(vec!["Shapeshifter"])
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 2,
+        })
         .id();
     let bears = p0_bears.then(|| scenario.add_real_card(P0, GRIZZLY_BEARS, Zone::Battlefield, db));
     let clone = scenario.add_real_card(P0, CLONE, Zone::Hand, db);
@@ -1454,6 +1462,11 @@ fn declining_the_acquired_offer_replays_the_entry_for_a_watching_trigger() {
     scenario.add_real_card(P0, WARSTORM_SURGE, Zone::Battlefield, db);
     let donor = scenario
         .add_creature_from_oracle(P0, CLONE, 0, 0, CLONE_TEXT)
+        .with_subtypes(vec!["Shapeshifter"])
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 3,
+        })
         .id();
     scenario.with_counter(donor, CounterType::Plus1Plus1, 1);
     let saboteur = scenario.add_real_card(P0, DOMINION_SABOTEUR, Zone::Hand, db);
