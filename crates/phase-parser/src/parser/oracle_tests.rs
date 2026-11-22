@@ -20254,6 +20254,91 @@ fn dominion_saboteur_clone_rider_mirrors_copied_counters() {
     );
 }
 
+/// Dominion Saboteur ({4}{U}, Creature - Shapeshifter, 3/3), MTGJSON Oracle text.
+const DOMINION_SABOTEUR_TEXT: &str = "You may have this creature enter as a copy of any artifact or creature on the battlefield, except it isn't legendary. If you do, it enters with additional counters on it equal to the same number and kinds of counters the copied permanent has on it.";
+
+/// CR 614.12 + CR 614.1c + CR 707.2: the Saboteur replacement applies to its own
+/// battlefield entry (`Moved`, destination battlefield, the card itself), offers an
+/// artifact-or-creature copy source, and its copied-counters rider survives a
+/// serde round trip (the variant is carried in serialized `ReplacementDefinition`s).
+#[test]
+fn dominion_saboteur_clone_replacement_is_scoped_to_its_own_entry_and_round_trips() {
+    let parsed = parse(
+        DOMINION_SABOTEUR_TEXT,
+        "Dominion Saboteur",
+        &[],
+        &["Creature"],
+        &["Shapeshifter"],
+    );
+    assert_eq!(parsed.replacements.len(), 1);
+    let replacement = &parsed.replacements[0];
+    assert_eq!(replacement.event, ReplacementEvent::Moved);
+    assert_eq!(replacement.valid_card, Some(TargetFilter::SelfRef));
+    assert_eq!(replacement.destination_zone, Some(Zone::Battlefield));
+    let execute = replacement
+        .execute
+        .as_deref()
+        .expect("the clone replacement executes a copy");
+    let Effect::BecomeCopy {
+        target,
+        additional_modifications,
+        ..
+    } = &*execute.effect
+    else {
+        panic!("expected BecomeCopy, got {:?}", execute.effect);
+    };
+    let rendered_target = serde_json::to_string(target).unwrap();
+    // allow-noncombinator: test assertion on a serialized filter, not parsing dispatch
+    assert!(
+        rendered_target.contains("Artifact") && rendered_target.contains("Creature"),
+        "the copy source is any artifact or creature, got {rendered_target}"
+    );
+    let round_tripped: Vec<ContinuousModification> =
+        serde_json::from_value(serde_json::to_value(additional_modifications).unwrap()).unwrap();
+    assert_eq!(&round_tripped, additional_modifications);
+    assert!(round_tripped.contains(&ContinuousModification::AddCopiedCountersOnEnter));
+}
+
+/// An "If you do" rider the grammar does not recognise still fails closed: the
+/// partial CR 614.1c replacement is rejected and the rider stays an explicit gap
+/// instead of its printed text being dropped. The negative fragment is synthetic:
+/// no printed card prints "twice the number"; the nearest printed card is Dominion
+/// Saboteur, "If you do, it enters with additional counters on it equal to the same
+/// number and kinds of counters the copied permanent has on it." Paired positive: the
+/// verbatim text parses to one replacement in the same test.
+#[test]
+fn an_unrecognised_copied_counters_rider_still_fails_closed() {
+    let verbatim = parse(
+        DOMINION_SABOTEUR_TEXT,
+        "Dominion Saboteur",
+        &[],
+        &["Creature"],
+        &["Shapeshifter"],
+    );
+    assert_eq!(verbatim.replacements.len(), 1, "reach guard");
+
+    let parsed = parse(
+        "You may have this creature enter as a copy of any artifact or creature on the battlefield, except it isn't legendary. If you do, it enters with additional counters on it equal to twice the number of counters the copied permanent has on it.",
+        "Dominion Saboteur",
+        &[],
+        &["Creature"],
+        &["Shapeshifter"],
+    );
+    assert!(
+        parsed.replacements.is_empty(),
+        "an unrecognised rider must reject the partial clone replacement, got {:?}",
+        parsed.replacements
+    );
+    assert!(
+        parsed
+            .abilities
+            .iter()
+            .any(|ability| matches!(&*ability.effect, Effect::Unimplemented { .. })),
+        "the rejected text must stay an explicit gap, got {:?}",
+        parsed.abilities
+    );
+}
+
 #[test]
 fn semicolon_keyword_splitting_defender_reach() {
     let r = parse_with_keyword_names(

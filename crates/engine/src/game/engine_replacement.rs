@@ -7900,6 +7900,20 @@ pub(super) fn apply_post_replacement_effect(
         let specific_change_zone_copy = matches!(target, TargetFilter::SpecificObject { .. })
             && matches!(event, Some(ReplacementEvent::ChangeZone));
         if matches!(target, TargetFilter::ExiledCardByIndex { .. }) || specific_change_zone_copy {
+            // CR 614.12 + CR 616.1f: read before the copy resolves, while the entrant
+            // still names the replacements applied to its entry and the predetermined
+            // copy source (The Mimeoplasm's exiled card) is the one it will copy.
+            let copy_chain = enter_as_copy_chain(state, source_id);
+            let copied = valid_targets
+                .first()
+                .and_then(|id| state.objects.get(id))
+                .map(crate::types::identifiers::ObjectIncarnationRef::from_object);
+            let copy_mark = state.objects.get(&source_id).map(|entrant| {
+                effects::become_copy::CopyInstallMark::before(
+                    state,
+                    crate::types::identifiers::ObjectIncarnationRef::from_object(entrant),
+                )
+            });
             let targets = valid_targets
                 .into_iter()
                 .map(TargetRef::Object)
@@ -7910,7 +7924,23 @@ pub(super) fn apply_post_replacement_effect(
                 resolved.set_scoped_player_recursive(scoped);
             }
             resolved.set_replacement_applied_recursive(replacement_applied);
-            return resolve_post_replacement_chain(state, &resolved, events);
+            let waiting_for = resolve_post_replacement_chain(state, &resolved, events);
+            // CR 614.12 + CR 616.1f: a predetermined copy source has no copy-source
+            // prompt, so a copy replacement the realized copy acquired (The Mimeoplasm
+            // exiling a Clone card) cannot be offered here; report it instead of
+            // finishing silently. Only a copy this resolution installed counts
+            // (CR 707.9f), so an entrant whose copy failed reports nothing.
+            if let (Some(mark), Some(copied)) = (copy_mark, copied) {
+                if mark.copy_installed(state) {
+                    report_unoffered_acquired_copy_replacement(
+                        state,
+                        source_id,
+                        copied,
+                        &copy_chain,
+                    );
+                }
+            }
+            return waiting_for;
         } else {
             return Some(WaitingFor::CopyTargetChoice {
                 player: controller,
