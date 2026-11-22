@@ -3449,7 +3449,7 @@ fn is_enchanted_permanent_scope(affected: &Option<TargetFilter>) -> bool {
     )
 }
 
-/// CR 604.2: a leading condition on the line gates the split-off prohibition
+/// CR 604.1: a leading condition on the line gates the split-off prohibition
 /// too (maintainer review of #10654: "preserve conditions when extending that
 /// class"). Reach guard: the untap restriction carries the condition.
 #[test]
