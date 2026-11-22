@@ -4267,8 +4267,10 @@ mod tests {
         use crate::parser::oracle::parse_oracle_text;
 
         let types = ["Sorcery".to_string()];
+        // MTGJSON's keyword array for each printed carrier.
+        let keyword_names = ["Beam me up".to_string()];
         for (name, oracle, generic, shards, first_effect) in BEAM_ME_UP_CARDS {
-            let parsed = parse_oracle_text(oracle, name, &[], &types, &[]);
+            let parsed = parse_oracle_text(oracle, name, &keyword_names, &types, &[]);
             let expected = ManaCost::Cost {
                 shards: shards.to_vec(),
                 generic,
@@ -4287,7 +4289,7 @@ mod tests {
             crate::parser::test_support::assert_no_unimplemented(&parsed.abilities[0]);
 
             let first_paragraph = oracle.lines().next().unwrap();
-            let first_only = parse_oracle_text(first_paragraph, name, &[], &types, &[]);
+            let first_only = parse_oracle_text(first_paragraph, name, &keyword_names, &types, &[]);
             assert_eq!(
                 parsed.abilities, first_only.abilities,
                 "[{name}] the beam me up paragraph changed the spell's abilities"

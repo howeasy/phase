@@ -27500,7 +27500,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
 
     /// The ten printed TRK "Beam me up" sorceries (verbatim Oracle text,
     /// reminder included) with their mana cost and color. MTGJSON's keyword
-    /// array is `[]` for each.
+    /// array is `["Beam me up"]` for each.
     const BEAM_ME_UP_CARDS: [(&str, &str, &str, &str); 10] = [
         ("Energize", "Return target creature an opponent controls to its owner's hand.\nBeam me up {3}{U} (You may cast this card from your graveyard for {3}{U} if you also return a creature you control to its owner's hand. Then exile this spell.)", "{1}{U}", "U"),
         ("Pure Energy", "Distribute two +1/+1 counters among one or two target creatures.\nBeam me up {2}{W} (You may cast this card from your graveyard for {2}{W} if you also return a creature you control to its owner's hand. Then exile this spell.)", "{1}{W}", "W"),
@@ -27520,7 +27520,15 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
 
     fn beam_me_up_face(name: &str, oracle: &str, mana_cost: &str, color: &str) -> CardFace {
         build_oracle_face(
-            &printed_atomic_card(name, oracle, mana_cost, color, &["Sorcery"], &[], &[]),
+            &printed_atomic_card(
+                name,
+                oracle,
+                mana_cost,
+                color,
+                &["Sorcery"],
+                &[],
+                &["Beam me up"],
+            ),
             None,
         )
     }
