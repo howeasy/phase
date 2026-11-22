@@ -2945,7 +2945,12 @@ fn ark_board(with_bears: bool, blue: usize) -> (GameRunner, ObjectId, ObjectId, 
     sc.add_card_to_library_top(P0, "Library Card");
     let card = sc.add_real_card(P0, "Open Communications", Zone::Library, db);
     sc.with_mana_pool(P0, mana(ManaType::Blue, blue));
-    (sc.build(), ark, card, bears)
+    let mut runner = sc.build();
+    // `add_real_card` puts a library card at the bottom; Ark mills the top.
+    let library = &mut runner.state_mut().players[0].library;
+    library.retain(|&id| id != card);
+    library.insert(0, card);
+    (runner, ark, card, bears)
 }
 
 /// Activate Ark of Hunger and resolve it: the milled card is in the graveyard
@@ -2984,7 +2989,7 @@ fn mill_with_ark(runner: &mut GameRunner, ark: ObjectId, card: ObjectId) {
 /// for its printed {U}: the printed-cost cast is its own option.
 #[test]
 fn ark_milled_beam_me_up_card_still_casts_for_its_printed_cost_without_a_creature() {
-    let (mut runner, ark, card, _) = ark_board(false, 1);
+    let (mut runner, ark, card, _) = ark_board(false, 3);
     mill_with_ark(&mut runner, ark, card);
     assert!(
         offers_cast_of(&runner, card),
@@ -2999,7 +3004,7 @@ fn ark_milled_beam_me_up_card_still_casts_for_its_printed_cost_without_a_creatur
     assert!(record.return_choices.is_none(), "no creature is returned");
     pass_until_prompt(&mut runner);
     assert_settled(&runner);
-    assert_eq!(pool_total(&runner, P0), 0, "{{U}} was paid");
+    assert_eq!(pool_total(&runner, P0), 2, "only {{U}} of three was paid");
     assert_eq!(
         zone(&runner, card),
         Zone::Graveyard,
@@ -3042,6 +3047,11 @@ fn ark_milled_beam_me_up_card_offers_the_printed_cost_and_beam_me_up_side_by_sid
             ..CastIntent::default_choices()
         },
     );
+    assert_eq!(
+        record.variant_options.as_ref().map(Vec::len),
+        Some(2),
+        "the menu offered both authorities"
+    );
     assert!(record.return_choices.is_none());
     pass_until_prompt(&mut runner);
     assert_settled(&runner);
@@ -3065,6 +3075,11 @@ fn ark_milled_beam_me_up_card_elected_through_beam_me_up_returns_and_exiles() {
             variant: Some(|v| matches!(v, CastingVariant::BeamMeUp { .. })),
             ..CastIntent::default_choices()
         },
+    );
+    assert_eq!(
+        record.variant_options.as_ref().map(Vec::len),
+        Some(2),
+        "the menu offered both authorities"
     );
     assert_eq!(record.return_choices, Some(vec![bears]));
     pass_until_prompt(&mut runner);
