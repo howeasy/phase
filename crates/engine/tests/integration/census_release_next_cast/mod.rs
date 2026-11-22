@@ -14,10 +14,14 @@
 //! life totals, Codie's library order and mana pool); the charge counters and the card-name pool
 //! are not. Each witness ends with an empty stack and the active player holding `Priority`
 //! (`assert_idle`).
+//!
+//! Twelve census rows are released. The rows of Kumano Faces Kakkazan, Summon: Fenrir and Yuna, Grand
+//! Summoner stay (counter clause only), so their witnesses here cover the first creature spell and the
+//! rider's expiry, not a creature that is cast again after returning to hand.
 
 use engine::database::CardDatabase;
 use engine::game::combat::AttackTarget;
-use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::game::scenario::{GameRunner, GameScenario, OptionalPolicy, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::ability::{ChoiceType, Effect, TargetRef};
 use engine::types::actions::GameAction;
@@ -55,11 +59,12 @@ enum Ask {
     KeepCopyTargets { actor: PlayerId },
     /// "You may choose new targets for the copy": move the target to `to` (CR 707.10c).
     Retarget { actor: PlayerId, to: TargetRef },
-    /// An optional instruction ("you may remove two oil counters"): accept or decline.
+    /// An optional instruction ("you may remove two oil counters"): `OptionalPolicy::Accept` or
+    /// `OptionalPolicy::Decline` (`Stop` leaves the prompt unanswered and is never a scripted answer).
     Optional {
         actor: PlayerId,
         source: ObjectId,
-        accept: bool,
+        policy: OptionalPolicy,
     },
     /// "Choose a card name" (CR 201.4).
     Name { actor: PlayerId, pick: &'static str },
@@ -150,7 +155,7 @@ impl Ask {
                 Ask::Optional {
                     actor,
                     source,
-                    accept,
+                    policy,
                 },
                 WaitingFor::OptionalEffectChoice {
                     player, source_id, ..
@@ -161,6 +166,14 @@ impl Ask {
                     *source_id, source,
                     "the optional instruction belongs to {source:?}"
                 );
+                // The typed policy becomes the action's boolean only here.
+                let accept = match policy {
+                    OptionalPolicy::Accept => true,
+                    OptionalPolicy::Decline => false,
+                    OptionalPolicy::Stop => {
+                        panic!("OptionalPolicy::Stop leaves the prompt unanswered; script Accept or Decline")
+                    }
+                };
                 GameAction::DecideOptionalEffect { accept }
             }
             (
@@ -771,7 +784,7 @@ fn howl_of_the_horde_with_raid_copies_twice() {
 
 /// Mercurial Spelldancer (combat damage, "you may remove two oil counters. If you do, ..."): attack,
 /// answer the optional prompt, and return to an idle second main phase.
-fn spelldancer_attack(accept: bool) -> (GameRunner, ObjectId, Vec<ObjectId>) {
+fn spelldancer_attack(policy: OptionalPolicy) -> (GameRunner, ObjectId, Vec<ObjectId>) {
     let mut s = main_phase();
     let dancer = card(&mut s, "Mercurial Spelldancer", Zone::Battlefield);
     s.with_counter(dancer, CounterType::Generic("oil".to_string()), 2);
@@ -789,7 +802,7 @@ fn spelldancer_attack(accept: bool) -> (GameRunner, ObjectId, Vec<ObjectId>) {
         vec![Ask::Optional {
             actor: P0,
             source: dancer,
-            accept,
+            policy,
         }],
     );
     (r, dancer, spells)
@@ -798,7 +811,7 @@ fn spelldancer_attack(accept: bool) -> (GameRunner, ObjectId, Vec<ObjectId>) {
 /// CR 603.7a: paying the two oil counters creates the delayed copy of the next instant or sorcery.
 #[test]
 fn mercurial_spelldancer_pays_two_oil_for_a_delayed_copy() {
-    let (mut r, dancer, spells) = spelldancer_attack(true);
+    let (mut r, dancer, spells) = spelldancer_attack(OptionalPolicy::Accept);
     assert_eq!(
         counters(&r, dancer, CounterType::Generic("oil".to_string())),
         0
@@ -817,7 +830,7 @@ fn mercurial_spelldancer_pays_two_oil_for_a_delayed_copy() {
 /// "If you do": declining the payment creates no delayed trigger.
 #[test]
 fn mercurial_spelldancer_declined_makes_no_delayed_copy() {
-    let (mut r, dancer, spells) = spelldancer_attack(false);
+    let (mut r, dancer, spells) = spelldancer_attack(OptionalPolicy::Decline);
     assert_eq!(
         counters(&r, dancer, CounterType::Generic("oil".to_string())),
         2
@@ -1086,6 +1099,11 @@ fn the_clone_saga_chapter_two_copies_a_creature_spell_nonlegendary() {
 // Creature-spell riders and the search body
 // ---------------------------------------------------------------------------------------------
 
+// These counter riders are witnessed for the first creature spell only. The census rows of Kumano Faces
+// Kakkazan, Summon: Fenrir and Yuna, Grand Summoner stay (narrowed to the counter clause): the rider is
+// kept in `pending_etb_counters` under the spell's `ObjectId`, which a move to the hand keeps. CR 400.7
+// makes the recast creature a new object that should get no counter, but it would get the stale one.
+
 /// A Saga chapter whose rider adds counters to the next creature spell: only the first of two
 /// Grizzly Bears gets them.
 fn counter_rider_saga(name: &str, expected: u32) {
@@ -1338,7 +1356,7 @@ fn najal_attack_trigger_creates_a_delayed_copy_of_the_next_spell() {
         vec![Ask::Optional {
             actor: P0,
             source: najal,
-            accept: true,
+            policy: OptionalPolicy::Accept,
         }],
     );
     assert_eq!(delayed(&r), 1, "paying {{2}} created the delayed copy");
@@ -1379,7 +1397,8 @@ fn jeong_jeong_exhaust_copies_the_next_lesson() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The other clauses the released census rows cite
+// The other clauses the census rows cite (the released cards' rows, and Gadwick I, Brynhildr I and the
+// Kumano and Yuna rider expiry, whose rows stay)
 // ---------------------------------------------------------------------------------------------
 
 /// The Clone Saga III: "Choose a card name. Whenever a creature with the chosen name deals combat
@@ -1443,7 +1462,7 @@ fn summon_brynhildr_chapter_one_exiles_a_card_playable_the_same_turn() {
         vec![Ask::Optional {
             actor: P0,
             source: saga,
-            accept: true,
+            policy: OptionalPolicy::Accept,
         }],
     );
     assert_eq!(zone(&r, land), Zone::Exile, "chapter I exiled the top card");
