@@ -2912,22 +2912,12 @@ pub(crate) fn finish_pending_cost_or_cast(
         }
         // CR 601.2g: the mana window opens with the spell's tap-payment mode,
         // exactly as for a cast with nothing kept until the commit.
-        return enter_locked_spell_payment(
-            state,
-            player,
-            pending,
-            events,
-        );
+        return enter_locked_spell_payment(state, player, pending, events);
     }
     // CR 601.2g + CR 601.2h: a deferred commit-time cost needs the payment commit,
     // which only the payment step reaches.
     if pending.deferred_hand_discard_cost.is_some() {
-        return enter_locked_spell_payment(
-            state,
-            player,
-            pending,
-            events,
-        );
+        return enter_locked_spell_payment(state, player, pending, events);
     }
     // CR 118.9d + CR 601.2f: a life-gain alternative cost goes through the same total-cost
     // lock as every other alternative cost, so the increases and reductions that
@@ -14725,7 +14715,8 @@ pub(super) fn can_pay_jumpstart_additional_cost(
     !super::casting::find_eligible_discard_targets(state, player, object_id, None, None).is_empty()
 }
 
-/// The single constructor of beam me up's additional cost, read by both the
+/// The single constructor of beam me up's creature-return cost (the part of the
+/// alternative cost that CR 702.196a adds to the mana cost), read by both the
 /// payment residual (`cast_variant_cost_residual`) and the affordability
 /// precheck (`can_pay_beam_me_up_additional_cost`), so they cannot diverge.
 /// `granters` are the interchangeable beam me up instances the cast may be
@@ -14761,7 +14752,7 @@ pub(super) fn beam_me_up_return_creature_cost(
     }
 }
 
-/// CR 118.3: a beam me up cast is legal only while its additional cost can be
+/// CR 118.3: a beam me up cast is legal only while its creature-return cost can be
 /// paid fully — a creature you control that some interchangeable beam me up
 /// instance lets you return.
 pub(super) fn can_pay_beam_me_up_additional_cost(

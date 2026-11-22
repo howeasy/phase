@@ -1776,8 +1776,9 @@ pub(crate) fn try_split_and_terminal_object_prohibition(
 
     let affected = defs[0].affected.clone()?;
     let condition = defs[0].condition.clone();
-    // CR 604.2: the prohibition is part of the same static ability line, so it
-    // is gated by the line's condition like its sibling definition.
+    // CR 604.1: a static ability line is one statement, so its leading
+    // condition qualifies the split-off prohibition as well as its sibling
+    // definition (a card-text reading, no rule number states it).
     let mut prohibition = StaticDefinition::new(mode)
         .affected(affected)
         .description(text.to_string());

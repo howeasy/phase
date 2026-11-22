@@ -9818,8 +9818,9 @@ fn casting_candidates(
         // milled graveyard card is a second printed-cost authority beside the
         // keyword candidates above (beam me up, flashback, ...). Without this
         // candidate a keyword alternative is the only option, and an unpayable
-        // one (beam me up with no returnable creature, CR 702.196b) hides the
-        // separately authorized printed-cost cast entirely.
+        // one (beam me up with no returnable creature: its cost is unpayable,
+        // CR 118.3 + CR 601.2h) hides the separately authorized printed-cost
+        // cast entirely.
         let play_from_exile_printed = has_graveyard_play_from_exile_permission(state, obj, player);
         let fold_rider = match (printed.as_slice(), riders.as_slice()) {
             ([printed], [rider]) => {
