@@ -622,7 +622,7 @@ fn copying_an_uncopied_sculpting_steel_offers_its_copy_replacement_too() {
     );
 }
 
-/// CR 616.1e + CR 707.9e: declining the acquired replacement leaves the first
+/// CR 707.9e: declining the acquired replacement leaves the first
 /// copy standing, so Saboteur's exception still adds Steel's counters.
 #[test]
 fn declining_the_acquired_copy_replacement_keeps_the_first_copy_and_its_counters() {
@@ -841,7 +841,7 @@ fn an_acquired_enter_tapped_as_a_copy_replacement_keeps_its_tap_and_its_granted_
     );
     assert!(
         entered.tapped,
-        "CR 614.1c: the acquired \"enter tapped as a copy\" replacement enters it tapped"
+        "CR 614.1d: the acquired \"enter tapped as a copy\" replacement enters it tapped"
     );
     assert!(
         entered.counters.is_empty(),
@@ -864,7 +864,7 @@ fn an_acquired_enter_tapped_as_a_copy_replacement_keeps_its_tap_and_its_granted_
     );
 }
 
-/// CR 616.1e + CR 707.9e: declining the acquired replacement leaves the first
+/// CR 707.9e: declining the acquired replacement leaves the first
 /// copy standing — untapped, since the entry modifier belongs to the declined
 /// replacement — and keeps Saboteur's copied counter.
 #[test]

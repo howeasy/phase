@@ -16042,10 +16042,10 @@ mod acquired_copy_replacement_tests {
     #[test]
     fn a_replacement_whose_provenance_already_applied_is_not_offered() {
         let (state, entrant, copied) = board("Clone");
-        let rid = match acquired_enter_as_copy_replacement(&state, entrant, copied, &HashSet::new())
-        {
-            Some(AcquiredCopyReplacement::Offerable(rid)) => rid,
-            _ => panic!("Clone's replacement must be offerable before it applies"),
+        let Some(AcquiredCopyReplacement::Offerable(rid)) =
+            acquired_enter_as_copy_replacement(&state, entrant, copied, &HashSet::new())
+        else {
+            panic!("Clone's replacement must be offerable before it applies");
         };
         let chain = HashSet::from([AppliedReplacementKey::EnterAsCopyFrom {
             source: entrant,
