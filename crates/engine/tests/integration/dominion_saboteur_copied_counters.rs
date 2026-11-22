@@ -20,7 +20,9 @@
 //!   creature.\""
 //! - Mystic Reflection {1}{U} Instant: "Choose target nonlegendary creature. The
 //!   next time one or more creatures or planeswalkers enter this turn, they enter
-//!   as copies of the chosen creature."
+//!   as copies of the chosen creature.
+//!   Foretell {U} (During your turn, you may pay {2} and exile this card from your hand face down.
+//!   Cast it on a later turn for its foretell cost.)"
 //!
 //! REVERT DISCRIMINATORS: drop the copied-counters snapshot in
 //! `snapshot_copied_counter_exceptions`, admit only a direct `BecomeCopy` root in

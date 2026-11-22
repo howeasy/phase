@@ -12499,7 +12499,7 @@ pub(crate) fn parked_replacement_is_acquired_copy_offer(pending: &PendingReplace
         && pending.proposed.applied_set().iter().any(|key| {
             matches!(
                 key,
-                AppliedReplacementKey::EnterAsCopyFrom { source, index, .. }
+                AppliedReplacementKey::EnterAsCopyFrom { source, index, copied: _ }
                     if *source == rid.source && *index == rid.index
             )
         })

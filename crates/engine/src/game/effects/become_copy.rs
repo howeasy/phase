@@ -3251,6 +3251,9 @@ mod tests {
     /// CR 707.2 + CR 122.6: an unexpanded copied-counters rider that reaches
     /// copy installation (a copy path that skipped the snapshot) fails closed:
     /// the copy still applies, no counters are placed, and nothing panics.
+    /// The `PrecomputedCopyValues` shape is hand-built because no printed card
+    /// produces it; the nearest printed card is Dominion Saboteur, whose rider is
+    /// always expanded by the snapshot (see its integration witnesses).
     #[test]
     fn unexpanded_copied_counters_rider_places_no_counters_and_does_not_panic() {
         let mut state = GameState::new_two_player(42);

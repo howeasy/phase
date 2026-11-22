@@ -5139,7 +5139,7 @@ fn enter_as_copy_chain(state: &GameState, entrant: ObjectId) -> HashSet<AppliedR
 }
 
 fn is_enter_as_copy_key_of(key: &AppliedReplacementKey, entrant: ObjectId) -> bool {
-    matches!(key, AppliedReplacementKey::EnterAsCopyFrom { source, .. } if *source == entrant)
+    matches!(key, AppliedReplacementKey::EnterAsCopyFrom { source, index: _, copied: _ } if *source == entrant)
 }
 
 /// What an entering permanent's acquired "enter as a copy" replacement asks of
@@ -5178,7 +5178,7 @@ enum AcquiredCopyReplacement {
 ///   tap state ("enter tapped as a copy", read by
 ///   `replacement::acquired_copy_entry_modifiers`); and
 /// * a legal copy source exists — an offer with nothing to copy is a dominated
-///   choice (CR 609.3).
+///   choice.
 ///
 /// Known gaps, reported as [`AcquiredCopyReplacement::Unmodeled`] rather than
 /// offered half-applied:
@@ -5199,7 +5199,7 @@ fn acquired_enter_as_copy_replacement(
     if chain.iter().any(|key| {
         matches!(
             key,
-            AppliedReplacementKey::EnterAsCopyFrom { source, copied: applied, .. }
+            AppliedReplacementKey::EnterAsCopyFrom { source, index: _, copied: applied }
                 if *source == source_id && *applied == copied
         )
     }) {
@@ -5397,7 +5397,7 @@ fn answer_acquired_copy_offer(
             super::replacement::AcquiredCopyEntryModifiers::CopyOnly
             | super::replacement::AcquiredCopyEntryModifiers::Unmodeled => None,
         };
-        if let Some(tapped) = entry_tap {
+        if let Some(tapped) = entry_tap.filter(|_| state.objects.contains_key(&entrant)) {
             crate::game::object_state::resolve_and_apply_object_edit(
                 state,
                 entrant,
