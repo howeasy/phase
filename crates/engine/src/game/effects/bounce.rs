@@ -5,7 +5,7 @@ use crate::types::ability::{
     TargetChoiceTiming, TargetFilter, TargetRef, TypedFilter,
 };
 use crate::types::events::GameEvent;
-use crate::types::game_state::{GameState, PendingPlayerScopeChoice, WaitingFor};
+use crate::types::game_state::{GameState, PendingPlayerScopeChoice, StackEntryKind, WaitingFor};
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use crate::types::player::PlayerId;
 use crate::types::zones::Zone;
@@ -83,6 +83,17 @@ fn untargeted_battlefield_pool(
         .copied()
         .filter(|id| crate::game::filter::matches_target_filter(state, *id, filter, &ctx))
         .collect()
+}
+
+/// Whether `obj_id` is a spell on the stack or the spell currently resolving
+/// (CR 608.2m + CR 608.2n: a resolving spell has left `GameState::stack` but its
+/// carrier entry is still authoritative).
+fn is_stack_spell(state: &GameState, obj_id: crate::types::identifiers::ObjectId) -> bool {
+    state
+        .stack
+        .iter()
+        .chain(state.resolving_stack_entry.iter())
+        .any(|entry| entry.id == obj_id && matches!(entry.kind, StackEntryKind::Spell { .. }))
 }
 
 /// CR 400.6: Zone change — return target object to the destination zone
@@ -399,7 +410,10 @@ pub fn resolve(
         let current_zone = state.objects.get(&obj_id).map(|o| o.zone);
         let move_dest = match current_zone {
             Some(Zone::Battlefield | Zone::Graveyard) => Some(destination),
-            Some(Zone::Stack) if destination == Zone::Hand => Some(destination),
+            // CR 112.1: only a spell object leaves the stack; an ability entry is not a card.
+            Some(Zone::Stack) if destination == Zone::Hand && is_stack_spell(state, obj_id) => {
+                Some(destination)
+            }
             _ => None,
         };
         if let Some(move_dest) = move_dest {
@@ -1021,7 +1035,7 @@ mod tests {
     use crate::game::effects::change_zone;
     use crate::game::zones::create_object;
     use crate::types::card_type::CoreType;
-    use crate::types::game_state::{CastingVariant, StackEntry};
+    use crate::types::game_state::{CastingVariant, StackEntry, StackEntryKind};
     use crate::types::identifiers::{CardId, ObjectId};
     use crate::types::player::PlayerId;
 
@@ -1286,6 +1300,13 @@ mod tests {
                 actual_mana_spent: 0,
             },
         });
+
+        // The cast stamps the paid stack-exit rule on the object (casting_costs).
+        state
+            .objects
+            .get_mut(&spell_id)
+            .unwrap()
+            .stamp_paid_stack_exit_rule(CastingVariant::Flashback);
 
         let ability = ResolvedAbility::new(
             Effect::Bounce {

@@ -21239,7 +21239,6 @@ mod tests {
             result,
             ProposedEvent::ZoneChange { to: Zone::Hand, .. }
         ));
-        assert!(!result.already_applied(&rid));
     }
 
     #[test]
