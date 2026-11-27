@@ -13318,11 +13318,13 @@ pub(super) fn acquired_copy_entry_modifiers(
     }
 }
 
-/// CR 614.1c + CR 122.6 + CR 614.5: whether placing `merged` on `entrant` as a
+/// CR 614.1c + CR 122.6: whether placing `merged` on `entrant` as a
 /// second entry placement is replaced differently than one combined placement
 /// would be. The ordinary entry placed its own counters before the copy choice, so
 /// a counter of a kind already on the entrant that a resident counter replacement
 /// (Hardened Scales, Doubling Season) applies to is counted twice.
+/// Approximate by design: a first placement is recognised by the entrant holding the
+/// kind, so it can under-report, never over-report.
 pub(super) fn split_entry_counter_placement_is_replaced(
     state: &GameState,
     entrant: ObjectId,
