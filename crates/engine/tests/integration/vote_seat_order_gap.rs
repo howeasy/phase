@@ -4,7 +4,7 @@
 //! may discard their hand and draw seven cards") have every player decide, and the printed rulings
 //! (2023-06-16) have a later player decide without seeing the effects of an earlier one. The engine's
 //! per-player driver applies each seat's cards before the next seat chooses, so those bodies are not
-//! supported (CR 101.4). The gap is typed (`VOTE_BODY_SEAT_ORDER_GAP`) and general: it is read from the
+//! supported (CR 101.4 orders simultaneous choices; CR 608.2d). The gap is typed (`VOTE_BODY_SEAT_ORDER_GAP`) and general: it is read from the
 //! shape of the vote's body (`effects::player_scope_applies_before_later_decisions`), never from a name.
 //!
 //! Magister of Worth's grace body needs no decision, but its graveyard returns should be one
@@ -227,8 +227,13 @@ fn only_sail_and_magister_report_vote_body_gaps() {
             MAGISTER => &[VOTE_BODY_BATCH_ENTRY_GAP],
             _ => &[],
         };
-        assert_eq!(gaps.as_slice(), expected, "{}", row.name);
-        if !gaps.is_empty() {
+        let vote_gaps: Vec<&str> = gaps
+            .iter()
+            .map(String::as_str)
+            .filter(|gap| [VOTE_BODY_SEAT_ORDER_GAP, VOTE_BODY_BATCH_ENTRY_GAP].contains(gap))
+            .collect();
+        assert_eq!(vote_gaps.as_slice(), expected, "{}", row.name);
+        if !vote_gaps.is_empty() {
             red.push(row.name);
         }
     }

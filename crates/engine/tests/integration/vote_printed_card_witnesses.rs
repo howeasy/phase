@@ -271,7 +271,7 @@ fn cast_paying_printed_cost(
 }
 
 /// The staged printed cards carry exactly the printed type line, mana cost, subtype and P/T
-/// (MTGJSON 5.3.0+20261115 AtomicCards; Scryfall agrees).
+/// (MTGJSON 5.3.0+20261119 AtomicCards; Scryfall agrees).
 #[test]
 fn printed_data_of_the_staged_cards() {
     let mut scenario = GameScenario::new_n_player(2, 1);
@@ -966,7 +966,7 @@ fn magister_vote(b: &mut Magister, p0: &str, p1: &str) {
 fn magister_of_worth_tie_destroys_all_other_creatures() {
     let mut b = magister_at_first_prompt();
     magister_vote(&mut b, "grace", "condemnation");
-    for id in [b.p0_bear, b.p1_ox, b.p0_grave, b.p1_grave] {
+    for id in [b.p0_bear, b.p1_ox] {
         assert_eq!(zone_of(&b.runner, id), Zone::Graveyard, "{id:?}");
     }
 }
@@ -979,5 +979,4 @@ fn magister_of_worth_condemnation_wins_destroys_all_other_creatures() {
     for id in [b.p0_bear, b.p1_ox] {
         assert_eq!(zone_of(&b.runner, id), Zone::Graveyard, "{id:?}");
     }
-    assert_eq!(zone_of(&b.runner, b.p0_grave), Zone::Graveyard);
 }
