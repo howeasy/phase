@@ -15420,6 +15420,70 @@ pub(crate) fn player_scope_control_boundary(
     ))
 }
 
+/// CR 701.9b + CR 608.2d: a `Discard` whose cards the discarding player picks (not at random).
+fn discard_is_chosen(effect: &Effect) -> bool {
+    let Effect::Discard {
+        count: _,
+        target: _,
+        selection,
+        unless_filter: _,
+        filter: _,
+    } = effect
+    else {
+        return false;
+    };
+    selection.is_chosen()
+}
+
+/// CR 608.2d: does a seat of this scoped chain decide something while it resolves? The field-level
+/// classification of the node's executable modifiers (`resolution_prompt::node_modifiers_offer_choice`:
+/// optional, resolution-time target or card choice, unless-pay, modal, repeat prompt) plus a chosen
+/// discard, along the seat's same-sentence chain. `chain_offers_choice` is not used: its effect arm is a
+/// cost filter that answers "may prompt" for almost every effect kind, which is not a decision.
+fn scoped_seat_decides(node: &ResolvedAbility) -> bool {
+    crate::game::resolution_prompt::node_modifiers_offer_choice(node)
+        || discard_is_chosen(&node.effect)
+        || node
+            .sub_ability
+            .as_deref()
+            .into_iter()
+            .chain(node.else_ability.as_deref())
+            .any(scoped_seat_decides)
+}
+
+/// CR 101.4 + CR 608.2c: does this `player_scope` link ask each seat to make a decision, and then run
+/// that seat's instructions before the next seat decides?
+///
+/// The driver resolves a scoped link seat by seat. Only the effect kinds with their own coordinator
+/// (sacrifice, bounce, chosen discard, simultaneous library search) collect every seat's decision
+/// first and apply the batch afterwards, which is what "each player ... " requires when the printed
+/// rulings have later players decide without seeing the effects of earlier ones. Any other scoped
+/// template with a seat decision (`scoped_seat_decides`) applies each seat's effects before the next
+/// seat decides, so the link is not what the text says.
+///
+/// Classified on the exact template and tail the driver resolves per seat (`split_player_scope_chain`),
+/// with the same coordinator predicates the driver tests, so coverage and the runtime share one
+/// authority. `false` when `ability` isn't a scoped link. The self-iterating effects the driver
+/// does not fan out decide each seat's choice themselves and are not in question.
+pub(crate) fn player_scope_applies_before_later_decisions(ability: &ResolvedAbility) -> bool {
+    let Some(scope) = ability.player_scope.as_ref() else {
+        return false;
+    };
+    if matches!(
+        ability.effect,
+        Effect::ChooseAndSacrificeRest { .. } | Effect::EachPlayerCopyChosen { .. }
+    ) {
+        return false;
+    }
+    let (template, after_scope) = split_player_scope_chain(ability, scope);
+    let has_coordinator = should_collect_player_scope_sacrifice_choices(&template)
+        || bounce::should_collect_player_scope_choices(&template)
+        || (after_scope.is_none()
+            && scoped_discard::should_collect_player_scope_choices(&template))
+        || scoped_library_search::supports_simultaneous_delivery(&template);
+    !has_coordinator && scoped_seat_decides(&template)
+}
+
 /// The boundary of an "each target player" fan-out link
 /// (`split_multi_target_player_chain`). `None` when `ability` isn't one.
 pub(crate) fn multi_target_player_control_boundary(

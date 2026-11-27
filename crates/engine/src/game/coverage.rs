@@ -343,6 +343,9 @@ pub enum ItemGap {
     FanOutControlBoundary,
     /// CR 601.2c / CR 608.2d: the GiveControl player recipient is never bound (`GIVE_CONTROL_UNBOUND_RECIPIENT_GAP`).
     UnboundControlRecipient,
+    /// CR 101.4 + CR 701.38a: a vote's per-player body decides seat by seat and applies each seat's
+    /// effects before the next seat decides (`VOTE_BODY_SEAT_ORDER_GAP`).
+    VoteBodySeatOrder,
 }
 
 impl ItemGap {
@@ -351,6 +354,7 @@ impl ItemGap {
         match self {
             ItemGap::FanOutControlBoundary => PLAYER_SCOPE_CONTROL_BOUNDARY_GAP,
             ItemGap::UnboundControlRecipient => GIVE_CONTROL_UNBOUND_RECIPIENT_GAP,
+            ItemGap::VoteBodySeatOrder => VOTE_BODY_SEAT_ORDER_GAP,
         }
     }
 }
@@ -6436,6 +6440,10 @@ fn build_ability_item(
                 supported = false;
                 gap = Some(ItemGap::UnboundControlRecipient);
             }
+            AbilityNodeGap::VoteBodySeatOrder => {
+                supported = false;
+                gap = Some(ItemGap::VoteBodySeatOrder);
+            }
         }
     }
     if unimplemented_effect {
@@ -7419,6 +7427,9 @@ pub fn unimplemented_mechanics(obj: &GameObject) -> Vec<String> {
                         }
                         AbilityNodeGap::UnboundControlRecipient => {
                             "Effect: give_control_unbound_recipient".to_string()
+                        }
+                        AbilityNodeGap::VoteBodySeatOrder => {
+                            "Effect: vote_body_seat_order".to_string()
                         }
                     };
                     if !missing.contains(&label) {
@@ -8679,6 +8690,68 @@ fn fan_out_control_boundary_is_unobservable(def: &AbilityDefinition) -> bool {
         || crate::game::effects::multi_target_player_control_boundary(&resolved) == unobservable
 }
 
+/// The coverage label for a vote whose per-choice body fans out to each player ("each player returns
+/// up to two cards from their graveyard to their hand", "each player may discard their hand and draw
+/// seven cards") with a decision per seat that the driver does not collect before it applies anything
+/// (`effects::player_scope_applies_before_later_decisions`). CR 101.4: the players act simultaneously,
+/// and the printed rulings (Sail into the West, 2023-06-16) have a later player decide without seeing
+/// the effects of an earlier one; the per-seat driver applies each seat's cards before the next seat
+/// chooses, so the vote is unsupported and fails closed. Per-player bodies that need no decision
+/// (each player mills, loses life) and the ones with a collecting coordinator (sacrifice, bounce,
+/// chosen discard, simultaneous search) are not affected.
+pub const VOTE_BODY_SEAT_ORDER_GAP: &str = "Effect:vote_body_seat_order";
+
+/// CR 101.4 + CR 701.38a: does `def` hold a `Vote` with a per-player body (`per_choice_effect`, or an
+/// object vote's `outcome_template`) whose chain contains a scoped link that decides seat by seat?
+fn vote_body_applies_before_later_decisions(def: &AbilityDefinition) -> bool {
+    fn chain_has_scoped_decisions(def: &AbilityDefinition) -> bool {
+        let scoped = def.player_scope.is_some() && {
+            let resolved = crate::game::ability_utils::build_resolved_from_def(
+                def,
+                crate::types::identifiers::ObjectId(0),
+                crate::types::player::PlayerId(0),
+            );
+            crate::game::effects::player_scope_applies_before_later_decisions(&resolved)
+        };
+        scoped
+            || def
+                .sub_ability
+                .as_deref()
+                .into_iter()
+                .chain(def.else_ability.as_deref())
+                .any(chain_has_scoped_decisions)
+    }
+    // Only the whole-table tally (`TopVotes`: "each player ..." after the winner is known). A `PerVote`
+    // body resolves once per vote with that voter bound, in turn order (Capital Punishment, Battlebond
+    // friend-or-foe such as Virtus's Maneuver), which this gap neither claims nor changes.
+    let Effect::Vote {
+        choices: _,
+        per_choice_effect,
+        starting_with: _,
+        voter_scope: _,
+        tally_mode,
+        subject,
+        visibility: _,
+    } = &*def.effect
+    else {
+        return false;
+    };
+    match tally_mode {
+        crate::types::ability::VoteTally::TopVotes { tie: _ } => {}
+        crate::types::ability::VoteTally::PerVote => return false,
+    }
+    per_choice_effect
+        .iter()
+        .any(|body| chain_has_scoped_decisions(body))
+        || match subject {
+            crate::types::ability::VoteSubject::Objects {
+                candidate_filter: _,
+                outcome_template,
+            } => chain_has_scoped_decisions(outcome_template),
+            crate::types::ability::VoteSubject::Named => false,
+        }
+}
+
 /// One strict failure on a single ability node. `ability_node_gaps` is the
 /// single node-local authority every coverage support consumer reads: the
 /// missing-parts walk (`card_face_gaps`), `is_ability_supported`, the parse
@@ -8698,6 +8771,9 @@ enum AbilityNodeGap<'a> {
     UnobservableFanOutControl,
     /// CR 601.2c / CR 608.2d: a player-population GiveControl recipient (`give_control_recipient_is_unbound`).
     UnboundControlRecipient,
+    /// CR 101.4 + CR 701.38a: a vote body whose per-player fan-out applies each seat's effects before
+    /// the next seat decides (`vote_body_applies_before_later_decisions`).
+    VoteBodySeatOrder,
 }
 
 /// The coverage label for a GiveControl whose player recipient ("target player", "target
@@ -8728,6 +8804,8 @@ fn ability_node_gaps(def: &AbilityDefinition) -> impl Iterator<Item = AbilityNod
         .then_some(AbilityNodeGap::UnobservableFanOutControl);
     let recipient = give_control_recipient_is_unbound(&def.effect)
         .then_some(AbilityNodeGap::UnboundControlRecipient);
+    let seat_order =
+        vote_body_applies_before_later_decisions(def).then_some(AbilityNodeGap::VoteBodySeatOrder);
     let cost = def
         .cost
         .as_ref()
@@ -8737,6 +8815,7 @@ fn ability_node_gaps(def: &AbilityDefinition) -> impl Iterator<Item = AbilityNod
         .into_iter()
         .chain(boundary)
         .chain(recipient)
+        .chain(seat_order)
         .chain(cost)
 }
 
@@ -9752,6 +9831,7 @@ fn collect_ability_missing_parts(
             AbilityNodeGap::UnboundControlRecipient => {
                 GIVE_CONTROL_UNBOUND_RECIPIENT_GAP.to_string()
             }
+            AbilityNodeGap::VoteBodySeatOrder => VOTE_BODY_SEAT_ORDER_GAP.to_string(),
             // Labelled per cost node below, after the delayed-trigger modes.
             AbilityNodeGap::UnimplementedCost(cost) => {
                 unimplemented_cost = Some(cost);

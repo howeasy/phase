@@ -2476,6 +2476,7 @@ fn append_vote_ballot_and_advance(
                 .collect(),
         });
         let candidate_object_ids: Vec<ObjectId> = candidate_objects.iter().copied().collect();
+        let waiting_before_tally = state.waiting_for.clone();
         let _ = effects::vote::resolve_tally(
             state,
             source_id,
@@ -2490,6 +2491,16 @@ fn append_vote_ballot_and_advance(
             &chain_root_targets,
             events,
         );
+        // CR 608.2c + CR 701.38: a per-choice body that stopped for a decision of its own
+        // (Expropriate's "choose a permanent owned by the voter", Sail into the West's
+        // "each player returns up to two cards", a sacrifice or discard choice) owns the
+        // prompt now. Its parked frames resume the remaining ballots and then the vote's
+        // tail; handing priority back here would drop the prompt and run the tail first.
+        if state.waiting_for != waiting_before_tally
+            && !matches!(state.waiting_for, WaitingFor::Priority { .. })
+        {
+            return ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone());
+        }
         ResolutionChoiceOutcome::WaitingFor(finish_with_continuation(state, controller, events))
     }
 }

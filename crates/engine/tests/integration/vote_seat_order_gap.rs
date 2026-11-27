@@ -1,0 +1,244 @@
+//! Vote class strict failure for per-player bodies that decide seat by seat.
+//!
+//! Sail into the West's bodies ("each player returns up to two cards from their graveyard", "each player
+//! may discard their hand and draw seven cards") have every player decide, and the printed rulings
+//! (2023-06-16) have a later player decide without seeing the effects of an earlier one. The engine's
+//! per-player driver applies each seat's cards before the next seat chooses, so those bodies are not
+//! supported (CR 101.4). The gap is typed (`VOTE_BODY_SEAT_ORDER_GAP`) and general: it is read from the
+//! shape of the vote's body (`effects::player_scope_applies_before_later_decisions`), never from a name.
+//!
+//! Every card is a printed card with its printed type line and Oracle text verbatim from MTGJSON
+//! 5.3.0+20261119; no synthetic card
+//! is built. The printed vote cards below are the evidence that the gap is the body's shape and not a
+//! name: the other cards, whose per-player bodies need no decision or have a collecting coordinator,
+//! report no gap.
+
+use engine::game::coverage::{card_face_gaps, VOTE_BODY_SEAT_ORDER_GAP};
+use engine::parser::parse_oracle_text;
+use engine::types::card::CardFace;
+use engine::types::card_type::{CardType, CoreType};
+
+struct Row {
+    name: &'static str,
+    oracle: &'static str,
+    types: &'static [&'static str],
+    subtypes: &'static [&'static str],
+    keywords: &'static [&'static str],
+}
+
+fn owned(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| (*s).to_string()).collect()
+}
+
+fn parsed_face(row: &Row) -> CardFace {
+    let parsed = parse_oracle_text(
+        row.oracle,
+        row.name,
+        &owned(row.keywords),
+        &owned(row.types),
+        &owned(row.subtypes),
+    );
+    let mut keywords: Vec<engine::types::keywords::Keyword> = row
+        .keywords
+        .iter()
+        .filter_map(|s| s.parse::<engine::types::keywords::Keyword>().ok())
+        .filter(|k| !matches!(k, engine::types::keywords::Keyword::Unknown(_)))
+        .collect();
+    engine::database::synthesis::merge_extracted_keywords(&mut keywords, parsed.extracted_keywords);
+    CardFace {
+        name: row.name.to_string(),
+        card_type: CardType {
+            supertypes: vec![],
+            core_types: row
+                .types
+                .iter()
+                .map(|t| t.parse::<CoreType>().expect("core type"))
+                .collect(),
+            subtypes: owned(row.subtypes),
+        },
+        oracle_text: Some(row.oracle.to_string()),
+        keywords,
+        abilities: parsed.abilities,
+        triggers: parsed.triggers,
+        static_abilities: parsed.statics,
+        replacements: parsed.replacements,
+        additional_cost: parsed.additional_cost,
+        parse_warnings: parsed.parse_warnings,
+        ..Default::default()
+    }
+}
+
+/// The vote cards whose coverage this change decides: Bite, Magister and Tyrant's Choice, Sail into the West
+/// (the one red), and the vote cards that are already supported.
+const ROWS: &[Row] = &[
+    Row {
+        name: "Bite of the Black Rose",
+        oracle: "Will of the council — Starting with you, each player votes for sickness or psychosis. If sickness gets more votes, creatures your opponents control get -2/-2 until end of turn. If psychosis gets more votes or the vote is tied, each opponent discards two cards.",
+        types: &["Sorcery"],
+        subtypes: &[],
+        keywords: &["Will of the council"],
+    },
+    Row {
+        name: "Magister of Worth",
+        oracle: "Flying\nWill of the council — When this creature enters, starting with you, each player votes for grace or condemnation. If grace gets more votes, each player returns each creature card from their graveyard to the battlefield. If condemnation gets more votes or the vote is tied, destroy all creatures other than this creature.",
+        types: &["Creature"],
+        subtypes: &["Angel"],
+        keywords: &["Flying", "Will of the council"],
+    },
+    Row {
+        name: "Path of the Animist",
+        oracle: "Search your library for up to two basic land cards, put them onto the battlefield tapped, then shuffle.\nWill of the Planeswalkers — Starting with you, each player votes for planeswalk or chaos. If planeswalk gets more votes, planeswalk. If chaos gets more votes or the vote is tied, chaos ensues.",
+        types: &["Sorcery"],
+        subtypes: &[],
+        keywords: &["Will of the Planeswalkers"],
+    },
+    Row {
+        name: "Path of the Enigma",
+        oracle: "Target player draws four cards.\nWill of the Planeswalkers — Starting with you, each player votes for planeswalk or chaos. If planeswalk gets more votes, planeswalk. If chaos gets more votes or the vote is tied, chaos ensues.",
+        types: &["Sorcery"],
+        subtypes: &[],
+        keywords: &["Will of the Planeswalkers"],
+    },
+    Row {
+        name: "Path of the Ghosthunter",
+        oracle: "Create X 1/1 white Spirit creature tokens with flying.\nWill of the Planeswalkers — Starting with you, each player votes for planeswalk or chaos. If planeswalk gets more votes, planeswalk. If chaos gets more votes or the vote is tied, chaos ensues.",
+        types: &["Sorcery"],
+        subtypes: &[],
+        keywords: &["Will of the Planeswalkers"],
+    },
+    Row {
+        name: "Path of the Pyromancer",
+        oracle: "Discard all the cards in your hand. Add {R} for each card discarded this way, then draw that many cards plus one.\nWill of the Planeswalkers — Starting with you, each player votes for planeswalk or chaos. If planeswalk gets more votes, planeswalk. If chaos gets more votes or the vote is tied, chaos ensues.",
+        types: &["Sorcery"],
+        subtypes: &[],
+        keywords: &["Will of the Planeswalkers"],
+    },
+    Row {
+        name: "Path of the Schemer",
+        oracle: "Each player mills two cards. Then you put a creature card from a graveyard onto the battlefield under your control. It's an artifact in addition to its other types.\nWill of the Planeswalkers — Starting with you, each player votes for planeswalk or chaos. If planeswalk gets more votes, planeswalk. If chaos gets more votes or the vote is tied, chaos ensues.",
+        types: &["Sorcery"],
+        subtypes: &[],
+        keywords: &["Mill", "Will of the Planeswalkers"],
+    },
+    Row {
+        name: "Plea for Power",
+        oracle: "Will of the council — Starting with you, each player votes for time or knowledge. If time gets more votes, take an extra turn after this one. If knowledge gets more votes or the vote is tied, draw three cards.",
+        types: &["Sorcery"],
+        subtypes: &[],
+        keywords: &["Will of the council"],
+    },
+    Row {
+        name: "Sail into the West",
+        oracle: "Will of the council — Starting with you, each player votes for return or embark. If return gets more votes, each player returns up to two cards from their graveyard to their hand, then you exile Sail into the West. If embark gets more votes or the vote is tied, each player may discard their hand and draw seven cards.",
+        types: &["Instant"],
+        subtypes: &[],
+        keywords: &["Will of the council"],
+    },
+    Row {
+        name: "Tyrant's Choice",
+        oracle: "Will of the council — Starting with you, each player votes for death or torture. If death gets more votes, each opponent sacrifices a creature of their choice. If torture gets more votes or the vote is tied, each opponent loses 4 life.",
+        types: &["Sorcery"],
+        subtypes: &[],
+        keywords: &["Will of the council"],
+    },
+    Row {
+        name: "Capital Punishment",
+        oracle: "Council's dilemma — Starting with you, each player votes for death or taxes. Each opponent sacrifices a creature of their choice for each death vote and discards a card for each taxes vote.",
+        types: &["Sorcery"],
+        subtypes: &[],
+        keywords: &["Council's dilemma"],
+    },
+    Row {
+        name: "Coercive Portal",
+        oracle: "Will of the council — At the beginning of your upkeep, starting with you, each player votes for carnage or homage. If carnage gets more votes, sacrifice this artifact and destroy all nonland permanents. If homage gets more votes or the vote is tied, draw a card.",
+        types: &["Artifact"],
+        subtypes: &[],
+        keywords: &["Will of the council"],
+    },
+    Row {
+        name: "Council Guardian",
+        oracle: "Will of the council — When this creature enters, starting with you, each player votes for blue, black, red, or green. This creature gains protection from each color with the most votes or tied for most votes.",
+        types: &["Creature"],
+        subtypes: &["Giant", "Soldier"],
+        keywords: &["Will of the council"],
+    },
+    Row {
+        name: "Council's Judgment",
+        oracle: "Will of the council — Starting with you, each player votes for a nonland permanent you don't control. Exile each permanent with the most votes or tied for most votes.",
+        types: &["Sorcery"],
+        subtypes: &[],
+        keywords: &["Will of the council"],
+    },
+    Row {
+        name: "Emissary Green",
+        oracle: "Whenever Emissary Green attacks, starting with you, each player votes for profit or security. You create a number of Treasure tokens equal to twice the number of profit votes. Put a number of +1/+1 counters on each creature you control equal to the number of security votes.",
+        types: &["Creature"],
+        subtypes: &["Human", "Advisor"],
+        keywords: &["Treasure"],
+    },
+    Row {
+        name: "Orchard Elemental",
+        oracle: "Council's dilemma — When this creature enters, starting with you, each player votes for sprout or harvest. Put two +1/+1 counters on this creature for each sprout vote. You gain 3 life for each harvest vote.",
+        types: &["Creature"],
+        subtypes: &["Elemental"],
+        keywords: &["Council's dilemma"],
+    },
+    Row {
+        name: "Truth or Consequences",
+        oracle: "Secret council — Each player secretly votes for truth or consequences, then those votes are revealed. You draw cards equal to the number of truth votes. Then choose an opponent at random. Truth or Consequences deals 3 damage to that player for each consequences vote.",
+        types: &["Sorcery"],
+        subtypes: &[],
+        keywords: &["Secret council"],
+    },
+];
+
+const SAIL: &str = "Sail into the West";
+
+/// Sail into the West reports the typed seat-order gap and nothing else; the eleven other newly supported
+/// cards and the seven already supported vote cards report no gap at all.
+#[test]
+fn only_sail_into_the_west_is_red_and_its_gap_is_the_seat_order_gap() {
+    assert_eq!(
+        ROWS.len(),
+        17,
+        "Bite, Magister, Tyrant's Choice, the supported Paths and Plea, Sail and 7 preserved"
+    );
+    let mut red = Vec::new();
+    for row in ROWS {
+        let gaps = card_face_gaps(&parsed_face(row));
+        if row.name == SAIL {
+            assert_eq!(
+                gaps,
+                vec![VOTE_BODY_SEAT_ORDER_GAP.to_string()],
+                "{}: the only gap is the seat-order gap",
+                row.name
+            );
+        } else {
+            assert_eq!(
+                gaps,
+                Vec::<String>::new(),
+                "{}: must stay supported",
+                row.name
+            );
+        }
+        if !gaps.is_empty() {
+            red.push(row.name);
+        }
+    }
+    assert_eq!(red, vec![SAIL], "reach: exactly one of the 17 is red");
+}
+
+/// A per-vote tally resolves each body once per vote with that voter bound, so the whole-table gap does
+/// not apply: Virtus's Maneuver (Battlebond friend-or-foe, a `PerVote` vote that was supported before this
+/// change) stays supported. Found by the whole-pool coverage diff, which listed it as newly unsupported.
+#[test]
+fn a_per_vote_friend_or_foe_body_is_not_in_the_gap() {
+    let virtus = Row {
+        name: "Virtus's Maneuver",
+        oracle: "For each player, choose friend or foe. Each friend returns a creature card from their graveyard to their hand. Each foe sacrifices a creature of their choice.",
+        types: &["Sorcery"],
+        subtypes: &[],
+        keywords: &[],
+    };
+    assert_eq!(card_face_gaps(&parsed_face(&virtus)), Vec::<String>::new());
+}

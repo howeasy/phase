@@ -5705,15 +5705,12 @@ fn target_filter_has_cmc(filter: &TargetFilter, comparator: Comparator, threshol
     }
 }
 
-/// True when any definition node in `def`'s tree iterates over players
-/// (`player_scope`) — the root, its `sub_ability` chain, `else_ability` and
-/// `mode_abilities` alike. Uses the node walk, which surfaces every
-/// definition the effect walk descends.
-fn def_tree_has_player_scope(def: &AbilityDefinition) -> bool {
-    let mut found = false;
+/// The `player_scope` of every definition node in `def`'s tree.
+fn def_tree_player_scopes(def: &AbilityDefinition) -> Vec<PlayerFilter> {
+    let mut found = Vec::new();
     let _ = visit_ability_def_nodes(def, &mut |node| {
         if let DefinitionNode::Ability(node_def) = node {
-            found |= node_def.player_scope.is_some();
+            found.extend(node_def.player_scope.clone());
         }
         ControlFlow::Continue(())
     });
@@ -5737,23 +5734,26 @@ fn unit_roots(parsed: &ParsedAbilities) -> impl Iterator<Item = &AbilityDefiniti
 
 /// CR 701.38a + CR 701.38b: the unit's one `Effect::Vote` when it is exactly the shape the
 /// threshold-clause grammar produces — named choices, a `TopVotes` tally with a
-/// `Breaker` — and the root that holds it iterates over no players anywhere.
+/// `Breaker` — and the root that holds it iterates over no players anywhere
+/// outside the vote's own `per_choice_effect` slots. A slot's "each opponent
+/// sacrifices", "each player ..." body is the vote's per-choice branch; whether
+/// it resolves as printed is the coverage authority's call
+/// (`VOTE_BODY_SEAT_ORDER_GAP`), not this detector's.
 /// Returns the vote's `choices` and the `Breaker` index.
 ///
 /// `None` declines a unit with two votes (counted across every root the unit
 /// owns, so two trigger roots count as two), an object-subject vote, a
-/// `PerVote` / `AllTied` tally, or a scoped root. Bite of the Black Rose, Sail
-/// into the West, Magister of Worth and Tyrant's Choice parse as `TopVotes`
-/// with a scoped branch, so they must keep reporting.
+/// `PerVote` / `AllTied` tally, a root scoped outside its vote's slots, or a slot
+/// that fans out over the owners of the linked exiled cards.
 fn lone_scope_free_top_votes(parsed: &ParsedAbilities) -> Option<(Vec<String>, u8)> {
     let mut votes = 0usize;
     let mut carrier = None;
     for root in unit_roots(parsed) {
-        let scoped_root = def_tree_has_player_scope(root);
+        let root_scopes = def_tree_player_scopes(root).len();
         let _ = visit_ability_def(root, &mut |effect| {
             if let Effect::Vote {
                 choices,
-                per_choice_effect: _,
+                per_choice_effect,
                 starting_with: _,
                 voter_scope: _,
                 tally_mode,
@@ -5762,6 +5762,16 @@ fn lone_scope_free_top_votes(parsed: &ParsedAbilities) -> Option<(Vec<String>, u
             } = effect
             {
                 votes += 1;
+                let slot_scopes: Vec<PlayerFilter> = per_choice_effect
+                    .iter()
+                    .flat_map(|slot| def_tree_player_scopes(slot))
+                    .collect();
+                // The linked-exile owner fan-out has no runtime proof (CR 401.4
+                // lets the owner arrange the cards it places; Trial of a Time Lord).
+                let scoped_root = root_scopes > slot_scopes.len()
+                    || slot_scopes
+                        .iter()
+                        .any(|scope| matches!(scope, PlayerFilter::OwnersOfCardsExiledBySource));
                 if let (
                     VoteSubject::Named,
                     VoteTally::TopVotes {
@@ -20230,36 +20240,39 @@ mod name_flip_vote_exemption_tests {
     }
 
     #[test]
-    fn votes_with_player_scoped_branches_keep_warning() {
-        let cards = [
-            BITE_OF_THE_BLACK_ROSE,
-            SAIL_INTO_THE_WEST,
-            TYRANTS_CHOICE,
-            MAGISTER_OF_WORTH,
-            TRIAL_OF_A_TIME_LORD,
-        ];
-        for card in cards {
+    fn votes_with_scoped_slot_bodies_are_carried_by_the_vote() {
+        for card in [BITE_OF_THE_BLACK_ROSE, TYRANTS_CHOICE, MAGISTER_OF_WORTH] {
             let parsed = parse(&card);
             assert!(audit_ran(&parsed), "{}", card.name);
-            // Reach guard: a named TopVotes vote parsed and a definition in the
-            // unit iterates over players, so the gate declined on the scope.
             assert!(
                 has_top_votes_vote(&parsed),
                 "{}: no TopVotes vote",
                 card.name
             );
+            // Reach guard: the scope is real and sits inside the vote's slots.
             assert!(
-                unit_roots(&parsed).any(def_tree_has_player_scope),
+                unit_roots(&parsed).any(|root| !def_tree_player_scopes(root).is_empty()),
                 "{}: fixture lost its scoped branch",
                 card.name
             );
             assert!(
-                lone_scope_free_top_votes(&parsed).is_none(),
+                lone_scope_free_top_votes(&parsed).is_some(),
                 "{}",
                 card.name
             );
-            assert!(warns(&parsed, "Condition_If"), "{}", card.name);
+            assert!(!warns(&parsed, "Condition_If"), "{}", card.name);
         }
+    }
+
+    /// Trial of a Time Lord's slot fans out over the owners of the linked exiled
+    /// cards, which has no runtime proof, so the carrier gate still declines it.
+    #[test]
+    fn votes_with_a_scope_outside_their_slots_keep_warning() {
+        let parsed = parse(&TRIAL_OF_A_TIME_LORD);
+        assert!(audit_ran(&parsed));
+        assert!(has_top_votes_vote(&parsed));
+        assert!(unit_roots(&parsed).any(|root| !def_tree_player_scopes(root).is_empty()));
+        assert!(warns(&parsed, "Condition_If"));
     }
 
     /// Plea's vote line as the unit text the audit would hand the strip (lower
