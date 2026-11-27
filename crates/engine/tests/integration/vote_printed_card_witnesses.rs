@@ -154,9 +154,10 @@ fn assert_rejects_unoffered(
     let mut probe = vec![unoffered];
     probe.extend(offered.iter().take(count - 1).copied());
     let rejected = runner.act(GameAction::SelectCards { cards: probe });
+    let message = format!("{:?}", rejected.as_ref().err());
     assert!(
-        rejected.is_err(),
-        "selecting the unoffered {unoffered:?} must be rejected, got {rejected:?}"
+        message.contains("Selected card not in eligible set"),
+        "selecting the unoffered {unoffered:?} must be rejected by the offered-set check, got {rejected:?}"
     );
     assert_eq!(
         runner.state().waiting_for,
