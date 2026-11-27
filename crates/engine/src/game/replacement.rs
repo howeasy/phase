@@ -13318,6 +13318,40 @@ pub(super) fn acquired_copy_entry_modifiers(
     }
 }
 
+/// CR 614.1c + CR 122.6 + CR 614.5: whether placing `merged` on `entrant` as a
+/// second entry placement is replaced differently than one combined placement
+/// would be. The ordinary entry placed its own counters before the copy choice, so
+/// a counter of a kind already on the entrant that a resident counter replacement
+/// (Hardened Scales, Doubling Season) applies to is counted twice.
+pub(super) fn split_entry_counter_placement_is_replaced(
+    state: &GameState,
+    entrant: ObjectId,
+    merged: &[(CounterType, u32)],
+) -> bool {
+    let Some(object) = state.objects.get(&entrant) else {
+        return false;
+    };
+    merged.iter().any(|(counter_type, count)| {
+        object
+            .counters
+            .get(counter_type)
+            .is_some_and(|held| *held > 0)
+            && {
+                let event = ProposedEvent::AddCounter {
+                    placement: CounterPlacement::Object {
+                        actor: object.controller,
+                        object_id: entrant,
+                        counter_type: counter_type.clone(),
+                        cause: CounterCause::ReplacementOrPrevention,
+                    },
+                    count: *count,
+                    applied: HashSet::new(),
+                };
+                !find_applicable_replacements(state, &event, replacement_registry()).is_empty()
+            }
+    })
+}
+
 /// CR 616.1e + CR 614.1d: whether a replacement of another source writes
 /// `entrant`'s entry tap state (Archelos, Lagoon Mystic; Spelunking). Read
 /// through the same ordering classifier the entry pipeline consults, on the

@@ -5805,6 +5805,18 @@ fn acquired_enter_as_copy_replacement(
             let Effect::BecomeCopy { target, .. } = &*real_work.effect else {
                 return None;
             };
+            // CR 118.3 + CR 614.12a: an unpayable cost with no decline branch leaves
+            // only the decline, which does nothing: nothing to offer, nothing unmodeled.
+            if let crate::types::ability::ReplacementMode::MayCost {
+                cost,
+                decline: None,
+            } = &replacement.mode
+            {
+                use crate::game::cost_payability::AbilityCostPayability;
+                if !cost.is_payable_for_replacement(state, controller, rid.source) {
+                    return None;
+                }
+            }
             let carried = match &replacement.mode {
                 crate::types::ability::ReplacementMode::Optional { decline: None } => {
                     !matches!(target, TargetFilter::ExiledCardByIndex { .. })
@@ -6246,6 +6258,18 @@ fn finish_copy_target_choice_entry_counters(
                     ),
                 ),
             );
+            // CR 614.5: the entry's own counters were placed before this copy was
+            // chosen, so a counter replacement that applies to both placements is
+            // not applied once to their combination; report that as unsupported.
+            if super::replacement::split_entry_counter_placement_is_replaced(
+                state, source_id, &merged,
+            ) {
+                effects::record_runtime_unimplemented(
+                    state,
+                    source_id,
+                    "split_entry_counter_placement",
+                );
+            }
             (merged, Some(witness))
         }
     };

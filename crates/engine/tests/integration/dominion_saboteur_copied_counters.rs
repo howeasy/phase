@@ -921,11 +921,12 @@ fn declining_the_acquired_enter_tapped_replacement_keeps_the_callidus_copy_untap
 const ARCHELOS: &str = "Archelos, Lagoon Mystic";
 const P2: PlayerId = PlayerId(2);
 
-/// CR 616.1b + CR 614.15 + CR 614.1d: the acquired "enter tapped as a copy"
-/// replacement is a self-replacement effect, applied before the others, so an
-/// untapped Archelos, Lagoon Mystic ("other permanents enter untapped") has the
-/// last word and the copy enters untapped. Without Archelos the same chain enters
-/// tapped (`an_acquired_enter_tapped_as_a_copy_replacement_...`).
+/// CR 616.1c + CR 616.1e + CR 614.1d: the copy-as-it-enters replacement is chosen
+/// before the others, so an untapped Archelos, Lagoon Mystic ("other permanents
+/// enter untapped") is applied after the acquired "enter tapped as a copy"
+/// replacement and has the last word: the copy enters untapped. Without Archelos
+/// the same chain enters tapped
+/// (`an_acquired_enter_tapped_as_a_copy_replacement_keeps_its_tap_and_its_granted_trigger`).
 #[test]
 fn an_untapped_archelos_has_the_last_word_over_the_acquired_enter_tapped_replacement() {
     let db = db!();
@@ -1021,6 +1022,49 @@ fn a_concession_that_removes_a_donor_leaves_the_acquired_offer_answerable() {
         counters_of(&runner, clone, &CounterType::Plus1Plus1),
         Some(1),
         "the later copy's rider copies the Saboteur's counter"
+    );
+}
+
+/// CR 800.4a + CR 616.1f: P0's Dominion Saboteur copies P1's Sculpting Steel (two
+/// +1/+1 counters), the only artifact on the battlefield besides the entrant, and is
+/// offered the "any artifact" copy replacement it acquired. P1 concedes, so Steel
+/// leaves and the offer has no legal copy: the Saboteur finishes as the Steel copy it
+/// already is with the copied counters, and it is not re-entered (its incarnation is
+/// unchanged, nothing parked).
+#[test]
+fn a_concession_that_removes_the_last_donor_finishes_the_entry_as_the_first_copy() {
+    let db = db!();
+    let mut scenario = GameScenario::new_n_player(3, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["Island", "Island", "Island", "Island"]);
+    let steel = scenario.add_real_card(P1, SCULPTING_STEEL, Zone::Battlefield, db);
+    scenario.with_counter(steel, CounterType::Plus1Plus1, 2);
+    let saboteur = scenario.add_real_card(P0, DOMINION_SABOTEUR, Zone::Hand, db);
+    let mut runner = build(scenario, db);
+    cast_permanent(&mut runner, saboteur, DOMINION_COST);
+    expect_copy_offer(&runner, P0, saboteur);
+    answer(&mut runner, 0);
+    expect_copy_prompt(&runner, P0, saboteur, &[steel], &[saboteur]);
+    choose_source(&mut runner, steel);
+    expect_copy_offer(&runner, P0, saboteur);
+    let incarnation = runner.state().objects[&saboteur].incarnation;
+
+    runner
+        .act(GameAction::Concede { player_id: P1 })
+        .expect("P1 concedes");
+    assert_settled(&mut runner);
+    assert_nothing_parked(&runner);
+    let entered = &runner.state().objects[&saboteur];
+    assert_eq!(entered.zone, Zone::Battlefield);
+    assert_eq!(entered.name, SCULPTING_STEEL);
+    assert_eq!(
+        entered.incarnation, incarnation,
+        "the closed offer delivers nothing: the permanent is not re-entered"
+    );
+    assert_eq!(
+        counters_of(&runner, saboteur, &CounterType::Plus1Plus1),
+        Some(2),
+        "the declined offer keeps the first copy's counters"
     );
 }
 
@@ -1182,6 +1226,86 @@ fn a_copy_of_an_uncopied_mimeoplasm_reports_its_unmodeled_cost_replacement() {
     assert!(
         reported_unsupported(&runner, mimeoplasm),
         "the cost-paying copy replacement the entrant acquired was not offered, and must be reported"
+    );
+}
+
+/// CR 118.3 + CR 614.12a: with no creature card in any graveyard, The Mimeoplasm's
+/// "you may exile two creature cards from graveyards" cannot be paid, so only the
+/// decline remains. A Saboteur copying it owes no choice: it is neither offered the
+/// replacement nor reported as unsupported (the payable case above is reported).
+#[test]
+fn a_copy_of_an_uncopied_mimeoplasm_with_nothing_to_exile_reports_nothing() {
+    let db = db!();
+    let mut scenario = new_scenario();
+    let anthem = scenario.add_real_card(P0, GLORIOUS_ANTHEM, Zone::Hand, db);
+    let mimeoplasm = scenario.add_real_card(P0, THE_MIMEOPLASM, Zone::Hand, db);
+    let saboteur = scenario.add_real_card(P0, DOMINION_SABOTEUR, Zone::Hand, db);
+    let mut runner = build(scenario, db);
+    cast_permanent(&mut runner, anthem, ANTHEM_COST);
+    assert_settled(&mut runner);
+    // The unpayable cost is declined without a prompt; the 0/0 survives under the Anthem.
+    cast_permanent(&mut runner, mimeoplasm, MIMEOPLASM_COST);
+    assert_settled(&mut runner);
+    assert_eq!(runner.state().objects[&mimeoplasm].zone, Zone::Battlefield);
+
+    cast_permanent(&mut runner, saboteur, DOMINION_COST);
+    expect_copy_offer(&runner, P0, saboteur);
+    answer(&mut runner, 0);
+    expect_copy_prompt(&runner, P0, saboteur, &[mimeoplasm], &[saboteur]);
+    choose_source(&mut runner, mimeoplasm);
+    assert_settled(&mut runner);
+    assert_nothing_parked(&runner);
+    assert_eq!(runner.state().objects[&saboteur].name, THE_MIMEOPLASM);
+    assert!(
+        !reported_unsupported(&runner, mimeoplasm),
+        "an unpayable cost with no decline branch is nothing to offer and nothing unmodeled"
+    );
+}
+
+const GRUMGULLY: &str = "Grumgully, the Generous";
+const HARDENED_SCALES: &str = "Hardened Scales";
+
+/// P0 controls Grumgully, the Generous ("each other non-Human creature you control
+/// enters with an additional +1/+1 counter"), optionally Hardened Scales, and casts
+/// Dominion Saboteur copying P1's Grizzly Bears with two +1/+1 counters. Returns
+/// whether the run recorded an unsupported behaviour for Dominion Saboteur.
+fn saboteur_copies_bears_under_grumgully(
+    db: &engine::database::CardDatabase,
+    scales: bool,
+) -> bool {
+    let mut scenario = new_scenario();
+    let bears = scenario.add_real_card(P1, GRIZZLY_BEARS, Zone::Battlefield, db);
+    scenario.with_counter(bears, CounterType::Plus1Plus1, 2);
+    scenario.add_real_card(P0, GRUMGULLY, Zone::Battlefield, db);
+    if scales {
+        scenario.add_real_card(P0, HARDENED_SCALES, Zone::Battlefield, db);
+    }
+    let saboteur = scenario.add_real_card(P0, DOMINION_SABOTEUR, Zone::Hand, db);
+    let mut runner = build(scenario, db);
+    cast_permanent(&mut runner, saboteur, DOMINION_COST);
+    expect_copy_offer(&runner, P0, saboteur);
+    answer(&mut runner, 0);
+    choose_source(&mut runner, bears);
+    assert_settled(&mut runner);
+    assert_eq!(runner.state().objects[&saboteur].name, GRIZZLY_BEARS);
+    reported_unsupported(&runner, saboteur)
+}
+
+/// CR 614.5 + CR 122.6: the entry's own counters (Grumgully's) are placed before the
+/// copy is chosen and the copied counters after, so Hardened Scales would apply to
+/// each placement instead of once to their combination. That ordering is the entry
+/// pipeline's for every enter-as-copy permanent; it is reported as unsupported when
+/// a counter replacement applies to both placements, and not otherwise.
+#[test]
+fn a_counter_replacement_over_split_entry_counter_placements_is_reported() {
+    let db = db!();
+    assert!(
+        saboteur_copies_bears_under_grumgully(db, true),
+        "Hardened Scales over Grumgully's and the copied counters must be reported"
+    );
+    assert!(
+        !saboteur_copies_bears_under_grumgully(db, false),
+        "without a counter replacement the two placements sum correctly"
     );
 }
 
