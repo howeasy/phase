@@ -13254,6 +13254,25 @@ pub(super) fn acquired_copy_entry_modifiers(
     }
 }
 
+/// CR 616.1b + CR 614.1d: whether a replacement of another source writes
+/// `entrant`'s entry tap state (Archelos, Lagoon Mystic; Spelunking). Read
+/// through the same ordering classifier the entry pipeline consults.
+pub(super) fn foreign_entry_tap_writer_applies(state: &GameState, entrant: ObjectId) -> bool {
+    let event = ProposedEvent::zone_change(entrant, Zone::Stack, Zone::Battlefield, None);
+    find_applicable_replacements(state, &event, replacement_registry())
+        .into_iter()
+        .filter(|rid| rid.source != entrant)
+        .any(|rid| {
+            matches!(
+                candidate_materiality(state, rid, &event),
+                CandidateMateriality::Writes {
+                    field: EventField::EnterTapped,
+                    ..
+                }
+            )
+        })
+}
+
 /// CR 616.1c + CR 616.1f + CR 614.12a: park the optional copy replacement an
 /// entering object acquired by becoming a copy, and raise the ordinary
 /// accept/decline `ReplacementChoice` for it.

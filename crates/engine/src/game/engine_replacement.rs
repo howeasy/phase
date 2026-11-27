@@ -5926,7 +5926,15 @@ fn answer_acquired_copy_offer(
             super::replacement::AcquiredCopyEntryModifiers::CopyOnly
             | super::replacement::AcquiredCopyEntryModifiers::Unmodeled => None,
         };
-        if let Some(tapped) = entry_tap.filter(|_| state.objects.contains_key(&entrant)) {
+        // CR 616.1b + CR 614.15: the acquired replacement is a self-replacement
+        // effect, applied before the others; another resident replacement that
+        // writes this entry's tap state (Archelos, Lagoon Mystic) was applied by
+        // the entry itself and has the last word, so the acquired write stands
+        // down for it.
+        if let Some(tapped) = entry_tap.filter(|_| {
+            state.objects.contains_key(&entrant)
+                && !super::replacement::foreign_entry_tap_writer_applies(state, entrant)
+        }) {
             crate::game::object_state::resolve_and_apply_object_edit(
                 state,
                 entrant,

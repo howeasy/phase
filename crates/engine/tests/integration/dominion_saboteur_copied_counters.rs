@@ -918,6 +918,129 @@ fn declining_the_acquired_enter_tapped_replacement_keeps_the_callidus_copy_untap
     assert_eq!(state.objects[&board.bears].zone, Zone::Battlefield);
 }
 
+const ARCHELOS: &str = "Archelos, Lagoon Mystic";
+const P2: PlayerId = PlayerId(2);
+
+/// CR 616.1b + CR 614.15 + CR 614.1d: the acquired "enter tapped as a copy"
+/// replacement is a self-replacement effect, applied before the others, so an
+/// untapped Archelos, Lagoon Mystic ("other permanents enter untapped") has the
+/// last word and the copy enters untapped. Without Archelos the same chain enters
+/// tapped (`an_acquired_enter_tapped_as_a_copy_replacement_...`).
+#[test]
+fn an_untapped_archelos_has_the_last_word_over_the_acquired_enter_tapped_replacement() {
+    let db = db!();
+    let mut scenario = new_scenario();
+    let bears = scenario.add_real_card(P1, GRIZZLY_BEARS, Zone::Battlefield, db);
+    scenario.add_real_card(P1, ARCHELOS, Zone::Battlefield, db);
+    let callidus = scenario.add_real_card(P0, CALLIDUS_ASSASSIN, Zone::Hand, db);
+    let saboteur = scenario.add_real_card(P0, DOMINION_SABOTEUR, Zone::Hand, db);
+    let mut runner = build(scenario, db);
+    enter_uncopied(&mut runner, callidus, CALLIDUS_COST);
+
+    cast_permanent(&mut runner, saboteur, DOMINION_COST);
+    expect_copy_offer(&runner, P0, saboteur);
+    answer(&mut runner, 0);
+    expect_copy_prompt(&runner, P0, saboteur, &[callidus, bears], &[saboteur]);
+    choose_source(&mut runner, callidus);
+    expect_copy_offer(&runner, P0, saboteur);
+    answer(&mut runner, 0);
+    expect_copy_prompt(&runner, P0, saboteur, &[bears], &[saboteur]);
+    choose_source(&mut runner, bears);
+    // The copy's granted entry trigger asks for its one optional target.
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(bears)),
+        })
+        .expect("choose the trigger target");
+    assert_settled(&mut runner);
+
+    let entered = &runner.state().objects[&saboteur];
+    assert_eq!(entered.zone, Zone::Battlefield);
+    assert_eq!(entered.name, GRIZZLY_BEARS, "the winning copy is Bears");
+    assert!(
+        !entered.tapped,
+        "Archelos's untapped entry replacement is applied after the acquired self-replacement"
+    );
+}
+
+/// A Dominion Saboteur on the battlefield with one +1/+1 counter, Grizzly Bears
+/// owned by P1, a third player P2, and Clone in P0's hand, with Clone's copy of the
+/// Saboteur parked at its acquired copy offer.
+fn concession_board(db: &engine::database::CardDatabase) -> (GameRunner, ObjectId, ObjectId) {
+    let mut scenario = GameScenario::new_n_player(3, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["Island", "Island", "Island", "Island"]);
+    let bears = scenario.add_real_card(P1, GRIZZLY_BEARS, Zone::Battlefield, db);
+    let saboteur = scenario.add_real_card(P0, DOMINION_SABOTEUR, Zone::Hand, db);
+    let clone = scenario.add_real_card(P0, CLONE, Zone::Hand, db);
+    let mut runner = build(scenario, db);
+    enter_uncopied(&mut runner, saboteur, DOMINION_COST);
+    put_counters(&mut runner, saboteur, CounterType::Plus1Plus1, 1);
+    cast_permanent(&mut runner, clone, CLONE_COST);
+    expect_copy_offer(&runner, P0, clone);
+    answer(&mut runner, 0);
+    expect_copy_prompt(&runner, P0, clone, &[saboteur, bears], &[clone]);
+    choose_source(&mut runner, saboteur);
+    expect_copy_offer(&runner, P0, clone);
+    (runner, clone, bears)
+}
+
+/// CR 800.4a + CR 616.1f: Clone, a copy of an uncopied Dominion Saboteur, is
+/// offered the Saboteur's own enter-as-copy replacement. P1, who controls the
+/// other creature, concedes. The parked offer is not delivered as a zone change:
+/// it stands, still belongs to P0, and offers the copies that remain.
+#[test]
+fn a_concession_that_removes_a_donor_leaves_the_acquired_offer_answerable() {
+    let db = db!();
+    let (mut runner, clone, bears) = concession_board(db);
+    let saboteur = runner
+        .state()
+        .objects
+        .values()
+        .find(|object| object.name == DOMINION_SABOTEUR && object.zone == Zone::Battlefield)
+        .map(|object| object.id)
+        .expect("the uncopied Saboteur is on the battlefield");
+    runner
+        .act(GameAction::Concede { player_id: P1 })
+        .expect("P1 concedes");
+    assert_ne!(
+        runner.state().objects[&bears].zone,
+        Zone::Battlefield,
+        "P1's Grizzly Bears left with them"
+    );
+    expect_copy_offer(&runner, P0, clone);
+    answer(&mut runner, 0);
+    expect_copy_prompt(&runner, P0, clone, &[saboteur], &[clone, bears]);
+    choose_source(&mut runner, saboteur);
+    assert_settled(&mut runner);
+    assert_nothing_parked(&runner);
+    let entered = &runner.state().objects[&clone];
+    assert_eq!(entered.zone, Zone::Battlefield);
+    assert_eq!(entered.name, DOMINION_SABOTEUR);
+    assert_eq!(
+        counters_of(&runner, clone, &CounterType::Plus1Plus1),
+        Some(1),
+        "the later copy's rider copies the Saboteur's counter"
+    );
+}
+
+/// An unrelated concession leaves the offer standing: P2 owns nothing, so the offer
+/// is still legal and still answerable.
+#[test]
+fn an_unrelated_concession_leaves_the_acquired_offer_standing() {
+    let db = db!();
+    let (mut runner, clone, bears) = concession_board(db);
+    runner
+        .act(GameAction::Concede { player_id: P2 })
+        .expect("P2 concedes");
+    expect_copy_offer(&runner, P0, clone);
+    answer(&mut runner, 0);
+    expect_copy_prompt(&runner, P0, clone, &[bears], &[clone]);
+    choose_source(&mut runner, bears);
+    assert_settled(&mut runner);
+    assert_eq!(runner.state().objects[&clone].name, GRIZZLY_BEARS);
+}
+
 // ── Copy routes that cannot raise the acquired replacement report it ──
 
 /// CR 614.12 + CR 616.1f: Mystic Reflection's predetermined copy source enters
