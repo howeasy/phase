@@ -969,6 +969,10 @@ fn magister_of_worth_tie_destroys_all_other_creatures() {
     for id in [b.p0_bear, b.p1_ox] {
         assert_eq!(zone_of(&b.runner, id), Zone::Graveyard, "{id:?}");
     }
+    // The tie takes the condemnation branch, never grace's graveyard return.
+    for id in [b.p0_grave, b.p1_grave] {
+        assert_eq!(zone_of(&b.runner, id), Zone::Graveyard, "{id:?}");
+    }
 }
 
 /// Two condemnation votes resolve the same as the tie on the unchanged source.
