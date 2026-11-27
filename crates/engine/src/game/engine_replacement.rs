@@ -5982,11 +5982,10 @@ fn answer_acquired_copy_offer(
             super::replacement::AcquiredCopyEntryModifiers::CopyOnly
             | super::replacement::AcquiredCopyEntryModifiers::Unmodeled => None,
         };
-        // CR 616.1b + CR 614.15: the acquired replacement is a self-replacement
-        // effect, applied before the others; another resident replacement that
-        // writes this entry's tap state (Archelos, Lagoon Mystic) was applied by
-        // the entry itself and has the last word, so the acquired write stands
-        // down for it.
+        // CR 616.1c + CR 616.1e: the copy-as-it-enters replacement is chosen
+        // before the others, so a resident replacement that writes this entry's
+        // tap state (Archelos, Lagoon Mystic) is applied after it and has the
+        // last word; the acquired write stands down for it.
         if let Some(tapped) = entry_tap.filter(|_| {
             state.objects.contains_key(&entrant)
                 && !super::replacement::foreign_entry_tap_writer_applies(state, entrant)

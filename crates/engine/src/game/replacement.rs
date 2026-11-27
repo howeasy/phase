@@ -13318,9 +13318,11 @@ pub(super) fn acquired_copy_entry_modifiers(
     }
 }
 
-/// CR 616.1b + CR 614.1d: whether a replacement of another source writes
+/// CR 616.1e + CR 614.1d: whether a replacement of another source writes
 /// `entrant`'s entry tap state (Archelos, Lagoon Mystic; Spelunking). Read
-/// through the same ordering classifier the entry pipeline consults.
+/// through the same ordering classifier the entry pipeline consults, on the
+/// synthetic entry event the parked offer itself uses (the offer keeps no real
+/// origin zone; the printed writers do not read it).
 pub(super) fn foreign_entry_tap_writer_applies(state: &GameState, entrant: ObjectId) -> bool {
     let event = ProposedEvent::zone_change(entrant, Zone::Stack, Zone::Battlefield, None);
     find_applicable_replacements(state, &event, replacement_registry())
