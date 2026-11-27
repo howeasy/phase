@@ -6258,7 +6258,7 @@ fn finish_copy_target_choice_entry_counters(
                     ),
                 ),
             );
-            // CR 614.5: the entry's own counters were placed before this copy was
+            // CR 614.1c + CR 122.6: the entry's own counters were placed before this copy was
             // chosen, so a counter replacement that applies to both placements is
             // not applied once to their combination; report that as unsupported.
             if super::replacement::split_entry_counter_placement_is_replaced(
