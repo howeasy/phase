@@ -16517,6 +16517,7 @@ fn finalize_cast_with_phyrexian_choices_inner(
     // every Stack exit and on a copy (CR 707.10).
     if let Some(obj) = state.objects.get_mut(&object_id) {
         obj.cast_permission_enter_tapped = static_perm_entry_riders.enter_tapped;
+        obj.stamp_paid_stack_exit_rule(casting_variant);
     }
 
     // CR 205.1b + CR 613.1d: A `CastFromZone` grant whose rider was "… is a

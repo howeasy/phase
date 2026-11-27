@@ -31,6 +31,7 @@ use engine::types::ability::{
 use engine::types::actions::GameAction;
 use engine::types::card_type::{CoreType, Supertype};
 use engine::types::counter::CounterType;
+use engine::types::events::GameEvent;
 use engine::types::game_state::{
     CastOfferKind, CastPaymentMode, CastingVariant, CastingVariantChoiceOption, ConvokeMode,
     PayCostKind, StackEntryKind, WaitingFor,
@@ -1151,6 +1152,188 @@ fn countered_beam_me_up_spell_is_exiled() {
         "a countered hand cast goes to the graveyard"
     );
     assert_eq!(runner.life(P1), life);
+}
+
+fn cast_opposing_response(runner: &mut GameRunner, response: ObjectId, targets: &[TargetRef]) {
+    runner.act(GameAction::PassPriority).expect("P0 passes");
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player: P1 }
+    ));
+    cast_with(
+        runner,
+        response,
+        CastIntent::default_choices().targeting(targets),
+    );
+}
+
+#[test]
+fn commit_exiles_paid_beam_me_up_and_flashback_spells_but_tucks_a_normal_spell() {
+    let db = shared_card_db().expect("the integration card database");
+    for (name, origin, mana_paid, expected_zone) in [
+        ("Open Communications", Zone::Graveyard, 3, Zone::Exile),
+        ("Think Twice", Zone::Graveyard, 3, Zone::Exile),
+        ("Open Communications", Zone::Hand, 1, Zone::Library),
+    ] {
+        let mut sc = GameScenario::new();
+        sc.at_phase(Phase::PreCombatMain);
+        let spell = sc.add_real_card(P0, name, origin, db);
+        let commit = sc.add_real_card(P1, "Commit", Zone::Hand, db);
+        let returned = (name == "Open Communications" && origin == Zone::Graveyard)
+            .then(|| sc.add_creature(P0, "Grizzly Bears", 2, 2).id());
+        let bottom = sc.add_card_to_library_top(P0, "L3");
+        let middle = sc.add_card_to_library_top(P0, "L2");
+        let top = sc.add_card_to_library_top(P0, "L1");
+        sc.with_mana_pool(P0, mana(ManaType::Blue, mana_paid));
+        sc.with_mana_pool(P1, mana(ManaType::Blue, 4));
+        let mut runner = sc.build();
+
+        cast_with(
+            &mut runner,
+            spell,
+            returned.map_or_else(CastIntent::default_choices, CastIntent::returning),
+        );
+        assert_eq!(mana_spent_on(&runner, spell) as usize, mana_paid);
+        let hand_after_cast = hand(&runner, P0);
+        let rng_after_cast = runner.state().rng.get_word_pos();
+        cast_opposing_response(&mut runner, commit, &[TargetRef::Object(spell)]);
+        pass_until_prompt(&mut runner);
+        assert_settled(&runner);
+
+        assert_eq!(
+            zone(&runner, spell),
+            expected_zone,
+            "{name} from {origin:?}"
+        );
+        let expected_library = if expected_zone == Zone::Library {
+            vec![top, spell, middle, bottom]
+        } else {
+            vec![top, middle, bottom]
+        };
+        assert_eq!(library(&runner, P0), expected_library);
+        assert_eq!(
+            runner.state().rng.get_word_pos(),
+            rng_after_cast,
+            "no shuffle"
+        );
+        assert_eq!(
+            hand(&runner, P0),
+            hand_after_cast,
+            "the draw did not resolve"
+        );
+    }
+}
+
+#[test]
+fn glen_elendras_answer_counts_beam_me_up_normal_spells_and_abilities_once_each() {
+    let db = shared_card_db().expect("the integration card database");
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let beam = sorcery_in_graveyard(&mut sc, P0, "Open Communications", db);
+    let normal = sc.add_real_card(P0, "Open Communications", Zone::Hand, db);
+    let answer = sc.add_real_card(P1, "Glen Elendra's Answer", Zone::Hand, db);
+    // Leyline lets the second sorcery be cast while the first is on the stack.
+    sc.add_real_card(P0, "Leyline of Anticipation", Zone::Battlefield, db);
+    let sailor = sc.add_real_card(P0, "Spectral Sailor", Zone::Battlefield, db);
+    let returned = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let top = sc.add_card_to_library_top(P0, "Draw witness");
+    sc.with_mana_pool(P0, mana(ManaType::Blue, 8));
+    sc.with_mana_pool(P1, mana(ManaType::Blue, 4));
+    let mut runner = sc.build();
+
+    cast_with(&mut runner, beam, CastIntent::returning(returned));
+    cast_with(&mut runner, normal, CastIntent::default_choices());
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: sailor,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("activate Spectral Sailor's draw");
+    if matches!(runner.state().waiting_for, WaitingFor::ManaPayment { .. }) {
+        runner
+            .act(GameAction::PassPriority)
+            .expect("pay for the draw");
+    }
+    let ability = runner.state().stack.back().expect("Sailor's ability");
+    assert_eq!(ability.source_id, sailor);
+    assert!(matches!(
+        ability.kind,
+        StackEntryKind::ActivatedAbility { .. }
+    ));
+    let ability_id = ability.id;
+    assert_eq!(zone(&runner, beam), Zone::Stack);
+    assert_eq!(zone(&runner, normal), Zone::Stack);
+    cast_opposing_response(&mut runner, answer, &[]);
+
+    runner.act(GameAction::PassPriority).expect("P1 passes");
+    let result = runner
+        .act(GameAction::PassPriority)
+        .expect("Answer resolves");
+    assert_settled(&runner);
+    let countered: Vec<_> = result
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::SpellCountered { object_id, .. } => Some(*object_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(countered.len(), 3);
+    assert_eq!(set(&countered), set(&[beam, normal, ability_id]));
+    assert_eq!(zone(&runner, beam), Zone::Exile);
+    assert_eq!(zone(&runner, normal), Zone::Graveyard);
+    assert_eq!(zone(&runner, top), Zone::Library);
+    let faeries = runner
+        .state()
+        .battlefield
+        .iter()
+        .filter_map(|id| runner.state().objects.get(id))
+        .filter(|obj| obj.is_token && obj.controller == P1 && obj.name == "Faerie")
+        .count();
+    assert_eq!(faeries, 3);
+}
+
+#[test]
+fn unsubstantiate_and_remand_return_normal_spells_but_exile_paid_beam_me_up() {
+    let db = shared_card_db().expect("the integration card database");
+    for response_name in ["Unsubstantiate", "Remand"] {
+        for origin in [Zone::Graveyard, Zone::Hand] {
+            let mut sc = GameScenario::new();
+            sc.at_phase(Phase::PreCombatMain);
+            let spell = sc.add_real_card(P0, "Open Communications", origin, db);
+            let response = sc.add_real_card(P1, response_name, Zone::Hand, db);
+            let returned = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
+            let p0_draw = sc.add_card_to_library_top(P0, "P0 draw witness");
+            let p1_draw = sc.add_card_to_library_top(P1, "P1 draw witness");
+            sc.with_mana_pool(P0, mana(ManaType::Blue, 3));
+            sc.with_mana_pool(P1, mana(ManaType::Blue, 2));
+            let mut runner = sc.build();
+
+            let (intent, expected_zone) = if origin == Zone::Graveyard {
+                (CastIntent::returning(returned), Zone::Exile)
+            } else {
+                (CastIntent::default_choices(), Zone::Hand)
+            };
+            cast_with(&mut runner, spell, intent);
+            cast_opposing_response(&mut runner, response, &[TargetRef::Object(spell)]);
+            pass_until_prompt(&mut runner);
+            assert_settled(&runner);
+
+            assert_eq!(
+                zone(&runner, spell),
+                expected_zone,
+                "{response_name} from {origin:?}"
+            );
+            assert_eq!(zone(&runner, p0_draw), Zone::Library);
+            let expected_draw_zone = if response_name == "Remand" {
+                Zone::Hand
+            } else {
+                Zone::Library
+            };
+            assert_eq!(zone(&runner, p1_draw), expected_draw_zone);
+        }
+    }
 }
 
 /// R6 (CR 601.2c + CR 601.2h + CR 400.7 + CR 608.2b): Pure Energy targets

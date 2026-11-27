@@ -349,6 +349,7 @@ pub(crate) fn push_copy_to_stack(
             object.cast_occurrence = None;
             // CR 707.10: the copy wasn't cast, so it wasn't cast "this way".
             object.cast_permission_enter_tapped = crate::types::zones::EtbTapState::Unspecified;
+            object.stack_exit_rules.clear();
             object.spell_announcement = Some(announcement);
         }
         if let Some(ability) = entry.ability_mut() {
@@ -485,6 +486,9 @@ pub fn apply_resolved_stack_push(
     if let Some(announcement) = command.spell_announcement {
         if let Some(obj) = state.objects.get_mut(&command.entry.id) {
             obj.spell_announcement = Some(announcement);
+            if matches!(command.origin, ResolvedStackPushOrigin::Copy) {
+                obj.stack_exit_rules.clear();
+            }
         }
         state.next_spell_announcement = state.next_spell_announcement.max(announcement.0);
     }
@@ -671,11 +675,17 @@ pub fn apply_resolved_stack_entry_finalize(
         .kind = command.resulting_kind.as_ref().clone();
     if let Some(paid) = command.resulting_paid_facts.as_deref() {
         state.stack_paid_facts.insert(command.object, paid.clone());
-        state
+        let object = state
             .objects
             .get_mut(&command.object)
-            .expect("the spell object was just validated")
-            .cast_occurrence = command.resulting_cast_occurrence;
+            .expect("the spell object was just validated");
+        object.cast_occurrence = command.resulting_cast_occurrence;
+        if let StackEntryKind::Spell {
+            casting_variant, ..
+        } = command.resulting_kind.as_ref()
+        {
+            object.stamp_paid_stack_exit_rule(*casting_variant);
+        }
     }
     Ok(())
 }
@@ -7372,6 +7382,7 @@ mod tests {
             Zone::Stack,
         );
         source.cast_occurrence = Some(occurrence);
+        source.stamp_paid_stack_exit_rule(CastingVariant::Flashback);
         let mut copy = source.clone();
         copy.id = copy_id;
         state.objects.insert(source_id, source);
@@ -7423,6 +7434,8 @@ mod tests {
 
         assert_eq!(state.objects[&source_id].cast_occurrence, Some(occurrence));
         assert_eq!(state.objects[&copy_id].cast_occurrence, None);
+        assert_eq!(state.objects[&source_id].stack_exit_rules.len(), 1);
+        assert!(state.objects[&copy_id].stack_exit_rules.is_empty());
         assert!(graph_is_clear(
             state.stack.back().and_then(StackEntry::ability).unwrap()
         ));

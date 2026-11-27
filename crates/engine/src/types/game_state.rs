@@ -52,7 +52,7 @@ use super::events::{
 use super::format::{FormatConfig, GameFormat, ZoneScope};
 pub use super::game_state_kinds::{
     CastingVariant, DayNight, DistributionUnit, NextSpellModifier, RetargetScope, SneakPlacement,
-    TargetSelectionConstraint,
+    StackExitRule, TargetSelectionConstraint,
 };
 use super::identifiers::{
     CardId, DamageDeliveryOwnerId, DelayedInstallIdentity, DelayedTriggerOrigin, EpicEffectId,
@@ -47660,6 +47660,7 @@ pub(crate) fn object_content_eq(x: &GameObject, y: &GameObject) -> bool {
         // CR 614.1d: the cast-this-way enters-tapped rider decides the entry's
         // tap state, so two stack spells differing only in it are different.
         && x.cast_permission_enter_tapped == y.cast_permission_enter_tapped
+        && x.stack_exit_rules == y.stack_exit_rules
         // Horde-deck-token provenance: compare fail-closed so a token mid-reveal
         // never equates to its pre-reveal self on this axis alone.
         && x.is_horde_deck_token == y.is_horde_deck_token
@@ -67809,6 +67810,26 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
         let loaded: GameObject =
             serde_json::from_str(&serde_json::to_string(&object).unwrap()).unwrap();
         assert_eq!(loaded.cast_permission_enter_tapped, EtbTapState::Tapped);
+    }
+
+    #[test]
+    fn stack_exit_rules_round_trip_and_affect_object_equality() {
+        let mut spell = GameObject::new(
+            ObjectId(8),
+            CardId(1),
+            PlayerId(0),
+            "Spell".to_string(),
+            Zone::Stack,
+        );
+        let legacy = serde_json::to_value(&spell).unwrap();
+        assert!(legacy.get("stack_exit_rules").is_none());
+        let unstamped: GameObject = serde_json::from_value(legacy).unwrap();
+
+        spell.stamp_paid_stack_exit_rule(CastingVariant::Flashback);
+        let restored: GameObject =
+            serde_json::from_value(serde_json::to_value(&spell).unwrap()).unwrap();
+        assert_eq!(restored.stack_exit_rules, spell.stack_exit_rules);
+        assert!(!object_content_eq(&unstamped, &restored));
     }
 
     /// L1 / CR 104.4b: an object's `timestamp` is layer-ordering metadata

@@ -5,9 +5,7 @@ use crate::types::ability::{
     TargetChoiceTiming, TargetFilter, TargetRef, TypedFilter,
 };
 use crate::types::events::GameEvent;
-use crate::types::game_state::{
-    CastingVariant, GameState, PendingPlayerScopeChoice, StackEntryKind, WaitingFor,
-};
+use crate::types::game_state::{GameState, PendingPlayerScopeChoice, WaitingFor};
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use crate::types::player::PlayerId;
 use crate::types::zones::Zone;
@@ -85,39 +83,6 @@ fn untargeted_battlefield_pool(
         .copied()
         .filter(|id| crate::game::filter::matches_target_filter(state, *id, filter, &ctx))
         .collect()
-}
-
-/// Finds a spell's casting variant while it is on the stack or resolving.
-///
-/// Resolving spells leave `GameState::stack` before their chained instructions
-/// run, so the resolution carrier is also an authoritative source.
-fn stack_spell_casting_variant(
-    state: &GameState,
-    obj_id: crate::types::identifiers::ObjectId,
-) -> Option<CastingVariant> {
-    state
-        .stack
-        .iter()
-        .find_map(|entry| match &entry.kind {
-            StackEntryKind::Spell {
-                casting_variant, ..
-            } if entry.id == obj_id => Some(*casting_variant),
-            _ => None,
-        })
-        .or_else(|| {
-            // CR 608.2m + CR 608.2n: resolving spells are popped from the live
-            // stack before their effect chain runs, but their casting variant stays
-            // authoritative in the resolution carrier until the chain completes.
-            state
-                .resolving_stack_entry
-                .as_ref()
-                .and_then(|entry| match &entry.kind {
-                    StackEntryKind::Spell {
-                        casting_variant, ..
-                    } if entry.id == obj_id => Some(*casting_variant),
-                    _ => None,
-                })
-        })
 }
 
 /// CR 400.6: Zone change — return target object to the destination zone
@@ -432,18 +397,10 @@ pub fn resolve(
         // abandoned (single-target is the dominant shape, and no parsed card
         // combines a multi-target bounce with a double destination redirect).
         let current_zone = state.objects.get(&obj_id).map(|o| o.zone);
-        let move_dest = if matches!(current_zone, Some(Zone::Battlefield | Zone::Graveyard)) {
-            Some(destination)
-        } else if current_zone == Some(Zone::Stack) && destination == Zone::Hand {
-            stack_spell_casting_variant(state, obj_id).map(|casting_variant| {
-                if casting_variant.exiles_when_leaving_stack_for_any_reason() {
-                    Zone::Exile
-                } else {
-                    destination
-                }
-            })
-        } else {
-            None
+        let move_dest = match current_zone {
+            Some(Zone::Battlefield | Zone::Graveyard) => Some(destination),
+            Some(Zone::Stack) if destination == Zone::Hand => Some(destination),
+            _ => None,
         };
         if let Some(move_dest) = move_dest {
             let req = ZoneMoveRequest::effect(obj_id, move_dest, ability.source_id);

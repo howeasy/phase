@@ -99,6 +99,14 @@ pub struct SneakPlacement {
     pub attack_target: AttackTarget,
 }
 
+/// A replacement rule carried by one incarnation of a spell on the stack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StackExitRule {
+    /// CR 614.1a + CR 702.34a: A paid casting route can exile the card
+    /// instead of putting it anywhere else when the spell leaves the stack.
+    ExileInsteadOfAnywhereElse,
+}
+
 /// How a spell was cast — determines zone routing and post-resolution behavior.
 /// Replaces individual boolean flags (cast_as_adventure, cast_as_warp) with a
 /// single enum that captures the casting context.

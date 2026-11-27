@@ -23,7 +23,8 @@ use crate::types::counter::{counter_map_serde, CounterType};
 use crate::types::definitions::Definitions;
 use crate::types::display_only::DisplayOnly;
 use crate::types::game_state::{
-    AttackDeclarationRecord, CastOccurrence, GameState, LKISnapshot, TriggerSourceContext,
+    AttackDeclarationRecord, CastOccurrence, CastingVariant, GameState, LKISnapshot, StackExitRule,
+    TriggerSourceContext,
 };
 use crate::types::identifiers::{CardId, ObjectId, ObjectIdentityBinding, ObjectIncarnationRef};
 use crate::types::keywords::{Keyword, KeywordKind, PartnerType};
@@ -93,6 +94,14 @@ impl ObjectIdentityBindingExt for ObjectIdentityBinding {
 }
 
 impl GameObject {
+    /// Latch the finalized cast's stack-exit rule for zone replacement lookup.
+    pub(crate) fn stamp_paid_stack_exit_rule(&mut self, variant: CastingVariant) {
+        if variant.exiles_when_leaving_stack_for_any_reason() {
+            self.stack_exit_rules
+                .push(StackExitRule::ExileInsteadOfAnywhereElse);
+        }
+    }
+
     /// Capture this object's live display routing as a [`DisplayIdentity`].
     pub fn display_identity(&self) -> DisplayIdentity {
         DisplayIdentity {
@@ -1884,6 +1893,11 @@ pub struct GameObject {
     )]
     pub cast_permission_enter_tapped: crate::types::zones::EtbTapState,
 
+    /// CR 400.7 + CR 707.10: These rules belong to the paid spell, not a
+    /// copy of it or the new object that exists after it leaves the stack.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stack_exit_rules: Vec<StackExitRule>,
+
     /// CR 601.2a + CR 400.7: this spell's identity while it is announced and on
     /// the stack (`GameState::mint_spell_announcement`). Survives the
     /// origin→stack move at finalization; cleared on stack exit and on a
@@ -2234,6 +2248,8 @@ fn _gameobject_partition_is_total(o: &GameObject) {
         // COMPARED: the cast-this-way enters-tapped rider changes how this
         // spell's entry resolves (CR 614.1d) while it is on the stack.
         cast_permission_enter_tapped: _,
+        // COMPARED: the paid spell can replace its destination on Stack exit.
+        stack_exit_rules: _,
         cast_controller: _,
         cast_spell_keywords: _,
         cast_casualty_grant_sources: _,
@@ -3582,6 +3598,7 @@ impl GameObject {
             copied_from_zone: None,
             cast_occurrence: None,
             cast_permission_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+            stack_exit_rules: Vec::new(),
             spell_announcement: None,
             cast_controller: None,
             cast_spell_keywords: Vec::new(),

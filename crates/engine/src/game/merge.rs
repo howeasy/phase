@@ -131,6 +131,7 @@ pub fn merge_object_onto(
         // battlefield, so a cast-this-way enters-tapped rider has no entry to
         // modify; it ends with the spell (it is stack-scoped).
         merging.cast_permission_enter_tapped = crate::types::zones::EtbTapState::Unspecified;
+        merging.stack_exit_rules.clear();
     }
 
     // CR 730.2 multi-instance stacking: extend the existing stack when

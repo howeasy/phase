@@ -340,6 +340,7 @@ pub(crate) fn apply_zone_exit_cleanup(
         if from == Zone::Stack && to != Zone::Stack {
             obj.cast_occurrence = None;
             obj.cast_permission_enter_tapped = crate::types::zones::EtbTapState::Unspecified;
+            obj.stack_exit_rules.clear();
             obj.prepared_copy_source = None;
             // CR 400.7: the spell's identity ends with the spell.
             obj.spell_announcement = None;
@@ -1539,6 +1540,7 @@ pub fn apply_resolved_zone_change(
     if command.from == Zone::Stack && command.to != Zone::Stack {
         object.cast_occurrence = None;
         object.cast_permission_enter_tapped = crate::types::zones::EtbTapState::Unspecified;
+        object.stack_exit_rules.clear();
         object.prepared_copy_source = None;
         object.spell_announcement = None;
     }
@@ -7664,7 +7666,7 @@ mod tests {
     }
 
     #[test]
-    fn cast_permission_enter_tapped_is_cleared_on_every_stack_exit_live_and_replayed() {
+    fn stack_exit_clears_cast_riders_live_and_replayed() {
         // CR 400.7 + CR 614.1d: the cast-this-way enters-tapped rider belongs to
         // the spell; any Stack exit ends it, and replay must match the live clear.
         for destination in [Zone::Battlefield, Zone::Graveyard] {
@@ -7676,10 +7678,9 @@ mod tests {
                 "Edgar-Cast Spell".to_string(),
                 Zone::Stack,
             );
-            live.objects
-                .get_mut(&id)
-                .unwrap()
-                .cast_permission_enter_tapped = crate::types::zones::EtbTapState::Tapped;
+            let object = live.objects.get_mut(&id).unwrap();
+            object.cast_permission_enter_tapped = crate::types::zones::EtbTapState::Tapped;
+            object.stamp_paid_stack_exit_rule(crate::types::game_state::CastingVariant::Flashback);
             let mut replayed = live.clone();
             let record = crate::types::game_state::ZoneChangeRecord::test_minimal(
                 id,
@@ -7701,6 +7702,7 @@ mod tests {
                 crate::types::zones::EtbTapState::Unspecified,
                 "live Stack exit to {destination:?} clears the rider"
             );
+            assert!(live.objects[&id].stack_exit_rules.is_empty());
             apply_resolved_zone_change(&mut replayed, &command)
                 .expect("recorded Stack exit replays");
             assert_eq!(
@@ -7708,6 +7710,7 @@ mod tests {
                 crate::types::zones::EtbTapState::Unspecified,
                 "replayed Stack exit to {destination:?} clears the rider"
             );
+            assert!(replayed.objects[&id].stack_exit_rules.is_empty());
         }
 
         let mut hostile = setup();
