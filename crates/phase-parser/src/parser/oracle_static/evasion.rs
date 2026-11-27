@@ -1712,7 +1712,7 @@ pub(crate) fn try_split_and_cant_activate_abilities(text: &str) -> Option<Vec<St
 
 /// CR 701.21 (Assault Suit, Garland, Royal Kidnapper: "… and can't be
 /// sacrificed.") + CR 101.2 / CR 604.1 (Marooned: "… and can't be beamed
-/// up."; CR 702.196b): decompose
+/// up."; CR 611.3a): decompose
 /// "<grant or restriction> and can't be <terminal object prohibition>" into the
 /// first conjunct's static(s) plus one prohibition static sharing the same
 /// `affected` set. A qualified tail declines.
@@ -1743,7 +1743,7 @@ pub(crate) fn try_split_and_terminal_object_prohibition(
                     StaticMode::Other("CantBeSacrificed".to_string()),
                     tag::<_, _, VE>("sacrificed"),
                 ),
-                // CR 101.2 + CR 604.1: Marooned (CR 702.196b).
+                // CR 101.2 + CR 604.1: Marooned (CR 611.3a).
                 value(
                     StaticMode::CantBeBeamedUp {
                         scope: BeamMeUpProhibitionScope::AnyCast,

@@ -1287,7 +1287,8 @@ impl<'de> Deserialize<'de> for RequiredDefender {
 }
 
 /// CR 101.2 + CR 604.1: which beam me up casts a `StaticMode::CantBeBeamedUp`
-/// prohibition binds. The beam me up rule is CR 702.196b.
+/// prohibition binds. The prohibition is a static ability's continuous effect
+/// (CR 611.3a), and "can't" beats "can" (CR 101.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum BeamMeUpProhibitionScope {
     /// "can't be beamed up" — no beam me up cast may return the affected
@@ -2487,8 +2488,8 @@ pub enum StaticMode {
     /// `scope` says which beam me up casts it binds: every one (Marooned:
     /// "Enchanted permanent … can't be beamed up.") or only casts through the
     /// beam me up this static's own source grants (Scotty, Miracle Worker:
-    /// "Scotty can't be beamed up to cast a spell this way."). The beam me up
-    /// rule is CR 702.196b. Enforced only by `engine::game::keywords::can_be_beamed_up`.
+    /// "Scotty can't be beamed up to cast a spell this way."). The prohibition
+    /// rests on CR 101.2 + CR 611.3a. Enforced only by `engine::game::keywords::can_be_beamed_up`.
     CantBeBeamedUp {
         scope: BeamMeUpProhibitionScope,
     },

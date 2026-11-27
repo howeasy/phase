@@ -22413,7 +22413,8 @@ fn green_goblin_goblin_formula_line_grants_mayhem() {
 
 const SCOTTY_MIRACLE_WORKER: &str = "During your main phase, each card in your graveyard has beam me up. The beam me up cost is equal to that spell's mana cost. Scotty can't be beamed up to cast a spell this way. (Only instant and sorcery spells can be cast this way. You may cast a card from your graveyard for its beam me up cost if you also return another creature you control to its owner's hand. Then exile that spell.)";
 
-/// Beam me up (CR 702.196a): Scotty's line is a
+/// Beam me up (Wizards 2026-11-06 keyword entry; absent from the project rules
+/// pin): Scotty's line is a
 /// main-phase-scoped graveyard grant of beam me up at the card's own mana cost,
 /// plus a "this way" prohibition on Scotty itself — never a blanket
 /// `CantBeBeamedUp { AnyCast }`, which would bar every beam me up cast.

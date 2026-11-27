@@ -7791,7 +7791,7 @@ pub enum FilterProp {
     /// CR 101.2 + CR 611.3a: Matches objects no functioning
     /// `StaticMode::CantBeBeamedUp` applies to. Live, board-reading (reads
     /// other permanents' statics); evaluated per query, never snapshotted.
-    /// Carried by the beam me up return cost (CR 702.196b).
+    /// Carried by the beam me up return cost (CR 101.2 + CR 611.3a).
     /// `granted_by` is the exact object whose static granted the beam me up
     /// being cast (CR 400.7: that incarnation only); its
     /// `BeamMeUpProhibitionScope::GrantedBySource` prohibitions ("can't be

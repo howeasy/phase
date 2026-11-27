@@ -8018,7 +8018,7 @@ fn scan_ability_cost(cost: &AbilityCost, mode: ScanMode) -> Axes<'_> {
 /// Improvise (CR 702.126a), Conspire (CR 702.78a), Crew (CR 702.122a), Saddle
 /// (CR 702.171a), Station (CR 702.184a), Teamwork (CR 702.194a), Waterbend
 /// (CR 701.67), Harmonize (CR 702.180a, taps a creature and reduces by its power);
-/// Beam me up (returns a creature you control as part of its cost, CR 702.196a);
+/// Beam me up (returns a creature you control as part of its cost, CR 601.2h + CR 400.3);
 /// Delve (CR 702.66a, exile graveyard cards); Craft (CR 702.167a, exile
 /// battlefield/graveyard materials); the sacrifice-for-reduction keywords — Emerge
 /// (CR 702.119a) and Offering (CR 702.48a, reduce by the sacrificed permanent's
@@ -12441,7 +12441,7 @@ mod tests {
         assert!(scan_effect(&tok, ScanMode::LoopFirewall).sibling.is_read());
     }
 
-    /// Beam me up (CR 702.196a) returns a
+    /// Beam me up (CR 601.2h + CR 400.3) returns a
     /// creature you control as part of its cost, so its cost reads a
     /// growing board class — classified fail-closed beside Harmonize.
     #[test]

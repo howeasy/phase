@@ -1,14 +1,15 @@
 //! Beam me up (TRK): Marooned's "can't be beamed up" prohibition (CR 101.2 +
 //! CR 604.1 + CR 611.3a) and the beam me up graveyard cast route. Beam me up
-//! (CR 702.196a, 2026-11-06 edition) is an alternative cost (CR 118.9) that
+//! (Wizards 2026-11-06 keyword entry; absent from the project rules pin) is an
+//! alternative cost (CR 118.9) that
 //! includes returning a creature you control to its owner's hand (CR 400.3,
 //! paid per CR 601.2h): the keyword is the CR 601.3 permission to cast the
 //! card from your graveyard (CR 109.5), and the spell is exiled whenever it
 //! would leave the stack — on resolution, when countered (CR 701.6a) and
-//! when every target is illegal (CR 608.2b). CR 702.196b: a creature that
+//! when every target is illegal (CR 608.2b). CR 101.2 + CR 611.3a: a creature that
 //! can't be beamed up can't be returned this way. Citation edition note:
-//! CR 702.196 exists only in the 2026-11-06 Comprehensive Rules edition; the
-//! repo pins the 2026-09-25 edition. Oracle text verbatim from MTGJSON /
+//! the 2026-11-06 keyword entry is absent from the project rules pin (the
+//! 2026-09-25 edition). Oracle text verbatim from MTGJSON /
 //! Scryfall.
 
 use std::collections::BTreeSet;
@@ -2295,7 +2296,8 @@ fn beam_me_up_sparing_sacrificial_mana_offers_the_lotus_petal_for_the_shortfall(
 // graveyard cards, CR 113.6b), gated to your main phase (CR 505.1 + CR 109.5),
 // at the spell's own mana cost (CR 118.9), only for instants and sorceries, and
 // never returning Scotty itself ("Scotty can't be beamed up to cast a spell this
-// way"; CR 101.2). Beam me up is CR 702.196a/b.
+// way"; CR 101.2). Beam me up is an alternative cost (CR 118.9 + CR 601.2h);
+// its "can't be beamed up" prohibition is CR 101.2 + CR 611.3a.
 // ---------------------------------------------------------------------------
 
 struct ScottyBoard {
@@ -3318,7 +3320,7 @@ fn ark_milled_beam_me_up_card_offers_the_printed_cost_and_beam_me_up_side_by_sid
             beam.additional_cost,
             Some(AbilityCost::ReturnToHand { count: 1, .. })
         ),
-        "the beam me up option's residual is the ReturnToHand creature return with count 1 (CR 702.196a): {beam:?}"
+        "the beam me up option's residual is the ReturnToHand creature return with count 1 (CR 601.2h + CR 400.3): {beam:?}"
     );
     assert!(options
         .iter()
@@ -3348,7 +3350,8 @@ fn ark_milled_beam_me_up_card_offers_the_printed_cost_and_beam_me_up_side_by_sid
 }
 
 /// F3: electing the beam me up option under the same grant still returns the
-/// creature, pays {2}{U} and exiles the spell (CR 702.196a).
+/// creature, pays {2}{U} and exiles the spell (CR 118.9; exile-on-leave:
+/// CR 614.1a + CR 614.6 + CR 702.34a).
 #[test]
 fn ark_milled_beam_me_up_card_elected_through_beam_me_up_returns_and_exiles() {
     let (mut runner, ark, card, bears) = ark_board(true, 3);

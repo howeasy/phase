@@ -12058,7 +12058,7 @@ fn encode_declaration_exit(
 ///   stack has its combined mana value).
 /// - CR 702.81a: Retrace's land discard.
 /// - CR 702.133a: Jump-start's discard.
-/// - Beam me up's return of a creature you control (CR 702.196a).
+/// - Beam me up's return of a creature you control (CR 601.2h + CR 400.3).
 /// - A card's own compound alternative cost (`alternative_cost_residual`),
 ///   including Escape's exile clause.
 ///
@@ -12421,7 +12421,7 @@ pub(super) fn alternative_cost_residual(
             Keyword::Blitz(cost) => Some(super::casting::split_blitz_cost_components(cost).1),
             _ => None,
         }),
-        // CR 702.196a: the creature return is part of the beam me up cost, so
+        // CR 601.2h + CR 400.3: the creature return is part of the beam me up cost, so
         // the menu shows it and payment charges it from this one authority.
         CastingVariant::BeamMeUp { granted_by, .. } => Some(beam_me_up_return_creature_cost(
             &super::keywords::beam_me_up_return_granters(state, object_id, granted_by),
@@ -14999,7 +14999,7 @@ pub(super) fn can_pay_jumpstart_additional_cost(
 }
 
 /// The single constructor of beam me up's creature-return cost (the part of the
-/// alternative cost that CR 702.196a adds to the mana cost), read by both the
+/// alternative cost that the return adds — CR 601.2h + CR 400.3 — read by both the
 /// payment residual (`cast_variant_cost_residual`) and the affordability
 /// precheck (`can_pay_beam_me_up_additional_cost`), so they cannot diverge.
 /// `granters` are the interchangeable beam me up instances the cast may be
@@ -15008,7 +15008,7 @@ pub(super) fn can_pay_jumpstart_additional_cost(
 /// prohibition (Scotty, Miracle Worker's "return another creature"), and a
 /// creature is a legal return when any instance admits it, so with two
 /// Scottys either one may be returned through the other's grant.
-// CR 702.196a + CR 601.2h: "if you also return a creature you control to its owner's hand"; CR 702.196b: FilterProp::CanBeBeamedUp honors "can't be beamed up"; CR 113.2c: each instance functions independently.
+// CR 601.2h + CR 400.3: "if you also return a creature you control to its owner's hand"; CR 101.2 + CR 611.3a: FilterProp::CanBeBeamedUp honors "can't be beamed up"; CR 113.2c: each instance functions independently.
 pub(super) fn beam_me_up_return_creature_cost(
     granters: &[Option<crate::types::identifiers::ObjectIncarnationRef>],
 ) -> AbilityCost {

@@ -2166,14 +2166,15 @@ fn jumpstart_has_discardable_card(
 /// CR 601.3: beam me up is a permission to cast the card from a graveyard,
 /// keyed on the effective (printed or granted) keyword cost. Like CR 702.34a
 /// and CR 702.133a, it applies only if the resulting spell is an instant or
-/// sorcery spell (CR 702.196a): Scotty, Miracle Worker's reminder text — which, per CR
-/// 207.2a, summarizes the beam me up rule rather than adding one — reads "Only
+/// sorcery spell (beam me up — Wizards 2026-11-06 keyword entry; absent from
+/// the project rules pin): Scotty, Miracle Worker's reminder text — which, per
+/// CR 207.2a, summarizes the beam me up rule rather than adding one — reads "Only
 /// instant and sorcery spells can be cast this way." Every printed beam me up
 /// card is a sorcery, so the gate only binds a granted beam me up (Scotty grants
 /// it to every card in your graveyard). The gate reads the face being cast
 /// (CR 712.11c): a chosen modal DFC back face is swapped in before
 /// preparation, and discovery tries each face the player may choose
-/// (`beam_me_up_offered_from_graveyard`). CR 702.196a.
+/// (`beam_me_up_offered_from_graveyard`). CR 118.9 + CR 601.3.
 fn beam_me_up_castable_from_graveyard(state: &GameState, object_id: ObjectId) -> bool {
     state.objects.get(&object_id).is_some_and(|obj| {
         obj.zone == Zone::Graveyard
@@ -2954,7 +2955,7 @@ pub(crate) fn complete_foretell_cost_move(
 
 // CR 702.34 (Flashback) / CR 702.81 (Retrace) / CR 702.127 (Aftermath) /
 // CR 702.133 (Jump-start) / CR 702.138 (Escape) / CR 702.146 (Disturb) /
-// CR 702.180 (Harmonize) / CR 702.196a (beam me up):
+// CR 702.180 (Harmonize) / CR 118.9 + CR 601.3 (beam me up):
 // graveyard-cast alternative permissions. Sneak
 // (CR 702.190a) is a HAND-cast alt-cost and is deliberately NOT listed here —
 // including it would misclassify graveyard objects with a granted Sneak as
@@ -2981,7 +2982,8 @@ fn has_effective_graveyard_cast_keyword(
 }
 
 /// CR 109.5 + CR 702.34a / CR 702.81a / CR 702.127a / CR 702.133a / CR 702.138a /
-/// CR 702.146a / CR 702.180a / CR 702.196a (beam me up): each graveyard-cast keyword means "you may cast
+/// CR 702.146a / CR 702.180a / CR 118.9 + CR 601.3 (beam me up): each
+/// graveyard-cast keyword means "you may cast
 /// this card from your graveyard", and "you" is the player attempting the cast,
 /// whose graveyard is the container that player reads (the shared pile when the
 /// format shares graveyards). A card outside it (castable only through an
@@ -4693,7 +4695,7 @@ pub(crate) fn castable_from_current_zone(
                         .keywords
                         .iter()
                         .any(|k| matches!(k, crate::types::keywords::Keyword::Madness(_))))))
-        // CR 109.5 + CR 702.34 / CR 702.81 / CR 702.138 / CR 702.180 / CR 702.196a (beam me
+        // CR 109.5 + CR 702.34 / CR 702.81 / CR 702.138 / CR 702.180 / CR 118.9 + CR 601.3 (beam me
         // up): graveyard-cast
         // keywords and timed graveyard grants read "your graveyard" as the
         // container the caster reads, so this sits outside the owner block above.
@@ -11087,7 +11089,7 @@ fn prepare_spell_cast_announced_inner(
         None
     };
 
-    // CR 702.196a + CR 118.9a: beam me up — use the beam me up cost when
+    // CR 118.9 + CR 118.9a: beam me up — use the beam me up cost when
     // casting from your graveyard. Like the graveyard alternative costs above,
     // it is not a route for a cast bound to a resolution offer's grant
     // (CR 608.2g): that cast pays the elected permission's cost, and a second

@@ -3471,7 +3471,7 @@ fn cant_be_beamed_up_split_keeps_the_lines_condition() {
 /// CR 502.3 + CR 101.2 + CR 604.1: Marooned's "Enchanted permanent doesn't
 /// untap during its controller's untap step and can't be beamed up." splits
 /// into the untap restriction plus a `CantBeBeamedUp` prohibition sharing the
-/// same affected set (CR 702.196b). Base
+/// same affected set (CR 101.2 + CR 611.3a). Base
 /// yields one def (the prohibition was silently dropped). The typographic
 /// U+2019 apostrophe in the "can't be beamed up" tail takes the same arm.
 #[test]

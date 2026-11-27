@@ -12532,7 +12532,7 @@ pub enum DeferredPermanentCostAction {
     /// CR 400.3: return it to its owner's hand ("return a creature you control
     /// to its owner's hand"), paid per CR 601.2h; an additional cost (CR 118.8)
     /// for a spell like Familiar's Ruse, part of the alternative cost for beam
-    /// me up (CR 702.196a).
+    /// me up (CR 118.9).
     ReturnToHand,
 }
 

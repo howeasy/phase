@@ -1983,7 +1983,8 @@ pub(crate) fn parse_keyword_line_core(text: &str) -> Option<(Keyword, &str)> {
         }
     }
 
-    // CR 702.196a: "beam me up [cost]" — the line carries the beam me up
+    // Beam me up (Wizards 2026-11-06 keyword entry; absent from the project
+    // rules pin): "beam me up [cost]" — the line carries the beam me up
     // alternative cost (CR 118.9). The reminder text is stripped by the router
     // (CR 207.2a). The cost is read with the typed mana-cost grammar, not the
     // lenient MTGJSON loader (which skips a symbol it does not know and yields a
@@ -4259,7 +4260,8 @@ mod tests {
         }
     }
 
-    /// Beam me up [cost] (CR 702.196a): every printed carrier's full Oracle text parses to the
+    /// Beam me up [cost] (Wizards 2026-11-06 keyword entry; absent from the
+    /// project rules pin): every printed carrier's full Oracle text parses to the
     /// typed keyword with no `Unimplemented` node, and the keyword paragraph
     /// contributes no ability (CR 113.2c: each paragraph is its own ability;
     /// CR 207.2a: the parenthetical is reminder text).
@@ -4331,7 +4333,8 @@ mod tests {
         );
     }
 
-    /// CR 702.196a: the router reads the beam me up cost with the typed mana
+    /// Beam me up (Wizards 2026-11-06 keyword entry; absent from the project
+    /// rules pin): the router reads the beam me up cost with the typed mana
     /// grammar. SHAPE: a cost with a symbol the grammar does not know is not
     /// routed (it must never become a free `BeamMeUp({0})`); the printed costs
     /// of Final Frontier `{1}{G}` and Transporter Malfunction `{3}{R}{R}{R}` are

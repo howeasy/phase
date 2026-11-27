@@ -1384,9 +1384,10 @@ pub enum Keyword {
     WebSlinging(ManaCost),
     /// Beam me up [cost] (TRK): "You may cast this card from your graveyard for
     /// [cost] if you also return a creature you control to its owner's hand.
-    /// Then exile this spell." The keyword is CR 702.196a: the beam me up cost, including the
+    /// Then exile this spell." Beam me up is a Wizards 2026-11-06 keyword entry
+    /// absent from the project rules pin: the beam me up cost, including the
     /// creature return, is one alternative cost (CR 118.9) paid per CR 601.2h,
-    /// and the keyword is the permission to cast from the graveyard.
+    /// and the keyword is the permission to cast from the graveyard (CR 601.3).
     /// Runtime: `CastingVariant::BeamMeUp` (`engine::game::casting`), cost via
     /// `keywords::effective_beam_me_up_cost`.
     BeamMeUp(ManaCost),
@@ -2593,7 +2594,7 @@ impl Keyword {
     ///   uses, so two identical grants (two Scotty, Miracle Workers) are two
     ///   instances whose granters both matter: through either one's grant the
     ///   other Scotty is a legal return. Deduping them would leave only one
-    ///   granter and bar one return (CR 702.196a).
+    ///   granter and bar one return (CR 118.9 + CR 601.3).
     ///
     /// Distinct from `instances_function_separately` (which gates per-instance
     /// TRIGGER installation, and deliberately excludes Sunburst because its
@@ -3262,7 +3263,8 @@ impl FromStr for Keyword {
                     )))
                 }
                 "harmonize" => return Ok(Keyword::Harmonize(parse_keyword_mana_cost(p))),
-                // CR 702.196a: beam me up [cost]. A cost with a symbol the mana
+                // Beam me up [cost] (Wizards 2026-11-06 keyword entry; absent
+                // from the project rules pin). A cost with a symbol the mana
                 // grammar does not know is `Keyword::Unknown`, never a free cast.
                 "beam me up" | "beammeup" => {
                     return Ok(match crate::types::mana::parse_strict_braced_mana_cost(p) {
@@ -6594,7 +6596,8 @@ mod tests {
         }
     }
 
-    /// Beam me up [cost] (CR 702.196a): both `FromStr` spellings, the kind and classifications,
+    /// Beam me up [cost] (Wizards 2026-11-06 keyword entry; absent from the
+    /// project rules pin): both `FromStr` spellings, the kind and classifications,
     /// and tagged deserialization (not the `Unknown` fallthrough).
     #[test]
     fn beam_me_up_from_str_kind_and_tagged_round_trip() {
@@ -6612,7 +6615,8 @@ mod tests {
             Keyword::from_str("beam me up").unwrap(),
             Keyword::Unknown(_)
         ));
-        // CR 702.196a: SHAPE: a cost symbol the mana grammar does not know is
+        // Beam me up (Wizards 2026-11-06 keyword entry; absent from the project
+        // rules pin) SHAPE: a cost symbol the mana grammar does not know is
         // `Unknown`, never a zero-cost keyword.
         for text in ["beam me up:{Q}", "BeamMeUp:{2}{Q}", "beam me up:three"] {
             assert!(

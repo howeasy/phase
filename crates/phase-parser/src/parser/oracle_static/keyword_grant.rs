@@ -48,7 +48,8 @@ pub(crate) fn parse_graveyard_granted_keyword_kind(
         value(GrantedCastKeywordKind::Scavenge, tag("scavenge")),
         value(GrantedCastKeywordKind::Encore, tag("encore")),
         value(GrantedCastKeywordKind::Embalm, tag("embalm")),
-        // Beam me up (CR 702.196a): Scotty,
+        // Beam me up (Wizards 2026-11-06 keyword entry; absent from the project
+        // rules pin): Scotty,
         // Miracle Worker grants it to every card in your graveyard.
         value(GrantedCastKeywordKind::BeamMeUp, tag("beam me up")),
         // CR 702.143a / CR 702.94a: Dream Devourer grants foretell, Aminatou
@@ -230,8 +231,9 @@ pub(crate) fn parse_graveyard_grant_timing_prefix(
     .parse(input)
 }
 
-/// Beam me up (CR 702.196a) + CR 101.2 + CR
-/// 604.1: the rider sentence that scopes a graveyard keyword grant's own route
+/// Beam me up (Wizards 2026-11-06 keyword entry; absent from the project rules
+/// pin) + CR 101.2 + CR 604.1 + CR 611.3a: the rider sentence that scopes a
+/// graveyard keyword grant's own route
 /// — "~ can't be beamed up to cast a spell this way." (Scotty, Miracle Worker).
 /// "This way" links the prohibition to the beam me up the same ability grants,
 /// so it lowers to `StaticMode::CantBeBeamedUp { scope: GrantedBySource }` on

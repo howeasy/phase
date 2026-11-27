@@ -190,7 +190,7 @@ pub fn stack_has_split_second(state: &GameState) -> bool {
 ///   beamed up to cast a spell this way."). CR 400.7: `granted_by` names one
 ///   incarnation, so a granter that has since changed zones binds nothing.
 ///
-/// CR 702.196b: a creature that can't be beamed up can't be returned to pay a beam me up cost.
+/// CR 101.2 + CR 611.3a: a creature that can't be beamed up can't be returned to pay a beam me up cost.
 pub fn can_be_beamed_up(
     state: &GameState,
     object_id: ObjectId,
@@ -406,7 +406,7 @@ pub fn effective_harmonize_cost(state: &GameState, object_id: ObjectId) -> Optio
 /// `resolve_keyword_mana_cost`, mirroring `effective_harmonize_cost`. This is
 /// the cost of the first instance `beam_me_up_instances` lists (the default
 /// announcement); a cast pays the cost of the instance it announced
-/// (`beam_me_up_cost_for`). CR 702.196a.
+/// (`beam_me_up_cost_for`). CR 118.9 + CR 601.3.
 pub fn effective_beam_me_up_cost(state: &GameState, object_id: ObjectId) -> Option<ManaCost> {
     beam_me_up_instances(state, object_id)
         .into_iter()
@@ -432,7 +432,7 @@ pub struct BeamMeUpInstance {
 /// mana cost (Scotty, Miracle Worker's grant on Ancestral Vision) is unpayable,
 /// so it is not listed: it would otherwise concretize to `ManaCost::NoCost` and
 /// read as free. A payable instance on the same card (a printed beam me up, or
-/// a {0} mana cost) is unaffected. CR 702.196a.
+/// a {0} mana cost) is unaffected. CR 118.9 + CR 601.3.
 pub fn beam_me_up_instances(state: &GameState, object_id: ObjectId) -> Vec<BeamMeUpInstance> {
     let mut instances: Vec<BeamMeUpInstance> = Vec::new();
     let contributions =
@@ -478,7 +478,7 @@ pub fn beam_me_up_instances(state: &GameState, object_id: ObjectId) -> Vec<BeamM
 /// leave mid-cast (a mana ability that sacrifices it), and the latched
 /// incarnation then binds nothing (CR 400.7). The return choice may move the
 /// latch to another instance with the same cost
-/// (`beam_me_up_granter_for_return`). CR 702.196a.
+/// (`beam_me_up_granter_for_return`). CR 118.9 + CR 601.3.
 pub fn beam_me_up_granted_by(
     state: &GameState,
     object_id: ObjectId,
@@ -501,7 +501,7 @@ pub fn beam_me_up_granted_by(
 /// An option is announced by its `granted_by` (`CastingVariant::BeamMeUp`), so
 /// two different-cost instances that both lack a granter (a printed one and a
 /// transient grant) cannot both be named; only the first-listed is offered. No
-/// printed card grants beam me up transiently. CR 702.196a.
+/// printed card grants beam me up transiently. CR 118.9 + CR 601.3.
 pub fn beam_me_up_cast_options(state: &GameState, object_id: ObjectId) -> Vec<BeamMeUpInstance> {
     let mut options: Vec<BeamMeUpInstance> = Vec::new();
     for instance in beam_me_up_instances(state, object_id) {
@@ -518,7 +518,7 @@ pub fn beam_me_up_cast_options(state: &GameState, object_id: ObjectId) -> Vec<Be
 /// CR 601.2b + CR 601.2f: the beam me up cost of the cast announced through
 /// `latched` — the cost of the instance that granter gives `object_id` (the
 /// first-listed one with no granter for `None`, matching
-/// `beam_me_up_cast_options`). `None` when no such instance exists. CR 702.196a.
+/// `beam_me_up_cast_options`). `None` when no such instance exists. CR 118.9 + CR 601.3.
 pub fn beam_me_up_cost_for(
     state: &GameState,
     object_id: ObjectId,
@@ -536,7 +536,7 @@ pub fn beam_me_up_cost_for(
 /// "this way" prohibition, so the return is legal if any of them admits it.
 /// `latched` comes first; it stays in the set after its granter leaves, where
 /// it binds nothing. Instances with a different cost are a different
-/// alternative cost (`beam_me_up_cast_options`) and are not merged. CR 702.196a.
+/// alternative cost (`beam_me_up_cast_options`) and are not merged. CR 118.9 + CR 601.3.
 pub fn beam_me_up_return_granters(
     state: &GameState,
     object_id: ObjectId,
@@ -556,7 +556,7 @@ pub fn beam_me_up_return_granters(
 /// CR 601.2b + CR 601.2h: the granter whose beam me up instance makes
 /// returning `returned` legal, latched once the return is chosen — `latched`
 /// when it already admits it, else the first other interchangeable granter
-/// (`beam_me_up_return_granters`) that does. CR 702.196a.
+/// (`beam_me_up_return_granters`) that does. CR 601.2h + CR 400.3.
 pub fn beam_me_up_granter_for_return(
     state: &GameState,
     object_id: ObjectId,

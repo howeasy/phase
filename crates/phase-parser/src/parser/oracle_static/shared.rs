@@ -854,7 +854,7 @@ pub(crate) enum GrantedCastKeywordKind {
     /// Beam me up (TRK): Scotty, Miracle Worker ("During your main phase, each
     /// card in your graveyard has beam me up. The beam me up cost is equal to
     /// that spell's mana cost."). Cast route: `CastingVariant::BeamMeUp`. The
-    /// keyword is CR 702.196a.
+    /// keyword is a Wizards 2026-11-06 entry absent from the project rules pin.
     BeamMeUp,
 }
 
@@ -3754,7 +3754,7 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
 
     // CR 701.21: "<grant or restriction> and can't be sacrificed" (Assault Suit)
     // + CR 101.2 / CR 604.1: "<restriction> and can't be beamed up" (Marooned;
-    // CR 702.196b) pair a first clause with
+    // CR 611.3a) pair a first clause with
     // a terminal object prohibition under one subject. Split so the
     // prohibition clause is not dropped.
     if let Some(defs) = try_split_and_terminal_object_prohibition(&stripped) {

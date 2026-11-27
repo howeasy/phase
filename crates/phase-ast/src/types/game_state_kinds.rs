@@ -402,11 +402,11 @@ pub enum CastingVariant {
     JumpStart,
     /// Beam me up (TRK): cast from a graveyard for the beam me up cost (an
     /// alternative cost, CR 118.9) by also returning a creature you control to
-    /// its owner's hand, which CR 702.196a makes part of that cost (paid per
+    /// its owner's hand, which is part of that cost (CR 400.3, paid per
     /// CR 601.2h).
     /// Like `Flashback`, exiled instead of going anywhere else any time it
     /// would leave the stack (reminder "Then exile this spell"). The keyword is
-    /// CR 702.196a.
+    /// a Wizards 2026-11-06 entry absent from the project rules pin.
     ///
     /// `granted_by` latches, at announcement (CR 601.2b), the exact object whose
     /// static granted the beam me up being used, so the grant is still read
@@ -620,7 +620,7 @@ impl CastingVariant {
             // {3} rather than the printed mana cost — an alternative cost, so only
             // one alternative casting method may apply (CR 118.9a).
             | CastingVariant::FaceDown
-            // CR 118.9 + CR 118.9a: the beam me up cost is paid rather than the mana cost, so no other alternative cost may apply (CR 702.196a).
+            // CR 118.9 + CR 118.9a: the beam me up cost is paid rather than the mana cost, so no other alternative cost may apply.
             | CastingVariant::BeamMeUp { .. }
             | CastingVariant::Freerunning => true,
             CastingVariant::Normal
@@ -725,7 +725,7 @@ impl CastingVariant {
                 // else any time it would leave the stack."
                 | CastingVariant::JumpStart
                 // Beam me up: reminder "Then exile this spell"; mirrors
-                // CR 702.196a (beam me up).
+                // CR 614.1a + CR 614.6 + CR 702.34a (exile-on-leave).
                 | CastingVariant::BeamMeUp { .. }
         )
     }
