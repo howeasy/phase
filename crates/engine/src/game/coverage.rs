@@ -8741,7 +8741,7 @@ pub const VOTE_BODY_SEAT_ORDER_GAP: &str = "Effect:vote_body_seat_order";
 /// player. CR 701.38a orders the ballots; CR 608.2c-d resolves the outcome's instructions as one
 /// event for every player. One entry event matters to triggers (CR 603.6a) and entry replacements
 /// (CR 614.12).
-/// Keep this gap until the returns are batched (ticket 361). The vote outcome's loss of the trigger
+/// Keep this gap until the returns are batched. The vote outcome's loss of the trigger
 /// source is a second, separate defect recorded on Magister of Worth's confirmed-misparse row.
 pub const VOTE_BODY_BATCH_ENTRY_GAP: &str = "Effect:vote_body_batch_entry";
 

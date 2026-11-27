@@ -793,6 +793,13 @@ fn tyrants_choice_death_makes_each_opponent_sacrifice_a_creature_they_control() 
             .act(GameAction::SelectCards { cards: vec![pick] })
             .expect("sacrifice decision");
         sacrificed.push(pick);
+        if sacrificed.len() < t.opponents.len() {
+            assert_eq!(
+                zone_of(&t.runner, pick),
+                Zone::Battlefield,
+                "an earlier seat's sacrifice is applied only after every opponent has chosen"
+            );
+        }
     }
     assert_settled(&t.runner);
 
