@@ -3745,6 +3745,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::Suspected
         | FilterProp::Renowned
         | FilterProp::Goaded
+        | FilterProp::CanBeBeamedUp { .. }
         | FilterProp::Prepared
         | FilterProp::FaceDown
         | FilterProp::Transformed

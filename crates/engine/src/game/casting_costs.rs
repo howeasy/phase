@@ -21,12 +21,12 @@ use crate::types::game_state::{
     ActivationResidual, ActivationTargetSelection, AssistState, CastOccurrence,
     CastOpponentChoicePurpose, CastPaymentMode, CastTimingRoute, CastingPermissionIndex,
     CastingVariant, ConvokeMode, CostResume, CounterCostChoice, CounterRemoveChoice,
-    DeferredHandDiscardCost, DeferredLifeGainCost, DeferredSpellSacrifice, DistributionUnit,
-    FinalizePrePaymentChecks, GameState, ManaAbilityCostParent, ManaAbilityResume,
-    PausedCounterCostRemoval, PayCostKind, PendingCast, PendingCostMoveCompletion,
-    PendingCostMoveResume, PendingCounterRemoval, PendingDiscardForCostResume,
-    PendingSacrificeCostCompletion, PrepaidSpellFinalization, SpellCostSource, StackEntry,
-    StackEntryKind, StackPaidSnapshot, StagedLifeGains, WaitingFor,
+    DeferredHandDiscardCost, DeferredLifeGainCost, DeferredPermanentCostAction,
+    DeferredSpellSacrifice, DistributionUnit, FinalizePrePaymentChecks, GameState,
+    ManaAbilityCostParent, ManaAbilityResume, PausedCounterCostRemoval, PayCostKind, PendingCast,
+    PendingCostMoveCompletion, PendingCostMoveResume, PendingCounterRemoval,
+    PendingDiscardForCostResume, PendingSacrificeCostCompletion, PrepaidSpellFinalization,
+    SpellCostSource, StackEntry, StackEntryKind, StackPaidSnapshot, StagedLifeGains, WaitingFor,
 };
 use crate::types::identifiers::{CardId, ObjectId, ObjectIncarnationRef};
 use crate::types::keywords::{GiftKind, Keyword};
@@ -3031,41 +3031,41 @@ pub(crate) fn finish_pending_cost_or_cast(
         );
     }
     if !pending.deferred_sacrificed_permanents.is_empty() {
-        // CR 601.2f: the total is locked once, with the reduction the kept
-        // Emerge or Offering sacrifice earned applied in the caster's order
-        // (asking for that order when it is observable), never below {0}.
-        if !pending.accepted_cost_reductions.is_empty() {
-            match lock_in_total_cost_for_pending(
-                state,
-                player,
-                &pending,
-                &pending.accepted_cost_reductions,
-                pending.cost_reduction_election.as_ref(),
-            ) {
-                super::casting::CostLockOutcome::Locked(locked) => pending.cost = locked,
-                super::casting::CostLockOutcome::Election {
+        // CR 601.2f: the total is locked once, while the kept sacrifice and
+        // return selections are still on the battlefield (a cost reducer among
+        // them still reduces it), with any reduction a kept Emerge or Offering
+        // sacrifice earned applied in the caster's order (asking for that order
+        // when it is observable), never below {0}.
+        match lock_in_total_cost_for_pending(
+            state,
+            player,
+            &pending,
+            &pending.accepted_cost_reductions,
+            pending.cost_reduction_election.as_ref(),
+        ) {
+            super::casting::CostLockOutcome::Locked(locked) => pending.cost = locked,
+            super::casting::CostLockOutcome::Election {
+                reductions,
+                hybrid_symbols,
+                outcomes,
+            } => {
+                return Ok(WaitingFor::OrderCostReductions {
+                    player,
                     reductions,
                     hybrid_symbols,
                     outcomes,
-                } => {
-                    return Ok(WaitingFor::OrderCostReductions {
-                        player,
-                        reductions,
-                        hybrid_symbols,
-                        outcomes,
-                        pending_cast: Box::new(pending),
-                    });
-                }
+                    pending_cast: Box::new(pending),
+                });
             }
         }
-        state.pending_cast = Some(Box::new(pending));
-        return enter_payment_step(state, player, None, events);
+        // CR 601.2g: the mana window opens with the spell's tap-payment mode,
+        // exactly as for a cast with nothing kept until the commit.
+        return enter_locked_spell_payment(state, player, pending, events);
     }
     // CR 601.2g + CR 601.2h: a deferred commit-time cost needs the payment commit,
     // which only the payment step reaches.
     if pending.deferred_hand_discard_cost.is_some() {
-        state.pending_cast = Some(Box::new(pending));
-        return enter_payment_step(state, player, None, events);
+        return enter_locked_spell_payment(state, player, pending, events);
     }
     // CR 118.9d + CR 601.2f: a life-gain alternative cost goes through the same total-cost
     // lock as every other alternative cost, so the increases and reductions that
@@ -4711,6 +4711,22 @@ fn finish_cost_object_moves(
             pre_payment_checks.map(|checks| *checks),
             events,
         )?,
+        // CR 601.2h: the deferred returns are paid; the commit continues with
+        // the remaining deferred sacrifices, discard and finalization.
+        PendingCostMoveCompletion::ResumeDeferredSpellCommit {
+            phyrexian_choices,
+            pre_payment_checks,
+        } => pay_deferred_spell_sacrifices_at_commit(
+            state,
+            player,
+            pending,
+            PendingSacrificeCostCompletion::FinalizeSpell {
+                phyrexian_choices,
+                pre_payment_checks,
+            },
+            None,
+            events,
+        )?,
     };
     if park_events_after_completion {
         park_cost_payment_triggers_if_paused(
@@ -5255,10 +5271,15 @@ fn validate_deferred_spell_sacrifices_at_commit(
     pending: &PendingCast,
 ) -> Result<(), EngineError> {
     // CR 601.2h: Costs are paid only if they remain payable; a deferred
-    // sacrifice selection must still satisfy the original cost at commit.
+    // sacrifice or return selection must still satisfy the original cost at
+    // commit.
     for selection in &pending.deferred_sacrificed_permanents {
-        let (id, filter) = match selection {
-            DeferredSpellSacrifice::Selected { object_id, filter } => (*object_id, filter),
+        let (id, filter, action) = match selection {
+            DeferredSpellSacrifice::Selected {
+                object_id,
+                filter,
+                action,
+            } => (*object_id, filter, *action),
             DeferredSpellSacrifice::All { filter } => {
                 if super::casting::find_determined_sacrifice_set(
                     state,
@@ -5286,31 +5307,34 @@ fn validate_deferred_spell_sacrifices_at_commit(
                     .to_string(),
             ));
         }
-        // CR 118.3 + CR 701.21a: the commit gate must read the OBJECT-level
-        // bar, not just the player-level one — a bar granted on the selected
-        // permanent after selection (Stilt-Man-style grant, Call for Aid's
-        // bound "you can't sacrifice those creatures") fails the cost BEFORE
-        // mana moves. The determined-set (`All`) arm already inherits this
-        // through `find_determined_sacrifice_set` →
-        // `may_sacrifice_for_cost`'s `object_cant_be_sacrificed_by` check; the
-        // selected-permanent arm was the only gap.
-        if super::static_abilities::object_cant_be_sacrificed_by(state, player, id) {
-            return Err(EngineError::ActionNotAllowed(
-                "Deferred sacrifice permanent cannot be sacrificed as a cost".to_string(),
-            ));
-        }
-        if super::static_abilities::player_cant_sacrifice_as_cost(state, player, id) {
-            return Err(EngineError::ActionNotAllowed(
-                "Deferred sacrifice permanent cannot be sacrificed as a cost".to_string(),
-            ));
+        match action {
+            DeferredPermanentCostAction::Sacrifice => {
+                // CR 118.3 + CR 701.21a: the commit gate must read the OBJECT-level
+                // bar, not just the player-level one — a bar granted on the selected
+                // permanent after selection (Stilt-Man-style grant, Call for Aid's
+                // bound "you can't sacrifice those creatures") fails the cost BEFORE
+                // mana moves. The determined-set (`All`) arm already inherits this
+                // through `find_determined_sacrifice_set` →
+                // `may_sacrifice_for_cost`'s `object_cant_be_sacrificed_by` check; the
+                // selected-permanent arm was the only gap.
+                if super::static_abilities::object_cant_be_sacrificed_by(state, player, id)
+                    || super::static_abilities::player_cant_sacrifice_as_cost(state, player, id)
+                {
+                    return Err(EngineError::ActionNotAllowed(
+                        "Deferred sacrifice permanent cannot be sacrificed as a cost".to_string(),
+                    ));
+                }
+            }
+            DeferredPermanentCostAction::ReturnToHand => {}
         }
         if !super::filter::matches_target_filter(
             state,
             id,
             filter,
             // "You" in a cost is the cost's payer (CR 109.5 when paying for a spell or an
-            // activated ability).
-            &super::filter::FilterContext::from_source_with_controller(pending.object_id, player),
+            // activated ability). Same context the selection's eligibility read.
+            &super::filter::FilterContext::from_source_with_controller(pending.object_id, player)
+                .with_granting_object(pending.ability.context.granting_object),
         ) {
             return Err(EngineError::ActionNotAllowed(
                 "Deferred sacrifice permanent no longer matches the sacrifice cost".to_string(),
@@ -5375,11 +5399,69 @@ fn pay_deferred_spell_sacrifices_at_commit(
     arrangement: Option<&[ObjectId]>,
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
+    // CR 601.2h: the total cost's components are paid in any order. The
+    // deferred returns move first, through the cost-move authority; once they
+    // settle (at once, or after a replacement choice) the commit re-enters here
+    // for the remaining sacrifices, discard and finalization.
+    let returns: Vec<ObjectId> = pending
+        .deferred_sacrificed_permanents
+        .iter()
+        .filter_map(DeferredSpellSacrifice::selected_return)
+        .collect();
+    if !returns.is_empty() {
+        let PendingSacrificeCostCompletion::FinalizeSpell {
+            phyrexian_choices,
+            pre_payment_checks,
+        } = completion
+        else {
+            return Err(EngineError::InvalidAction(
+                "a deferred return at the commit needs its spell finalization".into(),
+            ));
+        };
+        if arrangement.is_some() {
+            return Err(EngineError::InvalidAction(
+                "a sacrifice arrangement cannot precede the deferred returns".into(),
+            ));
+        }
+        pending
+            .deferred_sacrificed_permanents
+            .retain(|entry| entry.selected_return().is_none());
+        let cost_event_start = events.len();
+        return finish_cost_object_moves(
+            state,
+            player,
+            pending,
+            returns,
+            0,
+            Zone::Hand,
+            PendingCostMoveCompletion::ResumeDeferredSpellCommit {
+                phyrexian_choices,
+                pre_payment_checks,
+            },
+            None,
+            cost_event_start,
+            false,
+            CostMoveLedger::default(),
+            events,
+        );
+    }
     let mut chosen: Vec<ObjectId> = Vec::new();
     let mut determined: Vec<ObjectId> = Vec::new();
     for entry in &pending.deferred_sacrificed_permanents {
         match entry {
-            DeferredSpellSacrifice::Selected { object_id, .. } => chosen.push(*object_id),
+            DeferredSpellSacrifice::Selected {
+                object_id,
+                action: DeferredPermanentCostAction::Sacrifice,
+                ..
+            } => chosen.push(*object_id),
+            DeferredSpellSacrifice::Selected {
+                action: DeferredPermanentCostAction::ReturnToHand,
+                ..
+            } => {
+                return Err(EngineError::InvalidAction(
+                    "a deferred return outlived its commit".into(),
+                ))
+            }
             DeferredSpellSacrifice::All { filter } => {
                 let set = super::casting::find_determined_sacrifice_set(
                     state,
@@ -6403,6 +6485,7 @@ pub(crate) fn handle_sacrifice_for_cost(
                         .map(|object_id| DeferredSpellSacrifice::Selected {
                             object_id,
                             filter: filter.clone(),
+                            action: DeferredPermanentCostAction::Sacrifice,
                         }),
                 );
             return finish_pending_cost_or_cast(state, player, pending, events);
@@ -6762,11 +6845,36 @@ pub(crate) fn handle_unattach_for_cost(
     finish_pending_cost_or_cast(state, player, pending, events)
 }
 
+/// CR 601.2f + CR 601.2g + CR 601.2h: the filter a spell's battlefield return
+/// cost keeps its selection under until the payment commit. `None` for an
+/// activation (its own payment ordering owns the move) and for a resume that
+/// does not carry the cost (an in-flight state saved before the cost rode on
+/// the resume), which pays the return at once as before.
+fn deferred_spell_return_filter(
+    pending: &PendingCast,
+    paid_cost: Option<SpellCostPayment<'_>>,
+) -> Option<TargetFilter> {
+    if pending.activation_ability_index.is_some() {
+        return None;
+    }
+    let AbilityCost::ReturnToHand {
+        filter,
+        from_zone: None | Some(Zone::Battlefield),
+        ..
+    } = paid_cost?.cost
+    else {
+        return None;
+    };
+    Some(filter.clone().unwrap_or(TargetFilter::Any))
+}
+
 /// CR 118.3 + CR 601.2b: Complete return-to-hand-as-cost after player selection.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn handle_return_to_hand_for_cost(
     state: &mut GameState,
     player: PlayerId,
     mut pending: PendingCast,
+    paid_cost: Option<SpellCostPayment<'_>>,
     count: usize,
     legal_permanents: &[ObjectId],
     chosen: &[ObjectId],
@@ -6797,6 +6905,43 @@ pub(crate) fn handle_return_to_hand_for_cost(
                 "Selected permanent not eligible to return".to_string(),
             ));
         }
+    }
+    // CR 113.2c: the return choice offered every creature some same-cost beam
+    // me up instance admits; latch the instance that makes this return legal,
+    // so the cast records the grant it was paid through. Instances with the
+    // same cost are interchangeable apart from their own "this way"
+    // prohibition, so re-latching here is equivalent to having announced that
+    // instance (CR 601.2b) in the first place; it never changes the cost.
+    if let (CastingVariant::BeamMeUp { granted_by }, [returned]) = (pending.casting_variant, chosen)
+    {
+        pending.casting_variant = CastingVariant::BeamMeUp {
+            granted_by: super::keywords::beam_me_up_granter_for_return(
+                state,
+                pending.object_id,
+                granted_by,
+                *returned,
+            ),
+        };
+    }
+
+    // CR 601.2f + CR 601.2g + CR 601.2h: a spell's return cost is part of its
+    // total cost. The selected permanents stay on the battlefield while the
+    // total is locked in (a returned cost reducer still reduces it) and while
+    // mana abilities are activated (a returned mana creature can tap first);
+    // they move when the total is paid, with the deferred sacrifices.
+    if let Some(filter) = deferred_spell_return_filter(&pending, paid_cost) {
+        pending
+            .deferred_sacrificed_permanents
+            .extend(
+                chosen
+                    .iter()
+                    .map(|&object_id| DeferredSpellSacrifice::Selected {
+                        object_id,
+                        filter: filter.clone(),
+                        action: DeferredPermanentCostAction::ReturnToHand,
+                    }),
+            );
+        return finish_pending_cost_or_cast(state, player, pending, events);
     }
 
     if let Some(ability_index) = pending.activation_ability_index {
@@ -7299,9 +7444,12 @@ pub(crate) fn resume_counter_cost_removal_payment(
         ),
         PendingCostMoveCompletion::PublishExileTrackedSet
         | PendingCostMoveCompletion::FinalizeCast { .. }
-        | PendingCostMoveCompletion::FinalizeDelvedCast { .. } => Err(EngineError::InvalidAction(
-            "a counter-cost removal root cannot carry a cast finalization".to_string(),
-        )),
+        | PendingCostMoveCompletion::FinalizeDelvedCast { .. }
+        | PendingCostMoveCompletion::ResumeDeferredSpellCommit { .. } => {
+            Err(EngineError::InvalidAction(
+                "a counter-cost removal root cannot carry a cast finalization".to_string(),
+            ))
+        }
     }
 }
 
@@ -11909,6 +12057,7 @@ fn encode_declaration_exit(
 ///   stack has its combined mana value).
 /// - CR 702.81a: Retrace's land discard.
 /// - CR 702.133a: Jump-start's discard.
+/// - Beam me up's return of a creature you control (CR 702.196a).
 /// - A card's own compound alternative cost (`alternative_cost_residual`),
 ///   including Escape's exile clause.
 ///
@@ -12271,6 +12420,11 @@ pub(super) fn alternative_cost_residual(
             Keyword::Blitz(cost) => Some(super::casting::split_blitz_cost_components(cost).1),
             _ => None,
         }),
+        // CR 702.196a: the creature return is part of the beam me up cost, so
+        // the menu shows it and payment charges it from this one authority.
+        CastingVariant::BeamMeUp { granted_by } => Some(beam_me_up_return_creature_cost(
+            &super::keywords::beam_me_up_return_granters(state, object_id, granted_by),
+        )),
         _ => None,
     })
 }
@@ -12379,10 +12533,12 @@ pub(crate) fn defiler_reduction_entry_alongside(
 /// CR 601.2f + CR 601.2h: whether a paused cast still owes committed non-mana
 /// costs that only `finish_pending_cost_or_cast` pays: a required (imposed)
 /// cost on `additional_cost_flow`, a deferred required cost (a compound
-/// alternative cost's residual), or (CR 702.48b + CR 702.119c) an Emerge or
-/// Offering sacrifice chosen before a deferred target declaration, whose kept
-/// reduction the lock then applies once. A continuation that rebuilt the cast
-/// with `pay_and_push_with_lock` instead would drop them.
+/// alternative cost's residual), or (CR 601.2g + CR 601.2h) a sacrifice or
+/// return selection kept on the battlefield until the payment commit, such as
+/// an Emerge or Offering sacrifice chosen before a deferred target declaration
+/// (CR 702.48b + CR 702.119c), whose kept reduction the lock then applies
+/// once. A continuation that rebuilt the cast with `pay_and_push_with_lock`
+/// instead would drop them.
 pub(crate) fn pending_carries_unpaid_committed_costs(pending: &PendingCast) -> bool {
     matches!(
         pending.additional_cost_flow,
@@ -12616,9 +12772,10 @@ pub(crate) fn handle_order_cost_reductions(
         hybrid_announcement: hybrid_announcement.to_vec(),
     };
 
-    // CR 601.2f: a cast whose Emerge or Offering sacrifice was chosen before a
-    // deferred target declaration resumes through the payment step that makes
-    // that sacrifice, and the lock there honours this election.
+    // CR 601.2f: a cast that keeps a sacrifice or return selection until the
+    // payment commit (an Emerge or Offering sacrifice chosen before a deferred
+    // target declaration, a returned creature) resumes through the payment step
+    // that makes that move, and the lock there honours this election.
     // CR 118.9d: a cast carrying a deferred life-gain alternative cost resumes the
     // same way, so its life instruction survives the election.
     if !pending.deferred_sacrificed_permanents.is_empty()
@@ -13172,28 +13329,46 @@ fn pay_additional_cost_with_source(
         AbilityCost::ReturnToHand {
             count,
             ref filter,
-            from_zone: _,
+            from_zone,
         } => {
-            let eligible = super::casting::find_eligible_return_to_hand_targets(
+            let mut eligible = super::casting::find_eligible_return_to_hand_targets(
                 state,
                 player,
                 pending.object_id,
                 pending.ability.context.granting_object,
                 filter.as_ref(),
             );
+            // CR 601.2h: each permanent of the total cost pays one cost, so one
+            // already chosen for another cost of this spell (kept on the
+            // battlefield until the payment commit) is not offered again.
+            eligible.retain(|id| {
+                !pending
+                    .deferred_sacrificed_permanents
+                    .iter()
+                    .any(|kept| kept.selected_object() == Some(*id))
+            });
             if eligible.len() < count as usize {
                 return Err(EngineError::ActionNotAllowed(
                     "Not enough eligible permanents to return".into(),
                 ));
             }
+            // The resume carries the cost so a spell's selection can be kept,
+            // with the filter it must still match, until the payment commit.
+            let resume_cost = Box::new(AbilityCost::ReturnToHand {
+                count,
+                filter: filter.clone(),
+                from_zone,
+            });
             return Ok(WaitingFor::PayCost {
                 player,
                 kind: PayCostKind::ReturnToHand,
                 choices: eligible,
                 count: count as usize,
                 min_count: count as usize,
-                resume: CostResume::Spell {
+                resume: CostResume::SpellCost {
                     spell: Box::new(pending),
+                    cost: resume_cost,
+                    source: cost_source,
                 },
             });
         }
@@ -14822,6 +14997,58 @@ pub(super) fn can_pay_jumpstart_additional_cost(
     !super::casting::find_eligible_discard_targets(state, player, object_id, None, None).is_empty()
 }
 
+/// The single constructor of beam me up's creature-return cost (the part of the
+/// alternative cost that CR 702.196a adds to the mana cost), read by both the
+/// payment residual (`cast_variant_cost_residual`) and the affordability
+/// precheck (`can_pay_beam_me_up_additional_cost`), so they cannot diverge.
+/// `granters` are the interchangeable beam me up instances the cast may be
+/// paid through (`keywords::beam_me_up_return_granters`; `None` for a printed
+/// one). Each scopes its own "can't be beamed up to cast a spell this way"
+/// prohibition (Scotty, Miracle Worker's "return another creature"), and a
+/// creature is a legal return when any instance admits it, so with two
+/// Scottys either one may be returned through the other's grant.
+// CR 702.196a + CR 601.2h: "if you also return a creature you control to its owner's hand"; CR 702.196b: FilterProp::CanBeBeamedUp honors "can't be beamed up"; CR 113.2c: each instance functions independently.
+pub(super) fn beam_me_up_return_creature_cost(
+    granters: &[Option<crate::types::identifiers::ObjectIncarnationRef>],
+) -> AbilityCost {
+    let returnable = |granted_by| {
+        TargetFilter::Typed(
+            TypedFilter::creature()
+                .controller(crate::types::ability::ControllerRef::You)
+                .properties(vec![crate::types::ability::FilterProp::CanBeBeamedUp {
+                    granted_by,
+                }]),
+        )
+    };
+    let filter = match granters {
+        [] => returnable(None),
+        [granted_by] => returnable(*granted_by),
+        _ => TargetFilter::Or {
+            filters: granters.iter().copied().map(returnable).collect(),
+        },
+    };
+    AbilityCost::ReturnToHand {
+        count: 1,
+        filter: Some(filter),
+        from_zone: None,
+    }
+}
+
+/// CR 118.3: a beam me up cast is legal only while its creature-return cost can be
+/// paid fully — a creature you control that some interchangeable beam me up
+/// instance lets you return.
+pub(super) fn can_pay_beam_me_up_additional_cost(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+    granted_by: Option<crate::types::identifiers::ObjectIncarnationRef>,
+) -> bool {
+    beam_me_up_return_creature_cost(&super::keywords::beam_me_up_return_granters(
+        state, object_id, granted_by,
+    ))
+    .is_payable_for_spell(state, player, object_id)
+}
+
 /// CR 601.2f: What the lock seam at the head of [`pay_and_push_with_lock`] needs
 /// beyond the board to determine the total cost.
 ///
@@ -15216,35 +15443,92 @@ pub(super) fn pay_and_push_adventure(
     pending.origin_zone = origin_zone;
     pending.payment_mode = payment_mode;
     lock.apply_to(&mut pending);
+    pay_locked_spell_automatically(state, player, pending, events)
+}
 
+/// CR 601.2g + CR 601.2h: the entry into the mana payment of a cast that keeps
+/// a sacrifice, return or hand-discard cost until the payment commit, once its
+/// total cost is locked in (CR 601.2f). Classifies the route exactly as
+/// `pay_and_push_adventure` does, with the cast's own root published so the
+/// probes see its kept selections (which no mana ability may consume), and
+/// opens the mana-ability window with the spell's tap-payment mode when the
+/// payment needs input. A kept selection's payment step classifies `Auto` and
+/// `Manual` itself (and offers assist), so an unpayable total leaves the window
+/// open rather than unwinding the selection (CR 601.2g); only the
+/// sacrificial-mana preference is applied in `pay_locked_spell_automatically`.
+fn enter_locked_spell_payment(
+    state: &mut GameState,
+    player: PlayerId,
+    pending: PendingCast,
+    events: &mut Vec<GameEvent>,
+) -> Result<WaitingFor, EngineError> {
+    let PaymentPreparation {
+        convoke_mode,
+        route,
+    } = with_payment_root(state, Some(&pending), |state| {
+        classify_payment_route(
+            state,
+            player,
+            pending.object_id,
+            &pending.cost,
+            pending.casting_variant,
+            pending.payment_mode,
+        )
+    });
+    if route == PaymentRoute::PaymentStep {
+        state.pending_cast = Some(Box::new(pending));
+        return enter_payment_step(state, player, convoke_mode, events);
+    }
+    if pending.payment_mode != CastPaymentMode::AutoExceptSacrificialMana {
+        state.pending_cast = Some(Box::new(pending));
+        return enter_payment_step(state, player, None, events);
+    }
+    pay_locked_spell_automatically(state, player, pending, events)
+}
+
+/// CR 601.2h: pay a locked spell total that needs no payment step, publishing
+/// `pending` as the payment root first. Offers assist (CR 702.132a) and keeps
+/// sacrificial mana sources for the caster's selection under
+/// `AutoExceptSacrificialMana`.
+fn pay_locked_spell_automatically(
+    state: &mut GameState,
+    player: PlayerId,
+    mut pending: PendingCast,
+    events: &mut Vec<GameEvent>,
+) -> Result<WaitingFor, EngineError> {
+    let object_id = pending.object_id;
+    let cost = pending.cost.clone();
+    let payment_mode = pending.payment_mode;
     // CR 702.132a: Assist — the cost is now fully locked (no X / convoke / manual
     // step pending), so before finalizing, a spell with assist and a generic
     // component lets the caster choose another player to help pay it. Stash the
     // pending cast so the assist answer handlers can resume via `enter_payment_step`.
-    if let Some((generic, candidates)) = assist_offer_params(
-        state,
-        player,
-        object_id,
-        cost,
-        casting_variant == CastingVariant::Fuse,
-    ) {
-        pending.assist_state = AssistState::Offered;
-        state.pending_cast = Some(Box::new(pending));
-        return Ok(WaitingFor::AssistChoosePlayer {
+    if pending.assist_state == AssistState::NotOffered {
+        if let Some((generic, candidates)) = assist_offer_params(
+            state,
             player,
-            candidates,
-            max_generic: generic,
-            convoke_mode: None,
-        });
+            object_id,
+            &cost,
+            pending.casting_variant == CastingVariant::Fuse,
+        ) {
+            pending.assist_state = AssistState::Offered;
+            state.pending_cast = Some(Box::new(pending));
+            return Ok(WaitingFor::AssistChoosePlayer {
+                player,
+                candidates,
+                max_generic: generic,
+                convoke_mode: None,
+            });
+        }
     }
 
     state.pending_cast = Some(Box::new(pending));
     if payment_mode == CastPaymentMode::AutoExceptSacrificialMana {
-        let keep_untapped = sacrificial_tap_sources_to_keep(state, player, cost, object_id);
+        let keep_untapped = sacrificial_tap_sources_to_keep(state, player, &cost, object_id);
         auto_tap_non_sacrificial_mana_sources(
             state,
             player,
-            cost,
+            &cost,
             events,
             object_id,
             &keep_untapped,
@@ -38326,6 +38610,7 @@ its replicate cost was paid.)\nDraw a card.";
             pending.deferred_sacrificed_permanents = vec![DeferredSpellSacrifice::Selected {
                 object_id: victim,
                 filter: TargetFilter::Typed(TypedFilter::creature().controller(ControllerRef::You)),
+                action: DeferredPermanentCostAction::Sacrifice,
             }];
             for _ in 0..2 {
                 state.players[0].mana_pool.add(ManaUnit::new(
