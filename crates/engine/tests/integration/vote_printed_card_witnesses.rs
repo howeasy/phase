@@ -1,5 +1,5 @@
-//! Printed-card gameplay witnesses for three cards of the vote class that the swallow detector
-//! now credits: Bite of the Black Rose, Tyrant's Choice and Magister of Worth.
+//! Printed-card gameplay witnesses for the supported votes Bite of the Black Rose and Tyrant's
+//! Choice, plus coverage and partial runtime witnesses for the unsupported Magister of Worth.
 //!
 //! Every spell is the printed card: its type line, mana cost and verbatim Oracle text are the
 //! Scryfall / MTGJSON values (checked in `printed_data_of_the_staged_cards`). Each is cast through
@@ -15,9 +15,12 @@
 //! the same for every opponent however they voted; the vote is "tied" when more than one choice has
 //! the most votes; votes are cast in turn order starting with the caster.
 
+use engine::database::{mtgjson::AtomicCard, synthesis::build_oracle_face};
+use engine::game::coverage::{card_face_gaps, VOTE_BODY_BATCH_ENTRY_GAP};
 use engine::game::scenario::{CardBuilder, GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
 use engine::types::card_type::{CoreType, Supertype};
+use engine::types::confirmed_misparse::ConfirmedMisparses;
 use engine::types::events::GameEvent;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
@@ -857,6 +860,35 @@ fn tyrants_choice_torture_costs_each_opponent_four_life() {
 /// Magister of Worth (Creature — Angel, {4}{W}{B}, 4/4, Flying), verbatim.
 const MAGISTER_OF_WORTH: &str = "Flying\nWill of the council — When this creature enters, starting with you, each player votes for grace or condemnation. If grace gets more votes, each player returns each creature card from their graveyard to the battlefield. If condemnation gets more votes or the vote is tied, destroy all creatures other than this creature.";
 
+#[test]
+fn magister_of_worth_reports_batch_entry_gap() {
+    let card: AtomicCard = serde_json::from_value(serde_json::json!({
+        "name": "Magister of Worth",
+        "manaCost": "{4}{W}{B}",
+        "manaValue": 6.0,
+        "colors": ["W", "B"],
+        "colorIdentity": ["W", "B"],
+        "power": "4",
+        "toughness": "4",
+        "layout": "normal",
+        "type": "Creature — Angel",
+        "types": ["Creature"],
+        "subtypes": ["Angel"],
+        "keywords": ["Flying", "Will of the council"],
+        "text": MAGISTER_OF_WORTH,
+        "identifiers": {},
+    }))
+    .unwrap();
+    let mut face = build_oracle_face(&card, None);
+    ConfirmedMisparses::committed().stamp_all([("magister of worth", &mut face)]);
+    let gaps = card_face_gaps(&face);
+    assert!(
+        gaps.iter().any(|gap| gap == VOTE_BODY_BATCH_ENTRY_GAP),
+        "{gaps:?}"
+    );
+    assert!(gaps.iter().any(|gap| gap == "Misparse:other"), "{gaps:?}");
+}
+
 struct Magister {
     runner: GameRunner,
     magister: ObjectId,
@@ -929,23 +961,7 @@ fn magister_vote(b: &mut Magister, p0: &str, p1: &str) {
     assert_eq!(zone_of(&b.runner, b.magister), Zone::Battlefield);
 }
 
-/// Grace wins 2 to 0: every graveyard creature card returns, and the board stays.
-#[test]
-fn magister_of_worth_grace_returns_every_graveyard_creature() {
-    let mut b = magister_at_first_prompt();
-    magister_vote(&mut b, "grace", "grace");
-    for id in [b.p0_grave, b.p1_grave, b.p0_bear, b.p1_ox] {
-        assert_eq!(zone_of(&b.runner, id), Zone::Battlefield, "{id:?}");
-    }
-    assert_eq!(owner_of(&b.runner, b.p1_grave), P1);
-    assert_eq!(
-        controller_of(&b.runner, b.p1_grave),
-        P1,
-        "returned under its owner's control"
-    );
-}
-
-/// One vote each ties, and "or the vote is tied" destroys every creature except Magister.
+/// One vote each ties and destroys every other creature. The source has not changed zones.
 #[test]
 fn magister_of_worth_tie_destroys_all_other_creatures() {
     let mut b = magister_at_first_prompt();
@@ -955,7 +971,7 @@ fn magister_of_worth_tie_destroys_all_other_creatures() {
     }
 }
 
-/// Two condemnation votes resolve the same as the tie.
+/// Two condemnation votes resolve the same as the tie on the unchanged source.
 #[test]
 fn magister_of_worth_condemnation_wins_destroys_all_other_creatures() {
     let mut b = magister_at_first_prompt();

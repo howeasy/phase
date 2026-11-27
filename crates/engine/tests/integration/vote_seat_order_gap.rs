@@ -1,4 +1,4 @@
-//! Vote class strict failure for per-player bodies that decide seat by seat.
+//! Coverage gaps for vote bodies that apply per-player actions seat by seat.
 //!
 //! Sail into the West's bodies ("each player returns up to two cards from their graveyard", "each player
 //! may discard their hand and draw seven cards") have every player decide, and the printed rulings
@@ -7,13 +7,13 @@
 //! supported (CR 101.4). The gap is typed (`VOTE_BODY_SEAT_ORDER_GAP`) and general: it is read from the
 //! shape of the vote's body (`effects::player_scope_applies_before_later_decisions`), never from a name.
 //!
-//! Every card is a printed card with its printed type line and Oracle text verbatim from MTGJSON
-//! 5.3.0+20261119; no synthetic card
-//! is built. The printed vote cards below are the evidence that the gap is the body's shape and not a
-//! name: the other cards, whose per-player bodies need no decision or have a collecting coordinator,
-//! report no gap.
+//! Magister of Worth's grace body needs no decision, but its graveyard returns should be one
+//! simultaneous entry event. It reports `VOTE_BODY_BATCH_ENTRY_GAP` instead.
+//!
+//! The matrix uses printed type lines and verbatim Oracle text from MTGJSON 5.3.0+20261119.
+//! The faces carry no confirmed-misparse metadata, so the gaps must come from the parsed bodies.
 
-use engine::game::coverage::{card_face_gaps, VOTE_BODY_SEAT_ORDER_GAP};
+use engine::game::coverage::{card_face_gaps, VOTE_BODY_BATCH_ENTRY_GAP, VOTE_BODY_SEAT_ORDER_GAP};
 use engine::parser::parse_oracle_text;
 use engine::types::card::CardFace;
 use engine::types::card_type::{CardType, CoreType, Supertype};
@@ -73,8 +73,7 @@ fn parsed_face(row: &Row) -> CardFace {
     }
 }
 
-/// The vote cards whose coverage this change decides: Bite, Magister and Tyrant's Choice, Sail into the West
-/// (the one red), and the vote cards that are already supported.
+/// The two unsupported votes and the supported votes used to distinguish their body shapes.
 const ROWS: &[Row] = &[
     Row {
         name: "Bite of the Black Rose",
@@ -85,7 +84,7 @@ const ROWS: &[Row] = &[
         keywords: &["Will of the council"],
     },
     Row {
-        name: "Magister of Worth",
+        name: MAGISTER,
         oracle: "Flying\nWill of the council — When this creature enters, starting with you, each player votes for grace or condemnation. If grace gets more votes, each player returns each creature card from their graveyard to the battlefield. If condemnation gets more votes or the vote is tied, destroy all creatures other than this creature.",
         types: &["Creature"],
         supertypes: &[],
@@ -141,7 +140,7 @@ const ROWS: &[Row] = &[
         keywords: &["Will of the council"],
     },
     Row {
-        name: "Sail into the West",
+        name: SAIL,
         oracle: "Will of the council — Starting with you, each player votes for return or embark. If return gets more votes, each player returns up to two cards from their graveyard to their hand, then you exile Sail into the West. If embark gets more votes or the vote is tied, each player may discard their hand and draw seven cards.",
         types: &["Instant"],
         supertypes: &[],
@@ -214,40 +213,30 @@ const ROWS: &[Row] = &[
     },
 ];
 
+const MAGISTER: &str = "Magister of Worth";
 const SAIL: &str = "Sail into the West";
 
-/// Sail into the West reports the typed seat-order gap and nothing else; the eleven other newly supported
-/// cards and the seven already supported vote cards report no gap at all.
+/// Sail and Magister report distinct typed gaps; the other fifteen votes report no gap.
 #[test]
-fn only_sail_into_the_west_is_red_and_its_gap_is_the_seat_order_gap() {
-    assert_eq!(
-        ROWS.len(),
-        17,
-        "Bite, Magister, Tyrant's Choice, the supported Paths and Plea, Sail and 7 preserved"
-    );
+fn only_sail_and_magister_report_vote_body_gaps() {
     let mut red = Vec::new();
     for row in ROWS {
         let gaps = card_face_gaps(&parsed_face(row));
-        if row.name == SAIL {
-            assert_eq!(
-                gaps,
-                vec![VOTE_BODY_SEAT_ORDER_GAP.to_string()],
-                "{}: the only gap is the seat-order gap",
-                row.name
-            );
-        } else {
-            assert_eq!(
-                gaps,
-                Vec::<String>::new(),
-                "{}: must stay supported",
-                row.name
-            );
-        }
+        let expected: &[&str] = match row.name {
+            SAIL => &[VOTE_BODY_SEAT_ORDER_GAP],
+            MAGISTER => &[VOTE_BODY_BATCH_ENTRY_GAP],
+            _ => &[],
+        };
+        assert_eq!(gaps.as_slice(), expected, "{}", row.name);
         if !gaps.is_empty() {
             red.push(row.name);
         }
     }
-    assert_eq!(red, vec![SAIL], "reach: exactly one of the 17 is red");
+    assert_eq!(
+        red,
+        vec![MAGISTER, SAIL],
+        "reach: exactly two votes are red"
+    );
 }
 
 /// A per-vote tally resolves each body once per vote with that voter bound, so the whole-table gap does

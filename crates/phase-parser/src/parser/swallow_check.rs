@@ -20241,8 +20241,8 @@ mod name_flip_vote_exemption_tests {
 
     #[test]
     fn votes_with_scoped_slot_bodies_are_carried_by_the_vote() {
-        // Sail into the West is carried here too; the engine's `VoteBodySeatOrder` coverage
-        // gap, not this detector, keeps it unsupported.
+        // This tests parser carriage, not runtime support. Magister of Worth and Sail into the
+        // West are carried here but have engine coverage gaps for batch entry and seat order.
         for card in [
             BITE_OF_THE_BLACK_ROSE,
             TYRANTS_CHOICE,

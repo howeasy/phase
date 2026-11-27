@@ -1370,6 +1370,7 @@ face = [
   { key = "mageta the lion", class = "dropped_qualifier", clauses = ["Destroy all creatures except for Mageta."] },
   { key = "magewright's stone", class = "dropped_qualifier", clauses = ["{1}, {T}: Untap target creature that has an activated ability with {T} in its cost."] },
   { key = "magic designer", class = "dropped_qualifier", clauses = ["You may reveal a playtest card from among them and put it into your hand", "then put the rest on the bottom of your library in a random order."] },
+  { key = "magister of worth", class = "other", clauses = ["Grace returns cards seat by seat, letting Containment Priest exile a creature that should enter simultaneously with it.", "Condemnation loses the original trigger's source identity, so a Magister of Worth blinked by Cloudshift incorrectly survives."] },
   { key = "magmablood archaic", class = "wrong_object", clauses = ["Whenever you cast an instant or sorcery spell, creatures you control get +1/+0 until end of turn for each color of mana spent to cast that spell."] },
   { key = "magmatic channeler", class = "wrong_object", clauses = ["then choose one of them."] },
   { key = "magmatic hellkite", class = "extra_effect", clauses = ["puts it onto the battlefield tapped with a stun counter on it"] },

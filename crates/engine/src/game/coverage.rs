@@ -346,6 +346,8 @@ pub enum ItemGap {
     /// CR 101.4 + CR 701.38a: a vote's per-player body decides seat by seat and applies each seat's
     /// effects before the next seat decides (`VOTE_BODY_SEAT_ORDER_GAP`).
     VoteBodySeatOrder,
+    /// A vote's per-player battlefield entries are not batched (`VOTE_BODY_BATCH_ENTRY_GAP`).
+    VoteBodyBatchEntry,
 }
 
 impl ItemGap {
@@ -355,6 +357,7 @@ impl ItemGap {
             ItemGap::FanOutControlBoundary => PLAYER_SCOPE_CONTROL_BOUNDARY_GAP,
             ItemGap::UnboundControlRecipient => GIVE_CONTROL_UNBOUND_RECIPIENT_GAP,
             ItemGap::VoteBodySeatOrder => VOTE_BODY_SEAT_ORDER_GAP,
+            ItemGap::VoteBodyBatchEntry => VOTE_BODY_BATCH_ENTRY_GAP,
         }
     }
 }
@@ -6459,6 +6462,10 @@ fn build_ability_item(
                 supported = false;
                 gap = Some(ItemGap::VoteBodySeatOrder);
             }
+            AbilityNodeGap::VoteBodyBatchEntry => {
+                supported = false;
+                gap = Some(ItemGap::VoteBodyBatchEntry);
+            }
         }
     }
     if unimplemented_effect {
@@ -7456,6 +7463,9 @@ pub fn unimplemented_mechanics(obj: &GameObject) -> Vec<String> {
                         }
                         AbilityNodeGap::VoteBodySeatOrder => {
                             "Effect: vote_body_seat_order".to_string()
+                        }
+                        AbilityNodeGap::VoteBodyBatchEntry => {
+                            "Effect: vote_body_batch_entry".to_string()
                         }
                     };
                     if !missing.contains(&label) {
@@ -8727,55 +8737,78 @@ fn fan_out_control_boundary_is_unobservable(def: &AbilityDefinition) -> bool {
 /// chosen discard, simultaneous search) are not affected.
 pub const VOTE_BODY_SEAT_ORDER_GAP: &str = "Effect:vote_body_seat_order";
 
-/// CR 101.4 + CR 701.38a: does `def` hold a `Vote` with a per-player body (`per_choice_effect`, or an
-/// object vote's `outcome_template`) whose chain contains a scoped link that decides seat by seat?
-fn vote_body_applies_before_later_decisions(def: &AbilityDefinition) -> bool {
-    fn chain_has_scoped_decisions(def: &AbilityDefinition) -> bool {
-        let scoped = def.player_scope.is_some() && {
-            let resolved = crate::game::ability_utils::build_resolved_from_def(
-                def,
-                crate::types::identifiers::ObjectId(0),
-                crate::types::player::PlayerId(0),
-            );
-            crate::game::effects::player_scope_applies_before_later_decisions(&resolved)
-        };
-        scoped
+/// The coverage label for a top-tally vote body that puts cards onto the battlefield for each
+/// player. CR 701.38a orders the ballots; CR 101.4 makes the resulting per-player actions
+/// simultaneous. One entry event matters to triggers (CR 603.6a) and entry replacements (CR 614.12).
+/// Keep this gap until the returns are batched and the vote outcome carries the trigger source.
+pub const VOTE_BODY_BATCH_ENTRY_GAP: &str = "Effect:vote_body_batch_entry";
+
+/// Does a top-tally outcome have a scoped link matching `predicate`? Per-vote bodies instead
+/// resolve once per vote with that voter bound, in turn order (CR 701.38a).
+fn vote_body_has_scoped_link(
+    def: &AbilityDefinition,
+    predicate: impl Fn(&AbilityDefinition) -> bool,
+) -> bool {
+    fn chain_has_scoped_link(
+        def: &AbilityDefinition,
+        predicate: &impl Fn(&AbilityDefinition) -> bool,
+    ) -> bool {
+        (def.player_scope.is_some() && predicate(def))
             || def
                 .sub_ability
                 .as_deref()
                 .into_iter()
                 .chain(def.else_ability.as_deref())
-                .any(chain_has_scoped_decisions)
+                .any(|link| chain_has_scoped_link(link, predicate))
     }
-    // Only the whole-table tally (`TopVotes`: "each player ..." after the winner is known). A `PerVote`
-    // body resolves once per vote with that voter bound, in turn order (Capital Punishment, Battlebond
-    // friend-or-foe such as Virtus's Maneuver), which this gap neither claims nor changes.
+
     let Effect::Vote {
-        choices: _,
         per_choice_effect,
-        starting_with: _,
-        voter_scope: _,
-        tally_mode,
+        tally_mode: crate::types::ability::VoteTally::TopVotes { .. },
         subject,
-        visibility: _,
+        ..
     } = &*def.effect
     else {
         return false;
     };
-    match tally_mode {
-        crate::types::ability::VoteTally::TopVotes { tie: _ } => {}
-        crate::types::ability::VoteTally::PerVote => return false,
-    }
     per_choice_effect
         .iter()
-        .any(|body| chain_has_scoped_decisions(body))
+        .any(|body| chain_has_scoped_link(body, &predicate))
         || match subject {
             crate::types::ability::VoteSubject::Objects {
                 candidate_filter: _,
                 outcome_template,
-            } => chain_has_scoped_decisions(outcome_template),
+            } => chain_has_scoped_link(outcome_template, &predicate),
             crate::types::ability::VoteSubject::Named => false,
         }
+}
+
+fn vote_body_applies_before_later_decisions(def: &AbilityDefinition) -> bool {
+    vote_body_has_scoped_link(def, |link| {
+        let resolved = crate::game::ability_utils::build_resolved_from_def(
+            link,
+            crate::types::identifiers::ObjectId(0),
+            crate::types::player::PlayerId(0),
+        );
+        crate::game::effects::player_scope_applies_before_later_decisions(&resolved)
+    })
+}
+
+fn vote_body_requires_batch_entry(def: &AbilityDefinition) -> bool {
+    vote_body_has_scoped_link(def, |link| {
+        matches!(
+            &*link.effect,
+            Effect::ChangeZoneAll {
+                origin: Some(origin),
+                destination: Zone::Battlefield,
+                ..
+            } | Effect::ChangeZone {
+                origin: Some(origin),
+                destination: Zone::Battlefield,
+                ..
+            } if *origin != Zone::Battlefield
+        )
+    })
 }
 
 /// One strict failure on a single ability node. `ability_node_gaps` is the
@@ -8800,6 +8833,9 @@ enum AbilityNodeGap<'a> {
     /// CR 101.4 + CR 701.38a: a vote body whose per-player fan-out applies each seat's effects before
     /// the next seat decides (`vote_body_applies_before_later_decisions`).
     VoteBodySeatOrder,
+    /// A vote body whose per-player battlefield entries must be simultaneous
+    /// (`vote_body_requires_batch_entry`).
+    VoteBodyBatchEntry,
 }
 
 /// The coverage label for a GiveControl whose player recipient ("target player", "target
@@ -8832,6 +8868,8 @@ fn ability_node_gaps(def: &AbilityDefinition) -> impl Iterator<Item = AbilityNod
         .then_some(AbilityNodeGap::UnboundControlRecipient);
     let seat_order =
         vote_body_applies_before_later_decisions(def).then_some(AbilityNodeGap::VoteBodySeatOrder);
+    let batch_entry =
+        vote_body_requires_batch_entry(def).then_some(AbilityNodeGap::VoteBodyBatchEntry);
     let cost = def
         .cost
         .as_ref()
@@ -8841,6 +8879,7 @@ fn ability_node_gaps(def: &AbilityDefinition) -> impl Iterator<Item = AbilityNod
         .into_iter()
         .chain(boundary)
         .chain(recipient)
+        .chain(batch_entry)
         .chain(seat_order)
         .chain(cost)
 }
@@ -9867,6 +9906,7 @@ fn collect_ability_missing_parts(
                 GIVE_CONTROL_UNBOUND_RECIPIENT_GAP.to_string()
             }
             AbilityNodeGap::VoteBodySeatOrder => VOTE_BODY_SEAT_ORDER_GAP.to_string(),
+            AbilityNodeGap::VoteBodyBatchEntry => VOTE_BODY_BATCH_ENTRY_GAP.to_string(),
             // Labelled per cost node below, after the delayed-trigger modes.
             AbilityNodeGap::UnimplementedCost(cost) => {
                 unimplemented_cost = Some(cost);
