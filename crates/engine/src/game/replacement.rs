@@ -13289,6 +13289,7 @@ pub(super) fn park_acquired_copy_offer(
         *proposed_applied = applied;
     }
     state.pending_replacement = Some(PendingReplacement {
+        damage_delivery_owner: None,
         settled_damage_guards: Vec::new(),
         proposed,
         sacrifice_provenance: None,
@@ -13308,6 +13309,7 @@ pub(super) fn park_acquired_copy_offer(
         may_cost_remaining: None,
         delivery_boundary: None,
         unrepresentable_life_change: state.ingress_life_policy(),
+        token_substitute: None,
     });
     state.waiting_for = replacement_choice_waiting_for(chooser, state);
     state.waiting_for.clone()

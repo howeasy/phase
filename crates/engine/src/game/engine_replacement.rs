@@ -657,6 +657,12 @@ pub(super) fn handle_replacement_choice_resume(
         state.waiting_for = waiting_for.clone();
         return Ok(waiting_for);
     }
+    match resume {
+        ReplacementResume::Index(index) => validate_replacement_choice_index(state, index)?,
+        ReplacementResume::TokenSubstitute(answer) => {
+            validate_token_substitute_answer(state, &answer)?
+        }
+    }
     // CR 616.1f: an enter-as-copy entry parked the copy replacement its copy
     // acquired; that offer completes the entry, not a pending event delivery.
     // It is answered here, where the chosen index is known, and settles through
