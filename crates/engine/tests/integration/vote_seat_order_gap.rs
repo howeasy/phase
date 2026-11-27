@@ -16,12 +16,13 @@
 use engine::game::coverage::{card_face_gaps, VOTE_BODY_SEAT_ORDER_GAP};
 use engine::parser::parse_oracle_text;
 use engine::types::card::CardFace;
-use engine::types::card_type::{CardType, CoreType};
+use engine::types::card_type::{CardType, CoreType, Supertype};
 
 struct Row {
     name: &'static str,
     oracle: &'static str,
     types: &'static [&'static str],
+    supertypes: &'static [&'static str],
     subtypes: &'static [&'static str],
     keywords: &'static [&'static str],
 }
@@ -48,7 +49,11 @@ fn parsed_face(row: &Row) -> CardFace {
     CardFace {
         name: row.name.to_string(),
         card_type: CardType {
-            supertypes: vec![],
+            supertypes: row
+                .supertypes
+                .iter()
+                .map(|t| t.parse::<Supertype>().expect("supertype"))
+                .collect(),
             core_types: row
                 .types
                 .iter()
@@ -75,6 +80,7 @@ const ROWS: &[Row] = &[
         name: "Bite of the Black Rose",
         oracle: "Will of the council — Starting with you, each player votes for sickness or psychosis. If sickness gets more votes, creatures your opponents control get -2/-2 until end of turn. If psychosis gets more votes or the vote is tied, each opponent discards two cards.",
         types: &["Sorcery"],
+        supertypes: &[],
         subtypes: &[],
         keywords: &["Will of the council"],
     },
@@ -82,6 +88,7 @@ const ROWS: &[Row] = &[
         name: "Magister of Worth",
         oracle: "Flying\nWill of the council — When this creature enters, starting with you, each player votes for grace or condemnation. If grace gets more votes, each player returns each creature card from their graveyard to the battlefield. If condemnation gets more votes or the vote is tied, destroy all creatures other than this creature.",
         types: &["Creature"],
+        supertypes: &[],
         subtypes: &["Angel"],
         keywords: &["Flying", "Will of the council"],
     },
@@ -89,6 +96,7 @@ const ROWS: &[Row] = &[
         name: "Path of the Animist",
         oracle: "Search your library for up to two basic land cards, put them onto the battlefield tapped, then shuffle.\nWill of the Planeswalkers — Starting with you, each player votes for planeswalk or chaos. If planeswalk gets more votes, planeswalk. If chaos gets more votes or the vote is tied, chaos ensues.",
         types: &["Sorcery"],
+        supertypes: &[],
         subtypes: &[],
         keywords: &["Will of the Planeswalkers"],
     },
@@ -96,6 +104,7 @@ const ROWS: &[Row] = &[
         name: "Path of the Enigma",
         oracle: "Target player draws four cards.\nWill of the Planeswalkers — Starting with you, each player votes for planeswalk or chaos. If planeswalk gets more votes, planeswalk. If chaos gets more votes or the vote is tied, chaos ensues.",
         types: &["Sorcery"],
+        supertypes: &[],
         subtypes: &[],
         keywords: &["Will of the Planeswalkers"],
     },
@@ -103,6 +112,7 @@ const ROWS: &[Row] = &[
         name: "Path of the Ghosthunter",
         oracle: "Create X 1/1 white Spirit creature tokens with flying.\nWill of the Planeswalkers — Starting with you, each player votes for planeswalk or chaos. If planeswalk gets more votes, planeswalk. If chaos gets more votes or the vote is tied, chaos ensues.",
         types: &["Sorcery"],
+        supertypes: &[],
         subtypes: &[],
         keywords: &["Will of the Planeswalkers"],
     },
@@ -110,6 +120,7 @@ const ROWS: &[Row] = &[
         name: "Path of the Pyromancer",
         oracle: "Discard all the cards in your hand. Add {R} for each card discarded this way, then draw that many cards plus one.\nWill of the Planeswalkers — Starting with you, each player votes for planeswalk or chaos. If planeswalk gets more votes, planeswalk. If chaos gets more votes or the vote is tied, chaos ensues.",
         types: &["Sorcery"],
+        supertypes: &[],
         subtypes: &[],
         keywords: &["Will of the Planeswalkers"],
     },
@@ -117,6 +128,7 @@ const ROWS: &[Row] = &[
         name: "Path of the Schemer",
         oracle: "Each player mills two cards. Then you put a creature card from a graveyard onto the battlefield under your control. It's an artifact in addition to its other types.\nWill of the Planeswalkers — Starting with you, each player votes for planeswalk or chaos. If planeswalk gets more votes, planeswalk. If chaos gets more votes or the vote is tied, chaos ensues.",
         types: &["Sorcery"],
+        supertypes: &[],
         subtypes: &[],
         keywords: &["Mill", "Will of the Planeswalkers"],
     },
@@ -124,6 +136,7 @@ const ROWS: &[Row] = &[
         name: "Plea for Power",
         oracle: "Will of the council — Starting with you, each player votes for time or knowledge. If time gets more votes, take an extra turn after this one. If knowledge gets more votes or the vote is tied, draw three cards.",
         types: &["Sorcery"],
+        supertypes: &[],
         subtypes: &[],
         keywords: &["Will of the council"],
     },
@@ -131,6 +144,7 @@ const ROWS: &[Row] = &[
         name: "Sail into the West",
         oracle: "Will of the council — Starting with you, each player votes for return or embark. If return gets more votes, each player returns up to two cards from their graveyard to their hand, then you exile Sail into the West. If embark gets more votes or the vote is tied, each player may discard their hand and draw seven cards.",
         types: &["Instant"],
+        supertypes: &[],
         subtypes: &[],
         keywords: &["Will of the council"],
     },
@@ -138,6 +152,7 @@ const ROWS: &[Row] = &[
         name: "Tyrant's Choice",
         oracle: "Will of the council — Starting with you, each player votes for death or torture. If death gets more votes, each opponent sacrifices a creature of their choice. If torture gets more votes or the vote is tied, each opponent loses 4 life.",
         types: &["Sorcery"],
+        supertypes: &[],
         subtypes: &[],
         keywords: &["Will of the council"],
     },
@@ -145,6 +160,7 @@ const ROWS: &[Row] = &[
         name: "Capital Punishment",
         oracle: "Council's dilemma — Starting with you, each player votes for death or taxes. Each opponent sacrifices a creature of their choice for each death vote and discards a card for each taxes vote.",
         types: &["Sorcery"],
+        supertypes: &[],
         subtypes: &[],
         keywords: &["Council's dilemma"],
     },
@@ -152,6 +168,7 @@ const ROWS: &[Row] = &[
         name: "Coercive Portal",
         oracle: "Will of the council — At the beginning of your upkeep, starting with you, each player votes for carnage or homage. If carnage gets more votes, sacrifice this artifact and destroy all nonland permanents. If homage gets more votes or the vote is tied, draw a card.",
         types: &["Artifact"],
+        supertypes: &[],
         subtypes: &[],
         keywords: &["Will of the council"],
     },
@@ -159,6 +176,7 @@ const ROWS: &[Row] = &[
         name: "Council Guardian",
         oracle: "Will of the council — When this creature enters, starting with you, each player votes for blue, black, red, or green. This creature gains protection from each color with the most votes or tied for most votes.",
         types: &["Creature"],
+        supertypes: &[],
         subtypes: &["Giant", "Soldier"],
         keywords: &["Will of the council"],
     },
@@ -166,6 +184,7 @@ const ROWS: &[Row] = &[
         name: "Council's Judgment",
         oracle: "Will of the council — Starting with you, each player votes for a nonland permanent you don't control. Exile each permanent with the most votes or tied for most votes.",
         types: &["Sorcery"],
+        supertypes: &[],
         subtypes: &[],
         keywords: &["Will of the council"],
     },
@@ -173,6 +192,7 @@ const ROWS: &[Row] = &[
         name: "Emissary Green",
         oracle: "Whenever Emissary Green attacks, starting with you, each player votes for profit or security. You create a number of Treasure tokens equal to twice the number of profit votes. Put a number of +1/+1 counters on each creature you control equal to the number of security votes.",
         types: &["Creature"],
+        supertypes: &["Legendary"],
         subtypes: &["Human", "Advisor"],
         keywords: &["Treasure"],
     },
@@ -180,6 +200,7 @@ const ROWS: &[Row] = &[
         name: "Orchard Elemental",
         oracle: "Council's dilemma — When this creature enters, starting with you, each player votes for sprout or harvest. Put two +1/+1 counters on this creature for each sprout vote. You gain 3 life for each harvest vote.",
         types: &["Creature"],
+        supertypes: &[],
         subtypes: &["Elemental"],
         keywords: &["Council's dilemma"],
     },
@@ -187,6 +208,7 @@ const ROWS: &[Row] = &[
         name: "Truth or Consequences",
         oracle: "Secret council — Each player secretly votes for truth or consequences, then those votes are revealed. You draw cards equal to the number of truth votes. Then choose an opponent at random. Truth or Consequences deals 3 damage to that player for each consequences vote.",
         types: &["Sorcery"],
+        supertypes: &[],
         subtypes: &[],
         keywords: &["Secret council"],
     },
@@ -237,6 +259,7 @@ fn a_per_vote_friend_or_foe_body_is_not_in_the_gap() {
         name: "Virtus's Maneuver",
         oracle: "For each player, choose friend or foe. Each friend returns a creature card from their graveyard to their hand. Each foe sacrifices a creature of their choice.",
         types: &["Sorcery"],
+        supertypes: &[],
         subtypes: &[],
         keywords: &[],
     };

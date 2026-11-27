@@ -132,17 +132,28 @@ fn offered_cards(runner: &GameRunner, chooser: PlayerId) -> Vec<ObjectId> {
 }
 
 /// An illegal selection (a card the prompt did not offer) must be rejected and leave the prompt
-/// exactly as it was; a legal answer is not accepted on the strength of this probe.
-fn assert_rejects_unoffered(runner: &mut GameRunner, chooser: PlayerId, unoffered: ObjectId) {
+/// exactly as it was; a legal answer is not accepted on the strength of this probe. The probe has
+/// the prompt's own cardinality (`count`): the unoffered card plus offered cards, so the rejection
+/// is decided by the eligibility check and not by the count check that precedes it.
+fn assert_rejects_unoffered(
+    runner: &mut GameRunner,
+    chooser: PlayerId,
+    unoffered: ObjectId,
+    count: usize,
+) {
     let before = runner.state().waiting_for.clone();
     let offered = offered_cards(runner, chooser);
     assert!(
         !offered.contains(&unoffered),
         "reach: {unoffered:?} must really be outside the offered set {offered:?}"
     );
-    let rejected = runner.act(GameAction::SelectCards {
-        cards: vec![unoffered],
-    });
+    assert!(
+        offered.len() >= count,
+        "reach: {count} offered cards exist to fill the rest of the probe"
+    );
+    let mut probe = vec![unoffered];
+    probe.extend(offered.iter().take(count - 1).copied());
+    let rejected = runner.act(GameAction::SelectCards { cards: probe });
     assert!(
         rejected.is_err(),
         "selecting the unoffered {unoffered:?} must be rejected, got {rejected:?}"
@@ -449,9 +460,9 @@ fn answer_discards(b: &mut Bite) -> Vec<(PlayerId, Vec<ObjectId>, Vec<ObjectId>)
         let offered = offered_cards(&b.runner, player);
         // An illegal answer: a card in the caster's hand, then a creature on the table.
         let caster_card = b.hands[b.caster.0 as usize][0];
-        assert_rejects_unoffered(&mut b.runner, player, caster_card);
+        assert_rejects_unoffered(&mut b.runner, player, caster_card, count);
         let creature = b.creatures[0].id;
-        assert_rejects_unoffered(&mut b.runner, player, creature);
+        assert_rejects_unoffered(&mut b.runner, player, creature, count);
         let picked: Vec<ObjectId> = offered.iter().rev().take(count).copied().collect();
         assert_ne!(
             sorted(picked.clone()),
@@ -757,15 +768,15 @@ fn tyrants_choice_death_makes_each_opponent_sacrifice_a_creature_they_control() 
         );
         // Illegal answers: the caster's creature, the other opponent's creature, and the creature
         // this opponent owns but the caster controls.
-        assert_rejects_unoffered(&mut t.runner, seat, t.caster_own);
-        assert_rejects_unoffered(&mut t.runner, seat, t.stolen_by_caster);
+        assert_rejects_unoffered(&mut t.runner, seat, t.caster_own, 1);
+        assert_rejects_unoffered(&mut t.runner, seat, t.stolen_by_caster, 1);
         let bystander = t
             .opponents
             .iter()
             .find(|(other, _)| *other != seat)
             .map(|(_, ids)| ids[0])
             .unwrap();
-        assert_rejects_unoffered(&mut t.runner, seat, bystander);
+        assert_rejects_unoffered(&mut t.runner, seat, bystander, 1);
         // The choice, not the offer order, decides: P1 sacrifices the stolen creature, P2 the
         // creature that is not first in its list.
         let pick = if seat == P1 {
