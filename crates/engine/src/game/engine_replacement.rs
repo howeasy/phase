@@ -17050,6 +17050,17 @@ mod acquired_copy_replacement_tests {
     #[test]
     fn a_may_cost_copy_replacement_is_unmodeled_and_reported() {
         let (mut state, entrant, copied) = board("The Mimeoplasm");
+        // CR 118.3: the cost is payable only with two creature cards in graveyards; an
+        // unpayable one is declined without a prompt and is not unmodeled.
+        let face = crate::test_support::shared_card_db()
+            .get_face_by_name("Isamaru, Hound of Konda")
+            .expect("Isamaru must be in the integration fixture");
+        for _ in 0..2 {
+            let id = create_object_from_card_face(&mut state, face, PlayerId(1));
+            remove_from_zone(&mut state, id, Zone::Library, PlayerId(1));
+            add_to_zone(&mut state, id, Zone::Graveyard, PlayerId(1));
+            state.objects.get_mut(&id).expect("just created").zone = Zone::Graveyard;
+        }
         assert!(matches!(
             acquired_enter_as_copy_replacement(&state, entrant, copied, &HashSet::new()),
             Some(AcquiredCopyReplacement::Unmodeled)
