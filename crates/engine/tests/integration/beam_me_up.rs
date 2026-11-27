@@ -3537,6 +3537,18 @@ struct InsetBoard {
 }
 
 fn inset_board(name: &str, origin: Zone, supports: &[&str], with_return: bool) -> InsetBoard {
+    inset_board_vs(name, origin, supports, with_return, "Counterspell", 2)
+}
+
+/// `inset_board` with the opponent's held response card (and its blue mana) chosen.
+fn inset_board_vs(
+    name: &str,
+    origin: Zone,
+    supports: &[&str],
+    with_return: bool,
+    response: &str,
+    response_mana: usize,
+) -> InsetBoard {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
     let db = shared_card_db().expect("the integration card database");
@@ -3547,7 +3559,7 @@ fn inset_board(name: &str, origin: Zone, supports: &[&str], with_return: bool) -
     let card = sc.add_real_card(P0, name, origin, db);
     let returned = with_return.then(|| sc.add_creature(P0, "Grizzly Bears", 2, 2).id());
     let target = sc.add_creature(P1, "Omen target", 1, 6).id();
-    let counterspell = sc.add_real_card(P1, "Counterspell", Zone::Hand, db);
+    let counterspell = sc.add_real_card(P1, response, Zone::Hand, db);
     for name in ["Library A", "Library B", "Library C", "Library D"] {
         sc.add_card_to_library_top(P0, name);
     }
@@ -3559,7 +3571,7 @@ fn inset_board(name: &str, origin: Zone, supports: &[&str], with_return: bool) -
         mana(ManaType::Red, 2)
     };
     sc.with_mana_pool(P0, pool);
-    sc.with_mana_pool(P1, mana(ManaType::Blue, 2));
+    sc.with_mana_pool(P1, mana(ManaType::Blue, response_mana));
     InsetBoard {
         runner: sc.build(),
         card,
@@ -3804,6 +3816,39 @@ fn countered_scotty_stomp_reverts_to_giant_without_adventure_permission() {
     assert_eq!(board.runner.life(P1), life, "Stomp was countered");
     assert_permanent_face(&board.runner, board.card, GIANT, Zone::Exile);
     assert!(!has_adventure_permission(&board.runner, board.card));
+}
+
+// CR 715.4 + CR 720.4: a beam-cast inset spell removed from the stack by an
+// effect other than its own resolution (Commit puts it into the library,
+// Unsubstantiate returns it to hand) is exiled by the paid beam rule showing
+// its normal face, with no Adventure permission.
+#[test]
+fn external_stack_exits_of_a_scotty_cast_inset_spell_exile_the_normal_face() {
+    for (response, mana_paid, target_face) in [
+        ("Commit", 4, InsetSpellFace::Adventure),
+        ("Unsubstantiate", 2, InsetSpellFace::Adventure),
+        ("Commit", 4, InsetSpellFace::Omen),
+    ] {
+        let name = match target_face {
+            InsetSpellFace::Adventure => GIANT,
+            InsetSpellFace::Omen => TWINMAW,
+        };
+        let mut board = inset_board_vs(name, Zone::Graveyard, &[SCOTTY], true, response, mana_paid);
+        cast_beam_inset(&mut board, target_face);
+        board.runner.act(GameAction::PassPriority).unwrap();
+        cast_with(
+            &mut board.runner,
+            board.counterspell,
+            CastIntent::default_choices().targeting(&[TargetRef::Object(board.card)]),
+        );
+        pass_until_prompt(&mut board.runner);
+        assert_settled(&board.runner);
+        assert_permanent_face(&board.runner, board.card, name, Zone::Exile);
+        assert!(
+            !has_adventure_permission(&board.runner, board.card),
+            "{response}: only the resolution rule grants the permission"
+        );
+    }
 }
 
 // S1b: CR 720.3d + CR 701.24c: applying the Omen replacement owes one

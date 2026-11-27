@@ -522,6 +522,24 @@ pub(super) fn stamped_inset_spell_face(
         .filter(|obj| obj.zone == Zone::Stack)?;
     obj.stack_exit_rules.iter().find_map(|rule| match rule {
         StackExitRule::InsetSpellResolution(face) => Some(*face),
+        StackExitRule::ExileInsteadOfAnywhereElse | StackExitRule::InsetFaceOnStack(_) => None,
+    })
+}
+
+/// CR 715.4 / CR 720.4: the inset face a spell on the stack shows, whichever
+/// way it leaves: its own resolution (with the replacement) or any other exit.
+pub(super) fn inset_face_to_restore_on_stack_exit(
+    state: &GameState,
+    object_id: ObjectId,
+) -> Option<InsetSpellFace> {
+    let obj = state
+        .objects
+        .get(&object_id)
+        .filter(|obj| obj.zone == Zone::Stack)?;
+    obj.stack_exit_rules.iter().find_map(|rule| match rule {
+        StackExitRule::InsetSpellResolution(face) | StackExitRule::InsetFaceOnStack(face) => {
+            Some(*face)
+        }
         StackExitRule::ExileInsteadOfAnywhereElse => None,
     })
 }

@@ -1242,7 +1242,7 @@ pub(super) fn inset_spell_exit_snapshot(
     object_id: ObjectId,
     applied: &HashSet<AppliedReplacementKey>,
 ) -> Option<InsetSpellExit> {
-    let face = super::replacement::stamped_inset_spell_face(state, object_id)?;
+    let face = super::replacement::inset_face_to_restore_on_stack_exit(state, object_id)?;
     let key =
         AppliedReplacementKey::object(object_id, super::replacement::INSET_SPELL_RESOLUTION_INDEX);
     let outcome = if applied.contains(&key) {
@@ -1379,7 +1379,7 @@ fn deliver_resolved_spell_off_stack(
     result
 }
 
-/// CR 400.7 + CR 712.11a + CR 715.3d + CR 720.3d: the bookkeeping a spell's
+/// CR 400.7 + CR 715.4 + CR 720.4 + CR 715.3d + CR 720.3d: the bookkeeping a spell's
 /// stack exit owes by how it was cast: a face-swapped spell reverts to its
 /// front face unless it resolved onto the battlefield, an Adventure exiled
 /// this way may be cast as its creature, and an Omen's owner shuffles.
@@ -1389,7 +1389,8 @@ fn finish_spell_stack_exit(
     casting_variant: CastingVariant,
     events: &mut Vec<GameEvent>,
 ) {
-    // CR 400.7 + CR 712.11a: face-swapped stack spells revert to front
+    // CR 400.7 + CR 712.11a (transformed or converted casts) + CR 715.4 /
+    // CR 720.4 (Adventure and Omen): face-swapped stack spells revert to front
     // face when leaving the stack unless they resolved as that face onto
     // the battlefield.
     if let Some(face) = casting_variant.beam_inset_face() {

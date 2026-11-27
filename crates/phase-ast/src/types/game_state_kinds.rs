@@ -108,6 +108,11 @@ pub enum StackExitRule {
     /// CR 715.3d / CR 720.3d: The inset face replaces the resolving spell's
     /// default move to its owner's graveyard.
     InsetSpellResolution(InsetSpellFace),
+    /// CR 715.4 / CR 720.4: A spell cast as its Adventure or Omen face has
+    /// only its normal characteristics in every zone but the stack, so any
+    /// exit (not just its own resolution) must show the card's normal face.
+    /// Carries no replacement; it only names the face to restore.
+    InsetFaceOnStack(InsetSpellFace),
 }
 
 /// The alternative spell characteristics of an Adventure or Omen card.
@@ -748,7 +753,8 @@ impl CastingVariant {
         matches!(self.stack_to_graveyard_replacement(), Some(Zone::Exile))
     }
 
-    /// CR 400.7 + CR 712.11a: these variants put a non-front face on the
+    /// CR 400.7 + CR 712.11a (transformed or converted) + CR 715.4 / CR 720.4
+    /// (Adventure, Omen): these variants put a non-front face on the
     /// stack. If the spell leaves the stack without becoming that face on the
     /// battlefield, restore the object's normal front-face characteristics.
     pub fn restores_front_face_after_stack_exit(self) -> bool {

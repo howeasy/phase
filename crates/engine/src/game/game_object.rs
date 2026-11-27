@@ -100,6 +100,12 @@ impl GameObject {
             self.stack_exit_rules
                 .push(StackExitRule::ExileInsteadOfAnywhereElse);
         }
+        // CR 715.4 / CR 720.4: remember the inset face so every stack exit restores
+        // the card's normal characteristics.
+        if let Some(face) = variant.beam_inset_face() {
+            self.stack_exit_rules
+                .push(StackExitRule::InsetFaceOnStack(face));
+        }
     }
 
     /// Capture this object's live display routing as a [`DisplayIdentity`].
