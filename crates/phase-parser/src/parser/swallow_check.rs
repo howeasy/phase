@@ -20241,7 +20241,14 @@ mod name_flip_vote_exemption_tests {
 
     #[test]
     fn votes_with_scoped_slot_bodies_are_carried_by_the_vote() {
-        for card in [BITE_OF_THE_BLACK_ROSE, TYRANTS_CHOICE, MAGISTER_OF_WORTH] {
+        // Sail into the West is carried here too; the engine's `VoteBodySeatOrder` coverage
+        // gap, not this detector, keeps it unsupported.
+        for card in [
+            BITE_OF_THE_BLACK_ROSE,
+            TYRANTS_CHOICE,
+            MAGISTER_OF_WORTH,
+            SAIL_INTO_THE_WEST,
+        ] {
             let parsed = parse(&card);
             assert!(audit_ran(&parsed), "{}", card.name);
             assert!(

@@ -6,7 +6,7 @@
 //! `GameRunner::cast` with its printed cost paid by tapping real Swamps (the test asserts the lands
 //! are tapped and nothing is left in the pool), every ballot goes through `GameAction::ChooseOption`
 //! in turn order from the caster (CR 701.38a), and every decision the printed text hands a player
-//! (discard two, sacrifice a creature, put a creature card from a graveyard onto the battlefield) is
+//! (discard two, sacrifice a creature) is
 //! answered with a deliberately non-default selection and probed once with an illegal one.
 //! Battlefield fillers are printed vanilla creatures with their printed subtype and power/toughness;
 //! the hand fillers are textless basic lands. Ownership is staged with `CardBuilder::controlled_by`.
