@@ -105,6 +105,25 @@ pub enum StackExitRule {
     /// CR 614.1a + CR 702.34a: A paid casting route can exile the card
     /// instead of putting it anywhere else when the spell leaves the stack.
     ExileInsteadOfAnywhereElse,
+    /// CR 715.3d / CR 720.3d: The inset face replaces the resolving spell's
+    /// default move to its owner's graveyard.
+    InsetSpellResolution(InsetSpellFace),
+}
+
+/// The alternative spell characteristics of an Adventure or Omen card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InsetSpellFace {
+    Adventure,
+    Omen,
+}
+
+impl InsetSpellFace {
+    pub fn casting_variant(self) -> CastingVariant {
+        match self {
+            Self::Adventure => CastingVariant::Adventure,
+            Self::Omen => CastingVariant::Omen,
+        }
+    }
 }
 
 /// How a spell was cast — determines zone routing and post-resolution behavior.
@@ -399,6 +418,8 @@ pub enum CastingVariant {
     BeamMeUp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         granted_by: Option<ObjectIncarnationRef>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        inset: Option<InsetSpellFace>,
     },
     /// CR 702.102a-d: Both halves of a split card cast from hand as a fused
     /// split spell. The mana cost is the combined cost of both halves
@@ -433,6 +454,66 @@ pub enum CastingVariant {
 impl CastingVariant {
     pub fn is_normal(&self) -> bool {
         *self == CastingVariant::Normal
+    }
+
+    pub fn with_granted_by(self, granted_by: Option<ObjectIncarnationRef>) -> Self {
+        match self {
+            Self::BeamMeUp { inset, .. } => Self::BeamMeUp { granted_by, inset },
+            other => other,
+        }
+    }
+
+    pub fn beam_inset_face(self) -> Option<InsetSpellFace> {
+        match self {
+            Self::BeamMeUp { inset, .. } => inset,
+            _ => None,
+        }
+    }
+
+    pub fn inset_spell_face(self) -> Option<InsetSpellFace> {
+        match self {
+            Self::Adventure => Some(InsetSpellFace::Adventure),
+            Self::Omen => Some(InsetSpellFace::Omen),
+            Self::BeamMeUp { inset, .. } => inset,
+            Self::Normal
+            | Self::Warp
+            | Self::Escape
+            | Self::Retrace
+            | Self::Harmonize
+            | Self::Mayhem
+            | Self::Flashback
+            | Self::Aftermath
+            | Self::Disturb
+            | Self::GraveyardPermission { .. }
+            | Self::HandPermission { .. }
+            | Self::ExilePermission { .. }
+            | Self::Sneak { .. }
+            | Self::WebSlinging { .. }
+            | Self::Miracle
+            | Self::Madness
+            | Self::Evoke
+            | Self::Emerge
+            | Self::Dash
+            | Self::Blitz
+            | Self::Spectacle
+            | Self::Suspend
+            | Self::Plot
+            | Self::Foretell
+            | Self::Overload
+            | Self::Bestow
+            | Self::Awaken
+            | Self::Cleave
+            | Self::MoreThanMeetsTheEye
+            | Self::Impending
+            | Self::Prototype
+            | Self::Mutate
+            | Self::Freerunning
+            | Self::Prowl
+            | Self::JumpStart
+            | Self::Fuse
+            | Self::Surge
+            | Self::FaceDown => None,
+        }
     }
 
     /// CR 118.9b: the keyword that names this casting method, matched against
@@ -677,6 +758,7 @@ impl CastingVariant {
                 | CastingVariant::Omen
                 | CastingVariant::MoreThanMeetsTheEye
                 | CastingVariant::Disturb
+                | CastingVariant::BeamMeUp { inset: Some(_), .. }
         )
     }
 }

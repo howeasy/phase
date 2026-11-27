@@ -473,7 +473,7 @@ pub fn beam_me_up_instances(state: &GameState, object_id: ObjectId) -> Vec<BeamM
 /// player choosing among costs announces another option's granter instead
 /// (`beam_me_up_cast_options`). `None` for a
 /// printed beam me up (or none at all). Latched on
-/// `CastingVariant::BeamMeUp { granted_by }` at announcement. The engine keeps
+/// `CastingVariant::BeamMeUp { granted_by, .. }` at announcement. The engine keeps
 /// the card in its graveyard until the cast finalizes, but the granter can
 /// leave mid-cast (a mana ability that sacrifices it), and the latched
 /// incarnation then binds nothing (CR 400.7). The return choice may move the

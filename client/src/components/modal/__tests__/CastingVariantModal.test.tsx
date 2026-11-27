@@ -114,6 +114,35 @@ describe("CastingVariantModal", () => {
     expect(screen.queryByRole("heading", { name: "Choose Cast" })).not.toBeInTheDocument();
   });
 
+  it("renders and dispatches a beam-me-up choice carrying an Adventure face", () => {
+    const stomp = gameObjectFactory.sorcery().inGraveyard().withId(53).named("Stomp").build();
+    const waitingFor: WaitingFor = {
+      type: "CastingVariantChoice",
+      data: {
+        player: 0,
+        object_id: stomp.id,
+        card_id: stomp.card_id,
+        options: [
+          {
+            variant: { type: "BeamMeUp", data: { inset: "Adventure" } },
+            face: "Current",
+            mana_cost: { type: "Cost", shards: ["Red"], generic: 1 },
+          },
+        ],
+      },
+    };
+    const action: GameAction = { type: "ChooseCastingVariant", data: { index: 0 } };
+    const { dispatch } = setGameStoreForTest({
+      gameState: gameStateFactory.withPlayers(0, 1).withObjects(stomp).waitingFor(waitingFor).build(),
+      legalActions: [action],
+    });
+
+    render(<CastingVariantModal />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Cast with Beam Me Up/ }));
+    expect(dispatch).toHaveBeenCalledWith(action);
+  });
+
   // CR 601.2f-h: a menu option that pays an alternative cost with a non-mana
   // part (Tenacious Underdog's Blitz: "{2}{B}{B}, Pay 2 life") shows that part,
   // exactly as the engine provides it; an option without one shows none.

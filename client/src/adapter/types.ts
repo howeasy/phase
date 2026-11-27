@@ -1369,7 +1369,10 @@ export type CastingVariant =
   | { type: "Mayhem" }
   | { type: "Flashback" }
   | { type: "Aftermath" }
-  | { type: "BeamMeUp"; data?: { granted_by?: ObjectIncarnationRef | null } }
+  | {
+      type: "BeamMeUp";
+      data?: { granted_by?: ObjectIncarnationRef | null; inset?: "Adventure" | "Omen" };
+    }
   | {
       type: "GraveyardPermission";
       data: {

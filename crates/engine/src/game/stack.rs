@@ -12,11 +12,13 @@ use crate::types::events::GameEvent;
 use crate::types::game_state::{
     AutoMayChoice, CastOfferKind, CastingVariant, CyclingOccurrence, DepartedStackSpell, ExileLink,
     ExileLinkKind, GameState, MayTriggerAutoChoiceKey, OwedSpellFinalPart,
-    PendingCounterPostAction, PendingSpellResolution, StackEntry, StackEntryKind,
+    PendingCounterPostAction, PendingSpellResolution, StackEntry, StackEntryKind, StackExitRule,
     StackPaidSnapshot, TriggerSourceContext, WaitingFor,
 };
+use crate::types::game_state_kinds::InsetSpellFace;
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef, TriggerFiring};
 use crate::types::player::PlayerId;
+use crate::types::proposed_event::AppliedReplacementKey;
 use crate::types::resolution::ResolutionFrame;
 use crate::types::resolved_commands::{
     ResolvedStackEntryFinalizeCommand, ResolvedStackEntryFinalizeReplayInvariantError,
@@ -26,7 +28,7 @@ use crate::types::resolved_commands::{
     ResolvedUncommittedTriggerRemovalReplayInvariantError,
 };
 use crate::types::zones::Zone;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use super::ability_utils::{
     build_target_slots, clear_illegal_local_target_slots, flatten_specified_targets_in_chain,
@@ -1172,40 +1174,108 @@ pub(crate) fn effective_stack_ability<'a>(
 /// CR 608.2b + CR 608.2h: countered or fizzled spells restore their normal
 /// face before zone delivery. Preserve their stack face first, before the
 /// replacement pipeline can park the move. Successful resolutions capture
-/// at exit, then restore the face in `finish_spell_stack_exit`.
+/// at exit, then restore the face in the delivery hook or final part.
 pub(super) fn restore_alternative_spell_face_before_zone_delivery(
     state: &mut GameState,
     object_id: ObjectId,
     casting_variant: CastingVariant,
 ) {
     super::zones::capture_exit_lki(state, object_id, Vec::new());
-    restore_alternative_spell_normal_face(state, object_id, casting_variant);
+    if let Some(face) = casting_variant.beam_inset_face() {
+        restore_inset_face_if_showing(state, object_id, face);
+    } else {
+        restore_alternative_spell_normal_face(state, object_id, casting_variant);
+    }
 }
 
 pub(crate) fn restore_alternative_spell_normal_face(
     state: &mut GameState,
     object_id: ObjectId,
-    casting_variant: crate::types::game_state::CastingVariant,
+    casting_variant: CastingVariant,
 ) {
     if let Some(obj) = state.objects.get_mut(&object_id) {
         // #7565: the shared swap preserves the stored slot's layout_kind.
         super::printed_cards::swap_object_faces(obj);
-        // CR 715.2a + CR 715.4 (#7714): restoring the creature face after an
+        // CR 715.4 / CR 720.4 (#7714): restoring the normal face after an
         // Adventure/Omen spell leaves the stack must retain the card's
         // alternative-characteristics identity for later casts from exile —
         // the cast's variant is authoritative over whatever the stored slot
         // carried. Other variants keep the swap-preserved marker: forcing
         // `None` here would erase a split/MDFC marker again (#7565).
         if let Some(back) = obj.back_face.as_mut() {
-            match casting_variant {
-                crate::types::game_state::CastingVariant::Adventure => {
-                    back.layout_kind = Some(crate::types::card::LayoutKind::Adventure);
-                }
-                crate::types::game_state::CastingVariant::Omen => {
-                    back.layout_kind = Some(crate::types::card::LayoutKind::Omen);
-                }
-                _ => {}
+            if let Some(face) = casting_variant.inset_spell_face() {
+                back.layout_kind = Some(match face {
+                    InsetSpellFace::Adventure => crate::types::card::LayoutKind::Adventure,
+                    InsetSpellFace::Omen => crate::types::card::LayoutKind::Omen,
+                });
             }
+        }
+    }
+}
+
+/// CR 715.4 / CR 720.4: Outside the stack the card has its normal
+/// characteristics. Since swapping toggles the faces, only restore once.
+pub(super) fn restore_inset_face_if_showing(
+    state: &mut GameState,
+    object_id: ObjectId,
+    face: InsetSpellFace,
+) {
+    if state.objects.get(&object_id).is_some_and(|obj| {
+        obj.zone != Zone::Battlefield && super::casting::current_inset_spell_face(obj) == Some(face)
+    }) {
+        restore_alternative_spell_normal_face(state, object_id, face.casting_variant());
+    }
+}
+
+pub(super) struct InsetSpellExit {
+    face: InsetSpellFace,
+    outcome: InsetRuleOutcome,
+}
+
+enum InsetRuleOutcome {
+    Applied,
+    Bypassed,
+}
+
+pub(super) fn inset_spell_exit_snapshot(
+    state: &GameState,
+    object_id: ObjectId,
+    applied: &HashSet<AppliedReplacementKey>,
+) -> Option<InsetSpellExit> {
+    let face = super::replacement::stamped_inset_spell_face(state, object_id)?;
+    let key =
+        AppliedReplacementKey::object(object_id, super::replacement::INSET_SPELL_RESOLUTION_INDEX);
+    let outcome = if applied.contains(&key) {
+        InsetRuleOutcome::Applied
+    } else {
+        InsetRuleOutcome::Bypassed
+    };
+    Some(InsetSpellExit { face, outcome })
+}
+
+/// CR 715.3d / CR 720.3d: Only the chosen inset rule grants permission or
+/// owes a shuffle. The normal characteristics return even if it was bypassed.
+pub(super) fn settle_inset_spell_exit(
+    state: &mut GameState,
+    object_id: ObjectId,
+    exit: InsetSpellExit,
+    events: &mut Vec<GameEvent>,
+) {
+    restore_inset_face_if_showing(state, object_id, exit.face);
+    if let (InsetRuleOutcome::Applied, Some(obj)) =
+        (exit.outcome, state.objects.get_mut(&object_id))
+    {
+        match exit.face {
+            InsetSpellFace::Adventure if obj.zone == Zone::Exile => obj
+                .casting_permissions
+                .push(crate::types::ability::CastingPermission::AdventureCreature),
+            // CR 701.24c: Shuffle even if the card was redirected out of the
+            // library move. If it did reach the library, delivery shuffled it.
+            InsetSpellFace::Omen if obj.zone != Zone::Library => {
+                let owner = obj.owner;
+                effects::change_zone::shuffle_library(state, owner, events);
+            }
+            InsetSpellFace::Adventure | InsetSpellFace::Omen => {}
         }
     }
 }
@@ -1222,8 +1292,19 @@ fn deliver_resolved_spell_off_stack(
     spell_id: ObjectId,
     spell_controller: PlayerId,
     dest: Zone,
+    casting_variant: CastingVariant,
     events: &mut Vec<GameEvent>,
 ) -> ZoneMoveResult {
+    // CR 608.2n + CR 715.3d / CR 720.3d: Only the resolving spell's default
+    // graveyard move can carry the inset replacement.
+    if let (Zone::Graveyard, Some(face), Some(obj)) = (
+        dest,
+        casting_variant.beam_inset_face(),
+        state.objects.get_mut(&spell_id),
+    ) {
+        obj.stack_exit_rules
+            .push(StackExitRule::InsetSpellResolution(face));
+    }
     let stack_exile_link_source = stack_exile_linked_source(state, spell_id);
     // CR 603.7a + CR 702.170c: snapshot the exile-instead
     // consequence rider BEFORE the move — every zone exit clears the
@@ -1311,7 +1392,11 @@ fn finish_spell_stack_exit(
     // CR 400.7 + CR 712.11a: face-swapped stack spells revert to front
     // face when leaving the stack unless they resolved as that face onto
     // the battlefield.
-    if casting_variant.restores_front_face_after_stack_exit()
+    if let Some(face) = casting_variant.beam_inset_face() {
+        // Delivery may have restored it already. A spell that moved itself
+        // while resolving still owes this restore, but no inset consequence.
+        restore_inset_face_if_showing(state, spell_id, face);
+    } else if casting_variant.restores_front_face_after_stack_exit()
         && !spell_in_zone(state, spell_id, Zone::Battlefield)
     {
         restore_alternative_spell_normal_face(state, spell_id, casting_variant);
@@ -2186,6 +2271,10 @@ fn resolved_spell_destination(
         // instead of putting it anywhere else any time it would leave the stack.
         // Flashback only appears on instants/sorceries — unconditional exile is correct.
         Zone::Exile
+    } else if casting_variant.beam_inset_face().is_some() {
+        // CR 608.2n + CR 616.1e: Propose the default move so that both the
+        // inset replacement and the beam exile rule can compete.
+        Zone::Graveyard
     } else if (casting_variant.replaces_stack_to_graveyard_with_exile()
         || stack_exile_linked_source(state, entry_id).is_some())
         && !is_permanent_spell(state, entry_id)
@@ -2391,14 +2480,21 @@ pub(super) fn finish_deferred_spell_resolution(
         resolved_spell_destination(state, entry.id, ability.as_ref(), casting_variant, arming);
     // `spell_awaiting_final_part` admits only a spell still on the stack, so
     // the inline path's stack-residency guard holds here by construction.
-    match deliver_resolved_spell_off_stack(state, entry.id, entry.controller, dest, events) {
+    match deliver_resolved_spell_off_stack(
+        state,
+        entry.id,
+        entry.controller,
+        dest,
+        casting_variant,
+        events,
+    ) {
         ZoneMoveResult::Done => {
             finish_spell_stack_exit(state, entry.id, casting_variant, events);
             events.push(resolved);
             DeferredFinalPart::Completed
         }
-        // CR 616.1: a replacement-ordering choice parked the move; the
-        // replacement-choice resume path delivers it.
+        // CR 616.1: The replacement-choice resume path delivers the parked
+        // move and settles any inset rule that it carried.
         ZoneMoveResult::NeedsChoice(_) | ZoneMoveResult::NeedsAuraAttachmentChoice => {
             events.push(resolved);
             clear_deferred_final_part(state);
@@ -3614,18 +3710,14 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
                     entry.id,
                     entry.controller,
                     dest,
+                    casting_variant,
                     events,
                 ) {
                     ZoneMoveResult::Done => {}
                     ZoneMoveResult::NeedsChoice(_) | ZoneMoveResult::NeedsAuraAttachmentChoice => {
-                        // NOTE: the `exile_rider` snapshot is intentionally
-                        // dropped on this bail — a parked move here can only be
-                        // a Graveyard-destination replacement-ordering prompt
-                        // (RIP/Leyline redirects match Graveyard destinations
-                        // only), so no stack→Exile move that could apply the
-                        // consequence rider can currently park. If a stack→Exile
-                        // replacement choice is ever added, the rider must be
-                        // carried through the pending-resolution resume path.
+                        // Resumed delivery settles the inset face and its
+                        // chosen consequence. The local Rod/Feather rider
+                        // snapshot is not carried across a parked stack exit.
                         events.push(GameEvent::StackResolved {
                             object_id: entry.id,
                         });
@@ -7383,6 +7475,11 @@ mod tests {
         );
         source.cast_occurrence = Some(occurrence);
         source.stamp_paid_stack_exit_rule(CastingVariant::Flashback);
+        source
+            .stack_exit_rules
+            .push(StackExitRule::InsetSpellResolution(
+                InsetSpellFace::Adventure,
+            ));
         let mut copy = source.clone();
         copy.id = copy_id;
         state.objects.insert(source_id, source);
@@ -7434,7 +7531,13 @@ mod tests {
 
         assert_eq!(state.objects[&source_id].cast_occurrence, Some(occurrence));
         assert_eq!(state.objects[&copy_id].cast_occurrence, None);
-        assert_eq!(state.objects[&source_id].stack_exit_rules.len(), 1);
+        assert_eq!(
+            state.objects[&source_id].stack_exit_rules,
+            [
+                StackExitRule::ExileInsteadOfAnywhereElse,
+                StackExitRule::InsetSpellResolution(InsetSpellFace::Adventure),
+            ]
+        );
         assert!(state.objects[&copy_id].stack_exit_rules.is_empty());
         assert!(graph_is_clear(
             state.stack.back().and_then(StackEntry::ability).unwrap()
@@ -7556,6 +7659,172 @@ mod tests {
                 actual_mana_spent: 0,
             },
         }
+    }
+
+    fn swapped_inset_on_stack(state: &mut GameState, face: InsetSpellFace) -> ObjectId {
+        let id = create_object(
+            state,
+            CardId(1),
+            PlayerId(0),
+            "Inset spell".into(),
+            Zone::Stack,
+        );
+        let obj = state.objects.get_mut(&id).unwrap();
+        obj.card_types.core_types.push(CoreType::Instant);
+        obj.card_types.subtypes.push(
+            match face {
+                InsetSpellFace::Adventure => "Adventure",
+                InsetSpellFace::Omen => "Omen",
+            }
+            .to_string(),
+        );
+        let mut back = back_face_data("Normal face", CoreType::Creature, None, None);
+        back.power = Some(2);
+        back.toughness = Some(2);
+        back.layout_kind = Some(crate::types::card::LayoutKind::Single);
+        obj.back_face = Some(back);
+        id
+    }
+
+    fn assert_normal_inset_face(state: &GameState, id: ObjectId, zone: Zone, permission: bool) {
+        let obj = &state.objects[&id];
+        assert_eq!(obj.zone, zone);
+        assert_eq!(obj.name, "Normal face");
+        assert!(obj.card_types.core_types.contains(&CoreType::Creature));
+        assert!(obj.stack_exit_rules.is_empty());
+        assert_eq!(
+            obj.casting_permissions
+                .contains(&CastingPermission::AdventureCreature),
+            permission,
+        );
+    }
+
+    #[test]
+    fn direct_inset_spell_delivery_settles_only_an_applied_rule() {
+        for face in [InsetSpellFace::Adventure, InsetSpellFace::Omen] {
+            for proposed in [Zone::Graveyard, Zone::Exile] {
+                let mut state = setup();
+                let spell = swapped_inset_on_stack(&mut state, face);
+                for card in 2..6 {
+                    create_object(
+                        &mut state,
+                        CardId(card),
+                        PlayerId(0),
+                        "Filler".into(),
+                        Zone::Library,
+                    );
+                }
+                let before = state.rng.get_word_pos();
+                let mut events = Vec::new();
+                let variant = CastingVariant::BeamMeUp {
+                    granted_by: None,
+                    inset: Some(face),
+                };
+                // No paid-exile stamp: the single inset redirect delivers
+                // synchronously. In the bypass case the event was redirected
+                // to Exile before the inset candidate could run.
+                let result = if proposed == Zone::Graveyard {
+                    deliver_resolved_spell_off_stack(
+                        &mut state,
+                        spell,
+                        PlayerId(0),
+                        proposed,
+                        variant,
+                        &mut events,
+                    )
+                } else {
+                    state
+                        .objects
+                        .get_mut(&spell)
+                        .unwrap()
+                        .stack_exit_rules
+                        .push(StackExitRule::InsetSpellResolution(face));
+                    zone_pipeline::move_object(
+                        &mut state,
+                        ZoneMoveRequest::spell_resolution_default(spell, proposed),
+                        &mut events,
+                    )
+                };
+                assert!(matches!(result, ZoneMoveResult::Done));
+                let applied = proposed == Zone::Graveyard;
+                let shuffled = applied && face == InsetSpellFace::Omen;
+                let zone = if shuffled { Zone::Library } else { Zone::Exile };
+                let permission = applied && face == InsetSpellFace::Adventure;
+                assert_normal_inset_face(&state, spell, zone, permission);
+                assert_eq!(state.rng.get_word_pos() != before, shuffled);
+                // The inline resolver runs its finalizer after direct
+                // delivery. Calling it now must not toggle the face back.
+                finish_spell_stack_exit(&mut state, spell, variant, &mut events);
+                assert_normal_inset_face(&state, spell, zone, permission);
+            }
+        }
+    }
+
+    #[test]
+    fn resolving_beam_inset_spell_that_exiles_itself_restores_without_permission() {
+        let mut state = setup();
+        let spell = swapped_inset_on_stack(&mut state, InsetSpellFace::Adventure);
+        let ability = ResolvedAbility::new(
+            Effect::ChangeZone {
+                actor: crate::types::ability::LibraryInstructionActor::Controller,
+                library_shuffle: Default::default(),
+                origin: Some(Zone::Stack),
+                destination: Zone::Exile,
+                target: TargetFilter::SelfRef,
+                owner_library: false,
+                enter_transformed: false,
+                enters_under: None,
+                enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+                enters_attacking: false,
+                up_to: false,
+                enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
+                face_down_profile: None,
+                enters_modified_if: None,
+            },
+            vec![],
+            spell,
+            PlayerId(0),
+        );
+        let mut entry = pending_spell_entry(spell);
+        entry.kind = StackEntryKind::Spell {
+            card_id: state.objects[&spell].card_id,
+            ability: Some(Box::new(ability)),
+            casting_variant: CastingVariant::BeamMeUp {
+                granted_by: None,
+                inset: Some(InsetSpellFace::Adventure),
+            },
+            actual_mana_spent: 2,
+        };
+        state.stack.push_back(entry);
+        assert_eq!(resolve_top(&mut state, &mut Vec::new()), 1);
+        assert_normal_inset_face(&state, spell, Zone::Exile, false);
+    }
+
+    #[test]
+    fn deferred_beam_inset_spell_already_off_stack_restores_without_permission() {
+        let mut state = setup();
+        let spell = swapped_inset_on_stack(&mut state, InsetSpellFace::Adventure);
+        let mut entry = pending_spell_entry(spell);
+        entry.kind = StackEntryKind::Spell {
+            card_id: state.objects[&spell].card_id,
+            ability: None,
+            casting_variant: CastingVariant::BeamMeUp {
+                granted_by: None,
+                inset: Some(InsetSpellFace::Adventure),
+            },
+            actual_mana_spent: 2,
+        };
+        begin_resolving_stack_entry(&mut state, entry, None).unwrap();
+        state.resolving_spell_final_part = Some(OwedSpellFinalPart { spell });
+        let mut events = Vec::new();
+        move_to_zone(&mut state, spell, Zone::Exile, &mut events);
+        assert_eq!(state.objects[&spell].name, "Inset spell");
+        assert_eq!(
+            finish_deferred_resolution_of_departed_spell(&mut state, &mut events),
+            DeferredFinalPart::Completed,
+        );
+        assert_normal_inset_face(&state, spell, Zone::Exile, false);
     }
 
     /// CR 608.2c + CR 608.2n: a carrier whose instant or sorcery is still on the

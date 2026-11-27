@@ -33,6 +33,7 @@ use crate::types::game_state::{
     PendingCostMoveResume, SneakPlacement, SpellCostSource, StackEntry, StackEntryKind,
     TargetEffectDetail, TargetSelectionSlot, WaitingFor,
 };
+use crate::types::game_state_kinds::InsetSpellFace;
 use crate::types::identifiers::{CardId, ObjectId, ObjectIncarnationRef, TrackedSetId};
 use crate::types::keywords::{FlashbackCost, Keyword, KeywordKind};
 use crate::types::mana::{
@@ -2202,7 +2203,36 @@ fn beam_me_up_offered_from_graveyard(
 ) -> bool {
     some_prospective_spell_face(state, player, object_id, |state| {
         beam_me_up_has_returnable_creature(state, player, object_id)
-    })
+    }) || beam_me_up_inset_face_offered_from_graveyard(state, player, object_id)
+}
+
+/// CR 715.3a / CR 720.3a: Check the beam permission and return cost against
+/// the inset spell, not the permanent characteristics it has in the graveyard.
+fn beam_me_up_inset_face_offered_from_graveyard(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+) -> bool {
+    let Some(obj) = state.objects.get(&object_id) else {
+        return false;
+    };
+    if obj.zone != Zone::Graveyard || !graveyard_keyword_routes_open(state, obj, player) {
+        return false;
+    }
+    if current_inset_spell_face(obj).is_some() {
+        return beam_me_up_has_returnable_creature(state, player, object_id);
+    }
+    if alternative_spell_layout(obj).is_none() {
+        return false;
+    }
+    let mut chosen_inset = state.clone();
+    swap_to_alternative_spell_face(
+        chosen_inset
+            .objects
+            .get_mut(&object_id)
+            .expect("cloned graveyard object"),
+    );
+    beam_me_up_has_returnable_creature(&chosen_inset, player, object_id)
 }
 
 /// CR 709.3 + CR 712.11b + CR 712.11c: whether `admits` holds for some spell
@@ -9681,6 +9711,25 @@ fn choice_set_from_candidates(
     }
 }
 
+fn retain_beam_me_up_options(options: &mut Vec<CastingVariantChoiceOption>) {
+    options.retain(|option| matches!(option.variant, CastingVariant::BeamMeUp { .. }));
+}
+
+fn beam_me_up_inset_choices(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+) -> Vec<CastingVariantChoiceOption> {
+    if !beam_me_up_inset_face_offered_from_graveyard(state, player, object_id) {
+        return Vec::new();
+    }
+    let mut options = casting_variant_choice_set(state, player, object_id, None).options;
+    // Other graveyard routes (e.g. a flashback grant) are not offered for
+    // this face. Count only the beam options before deciding to show a menu.
+    retain_beam_me_up_options(&mut options);
+    options
+}
+
 /// CR 601.2b + CR 601.2f-h: the menu entry for a prepared casting option: its
 /// method, face and mana cost, and the non-mana part of an alternative cost the
 /// option pays (Blitz's "Discard a card", Bestow's "Collect evidence 6", an
@@ -10141,11 +10190,13 @@ fn casting_candidates(
         // CR 118.9 + CR 601.2b: one beam me up option per distinct cost, so a
         // printed beam me up and Scotty's mana-cost grant are both offered.
         if beam_me_up_castable_from_graveyard(state, object_id) {
+            let inset = current_inset_spell_face(obj);
             candidates.extend(
                 super::keywords::beam_me_up_cast_options(state, object_id)
                     .into_iter()
                     .map(|option| CastingVariant::BeamMeUp {
                         granted_by: option.granted_by,
+                        inset,
                     }),
             );
         }
@@ -11166,6 +11217,7 @@ fn prepare_spell_cast_announced_inner(
         {
             CastingVariant::BeamMeUp {
                 granted_by: super::keywords::beam_me_up_granted_by(state, object_id),
+                inset: current_inset_spell_face(obj),
             }
         } else if disturb_cost.is_some() {
             CastingVariant::Disturb
@@ -11738,7 +11790,7 @@ fn prepare_spell_cast_announced_inner(
     // not the first one listed, so Scotty's grant on a card with a printed
     // beam me up pays its own cost.
     let effective_beam_me_up_cost_for_path =
-        if let CastingVariant::BeamMeUp { granted_by } = casting_variant {
+        if let CastingVariant::BeamMeUp { granted_by, .. } = casting_variant {
             beam_me_up_cost
                 .and_then(|_| super::keywords::beam_me_up_cost_for(state, object_id, granted_by))
         } else {
@@ -16619,10 +16671,30 @@ fn swap_to_alternative_spell_face(obj: &mut crate::game::game_object::GameObject
     }
 }
 
-/// CR 715 / CR 720: Returns the Adventure-family spell layout if this object
-/// has normal creature characteristics plus an inset instant/sorcery spell
-/// face that may be chosen while casting from hand.
-fn alternative_spell_layout(obj: &crate::game::game_object::GameObject) -> Option<LayoutKind> {
+/// CR 715.3b / CR 720.3b: An inset spell shows its own subtype while displayed.
+pub(crate) fn current_inset_spell_face(obj: &GameObject) -> Option<InsetSpellFace> {
+    inset_spell_face_from_subtypes(&obj.card_types.subtypes)
+}
+
+fn inset_spell_face_from_subtypes(subtypes: &[String]) -> Option<InsetSpellFace> {
+    if subtypes
+        .iter()
+        .any(|subtype| subtype.eq_ignore_ascii_case("Omen"))
+    {
+        Some(InsetSpellFace::Omen)
+    } else if subtypes
+        .iter()
+        .any(|subtype| subtype.eq_ignore_ascii_case("Adventure"))
+    {
+        Some(InsetSpellFace::Adventure)
+    } else {
+        None
+    }
+}
+
+/// CR 715.3a / CR 720.3a: Returns the alternative instant/sorcery face that
+/// may be selected before casting this permanent card.
+fn alternative_spell_layout(obj: &GameObject) -> Option<InsetSpellFace> {
     let back = obj.back_face.as_ref()?;
     use crate::types::card_type::CoreType;
     let back_is_spell = back
@@ -16635,34 +16707,20 @@ fn alternative_spell_layout(obj: &crate::game::game_object::GameObject) -> Optio
         .core_types
         .iter()
         .any(|ct| matches!(ct, CoreType::Instant | CoreType::Sorcery));
-    // CR 715.3: Adventure permanents (creature or enchantment) may cast their
-    // inset instant/sorcery spell face from hand.
+    // An inset spell belongs to a normally permanent card.
     if !back_is_spell || front_is_spell {
         return None;
     }
 
-    if back
-        .card_types
-        .subtypes
-        .iter()
-        .any(|subtype| subtype.eq_ignore_ascii_case("Omen"))
-    {
-        return Some(LayoutKind::Omen);
-    }
-    if back
-        .card_types
-        .subtypes
-        .iter()
-        .any(|subtype| subtype.eq_ignore_ascii_case("Adventure"))
-    {
-        return Some(LayoutKind::Adventure);
+    if let Some(face) = inset_spell_face_from_subtypes(&back.card_types.subtypes) {
+        return Some(face);
     }
 
     match back.layout_kind {
-        Some(LayoutKind::Omen) => Some(LayoutKind::Omen),
-        Some(LayoutKind::Adventure) => Some(LayoutKind::Adventure),
+        Some(LayoutKind::Omen) => Some(InsetSpellFace::Omen),
+        Some(LayoutKind::Adventure) => Some(InsetSpellFace::Adventure),
         Some(_) => None,
-        None => Some(LayoutKind::Adventure),
+        None => Some(InsetSpellFace::Adventure),
     }
 }
 
@@ -17464,8 +17522,8 @@ fn cast_face_choice_offered_from_zone(
         || (state.format_config.command_zone && obj.zone == Zone::Command && obj.is_commander)
 }
 
-/// CR 715.3a / CR 720.3a: A library permission can admit either face
-/// using that face's own characteristics.
+/// CR 715.3a / CR 720.3a: Off-zone permissions must admit the chosen face's
+/// characteristics. Only the beam route offers this choice in the graveyard.
 fn adventure_face_choice_offered_from_zone(
     state: &GameState,
     player: PlayerId,
@@ -17475,6 +17533,8 @@ fn adventure_face_choice_offered_from_zone(
         return false;
     }
     cast_face_choice_offered_from_zone(state, obj)
+        || (obj.zone == Zone::Graveyard
+            && beam_me_up_inset_face_offered_from_graveyard(state, player, obj.id))
         || (obj.zone == Zone::Library
             && (top_of_library_grant_for_object(state, player, obj.id, CardPlayMode::Cast)
                 .is_some()
@@ -17553,22 +17613,6 @@ pub(crate) fn library_spell_face_choice(state: &GameState, object_id: ObjectId) 
         .is_some_and(|obj| obj.zone == Zone::Library && cast_spell_face_choice_available(obj))
 }
 
-fn casting_variant_for_alternative_spell(layout: LayoutKind) -> CastingVariant {
-    match layout {
-        LayoutKind::Adventure => CastingVariant::Adventure,
-        LayoutKind::Omen => CastingVariant::Omen,
-        LayoutKind::Single
-        | LayoutKind::Split
-        | LayoutKind::Flip
-        | LayoutKind::Transform
-        | LayoutKind::Meld
-        | LayoutKind::Modal
-        | LayoutKind::Prepare => {
-            unreachable!("alternative_spell_layout only returns Adventure or Omen")
-        }
-    }
-}
-
 /// CR 715.3a / CR 720.3: Handle alternative spell-face choice and proceed with casting.
 pub fn handle_adventure_choice(
     state: &mut GameState,
@@ -17606,24 +17650,68 @@ pub fn handle_adventure_choice_with_payment_mode(
         return continue_cast_from_prepared(state, player, object_id, payment_mode, events);
     }
 
-    let layout = state
+    let (face, origin) = state
         .objects
         .get(&object_id)
-        .and_then(alternative_spell_layout)
+        .and_then(|obj| alternative_spell_layout(obj).map(|face| (face, obj.zone)))
         .ok_or_else(|| {
             EngineError::InvalidAction("Object has no castable alternative spell face".to_string())
         })?;
-    let casting_variant = casting_variant_for_alternative_spell(layout);
 
     // CR 715.3a / CR 720.3a: Swap to alternative spell face characteristics.
     if let Some(obj) = state.objects.get_mut(&object_id) {
         swap_to_alternative_spell_face(obj);
     }
 
-    let mut prepared =
-        prepare_spell_cast_with_variant_override(state, player, object_id, Some(casting_variant))?;
+    if origin == Zone::Graveyard {
+        let result = cast_inset_face_from_graveyard(state, player, object_id, payment_mode, events);
+        if result.is_err() {
+            // CR 733.1: reverse the failed cast, including the face selection.
+            stack::restore_inset_face_if_showing(state, object_id, face);
+        }
+        return result;
+    }
+
+    let mut prepared = prepare_spell_cast_with_variant_override(
+        state,
+        player,
+        object_id,
+        Some(face.casting_variant()),
+    )?;
     prepared.payment_mode = payment_mode;
     continue_with_prepared(state, player, prepared, events)
+}
+
+fn cast_inset_face_from_graveyard(
+    state: &mut GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+    payment_mode: CastPaymentMode,
+    events: &mut Vec<GameEvent>,
+) -> Result<WaitingFor, EngineError> {
+    let options = beam_me_up_inset_choices(state, player, object_id);
+    match options.as_slice() {
+        [] => Err(EngineError::InvalidAction(
+            "No legal beam me up cast for this inset spell".to_string(),
+        )),
+        [option] => {
+            let mut prepared = prepare_spell_cast_with_variant_override(
+                state,
+                player,
+                object_id,
+                Some(option.variant),
+            )?;
+            prepared.payment_mode = payment_mode;
+            continue_with_prepared(state, player, prepared, events)
+        }
+        _ => Ok(WaitingFor::CastingVariantChoice {
+            player,
+            object_id,
+            card_id: state.objects[&object_id].card_id,
+            payment_mode,
+            options,
+        }),
+    }
 }
 
 /// Handle Warp cost choice and proceed with casting.
@@ -23413,6 +23501,9 @@ pub fn can_cast_adventure_face_now(
         obj.back_face = None;
     } else {
         swap_to_alternative_spell_face(obj);
+        if obj.zone == Zone::Graveyard {
+            return !beam_me_up_inset_choices(&sim, player, object_id).is_empty();
+        }
     }
     can_cast_object_now(&sim, player, object_id)
 }
@@ -23502,6 +23593,27 @@ fn castable_alternative_spell_face_verdict(
     if adventure_face_choice_offered_from_zone(state, player, obj) {
         let mut transformed_state = state.clone();
         swap_to_alternative_spell_face(transformed_state.objects.get_mut(&object_id)?);
+        if obj.zone == Zone::Graveyard {
+            let choices = beam_me_up_inset_choices(&transformed_state, player, object_id);
+            let [option] = choices.as_slice() else {
+                return (!choices.is_empty()).then_some(CastableSpellVerdict {
+                    payment_state: None,
+                    prepared_cost: None,
+                });
+            };
+            let prepared = prepare_spell_cast_with_variant_override(
+                &transformed_state,
+                player,
+                object_id,
+                Some(option.variant),
+            )
+            .ok()?;
+            return Some(CastableSpellVerdict {
+                payment_state: prepared_payment_terms_state(&transformed_state, &prepared)
+                    .or(Some(transformed_state)),
+                prepared_cost: Some(prepared.mana_cost),
+            });
+        }
         if let Ok(prepared) = prepare_spell_cast(&transformed_state, player, object_id) {
             if can_cast_prepared_now_with_probe(&transformed_state, player, &prepared, None) {
                 return Some(CastableSpellVerdict {
@@ -23926,7 +24038,7 @@ fn can_cast_prepared_now_with_probe(
 
     // CR 118.3 + CR 601.2h: beam me up requires a creature you control that
     // can be beamed up, to return as its additional cost.
-    if let CastingVariant::BeamMeUp { granted_by } = prepared.casting_variant {
+    if let CastingVariant::BeamMeUp { granted_by, .. } = prepared.casting_variant {
         if !casting_costs::can_pay_beam_me_up_additional_cost(
             state,
             player,
@@ -24307,11 +24419,7 @@ fn can_cast_prepared_now_with_probe(
     // spell face is castable; in that case the card is still legally castable
     // and will prompt AdventureCastChoice.
     if adventure_face_choice_offered_from_zone(state, player, obj) {
-        let mut sim = state.clone();
-        if let Some(sim_obj) = sim.objects.get_mut(&prepared.object_id) {
-            swap_to_alternative_spell_face(sim_obj);
-        }
-        return can_cast_object_now_with_probe(&sim, player, prepared.object_id, None);
+        return can_cast_adventure_face_now(state, player, prepared.object_id, false);
     }
 
     // CR 712.11c: For a spell//spell Modal DFC, only the face that will be face
@@ -35088,14 +35196,17 @@ pub fn handle_cancel_cast(
             .get(&pending.object_id)
             .is_some_and(|obj| obj.modal_back_face);
     if restore_swapped_cast_face {
-        // CR 601.2i + CR 712.11a / CR 709.3: backing out of a cast with an
-        // alternative spell face before it completes restores the card's normal
-        // front face in its origin zone.
-        super::stack::restore_alternative_spell_normal_face(
-            state,
-            pending.object_id,
-            pending.casting_variant,
-        );
+        // CR 733.1: reversing an incomplete cast restores its normal
+        // characteristics in the zone it came from.
+        if let Some(face) = pending.casting_variant.beam_inset_face() {
+            stack::restore_inset_face_if_showing(state, pending.object_id, face);
+        } else {
+            stack::restore_alternative_spell_normal_face(
+                state,
+                pending.object_id,
+                pending.casting_variant,
+            );
+        }
         if let Some(obj) = state.objects.get_mut(&pending.object_id) {
             obj.modal_back_face = false;
         }
@@ -39422,6 +39533,116 @@ fn is_blocked_by_per_turn_cast_limit_for(
 #[cfg(test)]
 #[path = "casting_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod beam_inset_tests {
+    use super::*;
+    use crate::game::scenario::{GameScenario, P0};
+    use crate::types::card_type::CoreType;
+    use crate::types::phase::Phase;
+
+    fn cost(generic: u32) -> ManaCost {
+        ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic,
+        }
+    }
+
+    fn board(with_return: bool) -> (GameState, ObjectId) {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let card = scenario.add_creature_to_hand(P0, "Normal face", 4, 3).id();
+        let inset = scenario
+            .add_spell_to_hand_from_oracle(P0, "Inset spell", true, "Draw a card.")
+            .with_keyword(Keyword::BeamMeUp(cost(1)))
+            .with_mana_cost(cost(1))
+            .id();
+        if with_return {
+            scenario.add_creature(P0, "Returnable creature", 2, 2);
+        }
+        scenario.with_mana_pool(
+            P0,
+            vec![crate::types::mana::ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![],); 3],
+        );
+        let mut state = scenario.build().state().clone();
+        let mut back =
+            crate::game::printed_cards::snapshot_object_base_face(&state.objects[&inset]);
+        back.card_types.subtypes.push("Adventure".to_string());
+        back.layout_kind = Some(LayoutKind::Adventure);
+        state.objects.get_mut(&card).unwrap().back_face = Some(back);
+        crate::game::zones::move_to_zone(&mut state, card, Zone::Graveyard, &mut Vec::new());
+        (state, card)
+    }
+
+    #[test]
+    fn beam_inset_menu_filters_other_routes_and_serde_preserves_its_election() {
+        let (mut state, card) = board(true);
+        swap_to_alternative_spell_face(state.objects.get_mut(&card).unwrap());
+        let mut fresh = beam_me_up_inset_choices(&state, P0, card);
+        let [offered] = fresh.as_slice() else {
+            panic!("expected a single eligible beam election: {fresh:?}");
+        };
+        assert_eq!(
+            offered.variant.beam_inset_face(),
+            Some(InsetSpellFace::Adventure)
+        );
+        let wire = serde_json::to_string(offered).unwrap();
+        let decoded: CastingVariantChoiceOption = serde_json::from_str(&wire).unwrap();
+        let fresh_option = beam_me_up_inset_choices(&state, P0, card).pop().unwrap();
+        assert_eq!(decoded, fresh_option);
+        let legacy: CastingVariant = serde_json::from_str(r#"{"BeamMeUp":{}}"#).unwrap();
+        assert_eq!(
+            legacy,
+            CastingVariant::BeamMeUp {
+                granted_by: None,
+                inset: None,
+            }
+        );
+        assert_ne!(decoded.variant, legacy);
+
+        // No printed inset card exposes two beam costs. Exercise the menu
+        // filter with two different prices and an unrelated route.
+        let flashback = CastingVariantChoiceOption {
+            variant: CastingVariant::Flashback,
+            ..decoded.clone()
+        };
+        let second_beam = CastingVariantChoiceOption {
+            mana_cost: cost(2),
+            ..decoded.clone()
+        };
+        fresh.insert(0, flashback.clone());
+        fresh.push(second_beam.clone());
+        retain_beam_me_up_options(&mut fresh);
+        assert_eq!(fresh, vec![decoded, second_beam]);
+        let mut only_flashback = vec![flashback];
+        retain_beam_me_up_options(&mut only_flashback);
+        assert!(only_flashback.is_empty());
+    }
+
+    #[test]
+    fn refused_graveyard_inset_cast_restores_face_without_action_boundary_rollback() {
+        let (mut state, card) = board(false);
+        let card_id = state.objects[&card].card_id;
+        let result = handle_adventure_choice_with_payment_mode(
+            &mut state,
+            P0,
+            card,
+            card_id,
+            false,
+            CastPaymentMode::Auto,
+            &mut Vec::new(),
+        );
+        assert!(matches!(result, Err(EngineError::InvalidAction(_))));
+        let obj = &state.objects[&card];
+        assert_eq!(obj.zone, Zone::Graveyard);
+        assert_eq!(obj.name, "Normal face");
+        assert!(obj.card_types.core_types.contains(&CoreType::Creature));
+        assert_eq!(
+            obj.back_face.as_ref().unwrap().layout_kind,
+            Some(LayoutKind::Adventure)
+        );
+    }
+}
 
 #[cfg(test)]
 mod half_life_activation_verdict_tests {

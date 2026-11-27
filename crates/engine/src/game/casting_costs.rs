@@ -6912,16 +6912,17 @@ pub(crate) fn handle_return_to_hand_for_cost(
     // same cost are interchangeable apart from their own "this way"
     // prohibition, so re-latching here is equivalent to having announced that
     // instance (CR 601.2b) in the first place; it never changes the cost.
-    if let (CastingVariant::BeamMeUp { granted_by }, [returned]) = (pending.casting_variant, chosen)
+    if let (CastingVariant::BeamMeUp { granted_by, .. }, [returned]) =
+        (pending.casting_variant, chosen)
     {
-        pending.casting_variant = CastingVariant::BeamMeUp {
-            granted_by: super::keywords::beam_me_up_granter_for_return(
+        pending.casting_variant = pending.casting_variant.with_granted_by(
+            super::keywords::beam_me_up_granter_for_return(
                 state,
                 pending.object_id,
                 granted_by,
                 *returned,
             ),
-        };
+        );
     }
 
     // CR 601.2f + CR 601.2g + CR 601.2h: a spell's return cost is part of its
@@ -12422,7 +12423,7 @@ pub(super) fn alternative_cost_residual(
         }),
         // CR 702.196a: the creature return is part of the beam me up cost, so
         // the menu shows it and payment charges it from this one authority.
-        CastingVariant::BeamMeUp { granted_by } => Some(beam_me_up_return_creature_cost(
+        CastingVariant::BeamMeUp { granted_by, .. } => Some(beam_me_up_return_creature_cost(
             &super::keywords::beam_me_up_return_granters(state, object_id, granted_by),
         )),
         _ => None,

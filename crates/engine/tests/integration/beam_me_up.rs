@@ -34,8 +34,9 @@ use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
 use engine::types::game_state::{
     CastOfferKind, CastPaymentMode, CastingVariant, CastingVariantChoiceOption, ConvokeMode,
-    PayCostKind, StackEntryKind, WaitingFor,
+    PayCostKind, PersistedGameState, PersistedRestoreFinalization, StackEntryKind, WaitingFor,
 };
+use engine::types::game_state_kinds::InsetSpellFace;
 use engine::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use engine::types::keywords::{Keyword, KeywordKind};
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
@@ -1445,7 +1446,15 @@ fn kess_offers_printed_and_beam_me_up_casts_of_a_graveyard_sorcery() {
     assert_eq!(options.len(), 2, "two methods: {options:?}");
     let beam: Vec<_> = options
         .iter()
-        .filter(|o| matches!(o.variant, CastingVariant::BeamMeUp { granted_by: None }))
+        .filter(|o| {
+            matches!(
+                o.variant,
+                CastingVariant::BeamMeUp {
+                    granted_by: None,
+                    ..
+                }
+            )
+        })
         .collect();
     assert_eq!(beam.len(), 1, "one beam me up option");
     assert_eq!(beam[0].mana_cost, cost(3, &[ManaCostShard::Blue]));
@@ -1493,7 +1502,15 @@ fn kess_offers_printed_and_beam_me_up_casts_of_a_graveyard_sorcery() {
             targets: &targets,
             returned: Some(bear),
             distribution: None,
-            variant: Some(|v| matches!(v, CastingVariant::BeamMeUp { granted_by: None })),
+            variant: Some(|v| {
+                matches!(
+                    v,
+                    CastingVariant::BeamMeUp {
+                        granted_by: None,
+                        ..
+                    }
+                )
+            }),
         },
     );
     assert_eq!(
@@ -2717,7 +2734,7 @@ fn two_scottys_grant_once_and_one_leaving_keeps_the_other_grant() {
             .iter()
             .find_map(|entry| match entry.kind {
                 StackEntryKind::Spell {
-                    casting_variant: CastingVariant::BeamMeUp { granted_by },
+                    casting_variant: CastingVariant::BeamMeUp { granted_by, .. },
                     ..
                 } if entry.id == sorcery => Some(granted_by),
                 _ => None,
@@ -2811,12 +2828,16 @@ fn printed_and_scotty_beam_me_up_costs_are_both_offered() {
         offered,
         vec![
             (
-                CastingVariant::BeamMeUp { granted_by: None },
+                CastingVariant::BeamMeUp {
+                    granted_by: None,
+                    inset: None
+                },
                 printed_cost.clone()
             ),
             (
                 CastingVariant::BeamMeUp {
-                    granted_by: Some(scotty_ref)
+                    granted_by: Some(scotty_ref),
+                    inset: None,
                 },
                 scotty_cost.clone()
             ),
@@ -2851,7 +2872,8 @@ fn printed_and_scotty_beam_me_up_costs_are_both_offered() {
                 matches!(
                     v,
                     CastingVariant::BeamMeUp {
-                        granted_by: Some(_)
+                        granted_by: Some(_),
+                        ..
                     }
                 )
             }),
@@ -2881,7 +2903,15 @@ fn printed_and_scotty_beam_me_up_costs_are_both_offered() {
             targets: &targets,
             returned: Some(scotty),
             distribution: None,
-            variant: Some(|v| matches!(v, CastingVariant::BeamMeUp { granted_by: None })),
+            variant: Some(|v| {
+                matches!(
+                    v,
+                    CastingVariant::BeamMeUp {
+                        granted_by: None,
+                        ..
+                    }
+                )
+            }),
         },
     );
     assert_eq!(
@@ -3486,4 +3516,528 @@ fn a_free_cast_of_a_beam_me_up_card_returns_no_creature() {
 #[test]
 fn a_free_cast_of_a_beam_me_up_card_needs_no_creature_at_all() {
     free_cast_open_communications(false);
+}
+
+const SCOTTY: &str = "Scotty, Miracle Worker";
+const LIER: &str = "Lier, Disciple of the Drowned";
+const KARADOR: &str = "Karador, Ghost Chieftain";
+const REST_IN_PEACE: &str = "Rest in Peace";
+const GIANT: &str = "Bonecrusher Giant";
+const TWINMAW: &str = "Twinmaw Stormbrood";
+
+struct InsetBoard {
+    runner: GameRunner,
+    card: ObjectId,
+    returned: Option<ObjectId>,
+    target: ObjectId,
+    counterspell: ObjectId,
+}
+
+fn inset_board(name: &str, origin: Zone, supports: &[&str], with_return: bool) -> InsetBoard {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let db = shared_card_db().expect("the integration card database");
+    for &support in supports {
+        let controller = if support == REST_IN_PEACE { P1 } else { P0 };
+        sc.add_real_card(controller, support, Zone::Battlefield, db);
+    }
+    let card = sc.add_real_card(P0, name, origin, db);
+    let returned = with_return.then(|| sc.add_creature(P0, "Grizzly Bears", 2, 2).id());
+    let target = sc.add_creature(P1, "Omen target", 1, 6).id();
+    let counterspell = sc.add_real_card(P1, "Counterspell", Zone::Hand, db);
+    for name in ["Library A", "Library B", "Library C", "Library D"] {
+        sc.add_card_to_library_top(P0, name);
+    }
+    let pool = if supports.contains(&KARADOR) {
+        let mut pool = mana(ManaType::White, 5);
+        pool.extend(mana(ManaType::Red, 1));
+        pool
+    } else {
+        mana(ManaType::Red, 2)
+    };
+    sc.with_mana_pool(P0, pool);
+    sc.with_mana_pool(P1, mana(ManaType::Blue, 2));
+    InsetBoard {
+        runner: sc.build(),
+        card,
+        returned,
+        target,
+        counterspell,
+    }
+}
+
+fn inset_cast_action(runner: &GameRunner, card: ObjectId) -> GameAction {
+    GameAction::CastSpell {
+        object_id: card,
+        card_id: runner.state().objects[&card].card_id,
+        targets: vec![],
+        payment_mode: CastPaymentMode::Auto,
+    }
+}
+
+fn offer_inset(runner: &mut GameRunner, card: ObjectId) -> WaitingFor {
+    assert!(
+        offers_cast_of(runner, card),
+        "the public action list offers the card"
+    );
+    runner
+        .act(inset_cast_action(runner, card))
+        .expect("cast offer");
+    let waiting = runner.state().waiting_for.clone();
+    assert!(matches!(
+        waiting,
+        WaitingFor::CastOffer {
+            player: P0,
+            kind: CastOfferKind::Adventure { object_id, .. },
+        } if object_id == card
+    ));
+    waiting
+}
+
+fn choose_inset(runner: &mut GameRunner) {
+    runner
+        .act(GameAction::ChooseAdventureFace { creature: false })
+        .expect("choose the offered inset spell");
+}
+
+fn cast_beam_inset(board: &mut InsetBoard, face: InsetSpellFace) {
+    let InsetBoard {
+        runner,
+        card,
+        returned,
+        target,
+        ..
+    } = board;
+    offer_inset(runner, *card);
+    assert!(
+        !legal_actions(runner.state())
+            .contains(&GameAction::ChooseAdventureFace { creature: true }),
+        "the creature face needs a separate permission"
+    );
+    choose_inset(runner);
+    let targets = [match face {
+        InsetSpellFace::Adventure => TargetRef::Player(P1),
+        InsetSpellFace::Omen => TargetRef::Object(*target),
+    }];
+    let returned = returned.expect("returnable creature");
+    let record = drive_cast(
+        runner,
+        *card,
+        CastIntent::returning(returned).targeting(&targets),
+    );
+    // Any other creature the board carries (Lier) is also a legal return; the
+    // chosen one must be among the offered choices.
+    assert!(
+        record
+            .return_choices
+            .as_ref()
+            .is_some_and(|choices| choices.contains(&returned)),
+        "the beam return prompt offers the returnable creature"
+    );
+    assert_eq!(zone(runner, returned), Zone::Hand);
+    assert_eq!(mana_spent_on(runner, *card), 2, "{{1}}{{R}}");
+    assert_eq!(
+        runner.state().objects[&*card].name,
+        match face {
+            InsetSpellFace::Adventure => "Stomp",
+            InsetSpellFace::Omen => "Charring Bite",
+        },
+    );
+    let scotty = runner
+        .state()
+        .objects
+        .values()
+        .find(|obj| obj.name == SCOTTY)
+        .expect("Scotty granted this cast");
+    let granter = ObjectIncarnationRef::of(scotty.id, scotty.incarnation);
+    assert!(runner.state().stack.iter().any(|entry| {
+        entry.id == *card
+            && matches!(
+                entry.kind,
+                StackEntryKind::Spell {
+                    casting_variant: CastingVariant::BeamMeUp {
+                        granted_by: Some(source),
+                        inset: Some(actual),
+                    },
+                    ..
+                } if source == granter && actual == face
+            )
+    }));
+}
+
+fn assert_permanent_face(runner: &GameRunner, id: ObjectId, name: &str, expected_zone: Zone) {
+    let object = &runner.state().objects[&id];
+    assert_eq!(object.zone, expected_zone);
+    assert_eq!(object.name, name);
+    assert!(object.card_types.core_types.contains(&CoreType::Creature));
+}
+
+fn has_adventure_permission(runner: &GameRunner, id: ObjectId) -> bool {
+    runner.state().objects[&id]
+        .casting_permissions
+        .contains(&CastingPermission::AdventureCreature)
+}
+
+#[derive(Clone, Copy)]
+enum InsetExitOrder {
+    Inset,
+    Beam,
+    RestInPeace,
+}
+
+impl InsetExitOrder {
+    fn supports(self) -> &'static [&'static str] {
+        match self {
+            Self::RestInPeace => &[SCOTTY, REST_IN_PEACE],
+            Self::Inset | Self::Beam => &[SCOTTY],
+        }
+    }
+
+    fn index(self, runner: &GameRunner, inset_label: &str) -> usize {
+        let WaitingFor::ReplacementChoice {
+            player, candidates, ..
+        } = &runner.state().waiting_for
+        else {
+            panic!(
+                "expected stack exit order, got {:?}",
+                runner.state().waiting_for
+            );
+        };
+        assert_eq!(*player, P0);
+        assert_eq!(candidates[0].description, inset_label);
+        assert_eq!(candidates[1].description, "Exile it instead");
+        assert_eq!(
+            candidates.len(),
+            if matches!(self, Self::RestInPeace) {
+                3
+            } else {
+                2
+            }
+        );
+        match self {
+            Self::Inset => 0,
+            Self::Beam => 1,
+            Self::RestInPeace => candidates
+                .iter()
+                .position(|candidate| candidate.source_name == REST_IN_PEACE)
+                .expect("Rest in Peace redirect"),
+        }
+    }
+}
+
+// S1a: CR 616.1e / CR 715.3d: only the Adventure replacement gives permission.
+#[test]
+fn scotty_stomp_exit_order_controls_adventure_permission() {
+    for (order, persist) in [
+        (InsetExitOrder::Inset, None),
+        (InsetExitOrder::Inset, Some(true)),
+        (InsetExitOrder::Beam, Some(false)),
+        (InsetExitOrder::RestInPeace, None),
+    ] {
+        let mut board = inset_board(GIANT, Zone::Graveyard, order.supports(), true);
+        let life = board.runner.life(P1);
+        cast_beam_inset(&mut board, InsetSpellFace::Adventure);
+        pass_until_prompt(&mut board.runner);
+        assert_eq!(board.runner.life(P1), life - 2);
+        let label = "Exile it, castable as its creature";
+        let index = order.index(&board.runner, label);
+        let rng = board.runner.state().rng.get_word_pos();
+        if let Some(trusted) = persist {
+            let state = board.runner.state();
+            let ids = state
+                .pending_replacement
+                .as_ref()
+                .unwrap()
+                .candidates
+                .clone();
+            assert_eq!(ids[0].index, u64::MAX - 13);
+            assert_eq!(ids[1].index, u64::MAX - 12);
+            let saved = if trusted {
+                PersistedGameState::capture(state.clone())
+            } else {
+                PersistedGameState::Raw(Box::new(state.clone()))
+            };
+            let json = serde_json::to_string(&saved).expect("parked cast serializes");
+            let restored = serde_json::from_str::<PersistedGameState>(&json)
+                .unwrap()
+                .prepare_for_restore(PersistedRestoreFinalization::DeferUntilRehydrated)
+                .unwrap()
+                .finalize_after_rehydration(|_| Ok(()))
+                .unwrap();
+            assert_eq!(
+                restored.pending_replacement.as_ref().unwrap().candidates,
+                ids
+            );
+            board.runner = GameRunner::from_state(restored);
+            assert_eq!(order.index(&board.runner, label), index);
+        }
+        board
+            .runner
+            .act(GameAction::ChooseReplacement { index })
+            .unwrap();
+        assert_settled(&board.runner);
+        assert_permanent_face(&board.runner, board.card, GIANT, Zone::Exile);
+        assert_eq!(
+            has_adventure_permission(&board.runner, board.card),
+            matches!(order, InsetExitOrder::Inset)
+        );
+        assert_eq!(board.runner.state().rng.get_word_pos(), rng);
+    }
+}
+
+#[test]
+fn countered_scotty_stomp_reverts_to_giant_without_adventure_permission() {
+    let mut board = inset_board(GIANT, Zone::Graveyard, &[SCOTTY], true);
+    let life = board.runner.life(P1);
+    cast_beam_inset(&mut board, InsetSpellFace::Adventure);
+    board.runner.act(GameAction::PassPriority).unwrap();
+    cast_with(
+        &mut board.runner,
+        board.counterspell,
+        CastIntent::default_choices().targeting(&[TargetRef::Object(board.card)]),
+    );
+    pass_until_prompt(&mut board.runner);
+    assert_settled(&board.runner);
+    assert_eq!(board.runner.life(P1), life, "Stomp was countered");
+    assert_permanent_face(&board.runner, board.card, GIANT, Zone::Exile);
+    assert!(!has_adventure_permission(&board.runner, board.card));
+}
+
+// S1b: CR 720.3d + CR 701.24c: applying the Omen replacement owes one
+// shuffle even when beam subsequently redirects the move out of the library.
+#[test]
+fn scotty_omen_exit_order_controls_whether_the_library_is_shuffled() {
+    for order in [
+        InsetExitOrder::Inset,
+        InsetExitOrder::Beam,
+        InsetExitOrder::RestInPeace,
+    ] {
+        let mut board = inset_board(TWINMAW, Zone::Graveyard, order.supports(), true);
+        cast_beam_inset(&mut board, InsetSpellFace::Omen);
+        pass_until_prompt(&mut board.runner);
+        assert_eq!(board.runner.state().objects[&board.target].damage_marked, 5);
+        let index = order.index(&board.runner, "Shuffle it into its owner's library");
+        let mut expected = board.runner.state().clone();
+        if matches!(order, InsetExitOrder::Inset) {
+            engine::game::library::resolve_and_apply_library_shuffle(
+                &mut expected,
+                P0,
+                &mut Vec::new(),
+            )
+            .unwrap();
+        }
+        board
+            .runner
+            .act(GameAction::ChooseReplacement { index })
+            .unwrap();
+        assert_settled(&board.runner);
+        assert_permanent_face(&board.runner, board.card, TWINMAW, Zone::Exile);
+        assert_eq!(
+            board.runner.state().rng.get_word_pos(),
+            expected.rng.get_word_pos()
+        );
+        assert_eq!(board.runner.state().library_of(P0), expected.library_of(P0));
+    }
+}
+
+#[test]
+fn scotty_and_karador_offer_both_faces_of_the_omen_card() {
+    let InsetBoard {
+        mut runner, card, ..
+    } = inset_board(TWINMAW, Zone::Graveyard, &[SCOTTY, KARADOR], false);
+    offer_inset(&mut runner, card);
+    let actions = legal_actions(runner.state());
+    for creature in [false, true] {
+        assert!(actions.contains(&GameAction::ChooseAdventureFace { creature }));
+    }
+    runner
+        .act(GameAction::ChooseAdventureFace { creature: true })
+        .unwrap();
+    drive_cast(&mut runner, card, CastIntent::default_choices());
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert_permanent_face(&runner, card, TWINMAW, Zone::Battlefield);
+}
+
+// S1c: The ordinary hand cast has only the CR 715.3d outcome.
+#[test]
+fn hand_cast_stomp_exiles_with_permission_without_an_order_prompt() {
+    let InsetBoard {
+        mut runner, card, ..
+    } = inset_board(GIANT, Zone::Hand, &[], false);
+    let life = runner.life(P1);
+    offer_inset(&mut runner, card);
+    choose_inset(&mut runner);
+    drive_cast(
+        &mut runner,
+        card,
+        CastIntent::default_choices().targeting(&[TargetRef::Player(P1)]),
+    );
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert_eq!(runner.life(P1), life - 2);
+    assert_permanent_face(&runner, card, GIANT, Zone::Exile);
+    assert!(has_adventure_permission(&runner, card));
+}
+
+// S1d: CR 733.1: Cancelling the cast reverses the face election and leaves
+// the card in its origin zone; no part of the cost was paid.
+#[test]
+fn cancelling_stomp_at_the_beam_return_prompt_restores_the_graveyard_giant() {
+    let mut board = inset_board(GIANT, Zone::Graveyard, &[SCOTTY], true);
+    let card = board.card;
+    offer_inset(&mut board.runner, card);
+    choose_inset(&mut board.runner);
+    assert!(matches!(
+        board.runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ));
+    board
+        .runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Player(P1)),
+        })
+        .unwrap();
+    assert!(matches!(
+        board.runner.state().waiting_for,
+        WaitingFor::PayCost {
+            kind: PayCostKind::ReturnToHand,
+            ..
+        }
+    ));
+    board
+        .runner
+        .act(GameAction::CancelCast)
+        .expect("cancel at return cost");
+    assert_settled(&board.runner);
+    assert_permanent_face(&board.runner, card, GIANT, Zone::Graveyard);
+    assert_eq!(pool_total(&board.runner, P0), 2);
+    assert_eq!(
+        zone(&board.runner, board.returned.unwrap()),
+        Zone::Battlefield
+    );
+    cast_beam_inset(&mut board, InsetSpellFace::Adventure);
+    pass_until_prompt(&mut board.runner);
+    board
+        .runner
+        .act(GameAction::ChooseReplacement { index: 0 })
+        .unwrap();
+    assert_settled(&board.runner);
+    assert!(has_adventure_permission(&board.runner, card));
+}
+
+// S1e: Offer parity is tested at CastSpell, not by answering a missing prompt.
+#[test]
+fn graveyard_stomp_offer_needs_a_payable_beam_route() {
+    let mut board = inset_board(GIANT, Zone::Graveyard, &[SCOTTY], true);
+    cast_beam_inset(&mut board, InsetSpellFace::Adventure);
+    pass_until_prompt(&mut board.runner);
+    board
+        .runner
+        .act(GameAction::ChooseReplacement { index: 0 })
+        .unwrap();
+    assert_settled(&board.runner);
+    assert!(has_adventure_permission(&board.runner, board.card));
+
+    for (supports, with_return) in [(&[SCOTTY][..], false), (&[LIER][..], true), (&[][..], true)] {
+        let InsetBoard {
+            mut runner, card, ..
+        } = inset_board(GIANT, Zone::Graveyard, supports, with_return);
+        assert!(!offers_cast_of(&runner, card));
+        assert!(runner.act(inset_cast_action(&runner, card)).is_err());
+        assert_settled(&runner);
+        assert_permanent_face(&runner, card, GIANT, Zone::Graveyard);
+        assert_eq!(pool_total(&runner, P0), 2);
+    }
+
+    let InsetBoard {
+        mut runner, card, ..
+    } = inset_board(GIANT, Zone::Graveyard, &[KARADOR], false);
+    // The creature-only grant goes directly to the Giant; drive_cast rejects any face prompt.
+    cast_with(&mut runner, card, CastIntent::default_choices());
+    assert_permanent_face(&runner, card, GIANT, Zone::Stack);
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert_permanent_face(&runner, card, GIANT, Zone::Battlefield);
+}
+
+// S1f: The no-return case deliberately fabricates a prompt to probe the
+// handler. The stale-return case starts from a real CastSpell offer.
+#[test]
+fn refusing_graveyard_stomp_restores_the_normal_face_and_layout() {
+    for legitimate_offer in [false, true] {
+        let mut board = inset_board(GIANT, Zone::Graveyard, &[SCOTTY], legitimate_offer);
+        let waiting = if legitimate_offer {
+            let waiting = offer_inset(&mut board.runner, board.card);
+            send_to_graveyard(&mut board.runner, board.returned.unwrap());
+            waiting
+        } else {
+            let waiting = WaitingFor::CastOffer {
+                player: P0,
+                kind: CastOfferKind::Adventure {
+                    object_id: board.card,
+                    card_id: board.runner.state().objects[&board.card].card_id,
+                    payment_mode: CastPaymentMode::Auto,
+                },
+            };
+            board.runner.state_mut().waiting_for = waiting.clone();
+            waiting
+        };
+        assert!(board
+            .runner
+            .act(GameAction::ChooseAdventureFace { creature: false })
+            .is_err());
+        assert_eq!(board.runner.state().waiting_for, waiting);
+        assert!(board.runner.state().stack.is_empty());
+        assert_eq!(pool_total(&board.runner, P0), 2);
+        assert_permanent_face(&board.runner, board.card, GIANT, Zone::Graveyard);
+        let back = board.runner.state().objects[&board.card]
+            .back_face
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            back.layout_kind,
+            Some(engine::types::card::LayoutKind::Adventure)
+        );
+        assert_eq!(back.name, "Stomp");
+    }
+
+    let mut board = inset_board(GIANT, Zone::Graveyard, &[SCOTTY], true);
+    cast_beam_inset(&mut board, InsetSpellFace::Adventure);
+    pass_until_prompt(&mut board.runner);
+    board
+        .runner
+        .act(GameAction::ChooseReplacement { index: 0 })
+        .unwrap();
+    assert_settled(&board.runner);
+}
+
+// S1g: Lier must not add a Flashback election or take precedence over beam.
+#[test]
+fn scotty_and_lier_stomp_goes_directly_to_the_beam_return_cost() {
+    for order in [InsetExitOrder::Inset, InsetExitOrder::Beam] {
+        let mut board = inset_board(GIANT, Zone::Graveyard, &[SCOTTY, LIER], true);
+        let life = board.runner.life(P1);
+        cast_beam_inset(&mut board, InsetSpellFace::Adventure);
+        pass_until_prompt(&mut board.runner);
+        let index = order.index(&board.runner, "Exile it, castable as its creature");
+        board
+            .runner
+            .act(GameAction::ChooseReplacement { index })
+            .unwrap();
+        assert_settled(&board.runner);
+        assert_eq!(board.runner.life(P1), life - 2);
+        assert_permanent_face(&board.runner, board.card, GIANT, Zone::Exile);
+        assert_eq!(
+            has_adventure_permission(&board.runner, board.card),
+            matches!(order, InsetExitOrder::Inset)
+        );
+    }
+
+    let InsetBoard {
+        mut runner, card, ..
+    } = inset_board(GIANT, Zone::Graveyard, &[LIER], true);
+    assert!(runner.act(inset_cast_action(&runner, card)).is_err());
+    assert_settled(&runner);
+    assert_permanent_face(&runner, card, GIANT, Zone::Graveyard);
 }

@@ -38,6 +38,7 @@ use crate::types::game_state::{
     ReplacementIndexEntry, ResidentDrainPolicy, ResolutionPaymentOrigin, RiderTiming,
     StackExitRule, TokenSubstituteChoice, WaitingFor,
 };
+use crate::types::game_state_kinds::InsetSpellFace;
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef, ProtectionReplacementSourceExt};
 use crate::types::keywords::{
     MatchedProtectionQuality, ProtectionColorlessness, ProtectionPlayerScope,
@@ -149,6 +150,10 @@ const CAST_PERMISSION_ENTER_TAPPED_INDEX: u64 = u64::MAX - 11;
 /// CR 614.1a + CR 702.34a: a virtual replacement keyed on the spell whose
 /// casting route requires exile when it leaves the stack.
 const STACK_EXIT_EXILE_INDEX: u64 = u64::MAX - 12;
+
+/// CR 715.3d / CR 720.3d: A resolving inset spell supplies its own
+/// stack-to-graveyard replacement alongside the paid casting route.
+pub(crate) const INSET_SPELL_RESOLUTION_INDEX: u64 = u64::MAX - 13;
 
 /// CR 109.4 + CR 108.4a: Cards outside the battlefield/stack have no
 /// controller; if an effect asks for a card's controller, use its owner
@@ -492,6 +497,31 @@ fn stack_exit_exile_applies(state: &GameState, object_id: ObjectId, to: Zone) ->
             && obj
                 .stack_exit_rules
                 .contains(&StackExitRule::ExileInsteadOfAnywhereElse)
+    })
+}
+
+fn inset_spell_resolution_replacement_id(object_id: ObjectId) -> ReplacementId {
+    ReplacementId {
+        source: object_id,
+        index: INSET_SPELL_RESOLUTION_INDEX,
+    }
+}
+
+fn is_inset_spell_resolution_replacement(rid: ReplacementId) -> bool {
+    rid.index == INSET_SPELL_RESOLUTION_INDEX
+}
+
+pub(super) fn stamped_inset_spell_face(
+    state: &GameState,
+    object_id: ObjectId,
+) -> Option<InsetSpellFace> {
+    let obj = state
+        .objects
+        .get(&object_id)
+        .filter(|obj| obj.zone == Zone::Stack)?;
+    obj.stack_exit_rules.iter().find_map(|rule| match rule {
+        StackExitRule::InsetSpellResolution(face) => Some(*face),
+        StackExitRule::ExileInsteadOfAnywhereElse => None,
     })
 }
 
@@ -2388,6 +2418,14 @@ fn replacement_choice_label_for_rid(state: &GameState, rid: ReplacementId) -> St
     }
     if is_finality_counter_replacement(rid) || is_stack_exit_exile_replacement(rid) {
         return "Exile it instead".to_string();
+    }
+    if is_inset_spell_resolution_replacement(rid) {
+        return match stamped_inset_spell_face(state, rid.source) {
+            Some(InsetSpellFace::Adventure) => "Exile it, castable as its creature",
+            Some(InsetSpellFace::Omen) => "Shuffle it into its owner's library",
+            None => "Apply the inset spell's destination",
+        }
+        .to_string();
     }
     // CR 614.1d: the cast-this-way rider ("that artifact enters tapped").
     if is_cast_permission_enter_tapped_replacement(rid) {
@@ -5102,6 +5140,42 @@ fn apply_stack_exit_exile_replacement(
                 source_id: rid.source,
                 event_type: ReplacementEvent::Moved.to_string(),
             });
+        }
+    }
+    event
+}
+
+/// CR 715.3d / CR 720.3d: The inset rule replaces only the resolving spell's
+/// graveyard move. Record its application for the post-delivery consequence.
+fn apply_inset_spell_resolution(
+    state: &GameState,
+    mut event: ProposedEvent,
+    rid: ReplacementId,
+    events: &mut Vec<GameEvent>,
+) -> ProposedEvent {
+    if let ProposedEvent::ZoneChange {
+        object_id,
+        from: Zone::Stack,
+        to,
+        library_placement,
+        applied,
+        ..
+    } = &mut event
+    {
+        // Re-confirm the destination and stamp after a parked choice.
+        if *object_id == rid.source && *to == Zone::Graveyard {
+            if let Some(face) = stamped_inset_spell_face(state, *object_id) {
+                *to = match face {
+                    InsetSpellFace::Adventure => Zone::Exile,
+                    InsetSpellFace::Omen => Zone::Library,
+                };
+                *library_placement = None;
+                applied.insert(AppliedReplacementKey::object(rid.source, rid.index));
+                events.push(GameEvent::ReplacementApplied {
+                    source_id: rid.source,
+                    event_type: ReplacementEvent::Moved.to_string(),
+                });
+            }
         }
     }
     event
@@ -11353,10 +11427,20 @@ fn find_applicable_replacements_for_batch(
             from: Zone::Stack,
             to,
             ..
-        } if stack_exit_exile_applies(state, *object_id, *to) => {
-            let rid = stack_exit_exile_replacement_id(*object_id);
-            if !event.already_applied(&rid) {
-                candidates.push(rid);
+        } => {
+            // CR 616.1e: list the inset redirect before the paid route's
+            // exile redirect. The affected player chooses which to apply.
+            if *to == Zone::Graveyard && stamped_inset_spell_face(state, *object_id).is_some() {
+                let rid = inset_spell_resolution_replacement_id(*object_id);
+                if !event.already_applied(&rid) {
+                    candidates.push(rid);
+                }
+            }
+            if stack_exit_exile_applies(state, *object_id, *to) {
+                let rid = stack_exit_exile_replacement_id(*object_id);
+                if !event.already_applied(&rid) {
+                    candidates.push(rid);
+                }
             }
         }
         _ => {}
@@ -13681,6 +13765,13 @@ fn rule_derived_candidate_executes(
                 if *object_id == rid.source && stack_exit_exile_applies(state, *object_id, *to)
         ));
     }
+    if is_inset_spell_resolution_replacement(rid) {
+        return Some(matches!(
+            proposed,
+            ProposedEvent::ZoneChange { object_id, from: Zone::Stack, to: Zone::Graveyard, .. }
+                if *object_id == rid.source && stamped_inset_spell_face(state, *object_id).is_some()
+        ));
+    }
     (is_compleated_replacement(rid)
         || is_granted_etb_keyword_replacement(rid)
         || shield_counter_replacement_kind(rid).is_some()
@@ -13783,6 +13874,10 @@ fn apply_single_replacement(
         return Ok(apply_stack_exit_exile_replacement(
             state, proposed, rid, events,
         ));
+    }
+
+    if is_inset_spell_resolution_replacement(rid) {
+        return Ok(apply_inset_spell_resolution(state, proposed, rid, events));
     }
 
     if is_umbra_armor_replacement(rid) {
@@ -15837,7 +15932,10 @@ fn candidate_materiality(
     // unconditional zone-redirect shape, exactly like the shield-counter destroy,
     // umbra armor, and stored ChangeZone (Rest in Peace) redirects. Two co-firing
     // zone redirects on one event force the CR 616.1e player ordering choice.
-    if is_finality_counter_replacement(rid) || is_stack_exit_exile_replacement(rid) {
+    if is_finality_counter_replacement(rid)
+        || is_stack_exit_exile_replacement(rid)
+        || is_inset_spell_resolution_replacement(rid)
+    {
         return CandidateMateriality::Unconditional;
     }
 
@@ -21239,6 +21337,56 @@ mod tests {
             result,
             ProposedEvent::ZoneChange { to: Zone::Hand, .. }
         ));
+    }
+
+    #[test]
+    fn inset_replacement_orders_before_paid_exile_and_reconsults_a_stale_choice() {
+        let spell = ObjectId(10);
+        let mut state = test_state_with_object(spell, Zone::Stack, vec![]);
+        let object = state.objects.get_mut(&spell).unwrap();
+        object.controller = P1;
+        object.stack_exit_rules = vec![
+            StackExitRule::ExileInsteadOfAnywhereElse,
+            StackExitRule::InsetSpellResolution(InsetSpellFace::Adventure),
+        ];
+        let proposed = ProposedEvent::zone_change(spell, Zone::Stack, Zone::Graveyard, None);
+        let mut events = Vec::new();
+        assert_eq!(
+            replace_event(&mut state, proposed, &mut events),
+            ReplacementResult::NeedsChoice(P1),
+        );
+        let pending = state.pending_replacement.as_ref().unwrap();
+        let inset = inset_spell_resolution_replacement_id(spell);
+        let exile = stack_exit_exile_replacement_id(spell);
+        assert_eq!(pending.candidates, vec![inset, exile]);
+        assert_eq!(
+            replacement_choice_label_for_rid(&state, inset),
+            "Exile it, castable as its creature",
+        );
+        assert_eq!(
+            replacement_choice_label_for_rid(&state, exile),
+            "Exile it instead"
+        );
+        assert!(pending_candidates_are_current(&state, pending));
+
+        state
+            .objects
+            .get_mut(&spell)
+            .unwrap()
+            .stack_exit_rules
+            .pop();
+        let ReplacementResult::Execute(event) = continue_replacement(&mut state, 0, &mut events)
+        else {
+            panic!("the remaining mandatory replacement should execute");
+        };
+        assert!(matches!(
+            event,
+            ProposedEvent::ZoneChange {
+                to: Zone::Exile,
+                ..
+            }
+        ));
+        assert!(event.already_applied(&exile));
     }
 
     #[test]
