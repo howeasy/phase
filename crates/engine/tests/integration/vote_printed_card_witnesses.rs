@@ -478,6 +478,18 @@ fn answer_discards(b: &mut Bite) -> Vec<(PlayerId, Vec<ObjectId>, Vec<ObjectId>)
                 cards: picked.clone(),
             })
             .expect("answer the discard decision");
+        if matches!(
+            b.runner.state().waiting_for,
+            WaitingFor::DiscardChoice { .. }
+        ) {
+            for id in &picked {
+                assert_eq!(
+                    zone_of(&b.runner, *id),
+                    Zone::Hand,
+                    "an earlier opponent's discard waits until every opponent has chosen"
+                );
+            }
+        }
         log.push((player, offered, picked));
     }
     log

@@ -5744,8 +5744,7 @@ fn unit_roots(parsed: &ParsedAbilities) -> impl Iterator<Item = &AbilityDefiniti
 ///
 /// `None` declines a unit with two votes (counted across every root the unit
 /// owns, so two trigger roots count as two), an object-subject vote, a
-/// `PerVote` / `AllTied` tally, a root scoped outside its vote's slots, or a slot
-/// that fans out over the owners of the linked exiled cards.
+/// `PerVote` / `AllTied` tally, or a root scoped outside its vote's slots.
 fn lone_scope_free_top_votes(parsed: &ParsedAbilities) -> Option<(Vec<String>, u8)> {
     let mut votes = 0usize;
     let mut carrier = None;
@@ -5767,12 +5766,7 @@ fn lone_scope_free_top_votes(parsed: &ParsedAbilities) -> Option<(Vec<String>, u
                     .iter()
                     .flat_map(|slot| def_tree_player_scopes(slot))
                     .collect();
-                // The linked-exile owner fan-out has no runtime proof (CR 401.4
-                // lets the owner arrange the cards it places; Trial of a Time Lord).
-                let scoped_root = root_scopes > slot_scopes.len()
-                    || slot_scopes
-                        .iter()
-                        .any(|scope| matches!(scope, PlayerFilter::OwnersOfCardsExiledBySource));
+                let scoped_root = root_scopes > slot_scopes.len();
                 if let (
                     VoteSubject::Named,
                     VoteTally::TopVotes {
@@ -20272,8 +20266,8 @@ mod name_flip_vote_exemption_tests {
         }
     }
 
-    /// Trial of a Time Lord's slot fans out over the owners of the linked exiled
-    /// cards, which has no runtime proof, so the carrier gate still declines it.
+    /// Trial of a Time Lord keeps its warning: it names no tie outcome, so the
+    /// threshold-clause grammar does not carry it.
     #[test]
     fn votes_with_a_scope_outside_their_slots_keep_warning() {
         let parsed = parse(&TRIAL_OF_A_TIME_LORD);
