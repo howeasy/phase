@@ -4089,3 +4089,42 @@ fn scotty_and_lier_stomp_goes_directly_to_the_beam_return_cost() {
     assert_settled(&runner);
     assert_permanent_face(&runner, card, GIANT, Zone::Graveyard);
 }
+
+/// CR 603.10a + CR 715.4: casting Stomp from the graveyard moves the CARD out of
+/// the graveyard, so "whenever a creature card leaves your graveyard" (Syr
+/// Konrad) looks back at the normal-face Bonecrusher Giant creature card, not
+/// at the Stomp instant that exists only on the stack.
+#[test]
+fn beam_cast_stomp_leaving_the_graveyard_triggers_syr_konrad_as_a_creature_card() {
+    let mut board = inset_board(
+        GIANT,
+        Zone::Graveyard,
+        &[SCOTTY, "Syr Konrad, the Grim"],
+        true,
+    );
+    cast_beam_inset(&mut board, InsetSpellFace::Adventure);
+    let state = board.runner.state();
+    let konrad = state
+        .objects
+        .values()
+        .find(|obj| obj.name == "Syr Konrad, the Grim")
+        .expect("Konrad on the battlefield")
+        .id;
+    assert_eq!(
+        state.stack.front().map(|entry| entry.id),
+        Some(board.card),
+        "reach-guard: Stomp is the bottom stack entry"
+    );
+    let konrad_triggers = state
+        .stack
+        .iter()
+        .filter(|entry| {
+            entry.source_id == konrad
+                && matches!(entry.kind, StackEntryKind::TriggeredAbility { .. })
+        })
+        .count();
+    assert_eq!(
+        konrad_triggers, 1,
+        "exactly one Konrad leaves-your-graveyard trigger above Stomp"
+    );
+}

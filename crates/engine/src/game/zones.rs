@@ -1930,7 +1930,23 @@ pub(crate) fn move_to_zone_with_entry_flags(
         obj.attached_to
             .map(super::effects::attach::target_ref_from_attach_target)
     });
-    let snapshot_object = liminal_entry_projection.as_ref().unwrap_or(obj);
+    // CR 715.4 / CR 720.4 + CR 603.10a: a card cast as its Adventure/Omen inset
+    // spell is already showing the inset face when it moves to the stack
+    // (CR 601.2a), but outside the stack it is only its normal card. Leaves-the-zone
+    // triggers (Syr Konrad's "creature card leaves your graveyard") look back at
+    // that card, so the departure snapshot is taken from the normal-face view.
+    let normal_face_departure = (from != Zone::Stack
+        && to == Zone::Stack
+        && super::casting::current_inset_spell_face(obj).is_some())
+    .then(|| {
+        let mut normal = obj.clone();
+        super::printed_cards::swap_object_faces(&mut normal);
+        normal
+    });
+    let snapshot_object = liminal_entry_projection
+        .as_ref()
+        .or(normal_face_departure.as_ref())
+        .unwrap_or(obj);
     let mut zone_change_record =
         snapshot_object.snapshot_for_zone_change(object_id, Some(from), to);
     // CR 603.10a + CR 603.6e: Capture attachment snapshot before the departure
