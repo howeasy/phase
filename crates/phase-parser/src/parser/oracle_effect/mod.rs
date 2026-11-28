@@ -4827,10 +4827,10 @@ pub(crate) fn delayed_sweep_is_unbound_anaphor(inner: &AbilityDefinition) -> boo
 /// a declared-target subject and "it" add no type restriction and keep `SelfRef`.
 ///
 /// CR 608.2c: the subject is the one place the rider's recipient is named, but
-/// this detector always emits `target: Any`; the clause loop's
-/// [`bind_die_exile_rider_antecedent`] rebinds it from the same subject (the
-/// anaphor "a creature/permanent dealt damage this way" after a mass-damage
-/// clause names the set that clause published, Anger of the Gods).
+/// this detector emits `target: Any`; the clause loop's
+/// [`bind_die_exile_rider_antecedent`] rebinds it from the same subject. A
+/// supported `dealt damage this way` rider reads the immediately preceding
+/// damage instruction's exact delivered recipients (CR 608.2c).
 fn try_parse_die_exile_rider(lower: &str, kind: AbilityKind) -> Option<AbilityDefinition> {
     use crate::types::ability::ReplacementDefinition;
     use crate::types::replacements::ReplacementEvent;

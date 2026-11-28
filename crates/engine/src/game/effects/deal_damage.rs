@@ -2290,6 +2290,46 @@ fn run_damage_batch(
     result
 }
 
+/// CR 614.9 + CR 616.1: a capped redirect split a portion of this instruction's damage off
+/// (`replacement::redirect_damage_event`) and the redirected part stopped on its own
+/// replacement-order choice. Take the split portion out of the batch ledger and run it (with
+/// the instruction's remaining recipients) through the batch, which asks that choice and owns
+/// the instruction's tail. `None` when no portion was split off, so the instruction goes on
+/// applying its remaining recipients inline.
+fn resume_split_redirect_portions(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    ctx: &DamageContext,
+    remaining: impl IntoIterator<Item = (TargetRef, u32)>,
+    events: &mut Vec<GameEvent>,
+) -> Result<Option<DamageTail>, EffectError> {
+    let split = take_split_portions(state);
+    if split.is_empty() {
+        return Ok(None);
+    }
+    let portions: Vec<BatchPortion> = remaining
+        .into_iter()
+        .map(|(target, amount)| BatchPortion::Ungated {
+            ctx: ctx.clone(),
+            target,
+            amount,
+        })
+        .collect();
+    run_damage_batch(
+        state,
+        ability,
+        EffectKind::from(&ability.effect),
+        Vec::new(),
+        portions,
+        ParkedDamageBatch {
+            split,
+            ..ParkedDamageBatch::default()
+        },
+        events,
+    )
+    .map(Some)
+}
+
 /// CR 615.13: open a noncombat batch's prevention tally on what it has prevented so far.
 fn open_batch_prevention_tally(state: &mut GameState, entries: &[PreventedDamageEntry]) {
     state.combat_prevention_tally = Some(tally_map_from_record_entries(entries));
@@ -3873,7 +3913,20 @@ fn resolve_with_splice(
                 {
                     return Ok(DamageTail::Caller);
                 }
-                DamageResult::Applied(_) => {}
+                DamageResult::Applied(_) => {
+                    // CR 614.9 + CR 616.1: a redirected portion of this damage split off
+                    // and stopped on its own replacement-order choice; the batch asks it
+                    // with the distributed targets after this one.
+                    if let Some(tail) = resume_split_redirect_portions(
+                        state,
+                        ability,
+                        &ctx,
+                        distribution[i + 1..].iter().cloned(),
+                        events,
+                    )? {
+                        return Ok(tail);
+                    }
+                }
                 DamageResult::NeedsChoice => {
                     // CR 120.3 + CR 616.1e: Remaining distributed targets must resume
                     // after the replacement choice resolves. Stash each as a chained
@@ -3907,7 +3960,22 @@ fn resolve_with_splice(
                 {
                     return Ok(DamageTail::Caller);
                 }
-                DamageResult::Applied(_) => {}
+                DamageResult::Applied(_) => {
+                    // CR 614.9 + CR 616.1: a redirected portion of this damage split off
+                    // and stopped on its own replacement-order choice; the batch asks it
+                    // with the recipients after this one.
+                    if let Some(tail) = resume_split_redirect_portions(
+                        state,
+                        ability,
+                        &ctx,
+                        effective_targets[i + 1..]
+                            .iter()
+                            .map(|t| (t.clone(), num_dmg)),
+                        events,
+                    )? {
+                        return Ok(tail);
+                    }
+                }
                 DamageResult::NeedsChoice => {
                     // CR 120.3 + CR 616.1e: Remaining targets must resume after the
                     // replacement choice resolves.

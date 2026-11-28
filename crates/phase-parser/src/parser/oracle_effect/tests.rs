@@ -109010,15 +109010,67 @@ fn die_exile_rider_does_not_claim_declared_source_or_regeneration_readers() {
         let mut pending: Vec<_> = parsed.abilities.iter().collect();
         let mut damage = 0usize;
         let mut replacement = false;
+        let mut regen_node: Option<&Effect> = None;
         while let Some(node) = pending.pop() {
             assert!(!node.effect.reads_prior_damage_recipients(), "{oracle}");
             damage += usize::from(matches!(&*node.effect, Effect::DealDamage { .. }));
             replacement |= matches!(&*node.effect, Effect::AddTargetReplacement { .. });
+            if let Effect::GenericEffect {
+                static_abilities, ..
+            } = &*node.effect
+            {
+                if static_abilities
+                    .iter()
+                    .any(|static_def| static_def.mode == StaticMode::CantBeRegenerated)
+                {
+                    regen_node = Some(node.effect.as_ref());
+                }
+            }
             pending.extend(node.sub_ability.as_deref());
             pending.extend(node.else_ability.as_deref());
         }
         assert!(damage >= minimum_damage_nodes, "{oracle}");
         assert_eq!(replacement, has_replacement, "{oracle}");
+        if name == "Incinerate" {
+            // The reborn rider is a direct CantBeRegenerated grant bound to the
+            // preceding damage clause's published set. If the rider is dropped or
+            // lowered to `Unimplemented`, `regen_node` is `None` and this fails.
+            let regen = regen_node.unwrap_or_else(|| {
+                panic!("{oracle}: the direct CantBeRegenerated rider must stay in the chain")
+            });
+            match regen {
+                Effect::GenericEffect {
+                    static_abilities,
+                    duration,
+                    target,
+                    ..
+                } => {
+                    assert_eq!(
+                        *target,
+                        Some(TargetFilter::TrackedSet {
+                            id: TrackedSetId(0)
+                        }),
+                        "{oracle}: regen rider must bind the preceding damage clause's published set"
+                    );
+                    assert_eq!(*duration, Some(Duration::UntilEndOfTurn), "{oracle}");
+                    let static_def = static_abilities
+                        .first()
+                        .expect("CantBeRegenerated static definition");
+                    assert_eq!(static_def.mode, StaticMode::CantBeRegenerated, "{oracle}");
+                    assert_eq!(
+                        static_def.affected,
+                        Some(TargetFilter::ParentTarget),
+                        "{oracle}: the regen static must read the chain's parent target binding"
+                    );
+                }
+                other => panic!("{oracle}: expected GenericEffect, got {other:?}"),
+            }
+        } else {
+            assert!(
+                regen_node.is_none(),
+                "{oracle}: unexpected CantBeRegenerated grant"
+            );
+        }
     }
 }
 

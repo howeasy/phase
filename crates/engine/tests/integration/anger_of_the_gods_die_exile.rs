@@ -2141,3 +2141,100 @@ fn anger_of_the_gods_rider_does_not_exile_a_damaged_creature_that_is_no_longer_a
         "reach-guard: the rider is live and its creature conjunct passes for a creature"
     );
 }
+
+const HEALING_SALVE_PREVENT: &str =
+    "Prevent the next 3 damage that would be dealt to any target this turn.";
+
+/// CR 614.9 + CR 616.1 + CR 608.2c: the part of Pillar of Flame's damage that Harm's Way
+/// redirects is still Pillar's damage. When that redirected hit needs a replacement-order
+/// choice (Torbran's +2 against a resolved "prevent the next 3"), the choice is asked, the
+/// damage is delivered with the chosen order, and "dealt damage this way" binds to the
+/// creature that actually took it.
+#[test]
+fn pillar_of_flame_redirected_damage_asks_its_replacement_order_and_binds_the_recipient() {
+    for torbran_first in [true, false] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let announced = scenario.add_creature(P0, "Announced Ox", 0, 5).id();
+        let redirected = scenario.add_creature(P1, "Redirected Ox", 0, 5).id();
+        let torbran = scenario
+            .add_enchantment_from_oracle(P0, "Torbran, Thane of Red Fell", TORBRAN)
+            .id();
+        let salve = scenario
+            .add_spell_to_hand_from_oracle(P1, "Healing Salve", true, HEALING_SALVE_PREVENT)
+            .id();
+        let harms = scenario
+            .add_spell_to_hand_from_oracle(P0, "Harm's Way", true, HARMS_WAY)
+            .id();
+        let pillar = scenario
+            .add_spell_to_hand_from_oracle(P0, "Pillar of Flame", false, PILLAR)
+            .with_color(vec![ManaColor::Red])
+            .id();
+        let kill = blade(&mut scenario);
+        let mut runner = scenario.build();
+
+        // P1's shield is already resolved when Pillar is cast.
+        runner.act(GameAction::PassPriority).unwrap();
+        runner.cast(salve).target_object(redirected).resolve();
+        rest(&runner);
+
+        let mut commit = runner.cast(pillar).target_object(announced).commit();
+        let response = commit.cast(harms).target_object(redirected).resolve();
+        assert!(matches!(response.final_waiting_for(),
+            WaitingFor::DamageSourceChoice { player, options, .. }
+                if *player == P0 && options.contains(&pillar)));
+        commit
+            .act(GameAction::ChooseDamageSource { source: pillar })
+            .unwrap();
+        // Reach-guard: the redirected hit stops on the affected player's order prompt
+        // instead of silently dropping the damage.
+        commit.resolve();
+        let (first, second) = match &runner.state().waiting_for {
+            WaitingFor::ReplacementChoice {
+                player, candidates, ..
+            } => {
+                assert_eq!(*player, P1);
+                assert_eq!(candidates.len(), 2);
+                let t = candidates
+                    .iter()
+                    .position(|entry| entry.source_id == torbran)
+                    .expect("Torbran is a candidate");
+                (t, 1 - t)
+            }
+            other => panic!("expected P1's replacement order prompt, got {other:?}"),
+        };
+        let events = runner
+            .act(GameAction::ChooseReplacement {
+                index: if torbran_first { first } else { second },
+            })
+            .unwrap()
+            .events;
+        let expected = if torbran_first { 1 } else { 0 };
+        let dealt: u32 = events
+            .iter()
+            .filter_map(|event| match event {
+                GameEvent::DamageDealt {
+                    source_id,
+                    target: TargetRef::Object(id),
+                    amount,
+                    ..
+                } if *source_id == pillar && *id == redirected => Some(*amount),
+                _ => None,
+            })
+            .sum();
+        assert_eq!(dealt, expected);
+        assert_eq!(runner.state().objects[&redirected].damage_marked, expected);
+        assert_eq!(runner.state().objects[&announced].damage_marked, 0);
+        rest(&runner);
+        destroy(
+            &mut runner,
+            kill,
+            redirected,
+            if torbran_first {
+                Zone::Exile
+            } else {
+                Zone::Graveyard
+            },
+        );
+    }
+}

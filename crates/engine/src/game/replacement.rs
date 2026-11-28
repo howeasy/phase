@@ -3650,7 +3650,9 @@ fn redirect_damage_event(
                 }
                 let redirected_event = ProposedEvent::Damage {
                     source_id,
-                    target: new_target,
+                    // CR 614.9 + CR 616.1: the recipient is kept for the split
+                    // portion pushed when the redirected hit parks a choice.
+                    target: new_target.clone(),
                     amount: redirected_amount,
                     is_combat,
                     source_name: source_name.clone(),
@@ -3677,8 +3679,33 @@ fn redirect_damage_event(
                         );
                     }
                     ReplacementResult::Prevented => {}
+                    // CR 614.9 + CR 616.1: the redirected portion still needs its
+                    // replacement order chosen. When this instruction runs inside a
+                    // damage batch (single-target damage does), the portion is parked
+                    // in the batch's ledger for the batch to ask that choice with the
+                    // rest of the damage instead of being dropped here.
                     ReplacementResult::NeedsChoice(_) => {
+                        let parked = state.pending_replacement.as_ref().and_then(|pending| {
+                            match &pending.proposed {
+                                ProposedEvent::Damage {
+                                    amount, applied, ..
+                                } => Some((*amount, applied.iter().copied().collect::<Vec<_>>())),
+                                _ => None,
+                            }
+                        });
                         state.pending_replacement = None;
+                        if let (Some(ledger), Some((amount, mut applied))) =
+                            (state.damage_batch_ledger.as_mut(), parked)
+                        {
+                            applied.sort_unstable();
+                            ledger.split_portions.push(SplitDamagePortion {
+                                source: source_id,
+                                target: new_target,
+                                amount,
+                                is_combat,
+                                applied,
+                            });
+                        }
                     }
                 }
             } else {

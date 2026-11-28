@@ -4438,10 +4438,15 @@ fn fold_exact_damage_recipients(
     if new_eligible == 0 {
         return;
     }
-    let pins = Arc::make_mut(pins);
     // The path is chosen by the number of NEW eligible pins, so a few receipts folded
     // into a large accumulator stay allocation-free.
     if new_eligible <= EXACT_RECIPIENT_LINEAR_DEDUPE_LIMIT {
+        // A duplicate-only fold changes nothing; keep the shared accumulator shared
+        // by skipping `Arc::make_mut` when every eligible pin is already present.
+        if eligible().all(|pin| pins.contains(&pin)) {
+            return;
+        }
+        let pins = Arc::make_mut(pins);
         for pin in eligible() {
             if !pins.contains(&pin) {
                 pins.push(pin);
@@ -4450,8 +4455,14 @@ fn fold_exact_damage_recipients(
         return;
     }
     // Bulk folds: one set built from the accumulator keeps the fold linear while
-    // first-delivery order is preserved by pushing in arrival order.
+    // first-delivery order is preserved by pushing in arrival order. Building the
+    // set before `Arc::make_mut` lets a duplicate-only bulk fold leave the shared
+    // vector untouched.
     let mut seen: HashSet<ObjectIncarnationRef> = pins.iter().copied().collect();
+    if eligible().all(|pin| seen.contains(&pin)) {
+        return;
+    }
+    let pins = Arc::make_mut(pins);
     for pin in eligible() {
         if seen.insert(pin) {
             pins.push(pin);
@@ -36979,6 +36990,48 @@ mod tests {
         let shared = Arc::clone(&pins);
         fold_exact_damage_recipients(&mut pins, &[exact_damage_record(pin(7), 0)]);
         assert!(Arc::ptr_eq(&pins, &shared));
+    }
+
+    /// CR 120.8 + CR 400.7: a duplicate-only fold with positive deliveries leaves
+    /// the shared accumulator pointer-identical (no `Arc::make_mut` copy), while a
+    /// fold that contributes new pins appends them in arrival order after the
+    /// existing recipients.
+    #[test]
+    fn exact_damage_fold_skips_copy_for_duplicates_and_appends_in_arrival_order() {
+        let pin = |n: u64| ObjectIncarnationRef::of(ObjectId(n), 1);
+        let mut pins = Arc::new(vec![pin(1), pin(2)]);
+        let shared = Arc::clone(&pins);
+        // Every receipt is already present, so no new pin exists and the fold must
+        // not clone the shared Vec.
+        fold_exact_damage_recipients(
+            &mut pins,
+            &[
+                exact_damage_record(pin(2), 1),
+                exact_damage_record(pin(1), 3),
+                exact_damage_record(pin(2), 2),
+            ],
+        );
+        assert!(
+            Arc::ptr_eq(&pins, &shared),
+            "duplicate-only fold must keep the accumulator shared"
+        );
+        assert_eq!(*pins, vec![pin(1), pin(2)]);
+
+        // New pins append in arrival order; a repeat within the fold dedupes.
+        fold_exact_damage_recipients(
+            &mut pins,
+            &[
+                exact_damage_record(pin(4), 1),
+                exact_damage_record(pin(2), 1),
+                exact_damage_record(pin(3), 1),
+                exact_damage_record(pin(4), 2),
+            ],
+        );
+        assert!(
+            !Arc::ptr_eq(&pins, &shared),
+            "a fold with a new pin must take the copy path"
+        );
+        assert_eq!(*pins, vec![pin(1), pin(2), pin(4), pin(3)]);
     }
 
     fn continuation_die_context_fixture(effect: Effect) -> (GameState, ObjectId, GameEvent) {
