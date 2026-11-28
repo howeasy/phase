@@ -4128,3 +4128,131 @@ fn beam_cast_stomp_leaving_the_graveyard_triggers_syr_konrad_as_a_creature_card(
         "exactly one Konrad leaves-your-graveyard trigger above Stomp"
     );
 }
+
+const ROD_OF_ABSORPTION: &str = "Rod of Absorption";
+
+#[derive(Clone, Copy, Debug)]
+enum RodExitOrder {
+    Rod,
+    Inset,
+    Beam,
+}
+
+/// Every exile-instead rule on the beam-cast inset spell's default
+/// stack-to-graveyard move, by the label its replacement prompt shows.
+fn rod_exit_candidate(runner: &GameRunner, label: &str) -> usize {
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = &runner.state().waiting_for
+    else {
+        panic!(
+            "expected stack exit order, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(*player, P0);
+    assert_eq!(
+        candidates.len(),
+        3,
+        "inset, paid beam and Rod all offered: {candidates:?}"
+    );
+    candidates
+        .iter()
+        .position(|candidate| candidate.description == label)
+        .unwrap_or_else(|| panic!("no candidate labelled {label:?}: {candidates:?}"))
+}
+
+fn rod_linked_cards(runner: &GameRunner, spell: ObjectId) -> usize {
+    let rod = runner
+        .state()
+        .objects
+        .values()
+        .find(|obj| obj.name == ROD_OF_ABSORPTION)
+        .expect("Rod of Absorption on the battlefield")
+        .id;
+    engine::game::players::linked_exile_cards_for_source(runner.state(), rod)
+        .iter()
+        .filter(|linked| linked.exiled_id == spell)
+        .count()
+}
+
+// CR 616.1e + CR 614.1a + CR 608.2n + CR 715.3d: Rod of Absorption's
+// exile-instead rider on a beam-cast Adventure spell competes with the
+// Adventure rule and the paid beam rule; only the chosen one applies.
+#[test]
+fn rod_of_absorption_is_a_third_exit_candidate_for_a_beam_cast_stomp() {
+    for order in [RodExitOrder::Rod, RodExitOrder::Inset, RodExitOrder::Beam] {
+        let mut board = inset_board(GIANT, Zone::Graveyard, &[SCOTTY, ROD_OF_ABSORPTION], true);
+        cast_beam_inset(&mut board, InsetSpellFace::Adventure);
+        pass_until_prompt(&mut board.runner);
+        let inset = rod_exit_candidate(&board.runner, "Exile it, castable as its creature");
+        let beam = rod_exit_candidate(&board.runner, "Exile it instead");
+        let rod = rod_exit_candidate(
+            &board.runner,
+            "Exile it instead of putting it into a graveyard",
+        );
+        let index = match order {
+            RodExitOrder::Rod => rod,
+            RodExitOrder::Inset => inset,
+            RodExitOrder::Beam => beam,
+        };
+        board
+            .runner
+            .act(GameAction::ChooseReplacement { index })
+            .unwrap();
+        assert_settled(&board.runner);
+        assert_permanent_face(&board.runner, board.card, GIANT, Zone::Exile);
+        assert_eq!(
+            has_adventure_permission(&board.runner, board.card),
+            matches!(order, RodExitOrder::Inset),
+            "{order:?}: only the Adventure rule grants the creature permission"
+        );
+        assert_eq!(
+            rod_linked_cards(&board.runner, board.card),
+            usize::from(matches!(order, RodExitOrder::Rod)),
+            "{order:?}: only Rod's rule exiles the spell with Rod"
+        );
+    }
+}
+
+// CR 616.1e + CR 720.3d + CR 701.24c: the Omen rule alone owes the shuffle;
+// choosing Rod first exiles the spell with Rod and shuffles nothing.
+#[test]
+fn rod_of_absorption_first_exiles_a_beam_cast_omen_without_a_shuffle() {
+    for order in [RodExitOrder::Rod, RodExitOrder::Inset] {
+        let mut board = inset_board(TWINMAW, Zone::Graveyard, &[SCOTTY, ROD_OF_ABSORPTION], true);
+        cast_beam_inset(&mut board, InsetSpellFace::Omen);
+        pass_until_prompt(&mut board.runner);
+        let index = match order {
+            RodExitOrder::Rod => rod_exit_candidate(
+                &board.runner,
+                "Exile it instead of putting it into a graveyard",
+            ),
+            _ => rod_exit_candidate(&board.runner, "Shuffle it into its owner's library"),
+        };
+        let mut expected = board.runner.state().clone();
+        if matches!(order, RodExitOrder::Inset) {
+            engine::game::library::resolve_and_apply_library_shuffle(
+                &mut expected,
+                P0,
+                &mut Vec::new(),
+            )
+            .unwrap();
+        }
+        board
+            .runner
+            .act(GameAction::ChooseReplacement { index })
+            .unwrap();
+        assert_settled(&board.runner);
+        assert_permanent_face(&board.runner, board.card, TWINMAW, Zone::Exile);
+        assert_eq!(
+            board.runner.state().rng.get_word_pos(),
+            expected.rng.get_word_pos(),
+            "{order:?}"
+        );
+        assert_eq!(
+            rod_linked_cards(&board.runner, board.card),
+            usize::from(matches!(order, RodExitOrder::Rod))
+        );
+    }
+}

@@ -156,6 +156,13 @@ const STACK_EXIT_EXILE_INDEX: u64 = u64::MAX - 12;
 /// stack-to-graveyard replacement alongside the paid casting route.
 pub(crate) const INSET_SPELL_RESOLUTION_INDEX: u64 = u64::MAX - 13;
 
+/// CR 614.1a + CR 608.2n + CR 616.1e: the per-object exile-instead rider a
+/// linked-exile source (Rod of Absorption) stamps on a resolving spell, offered
+/// as its own candidate when the spell's default move is proposed to the
+/// graveyard (a beam-cast inset spell) so it competes with the other
+/// exile-instead rules instead of being silently dropped.
+pub(crate) const STACK_EXIT_LINKED_EXILE_INDEX: u64 = u64::MAX - 14;
+
 /// CR 109.4 + CR 108.4a: Cards outside the battlefield/stack have no
 /// controller; if an effect asks for a card's controller, use its owner
 /// instead. Command-zone emblems keep their controller under CR 109.4c.
@@ -499,6 +506,29 @@ fn stack_exit_exile_applies(state: &GameState, object_id: ObjectId, to: Zone) ->
                 .stack_exit_rules
                 .contains(&StackExitRule::ExileInsteadOfAnywhereElse)
     })
+}
+
+fn stack_exit_linked_exile_replacement_id(object_id: ObjectId) -> ReplacementId {
+    ReplacementId {
+        source: object_id,
+        index: STACK_EXIT_LINKED_EXILE_INDEX,
+    }
+}
+
+fn is_stack_exit_linked_exile_replacement(rid: ReplacementId) -> bool {
+    rid.index == STACK_EXIT_LINKED_EXILE_INDEX
+}
+
+/// CR 614.1a + CR 608.2n: a resolving inset spell whose graveyard move carries
+/// a linked-exile source's exile-instead rider. Only the resolution move
+/// (stamped with the inset rule) is "as it resolves"; a counter is not.
+fn stack_exit_linked_exile_applies(state: &GameState, object_id: ObjectId, to: Zone) -> bool {
+    to == Zone::Graveyard
+        && stamped_inset_spell_face(state, object_id).is_some()
+        && state
+            .objects
+            .get(&object_id)
+            .is_some_and(|obj| obj.exile_from_stack_linked_source.is_some())
 }
 
 fn inset_spell_resolution_replacement_id(object_id: ObjectId) -> ReplacementId {
@@ -2437,6 +2467,9 @@ fn replacement_choice_label_for_rid(state: &GameState, rid: ReplacementId) -> St
     }
     if is_finality_counter_replacement(rid) || is_stack_exit_exile_replacement(rid) {
         return "Exile it instead".to_string();
+    }
+    if is_stack_exit_linked_exile_replacement(rid) {
+        return "Exile it instead of putting it into a graveyard".to_string();
     }
     if is_inset_spell_resolution_replacement(rid) {
         return match stamped_inset_spell_face(state, rid.source) {
@@ -5152,6 +5185,38 @@ fn apply_stack_exit_exile_replacement(
     {
         // Re-confirm the source and rule after a parked replacement choice.
         if *object_id == rid.source && stack_exit_exile_applies(state, *object_id, *to) {
+            *to = Zone::Exile;
+            *library_placement = None;
+            applied.insert(AppliedReplacementKey::object(rid.source, rid.index));
+            events.push(GameEvent::ReplacementApplied {
+                source_id: rid.source,
+                event_type: ReplacementEvent::Moved.to_string(),
+            });
+        }
+    }
+    event
+}
+
+/// CR 614.1a + CR 614.6: a linked-exile source's exile-instead rider redirects
+/// the resolving spell's graveyard move to exile. Recording the link and the
+/// consequence rider is settled after delivery (`stack::settle_inset_spell_exit`).
+fn apply_stack_exit_linked_exile_replacement(
+    state: &GameState,
+    mut event: ProposedEvent,
+    rid: ReplacementId,
+    events: &mut Vec<GameEvent>,
+) -> ProposedEvent {
+    if let ProposedEvent::ZoneChange {
+        object_id,
+        from: Zone::Stack,
+        to,
+        library_placement,
+        applied,
+        ..
+    } = &mut event
+    {
+        // Re-confirm the source and rule after a parked replacement choice.
+        if *object_id == rid.source && stack_exit_linked_exile_applies(state, *object_id, *to) {
             *to = Zone::Exile;
             *library_placement = None;
             applied.insert(AppliedReplacementKey::object(rid.source, rid.index));
@@ -11524,6 +11589,14 @@ fn find_applicable_replacements_for_batch(
                     candidates.push(rid);
                 }
             }
+            // CR 614.1a + CR 616.1e: a linked-exile rider (Rod of Absorption) on
+            // the same resolving spell is a third competing exile-instead rule.
+            if stack_exit_linked_exile_applies(state, *object_id, *to) {
+                let rid = stack_exit_linked_exile_replacement_id(*object_id);
+                if !event.already_applied(&rid) {
+                    candidates.push(rid);
+                }
+            }
         }
         _ => {}
     }
@@ -13847,6 +13920,14 @@ fn rule_derived_candidate_executes(
                 if *object_id == rid.source && stack_exit_exile_applies(state, *object_id, *to)
         ));
     }
+    if is_stack_exit_linked_exile_replacement(rid) {
+        return Some(matches!(
+            proposed,
+            ProposedEvent::ZoneChange { object_id, from: Zone::Stack, to, .. }
+                if *object_id == rid.source
+                    && stack_exit_linked_exile_applies(state, *object_id, *to)
+        ));
+    }
     if is_inset_spell_resolution_replacement(rid) {
         return Some(matches!(
             proposed,
@@ -13961,6 +14042,12 @@ fn apply_single_replacement(
 
     if is_inset_spell_resolution_replacement(rid) {
         return Ok(apply_inset_spell_resolution(state, proposed, rid, events));
+    }
+
+    if is_stack_exit_linked_exile_replacement(rid) {
+        return Ok(apply_stack_exit_linked_exile_replacement(
+            state, proposed, rid, events,
+        ));
     }
 
     if is_umbra_armor_replacement(rid) {
@@ -16660,6 +16747,7 @@ fn candidate_materiality(
     if is_finality_counter_replacement(rid)
         || is_stack_exit_exile_replacement(rid)
         || is_inset_spell_resolution_replacement(rid)
+        || is_stack_exit_linked_exile_replacement(rid)
     {
         return CandidateMateriality::Unconditional;
     }

@@ -1230,6 +1230,17 @@ pub(super) fn restore_inset_face_if_showing(
 pub(super) struct InsetSpellExit {
     face: InsetSpellFace,
     outcome: InsetRuleOutcome,
+    /// CR 614.1a + CR 607.2b: the linked-exile rider's outcome, present only
+    /// when its replacement was the one applied to the spell's default move.
+    linked_exile: Option<LinkedExileExit>,
+}
+
+/// The exile-instead rider a linked source stamped on the resolving spell,
+/// snapshotted before the move because every zone exit clears it (zones.rs).
+struct LinkedExileExit {
+    link_source: ObjectIncarnationRef,
+    rider: Option<crate::types::ability::ExiledSpellRider>,
+    spell_controller: PlayerId,
 }
 
 enum InsetRuleOutcome {
@@ -1250,7 +1261,24 @@ pub(super) fn inset_spell_exit_snapshot(
     } else {
         InsetRuleOutcome::Bypassed
     };
-    Some(InsetSpellExit { face, outcome })
+    let linked_key =
+        AppliedReplacementKey::object(object_id, super::replacement::STACK_EXIT_LINKED_EXILE_INDEX);
+    let linked_exile = applied
+        .contains(&linked_key)
+        .then(|| {
+            let obj = state.objects.get(&object_id)?;
+            Some(LinkedExileExit {
+                link_source: obj.exile_from_stack_linked_source?,
+                rider: obj.exile_from_stack_rider.clone(),
+                spell_controller: obj.controller,
+            })
+        })
+        .flatten();
+    Some(InsetSpellExit {
+        face,
+        outcome,
+        linked_exile,
+    })
 }
 
 /// CR 715.3d / CR 720.3d: Only the chosen inset rule grants permission or
@@ -1262,6 +1290,22 @@ pub(super) fn settle_inset_spell_exit(
     events: &mut Vec<GameEvent>,
 ) {
     restore_inset_face_if_showing(state, object_id, exit.face);
+    // CR 607.2b + CR 406.6: exiled "with" the source that stamped the rider,
+    // recorded only if the card actually landed in exile.
+    // CR 603.7a: the consequence rider applies once the replacement has been
+    // applied (the spell is in exile), never earlier.
+    if let Some(linked) = exit.linked_exile {
+        if spell_in_zone(state, object_id, Zone::Exile) {
+            record_linked_stack_exile(
+                state,
+                object_id,
+                linked.spell_controller,
+                Some(linked.link_source),
+                linked.rider,
+                events,
+            );
+        }
+    }
     if let (InsetRuleOutcome::Applied, Some(obj)) =
         (exit.outcome, state.objects.get_mut(&object_id))
     {
@@ -1305,7 +1349,13 @@ fn deliver_resolved_spell_off_stack(
         obj.stack_exit_rules
             .push(StackExitRule::InsetSpellResolution(face));
     }
-    let stack_exile_link_source = stack_exile_linked_source(state, spell_id);
+    // CR 614.1a + CR 616.1e: a beam-cast inset spell's default move offers the
+    // linked-exile rider as one more candidate, so the zone-change delivery
+    // (immediate or resumed) settles the link and rider only if it was applied.
+    let settled_by_delivery =
+        dest == Zone::Graveyard && casting_variant.beam_inset_face().is_some();
+    let stack_exile_link_source =
+        stack_exile_linked_source(state, spell_id).filter(|_| !settled_by_delivery);
     // CR 603.7a + CR 702.170c: snapshot the exile-instead
     // consequence rider BEFORE the move — every zone exit clears the
     // transient rider fields (zones.rs), so the post-move apply site
@@ -1313,7 +1363,8 @@ fn deliver_resolved_spell_off_stack(
     let exile_rider = state
         .objects
         .get(&spell_id)
-        .and_then(|o| o.exile_from_stack_rider.clone());
+        .and_then(|o| o.exile_from_stack_rider.clone())
+        .filter(|_| !settled_by_delivery);
     let req = ZoneMoveRequest::spell_resolution_default(spell_id, dest);
     let result = zone_pipeline::move_object(state, req, events);
     if matches!(result, ZoneMoveResult::Done) {
@@ -1329,54 +1380,64 @@ fn deliver_resolved_spell_off_stack(
         // away from exile never records a spurious link, while a
         // redirect INTO exile still records correctly.
         if spell_in_zone(state, spell_id, Zone::Exile) {
-            if let Some(link_source) = stack_exile_link_source {
-                // CR 607.2b + CR 113.7a: exiled with the Rod that stamped the
-                // rider, which may have left since (CR 400.7).
-                super::exile_links::push_with_kind_as(
-                    state,
-                    spell_id,
-                    link_source.object_id,
-                    Some(link_source.incarnation),
-                    ExileLinkKind::TrackedBySource,
-                );
-            }
-            // CR 603.7a + CR 702.170c: the exile-instead
-            // replacement has now actually been APPLIED (the
-            // spell landed in exile), so this is the moment the
-            // "If you do, ..." consequence is applied — Feather's
-            // return-to-hand delayed trigger, or Lilah's plotted
-            // grant — never earlier (a countered or fizzled
-            // spell's marker was cleared on its stack exit and
-            // never reaches here).
-            // CR 603.7a + CR 603.7e (r5: was 603.7d — the rider is created
-            // by a TRIGGERED ability's replacement, so CR 603.7e is the
-            // rule and CR 603.7d, the spell-created case, is not;
-            // `exile_resolving_spell::arm_return_to` already cites CR
-            // 603.7e, and this annotation now agrees with it rather than
-            // contradicting it three frames away). Chooser: the controller
-            // of the REPLACEMENT EFFECT'S SOURCE (Feather, Lilah) — whose
-            // id this call already carries as the fourth argument — NOT
-            // the resolving spell's controller. `spell_controller`
-            // approximates it correctly, because those sources trigger on
-            // "whenever YOU cast", so the caster IS the source's
-            // controller. Routing this to `live_controller` would hand a
-            // stolen spell's Feather-return to the THIEF, which is wrong.
-            // KNOWN LIMITATION (CR 603.7e): the exact authority is that
-            // source's controller; deriving it here means resolving the
-            // link source's controller at rider-apply time.
-            if let Some(rider) = exile_rider {
-                effects::exile_resolving_spell::apply_exile_rider(
-                    state,
-                    spell_id,
-                    spell_controller,
-                    stack_exile_link_source.map_or(spell_id, |source| source.object_id),
-                    rider,
-                    events,
-                );
-            }
+            record_linked_stack_exile(
+                state,
+                spell_id,
+                spell_controller,
+                stack_exile_link_source,
+                exile_rider,
+                events,
+            );
         }
     }
     result
+}
+
+/// CR 607.2b + CR 113.7a + CR 603.7a: a spell exiled by a linked source's
+/// exile-instead rider is "exiled with" the source that stamped it (which may
+/// have left since, CR 400.7), then the rider's consequence is applied. The
+/// caller has confirmed the spell is in exile.
+fn record_linked_stack_exile(
+    state: &mut GameState,
+    spell_id: ObjectId,
+    spell_controller: PlayerId,
+    link_source: Option<ObjectIncarnationRef>,
+    exile_rider: Option<crate::types::ability::ExiledSpellRider>,
+    events: &mut Vec<GameEvent>,
+) {
+    if let Some(link_source) = link_source {
+        super::exile_links::push_with_kind_as(
+            state,
+            spell_id,
+            link_source.object_id,
+            Some(link_source.incarnation),
+            ExileLinkKind::TrackedBySource,
+        );
+    }
+    // CR 603.7a + CR 702.170c: the exile-instead replacement has now actually
+    // been APPLIED (the spell landed in exile), so this is the moment the
+    // "If you do, ..." consequence is applied — Feather's return-to-hand
+    // delayed trigger, or Lilah's plotted grant — never earlier (a countered
+    // or fizzled spell's marker was cleared on its stack exit and never
+    // reaches here).
+    // CR 603.7a + CR 603.7e: the rider is created by a TRIGGERED ability's
+    // replacement. Chooser: the controller of the REPLACEMENT EFFECT'S SOURCE
+    // (Feather, Lilah) — NOT the resolving spell's controller.
+    // `spell_controller` approximates it correctly, because those sources
+    // trigger on "whenever YOU cast", so the caster IS the source's controller.
+    // KNOWN LIMITATION (CR 603.7e): the exact authority is that source's
+    // controller; deriving it here means resolving the link source's
+    // controller at rider-apply time.
+    if let Some(rider) = exile_rider {
+        effects::exile_resolving_spell::apply_exile_rider(
+            state,
+            spell_id,
+            spell_controller,
+            link_source.map_or(spell_id, |source| source.object_id),
+            rider,
+            events,
+        );
+    }
 }
 
 /// CR 400.7 + CR 715.4 + CR 720.4 + CR 715.3d + CR 720.3d: the bookkeeping a spell's
