@@ -3273,22 +3273,60 @@ pub(crate) fn park_damage_batch(
 pub(crate) fn hold_riders_for_awaited_portion<T>(
     state: &mut GameState,
     answer: impl FnOnce(&mut GameState) -> T,
-) -> T {
-    let Some((source, owner)) =
-        state
-            .pending_replacement
-            .as_ref()
-            .and_then(|pending| match &pending.proposed {
-                ProposedEvent::Damage { source_id, .. } => {
-                    Some((*source_id, pending.damage_delivery_owner))
-                }
-                _ => None,
-            })
-    else {
-        return answer(state);
+) -> Result<T, EffectError> {
+    let parked = state
+        .pending_replacement
+        .as_ref()
+        .and_then(|pending| match &pending.proposed {
+            ProposedEvent::Damage {
+                source_id,
+                is_combat,
+                ..
+            } => Some((
+                *source_id,
+                pending.damage_delivery_owner,
+                *is_combat,
+                pending.settled_damage_guards.clone(),
+            )),
+            _ => None,
+        });
+    let Some((source, owner, is_combat, guards)) = parked else {
+        return Ok(answer(state));
     };
     if awaiting_batch(state, source, owner).is_none() {
-        return answer(state);
+        // CR 120.4b + 614.9: only a noncombat answer with no ledger open can split unowned.
+        if is_combat || state.damage_batch_ledger.is_some() {
+            return Ok(answer(state));
+        }
+        // The answer can split a portion off; keep a ledger to collect it, tail cloned first.
+        let tail = answered_damage_tail(state, owner)
+            .map(|(chain, parent_kind)| (chain.clone(), parent_kind));
+        let kind = tail_kind(tail.as_ref().map(|(chain, kind)| (chain, *kind)));
+        let boundary = state.resolution_stack.capture_child_boundary();
+        state.damage_batch_ledger = Some(Box::new(DamageBatchLedger {
+            settled_guards: guards,
+            held_riders: None,
+            ..DamageBatchLedger::default()
+        }));
+        let result = answer(state);
+        let split = take_split_portions(state);
+        let parked = if split.is_empty() {
+            Ok(())
+        } else {
+            // CR 614.9 + 616.1e: the split portions park atop the already-stashed tail,
+            // so the ledger must stay open for `keep_chain_identity` to read its guards.
+            park_answered_split_portions(
+                state,
+                source,
+                split,
+                kind,
+                boundary,
+                tail.map(|(chain, _)| chain),
+            )
+        };
+        state.damage_batch_ledger = None;
+        parked?;
+        return Ok(result);
     }
     // CR 608.2f + CR 700.1: the answer re-scans its portion under the guards its batch read
     // (`replacement::continue_replacement` reads them off the parked record only when no ledger
@@ -3338,7 +3376,82 @@ pub(crate) fn hold_riders_for_awaited_portion<T>(
             parked.prevention_tally = prevention_tally;
         }
     }
-    result
+    Ok(result)
+}
+
+/// CR 608.2c + 614.9: the parked tail this answer belongs to and its parent kind. `None`
+/// when the top frame is not this delivery's, or the record has no owner to match.
+fn answered_damage_tail(
+    state: &GameState,
+    pending_owner: Option<DamageDeliveryOwnerId>,
+) -> Option<(&ResolvedAbility, Option<EffectKind>)> {
+    let frame = state.active_ability_continuation_frame()?;
+    (pending_owner.is_some() && frame.pending.chain.context.damage_delivery_owner == pending_owner)
+        .then(|| (frame.pending.chain.as_ref(), frame.pending.parent_kind))
+}
+
+/// CR 608.2c: completion kind of the instruction whose answer split a portion off. The kind
+/// belongs to the instruction, not to a stashed sub tail: for a single-recipient instruction
+/// with a sub-ability (Pillar, T3) `remaining_damage_head` returns only the rider
+/// (`stashed_tail`), so `EffectKind::from(&tail.effect)` would label the parked batch with the
+/// rider's kind and emit it twice.
+fn tail_kind(tail: Option<(&ResolvedAbility, Option<EffectKind>)>) -> EffectKind {
+    match tail {
+        Some((_, Some(tagged))) => tagged, // DamageAll / DamageEachPlayer arms
+        Some((chain, None)) if super::is_damage_continuation_node(chain) => {
+            // remaining node or ResumeDamageBatch
+            EffectKind::from(&chain.effect)
+        }
+        // rider/sub tail, none, or foreign
+        _ => EffectKind::DealDamage,
+    }
+}
+
+/// CR 614.9 + 616.1e: park an answered redirect's splits atop the already-stashed tail.
+fn park_answered_split_portions(
+    state: &mut GameState,
+    source: ObjectId,
+    split: Vec<SplitDamagePortion>,
+    kind: EffectKind,
+    boundary: ChildStackDepth,
+    tail: Option<ResolvedAbility>,
+) -> Result<(), EffectError> {
+    let mut owner = tail.unwrap_or_else(|| {
+        // No tail this delivery owns: synthesize a carrier so the split is not dropped.
+        // Split contexts are rebuilt from each portion's source.
+        ResolvedAbility::new(
+            Effect::NoOp,
+            Vec::new(),
+            source,
+            DamageContext::from_source(state, source)
+                .map(|c| c.controller)
+                .unwrap_or(state.active_player),
+        )
+    });
+    owner.sub_ability = None; // AlreadyStashed: the tail is parked already
+                              // CR 608.2c: this node is the batch's CARRIER, not the parked tail. A tail cloned while
+                              // its instruction awaited delivery carries that `AwaitingDelivery` result; the carrier
+                              // would then publish it for itself (`publish_awaited_damage_result` runs on every chain
+                              // node) and finalizing it clears `damage_delivery_owner`. The driver would open the
+                              // carrier's delivery scope unowned, so the split's deliveries would record nowhere and
+                              // never fold into the tail's accumulator (the rider then binds no recipient). The tail
+                              // keeps its await; the carrier starts clean.
+    owner.context.direct_damage_result = None;
+    park_damage_batch(
+        state,
+        &owner,
+        kind,
+        &[],
+        Vec::new(),
+        None,
+        ParkedDamageBatch {
+            split,
+            ..ParkedDamageBatch::default()
+        },
+        boundary,
+        &[],
+    )?;
+    Ok(())
 }
 
 /// CR 120.1 + CR 616.1: a parked batch recognizes its own pending portion.
@@ -4968,22 +5081,21 @@ fn resolve_all_portions(
     let dealing_from = damage_delivery_mark();
     for (i, (target, num_dmg)) in recipient_amounts.iter().enumerate() {
         match apply_damage_to_target(state, &ctx, target.clone(), *num_dmg, false, events)? {
-            // CR 608.2c + CR 616.1: a rider that left its prompt standing (Dralnu, Lich Lord's
-            // sacrifice) holds the remaining recipients behind its answer.
-            DamageResult::Applied(_)
-                if replacement::damage_batch_has_paused_rider(state)
-                    && park_recipients_behind_paused_rider(
-                        state,
-                        ability,
-                        recipient_amounts[i + 1..]
-                            .iter()
-                            .map(|(t, a)| (ctx.source_id, t.clone(), *a)),
-                        boundary,
-                    )? =>
-            {
-                return Ok(DamageTail::Caller);
+            // CR 614.9 + CR 608.2c: also parks remaining recipients behind a paused rider
+            // (Dralnu, Lich Lord's sacrifice) and runs the redirect portions a capped
+            // redirect split off this recipient's damage.
+            DamageResult::Applied(_) => {
+                if let Some(tail) = resolve_applied_damage_portion(
+                    state,
+                    ability,
+                    &ctx,
+                    recipient_amounts[i + 1..].iter().cloned(),
+                    boundary,
+                    events,
+                )? {
+                    return Ok(tail);
+                }
             }
-            DamageResult::Applied(_) => {}
             DamageResult::NeedsChoice => {
                 // CR 120.3 + CR 616.1e: Remaining batch recipients must resume after
                 // the replacement choice resolves — chain them as DealDamage
@@ -4999,6 +5111,13 @@ fn resolve_all_portions(
                 // Tag the stashed chain with the parent `EffectKind::DamageAll` so the
                 // drain re-emits the parent event the non-pause tail fires.
                 mark_pending_continuation_parent(state, EffectKind::DamageAll);
+                // CR 614.9 + 614.5: a portion this delivery split off resumes after the
+                // pending choice.
+                if let Some(tail) =
+                    park_split_redirect_portions_after_continuation(state, ability, boundary)?
+                {
+                    return Ok(tail);
+                }
                 return Ok(DamageTail::Stashed);
             }
         }
@@ -5618,55 +5737,82 @@ fn resolve_each_player_portions(
         if dmg > 0 {
             let result =
                 apply_damage_to_target(state, &ctx, TargetRef::Player(*pid), dmg, false, events)?;
-            let rider_paused = crate::game::replacement::damage_batch_has_paused_rider(state);
-            if matches!(result, DamageResult::NeedsChoice) || rider_paused {
-                // CR 120.3 + CR 616.1e: Remaining players must resume after the
-                // replacement choice resolves. Pre-resolve per-player amounts now
-                // so each continuation node carries a Fixed quantity.
-                let remaining: Vec<(TargetRef, u32)> = player_ids[i + 1..]
-                    .iter()
-                    .filter_map(|&next_pid| {
-                        // Thread `ability.targets` here too — otherwise every
-                        // opponent AFTER the first (once a replacement pause
-                        // occurs) would pre-resolve an `ObjectManaValue
-                        // { scope: Target }` leaf to 0.
-                        let next_dmg = crate::game::quantity::resolve_quantity_scoped_for_ability(
-                            state,
-                            amount_expr,
-                            ability,
-                            next_pid,
-                        )
-                        .max(0) as u32;
-                        (next_dmg > 0).then_some((TargetRef::Player(next_pid), next_dmg))
-                    })
-                    .collect();
-                // CR 608.2c + CR 616.1: this player's rider left its prompt standing; the
-                // remaining players wait behind it. With none left, the chain already
-                // parks the spell's later instructions behind the paused rider.
-                if !matches!(result, DamageResult::NeedsChoice) {
-                    if park_recipients_behind_paused_rider(
+            match result {
+                DamageResult::Applied(_) => {
+                    // Keep the remaining amounts lazy: only a paused rider or a split
+                    // needs them.
+                    if replacement::damage_batch_has_paused_rider(state)
+                        || replacement::damage_batch_has_split_portions(state)
+                    {
+                        // CR 120.3 + CR 616.1e: Remaining players must resume after the
+                        // replacement choice resolves. Pre-resolve per-player amounts now
+                        // so each continuation node carries a Fixed quantity.
+                        let remaining: Vec<(TargetRef, u32)> = player_ids[i + 1..]
+                            .iter()
+                            .filter_map(|&next_pid| {
+                                // Thread `ability.targets` here too — otherwise every
+                                // opponent AFTER the first (once a replacement pause
+                                // occurs) would pre-resolve an `ObjectManaValue
+                                // { scope: Target }` leaf to 0.
+                                let next_dmg =
+                                    crate::game::quantity::resolve_quantity_scoped_for_ability(
+                                        state,
+                                        amount_expr,
+                                        ability,
+                                        next_pid,
+                                    )
+                                    .max(0) as u32;
+                                (next_dmg > 0).then_some((TargetRef::Player(next_pid), next_dmg))
+                            })
+                            .collect();
+                        // CR 608.2c + CR 616.1: this player's rider left its prompt
+                        // standing; the remaining players wait behind it. With none left,
+                        // the chain already parks the spell's later instructions behind
+                        // the paused rider.
+                        if let Some(tail) = resolve_applied_damage_portion(
+                            state, ability, &ctx, remaining, boundary, events,
+                        )? {
+                            return Ok(tail);
+                        }
+                    }
+                }
+                DamageResult::NeedsChoice => {
+                    // CR 120.3 + CR 616.1e: Remaining players must resume after the
+                    // replacement choice resolves. Pre-resolve per-player amounts now
+                    // so each continuation node carries a Fixed quantity.
+                    let remaining: Vec<(TargetRef, u32)> = player_ids[i + 1..]
+                        .iter()
+                        .filter_map(|&next_pid| {
+                            let next_dmg =
+                                crate::game::quantity::resolve_quantity_scoped_for_ability(
+                                    state,
+                                    amount_expr,
+                                    ability,
+                                    next_pid,
+                                )
+                                .max(0) as u32;
+                            (next_dmg > 0).then_some((TargetRef::Player(next_pid), next_dmg))
+                        })
+                        .collect();
+                    stash_remaining_damage_chain(
                         state,
                         ability,
-                        remaining
-                            .into_iter()
-                            .map(|(target, amount)| (ctx.source_id, target, amount)),
-                        boundary,
-                    )? {
-                        return Ok(DamageTail::Caller);
+                        ctx.source_id,
+                        remaining,
+                        &damage_deliveries_since(dealing_from),
+                    );
+                    // Tag the stashed chain with the parent `EffectKind::DamageEachPlayer`
+                    // so the drain re-emits the parent event the non-pause tail fires.
+                    mark_pending_continuation_parent(state, EffectKind::DamageEachPlayer);
+                    // CR 614.9 + 614.5: a portion this delivery split off resumes after the
+                    // pending choice.
+                    if let Some(tail) =
+                        park_split_redirect_portions_after_continuation(state, ability, boundary)?
+                    {
+                        return Ok(tail);
                     }
-                    continue;
+                    return Ok(DamageTail::Stashed);
                 }
-                stash_remaining_damage_chain(
-                    state,
-                    ability,
-                    ctx.source_id,
-                    remaining,
-                    &damage_deliveries_since(dealing_from),
-                );
-                // Tag the stashed chain with the parent `EffectKind::DamageEachPlayer`
-                // so the drain re-emits the parent event the non-pause tail fires.
-                mark_pending_continuation_parent(state, EffectKind::DamageEachPlayer);
-                return Ok(DamageTail::Stashed);
             }
         }
     }

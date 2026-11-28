@@ -3685,22 +3685,33 @@ fn redirect_damage_event(
                     // in the batch's ledger for the batch to ask that choice with the
                     // rest of the damage instead of being dropped here.
                     ReplacementResult::NeedsChoice(_) => {
+                        // CR 614.9 + 616.1: the recipient is the event as every applied
+                        // redirect left it. `apply_chosen_replacement` mutates
+                        // `pending.proposed`, so after Pariah the record targets the
+                        // enchanted creature: every second-or-later redirect in one event.
                         let parked = state.pending_replacement.as_ref().and_then(|pending| {
                             match &pending.proposed {
                                 ProposedEvent::Damage {
-                                    amount, applied, ..
-                                } => Some((*amount, applied.iter().copied().collect::<Vec<_>>())),
+                                    target,
+                                    amount,
+                                    applied,
+                                    ..
+                                } => Some((
+                                    target.clone(),
+                                    *amount,
+                                    applied.iter().copied().collect::<Vec<_>>(),
+                                )),
                                 _ => None,
                             }
                         });
                         state.pending_replacement = None;
-                        if let (Some(ledger), Some((amount, mut applied))) =
+                        if let (Some(ledger), Some((target, amount, mut applied))) =
                             (state.damage_batch_ledger.as_mut(), parked)
                         {
                             applied.sort_unstable();
                             ledger.split_portions.push(SplitDamagePortion {
                                 source: source_id,
-                                target: new_target,
+                                target,
                                 amount,
                                 is_combat,
                                 applied,
@@ -4458,6 +4469,15 @@ pub(crate) fn damage_batch_has_paused_rider(state: &GameState) -> bool {
         .damage_batch_ledger
         .as_ref()
         .is_some_and(|ledger| ledger.paused_rider.is_some())
+}
+
+/// CR 614.9 + CR 120.4b: whether a capped redirect split a portion off into the open batch's
+/// ledger since the last take, so the batch still owes it replacement and delivery.
+pub(crate) fn damage_batch_has_split_portions(state: &GameState) -> bool {
+    state
+        .damage_batch_ledger
+        .as_ref()
+        .is_some_and(|ledger| !ledger.split_portions.is_empty())
 }
 
 /// CR 608.2f + CR 700.1: run `body` as one simultaneous noncombat damage batch: under the

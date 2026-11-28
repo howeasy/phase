@@ -2174,7 +2174,8 @@ fn handle_replacement_choice_inner(
                     effects::deal_damage::hold_riders_for_awaited_portion(state, |state| {
                         operation(state, events)
                     })
-                }),
+                })
+                .map_err(|error| EngineError::InvalidAction(format!("{error:?}")))?,
                 None,
             ),
         }
@@ -3849,7 +3850,10 @@ fn damage_parent_continuation_pending(state: &GameState) -> bool {
                 | EffectKind::EachDealsDamageEqualToPower
                 | EffectKind::EachSourceDealsDamage
         )
-    ) || matches!(frame.pending.chain.effect, Effect::DealDamage { .. })
+    ) || matches!(
+        frame.pending.chain.effect,
+        Effect::DealDamage { .. } | Effect::ResumeDamageBatch { .. }
+    )
 }
 
 /// CR 120.4b + CR 603.2 + CR 603.3b: a damage effect's continuation drained in

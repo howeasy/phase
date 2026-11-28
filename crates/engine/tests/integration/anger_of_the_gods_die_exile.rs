@@ -21,10 +21,13 @@
 //!
 //! Flame Sweep covers mass damage that spares the caster's flyers.
 
+use engine::game::printed_cards::rehydrate_game_from_card_db;
 use engine::game::scenario::{CastOutcome, GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::game::zones::move_to_zone;
-use engine::types::ability::{DamageInstructionResult, ResolvedAbility, TargetRef};
+use engine::types::ability::{
+    DamageInstructionResult, PreventionAmount, ResolvedAbility, ShieldKind, TargetRef,
+};
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
 use engine::types::counter::CounterType;
@@ -1016,10 +1019,9 @@ fn pool(mana: &[ManaType]) -> Vec<ManaUnit> {
         .collect()
 }
 
-fn add_mana(runner: &mut GameRunner, mana: &[ManaType]) {
+fn add_mana_to_state(state: &mut GameState, mana: &[ManaType]) {
     for unit in pool(mana) {
-        runner
-            .state_mut()
+        state
             .players
             .iter_mut()
             .find(|player| player.id == P0)
@@ -1027,6 +1029,10 @@ fn add_mana(runner: &mut GameRunner, mana: &[ManaType]) {
             .mana_pool
             .add(unit);
     }
+}
+
+fn add_mana(runner: &mut GameRunner, mana: &[ManaType]) {
+    add_mana_to_state(runner.state_mut(), mana);
 }
 
 fn cost(generic: u32, shards: &[ManaCostShard]) -> ManaCost {
@@ -2142,9 +2148,6 @@ fn anger_of_the_gods_rider_does_not_exile_a_damaged_creature_that_is_no_longer_a
     );
 }
 
-const HEALING_SALVE_PREVENT: &str =
-    "Prevent the next 3 damage that would be dealt to any target this turn.";
-
 /// CR 614.9 + CR 616.1 + CR 608.2c: the part of Pillar of Flame's damage that Harm's Way
 /// redirects is still Pillar's damage. When that redirected hit needs a replacement-order
 /// choice (Torbran's +2 against a resolved "prevent the next 3"), the choice is asked, the
@@ -2152,30 +2155,37 @@ const HEALING_SALVE_PREVENT: &str =
 /// creature that actually took it.
 #[test]
 fn pillar_of_flame_redirected_damage_asks_its_replacement_order_and_binds_the_recipient() {
+    let db = shared_card_db().expect("integration card fixture must load");
     for torbran_first in [true, false] {
         let mut scenario = GameScenario::new();
         scenario.at_phase(Phase::PreCombatMain);
         let announced = scenario.add_creature(P0, "Announced Ox", 0, 5).id();
         let redirected = scenario.add_creature(P1, "Redirected Ox", 0, 5).id();
-        let torbran = scenario
-            .add_enchantment_from_oracle(P0, "Torbran, Thane of Red Fell", TORBRAN)
-            .id();
-        let salve = scenario
-            .add_spell_to_hand_from_oracle(P1, "Healing Salve", true, HEALING_SALVE_PREVENT)
-            .id();
-        let harms = scenario
-            .add_spell_to_hand_from_oracle(P0, "Harm's Way", true, HARMS_WAY)
-            .id();
-        let pillar = scenario
-            .add_spell_to_hand_from_oracle(P0, "Pillar of Flame", false, PILLAR)
-            .with_color(vec![ManaColor::Red])
-            .id();
-        let kill = blade(&mut scenario);
+        let torbran =
+            scenario.add_real_card(P0, "Torbran, Thane of Red Fell", Zone::Battlefield, db);
+        let salve = scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db);
+        let harms = scenario.add_real_card(P0, "Harm's Way", Zone::Hand, db);
+        let pillar = scenario.add_real_card(P0, "Pillar of Flame", Zone::Hand, db);
+        let kill = scenario.add_real_card(P0, "Doom Blade", Zone::Hand, db);
+        scenario.with_mana_pool(
+            P0,
+            pool(&[
+                ManaType::Red,
+                ManaType::Colorless,
+                ManaType::Black,
+                ManaType::White,
+            ]),
+        );
+        scenario.with_mana_pool(P1, pool(&[ManaType::White]));
         let mut runner = scenario.build();
 
         // P1's shield is already resolved when Pillar is cast.
         runner.act(GameAction::PassPriority).unwrap();
-        runner.cast(salve).target_object(redirected).resolve();
+        runner
+            .cast(salve)
+            .target_object(redirected)
+            .modes(&[1])
+            .resolve();
         rest(&runner);
 
         let mut commit = runner.cast(pillar).target_object(announced).commit();
@@ -2239,10 +2249,6 @@ fn pillar_of_flame_redirected_damage_asks_its_replacement_order_and_binds_the_re
     }
 }
 
-const SOULS_FIRE: &str =
-    "Target creature you control deals damage equal to its power to any target.";
-const BOON_REFLECTION: &str = "If you would gain life, you gain twice that much life instead.";
-
 /// CR 614.9 + CR 616.1 + CR 608.2c + CR 120.4c + CR 702.15b: a capped redirect splits one
 /// damage instruction into two portions (Harm's Way's next 2 of a 3-damage hit). Here it is the
 /// hit's only replacement, so it applies without an order prompt: 2 goes to P1's Ox and 1 stays
@@ -2253,43 +2259,81 @@ const BOON_REFLECTION: &str = "If you would gain life, you gain twice that much 
 /// Torbran against the resolved "prevent the next 3" for the redirected 2, and both portions
 /// must be dealt with the chosen orders before the runner returns to priority with an empty
 /// stack.
+///
+/// Two legs, two gains: matches base 87a2606840; not a CR 702.15e single-event claim.
 #[test]
-fn partial_redirect_keeps_its_split_portion_when_the_remainder_pauses_after_delivery() {
+fn partial_redirect_matches_base_per_leg_lifelink_when_the_remainder_pauses() {
+    let db = shared_card_db().expect("integration card fixture must load");
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    // Red for Torbran, lifelink so the remainder's own delivery pauses (CR 702.15b).
-    let source = scenario
-        .add_creature(P0, "Lifelink Ember", 3, 3)
-        .with_color(vec![ManaColor::Red])
-        .lifelink()
-        .id();
+    // Real Goblin Guide (2/2) + Shadowspear: power 3 with lifelink, so the remainder's own
+    // delivery pauses (CR 702.15b) exactly as the fabricated 3/3 lifelink body did.
+    let source = scenario.add_real_card(P0, "Goblin Guide", Zone::Battlefield, db);
+    let equipment = scenario.add_real_card(P0, "Shadowspear", Zone::Battlefield, db);
     let target = scenario.add_creature(P0, "Announced Ox", 0, 4).id();
     let redirected = scenario.add_creature(P1, "Redirected Ox", 0, 5).id();
-    let torbran = scenario
-        .add_enchantment_from_oracle(P0, "Torbran, Thane of Red Fell", TORBRAN)
-        .id();
+    let torbran = scenario.add_real_card(P0, "Torbran, Thane of Red Fell", Zone::Battlefield, db);
     // Two copies of one life-gain doubler: two applicable GainLife replacements, so the gain
     // needs the affected player's order (CR 616.1).
-    let boon_a = scenario
-        .add_enchantment_from_oracle(P0, "Boon Reflection", BOON_REFLECTION)
-        .id();
-    let boon_b = scenario
-        .add_enchantment_from_oracle(P0, "Boon Reflection", BOON_REFLECTION)
-        .id();
-    let salve = scenario
-        .add_spell_to_hand_from_oracle(P1, "Healing Salve", true, HEALING_SALVE_PREVENT)
-        .id();
-    let harms = scenario
-        .add_spell_to_hand_from_oracle(P0, "Harm's Way", true, HARMS_WAY)
-        .id();
-    let fire = scenario
-        .add_spell_to_hand_from_oracle(P0, "Soul's Fire", true, SOULS_FIRE)
-        .id();
+    let boon_a = scenario.add_real_card(P0, "Boon Reflection", Zone::Battlefield, db);
+    let boon_b = scenario.add_real_card(P0, "Boon Reflection", Zone::Battlefield, db);
+    let salve = scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db);
+    let harms = scenario.add_real_card(P0, "Harm's Way", Zone::Hand, db);
+    let fire = scenario.add_real_card(P0, "Soul's Fire", Zone::Hand, db);
+    scenario.with_mana_pool(P1, pool(&[ManaType::White]));
     let mut runner = scenario.build();
+    rehydrate_game_from_card_db(runner.state_mut(), db);
+
+    // Shadowspear's fixture order is index 0 = {1} hexproof/indestructible, index 1 = Equip {2};
+    // `activated_ability_index` would pick 0, so name the index explicitly.
+    add_mana(&mut runner, &[ManaType::Colorless, ManaType::Colorless]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: equipment,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Shadowspear's Equip {2} begins");
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::TargetSelection { .. }
+        ),
+        "Equip must ask for its target, got {:?}",
+        runner.state().waiting_for
+    );
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(source)],
+        })
+        .expect("the Guide is a legal equip target");
+    runner.advance_until_stack_empty();
+    assert_eq!(
+        runner.state().objects[&source].power,
+        Some(3),
+        "Shadowspear's +1/+1 on the Guide"
+    );
+    assert!(
+        runner.state().objects[&source].has_keyword(&Keyword::Lifelink),
+        "Shadowspear grants the Guide lifelink"
+    );
+    add_mana(
+        &mut runner,
+        &[
+            ManaType::Red,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::White,
+        ],
+    );
 
     // P1's shield is already resolved on the redirect target when the damage starts.
     runner.act(GameAction::PassPriority).unwrap();
-    runner.cast(salve).target_object(redirected).resolve();
+    runner
+        .cast(salve)
+        .target_object(redirected)
+        .modes(&[1])
+        .resolve();
     rest(&runner);
 
     // P0: the 3/3 source deals 3 to P0's own Ox; Harm's Way, cast in response, redirects the
@@ -2415,4 +2459,431 @@ fn partial_redirect_keeps_its_split_portion_when_the_remainder_pauses_after_deli
         3,
         "the shield spends its full 3 on the doubled damage"
     );
+}
+
+/// CR 614.9 + CR 616.1 + CR 608.2c: the recipient of a halted redirect portion is the event as
+/// every applied redirect left it. Pillar of Flame hits P0's Ox; Harm's Way sends the next 2
+/// damage to P0; Pariah sends P0's damage on to the enchanted 5/5. The portion that pauses on
+/// Torbran vs Healing Salve must target the 5/5, not Harm's Way's intermediate recipient (P0).
+#[test]
+fn second_redirect_keeps_the_modified_recipient_when_it_pauses() {
+    let db = shared_card_db().expect("integration card fixture must load");
+    for torbran_first in [true, false] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let ox = scenario.add_creature(P0, "Ox", 0, 6).id();
+        let five = scenario.add_creature(P1, "Five", 5, 5).id();
+        let torbran =
+            scenario.add_real_card(P0, "Torbran, Thane of Red Fell", Zone::Battlefield, db);
+        let pariah = scenario.add_real_card(P0, "Pariah", Zone::Hand, db);
+        let salve = scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db);
+        let harms = scenario.add_real_card(P0, "Harm's Way", Zone::Hand, db);
+        let pillar = scenario.add_real_card(P0, "Pillar of Flame", Zone::Hand, db);
+        let doom = scenario.add_real_card(P0, "Doom Blade", Zone::Hand, db);
+        scenario.with_mana_pool(P1, pool(&[ManaType::White]));
+        let mut runner = scenario.build();
+
+        // (1) Pariah enchants P1's 5/5, so P0's damage is dealt there.
+        add_mana(
+            &mut runner,
+            &[ManaType::Colorless, ManaType::Colorless, ManaType::White],
+        );
+        runner.cast(pariah).target_object(five).resolve();
+        assert!(
+            runner.state().objects[&five].attachments.contains(&pariah),
+            "Pariah must resolve onto the 5/5"
+        );
+        rest(&runner);
+
+        // (2) P1's shield is already resolved on the redirect target.
+        runner.act(GameAction::PassPriority).unwrap();
+        runner.cast(salve).target_object(five).modes(&[1]).resolve();
+        rest(&runner);
+
+        // (3) Pillar at the Ox; Harm's Way (to P0) in response names Pillar as its source.
+        add_mana(&mut runner, &[ManaType::Red]);
+        let mut commit = runner.cast(pillar).target_object(ox).commit();
+        add_mana_to_state(commit.state_mut(), &[ManaType::White]);
+        let response = commit.cast(harms).target_player(P0).resolve();
+        assert!(
+            matches!(response.final_waiting_for(),
+                WaitingFor::DamageSourceChoice { player, options, .. }
+                    if *player == P0 && options.contains(&pillar)),
+            "Harm's Way must name Pillar, got {:?}",
+            response.final_waiting_for()
+        );
+        commit
+            .act(GameAction::ChooseDamageSource { source: pillar })
+            .unwrap();
+        commit.resolve();
+        // The chain Ox -> (Harm's Way) P0 -> (Pariah) the 5/5 pauses on the 5/5's own
+        // replacements (Torbran + Salve), not on P0.
+        let (first, second) = match &runner.state().waiting_for {
+            WaitingFor::ReplacementChoice {
+                player, candidates, ..
+            } => {
+                assert_eq!(*player, P1);
+                assert_eq!(candidates.len(), 2, "Torbran + Salve: {candidates:?}");
+                let t = candidates
+                    .iter()
+                    .position(|entry| entry.source_id == torbran)
+                    .expect("Torbran is a candidate");
+                (t, 1 - t)
+            }
+            other => panic!("expected P1's replacement order prompt on the 5/5, got {other:?}"),
+        };
+
+        // (4) Torbran first: 2 + 2 = 4, Salve takes 3, 1 is dealt. Salve first: 2 prevented.
+        let events = runner
+            .act(GameAction::ChooseReplacement {
+                index: if torbran_first { first } else { second },
+            })
+            .unwrap()
+            .events;
+        let expected = if torbran_first { 1 } else { 0 };
+        assert_eq!(runner.state().objects[&five].damage_marked, expected);
+        assert_eq!(
+            runner.state().objects[&ox].damage_marked,
+            0,
+            "the redirected damage never stays on the Ox"
+        );
+        assert_eq!(prevented(&events, five), if torbran_first { 3 } else { 2 });
+        if torbran_first {
+            hit(&events, pillar, five, 1);
+        }
+        assert_eq!(runner.life(P0), 20);
+        rest(&runner);
+
+        // (5) The printed Pillar rider binds to the 5/5 only when it took damage.
+        add_mana(&mut runner, &[ManaType::Colorless, ManaType::Black]);
+        destroy(
+            &mut runner,
+            doom,
+            five,
+            if torbran_first {
+                Zone::Exile
+            } else {
+                Zone::Graveyard
+            },
+        );
+    }
+}
+
+/// CR 614.9 + CR 616.1 + CR 608.2c + CR 614.7a: Draconic Intervention's X damage to each
+/// non-Dragon is a `DamageAll` batch; Harm's Way splits the first P0 recipient's 3 into 2 to
+/// P1's Dragon and 1 left behind. The `Applied` arm must run the split so the Dragon still
+/// orders Torbran against Salve and the "dealt damage this way" rider binds to it.
+#[test]
+fn draconic_intervention_split_redirect_asks_order_and_binds_rider() {
+    let db = shared_card_db().expect("integration card fixture must load");
+    for torbran_first in [true, false] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let torbran =
+            scenario.add_real_card(P0, "Torbran, Thane of Red Fell", Zone::Battlefield, db);
+        let a = scenario.add_creature(P0, "Zero Five A", 0, 5).id();
+        let b = scenario.add_creature(P0, "Zero Five B", 0, 5).id();
+        let dragon = scenario.add_real_card(P1, "Shivan Dragon", Zone::Battlefield, db);
+        let salve = scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db);
+        let draconic = scenario.add_real_card(P0, "Draconic Intervention", Zone::Hand, db);
+        let murder = scenario.add_real_card(P0, "Murder", Zone::Graveyard, db);
+        let harms = scenario.add_real_card(P0, "Harm's Way", Zone::Hand, db);
+        let doom = scenario.add_real_card(P0, "Doom Blade", Zone::Hand, db);
+        scenario.with_mana_pool(P1, pool(&[ManaType::White]));
+        let mut runner = scenario.build();
+
+        // P1's shield is already resolved on the Dragon.
+        runner.act(GameAction::PassPriority).unwrap();
+        runner
+            .cast(salve)
+            .target_object(dragon)
+            .modes(&[1])
+            .resolve();
+        rest(&runner);
+
+        add_mana(
+            &mut runner,
+            &[
+                ManaType::Colorless,
+                ManaType::Colorless,
+                ManaType::Red,
+                ManaType::Red,
+            ],
+        );
+        let mut commit = runner.cast(draconic).pay_cost_with(&[murder]).commit();
+        add_mana_to_state(commit.state_mut(), &[ManaType::White]);
+        let response = commit.cast(harms).target_object(dragon).resolve();
+        assert!(
+            matches!(response.final_waiting_for(),
+                WaitingFor::DamageSourceChoice { player, options, .. }
+                    if *player == P0 && options.contains(&draconic)),
+            "Harm's Way must name Draconic Intervention, got {:?}",
+            response.final_waiting_for()
+        );
+        commit
+            .act(GameAction::ChooseDamageSource { source: draconic })
+            .unwrap();
+        commit.resolve();
+        let (first, second) = match &runner.state().waiting_for {
+            WaitingFor::ReplacementChoice {
+                player, candidates, ..
+            } => {
+                assert_eq!(*player, P1);
+                assert_eq!(candidates.len(), 2, "Torbran + Salve: {candidates:?}");
+                let t = candidates
+                    .iter()
+                    .position(|entry| entry.source_id == torbran)
+                    .expect("Torbran is a candidate");
+                (t, 1 - t)
+            }
+            other => panic!("expected P1's order prompt on the Dragon, got {other:?}"),
+        };
+
+        // Torbran first: 2 + 2 = 4, Salve takes 3, 1 marked. Salve first: 2 prevented.
+        let events = runner
+            .act(GameAction::ChooseReplacement {
+                index: if torbran_first { first } else { second },
+            })
+            .unwrap()
+            .events;
+        assert_eq!(
+            runner.state().objects[&dragon].damage_marked,
+            if torbran_first { 1 } else { 0 }
+        );
+        assert_eq!(
+            prevented(&events, dragon),
+            if torbran_first { 3 } else { 2 }
+        );
+        // The remainder recipient is battlefield-order dependent: one non-Dragon keeps 1, the
+        // other two take the full 3.
+        let mut marked: Vec<u32> = [torbran, a, b]
+            .iter()
+            .map(|id| runner.state().objects[id].damage_marked)
+            .collect();
+        marked.sort_unstable();
+        assert_eq!(marked, vec![1, 3, 3], "P0's three non-Dragons");
+        for id in [torbran, a, b] {
+            assert_eq!(
+                runner.state().objects[&id].zone,
+                Zone::Battlefield,
+                "the non-Dragons survive"
+            );
+        }
+        assert_eq!(runner.life(P0), 20);
+        assert_eq!(runner.state().objects[&draconic].zone, Zone::Exile);
+        assert_eq!(runner.state().objects[&murder].zone, Zone::Exile);
+        rest(&runner);
+
+        // The Dragon took redirected damage this way iff it was marked.
+        add_mana(&mut runner, &[ManaType::Colorless, ManaType::Black]);
+        destroy(
+            &mut runner,
+            doom,
+            dragon,
+            if torbran_first {
+                Zone::Exile
+            } else {
+                Zone::Graveyard
+            },
+        );
+    }
+}
+
+/// CR 614.9 + CR 616.1 + CR 608.2c: the answer path's split. Pillar's 2 damage to O is a plain
+/// prevention/order choice (Furnace of Rath vs Harm's Way) with no awaiting batch; answering
+/// Harm's Way sends the 2 to B and parks the split where B still orders Furnace vs Salve. A
+/// dropped split never raises the second prompt; a misbound rider sends the marked B to the
+/// wrong zone.
+#[test]
+fn answered_redirect_split_still_asks_its_order() {
+    let db = shared_card_db().expect("integration card fixture must load");
+    for furnace_first in [true, false] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let furnace = scenario.add_real_card(P0, "Furnace of Rath", Zone::Battlefield, db);
+        let o = scenario.add_creature(P0, "O", 0, 5).id();
+        let b = scenario.add_creature(P1, "B", 5, 5).id();
+        let salve = scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db);
+        let pillar = scenario.add_real_card(P0, "Pillar of Flame", Zone::Hand, db);
+        let harms = scenario.add_real_card(P0, "Harm's Way", Zone::Hand, db);
+        let doom = scenario.add_real_card(P0, "Doom Blade", Zone::Hand, db);
+        scenario.with_mana_pool(P1, pool(&[ManaType::White]));
+        let mut runner = scenario.build();
+
+        runner.act(GameAction::PassPriority).unwrap();
+        runner.cast(salve).target_object(b).modes(&[1]).resolve();
+        rest(&runner);
+
+        add_mana(&mut runner, &[ManaType::Red]);
+        let mut commit = runner.cast(pillar).target_object(o).commit();
+        add_mana_to_state(commit.state_mut(), &[ManaType::White]);
+        let response = commit.cast(harms).target_object(b).resolve();
+        assert!(
+            matches!(response.final_waiting_for(),
+                WaitingFor::DamageSourceChoice { player, options, .. }
+                    if *player == P0 && options.contains(&pillar)),
+            "Harm's Way must name Pillar, got {:?}",
+            response.final_waiting_for()
+        );
+        commit
+            .act(GameAction::ChooseDamageSource { source: pillar })
+            .unwrap();
+        commit.resolve();
+
+        let WaitingFor::ReplacementChoice {
+            player, candidates, ..
+        } = &runner.state().waiting_for
+        else {
+            panic!(
+                "expected P0's order prompt on O, got {:?}",
+                runner.state().waiting_for
+            );
+        };
+        assert_eq!(*player, P0);
+        assert_eq!(candidates.len(), 2, "Furnace + Harm's Way: {candidates:?}");
+        let harms_index = candidates
+            .iter()
+            .position(|entry| entry.source_id != furnace)
+            .expect("Harm's Way competes with Furnace");
+        runner
+            .act(GameAction::ChooseReplacement { index: harms_index })
+            .unwrap();
+
+        // The answered redirect split parks where B orders Furnace vs Salve.
+        let (furnace_index, salve_index) = match &runner.state().waiting_for {
+            WaitingFor::ReplacementChoice {
+                player, candidates, ..
+            } => {
+                assert_eq!(*player, P1, "the redirect target's controller orders");
+                assert_eq!(candidates.len(), 2, "Furnace + Salve: {candidates:?}");
+                let f = candidates
+                    .iter()
+                    .position(|entry| entry.source_id == furnace)
+                    .expect("Furnace is a candidate");
+                (f, 1 - f)
+            }
+            other => panic!("expected P1's order prompt on B, got {other:?}"),
+        };
+        let events = runner
+            .act(GameAction::ChooseReplacement {
+                index: if furnace_first {
+                    furnace_index
+                } else {
+                    salve_index
+                },
+            })
+            .unwrap()
+            .events;
+        assert_eq!(runner.state().objects[&o].damage_marked, 0);
+        assert_eq!(
+            runner.state().objects[&b].damage_marked,
+            if furnace_first { 1 } else { 0 }
+        );
+        assert_eq!(prevented(&events, b), if furnace_first { 3 } else { 2 });
+        assert_eq!(runner.life(P0), 20);
+        rest(&runner);
+
+        add_mana(&mut runner, &[ManaType::Colorless, ManaType::Black]);
+        destroy(
+            &mut runner,
+            doom,
+            b,
+            if furnace_first {
+                Zone::Exile
+            } else {
+                Zone::Graveyard
+            },
+        );
+    }
+}
+
+/// CR 614.9 + CR 616.1 + CR 120.3: Flame Rift's `DamageEachPlayer` loop must drain a capped
+/// redirect a player's portion split off. Harm's Way sends 2 of P1's 4 to B, where two resolved
+/// Salves make an order prompt; the loop's `Applied` arm must run the split batch instead of
+/// dropping it with the batch ledger.
+#[test]
+fn flame_rift_split_redirect_drains_on_the_each_player_loop() {
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let flame_rift = scenario.add_real_card(P0, "Flame Rift", Zone::Hand, db);
+    let b = scenario.add_creature(P1, "B", 5, 5).id();
+    let salve_a = scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db);
+    let salve_b = scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db);
+    let harms = scenario.add_real_card(P1, "Harm's Way", Zone::Hand, db);
+    scenario.with_mana_pool(P0, pool(&[ManaType::Red, ManaType::Colorless]));
+    scenario.with_mana_pool(
+        P1,
+        pool(&[ManaType::White, ManaType::White, ManaType::White]),
+    );
+    let mut runner = scenario.build();
+
+    // (1) Both shields resolve on B before Flame Rift: distinct sources, so the later order
+    // prompt has two candidates.
+    runner.act(GameAction::PassPriority).unwrap();
+    runner.cast(salve_a).target_object(b).modes(&[1]).resolve();
+    rest(&runner);
+    runner.act(GameAction::PassPriority).unwrap();
+    runner.cast(salve_b).target_object(b).modes(&[1]).resolve();
+    rest(&runner);
+
+    // (2) Flame Rift, with Harm's Way in response (P1 redirects its own 4's next 2 to B).
+    let mut commit = runner.cast(flame_rift).commit();
+    commit
+        .act(GameAction::PassPriority)
+        .expect("P0 passes to P1");
+    let response = commit.cast(harms).target_object(b).resolve();
+    assert!(
+        matches!(response.final_waiting_for(),
+            WaitingFor::DamageSourceChoice { player, options, .. }
+                if *player == P1 && options.contains(&flame_rift)),
+        "Harm's Way must name Flame Rift, got {:?}",
+        response.final_waiting_for()
+    );
+    commit
+        .act(GameAction::ChooseDamageSource { source: flame_rift })
+        .unwrap();
+    commit.resolve();
+
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = &runner.state().waiting_for
+    else {
+        panic!(
+            "expected B's two-shield order prompt, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(*player, P1, "B's controller orders its shields");
+    assert_eq!(
+        candidates.len(),
+        2,
+        "the two resolved Salves must compete: {candidates:?}"
+    );
+
+    // (3) Either shield absorbs the redirected 2; the other keeps its full 3.
+    let events = runner
+        .act(GameAction::ChooseReplacement { index: 0 })
+        .unwrap()
+        .events;
+    assert_eq!(runner.state().objects[&b].damage_marked, 0);
+    assert_eq!(prevented(&events, b), 2);
+    // CR 615 + CR 611.2a: a creature-targeted "prevent the next N" is RECIPIENT-scoped, so each
+    // resolved Salve lives in B's own `replacement_definitions`, not in the floating
+    // `pending_damage_replacements` registry (play-scoped delays do not exist on either object).
+    let mut remaining: Vec<u32> = runner.state().objects[&b]
+        .replacement_definitions
+        .iter_all()
+        .filter_map(|shield| match &shield.shield_kind {
+            ShieldKind::Prevention {
+                amount: PreventionAmount::Next(n),
+            } => Some(*n),
+            _ => None,
+        })
+        .collect();
+    remaining.sort_unstable();
+    assert_eq!(remaining, vec![1, 3], "the chosen shield spent 2 of its 3");
+    rest(&runner);
+    assert_eq!(runner.life(P0), 16);
+    assert_eq!(runner.life(P1), 18);
 }

@@ -7,9 +7,11 @@
 //! (CR 115.1c + CR 602.2b). The "any target" domain (CR 115.4) is enforced at
 //! cast time and rechecked on resolution (CR 608.2b).
 
+use crate::support::shared_card_db;
 use engine::game::combat::AttackTarget;
 use engine::game::effects::deal_damage;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::game::scenario_db::GameScenarioDbExt;
 use engine::parser::oracle::parse_oracle_text;
 use engine::types::ability::{
     AbilityKind, ControllerRef, DamageRedirectTarget, Effect, QuantityExpr, ResolvedAbility,
@@ -720,4 +722,234 @@ fn harms_way_routes_to_a_spell_redirection_not_a_static_stub() {
         "no static replacement stub claims the line: {:?}",
         parsed.replacements
     );
+}
+
+fn rest(runner: &GameRunner) {
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
+    assert!(runner.state().stack.is_empty());
+}
+
+fn pool(mana: &[ManaType]) -> Vec<ManaUnit> {
+    mana.iter()
+        .map(|mana| ManaUnit::new(*mana, ObjectId(0), false, vec![]))
+        .collect()
+}
+
+fn add_mana(runner: &mut GameRunner, mana: &[ManaType]) {
+    for unit in pool(mana) {
+        runner
+            .state_mut()
+            .players
+            .iter_mut()
+            .find(|player| player.id == P0)
+            .unwrap()
+            .mana_pool
+            .add(unit);
+    }
+}
+
+fn prevented(events: &[GameEvent], victim: ObjectId) -> u32 {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::DamagePrevented {
+                target: TargetRef::Object(id),
+                amount,
+                ..
+            } if *id == victim => Some(*amount),
+            _ => None,
+        })
+        .sum()
+}
+
+/// T5 — CR 614.9 + CR 616.1 + CR 608.2c: Electrolyze divides 2 damage 1/1 between P1's A and
+/// P0. Harm's Way (P1) sends the 1 to A on to B. Torbran-first applies on A's hit before the
+/// redirect, so B's portion carries the applied Torbran and Salve absorbs it silently.
+/// Harm's Way first splits the 1 at A, and B still orders Torbran vs Salve — the answer-path
+/// split. In both rows the stashed P0 half and the draw must survive.
+#[test]
+fn electrolyze_split_redirect_keeps_remaining_target_and_tail() {
+    let db = shared_card_db().expect("integration card fixture must load");
+    for torbran_first in [true, false] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        scenario.with_library_top(P0, &["P0 draw"]);
+        let torbran =
+            scenario.add_real_card(P0, "Torbran, Thane of Red Fell", Zone::Battlefield, db);
+        let a = scenario.add_creature(P1, "A", 5, 5).id();
+        let b = scenario.add_creature(P1, "B", 5, 5).id();
+        let electrolyze = scenario.add_real_card(P0, "Electrolyze", Zone::Hand, db);
+        let salve = scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db);
+        let harms = scenario.add_real_card(P1, "Harm's Way", Zone::Hand, db);
+        scenario.with_mana_pool(P1, pool(&[ManaType::White, ManaType::White]));
+        let mut runner = scenario.build();
+        add_mana(
+            &mut runner,
+            &[ManaType::Blue, ManaType::Red, ManaType::Colorless],
+        );
+
+        // (1) Salve shields B.
+        runner.act(GameAction::PassPriority).unwrap();
+        runner.cast(salve).target_object(b).modes(&[1]).resolve();
+        rest(&runner);
+
+        // (2) Raw cast Electrolyze (the 5145 slot-by-slot shape): A gets 1 and P0 gets 1.
+        let card_id = runner.state().objects[&electrolyze].card_id;
+        runner
+            .act(GameAction::CastSpell {
+                object_id: electrolyze,
+                card_id,
+                targets: vec![],
+                payment_mode: CastPaymentMode::Auto,
+            })
+            .expect("casting Electrolyze reaches target selection");
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::TargetSelection { .. }
+        ));
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(a)),
+            })
+            .expect("first target (A)");
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(TargetRef::Player(P0)),
+            })
+            .expect("second target (P0)");
+        // The 5145 tail: an optional third slot is skipped explicitly if the engine asks.
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::TargetSelection { .. }
+        ) {
+            runner
+                .act(GameAction::ChooseTarget { target: None })
+                .expect("skipping the optional target tail");
+        }
+        let WaitingFor::DistributeAmong { total, targets, .. } = runner.state().waiting_for.clone()
+        else {
+            panic!(
+                "expected DistributeAmong after Electrolyze's targets, got {:?}",
+                runner.state().waiting_for
+            );
+        };
+        assert_eq!(total, 2, "Electrolyze's damage pool");
+        assert_eq!(targets.len(), 2, "both chosen targets participate");
+        runner
+            .act(GameAction::DistributeAmong {
+                distribution: vec![(TargetRef::Object(a), 1), (TargetRef::Player(P0), 1)],
+            })
+            .expect("1/1 distribution");
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { player: P0 }
+        ));
+        assert!(runner.state().stack.iter().any(|entry| matches!(
+            &entry.kind,
+            StackEntryKind::Spell { ability: Some(ability), .. }
+                if ability.source_id == electrolyze
+        )));
+
+        // (3) Harm's Way in response, then resolve Electrolyze to its first order prompt.
+        runner
+            .act(GameAction::PassPriority)
+            .expect("P0 passes to P1");
+        let response = runner.cast(harms).target_object(b).resolve();
+        assert!(
+            matches!(response.final_waiting_for(),
+                WaitingFor::DamageSourceChoice { player, options, .. }
+                    if *player == P1 && options.contains(&electrolyze)),
+            "Harm's Way must name Electrolyze, got {:?}",
+            response.final_waiting_for()
+        );
+        runner
+            .act(GameAction::ChooseDamageSource {
+                source: electrolyze,
+            })
+            .expect("P1 chooses Electrolyze");
+        runner.pass_both_players();
+
+        let WaitingFor::ReplacementChoice {
+            player, candidates, ..
+        } = &runner.state().waiting_for
+        else {
+            panic!(
+                "expected P1's order prompt on A, got {:?}",
+                runner.state().waiting_for
+            );
+        };
+        assert_eq!(*player, P1, "A's controller orders its replacements");
+        assert_eq!(candidates.len(), 2, "Torbran + Harm's Way: {candidates:?}");
+        let torbran_index = candidates
+            .iter()
+            .position(|entry| entry.source_id == torbran)
+            .expect("Torbran is a candidate");
+        let harms_index = 1 - torbran_index;
+
+        if torbran_first {
+            // A's 1 + 2 = 3, Harm's Way takes 2 to B, where the applied Torbran leaves only
+            // Salve: silent prevention, no second prompt.
+            let events = runner
+                .act(GameAction::ChooseReplacement {
+                    index: torbran_index,
+                })
+                .unwrap()
+                .events;
+            assert_eq!(runner.state().objects[&a].damage_marked, 1);
+            assert_eq!(runner.state().objects[&b].damage_marked, 0);
+            assert_eq!(prevented(&events, b), 2);
+        } else {
+            // Harm's Way first sends A's whole 1 to B; B still orders Torbran vs Salve.
+            runner
+                .act(GameAction::ChooseReplacement { index: harms_index })
+                .unwrap();
+            let WaitingFor::ReplacementChoice {
+                player, candidates, ..
+            } = &runner.state().waiting_for
+            else {
+                panic!(
+                    "the answered split must ask B's order, got {:?}",
+                    runner.state().waiting_for
+                );
+            };
+            assert_eq!(*player, P1);
+            assert_eq!(candidates.len(), 2, "Torbran + Salve: {candidates:?}");
+            let torbran_index = candidates
+                .iter()
+                .position(|entry| entry.source_id == torbran)
+                .expect("Torbran is a candidate");
+            let events = runner
+                .act(GameAction::ChooseReplacement {
+                    index: torbran_index,
+                })
+                .unwrap()
+                .events;
+            assert_eq!(runner.state().objects[&a].damage_marked, 0);
+            assert_eq!(runner.state().objects[&b].damage_marked, 0);
+            assert_eq!(prevented(&events, b), 3, "1 + Torbran's 2, all prevented");
+        }
+
+        // The stashed P0 half and the draw followed the split.
+        assert_eq!(runner.life(P0), 19);
+        let p0_hand: Vec<ObjectId> = runner
+            .state()
+            .players
+            .iter()
+            .find(|player| player.id == P0)
+            .expect("P0 exists")
+            .hand
+            .iter()
+            .copied()
+            .collect();
+        assert!(
+            p0_hand
+                .iter()
+                .any(|id| runner.state().objects[id].name == "P0 draw"),
+            "the drawn card must be in P0's hand: {p0_hand:?}"
+        );
+        rest(&runner);
+    }
 }
