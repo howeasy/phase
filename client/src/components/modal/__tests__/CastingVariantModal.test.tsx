@@ -309,12 +309,15 @@ describe("CastingVariantModal", () => {
   // Two beam me up options priced the same are distinguishable by the object
   // whose static ability granted one of them: the engine's `granted_by` names
   // that source, and the viewer's filtered object map supplies its name.
+  // The spell is SYNTHETIC: no printed card has a printed beam me up option
+  // priced the same as Scotty, Miracle Worker's grant. Scotty is the only
+  // granter here.
   it("names the granting source when two beam-me-up options cost the same", () => {
-    const stomp = gameObjectFactory
-      .instant()
+    const spell = gameObjectFactory
+      .sorcery()
       .inGraveyard()
       .withId(45)
-      .named("Stomp")
+      .named("Synthetic Beam Sorcery")
       .withCost(["Red"], 1)
       .build();
     const scotty = gameObjectFactory
@@ -327,8 +330,8 @@ describe("CastingVariantModal", () => {
       type: "CastingVariantChoice",
       data: {
         player: 0,
-        object_id: stomp.id,
-        card_id: stomp.card_id,
+        object_id: spell.id,
+        card_id: spell.card_id,
         options: [
           {
             variant: { type: "BeamMeUp" },
@@ -351,7 +354,7 @@ describe("CastingVariantModal", () => {
     const { dispatch } = setGameStoreForTest({
       gameState: gameStateFactory
         .withPlayers(0, 1)
-        .withObjects(stomp, scotty)
+        .withObjects(spell, scotty)
         .waitingFor(waitingFor)
         .build(),
       legalActions: [printedAction, grantedAction],
