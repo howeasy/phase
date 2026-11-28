@@ -10,9 +10,9 @@
 //! consumes it is CR 613.4b. A spell or ability that allows zero targets is
 //! still one that requires targets (CR 115.6), and an instruction that cannot be
 //! carried out does only as much as possible (CR 609.3); the resolving player
-//! follows the instructions in the order written (CR 608.2c). The granted
-//! Defender permission is CR 702.3b, exercised through a real declare-attackers
-//! step (CR 508.1a).
+//! follows the instructions in the order written (CR 608.2c). CR 609.4 applies
+//! Teyo's "as though" permission to the defender restriction in CR 702.3b,
+//! exercised through a real declare-attackers step (CR 508.1a).
 //!
 //! Every fixture uses a real printed card's verbatim Oracle text (MTGJSON
 //! `AtomicCards.json`, `meta.version` `5.3.0+20261102`); textless creatures are

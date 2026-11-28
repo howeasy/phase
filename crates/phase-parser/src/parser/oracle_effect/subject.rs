@@ -1345,8 +1345,10 @@ fn parse_perpetual_equal_to_value(
         value((), tag::<_, _, OracleError<'_>>("equal to ")).parse(i)
     })?;
     let tail = after_copula.trim().trim_end_matches('.').trim();
-    let mut value_ctx = ParseContext::default();
-    value_ctx.characteristic_pronoun_owner = Some(owner);
+    let mut value_ctx = ParseContext {
+        characteristic_pronoun_owner: Some(owner),
+        ..Default::default()
+    };
     let expr = oracle_quantity::parse_cda_quantity_with_context(tail, &mut value_ctx)?;
     Some((expr, ""))
 }

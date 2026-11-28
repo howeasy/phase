@@ -450,11 +450,14 @@ mod tests {
     #[test]
     fn perpetual_set_base_power_freezes_and_leaves_toughness() {
         let mut state = GameState::new_two_player(7);
+        // Synthetic: a blank 0/8 object, not the printed Wall of Stone; the
+        // printed-card freeze witness is the integration test in
+        // crates/engine/tests/integration/perpetual_base_power.rs.
         let id = create_object(
             &mut state,
             CardId(1),
             PlayerId(0),
-            "Wall of Stone".to_string(),
+            "Synthetic Wall".to_string(),
             Zone::Battlefield,
         );
         {
