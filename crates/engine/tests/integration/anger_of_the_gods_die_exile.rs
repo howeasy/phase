@@ -2260,12 +2260,13 @@ fn pillar_of_flame_redirected_damage_asks_its_replacement_order_and_binds_the_re
 /// CR 614.9 + CR 616.1 + CR 608.2c + CR 119.9 + CR 702.15b: a capped redirect splits one
 /// damage instruction into two portions (Harm's Way's next 2 of a 3-damage hit). Here it is the
 /// hit's only replacement, so it applies without an order prompt: 2 goes to P1's Ox and 1 stays
-/// on P0's. The remainder is DELIVERED first, but its lifelink is not settled there: the split
-/// portion is pending, so the remainder's share is deferred onto it (CR 702.15b + CR 120.4c) and
-/// the split's own damage order -- Torbran against the resolved "prevent the next 3" -- is asked
-/// FIRST. Only when that split is dealt does the source's one life-gain event settle, at the
-/// total damage dealt (1 + 1 = 2), and its two "you gain twice that much life" replacements ask
-/// P0's order once. One gain event is one Ajani's Pridemate trigger (CR 119.9).
+/// on P0's. CR 120.4b + CR 120.4c: every part of the event finishes replacement before any part
+/// is processed into its results, so the split's own damage order -- Torbran against the resolved
+/// "prevent the next 3" -- is asked FIRST and the remainder is delivered only after it. The
+/// remainder's lifelink share is deferred onto the split (CR 702.15b + CR 120.4c), so the
+/// source's one life-gain event settles when that split is dealt, at the total damage dealt
+/// (1 + 1 = 2), and its two "you gain twice that much life" replacements ask P0's order once.
+/// One gain event is one Ajani's Pridemate trigger (CR 119.9).
 ///
 /// Arithmetic: Goblin Guide is 2/2 with Shadowspear's +1/+1, so it is a 3-power lifelink source
 /// and Soul's Fire deals 3. Harm's Way splits 2 to P1's Ox, leaving 1 on P0's. Torbran turns the
@@ -2367,16 +2368,16 @@ fn partial_redirect_settles_lifelink_once_when_the_remainder_pauses() {
         .unwrap();
 
     // The redirect is the hit's only replacement, so it applies unprompted: the 2-damage split
-    // portion is queued and the remaining 1 is dealt. Its lifelink is deferred onto that split,
-    // so the split's own damage order -- not a life-gain prompt -- is what stands now.
+    // portion is queued and the remainder's own replacement is complete, but CR 120.4b + 120.4c
+    // defer its results until the split has finished its replacement too. The split's own damage
+    // order -- not a life-gain prompt -- is what stands now, and nothing is delivered yet.
     let outcome = commit.resolve();
     let mut events: Vec<GameEvent> = outcome.events().to_vec();
-    hit(&events, source, target, 1);
-    assert_eq!(runner.state().objects[&target].damage_marked, 1);
+    assert_eq!(runner.state().objects[&target].damage_marked, 0);
     assert_eq!(
         runner.state().objects[&redirected].damage_marked,
         0,
-        "the redirected portion waits for its own order; the remainder must not deliver it"
+        "the redirected portion waits for its own order; the remainder waits with it"
     );
     let WaitingFor::ReplacementChoice {
         player, candidates, ..
@@ -2413,6 +2414,10 @@ fn partial_redirect_settles_lifelink_once_when_the_remainder_pauses() {
         1,
         "Torbran-first: 4 damage, 3 prevented, 1 dealt"
     );
+    // CR 120.4b + CR 120.4c: with the split's replacement answered, the remainder's results are
+    // now processed first (Phase C), before this split is dealt.
+    assert_eq!(runner.state().objects[&target].damage_marked, 1);
+    hit(&events, source, target, 1);
 
     // CR 702.15b + CR 120.4c: the remainder's 1 and this split's 1 are one damage event from one
     // source, so they cause ONE 2-life gain. Its two doublers ask P0's order exactly once.
@@ -2986,8 +2991,9 @@ fn draconic_intervention_split_redirect_asks_order_and_binds_rider() {
 /// instruction's receipts, not the batch's. Draconic Intervention's first recipient (P1's
 /// creature) stops on Torbran vs Healing Salve BEFORE delivery, so the remaining P0 creature
 /// resumes as its own continuation node. Harm's Way is that creature's only replacement: its 2
-/// redirected damage stops on the Dragon's Torbran vs Salve order, while the 1 remainder is
-/// delivered first. The parked split batch must not drop the continuation node's receipt: the
+/// redirected damage stops on the Dragon's Torbran vs Salve order before any delivery, and CR
+/// 120.4b + CR 120.4c deliver the remainder's 1 only after that order is answered. The parked
+/// split batch must not drop the continuation node's receipt: the
 /// "creature dealt damage this way" rider binds the remainder creature as well as the redirect
 /// recipient, so Doom Blade exiles both.
 #[test]
@@ -3072,23 +3078,23 @@ fn second_pause_split_keeps_damaged_creature_in_exile_rider() {
     let index = torbran_index(&runner);
     runner.act(GameAction::ChooseReplacement { index }).unwrap();
 
-    // The first recipient's delivery completed, and the continuation node already delivered
-    // the remainder's 1 before its redirect split stopped: the Dragon is still undamaged, so
-    // prompt 2 is the parked split's own order, not a first-recipient pause.
+    // The first recipient's delivery completed. The remainder's own redirect split is parked
+    // before any delivery, so CR 120.4b + CR 120.4c leave its 1 unapplied: the Dragon is also
+    // still undamaged, so prompt 2 is the parked split's own order, not a first-recipient pause.
     assert_eq!(
         runner.state().objects[&first].damage_marked,
         2,
-        "Torbran-first: 5 damage, the shield prevents 3"
+        "reach-guard: the batch delivered, 5 damage with the shield preventing 3"
     );
     assert_eq!(
         runner.state().objects[&remainder].damage_marked,
-        1,
-        "reach-guard: the remainder creature keeps the 1 its redirect left"
+        0,
+        "the remainder's 1 waits until the parked split's order is answered"
     );
     assert_eq!(
         runner.state().objects[&dragon].damage_marked,
         0,
-        "the redirected 2 waits for its own order"
+        "reach-guard: the redirected 2 waits for its own order"
     );
 
     // Prompt 2: the redirected 2 stops on the Dragon's own Torbran vs Salve order. A dropped
@@ -3096,6 +3102,14 @@ fn second_pause_split_keeps_damaged_creature_in_exile_rider() {
     // the rider below.
     let index = torbran_index(&runner);
     runner.act(GameAction::ChooseReplacement { index }).unwrap();
+
+    // CR 120.4b + CR 120.4c: with the parked split's replacement answered, the remainder's
+    // results are processed before the split itself is dealt.
+    assert_eq!(
+        runner.state().objects[&remainder].damage_marked,
+        1,
+        "reach-guard: the remainder's 1 is applied once the split's order is answered"
+    );
     rest(&runner);
 
     assert_eq!(
@@ -3106,7 +3120,7 @@ fn second_pause_split_keeps_damaged_creature_in_exile_rider() {
     assert_eq!(
         runner.state().objects[&remainder].damage_marked,
         1,
-        "reach-guard: the remainder creature keeps the 1 its redirect left"
+        "the remainder keeps the 1 the split's answer released"
     );
     assert_eq!(
         runner.state().objects[&dragon].damage_marked,
@@ -3485,10 +3499,12 @@ fn flame_rift_split_redirect_drains_on_the_each_player_loop() {
 /// CR 614.9 + CR 616.1 + CR 608.2c + CR 702.15b + CR 614.1a: F1. The War Doctor attacks with
 /// three time counters (so its trigger deals 3) and Shadowspear (lifelink). It aims at P0's own
 /// creature; Harm's Way redirects the next 2 to P1's creature, which has a resolved Healing
-/// Salve and still orders Torbran against it. The remainder 1 is delivered; its lifelink share
-/// rides the split (CR 702.15b + CR 120.4c), so the redirected 2 orders Torbran against the
-/// resolved Healing Salve first, and the source's one combined 2-life gain asks its two Boon
-/// Reflections once afterwards. The split park already stashed the trigger's die-exile rider, so
+/// Salve and still orders Torbran against it. CR 120.4b + CR 120.4c: the redirected 2 finishes
+/// its replacement before the remainder is processed into its results, so it orders Torbran
+/// against the resolved Healing Salve first and the remainder 1 is delivered only after that.
+/// The remainder's lifelink share rides the split (CR 702.15b + CR 120.4c), and the source's one
+/// combined 2-life gain asks its two Boon Reflections once afterwards. The split park already
+/// stashed the trigger's die-exile rider, so
 /// parking the split batch must not make the chain place the same rider a second time: the save
 /// at this prompt must restore
 /// (the bug rejected it with "unrelated waiting damage results share an owner"), the rider must
@@ -3572,8 +3588,13 @@ fn war_doctor_split_redirect_rider_exiles_both_recipients(round_trip: bool) {
         .act(GameAction::ChooseDamageSource { source: doctor })
         .unwrap();
     let mut events = settle_stack(&mut runner);
-    hit(&events, doctor, announced, 1);
-    assert_eq!(runner.state().objects[&announced].damage_marked, 1);
+    // CR 120.4b + CR 120.4c: the split's replacement is not finished, so the remainder is not
+    // delivered yet.
+    assert_eq!(
+        runner.state().objects[&announced].damage_marked,
+        0,
+        "the remainder waits for the split's own replacement"
+    );
     assert_eq!(
         runner.state().objects[&redirected].damage_marked,
         0,
@@ -3692,6 +3713,8 @@ fn war_doctor_split_redirect_rider_exiles_both_recipients(round_trip: bool) {
     assert_eq!(runner.state().objects[&redirected].damage_marked, 1);
     assert_eq!(prevented(&events, redirected), 3);
     hit(&events, doctor, redirected, 1);
+    // The remainder's delivery came with the split's answer (Phase C after every replacement).
+    hit(&events, doctor, announced, 1);
     // One 2-life gain, doubled twice: 2 -> 4 -> 8, so P0 gains 8.
     assert_eq!(runner.life(P0), 28);
     assert_eq!(runner.life(P1), 20);
@@ -4105,10 +4128,10 @@ fn war_doctor_split_redirect_departed_incarnation_without_restore() {
 /// Shadowspear (lifelink) and Grafted Exoskeleton ("Equipped creature gets +2/+2 and has
 /// infect"), so the trigger's damage to creatures is dealt as -1/-1 counters. It targets P0's
 /// own Ox; Harm's Way splits the next 2 onto P1's Ox, which has a resolved Healing Salve and
-/// still orders Torbran against it. The remainder 1 settles FIRST through the infect branch
-/// (its -1/-1 counter is placed before the split's order prompt). If that branch gained its own
-/// lifelink, P0's two Boon Reflections would ask here and the redirected 2 would gain a second
-/// time. Instead the remainder's share rides the split: P1 orders Torbran against the Salve
+/// still orders Torbran against it. CR 120.4b + CR 120.4c: every part of the event finishes
+/// replacement before any part is processed into its results, so the split's order prompt comes
+/// BEFORE the remainder's infect result is applied (its -1/-1 counter is placed only after that
+/// answer). The remainder's lifelink share rides the split: P1 orders Torbran against the Salve
 /// first; then the split's 1 dealt (2 + Torbran's 2, minus Salve's 3) plus the remainder's 1 are
 /// ONE 2-life gain, doubled twice to 8, seen once by Ajani's Pridemate.
 #[test]
@@ -4213,13 +4236,14 @@ fn infect_remainder_defers_its_lifelink_to_the_redirect_split() {
         .unwrap();
     let mut events = settle_stack(&mut runner);
 
-    // The remainder 1 settled first through the infect branch (its -1/-1 counter is already
-    // placed), but its lifelink share rode the split, so the split's own damage order stands
-    // now — not P0's life-gain order.
+    // CR 120.4b + CR 120.4c: every part of the event finishes replacement before any part is
+    // processed into its results, so the split's own damage order stands now and the
+    // remainder's -1/-1 counter is not placed yet. Its lifelink share still rode the split, so
+    // no life-gain order has been asked either.
     assert_eq!(
         counters(&runner, announced, CounterType::Minus1Minus1),
-        1,
-        "the infect remainder put its -1/-1 counter"
+        0,
+        "the infect remainder's counter waits for the split's damage order"
     );
     let WaitingFor::ReplacementChoice {
         player, candidates, ..
@@ -4333,6 +4357,216 @@ fn infect_remainder_defers_its_lifelink_to_the_redirect_split() {
     hit(&events, doctor, redirected, 1);
 }
 
+/// CR 120.4b + CR 120.4c + CR 614.9 + CR 616.1: every part of a split damage event finishes
+/// its replacement before any part is processed into its results, so the redirect target's
+/// damage order is asked before the original recipient's counter-placement order.
+///
+/// The War Doctor (three time counters) is equipped with Shadowspear (lifelink) and Grafted
+/// Exoskeleton (infect), so its 3-damage attack trigger deals -1/-1 counters. It targets P0's
+/// own Ox; Harm's Way splits the next 2 onto P1's Ox, which has a resolved Healing Salve and
+/// still orders Torbran against it. P0 controls Winding Constrictor and Doubling Season, so
+/// the remainder 1's -1/-1 counter placement needs P0's order too. The split's damage order
+/// must come first: only after it is answered is the remainder processed into its counter,
+/// which then asks P0. Constrictor first gives (1 + 1) x 2 = 4 counters.
+#[test]
+fn war_doctor_redirected_damage_choice_precedes_remainders_counter_choice() {
+    use engine::game::combat::AttackTarget;
+
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let doctor = scenario.add_real_card(P0, "The War Doctor", Zone::Battlefield, db);
+    scenario.with_counter(doctor, CounterType::Time, 3);
+    let shadowspear = scenario.add_real_card(P0, "Shadowspear", Zone::Battlefield, db);
+    let exoskeleton = scenario.add_real_card(P0, "Grafted Exoskeleton", Zone::Battlefield, db);
+    // Toughness 6: the remainder's counter becomes (1 + 1) x 2 = 4 without dying to SBAs.
+    let announced = scenario.add_creature(P0, "Announced Ox", 0, 6).id();
+    let redirected = scenario.add_creature(P1, "Redirected Ox", 0, 5).id();
+    let torbran = scenario.add_real_card(P0, "Torbran, Thane of Red Fell", Zone::Battlefield, db);
+    let constrictor = scenario.add_real_card(P0, "Winding Constrictor", Zone::Battlefield, db);
+    let season = scenario.add_real_card(P0, "Doubling Season", Zone::Battlefield, db);
+    let salve = scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db);
+    let harms = scenario.add_real_card(P0, "Harm's Way", Zone::Hand, db);
+    scenario.with_mana_pool(P1, pool(&[ManaType::White]));
+    let mut runner = scenario.build();
+    rehydrate_game_from_card_db(runner.state_mut(), db);
+
+    // Shadowspear's fixture order is index 0 = {1} hexproof/indestructible, index 1 = Equip {2};
+    // Grafted Exoskeleton's only activated ability is its Equip {2}.
+    add_mana(&mut runner, &[ManaType::Colorless, ManaType::Colorless]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: shadowspear,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Shadowspear's Equip {2} begins");
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(doctor)],
+        })
+        .expect("The War Doctor is a legal equip target");
+    runner.advance_until_stack_empty();
+
+    add_mana(&mut runner, &[ManaType::Colorless, ManaType::Colorless]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: exoskeleton,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Grafted Exoskeleton's Equip {2} begins");
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(doctor)],
+        })
+        .expect("The War Doctor is a legal equip target");
+    runner.advance_until_stack_empty();
+    assert!(
+        runner.state().objects[&doctor].has_keyword(&Keyword::Lifelink),
+        "Shadowspear grants the Doctor lifelink"
+    );
+    assert!(
+        runner.state().objects[&doctor].has_keyword(&Keyword::Infect),
+        "Grafted Exoskeleton grants the Doctor infect"
+    );
+
+    // P1 shields the future redirect recipient before combat.
+    runner.act(GameAction::PassPriority).unwrap();
+    runner
+        .cast(salve)
+        .target_object(redirected)
+        .modes(&[1])
+        .resolve();
+    rest(&runner);
+
+    runner.advance_to_phase(Phase::BeginCombat);
+    runner
+        .declare_attackers(&[(doctor, AttackTarget::Player(P1))])
+        .unwrap();
+    choose_damage_trigger_target(&mut runner, doctor, announced);
+
+    // Harm's Way names the Doctor and redirects the next 2.
+    add_mana(&mut runner, &[ManaType::White]);
+    let response = runner.cast(harms).target_object(redirected).resolve();
+    assert!(
+        matches!(
+            response.final_waiting_for(),
+            WaitingFor::DamageSourceChoice { player, options, .. }
+                if *player == P0 && options.contains(&doctor)
+        ),
+        "Harm's Way must name The War Doctor, got {:?}",
+        response.final_waiting_for()
+    );
+    runner
+        .act(GameAction::ChooseDamageSource { source: doctor })
+        .unwrap();
+    let mut events = settle_stack(&mut runner);
+
+    // CR 120.4b + CR 120.4c: the split's own damage order is asked before the remainder is
+    // processed into its results, so its -1/-1 counter is not placed yet.
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the split's damage order must be asked before the remainder's counter choice, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(
+        player, P1,
+        "the redirect target's controller orders its damage replacements"
+    );
+    assert!(
+        candidates.iter().any(|entry| entry.source_id == torbran),
+        "Torbran is a candidate: {candidates:?}"
+    );
+    assert!(
+        candidates.iter().any(|entry| entry.source_id != torbran),
+        "the resolved Healing Salve is a candidate: {candidates:?}"
+    );
+    assert_eq!(
+        counters(&runner, announced, CounterType::Minus1Minus1),
+        0,
+        "the remainder's counter waits for the split's damage order"
+    );
+
+    // Torbran first: 2 + 2 = 4, then "prevent the next 3" leaves 1 dealt to P1's Ox.
+    let torbran_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == torbran)
+        .expect("Torbran is a candidate");
+    events.extend(
+        runner
+            .act(GameAction::ChooseReplacement {
+                index: torbran_index,
+            })
+            .unwrap()
+            .events,
+    );
+
+    // CR 616.1: only now, with every part replaced, does the remainder's counter placement ask
+    // P0's order between Winding Constrictor and Doubling Season.
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the remainder's counter placement must ask P0 after the split's damage order, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(player, P0, "the counter's controller orders its placement");
+    assert!(
+        candidates
+            .iter()
+            .any(|entry| entry.source_id == constrictor),
+        "Winding Constrictor is a candidate: {candidates:?}"
+    );
+    assert!(
+        candidates.iter().any(|entry| entry.source_id == season),
+        "Doubling Season is a candidate: {candidates:?}"
+    );
+    assert_eq!(
+        counters(&runner, announced, CounterType::Minus1Minus1),
+        0,
+        "the counter is not placed before its order is answered"
+    );
+    let constrictor_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == constrictor)
+        .expect("Winding Constrictor is a candidate");
+    events.extend(
+        runner
+            .act(GameAction::ChooseReplacement {
+                index: constrictor_index,
+            })
+            .unwrap()
+            .events,
+    );
+    runner.advance_until_stack_empty();
+    rest(&runner);
+
+    // Constrictor first: 1 + 1 = 2, then Doubling Season twice = 4.
+    assert_eq!(
+        counters(&runner, announced, CounterType::Minus1Minus1),
+        4,
+        "the remainder's 1 counter is plus one, then doubled"
+    );
+    assert_eq!(
+        counters(&runner, redirected, CounterType::Minus1Minus1),
+        1,
+        "Torbran-first: 4 damage, 3 prevented, 1 dealt as a -1/-1 counter"
+    );
+    assert_eq!(prevented(&events, redirected), 3);
+    hit(&events, doctor, announced, 1);
+    hit(&events, doctor, redirected, 1);
+    // CR 702.15b + CR 120.4c: the event's one lifelink gain is the remainder's 1 plus the
+    // split's 1, credited to the split (the last-dealt portion).
+    assert_eq!(runner.life(P0), 22, "20 + the event's total dealt (2)");
+}
+
 /// CR 614.9 + CR 702.15b + CR 120.4c + CR 119.9: F5. A damage split that is redirected a
 /// second time hands the event's deferred lifelink to the newer split, so the source's one
 /// damage event causes one life-gain event.
@@ -4427,12 +4661,13 @@ fn war_doctor_second_redirect_hands_deferred_lifelink_to_new_split() {
         .act(GameAction::ChooseDamageSource { source: doctor })
         .unwrap();
 
-    // The remainder 1 is delivered; the redirected 2 waits for P1's order.
+    // CR 120.4b + CR 120.4c: the redirected 2's own order is asked before the remainder 1 is
+    // processed into its result, so nothing is marked yet.
     let mut events = settle_stack(&mut runner);
     assert_eq!(
         runner.state().objects[&announced].damage_marked,
-        1,
-        "the remainder is dealt before the split's order is asked"
+        0,
+        "the remainder waits for the split's own replacement"
     );
     assert_eq!(
         runner.state().objects[&middle].damage_marked,

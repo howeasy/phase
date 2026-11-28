@@ -639,23 +639,39 @@ pub(crate) fn emit_or_accumulate_protection_prevention(
     }
 }
 
-pub(crate) fn apply_damage_to_target(
+/// CR 120.3 + CR 120.4b: the replacement outcome of one damage leg, before any of its
+/// results (counters, life, lifelink) are processed.
+#[allow(clippy::large_enum_variant)]
+enum DamageLegReplacement {
+    /// The pre-replacement gate dropped the event (CR 120.8 / CR 702.16).
+    Gated,
+    /// Replacement and prevention effects left nothing to deal (CR 615).
+    Prevented,
+    /// A replacement needs the affected player's order choice (CR 616.1).
+    NeedsChoice,
+    /// The event is fully replaced and ready to process into its results (CR 120.4c).
+    Executed(ProposedEvent),
+}
+
+/// CR 120.3 + CR 120.4b: run the gate and replacement pipeline for one damage leg without
+/// processing its results. [`apply_damage_to_target`] delivers the returned event inline;
+/// the `DealDamage` resolver uses it to hold a leg whose redirect split a portion off until
+/// every part of the event has finished replacement (CR 120.4b/c).
+fn replace_damage_leg(
     state: &mut GameState,
     ctx: &DamageContext,
     target: TargetRef,
     amount: u32,
     is_combat: bool,
     events: &mut Vec<GameEvent>,
-) -> Result<DamageResult, EffectError> {
+) -> Result<DamageLegReplacement, EffectError> {
     let proposed = match pre_replacement_damage_gate(state, ctx, &target, amount, is_combat) {
         DamageGateOutcome::Proposed(proposed) => proposed,
-        DamageGateOutcome::Gated => return Ok(DamageResult::Applied(0)),
+        DamageGateOutcome::Gated => return Ok(DamageLegReplacement::Gated),
     };
 
     match replacement::replace_event(state, proposed, events) {
-        ReplacementResult::Execute(event) => Ok(apply_damage_after_replacement(
-            state, ctx, event, is_combat, events,
-        )),
+        ReplacementResult::Execute(event) => Ok(DamageLegReplacement::Executed(event)),
         ReplacementResult::Prevented => {
             // CR 615.5: A prevention effect's additional effect (e.g.
             // Phyrexian Hydra's "Put a -1/-1 counter on ~ for each 1 damage
@@ -678,7 +694,7 @@ pub(crate) fn apply_damage_to_target(
                 // replacements.
                 crate::game::replacement::drain_damage_rider(state, events);
             }
-            Ok(DamageResult::Applied(0))
+            Ok(DamageLegReplacement::Prevented)
         }
         ReplacementResult::NeedsChoice(player) => {
             park_damage_context(state, ctx);
@@ -686,8 +702,27 @@ pub(crate) fn apply_damage_to_target(
             if !is_combat {
                 state.waiting_for = replacement::replacement_choice_waiting_for(player, state);
             }
-            Ok(DamageResult::NeedsChoice)
+            Ok(DamageLegReplacement::NeedsChoice)
         }
+    }
+}
+
+pub(crate) fn apply_damage_to_target(
+    state: &mut GameState,
+    ctx: &DamageContext,
+    target: TargetRef,
+    amount: u32,
+    is_combat: bool,
+    events: &mut Vec<GameEvent>,
+) -> Result<DamageResult, EffectError> {
+    match replace_damage_leg(state, ctx, target, amount, is_combat, events)? {
+        DamageLegReplacement::Gated | DamageLegReplacement::Prevented => {
+            Ok(DamageResult::Applied(0))
+        }
+        DamageLegReplacement::NeedsChoice => Ok(DamageResult::NeedsChoice),
+        DamageLegReplacement::Executed(event) => Ok(apply_damage_after_replacement(
+            state, ctx, event, is_combat, events,
+        )),
     }
 }
 
@@ -2484,14 +2519,16 @@ fn run_damage_batch(
 /// CR 614.9 + CR 616.1: a capped redirect split a portion of this instruction's damage off
 /// (`replacement::redirect_damage_event`) and the redirected part stopped on its own
 /// replacement-order choice. Run the already-taken split portions, together with the
-/// instruction's remaining recipients, through the batch that asks their replacement choices
-/// and owns the instruction's tail. `None` when the caller took no split portion, so the
-/// instruction goes on applying its remaining recipients inline.
+/// instruction's remaining recipients and any leg already replaced but whose results must wait
+/// for the split (`replaced`), through the batch that asks their replacement choices and owns
+/// the instruction's tail. `None` when the caller took no split portion, so the instruction
+/// goes on applying its remaining recipients inline.
 fn run_split_redirect_portions(
     state: &mut GameState,
     ability: &ResolvedAbility,
     ctx: &DamageContext,
     remaining: impl IntoIterator<Item = (TargetRef, u32)>,
+    replaced: Vec<(DamageContext, ProposedEvent)>,
     split: Vec<SplitDamagePortion>,
     events: &mut Vec<GameEvent>,
 ) -> Result<Option<DamageTail>, EffectError> {
@@ -2510,7 +2547,7 @@ fn run_split_redirect_portions(
         state,
         ability,
         EffectKind::from(&ability.effect),
-        Vec::new(),
+        replaced,
         portions,
         ParkedDamageBatch {
             split,
@@ -2618,7 +2655,15 @@ fn resolve_applied_damage_portion(
 ) -> Result<Option<DamageTail>, EffectError> {
     let split = take_split_portions(state);
     if !replacement::damage_batch_has_paused_rider(state) {
-        return run_split_redirect_portions(state, ability, ctx, remaining, split, events);
+        return run_split_redirect_portions(
+            state,
+            ability,
+            ctx,
+            remaining,
+            Vec::new(),
+            split,
+            events,
+        );
     }
     let parked = park_recipients_behind_paused_rider(
         state,
@@ -2663,6 +2708,151 @@ fn park_split_redirect_portions_after_continuation(
         SplitBatchTail::AlreadyStashed,
     )
     .map(Some)
+}
+
+/// CR 702.15b + CR 120.4c: fold a leg's lifelink share onto the pending split portion of the
+/// same source that is dealt last, the way [`defer_lifelink_to_split_portion`] does for a leg
+/// still delivered inline. Used for a leg whose own replacement is already taken out of the
+/// ledger and handed to the batch: the leg settles no lifelink itself, so the source's one
+/// damage event still causes one life-gain event. `ctx.lifelink_bonus` (another leg's deferred
+/// share) moves with this leg's own dealt amount.
+fn hand_leg_lifelink_to_split(
+    split: &mut [SplitDamagePortion],
+    ctx: &mut DamageContext,
+    dealt_amount: u32,
+) {
+    if !ctx.has_lifelink {
+        return;
+    }
+    let share = dealt_amount.saturating_add(ctx.lifelink_bonus);
+    if share == 0 {
+        return;
+    }
+    let Some(portion) = split
+        .iter_mut()
+        .rev()
+        .find(|portion| portion.source == ctx.source_id)
+    else {
+        return;
+    };
+    portion.lifelink_bonus = portion.lifelink_bonus.saturating_add(share);
+    ctx.has_lifelink = false;
+    ctx.lifelink_bonus = 0;
+}
+
+/// CR 120.4b + CR 120.4c + CR 614.9: apply one leg of a `DealDamage` instruction. A capped
+/// redirect splits a portion of the leg off (CR 614.9) and that portion still has its own
+/// damage replacement to complete, so no part of the event may be processed into results
+/// before every part has finished replacement. A leg whose replacement split a portion off
+/// therefore joins the batch beside the split: Phase B replaces the split, and Phase C
+/// processes the results (counters, life loss, lifelink) of the already-replaced leg.
+///
+/// `distribution_splice` says where a division's remaining portions go when the leg itself
+/// pauses (`None` for the chained target loop). Returns the tail the caller must return;
+/// `None` when the leg settled and the caller goes on with the next recipient.
+#[allow(clippy::too_many_arguments)]
+fn apply_damage_leg_with_split(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    ctx: &DamageContext,
+    target: TargetRef,
+    amount: u32,
+    remaining: &[(TargetRef, u32)],
+    distribution_splice: Option<RemainingDamageSplice>,
+    boundary: ChildStackDepth,
+    dealing_from: usize,
+    events: &mut Vec<GameEvent>,
+) -> Result<Option<DamageTail>, EffectError> {
+    let stash_remaining = |state: &mut GameState| {
+        let dealt_before_pause = damage_deliveries_since(dealing_from);
+        match distribution_splice {
+            Some(splice) => stash_remaining_distribution(
+                state,
+                ability,
+                ctx.source_id,
+                remaining.iter().cloned(),
+                splice,
+                &dealt_before_pause,
+            ),
+            None => stash_remaining_damage_chain(
+                state,
+                ability,
+                ctx.source_id,
+                remaining.iter().cloned(),
+                &dealt_before_pause,
+            ),
+        }
+    };
+    match replace_damage_leg(state, ctx, target, amount, false, events)? {
+        DamageLegReplacement::Gated | DamageLegReplacement::Prevented => {
+            // A redirect can still have split a portion off before a later prevention
+            // zeroed the remainder; the split is still owed its replacement and damage.
+            resolve_applied_damage_portion(
+                state,
+                ability,
+                ctx,
+                remaining.iter().cloned(),
+                boundary,
+                events,
+            )
+        }
+        DamageLegReplacement::NeedsChoice => {
+            stash_remaining(state);
+            let tail = park_split_redirect_portions_after_continuation(state, ability, boundary)?;
+            Ok(tail.or(Some(DamageTail::Stashed)))
+        }
+        DamageLegReplacement::Executed(event) => {
+            // CR 120.4b + 120.4c + 614.9: a split portion still owes its own damage
+            // replacement, so this leg's results wait for it. An excess-redirect rider keeps
+            // the inline order: it creates a second damage event (CR 120.4a) with its own
+            // lifelink handoff, and a paused rider owns the prompt order already.
+            let split_pending = ctx.excess_recipient.is_none()
+                && !replacement::damage_batch_has_paused_rider(state)
+                && replacement::damage_batch_has_split_portions(state);
+            if split_pending {
+                let mut split = take_split_portions(state);
+                let mut remainder_ctx = ctx.clone();
+                if let ProposedEvent::Damage { amount: dealt, .. } = &event {
+                    hand_leg_lifelink_to_split(&mut split, &mut remainder_ctx, *dealt);
+                }
+                return run_split_redirect_portions(
+                    state,
+                    ability,
+                    ctx,
+                    remaining.iter().cloned(),
+                    vec![(remainder_ctx, event)],
+                    split,
+                    events,
+                );
+            }
+            if matches!(
+                apply_damage_after_replacement(state, ctx, event, false, events),
+                DamageResult::NeedsChoice
+            ) {
+                // CR 608.2c: this leg's own results paused (a counter placement, a
+                // life-loss redirect, a lifelink gain). The instruction's remaining
+                // recipients and its tail are stashed behind that answer, exactly as
+                // the pre-split inline sequence did. A split portion of this leg, if
+                // any, parks beside the stash; with none the instruction still owns
+                // NO tail — returning `None` here would tell the caller to keep
+                // applying the remaining recipients while the pause stands, dealing
+                // them a second time when the stash drains.
+                stash_remaining(state);
+                return Ok(Some(
+                    park_split_redirect_portions_after_continuation(state, ability, boundary)?
+                        .unwrap_or(DamageTail::Stashed),
+                ));
+            }
+            resolve_applied_damage_portion(
+                state,
+                ability,
+                ctx,
+                remaining.iter().cloned(),
+                boundary,
+                events,
+            )
+        }
+    }
 }
 
 /// CR 615.13: open a noncombat batch's prevention tally on what it has prevented so far.
@@ -4538,92 +4728,46 @@ fn resolve_with_splice(
     let dealing_from = damage_delivery_mark();
     if let Some(distribution) = &ability.distribution {
         for (i, (target, amount)) in distribution.iter().enumerate() {
-            match apply_damage_to_target(state, &ctx, target.clone(), *amount, false, events)? {
-                DamageResult::Applied(_) => {
-                    // CR 614.9 + CR 608.2c: a capped redirect can split a portion of this
-                    // damage off even as the delivery pauses on a prevention rider or a
-                    // later replacement choice; the helper takes the split portions before
-                    // either pause is decided so none is dropped with the batch ledger.
-                    if let Some(tail) = resolve_applied_damage_portion(
-                        state,
-                        ability,
-                        &ctx,
-                        distribution[i + 1..].iter().cloned(),
-                        boundary,
-                        events,
-                    )? {
-                        return Ok(tail);
-                    }
-                }
-                DamageResult::NeedsChoice => {
-                    // CR 120.3 + CR 616.1e: Remaining distributed targets must resume
-                    // after the replacement choice resolves. Stash each as a chained
-                    // DealDamage continuation keyed to the same damage-source id.
-                    let remaining = distribution[i + 1..].iter().map(|(t, a)| (t.clone(), *a));
-                    stash_remaining_distribution(
-                        state,
-                        ability,
-                        ctx.source_id,
-                        remaining,
-                        splice,
-                        &damage_deliveries_since(dealing_from),
-                    );
-                    // CR 614.9 + CR 614.5: a portion this same delivery split off must not
-                    // be dropped with the batch ledger; it resumes, keeping the
-                    // replacements already applied to it, after the pending choice.
-                    if let Some(tail) =
-                        park_split_redirect_portions_after_continuation(state, ability, boundary)?
-                    {
-                        return Ok(tail);
-                    }
-                    return Ok(DamageTail::Stashed);
-                }
+            let remaining: Vec<(TargetRef, u32)> = distribution[i + 1..].iter().cloned().collect();
+            // CR 120.4b + CR 120.4c + CR 614.9: a capped redirect can split a portion of
+            // this damage off; the split's own replacement must finish (and its results
+            // wait) before this leg's results are processed. The helper holds the leg for
+            // the batch that does both, and otherwise settles it inline before taking any
+            // split the delivery left for the split batch.
+            if let Some(tail) = apply_damage_leg_with_split(
+                state,
+                ability,
+                &ctx,
+                target.clone(),
+                *amount,
+                &remaining,
+                Some(splice),
+                boundary,
+                dealing_from,
+                events,
+            )? {
+                return Ok(tail);
             }
         }
     } else {
         for (i, target) in effective_targets.iter().enumerate() {
-            match apply_damage_to_target(state, &ctx, target.clone(), num_dmg, false, events)? {
-                DamageResult::Applied(_) => {
-                    // CR 614.9 + CR 608.2c: a capped redirect can split a portion of this
-                    // damage off even as the delivery pauses on a prevention rider or a
-                    // later replacement choice; the helper takes the split portions before
-                    // either pause is decided so none is dropped with the batch ledger.
-                    if let Some(tail) = resolve_applied_damage_portion(
-                        state,
-                        ability,
-                        &ctx,
-                        effective_targets[i + 1..]
-                            .iter()
-                            .map(|t| (t.clone(), num_dmg)),
-                        boundary,
-                        events,
-                    )? {
-                        return Ok(tail);
-                    }
-                }
-                DamageResult::NeedsChoice => {
-                    // CR 120.3 + CR 616.1e: Remaining targets must resume after the
-                    // replacement choice resolves.
-                    let remaining = effective_targets[i + 1..]
-                        .iter()
-                        .map(|t| (t.clone(), num_dmg));
-                    stash_remaining_damage_chain(
-                        state,
-                        ability,
-                        ctx.source_id,
-                        remaining,
-                        &damage_deliveries_since(dealing_from),
-                    );
-                    // CR 614.9 + CR 614.5: a portion this same delivery split off must not
-                    // be dropped with the batch ledger; it resumes, keeping the
-                    // replacements already applied to it, after the pending choice.
-                    if let Some(tail) =
-                        park_split_redirect_portions_after_continuation(state, ability, boundary)?
-                    {
-                        return Ok(tail);
-                    }
-                    return Ok(DamageTail::Stashed);
-                }
+            let remaining: Vec<(TargetRef, u32)> = effective_targets[i + 1..]
+                .iter()
+                .map(|t| (t.clone(), num_dmg))
+                .collect();
+            if let Some(tail) = apply_damage_leg_with_split(
+                state,
+                ability,
+                &ctx,
+                target.clone(),
+                num_dmg,
+                &remaining,
+                None,
+                boundary,
+                dealing_from,
+                events,
+            )? {
+                return Ok(tail);
             }
         }
     }
