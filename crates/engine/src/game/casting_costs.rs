@@ -15232,7 +15232,11 @@ pub(super) fn can_pay_beam_me_up_additional_cost(
 /// CR 118.3 + CR 601.2h: a beam me up cast whose required additional cost is
 /// paid with battlefield permanents is not offered: the two cost prompts
 /// exclude only what the other already selected, so a listed payment could
-/// strand; the spell stays castable by its other routes.
+/// strand; the spell stays castable by its other routes. This is a deliberate
+/// limitation, not a rules statement: a beam me up cast (Scotty's grant
+/// included) of a spell with a required battlefield-object additional cost,
+/// e.g. Tinker's "sacrifice an artifact", is not offered even when two distinct
+/// permanents could pay both costs.
 pub(super) fn beam_me_up_required_cost_has_object_legs(
     state: &GameState,
     player: PlayerId,
