@@ -3501,62 +3501,58 @@ fn scotty_board_with(
 }
 
 /// S11 (CR 712.8a + CR 712.11b + CR 712.11c, all CR 2026-09-25 numbering):
-/// Jadzi, Oracle of Arcavios is a
-/// creature card in the graveyard, but its modal back face, Journey to the
-/// Oracle, is a sorcery. Scotty's beam me up casts only instant and sorcery
-/// spells and "the beam me up cost is equal to that spell's mana cost", so the
-/// card is offered, only the Journey face may be chosen, and it is cast for
-/// Journey's own {2}{G}{G} — not the front face's {6}{U}{U} — returning
-/// another creature, then exiled after it resolves.
+/// Blex, Vexing Pest is a creature card in the graveyard, but its modal back
+/// face, Search for Blex, is a sorcery. Scotty's beam me up casts only instant
+/// and sorcery spells and "the beam me up cost is equal to that spell's mana
+/// cost", so the card is offered, only the Search for Blex face may be chosen,
+/// and it is cast for Search for Blex's own {2}{B}{B} — not the front face's
+/// {2}{G} — returning another creature, then exiled after it resolves.
 #[test]
 fn scotty_casts_a_modal_dfc_sorcery_back_face_for_that_faces_mana_cost() {
     let db = shared_card_db().expect("the integration card database");
-    // Eight mana that could pay {6}{U}{U}: the creature face is refused for its
+    // Five mana, enough for either face: the creature face is refused for its
     // type, not its cost.
-    let mut pool = mana(ManaType::Blue, 2);
-    pool.extend(mana(ManaType::Green, 6));
+    let mut pool = mana(ManaType::Black, 2);
+    pool.extend(mana(ManaType::Green, 3));
     let (mut runner, scotty, bears, cards) = scotty_board_with(pool, Some(db), |sc| {
-        vec![sc.add_real_card(P0, "Jadzi, Oracle of Arcavios", Zone::Graveyard, db)]
+        vec![sc.add_real_card(P0, "Blex, Vexing Pest", Zone::Graveyard, db)]
     });
-    let jadzi = cards[0];
+    let blex = cards[0];
 
     // REACH: in the graveyard the card has only its creature front face, and
-    // Scotty's grant reads that face's {6}{U}{U}.
-    let front = &runner.state().objects[&jadzi];
-    assert_eq!(front.name, "Jadzi, Oracle of Arcavios");
+    // Scotty's grant reads that face's {2}{G}.
+    let front = &runner.state().objects[&blex];
+    assert_eq!(front.name, "Blex, Vexing Pest");
     assert!(front.card_types.core_types.contains(&CoreType::Creature));
     assert_eq!(
         front.back_face.as_ref().map(|back| back.name.as_str()),
-        Some("Journey to the Oracle"),
+        Some("Search for Blex"),
         "the modal back face is hydrated"
     );
     assert_eq!(
-        effective_beam_me_up_cost(runner.state(), jadzi),
-        Some(cost(6, &[ManaCostShard::Blue, ManaCostShard::Blue]))
+        effective_beam_me_up_cost(runner.state(), blex),
+        Some(cost(2, &[ManaCostShard::Green]))
     );
 
+    assert!(offers_cast_of(&runner, blex), "Search for Blex is offered");
     assert!(
-        offers_cast_of(&runner, jadzi),
-        "Journey to the Oracle is offered"
-    );
-    assert!(
-        can_cast_modal_face_now(runner.state(), P0, jadzi, true),
+        can_cast_modal_face_now(runner.state(), P0, blex, true),
         "the sorcery back face can be cast with beam me up"
     );
     assert!(
-        !can_cast_modal_face_now(runner.state(), P0, jadzi, false),
+        !can_cast_modal_face_now(runner.state(), P0, blex, false),
         "the creature front face can't be cast with beam me up"
     );
 
-    let card_id = runner.state().objects[&jadzi].card_id;
+    let card_id = runner.state().objects[&blex].card_id;
     runner
         .act(GameAction::CastSpell {
-            object_id: jadzi,
+            object_id: blex,
             card_id,
             targets: vec![],
             payment_mode: CastPaymentMode::Auto,
         })
-        .expect("cast Jadzi // Journey");
+        .expect("cast Blex // Search for Blex");
     assert!(
         matches!(
             runner.state().waiting_for,
@@ -3573,9 +3569,9 @@ fn scotty_casts_a_modal_dfc_sorcery_back_face_for_that_faces_mana_cost() {
     );
     runner
         .act(GameAction::ChooseModalFace { back_face: true })
-        .expect("choose Journey to the Oracle");
+        .expect("choose Search for Blex");
 
-    let record = drive_cast(&mut runner, jadzi, CastIntent::returning(bears));
+    let record = drive_cast(&mut runner, blex, CastIntent::returning(bears));
     assert_eq!(
         record.return_choices,
         Some(vec![bears]),
@@ -3585,30 +3581,50 @@ fn scotty_casts_a_modal_dfc_sorcery_back_face_for_that_faces_mana_cost() {
     assert_eq!(zone(&runner, scotty), Zone::Battlefield, "Scotty stays");
     assert_eq!(
         pool_total(&runner, P0),
-        4,
-        "exactly Journey's {{2}}{{G}}{{G}} paid out of eight"
+        1,
+        "exactly Search for Blex's {{2}}{{B}}{{B}} paid out of five"
     );
 
-    // Journey to the Oracle resolves: "You may put any number of land cards
-    // from your hand onto the battlefield." — declined, with no land in hand.
+    // Search for Blex resolves: look at the top five cards (two here), put any
+    // number of them into your hand and the rest into your graveyard, then lose
+    // 3 life for each card put into your hand this way.
     pass_until_prompt(&mut runner);
-    assert!(
-        matches!(
-            runner.state().waiting_for,
-            WaitingFor::OptionalEffectChoice { player: P0, .. }
-        ),
-        "Journey to the Oracle's optional land drop: {:?}",
-        runner.state().waiting_for
+    let WaitingFor::DigChoice {
+        cards,
+        selectable_cards,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!("expected DigChoice, got {:?}", runner.state().waiting_for);
+    };
+    let looked_at = library(&runner, P0);
+    assert_eq!(set(&cards), set(&looked_at), "the top five, two here");
+    assert_eq!(
+        set(&selectable_cards),
+        set(&looked_at),
+        "any number of them may be put into hand"
     );
-    runner
-        .act(GameAction::DecideOptionalEffect { accept: false })
-        .expect("decline the land drop");
+    let kept = cards[0];
+    let rest = cards[1];
+    let life = runner.life(P0);
+    select(&mut runner, vec![kept]);
     pass_until_prompt(&mut runner);
     assert_settled(&runner);
-    assert_eq!(zone(&runner, jadzi), Zone::Exile, "then exile that spell");
+    assert!(hand(&runner, P0).contains(&kept), "one card into hand");
+    assert_eq!(
+        zone(&runner, rest),
+        Zone::Graveyard,
+        "the rest into your graveyard"
+    );
+    assert_eq!(
+        runner.life(P0),
+        life - 3,
+        "you lose 3 life for each card you put into your hand this way"
+    );
+    assert_eq!(zone(&runner, blex), Zone::Exile, "then exile that spell");
 }
 
-/// S14 (CR 712.11c (CR 2026-09-25 numbering) + CR 601.2a): choosing Jadzi's
+/// S14 (CR 712.11c (CR 2026-09-25 numbering) + CR 601.2a): choosing Blex's
 /// creature front face at the
 /// face prompt of a beam me up cast is refused by `apply()` itself, not only
 /// left out of the legal actions, and the refusal changes nothing: the card
@@ -3616,22 +3632,24 @@ fn scotty_casts_a_modal_dfc_sorcery_back_face_for_that_faces_mana_cost() {
 #[test]
 fn scotty_refuses_the_modal_dfc_creature_face_through_apply() {
     let db = shared_card_db().expect("the integration card database");
-    let mut pool = mana(ManaType::Blue, 2);
-    pool.extend(mana(ManaType::Green, 6));
+    // Five mana, enough for either face: the creature face is refused for its
+    // type, not its cost.
+    let mut pool = mana(ManaType::Black, 2);
+    pool.extend(mana(ManaType::Green, 3));
     let (mut runner, _scotty, bears, cards) = scotty_board_with(pool, Some(db), |sc| {
-        vec![sc.add_real_card(P0, "Jadzi, Oracle of Arcavios", Zone::Graveyard, db)]
+        vec![sc.add_real_card(P0, "Blex, Vexing Pest", Zone::Graveyard, db)]
     });
-    let jadzi = cards[0];
+    let blex = cards[0];
 
-    let card_id = runner.state().objects[&jadzi].card_id;
+    let card_id = runner.state().objects[&blex].card_id;
     runner
         .act(GameAction::CastSpell {
-            object_id: jadzi,
+            object_id: blex,
             card_id,
             targets: vec![],
             payment_mode: CastPaymentMode::Auto,
         })
-        .expect("cast Jadzi // Journey");
+        .expect("cast Blex // Search for Blex");
     assert!(
         matches!(
             runner.state().waiting_for,
@@ -3647,7 +3665,7 @@ fn scotty_refuses_the_modal_dfc_creature_face_through_apply() {
         refused.is_err(),
         "the creature face can't be cast with beam me up: {refused:?}"
     );
-    assert_eq!(zone(&runner, jadzi), Zone::Graveyard, "Jadzi stays put");
+    assert_eq!(zone(&runner, blex), Zone::Graveyard, "Blex stays put");
     assert_eq!(zone(&runner, bears), Zone::Battlefield, "nothing returned");
     assert_eq!(pool_total(&runner, P0), pool_before, "no mana spent");
     assert!(runner.state().stack.is_empty(), "nothing was cast");
@@ -5636,12 +5654,12 @@ fn countered_ordinary_beam_cast_sorcery_exiles_without_a_rod_link() {
 // ---------------------------------------------------------------------------
 
 /// P0's graveyard holds Bonecrusher Giant (a creature whose inset spell face
-/// is Stomp), Jadzi, Oracle of Arcavios (a creature whose modal back face is
-/// a sorcery) and Halvar, God of Battle (a modal DFC whose back face, Sword of
-/// the Realms, carries a static that cannot grant beam me up), with Grizzly
-/// Bears on the battlefield. `with_scotty` adds Scotty, Miracle Worker and
-/// enough red and green mana for Stomp's {1}{R} and Journey's {2}{G}{G};
-/// without it there is no beam me up source on the board.
+/// is Stomp), Blex, Vexing Pest (a creature whose modal back face, Search for
+/// Blex, is a sorcery) and Halvar, God of Battle (a modal DFC whose back face,
+/// Sword of the Realms, carries a static that cannot grant beam me up), with
+/// Grizzly Bears on the battlefield. `with_scotty` adds Scotty, Miracle Worker
+/// and enough red, green, and black mana for Stomp's {1}{R} and Search for
+/// Blex's {2}{B}{B}; without it there is no beam me up source on the board.
 fn beam_discovery_board(with_scotty: bool) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
@@ -5650,21 +5668,24 @@ fn beam_discovery_board(with_scotty: bool) -> (GameRunner, ObjectId, ObjectId, O
         sc.add_real_card(P0, SCOTTY, Zone::Battlefield, db);
         let mut pool = mana(ManaType::Red, 3);
         pool.extend(mana(ManaType::Green, 5));
+        pool.extend(mana(ManaType::Black, 4));
         sc.with_mana_pool(P0, pool);
     } else {
-        sc.with_mana_pool(P0, mana(ManaType::Green, 8));
+        let mut pool = mana(ManaType::Black, 4);
+        pool.extend(mana(ManaType::Green, 4));
+        sc.with_mana_pool(P0, pool);
     }
     sc.add_creature(P0, "Grizzly Bears", 2, 2);
     let giant = sc.add_real_card(P0, GIANT, Zone::Graveyard, db);
-    let jadzi = sc.add_real_card(P0, "Jadzi, Oracle of Arcavios", Zone::Graveyard, db);
+    let blex = sc.add_real_card(P0, "Blex, Vexing Pest", Zone::Graveyard, db);
     let halvar = sc.add_real_card(P0, "Halvar, God of Battle", Zone::Graveyard, db);
     let mut runner = sc.build();
-    // CR 712.8a: the modal back faces (Journey to the Oracle, Sword of the
+    // CR 712.8a: the modal back faces (Search for Blex, Sword of the
     // Realms) are hydrated.
     engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
     runner.state_mut().layers_dirty.mark_full();
     evaluate_layers(runner.state_mut());
-    (runner, giant, jadzi, halvar)
+    (runner, giant, blex, halvar)
 }
 
 /// F6: with no beam me up contribution on any face, no graveyard card is
@@ -5672,18 +5693,18 @@ fn beam_discovery_board(with_scotty: bool) -> (GameRunner, ObjectId, ObjectId, O
 /// of the Realms is the back-face-static negative: its stored static pumps and
 /// grants vigilance, so the guard must not treat "has a static" as "could
 /// grant beam me up". Adding Scotty offers both real faces — Stomp through the
-/// inset face and Journey through the modal DFC's back face — while Halvar's
-/// non-instant/sorcery faces stay uncastable.
+/// inset face and Search for Blex through the modal DFC's back face — while
+/// Halvar's non-instant/sorcery faces stay uncastable.
 #[test]
 fn no_beam_source_offers_no_graveyard_face_and_scotty_still_offers_stomp() {
-    let (runner, giant, jadzi, halvar) = beam_discovery_board(false);
+    let (runner, giant, blex, halvar) = beam_discovery_board(false);
     assert!(
         !offers_cast_of(&runner, giant),
         "no beam me up source: Bonecrusher Giant's Stomp face is not castable"
     );
     assert!(
-        !offers_cast_of(&runner, jadzi),
-        "no beam me up source: Jadzi's Journey face is not castable"
+        !offers_cast_of(&runner, blex),
+        "no beam me up source: Blex's Search for Blex face is not castable"
     );
     assert!(
         !offers_cast_of(&runner, halvar),
@@ -5691,18 +5712,18 @@ fn no_beam_source_offers_no_graveyard_face_and_scotty_still_offers_stomp() {
     );
     let available = engine::game::casting::spell_objects_available_to_cast(runner.state(), P0);
     assert!(
-        !available.contains(&giant) && !available.contains(&jadzi) && !available.contains(&halvar),
+        !available.contains(&giant) && !available.contains(&blex) && !available.contains(&halvar),
         "the graveyard sweep offers none of them: {available:?}"
     );
 
-    let (runner, giant, jadzi, halvar) = beam_discovery_board(true);
+    let (runner, giant, blex, halvar) = beam_discovery_board(true);
     assert!(
         offers_cast_of(&runner, giant),
         "Scotty's grant still offers Stomp from the graveyard"
     );
     assert!(
-        offers_cast_of(&runner, jadzi),
-        "Scotty's grant still offers Journey, the modal DFC's back face"
+        offers_cast_of(&runner, blex),
+        "Scotty's grant still offers Search for Blex, the modal DFC's back face"
     );
     assert!(
         !offers_cast_of(&runner, halvar),
@@ -5710,7 +5731,7 @@ fn no_beam_source_offers_no_graveyard_face_and_scotty_still_offers_stomp() {
     );
     let available = engine::game::casting::spell_objects_available_to_cast(runner.state(), P0);
     assert!(
-        available.contains(&giant) && available.contains(&jadzi) && !available.contains(&halvar),
+        available.contains(&giant) && available.contains(&blex) && !available.contains(&halvar),
         "the graveyard sweep offers both spells and not Halvar: {available:?}"
     );
 }

@@ -114,20 +114,21 @@ describe("CastingVariantModal", () => {
     expect(screen.queryByRole("heading", { name: "Choose Cast" })).not.toBeInTheDocument();
   });
 
+  // SYNTHETIC: a graveyard instant with an Adventure face; no printed card is claimed.
   it("renders and dispatches a beam-me-up choice carrying an Adventure face", () => {
-    const stomp = gameObjectFactory
+    const adventure = gameObjectFactory
       .instant()
       .inGraveyard()
       .withId(53)
-      .named("Stomp")
+      .named("Synthetic Adventure Instant")
       .withCost(["Red"], 1)
       .build();
     const waitingFor: WaitingFor = {
       type: "CastingVariantChoice",
       data: {
         player: 0,
-        object_id: stomp.id,
-        card_id: stomp.card_id,
+        object_id: adventure.id,
+        card_id: adventure.card_id,
         options: [
           {
             variant: { type: "BeamMeUp", data: { inset: "Adventure" } },
@@ -139,7 +140,7 @@ describe("CastingVariantModal", () => {
     };
     const action: GameAction = { type: "ChooseCastingVariant", data: { index: 0 } };
     const { dispatch } = setGameStoreForTest({
-      gameState: gameStateFactory.withPlayers(0, 1).withObjects(stomp).waitingFor(waitingFor).build(),
+      gameState: gameStateFactory.withPlayers(0, 1).withObjects(adventure).waitingFor(waitingFor).build(),
       legalActions: [action],
     });
 
@@ -257,20 +258,21 @@ describe("CastingVariantModal", () => {
 
   // CR 601.2f-h: a beam me up option whose alternative cost returns a creature
   // shows that cost with the engine-provided count, never the raw tag.
+  // SYNTHETIC: a graveyard instant with an Adventure face; no printed card is claimed.
   it("renders the engine-provided return-to-hand part of a beam-me-up option", () => {
-    const stomp = gameObjectFactory
+    const adventure = gameObjectFactory
       .instant()
       .inGraveyard()
       .withId(44)
-      .named("Stomp")
+      .named("Synthetic Adventure Instant")
       .withCost(["Red"], 1)
       .build();
     const waitingFor: WaitingFor = {
       type: "CastingVariantChoice",
       data: {
         player: 0,
-        object_id: stomp.id,
-        card_id: stomp.card_id,
+        object_id: adventure.id,
+        card_id: adventure.card_id,
         options: [
           {
             variant: { type: "BeamMeUp", data: { inset: "Adventure" } },
@@ -293,7 +295,7 @@ describe("CastingVariantModal", () => {
     setGameStoreForTest({
       gameState: gameStateFactory
         .withPlayers(0, 1)
-        .withObjects(stomp)
+        .withObjects(adventure)
         .waitingFor(waitingFor)
         .build(),
       legalActions: [{ type: "ChooseCastingVariant", data: { index: 0 } }],
@@ -309,9 +311,7 @@ describe("CastingVariantModal", () => {
   // Two beam me up options priced the same are distinguishable by the object
   // whose static ability granted one of them: the engine's `granted_by` names
   // that source, and the viewer's filtered object map supplies its name.
-  // The spell is SYNTHETIC: no printed card has a printed beam me up option
-  // priced the same as Scotty, Miracle Worker's grant. Scotty is the only
-  // granter here.
+  // SYNTHETIC: no printed card is claimed; spell and granter are the test's own.
   it("names the granting source when two beam-me-up options cost the same", () => {
     const spell = gameObjectFactory
       .sorcery()
@@ -320,10 +320,10 @@ describe("CastingVariantModal", () => {
       .named("Synthetic Beam Sorcery")
       .withCost(["Red"], 1)
       .build();
-    const scotty = gameObjectFactory
+    const granter = gameObjectFactory
       .creature(2, 3)
       .withId(60)
-      .named("Scotty, Miracle Worker")
+      .named("Synthetic Beam Granter")
       .withCost(["Blue", "Blue"], 1)
       .build();
     const waitingFor: WaitingFor = {
@@ -341,7 +341,7 @@ describe("CastingVariantModal", () => {
           {
             variant: {
               type: "BeamMeUp",
-              data: { granted_by: { object_id: scotty.id, incarnation: 0 } },
+              data: { granted_by: { object_id: granter.id, incarnation: 0 } },
             },
             face: "Current",
             mana_cost: { type: "Cost", shards: ["Red"], generic: 1 },
@@ -354,7 +354,7 @@ describe("CastingVariantModal", () => {
     const { dispatch } = setGameStoreForTest({
       gameState: gameStateFactory
         .withPlayers(0, 1)
-        .withObjects(spell, scotty)
+        .withObjects(spell, granter)
         .waitingFor(waitingFor)
         .build(),
       legalActions: [printedAction, grantedAction],
@@ -362,7 +362,7 @@ describe("CastingVariantModal", () => {
 
     render(<CastingVariantModal />);
 
-    expect(screen.getAllByText("via Scotty, Miracle Worker")).toHaveLength(1);
+    expect(screen.getAllByText("via Synthetic Beam Granter")).toHaveLength(1);
 
     const [printed, granted] = screen.getAllByRole("button", { name: /Cast with Beam Me Up/ });
     fireEvent.click(printed);
@@ -375,19 +375,20 @@ describe("CastingVariantModal", () => {
   // announced under, from the engine's authority, and shows that permission's
   // terms. The source's name is the viewer's filtered object: a face-down
   // source shows only its redacted name.
+  // SYNTHETIC: no printed card is claimed; spell, granter, and authority are the test's own.
   it("renders the announced permission and its terms from the engine", () => {
-    const decoy = gameObjectFactory
+    const spell = gameObjectFactory
       .creature(3, 1)
       .inGraveyard()
       .withId(50)
-      .named("Riveteers Decoy")
+      .named("Synthetic Graveyard Creature")
       .withCost(["Green"], 1)
       .build();
-    const muldrotha = gameObjectFactory
+    const granter = gameObjectFactory
       .creature(6, 6)
       .legendary()
       .withId(51)
-      .named("Muldrotha, the Gravetide")
+      .named("Synthetic Graveyard Granter")
       .withCost(["Black", "Green", "Blue"], 3)
       .build();
     const hidden = gameObjectFactory.creature().withId(52).named("Face-down Permanent").build();
@@ -413,7 +414,7 @@ describe("CastingVariantModal", () => {
         variant: { type: "Blitz" as const },
         face: "Current" as const,
         mana_cost: { type: "Cost" as const, shards: ["Green" as const], generic: 3 },
-        authority: authority(muldrotha.id, false),
+        authority: authority(granter.id, false),
       },
       {
         variant: { type: "Blitz" as const },
@@ -424,12 +425,12 @@ describe("CastingVariantModal", () => {
     ];
     const waitingFor: WaitingFor = {
       type: "CastingVariantChoice",
-      data: { player: 0, object_id: decoy.id, card_id: decoy.card_id, options },
+      data: { player: 0, object_id: spell.id, card_id: spell.card_id, options },
     };
     setGameStoreForTest({
       gameState: gameStateFactory
         .withPlayers(0, 1)
-        .withObjects(decoy, muldrotha, hidden)
+        .withObjects(spell, granter, hidden)
         .waitingFor(waitingFor)
         .build(),
       legalActions: [
@@ -440,9 +441,9 @@ describe("CastingVariantModal", () => {
 
     render(<CastingVariantModal />);
 
-    const [viaMuldrotha, viaHidden] = screen.getAllByRole("button", { name: /Cast with Blitz/ });
-    expect(viaMuldrotha).toHaveTextContent("via Muldrotha, the Gravetide");
-    expect(viaMuldrotha).toHaveTextContent("uses its Creature slot");
+    const [viaGranter, viaHidden] = screen.getAllByRole("button", { name: /Cast with Blitz/ });
+    expect(viaGranter).toHaveTextContent("via Synthetic Graveyard Granter");
+    expect(viaGranter).toHaveTextContent("uses its Creature slot");
     expect(viaHidden).toHaveTextContent("via Face-down Permanent");
     expect(viaHidden).toHaveTextContent("+ Pay 1 life");
     expect(viaHidden).toHaveTextContent("enters with a finality counter");
