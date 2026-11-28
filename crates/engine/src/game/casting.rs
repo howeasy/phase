@@ -24127,6 +24127,26 @@ fn can_cast_prepared_now_with_probe(
         ) {
             return false;
         }
+        // CR 118.3 + CR 601.2h: a required additional cost paid with permanents
+        // (Tinker's "sacrifice an artifact") and the return leg need distinct
+        // objects, because the prompts settle one leg before the other and each
+        // excludes what the other already selected. The cast is offered only
+        // while some assignment leaves every leg its own permanent.
+        if let Some(AdditionalCost::Required(cost)) = state
+            .objects
+            .get(&prepared.object_id)
+            .and_then(|obj| obj.additional_cost.as_ref())
+        {
+            if !casting_costs::beam_me_up_return_pays_beside_required_cost(
+                state,
+                player,
+                prepared.object_id,
+                granted_by,
+                cost,
+            ) {
+                return false;
+            }
+        }
     }
 
     // CR 702.187b: Mayhem requires that you discarded this card this turn.
@@ -35393,9 +35413,18 @@ pub fn handle_cancel_cast(
         }
     }
 
+    // CR 715.4 / CR 720.4: the face the spell shows is what decides the
+    // restore, not the payment method — a flashback (or other paid-exile) cast
+    // of an Adventure/Omen face was swapped exactly like a beam cast was.
+    let shown_face = state
+        .objects
+        .get(&pending.object_id)
+        .and_then(current_inset_spell_face);
+    let inset_face = pending.casting_variant.beam_inset_face().or(shown_face);
     let restore_swapped_cast_face = pending
         .casting_variant
         .restores_front_face_after_stack_exit()
+        || inset_face.is_some()
         || state
             .objects
             .get(&pending.object_id)
@@ -35403,7 +35432,7 @@ pub fn handle_cancel_cast(
     if restore_swapped_cast_face {
         // CR 733.1: reversing an incomplete cast restores its normal
         // characteristics in the zone it came from.
-        if let Some(face) = pending.casting_variant.beam_inset_face() {
+        if let Some(face) = inset_face {
             stack::restore_inset_face_if_showing(state, pending.object_id, face);
         } else {
             stack::restore_alternative_spell_normal_face(

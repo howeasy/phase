@@ -105,8 +105,12 @@ impl GameObject {
             self.stack_exit_rules.push(exile_rule);
         }
         // CR 715.4 / CR 720.4: remember the inset face so every stack exit restores
-        // the card's normal characteristics.
-        if let Some(face) = variant.beam_inset_face() {
+        // the card's normal characteristics. The face is read from the object as it
+        // was finalized onto the stack, not from the payment method: a flashback (or
+        // any other paid-exile) cast of an inset face shows that face on the stack
+        // even though its variant is not `BeamMeUp`/`Adventure`/`Omen`.
+        let shown_face = super::casting::current_inset_spell_face(self);
+        if let Some(face) = variant.beam_inset_face().or(shown_face) {
             let rule = StackExitRule::InsetFaceOnStack(face);
             if !self.stack_exit_rules.contains(&rule) {
                 self.stack_exit_rules.push(rule);

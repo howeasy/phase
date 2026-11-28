@@ -384,6 +384,13 @@ impl<'a> CastIntent<'a> {
         self.variant = Some(|variant| matches!(variant, CastingVariant::BeamMeUp { .. }));
         self
     }
+
+    /// Elects Lier's flashback grant when the menu offers it beside the beam
+    /// route for the same inset face (CR 702.34a + CR 715.3a).
+    fn elect_flashback(mut self) -> Self {
+        self.variant = Some(|variant| matches!(variant, CastingVariant::Flashback));
+        self
+    }
 }
 
 /// Submit `GameAction::CastSpell` for `card` and answer every cast-time prompt
@@ -4186,6 +4193,197 @@ fn scotty_and_lier_offer_flashback_beside_beam_for_stomp() {
     assert!(runner.act(inset_cast_action(&runner, card)).is_err());
     assert_settled(&runner);
     assert_permanent_face(&runner, card, GIANT, Zone::Graveyard);
+}
+
+/// S1h: CR 715.3d + CR 702.34a + CR 616.1e: Stomp shows its Adventure face on
+/// the stack however it was paid for, so a flashed-back Stomp still offers the
+/// Adventure replacement beside flashback's exile-instead, and the card leaves
+/// the stack as the Bonecrusher Giant. Only the Adventure rule grants the
+/// exile-cast permission.
+#[test]
+fn flashed_back_stomp_offers_the_inset_exit_beside_flashbacks_exile() {
+    for choose_adventure in [true, false] {
+        let mut board = inset_board(GIANT, Zone::Graveyard, &[SCOTTY, LIER], true);
+        let life = board.runner.life(P1);
+        offer_inset(&mut board.runner, board.card);
+        choose_inset(&mut board.runner);
+        let record = drive_cast(
+            &mut board.runner,
+            board.card,
+            CastIntent::default_choices()
+                .targeting(&[TargetRef::Player(P1)])
+                .elect_flashback(),
+        );
+        let options = record
+            .variant_options
+            .expect("beam and flashback both offered for Stomp");
+        assert!(
+            options
+                .iter()
+                .any(|option| matches!(option.variant, CastingVariant::Flashback)),
+            "Lier's flashback election is offered: {options:?}"
+        );
+        pass_until_prompt(&mut board.runner);
+        assert_eq!(board.runner.life(P1), life - 2, "Stomp dealt its damage");
+        let WaitingFor::ReplacementChoice {
+            player, candidates, ..
+        } = &board.runner.state().waiting_for
+        else {
+            panic!(
+                "expected the stack exit order for the flashed-back Stomp, got {:?}",
+                board.runner.state().waiting_for
+            );
+        };
+        assert_eq!(*player, P0);
+        assert_eq!(
+            candidates.len(),
+            2,
+            "the Adventure replacement competes with flashback's exile: {candidates:?}"
+        );
+        assert_eq!(
+            candidates[0].description,
+            "Exile it, castable as its creature"
+        );
+        assert_eq!(candidates[1].description, "Exile it instead");
+        let index = if choose_adventure { 0 } else { 1 };
+        board
+            .runner
+            .act(GameAction::ChooseReplacement { index })
+            .unwrap();
+        assert_settled(&board.runner);
+        assert_permanent_face(&board.runner, board.card, GIANT, Zone::Exile);
+        assert_eq!(
+            has_adventure_permission(&board.runner, board.card),
+            choose_adventure,
+            "only the Adventure rule grants the exile-cast permission"
+        );
+    }
+}
+
+/// S1i: CR 702.34a + CR 715.4 + CR 400.7: a flashed-back Stomp returned to
+/// hand (Lier makes spells uncounterable) leaves the stack as the Bonecrusher
+/// Giant in exile — flashback's exile replaces the move, and the Adventure
+/// face was only the stack's.
+#[test]
+fn bounced_flashed_back_stomp_exiles_the_giant_without_permission() {
+    let mut board = inset_board_vs(
+        GIANT,
+        Zone::Graveyard,
+        &[SCOTTY, LIER],
+        true,
+        "Unsubstantiate",
+        2,
+    );
+    offer_inset(&mut board.runner, board.card);
+    choose_inset(&mut board.runner);
+    drive_cast(
+        &mut board.runner,
+        board.card,
+        CastIntent::default_choices()
+            .targeting(&[TargetRef::Player(P1)])
+            .elect_flashback(),
+    );
+    assert_eq!(
+        board.runner.state().objects[&board.card].name,
+        "Stomp",
+        "reach-guard: the spell shows the Adventure face while on the stack"
+    );
+    board.runner.act(GameAction::PassPriority).unwrap();
+    cast_with(
+        &mut board.runner,
+        board.counterspell,
+        CastIntent::default_choices().targeting(&[TargetRef::Object(board.card)]),
+    );
+    pass_until_prompt(&mut board.runner);
+    assert_settled(&board.runner);
+    assert_permanent_face(&board.runner, board.card, GIANT, Zone::Exile);
+    assert!(!has_adventure_permission(&board.runner, board.card));
+}
+
+/// S1j: CR 118.3 + CR 601.2h: Tinker's "sacrifice an artifact" and beam me up's
+/// creature return are two costs, so one permanent can't pay both. With Memnite
+/// the only artifact and only returnable creature, the cast is not offered; with
+/// a second artifact it is, and the cast completes with the spare sacrificed and
+/// Memnite returned.
+#[test]
+fn beam_me_up_tinker_needs_a_distinct_permanent_for_its_sacrifice() {
+    fn stage(with_spare_artifact: bool) -> (GameRunner, ObjectId, ObjectId, Option<ObjectId>) {
+        let mut sc = GameScenario::new();
+        sc.at_phase(Phase::PreCombatMain);
+        let db = shared_card_db().expect("the integration card database");
+        sc.add_real_card(P0, "Scotty, Miracle Worker", Zone::Battlefield, db);
+        let tinker = sc.add_real_card(P0, "Tinker", Zone::Graveyard, db);
+        let memnite = sc.add_real_card(P0, "Memnite", Zone::Battlefield, db);
+        let ornithopter =
+            with_spare_artifact.then(|| sc.add_real_card(P0, "Ornithopter", Zone::Battlefield, db));
+        sc.add_card_to_library_top(P0, "Library Card");
+        sc.with_mana_pool(P0, mana(ManaType::Blue, 3));
+        let mut runner = sc.build();
+        runner.state_mut().layers_dirty.mark_full();
+        evaluate_layers(runner.state_mut());
+        (runner, tinker, memnite, ornithopter)
+    }
+
+    let (mut runner, tinker, memnite, _) = stage(false);
+    assert!(
+        !offers_cast_of(&runner, tinker),
+        "Memnite is the only artifact and the only creature to return, so one \
+         permanent cannot pay both costs"
+    );
+    assert_settled(&runner);
+    assert_eq!(zone(&runner, tinker), Zone::Graveyard);
+    assert_eq!(zone(&runner, memnite), Zone::Battlefield);
+    assert_eq!(pool_total(&runner, P0), 3);
+
+    let (mut runner, tinker, memnite, ornithopter) = stage(true);
+    let ornithopter = ornithopter.expect("the spare artifact");
+    assert!(
+        offers_cast_of(&runner, tinker),
+        "a second artifact can pay the sacrifice while Memnite returns"
+    );
+    let card_id = runner.state().objects[&tinker].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: tinker,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast Tinker with beam me up");
+    // CR 601.2h: whichever non-mana leg is prompted first, the other prompt
+    // excludes its selection, so the two legs take distinct permanents. The
+    // final assertions are the witness: the sacrificed artifact is in the
+    // graveyard and Memnite is in hand.
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::PayCost {
+                kind: PayCostKind::Sacrifice,
+                choices,
+                ..
+            } => {
+                assert!(choices.contains(&ornithopter), "{choices:?}");
+                select(&mut runner, vec![ornithopter]);
+            }
+            WaitingFor::PayCost {
+                kind: PayCostKind::ReturnToHand,
+                choices,
+                ..
+            } => {
+                assert!(choices.contains(&memnite), "{choices:?}");
+                select(&mut runner, vec![memnite]);
+            }
+            WaitingFor::ManaPayment { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("commit the mana");
+            }
+            WaitingFor::Priority { .. } => break,
+            other => panic!("cast Tinker: unexpected prompt {other:?}"),
+        }
+    }
+    assert_eq!(zone(&runner, tinker), Zone::Stack, "the cast completes");
+    assert_eq!(zone(&runner, ornithopter), Zone::Graveyard, "sacrificed");
+    assert_eq!(zone(&runner, memnite), Zone::Hand, "returned");
 }
 
 /// CR 603.10a + CR 715.4: casting Stomp from the graveyard moves the CARD out of

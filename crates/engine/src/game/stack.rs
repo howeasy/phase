@@ -1357,10 +1357,17 @@ fn deliver_resolved_spell_off_stack(
     // CR 608.2n + CR 715.3d / CR 720.3d + CR 614.1a: Only the resolving
     // spell's default graveyard move can carry the inset replacement or — for
     // any other beam-cast spell — the resolution-only marker that lets a
-    // linked-exile rider compete only for that move.
+    // linked-exile rider compete only for that move. The inset face is read
+    // from the object showing it, so a paid-exile route (flashback, …) cast of
+    // an Adventure/Omen face reaches the same competition as a beam cast.
+    let shown_face = state
+        .objects
+        .get(&spell_id)
+        .and_then(super::casting::current_inset_spell_face);
+    let inset_face = casting_variant.beam_inset_face().or(shown_face);
     if dest == Zone::Graveyard {
         if let Some(obj) = state.objects.get_mut(&spell_id) {
-            if let Some(face) = casting_variant.beam_inset_face() {
+            if let Some(face) = inset_face {
                 obj.stack_exit_rules
                     .push(StackExitRule::InsetSpellResolution(face));
             } else if matches!(casting_variant, CastingVariant::BeamMeUp { .. }) {
@@ -1368,11 +1375,12 @@ fn deliver_resolved_spell_off_stack(
             }
         }
     }
-    // CR 614.1a + CR 616.1e: a beam-cast spell's default move offers the
-    // linked-exile rider as one more candidate, so the zone-change delivery
-    // (immediate or resumed) settles the link and rider only if it was applied.
-    let settled_by_delivery =
-        dest == Zone::Graveyard && matches!(casting_variant, CastingVariant::BeamMeUp { .. });
+    // CR 614.1a + CR 616.1e: a spell whose default move is offered as a CR 616.1
+    // choice (inset or plain beam) settles the linked-exile rider only when its
+    // replacement was the one applied, so the zone-change delivery (immediate or
+    // resumed) owns the record.
+    let settled_by_delivery = dest == Zone::Graveyard
+        && (inset_face.is_some() || matches!(casting_variant, CastingVariant::BeamMeUp { .. }));
     let stack_exile_link_source =
         stack_exile_linked_source(state, spell_id).filter(|_| !settled_by_delivery);
     // CR 603.7a + CR 702.170c: snapshot the exile-instead
@@ -1472,8 +1480,18 @@ fn finish_spell_stack_exit(
     // CR 400.7 + CR 712.11a (transformed or converted casts) + CR 715.4 /
     // CR 720.4 (Adventure and Omen): face-swapped stack spells revert to front
     // face when leaving the stack unless they resolved as that face onto
-    // the battlefield.
-    if let Some(face) = casting_variant.beam_inset_face() {
+    // the battlefield. The face is read from the object too, so a paid-exile
+    // (flashback, …) cast of an inset face restores it; the restore is
+    // idempotent and skips a face already restored by the delivery hook.
+    let shown_face = state
+        .objects
+        .get(&spell_id)
+        .and_then(super::casting::current_inset_spell_face);
+    let inset_face = casting_variant
+        .beam_inset_face()
+        .or(shown_face)
+        .or(casting_variant.inset_spell_face());
+    if let Some(face) = inset_face {
         // Delivery may have restored it already. A spell that moved itself
         // while resolving still owes this restore, but no inset consequence.
         restore_inset_face_if_showing(state, spell_id, face);
@@ -2335,6 +2353,24 @@ fn resolved_spell_destination(
     } else if casting_variant == CastingVariant::Omen {
         // CR 720.3d: Omen spell resolves → shuffle into owner's library.
         Zone::Library
+    } else if !is_permanent_spell(state, entry_id)
+        && casting_variant.exiles_when_leaving_stack_for_any_reason()
+        && state
+            .objects
+            .get(&entry_id)
+            .and_then(super::casting::current_inset_spell_face)
+            .is_some()
+    {
+        // CR 715.3d / CR 720.3d + CR 702.34a + CR 616.1e: a paid-exile route
+        // (flashback, beam me up, harmonize, aftermath, jump-start) whose spell
+        // shows an inset face proposes the default graveyard move, so the inset
+        // replacement and the route's stamped `ExileInsteadOfAnywhereElse` rule
+        // are both candidates and the affected player chooses the order. Only
+        // the applied rule settles the exit. A `GraveyardPermission` whose
+        // permission names an exile destination is deliberately absent: that
+        // destination is a static selection, not a competing rule, so proposing
+        // the graveyard move here would drop it.
+        Zone::Graveyard
     } else if casting_variant == CastingVariant::Harmonize {
         // CR 702.180a: If the harmonize cost was paid, exile this card instead of putting it anywhere else.
         if is_permanent_spell(state, entry_id) {
