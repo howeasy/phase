@@ -4462,7 +4462,7 @@ fn without_rod_an_ordinary_beam_cast_sorcery_exiles_without_a_prompt() {
         CastIntent::returning(board.returned),
     );
     pass_until_prompt(&mut board.runner);
-    assert_settled(&mut board.runner);
+    assert_settled(&board.runner);
     assert!(
         !matches!(
             board.runner.state().waiting_for,
