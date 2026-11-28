@@ -2365,11 +2365,25 @@ fn park_split_redirect_portions(
             &cleared_owner
         }
     };
+    // CR 608.2c + CR 614.9: the split-off portions are the recipient's own damage event, so
+    // they settle before the instruction's remaining work and its tail. With `AlreadyStashed`
+    // the caller's stash has just parked that work and tail (the rider waiting on this
+    // instruction's delivery) above the depth captured when the instruction began; parking
+    // beneath that depth would put this batch behind them. The stashed tail would then drain
+    // first, `publish_awaited_damage_result` would finalize its `AwaitingDelivery` from the
+    // receipts folded at the stash, and this batch's deliveries could never join it (a rider
+    // reading `PriorDamageRecipients` would bind none of them). Park on top of the stash's
+    // frames: `park_damage_batch` inserts beneath a child stack only when `boundary` is below
+    // the current depth, so handing it the current depth parks this batch directly on top.
+    let park_boundary = match tail {
+        SplitBatchTail::AlreadyStashed => state.resolution_stack.capture_child_boundary(),
+        SplitBatchTail::CarriedByBatch => boundary,
+    };
     // CR 608.2c: this batch has delivered nothing before its own pause, so no receipts are
     // passed here. A continuation node's earlier deliveries are folded inside
     // `park_damage_batch` from its own scope (the tail this park carries), and an
     // already-stashed tail was folded by `stash_remaining_damage_chain` before this park.
-    park_damage_batch(
+    let parked = park_damage_batch(
         state,
         owner,
         EffectKind::from(&ability.effect),
@@ -2380,9 +2394,17 @@ fn park_split_redirect_portions(
             split,
             ..ParkedDamageBatch::default()
         },
-        boundary,
+        park_boundary,
         &[],
-    )
+    )?;
+    // CR 608.2c: with `AlreadyStashed` the caller's stash owns the instruction's remaining
+    // work and tail and this batch carries neither; `park_damage_batch`'s `Caller` would make
+    // the chain driver place the same tail a second time, so the stash stays the tail's one
+    // owner.
+    Ok(match tail {
+        SplitBatchTail::AlreadyStashed => DamageTail::Stashed,
+        SplitBatchTail::CarriedByBatch => parked,
+    })
 }
 
 /// CR 614.9 + CR 608.2c: finish one applied recipient of a `DealDamage` instruction. A capped

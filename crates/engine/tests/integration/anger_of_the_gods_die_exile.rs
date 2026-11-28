@@ -3314,3 +3314,275 @@ fn flame_rift_split_redirect_drains_on_the_each_player_loop() {
     assert_eq!(runner.life(P0), 16);
     assert_eq!(runner.life(P1), 18);
 }
+
+/// CR 614.9 + CR 616.1 + CR 608.2c + CR 702.15b + CR 614.1a: F1. The War Doctor attacks with
+/// three time counters (so its trigger deals 3) and Shadowspear (lifelink). It aims at P0's own
+/// creature; Harm's Way redirects the next 2 to P1's creature, which has a resolved Healing
+/// Salve and still orders Torbran against it. The remainder 1 is delivered and pauses on its
+/// lifelink gain's two Boon Reflections while the redirected 2 waits on Torbran vs Salve. The
+/// delivery pause already stashed the trigger's die-exile rider, so parking the split batch must
+/// not make the chain place the same rider a second time: the save at this prompt must restore
+/// (the bug rejected it with "unrelated waiting damage results share an owner"), the rider must
+/// install once per recipient, and both damaged creatures must be exiled when they die later.
+///
+/// Shared by the round-trip gate (the F1 save/restore) and the no-restore variant that isolates
+/// the parked split's ordering from persistence: the split batch must resume BEFORE the stashed
+/// rider, or the rider finalizes its awaiting delivery from the remainder alone and the saved
+/// redirect leg's receipt can never join it.
+fn war_doctor_split_redirect_rider_exiles_both_recipients(round_trip: bool) {
+    use engine::game::combat::AttackTarget;
+
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let doctor = scenario.add_real_card(P0, "The War Doctor", Zone::Battlefield, db);
+    scenario.with_counter(doctor, CounterType::Time, 3);
+    let equipment = scenario.add_real_card(P0, "Shadowspear", Zone::Battlefield, db);
+    let announced = scenario.add_creature(P0, "Announced Ox", 0, 4).id();
+    let redirected = scenario.add_creature(P1, "Redirected Ox", 0, 5).id();
+    let torbran = scenario.add_real_card(P0, "Torbran, Thane of Red Fell", Zone::Battlefield, db);
+    // Two copies of one life-gain doubler: each 1-damage lifelink leg needs P0's order (CR 616.1).
+    let boon_a = scenario.add_real_card(P0, "Boon Reflection", Zone::Battlefield, db);
+    let boon_b = scenario.add_real_card(P0, "Boon Reflection", Zone::Battlefield, db);
+    let salve = scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db);
+    let harms = scenario.add_real_card(P0, "Harm's Way", Zone::Hand, db);
+    let [doom_a, doom_b] =
+        std::array::from_fn(|_| scenario.add_real_card(P0, "Doom Blade", Zone::Hand, db));
+    scenario.with_mana_pool(P1, pool(&[ManaType::White]));
+    let mut runner = scenario.build();
+    rehydrate_game_from_card_db(runner.state_mut(), db);
+
+    // Shadowspear's fixture order is index 0 = {1} hexproof/indestructible, index 1 = Equip {2}.
+    add_mana(&mut runner, &[ManaType::Colorless, ManaType::Colorless]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: equipment,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Shadowspear's Equip {2} begins");
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(doctor)],
+        })
+        .expect("The War Doctor is a legal equip target");
+    runner.advance_until_stack_empty();
+    assert!(
+        runner.state().objects[&doctor].has_keyword(&Keyword::Lifelink),
+        "Shadowspear grants The War Doctor lifelink"
+    );
+
+    // P1 shields the future redirect recipient before combat.
+    runner.act(GameAction::PassPriority).unwrap();
+    runner
+        .cast(salve)
+        .target_object(redirected)
+        .modes(&[1])
+        .resolve();
+    rest(&runner);
+
+    runner.advance_to_phase(Phase::BeginCombat);
+    runner
+        .declare_attackers(&[(doctor, AttackTarget::Player(P1))])
+        .unwrap();
+    choose_damage_trigger_target(&mut runner, doctor, announced);
+
+    // Harm's Way names The War Doctor and redirects the next 2 of its 3 damage.
+    add_mana(&mut runner, &[ManaType::White]);
+    let response = runner.cast(harms).target_object(redirected).resolve();
+    assert!(
+        matches!(
+            response.final_waiting_for(),
+            WaitingFor::DamageSourceChoice { player, options, .. }
+                if *player == P0 && options.contains(&doctor)
+        ),
+        "Harm's Way must name The War Doctor, got {:?}",
+        response.final_waiting_for()
+    );
+    runner
+        .act(GameAction::ChooseDamageSource { source: doctor })
+        .unwrap();
+    let mut events = settle_stack(&mut runner);
+    hit(&events, doctor, announced, 1);
+    assert_eq!(runner.state().objects[&announced].damage_marked, 1);
+    assert_eq!(
+        runner.state().objects[&redirected].damage_marked,
+        0,
+        "the redirected 2 waits for its own order"
+    );
+
+    // The remainder's lifelink gain pauses on P0's two Boon Reflections while the redirected
+    // split sits parked. This is the F1 save point: the rider is already stashed here.
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the remainder's lifelink gain must pause, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(
+        player, P0,
+        "the gaining player orders the life-gain replacements"
+    );
+    assert_eq!(candidates.len(), 2, "two Boon Reflections: {candidates:?}");
+    assert!(candidates.iter().any(|entry| entry.source_id == boon_a));
+    assert!(candidates.iter().any(|entry| entry.source_id == boon_b));
+
+    let saved = save(runner.state());
+    if round_trip {
+        runner = restore(saved);
+        let WaitingFor::ReplacementChoice {
+            player: restored_player,
+            candidates,
+            ..
+        } = runner.state().waiting_for.clone()
+        else {
+            panic!(
+                "the restored runner must still ask the gain's order, got {:?}",
+                runner.state().waiting_for
+            );
+        };
+        assert_eq!(restored_player, P0, "the same player still orders the gain");
+        assert_eq!(candidates.len(), 2, "two Boon Reflections after restore");
+    }
+    let WaitingFor::ReplacementChoice { candidates, .. } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the gain's order must still stand, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let boon_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == boon_a)
+        .expect("the first Boon Reflection is a candidate");
+    events.extend(
+        runner
+            .act(GameAction::ChooseReplacement { index: boon_index })
+            .unwrap()
+            .events,
+    );
+
+    // Answering the gain resumes the parked split: P1 orders Torbran against Salve.
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the parked split must ask its order, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(
+        player, P1,
+        "the redirect target's controller orders its replacements"
+    );
+    assert_eq!(candidates.len(), 2, "Torbran + Salve: {candidates:?}");
+    let torbran_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == torbran)
+        .expect("Torbran is a candidate");
+    // CR 615 + CR 611.2a: a creature-targeted "prevent the next 3" shield is RECIPIENT-scoped, so
+    // its candidate names the shield's HOST (the redirect target), not Healing Salve's card id.
+    // The list must therefore be exactly Torbran plus that host's prevention shield.
+    let salve_shield = candidates
+        .iter()
+        .find(|entry| entry.source_id != torbran)
+        .expect("the resolved Healing Salve must compete");
+    assert_eq!(
+        salve_shield.source_id, redirected,
+        "the resolved Healing Salve is the redirect host's prevention shield: {candidates:?}"
+    );
+    assert_eq!(
+        salve_shield.source_name, "Redirected Ox",
+        "the shield's display source is its host: {candidates:?}"
+    );
+    assert_eq!(
+        salve_shield.description, "Prevent damage",
+        "the shield carries the prevention outcome label: {candidates:?}"
+    );
+    events.extend(
+        runner
+            .act(GameAction::ChooseReplacement {
+                index: torbran_index,
+            })
+            .unwrap()
+            .events,
+    );
+
+    // Torbran first: 2 + 2 = 4, Salve prevents 3, 1 is dealt; that leg's lifelink gain pauses.
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the redirected leg's lifelink gain must pause, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(player, P0);
+    let boon_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == boon_a)
+        .expect("the first Boon Reflection is a candidate");
+    events.extend(
+        runner
+            .act(GameAction::ChooseReplacement { index: boon_index })
+            .unwrap()
+            .events,
+    );
+    rest(&runner);
+
+    assert_eq!(runner.state().objects[&announced].damage_marked, 1);
+    assert_eq!(runner.state().objects[&redirected].damage_marked, 1);
+    assert_eq!(prevented(&events, redirected), 3);
+    hit(&events, doctor, redirected, 1);
+    // Each 1-damage lifelink leg is doubled twice: 1 -> 2 -> 4, so P0 gains 8.
+    assert_eq!(runner.life(P0), 28);
+    assert_eq!(runner.life(P1), 20);
+    // The rider installs exactly once per damaged recipient; a double park would install twice.
+    assert_eq!(installed(&runner, announced), 1);
+    assert_eq!(installed(&runner, redirected), 1);
+
+    // Both recipients die later this turn: the single rider exiles each.
+    add_mana(
+        &mut runner,
+        &[
+            ManaType::Colorless,
+            ManaType::Black,
+            ManaType::Colorless,
+            ManaType::Black,
+        ],
+    );
+    runner
+        .cast(doom_a)
+        .target_object(announced)
+        .resolve()
+        .assert_zone(&[announced], Zone::Exile);
+    // The Doctor observes the card put into exile (its first trigger); let it resolve.
+    settle_stack(&mut runner);
+    rest(&runner);
+    runner
+        .cast(doom_b)
+        .target_object(redirected)
+        .resolve()
+        .assert_zone(&[redirected], Zone::Exile);
+    settle_stack(&mut runner);
+    rest(&runner);
+}
+
+/// F1: the delivery pause's save must restore and the single die-exile rider must install on
+/// both damaged recipients across the parked split.
+#[test]
+fn war_doctor_split_redirect_rider_round_trips_and_exiles_both_recipients() {
+    war_doctor_split_redirect_rider_exiles_both_recipients(true);
+}
+
+/// F1 without persistence: the same parked split must resume before the stashed rider, so this
+/// variant isolates the ordering from the save/restore round trip.
+#[test]
+fn war_doctor_split_redirect_rider_without_restore_exiles_both_recipients() {
+    war_doctor_split_redirect_rider_exiles_both_recipients(false);
+}
