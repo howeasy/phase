@@ -15496,7 +15496,8 @@ pub(crate) fn player_scope_applies_before_later_decisions(ability: &ResolvedAbil
         || bounce::should_collect_player_scope_choices(&template)
         || (after_scope.is_none()
             && scoped_discard::should_collect_player_scope_choices(&template))
-        || scoped_library_search::supports_simultaneous_delivery(&template);
+        || (scoped_library_search::has_only_detachable_shuffle_tail(ability)
+            && scoped_library_search::supports_simultaneous_delivery(&template));
     !has_coordinator && scoped_seat_decides(&template)
 }
 

@@ -5706,16 +5706,16 @@ fn target_filter_has_cmc(filter: &TargetFilter, comparator: Comparator, threshol
     }
 }
 
-/// The `player_scope` of every definition node in `def`'s tree.
-fn def_tree_player_scopes(def: &AbilityDefinition) -> Vec<PlayerFilter> {
-    let mut found = Vec::new();
+/// How many definition nodes in `def`'s tree carry a `player_scope`.
+fn def_tree_player_scope_count(def: &AbilityDefinition) -> usize {
+    let mut count = 0usize;
     let _ = visit_ability_def_nodes(def, &mut |node| {
         if let DefinitionNode::Ability(node_def) = node {
-            found.extend(node_def.player_scope.clone());
+            count += usize::from(node_def.player_scope.is_some());
         }
         ControlFlow::Continue(())
     });
-    found
+    count
 }
 
 /// The definition roots a unit owns: its spell/activated abilities and the
@@ -5749,7 +5749,7 @@ fn lone_scope_free_top_votes(parsed: &ParsedAbilities) -> Option<(Vec<String>, u
     let mut votes = 0usize;
     let mut carrier = None;
     for root in unit_roots(parsed) {
-        let root_scopes = def_tree_player_scopes(root).len();
+        let root_scopes = def_tree_player_scope_count(root);
         let _ = visit_ability_def(root, &mut |effect| {
             if let Effect::Vote {
                 choices,
@@ -5762,11 +5762,11 @@ fn lone_scope_free_top_votes(parsed: &ParsedAbilities) -> Option<(Vec<String>, u
             } = effect
             {
                 votes += 1;
-                let slot_scopes: Vec<PlayerFilter> = per_choice_effect
+                let slot_scopes: usize = per_choice_effect
                     .iter()
-                    .flat_map(|slot| def_tree_player_scopes(slot))
-                    .collect();
-                let scoped_root = root_scopes > slot_scopes.len();
+                    .map(def_tree_player_scope_count)
+                    .sum();
+                let scoped_root = root_scopes > slot_scopes;
                 if let (
                     VoteSubject::Named,
                     VoteTally::TopVotes {
@@ -20253,7 +20253,7 @@ mod name_flip_vote_exemption_tests {
             );
             // Reach guard: the scope is real and sits inside the vote's slots.
             assert!(
-                unit_roots(&parsed).any(|root| !def_tree_player_scopes(root).is_empty()),
+                unit_roots(&parsed).any(|root| def_tree_player_scope_count(root) > 0),
                 "{}: fixture lost its scoped branch",
                 card.name
             );
@@ -20273,7 +20273,7 @@ mod name_flip_vote_exemption_tests {
         let parsed = parse(&TRIAL_OF_A_TIME_LORD);
         assert!(audit_ran(&parsed));
         assert!(has_top_votes_vote(&parsed));
-        assert!(unit_roots(&parsed).any(|root| !def_tree_player_scopes(root).is_empty()));
+        assert!(unit_roots(&parsed).any(|root| def_tree_player_scope_count(root) > 0));
         assert!(warns(&parsed, "Condition_If"));
     }
 

@@ -23,6 +23,7 @@ use engine::game::coverage::{
     VOTE_BODY_SEAT_ORDER_GAP,
 };
 use engine::parser::parse_oracle_text;
+use engine::types::ability::{AbilityDefinition, Effect};
 use engine::types::card::CardFace;
 use engine::types::card_type::{CardType, CoreType, Supertype};
 
@@ -79,6 +80,21 @@ fn parsed_face(row: &Row) -> CardFace {
         parse_warnings: parsed.parse_warnings,
         ..Default::default()
     }
+}
+
+fn holds_vote(node: &AbilityDefinition) -> bool {
+    matches!(node.effect.as_ref(), Effect::Vote { .. })
+        || node.sub_ability.as_deref().is_some_and(holds_vote)
+        || node.else_ability.as_deref().is_some_and(holds_vote)
+}
+
+fn face_holds_vote(face: &CardFace) -> bool {
+    face.abilities.iter().any(holds_vote)
+        || face
+            .triggers
+            .iter()
+            .filter_map(|trigger| trigger.execute.as_deref())
+            .any(holds_vote)
 }
 
 /// The three unsupported votes and the supported votes used to distinguish their body shapes.
@@ -230,7 +246,13 @@ const SAIL: &str = "Sail into the West";
 fn only_bite_magister_and_sail_report_vote_body_gaps() {
     let mut red = Vec::new();
     for row in ROWS {
-        let gaps = card_face_gaps(&parsed_face(row));
+        let face = parsed_face(row);
+        assert!(
+            face_holds_vote(&face),
+            "{} parses without an Effect::Vote",
+            row.name
+        );
+        let gaps = card_face_gaps(&face);
         let expected: &[&str] = match row.name {
             BITE => &[VOTE_BODY_SCOPED_DISCARD_GAP],
             SAIL => &[VOTE_BODY_SEAT_ORDER_GAP],

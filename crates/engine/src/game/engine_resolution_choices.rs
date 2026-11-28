@@ -2494,8 +2494,8 @@ fn append_vote_ballot_and_advance(
         // CR 608.2c + CR 701.38: a per-choice body that stopped for a decision of its own
         // (Expropriate's "choose a permanent owned by the voter", Sail into the West's
         // "each player returns up to two cards", a sacrifice or discard choice) owns the
-        // prompt now. Its parked frames resume the remaining ballots and then the vote's
-        // tail; handing priority back here would drop the prompt and run the tail first.
+        // prompt now. Its parked frames keep that prompt and then resume the remaining
+        // ballots; handing priority back here would drop the prompt.
         if state.waiting_for != waiting_before_tally
             && !matches!(state.waiting_for, WaitingFor::Priority { .. })
         {
