@@ -5,8 +5,8 @@ use crate::types::ability::{
 use crate::types::casting_costs::SettledTail;
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
-    ActivationTargetSelection, GameState, PendingCast, StackEntryKind, TargetSelectionSlot,
-    WaitingFor,
+    ActivationTargetSelection, CastingVariant, GameState, PendingCast, StackEntryKind,
+    TargetSelectionSlot, WaitingFor,
 };
 use crate::types::identifiers::ObjectId;
 use crate::types::keywords::Keyword;
@@ -116,28 +116,22 @@ pub(crate) fn handle_select_modes(
     // resolution logic uses `controller`, never the mode-chooser.
     let controller = pending.ability.controller;
 
+    // CR 118.3 + CR 601.2g-h: a beam me up cast's return creature is held
+    // against the total its modes produce, exactly as the cast offer holds it
+    // against the base cost. A mode whose surcharge makes that total unpayable
+    // beside the held creature is rejected here, before the selection advances
+    // to payment — the same `InvalidAction` path as an invalid mode index.
+    let mut pending = pending;
+    if !beam_me_up_modal_selection_payable(state, controller, &pending, &modal, &indices) {
+        return Err(EngineError::InvalidAction(
+            "The creature returned for beam me up must leave the spell's mana payable".to_string(),
+        ));
+    }
     // CR 702.172a + CR 601.2f: Spree mode costs (and entwine, CR 702.42a) are additional
     // costs layered on top of the base cost. `restrictions::add_mana_cost` treats `NoCost`/
     // zero as identity, so a cast-without-paying path (`pending.cost == zero`) yields exactly
     // the additional costs — alternative-cost permissions never waive them.
-    let mut total_cost = compute_modal_total_cost(&pending.cost, &modal, &indices);
-    let mut pending = pending;
-    // CR 601.2b + CR 601.2f: Fold the chosen modal mode costs (Spree / Entwine
-    // cost increases, computed against a zero base) into the declared mana
-    // additions so any later pending recompute includes them without rewriting
-    // the tax-inclusive base.
-    if pending.base_cost.is_some() {
-        let modal_only = compute_modal_total_cost(&ManaCost::zero(), &modal, &indices);
-        if !modal_only.is_without_paying_mana() {
-            pending.declared_mana_additions.push(modal_only);
-            total_cost = super::casting::recompute_pending_mana_total(
-                state,
-                controller,
-                &pending,
-                pending.ability.chosen_x,
-            );
-        }
-    }
+    let total_cost = apply_modal_selection_costs(state, controller, &mut pending, &modal, &indices);
 
     // Get the card's abilities to build combined resolved ability from chosen modes
     let obj = state
@@ -660,6 +654,74 @@ pub(crate) fn compute_modal_total_cost(
     }
 
     total
+}
+
+/// CR 702.172a + CR 601.2f: Fold the chosen modal mode costs into `pending`
+/// and return the total the selection produces. ONE authority for the modal
+/// cost step shared by the cast's mode dispatch (`handle_select_modes`) and the
+/// mode-candidate filter (`ai_support::candidates`), so both price a candidate
+/// selection the same way.
+///
+/// The base comes from `pending.cost`; when `pending.base_cost` is set (the
+/// announcement-time base is known) the charges are also recorded on
+/// `pending.declared_mana_additions` and the whole total is recomputed, so a
+/// later recompute (X, additional costs) includes them without rewriting the
+/// tax-inclusive base.
+pub(crate) fn apply_modal_selection_costs(
+    state: &GameState,
+    player: PlayerId,
+    pending: &mut PendingCast,
+    modal: &ModalChoice,
+    indices: &[usize],
+) -> ManaCost {
+    let mut total = compute_modal_total_cost(&pending.cost, modal, indices);
+    // CR 601.2b + CR 601.2f: Fold the chosen modal mode costs (Spree / Entwine
+    // cost increases, computed against a zero base) into the declared mana
+    // additions so any later pending recompute includes them without rewriting
+    // the tax-inclusive base.
+    if pending.base_cost.is_some() {
+        let modal_only = compute_modal_total_cost(&ManaCost::zero(), modal, indices);
+        if !modal_only.is_without_paying_mana() {
+            pending.declared_mana_additions.push(modal_only);
+            total = super::casting::recompute_pending_mana_total(
+                state,
+                player,
+                pending,
+                pending.ability.chosen_x,
+            );
+        }
+    }
+    total
+}
+
+/// CR 118.3 + CR 601.2g-h + CR 702.172a: whether a beam me up cast can pay the
+/// total its chosen modes produce while the creature its return leg holds stays
+/// reserved. Every other casting variant answers `true`.
+///
+/// The cast offer already holds a return creature against the base cost
+/// (`casting::beam_me_up_total_mana_payable`); a Spree/Tiered mode's surcharge
+/// raises the total the same creature must leave payable, so the same verdict
+/// is applied to the selection before it advances, and to candidate generation
+/// so an unpayable selection is never offered.
+pub(crate) fn beam_me_up_modal_selection_payable(
+    state: &GameState,
+    player: PlayerId,
+    pending: &PendingCast,
+    modal: &ModalChoice,
+    indices: &[usize],
+) -> bool {
+    if !matches!(pending.casting_variant, CastingVariant::BeamMeUp { .. }) {
+        return true;
+    }
+    let mut priced = pending.clone();
+    let total = apply_modal_selection_costs(state, player, &mut priced, modal, indices);
+    super::casting::beam_me_up_total_mana_payable(
+        state,
+        player,
+        pending.object_id,
+        pending.casting_variant,
+        &total,
+    )
 }
 
 /// CR 702.42a: Returns the non-mana portion of the entwine cost if present.

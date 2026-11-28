@@ -2197,6 +2197,25 @@ pub fn candidate_actions_broad_with_probe(
                             &pending_cast.cost,
                             &spree_total,
                         );
+                        // CR 118.3 + CR 601.2g-h + CR 702.172a: a beam me up
+                        // cast's mode surcharge is part of the total its return
+                        // creature must leave payable. The cast offer prices
+                        // that selection with the feasibility authority plus
+                        // the return reservation, so the candidate filter asks
+                        // the same joint question instead of the plain auto-tap
+                        // probe (which reserves nothing).
+                        if matches!(
+                            pending_cast.casting_variant,
+                            crate::types::game_state::CastingVariant::BeamMeUp { .. }
+                        ) {
+                            return crate::game::casting_targets::beam_me_up_modal_selection_payable(
+                                state,
+                                *player,
+                                pending_cast,
+                                modal,
+                                indices,
+                            );
+                        }
                         casting::can_pay_cost_after_auto_tap_with_probe(
                             local_probe.state(),
                             *player,

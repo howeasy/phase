@@ -14,8 +14,9 @@
 
 use std::collections::BTreeSet;
 
-use engine::ai_support::legal_actions;
+use engine::ai_support::{candidate_actions, legal_actions};
 use engine::game::casting::{can_cast_modal_face_now, current_casting_variant_choice_options};
+use engine::game::engine::EngineError;
 use engine::game::filter::{matches_target_filter, FilterContext};
 use engine::game::game_object::{AttachTarget, ObjectIncarnationRefExt};
 use engine::game::keywords::{
@@ -2056,6 +2057,220 @@ fn beam_me_up_spree_mode_is_offered_when_another_creature_or_land_pays() {
             "extra_creature={extra_creature}, extra_land={extra_land}: the +{{1}} is covered"
         );
     }
+}
+
+/// Scotty, Final Showdown in the graveyard, Tinder Wall ("Sacrifice this
+/// creature: Add {R}{R}.") and four untapped Plains. `extra_creature` stages a
+/// Grizzly Bears as a second returnable creature. The cheap Spree modes cost
+/// {W}+{1}, the expensive one {W}+{3}{W}{W} = six mana, payable only by
+/// sacrificing Tinder Wall for {R}{R} — which the return leg would hold.
+fn scotty_showdown_board(
+    extra_creature: bool,
+) -> (GameRunner, ObjectId, ObjectId, Option<ObjectId>) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Final Showdown", db);
+    sc.add_real_card(P0, "Scotty, Miracle Worker", Zone::Battlefield, db);
+    let tinder = sc.add_real_card(P0, "Tinder Wall", Zone::Battlefield, db);
+    for _ in 0..4 {
+        sc.add_basic_land(P0, ManaColor::White);
+    }
+    let extra =
+        extra_creature.then(|| sc.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db));
+    sc.add_card_to_library_top(P0, "Library Card");
+    let mut runner = sc.build();
+    runner.state_mut().layers_dirty.mark_full();
+    evaluate_layers(runner.state_mut());
+    (runner, card, tinder, extra)
+}
+
+/// Final Showdown's +{3}{W}{W} Spree mode.
+const DESTROY_ALL_MODE: usize = 2;
+
+/// The mode selections offered at a `ModeChoice`, from candidate generation
+/// (`candidate_actions`, unfiltered) or the exact legal-action list.
+fn mode_selections(runner: &GameRunner, validated: bool) -> Vec<Vec<usize>> {
+    let actions: Vec<GameAction> = if validated {
+        legal_actions(runner.state())
+    } else {
+        candidate_actions(runner.state())
+            .into_iter()
+            .map(|candidate| candidate.action)
+            .collect()
+    };
+    actions
+        .into_iter()
+        .filter_map(|action| match action {
+            GameAction::SelectModes { indices } => Some(indices),
+            _ => None,
+        })
+        .collect()
+}
+
+fn begin_showdown_cast(runner: &mut GameRunner, card: ObjectId) {
+    let card_id = runner.state().objects[&card].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: card,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast Final Showdown with beam me up");
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::ModeChoice { .. }),
+        "expected the mode choice, got {:?}",
+        runner.state().waiting_for
+    );
+}
+
+/// Answer the beam return prompt with `returned` and commit the auto payment.
+fn finish_beam_return(runner: &mut GameRunner, returned: ObjectId) {
+    let WaitingFor::PayCost {
+        kind: PayCostKind::ReturnToHand,
+        choices,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected the return prompt, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert!(
+        choices.contains(&returned),
+        "{returned:?} is not a return choice: {choices:?}"
+    );
+    select(runner, vec![returned]);
+    for _ in 0..8 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ManaPayment { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("the payment commits");
+            }
+            WaitingFor::Priority { .. } => return,
+            other => panic!("unexpected prompt after the return: {other:?}"),
+        }
+    }
+    panic!("the cast never reached priority");
+}
+
+/// R20 (CR 118.3 + CR 601.2g-h + CR 702.172a): the Spree mode's additional
+/// cost is part of the total the beam me up mana must cover, so the same return
+/// creature the cast offer reserves is held against the selection. Tinder Wall
+/// is the only returnable creature and the only way to reach six mana, so the
+/// +{3}{W}{W} mode is neither generated nor accepted, while the cheap +{1}
+/// modes stay selectable and castable.
+#[test]
+fn beam_me_up_spree_expensive_mode_is_rejected_when_the_return_creature_must_pay_for_it() {
+    let (mut runner, card, tinder, extra) = scotty_showdown_board(false);
+    assert!(extra.is_none());
+    assert!(
+        offers_cast_of(&runner, card),
+        "REACH: the cheap Spree modes are affordable"
+    );
+    begin_showdown_cast(&mut runner, card);
+
+    for validated in [false, true] {
+        let offered = mode_selections(&runner, validated);
+        assert!(
+            offered.iter().any(|indices| indices == &[0]),
+            "validated={validated}: the cheap mode stays selectable: {offered:?}"
+        );
+        assert!(
+            offered.iter().any(|indices| indices == &[1]),
+            "validated={validated}: the second cheap mode stays selectable: {offered:?}"
+        );
+        assert!(
+            offered
+                .iter()
+                .all(|indices| !indices.contains(&DESTROY_ALL_MODE)),
+            "validated={validated}: the +{{3}}{{W}}{{W}} mode needs Tinder Wall's own sacrifice: {offered:?}"
+        );
+    }
+
+    // Dispatch rejects the unpayable mode before the selection advances; the
+    // pre-fix path only failed while building the return-cost prompt for the
+    // already-locked six-mana total.
+    match runner.act(GameAction::SelectModes {
+        indices: vec![DESTROY_ALL_MODE],
+    }) {
+        Err(EngineError::InvalidAction(_)) => {}
+        other => panic!("expected the mode rejection, got {other:?}"),
+    }
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::ModeChoice { .. }),
+        "the selection is rejected before advancing: {:?}",
+        runner.state().waiting_for
+    );
+
+    // A cheap mode still completes, returning the Tinder Wall.
+    runner
+        .act(GameAction::SelectModes { indices: vec![0] })
+        .expect("the cheap mode is accepted");
+    finish_beam_return(&mut runner, tinder);
+    assert_eq!(mana_spent_on(&runner, card), 2, "{{W}} plus the +{{1}}");
+    assert_eq!(zone(&runner, tinder), Zone::Hand, "Tinder Wall returned");
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert_eq!(zone(&runner, card), Zone::Exile, "the beam spell is exiled");
+}
+
+/// R20 (CR 118.3 + CR 601.2g-h + CR 702.172a): with a second returnable
+/// creature the expensive mode is selectable — the Bears are returned while
+/// Tinder Wall is sacrificed for {R}{R} — and the cast completes.
+#[test]
+fn beam_me_up_spree_expensive_mode_is_selectable_when_another_creature_can_be_returned() {
+    let (mut runner, card, tinder, extra) = scotty_showdown_board(true);
+    let bears = extra.expect("the staged second creature");
+    assert!(offers_cast_of(&runner, card), "REACH: the cast is offered");
+    begin_showdown_cast(&mut runner, card);
+    assert!(
+        mode_selections(&runner, false)
+            .iter()
+            .any(|indices| indices == &[DESTROY_ALL_MODE]),
+        "the +{{3}}{{W}}{{W}} mode is offered: {:?}",
+        mode_selections(&runner, false)
+    );
+
+    runner
+        .act(GameAction::SelectModes {
+            indices: vec![DESTROY_ALL_MODE],
+        })
+        .expect("the expensive mode is accepted");
+
+    // The return prompt holds Tinder Wall against the six mana: only the Bears
+    // leave the payment payable.
+    let WaitingFor::PayCost {
+        kind: PayCostKind::ReturnToHand,
+        choices,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected the return prompt, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(
+        choices,
+        vec![bears],
+        "Tinder Wall pays the six mana, so it can't be the returned creature"
+    );
+    finish_beam_return(&mut runner, bears);
+    assert_eq!(mana_spent_on(&runner, card), 6, "{{W}} + {{3}}{{W}}{{W}}");
+    assert_eq!(
+        zone(&runner, tinder),
+        Zone::Graveyard,
+        "Tinder Wall was sacrificed for {{R}}{{R}}"
+    );
+    assert_eq!(zone(&runner, bears), Zone::Hand, "the Bears were returned");
+
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert_eq!(zone(&runner, card), Zone::Exile, "the beam spell is exiled");
 }
 
 /// R10 (CR 601.2f + CR 601.2g + CR 601.2h): the total cost is locked in with

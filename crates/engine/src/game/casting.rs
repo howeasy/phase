@@ -24066,7 +24066,7 @@ fn granted_alternative_cost(
 fn beam_me_up_mana_payable_with_probe(
     state: &GameState,
     player: PlayerId,
-    prepared: &PreparedSpellCast,
+    object_id: ObjectId,
     granted_by: Option<ObjectIncarnationRef>,
     mana_payable_on: &impl Fn(&GameState) -> bool,
 ) -> bool {
@@ -24075,7 +24075,7 @@ fn beam_me_up_mana_payable_with_probe(
     if !mana_payable_on(state) {
         return false;
     }
-    casting_costs::beam_me_up_returnable_creatures(state, player, prepared.object_id, granted_by)
+    casting_costs::beam_me_up_returnable_creatures(state, player, object_id, granted_by)
         .into_iter()
         .any(|returned| {
             let held = [(returned, ReservedUse::Present)];
@@ -24089,6 +24089,31 @@ fn beam_me_up_mana_payable_with_probe(
             )
             .is_some_and(|scratch| mana_payable_on(&scratch))
         })
+}
+
+/// CR 118.3 + CR 601.2g-h: whether the concrete total `total` is payable beside
+/// the creature a beam me up cast's return leg holds. Every other casting
+/// variant answers `true` (nothing is held).
+///
+/// ONE authority for the reservation verdict shared by the cast offer
+/// ([`beam_me_up_mana_payable_with_probe`]'s callers) and the modal-mode
+/// selection gate (`casting_targets::beam_me_up_modal_selection_payable`): a
+/// Spree/Tiered mode's surcharge raises the total the same returned creature
+/// must leave payable, so the mode gate cannot disagree with the offer.
+pub(crate) fn beam_me_up_total_mana_payable(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+    variant: CastingVariant,
+    total: &ManaCost,
+) -> bool {
+    let CastingVariant::BeamMeUp { granted_by, .. } = variant else {
+        return true;
+    };
+    let mana_payable_on = |probe_state: &GameState| {
+        can_feasibly_pay_mana_cost_with_probe(probe_state, player, Some(object_id), total, None)
+    };
+    beam_me_up_mana_payable_with_probe(state, player, object_id, granted_by, &mana_payable_on)
 }
 
 fn can_cast_prepared_now_with_probe(
@@ -24505,7 +24530,7 @@ fn can_cast_prepared_now_with_probe(
                         beam_me_up_mana_payable_with_probe(
                             state,
                             player,
-                            prepared,
+                            prepared.object_id,
                             granted_by,
                             &mana_payable_on,
                         )
@@ -24571,7 +24596,7 @@ fn can_cast_prepared_now_with_probe(
         CastingVariant::BeamMeUp { granted_by, .. } => beam_me_up_mana_payable_with_probe(
             state,
             player,
-            prepared,
+            prepared.object_id,
             granted_by,
             &mana_payable_on,
         ),
