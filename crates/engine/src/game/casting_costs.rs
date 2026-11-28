@@ -15153,6 +15153,33 @@ pub(super) fn beam_me_up_return_creature_cost(
     }
 }
 
+/// CR 118.3 + CR 601.2h: the creatures a beam me up cast may return for its
+/// creature-return cost — the candidates of the single cost constructor
+/// ([`beam_me_up_return_creature_cost`]) read through the same eligibility
+/// authority the cost's payability and payment prompt use. Also the input to
+/// the mana reservation search, which needs each candidate, not just
+/// existence.
+pub(super) fn beam_me_up_returnable_creatures(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+    granted_by: Option<crate::types::identifiers::ObjectIncarnationRef>,
+) -> Vec<ObjectId> {
+    let cost = beam_me_up_return_creature_cost(&super::keywords::beam_me_up_return_granters(
+        state, object_id, granted_by,
+    ));
+    let AbilityCost::ReturnToHand { filter, .. } = cost else {
+        return Vec::new();
+    };
+    super::casting::find_eligible_return_to_hand_targets(
+        state,
+        player,
+        object_id,
+        None,
+        filter.as_ref(),
+    )
+}
+
 /// CR 118.3: a beam me up cast is legal only while its creature-return cost can be
 /// paid fully — a creature you control that some interchangeable beam me up
 /// instance lets you return.
@@ -15162,10 +15189,7 @@ pub(super) fn can_pay_beam_me_up_additional_cost(
     object_id: ObjectId,
     granted_by: Option<crate::types::identifiers::ObjectIncarnationRef>,
 ) -> bool {
-    beam_me_up_return_creature_cost(&super::keywords::beam_me_up_return_granters(
-        state, object_id, granted_by,
-    ))
-    .is_payable_for_spell(state, player, object_id)
+    !beam_me_up_returnable_creatures(state, player, object_id, granted_by).is_empty()
 }
 
 /// CR 601.2f: What the lock seam at the head of [`pay_and_push_with_lock`] needs

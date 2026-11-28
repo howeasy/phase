@@ -9,9 +9,9 @@ use crate::types::ability::{
 use crate::types::actions::GameAction;
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
-    CastTimingRoute, CollectEvidenceResume, GameState, PendingCast, PendingCastStage,
-    PendingManaAbility, PersistedRestoreError, PlayerDeckPool, SpellCastReversal, SpellCastUndo,
-    WaitingFor,
+    CastTimingRoute, CastingVariant, CollectEvidenceResume, GameState, PendingCast,
+    PendingCastStage, PendingManaAbility, PersistedRestoreError, PlayerDeckPool, SpellCastReversal,
+    SpellCastUndo, StackEntryKind, WaitingFor,
 };
 use crate::types::identifiers::ObjectId;
 use crate::types::mana::ManaCost;
@@ -1772,6 +1772,47 @@ pub(crate) fn restore_legacy_pitch_cost_resume(state: &mut GameState) {
     }
 }
 
+/// CR 702.34a + CR 400.7 + CR 614.1a: an old save's stack spells record how
+/// they were cast on the stack entry (`StackEntryKind::Spell::casting_variant`)
+/// but carry no `stack_exit_rules` on the object — the field did not exist. The
+/// cast latched that rule (`GameObject::stamp_paid_stack_exit_rule`) so the
+/// spell is exiled wherever it leaves the stack; restore it before anything can
+/// move the spell.
+///
+/// CR 601.2a + CR 601.2h: an announced cast is a placeholder stack entry whose
+/// object stays in its origin zone until the cost is paid and the cast is
+/// finalized, so requiring `Zone::Stack` stamps only a cast whose costs were
+/// actually paid — a cancel reverses the unpaid announcement, and the card must
+/// go back to its origin zone, not be exiled.
+///
+/// CR 707.10: a copy of a spell was not cast, so the copied spell's paid route
+/// must not be latched onto it. The engine's spell copies are token objects
+/// minted directly on the stack (`copy_spell::resolve`, `epic::resolve`,
+/// `paradigm::cast_paradigm_copy`), so `is_token` identifies them.
+pub(crate) fn restore_legacy_paid_stack_exit_rules(state: &mut GameState) {
+    let spells: Vec<(ObjectId, CastingVariant)> = state
+        .stack
+        .iter()
+        .chain(state.resolving_stack_entry.iter())
+        .filter_map(|entry| match &entry.kind {
+            StackEntryKind::Spell {
+                casting_variant, ..
+            } => Some((entry.id, *casting_variant)),
+            _ => None,
+        })
+        .collect();
+    for (object_id, casting_variant) in spells {
+        let Some(object) = state.objects.get_mut(&object_id) else {
+            continue;
+        };
+        // CR 707.10: only a cast carries a paid route; a spell copy is a token.
+        if object.zone != Zone::Stack || object.is_token {
+            continue;
+        }
+        object.stamp_paid_stack_exit_rule(casting_variant);
+    }
+}
+
 /// Whether the caster lost energy to a cost of `pending` within its reversal window.
 fn casting_energy_debited(state: &GameState, pending: &PendingCast) -> bool {
     use crate::types::resolved_commands::{
@@ -2942,5 +2983,149 @@ mod tests {
             "reach-guard: the addition is recorded"
         );
         assert!(!names_object(&complete, kept));
+    }
+
+    /// A legacy-format stack spell: how it was cast lives on the stack entry,
+    /// and the object carries no `stack_exit_rules` (the field did not exist).
+    fn legacy_stack_spell(
+        casting_variant: CastingVariant,
+        is_token: bool,
+    ) -> (GameState, ObjectId) {
+        use crate::types::game_state::StackEntry;
+
+        let mut state = GameState::new_two_player(42);
+        let spell = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(1),
+            "Legacy Spell".to_string(),
+            Zone::Stack,
+        );
+        state
+            .objects
+            .get_mut(&spell)
+            .expect("the spell object")
+            .is_token = is_token;
+        state.stack.push_back(StackEntry {
+            id: spell,
+            source_id: spell,
+            controller: PlayerId(1),
+            kind: StackEntryKind::Spell {
+                card_id: CardId(1),
+                ability: None,
+                casting_variant,
+                actual_mana_spent: 2,
+            },
+        });
+        (state, spell)
+    }
+
+    /// CR 702.34a + CR 400.7 + CR 614.1a: the restore latches the Flashback
+    /// spell's paid exit rule onto its object, so every stack exit exiles it.
+    /// Re-running the restore must not duplicate the rule.
+    #[test]
+    fn legacy_flashback_stack_spell_gets_its_paid_exit_rule_once() {
+        use crate::types::game_state::StackExitRule;
+
+        let (mut state, spell) = legacy_stack_spell(CastingVariant::Flashback, false);
+        assert!(
+            state.objects[&spell].stack_exit_rules.is_empty(),
+            "reach-guard: the legacy object carries no rule"
+        );
+
+        restore_legacy_paid_stack_exit_rules(&mut state);
+        assert_eq!(
+            state.objects[&spell].stack_exit_rules,
+            vec![StackExitRule::ExileInsteadOfAnywhereElse]
+        );
+
+        restore_legacy_paid_stack_exit_rules(&mut state);
+        assert_eq!(
+            state.objects[&spell].stack_exit_rules,
+            vec![StackExitRule::ExileInsteadOfAnywhereElse],
+            "the restore is idempotent"
+        );
+    }
+
+    /// CR 707.10: a copy of a Flashback spell was not cast, so the flashback
+    /// rule does not apply to it; the restore must leave the copy unstamped.
+    #[test]
+    fn legacy_flashback_spell_copy_is_not_stamped() {
+        let (mut state, copy) = legacy_stack_spell(CastingVariant::Flashback, true);
+        restore_legacy_paid_stack_exit_rules(&mut state);
+        assert!(
+            state.objects[&copy].stack_exit_rules.is_empty(),
+            "a spell copy isn't exiled by the copied cast's flashback"
+        );
+    }
+
+    /// CR 601.2a + CR 601.2h: an announced-but-unpaid cast keeps its object in
+    /// its origin zone (the move to the stack is deferred to finalization), so a
+    /// cancelled cast must return to that zone, not be exiled. The restore must
+    /// leave such a placeholder alone.
+    #[test]
+    fn legacy_unpaid_cast_placeholder_is_not_stamped() {
+        let (mut state, spell) = legacy_stack_spell(CastingVariant::Flashback, false);
+        state
+            .objects
+            .get_mut(&spell)
+            .expect("the spell object")
+            .zone = Zone::Graveyard;
+
+        restore_legacy_paid_stack_exit_rules(&mut state);
+        assert!(
+            state.objects[&spell].stack_exit_rules.is_empty(),
+            "an unpaid announcement has not latched the paid route"
+        );
+    }
+
+    /// CR 702.34a + CR 400.7: the repair is part of the production
+    /// persisted-restore entry (`prepare_for_restore`), not only its own
+    /// function, so a legacy save is stamped on load.
+    #[test]
+    fn persisted_restore_stamps_a_legacy_flashback_spell() {
+        use crate::types::game_state::{
+            PersistedGameState, PersistedRestoreFinalization, StackExitRule,
+        };
+
+        let (state, spell) = legacy_stack_spell(CastingVariant::Flashback, false);
+        let restored = PersistedGameState::capture(state)
+            .prepare_for_restore(PersistedRestoreFinalization::Immediate)
+            .expect("the restore chain admits a legacy stack spell")
+            .finalize_immediately()
+            .expect("the restore finalizes");
+
+        assert_eq!(
+            restored.objects[&spell].stack_exit_rules,
+            vec![StackExitRule::ExileInsteadOfAnywhereElse]
+        );
+    }
+
+    /// CR 702.34a + CR 614.1a: after the restore, a spell bounced off the stack
+    /// is exiled instead of returned to its owner's hand.
+    #[test]
+    fn restored_legacy_flashback_spell_is_exiled_when_bounced() {
+        use crate::game::effects::bounce;
+        use crate::types::ability::{BounceSelection, Effect, ResolvedAbility, TargetRef};
+
+        let (mut state, spell) = legacy_stack_spell(CastingVariant::Flashback, false);
+        restore_legacy_paid_stack_exit_rules(&mut state);
+
+        let ability = ResolvedAbility::new(
+            Effect::Bounce {
+                target: TargetFilter::StackSpell,
+                destination: None,
+                selection: BounceSelection::Targeted,
+            },
+            vec![TargetRef::Object(spell)],
+            ObjectId(100),
+            PlayerId(0),
+        );
+        let mut events = Vec::new();
+        bounce::resolve(&mut state, &ability, &mut events).expect("bounce resolves");
+
+        assert_eq!(state.objects[&spell].zone, Zone::Exile);
+        assert!(state.exile.contains(&spell));
+        assert!(!state.players[1].hand.contains(&spell));
     }
 }

@@ -9715,23 +9715,28 @@ fn choice_set_from_candidates(
     }
 }
 
-fn retain_beam_me_up_options(options: &mut Vec<CastingVariantChoiceOption>) {
-    options.retain(|option| matches!(option.variant, CastingVariant::BeamMeUp { .. }));
-}
-
+/// CR 715.3a + CR 702.34a + CR 601.2b: every legal casting route the player may
+/// announce for the alternative spell face `object_id` currently shows in its
+/// graveyard. The caller has already swapped the card to that face, so each
+/// candidate is prepared and judged against the face's own characteristics —
+/// Lier, Disciple of the Drowned's 2025-10-02 ruling: a flashback grant lets a
+/// player cast an adventurer/omen card in their graveyard as its Adventure/Omen,
+/// because those alternative characteristics determine whether the spell can
+/// legally be cast. The beam me up route is therefore not the only election
+/// beside a beam me up grant: any other route the face admits (a flashback or
+/// harmonize grant, a graveyard permission, …) is its own option and must reach
+/// the menu, so `[option]` here is not necessarily a beam election.
 fn beam_me_up_inset_choices(
     state: &GameState,
     player: PlayerId,
     object_id: ObjectId,
 ) -> Vec<CastingVariantChoiceOption> {
+    // The gate stays beam me up specific: it decides whether the graveyard face
+    // choice is offered at all, not which routes the chosen face then admits.
     if !beam_me_up_inset_face_offered_from_graveyard(state, player, object_id) {
         return Vec::new();
     }
-    let mut options = casting_variant_choice_set(state, player, object_id, None).options;
-    // Other graveyard routes (e.g. a flashback grant) are not offered for
-    // this face. Count only the beam options before deciding to show a menu.
-    retain_beam_me_up_options(&mut options);
-    options
+    casting_variant_choice_set(state, player, object_id, None).options
 }
 
 /// CR 601.2b + CR 601.2f-h: the menu entry for a prepared casting option: its
@@ -17686,6 +17691,9 @@ pub fn handle_adventure_choice_with_payment_mode(
     continue_with_prepared(state, player, prepared, events)
 }
 
+/// CR 715.3a + CR 601.2b: cast the alternative spell face from the graveyard
+/// under the one route the player has left, or ask them to elect among every
+/// route the face admits (beam me up beside a granted flashback, …).
 fn cast_inset_face_from_graveyard(
     state: &mut GameState,
     player: PlayerId,
@@ -17696,7 +17704,7 @@ fn cast_inset_face_from_graveyard(
     let options = beam_me_up_inset_choices(state, player, object_id);
     match options.as_slice() {
         [] => Err(EngineError::InvalidAction(
-            "No legal beam me up cast for this inset spell".to_string(),
+            "No legal cast for this inset spell".to_string(),
         )),
         [option] => {
             let mut prepared = prepare_spell_cast_with_variant_override(
@@ -23976,6 +23984,44 @@ fn granted_alternative_cost(
     )
 }
 
+/// CR 118.3 + CR 601.2g-h: whether a beam me up cast's mana is payable beside
+/// the creature its return leg pays with. Mana abilities are activated before
+/// costs are paid (CR 601.2g), so the returned creature may still tap for mana,
+/// but one creature can't pay two costs (CR 118.3): the mana is feasible only
+/// when SOME creature the return cost admits
+/// (`casting_costs::beam_me_up_returnable_creatures`) stays returnable while it
+/// is reserved with [`ReservedUse::Present`] — held against sacrifice, not tap.
+/// The return is one creature by construction
+/// (`casting_costs::beam_me_up_return_creature_cost`), so one reserved
+/// candidate witnesses the payment.
+fn beam_me_up_mana_payable_with_probe(
+    state: &GameState,
+    player: PlayerId,
+    prepared: &PreparedSpellCast,
+    granted_by: Option<ObjectIncarnationRef>,
+    mana_payable_on: &impl Fn(&GameState) -> bool,
+) -> bool {
+    // Holding an object only removes resources, so mana unpayable with nothing
+    // held can't be made payable by any reservation.
+    if !mana_payable_on(state) {
+        return false;
+    }
+    casting_costs::beam_me_up_returnable_creatures(state, player, prepared.object_id, granted_by)
+        .into_iter()
+        .any(|returned| {
+            let held = [(returned, ReservedUse::Present)];
+            reserved_payment_state(
+                state,
+                player,
+                &PaymentReservation {
+                    life: 0,
+                    objects: &held,
+                },
+            )
+            .is_some_and(|scratch| mana_payable_on(&scratch))
+        })
+}
+
 fn can_cast_prepared_now_with_probe(
     state: &GameState,
     player: PlayerId,
@@ -24382,41 +24428,60 @@ fn can_cast_prepared_now_with_probe(
     // requires — for a modal spell, a legal mode selection (see
     // `spell_has_legal_targets_in_flushed_state`).
     let targets_ok = spell_has_legal_targets_with_probe(state, obj.id, player, probe);
-    let mana_payable = can_feasibly_pay_harmonize_mana_cost_with_probe(
-        state,
-        player,
-        prepared.object_id,
-        prepared.casting_variant,
-        &prepared.mana_cost,
-        probe,
-    ) || target_dependent_reduction_makes_payable(
-        state, player, prepared, probe,
-    ) || cast_mana_totals(
-        state,
-        player,
-        prepared.object_id,
-        CastBase::Announced(&prepared.base_mana_cost),
-        &CastPricing {
-            variant: Some(prepared.casting_variant),
-            permission: prepared.casting_permission_index,
-            ..CastPricing::OFFER
-        },
-    )
-    .with_defiler
-    .is_some_and(|reduced| {
-        // CR 119.4 + CR 601.2h: the Defiler's life is paid before the mana, so
-        // a life-for-mana budget can't count it again.
-        let scratch =
-            reserved_payment_state(state, player, &PaymentReservation::life(reduced.life));
+    // CR 601.2f + CR 601.2h: every total this cast could pay, priced on
+    // `probe_state` (the live state, or a scratch holding a reservation).
+    let mana_payable_on = |probe_state: &GameState| {
         can_feasibly_pay_harmonize_mana_cost_with_probe(
-            scratch.as_ref().unwrap_or(state),
+            probe_state,
             player,
             prepared.object_id,
             prepared.casting_variant,
-            &reduced.cost,
+            &prepared.mana_cost,
             probe,
-        )
-    });
+        ) || target_dependent_reduction_makes_payable(probe_state, player, prepared, probe)
+            || cast_mana_totals(
+                probe_state,
+                player,
+                prepared.object_id,
+                CastBase::Announced(&prepared.base_mana_cost),
+                &CastPricing {
+                    variant: Some(prepared.casting_variant),
+                    permission: prepared.casting_permission_index,
+                    ..CastPricing::OFFER
+                },
+            )
+            .with_defiler
+            .is_some_and(|reduced| {
+                // CR 119.4 + CR 601.2h: the Defiler's life is paid before the
+                // mana, so a life-for-mana budget can't count it again.
+                let scratch = reserved_payment_state(
+                    probe_state,
+                    player,
+                    &PaymentReservation::life(reduced.life),
+                );
+                can_feasibly_pay_harmonize_mana_cost_with_probe(
+                    scratch.as_ref().unwrap_or(probe_state),
+                    player,
+                    prepared.object_id,
+                    prepared.casting_variant,
+                    &reduced.cost,
+                    probe,
+                )
+            })
+    };
+    // CR 118.3 + CR 601.2g-h: a beam me up cast also returns a creature
+    // (CR 601.2h), and one creature can't pay two costs, so its mana is judged
+    // with that creature held. Every other cast prices its mana as before.
+    let mana_payable = match prepared.casting_variant {
+        CastingVariant::BeamMeUp { granted_by, .. } => beam_me_up_mana_payable_with_probe(
+            state,
+            player,
+            prepared,
+            granted_by,
+            &mana_payable_on,
+        ),
+        _ => mana_payable_on(state),
+    };
     let creature_face_ok = targets_ok && mana_payable;
 
     if creature_face_ok {
@@ -39863,10 +39928,10 @@ mod beam_inset_tests {
     }
 
     #[test]
-    fn beam_inset_menu_filters_other_routes_and_serde_preserves_its_election() {
+    fn beam_inset_menu_offers_every_route_for_the_chosen_face_and_serde_preserves_its_election() {
         let (mut state, card) = board(true);
         swap_to_alternative_spell_face(state.objects.get_mut(&card).unwrap());
-        let mut fresh = beam_me_up_inset_choices(&state, P0, card);
+        let fresh = beam_me_up_inset_choices(&state, P0, card);
         let [offered] = fresh.as_slice() else {
             panic!("expected a single eligible beam election: {fresh:?}");
         };
@@ -39888,23 +39953,28 @@ mod beam_inset_tests {
         );
         assert_ne!(decoded.variant, legacy);
 
-        // No printed inset card exposes two beam costs. Exercise the menu
-        // filter with two different prices and an unrelated route.
-        let flashback = CastingVariantChoiceOption {
-            variant: CastingVariant::Flashback,
-            ..decoded.clone()
-        };
-        let second_beam = CastingVariantChoiceOption {
-            mana_cost: cost(2),
-            ..decoded.clone()
-        };
-        fresh.insert(0, flashback.clone());
-        fresh.push(second_beam.clone());
-        retain_beam_me_up_options(&mut fresh);
-        assert_eq!(fresh, vec![decoded, second_beam]);
-        let mut only_flashback = vec![flashback];
-        retain_beam_me_up_options(&mut only_flashback);
-        assert!(only_flashback.is_empty());
+        // CR 715.3a + CR 702.34a: a granted flashback admits the chosen face
+        // too (Lier, Disciple of the Drowned), so it is offered beside the
+        // beam election instead of being filtered out.
+        state
+            .objects
+            .get_mut(&card)
+            .unwrap()
+            .base_keywords
+            .push(Keyword::Flashback(FlashbackCost::Mana(
+                ManaCost::SelfManaCost,
+            )));
+        let both = beam_me_up_inset_choices(&state, P0, card);
+        assert!(
+            both.iter()
+                .any(|option| matches!(option.variant, CastingVariant::BeamMeUp { .. })),
+            "the beam election survives beside another route: {both:?}"
+        );
+        assert!(
+            both.iter()
+                .any(|option| matches!(option.variant, CastingVariant::Flashback)),
+            "the flashback election is offered for the chosen face: {both:?}"
+        );
     }
 
     #[test]

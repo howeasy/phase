@@ -22743,6 +22743,7 @@ impl PersistedGameState {
         crate::game::engine_casting::restore_legacy_cast_timing_routes(&mut state)?;
         crate::game::triggers::refuse_legacy_unmarked_placement(&mut state)?;
         crate::game::engine_casting::restore_legacy_pitch_cost_resume(&mut state);
+        crate::game::engine_casting::restore_legacy_paid_stack_exit_rules(&mut state);
         crate::game::effects::choose_from_zone::migrate_legacy_per_player_frame_on_restore(
             &mut state,
         )

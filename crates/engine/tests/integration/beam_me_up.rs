@@ -376,6 +376,14 @@ impl<'a> CastIntent<'a> {
         self.targets = targets;
         self
     }
+
+    /// Elects the beam me up option when the menu offers more than one legal
+    /// route for the same inset face (a granted flashback, CR 715.3a +
+    /// CR 702.34a). A menu is raised only while such a choice exists.
+    fn elect_beam_me_up(mut self) -> Self {
+        self.variant = Some(|variant| matches!(variant, CastingVariant::BeamMeUp { .. }));
+        self
+    }
 }
 
 /// Submit `GameAction::CastSpell` for `card` and answer every cast-time prompt
@@ -1773,6 +1781,73 @@ fn beam_me_up_returned_elf_stays_through_the_mana_window() {
         "returned at the payment commit"
     );
     assert_eq!(pool_total(&runner, P0), 0);
+}
+
+/// Final Frontier in P0's graveyard with one Forest and Wild Cantor
+/// ("Sacrifice this creature: Add one mana of any color") — the only creature
+/// and, besides the Forest, the only mana. `extra` stages a second creature
+/// that can be returned instead of the Cantor.
+fn final_frontier_with_wild_cantor(
+    extra: Option<&str>,
+) -> (GameRunner, ObjectId, ObjectId, Option<ObjectId>) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Final Frontier", db);
+    let cantor = sc.add_real_card(P0, "Wild Cantor", Zone::Battlefield, db);
+    sc.add_basic_land(P0, ManaColor::Green);
+    let extra = extra.map(|name| sc.add_real_card(P0, name, Zone::Battlefield, db));
+    sc.add_card_to_library_top(P0, "Library Card");
+    (sc.build(), card, cantor, extra)
+}
+
+/// R18 (CR 118.3 + CR 601.2g-h): Wild Cantor is the only creature to return
+/// and the only way to cover the {1} the Forest can't, so the two costs
+/// contend for it. One creature can't both be sacrificed for mana and returned,
+/// so no legal action offers the cast.
+#[test]
+fn beam_me_up_is_not_offered_when_the_only_returnable_creature_must_be_sacrificed_for_mana() {
+    let (runner, card, _cantor, _extra) = final_frontier_with_wild_cantor(None);
+    assert!(
+        !offers_cast_of(&runner, card),
+        "Wild Cantor can't pay the sacrifice mana and be the returned creature"
+    );
+}
+
+/// R18 (CR 118.3 + CR 601.2g-h): a second returnable creature lets the Cantor
+/// be sacrificed for the {1}; the returned creature is the other one, so the
+/// cast is legal again. The mana probe must reserve the creature the return
+/// actually holds, not the only creature on the board.
+#[test]
+fn beam_me_up_is_offered_when_another_creature_can_be_returned() {
+    let (runner, card, cantor, extra) = final_frontier_with_wild_cantor(Some("Grizzly Bears"));
+    let bears = extra.expect("the staged second creature");
+    assert_ne!(bears, cantor);
+    assert!(
+        offers_cast_of(&runner, card),
+        "the Cantor pays {{1}} and the Bears are returnable"
+    );
+}
+
+/// R18 reach control (CR 118.3 + CR 601.2h): with the {1} covered by a second
+/// Forest, the same Cantor-only board is offered — so the negative above is
+/// about the two costs contending for one creature, not about the beam gate.
+#[test]
+fn beam_me_up_is_offered_when_the_cantor_is_not_needed_for_mana() {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Final Frontier", db);
+    sc.add_real_card(P0, "Wild Cantor", Zone::Battlefield, db);
+    sc.add_basic_land(P0, ManaColor::Green);
+    sc.add_basic_land(P0, ManaColor::Green);
+    sc.add_card_to_library_top(P0, "Library Card");
+    let runner = sc.build();
+
+    assert!(
+        offers_cast_of(&runner, card),
+        "two Forests pay {{1}}{{G}} without sacrificing the returnable Cantor"
+    );
 }
 
 /// R10 (CR 601.2f + CR 601.2g + CR 601.2h): the total cost is locked in with
@@ -3615,7 +3690,7 @@ fn choose_inset(runner: &mut GameRunner) {
         .expect("choose the offered inset spell");
 }
 
-fn cast_beam_inset(board: &mut InsetBoard, face: InsetSpellFace) {
+fn cast_beam_inset(board: &mut InsetBoard, face: InsetSpellFace) -> CastRecord {
     let InsetBoard {
         runner,
         card,
@@ -3638,7 +3713,9 @@ fn cast_beam_inset(board: &mut InsetBoard, face: InsetSpellFace) {
     let record = drive_cast(
         runner,
         *card,
-        CastIntent::returning(returned).targeting(&targets),
+        CastIntent::returning(returned)
+            .targeting(&targets)
+            .elect_beam_me_up(),
     );
     // Any other creature the board carries (Lier) is also a legal return; the
     // chosen one must be among the offered choices.
@@ -3678,6 +3755,7 @@ fn cast_beam_inset(board: &mut InsetBoard, face: InsetSpellFace) {
                 } if source == granter && actual == face
             )
     }));
+    record
 }
 
 fn assert_permanent_face(runner: &GameRunner, id: ObjectId, name: &str, expected_zone: Zone) {
@@ -4060,13 +4138,33 @@ fn refusing_graveyard_stomp_restores_the_normal_face_and_layout() {
     assert_settled(&board.runner);
 }
 
-// S1g: Lier must not add a Flashback election or take precedence over beam.
+// S1g: Lier's flashback grant admits Bonecrusher Giant's Adventure face in the
+// graveyard (Lier's 2025-10-02 ruling: "you can cast Stomp with flashback, but
+// not Bonecrusher Giant"), so the menu offers the flashback election beside the
+// beam election instead of hiding it.
 #[test]
-fn scotty_and_lier_stomp_goes_directly_to_the_beam_return_cost() {
+fn scotty_and_lier_offer_flashback_beside_beam_for_stomp() {
     for order in [InsetExitOrder::Inset, InsetExitOrder::Beam] {
         let mut board = inset_board(GIANT, Zone::Graveyard, &[SCOTTY, LIER], true);
         let life = board.runner.life(P1);
-        cast_beam_inset(&mut board, InsetSpellFace::Adventure);
+        let record = cast_beam_inset(&mut board, InsetSpellFace::Adventure);
+        // CR 715.3a + CR 702.34a: the chosen face is judged by its own
+        // characteristics, so every route it admits is an election.
+        let options = record
+            .variant_options
+            .expect("beam and flashback both offered for Stomp");
+        assert!(
+            options
+                .iter()
+                .any(|option| matches!(option.variant, CastingVariant::BeamMeUp { .. })),
+            "the beam election is offered: {options:?}"
+        );
+        assert!(
+            options
+                .iter()
+                .any(|option| matches!(option.variant, CastingVariant::Flashback)),
+            "Lier's flashback election is offered for the Adventure face: {options:?}"
+        );
         pass_until_prompt(&mut board.runner);
         let index = order.index(&board.runner, "Exile it, castable as its creature");
         board

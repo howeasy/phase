@@ -245,6 +245,57 @@ describe("CastingVariantModal", () => {
     );
   });
 
+  // CR 601.2f-h: a beam me up option whose alternative cost returns a creature
+  // shows that cost with the engine-provided count, never the raw tag.
+  it("renders the engine-provided return-to-hand part of a beam-me-up option", () => {
+    const stomp = gameObjectFactory
+      .sorcery()
+      .inGraveyard()
+      .withId(44)
+      .named("Stomp")
+      .withCost(["Red"], 1)
+      .build();
+    const waitingFor: WaitingFor = {
+      type: "CastingVariantChoice",
+      data: {
+        player: 0,
+        object_id: stomp.id,
+        card_id: stomp.card_id,
+        options: [
+          {
+            variant: { type: "BeamMeUp", data: { inset: "Adventure" } },
+            face: "Current",
+            mana_cost: { type: "Cost", shards: ["Red"], generic: 1 },
+            additional_cost: {
+              type: "ReturnToHand",
+              count: 1,
+              filter: {
+                type: "Typed",
+                type_filters: ["Creature"],
+                controller: "You",
+                properties: [],
+              },
+            },
+          },
+        ],
+      },
+    };
+    setGameStoreForTest({
+      gameState: gameStateFactory
+        .withPlayers(0, 1)
+        .withObjects(stomp)
+        .waitingFor(waitingFor)
+        .build(),
+      legalActions: [{ type: "ChooseCastingVariant", data: { index: 0 } }],
+    });
+
+    render(<CastingVariantModal />);
+
+    const beam = screen.getByRole("button", { name: /Cast with Beam Me Up/ });
+    expect(beam).toHaveTextContent("+ Return a creature you control to its owner's hand");
+    expect(beam).not.toHaveTextContent("ReturnToHand");
+  });
+
   // CR 601.2a + CR 601.2b: each option names the graveyard permission it is
   // announced under, from the engine's authority, and shows that permission's
   // terms. The source's name is the viewer's filtered object: a face-down

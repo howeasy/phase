@@ -95,16 +95,22 @@ impl ObjectIdentityBindingExt for ObjectIdentityBinding {
 
 impl GameObject {
     /// Latch the finalized cast's stack-exit rule for zone replacement lookup.
+    /// Idempotent: a rule already latched is not pushed again, so re-stamping a
+    /// spell (a legacy save's restore) cannot duplicate it.
     pub(crate) fn stamp_paid_stack_exit_rule(&mut self, variant: CastingVariant) {
-        if variant.exiles_when_leaving_stack_for_any_reason() {
-            self.stack_exit_rules
-                .push(StackExitRule::ExileInsteadOfAnywhereElse);
+        let exile_rule = StackExitRule::ExileInsteadOfAnywhereElse;
+        if variant.exiles_when_leaving_stack_for_any_reason()
+            && !self.stack_exit_rules.contains(&exile_rule)
+        {
+            self.stack_exit_rules.push(exile_rule);
         }
         // CR 715.4 / CR 720.4: remember the inset face so every stack exit restores
         // the card's normal characteristics.
         if let Some(face) = variant.beam_inset_face() {
-            self.stack_exit_rules
-                .push(StackExitRule::InsetFaceOnStack(face));
+            let rule = StackExitRule::InsetFaceOnStack(face);
+            if !self.stack_exit_rules.contains(&rule) {
+                self.stack_exit_rules.push(rule);
+            }
         }
     }
 

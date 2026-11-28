@@ -30,6 +30,10 @@ export function describeAdditionalCost(
       return t("alternativeCost.additionalDiscard");
     case "TapCreatures":
       return t("alternativeCost.additionalTapCreatures");
+    case "ReturnToHand":
+      return typeof cost.count === "number"
+        ? t("alternativeCost.additionalReturnToHand", { count: cost.count })
+        : t("alternativeCost.additionalGeneric", { type: cost.type });
     case "CollectEvidence":
       return typeof cost.amount === "number"
         ? t("alternativeCost.additionalCollectEvidence", { amount: cost.amount })
