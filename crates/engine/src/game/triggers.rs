@@ -12863,6 +12863,29 @@ pub(crate) fn park_observer_triggers_if_paused(
     );
 }
 
+/// CR 603.2 + CR 603.3 + CR 603.3b: latch the observers of the vote's own
+/// `VoteResolved` event before the winning tally body runs. A "Whenever players
+/// finish voting" observer can stop being found afterwards: the body may make its
+/// source leave the battlefield (a sacrificed Grudge Keeper, exiled by an
+/// opponent's Kalitas), so a scan that runs once the body has paused on a further
+/// prompt sees neither the permanent nor a departure it could look back through.
+/// Collecting here queues the trigger while the source is still on the
+/// battlefield; the consumed-occurrence journal then keeps the later
+/// whole-slice park from collecting the same occurrence twice.
+pub(crate) fn park_vote_resolved_observers_if_paused(
+    state: &mut GameState,
+    events: &mut Vec<GameEvent>,
+    slice_start: usize,
+) {
+    park_observer_triggers_if_paused_matching(
+        state,
+        events,
+        slice_start,
+        |event| matches!(event, GameEvent::VoteResolved { .. }),
+        DelayedObservers::Skip,
+    );
+}
+
 /// CR 603.2 + CR 603.6a + CR 616.1f: the park for a replacement or copy-choice
 /// answer that pauses on the next prompt. Only this answer's battlefield entries
 /// are scanned: the replacement handler's inner discard collectors already own

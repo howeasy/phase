@@ -2468,6 +2468,7 @@ fn append_vote_ballot_and_advance(
         // CR 701.38: All votes cast — emit the final tally (the reveal step for
         // secret ballots), fan out per-choice sub-effects, then drain any
         // post-Vote continuation.
+        let is_top_votes = matches!(tally_mode, VoteTally::TopVotes { .. });
         events.push(GameEvent::VoteResolved {
             source_id,
             tallies: options
@@ -2476,8 +2477,20 @@ fn append_vote_ballot_and_advance(
                 .zip(new_tallies.iter().copied())
                 .collect(),
         });
+        // CR 603.2 + CR 603.3b: latch the vote's own observers before the winning body runs.
+        // The body can remove an observer's source (a sacrificed Grudge Keeper, exiled by an
+        // opponent's Kalitas) and then pause on a further prompt before this action settles, so
+        // the late whole-slice park below would find neither the permanent nor its departure.
+        // Latching now queues the trigger while the source is still on the battlefield; the
+        // consumed-occurrence journal keeps the late park from collecting it a second time.
+        if is_top_votes {
+            crate::game::triggers::park_vote_resolved_observers_if_paused(
+                state,
+                events,
+                events_start,
+            );
+        }
         let candidate_object_ids: Vec<ObjectId> = candidate_objects.iter().copied().collect();
-        let is_top_votes = matches!(tally_mode, VoteTally::TopVotes { .. });
         let pending_sacrifice_before_tally = state.pending_player_scope_sacrifice_choice.is_some();
         let _ = effects::vote::resolve_tally(
             state,

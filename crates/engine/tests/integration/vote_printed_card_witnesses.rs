@@ -6,8 +6,9 @@
 //! so the psychosis-tie witnesses that pinned its discard prompt are gone. Its remaining witnesses
 //! drive only the sickness ballot outcome.
 //!
-//! Every spell is the printed card: its type line, mana cost and verbatim Oracle text are the
-//! Scryfall / MTGJSON values (checked in `printed_data_of_the_staged_cards`). Each is cast through
+//! Each staged card's Oracle text constant is its printed Oracle text (Scryfall / MTGJSON
+//! values); `printed_data_of_the_staged_cards` checks Bite's mana cost and type line and the
+//! staged creatures' types, power/toughness and ownership. Each spell is cast through
 //! `GameRunner::cast` with its printed cost paid by tapping real Swamps (the test asserts the lands
 //! are tapped and nothing is left in the pool), every ballot goes through `GameAction::ChooseOption`
 //! in turn order from the caster (CR 701.38a), and every decision the supported printed text hands
@@ -276,7 +277,8 @@ fn cast_paying_printed_cost(
     );
 }
 
-/// The staged printed cards carry exactly the printed type line, mana cost, subtype and P/T
+/// The Oracle text constants are the printed text; this fixture test checks Bite's mana cost and
+/// type line and the staged creatures' types, power/toughness and ownership
 /// (MTGJSON 5.3.0+20261119 AtomicCards; Scryfall agrees).
 #[test]
 fn printed_data_of_the_staged_cards() {
@@ -829,6 +831,169 @@ fn tyrants_choice_vote_finished_trigger_waits_for_the_sacrifice_to_settle() {
         matches!(t.runner.state().waiting_for, WaitingFor::Priority { .. }),
         "the game returns to priority, got {:?}",
         t.runner.state().waiting_for
+    );
+}
+
+/// Torture wins 2 to 1 (P0 and P1 torture, P2 death), so no sacrifice prompt opens: the
+/// `VoteResolved` observation latched at the tally must still reach the stack exactly once when
+/// the spell settles, and nobody is sacrificed.
+#[test]
+fn tyrants_choice_vote_finished_trigger_reaches_the_stack_without_a_pause() {
+    let mut t = tyrant_observer_board();
+    tyrant_ballot(&mut t.runner, P0, "torture");
+    tyrant_ballot(&mut t.runner, P1, "torture");
+    tyrant_ballot(&mut t.runner, P2, "death");
+
+    assert!(
+        matches!(t.runner.state().waiting_for, WaitingFor::Priority { .. }),
+        "a torture win settles to priority, got {:?}",
+        t.runner.state().waiting_for
+    );
+    assert_eq!(
+        (
+            life(&t.runner, P0),
+            life(&t.runner, P1),
+            life(&t.runner, P2)
+        ),
+        (20, 16, 16),
+        "the torture branch ran"
+    );
+    for id in [t.keeper, t.p1_other, t.p2_creature] {
+        assert_eq!(
+            zone_of(&t.runner, id),
+            Zone::Battlefield,
+            "nobody sacrifices"
+        );
+    }
+    assert_eq!(
+        t.runner.state().stack.len(),
+        1,
+        "the Keeper trigger is on the stack exactly once"
+    );
+    assert_eq!(
+        t.runner.state().stack[0].source_id,
+        t.keeper,
+        "the stack entry is Grudge Keeper's trigger"
+    );
+}
+
+/// Kalitas, Traitor of Ghet (Creature — Vampire Warrior, 3/4), printed Oracle text, verbatim.
+const KALITAS: &str = "Lifelink\nIf a nontoken creature an opponent controls would die, instead exile that card and create a 2/2 black Zombie creature token.\n{2}{B}, Sacrifice another Vampire or Zombie: Put two +1/+1 counters on Kalitas.";
+
+/// Esix, Fractal Bloom (Legendary Creature — Fractal, 4/4), printed Oracle text, verbatim.
+const ESIX: &str = "Flying\nThe first time you would create one or more tokens during each of your turns, you may instead choose a creature other than Esix and create that many tokens that are copies of that creature.";
+
+/// The vote's own `VoteResolved` observation has to be latched while Grudge Keeper is still on the
+/// battlefield. Here the winning death sacrifice exiles it through Kalitas, Traitor of Ghet and
+/// then pauses on Esix, Fractal Bloom's optional token substitution: a scan that first runs after
+/// the winning body has paused finds neither the exiled Keeper nor a departure event to look back
+/// through, so the trigger would be lost. P0 controls Kalitas and Esix; P1 controls only Keeper and
+/// P2 only Pillarfield Ox, so both sacrifices are mandatory and choiceless. P0 and P2 vote death,
+/// P1 votes torture.
+#[test]
+fn tyrants_choice_vote_finished_trigger_survives_its_source_being_exiled_by_the_win() {
+    let mut scenario = GameScenario::new_n_player(3, 23);
+    scenario.at_phase(Phase::PreCombatMain);
+    let kalitas = {
+        let mut builder = scenario.add_creature(P0, "Kalitas, Traitor of Ghet", 3, 4);
+        builder
+            .with_subtypes(vec!["Vampire", "Warrior"])
+            .from_oracle_text_with_keywords(&["Lifelink"], KALITAS);
+        builder.id()
+    };
+    let esix = {
+        let mut builder = scenario.add_creature(P0, "Esix, Fractal Bloom", 4, 4);
+        builder
+            .as_legendary()
+            .with_subtypes(vec!["Fractal"])
+            .from_oracle_text_with_keywords(&["Flying"], ESIX);
+        builder.id()
+    };
+    let keeper = {
+        let mut builder =
+            scenario.add_creature_from_oracle(P1, "Grudge Keeper", 2, 1, GRUDGE_KEEPER);
+        builder.with_subtypes(vec!["Zombie", "Wizard"]);
+        builder.id()
+    };
+    let ox = add_creature(&mut scenario, "Pillarfield Ox", "Ox", 2, 4, P2, P2).id;
+    let swamps = add_swamps(&mut scenario, P0, 2);
+    let spell = {
+        let mut builder =
+            scenario.add_spell_to_hand_from_oracle(P0, "Tyrant's Choice", false, TYRANTS_CHOICE);
+        builder.with_mana_cost(printed_cost(1));
+        builder.id()
+    };
+    let mut runner = scenario.build();
+    assert_eq!(
+        runner.state().active_player,
+        P0,
+        "reach: P0 casts the sorcery on its own turn, so Esix's window is open"
+    );
+    cast_paying_printed_cost(&mut runner, P0, spell, &swamps);
+
+    tyrant_ballot(&mut runner, P0, "death");
+    tyrant_ballot(&mut runner, P1, "torture");
+    tyrant_ballot(&mut runner, P2, "death");
+
+    // The winning body has exiled the sacrificed Keeper through Kalitas and paused on Esix's
+    // optional substitution before priority.
+    match &runner.state().waiting_for {
+        WaitingFor::ReplacementChoice { player, .. } => assert_eq!(
+            *player, P0,
+            "Esix's controller answers its own token substitution"
+        ),
+        other => panic!("expected Esix's replacement prompt, got {other:?}"),
+    }
+    assert!(
+        runner.state().stack.is_empty(),
+        "the vote trigger is queued, not on the stack, while the replacement prompt is open"
+    );
+    assert!(
+        runner
+            .state()
+            .pending_player_scope_sacrifice_choice
+            .is_some(),
+        "reach: the winning sacrifice batch is still parked at the prompt"
+    );
+    assert_eq!(
+        zone_of(&runner, keeper),
+        Zone::Exile,
+        "Kalitas exiled the sacrificed Keeper before Esix's prompt opened"
+    );
+    assert_eq!(zone_of(&runner, kalitas), Zone::Battlefield);
+    assert_eq!(zone_of(&runner, esix), Zone::Battlefield);
+
+    // Decline: the original Zombie tokens are created and the second sacrifice settles.
+    runner
+        .act(GameAction::ChooseReplacement { index: 1 })
+        .expect("decline Esix's substitution");
+
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
+        "the sacrifice batch settles to priority, got {:?}",
+        runner.state().waiting_for
+    );
+    assert!(
+        runner
+            .state()
+            .pending_player_scope_sacrifice_choice
+            .is_none(),
+        "the sacrifice batch is complete"
+    );
+    assert_eq!(
+        zone_of(&runner, ox),
+        Zone::Exile,
+        "Kalitas exiled the second sacrificed creature too"
+    );
+    assert_eq!(
+        runner.state().stack.len(),
+        1,
+        "exactly one trigger is on the stack, so the latched occurrence is not collected twice"
+    );
+    assert_eq!(
+        runner.state().stack[0].source_id,
+        keeper,
+        "the stack entry is the Keeper's vote-finished trigger, which no longer has a live source"
     );
 }
 
