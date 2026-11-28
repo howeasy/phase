@@ -1787,6 +1787,77 @@ fn defer_lifelink_to_split_portion(
     true
 }
 
+/// CR 702.15b + CR 120.4c: how many split portions the batch awaiting `source`/`owner` holds.
+/// Read before an answer so the portions that answer appends can be told apart from earlier
+/// ones — the answer's own split is the event's last-dealt portion.
+pub(crate) fn awaiting_batch_split_len(
+    state: &GameState,
+    source: ObjectId,
+    owner: Option<DamageDeliveryOwnerId>,
+) -> usize {
+    state
+        .resolution_stack
+        .ability_continuations()
+        .filter(|pending| {
+            pending.chain.context.damage_delivery_owner == owner
+                && matches!(
+                    &pending.chain.effect,
+                    Effect::ResumeDamageBatch {
+                        awaiting: Some(portion),
+                        ..
+                    } if portion.source == source
+                )
+        })
+        .last()
+        .and_then(|pending| pending.chain.context.parked_damage_batch.as_deref())
+        .map_or(0, |parked| parked.split.len())
+}
+
+/// CR 702.15b + CR 120.4c: hand a damage leg's share of its event's lifelink to the split
+/// portion an answer to that leg created, and release the batch's wait. A second redirect
+/// replaces the leg's whole damage with a newer portion of the same event; that portion is dealt
+/// last, so it settles the event's one gain (its own dealt amount plus this share). Returns
+/// `false` when the answer created no split of this source, and the caller must settle the share
+/// the old way (a zero-damage carrier).
+///
+/// `split_len_before` is the awaiting batch's split count captured before the answer, so only
+/// the portions the answer appended are candidates. The answered leg dealt nothing (a full
+/// redirect), so it is not delivered and the split now stands for it.
+pub(crate) fn hand_lifelink_to_answered_split(
+    state: &mut GameState,
+    source: ObjectId,
+    owner: Option<DamageDeliveryOwnerId>,
+    split_len_before: usize,
+    share: u32,
+) -> bool {
+    let Some(batch) = awaiting_batch(state, source, owner) else {
+        return false;
+    };
+    let Effect::ResumeDamageBatch { awaiting, .. } = &mut batch.effect else {
+        return false;
+    };
+    let Some(parked) = batch.context.parked_damage_batch.as_mut() else {
+        return false;
+    };
+    if parked.split.len() <= split_len_before {
+        return false;
+    }
+    let (_, new_splits) = parked.split.split_at_mut(split_len_before);
+    if !matches!(new_splits.last(), Some(portion) if portion.source == source) {
+        return false;
+    }
+    let Some(portion) = new_splits
+        .iter_mut()
+        .rev()
+        .find(|portion| portion.source == source)
+    else {
+        return false;
+    };
+    portion.lifelink_bonus = portion.lifelink_bonus.saturating_add(share);
+    *awaiting = None;
+    true
+}
+
 /// Outcome of [`settle_parked_player_damage_results`] (and
 /// [`drain_pending_damage_post_loss`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2775,11 +2846,32 @@ fn run_damage_batch_phases(
             continue;
         }
         let result = replacement::replace_event(state, proposed, events);
+        let split_count_before = split.len();
         split.extend(take_split_portions(state));
         // CR 104.1: a replacement that ended the game (Nefarious Lich's "If you can't, you lose
         // the game") ends the batch: nothing later is replaced or dealt.
         if state.game_end.is_some() {
             return Ok(DamageTail::Caller);
+        }
+        // CR 702.15b + CR 120.4c: when a redirect split this portion again, the newer portion is
+        // the event's last-dealt portion and settles the event's one gain. A fully redirected
+        // portion dealt nothing, so all that moves is the share other legs deferred onto it;
+        // hand that to the new split instead of letting a zero-damage carrier gain beside it.
+        let mut ctx = ctx;
+        if ctx.has_lifelink
+            && ctx.lifelink_bonus > 0
+            && matches!(&result, ReplacementResult::Prevented)
+            && split.len() > split_count_before
+        {
+            let (_, new_splits) = split.make_contiguous().split_at_mut(split_count_before);
+            if let Some(portion) = new_splits
+                .iter_mut()
+                .rev()
+                .find(|portion| portion.source == ctx.source_id)
+            {
+                portion.lifelink_bonus = portion.lifelink_bonus.saturating_add(ctx.lifelink_bonus);
+                ctx.lifelink_bonus = 0;
+            }
         }
         match result {
             ReplacementResult::Execute(event) => replaced.push((ctx, event)),

@@ -330,6 +330,7 @@ fn hellkite_empty_search_does_not_deliver_the_colossus_that_replaced_its_destruc
     scenario.add_creature_from_oracle(P2, "Ashaya, Soul of the Wild", 0, 0,
         "Ashaya's power and toughness are each equal to the number of lands you control.\nNontoken creatures you control are Forest lands in addition to their other types. (They're still affected by summoning sickness.)");
     let colossus = scenario.add_creature(P2, "Darksteel Colossus", 11, 11)
+        .as_artifact_creature()
         .from_oracle_text_with_keywords(&["Trample", "Indestructible"],
         "Trample (This creature can deal excess combat damage to the player or planeswalker it's attacking.)\nIndestructible (Damage and effects that say \"destroy\" don't destroy this creature.)\nIf Darksteel Colossus would be put into a graveyard from anywhere, reveal Darksteel Colossus and shuffle it into its owner's library instead.").id();
     let spear = scenario.add_artifact_from_oracle(P0, "Shadowspear",

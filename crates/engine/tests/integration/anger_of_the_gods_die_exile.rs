@@ -60,7 +60,6 @@ const MENDING_HANDS: &str =
     "Prevent the next 4 damage that would be dealt to any target this turn.";
 const DOOM_BLADE: &str = "Destroy target nonblack creature.";
 const HARMS_WAY: &str = "The next 2 damage that a source of your choice would deal to you and/or permanents you control this turn is dealt to any target instead.";
-const TORBRAN: &str = "If a red source you control would deal damage to an opponent or a permanent an opponent controls, it deals that much damage plus 2 instead.";
 const FURNACE: &str = "If a source would deal damage to a permanent or player, it deals double that damage to that permanent or player instead.";
 const RED_SUN: &str = "Red Sun's Zenith deals X damage to any target. If a creature dealt damage this way would die this turn, exile it instead. Shuffle Red Sun's Zenith into its owner's library.";
 const UNSUMMON: &str = "Return target creature to its owner's hand.";
@@ -353,12 +352,20 @@ fn installed(runner: &GameRunner, target: ObjectId) -> usize {
         .count()
 }
 
-/// CR 616.1 + CR 615.6: both orders fully prevent Pillar. An authoritative
-/// old-shaped spell and parked rider resume and complete without corrupting
-/// the parked batch.
+/// CR 616.1 + CR 615.6: both orders fully prevent Pillar. A parked rider written
+/// by the production serializer resumes and completes in either order without
+/// corrupting the parked batch.
+///
+/// This deliberately covers only spell shapes the current parser emits. The
+/// previous extra case rewrote the parsed rider's target to `Any` by hand to
+/// imitate an old save; no production writer emits that shape, so the rewrite
+/// tested a fabricated ability rather than a real migration path. Old-schema
+/// compatibility is covered honestly by
+/// `pillar_parked_before_any_delivery_keeps_its_empty_reader_across_save_restore`,
+/// which strips a field from genuine serializer output.
 #[test]
-fn pillar_of_flame_ordered_prevention_and_old_save_compatibility() {
-    for (shield_first, legacy) in [(true, false), (false, false), (true, true)] {
+fn pillar_of_flame_ordered_prevention_resumes_from_save() {
+    for shield_first in [true, false] {
         let mut scenario = GameScenario::new();
         scenario.at_phase(Phase::PreCombatMain);
         let target = scenario.add_creature(P1, "Victim", 0, 5).id();
@@ -371,25 +378,12 @@ fn pillar_of_flame_ordered_prevention_and_old_save_compatibility() {
             .add_spell_to_hand_from_oracle(P0, "Pillar of Flame", false, PILLAR)
             .id();
         let mut runner = scenario.build();
-        if legacy {
-            let obj = runner.state_mut().objects.get_mut(&spell).unwrap();
-            let mut abilities = serde_json::to_value(&obj.abilities).unwrap();
-            let rider = abilities[0]["sub_ability"].as_object_mut().unwrap();
-            rider["effect"]["target"] = serde_json::json!({"type": "Any"});
-            obj.abilities = serde_json::from_value(abilities).unwrap();
-            obj.base_abilities = obj.abilities.clone();
-        }
         runner.cast(hands).target_object(target).resolve();
         rest(&runner);
         runner.cast(spell).target_object(target).resolve();
         assert_eq!(installed(&runner, target), 0);
         let (furnace_index, shield_index) = replacement_order(&runner, furnace);
         let captured = save(runner.state());
-        if legacy {
-            let json = captured.to_string();
-            assert!(!json.contains("PriorDamageRecipients"));
-            assert!(!json.contains("exact_recipients"));
-        }
         let mut runner = restore(captured);
         let events = runner
             .act(GameAction::ChooseReplacement {
@@ -404,11 +398,7 @@ fn pillar_of_flame_ordered_prevention_and_old_save_compatibility() {
         assert_eq!(prevented(&events, target), if shield_first { 2 } else { 4 });
         assert_eq!(runner.state().objects[&target].damage_marked, 0);
         rest(&runner);
-        // An old-shaped save only has to resume cleanly; the later-death outcome
-        // of its declared-target binding is deliberately left unspecified.
-        if !legacy {
-            destroy(&mut runner, removal, target, Zone::Graveyard);
-        }
+        destroy(&mut runner, removal, target, Zone::Graveyard);
     }
 }
 
@@ -431,7 +421,7 @@ fn pillar_does_not_install_on_phytohydra_after_damage_becomes_counters() {
             "Phytohydra",
             1,
             1,
-            "If damage would be dealt to Phytohydra, put that many +1/+1 counters on it instead.",
+            "If damage would be dealt to this creature, put that many +1/+1 counters on it instead.",
         )
         .id();
     let removal = blade(&mut scenario);
@@ -748,8 +738,13 @@ fn pillar_parked_before_any_delivery_keeps_its_empty_reader_across_save_restore(
         let mut scenario = GameScenario::new();
         scenario.at_phase(Phase::PreCombatMain);
         let victim = scenario.add_creature(P1, "Victim", 0, 20).id();
+        let db = shared_card_db().expect("integration card fixture must load");
         scenario.add_enchantment_from_oracle(P0, "Furnace of Rath", FURNACE);
-        scenario.add_enchantment_from_oracle(P0, "Torbran, Thane of Red Fell", TORBRAN);
+        // Torbran is a real legendary 2/4 creature; use its printed face so its
+        // types and stats come from card data instead of being invented as an
+        // enchantment. Being a creature is irrelevant here: only its static
+        // damage modifier is exercised and nothing damages it.
+        scenario.add_real_card(P0, "Torbran, Thane of Red Fell", Zone::Battlefield, db);
         let removal = blade(&mut scenario);
         let spell = scenario
             .add_spell_to_hand_from_oracle(P0, "Pillar of Flame", false, PILLAR)
@@ -4336,4 +4331,172 @@ fn infect_remainder_defers_its_lifelink_to_the_redirect_split() {
     assert_eq!(prevented(&events, redirected), 3);
     hit(&events, doctor, announced, 1);
     hit(&events, doctor, redirected, 1);
+}
+
+/// CR 614.9 + CR 702.15b + CR 120.4c + CR 119.9: F5. A damage split that is redirected a
+/// second time hands the event's deferred lifelink to the newer split, so the source's one
+/// damage event causes one life-gain event.
+///
+/// The War Doctor (three time counters, so its attack trigger deals 3) is equipped with
+/// Shadowspear (lifelink) and attacks; its trigger targets P0's own Ox. P0's Harm's Way names
+/// the Doctor and redirects the next 2 to P1's Ox. P1's Harm's Way names the Doctor again and
+/// redirects that split's next 2 to a second Ox P0 controls. On the middle hit P1 orders the two
+/// applicable replacements and chooses P1's Harm's Way before Torbran, so the whole 2 is
+/// redirected again. The Doctor deals 1 and 2 (3 total), and P0 gains 3 life in ONE gain event:
+/// the remainder's deferred share must ride the newest split (the last-dealt portion, CR 120.4c)
+/// rather than a zero-damage carrier gaining beside it. Ajani's Pridemate sees exactly one gain.
+#[test]
+fn war_doctor_second_redirect_hands_deferred_lifelink_to_new_split() {
+    use engine::game::combat::AttackTarget;
+
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let doctor = scenario.add_real_card(P0, "The War Doctor", Zone::Battlefield, db);
+    scenario.with_counter(doctor, CounterType::Time, 3);
+    let shadowspear = scenario.add_real_card(P0, "Shadowspear", Zone::Battlefield, db);
+    let announced = scenario.add_creature(P0, "Announced Ox", 0, 4).id();
+    let middle = scenario.add_creature(P1, "Middle Ox", 0, 5).id();
+    let final_ox = scenario.add_creature(P0, "Final Ox", 0, 4).id();
+    let torbran = scenario.add_real_card(P0, "Torbran, Thane of Red Fell", Zone::Battlefield, db);
+    // CR 119.9: one life-gain event is one "whenever you gain life" trigger.
+    let pridemate = scenario.add_real_card(P0, "Ajani's Pridemate", Zone::Battlefield, db);
+    let harms_p0 = scenario.add_real_card(P0, "Harm's Way", Zone::Hand, db);
+    let harms_p1 = scenario.add_real_card(P1, "Harm's Way", Zone::Hand, db);
+    let mut runner = scenario.build();
+    rehydrate_game_from_card_db(runner.state_mut(), db);
+
+    // Shadowspear's fixture order is index 0 = {1} hexproof/indestructible, index 1 = Equip {2}.
+    add_mana(&mut runner, &[ManaType::Colorless, ManaType::Colorless]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: shadowspear,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Shadowspear's Equip {2} begins");
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(doctor)],
+        })
+        .expect("The War Doctor is a legal equip target");
+    runner.advance_until_stack_empty();
+    assert!(
+        runner.state().objects[&doctor].has_keyword(&Keyword::Lifelink),
+        "Shadowspear grants The War Doctor lifelink"
+    );
+
+    runner.advance_to_phase(Phase::BeginCombat);
+    runner
+        .declare_attackers(&[(doctor, AttackTarget::Player(P1))])
+        .unwrap();
+    choose_damage_trigger_target(&mut runner, doctor, announced);
+
+    // P0's Harm's Way names the Doctor and redirects the next 2 to P1's Ox.
+    add_mana(&mut runner, &[ManaType::White]);
+    let response = runner.cast(harms_p0).target_object(middle).resolve();
+    assert!(
+        matches!(
+            response.final_waiting_for(),
+            WaitingFor::DamageSourceChoice { player, options, .. }
+                if *player == P0 && options.contains(&doctor)
+        ),
+        "P0's Harm's Way must name The War Doctor, got {:?}",
+        response.final_waiting_for()
+    );
+    runner
+        .act(GameAction::ChooseDamageSource { source: doctor })
+        .unwrap();
+
+    // P1's Harm's Way names the Doctor again and redirects that split's next 2 to P0's Ox.
+    if matches!(runner.state().waiting_for, WaitingFor::Priority { player, .. } if player == P0) {
+        runner.act(GameAction::PassPriority).unwrap();
+    }
+    add_mana_for(&mut runner, P1, &[ManaType::White]);
+    let response = runner.cast(harms_p1).target_object(final_ox).resolve();
+    assert!(
+        matches!(
+            response.final_waiting_for(),
+            WaitingFor::DamageSourceChoice { player, options, .. }
+                if *player == P1 && options.contains(&doctor)
+        ),
+        "P1's Harm's Way must name The War Doctor, got {:?}",
+        response.final_waiting_for()
+    );
+    runner
+        .act(GameAction::ChooseDamageSource { source: doctor })
+        .unwrap();
+
+    // The remainder 1 is delivered; the redirected 2 waits for P1's order.
+    let mut events = settle_stack(&mut runner);
+    assert_eq!(
+        runner.state().objects[&announced].damage_marked,
+        1,
+        "the remainder is dealt before the split's order is asked"
+    );
+    assert_eq!(
+        runner.state().objects[&middle].damage_marked,
+        0,
+        "the redirected 2 waits for its own order"
+    );
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the parked split must ask its order first, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(
+        player, P1,
+        "the middle hit's controller orders its replacements"
+    );
+    assert_eq!(candidates.len(), 2, "Torbran + Harm's Way: {candidates:?}");
+    let torbran_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == torbran)
+        .expect("Torbran is a candidate");
+    // CR 616.1: P1 chooses the opponent's Harm's Way before Torbran, so the whole 2 is
+    // redirected again instead of being grown to 4 first.
+    let harms_index = 1 - torbran_index;
+    events.extend(
+        runner
+            .act(GameAction::ChooseReplacement { index: harms_index })
+            .unwrap()
+            .events,
+    );
+    runner.advance_until_stack_empty();
+    rest(&runner);
+
+    // 1 to P0's announced Ox, nothing to P1's middle Ox (fully redirected), 2 to the second Ox
+    // P0 controls (Torbran does not grow damage dealt to P0's own permanent).
+    assert_eq!(runner.state().objects[&announced].damage_marked, 1);
+    assert_eq!(runner.state().objects[&middle].damage_marked, 0);
+    assert_eq!(runner.state().objects[&final_ox].damage_marked, 2);
+    hit(&events, doctor, announced, 1);
+    hit(&events, doctor, final_ox, 2);
+
+    // CR 702.15b + CR 120.4c: the source's one damage event causes one life gain of its total.
+    let gains: Vec<i32> = events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::LifeChanged {
+                player_id, amount, ..
+            } if *player_id == P0 && *amount > 0 => Some(*amount),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        gains,
+        vec![3],
+        "one event, one gain: the remainder's deferred 1 plus the redirected 2"
+    );
+    assert_eq!(runner.life(P0), 23);
+    // CR 119.9: that one gain event is one "whenever you gain life" trigger.
+    assert_eq!(
+        counters(&runner, pridemate, CounterType::Plus1Plus1),
+        1,
+        "Ajani's Pridemate must see exactly one life-gain event"
+    );
 }
