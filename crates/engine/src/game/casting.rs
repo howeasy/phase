@@ -24142,21 +24142,19 @@ fn can_cast_prepared_now_with_probe(
         ) {
             return false;
         }
-        // CR 118.3 + CR 601.2h: a required additional cost paid with permanents
-        // (Tinker's "sacrifice an artifact") and the return leg need distinct
-        // objects, because the prompts settle one leg before the other and each
-        // excludes what the other already selected. The cast is offered only
-        // while some assignment leaves every leg its own permanent.
+        // CR 118.3 + CR 601.2h: a beam me up cast whose required additional cost
+        // is paid with battlefield permanents is not offered: the two cost
+        // prompts exclude only what the other already selected, so a listed
+        // payment could strand; the spell stays castable by its other routes.
         if let Some(AdditionalCost::Required(cost)) = state
             .objects
             .get(&prepared.object_id)
             .and_then(|obj| obj.additional_cost.as_ref())
         {
-            if !casting_costs::beam_me_up_return_pays_beside_required_cost(
+            if casting_costs::beam_me_up_required_cost_has_object_legs(
                 state,
                 player,
                 prepared.object_id,
-                granted_by,
                 cost,
             ) {
                 return false;

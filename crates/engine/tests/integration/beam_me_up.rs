@@ -4400,90 +4400,60 @@ fn bounced_flashed_back_stomp_exiles_the_giant_without_permission() {
     assert!(!has_adventure_permission(&board.runner, board.card));
 }
 
-/// S1j: CR 118.3 + CR 601.2h: Tinker's "sacrifice an artifact" and beam me up's
-/// creature return are two costs, so one permanent can't pay both. With Memnite
-/// the only artifact and only returnable creature, the cast is not offered; with
-/// a second artifact it is, and the cast completes with the spare sacrificed and
-/// Memnite returned.
+/// S1j: CR 118.3 + CR 601.2h: Tinker's "sacrifice an artifact" is a required
+/// additional cost paid with a battlefield permanent, and beam me up's creature
+/// return is prompted as its own leg; each prompt excludes only what the other
+/// already selected. A listed payment can therefore strand the return (the
+/// sacrifice could name the only returnable creature), so the beam me up cast
+/// is not offered at all — with Memnite alone and beside a spare artifact too.
+/// Tinker stays castable by its other routes.
 #[test]
-fn beam_me_up_tinker_needs_a_distinct_permanent_for_its_sacrifice() {
-    fn stage(with_spare_artifact: bool) -> (GameRunner, ObjectId, ObjectId, Option<ObjectId>) {
+fn beam_me_up_is_not_offered_beside_a_required_object_paid_cost() {
+    fn stage(with_spare_artifact: bool) -> (GameRunner, ObjectId, ObjectId) {
         let mut sc = GameScenario::new();
         sc.at_phase(Phase::PreCombatMain);
         let db = shared_card_db().expect("the integration card database");
         sc.add_real_card(P0, "Scotty, Miracle Worker", Zone::Battlefield, db);
         let tinker = sc.add_real_card(P0, "Tinker", Zone::Graveyard, db);
         let memnite = sc.add_real_card(P0, "Memnite", Zone::Battlefield, db);
-        let ornithopter =
-            with_spare_artifact.then(|| sc.add_real_card(P0, "Ornithopter", Zone::Battlefield, db));
+        if with_spare_artifact {
+            sc.add_real_card(P0, "Ornithopter", Zone::Battlefield, db);
+        }
         sc.add_card_to_library_top(P0, "Library Card");
         sc.with_mana_pool(P0, mana(ManaType::Blue, 3));
         let mut runner = sc.build();
         runner.state_mut().layers_dirty.mark_full();
         evaluate_layers(runner.state_mut());
-        (runner, tinker, memnite, ornithopter)
+        (runner, tinker, memnite)
     }
 
-    let (runner, tinker, memnite, _) = stage(false);
-    assert!(
-        !offers_cast_of(&runner, tinker),
-        "Memnite is the only artifact and the only creature to return, so one \
-         permanent cannot pay both costs"
-    );
-    assert_settled(&runner);
-    assert_eq!(zone(&runner, tinker), Zone::Graveyard);
-    assert_eq!(zone(&runner, memnite), Zone::Battlefield);
-    assert_eq!(pool_total(&runner, P0), 3);
-
-    let (mut runner, tinker, memnite, ornithopter) = stage(true);
-    let ornithopter = ornithopter.expect("the spare artifact");
-    assert!(
-        offers_cast_of(&runner, tinker),
-        "a second artifact can pay the sacrifice while Memnite returns"
-    );
-    let card_id = runner.state().objects[&tinker].card_id;
-    runner
-        .act(GameAction::CastSpell {
-            object_id: tinker,
-            card_id,
-            targets: vec![],
-            payment_mode: CastPaymentMode::Auto,
-        })
-        .expect("cast Tinker with beam me up");
-    // CR 601.2h: whichever non-mana leg is prompted first, the other prompt
-    // excludes its selection, so the two legs take distinct permanents. The
-    // final assertions are the witness: the sacrificed artifact is in the
-    // graveyard and Memnite is in hand.
-    for _ in 0..16 {
-        match runner.state().waiting_for.clone() {
-            WaitingFor::PayCost {
-                kind: PayCostKind::Sacrifice,
-                choices,
-                ..
-            } => {
-                assert!(choices.contains(&ornithopter), "{choices:?}");
-                select(&mut runner, vec![ornithopter]);
-            }
-            WaitingFor::PayCost {
-                kind: PayCostKind::ReturnToHand,
-                choices,
-                ..
-            } => {
-                assert!(choices.contains(&memnite), "{choices:?}");
-                select(&mut runner, vec![memnite]);
-            }
-            WaitingFor::ManaPayment { .. } => {
-                runner
-                    .act(GameAction::PassPriority)
-                    .expect("commit the mana");
-            }
-            WaitingFor::Priority { .. } => break,
-            other => panic!("cast Tinker: unexpected prompt {other:?}"),
-        }
+    for with_spare_artifact in [false, true] {
+        let (runner, tinker, memnite) = stage(with_spare_artifact);
+        // Reach guards: the beam me up alternative cost exists, and Memnite is a
+        // legal return through Tinker's own granted instance.
+        assert_eq!(
+            effective_beam_me_up_cost(runner.state(), tinker),
+            Some(cost(2, &[ManaCostShard::Blue])),
+            "REACH: effective beam me up cost"
+        );
+        assert!(
+            can_be_beamed_up(
+                runner.state(),
+                memnite,
+                beam_me_up_granted_by(runner.state(), tinker),
+            ),
+            "REACH: Memnite is a legal beam me up return"
+        );
+        assert!(
+            !offers_cast_of(&runner, tinker),
+            "Tinker's required sacrifice is paid with battlefield permanents, so \
+             the beam me up cast is not offered (spare artifact: {with_spare_artifact})"
+        );
+        assert_settled(&runner);
+        assert_eq!(zone(&runner, tinker), Zone::Graveyard);
+        assert_eq!(zone(&runner, memnite), Zone::Battlefield);
+        assert_eq!(pool_total(&runner, P0), 3);
     }
-    assert_eq!(zone(&runner, tinker), Zone::Stack, "the cast completes");
-    assert_eq!(zone(&runner, ornithopter), Zone::Graveyard, "sacrificed");
-    assert_eq!(zone(&runner, memnite), Zone::Hand, "returned");
 }
 
 /// CR 603.10a + CR 715.4: casting Stomp from the graveyard moves the CARD out of

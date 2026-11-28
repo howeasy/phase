@@ -15192,47 +15192,23 @@ pub(super) fn can_pay_beam_me_up_additional_cost(
     !beam_me_up_returnable_creatures(state, player, object_id, granted_by).is_empty()
 }
 
-/// CR 118.3 + CR 601.2h: whether a beam me up cast's creature-return leg and
-/// the required additional cost `required` can be paid with distinct
-/// permanents. The spell's costs are prompted one at a time (each prompt
-/// excludes what the other leg already selected), so one permanent can't pay
-/// both: the cast is legal only while some assignment leaves the return leg and
-/// every object leg of the additional cost its own permanent (Tinker's
-/// "sacrifice an artifact" beside the returned creature).
-pub(super) fn beam_me_up_return_pays_beside_required_cost(
+/// CR 118.3 + CR 601.2h: a beam me up cast whose required additional cost is
+/// paid with battlefield permanents is not offered: the two cost prompts
+/// exclude only what the other already selected, so a listed payment could
+/// strand; the spell stays castable by its other routes.
+pub(super) fn beam_me_up_required_cost_has_object_legs(
     state: &GameState,
     player: PlayerId,
     object_id: ObjectId,
-    granted_by: Option<crate::types::identifiers::ObjectIncarnationRef>,
     required: &AbilityCost,
 ) -> bool {
-    let returnable = beam_me_up_returnable_creatures(state, player, object_id, granted_by);
-    if returnable.is_empty() {
-        return false;
-    }
-    let mut legs = vec![super::cost_payability::ReservableLeg {
-        reserved_use: super::casting::ReservedUse::Present,
-        count: 1,
-        candidates: returnable,
-    }];
-    legs.extend(super::cost_payability::reservable_battlefield_legs(
+    !super::cost_payability::reservable_battlefield_legs(
         state,
         player,
         object_id,
         std::slice::from_ref(required),
-    ));
-    let mut held = Vec::new();
-    let mut explored = 0;
-    // The objects alone decide this; the mana judgment is the caller's separate
-    // probe, so every complete assignment witnesses payability.
-    assign_reserved_legs(
-        &legs,
-        &|_| false,
-        &mut held,
-        &mut explored,
-        RESERVATION_PROBE_BUDGET,
-        &|_| true,
-    ) != Some(false)
+    )
+    .is_empty()
 }
 
 /// CR 601.2f: What the lock seam at the head of [`pay_and_push_with_lock`] needs
