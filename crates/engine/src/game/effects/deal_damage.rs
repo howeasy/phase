@@ -2365,6 +2365,10 @@ fn park_split_redirect_portions(
             &cleared_owner
         }
     };
+    // CR 608.2c: this batch has delivered nothing before its own pause, so no receipts are
+    // passed here. A continuation node's earlier deliveries are folded inside
+    // `park_damage_batch` from its own scope (the tail this park carries), and an
+    // already-stashed tail was folded by `stash_remaining_damage_chain` before this park.
     park_damage_batch(
         state,
         owner,
@@ -3253,6 +3257,20 @@ pub(crate) fn park_damage_batch(
         return Ok(DamageTail::Caller);
     }
     if let Some(sub) = ability.sub_ability.as_ref() {
+        // CR 608.2c + CR 616.1: a continuation node's receipts before this pause are the
+        // whole instruction scope's deliveries so far — including the portion it delivered
+        // before running a split batch that now parks. A `Stashed` park returns the driver
+        // on `Transferred` before its own continuation fold, so this park folds them into
+        // the tail it carries, exactly once.
+        let continuation_receipts;
+        let dealt_before_pause = if super::is_damage_continuation_node(ability)
+            && !matches!(ability.effect, Effect::ResumeDamageBatch { .. })
+        {
+            continuation_receipts = damage_deliveries_since(0);
+            &continuation_receipts[..]
+        } else {
+            dealt_before_pause
+        };
         let tail = stashed_tail(state, sub, ability, dealt_before_pause);
         state.park_ability_continuation(PendingContinuation::new(Box::new(tail), state));
     } else if matches!(ability.effect, Effect::ResumeDamageBatch { .. }) {
@@ -3262,6 +3280,9 @@ pub(crate) fn park_damage_batch(
             fold_snapshots_into_stack_awaiting_delivery(state, owner, dealt_before_pause);
         }
     }
+    // CR 608.2c: a continuation node with no `sub_ability` reaches this point only with its
+    // tail parked already (`SplitBatchTail::AlreadyStashed`); `stash_remaining_damage_chain`
+    // folded this scope's receipts into that rider, so folding them here would double-count.
     state.park_ability_continuation(pending);
     Ok(DamageTail::Stashed)
 }

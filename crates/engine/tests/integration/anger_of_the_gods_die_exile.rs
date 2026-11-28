@@ -2971,6 +2971,151 @@ fn draconic_intervention_split_redirect_asks_order_and_binds_rider() {
     }
 }
 
+/// CR 608.2c + CR 616.1: a continuation node's deliveries before its split batch parks are the
+/// instruction's receipts, not the batch's. Draconic Intervention's first recipient (P1's
+/// creature) stops on Torbran vs Healing Salve BEFORE delivery, so the remaining P0 creature
+/// resumes as its own continuation node. Harm's Way is that creature's only replacement: its 2
+/// redirected damage stops on the Dragon's Torbran vs Salve order, while the 1 remainder is
+/// delivered first. The parked split batch must not drop the continuation node's receipt: the
+/// "creature dealt damage this way" rider binds the remainder creature as well as the redirect
+/// recipient, so Doom Blade exiles both.
+#[test]
+fn second_pause_split_keeps_damaged_creature_in_exile_rider() {
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    // Battlefield order is recipient order: the P1 creature pauses first, so the P0
+    // remainder created below resumes as a continuation node of the same DamageAll.
+    let first = scenario.add_creature(P1, "First Recipient", 0, 7).id();
+    let remainder = scenario.add_creature(P0, "Remainder", 0, 5).id();
+    let torbran = scenario.add_real_card(P0, "Torbran, Thane of Red Fell", Zone::Battlefield, db);
+    let dragon = scenario.add_real_card(P1, "Shivan Dragon", Zone::Battlefield, db);
+    let salve_first = scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db);
+    let salve_dragon = scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db);
+    let harms = scenario.add_real_card(P0, "Harm's Way", Zone::Hand, db);
+    let draconic = scenario.add_real_card(P0, "Draconic Intervention", Zone::Hand, db);
+    let murder = scenario.add_real_card(P0, "Murder", Zone::Graveyard, db);
+    let doom_a = scenario.add_real_card(P0, "Doom Blade", Zone::Hand, db);
+    let doom_b = scenario.add_real_card(P0, "Doom Blade", Zone::Hand, db);
+    scenario.with_mana_pool(P1, pool(&[ManaType::White, ManaType::White]));
+    let mut runner = scenario.build();
+
+    // Both future order stops carry a resolved shield.
+    runner.act(GameAction::PassPriority).unwrap();
+    runner
+        .cast(salve_first)
+        .target_object(first)
+        .modes(&[1])
+        .resolve();
+    rest(&runner);
+    runner.act(GameAction::PassPriority).unwrap();
+    runner
+        .cast(salve_dragon)
+        .target_object(dragon)
+        .modes(&[1])
+        .resolve();
+    rest(&runner);
+
+    add_mana(
+        &mut runner,
+        &[
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Red,
+            ManaType::Red,
+        ],
+    );
+    let mut commit = runner.cast(draconic).pay_cost_with(&[murder]).commit();
+    add_mana_to_state(commit.state_mut(), &[ManaType::White]);
+    let response = commit.cast(harms).target_object(dragon).resolve();
+    assert!(
+        matches!(response.final_waiting_for(),
+            WaitingFor::DamageSourceChoice { player, options, .. }
+                if *player == P0 && options.contains(&draconic)),
+        "Harm's Way must name Draconic Intervention, got {:?}",
+        response.final_waiting_for()
+    );
+    commit
+        .act(GameAction::ChooseDamageSource { source: draconic })
+        .unwrap();
+
+    let torbran_index = |runner: &GameRunner| match &runner.state().waiting_for {
+        WaitingFor::ReplacementChoice {
+            player, candidates, ..
+        } => {
+            assert_eq!(
+                *player, P1,
+                "the damaged permanent's controller orders its replacements"
+            );
+            assert_eq!(candidates.len(), 2, "Torbran + Salve: {candidates:?}");
+            candidates
+                .iter()
+                .position(|entry| entry.source_id == torbran)
+                .expect("Torbran is a candidate")
+        }
+        other => panic!("expected a replacement order, got {other:?}"),
+    };
+
+    // Prompt 1: the first recipient orders Torbran against its shield before any delivery.
+    commit.resolve();
+    let index = torbran_index(&runner);
+    runner.act(GameAction::ChooseReplacement { index }).unwrap();
+
+    // The first recipient's delivery completed, and the continuation node already delivered
+    // the remainder's 1 before its redirect split stopped: the Dragon is still undamaged, so
+    // prompt 2 is the parked split's own order, not a first-recipient pause.
+    assert_eq!(
+        runner.state().objects[&first].damage_marked,
+        2,
+        "Torbran-first: 5 damage, the shield prevents 3"
+    );
+    assert_eq!(
+        runner.state().objects[&remainder].damage_marked,
+        1,
+        "reach-guard: the remainder creature keeps the 1 its redirect left"
+    );
+    assert_eq!(
+        runner.state().objects[&dragon].damage_marked,
+        0,
+        "the redirected 2 waits for its own order"
+    );
+
+    // Prompt 2: the redirected 2 stops on the Dragon's own Torbran vs Salve order. A dropped
+    // continuation receipt never loses this prompt; it only drops the remainder creature from
+    // the rider below.
+    let index = torbran_index(&runner);
+    runner.act(GameAction::ChooseReplacement { index }).unwrap();
+    rest(&runner);
+
+    assert_eq!(
+        runner.state().objects[&first].damage_marked,
+        2,
+        "Torbran-first: 5 damage, the shield prevents 3"
+    );
+    assert_eq!(
+        runner.state().objects[&remainder].damage_marked,
+        1,
+        "reach-guard: the remainder creature keeps the 1 its redirect left"
+    );
+    assert_eq!(
+        runner.state().objects[&dragon].damage_marked,
+        1,
+        "reach-guard: the redirected 2 became 4, the shield prevented 3"
+    );
+
+    add_mana(
+        &mut runner,
+        &[
+            ManaType::Colorless,
+            ManaType::Black,
+            ManaType::Colorless,
+            ManaType::Black,
+        ],
+    );
+    destroy(&mut runner, doom_a, remainder, Zone::Exile);
+    destroy(&mut runner, doom_b, dragon, Zone::Exile);
+}
+
 /// CR 614.9 + CR 616.1 + CR 608.2c: the answer path's split. Pillar's 2 damage to O is a plain
 /// prevention/order choice (Furnace of Rath vs Harm's Way) with no awaiting batch; answering
 /// Harm's Way sends the 2 to B and parks the split where B still orders Furnace vs Salve. A
