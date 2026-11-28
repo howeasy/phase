@@ -3742,3 +3742,142 @@ fn war_doctor_split_redirect_rider_round_trips_and_exiles_both_recipients() {
 fn war_doctor_split_redirect_rider_without_restore_exiles_both_recipients() {
     war_doctor_split_redirect_rider_exiles_both_recipients(false);
 }
+
+/// CR 614.9 + CR 702.15b: an unpaused redirect settles lifelink once per leg. Harm's Way sends
+/// the next 2 of one 3-damage instruction from a lifelink source to P1's Ox; with no Torbran,
+/// no prevention shield and no life-gain replacement, the redirect is the hit's only
+/// replacement and applies without an order prompt. The redirect applier's
+/// `ReplacementResult::Execute` arm in `replacement.rs` delivers the redirected 2 inline
+/// through `apply_damage_after_replacement` with `DamageContext::from_source` (its own
+/// lifelink) and returns the remaining 1 as `ApplyResult::Modified`, which the delivery loop
+/// then deals. Each delivered leg is its own lifelink event: P0 gains 2 then 1, two
+/// `LifeChanged` events summing to the source's power 3.
+///
+/// Behaviour inherited unchanged from base 149eda4545; this pins that base behaviour on the
+/// path with no replacement ordering and no life-gain pause, so a later change that coalesces
+/// the legs into a single gain fails here.
+#[test]
+fn unpaused_redirect_settles_lifelink_per_leg_as_the_base_redirect_arm_does() {
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    // Goblin Guide (2/2) + Shadowspear: power 3 with lifelink.
+    let source = scenario.add_real_card(P0, "Goblin Guide", Zone::Battlefield, db);
+    let equipment = scenario.add_real_card(P0, "Shadowspear", Zone::Battlefield, db);
+    let target = scenario.add_creature(P0, "Announced Ox", 0, 4).id();
+    let redirected = scenario.add_creature(P1, "Redirected Ox", 0, 5).id();
+    let harms = scenario.add_real_card(P0, "Harm's Way", Zone::Hand, db);
+    let fire = scenario.add_real_card(P0, "Soul's Fire", Zone::Hand, db);
+    let mut runner = scenario.build();
+    rehydrate_game_from_card_db(runner.state_mut(), db);
+
+    // Shadowspear's fixture order is index 0 = {1} hexproof/indestructible, index 1 = Equip {2};
+    // `activated_ability_index` would pick 0, so name the index explicitly.
+    add_mana(&mut runner, &[ManaType::Colorless, ManaType::Colorless]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: equipment,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Shadowspear's Equip {2} begins");
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::TargetSelection { .. }
+        ),
+        "Equip must ask for its target, got {:?}",
+        runner.state().waiting_for
+    );
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(source)],
+        })
+        .expect("the Guide is a legal equip target");
+    runner.advance_until_stack_empty();
+    assert_eq!(
+        runner.state().objects[&source].power,
+        Some(3),
+        "Shadowspear's +1/+1 on the Guide"
+    );
+    assert!(
+        runner.state().objects[&source].has_keyword(&Keyword::Lifelink),
+        "Shadowspear grants the Guide lifelink"
+    );
+    add_mana(
+        &mut runner,
+        &[
+            ManaType::Red,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::White,
+        ],
+    );
+
+    // P0: the 3/3 source deals 3 to P0's own Ox; Harm's Way, cast in response, redirects the
+    // next 2 of that damage to P1's Ox.
+    let mut commit = runner.cast(fire).target_objects(&[source, target]).commit();
+    let response = commit.cast(harms).target_object(redirected).resolve();
+    assert!(
+        matches!(
+            response.final_waiting_for(),
+            WaitingFor::DamageSourceChoice { player, options, .. }
+                if *player == P0 && options.contains(&source)
+        ),
+        "Harm's Way must name the creature that deals the damage, got {:?}",
+        response.final_waiting_for()
+    );
+    commit
+        .act(GameAction::ChooseDamageSource { source })
+        .unwrap();
+
+    // The redirect is the hit's only replacement and neither leg's lifelink has anything to
+    // pause on, so the whole instruction settles without surfacing a prompt.
+    let outcome = commit.resolve();
+    assert!(
+        matches!(outcome.final_waiting_for(), WaitingFor::Priority { .. }),
+        "an unpaused redirect must settle without a prompt, got {:?}",
+        outcome.final_waiting_for()
+    );
+    rest(&runner);
+
+    // 2 redirected to P1's Ox, 1 dealt to P0's Ox.
+    assert_eq!(runner.state().objects[&redirected].damage_marked, 2);
+    assert_eq!(runner.state().objects[&target].damage_marked, 1);
+    hit(outcome.events(), source, redirected, 2);
+    hit(outcome.events(), source, target, 1);
+
+    // The Execute arm delivers the redirected leg inline (its own lifelink) and returns the
+    // remainder as Modified, so each leg is its own life-gain event.
+    let gains: Vec<i32> = outcome
+        .events()
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::LifeChanged {
+                player_id, amount, ..
+            } if *player_id == P0 && *amount > 0 => Some(*amount),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        gains.len(),
+        2,
+        "one life-gain event per lifelink leg, got {gains:?}"
+    );
+    let mut sorted = gains.clone();
+    sorted.sort_unstable();
+    assert_eq!(
+        sorted,
+        vec![1, 2],
+        "the redirected leg gains 2, the remainder gains 1"
+    );
+    let power = runner.state().objects[&source]
+        .power
+        .expect("the Guide has a power");
+    assert_eq!(
+        gains.iter().sum::<i32>(),
+        power,
+        "the two legs' gains sum to the source's power"
+    );
+    assert_eq!(runner.life(P0), 23, "20 + the two lifelink gains");
+}
