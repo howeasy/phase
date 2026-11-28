@@ -3745,21 +3745,19 @@ fn war_doctor_split_redirect_rider_without_restore_exiles_both_recipients() {
     war_doctor_split_redirect_rider_exiles_both_recipients(false);
 }
 
-/// CR 614.9 + CR 702.15b: an unpaused redirect settles lifelink once per leg. Harm's Way sends
-/// the next 2 of one 3-damage instruction from a lifelink source to P1's Ox; with no Torbran,
-/// no prevention shield and no life-gain replacement, the redirect is the hit's only
-/// replacement and applies without an order prompt. The redirect applier's
-/// `ReplacementResult::Execute` arm in `replacement.rs` delivers the redirected 2 inline
-/// through `apply_damage_after_replacement` with `DamageContext::from_source` (its own
-/// lifelink) and returns the remaining 1 as `ApplyResult::Modified`, which the delivery loop
-/// then deals. Each delivered leg is its own lifelink event: P0 gains 2 then 1, two
-/// `LifeChanged` events summing to the source's power 3.
+/// CR 614.9 + CR 702.15b: an unpaused redirect delivers both legs of one damage instruction.
+/// Harm's Way sends the next 2 of one 3-damage instruction from a lifelink source to P1's Ox;
+/// with no Torbran, no prevention shield and no life-gain replacement, the redirect is the
+/// hit's only replacement and applies without an order prompt. The redirect applier's
+/// `ReplacementResult::Execute` arm in `replacement.rs` is unchanged from base 149eda4545: it
+/// delivers the redirected 2 inline, and the delivery loop then deals the remaining 1.
 ///
-/// Behaviour inherited unchanged from base 149eda4545; this pins that base behaviour on the
-/// path with no replacement ordering and no life-gain pause, so a later change that coalesces
-/// the legs into a single gain fails here.
+/// This test does not pin how many life-gain events those legs settle in — a later change may
+/// coalesce them into the source's one gain (CR 702.15b + CR 120.4c) without touching the
+/// redirect applier. It pins only that both legs are dealt and the controller gains the
+/// source's power in total.
 #[test]
-fn unpaused_redirect_settles_lifelink_per_leg_as_the_base_redirect_arm_does() {
+fn unpaused_redirect_delivers_both_legs_and_gains_the_sources_lifelink() {
     let db = shared_card_db().expect("integration card fixture must load");
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
@@ -3849,9 +3847,10 @@ fn unpaused_redirect_settles_lifelink_per_leg_as_the_base_redirect_arm_does() {
     hit(outcome.events(), source, redirected, 2);
     hit(outcome.events(), source, target, 1);
 
-    // The Execute arm delivers the redirected leg inline (its own lifelink) and returns the
-    // remainder as Modified, so each leg is its own life-gain event.
-    let gains: Vec<i32> = outcome
+    // The Execute arm delivers the redirected leg inline and the remainder follows; how many
+    // gain events the legs settle in is deliberately not pinned here. The controller must gain
+    // the source's power in total.
+    let total_gain: i32 = outcome
         .events()
         .iter()
         .filter_map(|event| match event {
@@ -3860,28 +3859,15 @@ fn unpaused_redirect_settles_lifelink_per_leg_as_the_base_redirect_arm_does() {
             } if *player_id == P0 && *amount > 0 => Some(*amount),
             _ => None,
         })
-        .collect();
-    assert_eq!(
-        gains.len(),
-        2,
-        "one life-gain event per lifelink leg, got {gains:?}"
-    );
-    let mut sorted = gains.clone();
-    sorted.sort_unstable();
-    assert_eq!(
-        sorted,
-        vec![1, 2],
-        "the redirected leg gains 2, the remainder gains 1"
-    );
+        .sum();
     let power = runner.state().objects[&source]
         .power
         .expect("the Guide has a power");
     assert_eq!(
-        gains.iter().sum::<i32>(),
-        power,
-        "the two legs' gains sum to the source's power"
+        total_gain, power,
+        "the source's controller gains its power in total, in one event or more"
     );
-    assert_eq!(runner.life(P0), 23, "20 + the two lifelink gains");
+    assert_eq!(runner.life(P0), 23, "20 + the source's lifelink");
 }
 
 /// F3: a split-off redirect's resumed read is the source incarnation the redirect observed.
@@ -4114,4 +4100,240 @@ fn war_doctor_split_redirect_departed_incarnation_round_trips() {
 #[test]
 fn war_doctor_split_redirect_departed_incarnation_without_restore() {
     war_doctor_split_redirect_departed_lifelink(false);
+}
+
+/// CR 702.80a + CR 702.90c + CR 702.15b + CR 120.4c: the wither/infect remainder of a split
+/// damage event settles its lifelink through the same authority as every other leg, so the
+/// split's own damage order is asked before any life-gain prompt and the event gains once.
+///
+/// The War Doctor (three time counters, so its attack trigger deals 3) is equipped with
+/// Shadowspear (lifelink) and Grafted Exoskeleton ("Equipped creature gets +2/+2 and has
+/// infect"), so the trigger's damage to creatures is dealt as -1/-1 counters. It targets P0's
+/// own Ox; Harm's Way splits the next 2 onto P1's Ox, which has a resolved Healing Salve and
+/// still orders Torbran against it. The remainder 1 settles FIRST through the infect branch
+/// (its -1/-1 counter is placed before the split's order prompt). If that branch gained its own
+/// lifelink, P0's two Boon Reflections would ask here and the redirected 2 would gain a second
+/// time. Instead the remainder's share rides the split: P1 orders Torbran against the Salve
+/// first; then the split's 1 dealt (2 + Torbran's 2, minus Salve's 3) plus the remainder's 1 are
+/// ONE 2-life gain, doubled twice to 8, seen once by Ajani's Pridemate.
+#[test]
+fn infect_remainder_defers_its_lifelink_to_the_redirect_split() {
+    use engine::game::combat::AttackTarget;
+
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let doctor = scenario.add_real_card(P0, "The War Doctor", Zone::Battlefield, db);
+    scenario.with_counter(doctor, CounterType::Time, 3);
+    let shadowspear = scenario.add_real_card(P0, "Shadowspear", Zone::Battlefield, db);
+    let exoskeleton = scenario.add_real_card(P0, "Grafted Exoskeleton", Zone::Battlefield, db);
+    let announced = scenario.add_creature(P0, "Announced Ox", 0, 4).id();
+    let redirected = scenario.add_creature(P1, "Redirected Ox", 0, 5).id();
+    let torbran = scenario.add_real_card(P0, "Torbran, Thane of Red Fell", Zone::Battlefield, db);
+    // Two copies of one life-gain doubler: the combined 2-life gain needs P0's order (CR 616.1).
+    let boon_a = scenario.add_real_card(P0, "Boon Reflection", Zone::Battlefield, db);
+    let boon_b = scenario.add_real_card(P0, "Boon Reflection", Zone::Battlefield, db);
+    // CR 119.9: one life-gain event puts exactly one +1/+1 counter on this observer.
+    let pridemate = scenario.add_real_card(P0, "Ajani's Pridemate", Zone::Battlefield, db);
+    let salve = scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db);
+    let harms = scenario.add_real_card(P0, "Harm's Way", Zone::Hand, db);
+    scenario.with_mana_pool(P1, pool(&[ManaType::White]));
+    let mut runner = scenario.build();
+    rehydrate_game_from_card_db(runner.state_mut(), db);
+
+    // Shadowspear's fixture order is index 0 = {1} hexproof/indestructible, index 1 = Equip {2};
+    // Grafted Exoskeleton's only activated ability is its Equip {2}.
+    add_mana(&mut runner, &[ManaType::Colorless, ManaType::Colorless]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: shadowspear,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Shadowspear's Equip {2} begins");
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(doctor)],
+        })
+        .expect("The War Doctor is a legal equip target");
+    runner.advance_until_stack_empty();
+
+    add_mana(&mut runner, &[ManaType::Colorless, ManaType::Colorless]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: exoskeleton,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Grafted Exoskeleton's Equip {2} begins");
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(doctor)],
+        })
+        .expect("The War Doctor is a legal equip target");
+    runner.advance_until_stack_empty();
+    assert_eq!(
+        runner.state().objects[&doctor].power,
+        Some(6),
+        "Shadowspear's +1/+1 and Grafted Exoskeleton's +2/+2 on the Doctor"
+    );
+    assert!(
+        runner.state().objects[&doctor].has_keyword(&Keyword::Lifelink),
+        "Shadowspear grants the Doctor lifelink"
+    );
+    assert!(
+        runner.state().objects[&doctor].has_keyword(&Keyword::Infect),
+        "Grafted Exoskeleton grants the Doctor infect"
+    );
+
+    // P1 shields the future redirect recipient before combat.
+    runner.act(GameAction::PassPriority).unwrap();
+    runner
+        .cast(salve)
+        .target_object(redirected)
+        .modes(&[1])
+        .resolve();
+    rest(&runner);
+
+    runner.advance_to_phase(Phase::BeginCombat);
+    runner
+        .declare_attackers(&[(doctor, AttackTarget::Player(P1))])
+        .unwrap();
+    choose_damage_trigger_target(&mut runner, doctor, announced);
+
+    // Harm's Way names the Doctor and redirects the next 2 of its 3 damage.
+    add_mana(&mut runner, &[ManaType::White]);
+    let response = runner.cast(harms).target_object(redirected).resolve();
+    assert!(
+        matches!(
+            response.final_waiting_for(),
+            WaitingFor::DamageSourceChoice { player, options, .. }
+                if *player == P0 && options.contains(&doctor)
+        ),
+        "Harm's Way must name The War Doctor, got {:?}",
+        response.final_waiting_for()
+    );
+    runner
+        .act(GameAction::ChooseDamageSource { source: doctor })
+        .unwrap();
+    let mut events = settle_stack(&mut runner);
+
+    // The remainder 1 settled first through the infect branch (its -1/-1 counter is already
+    // placed), but its lifelink share rode the split, so the split's own damage order stands
+    // now — not P0's life-gain order.
+    assert_eq!(
+        counters(&runner, announced, CounterType::Minus1Minus1),
+        1,
+        "the infect remainder put its -1/-1 counter"
+    );
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the infect remainder must not settle lifelink before the split's damage order, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(
+        player, P1,
+        "the redirect target's controller orders its damage replacements"
+    );
+    assert!(
+        candidates.iter().any(|entry| entry.source_id == torbran),
+        "Torbran is a candidate: {candidates:?}"
+    );
+    assert!(
+        candidates
+            .iter()
+            .all(|entry| entry.source_id != boon_a && entry.source_id != boon_b),
+        "no Boon Reflection may compete for a damage order: {candidates:?}"
+    );
+
+    // Torbran first: 2 + 2 = 4, then "prevent the next 3" leaves 1 dealt to P1's Ox.
+    let torbran_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == torbran)
+        .expect("Torbran is a candidate");
+    events.extend(
+        runner
+            .act(GameAction::ChooseReplacement {
+                index: torbran_index,
+            })
+            .unwrap()
+            .events,
+    );
+    assert_eq!(
+        counters(&runner, redirected, CounterType::Minus1Minus1),
+        1,
+        "Torbran-first: 4 damage, 3 prevented, 1 dealt as a -1/-1 counter"
+    );
+
+    // The event's single gain — the remainder's 1 plus the split's 1 — asks P0's two Boons once.
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the combined 2-life gain must pause on P0's replacements, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(
+        player, P0,
+        "the gaining player orders the life-gain replacements"
+    );
+    assert_eq!(
+        candidates.len(),
+        2,
+        "one gain prompt, two Boon Reflections: {candidates:?}"
+    );
+    assert!(candidates.iter().any(|entry| entry.source_id == boon_a));
+    assert!(candidates.iter().any(|entry| entry.source_id == boon_b));
+    let boon_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == boon_a)
+        .expect("the first Boon Reflection is a candidate");
+    events.extend(
+        runner
+            .act(GameAction::ChooseReplacement { index: boon_index })
+            .unwrap()
+            .events,
+    );
+    runner.advance_until_stack_empty();
+    rest(&runner);
+
+    // One 2-life gain, doubled twice: 2 -> 4 -> 8, so P0 gains 8.
+    assert_eq!(runner.life(P0), 28);
+    let gains: Vec<i32> = events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::LifeChanged {
+                player_id, amount, ..
+            } if *player_id == P0 && *amount > 0 => Some(*amount),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        gains,
+        vec![8],
+        "one source's one damage event causes one life-gain event"
+    );
+    // CR 119.9: that one gain event is one "whenever you gain life" trigger.
+    assert_eq!(
+        counters(&runner, pridemate, CounterType::Plus1Plus1),
+        1,
+        "Ajani's Pridemate must see exactly one life-gain event"
+    );
+    assert_eq!(counters(&runner, announced, CounterType::Minus1Minus1), 1);
+    assert_eq!(counters(&runner, redirected, CounterType::Minus1Minus1), 1);
+    assert_eq!(
+        runner.state().objects[&announced].damage_marked,
+        0,
+        "infect deals to the creature as counters, not marked damage"
+    );
+    assert_eq!(runner.state().objects[&redirected].damage_marked, 0);
+    assert_eq!(prevented(&events, redirected), 3);
+    hit(&events, doctor, announced, 1);
+    hit(&events, doctor, redirected, 1);
 }

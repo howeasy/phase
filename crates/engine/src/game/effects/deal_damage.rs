@@ -942,22 +942,27 @@ pub(crate) fn apply_damage_after_replacement(
                         primary_amount,
                         redirected,
                     } => {
-                        if !redirected {
-                            let lifelink_amount = primary_amount + ctx.lifelink_bonus;
-                            if gain_lifelink_for_damage_leg(
+                        // CR 702.15b + CR 120.4c: this leg settles through the same
+                        // authority as every other leg's tail, so a split of the same
+                        // source that is still pending takes this leg's share instead
+                        // of this leg gaining before the split's own damage order.
+                        if !redirected
+                            && settle_leg_lifelink(
                                 state,
+                                ctx.source_id,
                                 ctx.has_lifelink,
-                                lifelink_amount,
+                                ctx.lifelink_bonus,
                                 ctx.controller,
+                                primary_amount + ctx.lifelink_bonus,
                                 events,
-                            ) {
-                                // CR 616.1: two or more co-applicable life-gain
-                                // replacements — the gaining player must choose
-                                // which applies first. All damage has already
-                                // been dealt; only this final lifelink gain is
-                                // deferred.
-                                return DamageResult::NeedsChoice;
-                            }
+                            ) == LifelinkSettlement::PausedForReplacement
+                        {
+                            // CR 616.1: two or more co-applicable life-gain
+                            // replacements — the gaining player must choose
+                            // which applies first. All damage has already
+                            // been dealt; only this final lifelink gain is
+                            // deferred.
+                            return DamageResult::NeedsChoice;
                         }
                         return DamageResult::Applied(actual_amount);
                     }
@@ -1179,21 +1184,20 @@ pub(crate) fn apply_damage_after_replacement(
     // deferred lethal bonus. Without the rider `lifelink_bonus == 0`, the ordinary
     // gain.
     if !redirected {
-        let lifelink_amount = primary_amount + ctx.lifelink_bonus;
         // CR 702.15b + CR 120.4c: one source causes one life-gain event for one damage event.
-        // When a capped redirect split a portion of this event into the open batch, the split's
-        // delivery settles the event's whole lifelink; hand this leg's share to it instead of
-        // gaining here (the gain is then ordered after every portion's damage replacement).
-        if defer_lifelink_to_split_portion(state, ctx, lifelink_amount) {
-            return DamageResult::Applied(actual_amount);
-        }
-        if gain_lifelink_for_damage_leg(
+        // The single settlement authority hands this leg's share to a pending split portion of
+        // the same source instead of gaining here (the gain is then ordered after every
+        // portion's damage replacement), and otherwise gains it.
+        if settle_leg_lifelink(
             state,
+            ctx.source_id,
             ctx.has_lifelink,
-            lifelink_amount,
+            ctx.lifelink_bonus,
             ctx.controller,
+            primary_amount + ctx.lifelink_bonus,
             events,
-        ) {
+        ) == LifelinkSettlement::PausedForReplacement
+        {
             // CR 616.1: two or more co-applicable life-gain replacements — the gaining
             // player must choose which applies first. All damage has
             // already been dealt; only this final lifelink gain is deferred.
@@ -1686,11 +1690,58 @@ pub(crate) fn recover_legacy_dealt_damage_kinds(
     Ok(changed)
 }
 
-/// CR 702.15b + CR 120.4c: a damage event whose capped redirect split a portion off settles its
-/// lifelink once, with the split portion that is dealt last, instead of once per leg. Adds this
-/// leg's dealt amount to that portion's deferred bonus and reports `true`; `false` when the
-/// ordinary synchronous per-leg gain must run instead — no split of this source is pending, this
-/// leg is itself a deferred redirect leg (`lifelink_bonus != 0`), or there is no life to gain.
+/// What settling one damage leg's lifelink did (see [`settle_leg_lifelink`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LifelinkSettlement {
+    /// The source has no lifelink, or the leg dealt nothing: no life is owed.
+    Nothing,
+    /// The share was added to the pending split portion of this source that is dealt last;
+    /// that portion gains the event's whole lifelink when it runs (CR 702.15b + CR 120.4c).
+    DeferredToSplit,
+    /// The controller gained the life synchronously.
+    Gained,
+    /// The gain parked on co-applicable life-gain replacements: the prompt is already in
+    /// `waiting_for` and the LifeGain arm resumes it.
+    PausedForReplacement,
+}
+
+/// CR 702.15b + CR 120.3f + CR 120.4c: the single authority that settles one damage leg's
+/// lifelink. Every leg of one damage event settles through here, whether its tail runs
+/// synchronously (a creature, planeswalker, battle or player recipient) or on a post-pause
+/// resume (`PendingDamagePostLoss` / `PendingDamagePostCounter`), so no leg can gain its share
+/// before a split portion of the same source settles the event's whole lifelink.
+///
+/// A damage event whose capped redirect split a portion off settles its lifelink once, with the
+/// split portion that is dealt last, instead of once per leg. This leg's share is handed to that
+/// portion unless the leg is itself the deferred redirect leg (`lifelink_bonus != 0`), which
+/// gains the combined total. Otherwise the leg gains `amount` through the replacement pipeline.
+/// The post-pause drains run inside the stash's delivery scope (`resume_damage_delivery`), so the
+/// carrier lookup sees the owner the pause captured.
+fn settle_leg_lifelink(
+    state: &mut GameState,
+    source_id: ObjectId,
+    has_lifelink: bool,
+    lifelink_bonus: u32,
+    controller: PlayerId,
+    amount: u32,
+    events: &mut Vec<GameEvent>,
+) -> LifelinkSettlement {
+    if !has_lifelink || amount == 0 {
+        return LifelinkSettlement::Nothing;
+    }
+    if lifelink_bonus == 0 && defer_lifelink_to_split_portion(state, source_id, amount) {
+        return LifelinkSettlement::DeferredToSplit;
+    }
+    if super::life::apply_life_gain(state, controller, amount, events).is_err() {
+        LifelinkSettlement::PausedForReplacement
+    } else {
+        LifelinkSettlement::Gained
+    }
+}
+
+/// CR 702.15b + CR 120.4c: hand this leg's `amount` to the pending split portion of `source_id`
+/// that is dealt last, and report `true`; `false` when no split of this source is pending and the
+/// caller must gain instead. Only [`settle_leg_lifelink`] calls this.
 ///
 /// The split is in one of two places. A delivery that pauses before the batch takes its split
 /// portions leaves it in the open ledger (`redirect_damage_event` pushes it there). An answered
@@ -1700,18 +1751,15 @@ pub(crate) fn recover_legacy_dealt_damage_kinds(
 /// bonus up when the carrier runs (`split_portion`).
 fn defer_lifelink_to_split_portion(
     state: &mut GameState,
-    ctx: &DamageContext,
+    source_id: ObjectId,
     amount: u32,
 ) -> bool {
-    if !ctx.has_lifelink || amount == 0 || ctx.lifelink_bonus != 0 {
-        return false;
-    }
     if let Some(portion) = state.damage_batch_ledger.as_mut().and_then(|ledger| {
         ledger
             .split_portions
             .iter_mut()
             .rev()
-            .find(|portion| portion.source == ctx.source_id)
+            .find(|portion| portion.source == source_id)
     }) {
         // The last pending split of this source is the last one dealt, so it carries the event's
         // whole deferred share and gains it combined with its own dealt amount.
@@ -1730,29 +1778,13 @@ fn defer_lifelink_to_split_portion(
                 .split
                 .iter_mut()
                 .rev()
-                .find(|portion| portion.source == ctx.source_id)
+                .find(|portion| portion.source == source_id)
         })
     else {
         return false;
     };
     portion.lifelink_bonus += amount;
     true
-}
-
-/// CR 702.15b / CR 120.3f: gain the lifelink life for one damage leg. Returns
-/// whether the gain parked on co-applicable life-gain replacements (the prompt
-/// is already in `waiting_for`; the LifeGain arm resumes it). Shared by the
-/// synchronous path and the post-loss resume drain.
-fn gain_lifelink_for_damage_leg(
-    state: &mut GameState,
-    has_lifelink: bool,
-    lifelink_amount: u32,
-    controller: PlayerId,
-    events: &mut Vec<GameEvent>,
-) -> bool {
-    has_lifelink
-        && lifelink_amount > 0
-        && super::life::apply_life_gain(state, controller, lifelink_amount, events).is_err()
 }
 
 /// Outcome of [`settle_parked_player_damage_results`] (and
@@ -1834,13 +1866,19 @@ pub(crate) fn settle_parked_player_damage_results(
     if record_owed {
         emit_parked_player_damage(state, &stashed, events);
     }
-    if gain_lifelink_for_damage_leg(
+    // CR 702.15b + CR 120.4c: the same settlement authority the synchronous tail uses, so a
+    // split of this source that is still pending settles the damage event's whole lifelink
+    // instead of this resumed leg gaining a second time.
+    if settle_leg_lifelink(
         state,
+        stashed.source_id,
         stashed.has_lifelink,
-        stashed.actual_amount + stashed.lifelink_bonus,
+        stashed.lifelink_bonus,
         stashed.controller,
+        stashed.actual_amount + stashed.lifelink_bonus,
         events,
-    ) {
+    ) == LifelinkSettlement::PausedForReplacement
+    {
         // CR 616.1: the gaining player must choose which replacement applies
         // first. Nothing was applied for this gain. `state.pending_replacement`
         // is left populated ON PURPOSE — it is the resume's authority, and
@@ -2066,13 +2104,19 @@ pub(crate) fn drain_pending_damage_post_counter(
             if redirected {
                 return DamagePostCounterDrainOutcome::Settled;
             }
-            if gain_lifelink_for_damage_leg(
+            // CR 702.15b + CR 120.4c: the same settlement authority the inline success path
+            // uses, so a split of this source that is still pending settles the damage event's
+            // whole lifelink instead of this resumed leg gaining a second time.
+            if settle_leg_lifelink(
                 state,
+                ctx.source_id,
                 ctx.has_lifelink,
-                primary_amount + ctx.lifelink_bonus,
+                ctx.lifelink_bonus,
                 ctx.controller,
+                primary_amount + ctx.lifelink_bonus,
                 events,
-            ) {
+            ) == LifelinkSettlement::PausedForReplacement
+            {
                 // CR 616.1: the gaining player must choose which replacement
                 // applies first. Nothing was applied for this leg.
                 // `state.pending_replacement` is left populated ON PURPOSE —
