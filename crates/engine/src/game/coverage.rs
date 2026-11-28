@@ -8749,9 +8749,9 @@ fn fan_out_control_boundary_is_unobservable(def: &AbilityDefinition) -> bool {
 /// (`effects::player_scope_applies_before_later_decisions`). CR 101.4: the players act simultaneously,
 /// and the printed rulings (Sail into the West, 2023-06-16) have a later player decide without seeing
 /// the effects of an earlier one; the per-seat driver applies each seat's cards before the next seat
-/// chooses, so the vote is unsupported and fails closed. Per-player bodies that need no decision
-/// (each player mills, loses life) and the ones with a collecting coordinator (sacrifice, bounce,
-/// chosen discard, simultaneous search) are not affected.
+/// chooses, so coverage reports the vote as unsupported; runtime keeps the legacy tally dispatch.
+/// Per-player bodies that need no decision (each player mills, loses life) and the ones with a
+/// collecting coordinator (sacrifice, bounce, chosen discard, simultaneous search) are not affected.
 pub const VOTE_BODY_SEAT_ORDER_GAP: &str = "Effect:vote_body_seat_order";
 
 /// The coverage label for a top-tally vote body that puts cards onto the battlefield for each
@@ -8788,8 +8788,7 @@ fn chain_has_scoped_link(
 }
 
 /// Does any per-choice body, or the object vote's outcome template, have a player-scoped link
-/// matching `predicate`? This is the shared vote-body walk behind both the coverage classifiers and
-/// the runtime prompt guard.
+/// matching `predicate`? This is the shared vote-body walk behind the coverage classifiers.
 fn outcomes_have_scoped_link(
     per_choice_effect: &[Box<AbilityDefinition>],
     outcome_template: Option<&AbilityDefinition>,
@@ -8872,20 +8871,6 @@ fn vote_body_requires_batch_entry(def: &AbilityDefinition) -> bool {
 
 fn vote_body_requires_scoped_discard_batch(def: &AbilityDefinition) -> bool {
     vote_body_has_scoped_link(def, scoped_discard_link)
-}
-
-/// The runtime twin of the three vote-body gap classifiers: true when either the vote's per-choice
-/// bodies or its outcome template is fenced by `VOTE_BODY_SEAT_ORDER_GAP`,
-/// `VOTE_BODY_BATCH_ENTRY_GAP` or `VOTE_BODY_SCOPED_DISCARD_GAP`. `keep_tally_prompt` reads this so
-/// a fenced vote keeps main's dispatch (prompt dropped, `finish_with_continuation`) instead of
-/// parking the player-scoped prompt.
-pub(crate) fn top_votes_outcomes_have_vote_body_gap(
-    per_choice_effect: &[Box<AbilityDefinition>],
-    outcome_template: Option<&AbilityDefinition>,
-) -> bool {
-    outcomes_have_scoped_link(per_choice_effect, outcome_template, seat_order_link)
-        || outcomes_have_scoped_link(per_choice_effect, outcome_template, batch_entry_link)
-        || outcomes_have_scoped_link(per_choice_effect, outcome_template, scoped_discard_link)
 }
 
 /// One strict failure on a single ability node. `ability_node_gaps` is the

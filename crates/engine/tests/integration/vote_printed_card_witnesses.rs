@@ -37,6 +37,7 @@ use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 
 const P2: PlayerId = PlayerId(2);
+const P3: PlayerId = PlayerId(3);
 
 /// Bite of the Black Rose (Sorcery, {3}{B}), verbatim.
 const BITE: &str = "Will of the council — Starting with you, each player votes for sickness or psychosis. If sickness gets more votes, creatures your opponents control get -2/-2 until end of turn. If psychosis gets more votes or the vote is tied, each opponent discards two cards.";
@@ -858,29 +859,88 @@ fn tyrants_choice_torture_costs_each_opponent_four_life() {
     }
 }
 
+/// Four players, ballots P0 death, P1 torture, P2 death, P3 torture: the tie takes the torture
+/// branch — each of the three opponents loses 4, the caster loses nothing, and nobody sacrifices
+/// (CR 101.4: a tie is not a death win).
+#[test]
+fn tyrants_choice_tied_ballot_costs_each_opponent_four_life() {
+    let mut scenario = GameScenario::new_n_player(4, 23);
+    scenario.at_phase(Phase::PreCombatMain);
+    let opponents = [
+        (P1, "Grizzly Bears", "Bear"),
+        (P2, "Pillarfield Ox", "Ox"),
+        (P3, "Runeclaw Bear", "Bear"),
+    ];
+    let mut creatures = Vec::new();
+    for (owner, name, subtype) in opponents {
+        creatures.push(add_creature(&mut scenario, name, subtype, 2, 2, owner, owner).id);
+    }
+    let swamps = add_swamps(&mut scenario, P0, 2);
+    let spell = {
+        let mut builder =
+            scenario.add_spell_to_hand_from_oracle(P0, "Tyrant's Choice", false, TYRANTS_CHOICE);
+        builder.with_mana_cost(printed_cost(1));
+        builder.id()
+    };
+    let mut runner = scenario.build();
+    cast_paying_printed_cost(&mut runner, P0, spell, &swamps);
+
+    for (voter, choice) in [
+        (P0, "death"),
+        (P1, "torture"),
+        (P2, "death"),
+        (P3, "torture"),
+    ] {
+        tyrant_ballot(&mut runner, voter, choice);
+    }
+    assert_settled(&runner);
+    assert_eq!(
+        (
+            life(&runner, P0),
+            life(&runner, P1),
+            life(&runner, P2),
+            life(&runner, P3)
+        ),
+        (20, 16, 16, 16),
+        "a tied ballot loses 4 life for each opponent and nothing for the caster"
+    );
+    for id in creatures {
+        assert_eq!(
+            zone_of(&runner, id),
+            Zone::Battlefield,
+            "{id:?} is not sacrificed when the vote is tied"
+        );
+    }
+}
+
 /// Darksteel Colossus (Artifact Creature — Golem, {11}, 11/11), current Oracle text, verbatim.
 const DARKSTEEL_COLOSSUS: &str = "Trample, indestructible\nIf Darksteel Colossus would be put into a graveyard from anywhere, reveal Darksteel Colossus and shuffle it into its owner's library instead.";
 
 /// Rest in Peace (Enchantment, {1}{W}), current Oracle text, verbatim.
 const REST_IN_PEACE: &str = "When this enchantment enters, exile all graveyards.\nIf a card or token would be put into a graveyard from anywhere, exile it instead.";
 
-/// CR 616.1 + CR 101.4: P1 controls exactly one creature — Darksteel Colossus, which carries its
-/// own graveyard redirect — and P2 controls exactly one other; Rest in Peace adds a competing
-/// redirect to P1's sacrifice. Both sacrifices are mandatory and choiceless (one creature each),
-/// so the deciding ballot (P2's torture against P0's and P1's death) resolves straight into the
-/// ordering prompt: P1's Colossus move has two applicable redirects and P2's has one. P1 orders
-/// the Colossus' own redirect first, so it is shuffled into its owner's library while P2's
-/// creature is exiled by Rest in Peace.
+/// CR 616.1 + CR 101.4: P1 controls exactly one creature — Darksteel Colossus (printed Artifact
+/// Creature, {11}), owned by P0, which carries its own graveyard redirect — and P2 controls
+/// exactly one other; Rest in Peace adds a competing redirect to P1's sacrifice. Both sacrifices
+/// are mandatory and choiceless (one creature each), so the deciding ballot (P2's torture against
+/// P0's and P1's death) resolves straight into the ordering prompt: P1's Colossus move has two
+/// applicable redirects and P2's has one. P1, the controller, orders the Colossus' own redirect
+/// first, so it goes to its owner P0's library while P2's creature is exiled by Rest in Peace.
 #[test]
 fn tyrants_choice_replacement_prompt_on_the_deciding_ballot_is_answered_before_priority() {
     let mut scenario = GameScenario::new_n_player(3, 23);
     scenario.at_phase(Phase::PreCombatMain);
     let colossus = {
-        let mut builder = scenario.add_creature(P1, "Darksteel Colossus", 11, 11);
+        // P0 owns the Colossus, P1 controls it: the ordering choice is the controller's and the
+        // redirected card goes to its OWNER's library.
+        let mut builder = scenario.add_creature(P0, "Darksteel Colossus", 11, 11);
         // "Trample, indestructible" is one multi-keyword line: the scenario harness needs the
         // explicit keyword names to split it (scenario.rs `from_oracle_text_with_keywords`).
         builder
+            .as_artifact_creature()
+            .controlled_by(P1)
             .with_subtypes(vec!["Golem"])
+            .with_mana_cost(ManaCost::generic(11))
             .from_oracle_text_with_keywords(&["Trample", "Indestructible"], DARKSTEEL_COLOSSUS);
         builder.id()
     };
@@ -947,14 +1007,26 @@ fn tyrants_choice_replacement_prompt_on_the_deciding_ballot_is_answered_before_p
     assert_eq!(
         zone_of(&runner, colossus),
         Zone::Library,
-        "the Colossus is shuffled into its owner's library, not exiled"
+        "the Colossus' own redirect moves it to a library, not exile"
+    );
+    assert_eq!(owner_of(&runner, colossus), P0);
+    assert!(
+        runner.state().players[P0.0 as usize]
+            .library
+            .contains(&colossus),
+        "the Colossus is in its owner P0's library"
+    );
+    assert!(
+        !runner.state().players[P1.0 as usize]
+            .library
+            .contains(&colossus),
+        "the Colossus is not in the controller P1's library"
     );
     assert_eq!(
         zone_of(&runner, p2_creature),
         Zone::Exile,
         "Rest in Peace exiles P2's sacrificed creature"
     );
-    assert_eq!(owner_of(&runner, colossus), P1);
     assert_eq!(owner_of(&runner, p2_creature), P2);
     assert!(
         graveyard_of(&runner, P1).is_empty() && graveyard_of(&runner, P2).is_empty(),

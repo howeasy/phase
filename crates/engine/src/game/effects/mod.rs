@@ -15508,6 +15508,13 @@ pub(crate) fn scoped_discard_collects_player_scope_choices(ability: &ResolvedAbi
     scoped_discard::should_collect_player_scope_choices(ability)
 }
 
+/// CR 101.4: whether this `player_scope` link is the bare sacrifice clause whose per-seat choices
+/// the sacrifice coordinator collects before anything is sacrificed
+/// (`should_collect_player_scope_sacrifice_choices`).
+pub(crate) fn sacrifice_collects_player_scope_choices(ability: &ResolvedAbility) -> bool {
+    ability.player_scope.is_some() && should_collect_player_scope_sacrifice_choices(ability)
+}
+
 /// The boundary of an "each target player" fan-out link
 /// (`split_multi_target_player_chain`). `None` when `ability` isn't one.
 pub(crate) fn multi_target_player_control_boundary(
