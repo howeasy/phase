@@ -24001,10 +24001,7 @@ fn granted_alternative_cost(
 
 /// CR 118.3 + CR 601.2a: the object-paid required additional cost of the spell
 /// `object_id` being judged, when its declaration is mandatory.
-fn required_additional_cost<'a>(
-    state: &'a GameState,
-    object_id: ObjectId,
-) -> Option<&'a AbilityCost> {
+fn required_additional_cost(state: &GameState, object_id: ObjectId) -> Option<&AbilityCost> {
     match state
         .objects
         .get(&object_id)
