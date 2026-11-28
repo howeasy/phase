@@ -2260,9 +2260,14 @@ fn pillar_of_flame_redirected_damage_asks_its_replacement_order_and_binds_the_re
 /// must be dealt with the chosen orders before the runner returns to priority with an empty
 /// stack.
 ///
-/// Two legs, two gains: matches base 87a2606840; not a CR 702.15e single-event claim.
+/// Two legs, two gains: a capped redirect settles lifelink once per leg -- the redirect applier in
+/// `replacement.rs` deals the redirected part itself, then returns the remainder -- the same
+/// per-leg rule base 149eda4545 uses. In this sequence only the remainder pauses, and the
+/// redirected leg then needs its own order choice, which base dropped (so base gained once); this
+/// change deals that leg, so it gains separately. NOT a CR 702.15e single-event claim; a single
+/// gain is follow-up work.
 #[test]
-fn partial_redirect_matches_base_per_leg_lifelink_when_the_remainder_pauses() {
+fn partial_redirect_settles_lifelink_per_leg_when_the_remainder_pauses() {
     let db = shared_card_db().expect("integration card fixture must load");
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
@@ -2567,6 +2572,283 @@ fn second_redirect_keeps_the_modified_recipient_when_it_pauses() {
             },
         );
     }
+}
+
+/// CR 614.9 + CR 616.1 + CR 608.2c: two successive answered ordering prompts each split one
+/// damage instruction. Red Sun's Zenith (X=6) hits P0's Ox while two Harm's Ways (P0's, each
+/// naming the Zenith) and Furnace of Rath compete on that event. Answering the first prompt with
+/// a Harm's Way redirects 2 of the 6 to one shielded creature and leaves 4 on the Ox; the 4 is
+/// itself a material order, and answering that second prompt with the other Harm's Way redirects
+/// another 2. Each redirected part lands on a creature with its own resolved Healing Salve, so
+/// each split portion needs its own order (Furnace vs Salve) and is parked, not dealt inline.
+/// Neither prompt belongs to a batch already awaiting a portion, so both answers park a
+/// `ResumeDamageBatch` carrier under the instruction's single delivery owner. The batch delivers
+/// its survivors only after every portion's replacements are answered (CR 120.4b), so the first
+/// split's 1 is dealt together with the second split's, not at its own answer.
+///
+/// A save taken while the first parked split's order prompt stands must round-trip (CR 608.2c:
+/// the parked batch is part of the resumable state), and the restored game must deal each split
+/// exactly once, bind "a creature dealt damage this way" to the split recipient, and shuffle the
+/// Zenith back. Reproducer for `normalize_damage_delivery_owners` rejecting the two parked
+/// batches with "unrelated parked damage batches share an owner" on restore.
+#[test]
+fn red_suns_zenith_two_redirect_answers_save_restore_and_settle_once() {
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let announced = scenario.add_creature(P0, "Announced Ox", 0, 10).id();
+    let split_a = scenario.add_creature(P0, "Split A", 0, 5).id();
+    let split_b = scenario.add_creature(P1, "Split B", 0, 5).id();
+    let furnace = scenario.add_real_card(P0, "Furnace of Rath", Zone::Battlefield, db);
+    let harms_a = scenario.add_real_card(P0, "Harm's Way", Zone::Hand, db);
+    let harms_b = scenario.add_real_card(P0, "Harm's Way", Zone::Hand, db);
+    let salve_a = scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db);
+    let salve_b = scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db);
+    let doom = scenario.add_real_card(P0, "Doom Blade", Zone::Hand, db);
+    // `Red Sun's Zenith` is not in the integration card fixture; build it from its verbatim
+    // printed text and printed {X}{R} cost, as `red_suns_zenith_zero_positive_and_illegal_target`
+    // does.
+    let zenith = scenario
+        .add_spell_to_hand(P0, "Red Sun's Zenith", false)
+        .with_mana_cost(cost(0, &[ManaCostShard::X, ManaCostShard::Red]))
+        .from_oracle_text(RED_SUN)
+        .id();
+    scenario.with_mana_pool(
+        P0,
+        pool(&[
+            ManaType::Red,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::White,
+            ManaType::White,
+        ]),
+    );
+    scenario.with_mana_pool(P1, pool(&[ManaType::White, ManaType::White]));
+    let mut runner = scenario.build();
+
+    // Both future split recipients are already shielded, so a redirected part has a material
+    // order (Furnace vs Salve) and must be parked for its own prompt instead of dealt inline.
+    runner.act(GameAction::PassPriority).unwrap();
+    runner
+        .cast(salve_a)
+        .target_object(split_a)
+        .modes(&[1])
+        .resolve();
+    rest(&runner);
+    runner.act(GameAction::PassPriority).unwrap();
+    runner
+        .cast(salve_b)
+        .target_object(split_b)
+        .modes(&[1])
+        .resolve();
+    rest(&runner);
+
+    // Zenith (X=6) at P0's own Ox; both Harm's Ways name it, each redirecting its next 2.
+    let mut commit = runner.cast(zenith).x(6).target_object(announced).commit();
+    let response = commit.cast(harms_a).target_object(split_a).resolve();
+    assert!(
+        matches!(response.final_waiting_for(),
+            WaitingFor::DamageSourceChoice { player, options, .. }
+                if *player == P0 && options.contains(&zenith)),
+        "the first Harm's Way must name Red Sun's Zenith, got {:?}",
+        response.final_waiting_for()
+    );
+    commit
+        .act(GameAction::ChooseDamageSource { source: zenith })
+        .unwrap();
+    let response = commit.cast(harms_b).target_object(split_b).resolve();
+    assert!(
+        matches!(response.final_waiting_for(),
+            WaitingFor::DamageSourceChoice { player, options, .. }
+                if *player == P0 && options.contains(&zenith)),
+        "the second Harm's Way must name Red Sun's Zenith, got {:?}",
+        response.final_waiting_for()
+    );
+    commit
+        .act(GameAction::ChooseDamageSource { source: zenith })
+        .unwrap();
+    commit.resolve();
+
+    // Prompt 1: the Ox's 6 orders Furnace against both shields. A Harm's Way first redirects 2.
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected the first order prompt on the Ox, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(player, P0, "the Ox's controller orders its replacements");
+    assert_eq!(
+        candidates.len(),
+        3,
+        "Furnace + two Harm's Ways: {candidates:?}"
+    );
+    let harms_index = candidates
+        .iter()
+        .position(|entry| entry.source_id != furnace)
+        .expect("a Harm's Way is a candidate");
+    runner
+        .act(GameAction::ChooseReplacement { index: harms_index })
+        .unwrap();
+
+    // Prompt 2: the 4 left on the Ox is a fresh material order (Furnace vs the other shield).
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected the second order prompt on the Ox's remainder, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(player, P0);
+    assert_eq!(
+        candidates.len(),
+        2,
+        "Furnace + the remaining Harm's Way: {candidates:?}"
+    );
+    let harms_index = candidates
+        .iter()
+        .position(|entry| entry.source_id != furnace)
+        .expect("the remaining Harm's Way is a candidate");
+    runner
+        .act(GameAction::ChooseReplacement { index: harms_index })
+        .unwrap();
+
+    // Prompt 3: the split parked by the second answer now orders Furnace against its Salve. Both
+    // answered splits are parked here, so this state must survive persistence.
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected a parked split's order prompt, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(
+        candidates.len(),
+        2,
+        "Furnace + Salve on the split: {candidates:?}"
+    );
+    let first_split = if player == P0 { split_a } else { split_b };
+    let second_split = if first_split == split_a {
+        split_b
+    } else {
+        split_a
+    };
+    let saved = save(runner.state());
+    let mut runner = restore(saved);
+    let WaitingFor::ReplacementChoice {
+        player: restored,
+        candidates,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the restored runner must still ask the split's order, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(restored, player, "the same player still orders the split");
+    assert_eq!(
+        candidates.len(),
+        2,
+        "Furnace + Salve after restore: {candidates:?}"
+    );
+    let furnace_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == furnace)
+        .expect("Furnace is a candidate");
+    let mut events = runner
+        .act(GameAction::ChooseReplacement {
+            index: furnace_index,
+        })
+        .unwrap()
+        .events;
+    // CR 120.4b: the batch delivers every survivor at once, after the last portion's
+    // replacements are answered, so the first split is not dealt yet even though its own order
+    // was just answered.
+    assert_eq!(
+        runner.state().objects[&first_split].damage_marked,
+        0,
+        "the batch has not delivered while the other split still waits: {events:?}"
+    );
+    assert!(
+        !events.iter().any(|event| matches!(event,
+            GameEvent::DamageDealt { target: TargetRef::Object(id), .. } if *id == first_split
+        )),
+        "no damage event for the first split before the batch finishes: {events:?}"
+    );
+
+    // Prompt 4: the other parked split's own order; answering it lets the batch deliver both.
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected the other parked split's order prompt, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(player, if second_split == split_a { P0 } else { P1 });
+    assert_eq!(
+        candidates.len(),
+        2,
+        "Furnace + Salve on the other split: {candidates:?}"
+    );
+    let furnace_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == furnace)
+        .expect("Furnace is a candidate");
+    events.extend(
+        runner
+            .act(GameAction::ChooseReplacement {
+                index: furnace_index,
+            })
+            .unwrap()
+            .events,
+    );
+    rest(&runner);
+    // Every portion's replacements are answered, so the batch delivers both survivors. Furnace
+    // first on each: 2 -> 4, its Salve prevents 3, 1 is dealt once.
+    for split in [first_split, second_split] {
+        assert_eq!(runner.state().objects[&split].damage_marked, 1);
+        assert_eq!(prevented(&events, split), 3);
+        hit(&events, zenith, split, 1);
+    }
+
+    // The Ox kept what the two capped redirects left (2), doubled by Furnace; neither split is
+    // dealt twice, and nothing touched life totals.
+    assert_eq!(runner.state().objects[&announced].damage_marked, 4);
+    let mut split_damage: Vec<u32> = [split_a, split_b]
+        .iter()
+        .map(|id| runner.state().objects[id].damage_marked)
+        .collect();
+    split_damage.sort_unstable();
+    assert_eq!(split_damage, vec![1, 1], "each split portion is dealt once");
+    assert_eq!(runner.life(P0), 20);
+    assert_eq!(runner.life(P1), 20);
+    assert_eq!(
+        runner.state().objects[&zenith].zone,
+        Zone::Library,
+        "the Zenith shuffles itself back"
+    );
+
+    // The restored split leg is "a creature dealt damage this way": destroying it exiles it, and
+    // the other split recipient (Graveyard-eligible) stays on the battlefield untouched.
+    assert_eq!(
+        runner.state().objects[&second_split].zone,
+        Zone::Battlefield
+    );
+    add_mana(&mut runner, &[ManaType::Colorless, ManaType::Black]);
+    destroy(&mut runner, doom, second_split, Zone::Exile);
 }
 
 /// CR 614.9 + CR 616.1 + CR 608.2c + CR 614.7a: Draconic Intervention's X damage to each

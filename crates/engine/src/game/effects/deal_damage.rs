@@ -3407,7 +3407,9 @@ fn tail_kind(tail: Option<(&ResolvedAbility, Option<EffectKind>)>) -> EffectKind
     }
 }
 
-/// CR 614.9 + 616.1e: park an answered redirect's splits atop the already-stashed tail.
+/// CR 614.9 + CR 616.1e: park an answered redirect's splits atop the already-stashed tail.
+/// A second answer in the same delivery joins the carrier the first one parked
+/// ([`parked_split_carrier`]): one delivery owns one parked split carrier.
 fn park_answered_split_portions(
     state: &mut GameState,
     source: ObjectId,
@@ -3416,6 +3418,18 @@ fn park_answered_split_portions(
     boundary: ChildStackDepth,
     tail: Option<ResolvedAbility>,
 ) -> Result<(), EffectError> {
+    // CR 614.9 + CR 616.1e: an already-parked carrier already carries this delivery's
+    // earlier answered splits, so the new ones append to it in answer order instead of
+    // parking a second `ResumeDamageBatch` under the same owner.
+    if let Some(carrier) = parked_split_carrier(state, current_damage_delivery_owner()) {
+        carrier
+            .context
+            .parked_damage_batch
+            .get_or_insert_with(Default::default)
+            .split
+            .extend(split);
+        return Ok(());
+    }
     let mut owner = tail.unwrap_or_else(|| {
         // No tail this delivery owns: synthesize a carrier so the split is not dropped.
         // Split contexts are rebuilt from each portion's source.
@@ -3474,6 +3488,28 @@ fn awaiting_batch(
                         awaiting: Some(portion),
                         ..
                     } if portion.source == source
+                )
+        })
+}
+
+/// CR 614.9 + CR 616.1e: the split carrier this delivery already parked, if any. Every
+/// answered split of the instruction carries that instruction's single delivery owner, so a
+/// second answer extends this carrier instead of parking another `ResumeDamageBatch` beside it
+/// — two batches under one owner are unrelated by construction and rejected on restore.
+fn parked_split_carrier(
+    state: &mut GameState,
+    owner: Option<DamageDeliveryOwnerId>,
+) -> Option<&mut ResolvedAbility> {
+    let owner = owner?;
+    state
+        .resolution_stack
+        .ability_continuations_from_top_mut()
+        .map(|pending| pending.chain.as_mut())
+        .find(|chain| {
+            chain.context.damage_delivery_owner == Some(owner)
+                && matches!(
+                    &chain.effect,
+                    Effect::ResumeDamageBatch { awaiting: None, .. }
                 )
         })
 }
