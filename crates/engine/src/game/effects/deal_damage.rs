@@ -4728,7 +4728,7 @@ fn resolve_with_splice(
     let dealing_from = damage_delivery_mark();
     if let Some(distribution) = &ability.distribution {
         for (i, (target, amount)) in distribution.iter().enumerate() {
-            let remaining: Vec<(TargetRef, u32)> = distribution[i + 1..].iter().cloned().collect();
+            let remaining: Vec<(TargetRef, u32)> = distribution[i + 1..].to_vec();
             // CR 120.4b + CR 120.4c + CR 614.9: a capped redirect can split a portion of
             // this damage off; the split's own replacement must finish (and its results
             // wait) before this leg's results are processed. The helper holds the leg for

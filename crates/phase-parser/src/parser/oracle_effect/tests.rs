@@ -57159,7 +57159,7 @@ fn next_cast_counter_riders_install_the_pinned_entry_replacement() {
         };
         assert_eq!(
             target,
-            &TargetFilter::None,
+            &ReplacementRecipient::Filter(TargetFilter::None),
             "{card}: the install must be floating"
         );
         assert_eq!(
