@@ -2211,9 +2211,11 @@ fn beam_me_up_castable_from_graveyard(state: &GameState, object_id: ObjectId) ->
 ///   is recipient-blind — a grant aimed at an opponent's graveyard still
 ///   answers `true` — and it is the identical pre-filter the off-zone
 ///   collector uses, so it cannot miss a live static or transient grant.
-/// - A projected face carrying any printed static answers `true` without
-///   installing and resolving it (the exact per-face query needs that face
-///   swapped in): extra work, never a wrong answer.
+/// - Each face's own statics are screened by the same
+///   [`crate::game::off_zone_characteristics::static_definitions_can_grant_off_zone_keyword_kind`]
+///   the off-zone collector's base-static half is pre-filtered by, so a
+///   projected face that carries statics but none that can add the keyword
+///   off-zone (Halvar // Sword of the Realms) does not open this gate.
 ///
 /// The shared sweep is paid per candidate here rather than hoisted out of the
 /// graveyard walk; that walk already pays one full off-zone resolve per
@@ -2244,14 +2246,20 @@ fn object_could_have_beam_me_up(state: &GameState, object_id: ObjectId) -> bool 
     ) {
         return true;
     }
-    // The projected face's own static could grant it the keyword off-zone
-    // (CR 113.6b); the exact query needs that face installed, so a non-empty
-    // stored static set counts as a possible contribution.
-    if obj
-        .back_face
-        .as_ref()
-        .is_some_and(|back| !back.static_definitions.is_empty())
-    {
+    // CR 613.1f + CR 712.11c: could the projected face's own static grant it the
+    // keyword off-zone? Face projection installs that face's printed statics as
+    // the object's base statics, so the same screening and Layer-6 predicates
+    // that answer for the live face answer here — a static that cannot add the
+    // keyword (Sword of the Realms' "equipped creature gets +2/+0 and has
+    // vigilance") is not a possible beam me up contribution.
+    if obj.back_face.as_ref().is_some_and(|back| {
+        crate::game::off_zone_characteristics::static_definitions_can_grant_off_zone_keyword_kind(
+            state,
+            obj,
+            back.static_definitions.as_slice(),
+            KeywordKind::BeamMeUp,
+        )
+    }) {
         return true;
     }
     crate::game::off_zone_characteristics::shared_effects_can_grant_off_zone_keyword_kind(
@@ -2359,14 +2367,15 @@ fn beam_me_up_has_returnable_creature(
     player: PlayerId,
     object_id: ObjectId,
 ) -> bool {
-    // CR 601.3 + CR 118.9: one read of `beam_me_up_cast_options` answers both
-    // terms. Its non-emptiness IS `beam_me_up_castable_from_graveyard`'s cost
+    // CR 601.3 + CR 118.9: resolve the beam me up instances once. Their
+    // options' non-emptiness IS `beam_me_up_castable_from_graveyard`'s cost
     // term — `beam_me_up_instances` non-empty, since the options are a
     // deduplicating subset of the instances — so only the graveyard/type gate
     // remains to be checked separately before asking whether some instance's
-    // return cost is payable. Truth table unchanged: with no options the
-    // iterator is empty and `any` answers `false`, exactly as the old
-    // `castable && any` did.
+    // return cost is payable. The same resolved list feeds each option's
+    // return-granter lookup, so one evaluated face pays one off-zone resolve
+    // rather than one per candidate. Truth table unchanged: with no instances
+    // the iterator is empty and `any` answers `false`.
     let Some(obj) = state.objects.get(&object_id) else {
         return false;
     };
@@ -2381,14 +2390,16 @@ fn beam_me_up_has_returnable_creature(
     {
         return false;
     }
-    super::keywords::beam_me_up_cast_options(state, object_id)
+    let instances = super::keywords::beam_me_up_instances(state, object_id);
+    super::keywords::beam_me_up_cast_options_from(&instances)
         .into_iter()
         .any(|option| {
-            casting_costs::can_pay_beam_me_up_additional_cost(
+            casting_costs::can_pay_beam_me_up_additional_cost_from(
                 state,
                 player,
                 object_id,
                 option.granted_by,
+                &instances,
             )
         })
 }
@@ -40231,6 +40242,58 @@ mod beam_inset_tests {
         assert_eq!(
             obj.back_face.as_ref().unwrap().layout_kind,
             Some(LayoutKind::Adventure)
+        );
+    }
+
+    /// F6 round 2: the back-face guard asks whether the stored face's statics
+    /// could ADD beam me up off-zone, not merely whether it has statics.
+    /// Halvar // Sword of the Realms' back face pumps and grants vigilance, so
+    /// it must not open the Beam path; a back-face static that grants the
+    /// keyword to itself in the graveyard must.
+    #[test]
+    fn back_face_static_only_opens_the_beam_gate_when_it_can_grant_the_keyword() {
+        use crate::game::game_object::BackFaceData;
+        use crate::types::ability::{
+            ContinuousModification, StaticDefinition, TargetFilter, TypedFilter,
+        };
+        use crate::types::identifiers::CardId;
+
+        let mut state = GameState::new_two_player(42);
+        let id = crate::game::zones::create_object(
+            &mut state,
+            CardId(1),
+            P0,
+            "Halvar, God of Battle".to_string(),
+            Zone::Graveyard,
+        );
+        let back = |statics: Vec<StaticDefinition>| BackFaceData {
+            name: "Sword of the Realms".to_string(),
+            static_definitions: statics.into(),
+            ..BackFaceData::default()
+        };
+
+        // "Equipped creature gets +2/+0 and has vigilance": an anthem whose
+        // affected set is neither itself nor a graveyard-functioning static.
+        let sword_of_the_realms = StaticDefinition::continuous()
+            .affected(TargetFilter::Typed(TypedFilter::creature()))
+            .modifications(vec![ContinuousModification::AddKeyword {
+                keyword: Keyword::Vigilance,
+            }]);
+        state.objects.get_mut(&id).unwrap().back_face = Some(back(vec![sword_of_the_realms]));
+        assert!(
+            !object_could_have_beam_me_up(&state, id),
+            "a pump-and-vigilance back-face static is not a beam me up contribution"
+        );
+
+        let self_grant = StaticDefinition::continuous()
+            .affected(TargetFilter::SelfRef)
+            .modifications(vec![ContinuousModification::AddKeyword {
+                keyword: Keyword::BeamMeUp(cost(1)),
+            }]);
+        state.objects.get_mut(&id).unwrap().back_face = Some(back(vec![self_grant]));
+        assert!(
+            object_could_have_beam_me_up(&state, id),
+            "a back-face static that grants the keyword to itself must open the gate"
         );
     }
 }

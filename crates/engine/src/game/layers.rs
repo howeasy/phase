@@ -8743,8 +8743,27 @@ pub(crate) fn active_continuous_effects_from_base_static_source(
     source: &crate::game::game_object::GameObject,
     keep: fn(&ContinuousModification) -> bool,
 ) -> Vec<ActiveContinuousEffect> {
-    let static_definitions: Vec<StaticDefinition> = source
-        .base_static_definitions
+    active_continuous_effects_from_base_static_definitions(
+        state,
+        source,
+        source.base_static_definitions.as_slice(),
+        keep,
+    )
+}
+
+/// The same query over an explicit definition set standing for `source`'s base
+/// statics. CR 712.11c: face projection installs the chosen face's printed
+/// statics as the object's base statics (`printed_cards::apply_back_face_to_object`),
+/// so a stored back face's `static_definitions` are screened and resolved
+/// exactly as the live face's `base_static_definitions` are — without a state
+/// clone to install them first.
+pub(crate) fn active_continuous_effects_from_base_static_definitions(
+    state: &GameState,
+    source: &crate::game::game_object::GameObject,
+    static_definitions: &[StaticDefinition],
+    keep: fn(&ContinuousModification) -> bool,
+) -> Vec<ActiveContinuousEffect> {
+    let static_definitions: Vec<StaticDefinition> = static_definitions
         .iter()
         .filter(|def| base_static_can_source_off_zone_keyword_query(def, source.zone))
         .cloned()

@@ -511,13 +511,22 @@ pub fn beam_me_up_granted_by(
 /// transient grant) cannot both be named; only the first-listed is offered. No
 /// printed card grants beam me up transiently. CR 118.9 + CR 601.3.
 pub fn beam_me_up_cast_options(state: &GameState, object_id: ObjectId) -> Vec<BeamMeUpInstance> {
+    beam_me_up_cast_options_from(&beam_me_up_instances(state, object_id))
+}
+
+/// [`beam_me_up_cast_options`] over instances the caller has already resolved —
+/// discovery hands the same read to the return-cost check rather than paying
+/// another whole-board off-zone resolve per evaluated face.
+pub(super) fn beam_me_up_cast_options_from(
+    instances: &[BeamMeUpInstance],
+) -> Vec<BeamMeUpInstance> {
     let mut options: Vec<BeamMeUpInstance> = Vec::new();
-    for instance in beam_me_up_instances(state, object_id) {
+    for instance in instances {
         if !options
             .iter()
             .any(|option| option.cost == instance.cost || option.granted_by == instance.granted_by)
         {
-            options.push(instance);
+            options.push(instance.clone());
         }
     }
     options
@@ -532,10 +541,18 @@ pub fn beam_me_up_cost_for(
     object_id: ObjectId,
     latched: Option<ObjectIncarnationRef>,
 ) -> Option<ManaCost> {
-    beam_me_up_instances(state, object_id)
-        .into_iter()
+    beam_me_up_cost_for_instances(&beam_me_up_instances(state, object_id), latched)
+}
+
+/// [`beam_me_up_cost_for`] over instances the caller has already resolved.
+fn beam_me_up_cost_for_instances(
+    instances: &[BeamMeUpInstance],
+    latched: Option<ObjectIncarnationRef>,
+) -> Option<ManaCost> {
+    instances
+        .iter()
         .find(|instance| instance.granted_by == latched)
-        .map(|instance| instance.cost)
+        .map(|instance| instance.cost.clone())
 }
 
 /// CR 113.2c + CR 601.2b: the granters a beam me up cast latched to `latched`
@@ -550,9 +567,19 @@ pub fn beam_me_up_return_granters(
     object_id: ObjectId,
     latched: Option<ObjectIncarnationRef>,
 ) -> Vec<Option<ObjectIncarnationRef>> {
+    beam_me_up_return_granters_from(&beam_me_up_instances(state, object_id), latched)
+}
+
+/// [`beam_me_up_return_granters`] over instances the caller has already
+/// resolved, so the return-cost check of one announcement does not re-resolve
+/// the whole-board off-zone keyword set.
+pub(super) fn beam_me_up_return_granters_from(
+    instances: &[BeamMeUpInstance],
+    latched: Option<ObjectIncarnationRef>,
+) -> Vec<Option<ObjectIncarnationRef>> {
     let mut granters = vec![latched];
-    if let Some(cast_cost) = beam_me_up_cost_for(state, object_id, latched) {
-        for instance in beam_me_up_instances(state, object_id) {
+    if let Some(cast_cost) = beam_me_up_cost_for_instances(instances, latched) {
+        for instance in instances {
             if instance.cost == cast_cost && !granters.contains(&instance.granted_by) {
                 granters.push(instance.granted_by);
             }

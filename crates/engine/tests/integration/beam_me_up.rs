@@ -5281,11 +5281,13 @@ fn countered_ordinary_beam_cast_sorcery_exiles_without_a_rod_link() {
 // ---------------------------------------------------------------------------
 
 /// P0's graveyard holds Bonecrusher Giant (a creature whose inset spell face
-/// is Stomp) and Jadzi, Oracle of Arcavios (a creature whose modal back face is
-/// a sorcery), with Grizzly Bears on the battlefield. `with_scotty` adds Scotty,
-/// Miracle Worker and enough red and green mana for Stomp's {1}{R} and
-/// Journey's {2}{G}{G}; without it there is no beam me up source on the board.
-fn beam_discovery_board(with_scotty: bool) -> (GameRunner, ObjectId, ObjectId) {
+/// is Stomp), Jadzi, Oracle of Arcavios (a creature whose modal back face is
+/// a sorcery) and Halvar, God of Battle (a modal DFC whose back face, Sword of
+/// the Realms, carries a static that cannot grant beam me up), with Grizzly
+/// Bears on the battlefield. `with_scotty` adds Scotty, Miracle Worker and
+/// enough red and green mana for Stomp's {1}{R} and Journey's {2}{G}{G};
+/// without it there is no beam me up source on the board.
+fn beam_discovery_board(with_scotty: bool) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
     let db = shared_card_db().expect("the integration card database");
@@ -5300,22 +5302,26 @@ fn beam_discovery_board(with_scotty: bool) -> (GameRunner, ObjectId, ObjectId) {
     sc.add_creature(P0, "Grizzly Bears", 2, 2);
     let giant = sc.add_real_card(P0, GIANT, Zone::Graveyard, db);
     let jadzi = sc.add_real_card(P0, "Jadzi, Oracle of Arcavios", Zone::Graveyard, db);
+    let halvar = sc.add_real_card(P0, "Halvar, God of Battle", Zone::Graveyard, db);
     let mut runner = sc.build();
-    // CR 712.8a: the modal back face (Journey to the Oracle) is hydrated.
+    // CR 712.8a: the modal back faces (Journey to the Oracle, Sword of the
+    // Realms) are hydrated.
     engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
     runner.state_mut().layers_dirty.mark_full();
     evaluate_layers(runner.state_mut());
-    (runner, giant, jadzi)
+    (runner, giant, jadzi, halvar)
 }
 
-/// F6: with no beam me up contribution on either face, neither graveyard card
-/// is offered — and discovery agrees with the public action list. Adding
-/// Scotty offers both: Stomp through the inset face and Journey through the
-/// modal DFC's back face, so the gate reads a battlefield grant and both
-/// projected faces.
+/// F6: with no beam me up contribution on any face, no graveyard card is
+/// offered — and discovery agrees with the public action list. Halvar // Sword
+/// of the Realms is the back-face-static negative: its stored static pumps and
+/// grants vigilance, so the guard must not treat "has a static" as "could
+/// grant beam me up". Adding Scotty offers both real faces — Stomp through the
+/// inset face and Journey through the modal DFC's back face — while Halvar's
+/// non-instant/sorcery faces stay uncastable.
 #[test]
 fn no_beam_source_offers_no_graveyard_face_and_scotty_still_offers_stomp() {
-    let (runner, giant, jadzi) = beam_discovery_board(false);
+    let (runner, giant, jadzi, halvar) = beam_discovery_board(false);
     assert!(
         !offers_cast_of(&runner, giant),
         "no beam me up source: Bonecrusher Giant's Stomp face is not castable"
@@ -5324,13 +5330,17 @@ fn no_beam_source_offers_no_graveyard_face_and_scotty_still_offers_stomp() {
         !offers_cast_of(&runner, jadzi),
         "no beam me up source: Jadzi's Journey face is not castable"
     );
+    assert!(
+        !offers_cast_of(&runner, halvar),
+        "Sword of the Realms' back-face static is not a beam me up grant"
+    );
     let available = engine::game::casting::spell_objects_available_to_cast(runner.state(), P0);
     assert!(
-        !available.contains(&giant) && !available.contains(&jadzi),
-        "the graveyard sweep offers neither card: {available:?}"
+        !available.contains(&giant) && !available.contains(&jadzi) && !available.contains(&halvar),
+        "the graveyard sweep offers none of them: {available:?}"
     );
 
-    let (runner, giant, jadzi) = beam_discovery_board(true);
+    let (runner, giant, jadzi, halvar) = beam_discovery_board(true);
     assert!(
         offers_cast_of(&runner, giant),
         "Scotty's grant still offers Stomp from the graveyard"
@@ -5339,9 +5349,13 @@ fn no_beam_source_offers_no_graveyard_face_and_scotty_still_offers_stomp() {
         offers_cast_of(&runner, jadzi),
         "Scotty's grant still offers Journey, the modal DFC's back face"
     );
+    assert!(
+        !offers_cast_of(&runner, halvar),
+        "beamed-up grants still reach only instant and sorcery spells"
+    );
     let available = engine::game::casting::spell_objects_available_to_cast(runner.state(), P0);
     assert!(
-        available.contains(&giant) && available.contains(&jadzi),
-        "the graveyard sweep offers both: {available:?}"
+        available.contains(&giant) && available.contains(&jadzi) && !available.contains(&halvar),
+        "the graveyard sweep offers both spells and not Halvar: {available:?}"
     );
 }

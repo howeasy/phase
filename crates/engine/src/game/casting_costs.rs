@@ -15202,8 +15202,27 @@ pub(super) fn beam_me_up_returnable_creatures(
     object_id: ObjectId,
     granted_by: Option<crate::types::identifiers::ObjectIncarnationRef>,
 ) -> Vec<ObjectId> {
-    let cost = beam_me_up_return_creature_cost(&super::keywords::beam_me_up_return_granters(
-        state, object_id, granted_by,
+    beam_me_up_returnable_creatures_from(
+        state,
+        player,
+        object_id,
+        granted_by,
+        &super::keywords::beam_me_up_instances(state, object_id),
+    )
+}
+
+/// [`beam_me_up_returnable_creatures`] over beam me up instances the caller has
+/// already resolved, so one announcement's return candidates do not pay another
+/// whole-board off-zone keyword resolve.
+pub(super) fn beam_me_up_returnable_creatures_from(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+    granted_by: Option<crate::types::identifiers::ObjectIncarnationRef>,
+    instances: &[super::keywords::BeamMeUpInstance],
+) -> Vec<ObjectId> {
+    let cost = beam_me_up_return_creature_cost(&super::keywords::beam_me_up_return_granters_from(
+        instances, granted_by,
     ));
     let AbilityCost::ReturnToHand { filter, .. } = cost else {
         return Vec::new();
@@ -15227,6 +15246,20 @@ pub(super) fn can_pay_beam_me_up_additional_cost(
     granted_by: Option<crate::types::identifiers::ObjectIncarnationRef>,
 ) -> bool {
     !beam_me_up_returnable_creatures(state, player, object_id, granted_by).is_empty()
+}
+
+/// [`can_pay_beam_me_up_additional_cost`] over beam me up instances the caller
+/// has already resolved.
+pub(super) fn can_pay_beam_me_up_additional_cost_from(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+    granted_by: Option<crate::types::identifiers::ObjectIncarnationRef>,
+    instances: &[super::keywords::BeamMeUpInstance],
+) -> bool {
+    let returnable =
+        beam_me_up_returnable_creatures_from(state, player, object_id, granted_by, instances);
+    !returnable.is_empty()
 }
 
 /// CR 118.3 + CR 601.2h: a beam me up cast whose required additional cost is

@@ -1,5 +1,6 @@
 use crate::game::filter::FilterContext;
 use crate::game::layers::{
+    active_continuous_effects_from_base_static_definitions,
     active_continuous_effects_from_base_static_source, active_effect_condition_controller,
     collect_shared_active_continuous_effects_matching,
     collect_shared_active_continuous_effects_matching_from, evaluate_condition_with_recipient,
@@ -7,7 +8,9 @@ use crate::game::layers::{
     OffZoneStaticSources,
 };
 use crate::game::quantity::resolve_quantity;
-use crate::types::ability::{ContinuousModification, TargetFilter, TriggerProducerOrigin};
+use crate::types::ability::{
+    ContinuousModification, StaticDefinition, TargetFilter, TriggerProducerOrigin,
+};
 use crate::types::game_state::GameState;
 use crate::types::identifiers::ObjectId;
 use crate::types::keywords::Keyword;
@@ -729,12 +732,43 @@ pub(crate) fn base_statics_can_grant_off_zone_keyword_kind(
     let Some(obj) = state.objects.get(&object_id) else {
         return false;
     };
-    if obj.base_static_definitions.is_empty() {
+    static_definitions_can_grant_off_zone_keyword_kind(
+        state,
+        obj,
+        obj.base_static_definitions.as_slice(),
+        kind,
+    )
+}
+
+/// CR 613.1f + CR 113.6b + CR 712.11c: Could `static_definitions` — the
+/// printed statics of one of `source`'s faces — add a keyword of `kind` to it
+/// while it is off the battlefield?
+///
+/// The explicit-definition half of [`base_statics_can_grant_off_zone_keyword_kind`]:
+/// a face projection installs the chosen face's printed statics as the object's
+/// base statics (`printed_cards::apply_back_face_to_object`), so a stored back
+/// face's `static_definitions` answer the same question through the same
+/// screening and Layer-6 predicates as the live face's. A static that cannot
+/// add the kind off-zone — Sword of the Realms' "equipped creature gets +2/+0
+/// and has vigilance" on Halvar's back face — answers `false`, so the caller
+/// does not pay a per-face state clone on its account.
+pub(crate) fn static_definitions_can_grant_off_zone_keyword_kind(
+    state: &GameState,
+    source: &crate::game::game_object::GameObject,
+    static_definitions: &[StaticDefinition],
+    kind: crate::types::keywords::KeywordKind,
+) -> bool {
+    if static_definitions.is_empty() {
         return false;
     }
-    active_continuous_effects_from_base_static_source(state, obj, supports_off_zone_keyword_query)
-        .iter()
-        .any(|effect| effect_can_add_off_zone_keyword_kind(state, effect, kind))
+    active_continuous_effects_from_base_static_definitions(
+        state,
+        source,
+        static_definitions,
+        supports_off_zone_keyword_query,
+    )
+    .iter()
+    .any(|effect| effect_can_add_off_zone_keyword_kind(state, effect, kind))
 }
 
 /// CR 109.5 + CR 400.3: "your" cards in hand/library/graveyard are scoped by owner,
