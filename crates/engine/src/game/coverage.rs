@@ -348,6 +348,9 @@ pub enum ItemGap {
     VoteBodySeatOrder,
     /// A vote's per-player battlefield entries are not batched (`VOTE_BODY_BATCH_ENTRY_GAP`).
     VoteBodyBatchEntry,
+    /// A vote's per-player chosen discards run through the scoped-discard coordinator
+    /// (`VOTE_BODY_SCOPED_DISCARD_GAP`).
+    VoteBodyScopedDiscard,
 }
 
 impl ItemGap {
@@ -358,6 +361,7 @@ impl ItemGap {
             ItemGap::UnboundControlRecipient => GIVE_CONTROL_UNBOUND_RECIPIENT_GAP,
             ItemGap::VoteBodySeatOrder => VOTE_BODY_SEAT_ORDER_GAP,
             ItemGap::VoteBodyBatchEntry => VOTE_BODY_BATCH_ENTRY_GAP,
+            ItemGap::VoteBodyScopedDiscard => VOTE_BODY_SCOPED_DISCARD_GAP,
         }
     }
 }
@@ -6466,6 +6470,10 @@ fn build_ability_item(
                 supported = false;
                 gap = Some(ItemGap::VoteBodyBatchEntry);
             }
+            AbilityNodeGap::VoteBodyScopedDiscard => {
+                supported = false;
+                gap = Some(ItemGap::VoteBodyScopedDiscard);
+            }
         }
     }
     if unimplemented_effect {
@@ -7466,6 +7474,9 @@ pub fn unimplemented_mechanics(obj: &GameObject) -> Vec<String> {
                         }
                         AbilityNodeGap::VoteBodyBatchEntry => {
                             "Effect: vote_body_batch_entry".to_string()
+                        }
+                        AbilityNodeGap::VoteBodyScopedDiscard => {
+                            "Effect: vote_body_scoped_discard".to_string()
                         }
                     };
                     if !missing.contains(&label) {
@@ -8738,12 +8749,23 @@ fn fan_out_control_boundary_is_unobservable(def: &AbilityDefinition) -> bool {
 pub const VOTE_BODY_SEAT_ORDER_GAP: &str = "Effect:vote_body_seat_order";
 
 /// The coverage label for a top-tally vote body that puts cards onto the battlefield for each
-/// player. CR 701.38a orders the ballots; CR 608.2c-d resolves the outcome's instructions as one
-/// event for every player. One entry event matters to triggers (CR 603.6a) and entry replacements
-/// (CR 614.12).
+/// player. CR 701.38a orders the ballots; CR 101.4 and CR 608.2f resolve the outcome's instructions
+/// as one event for every player. One entry event matters to triggers (CR 603.6a) and entry
+/// replacements (CR 614.12).
 /// Keep this gap until the returns are batched. The vote outcome's loss of the trigger
 /// source is a second, separate defect recorded on Magister of Worth's confirmed-misparse row.
 pub const VOTE_BODY_BATCH_ENTRY_GAP: &str = "Effect:vote_body_batch_entry";
+
+/// The coverage label for a vote body whose per-player chosen discards the scoped-discard
+/// coordinator collects (`effects::scoped_discard_collects_player_scope_choices`). CR 101.4 has the
+/// players act simultaneously: every affected player chooses in APNAP order, then one simultaneous
+/// action discards the chosen cards (CR 608.2e), and an instruction that acts on multiple players is
+/// processed once for all of them (CR 608.2f). Delivery still hands a later player's replacement
+/// choice (CR 616.1) a chance to pause after earlier discards have landed, so the vote is
+/// unsupported and fails closed. This is a coverage gap and a deck-validation refusal, not a
+/// runtime fence: the runtime defect belongs to ticket 361, which fixes the delivery; the row and
+/// this gap go away with it.
+pub const VOTE_BODY_SCOPED_DISCARD_GAP: &str = "Effect:vote_body_scoped_discard";
 
 /// Does a top-tally outcome have a scoped link matching `predicate`? Per-vote bodies instead
 /// resolve once per vote with that voter bound, in turn order (CR 701.38a).
@@ -8813,6 +8835,17 @@ fn vote_body_requires_batch_entry(def: &AbilityDefinition) -> bool {
     })
 }
 
+fn vote_body_requires_scoped_discard_batch(def: &AbilityDefinition) -> bool {
+    vote_body_has_scoped_link(def, |link| {
+        let resolved = crate::game::ability_utils::build_resolved_from_def(
+            link,
+            crate::types::identifiers::ObjectId(0),
+            crate::types::player::PlayerId(0),
+        );
+        crate::game::effects::scoped_discard_collects_player_scope_choices(&resolved)
+    })
+}
+
 /// One strict failure on a single ability node. `ability_node_gaps` is the
 /// single node-local authority every coverage support consumer reads: the
 /// missing-parts walk (`card_face_gaps`), `is_ability_supported`, the parse
@@ -8838,6 +8871,10 @@ enum AbilityNodeGap<'a> {
     /// A vote body whose per-player battlefield entries must be simultaneous
     /// (`vote_body_requires_batch_entry`).
     VoteBodyBatchEntry,
+    /// CR 101.4 + CR 608.2e/608.2f + CR 616.1: a vote body whose per-player chosen
+    /// discards run through the scoped-discard coordinator
+    /// (`vote_body_requires_scoped_discard_batch`).
+    VoteBodyScopedDiscard,
 }
 
 /// The coverage label for a GiveControl whose player recipient ("target player", "target
@@ -8872,6 +8909,8 @@ fn ability_node_gaps(def: &AbilityDefinition) -> impl Iterator<Item = AbilityNod
         vote_body_applies_before_later_decisions(def).then_some(AbilityNodeGap::VoteBodySeatOrder);
     let batch_entry =
         vote_body_requires_batch_entry(def).then_some(AbilityNodeGap::VoteBodyBatchEntry);
+    let scoped_discard_batch = vote_body_requires_scoped_discard_batch(def)
+        .then_some(AbilityNodeGap::VoteBodyScopedDiscard);
     let cost = def
         .cost
         .as_ref()
@@ -8882,6 +8921,7 @@ fn ability_node_gaps(def: &AbilityDefinition) -> impl Iterator<Item = AbilityNod
         .chain(boundary)
         .chain(recipient)
         .chain(batch_entry)
+        .chain(scoped_discard_batch)
         .chain(seat_order)
         .chain(cost)
 }
@@ -9909,6 +9949,7 @@ fn collect_ability_missing_parts(
             }
             AbilityNodeGap::VoteBodySeatOrder => VOTE_BODY_SEAT_ORDER_GAP.to_string(),
             AbilityNodeGap::VoteBodyBatchEntry => VOTE_BODY_BATCH_ENTRY_GAP.to_string(),
+            AbilityNodeGap::VoteBodyScopedDiscard => VOTE_BODY_SCOPED_DISCARD_GAP.to_string(),
             // Labelled per cost node below, after the delayed-trigger modes.
             AbilityNodeGap::UnimplementedCost(cost) => {
                 unimplemented_cost = Some(cost);

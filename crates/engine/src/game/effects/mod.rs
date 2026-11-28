@@ -15499,6 +15499,13 @@ pub(crate) fn player_scope_applies_before_later_decisions(ability: &ResolvedAbil
     !has_coordinator && scoped_seat_decides(&template)
 }
 
+/// CR 101.4: whether this `player_scope` link is the bare chosen hand discard whose per-seat
+/// choices the scoped-discard coordinator collects before any card leaves a hand
+/// (`scoped_discard::should_collect_player_scope_choices`).
+pub(crate) fn scoped_discard_collects_player_scope_choices(ability: &ResolvedAbility) -> bool {
+    scoped_discard::should_collect_player_scope_choices(ability)
+}
+
 /// The boundary of an "each target player" fan-out link
 /// (`split_multi_target_player_chain`). `None` when `ability` isn't one.
 pub(crate) fn multi_target_player_control_boundary(

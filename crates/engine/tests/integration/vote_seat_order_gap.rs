@@ -1,4 +1,4 @@
-//! Coverage gaps for vote bodies that apply per-player actions seat by seat.
+//! Coverage gaps for vote bodies whose per-player actions are not one simultaneous action.
 //!
 //! Sail into the West's bodies ("each player returns up to two cards from their graveyard", "each player
 //! may discard their hand and draw seven cards") have every player decide, and the printed rulings
@@ -10,10 +10,18 @@
 //! Magister of Worth's grace body needs no decision, but its graveyard returns should be one
 //! simultaneous entry event. It reports `VOTE_BODY_BATCH_ENTRY_GAP` instead.
 //!
+//! Bite of the Black Rose's psychosis body ("each opponent discards two cards") is collected by the
+//! scoped-discard coordinator, but delivery lets a later player's replacement discard choice (CR
+//! 616.1) pause after earlier discards have landed, where CR 101.4 and CR 608.2e/608.2f want one
+//! simultaneous action. It reports `VOTE_BODY_SCOPED_DISCARD_GAP` (ticket 361).
+//!
 //! The matrix uses printed type lines and verbatim Oracle text from MTGJSON 5.3.0+20261119.
 //! The faces carry no confirmed-misparse metadata, so the gaps must come from the parsed bodies.
 
-use engine::game::coverage::{card_face_gaps, VOTE_BODY_BATCH_ENTRY_GAP, VOTE_BODY_SEAT_ORDER_GAP};
+use engine::game::coverage::{
+    card_face_gaps, VOTE_BODY_BATCH_ENTRY_GAP, VOTE_BODY_SCOPED_DISCARD_GAP,
+    VOTE_BODY_SEAT_ORDER_GAP,
+};
 use engine::parser::parse_oracle_text;
 use engine::types::card::CardFace;
 use engine::types::card_type::{CardType, CoreType, Supertype};
@@ -73,10 +81,10 @@ fn parsed_face(row: &Row) -> CardFace {
     }
 }
 
-/// The two unsupported votes and the supported votes used to distinguish their body shapes.
+/// The three unsupported votes and the supported votes used to distinguish their body shapes.
 const ROWS: &[Row] = &[
     Row {
-        name: "Bite of the Black Rose",
+        name: BITE,
         oracle: "Will of the council — Starting with you, each player votes for sickness or psychosis. If sickness gets more votes, creatures your opponents control get -2/-2 until end of turn. If psychosis gets more votes or the vote is tied, each opponent discards two cards.",
         types: &["Sorcery"],
         supertypes: &[],
@@ -213,16 +221,18 @@ const ROWS: &[Row] = &[
     },
 ];
 
+const BITE: &str = "Bite of the Black Rose";
 const MAGISTER: &str = "Magister of Worth";
 const SAIL: &str = "Sail into the West";
 
-/// Sail and Magister report distinct typed gaps; the other fifteen votes report no gap.
+/// Bite, Magister and Sail report distinct typed gaps; the other fourteen votes report no gap.
 #[test]
-fn only_sail_and_magister_report_vote_body_gaps() {
+fn only_bite_magister_and_sail_report_vote_body_gaps() {
     let mut red = Vec::new();
     for row in ROWS {
         let gaps = card_face_gaps(&parsed_face(row));
         let expected: &[&str] = match row.name {
+            BITE => &[VOTE_BODY_SCOPED_DISCARD_GAP],
             SAIL => &[VOTE_BODY_SEAT_ORDER_GAP],
             MAGISTER => &[VOTE_BODY_BATCH_ENTRY_GAP],
             _ => &[],
@@ -230,7 +240,10 @@ fn only_sail_and_magister_report_vote_body_gaps() {
         let vote_gaps: Vec<&str> = gaps
             .iter()
             .map(String::as_str)
-            .filter(|gap| [VOTE_BODY_SEAT_ORDER_GAP, VOTE_BODY_BATCH_ENTRY_GAP].contains(gap))
+            .filter(|gap| {
+                [VOTE_BODY_SCOPED_DISCARD_GAP, VOTE_BODY_SEAT_ORDER_GAP, VOTE_BODY_BATCH_ENTRY_GAP]
+                    .contains(gap)
+            })
             .collect();
         assert_eq!(vote_gaps.as_slice(), expected, "{}", row.name);
         if !vote_gaps.is_empty() {
@@ -239,8 +252,8 @@ fn only_sail_and_magister_report_vote_body_gaps() {
     }
     assert_eq!(
         red,
-        vec![MAGISTER, SAIL],
-        "reach: exactly two votes are red"
+        vec![BITE, MAGISTER, SAIL],
+        "reach: exactly three votes are red"
     );
 }
 

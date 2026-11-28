@@ -1,5 +1,6 @@
-//! Printed-card gameplay witnesses for the supported votes Bite of the Black Rose and Tyrant's
-//! Choice, plus coverage and partial runtime witnesses for the unsupported Magister of Worth.
+//! Printed-card gameplay witnesses for the votes: Tyrant's Choice is supported, Bite of the Black
+//! Rose runs its resolver in the runtime witnesses and reports a coverage gap (ticket 361), and
+//! Magister of Worth has coverage and partial runtime witnesses.
 //!
 //! Every spell is the printed card: its type line, mana cost and verbatim Oracle text are the
 //! Scryfall / MTGJSON values (checked in `printed_data_of_the_staged_cards`). Each is cast through
@@ -16,7 +17,9 @@
 //! the most votes; votes are cast in turn order starting with the caster.
 
 use engine::database::{mtgjson::AtomicCard, synthesis::build_oracle_face};
-use engine::game::coverage::{card_face_gaps, VOTE_BODY_BATCH_ENTRY_GAP};
+use engine::game::coverage::{
+    card_face_gaps, VOTE_BODY_BATCH_ENTRY_GAP, VOTE_BODY_SCOPED_DISCARD_GAP,
+};
 use engine::game::scenario::{CardBuilder, GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
 use engine::types::card_type::{CoreType, Supertype};
@@ -872,6 +875,58 @@ fn tyrants_choice_torture_costs_each_opponent_four_life() {
     for id in [t.caster_own, t.stolen_by_caster] {
         assert_eq!(zone_of(&t.runner, id), Zone::Battlefield);
     }
+}
+
+// ───────────────────────────── Vote coverage witnesses ─────────────────────────────
+
+#[test]
+fn bite_of_the_black_rose_reports_scoped_discard_gap() {
+    let card: AtomicCard = serde_json::from_value(serde_json::json!({
+        "name": "Bite of the Black Rose",
+        "manaCost": "{3}{B}",
+        "manaValue": 4.0,
+        "colors": ["B"],
+        "colorIdentity": ["B"],
+        "layout": "normal",
+        "type": "Sorcery",
+        "types": ["Sorcery"],
+        "subtypes": [],
+        "keywords": ["Will of the council"],
+        "text": BITE,
+        "identifiers": {},
+    }))
+    .unwrap();
+    let mut face = build_oracle_face(&card, None);
+    ConfirmedMisparses::committed().stamp_all([("bite of the black rose", &mut face)]);
+    let gaps = card_face_gaps(&face);
+    assert!(
+        gaps.iter().any(|gap| gap == VOTE_BODY_SCOPED_DISCARD_GAP),
+        "{gaps:?}"
+    );
+    assert!(gaps.iter().any(|gap| gap == "Misparse:other"), "{gaps:?}");
+}
+
+#[test]
+fn tyrants_choice_reports_no_coverage_gap() {
+    let card: AtomicCard = serde_json::from_value(serde_json::json!({
+        "name": "Tyrant's Choice",
+        "manaCost": "{1}{B}",
+        "manaValue": 2.0,
+        "colors": ["B"],
+        "colorIdentity": ["B"],
+        "layout": "normal",
+        "type": "Sorcery",
+        "types": ["Sorcery"],
+        "subtypes": [],
+        "keywords": ["Will of the council"],
+        "text": TYRANTS_CHOICE,
+        "identifiers": {},
+    }))
+    .unwrap();
+    let mut face = build_oracle_face(&card, None);
+    ConfirmedMisparses::committed().stamp_all([("tyrant's choice", &mut face)]);
+    let gaps = card_face_gaps(&face);
+    assert!(gaps.is_empty(), "{gaps:?}");
 }
 
 // ───────────────────────────── Magister of Worth ─────────────────────────────
