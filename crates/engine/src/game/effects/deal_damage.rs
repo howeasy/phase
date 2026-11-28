@@ -2907,7 +2907,8 @@ fn portion_event(portion: &BatchPortion) -> ProposedEvent {
     }
 }
 
-/// CR 614.9 + CR 614.5: a split-off part's damage event, keeping its applied replacements.
+/// CR 614.9 + CR 614.5: a split-off part's damage event, keeping its applied replacements and
+/// the source incarnation that dealt it.
 fn split_event(part: &SplitDamagePortion) -> ProposedEvent {
     ProposedEvent::Damage {
         source_id: part.source,
@@ -2915,7 +2916,7 @@ fn split_event(part: &SplitDamagePortion) -> ProposedEvent {
         amount: part.amount,
         is_combat: part.is_combat,
         source_name: None,
-        source_incarnation: None,
+        source_incarnation: part.source_incarnation,
         applied: part.applied.iter().copied().collect(),
     }
 }
@@ -2936,6 +2937,7 @@ fn park_waiting(
             target,
             amount,
             is_combat,
+            source_incarnation,
             applied,
             ..
         } = event
@@ -2951,6 +2953,7 @@ fn park_waiting(
                 applied.sort_unstable();
                 split.push_back(SplitDamagePortion {
                     source: source_id,
+                    source_incarnation,
                     target,
                     amount,
                     is_combat,
@@ -2971,16 +2974,23 @@ fn take_split_portions(state: &mut GameState) -> Vec<SplitDamagePortion> {
         .unwrap_or_default()
 }
 
-/// CR 614.9 + CR 614.5: a split-off part as a portion, dealt by its source as it is now
-/// (CR 608.2h). It meets its new recipient's gate (CR 702.16e: protection from the source prevents
-/// it; `None` then) and keeps the replacements already applied to it.
+/// CR 614.9 + CR 614.5 + CR 608.2h + CR 400.7: a split-off part as a portion, dealt by the source
+/// incarnation the redirect split it from — the live object while it is still that incarnation,
+/// else that incarnation's exit last-known information (a bounced, unequipped card in hand never
+/// answers for the equipped battlefield body). It meets its new recipient's gate (CR 702.16e:
+/// protection from the source prevents it; `None` then) and keeps the replacements already
+/// applied to it.
 fn split_portion(
     state: &GameState,
     ability: &ResolvedAbility,
     part: SplitDamagePortion,
 ) -> Option<BatchPortion> {
-    let ctx = DamageContext::from_source(state, part.source)
-        .unwrap_or_else(|| DamageContext::fallback(part.source, ability.controller));
+    let ctx = damage_context_for_pinned_incarnation(
+        state,
+        part.source,
+        ability.controller,
+        part.source_incarnation,
+    );
     let DamageGateOutcome::Proposed(mut event) =
         pre_replacement_damage_gate(state, &ctx, &part.target, part.amount, part.is_combat)
     else {
@@ -3044,6 +3054,7 @@ fn take_pending_damage_choice(
         target,
         amount,
         is_combat,
+        source_incarnation,
         applied,
         ..
     } = &pending.proposed
@@ -3052,9 +3063,11 @@ fn take_pending_damage_choice(
     };
     let mut applied: Vec<_> = applied.iter().copied().collect();
     applied.sort_unstable();
+    let source_incarnation = (*source_incarnation).or(pending.source_incarnation);
     let choice = DeferredDamageChoice {
         chooser,
         source: *source_id,
+        source_incarnation,
         target: target.clone(),
         amount: *amount,
         is_combat: *is_combat,
@@ -3067,15 +3080,20 @@ fn take_pending_damage_choice(
     Some(choice)
 }
 
-/// CR 616.1 + CR 614.5: a deferred choice's event, back as a portion already through the gate,
-/// keeping the replacements already applied to it.
+/// CR 616.1 + CR 614.5 + CR 608.2h + CR 400.7: a deferred choice's event, back as a portion
+/// already through the gate, keeping the replacements already applied to it and reading the
+/// pinned source incarnation the choice captured (live while current, else its exit LKI).
 fn deferred_portion(
     state: &GameState,
     ability: &ResolvedAbility,
     choice: DeferredDamageChoice,
 ) -> BatchPortion {
-    let mut ctx = DamageContext::from_source(state, choice.source)
-        .unwrap_or_else(|| DamageContext::fallback(choice.source, ability.controller));
+    let mut ctx = damage_context_for_pinned_incarnation(
+        state,
+        choice.source,
+        ability.controller,
+        choice.source_incarnation,
+    );
     ctx.excess_recipient = choice.excess_recipient;
     ctx.lifelink_bonus = choice.lifelink_bonus;
     let event = ProposedEvent::Damage {

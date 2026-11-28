@@ -40,6 +40,7 @@ use engine::types::identifiers::ObjectId;
 use engine::types::keywords::{Keyword, ProtectionTarget};
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
 use engine::types::replacements::ReplacementEvent;
 use engine::types::zones::Zone;
 
@@ -1019,20 +1020,32 @@ fn pool(mana: &[ManaType]) -> Vec<ManaUnit> {
         .collect()
 }
 
-fn add_mana_to_state(state: &mut GameState, mana: &[ManaType]) {
+fn add_mana_to_state_for(state: &mut GameState, player: PlayerId, mana: &[ManaType]) {
     for unit in pool(mana) {
         state
             .players
             .iter_mut()
-            .find(|player| player.id == P0)
+            .find(|candidate| candidate.id == player)
             .unwrap()
             .mana_pool
             .add(unit);
     }
 }
 
+fn add_mana_to_state(state: &mut GameState, mana: &[ManaType]) {
+    add_mana_to_state_for(state, P0, mana);
+}
+
 fn add_mana(runner: &mut GameRunner, mana: &[ManaType]) {
     add_mana_to_state(runner.state_mut(), mana);
+}
+
+/// Seed `player`'s pool at the moment of the cast.
+///
+/// CR 500.5: unspent mana empties as each step and phase ends, so mana seeded in an earlier
+/// step cannot pay for a response cast in combat.
+fn add_mana_for(runner: &mut GameRunner, player: PlayerId, mana: &[ManaType]) {
+    add_mana_to_state_for(runner.state_mut(), player, mana);
 }
 
 fn cost(generic: u32, shards: &[ManaCostShard]) -> ManaCost {
@@ -3880,4 +3893,254 @@ fn unpaused_redirect_settles_lifelink_per_leg_as_the_base_redirect_arm_does() {
         "the two legs' gains sum to the source's power"
     );
     assert_eq!(runner.life(P0), 23, "20 + the two lifelink gains");
+}
+
+/// F3: a split-off redirect's resumed read is the source incarnation the redirect observed.
+///
+/// CR 400.7 + CR 608.2h + CR 702.15c + CR 614.9: The War Doctor attacks with three time
+/// counters (so its trigger deals 3) and Shadowspear (lifelink); its trigger targets P0's own
+/// creature. Harm's Way names the Doctor, and Unsummon returns it to hand before the trigger
+/// resolves, so only the equipped battlefield incarnation had lifelink. Harm's Way is ordered
+/// before Furnace of Rath on the 3-damage hit: 2 is split to P1's creature, the remainder 1 is
+/// doubled to 2 on P0's. The split hit then orders Furnace before a resolved Healing Salve: 2 is
+/// doubled to 4, Salve prevents 3, 1 is dealt. Both legs gain lifelink — the doubled remainder 2,
+/// and the redirected 1 — crediting the departed equipped incarnation, never the unequipped card
+/// in hand (which would gain nothing, leaving P0 on 22).
+///
+/// The redirected leg's order prompt is the F3 save point: the split portion is carried across it
+/// only as `SplitDamagePortion`/`DeferredDamageChoice` data, so a save/restore there must keep the
+/// pinned incarnation too. Covered with and without the round trip.
+fn war_doctor_split_redirect_departed_lifelink(round_trip: bool) {
+    use engine::game::combat::AttackTarget;
+
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let doctor = scenario.add_real_card(P0, "The War Doctor", Zone::Battlefield, db);
+    scenario.with_counter(doctor, CounterType::Time, 3);
+    let equipment = scenario.add_real_card(P0, "Shadowspear", Zone::Battlefield, db);
+    let announced = scenario.add_creature(P0, "Announced Ox", 0, 4).id();
+    let redirected = scenario.add_creature(P1, "Redirected Ox", 0, 5).id();
+    let furnace = scenario.add_real_card(P0, "Furnace of Rath", Zone::Battlefield, db);
+    let salve = scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db);
+    let harms = scenario.add_real_card(P0, "Harm's Way", Zone::Hand, db);
+    let unsummon = scenario.add_real_card(P1, "Unsummon", Zone::Hand, db);
+    // Healing Salve's {W} is paid in the precombat main. CR 500.5: unspent mana empties as that
+    // phase ends, so the blue for P1's combat-step Unsummon is seeded at its cast below.
+    scenario.with_mana_pool(P1, pool(&[ManaType::White]));
+    let mut runner = scenario.build();
+    rehydrate_game_from_card_db(runner.state_mut(), db);
+
+    // Shadowspear's fixture order is index 0 = {1} hexproof/indestructible, index 1 = Equip {2}.
+    add_mana(&mut runner, &[ManaType::Colorless, ManaType::Colorless]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: equipment,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Shadowspear's Equip {2} begins");
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(doctor)],
+        })
+        .expect("The War Doctor is a legal equip target");
+    runner.advance_until_stack_empty();
+    assert!(
+        runner.state().objects[&doctor].has_keyword(&Keyword::Lifelink),
+        "Shadowspear grants The War Doctor lifelink"
+    );
+
+    // P1 shields the future redirect recipient before combat.
+    runner.act(GameAction::PassPriority).unwrap();
+    runner
+        .cast(salve)
+        .target_object(redirected)
+        .modes(&[1])
+        .resolve();
+    rest(&runner);
+
+    runner.advance_to_phase(Phase::BeginCombat);
+    runner
+        .declare_attackers(&[(doctor, AttackTarget::Player(P1))])
+        .unwrap();
+    choose_damage_trigger_target(&mut runner, doctor, announced);
+
+    // Harm's Way names the Doctor as the source whose next 2 damage it redirects.
+    add_mana(&mut runner, &[ManaType::White]);
+    let response = runner.cast(harms).target_object(redirected).resolve();
+    assert!(
+        matches!(
+            response.final_waiting_for(),
+            WaitingFor::DamageSourceChoice { player, options, .. }
+                if *player == P0 && options.contains(&doctor)
+        ),
+        "Harm's Way must name The War Doctor, got {:?}",
+        response.final_waiting_for()
+    );
+    runner
+        .act(GameAction::ChooseDamageSource { source: doctor })
+        .unwrap();
+
+    // The trigger is still on the stack: Unsummon returns the Doctor to hand first.
+    if matches!(runner.state().waiting_for, WaitingFor::Priority { player, .. } if player == P0) {
+        runner.act(GameAction::PassPriority).unwrap();
+    }
+    add_mana_for(&mut runner, P1, &[ManaType::Blue]);
+    let bounced = runner.cast(unsummon).target_object(doctor).resolve();
+    bounced.assert_zone(&[doctor], Zone::Hand);
+    assert!(
+        !runner.state().objects[&doctor].has_keyword(&Keyword::Lifelink),
+        "the card in hand is no longer equipped and has no lifelink"
+    );
+
+    // The 3-damage hit asks P0's order first: Harm's Way before Furnace of Rath.
+    let mut events = settle_stack(&mut runner);
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the 3-damage hit must ask P0's redirect-vs-Furnace order, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(player, P0);
+    assert_eq!(candidates.len(), 2, "Harm's Way + Furnace: {candidates:?}");
+    let furnace_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == furnace)
+        .expect("Furnace of Rath is a candidate");
+    let harms_index = 1 - furnace_index;
+    events.extend(
+        runner
+            .act(GameAction::ChooseReplacement { index: harms_index })
+            .unwrap()
+            .events,
+    );
+
+    // The split-off 2 now asks its own order: Furnace of Rath before Healing Salve.
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the split-off 2 must ask P1's Furnace-vs-Salve order, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(player, P1, "the redirect target's controller orders it");
+    assert_eq!(candidates.len(), 2, "Furnace + Salve: {candidates:?}");
+    assert!(
+        candidates.iter().any(|entry| entry.source_id == furnace),
+        "Furnace of Rath must compete: {candidates:?}"
+    );
+    assert!(
+        candidates.iter().any(|entry| entry.source_id != furnace),
+        "the resolved Healing Salve must compete: {candidates:?}"
+    );
+    let saved = save(runner.state());
+    if round_trip {
+        runner = restore(saved);
+        let WaitingFor::ReplacementChoice {
+            player, candidates, ..
+        } = runner.state().waiting_for.clone()
+        else {
+            panic!(
+                "the restored runner must still ask the split's order, got {:?}",
+                runner.state().waiting_for
+            );
+        };
+        assert_eq!(player, P1, "the same player still orders the split");
+        assert_eq!(candidates.len(), 2, "Furnace + Salve after restore");
+    }
+    let WaitingFor::ReplacementChoice { candidates, .. } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the split's order must still stand, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let furnace_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == furnace)
+        .expect("Furnace of Rath is a candidate");
+    events.extend(
+        runner
+            .act(GameAction::ChooseReplacement {
+                index: furnace_index,
+            })
+            .unwrap()
+            .events,
+    );
+    rest(&runner);
+
+    assert_eq!(
+        runner.state().objects[&announced].damage_marked,
+        2,
+        "Furnace doubles the remainder 1"
+    );
+    assert_eq!(
+        runner.state().objects[&redirected].damage_marked,
+        1,
+        "2 doubled by Furnace, 3 prevented by Healing Salve"
+    );
+    assert_eq!(prevented(&events, redirected), 3);
+    hit(&events, doctor, announced, 2);
+    hit(&events, doctor, redirected, 1);
+
+    // CR 702.15b: one lifelink gain per leg — the doubled remainder's 2 and the redirected 1.
+    // A resumed split that read the unequipped card in hand would gain nothing here (gains
+    // [2], P0 on 22) because a bounced card no longer has lifelink.
+    let mut gains: Vec<i32> = events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::LifeChanged {
+                player_id, amount, ..
+            } if *player_id == P0 && *amount > 0 => Some(*amount),
+            _ => None,
+        })
+        .collect();
+    gains.sort_unstable();
+    // Structural anchor (CR 702.15b): exactly one gain per damaging leg, so neither a dropped
+    // redirected leg (gains [2]) nor a doubled remainder without its gain (gains [1]) can pass.
+    // The multiset below pins the gains to the two dealt amounts; it does not attempt to order
+    // which leg produced which gain.
+    let positive_legs = events
+        .iter()
+        .filter(|event| {
+            matches!(event,
+                GameEvent::DamageDealt {
+                    source_id,
+                    target: TargetRef::Object(_),
+                    amount,
+                    ..
+                } if *source_id == doctor && *amount > 0)
+        })
+        .count();
+    assert_eq!(
+        gains.len(),
+        positive_legs,
+        "one lifelink gain per positive damage leg, got {gains:?}"
+    );
+    assert_eq!(
+        gains,
+        vec![1, 2],
+        "the redirected leg's 1 and the doubled remainder's 2"
+    );
+    assert_eq!(runner.life(P0), 23, "20 + 2 + 1");
+    assert_eq!(runner.life(P1), 20);
+}
+
+/// F3: the split-off redirect's order prompt survives a save/restore and the departed
+/// incarnation's lifelink still gains on resume.
+#[test]
+fn war_doctor_split_redirect_departed_incarnation_round_trips() {
+    war_doctor_split_redirect_departed_lifelink(true);
+}
+
+/// F3 without persistence: the split must read the pinned incarnation on its resumed path.
+#[test]
+fn war_doctor_split_redirect_departed_incarnation_without_restore() {
+    war_doctor_split_redirect_departed_lifelink(false);
 }
