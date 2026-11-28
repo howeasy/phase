@@ -1868,16 +1868,9 @@ pub(crate) fn hand_lifelink_to_answered_split(
     let Some(batch) = awaiting_batch(state, source, owner) else {
         return false;
     };
-    let Effect::ResumeDamageBatch { awaiting, .. } = &mut batch.effect else {
+    let Some(new_splits) = answered_split_splits_mut(batch, split_len_before) else {
         return false;
     };
-    let Some(parked) = batch.context.parked_damage_batch.as_mut() else {
-        return false;
-    };
-    if parked.split.len() <= split_len_before {
-        return false;
-    }
-    let (_, new_splits) = parked.split.split_at_mut(split_len_before);
     if !matches!(new_splits.last(), Some(portion) if portion.source == source) {
         return false;
     }
@@ -1889,6 +1882,9 @@ pub(crate) fn hand_lifelink_to_answered_split(
         return false;
     };
     portion.lifelink_bonus = portion.lifelink_bonus.saturating_add(share);
+    let Effect::ResumeDamageBatch { awaiting, .. } = &mut batch.effect else {
+        unreachable!("awaiting_batch only returns a paused batch");
+    };
     *awaiting = None;
     true
 }
@@ -2715,29 +2711,75 @@ fn park_split_redirect_portions_after_continuation(
 /// still delivered inline. Used for a leg whose own replacement is already taken out of the
 /// ledger and handed to the batch: the leg settles no lifelink itself, so the source's one
 /// damage event still causes one life-gain event. `ctx.lifelink_bonus` (another leg's deferred
-/// share) moves with this leg's own dealt amount.
+/// share) moves with this leg's own dealt amount. Returns `false` when the split holds no
+/// portion of this source, so nothing moved and the leg keeps its own lifelink.
 fn hand_leg_lifelink_to_split(
     split: &mut [SplitDamagePortion],
     ctx: &mut DamageContext,
     dealt_amount: u32,
-) {
+) -> bool {
     if !ctx.has_lifelink {
-        return;
+        return false;
     }
     let share = dealt_amount.saturating_add(ctx.lifelink_bonus);
     if share == 0 {
-        return;
+        return false;
     }
     let Some(portion) = split
         .iter_mut()
         .rev()
         .find(|portion| portion.source == ctx.source_id)
     else {
-        return;
+        return false;
     };
     portion.lifelink_bonus = portion.lifelink_bonus.saturating_add(share);
     ctx.has_lifelink = false;
     ctx.lifelink_bonus = 0;
+    true
+}
+
+/// CR 702.15b + CR 120.4c: the split portions an answer appended to `batch`'s parked split
+/// list, or `None` when the batch holds no newer split. `split_len_before` is the awaiting
+/// batch's split count captured before the answer (`awaiting_batch_split_len`), so only the
+/// portions the answer itself created are candidates.
+fn answered_split_splits_mut(
+    batch: &mut ResolvedAbility,
+    split_len_before: usize,
+) -> Option<&mut [SplitDamagePortion]> {
+    let parked = batch.context.parked_damage_batch.as_mut()?;
+    if parked.split.len() <= split_len_before {
+        return None;
+    }
+    Some(&mut parked.split[split_len_before..])
+}
+
+/// CR 702.15b + CR 120.4c: when an answer splits the answered leg again and that leg still
+/// deals damage, the newer split is the event's last-dealt portion: it settles the event's one
+/// life-gain event. Fold the surviving leg's own share and any carried bonus onto the newest
+/// split the answer created and clear the leg (it deals its damage with no lifelink of its
+/// own). The split is found in the batch awaiting this leg, or — when the answer parked its
+/// splits in a carrier instead (`park_answered_split_portions`, `awaiting: None`) — in that
+/// carrier, whose newest split of this source is likewise the last-dealt portion.
+///
+/// Returns `false` when no split of this source is newer, so the leg keeps its own lifelink.
+pub(crate) fn hand_leg_lifelink_to_answered_split(
+    state: &mut GameState,
+    source: ObjectId,
+    owner: Option<DamageDeliveryOwnerId>,
+    split_len_before: usize,
+    ctx: &mut DamageContext,
+    dealt_amount: u32,
+) -> bool {
+    let new_splits = if let Some(batch) = awaiting_batch(state, source, owner) {
+        answered_split_splits_mut(batch, split_len_before)
+    } else if dealt_amount > 0 {
+        // Only a surviving remainder joins a carrier (`return_answered_portion_to_batch`);
+        // a zero-damage carrier is settled by the awaiting batch or the prevented path.
+        parked_split_carrier(state, owner).and_then(|carrier| answered_split_splits_mut(carrier, 0))
+    } else {
+        None
+    };
+    new_splits.is_some_and(|splits| hand_leg_lifelink_to_split(splits, ctx, dealt_amount))
 }
 
 /// CR 120.4b + CR 120.4c + CR 614.9: apply one leg of a `DealDamage` instruction. A capped
@@ -4075,10 +4117,13 @@ fn parked_split_carrier(
         })
 }
 
-/// CR 120.4b + CR 616.1e: an order answer for a portion of a parked two-phase batch. Its
-/// replaced event joins the batch's survivors, delivered after the batch's remaining portions
-/// are replaced, instead of being dealt at once. `false` when the event is not the portion the
-/// active batch awaits, so the caller delivers it.
+/// CR 120.4b + CR 616.1e + CR 614.9: an order answer for a portion of a parked two-phase batch.
+/// Its replaced event joins the batch's survivors, delivered after the batch's remaining portions
+/// are replaced, instead of being dealt at once. A surviving remainder of an answer that split
+/// this instruction's damage again joins the split's parked carrier the same way, so no part of
+/// the event is delivered before every part's replacement is answered. `false` when the event is
+/// neither the portion the active batch awaits nor a positive remainder of the carrier's source,
+/// so the caller delivers it.
 ///
 /// Redirection preserves the instruction owner and the source (CR 120.1).
 /// Independently nested damage can reuse that source while the batch waits.
@@ -4098,22 +4143,47 @@ pub(crate) fn return_answered_portion_to_batch(
     else {
         return false;
     };
-    let Some(batch) = awaiting_batch(state, *source_id, owner) else {
-        return false;
-    };
-    let Effect::ResumeDamageBatch {
-        replaced, awaiting, ..
-    } = &mut batch.effect
-    else {
-        unreachable!("awaiting_batch only returns a paused batch");
-    };
-    *awaiting = None;
-    replaced.push(ReplacedDamagePortion {
+    let portion = ReplacedDamagePortion {
         context: DamageContextSnapshot::from(ctx),
         target: target.clone(),
         amount: *amount,
         is_combat: *is_combat,
-    });
+    };
+    if let Some(batch) = awaiting_batch(state, *source_id, owner) {
+        let Effect::ResumeDamageBatch {
+            replaced, awaiting, ..
+        } = &mut batch.effect
+        else {
+            unreachable!("awaiting_batch only returns a paused batch");
+        };
+        *awaiting = None;
+        replaced.push(portion);
+        return true;
+    }
+    // CR 614.9 + CR 120.4b + CR 120.4c: an answer that split this instruction's damage again
+    // parks its split portions in a carrier with nothing awaiting (`park_answered_split_portions`).
+    // The answered leg's surviving remainder is part of the same damage event: it must join the
+    // carrier's survivors and wait until every split has finished replacement, or its damage
+    // (and results) would be dealt before the split's own remaining choice. Only a positive
+    // remainder joins — a full redirect is the prevented path's zero-damage carrier.
+    if *amount == 0 {
+        return false;
+    }
+    let Some(carrier) = parked_split_carrier(state, owner) else {
+        return false;
+    };
+    let holds_source = carrier
+        .context
+        .parked_damage_batch
+        .as_ref()
+        .is_some_and(|parked| parked.split.iter().any(|split| split.source == *source_id));
+    if !holds_source {
+        return false;
+    }
+    let Effect::ResumeDamageBatch { replaced, .. } = &mut carrier.effect else {
+        unreachable!("parked_split_carrier only returns a paused batch");
+    };
+    replaced.push(portion);
     true
 }
 

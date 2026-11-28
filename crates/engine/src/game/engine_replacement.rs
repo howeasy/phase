@@ -2546,6 +2546,21 @@ fn handle_replacement_choice_inner(
                     // leg still gains the combined lifelink total.
                     ctx.excess_recipient = parked_excess_recipient;
                     ctx.lifelink_bonus = parked_lifelink_bonus;
+                    // CR 702.15b + CR 120.4c: when this answer splits the parked portion again
+                    // and leaves a surviving leg, the newer split is the event's last-dealt
+                    // portion and settles the event's one life-gain event. Fold the survivor's
+                    // own share and the carried bonus onto it now, clearing the leg, so it deals
+                    // its damage without gaining a second time.
+                    if let ProposedEvent::Damage { amount, .. } = &damage {
+                        super::effects::deal_damage::hand_leg_lifelink_to_answered_split(
+                            state,
+                            source_id,
+                            parked_damage_owner,
+                            parked_split_len,
+                            &mut ctx,
+                            *amount,
+                        );
+                    }
                     // CR 120.4b + CR 120.4c: a portion of a parked two-phase batch rejoins the
                     // batch, which finishes its other portions' replacement before delivering.
                     if !super::effects::deal_damage::return_answered_portion_to_batch(

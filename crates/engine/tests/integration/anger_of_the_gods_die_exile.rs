@@ -2867,6 +2867,146 @@ fn red_suns_zenith_two_redirect_answers_save_restore_and_settle_once() {
     destroy(&mut runner, doom, second_split, Zone::Exile);
 }
 
+/// CR 614.9 + CR 120.4b + CR 120.4c: an answered redirect's split and the answered leg's
+/// surviving remainder are parts of one damage event, so neither is dealt while any part still
+/// has a replacement choice outstanding.
+///
+/// Red Sun's Zenith (X=3) hits P0's own Ox under P0's Furnace of Rath. P0's Harm's Way names the
+/// Zenith and redirects 2 to P1's Ox, which a resolved Healing Salve shields. Answering the first
+/// order with Harm's Way leaves a remainder 1 that Furnace doubles to 2; the redirected 2 still
+/// orders Furnace against Salve. At that prompt the announced Ox must show no damage — both
+/// portions settle only after the answer (Furnace first: the split 2 becomes 4, Salve prevents 3,
+/// 1 is dealt).
+#[test]
+fn red_suns_zenith_answered_redirect_settles_split_and_remainder_together() {
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let announced = scenario.add_creature(P0, "Announced Ox", 0, 10).id();
+    let redirected = scenario.add_creature(P1, "Redirected Ox", 0, 5).id();
+    let furnace = scenario.add_real_card(P0, "Furnace of Rath", Zone::Battlefield, db);
+    let harms = scenario.add_real_card(P0, "Harm's Way", Zone::Hand, db);
+    let salve = scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db);
+    let zenith = scenario
+        .add_spell_to_hand(P0, "Red Sun's Zenith", false)
+        .with_mana_cost(cost(0, &[ManaCostShard::X, ManaCostShard::Red]))
+        .from_oracle_text(RED_SUN)
+        .id();
+    scenario.with_mana_pool(
+        P0,
+        pool(&[
+            ManaType::Red,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::White,
+        ]),
+    );
+    scenario.with_mana_pool(P1, pool(&[ManaType::White]));
+    let mut runner = scenario.build();
+
+    // P1's shield is already resolved on the future redirect recipient.
+    runner.act(GameAction::PassPriority).unwrap();
+    runner
+        .cast(salve)
+        .target_object(redirected)
+        .modes(&[1])
+        .resolve();
+    rest(&runner);
+
+    // Zenith (X=3) at P0's own Ox; Harm's Way names it and redirects its next 2.
+    let mut commit = runner.cast(zenith).x(3).target_object(announced).commit();
+    let response = commit.cast(harms).target_object(redirected).resolve();
+    assert!(
+        matches!(
+            response.final_waiting_for(),
+            WaitingFor::DamageSourceChoice { player, options, .. }
+                if *player == P0 && options.contains(&zenith)
+        ),
+        "Harm's Way must name Red Sun's Zenith, got {:?}",
+        response.final_waiting_for()
+    );
+    commit
+        .act(GameAction::ChooseDamageSource { source: zenith })
+        .unwrap();
+    commit.resolve();
+
+    // Prompt 1: the Ox's 3 orders Furnace against Harm's Way. Harm's Way first redirects 2 and
+    // leaves 1, which Furnace doubles to 2.
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected the Ox's order prompt, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(player, P0, "the Ox's controller orders its replacements");
+    assert_eq!(candidates.len(), 2, "Furnace + Harm's Way: {candidates:?}");
+    let harms_index = candidates
+        .iter()
+        .position(|entry| entry.source_id != furnace)
+        .expect("Harm's Way is a candidate");
+    let mut events = runner
+        .act(GameAction::ChooseReplacement { index: harms_index })
+        .unwrap()
+        .events;
+
+    // Prompt 2: the redirected 2 orders Furnace against its Salve. The remainder belongs to the
+    // same damage event, so it must not be dealt while this choice is outstanding.
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected the redirected split's order prompt, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(
+        player, P1,
+        "the redirect target's controller orders its replacements"
+    );
+    assert_eq!(candidates.len(), 2, "Furnace + Salve: {candidates:?}");
+    assert_eq!(
+        runner.state().objects[&announced].damage_marked,
+        0,
+        "the answered leg's remainder waits for the split's replacement: {events:?}"
+    );
+    assert_eq!(
+        runner.state().objects[&redirected].damage_marked,
+        0,
+        "the redirected split waits for its own replacement"
+    );
+    assert!(
+        !events.iter().any(|event| matches!(event,
+            GameEvent::DamageDealt { target: TargetRef::Object(id), .. } if *id == announced
+        )),
+        "no damage event for the Ox before the split's choice: {events:?}"
+    );
+
+    // Furnace first: 2 -> 4, Salve prevents 3, 1 is dealt. Both portions settle after this.
+    let furnace_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == furnace)
+        .expect("Furnace is a candidate");
+    events.extend(
+        runner
+            .act(GameAction::ChooseReplacement {
+                index: furnace_index,
+            })
+            .unwrap()
+            .events,
+    );
+    rest(&runner);
+    assert_eq!(runner.state().objects[&announced].damage_marked, 2);
+    assert_eq!(runner.state().objects[&redirected].damage_marked, 1);
+    assert_eq!(prevented(&events, redirected), 3);
+    hit(&events, zenith, announced, 2);
+    hit(&events, zenith, redirected, 1);
+}
+
 /// CR 614.9 + CR 616.1 + CR 608.2c + CR 614.7a: Draconic Intervention's X damage to each
 /// non-Dragon is a `DamageAll` batch; Harm's Way splits the first P0 recipient's 3 into 2 to
 /// P1's Dragon and 1 left behind. The `Applied` arm must run the split so the Dragon still
@@ -4569,18 +4709,22 @@ fn war_doctor_redirected_damage_choice_precedes_remainders_counter_choice() {
 
 /// CR 614.9 + CR 702.15b + CR 120.4c + CR 119.9: F5. A damage split that is redirected a
 /// second time hands the event's deferred lifelink to the newer split, so the source's one
-/// damage event causes one life-gain event.
+/// damage event causes one life-gain event, in EITHER replacement order.
 ///
 /// The War Doctor (three time counters, so its attack trigger deals 3) is equipped with
 /// Shadowspear (lifelink) and attacks; its trigger targets P0's own Ox. P0's Harm's Way names
 /// the Doctor and redirects the next 2 to P1's Ox. P1's Harm's Way names the Doctor again and
 /// redirects that split's next 2 to a second Ox P0 controls. On the middle hit P1 orders the two
-/// applicable replacements and chooses P1's Harm's Way before Torbran, so the whole 2 is
-/// redirected again. The Doctor deals 1 and 2 (3 total), and P0 gains 3 life in ONE gain event:
-/// the remainder's deferred share must ride the newest split (the last-dealt portion, CR 120.4c)
-/// rather than a zero-damage carrier gaining beside it. Ajani's Pridemate sees exactly one gain.
-#[test]
-fn war_doctor_second_redirect_hands_deferred_lifelink_to_new_split() {
+/// applicable replacements (Torbran, and P1's Harm's Way):
+///
+/// - Harm's Way first: the whole 2 is redirected again, so the Doctor deals 1 (announced Ox)
+///   and 2 (second Ox) and P0 gains 3 in ONE gain event.
+/// - Torbran first: the hit grows to 4, Harm's Way redirects 2, and 2 survives on the middle Ox.
+///   The Doctor deals 1 + 2 + 2 = 5 and P0 gains 5 in ONE gain event: the survivor's own share
+///   must ride the newest split (the last-dealt portion, CR 120.4c), not gain beside it.
+///
+/// Ajani's Pridemate sees exactly one gain either way.
+fn war_doctor_second_redirect_hands_deferred_lifelink(torbran_first: bool) {
     use engine::game::combat::AttackTarget;
 
     let db = shared_card_db().expect("integration card fixture must load");
@@ -4692,25 +4836,41 @@ fn war_doctor_second_redirect_hands_deferred_lifelink_to_new_split() {
         .iter()
         .position(|entry| entry.source_id == torbran)
         .expect("Torbran is a candidate");
-    // CR 616.1: P1 chooses the opponent's Harm's Way before Torbran, so the whole 2 is
-    // redirected again instead of being grown to 4 first.
-    let harms_index = 1 - torbran_index;
+    // CR 616.1: the order decides whether Torbran grows the middle hit before P1's Harm's Way
+    // redirects it. Harm's Way first leaves nothing on P1's Ox; Torbran first grows the hit to 4,
+    // Harm's Way redirects 2, and 2 survives on the middle Ox.
+    let chosen = if torbran_first {
+        torbran_index
+    } else {
+        1 - torbran_index
+    };
     events.extend(
         runner
-            .act(GameAction::ChooseReplacement { index: harms_index })
+            .act(GameAction::ChooseReplacement { index: chosen })
             .unwrap()
             .events,
     );
     runner.advance_until_stack_empty();
     rest(&runner);
 
-    // 1 to P0's announced Ox, nothing to P1's middle Ox (fully redirected), 2 to the second Ox
-    // P0 controls (Torbran does not grow damage dealt to P0's own permanent).
+    // 1 to P0's announced Ox, 2 to the second Ox P0 controls (Torbran does not grow damage dealt
+    // to P0's own permanent), and the middle hit's survivor only in the Torbran-first order.
     assert_eq!(runner.state().objects[&announced].damage_marked, 1);
-    assert_eq!(runner.state().objects[&middle].damage_marked, 0);
     assert_eq!(runner.state().objects[&final_ox].damage_marked, 2);
     hit(&events, doctor, announced, 1);
     hit(&events, doctor, final_ox, 2);
+    let total = if torbran_first {
+        assert_eq!(runner.state().objects[&middle].damage_marked, 2);
+        hit(&events, doctor, middle, 2);
+        5
+    } else {
+        assert_eq!(
+            runner.state().objects[&middle].damage_marked,
+            0,
+            "Harm's Way first redirects the whole 2"
+        );
+        3
+    };
 
     // CR 702.15b + CR 120.4c: the source's one damage event causes one life gain of its total.
     let gains: Vec<i32> = events
@@ -4724,14 +4884,21 @@ fn war_doctor_second_redirect_hands_deferred_lifelink_to_new_split() {
         .collect();
     assert_eq!(
         gains,
-        vec![3],
-        "one event, one gain: the remainder's deferred 1 plus the redirected 2"
+        vec![total],
+        "one event, one gain of the event's total dealt, in either replacement order"
     );
-    assert_eq!(runner.life(P0), 23);
+    assert_eq!(runner.life(P0), 20 + total);
     // CR 119.9: that one gain event is one "whenever you gain life" trigger.
     assert_eq!(
         counters(&runner, pridemate, CounterType::Plus1Plus1),
         1,
         "Ajani's Pridemate must see exactly one life-gain event"
     );
+}
+
+#[test]
+fn war_doctor_second_redirect_hands_deferred_lifelink_to_new_split() {
+    for torbran_first in [true, false] {
+        war_doctor_second_redirect_hands_deferred_lifelink(torbran_first);
+    }
 }
