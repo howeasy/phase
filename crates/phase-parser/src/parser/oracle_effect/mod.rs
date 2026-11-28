@@ -13389,7 +13389,16 @@ fn try_parse_player_draws_and_gains_control(
         Ok((input, (subject.to_string(), draw_quantity.to_string())))
     })?;
 
-    let recipient = parse_subject_application(subject.trim(), ctx)?.affected;
+    let application = parse_subject_application(subject.trim(), ctx)?;
+    // CR 115.1 + CR 608.2d: an "an opponent draws ... and gains control of ..." subject
+    // that prints no "target" would carry the declared recipient shape. Only a declared
+    // target or a context reference may bind here (`give_control_recipient_binding`).
+    if give_control_recipient_binding(application.target.as_ref(), &application.affected)
+        == GiveControlRecipientBinding::ChosenAtResolution
+    {
+        return None;
+    }
+    let recipient = application.affected;
     // CR 121.1: the draw count is the shared count position.
     let count = parse_verb_count_slot(&draw_text, ctx)
         .filter(|slot| imperative::is_draw_noun(slot.noun))?
@@ -36003,6 +36012,11 @@ fn lower_subject_predicate_ast_body(
                     ctx.pending_repeat_for = Some(qty);
                 }
             }
+            if let Some(chain) =
+                lower_give_control_to_chosen_opponent(&clause, &subject, &affected, ctx)
+            {
+                return chain;
+            }
             if let Some(player_target) = target_population {
                 let scoped = CarriedPlayerSubject::TargetPopulation.subject_phrase(None);
                 // CR 608.2e: Nested coordinated predicates have already been
@@ -38145,6 +38159,125 @@ fn stamp_zone_move_actor(effect: &mut Effect, subject: &TargetFilter) {
     }
 }
 
+/// How the recipient of "[player] gains control of [object]" is bound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GiveControlRecipientBinding {
+    /// CR 115.1: the printed "target player" / "target opponent" — announced as
+    /// the ability goes on the stack, the only reading that may carry the
+    /// declared recipient shape.
+    Declared,
+    /// CR 608.2c: a context reference ("that player", "the player to your
+    /// left", "its controller") bound by the ability's own context.
+    Context,
+    /// CR 608.2d: a player population with no "target" ("an opponent of your
+    /// choice") — chosen while the effect resolves, never announced.
+    ChosenAtResolution,
+}
+
+/// The single typed authority for who receives the object of a `GainControl`
+/// read with a non-controller subject. Decided on the parsed subject, never on
+/// text: `declared_target` is the subject's `target`, `Some` only for a printed
+/// "target …" subject.
+fn give_control_recipient_binding(
+    declared_target: Option<&TargetFilter>,
+    recipient: &TargetFilter,
+) -> GiveControlRecipientBinding {
+    if declared_target.is_some() {
+        GiveControlRecipientBinding::Declared
+    } else if matches!(recipient, TargetFilter::Player | TargetFilter::Opponent)
+        || filter_is_bare_opponent_player(recipient)
+    {
+        GiveControlRecipientBinding::ChosenAtResolution
+    } else {
+        GiveControlRecipientBinding::Context
+    }
+}
+
+/// True when the clause carries nothing beyond its effect, duration, sub-ability
+/// chain and optional marker, the fields `lower_give_control_to_chosen_opponent`
+/// rebuilds. A clause carrying anything else (a multi-target spec, a condition,
+/// a distribution, an unless-payment ...) would lose it in the rebuild, so it
+/// is left to the fail-closed rewrite arm instead.
+fn clause_carries_only_effect_chain(clause: &ParsedEffectClause) -> bool {
+    // Exhaustive destructure: a field added to `ParsedEffectClause` must be classified here.
+    let ParsedEffectClause {
+        history,
+        effect: _,
+        duration: _,
+        sub_ability: _,
+        distribute,
+        multi_target,
+        optional_targeting,
+        condition,
+        optional,
+        unless_pay,
+        unlowered_guard,
+        linked_exile_return,
+        head_text,
+        entry_onset,
+    } = clause;
+    history.is_empty()
+        && head_text.is_none()
+        && !optional_targeting
+        && unlowered_guard.is_none()
+        && linked_exile_return.is_none()
+        && distribute.is_none()
+        && multi_target.is_none()
+        && condition.is_none()
+        && !optional
+        && unless_pay.is_none()
+        && matches!(entry_onset, ContinuousEffectOnset::WhenFollowed)
+}
+
+/// CR 608.2d + CR 613.1b: "an opponent [of your choice] gains control of it" /
+/// "you may have an opponent gain control of it" print no "target": the
+/// controller chooses the opponent while the effect resolves. Lower it as
+/// `Choose(Opponent)` followed by `GiveControl` to the chosen opponent, the
+/// same chain `try_parse_an_opponent_to_verb` builds for the other verbs
+/// ("an opponent draws a card"), instead of the declared `Typed { Opponent }`
+/// recipient that is read as a target slot (CR 115.1).
+fn lower_give_control_to_chosen_opponent(
+    clause: &ParsedEffectClause,
+    subject: &SubjectPhraseAst,
+    affected: &TargetFilter,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let Effect::GainControl { target } = &clause.effect else {
+        return None;
+    };
+    if give_control_recipient_binding(subject.target.as_ref(), affected)
+        != GiveControlRecipientBinding::ChosenAtResolution
+        || !filter_is_bare_opponent_player(affected)
+        || subject.multi_target.is_some()
+        || !clause_carries_only_effect_chain(clause)
+    {
+        return None;
+    }
+    let index = ctx.chosen_player_count;
+    ctx.relative_player_scope = Some(ControllerRef::ChosenPlayer { index });
+    let mut give = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::GiveControl {
+            target: target.clone(),
+            recipient: TargetFilter::Typed(crate::types::ability::TypedFilter {
+                controller: Some(ControllerRef::ChosenPlayer { index }),
+                ..Default::default()
+            }),
+        },
+    );
+    give.sub_ability = clause.sub_ability.clone();
+    give.duration = clause.duration.clone();
+    let mut chain = parsed_clause(Effect::Choose {
+        chooser: ControllerRef::You,
+        choice_type: ChoiceType::opponent(),
+        persist: false,
+        selection: TargetSelectionMode::Chosen,
+    });
+    chain.optional = subject.is_optional;
+    chain.sub_ability = Some(Box::new(give));
+    Some(chain)
+}
+
 fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, original_clause: &str) {
     // Issue #6965: no bound subject and no target means there is nothing to
     // rebind — return rather than fabricate a filter.
@@ -38430,22 +38563,38 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
             *fight_subject = subject_filter;
         }
         // CR 613.1b + CR 110.2: "[Player] gains control of [object]" — when the
-        // acting subject is a non-controller player (e.g. "an opponent of your
-        // choice gains control of it"), the semantics are GIVE (the current
-        // controller transfers the object to that player), not TAKE (the
-        // current controller steals). Rewrite GainControl → GiveControl with
-        // the subject as the recipient and keep the original target intact.
-        // This covers Khârn the Betrayer's damage replacement and any other
-        // "opponent/player gains control of [target]" oracle text.
+        // acting subject is a non-controller player (e.g. "target opponent gains
+        // control of it"), the semantics are GIVE (the current controller
+        // transfers the object to that player), not TAKE (the current
+        // controller steals). Rewrite GainControl → GiveControl with the subject
+        // as the recipient and keep the original target intact.
+        //
+        // How the recipient is bound decides which subjects may take this
+        // rewrite (`give_control_recipient_binding`): a declared "target
+        // player/opponent" and a context reference do; a population the
+        // controller picks while the effect resolves ("an opponent of your
+        // choice") does NOT, because the declared recipient shape is read as a
+        // target slot (CR 115.1) and that clause prints no "target". The
+        // chosen-recipient chain is built one level up
+        // (`lower_give_control_to_chosen_opponent`); a clause that reaches this
+        // arm without it fails closed.
         Effect::GainControl { target }
             if !matches!(
                 subject_filter,
                 TargetFilter::Controller | TargetFilter::SelfRef
             ) =>
         {
-            *effect = Effect::GiveControl {
-                target: target.clone(),
-                recipient: subject_filter,
+            *effect = match give_control_recipient_binding(subject.target.as_ref(), &subject_filter)
+            {
+                GiveControlRecipientBinding::Declared | GiveControlRecipientBinding::Context => {
+                    Effect::GiveControl {
+                        target: target.clone(),
+                        recipient: subject_filter,
+                    }
+                }
+                GiveControlRecipientBinding::ChosenAtResolution => {
+                    Effect::unimplemented("give_control_chosen_recipient", original_clause)
+                }
             };
         }
         // Object-targeting effects: inject subject filter only when the sentinel

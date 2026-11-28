@@ -18,13 +18,18 @@ fn flatten_effects(def: &AbilityDefinition) -> Vec<&Effect> {
     out
 }
 
-/// CR 613.1b + CR 110.2 (issue #2032): Slicer, Hired Muscle's attack trigger
-/// is "you may pay {2}. If you do, untap it, goad it, and an opponent of your
-/// choice gains control of it." Before the fix the chunk splitter failed to
+/// CR 613.1b + CR 110.2 (issue #2032): the wording of Slicer, Hired Muscle's attack trigger as
+/// issue #2032 reported it, "you may pay {2}. If you do, untap it, goad it, and an opponent of
+/// your choice gains control of it." SYNTHETIC wording: no printed card carries this
+/// conjunct; the nearest printed cards are Khârn the Betrayer and Vislor Turlough. (The current
+/// printed Slicer, Hired Muscle reads differently and is unaffected.) Before the fix the chunk splitter failed to
 /// recognize the trailing "an opponent of your choice gains control of it"
 /// conjunct as a clause, so the control-handoff sub-effect was silently
-/// dropped — Slicer untapped (and goaded) but never changed control. The
-/// trigger must lower to ALL of Untap + Goad + GiveControl(recipient=Opponent).
+/// dropped — untapped (and goaded) but never changed control. The
+/// trigger must lower to ALL of Untap + Goad + GiveControl. The clause prints no
+/// "target", so the opponent is chosen while it resolves (CR 608.2d): the
+/// recipient is the chosen opponent, never the declared `Typed { Opponent }`
+/// shape that is read as a target slot (CR 115.1).
 #[test]
 fn slicer_attack_trigger_includes_all_three_sub_effects() {
     let parsed = parse_oracle_text(
@@ -69,9 +74,20 @@ fn slicer_attack_trigger_includes_all_three_sub_effects() {
     assert_eq!(
         *give,
         TargetFilter::Typed(
-            crate::types::ability::TypedFilter::default().controller(ControllerRef::Opponent)
+            crate::types::ability::TypedFilter::default()
+                .controller(ControllerRef::ChosenPlayer { index: 0 })
         ),
-        "GiveControl recipient must be an opponent (CR 110.2), got {give:?}",
+        "GiveControl recipient must be the chosen opponent (CR 608.2d), got {give:?}",
+    );
+    assert!(
+        effects.iter().any(|e| matches!(
+            e,
+            Effect::Choose {
+                choice_type: crate::types::ability::ChoiceType::Opponent { .. },
+                ..
+            }
+        )),
+        "the opponent choice must precede the handoff, got {effects:#?}",
     );
 }
 

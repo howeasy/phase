@@ -48131,18 +48131,29 @@ fn effect_gain_life_for_each_creature_on_the_battlefield() {
     );
 }
 
-/// CR 613.3 + CR 110.2 + #1522: "an opponent of your choice gains control of it"
-/// — Khârn the Betrayer's damage replacement. The subject is an opponent (player),
-/// and the predicate "gains control of it" targets Khârn (ParentTarget/SelfRef).
-/// The injector must recognise that a non-controller player subject means GIVE
-/// (not TAKE) and rewrite GainControl → GiveControl with the subject as recipient.
+/// CR 608.2d + CR 613.1b + CR 115.1: "an opponent of your choice gains control of it" — Khârn the
+/// Betrayer's damage replacement. The clause prints no "target", so the opponent is chosen while the
+/// effect is applied: `Choose(Opponent)` then `GiveControl` to the chosen player. It must NOT lower
+/// to the declared `Typed { Opponent }` recipient, which is read as a target slot.
 #[test]
-fn opponent_gains_control_rewrites_to_give_control() {
+fn opponent_of_your_choice_gains_control_lowers_to_a_chosen_recipient() {
     let def = parse_effect_chain(
         "an opponent of your choice gains control of it",
         AbilityKind::Spell,
     );
-    match &*def.effect {
+    assert!(
+        matches!(
+            &*def.effect,
+            Effect::Choose {
+                choice_type: ChoiceType::Opponent { .. },
+                ..
+            }
+        ),
+        "the opponent is chosen first, got {:?}",
+        def.effect
+    );
+    let give = def.sub_ability.as_ref().expect("GiveControl sub_ability");
+    match &*give.effect {
         Effect::GiveControl { target, recipient } => {
             assert_eq!(
                 *target,
@@ -48150,18 +48161,225 @@ fn opponent_gains_control_rewrites_to_give_control() {
                 "target must be ParentTarget ('it' = the damaged object)"
             );
             match recipient {
-                TargetFilter::Typed(tf) => {
-                    assert_eq!(
-                        tf.controller,
-                        Some(ControllerRef::Opponent),
-                        "recipient must be an opponent"
-                    );
-                }
-                other => panic!("expected Typed(Opponent), got {other:?}"),
+                TargetFilter::Typed(tf) => assert_eq!(
+                    tf.controller,
+                    Some(ControllerRef::ChosenPlayer { index: 0 }),
+                    "recipient must be the chosen opponent, not the declared Opponent shape"
+                ),
+                other => panic!("expected Typed(ChosenPlayer), got {other:?}"),
             }
         }
         other => panic!("expected GiveControl, got {other:?}"),
     }
+}
+
+/// CR 608.2d: the causative wording "you may have an opponent gain control of it" (Vislor Turlough)
+/// prints no "target" either: optional chosen-opponent chain, never the declared recipient.
+#[test]
+fn you_may_have_an_opponent_gain_control_lowers_to_a_chosen_recipient() {
+    let def = parse_effect_chain(
+        "you may have an opponent gain control of it",
+        AbilityKind::Spell,
+    );
+    assert!(def.optional, "\"you may\" stays the controller's decision");
+    assert!(
+        matches!(
+            &*def.effect,
+            Effect::Choose {
+                choice_type: ChoiceType::Opponent { .. },
+                ..
+            }
+        ),
+        "the opponent is chosen first, got {:?}",
+        def.effect
+    );
+    let give = def.sub_ability.as_ref().expect("GiveControl sub_ability");
+    assert!(
+        matches!(
+            &*give.effect,
+            Effect::GiveControl { recipient: TargetFilter::Typed(tf), .. }
+                if tf.controller == Some(ControllerRef::ChosenPlayer { index: 0 })
+        ),
+        "recipient is the chosen opponent, got {:?}",
+        give.effect
+    );
+}
+
+/// CR 115.1 (declared sibling of the two tests above): a printed "target opponent" keeps the declared
+/// recipient shape, which the announcement path reads as the player target slot.
+#[test]
+fn target_opponent_gains_control_keeps_the_declared_recipient() {
+    let def = parse_effect_chain(
+        "target opponent gains control of target permanent you control",
+        AbilityKind::Spell,
+    );
+    match &*def.effect {
+        Effect::GiveControl { recipient, .. } => assert_eq!(
+            *recipient,
+            TargetFilter::Typed(TypedFilter {
+                controller: Some(ControllerRef::Opponent),
+                ..Default::default()
+            })
+        ),
+        other => panic!("expected GiveControl, got {other:?}"),
+    }
+}
+
+/// CR 608.2c (context sibling): "that player gains control of it" binds the event player, never the
+/// declared shape and never a chosen opponent.
+#[test]
+fn that_player_gains_control_keeps_its_context_recipient() {
+    let def = parse_effect_chain("that player gains control of it", AbilityKind::Spell);
+    match &*def.effect {
+        Effect::GiveControl { recipient, .. } => {
+            assert_eq!(*recipient, TargetFilter::ParentTargetController)
+        }
+        other => panic!("expected GiveControl, got {other:?}"),
+    }
+}
+
+/// CR 115.1 + CR 608.2c + CR 608.2d, SYNTHETIC subjects (no printed card reaches the rewrite arm with
+/// a bare player population: Khârn the Betrayer and Vislor Turlough take the chosen-recipient chain
+/// first, so the arm itself is exercised directly). The arm binds the recipient by the typed
+/// `give_control_recipient_binding`: a declared target keeps the declared recipient, a context
+/// reference keeps its reference, and a population with no printed "target" fails closed instead of
+/// carrying the declared shape.
+#[test]
+fn give_control_rewrite_arm_binds_the_recipient_by_its_typed_binding() {
+    let opponent = TargetFilter::Typed(TypedFilter {
+        controller: Some(ControllerRef::Opponent),
+        ..Default::default()
+    });
+    let subject = |affected: TargetFilter, target: Option<TargetFilter>| SubjectPhraseAst {
+        affected: Some(affected),
+        target,
+        multi_target: None,
+        inherits_parent: false,
+        is_optional: false,
+        player_anaphor: None,
+    };
+    let gain = || Effect::GainControl {
+        target: TargetFilter::ParentTarget,
+    };
+
+    let mut declared = gain();
+    inject_subject_target(
+        &mut declared,
+        &subject(opponent.clone(), Some(opponent.clone())),
+        "target opponent gains control of it",
+    );
+    assert_eq!(
+        declared,
+        Effect::GiveControl {
+            target: TargetFilter::ParentTarget,
+            recipient: opponent.clone(),
+        }
+    );
+
+    let mut context = gain();
+    inject_subject_target(
+        &mut context,
+        &subject(TargetFilter::TriggeringPlayer, None),
+        "that player gains control of it",
+    );
+    assert_eq!(
+        context,
+        Effect::GiveControl {
+            target: TargetFilter::ParentTarget,
+            recipient: TargetFilter::TriggeringPlayer,
+        }
+    );
+
+    for population in [opponent, TargetFilter::Player] {
+        let mut chosen = gain();
+        inject_subject_target(
+            &mut chosen,
+            &subject(population, None),
+            "an opponent of your choice gains control of it",
+        );
+        assert!(
+            matches!(&chosen, Effect::Unimplemented { name, .. } if name == "give_control_chosen_recipient"),
+            "a population without a printed target is an honest gap, got {chosen:?}"
+        );
+    }
+}
+
+/// SYNTHETIC clauses (no printed card carries a condition, a multi-target spec or a "may" on a
+/// non-targeted opponent handoff; nearest cards: Khârn the Betrayer, Vislor Turlough). The chain
+/// builder rebuilds only effect, duration, sub-ability and the optional marker, so a clause that
+/// carries anything else must NOT be rebuilt (it would drop the field): it is left to the
+/// fail-closed rewrite arm.
+#[test]
+fn chosen_opponent_chain_is_not_built_over_a_clause_that_carries_other_fields() {
+    let opponent = TargetFilter::Typed(TypedFilter {
+        controller: Some(ControllerRef::Opponent),
+        ..Default::default()
+    });
+    let subject = SubjectPhraseAst {
+        affected: Some(opponent.clone()),
+        target: None,
+        multi_target: None,
+        inherits_parent: false,
+        is_optional: false,
+        player_anaphor: None,
+    };
+    let gain = || {
+        parsed_clause(Effect::GainControl {
+            target: TargetFilter::ParentTarget,
+        })
+    };
+    let mut ctx = ParseContext::default();
+    // Reach guard: the plain clause is rebuilt as Choose + GiveControl.
+    let built = lower_give_control_to_chosen_opponent(&gain(), &subject, &opponent, &mut ctx)
+        .expect("a plain clause lowers to the chosen-opponent chain");
+    assert!(matches!(built.effect, Effect::Choose { .. }));
+
+    let mut conditioned = gain();
+    conditioned.condition = Some(AbilityCondition::HasObjectTarget);
+    assert!(
+        lower_give_control_to_chosen_opponent(&conditioned, &subject, &opponent, &mut ctx)
+            .is_none(),
+        "a clause carrying a condition is not rebuilt"
+    );
+    let mut distributed = gain();
+    distributed.multi_target = Some(MultiTargetSpec::bounded(
+        1,
+        QuantityExpr::Fixed { value: 2 },
+    ));
+    assert!(
+        lower_give_control_to_chosen_opponent(&distributed, &subject, &opponent, &mut ctx)
+            .is_none(),
+        "a clause carrying a multi-target spec is not rebuilt"
+    );
+}
+
+/// CR 115.1 + CR 608.2d, SYNTHETIC wording (no printed card draws and hands over control with a
+/// non-targeted opponent subject; nearest card: Coveted Jewel, "that player draws three cards and
+/// gains control of ~", which keeps its context recipient). The draws-and-gains-control
+/// constructor must not carry the declared opponent shape for a subject that prints no "target".
+#[test]
+fn draws_and_gains_control_binds_only_a_declared_or_context_subject() {
+    let mut ctx = ParseContext::default();
+    let context = try_parse_player_draws_and_gains_control(
+        "that player draws three cards and gains control of ~",
+        &mut ctx,
+    )
+    .expect("the context subject (Coveted Jewel's wording) still parses");
+    assert!(matches!(
+        context.sub_ability.as_deref().map(|d| &*d.effect),
+        Some(Effect::GiveControl {
+            recipient: TargetFilter::ParentTargetController,
+            ..
+        })
+    ));
+    assert!(
+        try_parse_player_draws_and_gains_control(
+            "an opponent draws three cards and gains control of ~",
+            &mut ctx,
+        )
+        .is_none(),
+        "an untargeted opponent population must not carry the declared recipient"
+    );
 }
 
 #[test]
