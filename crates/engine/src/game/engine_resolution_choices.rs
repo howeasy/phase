@@ -2480,7 +2480,11 @@ fn append_vote_ballot_and_advance(
         let keep_tally_prompt = matches!(tally_mode, VoteTally::TopVotes { .. })
             && per_choice_effect
                 .iter()
-                .any(|ability| ability.player_scope.is_some());
+                .any(|ability| ability.player_scope.is_some())
+            && !crate::game::coverage::top_votes_outcomes_have_vote_body_gap(
+                &per_choice_effect,
+                outcome_template.as_deref(),
+            );
         let waiting_before_tally = state.waiting_for.clone();
         let _ = effects::vote::resolve_tally(
             state,
@@ -2499,7 +2503,8 @@ fn append_vote_ballot_and_advance(
         // A top-votes vote whose winning body is player-scoped (Tyrant's Choice: "each opponent
         // sacrifices a creature of their choice") owns the prompt it raised: its parked frames keep
         // that prompt and then resume. Per-vote tallies and unscoped bodies are not touched and hand
-        // priority back as before.
+        // priority back as before. Votes whose outcome coverage already fences with a typed vote-body
+        // gap keep main's dispatch.
         if keep_tally_prompt
             && state.waiting_for != waiting_before_tally
             && !matches!(state.waiting_for, WaitingFor::Priority { .. })

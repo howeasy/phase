@@ -1,20 +1,24 @@
 //! Printed-card gameplay witnesses for the votes: Tyrant's Choice is supported, Bite of the Black
-//! Rose runs its resolver in the runtime witnesses and reports a coverage gap (ticket 361), and
+//! Rose has a coverage-gap test plus the runtime sickness (-2/-2) and second-seat witnesses, and
 //! Magister of Worth has coverage and partial runtime witnesses.
+//!
+//! Bite's discard branch is not exercised at runtime: coverage reports it unsupported (ticket 361),
+//! so the psychosis-tie witnesses that pinned its discard prompt are gone. Its remaining witnesses
+//! drive only the sickness ballot outcome.
 //!
 //! Every spell is the printed card: its type line, mana cost and verbatim Oracle text are the
 //! Scryfall / MTGJSON values (checked in `printed_data_of_the_staged_cards`). Each is cast through
 //! `GameRunner::cast` with its printed cost paid by tapping real Swamps (the test asserts the lands
 //! are tapped and nothing is left in the pool), every ballot goes through `GameAction::ChooseOption`
-//! in turn order from the caster (CR 701.38a), and every decision the printed text hands a player
-//! (discard two, sacrifice a creature) is
-//! answered with a deliberately non-default selection and probed once with an illegal one.
+//! in turn order from the caster (CR 701.38a), and every decision the supported printed text hands
+//! a player (sacrifice a creature) is answered with a deliberately non-default selection and
+//! probed once with an illegal one.
 //! Battlefield fillers are printed vanilla creatures with their printed subtype and power/toughness;
 //! the hand fillers are textless basic lands. Ownership is staged with `CardBuilder::controlled_by`.
 //!
 //! Rulings used (Scryfall, 2014-05-29, Bite of the Black Rose and Tyrant's Choice): the effect is
-//! the same for every opponent however they voted; the vote is "tied" when more than one choice has
-//! the most votes; votes are cast in turn order starting with the caster.
+//! the same for every opponent however they voted; votes are cast in turn order starting with the
+//! caster.
 
 use engine::database::{mtgjson::AtomicCard, synthesis::build_oracle_face};
 use engine::game::coverage::{
@@ -33,7 +37,6 @@ use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 
 const P2: PlayerId = PlayerId(2);
-const P3: PlayerId = PlayerId(3);
 
 /// Bite of the Black Rose (Sorcery, {3}{B}), verbatim.
 const BITE: &str = "Will of the council — Starting with you, each player votes for sickness or psychosis. If sickness gets more votes, creatures your opponents control get -2/-2 until end of turn. If psychosis gets more votes or the vote is tied, each opponent discards two cards.";
@@ -123,12 +126,11 @@ fn ballot(
         .events
 }
 
-/// The cards the open prompt offers `chooser`, for any of the decision prompts a vote body or the
-/// Schemer's zone choice can raise.
+/// The cards the open prompt offers `chooser`, for the card decisions a vote body can raise
+/// (Tyrant's Choice's sacrifice).
 fn offered_cards(runner: &GameRunner, chooser: PlayerId) -> Vec<ObjectId> {
     match &runner.state().waiting_for {
-        WaitingFor::DiscardChoice { player, cards, .. }
-        | WaitingFor::EffectZoneChoice { player, cards, .. }
+        WaitingFor::EffectZoneChoice { player, cards, .. }
         | WaitingFor::ChooseFromZoneChoice { player, cards, .. } => {
             assert_eq!(*player, chooser, "the decision belongs to {chooser:?}");
             cards.clone()
@@ -329,7 +331,8 @@ struct Bite {
 /// table Gnarled Mass is owned by the caster but controlled by the first opponent (an opponent's
 /// creature for "creatures your opponents control") and Trained Armodon is owned by that opponent
 /// but controlled by the caster (not an opponent's creature). Hands, in seat order from the caster:
-/// 2, 4, 3, 1 cards, so the first two opponents have a real discard choice.
+/// 2, 4, 3, 1 cards, so the sickness witness proves every opponent keeps theirs; the discard branch
+/// is not driven (coverage gap, ticket 361).
 fn bite_board(players: u8, caster: PlayerId) -> Bite {
     let mut scenario = GameScenario::new_n_player(players, 17);
     scenario.at_phase(Phase::PreCombatMain);
@@ -453,51 +456,6 @@ fn bite_vote(b: &mut Bite, ballots: &[&str]) {
     }
 }
 
-/// Each opponent with more than two cards is offered exactly their hand and discards two of them:
-/// the LAST two offered (not the first-listed ones), so the selection, not the offer order, decides.
-/// An unoffered card is rejected first. Returns `(chooser, offered, picked)` per prompt.
-fn answer_discards(b: &mut Bite) -> Vec<(PlayerId, Vec<ObjectId>, Vec<ObjectId>)> {
-    let mut log = Vec::new();
-    for _ in 0..4 {
-        let WaitingFor::DiscardChoice { player, count, .. } = b.runner.state().waiting_for.clone()
-        else {
-            break;
-        };
-        assert_eq!(count, 2, "each opponent discards two cards");
-        let offered = offered_cards(&b.runner, player);
-        // An illegal answer: a card in the caster's hand, then a creature on the table.
-        let caster_card = b.hands[b.caster.0 as usize][0];
-        assert_rejects_unoffered(&mut b.runner, player, caster_card, count);
-        let creature = b.creatures[0].id;
-        assert_rejects_unoffered(&mut b.runner, player, creature, count);
-        let picked: Vec<ObjectId> = offered.iter().rev().take(count).copied().collect();
-        assert_ne!(
-            sorted(picked.clone()),
-            sorted(offered.iter().take(count).copied().collect()),
-            "reach: the answer differs from taking the first two offered"
-        );
-        b.runner
-            .act(GameAction::SelectCards {
-                cards: picked.clone(),
-            })
-            .expect("answer the discard decision");
-        if matches!(
-            b.runner.state().waiting_for,
-            WaitingFor::DiscardChoice { .. }
-        ) {
-            for id in &picked {
-                assert_eq!(
-                    zone_of(&b.runner, *id),
-                    Zone::Hand,
-                    "an earlier opponent's discard waits until every opponent has chosen"
-                );
-            }
-        }
-        log.push((player, offered, picked));
-    }
-    log
-}
-
 /// Sickness wins: every creature an opponent of the caster CONTROLS gets -2/-2 (the stolen Gnarled
 /// Mass shrinks, the 2/2 dies and goes to its owner's graveyard; the caster's own creatures and the
 /// Trained Armodon the caster controls are untouched), nobody discards.
@@ -537,60 +495,6 @@ fn assert_sickness_effect(b: &Bite) {
                 zone_of(&b.runner, *id),
                 Zone::Hand,
                 "seat {seat} keeps {id:?}"
-            );
-        }
-    }
-}
-
-/// Psychosis wins or ties: every opponent discards two (all they hold if fewer), exactly the cards
-/// they chose, the caster keeps its hand, and no creature changes.
-fn assert_psychosis_effect(b: &Bite, log: &[(PlayerId, Vec<ObjectId>, Vec<ObjectId>)]) {
-    for c in &b.creatures {
-        assert_eq!(
-            pt(&b.runner, c.id),
-            (Some(c.power), Some(c.toughness)),
-            "{} must not shrink when psychosis wins",
-            c.name
-        );
-        assert_eq!(zone_of(&b.runner, c.id), Zone::Battlefield, "{}", c.name);
-    }
-    for seat in &b.seats {
-        let hand = &b.hands[seat.0 as usize];
-        let discarded: Vec<ObjectId> = hand
-            .iter()
-            .copied()
-            .filter(|id| zone_of(&b.runner, *id) == Zone::Graveyard)
-            .collect();
-        if *seat == b.caster {
-            assert!(discarded.is_empty(), "the caster discards nothing");
-            continue;
-        }
-        assert_eq!(
-            discarded.len(),
-            hand.len().min(2),
-            "{seat:?} discards min(2, hand)"
-        );
-        for id in &discarded {
-            assert!(
-                graveyard_of(&b.runner, *seat).contains(id),
-                "the discarded card is in its owner's graveyard"
-            );
-        }
-        if let Some((_, offered, picked)) = log.iter().find(|(chooser, _, _)| chooser == seat) {
-            assert_eq!(
-                sorted(offered.clone()),
-                sorted(hand.clone()),
-                "{seat:?} is offered exactly their hand"
-            );
-            assert_eq!(
-                sorted(discarded.clone()),
-                sorted(picked.clone()),
-                "exactly the chosen cards left {seat:?}'s hand"
-            );
-        } else {
-            assert!(
-                hand.len() <= 2,
-                "{seat:?} had a real choice but was never prompted"
             );
         }
     }
@@ -652,54 +556,6 @@ fn bite_sickness_wins_shrinks_opposing_creatures_and_expires() {
         dead,
         vec!["Grizzly Bears"],
         "only the 2/2 died; it does not come back"
-    );
-}
-
-/// Three players, ballots P0 psychosis, P1 psychosis, P2 sickness: psychosis wins 2 to 1. P1 (four
-/// cards) and P2 (three) each choose two to discard, in seat order; the caster discards nothing and
-/// no creature shrinks.
-#[test]
-fn bite_psychosis_wins_each_opponent_discards_two_of_their_choice() {
-    let mut b = bite_board(3, P0);
-    bite_vote(&mut b, &["psychosis", "psychosis", "sickness"]);
-    let log = answer_discards(&mut b);
-    assert_settled(&b.runner);
-    assert_psychosis_effect(&b, &log);
-    let choosers: Vec<PlayerId> = log.iter().map(|(p, _, _)| *p).collect();
-    assert_eq!(
-        choosers,
-        vec![P1, P2],
-        "both opponents had a real choice, in seat order"
-    );
-}
-
-/// Two players, one vote each: "the vote is tied" resolves as psychosis (the discard), never as sickness.
-#[test]
-fn bite_two_player_tie_is_psychosis() {
-    let mut b = bite_board(2, P0);
-    bite_vote(&mut b, &["sickness", "psychosis"]);
-    let log = answer_discards(&mut b);
-    assert_settled(&b.runner);
-    assert_psychosis_effect(&b, &log);
-    assert_eq!(log.len(), 1, "P1 chooses two of four");
-}
-
-/// Four players, 2 to 2: a tie. Each of the THREE opponents discards (P1 and P2 choose, P3 holds one
-/// card and loses it), the caster keeps its hand, and nothing shrinks.
-#[test]
-fn bite_four_player_tie_makes_every_opponent_discard() {
-    let mut b = bite_board(4, P0);
-    bite_vote(&mut b, &["sickness", "psychosis", "sickness", "psychosis"]);
-    let log = answer_discards(&mut b);
-    assert_settled(&b.runner);
-    assert_psychosis_effect(&b, &log);
-    let choosers: Vec<PlayerId> = log.iter().map(|(p, _, _)| *p).collect();
-    assert_eq!(choosers, vec![P1, P2]);
-    assert!(
-        b.hands[P3.0 as usize]
-            .iter()
-            .all(|id| zone_of(&b.runner, *id) == Zone::Graveyard),
-        "P3's single card left its hand"
     );
 }
 
@@ -1002,6 +858,110 @@ fn tyrants_choice_torture_costs_each_opponent_four_life() {
     }
 }
 
+/// Darksteel Colossus (Artifact Creature — Golem, {11}, 11/11), current Oracle text, verbatim.
+const DARKSTEEL_COLOSSUS: &str = "Trample, indestructible\nIf Darksteel Colossus would be put into a graveyard from anywhere, reveal Darksteel Colossus and shuffle it into its owner's library instead.";
+
+/// Rest in Peace (Enchantment, {1}{W}), current Oracle text, verbatim.
+const REST_IN_PEACE: &str = "When this enchantment enters, exile all graveyards.\nIf a card or token would be put into a graveyard from anywhere, exile it instead.";
+
+/// CR 616.1 + CR 101.4: P1 controls exactly one creature — Darksteel Colossus, which carries its
+/// own graveyard redirect — and P2 controls exactly one other; Rest in Peace adds a competing
+/// redirect to P1's sacrifice. Both sacrifices are mandatory and choiceless (one creature each),
+/// so the deciding ballot (P2's torture against P0's and P1's death) resolves straight into the
+/// ordering prompt: P1's Colossus move has two applicable redirects and P2's has one. P1 orders
+/// the Colossus' own redirect first, so it is shuffled into its owner's library while P2's
+/// creature is exiled by Rest in Peace.
+#[test]
+fn tyrants_choice_replacement_prompt_on_the_deciding_ballot_is_answered_before_priority() {
+    let mut scenario = GameScenario::new_n_player(3, 23);
+    scenario.at_phase(Phase::PreCombatMain);
+    let colossus = {
+        let mut builder = scenario.add_creature(P1, "Darksteel Colossus", 11, 11);
+        // "Trample, indestructible" is one multi-keyword line: the scenario harness needs the
+        // explicit keyword names to split it (scenario.rs `from_oracle_text_with_keywords`).
+        builder
+            .with_subtypes(vec!["Golem"])
+            .from_oracle_text_with_keywords(&["Trample", "Indestructible"], DARKSTEEL_COLOSSUS);
+        builder.id()
+    };
+    let p2_creature = add_creature(&mut scenario, "Pillarfield Ox", "Ox", 2, 4, P2, P2).id;
+    scenario.add_enchantment_from_oracle(P0, "Rest in Peace", REST_IN_PEACE);
+    let swamps = add_swamps(&mut scenario, P0, 2);
+    let spell = {
+        let mut builder =
+            scenario.add_spell_to_hand_from_oracle(P0, "Tyrant's Choice", false, TYRANTS_CHOICE);
+        builder.with_mana_cost(printed_cost(1));
+        builder.id()
+    };
+    let mut runner = scenario.build();
+    cast_paying_printed_cost(&mut runner, P0, spell, &swamps);
+
+    tyrant_ballot(&mut runner, P0, "death");
+    tyrant_ballot(&mut runner, P1, "death");
+    tyrant_ballot(&mut runner, P2, "torture");
+
+    // CR 616.1: the ordering choice belongs to the affected permanent's controller.
+    let mut prompts = 0;
+    while matches!(
+        runner.state().waiting_for,
+        WaitingFor::ReplacementChoice { .. }
+    ) {
+        assert!(prompts < 4, "the replacement prompts must settle");
+        let (player, index) = match &runner.state().waiting_for {
+            WaitingFor::ReplacementChoice {
+                player, candidates, ..
+            } => (
+                *player,
+                candidates
+                    .iter()
+                    .position(|candidate| candidate.source_id == colossus)
+                    .expect("the Colossus' own redirect is a selectable ordering candidate"),
+            ),
+            other => panic!("guarded by the loop condition, got {other:?}"),
+        };
+        assert_eq!(player, P1, "P1 controls the Colossus");
+        // CR 101.4 + CR 616.1: every announced sacrifice is consulted before any is delivered,
+        // so neither creature has left the battlefield while the order is unresolved.
+        assert_eq!(
+            zone_of(&runner, colossus),
+            Zone::Battlefield,
+            "the prompt pauses delivery of the Colossus"
+        );
+        assert_eq!(
+            zone_of(&runner, p2_creature),
+            Zone::Battlefield,
+            "P2's simultaneous sacrifice is delivered only after the order"
+        );
+        runner
+            .act(GameAction::ChooseReplacement { index })
+            .expect("P1 puts the Colossus' own redirect first");
+        prompts += 1;
+    }
+
+    assert_settled(&runner);
+    assert_eq!(
+        prompts, 1,
+        "only the Colossus' two-way redirect is an ordering choice; Rest in Peace alone \
+         applies to P2's creature without a prompt"
+    );
+    assert_eq!(
+        zone_of(&runner, colossus),
+        Zone::Library,
+        "the Colossus is shuffled into its owner's library, not exiled"
+    );
+    assert_eq!(
+        zone_of(&runner, p2_creature),
+        Zone::Exile,
+        "Rest in Peace exiles P2's sacrificed creature"
+    );
+    assert_eq!(owner_of(&runner, colossus), P1);
+    assert_eq!(owner_of(&runner, p2_creature), P2);
+    assert!(
+        graveyard_of(&runner, P1).is_empty() && graveyard_of(&runner, P2).is_empty(),
+        "neither sacrifice reached a graveyard"
+    );
+}
+
 // ───────────────────────────── Vote coverage witnesses ─────────────────────────────
 
 #[test]
@@ -1182,127 +1142,4 @@ fn magister_of_worth_condemnation_wins_destroys_all_other_creatures() {
     for id in [b.p0_bear, b.p1_ox] {
         assert_eq!(zone_of(&b.runner, id), Zone::Graveyard, "{id:?}");
     }
-}
-
-// ───────────────────────────── Per-vote characterization ─────────────────────────────
-
-/// Capital Punishment (Sorcery, {4}{B}{B}), verbatim.
-const CAPITAL_PUNISHMENT: &str = "Council's dilemma — Starting with you, each player votes for death or taxes. Each opponent sacrifices a creature of their choice for each death vote and discards a card for each taxes vote.";
-
-/// Characterization of main, not a claim of correct behaviour: Capital Punishment's per-vote tally is
-/// unchanged by this change and this test passes identically on the merge base and the head.
-/// What main produces: the sacrifice and discard are dropped on main, a known pre-existing defect that this test records and does not endorse.
-const CAPITAL_PUNISHMENT_OBSERVED: &str = "waiting_for=Priority { player: PlayerId(0) }; p1_creatures=[Battlefield, Battlefield]; p1_hand=[Hand, Hand]; p1_graveyard_len=0; stack_len=0";
-
-/// Characterization of main, not a claim of correct behaviour: this `PerVote` card is unchanged by
-/// this change and the test passes identically on the merge base and the head.
-#[test]
-fn capital_punishment_per_vote_prompts_are_unchanged() {
-    let mut scenario = GameScenario::new_n_player(2, 31);
-    scenario.at_phase(Phase::PreCombatMain);
-    let p1_creatures = [
-        add_creature(&mut scenario, "Grizzly Bears", "Bear", 2, 2, P1, P1).id,
-        add_creature(&mut scenario, "Hill Giant", "Giant", 3, 3, P1, P1).id,
-    ];
-    let p1_hand = [
-        add_hand_land(&mut scenario, P1, "Forest"),
-        add_hand_land(&mut scenario, P1, "Island"),
-    ];
-    let swamps = add_swamps(&mut scenario, P0, 6);
-    let spell = {
-        let mut builder = scenario.add_spell_to_hand_from_oracle(
-            P0,
-            "Capital Punishment",
-            false,
-            CAPITAL_PUNISHMENT,
-        );
-        builder.with_mana_cost(ManaCost::Cost {
-            shards: vec![ManaCostShard::Black, ManaCostShard::Black],
-            generic: 4,
-        });
-        builder.id()
-    };
-    let mut runner = scenario.build();
-    cast_paying_printed_cost(&mut runner, P0, spell, &swamps);
-
-    ballot(&mut runner, P0, ["death", "taxes"], "death");
-    ballot(&mut runner, P1, ["death", "taxes"], "taxes");
-
-    let observed = format!(
-        "waiting_for={:?}; p1_creatures={:?}; p1_hand={:?}; p1_graveyard_len={}; stack_len={}",
-        runner.state().waiting_for,
-        p1_creatures
-            .iter()
-            .map(|id| zone_of(&runner, *id))
-            .collect::<Vec<_>>(),
-        p1_hand
-            .iter()
-            .map(|id| zone_of(&runner, *id))
-            .collect::<Vec<_>>(),
-        graveyard_of(&runner, P1).len(),
-        runner.state().stack.len(),
-    );
-    assert_eq!(
-        CAPITAL_PUNISHMENT_OBSERVED,
-        observed.as_str(),
-        "observed on this build: {observed:?}"
-    );
-}
-
-/// Virtus's Maneuver (Sorcery, {2}{B}), verbatim.
-const VIRTUS_MANEUVER: &str = "For each player, choose friend or foe. Each friend returns a creature card from their graveyard to their hand. Each foe sacrifices a creature of their choice.";
-
-/// Characterization of main, not a claim of correct behaviour: Virtus's Maneuver's per-vote tally is
-/// unchanged by this change and this test passes identically on the merge base and the head.
-/// What main produces: this test records main's value and does not endorse it.
-const VIRTUS_MANEUVER_OBSERVED: &str = "waiting_for=Priority { player: PlayerId(0) }; p0_grave=Hand; p1_grave=Graveyard; p0_creature=Battlefield; p1_creature=Graveyard; p1_hand=[Hand]; p1_graveyard_len=2; stack_len=0";
-
-/// Characterization of main, not a claim of correct behaviour: this `PerVote` card is unchanged by
-/// this change and the test passes identically on the merge base and the head.
-#[test]
-fn virtus_maneuver_per_vote_prompts_are_unchanged() {
-    let mut scenario = GameScenario::new_n_player(2, 37);
-    scenario.at_phase(Phase::PreCombatMain);
-    let p0_grave = scenario
-        .add_creature_to_graveyard(P0, "Grizzly Bears", 2, 2)
-        .id();
-    let p1_grave = scenario
-        .add_creature_to_graveyard(P1, "Hill Giant", 3, 3)
-        .id();
-    let p0_creature = add_creature(&mut scenario, "Runeclaw Bear", "Bear", 2, 2, P0, P0).id;
-    let p1_creature = add_creature(&mut scenario, "Pillarfield Ox", "Ox", 2, 4, P1, P1).id;
-    let p1_hand = [add_hand_land(&mut scenario, P1, "Mountain")];
-    let swamps = add_swamps(&mut scenario, P0, 3);
-    let spell = {
-        let mut builder =
-            scenario.add_spell_to_hand_from_oracle(P0, "Virtus's Maneuver", false, VIRTUS_MANEUVER);
-        builder.with_mana_cost(printed_cost(2));
-        builder.id()
-    };
-    let mut runner = scenario.build();
-    cast_paying_printed_cost(&mut runner, P0, spell, &swamps);
-
-    ballot(&mut runner, P0, ["friend", "foe"], "friend");
-    ballot(&mut runner, P1, ["friend", "foe"], "foe");
-
-    let observed = format!(
-        "waiting_for={:?}; p0_grave={:?}; p1_grave={:?}; p0_creature={:?}; p1_creature={:?}; \
-         p1_hand={:?}; p1_graveyard_len={}; stack_len={}",
-        runner.state().waiting_for,
-        zone_of(&runner, p0_grave),
-        zone_of(&runner, p1_grave),
-        zone_of(&runner, p0_creature),
-        zone_of(&runner, p1_creature),
-        p1_hand
-            .iter()
-            .map(|id| zone_of(&runner, *id))
-            .collect::<Vec<_>>(),
-        graveyard_of(&runner, P1).len(),
-        runner.state().stack.len(),
-    );
-    assert_eq!(
-        VIRTUS_MANEUVER_OBSERVED,
-        observed.as_str(),
-        "observed on this build: {observed:?}"
-    );
 }

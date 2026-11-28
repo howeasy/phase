@@ -8773,25 +8773,40 @@ pub const VOTE_BODY_BATCH_ENTRY_GAP: &str = "Effect:vote_body_batch_entry";
 /// belongs to ticket 361, which fixes the delivery; the row and this gap go away with it.
 pub const VOTE_BODY_SCOPED_DISCARD_GAP: &str = "Effect:vote_body_scoped_discard";
 
+/// Walks `def` and its chained fallbacks, true if any player-scoped link matches `predicate`.
+fn chain_has_scoped_link(
+    def: &AbilityDefinition,
+    predicate: &impl Fn(&AbilityDefinition) -> bool,
+) -> bool {
+    (def.player_scope.is_some() && predicate(def))
+        || def
+            .sub_ability
+            .as_deref()
+            .into_iter()
+            .chain(def.else_ability.as_deref())
+            .any(|link| chain_has_scoped_link(link, predicate))
+}
+
+/// Does any per-choice body, or the object vote's outcome template, have a player-scoped link
+/// matching `predicate`? This is the shared vote-body walk behind both the coverage classifiers and
+/// the runtime prompt guard.
+fn outcomes_have_scoped_link(
+    per_choice_effect: &[Box<AbilityDefinition>],
+    outcome_template: Option<&AbilityDefinition>,
+    predicate: impl Fn(&AbilityDefinition) -> bool,
+) -> bool {
+    per_choice_effect
+        .iter()
+        .any(|body| chain_has_scoped_link(body, &predicate))
+        || outcome_template.is_some_and(|template| chain_has_scoped_link(template, &predicate))
+}
+
 /// Does a top-tally outcome have a scoped link matching `predicate`? This check is limited to
 /// `TopVotes`; `PerVote` uses separate scoped, aggregate and per-ballot dispatch paths.
 fn vote_body_has_scoped_link(
     def: &AbilityDefinition,
     predicate: impl Fn(&AbilityDefinition) -> bool,
 ) -> bool {
-    fn chain_has_scoped_link(
-        def: &AbilityDefinition,
-        predicate: &impl Fn(&AbilityDefinition) -> bool,
-    ) -> bool {
-        (def.player_scope.is_some() && predicate(def))
-            || def
-                .sub_ability
-                .as_deref()
-                .into_iter()
-                .chain(def.else_ability.as_deref())
-                .any(|link| chain_has_scoped_link(link, predicate))
-    }
-
     let Effect::Vote {
         per_choice_effect,
         tally_mode: crate::types::ability::VoteTally::TopVotes { .. },
@@ -8801,55 +8816,76 @@ fn vote_body_has_scoped_link(
     else {
         return false;
     };
-    per_choice_effect
-        .iter()
-        .any(|body| chain_has_scoped_link(body, &predicate))
-        || match subject {
-            crate::types::ability::VoteSubject::Objects {
-                candidate_filter: _,
-                outcome_template,
-            } => chain_has_scoped_link(outcome_template, &predicate),
-            crate::types::ability::VoteSubject::Named => false,
-        }
+    let outcome_template = match subject {
+        crate::types::ability::VoteSubject::Objects {
+            candidate_filter: _,
+            outcome_template,
+        } => Some(&**outcome_template),
+        crate::types::ability::VoteSubject::Named => None,
+    };
+    outcomes_have_scoped_link(per_choice_effect, outcome_template, predicate)
+}
+
+/// `VOTE_BODY_SEAT_ORDER_GAP` predicate on one player-scoped link.
+fn seat_order_link(link: &AbilityDefinition) -> bool {
+    let resolved = crate::game::ability_utils::build_resolved_from_def(
+        link,
+        crate::types::identifiers::ObjectId(0),
+        crate::types::player::PlayerId(0),
+    );
+    crate::game::effects::player_scope_applies_before_later_decisions(&resolved)
+}
+
+/// `VOTE_BODY_BATCH_ENTRY_GAP` predicate on one player-scoped link.
+fn batch_entry_link(link: &AbilityDefinition) -> bool {
+    matches!(
+        &*link.effect,
+        Effect::ChangeZoneAll {
+            origin,
+            destination: Zone::Battlefield,
+            ..
+        } | Effect::ChangeZone {
+            origin,
+            destination: Zone::Battlefield,
+            ..
+        } if *origin != Some(Zone::Battlefield)
+    )
+}
+
+/// `VOTE_BODY_SCOPED_DISCARD_GAP` predicate on one player-scoped link.
+fn scoped_discard_link(link: &AbilityDefinition) -> bool {
+    let resolved = crate::game::ability_utils::build_resolved_from_def(
+        link,
+        crate::types::identifiers::ObjectId(0),
+        crate::types::player::PlayerId(0),
+    );
+    crate::game::effects::scoped_discard_collects_player_scope_choices(&resolved)
 }
 
 fn vote_body_applies_before_later_decisions(def: &AbilityDefinition) -> bool {
-    vote_body_has_scoped_link(def, |link| {
-        let resolved = crate::game::ability_utils::build_resolved_from_def(
-            link,
-            crate::types::identifiers::ObjectId(0),
-            crate::types::player::PlayerId(0),
-        );
-        crate::game::effects::player_scope_applies_before_later_decisions(&resolved)
-    })
+    vote_body_has_scoped_link(def, seat_order_link)
 }
 
 fn vote_body_requires_batch_entry(def: &AbilityDefinition) -> bool {
-    vote_body_has_scoped_link(def, |link| {
-        matches!(
-            &*link.effect,
-            Effect::ChangeZoneAll {
-                origin,
-                destination: Zone::Battlefield,
-                ..
-            } | Effect::ChangeZone {
-                origin,
-                destination: Zone::Battlefield,
-                ..
-            } if *origin != Some(Zone::Battlefield)
-        )
-    })
+    vote_body_has_scoped_link(def, batch_entry_link)
 }
 
 fn vote_body_requires_scoped_discard_batch(def: &AbilityDefinition) -> bool {
-    vote_body_has_scoped_link(def, |link| {
-        let resolved = crate::game::ability_utils::build_resolved_from_def(
-            link,
-            crate::types::identifiers::ObjectId(0),
-            crate::types::player::PlayerId(0),
-        );
-        crate::game::effects::scoped_discard_collects_player_scope_choices(&resolved)
-    })
+    vote_body_has_scoped_link(def, scoped_discard_link)
+}
+
+/// The runtime twin of the three vote-body gap classifiers: true when either the vote's per-choice
+/// bodies or its outcome template is fenced by `VOTE_BODY_SEAT_ORDER_GAP`,
+/// `VOTE_BODY_BATCH_ENTRY_GAP` or `VOTE_BODY_SCOPED_DISCARD_GAP`. `keep_tally_prompt` reads this so
+/// a fenced vote keeps main's dispatch (prompt dropped, `finish_with_continuation`) instead of
+/// parking the player-scoped prompt.
+pub(crate) fn top_votes_outcomes_have_vote_body_gap(
+    per_choice_effect: &[Box<AbilityDefinition>],
+    outcome_template: Option<&AbilityDefinition>,
+) -> bool {
+    outcomes_have_scoped_link(per_choice_effect, outcome_template, seat_order_link)
+        || outcomes_have_scoped_link(per_choice_effect, outcome_template, batch_entry_link)
+        || outcomes_have_scoped_link(per_choice_effect, outcome_template, scoped_discard_link)
 }
 
 /// One strict failure on a single ability node. `ability_node_gaps` is the
