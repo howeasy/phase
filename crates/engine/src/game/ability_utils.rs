@@ -7,8 +7,9 @@ use crate::types::ability::{
     effect_references_target_player, effect_stack_target_declaration_matching,
     effect_target_filter_references_chosen_player, effect_target_slot_filter,
     extract_target_filter_from_effect, fight_declared_slot_filters,
-    fight_subject_needs_target_slot, filter_references_target_opponent, is_any_target_filter,
-    mass_all_target_filter, move_counter_stack_target_filters,
+    fight_subject_needs_target_slot, filter_references_target_opponent,
+    give_control_recipient_slot_filter, is_any_target_filter, mass_all_target_filter,
+    move_counter_stack_target_filters,
     one_sided_fight_source_supplies_quantity_creature, paired_subject_filters,
     paired_subject_slot_filters, parent_target_combat_relation_slot_filter,
     payer_is_declared_target, quantity_slot_filter_selects_players, relative_controller_kind,
@@ -4585,6 +4586,44 @@ fn validate_targets_in_chain_inner(
         validate_single_derived_role(view, state, &validated, target_origin)
     {
         NodeValidation::Verdicts(verdicts)
+    } else if let Some(recipient_filter) = give_control_recipient_slot_filter(
+        &validated.effect,
+        validated.target_choice_timing,
+        validated.multi_target.as_ref(),
+        validated.target_selection_mode,
+    ) {
+        // CR 115.1a + CR 608.2b: the announced recipient occupies position 0
+        // and the generic object target position 1 (only when the effect
+        // surfaces one). This arm must precede the generic `Some(filter)` arm
+        // below, which would otherwise judge `targets[0]` (the player) against
+        // the OBJECT filter and drop it.
+        //
+        // Drop-all is the same policy as the `mana_multi_role` arm above: when
+        // the recipient is illegal every CLAIMED position is `Dropped`, never
+        // `IllegalRetained`, so a recipient-only node's chain reaches the
+        // normal all-targets-illegal fizzle and `give_control_recipient`'s
+        // `unique_recipient_from_filter` fallback can never elect a different
+        // player.
+        let object_filter = extract_target_filter_from_effect(&validated.effect);
+        let claimed = (1 + usize::from(object_filter.is_some())).min(occurrence_count);
+        let mut verdicts = vec![OccurrenceVerdict::PassThrough; occurrence_count];
+        if claimed > 0 {
+            if !occurrence_is_legal(view, state, 0, recipient_filter, &validated) {
+                verdicts[..claimed].fill(OccurrenceVerdict::Dropped);
+            } else {
+                verdicts[0] = OccurrenceVerdict::Legal;
+                if let Some(filter) = object_filter.filter(|_| claimed > 1) {
+                    verdicts[1] = legal_or_dropped(occurrence_is_legal(
+                        view,
+                        state,
+                        1,
+                        filter,
+                        &validated,
+                    ));
+                }
+            }
+        }
+        NodeValidation::Verdicts(verdicts)
     } else {
         // CR 608.2b: the battlefield fizzle check for an effect with no slot
         // filter — an object occurrence must still be on the battlefield and
@@ -5129,12 +5168,25 @@ pub(crate) fn node_has_stack_target_declaration_matching(
     {
         return false;
     }
-    effect_stack_target_declaration_matching(
+    // CR 115.1a + CR 601.2c: a `GiveControl` recipient is a declared target
+    // role, but the parser-visible enumerator (`effect_stack_target_declaration_matching`)
+    // is deliberately untouched (no parsed-output change). OR it in here, the
+    // engine wrapper, so a recipient-only node is a cast/replacement/trigger
+    // routing sink.
+    let give_control_recipient = give_control_recipient_slot_filter(
         &ability.effect,
-        || ability_needs_companion_target_player_slot(ability),
-        || is_per_opponent_target_fanout(ability),
-        predicate,
+        ability.target_choice_timing,
+        ability.multi_target.as_ref(),
+        ability.target_selection_mode,
     )
+    .is_some_and(predicate);
+    give_control_recipient
+        || effect_stack_target_declaration_matching(
+            &ability.effect,
+            || ability_needs_companion_target_player_slot(ability),
+            || is_per_opponent_target_fanout(ability),
+            predicate,
+        )
 }
 
 /// CR 115.1: index into an ability's declared OBJECT targets at which the
@@ -5811,6 +5863,36 @@ fn collect_target_slots_inner(
                     },
                 );
             }
+        }
+        // CR 115.1a + CR 601.2c: an `Effect::GiveControl` whose recipient is
+        // itself an announced target ("Target opponent gains control of target
+        // permanent you control" — Harmless Offering) declares the RECIPIENT
+        // BEFORE the permanent. Surfaced ahead of the generic
+        // `extract_target_filter_from_effect` slot below (which yields the
+        // object) so the two land in printed order. The gate is
+        // [`give_control_recipient_slot_filter`], the single authority shared
+        // with every seam below and with coverage's narrowed gap.
+        if let Some(filter) = give_control_recipient_slot_filter(
+            &ability.effect,
+            ability.target_choice_timing,
+            ability.multi_target.as_ref(),
+            ability.target_selection_mode,
+        ) {
+            let legal_targets =
+                legal_targets_for_ability_filter(state, ability, filter, acc.built());
+            if legal_targets.is_empty() && !ability.optional_targeting {
+                return Err(no_legal_target_slots());
+            }
+            acc.push(
+                filter,
+                TargetSelectionSlot {
+                    legal_targets,
+                    optional: ability.optional_targeting,
+                    chooser: None,
+                    effect_kind: acc.current_effect_kind,
+                    effect_detail: acc.current_effect_detail,
+                },
+            );
         }
         if ability.target_choice_timing == TargetChoiceTiming::Stack
             && !effect_target_filter_references_chosen_player(&ability.effect)
@@ -7953,6 +8035,32 @@ fn collect_target_slot_specs(
                     path: Vec::new(),
                 });
             }
+        }
+        // CR 115.1a + CR 601.2c: EXACT MIRROR of the `GiveControl` recipient
+        // slot in `collect_target_slots_inner` — same gate, same position ahead
+        // of the generic object slot below. NO assertion links spec order to
+        // slot order, so a divergence here fails silently as misaligned
+        // `TargetInstanceId`s.
+        //
+        // CR 115.3: the recipient gets its OWN `TargetInstanceId` because it is
+        // a SEPARATE instance of the word "target" ("Target opponent gains
+        // control of target permanent you control").
+        if let Some(filter) = give_control_recipient_slot_filter(
+            &ability.effect,
+            ability.target_choice_timing,
+            ability.multi_target.as_ref(),
+            ability.target_selection_mode,
+        ) {
+            let id = TargetInstanceId(*next_instance);
+            *next_instance += 1;
+            specs.push(TargetSlotSpec {
+                shared_qualities: Vec::new(),
+                filter: filter.clone(),
+                optional: ability.optional_targeting,
+                instance: id,
+                group: ability.declares_chosen_group,
+                path: Vec::new(),
+            });
         }
         if ability.target_choice_timing == TargetChoiceTiming::Stack {
             if let Some(filter) = extract_target_filter_from_effect(&ability.effect) {
@@ -11186,6 +11294,28 @@ fn assign_targets_recursive(
             ));
         }
     }
+    // CR 115.1a + CR 601.2c: Mirror the `GiveControl` recipient slot pushed by
+    // `collect_target_slots`, at the SAME position — immediately before the
+    // generic object consumption below. `push_chosen_target` records the
+    // chosen slot (position 0), which is what the retarget ladder reads to
+    // expose the player position.
+    let recipient_announced = give_control_recipient_slot_filter(
+        &ability.effect,
+        ability.target_choice_timing,
+        ability.multi_target.as_ref(),
+        ability.target_selection_mode,
+    )
+    .is_some();
+    if recipient_announced {
+        if let Some(target) = targets.get(*next_target) {
+            ability.push_chosen_target(target.clone());
+            *next_target += 1;
+        } else if !ability.optional_targeting {
+            return Err(EngineError::InvalidAction(
+                "Missing required target".to_string(),
+            ));
+        }
+    }
     if ability.target_choice_timing == TargetChoiceTiming::Stack
         && extract_target_filter_from_effect(&ability.effect).is_some()
     {
@@ -11605,6 +11735,35 @@ fn assign_selected_slots_recursive(
     if ability.target_choice_timing == TargetChoiceTiming::Stack
         && become_copy_recipient_slot_filter(&ability.effect).is_some()
     {
+        let Some(selected_slot) = selected_slots.get(*next_slot) else {
+            return Err(EngineError::InvalidAction(
+                "Missing target selection".to_string(),
+            ));
+        };
+        match selected_slot {
+            Some(target) => ability.push_chosen_target(target.clone()),
+            None if ability.optional_targeting => {}
+            None => {
+                return Err(EngineError::InvalidAction(
+                    "Missing required target".to_string(),
+                ));
+            }
+        }
+        *next_slot += 1;
+    }
+    // CR 115.1a + CR 601.2c: Mirror the `GiveControl` recipient slot for the
+    // ONE-SLOT-AT-A-TIME `ChooseTarget` walk (the path every AI game and the
+    // scenario driver take), at the SAME position as in
+    // `collect_target_slots_inner` — immediately before the generic object
+    // consumption below. `push_chosen_target` records the slot position.
+    let recipient_announced = give_control_recipient_slot_filter(
+        &ability.effect,
+        ability.target_choice_timing,
+        ability.multi_target.as_ref(),
+        ability.target_selection_mode,
+    )
+    .is_some();
+    if recipient_announced {
         let Some(selected_slot) = selected_slots.get(*next_slot) else {
             return Err(EngineError::InvalidAction(
                 "Missing target selection".to_string(),
@@ -12043,6 +12202,23 @@ fn node_has_target_sink(ability: &ResolvedAbility) -> bool {
         return true;
     }
 
+    // CR 115.1a + CR 601.2c: a `GiveControl` with an announced recipient
+    // consumes that player target into its own node (before the generic object
+    // target). A recipient-only node ("Target opponent gains control of this
+    // artifact" — Jinxed Idol) has NO generic slot at all, so without this arm
+    // `assign_targets_in_chain`'s blanket early return flattens the recipient
+    // onto the root. Gated by the same helper as collect/assign.
+    let recipient_announced = give_control_recipient_slot_filter(
+        &ability.effect,
+        ability.target_choice_timing,
+        ability.multi_target.as_ref(),
+        ability.target_selection_mode,
+    )
+    .is_some();
+    if recipient_announced {
+        return true;
+    }
+
     // CR 109.4 + CR 115.1: A node also acts as a target sink when its filter
     // references `ControllerRef::TargetPlayer` (DamageAll, PutCounterAll,
     // etc.) — `collect_target_slots` pushes a companion player slot for it,
@@ -12291,6 +12467,20 @@ fn node_slot_filters(ability: &ResolvedAbility) -> NodeSlotFilters {
         } else {
             NodeSlotFilters::PerSlot(lead)
         };
+    }
+
+    // Arm 8b — the announced `GiveControl` recipient, pushed BEFORE the
+    // generic object filter of Arm 9 exactly as `collect_target_slots_inner`
+    // declares it. The helper already gates timing, so `None` for a
+    // multi/random/Resolution shape leaves the multi_target handling below
+    // untouched.
+    if let Some(filter) = give_control_recipient_slot_filter(
+        &ability.effect,
+        ability.target_choice_timing,
+        ability.multi_target.as_ref(),
+        ability.target_selection_mode,
+    ) {
+        lead.push(filter.clone());
     }
 
     // Arm 9 — the generic arm, on the cast path's own authority.
@@ -13796,6 +13986,24 @@ fn minimum_targets_in_chain(state: &GameState, ability: &ResolvedAbility) -> usi
     } else {
         0
     };
+    // CR 115.1a + CR 601.2c: the announced `GiveControl` recipient reserves
+    // one slot of its own. The generic term below still reserves the object
+    // slot; the helper is `None` for the multi/random/Resolution shapes, whose
+    // own counts stay on their existing paths.
+    let give_control_recipient_targets = if ability.optional_targeting {
+        0
+    } else {
+        usize::from(
+            give_control_recipient_slot_filter(
+                &ability.effect,
+                ability.target_choice_timing,
+                ability.multi_target.as_ref(),
+                ability.target_selection_mode,
+            )
+            .is_some(),
+        )
+    };
+
     let current = attach_targets
         + move_counter_targets
         + paired_subject_targets
@@ -13804,6 +14012,7 @@ fn minimum_targets_in_chain(state: &GameState, ability: &ResolvedAbility) -> usi
         + player_companion
         + target_creature_quantity_companion
         + parent_target_combat_relation_companion
+        + give_control_recipient_targets
         + current;
 
     let rest = minimum_targets_below(state, ability);
@@ -15766,6 +15975,92 @@ mod tests {
         );
         assert_eq!(build_target_slots(&state, &single).unwrap().len(), 1);
         assert_eq!(target_slot_specs(&state, &single).len(), 1);
+    }
+
+    /// CR 115.1a + CR 601.2c: a Harmless Offering-shaped `GiveControl`
+    /// ("Target opponent gains control of target permanent you control")
+    /// announces the RECIPIENT before the permanent, so the collected slot
+    /// count and `minimum_targets_in_chain`'s reservation must both be 2 —
+    /// otherwise an upstream multi-target sibling over-claims this node's
+    /// target.
+    #[test]
+    fn give_control_recipient_collected_slots_match_the_reservation() {
+        let mut state = GameState::new_two_player(7);
+        let source = create_object(
+            &mut state,
+            crate::types::identifiers::CardId(1),
+            PlayerId(0),
+            "Harmless Offering Source".to_string(),
+            Zone::Battlefield,
+        );
+        // A permanent P0 controls, so the generic object slot has a legal target.
+        let donated = create_object(
+            &mut state,
+            crate::types::identifiers::CardId(2),
+            PlayerId(0),
+            "Donated Permanent".to_string(),
+            Zone::Battlefield,
+        );
+        state
+            .objects
+            .get_mut(&donated)
+            .unwrap()
+            .card_types
+            .core_types
+            .extend([CoreType::Artifact]);
+
+        let recipient =
+            TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent));
+        let object = TargetFilter::Typed(TypedFilter::permanent().controller(ControllerRef::You));
+        let ability = ResolvedAbility::new(
+            Effect::GiveControl {
+                target: object.clone(),
+                recipient: recipient.clone(),
+            },
+            vec![],
+            source,
+            PlayerId(0),
+        );
+
+        // Reach guards: this really is the declared, announced single-slot
+        // shape, and the generic path really supplies the object slot.
+        assert_eq!(
+            crate::types::ability::give_control_declared_recipient_filter(&ability.effect),
+            Some(&recipient),
+            "reach guard: the recipient is the declared shape"
+        );
+        assert_eq!(
+            give_control_recipient_slot_filter(
+                &ability.effect,
+                ability.target_choice_timing,
+                ability.multi_target.as_ref(),
+                ability.target_selection_mode,
+            ),
+            Some(&recipient),
+            "reach guard: the recipient is announced"
+        );
+        assert_eq!(
+            extract_target_filter_from_effect(&ability.effect),
+            Some(&object),
+            "reach guard: the generic path supplies the object slot"
+        );
+
+        let slots = build_target_slots(&state, &ability).unwrap();
+        assert_eq!(slots.len(), 2, "recipient slot, then object slot");
+        let specs = target_slot_specs(&state, &ability);
+        assert_eq!(
+            specs
+                .iter()
+                .map(|spec| spec.filter.clone())
+                .collect::<Vec<_>>(),
+            vec![recipient, object],
+            "spec order must be recipient, then object"
+        );
+        assert_eq!(
+            minimum_targets_in_chain(&state, &ability),
+            slots.len(),
+            "CR 601.2c: the reservation must equal the collected slot count"
+        );
     }
 
     /// Build a mana `ResolvedAbility` carrying `role`, controlled by P0.

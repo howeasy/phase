@@ -22,7 +22,8 @@ use crate::parser::oracle_ir::diagnostic::{
 };
 use crate::parser::oracle_util::normalize_card_name_refs;
 use crate::types::ability::{
-    filter_contains_filter_prop, AttackDefenderMatch, CombatDamageScope, TurnWindow,
+    filter_contains_filter_prop, give_control_declared_recipient_filter,
+    give_control_recipient_slot_filter, AttackDefenderMatch, CombatDamageScope, TurnWindow,
 };
 use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, AbilityKind, AbilityUseTally,
@@ -8728,26 +8729,30 @@ enum AbilityNodeGap<'a> {
     /// CR 608.2e + CR 603.10d: a fan-out control boundary the runtime can't
     /// observe (`fan_out_control_boundary_is_unobservable`).
     UnobservableFanOutControl,
-    /// CR 601.2c / CR 608.2d: a player-population GiveControl recipient (`give_control_recipient_is_unbound`).
+    /// CR 601.2c / CR 608.2d: a declared-shape GiveControl recipient the
+    /// announcement gate declines (`give_control_recipient_is_unbound`).
     UnboundControlRecipient,
 }
 
-/// The coverage label for a GiveControl whose player recipient ("target player", "target
-/// opponent", "an opponent") is never announced or chosen: `resolve_give` binds it only when
-/// exactly one player qualifies, so it fails with two or more qualifying players (every game for
-/// "target player").
+/// The coverage label for a declared-recipient GiveControl the announcement gate
+/// (`give_control_recipient_slot_filter`) deliberately does not announce: the multi-target run,
+/// random selection, or Resolution-timed declared shape. `resolve_give` binds the recipient only
+/// when exactly one player qualifies, so these shapes stay unsupported.
 pub const GIVE_CONTROL_UNBOUND_RECIPIENT_GAP: &str = "Effect:give_control_unbound_recipient";
 
-/// CR 601.2c / CR 608.2d: a "target player/opponent" or "an opponent" recipient that no target
-/// slot or choice binds, so `unique_recipient_from_filter` resolves it only when one player
+/// CR 601.2c / CR 608.2d: the declared recipient this ticket deliberately does
+/// not announce (multi-target run, random selection, or Resolution-timed
+/// declared shape); the resolver fallback binds it only when exactly one player
 /// qualifies.
-fn give_control_recipient_is_unbound(effect: &Effect) -> bool {
-    matches!(
-        effect,
-        Effect::GiveControl { recipient, .. }
-            if matches!(recipient, TargetFilter::Player)
-                || crate::types::ability::payer_is_declared_target(recipient)
-    )
+fn give_control_recipient_is_unbound(def: &AbilityDefinition) -> bool {
+    give_control_declared_recipient_filter(&def.effect).is_some()
+        && give_control_recipient_slot_filter(
+            &def.effect,
+            def.target_choice_timing,
+            def.multi_target.as_ref(),
+            def.target_selection_mode,
+        )
+        .is_none()
 }
 
 /// The strict failures on `def` itself (not its children).
@@ -8758,7 +8763,7 @@ fn ability_node_gaps(def: &AbilityDefinition) -> impl Iterator<Item = AbilityNod
     };
     let boundary = fan_out_control_boundary_is_unobservable(def)
         .then_some(AbilityNodeGap::UnobservableFanOutControl);
-    let recipient = give_control_recipient_is_unbound(&def.effect)
+    let recipient = give_control_recipient_is_unbound(def)
         .then_some(AbilityNodeGap::UnboundControlRecipient);
     let cost = def
         .cost
@@ -29655,8 +29660,29 @@ mod unpublished_event_source_tests {
         assert_eq!(audit_semantic(&db).total_supported_audited, 2);
     }
 
-    /// CR 601.2c / CR 608.2d: a `TargetFilter::Player` or declared-target player
-    /// recipient of GiveControl is a coverage gap; a context recipient is not.
+    /// Visit every declared-shape GiveControl node on `face`, including trigger
+    /// payloads (which `face.abilities` does not hold).
+    fn walk_declared_give_controls(face: &CardFace, visit: &mut dyn FnMut(&AbilityDefinition)) {
+        for ability in face.abilities.iter() {
+            for_each_ability_tree_node(ability, TokenStaticTraversal::Include, &mut |node, _| {
+                if give_control_declared_recipient_filter(&node.effect).is_some() {
+                    visit(node);
+                }
+            });
+        }
+        for execute in face.triggers.iter().filter_map(|t| t.execute.as_deref()) {
+            for_each_ability_tree_node(execute, TokenStaticTraversal::Include, &mut |node, _| {
+                if give_control_declared_recipient_filter(&node.effect).is_some() {
+                    visit(node);
+                }
+            });
+        }
+    }
+
+    /// CR 601.2c / CR 608.2d: a Stack-timed single declared recipient is
+    /// announced, so it is NOT a coverage gap; the multi-target run keeps the
+    /// gap because the announcement gate declines it; a context recipient never
+    /// had it.
     #[test]
     fn give_control_player_recipient_is_an_unbound_recipient_gap() {
         for (name, type_line, types, oracle) in [
@@ -29672,22 +29698,70 @@ mod unpublished_event_source_tests {
                 &["Sorcery"][..],
                 "Target opponent gains control of target permanent you control.",
             ),
-            (
-                "Coveted Falcon",
-                "Artifact Creature — Bird",
-                &["Artifact", "Creature"][..],
-                "Flying\nWhenever this creature attacks, gain control of target permanent you own but don't control.\nDisguise {1}{U}\nWhen this creature is turned face up, target opponent gains control of any number of target permanents you control. Draw a card for each one they gained control of this way.",
-            ),
         ] {
             let face = parsed_face(name, type_line, types, oracle);
+            let mut announced = 0;
+            walk_declared_give_controls(&face, &mut |node| {
+                announced += 1;
+                assert!(
+                    give_control_recipient_slot_filter(
+                        &node.effect,
+                        node.target_choice_timing,
+                        node.multi_target.as_ref(),
+                        node.target_selection_mode,
+                    )
+                    .is_some(),
+                    "{name}: the declared recipient must be announced"
+                );
+            });
             assert!(
-                card_face_gaps(&face)
+                announced > 0,
+                "{name}: reach guard — a declared recipient must parse"
+            );
+            assert!(
+                !card_face_gaps(&face)
                     .iter()
                     .any(|gap| gap == GIVE_CONTROL_UNBOUND_RECIPIENT_GAP),
-                "{name}: {:?}",
+                "{name}: the announced recipient must lose the gap: {:?}",
                 card_face_gaps(&face)
             );
         }
+
+        // "any number of target permanents" is a plural declared run, outside
+        // the one-slot announcement gate — the unbound gap is retained.
+        let coveted = parsed_face(
+            "Coveted Falcon",
+            "Artifact Creature — Bird",
+            &["Artifact", "Creature"][..],
+            "Flying\nWhenever this creature attacks, gain control of target permanent you own but don't control.\nDisguise {1}{U}\nWhen this creature is turned face up, target opponent gains control of any number of target permanents you control. Draw a card for each one they gained control of this way.",
+        );
+        let mut multi_declared = 0;
+        walk_declared_give_controls(&coveted, &mut |node| {
+            if node.multi_target.is_some() {
+                multi_declared += 1;
+                assert!(
+                    give_control_recipient_slot_filter(
+                        &node.effect,
+                        node.target_choice_timing,
+                        node.multi_target.as_ref(),
+                        node.target_selection_mode,
+                    )
+                    .is_none(),
+                    "a multi-target recipient run is not one announced slot"
+                );
+            }
+        });
+        assert!(
+            multi_declared > 0,
+            "Coveted Falcon: reach guard — its recipient run must parse as multi_target"
+        );
+        assert!(
+            card_face_gaps(&coveted)
+                .iter()
+                .any(|gap| gap == GIVE_CONTROL_UNBOUND_RECIPIENT_GAP),
+            "{:?}",
+            card_face_gaps(&coveted)
+        );
 
         let kain = parsed_face(
             "Kain, Traitorous Dragoon",

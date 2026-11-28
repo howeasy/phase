@@ -28892,6 +28892,42 @@ pub fn become_copy_recipient_slot_filter(effect: &Effect) -> Option<&TargetFilte
     }
 }
 
+/// CR 115.1a + CR 601.2c: the `Effect::GiveControl` recipient this node
+/// ANNOUNCES as a target slot. ONE gate for every seam (both slot collectors,
+/// both assigners, the sink and minimum-reservation predicates, the CR 608.2b
+/// validator, the retarget slot ladder) and for coverage's narrowed
+/// `Effect:give_control_unbound_recipient` gap.
+///
+/// Returns `None` when the declared shape is out of scope for announcement:
+/// `multi_target` ("any number of", "up to three" — a plural run, not one
+/// slot), `TargetSelectionMode::Random` ("chosen at random" cannot be a
+/// controller choice; CR 701.9b analogously), or `TargetChoiceTiming::Resolution` (the
+/// recipient is not printed as "target"). All three keep the coverage gap.
+pub fn give_control_recipient_slot_filter<'a>(
+    effect: &'a Effect,
+    target_choice_timing: TargetChoiceTiming,
+    multi_target: Option<&MultiTargetSpec>,
+    target_selection_mode: TargetSelectionMode,
+) -> Option<&'a TargetFilter> {
+    if target_choice_timing != TargetChoiceTiming::Stack
+        || multi_target.is_some()
+        || !target_selection_mode.is_chosen()
+    {
+        return None;
+    }
+    give_control_declared_recipient_filter(effect)
+}
+
+/// Shape only: a printed "target" recipient after the declared-recipient
+/// binding ([`TargetFilter::Player`] or the declared-target payer shape).
+pub fn give_control_declared_recipient_filter(effect: &Effect) -> Option<&TargetFilter> {
+    let Effect::GiveControl { recipient, .. } = effect else {
+        return None;
+    };
+    (matches!(recipient, TargetFilter::Player) || payer_is_declared_target(recipient))
+        .then_some(recipient)
+}
+
 pub fn effect_references_target_player(effect: &Effect) -> bool {
     if let Effect::AddRestriction {
         restriction:
