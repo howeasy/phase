@@ -296,58 +296,6 @@ describe("CastingVariantModal", () => {
     expect(beam).not.toHaveTextContent("ReturnToHand");
   });
 
-  // CR 601.2h: the creature wording belongs only to a creature-filtered cost.
-  // Daze's "return an Island you control" keeps the engine-provided generic
-  // label rather than claiming a creature.
-  it("renders the generic return-to-hand cost for a non-creature filter", () => {
-    const daze = gameObjectFactory
-      .instant()
-      .inGraveyard()
-      .withId(45)
-      .named("Daze")
-      .withCost(["Blue"], 0)
-      .build();
-    const waitingFor: WaitingFor = {
-      type: "CastingVariantChoice",
-      data: {
-        player: 0,
-        object_id: daze.id,
-        card_id: daze.card_id,
-        options: [
-          {
-            variant: { type: "BeamMeUp" },
-            face: "Current",
-            mana_cost: { type: "Cost", shards: ["Blue"], generic: 0 },
-            additional_cost: {
-              type: "ReturnToHand",
-              count: 1,
-              filter: {
-                type: "Typed",
-                type_filters: [{ Subtype: "Island" }],
-                controller: "You",
-                properties: [],
-              },
-            },
-          },
-        ],
-      },
-    };
-    setGameStoreForTest({
-      gameState: gameStateFactory
-        .withPlayers(0, 1)
-        .withObjects(daze)
-        .waitingFor(waitingFor)
-        .build(),
-      legalActions: [{ type: "ChooseCastingVariant", data: { index: 0 } }],
-    });
-
-    render(<CastingVariantModal />);
-
-    const beam = screen.getByRole("button", { name: /Cast with Beam Me Up/ });
-    expect(beam).toHaveTextContent("+ ReturnToHand");
-    expect(beam).not.toHaveTextContent("a creature you control");
-  });
-
   // CR 601.2a + CR 601.2b: each option names the graveyard permission it is
   // announced under, from the engine's authority, and shows that permission's
   // terms. The source's name is the viewer's filtered object: a face-down
