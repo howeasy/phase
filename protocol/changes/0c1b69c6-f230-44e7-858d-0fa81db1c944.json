@@ -3,5 +3,5 @@
     "full",
     "wire"
   ],
-  "reason": "Bind damage die/exile riders to exact delivered recipients; split redirect portions and deferred damage choices carry the damage source incarnation (old reducers disagree)"
+  "reason": "Bind damage die/exile riders to exact delivered recipients; split redirect portions carry the damage source incarnation and a deferred lifelink amount, and deferred damage choices carry the source incarnation (old reducers disagree)"
 }

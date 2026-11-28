@@ -3634,6 +3634,7 @@ fn redirect_damage_event(
                         amount: redirected_amount,
                         is_combat,
                         applied: kept,
+                        lifelink_bonus: 0,
                     });
                     return if remaining_amount == 0 {
                         ApplyResult::Prevented
@@ -3721,6 +3722,7 @@ fn redirect_damage_event(
                                 amount,
                                 is_combat,
                                 applied,
+                                lifelink_bonus: 0,
                             });
                         }
                     }

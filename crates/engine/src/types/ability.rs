@@ -1974,6 +1974,12 @@ pub struct SplitDamagePortion {
     pub is_combat: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub applied: Vec<AppliedReplacementKey>,
+    /// CR 702.15b + CR 120.4c: lifelink another leg of this same damage event already dealt
+    /// and deferred onto this portion, so the source's controller gains the event's total life
+    /// once, when this portion is dealt (combined with `amount` after replacement). `0` on an
+    /// ordinary split and on any split that took no such deferral.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub lifelink_bonus: u32,
 }
 
 fn is_zero_i32(value: &i32) -> bool {

@@ -848,7 +848,10 @@ pub(crate) fn apply_damage_after_replacement(
 
     match t {
         TargetRef::Object(obj_id) => {
-            if is_planeswalker {
+            // CR 120.8: damage reduced to 0 is not dealt, so it removes no counters. A
+            // zero-damage carrier (`zero_damage_carrier`) exists only to settle a deferred
+            // lifelink share and must not propose a 0-counter removal.
+            if is_planeswalker && actual_amount > 0 {
                 // CR 120.3c + CR 306.8: Damage to a planeswalker removes that
                 // many loyalty counters. Routed through the single-authority
                 // resolver so replacement effects apply and obj.loyalty stays
@@ -862,7 +865,7 @@ pub(crate) fn apply_damage_after_replacement(
                 );
             }
 
-            if is_battle {
+            if is_battle && actual_amount > 0 {
                 // CR 120.3h + CR 310.6: Damage to a battle removes that many
                 // defense counters. Routed through the single-authority resolver
                 // so obj.defense stays in sync with counters[Defense] (CR 310.4c).
@@ -1177,6 +1180,13 @@ pub(crate) fn apply_damage_after_replacement(
     // gain.
     if !redirected {
         let lifelink_amount = primary_amount + ctx.lifelink_bonus;
+        // CR 702.15b + CR 120.4c: one source causes one life-gain event for one damage event.
+        // When a capped redirect split a portion of this event into the open batch, the split's
+        // delivery settles the event's whole lifelink; hand this leg's share to it instead of
+        // gaining here (the gain is then ordered after every portion's damage replacement).
+        if defer_lifelink_to_split_portion(state, ctx, lifelink_amount) {
+            return DamageResult::Applied(actual_amount);
+        }
         if gain_lifelink_for_damage_leg(
             state,
             ctx.has_lifelink,
@@ -1674,6 +1684,59 @@ pub(crate) fn recover_legacy_dealt_damage_kinds(
         state.layers_dirty.mark_full();
     }
     Ok(changed)
+}
+
+/// CR 702.15b + CR 120.4c: a damage event whose capped redirect split a portion off settles its
+/// lifelink once, with the split portion that is dealt last, instead of once per leg. Adds this
+/// leg's dealt amount to that portion's deferred bonus and reports `true`; `false` when the
+/// ordinary synchronous per-leg gain must run instead — no split of this source is pending, this
+/// leg is itself a deferred redirect leg (`lifelink_bonus != 0`), or there is no life to gain.
+///
+/// The split is in one of two places. A delivery that pauses before the batch takes its split
+/// portions leaves it in the open ledger (`redirect_damage_event` pushes it there). An answered
+/// ordering prompt takes the split out of the ledger and parks it on the split carrier
+/// (`hold_riders_for_awaited_portion` → `park_answered_split_portions`) *before* the answer's
+/// remainder is delivered, so the carrier's parked portion is the other place; it picks the
+/// bonus up when the carrier runs (`split_portion`).
+fn defer_lifelink_to_split_portion(
+    state: &mut GameState,
+    ctx: &DamageContext,
+    amount: u32,
+) -> bool {
+    if !ctx.has_lifelink || amount == 0 || ctx.lifelink_bonus != 0 {
+        return false;
+    }
+    if let Some(portion) = state.damage_batch_ledger.as_mut().and_then(|ledger| {
+        ledger
+            .split_portions
+            .iter_mut()
+            .rev()
+            .find(|portion| portion.source == ctx.source_id)
+    }) {
+        // The last pending split of this source is the last one dealt, so it carries the event's
+        // whole deferred share and gains it combined with its own dealt amount.
+        portion.lifelink_bonus += amount;
+        return true;
+    }
+    let Some(carrier) = parked_split_carrier(state, current_damage_delivery_owner()) else {
+        return false;
+    };
+    let Some(portion) = carrier
+        .context
+        .parked_damage_batch
+        .as_mut()
+        .and_then(|parked| {
+            parked
+                .split
+                .iter_mut()
+                .rev()
+                .find(|portion| portion.source == ctx.source_id)
+        })
+    else {
+        return false;
+    };
+    portion.lifelink_bonus += amount;
+    true
 }
 
 /// CR 702.15b / CR 120.3f: gain the lifelink life for one damage leg. Returns
@@ -2255,6 +2318,19 @@ impl BatchPortion {
             }),
         }
     }
+
+    /// CR 702.15b + CR 120.4c: the context of a portion that still owes another leg's
+    /// deferred lifelink (`lifelink_bonus > 0`), with the event's combat flag.
+    fn deferred_lifelink_context(&self) -> Option<(&DamageContext, bool)> {
+        match self {
+            BatchPortion::Gated {
+                ctx,
+                event: ProposedEvent::Damage { is_combat, .. },
+            } => (ctx.lifelink_bonus > 0).then_some((ctx, *is_combat)),
+            BatchPortion::Gated { ctx, .. } => (ctx.lifelink_bonus > 0).then_some((ctx, false)),
+            BatchPortion::Ungated { ctx, .. } => (ctx.lifelink_bonus > 0).then_some((ctx, false)),
+        }
+    }
 }
 
 /// CR 120.4b + CR 120.4c + CR 608.2c: run a two-phase damage batch, each source to its
@@ -2552,11 +2628,42 @@ fn run_damage_batch_phases(
         let next = match portions.pop_front() {
             Some(portion) => Some(portion),
             None => match split.pop_front() {
-                Some(part) => match split_portion(state, ability, part) {
-                    Some(portion) => Some(portion),
-                    // CR 702.16e: the new recipient's protection prevented it.
-                    None => continue,
-                },
+                Some(part) => {
+                    // CR 702.15b + CR 120.4c: keep what a zero-damage carrier needs before the
+                    // portion is consumed, in case the gate or protection drops it — the leg it
+                    // took over from already dealt, so its lifelink is still owed.
+                    let deferred_lifelink = (part.lifelink_bonus > 0).then(|| {
+                        (
+                            part.source,
+                            part.target.clone(),
+                            part.is_combat,
+                            part.source_incarnation,
+                            part.lifelink_bonus,
+                        )
+                    });
+                    match split_portion(state, ability, part) {
+                        Some(portion) => Some(portion),
+                        // CR 702.16e: the new recipient's protection prevented it.
+                        None => {
+                            if let Some((source, target, is_combat, incarnation, bonus)) =
+                                deferred_lifelink
+                            {
+                                let mut ctx = damage_context_for_pinned_incarnation(
+                                    state,
+                                    source,
+                                    ability.controller,
+                                    incarnation,
+                                );
+                                ctx.lifelink_bonus = bonus;
+                                replaced.push((
+                                    ctx.clone(),
+                                    zero_damage_carrier(&ctx, target, is_combat),
+                                ));
+                            }
+                            continue;
+                        }
+                    }
+                }
                 None => None,
             },
         };
@@ -2580,12 +2687,21 @@ fn run_damage_batch_phases(
             },
         };
         // CR 800.4a: damage to a player who left the game, or to an object that is gone, is not
-        // dealt; the batch goes on for the rest.
-        if portion
-            .raw()
-            .is_some_and(|raw| !recipient_present(state, &raw.target))
-        {
-            continue;
+        // dealt; the batch goes on for the rest. CR 702.15b + CR 120.4c: a portion carrying a
+        // deferred lifelink share still settles it, through a zero-damage carrier (CR 120.8).
+        if let Some(raw) = portion.raw() {
+            if !recipient_present(state, &raw.target) {
+                let deferred = portion
+                    .deferred_lifelink_context()
+                    .map(|(ctx, is_combat)| (ctx.clone(), is_combat));
+                if let Some((ctx, is_combat)) = deferred {
+                    replaced.push((
+                        ctx.clone(),
+                        zero_damage_carrier(&ctx, raw.target, is_combat),
+                    ));
+                }
+                continue;
+            }
         }
         let awaiting = portion.raw();
         let (ctx, proposed) = match portion {
@@ -2624,6 +2740,18 @@ fn run_damage_batch_phases(
         match result {
             ReplacementResult::Execute(event) => replaced.push((ctx, event)),
             ReplacementResult::Prevented => {
+                // CR 702.15b + CR 120.4c: a fully prevented split portion still owes the
+                // event's deferred lifelink — the leg it took over from was already dealt.
+                // Hand Phase C a zero-damage carrier (CR 120.8) so the gain settles after
+                // every portion's damage, exactly once.
+                if ctx.lifelink_bonus > 0 {
+                    if let Some(raw) = awaiting.as_ref() {
+                        replaced.push((
+                            ctx.clone(),
+                            zero_damage_carrier(&ctx, raw.target.clone(), false),
+                        ));
+                    }
+                }
                 // CR 615.5: a prevention rider resolves immediately afterward.
                 if state.has_post_replacement_drain() {
                     crate::game::replacement::drain_damage_rider(state, events);
@@ -2709,12 +2837,21 @@ fn run_damage_batch_phases(
     // replacements) parks the survivors after it; the parked batch still owns the completion.
     let dealing_from = damage_delivery_mark();
     for (index, (ctx, event)) in replaced.iter().enumerate() {
-        if let ProposedEvent::Damage { target, .. } = event {
+        let mut delivering = event.clone();
+        if let ProposedEvent::Damage {
+            target, is_combat, ..
+        } = event
+        {
             if !recipient_present(state, target) {
-                continue;
+                if ctx.lifelink_bonus == 0 {
+                    continue;
+                }
+                // CR 120.8 + CR 702.15b: the recipient is gone, so no damage is dealt; the
+                // leg exists only to settle the deferred lifelink.
+                delivering = zero_damage_carrier(ctx, target.clone(), *is_combat);
             }
         }
-        let delivered = apply_damage_after_replacement(state, ctx, event.clone(), false, events);
+        let delivered = apply_damage_after_replacement(state, ctx, delivering, false, events);
         // CR 104.1: a delivery that ended the game ends the batch.
         if state.game_end.is_some() {
             return Ok(DamageTail::Caller);
@@ -2907,6 +3044,23 @@ fn portion_event(portion: &BatchPortion) -> ProposedEvent {
     }
 }
 
+/// CR 120.8 + CR 702.15b: the delivery leg that carries a split portion's deferred lifelink
+/// when its damage is fully prevented or its recipient has left the game. It deals nothing —
+/// `emit_damage_dealt_and_record` gates the event and the CR 120.1 record on a positive amount
+/// — and exists only so the shared delivery path settles the owed gain (with its replacement
+/// choices) exactly once.
+fn zero_damage_carrier(ctx: &DamageContext, target: TargetRef, is_combat: bool) -> ProposedEvent {
+    ProposedEvent::Damage {
+        source_id: ctx.source_id,
+        target,
+        amount: 0,
+        is_combat,
+        source_name: ctx.source_name.clone(),
+        source_incarnation: ctx.source_incarnation,
+        applied: HashSet::new(),
+    }
+}
+
 /// CR 614.9 + CR 614.5: a split-off part's damage event, keeping its applied replacements and
 /// the source incarnation that dealt it.
 fn split_event(part: &SplitDamagePortion) -> ProposedEvent {
@@ -2931,7 +3085,7 @@ fn park_waiting(
 ) -> Vec<RawDamagePortion> {
     let mut remaining: Vec<RawDamagePortion> =
         portions.iter().filter_map(BatchPortion::raw).collect();
-    for (_, event) in waiting {
+    for (ctx, event) in waiting {
         if let ProposedEvent::Damage {
             source_id,
             target,
@@ -2942,7 +3096,9 @@ fn park_waiting(
             ..
         } = event
         {
-            if applied.is_empty() {
+            // CR 702.15b + CR 120.4c: a waiting portion's deferred lifelink share rides its
+            // split record, so carry the context's bonus whenever it has one.
+            if applied.is_empty() && ctx.lifelink_bonus == 0 {
                 remaining.push(RawDamagePortion {
                     source: source_id,
                     target,
@@ -2958,6 +3114,7 @@ fn park_waiting(
                     amount,
                     is_combat,
                     applied,
+                    lifelink_bonus: ctx.lifelink_bonus,
                 });
             }
         }
@@ -2985,12 +3142,15 @@ fn split_portion(
     ability: &ResolvedAbility,
     part: SplitDamagePortion,
 ) -> Option<BatchPortion> {
-    let ctx = damage_context_for_pinned_incarnation(
+    let mut ctx = damage_context_for_pinned_incarnation(
         state,
         part.source,
         ability.controller,
         part.source_incarnation,
     );
+    // CR 702.15b + CR 120.4c: this portion settles the whole event's lifelink — the share
+    // another leg of the event already dealt (deferred onto it) plus its own.
+    ctx.lifelink_bonus = part.lifelink_bonus;
     let DamageGateOutcome::Proposed(mut event) =
         pre_replacement_damage_gate(state, &ctx, &part.target, part.amount, part.is_combat)
     else {

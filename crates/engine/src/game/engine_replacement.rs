@@ -2009,6 +2009,23 @@ fn handle_replacement_choice_inner(
         .as_ref()
         .map(|pending| pending.lifelink_bonus)
         .unwrap_or(0);
+    // CR 120.4a + CR 702.15b: the damage portion itself, when it carries a deferred lifelink
+    // bonus, captured before `continue_replacement` consumes the record. A fully prevented
+    // answer must still hand the parked batch a carrier for that gain.
+    let parked_bonus_damage = state.pending_replacement.as_ref().and_then(|pending| {
+        if pending.lifelink_bonus == 0 {
+            return None;
+        }
+        match &pending.proposed {
+            ProposedEvent::Damage {
+                source_id,
+                target,
+                is_combat,
+                ..
+            } => Some((*source_id, target.clone(), *is_combat)),
+            _ => None,
+        }
+    });
     // CR 400.7: the damage source's incarnation captured when it dealt the
     // parked damage, read before `continue_replacement` consumes the record.
     let parked_source_incarnation = state
@@ -3312,6 +3329,41 @@ fn handle_replacement_choice_inner(
             Ok(state.waiting_for.clone())
         }
         super::replacement::ReplacementResult::Prevented => {
+            // CR 702.15b + CR 120.4c: a split portion answered with full prevention still owes
+            // the deferred lifelink another leg of its damage event already dealt. Hand the
+            // parked batch a zero-damage carrier (CR 120.8) so it settles that gain once, with
+            // the event's other results, instead of dropping it with the prevented portion.
+            if let (Some((source_id, target, is_combat)), Some(owner)) =
+                (parked_bonus_damage, parked_damage_owner)
+            {
+                let fallback_controller = state
+                    .objects
+                    .get(&source_id)
+                    .map(|obj| obj.controller)
+                    .unwrap_or(state.active_player);
+                let mut ctx = damage_context_for_pinned_incarnation(
+                    state,
+                    source_id,
+                    fallback_controller,
+                    parked_source_incarnation,
+                );
+                ctx.lifelink_bonus = parked_lifelink_bonus;
+                let carrier = ProposedEvent::Damage {
+                    source_id,
+                    target,
+                    amount: 0,
+                    is_combat,
+                    source_name: None,
+                    source_incarnation: parked_source_incarnation,
+                    applied: HashSet::new(),
+                };
+                super::effects::deal_damage::return_answered_portion_to_batch(
+                    state,
+                    &ctx,
+                    &carrier,
+                    Some(owner),
+                );
+            }
             if let Some(entry_ref) = parked_outside_game_entry {
                 super::zone_pipeline::prevent_outside_game_card_entry(state, entry_ref, events);
             }

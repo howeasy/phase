@@ -2262,39 +2262,39 @@ fn pillar_of_flame_redirected_damage_asks_its_replacement_order_and_binds_the_re
     }
 }
 
-/// CR 614.9 + CR 616.1 + CR 608.2c + CR 120.4c + CR 702.15b: a capped redirect splits one
+/// CR 614.9 + CR 616.1 + CR 608.2c + CR 119.9 + CR 702.15b: a capped redirect splits one
 /// damage instruction into two portions (Harm's Way's next 2 of a 3-damage hit). Here it is the
 /// hit's only replacement, so it applies without an order prompt: 2 goes to P1's Ox and 1 stays
-/// on P0's. The remaining 1 is then DELIVERED and only afterwards pauses on the lifelink
-/// source's life gain (two "you gain twice that much life" replacements) -- so
-/// `resolve_with_splice` reaches its `DamageResult::NeedsChoice` arm after a portion was already
-/// split off. That split must be parked, not dropped with the batch ledger: P1 must still order
-/// Torbran against the resolved "prevent the next 3" for the redirected 2, and both portions
-/// must be dealt with the chosen orders before the runner returns to priority with an empty
-/// stack.
+/// on P0's. The remainder is DELIVERED first, but its lifelink is not settled there: the split
+/// portion is pending, so the remainder's share is deferred onto it (CR 702.15b + CR 120.4c) and
+/// the split's own damage order -- Torbran against the resolved "prevent the next 3" -- is asked
+/// FIRST. Only when that split is dealt does the source's one life-gain event settle, at the
+/// total damage dealt (1 + 1 = 2), and its two "you gain twice that much life" replacements ask
+/// P0's order once. One gain event is one Ajani's Pridemate trigger (CR 119.9).
 ///
-/// Two legs, two gains: a capped redirect settles lifelink once per leg -- the redirect applier in
-/// `replacement.rs` deals the redirected part itself, then returns the remainder -- the same
-/// per-leg rule base 149eda4545 uses. In this sequence only the remainder pauses, and the
-/// redirected leg then needs its own order choice, which base dropped (so base gained once); this
-/// change deals that leg, so it gains separately. NOT a CR 702.15e single-event claim; a single
-/// gain is follow-up work.
+/// Arithmetic: Goblin Guide is 2/2 with Shadowspear's +1/+1, so it is a 3-power lifelink source
+/// and Soul's Fire deals 3. Harm's Way splits 2 to P1's Ox, leaving 1 on P0's. Torbran turns the
+/// redirected 2 into 4; Healing Salve prevents 3, so 1 is dealt there. Total dealt by the Guide:
+/// 1 + 1 = 2. Two Boon Reflections double the single 2-life gain twice: 2 -> 4 -> 8, so P0 goes
+/// from 20 to 28.
 #[test]
-fn partial_redirect_settles_lifelink_per_leg_when_the_remainder_pauses() {
+fn partial_redirect_settles_lifelink_once_when_the_remainder_pauses() {
     let db = shared_card_db().expect("integration card fixture must load");
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    // Real Goblin Guide (2/2) + Shadowspear: power 3 with lifelink, so the remainder's own
-    // delivery pauses (CR 702.15b) exactly as the fabricated 3/3 lifelink body did.
+    // Real Goblin Guide (2/2) + Shadowspear: power 3 with lifelink, so the remainder's share is
+    // deferred onto the split and settles with it (CR 702.15b + CR 120.4c).
     let source = scenario.add_real_card(P0, "Goblin Guide", Zone::Battlefield, db);
     let equipment = scenario.add_real_card(P0, "Shadowspear", Zone::Battlefield, db);
     let target = scenario.add_creature(P0, "Announced Ox", 0, 4).id();
     let redirected = scenario.add_creature(P1, "Redirected Ox", 0, 5).id();
     let torbran = scenario.add_real_card(P0, "Torbran, Thane of Red Fell", Zone::Battlefield, db);
-    // Two copies of one life-gain doubler: two applicable GainLife replacements, so the gain
-    // needs the affected player's order (CR 616.1).
+    // Two copies of one life-gain doubler: two applicable GainLife replacements, so the combined
+    // gain needs the affected player's order (CR 616.1).
     let boon_a = scenario.add_real_card(P0, "Boon Reflection", Zone::Battlefield, db);
     let boon_b = scenario.add_real_card(P0, "Boon Reflection", Zone::Battlefield, db);
+    // CR 119.9: one life-gain event puts exactly one +1/+1 counter on this observer.
+    let pridemate = scenario.add_real_card(P0, "Ajani's Pridemate", Zone::Battlefield, db);
     let salve = scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db);
     let harms = scenario.add_real_card(P0, "Harm's Way", Zone::Hand, db);
     let fire = scenario.add_real_card(P0, "Soul's Fire", Zone::Hand, db);
@@ -2372,7 +2372,8 @@ fn partial_redirect_settles_lifelink_per_leg_when_the_remainder_pauses() {
         .unwrap();
 
     // The redirect is the hit's only replacement, so it applies unprompted: the 2-damage split
-    // portion is queued and the remaining 1 is dealt. Its lifelink gain is the delivery pause.
+    // portion is queued and the remaining 1 is dealt. Its lifelink is deferred onto that split,
+    // so the split's own damage order -- not a life-gain prompt -- is what stands now.
     let outcome = commit.resolve();
     let mut events: Vec<GameEvent> = outcome.events().to_vec();
     hit(&events, source, target, 1);
@@ -2387,36 +2388,7 @@ fn partial_redirect_settles_lifelink_per_leg_when_the_remainder_pauses() {
     } = runner.state().waiting_for.clone()
     else {
         panic!(
-            "the remaining 1 must pause on its lifelink gain's replacements, got {:?}",
-            runner.state().waiting_for
-        );
-    };
-    assert_eq!(
-        player, P0,
-        "the gaining player orders the life-gain replacements"
-    );
-    assert_eq!(candidates.len(), 2);
-    let boon_index = candidates
-        .iter()
-        .position(|entry| entry.source_id == boon_a)
-        .expect("the first Boon Reflection is a candidate");
-    assert!(
-        candidates.iter().any(|entry| entry.source_id == boon_b),
-        "the second Boon Reflection must compete, got {candidates:?}"
-    );
-
-    // Answering the delivery pause must resume the parked split portion: P1's Ox now asks its
-    // own damage order. A dropped split leaves the runner at priority with no such prompt.
-    let answer = runner
-        .act(GameAction::ChooseReplacement { index: boon_index })
-        .unwrap();
-    events.extend(answer.events);
-    let WaitingFor::ReplacementChoice {
-        player, candidates, ..
-    } = runner.state().waiting_for.clone()
-    else {
-        panic!(
-            "the split-off 2 must still ask P1's damage order, got {:?}",
+            "the split-off 2 must ask P1's damage order before any lifelink gain, got {:?}",
             runner.state().waiting_for
         );
     };
@@ -2446,29 +2418,60 @@ fn partial_redirect_settles_lifelink_per_leg_when_the_remainder_pauses() {
         1,
         "Torbran-first: 4 damage, 3 prevented, 1 dealt"
     );
-    // That 1-damage leg's lifelink gain pauses too (the source has lifelink).
+
+    // CR 702.15b + CR 120.4c: the remainder's 1 and this split's 1 are one damage event from one
+    // source, so they cause ONE 2-life gain. Its two doublers ask P0's order exactly once.
     let WaitingFor::ReplacementChoice {
         player, candidates, ..
     } = runner.state().waiting_for.clone()
     else {
         panic!(
-            "the redirected hit's lifelink gain must pause too, got {:?}",
+            "the combined 2-life gain must pause on P0's replacements, got {:?}",
             runner.state().waiting_for
         );
     };
-    assert_eq!(player, P0);
+    assert_eq!(
+        player, P0,
+        "the gaining player orders the life-gain replacements"
+    );
+    assert_eq!(candidates.len(), 2);
     let boon_index = candidates
         .iter()
         .position(|entry| entry.source_id == boon_a)
         .expect("the first Boon Reflection is a candidate");
+    assert!(
+        candidates.iter().any(|entry| entry.source_id == boon_b),
+        "the second Boon Reflection must compete, got {candidates:?}"
+    );
     let answer = runner
         .act(GameAction::ChooseReplacement { index: boon_index })
         .unwrap();
     events.extend(answer.events);
+    runner.advance_until_stack_empty();
     rest(&runner);
 
-    // Each 1-damage leg's lifelink (CR 702.15b) is doubled twice: 1 -> 2 -> 4, so P0 gains 8.
+    // One 2-life gain, doubled twice: 2 -> 4 -> 8, so P0 gains 8.
     assert_eq!(runner.life(P0), 28);
+    let gains: Vec<i32> = events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::LifeChanged {
+                player_id, amount, ..
+            } if *player_id == P0 && *amount > 0 => Some(*amount),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        gains,
+        vec![8],
+        "one source's one damage event causes one life-gain event"
+    );
+    // CR 119.9: that one gain event is one "whenever you gain life" trigger.
+    assert_eq!(
+        counters(&runner, pridemate, CounterType::Plus1Plus1),
+        1,
+        "Ajani's Pridemate must see exactly one life-gain event"
+    );
     assert_eq!(runner.state().objects[&target].damage_marked, 1);
     assert_eq!(runner.state().objects[&redirected].damage_marked, 1);
     hit(&events, source, redirected, 1);
@@ -3487,10 +3490,12 @@ fn flame_rift_split_redirect_drains_on_the_each_player_loop() {
 /// CR 614.9 + CR 616.1 + CR 608.2c + CR 702.15b + CR 614.1a: F1. The War Doctor attacks with
 /// three time counters (so its trigger deals 3) and Shadowspear (lifelink). It aims at P0's own
 /// creature; Harm's Way redirects the next 2 to P1's creature, which has a resolved Healing
-/// Salve and still orders Torbran against it. The remainder 1 is delivered and pauses on its
-/// lifelink gain's two Boon Reflections while the redirected 2 waits on Torbran vs Salve. The
-/// delivery pause already stashed the trigger's die-exile rider, so parking the split batch must
-/// not make the chain place the same rider a second time: the save at this prompt must restore
+/// Salve and still orders Torbran against it. The remainder 1 is delivered; its lifelink share
+/// rides the split (CR 702.15b + CR 120.4c), so the redirected 2 orders Torbran against the
+/// resolved Healing Salve first, and the source's one combined 2-life gain asks its two Boon
+/// Reflections once afterwards. The split park already stashed the trigger's die-exile rider, so
+/// parking the split batch must not make the chain place the same rider a second time: the save
+/// at this prompt must restore
 /// (the bug rejected it with "unrelated waiting damage results share an owner"), the rider must
 /// install once per recipient, and both damaged creatures must be exiled when they die later.
 ///
@@ -3510,7 +3515,7 @@ fn war_doctor_split_redirect_rider_exiles_both_recipients(round_trip: bool) {
     let announced = scenario.add_creature(P0, "Announced Ox", 0, 4).id();
     let redirected = scenario.add_creature(P1, "Redirected Ox", 0, 5).id();
     let torbran = scenario.add_real_card(P0, "Torbran, Thane of Red Fell", Zone::Battlefield, db);
-    // Two copies of one life-gain doubler: each 1-damage lifelink leg needs P0's order (CR 616.1).
+    // Two copies of one life-gain doubler: the combined 2-life gain needs P0's order (CR 616.1).
     let boon_a = scenario.add_real_card(P0, "Boon Reflection", Zone::Battlefield, db);
     let boon_b = scenario.add_real_card(P0, "Boon Reflection", Zone::Battlefield, db);
     let salve = scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db);
@@ -3580,67 +3585,15 @@ fn war_doctor_split_redirect_rider_exiles_both_recipients(round_trip: bool) {
         "the redirected 2 waits for its own order"
     );
 
-    // The remainder's lifelink gain pauses on P0's two Boon Reflections while the redirected
-    // split sits parked. This is the F1 save point: the rider is already stashed here.
+    // CR 702.15b + CR 120.4c: the remainder's 1 did not settle its own lifelink; its share rode
+    // the split, so the redirected 2's damage order is asked first. This is the F1 save point:
+    // the trigger's die-exile rider is already stashed here.
     let WaitingFor::ReplacementChoice {
         player, candidates, ..
     } = runner.state().waiting_for.clone()
     else {
         panic!(
-            "the remainder's lifelink gain must pause, got {:?}",
-            runner.state().waiting_for
-        );
-    };
-    assert_eq!(
-        player, P0,
-        "the gaining player orders the life-gain replacements"
-    );
-    assert_eq!(candidates.len(), 2, "two Boon Reflections: {candidates:?}");
-    assert!(candidates.iter().any(|entry| entry.source_id == boon_a));
-    assert!(candidates.iter().any(|entry| entry.source_id == boon_b));
-
-    let saved = save(runner.state());
-    if round_trip {
-        runner = restore(saved);
-        let WaitingFor::ReplacementChoice {
-            player: restored_player,
-            candidates,
-            ..
-        } = runner.state().waiting_for.clone()
-        else {
-            panic!(
-                "the restored runner must still ask the gain's order, got {:?}",
-                runner.state().waiting_for
-            );
-        };
-        assert_eq!(restored_player, P0, "the same player still orders the gain");
-        assert_eq!(candidates.len(), 2, "two Boon Reflections after restore");
-    }
-    let WaitingFor::ReplacementChoice { candidates, .. } = runner.state().waiting_for.clone()
-    else {
-        panic!(
-            "the gain's order must still stand, got {:?}",
-            runner.state().waiting_for
-        );
-    };
-    let boon_index = candidates
-        .iter()
-        .position(|entry| entry.source_id == boon_a)
-        .expect("the first Boon Reflection is a candidate");
-    events.extend(
-        runner
-            .act(GameAction::ChooseReplacement { index: boon_index })
-            .unwrap()
-            .events,
-    );
-
-    // Answering the gain resumes the parked split: P1 orders Torbran against Salve.
-    let WaitingFor::ReplacementChoice {
-        player, candidates, ..
-    } = runner.state().waiting_for.clone()
-    else {
-        panic!(
-            "the parked split must ask its order, got {:?}",
+            "the parked split must ask its order first, got {:?}",
             runner.state().waiting_for
         );
     };
@@ -3649,10 +3602,10 @@ fn war_doctor_split_redirect_rider_exiles_both_recipients(round_trip: bool) {
         "the redirect target's controller orders its replacements"
     );
     assert_eq!(candidates.len(), 2, "Torbran + Salve: {candidates:?}");
-    let torbran_index = candidates
-        .iter()
-        .position(|entry| entry.source_id == torbran)
-        .expect("Torbran is a candidate");
+    assert!(
+        candidates.iter().any(|entry| entry.source_id == torbran),
+        "Torbran is a candidate: {candidates:?}"
+    );
     // CR 615 + CR 611.2a: a creature-targeted "prevent the next 3" shield is RECIPIENT-scoped, so
     // its candidate names the shield's HOST (the redirect target), not Healing Salve's card id.
     // The list must therefore be exactly Torbran plus that host's prevention shield.
@@ -3672,6 +3625,38 @@ fn war_doctor_split_redirect_rider_exiles_both_recipients(round_trip: bool) {
         salve_shield.description, "Prevent damage",
         "the shield carries the prevention outcome label: {candidates:?}"
     );
+
+    let saved = save(runner.state());
+    if round_trip {
+        runner = restore(saved);
+        let WaitingFor::ReplacementChoice {
+            player: restored_player,
+            candidates,
+            ..
+        } = runner.state().waiting_for.clone()
+        else {
+            panic!(
+                "the restored runner must still ask the split's order, got {:?}",
+                runner.state().waiting_for
+            );
+        };
+        assert_eq!(
+            restored_player, P1,
+            "the same player still orders the split"
+        );
+        assert_eq!(candidates.len(), 2, "Torbran + Salve after restore");
+    }
+    let WaitingFor::ReplacementChoice { candidates, .. } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the split's order must still stand, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let torbran_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == torbran)
+        .expect("Torbran is a candidate");
     events.extend(
         runner
             .act(GameAction::ChooseReplacement {
@@ -3681,17 +3666,21 @@ fn war_doctor_split_redirect_rider_exiles_both_recipients(round_trip: bool) {
             .events,
     );
 
-    // Torbran first: 2 + 2 = 4, Salve prevents 3, 1 is dealt; that leg's lifelink gain pauses.
+    // Torbran first: 2 + 2 = 4, Salve prevents 3, 1 is dealt. The source's one gain -- the
+    // deferred remainder 1 plus this split's 1 -- now asks P0's two Boons once.
     let WaitingFor::ReplacementChoice {
         player, candidates, ..
     } = runner.state().waiting_for.clone()
     else {
         panic!(
-            "the redirected leg's lifelink gain must pause, got {:?}",
+            "the combined 2-life gain must pause, got {:?}",
             runner.state().waiting_for
         );
     };
     assert_eq!(player, P0);
+    assert_eq!(candidates.len(), 2, "two Boon Reflections: {candidates:?}");
+    assert!(candidates.iter().any(|entry| entry.source_id == boon_a));
+    assert!(candidates.iter().any(|entry| entry.source_id == boon_b));
     let boon_index = candidates
         .iter()
         .position(|entry| entry.source_id == boon_a)
@@ -3708,7 +3697,7 @@ fn war_doctor_split_redirect_rider_exiles_both_recipients(round_trip: bool) {
     assert_eq!(runner.state().objects[&redirected].damage_marked, 1);
     assert_eq!(prevented(&events, redirected), 3);
     hit(&events, doctor, redirected, 1);
-    // Each 1-damage lifelink leg is doubled twice: 1 -> 2 -> 4, so P0 gains 8.
+    // One 2-life gain, doubled twice: 2 -> 4 -> 8, so P0 gains 8.
     assert_eq!(runner.life(P0), 28);
     assert_eq!(runner.life(P1), 20);
     // The rider installs exactly once per damaged recipient; a double park would install twice.
@@ -3903,9 +3892,10 @@ fn unpaused_redirect_settles_lifelink_per_leg_as_the_base_redirect_arm_does() {
 /// resolves, so only the equipped battlefield incarnation had lifelink. Harm's Way is ordered
 /// before Furnace of Rath on the 3-damage hit: 2 is split to P1's creature, the remainder 1 is
 /// doubled to 2 on P0's. The split hit then orders Furnace before a resolved Healing Salve: 2 is
-/// doubled to 4, Salve prevents 3, 1 is dealt. Both legs gain lifelink — the doubled remainder 2,
-/// and the redirected 1 — crediting the departed equipped incarnation, never the unequipped card
-/// in hand (which would gain nothing, leaving P0 on 22).
+/// doubled to 4, Salve prevents 3, 1 is dealt. The event causes ONE combined life gain of 3 (the
+/// doubled remainder 2 plus the redirected 1, CR 702.15b + CR 120.4c), credited to the
+/// departed equipped incarnation, never the unequipped card in hand (which would gain nothing,
+/// leaving P0 on 20).
 ///
 /// The redirected leg's order prompt is the F3 save point: the split portion is carried across it
 /// only as `SplitDamagePortion`/`DeferredDamageChoice` data, so a save/restore there must keep the
@@ -4089,9 +4079,6 @@ fn war_doctor_split_redirect_departed_lifelink(round_trip: bool) {
     hit(&events, doctor, announced, 2);
     hit(&events, doctor, redirected, 1);
 
-    // CR 702.15b: one lifelink gain per leg — the doubled remainder's 2 and the redirected 1.
-    // A resumed split that read the unequipped card in hand would gain nothing here (gains
-    // [2], P0 on 22) because a bounced card no longer has lifelink.
     let mut gains: Vec<i32> = events
         .iter()
         .filter_map(|event| match event {
@@ -4102,33 +4089,17 @@ fn war_doctor_split_redirect_departed_lifelink(round_trip: bool) {
         })
         .collect();
     gains.sort_unstable();
-    // Structural anchor (CR 702.15b): exactly one gain per damaging leg, so neither a dropped
-    // redirected leg (gains [2]) nor a doubled remainder without its gain (gains [1]) can pass.
-    // The multiset below pins the gains to the two dealt amounts; it does not attempt to order
-    // which leg produced which gain.
-    let positive_legs = events
-        .iter()
-        .filter(|event| {
-            matches!(event,
-                GameEvent::DamageDealt {
-                    source_id,
-                    target: TargetRef::Object(_),
-                    amount,
-                    ..
-                } if *source_id == doctor && *amount > 0)
-        })
-        .count();
-    assert_eq!(
-        gains.len(),
-        positive_legs,
-        "one lifelink gain per positive damage leg, got {gains:?}"
-    );
+    // CR 702.15b + CR 120.4c: one source's one damage event causes ONE life gain for the total
+    // it dealt. The remainder 1 was doubled to 2 by Furnace before delivery; the split dealt 1
+    // (its 2 doubled to 4, Salve prevented 3). The combined gain is 2 + 1 = 3, credited to the
+    // departed equipped incarnation. A resumed split that read the unequipped card in hand (no
+    // lifelink) would gain nothing at all, leaving P0 on 20.
     assert_eq!(
         gains,
-        vec![1, 2],
-        "the redirected leg's 1 and the doubled remainder's 2"
+        vec![3],
+        "the event's total dealt by the pinned equipped incarnation: 2 + 1"
     );
-    assert_eq!(runner.life(P0), 23, "20 + 2 + 1");
+    assert_eq!(runner.life(P0), 23, "20 + 3");
     assert_eq!(runner.life(P1), 20);
 }
 
