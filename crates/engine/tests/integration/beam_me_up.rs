@@ -3846,6 +3846,7 @@ fn a_free_cast_of_a_beam_me_up_card_needs_no_creature_at_all() {
 
 const SCOTTY: &str = "Scotty, Miracle Worker";
 const LIER: &str = "Lier, Disciple of the Drowned";
+const KESS: &str = "Kess, Dissident Mage";
 const KARADOR: &str = "Karador, Ghost Chieftain";
 const REST_IN_PEACE: &str = "Rest in Peace";
 const GIANT: &str = "Bonecrusher Giant";
@@ -4434,6 +4435,83 @@ fn scotty_and_lier_offer_flashback_beside_beam_for_stomp() {
     assert!(runner.act(inset_cast_action(&runner, card)).is_err());
     assert_settled(&runner);
     assert_permanent_face(&runner, card, GIANT, Zone::Graveyard);
+}
+
+/// S1k (CR 715.3d + CR 616.1e): Kess's exile rider is a STATIC destination
+/// selection, not a competing replacement rule, so her graveyard permission is
+/// not offered for Bonecrusher Giant's Adventure face beside Scotty's beam me
+/// up route — electing it would silently drop the player's Adventure exit
+/// choice. The beam cast, with the Adventure replacement chosen, still leaves
+/// the card exiled with the later creature cast permission.
+#[test]
+fn kess_is_not_offered_for_stomp_beside_beam_me_up() {
+    let mut board = inset_board(GIANT, Zone::Graveyard, &[SCOTTY, KESS], true);
+    let kess = board
+        .runner
+        .state()
+        .objects
+        .values()
+        .find(|obj| obj.name == KESS)
+        .expect("Kess is on the battlefield")
+        .id;
+    assert!(
+        board.runner.state().objects[&kess]
+            .static_definitions
+            .iter_all()
+            .any(|definition| matches!(
+                definition.mode,
+                StaticMode::GraveyardCastPermission {
+                    graveyard_destination_replacement: Some(Zone::Exile),
+                    ..
+                }
+            )),
+        "REACH: Kess carries the static exile destination"
+    );
+
+    let life = board.runner.life(P1);
+    let record = cast_beam_inset(&mut board, InsetSpellFace::Adventure);
+    if let Some(options) = record.variant_options.as_ref() {
+        assert!(
+            options
+                .iter()
+                .any(|option| matches!(option.variant, CastingVariant::BeamMeUp { .. })),
+            "the beam election is still offered: {options:?}"
+        );
+        assert!(
+            options
+                .iter()
+                .all(|option| matches!(option.variant, CastingVariant::BeamMeUp { .. })),
+            "Kess's static exile destination is not offered for the Adventure face: {options:?}"
+        );
+    }
+    pass_until_prompt(&mut board.runner);
+    assert_eq!(board.runner.life(P1), life - 2, "Stomp dealt its damage");
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = &board.runner.state().waiting_for
+    else {
+        panic!(
+            "expected the Adventure exit order, got {:?}",
+            board.runner.state().waiting_for
+        );
+    };
+    assert_eq!(*player, P0);
+    assert_eq!(candidates.len(), 2, "{candidates:?}");
+    assert_eq!(
+        candidates[0].description,
+        "Exile it, castable as its creature"
+    );
+    assert_eq!(candidates[1].description, "Exile it instead");
+    board
+        .runner
+        .act(GameAction::ChooseReplacement { index: 0 })
+        .unwrap();
+    assert_settled(&board.runner);
+    assert_permanent_face(&board.runner, board.card, GIANT, Zone::Exile);
+    assert!(
+        has_adventure_permission(&board.runner, board.card),
+        "the later Bonecrusher Giant cast stays available"
+    );
 }
 
 /// S1h: CR 715.3d + CR 702.34a + CR 616.1e: Stomp shows its Adventure face on

@@ -7371,6 +7371,34 @@ fn graveyard_permission_source(
         .next()
 }
 
+/// CR 715.3d + CR 616.1e: a graveyard permission whose grant stamps a STATIC
+/// destination ("If a spell cast this way would be put into your graveyard,
+/// exile it instead" — Kess, Dissident Mage) is not usable for a spell that
+/// currently shows an inset (Adventure/Omen) face in its graveyard.
+///
+/// CR 715.3d gives a resolving Adventure spell its own exile move "instead of
+/// putting [it] into its owner's graveyard", and CR 616.1e lets the affected
+/// player choose the order of applicable replacement effects. Those two rules
+/// are what leave the later creature cast available. A permission's stamped
+/// destination is applied as a static selection at
+/// `stack::resolved_spell_destination`, not as a competing rule, so it would
+/// take the move without offering that choice and silently deny the Adventure
+/// route. Fail closed instead: the permission is not offered for the inset
+/// face, and an election naming it is refused by the same candidate filter
+/// (every announcement and authority reader goes through
+/// `graveyard_permission_candidates`). The beam me up face route is
+/// unaffected: it proposes the default graveyard move so the two rules
+/// compete.
+fn graveyard_permission_static_destination_conflicts_with_inset_face(
+    object: Option<&GameObject>,
+    graveyard_destination_replacement: Option<Zone>,
+) -> bool {
+    graveyard_destination_replacement.is_some()
+        && object.is_some_and(|obj| {
+            obj.zone == Zone::Graveyard && current_inset_spell_face(obj).is_some()
+        })
+}
+
 /// CR 601.2a: Every permission grant that could authorize casting `object_id`
 /// from the graveyard right now, in source order, one per grant.
 ///
@@ -7405,6 +7433,13 @@ fn graveyard_permission_candidates(
     sources
         .iter()
         .filter(|source| !shares_bounded_slot(source))
+        // CR 715.3d + CR 616.1e: an inset face keeps its own replacement choice.
+        .filter(|source| {
+            !graveyard_permission_static_destination_conflicts_with_inset_face(
+                state.objects.get(&object_id),
+                source.graveyard_destination_replacement,
+            )
+        })
         .filter(|source| grant_digest(source.definition).is_some())
         .filter(|source| {
             // CR 604.2 + CR 110.4: Skip if this source's slot has already been used.
