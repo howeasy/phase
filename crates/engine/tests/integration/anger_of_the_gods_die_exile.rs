@@ -3077,6 +3077,23 @@ fn draconic_intervention_split_redirect_asks_order_and_binds_rider() {
             other => panic!("expected P1's order prompt on the Dragon, got {other:?}"),
         };
 
+        // CR 120.4b + CR 120.4c: every part of the batch's damage event finishes replacement
+        // before any part is processed into results. The Dragon's own order is outstanding, so
+        // neither the redirected split nor the damaged non-Dragon whose 3 became its 1
+        // remainder may carry damage yet.
+        for id in [torbran, a, b] {
+            assert_eq!(
+                runner.state().objects[&id].damage_marked,
+                0,
+                "a non-Dragon takes no damage while the split's order is pending: {id:?}"
+            );
+        }
+        assert_eq!(
+            runner.state().objects[&dragon].damage_marked,
+            0,
+            "the redirected split waits for its own replacement"
+        );
+
         // Torbran first: 2 + 2 = 4, Salve takes 3, 1 marked. Salve first: 2 prevented.
         let events = runner
             .act(GameAction::ChooseReplacement {

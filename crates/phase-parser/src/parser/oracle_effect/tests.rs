@@ -109068,16 +109068,27 @@ fn die_exile_rider_after_mass_damage_binds_the_damaged_set() {
 }
 
 /// The `valid_card` of the die-exile rider a damage-spell chain carries, found
-/// down the sub-ability chain; `None` if the chain has no rider.
-fn die_exile_rider_valid_card(oracle: &str) -> Option<TargetFilter> {
-    let mut cursor = Some(parse_effect_chain(oracle, AbilityKind::Spell));
-    while let Some(def) = cursor {
-        if let Effect::AddTargetReplacement { replacement, .. } = &*def.effect {
-            return replacement.valid_card.clone();
+/// down the sub-ability chain of the printed damage ability; `None` if the chain
+/// has no rider. Takes the whole printed Oracle text (keyword lines included) so
+/// no test can pin a trimmed face behind a real card name.
+fn die_exile_rider_valid_card(oracle: &str, name: &str, types: &[&str]) -> Option<TargetFilter> {
+    let parsed = parse_oracle_text(
+        oracle,
+        name,
+        &[],
+        &types.iter().map(|ty| ty.to_string()).collect::<Vec<_>>(),
+        &[],
+    );
+    parsed.abilities.iter().find_map(|head| {
+        let mut cursor = Some(head);
+        while let Some(def) = cursor {
+            if let Effect::AddTargetReplacement { replacement, .. } = &*def.effect {
+                return replacement.valid_card.clone();
+            }
+            cursor = def.sub_ability.as_deref();
         }
-        cursor = def.sub_ability.map(|sub| *sub);
-    }
-    None
+        None
+    })
 }
 
 /// CR 109.2 + CR 110.1 + CR 608.2b + CR 614.1: the rider carries the card-type noun
@@ -109087,29 +109098,46 @@ fn die_exile_rider_valid_card(oracle: &str) -> Option<TargetFilter> {
 #[test]
 fn die_exile_rider_carries_the_subjects_card_type_noun() {
     let creature_gated = creature_gated_die_exile_valid_card();
-    // Verbatim Oracle text (MTGJSON 5.3.0+20261116). The live noun stays on
-    // the replacement, independent of the damage instruction's target filter.
-    for oracle in [
-        "Touch of the Void deals 3 damage to any target. If a creature dealt damage this way would die this turn, exile it instead.",
-        "Pillar of Flame deals 2 damage to any target. If a creature dealt damage this way would die this turn, exile it instead.",
+    // Verbatim Oracle text (MTGJSON 5.3.0+20261116), printed keyword lines
+    // included. The live noun stays on the replacement, independent of the
+    // damage instruction's target filter.
+    for (name, oracle, types) in [
+        (
+            "Touch of the Void",
+            "Devoid (This card has no color.)\nTouch of the Void deals 3 damage to any target. If a creature dealt damage this way would die this turn, exile it instead.",
+            &["Sorcery"][..],
+        ),
+        (
+            "Pillar of Flame",
+            "Pillar of Flame deals 2 damage to any target. If a creature dealt damage this way would die this turn, exile it instead.",
+            &["Sorcery"][..],
+        ),
     ] {
         assert_eq!(
-            die_exile_rider_valid_card(oracle),
+            die_exile_rider_valid_card(oracle, name, types),
             Some(creature_gated.clone()),
-            "{oracle}"
+            "{name}"
         );
     }
     // No type restriction: "a permanent" (CR 110.1) and a declared-target subject,
     // whose type target legality already enforces (CR 608.2b). Each still parses to
     // a rider, so the `SelfRef` below is not a dropped rider.
-    for oracle in [
-        "Spikefield Hazard deals 1 damage to any target. If a permanent dealt damage this way would die this turn, exile it instead.",
-        "Lava Coil deals 4 damage to target creature. If that creature would die this turn, exile it instead.",
+    for (name, oracle, types) in [
+        (
+            "Spikefield Hazard",
+            "Spikefield Hazard deals 1 damage to any target. If a permanent dealt damage this way would die this turn, exile it instead.",
+            &["Instant"][..],
+        ),
+        (
+            "Lava Coil",
+            "Lava Coil deals 4 damage to target creature. If that creature would die this turn, exile it instead.",
+            &["Sorcery"][..],
+        ),
     ] {
         assert_eq!(
-            die_exile_rider_valid_card(oracle),
+            die_exile_rider_valid_card(oracle, name, types),
             Some(TargetFilter::SelfRef),
-            "{oracle}"
+            "{name}"
         );
     }
     // The "~" spelling of the same anaphors. Torch the Tower prints the permanent
@@ -109292,13 +109320,28 @@ fn die_exile_rider_does_not_claim_declared_source_or_regeneration_readers() {
 }
 
 // SHAPE: Serpentine Spike's compound list remains a confirmed `target_wrong`.
+// Input is the complete printed face (the Devoid line included); the compound
+// damage instruction is the ability the oracle pipeline lowers beside it.
 #[test]
 fn die_exile_rider_preserves_serpentine_spike_compound_list() {
-    let def = parse_effect_chain(
-        "Serpentine Spike deals 2 damage to target creature, 3 damage to another target creature, and 4 damage to a third target creature. If a creature dealt damage this way would die this turn, exile it instead.",
-        AbilityKind::Spell,
+    const ORACLE: &str = "Devoid (This card has no color.)\nSerpentine Spike deals 2 damage to target creature, 3 damage to another target creature, and 4 damage to a third target creature. If a creature dealt damage this way would die this turn, exile it instead.";
+    let parsed = parse_oracle_text(
+        ORACLE,
+        "Serpentine Spike",
+        &["devoid".to_string()],
+        &["Sorcery".to_string()],
+        &[],
     );
-    let mut cursor = &def;
+    let mut cursor = parsed
+        .abilities
+        .iter()
+        .find(|ability| matches!(&*ability.effect, Effect::DealDamage { .. }))
+        .unwrap_or_else(|| {
+            panic!(
+                "the printed damage instruction must parse: {:?}",
+                parsed.abilities
+            )
+        });
     for value in [2, 3, 4] {
         assert!(matches!(&*cursor.effect, Effect::DealDamage {
             amount: QuantityExpr::Fixed { value: actual }, target: TargetFilter::Typed(_), ..

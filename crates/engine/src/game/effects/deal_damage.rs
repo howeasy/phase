@@ -2782,15 +2782,19 @@ pub(crate) fn hand_leg_lifelink_to_answered_split(
     new_splits.is_some_and(|splits| hand_leg_lifelink_to_split(splits, ctx, dealt_amount))
 }
 
-/// CR 120.4b + CR 120.4c + CR 614.9: apply one leg of a `DealDamage` instruction. A capped
-/// redirect splits a portion of the leg off (CR 614.9) and that portion still has its own
-/// damage replacement to complete, so no part of the event may be processed into results
-/// before every part has finished replacement. A leg whose replacement split a portion off
-/// therefore joins the batch beside the split: Phase B replaces the split, and Phase C
-/// processes the results (counters, life loss, lifelink) of the already-replaced leg.
+/// CR 120.4b + CR 120.4c + CR 614.9: apply one leg of a `DealDamage` or `DamageAll`
+/// instruction. A capped redirect splits a portion of the leg off (CR 614.9) and that
+/// portion still has its own damage replacement to complete, so no part of the event may
+/// be processed into results before every part has finished replacement. A leg whose
+/// replacement split a portion off therefore joins the batch beside the split: Phase B
+/// replaces the split, and Phase C processes the results (counters, life loss, lifelink)
+/// of the already-replaced leg.
 ///
 /// `distribution_splice` says where a division's remaining portions go when the leg itself
-/// pauses (`None` for the chained target loop). Returns the tail the caller must return;
+/// pauses (`None` for the chained target loop). `stashed_parent_kind` is the instruction kind
+/// a stashed continuation re-emits on the pause-and-resume path (`Some(EffectKind::DamageAll)`
+/// for the batch loop, which owns its own completion event); `None` leaves the stashed chain's
+/// kind to the chain. Returns the tail the caller must return;
 /// `None` when the leg settled and the caller goes on with the next recipient.
 #[allow(clippy::too_many_arguments)]
 fn apply_damage_leg_with_split(
@@ -2801,6 +2805,7 @@ fn apply_damage_leg_with_split(
     amount: u32,
     remaining: &[(TargetRef, u32)],
     distribution_splice: Option<RemainingDamageSplice>,
+    stashed_parent_kind: Option<EffectKind>,
     boundary: ChildStackDepth,
     dealing_from: usize,
     events: &mut Vec<GameEvent>,
@@ -2823,6 +2828,11 @@ fn apply_damage_leg_with_split(
                 remaining.iter().cloned(),
                 &dealt_before_pause,
             ),
+        }
+        // CR 608.2c + CR 616.1e: record the outer kind before any split carrier is parked, so
+        // the drain re-emits the instruction's completion the non-pause tail would have fired.
+        if let Some(kind) = stashed_parent_kind {
+            mark_pending_continuation_parent(state, kind);
         }
     };
     match replace_damage_leg(state, ctx, target, amount, false, events)? {
@@ -4812,6 +4822,7 @@ fn resolve_with_splice(
                 *amount,
                 &remaining,
                 Some(splice),
+                None,
                 boundary,
                 dealing_from,
                 events,
@@ -4832,6 +4843,7 @@ fn resolve_with_splice(
                 target.clone(),
                 num_dmg,
                 &remaining,
+                None,
                 None,
                 boundary,
                 dealing_from,
@@ -5514,8 +5526,11 @@ fn resolve_each_target_power_damage(
 /// CR 120.3e: Non-combat damage from an effect is marked on each matching creature.
 /// CR 120.3a: Damage dealt to a player causes that player to lose that much life.
 /// CR 120.4b: Each per-target damage instance is routed through the replacement
-/// pipeline individually (see `apply_damage_to_target`), but all share the same
-/// `DamageContext` (single source, single set of keywords) and the same effect.
+/// pipeline individually (see `apply_damage_leg_with_split`), but all share the same
+/// `DamageContext` (single source, single set of keywords) and the same effect. A
+/// capped redirect that splits a portion off hands that leg, its remainder and the
+/// remaining recipients to the two-phase batch, so every part of the event finishes
+/// replacement before any part is processed into results (CR 120.4c).
 pub fn resolve_all(
     state: &mut GameState,
     ability: &ResolvedAbility,
@@ -5702,46 +5717,28 @@ fn resolve_all_portions(
     let boundary = state.resolution_stack.capture_child_boundary();
     let dealing_from = damage_delivery_mark();
     for (i, (target, num_dmg)) in recipient_amounts.iter().enumerate() {
-        match apply_damage_to_target(state, &ctx, target.clone(), *num_dmg, false, events)? {
-            // CR 614.9 + CR 608.2c: also parks remaining recipients behind a paused rider
-            // (Dralnu, Lich Lord's sacrifice) and runs the redirect portions a capped
-            // redirect split off this recipient's damage.
-            DamageResult::Applied(_) => {
-                if let Some(tail) = resolve_applied_damage_portion(
-                    state,
-                    ability,
-                    &ctx,
-                    recipient_amounts[i + 1..].iter().cloned(),
-                    boundary,
-                    events,
-                )? {
-                    return Ok(tail);
-                }
-            }
-            DamageResult::NeedsChoice => {
-                // CR 120.3 + CR 616.1e: Remaining batch recipients must resume after
-                // the replacement choice resolves — chain them as DealDamage
-                // continuations keyed to the same damage-source id.
-                let remaining = recipient_amounts[i + 1..].iter().cloned();
-                stash_remaining_damage_chain(
-                    state,
-                    ability,
-                    ctx.source_id,
-                    remaining,
-                    &damage_deliveries_since(dealing_from),
-                );
-                // Tag the stashed chain with the parent `EffectKind::DamageAll` so the
-                // drain re-emits the parent event the non-pause tail fires.
-                mark_pending_continuation_parent(state, EffectKind::DamageAll);
-                // CR 614.9 + 614.5: a portion this delivery split off resumes after the
-                // pending choice.
-                if let Some(tail) =
-                    park_split_redirect_portions_after_continuation(state, ability, boundary)?
-                {
-                    return Ok(tail);
-                }
-                return Ok(DamageTail::Stashed);
-            }
+        // CR 120.4b + CR 120.4c + CR 614.9: one recipient's damage can be split off by a
+        // capped redirect, and every part of the batch's event finishes replacement before
+        // any part is processed into results. The same two-phase handoff the single-target
+        // path uses holds the already-replaced leg (and this recipient's remainder) beside
+        // the split until the split's own replacement choices are answered, instead of
+        // delivering the remainder inline and marking a recipient while a choice is pending.
+        if let Some(tail) = apply_damage_leg_with_split(
+            state,
+            ability,
+            &ctx,
+            target.clone(),
+            *num_dmg,
+            &recipient_amounts[i + 1..],
+            None,
+            // Tag the stashed chain with the parent `EffectKind::DamageAll` so the drain
+            // re-emits the parent event the non-pause tail fires.
+            Some(EffectKind::DamageAll),
+            boundary,
+            dealing_from,
+            events,
+        )? {
+            return Ok(tail);
         }
     }
 
