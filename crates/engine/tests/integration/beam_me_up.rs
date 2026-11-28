@@ -5271,3 +5271,77 @@ fn countered_ordinary_beam_cast_sorcery_exiles_without_a_rod_link() {
         "a counter is not a resolving move, so Rod never links the card"
     );
 }
+
+// ---------------------------------------------------------------------------
+// F6 discovery gate: no beam me up source anywhere on the board means the
+// graveyard route opens for neither an Adventure card's inset face nor a modal
+// DFC's spell back face, while Scotty's grant still opens it for both. The
+// cheap `object_could_have_beam_me_up` gate in front of discovery must never
+// turn a real grant into a missed offer.
+// ---------------------------------------------------------------------------
+
+/// P0's graveyard holds Bonecrusher Giant (a creature whose inset spell face
+/// is Stomp) and Jadzi, Oracle of Arcavios (a creature whose modal back face is
+/// a sorcery), with Grizzly Bears on the battlefield. `with_scotty` adds Scotty,
+/// Miracle Worker and enough red and green mana for Stomp's {1}{R} and
+/// Journey's {2}{G}{G}; without it there is no beam me up source on the board.
+fn beam_discovery_board(with_scotty: bool) -> (GameRunner, ObjectId, ObjectId) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let db = shared_card_db().expect("the integration card database");
+    if with_scotty {
+        sc.add_real_card(P0, SCOTTY, Zone::Battlefield, db);
+        let mut pool = mana(ManaType::Red, 3);
+        pool.extend(mana(ManaType::Green, 5));
+        sc.with_mana_pool(P0, pool);
+    } else {
+        sc.with_mana_pool(P0, mana(ManaType::Green, 8));
+    }
+    sc.add_creature(P0, "Grizzly Bears", 2, 2);
+    let giant = sc.add_real_card(P0, GIANT, Zone::Graveyard, db);
+    let jadzi = sc.add_real_card(P0, "Jadzi, Oracle of Arcavios", Zone::Graveyard, db);
+    let mut runner = sc.build();
+    // CR 712.8a: the modal back face (Journey to the Oracle) is hydrated.
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    runner.state_mut().layers_dirty.mark_full();
+    evaluate_layers(runner.state_mut());
+    (runner, giant, jadzi)
+}
+
+/// F6: with no beam me up contribution on either face, neither graveyard card
+/// is offered — and discovery agrees with the public action list. Adding
+/// Scotty offers both: Stomp through the inset face and Journey through the
+/// modal DFC's back face, so the gate reads a battlefield grant and both
+/// projected faces.
+#[test]
+fn no_beam_source_offers_no_graveyard_face_and_scotty_still_offers_stomp() {
+    let (runner, giant, jadzi) = beam_discovery_board(false);
+    assert!(
+        !offers_cast_of(&runner, giant),
+        "no beam me up source: Bonecrusher Giant's Stomp face is not castable"
+    );
+    assert!(
+        !offers_cast_of(&runner, jadzi),
+        "no beam me up source: Jadzi's Journey face is not castable"
+    );
+    let available = engine::game::casting::spell_objects_available_to_cast(runner.state(), P0);
+    assert!(
+        !available.contains(&giant) && !available.contains(&jadzi),
+        "the graveyard sweep offers neither card: {available:?}"
+    );
+
+    let (runner, giant, jadzi) = beam_discovery_board(true);
+    assert!(
+        offers_cast_of(&runner, giant),
+        "Scotty's grant still offers Stomp from the graveyard"
+    );
+    assert!(
+        offers_cast_of(&runner, jadzi),
+        "Scotty's grant still offers Journey, the modal DFC's back face"
+    );
+    let available = engine::game::casting::spell_objects_available_to_cast(runner.state(), P0);
+    assert!(
+        available.contains(&giant) && available.contains(&jadzi),
+        "the graveyard sweep offers both: {available:?}"
+    );
+}

@@ -2190,6 +2190,76 @@ fn beam_me_up_castable_from_graveyard(state: &GameState, object_id: ObjectId) ->
     })
 }
 
+/// CR 613.1f + CR 113.6b: could ANY face of `object_id` carry a beam me up
+/// contribution while it sits in the graveyard? The cheap gate in front of
+/// [`beam_me_up_offered_from_graveyard`], which otherwise pays a state clone
+/// per projected face (CR 709.3 / CR 712.11c: the split/MDFC other face and
+/// the Adventure/Omen inset spell) plus a whole-board off-zone keyword resolve
+/// (`keywords::beam_me_up_instances`) for every graveyard card — including
+/// boards with no beam me up source at all.
+///
+/// The terms mirror what `keywords::beam_me_up_instances` reads, which is
+/// `effective_off_zone_keyword_contributions`: the object's printed
+/// `base_keywords` and the two Layer-6 grant sources, the shared gather and
+/// the object's own base statics. Face projection only swaps WHICH face's
+/// printed keywords and statics those reads see, so the stored `back_face` is
+/// consulted alongside the live face.
+///
+/// Every term is conservative in the same direction, so a `false` can never
+/// hide a contribution:
+/// - [`crate::game::off_zone_characteristics::shared_effects_can_grant_off_zone_keyword_kind`]
+///   is recipient-blind — a grant aimed at an opponent's graveyard still
+///   answers `true` — and it is the identical pre-filter the off-zone
+///   collector uses, so it cannot miss a live static or transient grant.
+/// - A projected face carrying any printed static answers `true` without
+///   installing and resolving it (the exact per-face query needs that face
+///   swapped in): extra work, never a wrong answer.
+///
+/// The shared sweep is paid per candidate here rather than hoisted out of the
+/// graveyard walk; that walk already pays one full off-zone resolve per
+/// graveyard-cast keyword per card, so this sweep substitutes for a strictly
+/// heavier resolve (or, on a plain card, for two state clones).
+fn object_could_have_beam_me_up(state: &GameState, object_id: ObjectId) -> bool {
+    let Some(obj) = state.objects.get(&object_id) else {
+        return false;
+    };
+    let has_printed = |keywords: &[Keyword]| {
+        keywords
+            .iter()
+            .any(|keyword| keyword.kind() == KeywordKind::BeamMeUp)
+    };
+    if has_printed(&obj.keywords)
+        || has_printed(&obj.base_keywords)
+        || obj
+            .back_face
+            .as_ref()
+            .is_some_and(|back| has_printed(&back.keywords))
+    {
+        return true;
+    }
+    if crate::game::off_zone_characteristics::base_statics_can_grant_off_zone_keyword_kind(
+        state,
+        object_id,
+        KeywordKind::BeamMeUp,
+    ) {
+        return true;
+    }
+    // The projected face's own static could grant it the keyword off-zone
+    // (CR 113.6b); the exact query needs that face installed, so a non-empty
+    // stored static set counts as a possible contribution.
+    if obj
+        .back_face
+        .as_ref()
+        .is_some_and(|back| !back.static_definitions.is_empty())
+    {
+        return true;
+    }
+    crate::game::off_zone_characteristics::shared_effects_can_grant_off_zone_keyword_kind(
+        state,
+        KeywordKind::BeamMeUp,
+    )
+}
+
 /// CR 712.11b + CR 712.11c (pinned numbering, modal DFC) and CR 709.3 (split
 /// card): beam me up casts only instant and sorcery SPELLS, and the caster
 /// chooses the face cast, so the graveyard route is offered when SOME face the
@@ -2203,6 +2273,11 @@ fn beam_me_up_offered_from_graveyard(
     player: PlayerId,
     object_id: ObjectId,
 ) -> bool {
+    // No face can have a beam me up contribution: skip both the face
+    // projection (a state clone) and the off-zone resolves behind it.
+    if !object_could_have_beam_me_up(state, object_id) {
+        return false;
+    }
     some_prospective_spell_face(state, player, object_id, |state| {
         beam_me_up_has_returnable_creature(state, player, object_id)
     }) || beam_me_up_inset_face_offered_from_graveyard(state, player, object_id)
@@ -2219,6 +2294,14 @@ fn beam_me_up_inset_face_offered_from_graveyard(
         return false;
     };
     if obj.zone != Zone::Graveyard || !graveyard_keyword_routes_open(state, obj, player) {
+        return false;
+    }
+    // The clone below only buys a different face's characteristics; when no
+    // face can have a beam me up contribution, that question is already
+    // answered. (`beam_me_up_offered_from_graveyard` has usually paid this
+    // gate already; direct callers, `adventure_face_choice_offered_from_zone`
+    // among them, have not.)
+    if !object_could_have_beam_me_up(state, object_id) {
         return false;
     }
     if current_inset_spell_face(obj).is_some() {
@@ -2276,17 +2359,38 @@ fn beam_me_up_has_returnable_creature(
     player: PlayerId,
     object_id: ObjectId,
 ) -> bool {
-    beam_me_up_castable_from_graveyard(state, object_id)
-        && super::keywords::beam_me_up_cast_options(state, object_id)
-            .into_iter()
-            .any(|option| {
-                casting_costs::can_pay_beam_me_up_additional_cost(
-                    state,
-                    player,
-                    object_id,
-                    option.granted_by,
-                )
-            })
+    // CR 601.3 + CR 118.9: one read of `beam_me_up_cast_options` answers both
+    // terms. Its non-emptiness IS `beam_me_up_castable_from_graveyard`'s cost
+    // term — `beam_me_up_instances` non-empty, since the options are a
+    // deduplicating subset of the instances — so only the graveyard/type gate
+    // remains to be checked separately before asking whether some instance's
+    // return cost is payable. Truth table unchanged: with no options the
+    // iterator is empty and `any` answers `false`, exactly as the old
+    // `castable && any` did.
+    let Some(obj) = state.objects.get(&object_id) else {
+        return false;
+    };
+    if obj.zone != Zone::Graveyard
+        || !obj.card_types.core_types.iter().any(|ct| {
+            matches!(
+                ct,
+                crate::types::card_type::CoreType::Instant
+                    | crate::types::card_type::CoreType::Sorcery
+            )
+        })
+    {
+        return false;
+    }
+    super::keywords::beam_me_up_cast_options(state, object_id)
+        .into_iter()
+        .any(|option| {
+            casting_costs::can_pay_beam_me_up_additional_cost(
+                state,
+                player,
+                object_id,
+                option.granted_by,
+            )
+        })
 }
 
 /// CR 702.146: Check if an object has the Disturb keyword.
