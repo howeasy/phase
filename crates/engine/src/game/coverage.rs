@@ -12072,6 +12072,10 @@ fn extract_effect_quantity_features(
             extract_quantity_features(power, features);
             extract_quantity_features(toughness, features);
         }
+        Effect::ApplyPerpetual {
+            modification: PerpetualModification::SetBasePower { power },
+            ..
+        } => extract_quantity_features(power, features),
         _ => {}
     }
 }

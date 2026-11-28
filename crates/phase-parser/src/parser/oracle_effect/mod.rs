@@ -32208,21 +32208,17 @@ fn has_typed_target_widened(effect: &Effect) -> bool {
         | Effect::Counter { target, .. }
         // CR 701.19a + CR 608.2c: "Regenerate target creature." announces a referent for
         // later text (Gaze of the Gorgon's "it").
-        | Effect::Regenerate { target }
-        // CR 608.2c regression (review round on PR #8494): `Effect::SetLifeTotal`
-        // is also the "a stat becomes equal to/becomes N" setter for a NAMED
-        // TARGET object, not only a player's life total (Baffling Defenses:
-        // "Target creature's base power perpetually becomes 0"; Teyo, Aegis
-        // Adept: "Up to one target creature's base power perpetually becomes
-        // equal to its toughness. It perpetually gains ...") -- its `target`
-        // field carries the SAME chosen-referent shape as every sibling arm
-        // above. Without this arm, Teyo's chained "It perpetually gains ..."
-        // lost its same-chain typed referent under the new bare-"it"
-        // fail-closed gate (`parse_perpetual_self_subject`), regressing a
-        // previously-correct card from `Effect::ApplyPerpetual` to
-        // `Effect::Unimplemented` -- discovered via a fresh coverage-parse-diff
-        // run against this PR's own fix, not assumed.
-        | Effect::SetLifeTotal { target, .. } => target,
+        | Effect::Regenerate { target } => target,
+        // CR 608.2c: player-scoped SetLifeTotal faces still publish a typed PLAYER
+        // referent; the creature-typed misroute faces are now ApplyPerpetual.
+        Effect::SetLifeTotal { target, .. } if target.denotes_player_target() => target,
+        // CR 608.2c + CR 208.4a: the perpetual single-axis base-power head publishes
+        // the chosen creature for a sibling "It perpetually gains …". Scoped to the
+        // claimed modification; every other ApplyPerpetual keeps HEAD behavior.
+        Effect::ApplyPerpetual {
+            target,
+            modification: PerpetualModification::SetBasePower { power: _ },
+        } => target,
         // CR 115.1 + CR 608.2c: a shared "each <source> deals damage … to target
         // creature" recipient is a chosen typed referent (mirrors `has_typed_target`).
         Effect::EachSourceDealsDamage {

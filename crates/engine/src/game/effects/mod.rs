@@ -12966,6 +12966,9 @@ fn perpetual_modification_reads_filter_population(
                 PerpetualGrantModification::GrantAbility { definition: _ } => false,
             })
         }
+        PerpetualModification::SetBasePower { power } => {
+            quantity_expr_counts_population_matching(power, leaf)
+        }
         PerpetualModification::SetBasePowerToughness { .. }
         | PerpetualModification::ModifyCost { .. } => false,
     }

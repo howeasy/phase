@@ -21,8 +21,8 @@ use crate::types::ability::{
     AbilityDefinition, AbilityKind, ChooseOneOfKind, ChosenSubtypeKind, ColorChangeMode,
     ContinuousEffectOnset, ContinuousModification, ControllerRef, CopyRecipient, Duration,
     EachDamageRecipient, Effect, EffectScope, FilterProp, MultiTargetSpec, ObjectScope,
-    PlayerFilter, PlayerRelation, PlayerScope, PtValue, QuantityExpr, StaticCondition,
-    StaticDefinition, TargetFilter, ThisWayCause, TypeFilter, TypedFilter,
+    PerpetualModification, PlayerFilter, PlayerRelation, PlayerScope, PtValue, QuantityExpr,
+    StaticCondition, StaticDefinition, TargetFilter, ThisWayCause, TypeFilter, TypedFilter,
 };
 use crate::types::game_state_kinds::DayNight;
 use crate::types::identifiers::TrackedSetId;
@@ -1324,6 +1324,33 @@ fn parse_base_pt_set_value(remainder: &str) -> Option<(BasePtSetValue, &str)> {
     Some((BasePtSetValue::Dynamic(expr), ""))
 }
 
+/// CR 208.4a: the bare-number value of a single-axis perpetual set
+/// ("base power perpetually becomes 0"). Returns the UNCONSUMED remainder so
+/// the caller can fail a rider closed ("… becomes 1 and it gains flying").
+fn parse_single_base_stat_value(remainder: &str) -> Option<(i32, &str)> {
+    let (value, rest) = parse_number(remainder)?;
+    Some((value as i32, rest))
+}
+
+/// No CR entry for "perpetually". CR 608.2c: the possessive pronoun in the
+/// value names this clause's subject, not the ability source. Bind it through
+/// the SHARED owner-bound CDA arm; no local pronoun matcher.
+fn parse_perpetual_equal_to_value(
+    remainder: &str,
+    owner: ObjectScope,
+) -> Option<(QuantityExpr, &str)> {
+    let lower = remainder.to_lowercase();
+    let (_, after_copula) = nom_on_lower(remainder, &lower, |i| {
+        let (i, _) = opt(tag::<_, _, OracleError<'_>>("each ")).parse(i)?;
+        value((), tag::<_, _, OracleError<'_>>("equal to ")).parse(i)
+    })?;
+    let tail = after_copula.trim().trim_end_matches('.').trim();
+    let mut value_ctx = ParseContext::default();
+    value_ctx.characteristic_pronoun_owner = Some(owner);
+    let expr = oracle_quantity::parse_cda_quantity_with_context(tail, &mut value_ctx)?;
+    Some((expr, ""))
+}
+
 /// CR 208.4a + CR 613.4b: Parse the copula that separates a base-P/T subject from
 /// its value. The intransitive "become[s] " form and the transitive
 /// "change … to " form (Riptide Mangler, Shape Stealer, Halfdane) share one
@@ -1335,6 +1362,21 @@ fn parse_base_pt_copula(input: &str, is_change: bool) -> OracleResult<'_, ()> {
     } else {
         value((), (tag(" become"), opt(tag("s")), tag(" "))).parse(input)
     }
+}
+
+/// No CR entry for "perpetually". CR 208.4a: the base-stat set. Detects the
+/// digital-only "perpetually" adverb between the subject and the "become[s]"
+/// copula and reports whether it was present, so the caller can route the
+/// clause through the perpetual payload. The transitive "change … to" frame
+/// has no printed perpetual form, so it never reports the adverb.
+fn parse_base_pt_set_copula(input: &str, is_change: bool) -> OracleResult<'_, bool> {
+    if is_change {
+        return parse_base_pt_copula(input, true).map(|(rest, ())| (rest, false));
+    }
+    let (rest, perpetual) =
+        opt(value((), tag::<_, _, OracleError<'_>>(" perpetually"))).parse(input)?;
+    let (rest, ()) = parse_base_pt_copula(rest, false)?;
+    Ok((rest, perpetual.is_some()))
 }
 
 /// CR 208.4a + CR 613.4b: value side of the transitive "change <subject>'s base
@@ -1448,6 +1490,29 @@ fn parse_split_base_pt_dynamic_values(
     let power = parse_base_pt_axis_quantity(power_tail)?;
     let toughness = parse_base_pt_axis_quantity(tough_tail)?;
     Some((power, toughness, ""))
+}
+
+/// No CR entry for "perpetually" (Alchemy). Recognized perpetual base-stat
+/// grammar this payload cannot express fails closed to the single gap
+/// authority, never to a life-total misroute. CR 208.4a is the base-stat set it
+/// would otherwise have applied.
+fn perpetual_base_stat_gap(application: SubjectApplication, body: &str) -> ClauseAst {
+    ClauseAst::SubjectPredicate {
+        subject: Box::new(SubjectPhraseAst {
+            affected: Some(application.affected),
+            target: application.target,
+            multi_target: application.multi_target,
+            inherits_parent: application.inherits_parent,
+            is_optional: application.is_optional,
+            player_anaphor: application.player_anaphor,
+        }),
+        predicate: Box::new(PredicateAst::Continuous {
+            effect: Effect::unimplemented("perpetual_base_stat", body.trim()),
+            duration: None,
+            sub_ability: None,
+            onset: ContinuousEffectOnset::WhenFollowed,
+        }),
+    }
 }
 
 /// CR 613.4b + CR 613.1f: "[subject]'s base power [and toughness] become[s]
@@ -1571,9 +1636,9 @@ fn try_parse_subject_base_pt_set_clause_ast(
     } else {
         None
     };
-    let (subject, axes, remainder, target_application) =
+    let (subject, axes, remainder, target_application, perpetual) =
         if let Some((axes, remainder, application)) = targeted_inverted {
-            ("", axes, remainder, Some(application))
+            ("", axes, remainder, Some(application), false)
         } else if let Some((rest_lower, (axes, _, subject_lower, _, _, _))) = inverted {
             // `subject_lower` is a sub-slice of `parse_lower`; its byte offset is
             // the pointer delta. Recover original case at the same span.
@@ -1582,7 +1647,7 @@ fn try_parse_subject_base_pt_set_clause_ast(
                 .get(subject_start..subject_start + subject_lower.len())?
                 .trim();
             let remainder = &parse_body[parse_body.len() - rest_lower.len()..];
-            (subject, axes, remainder, None)
+            (subject, axes, remainder, None, false)
         } else {
             // Possessive: "<subject>'s base power [and toughness]" followed by the
             // copula (" to " for the transitive "change" frame, else "become[s] ").
@@ -1620,15 +1685,103 @@ fn try_parse_subject_base_pt_set_clause_ast(
             ))
             .parse(parse_lower)
             .ok()?;
-            let (rest_lower, ()) = parse_base_pt_copula(rest_lower, is_change).ok()?;
+            let (rest_lower, perpetual) = parse_base_pt_set_copula(rest_lower, is_change).ok()?;
             let subject = if subject_lower == "it" {
                 "it"
             } else {
                 parse_body[..subject_lower.len()].trim()
             };
             let remainder = &parse_body[parse_body.len() - rest_lower.len()..];
-            (subject, axes, remainder, None)
+            (subject, axes, remainder, None, perpetual)
         };
+
+    // --- Perpetual path: resolve `application` EARLY, here only (F1) ---------
+    // The plain path keeps its original order below (value → keywords →
+    // application) because `parse_subject_application_for` takes `&mut
+    // ParseContext` and the "owner of" branch commits a trial context; hoisting
+    // it would mutate `ctx` on plain clauses that today return `None` through
+    // the value `?` before touching context.
+    if perpetual {
+        let application = target_application.or_else(|| {
+            parse_subject_application_for(subject, ctx, AnaphorConsumer::AffectedObject)
+        })?;
+
+        // Single power axis only.
+        if !(axes.set_power && !axes.set_toughness) {
+            return Some(perpetual_base_stat_gap(application, body));
+        }
+
+        // The one owner statement (F4): `target` is Some iff the subject declares
+        // a target; a context-ref/self subject names the source; an inferred
+        // parent/trigger referent stays deferred.
+        let pronoun_owner = if application.target.is_some() {
+            ObjectScope::Target
+        } else if matches!(
+            application.affected,
+            TargetFilter::ParentTarget | TargetFilter::TriggeringSource
+        ) {
+            ObjectScope::Anaphoric
+        } else {
+            ObjectScope::Source
+        };
+
+        let (value, after_pt) = match parse_single_base_stat_value(remainder) {
+            Some((value, rest)) => (
+                BasePtSetValue::Fixed {
+                    power: value,
+                    toughness: value,
+                },
+                rest,
+            ),
+            None => match parse_perpetual_equal_to_value(remainder, pronoun_owner) {
+                Some((expr, rest)) => (BasePtSetValue::Dynamic(expr), rest),
+                None => return Some(perpetual_base_stat_gap(application, body)),
+            },
+        };
+
+        // Any rider on a bare fixed value is unexpressible (F1 of plan-review-2).
+        if !after_pt.trim().trim_end_matches('.').trim().is_empty() {
+            return Some(perpetual_base_stat_gap(application, body));
+        }
+
+        let power = match value {
+            BasePtSetValue::Fixed {
+                power,
+                toughness: _,
+            } => QuantityExpr::Fixed { value: power },
+            BasePtSetValue::Dynamic(expr) => expr,
+            BasePtSetValue::SplitDynamic {
+                power: _,
+                toughness: _,
+            } => return Some(perpetual_base_stat_gap(application, body)),
+        };
+        let target = application
+            .target
+            .clone()
+            .unwrap_or_else(|| application.affected.clone());
+        return Some(ClauseAst::SubjectPredicate {
+            subject: Box::new(SubjectPhraseAst {
+                affected: Some(application.affected),
+                target: application.target,
+                multi_target: application.multi_target,
+                inherits_parent: application.inherits_parent,
+                is_optional: application.is_optional,
+                player_anaphor: application.player_anaphor,
+            }),
+            predicate: Box::new(PredicateAst::Continuous {
+                effect: Effect::ApplyPerpetual {
+                    target,
+                    modification: PerpetualModification::SetBasePower { power },
+                },
+                duration: None,
+                sub_ability: None,
+                // No CR entry for "perpetually"; 611.2e is not this clause. The
+                // onset mirrors `perpetual_base_pt_verb` (`oracle_effect/mod.rs`),
+                // which stamps "becomes …" as WhenFollowed.
+                onset: ContinuousEffectOnset::WhenFollowed,
+            }),
+        });
+    }
 
     // Parse the value side. The transitive "change … to" frame carries a bare
     // value (fixed, paired referent, or single-axis quantity); the copula form
@@ -1763,7 +1916,7 @@ pub(super) fn is_bare_pronoun_base_pt_possessive_clause(text: &str) -> bool {
     // Either copula surface form (intransitive "become[s]" or transitive " to ")
     // counts — the gate only needs to recognize the subject/axes shape, not
     // which verb frame introduced it.
-    parse_base_pt_copula(rest, false).is_ok() || parse_base_pt_copula(rest, true).is_ok()
+    parse_base_pt_set_copula(rest, false).is_ok() || parse_base_pt_copula(rest, true).is_ok()
 }
 
 /// Strip a leading duration phrase ("Until end of turn, " / "This turn, ") off a
@@ -14499,6 +14652,353 @@ mod tests {
             panic!("expected GenericEffect");
         };
         (static_abilities[0].modifications.clone(), duration)
+    }
+
+    /// Digital-only Alchemy (no CR entry for "perpetually"; CR 208.4a is the
+    /// base-stat set, CR 613.4b the layer that consumes it): Baffling Defenses
+    /// lowers to `ApplyPerpetual/SetBasePower(Fixed 0)` on the declared creature
+    /// target, setting only base power.
+    #[test]
+    fn perpetual_base_power_baffling_fixed_zero() {
+        let mut ctx = ParseContext::default();
+        let ast = try_parse_subject_base_pt_set_clause_ast(
+            "Target creature's base power perpetually becomes 0.",
+            &mut ctx,
+        )
+        .unwrap_or_else(|| panic!("clause did not parse"));
+        let ClauseAst::SubjectPredicate { subject, predicate } = ast else {
+            panic!("expected SubjectPredicate");
+        };
+        assert!(
+            matches!(
+                subject.target.as_ref(),
+                Some(TargetFilter::Typed(tf)) if tf.type_filters.contains(&TypeFilter::Creature)
+            ),
+            "target must be the declared creature, got {:?}",
+            subject.target
+        );
+        assert_eq!(subject.multi_target, None);
+        let PredicateAst::Continuous { effect, onset, .. } = *predicate else {
+            panic!("expected Continuous predicate");
+        };
+        assert_eq!(onset, ContinuousEffectOnset::WhenFollowed);
+        let Effect::ApplyPerpetual {
+            target,
+            modification,
+        } = effect
+        else {
+            panic!("expected ApplyPerpetual, got {effect:?}");
+        };
+        assert!(matches!(target, TargetFilter::Typed(_)));
+        assert_eq!(
+            modification,
+            PerpetualModification::SetBasePower {
+                power: QuantityExpr::Fixed { value: 0 }
+            }
+        );
+    }
+
+    /// No CR entry for "perpetually". CR 608.2c: the possessive pronoun in a
+    /// perpetual value names the clause SUBJECT (the chosen target), not the
+    /// ability source. Teyo's `its toughness` must read the target's toughness —
+    /// the default CDA grammar alone would bind `Source` (reverse-fail pin).
+    #[test]
+    fn perpetual_base_power_teyo_binds_its_to_target() {
+        let mut ctx = ParseContext::default();
+        let ast = try_parse_subject_base_pt_set_clause_ast(
+            "Up to one target creature's base power perpetually becomes equal to its toughness.",
+            &mut ctx,
+        )
+        .unwrap_or_else(|| panic!("clause did not parse"));
+        let ClauseAst::SubjectPredicate { subject, predicate } = ast else {
+            panic!("expected SubjectPredicate");
+        };
+        assert!(
+            matches!(
+                subject.target.as_ref(),
+                Some(TargetFilter::Typed(tf)) if tf.type_filters.contains(&TypeFilter::Creature)
+            ),
+            "target must be the declared creature, got {:?}",
+            subject.target
+        );
+        assert_eq!(
+            subject.multi_target,
+            Some(MultiTargetSpec::up_to(QuantityExpr::Fixed { value: 1 }))
+        );
+        let PredicateAst::Continuous { effect, onset, .. } = *predicate else {
+            panic!("expected Continuous predicate");
+        };
+        assert_eq!(onset, ContinuousEffectOnset::WhenFollowed);
+        let Effect::ApplyPerpetual { modification, .. } = effect else {
+            panic!("expected ApplyPerpetual, got {effect:?}");
+        };
+        assert_eq!(
+            modification,
+            PerpetualModification::SetBasePower {
+                power: QuantityExpr::Ref {
+                    qty: crate::types::ability::QuantityRef::Toughness {
+                        scope: ObjectScope::Target
+                    }
+                }
+            }
+        );
+    }
+
+    /// No CR entry for "perpetually". Forgefire's explicit "this creature's
+    /// power" does not match the owner-bound pronoun arm and keeps the shared
+    /// grammar's `Source`; the bare-"it" subject is the parent target.
+    #[test]
+    fn perpetual_base_power_forgefire_source_quantity() {
+        let mut ctx = ParseContext {
+            parent_target_available: true,
+            ..Default::default()
+        };
+        let ast = try_parse_subject_base_pt_set_clause_ast(
+            "Its base power perpetually becomes equal to this creature's power.",
+            &mut ctx,
+        )
+        .unwrap_or_else(|| panic!("clause did not parse"));
+        let ClauseAst::SubjectPredicate { subject, predicate } = ast else {
+            panic!("expected SubjectPredicate");
+        };
+        assert_eq!(subject.affected, Some(TargetFilter::ParentTarget));
+        let PredicateAst::Continuous { effect, .. } = *predicate else {
+            panic!("expected Continuous predicate");
+        };
+        let Effect::ApplyPerpetual {
+            target,
+            modification,
+        } = effect
+        else {
+            panic!("expected ApplyPerpetual, got {effect:?}");
+        };
+        assert_eq!(target, TargetFilter::ParentTarget);
+        assert_eq!(
+            modification,
+            PerpetualModification::SetBasePower {
+                power: QuantityExpr::Ref {
+                    qty: crate::types::ability::QuantityRef::Power {
+                        scope: ObjectScope::Source
+                    }
+                }
+            }
+        );
+    }
+
+    /// No CR entry for "perpetually". Recognized perpetual base-stat grammar the
+    /// single-axis payload cannot express fails closed to the single gap
+    /// authority instead of misrouting to a life total or dropping a rider.
+    #[test]
+    fn perpetual_base_power_gap_lowering() {
+        fn gap(text: &str) -> ClauseAst {
+            let mut ctx = ParseContext::default();
+            try_parse_subject_base_pt_set_clause_ast(text, &mut ctx).unwrap_or_else(|| {
+                panic!("recognized perpetual grammar must lower to the gap: {text:?}")
+            })
+        }
+
+        // (a) Toughness-only axis is not the claimed power axis.
+        let ClauseAst::SubjectPredicate { subject, predicate } =
+            gap("Target creature's base toughness perpetually becomes 1.")
+        else {
+            panic!("expected SubjectPredicate");
+        };
+        assert!(
+            matches!(subject.target.as_ref(), Some(TargetFilter::Typed(_))),
+            "target must still be parsed on the gap path, got {:?}",
+            subject.target
+        );
+        let PredicateAst::Continuous { effect, .. } = *predicate else {
+            panic!("expected Continuous predicate");
+        };
+        assert!(
+            matches!(&effect, Effect::Unimplemented { name, .. } if name == "perpetual_base_stat"),
+            "expected the perpetual_base_stat gap, got {effect:?}"
+        );
+
+        // (b) A rider on a bare fixed value is unexpressible.
+        let ClauseAst::SubjectPredicate { predicate, .. } =
+            gap("Target creature's base power perpetually becomes 1 and it gains flying.")
+        else {
+            panic!("expected SubjectPredicate");
+        };
+        let PredicateAst::Continuous { effect, .. } = *predicate else {
+            panic!("expected Continuous predicate");
+        };
+        assert!(
+            matches!(&effect, Effect::Unimplemented { name, .. } if name == "perpetual_base_stat"),
+            "expected the perpetual_base_stat gap, got {effect:?}"
+        );
+    }
+
+    /// Negative controls and the F1 order pin: the plain path must parse its
+    /// value before touching `ctx`, the pair-form perpetual grammar belongs to
+    /// its own parser, and the bare-pronoun gate recognizes the perpetual
+    /// copula.
+    #[test]
+    fn perpetual_base_power_negative_controls() {
+        // The bare-integer value arm is adverb-gated: the known life-total
+        // misroute on a plain (non-perpetual) clause is left untouched.
+        let mut ctx = ParseContext::default();
+        assert!(
+            try_parse_subject_base_pt_set_clause_ast(
+                "Target creature's base power becomes 0",
+                &mut ctx,
+            )
+            .is_none(),
+            "the plain bare-integer form must stay on its pre-existing path"
+        );
+
+        // F1 order pin: the plain path fails the value parse BEFORE resolving
+        // `application`, so a subject reaching the "owner of " branch (which
+        // commits a trial context) leaves `ctx` unchanged.
+        let mut ctx = ParseContext::default();
+        let snapshot = ctx.clone();
+        assert!(
+            try_parse_subject_base_pt_set_clause_ast(
+                "The owner of target creature's base power becomes 0",
+                &mut ctx,
+            )
+            .is_none(),
+            "non-base-P/T change clause must not match"
+        );
+        assert_eq!(
+            ctx, snapshot,
+            "plain path must not mutate ParseContext when the value parse fails"
+        );
+
+        // Pair-form perpetual P/T is owned by `try_parse_perpetual_base_pt`.
+        let mut ctx = ParseContext::default();
+        assert!(
+            try_parse_subject_base_pt_set_clause_ast(
+                "~ perpetually has base power and toughness 4/1.",
+                &mut ctx,
+            )
+            .is_none(),
+            "pair-form perpetual P/T must not enter the single-axis parser"
+        );
+
+        assert!(is_bare_pronoun_base_pt_possessive_clause(
+            "Its base power perpetually becomes equal to its toughness"
+        ));
+    }
+
+    /// No CR entry for "perpetually". Whole printed clauses lower through the
+    /// chain with zero `Unimplemented`: Baffling Defenses (fixed zero), Teyo's
+    /// `[+1]` (target-scoped value + sibling grant), and Forgefire's rider
+    /// (parent-target binding, source-scoped power).
+    #[test]
+    fn perpetual_printed_clauses_parse_without_gap() {
+        const BAFFLING: &str = "Target creature's base power perpetually becomes 0.";
+        const TEYO_PLUS_ONE: &str = "Up to one target creature's base power perpetually becomes equal to its toughness. It perpetually gains \"This creature can attack as though it didn't have defender.\"";
+        const FORGEFIRE_EFFECT: &str = "Return target creature card with power less than this creature's power from your graveyard to the battlefield. Its base power perpetually becomes equal to this creature's power.";
+
+        fn collect<'a>(def: &'a AbilityDefinition, out: &mut Vec<&'a Effect>) {
+            out.push(&def.effect);
+            if let Some(sub) = &def.sub_ability {
+                collect(sub, out);
+            }
+            if let Some(els) = &def.else_ability {
+                collect(els, out);
+            }
+        }
+        fn assert_no_gap(label: &str, def: &AbilityDefinition) {
+            let mut effects = Vec::new();
+            collect(def, &mut effects);
+            assert!(
+                !effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::Unimplemented { .. })),
+                "{label}: printed clause must not gap, got {effects:#?}"
+            );
+        }
+
+        let baffling =
+            crate::parser::oracle_effect::parse_effect_chain(BAFFLING, AbilityKind::Spell);
+        assert_no_gap("Baffling Defenses", &baffling);
+        let Effect::ApplyPerpetual {
+            target,
+            modification,
+        } = &*baffling.effect
+        else {
+            panic!(
+                "Baffling Defenses: expected ApplyPerpetual, got {:?}",
+                baffling.effect
+            );
+        };
+        assert!(matches!(
+            target,
+            TargetFilter::Typed(tf) if tf.type_filters.contains(&TypeFilter::Creature)
+        ));
+        assert_eq!(
+            *modification,
+            PerpetualModification::SetBasePower {
+                power: QuantityExpr::Fixed { value: 0 }
+            }
+        );
+
+        let teyo =
+            crate::parser::oracle_effect::parse_effect_chain(TEYO_PLUS_ONE, AbilityKind::Spell);
+        assert_no_gap("Teyo, Aegis Adept", &teyo);
+        assert_eq!(
+            teyo.multi_target,
+            Some(MultiTargetSpec::up_to(QuantityExpr::Fixed { value: 1 }))
+        );
+        let Effect::ApplyPerpetual {
+            target,
+            modification,
+        } = &*teyo.effect
+        else {
+            panic!("Teyo: expected ApplyPerpetual head, got {:?}", teyo.effect);
+        };
+        assert!(matches!(
+            target,
+            TargetFilter::Typed(tf) if tf.type_filters.contains(&TypeFilter::Creature)
+        ));
+        assert_eq!(
+            *modification,
+            PerpetualModification::SetBasePower {
+                power: QuantityExpr::Ref {
+                    qty: crate::types::ability::QuantityRef::Toughness {
+                        scope: ObjectScope::Target
+                    }
+                }
+            }
+        );
+
+        let forgefire =
+            crate::parser::oracle_effect::parse_effect_chain(FORGEFIRE_EFFECT, AbilityKind::Spell);
+        assert_no_gap("Forgefire Automaton", &forgefire);
+        assert!(
+            matches!(&*forgefire.effect, Effect::ChangeZone { .. }),
+            "Forgefire: expected ChangeZone head, got {:?}",
+            forgefire.effect
+        );
+        let sub = forgefire
+            .sub_ability
+            .as_ref()
+            .expect("Forgefire: expected the rider sibling");
+        let Effect::ApplyPerpetual {
+            target,
+            modification,
+        } = &*sub.effect
+        else {
+            panic!(
+                "Forgefire: expected the rider ApplyPerpetual, got {:?}",
+                sub.effect
+            );
+        };
+        assert_eq!(*target, TargetFilter::ParentTarget);
+        assert_eq!(
+            *modification,
+            PerpetualModification::SetBasePower {
+                power: QuantityExpr::Ref {
+                    qty: crate::types::ability::QuantityRef::Power {
+                        scope: ObjectScope::Source
+                    }
+                }
+            }
+        );
     }
 
     #[test]

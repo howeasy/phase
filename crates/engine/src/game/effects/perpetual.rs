@@ -107,6 +107,19 @@ fn perpetual_target_object_ids(
         if let Some(ids) = bound_parent_object(state, ability) {
             return ids;
         }
+        // CR 115.6 + CR 608.2c: a declared chooseable slot that was declined
+        // leaves "It" naming the empty set, not the source. Gate the legacy
+        // source fallback on the shared chain authority: an empty referent set
+        // from a root that declared a chooseable (`multi_target` /
+        // `optional_targeting`) slot means nothing was chosen.
+        if ability.targets.is_empty() {
+            if let Some(referents) = crate::game::targeting::parent_chain_referents(state, ability)
+            {
+                if referents.is_empty() {
+                    return Vec::new();
+                }
+            }
+        }
     }
 
     // Digital-only Alchemy (no CR entry for "perpetually"): the typed
@@ -206,6 +219,12 @@ fn perpetual_target_object_ids(
     }
 
     if ids.is_empty() {
+        // CR 609.3 + CR 608.2b + CR 115.6: a descriptive (declared-target) filter
+        // that resolved no object affects nothing. Context refs keep the
+        // historical fallback; the untargeted `Any` self form keeps it by name.
+        if !target.is_context_ref() && !matches!(target, TargetFilter::Any) {
+            return ids;
+        }
         ids.push(ability.source_id);
     }
     ids
@@ -247,6 +266,13 @@ pub fn resolve(
                 value: resolve_quantity_with_targets(state, toughness, ability),
             },
             keywords: keywords.clone(),
+        },
+        // No CR entry for "perpetually"; CR 613.4b is the layer-7b base-stat
+        // set the frozen value feeds.
+        PerpetualModification::SetBasePower { power } => PerpetualModification::SetBasePower {
+            power: QuantityExpr::Fixed {
+                value: resolve_quantity_with_targets(state, power, ability),
+            },
         },
         other => other.clone(),
     };
@@ -416,6 +442,143 @@ mod tests {
         assert_eq!(obj.base_toughness, Some(4));
         assert_eq!(obj.power, Some(4));
         assert_eq!(obj.toughness, Some(4));
+    }
+
+    /// No CR entry for "perpetually"; CR 613.4b is the layer-7b base-stat set
+    /// and CR 208.1 the power characteristic. The live `equal to its toughness`
+    /// expression freezes at application time and installs only base power.
+    #[test]
+    fn perpetual_set_base_power_freezes_and_leaves_toughness() {
+        let mut state = GameState::new_two_player(7);
+        let id = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(0),
+            "Wall of Stone".to_string(),
+            Zone::Battlefield,
+        );
+        {
+            let obj = state.objects.get_mut(&id).unwrap();
+            obj.base_power = Some(0);
+            obj.base_toughness = Some(8);
+        }
+        crate::game::layers::mark_layers_full(&mut state);
+        crate::game::layers::flush_layers(&mut state);
+
+        let ability = ResolvedAbility::new(
+            Effect::ApplyPerpetual {
+                target: TargetFilter::Any,
+                modification: PerpetualModification::SetBasePower {
+                    power: QuantityExpr::Ref {
+                        qty: crate::types::ability::QuantityRef::Toughness {
+                            scope: crate::types::ability::ObjectScope::Target,
+                        },
+                    },
+                },
+            },
+            vec![TargetRef::Object(id)],
+            id,
+            PlayerId(0),
+        );
+        let mut events = Vec::new();
+        super::resolve(&mut state, &ability, &mut events).unwrap();
+
+        let frozen = PerpetualModification::SetBasePower {
+            power: QuantityExpr::Fixed { value: 8 },
+        };
+        let obj = state.objects.get(&id).unwrap();
+        assert_eq!(obj.base_power, Some(8));
+        assert_eq!(obj.base_toughness, Some(8));
+        assert!(
+            obj.perpetual_mods.contains(&frozen),
+            "the recorded mod must carry the frozen value, got {:?}",
+            obj.perpetual_mods
+        );
+
+        // A later toughness edit does not disturb the frozen base power.
+        state.objects.get_mut(&id).unwrap().base_toughness = Some(10);
+        crate::game::layers::mark_layers_full(&mut state);
+        crate::game::layers::flush_layers(&mut state);
+        assert_eq!(state.objects.get(&id).unwrap().base_power, Some(8));
+    }
+
+    /// CR 609.3 + CR 608.2b + CR 115.6: a descriptive (declared-target) filter
+    /// that resolved no object affects nothing — it must not fall back to the
+    /// ability source.
+    #[test]
+    fn perpetual_typed_target_with_no_referent_affects_nothing() {
+        let mut state = GameState::new_two_player(7);
+        let source = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(0),
+            "Teyo, Aegis Adept".to_string(),
+            Zone::Battlefield,
+        );
+        state.objects.get_mut(&source).unwrap().base_power = Some(4);
+
+        let ability = ResolvedAbility::new(
+            Effect::ApplyPerpetual {
+                target: TargetFilter::Typed(crate::types::ability::TypedFilter {
+                    type_filters: vec![crate::types::ability::TypeFilter::Creature],
+                    ..Default::default()
+                }),
+                modification: PerpetualModification::SetBasePower {
+                    power: QuantityExpr::Fixed { value: 0 },
+                },
+            },
+            Vec::new(),
+            source,
+            PlayerId(0),
+        );
+        let mut events = Vec::new();
+        super::resolve(&mut state, &ability, &mut events).unwrap();
+
+        let obj = state.objects.get(&source).unwrap();
+        assert!(
+            obj.perpetual_mods.is_empty(),
+            "a declared target with no referent must not fall back to the source, got {:?}",
+            obj.perpetual_mods
+        );
+        assert_eq!(obj.base_power, Some(4));
+    }
+
+    /// CR 609.3: context-ref filters keep the historical source fallback; the
+    /// untargeted self form (`Any`) does too.
+    #[test]
+    fn perpetual_context_ref_fallback_still_binds_source() {
+        use crate::types::keywords::Keyword;
+
+        let mut state = GameState::new_two_player(7);
+        let source = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(0),
+            "Mutable Pupa".to_string(),
+            Zone::Battlefield,
+        );
+        let ability = ResolvedAbility::new(
+            Effect::ApplyPerpetual {
+                target: TargetFilter::TriggeringSource,
+                modification: PerpetualModification::GrantKeywords {
+                    keywords: vec![Keyword::Flying],
+                },
+            },
+            Vec::new(),
+            source,
+            PlayerId(0),
+        );
+        let mut events = Vec::new();
+        super::resolve(&mut state, &ability, &mut events).unwrap();
+
+        assert!(
+            state
+                .objects
+                .get(&source)
+                .unwrap()
+                .has_keyword(&Keyword::Flying),
+            "a context-ref rider with no referent keeps the source fallback"
+        );
     }
 
     #[test]

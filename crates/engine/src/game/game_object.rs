@@ -2624,6 +2624,17 @@ impl GameObject {
                 self.layer_base_power = Some(*power);
                 self.layer_base_toughness = Some(*toughness);
             }
+            PerpetualModification::SetBasePower { power } => {
+                let QuantityExpr::Fixed { value } = power else {
+                    debug_assert!(
+                        false,
+                        "live base-power expr must be frozen by effects/perpetual.rs"
+                    );
+                    return;
+                };
+                self.base_power = Some(*value);
+                self.layer_base_power = Some(*value); // base_toughness / layer_base_toughness untouched
+            }
             PerpetualModification::ModifyPowerToughness {
                 power,
                 toughness,
