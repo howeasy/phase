@@ -8769,8 +8769,10 @@ pub const VOTE_BODY_BATCH_ENTRY_GAP: &str = "Effect:vote_body_batch_entry";
 /// processed once for all of them (CR 608.2f). Delivery still hands a later player's replacement
 /// choice (CR 616.1) a chance to pause after earlier discards have landed, so the vote is
 /// unsupported. This is a coverage gap and an unsupported-card entry in the deck coverage report;
-/// it does not reject an otherwise legal main deck. It is not a runtime fence: the runtime defect
-/// belongs to ticket 361, which fixes the delivery; the row and this gap go away with it.
+/// it does not reject an otherwise legal main deck. It is not a runtime fence: removing the row
+/// and this gap needs both the post-tally discard prompt preserved (the vote's tally path
+/// overwrites Bite's first discard prompt unconditionally, also on base) and simultaneous delivery
+/// of the per-seat discards (ticket 361).
 pub const VOTE_BODY_SCOPED_DISCARD_GAP: &str = "Effect:vote_body_scoped_discard";
 
 /// Walks `def` and its chained fallbacks, true if any player-scoped link matches `predicate`.

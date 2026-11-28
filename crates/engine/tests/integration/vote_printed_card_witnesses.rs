@@ -833,7 +833,8 @@ fn tyrants_choice_vote_finished_trigger_waits_for_the_sacrifice_to_settle() {
 }
 
 /// Torture wins 2 to 1 (P0 torture, P1 torture, P2 death): each of the two opponents loses 4, the
-/// caster loses nothing, and nobody sacrifices anything.
+/// caster loses nothing, and nobody sacrifices anything. This is the torture case of the
+/// tally-prompt guard: a torture win leaves no sacrifice prompt pending.
 #[test]
 fn tyrants_choice_torture_costs_each_opponent_four_life() {
     let mut t = tyrant_board();
@@ -841,6 +842,13 @@ fn tyrants_choice_torture_costs_each_opponent_four_life() {
     tyrant_ballot(&mut t.runner, P1, "torture");
     tyrant_ballot(&mut t.runner, P2, "death");
     assert_settled(&t.runner);
+    assert!(
+        t.runner
+            .state()
+            .pending_player_scope_sacrifice_choice
+            .is_none(),
+        "a torture or tied win leaves no sacrifice prompt pending"
+    );
     assert_eq!(
         (
             life(&t.runner, P0),
@@ -861,19 +869,21 @@ fn tyrants_choice_torture_costs_each_opponent_four_life() {
 
 /// Four players, ballots P0 death, P1 torture, P2 death, P3 torture: the tie takes the torture
 /// branch — each of the three opponents loses 4, the caster loses nothing, and nobody sacrifices
-/// (CR 101.4: a tie is not a death win).
+/// (the card's text: "or the vote is tied"). This is the tie case of the tally-prompt guard: a
+/// tied win leaves no sacrifice prompt pending.
 #[test]
 fn tyrants_choice_tied_ballot_costs_each_opponent_four_life() {
     let mut scenario = GameScenario::new_n_player(4, 23);
     scenario.at_phase(Phase::PreCombatMain);
     let opponents = [
-        (P1, "Grizzly Bears", "Bear"),
-        (P2, "Pillarfield Ox", "Ox"),
-        (P3, "Runeclaw Bear", "Bear"),
+        (P1, "Grizzly Bears", "Bear", 2, 2),
+        (P2, "Pillarfield Ox", "Ox", 2, 4),
+        (P3, "Runeclaw Bear", "Bear", 2, 2),
     ];
     let mut creatures = Vec::new();
-    for (owner, name, subtype) in opponents {
-        creatures.push(add_creature(&mut scenario, name, subtype, 2, 2, owner, owner).id);
+    for (owner, name, subtype, power, toughness) in opponents {
+        creatures
+            .push(add_creature(&mut scenario, name, subtype, power, toughness, owner, owner).id);
     }
     let swamps = add_swamps(&mut scenario, P0, 2);
     let spell = {
@@ -894,6 +904,13 @@ fn tyrants_choice_tied_ballot_costs_each_opponent_four_life() {
         tyrant_ballot(&mut runner, voter, choice);
     }
     assert_settled(&runner);
+    assert!(
+        runner
+            .state()
+            .pending_player_scope_sacrifice_choice
+            .is_none(),
+        "a torture or tied win leaves no sacrifice prompt pending"
+    );
     assert_eq!(
         (
             life(&runner, P0),
@@ -919,32 +936,33 @@ const DARKSTEEL_COLOSSUS: &str = "Trample, indestructible\nIf Darksteel Colossus
 /// Rest in Peace (Enchantment, {1}{W}), current Oracle text, verbatim.
 const REST_IN_PEACE: &str = "When this enchantment enters, exile all graveyards.\nIf a card or token would be put into a graveyard from anywhere, exile it instead.";
 
-/// CR 616.1 + CR 101.4: P1 controls exactly one creature — Darksteel Colossus (printed Artifact
-/// Creature, {11}), owned by P0, which carries its own graveyard redirect — and P2 controls
-/// exactly one other; Rest in Peace adds a competing redirect to P1's sacrifice. Both sacrifices
-/// are mandatory and choiceless (one creature each), so the deciding ballot (P2's torture against
-/// P0's and P1's death) resolves straight into the ordering prompt: P1's Colossus move has two
-/// applicable redirects and P2's has one. P1, the controller, orders the Colossus' own redirect
-/// first, so it goes to its owner P0's library while P2's creature is exiled by Rest in Peace.
+/// CR 616.1 + CR 101.4: P2 controls exactly one creature — Darksteel Colossus (printed Artifact
+/// Creature, {11}), owned by P0, which carries its own graveyard redirect — and P1 controls
+/// exactly one other; Rest in Peace competes on P2's sacrifice and is the only redirect on P1's.
+/// Both sacrifices are mandatory and choiceless (one creature each), so the deciding ballot (P2's
+/// torture against P0's and P1's death) resolves straight into the ordering prompt: P2's Colossus
+/// move has two applicable redirects and P1's has one. P2, the controller, orders the Colossus'
+/// own redirect first, so it goes to its owner P0's library while P1's creature is exiled by Rest
+/// in Peace.
 #[test]
 fn tyrants_choice_replacement_prompt_on_the_deciding_ballot_is_answered_before_priority() {
     let mut scenario = GameScenario::new_n_player(3, 23);
     scenario.at_phase(Phase::PreCombatMain);
     let colossus = {
-        // P0 owns the Colossus, P1 controls it: the ordering choice is the controller's and the
+        // P0 owns the Colossus, P2 controls it: the ordering choice is the controller's and the
         // redirected card goes to its OWNER's library.
         let mut builder = scenario.add_creature(P0, "Darksteel Colossus", 11, 11);
         // "Trample, indestructible" is one multi-keyword line: the scenario harness needs the
         // explicit keyword names to split it (scenario.rs `from_oracle_text_with_keywords`).
         builder
             .as_artifact_creature()
-            .controlled_by(P1)
+            .controlled_by(P2)
             .with_subtypes(vec!["Golem"])
             .with_mana_cost(ManaCost::generic(11))
             .from_oracle_text_with_keywords(&["Trample", "Indestructible"], DARKSTEEL_COLOSSUS);
         builder.id()
     };
-    let p2_creature = add_creature(&mut scenario, "Pillarfield Ox", "Ox", 2, 4, P2, P2).id;
+    let p1_creature = add_creature(&mut scenario, "Pillarfield Ox", "Ox", 2, 4, P1, P1).id;
     scenario.add_enchantment_from_oracle(P0, "Rest in Peace", REST_IN_PEACE);
     let swamps = add_swamps(&mut scenario, P0, 2);
     let spell = {
@@ -979,7 +997,7 @@ fn tyrants_choice_replacement_prompt_on_the_deciding_ballot_is_answered_before_p
             ),
             other => panic!("guarded by the loop condition, got {other:?}"),
         };
-        assert_eq!(player, P1, "P1 controls the Colossus");
+        assert_eq!(player, P2, "P2 controls the Colossus");
         // CR 101.4 + CR 616.1: every announced sacrifice is consulted before any is delivered,
         // so neither creature has left the battlefield while the order is unresolved.
         assert_eq!(
@@ -988,13 +1006,14 @@ fn tyrants_choice_replacement_prompt_on_the_deciding_ballot_is_answered_before_p
             "the prompt pauses delivery of the Colossus"
         );
         assert_eq!(
-            zone_of(&runner, p2_creature),
+            zone_of(&runner, p1_creature),
             Zone::Battlefield,
-            "P2's simultaneous sacrifice is delivered only after the order"
+            "the earlier seat's simultaneous sacrifice is delivered only after the order is \
+             resolved"
         );
         runner
             .act(GameAction::ChooseReplacement { index })
-            .expect("P1 puts the Colossus' own redirect first");
+            .expect("P2 puts the Colossus' own redirect first");
         prompts += 1;
     }
 
@@ -1002,7 +1021,7 @@ fn tyrants_choice_replacement_prompt_on_the_deciding_ballot_is_answered_before_p
     assert_eq!(
         prompts, 1,
         "only the Colossus' two-way redirect is an ordering choice; Rest in Peace alone \
-         applies to P2's creature without a prompt"
+         applies to P1's creature without a prompt"
     );
     assert_eq!(
         zone_of(&runner, colossus),
@@ -1017,17 +1036,17 @@ fn tyrants_choice_replacement_prompt_on_the_deciding_ballot_is_answered_before_p
         "the Colossus is in its owner P0's library"
     );
     assert!(
-        !runner.state().players[P1.0 as usize]
+        !runner.state().players[P2.0 as usize]
             .library
             .contains(&colossus),
-        "the Colossus is not in the controller P1's library"
+        "the Colossus is not in the controller P2's library"
     );
     assert_eq!(
-        zone_of(&runner, p2_creature),
+        zone_of(&runner, p1_creature),
         Zone::Exile,
-        "Rest in Peace exiles P2's sacrificed creature"
+        "Rest in Peace exiles P1's sacrificed creature"
     );
-    assert_eq!(owner_of(&runner, p2_creature), P2);
+    assert_eq!(owner_of(&runner, p1_creature), P1);
     assert!(
         graveyard_of(&runner, P1).is_empty() && graveyard_of(&runner, P2).is_empty(),
         "neither sacrifice reached a graveyard"

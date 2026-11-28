@@ -2365,28 +2365,6 @@ struct VoteRoundState {
     chain_root_targets: Vec<crate::types::ability::TargetRef>,
 }
 
-/// CR 101.4: a top-tally vote keeps its prompt only when the winning body is the bare
-/// player-scoped sacrifice the coordinator collects before anything is sacrificed
-/// (`effects::sacrifice_collects_player_scope_choices`). Every other `TopVotes` body — a scoped
-/// instruction with a tail, `ChooseAndSacrificeRest`, a scoped library move — hands priority back
-/// as before.
-fn top_votes_keeps_tally_prompt(
-    tally_mode: &VoteTally,
-    per_choice_effect: &[Box<crate::types::ability::AbilityDefinition>],
-) -> bool {
-    matches!(tally_mode, VoteTally::TopVotes { .. })
-        && per_choice_effect.iter().any(|def| {
-            def.player_scope.is_some()
-                && effects::sacrifice_collects_player_scope_choices(
-                    &crate::game::ability_utils::build_resolved_from_def(
-                        def,
-                        crate::types::identifiers::ObjectId(0),
-                        crate::types::player::PlayerId(0),
-                    ),
-                )
-        })
-}
-
 /// CR 701.38 + CR 608.2c: The single ballot-tally authority. Records one
 /// validated ballot at `idx` for `round.player`, then either advances to the
 /// same voter's next vote (CR 701.38d), the next voter (CR 101.4), or — once
@@ -2499,8 +2477,8 @@ fn append_vote_ballot_and_advance(
                 .collect(),
         });
         let candidate_object_ids: Vec<ObjectId> = candidate_objects.iter().copied().collect();
-        let keep_tally_prompt = top_votes_keeps_tally_prompt(&tally_mode, &per_choice_effect);
-        let waiting_before_tally = state.waiting_for.clone();
+        let is_top_votes = matches!(tally_mode, VoteTally::TopVotes { .. });
+        let pending_sacrifice_before_tally = state.pending_player_scope_sacrifice_choice.is_some();
         let _ = effects::vote::resolve_tally(
             state,
             source_id,
@@ -2515,12 +2493,14 @@ fn append_vote_ballot_and_advance(
             &chain_root_targets,
             events,
         );
-        // A top-votes vote whose winning body is the bare player-scoped sacrifice the coordinator
-        // collects (Tyrant's Choice: "each opponent sacrifices a creature of their choice") owns the
-        // prompt it raised: its parked frames keep that prompt and then resume. Per-vote tallies,
-        // unscoped bodies and every other scoped body hand priority back as before.
-        if keep_tally_prompt
-            && state.waiting_for != waiting_before_tally
+        // A top-votes vote whose winning body parked the sacrifice coordinator's pending choice
+        // (Tyrant's Choice: "each opponent sacrifices a creature of their choice") owns the prompt
+        // it raised: its parked frames keep that prompt and then resume, on a first prompt or a
+        // replacement pause. Per-vote tallies, torture or tie wins and every other body hand
+        // priority back as before.
+        if is_top_votes
+            && !pending_sacrifice_before_tally
+            && state.pending_player_scope_sacrifice_choice.is_some()
             && !matches!(state.waiting_for, WaitingFor::Priority { .. })
         {
             // CR 603.2 + CR 603.3b: the vote's own events are parked for dispatch once the action settles; the pause skips the post-action trigger scan.
@@ -17088,175 +17068,6 @@ mod tests {
             },
             TargetChoiceTiming::Resolution
         )));
-    }
-
-    // ───────────────── Vote tally-prompt guard (CR 101.4) ─────────────────
-
-    /// Tyrant's Choice (Sorcery, {1}{B}), verbatim.
-    const TYRANTS_CHOICE_VOTE: &str = "Will of the council — Starting with you, each player votes for death or torture. If death gets more votes, each opponent sacrifices a creature of their choice. If torture gets more votes or the vote is tied, each opponent loses 4 life.";
-
-    /// Bite of the Black Rose (Sorcery, {3}{B}), verbatim.
-    const BITE_VOTE: &str = "Will of the council — Starting with you, each player votes for sickness or psychosis. If sickness gets more votes, creatures your opponents control get -2/-2 until end of turn. If psychosis gets more votes or the vote is tied, each opponent discards two cards.";
-
-    /// Magister of Worth (Creature — Angel, {4}{W}{B}), verbatim.
-    const MAGISTER_VOTE: &str = "Flying\nWill of the council — When this creature enters, starting with you, each player votes for grace or condemnation. If grace gets more votes, each player returns each creature card from their graveyard to the battlefield. If condemnation gets more votes or the vote is tied, destroy all creatures other than this creature.";
-
-    /// Sail into the West (Instant, {2}{G}{U}), verbatim.
-    const SAIL_VOTE: &str = "Will of the council — Starting with you, each player votes for return or embark. If return gets more votes, each player returns up to two cards from their graveyard to their hand, then you exile Sail into the West. If embark gets more votes or the vote is tied, each player may discard their hand and draw seven cards.";
-
-    /// Trial of a Time Lord (Enchantment — Saga, {1}{W}{W}), verbatim (Scryfall WHO #29).
-    const TRIAL_VOTE: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after IV.)\nI, II, III — Exile target nontoken creature an opponent controls until this Saga leaves the battlefield.\nIV — Starting with you, each player votes for innocent or guilty. If guilty gets more votes, the owner of each card exiled with this Saga puts that card on the bottom of their library.";
-
-    /// An MTGJSON-shaped printed card for the tally-prompt guard. The guard classifies the parsed
-    /// vote, so the printed metadata only feeds the face builder.
-    struct PrintedVote {
-        name: &'static str,
-        cost: &'static str,
-        mana_value: f64,
-        colors: &'static [&'static str],
-        type_line: &'static str,
-        types: &'static [&'static str],
-        subtypes: &'static [&'static str],
-        keywords: &'static [&'static str],
-        text: &'static str,
-        expected: bool,
-    }
-
-    impl PrintedVote {
-        /// Parse the printed face through the production pipeline and run the tally-prompt guard
-        /// on the face's vote.
-        fn keeps_tally_prompt(&self) -> bool {
-            let card: crate::database::mtgjson::AtomicCard =
-                serde_json::from_value(serde_json::json!({
-                    "name": self.name,
-                    "manaCost": self.cost,
-                    "manaValue": self.mana_value,
-                    "colors": self.colors,
-                    "colorIdentity": self.colors,
-                    "layout": "normal",
-                    "type": self.type_line,
-                    "types": self.types,
-                    "subtypes": self.subtypes,
-                    "keywords": self.keywords,
-                    "text": self.text,
-                    "identifiers": {},
-                }))
-                .expect("AtomicCard literal");
-            let face = crate::database::synthesis::build_oracle_face(&card, None);
-            let vote = face_vote(&face);
-            let Effect::Vote {
-                per_choice_effect,
-                tally_mode,
-                ..
-            } = vote.effect.as_ref()
-            else {
-                unreachable!("face_vote returns the Vote node")
-            };
-            top_votes_keeps_tally_prompt(tally_mode, per_choice_effect)
-        }
-    }
-
-    /// The `Effect::Vote` node of `face`, walking ability chains and the bodies of triggers (a
-    /// Saga chapter is a trigger, not a top-level ability).
-    fn face_vote(face: &crate::types::card::CardFace) -> &AbilityDefinition {
-        fn in_chain(node: &AbilityDefinition) -> Option<&AbilityDefinition> {
-            if matches!(node.effect.as_ref(), Effect::Vote { .. }) {
-                return Some(node);
-            }
-            node.sub_ability
-                .as_deref()
-                .and_then(in_chain)
-                .or_else(|| node.else_ability.as_deref().and_then(in_chain))
-        }
-        face.abilities
-            .iter()
-            .find_map(in_chain)
-            .or_else(|| {
-                face.triggers
-                    .iter()
-                    .filter_map(|trigger| trigger.execute.as_deref())
-                    .find_map(in_chain)
-            })
-            .unwrap_or_else(|| panic!("{} parses without an Effect::Vote", face.name))
-    }
-
-    /// CR 101.4: the post-tally prompt survives only for a `TopVotes` body that is the bare
-    /// player-scoped sacrifice the coordinator collects. Tyrant's Choice's death clause is that
-    /// shape; a scoped instruction with a tail (Trial of a Time Lord chapter IV's
-    /// `PutAtLibraryPosition`), a mass P/T or discard branch (Bite of the Black Rose), a graveyard
-    /// return (Magister of Worth) and a scoped hand/graveyard decision (Sail into the West) all
-    /// hand priority back.
-    #[test]
-    fn top_votes_tally_prompt_follows_the_collected_sacrifice_body() {
-        const ROWS: &[PrintedVote] = &[
-            PrintedVote {
-                name: "Tyrant's Choice",
-                cost: "{1}{B}",
-                mana_value: 2.0,
-                colors: &["B"],
-                type_line: "Sorcery",
-                types: &["Sorcery"],
-                subtypes: &[],
-                keywords: &["Will of the council"],
-                text: TYRANTS_CHOICE_VOTE,
-                expected: true,
-            },
-            PrintedVote {
-                name: "Bite of the Black Rose",
-                cost: "{3}{B}",
-                mana_value: 4.0,
-                colors: &["B"],
-                type_line: "Sorcery",
-                types: &["Sorcery"],
-                subtypes: &[],
-                keywords: &["Will of the council"],
-                text: BITE_VOTE,
-                expected: false,
-            },
-            PrintedVote {
-                name: "Magister of Worth",
-                cost: "{4}{W}{B}",
-                mana_value: 6.0,
-                colors: &["W", "B"],
-                type_line: "Creature — Angel",
-                types: &["Creature"],
-                subtypes: &["Angel"],
-                keywords: &["Flying", "Will of the council"],
-                text: MAGISTER_VOTE,
-                expected: false,
-            },
-            PrintedVote {
-                name: "Sail into the West",
-                cost: "{2}{G}{U}",
-                mana_value: 4.0,
-                colors: &["G", "U"],
-                type_line: "Instant",
-                types: &["Instant"],
-                subtypes: &[],
-                keywords: &["Will of the council"],
-                text: SAIL_VOTE,
-                expected: false,
-            },
-            PrintedVote {
-                name: "Trial of a Time Lord",
-                cost: "{1}{W}{W}",
-                mana_value: 3.0,
-                colors: &["W"],
-                type_line: "Enchantment — Saga",
-                types: &["Enchantment"],
-                subtypes: &["Saga"],
-                keywords: &[],
-                text: TRIAL_VOTE,
-                expected: false,
-            },
-        ];
-        assert!(
-            ROWS.iter().any(|row| row.expected),
-            "reach: the guard's positive case is covered"
-        );
-        for row in ROWS {
-            assert_eq!(row.keeps_tally_prompt(), row.expected, "{}", row.name);
-        }
     }
 }
 
