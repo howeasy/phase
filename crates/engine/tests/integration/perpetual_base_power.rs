@@ -22,7 +22,8 @@ use engine::game::layers::evaluate_layers;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::triggers::drain_order_triggers_with_identity;
 use engine::types::ability::{
-    AbilityCost, PerpetualGrantModification, PerpetualModification, QuantityExpr, TargetRef,
+    AbilityCost, AbilityDefinition, Effect, PerpetualGrantModification, PerpetualModification,
+    QuantityExpr, TargetRef,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
@@ -367,6 +368,60 @@ fn teyo_plus_one_with_no_target_edits_nothing() {
         assert_eq!((obj.base_power, obj.base_toughness), (Some(0), Some(8)));
         assert!(obj.perpetual_mods.is_empty());
     }
+}
+
+/// Teyo, Aegis Adept whole card: all three loyalty abilities parse into real
+/// effects, none of them lowering to `Effect::Unimplemented`, and the card
+/// carries no unimplemented mechanic at all (the engine's own
+/// `GameObject::has_unimplemented_mechanics` authority, which also walks the
+/// `[−6]` emblem's trigger body).
+///
+/// Discriminating: a regression in the `[+1]` perpetual grammar, the `[−2]`
+/// Conjure grammar, or the `[−6]` emblem wrapper turns the corresponding
+/// ability into a gap and this test names the offending effect.
+#[test]
+fn teyo_whole_card_loyalty_abilities_parse_without_gap() {
+    fn collect_unimplemented<'a>(ability: &'a AbilityDefinition, gaps: &mut Vec<&'a Effect>) {
+        if matches!(&*ability.effect, Effect::Unimplemented { .. }) {
+            gaps.push(&*ability.effect);
+        }
+        ability
+            .effect
+            .for_each_nested_definition(&mut |_, inner| collect_unimplemented(inner, gaps));
+        if let Some(sub) = ability.sub_ability.as_deref() {
+            collect_unimplemented(sub, gaps);
+        }
+        if let Some(branch) = ability.else_ability.as_deref() {
+            collect_unimplemented(branch, gaps);
+        }
+        for mode in &ability.mode_abilities {
+            collect_unimplemented(mode, gaps);
+        }
+    }
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let teyo = scenario
+        .add_planeswalker_from_oracle(P0, "Teyo, Aegis Adept", "Teyo", 4, TEYO_AGIS_ADEPT)
+        .as_legendary()
+        .id();
+    let runner = scenario.build();
+
+    let mut gaps = Vec::new();
+    for amount in [1, -2, -6] {
+        // Reach guard: each printed cost must exist, so no ability can vanish
+        // and leave the gap scan with nothing to inspect.
+        let index = loyalty_ability_index(&runner, teyo, amount);
+        collect_unimplemented(&runner.state().objects[&teyo].abilities[index], &mut gaps);
+    }
+    assert!(
+        gaps.is_empty(),
+        "no Teyo loyalty ability may lower to Effect::Unimplemented, got {gaps:#?}"
+    );
+    assert!(
+        !runner.state().objects[&teyo].has_unimplemented_mechanics(),
+        "the whole printed card must be implementable; the engine reports an unimplemented part"
+    );
 }
 
 /// Forgefire Automaton's upkeep trigger: the returned creature card's base

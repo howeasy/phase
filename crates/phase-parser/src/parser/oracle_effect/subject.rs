@@ -14790,6 +14790,9 @@ mod tests {
     /// authority instead of misrouting to a life total or dropping a rider.
     #[test]
     fn perpetual_base_power_gap_lowering() {
+        // Synthetic fail-closed fences: no printed card exhibits these clauses;
+        // the nearest printed card is Baffling Defenses ("Target creature's base
+        // power perpetually becomes 0.").
         fn gap(text: &str) -> ClauseAst {
             let mut ctx = ParseContext::default();
             try_parse_subject_base_pt_set_clause_ast(text, &mut ctx).unwrap_or_else(|| {
@@ -14837,6 +14840,10 @@ mod tests {
     /// copula.
     #[test]
     fn perpetual_base_power_negative_controls() {
+        // Synthetic fail-closed fences: no printed card exhibits these clauses;
+        // the nearest printed card is Baffling Defenses ("Target creature's base
+        // power perpetually becomes 0.").
+        //
         // The bare-integer value arm is adverb-gated: the known life-total
         // misroute on a plain (non-perpetual) clause is left untouched.
         let mut ctx = ParseContext::default();

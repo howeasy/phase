@@ -508,11 +508,14 @@ mod tests {
     #[test]
     fn perpetual_typed_target_with_no_referent_affects_nothing() {
         let mut state = GameState::new_two_player(7);
+        // Synthetic: no printed card carries this exact shape; the printed-card
+        // path is covered by `teyo_plus_one_with_no_target_edits_nothing` in
+        // `crates/engine/tests/integration/perpetual_base_power.rs`.
         let source = create_object(
             &mut state,
             CardId(1),
             PlayerId(0),
-            "Teyo, Aegis Adept".to_string(),
+            "Synthetic Source".to_string(),
             Zone::Battlefield,
         );
         state.objects.get_mut(&source).unwrap().base_power = Some(4);
@@ -550,11 +553,16 @@ mod tests {
         use crate::types::keywords::Keyword;
 
         let mut state = GameState::new_two_player(7);
+        // Synthetic: no printed card carries this exact shape (a
+        // `TriggeringSource` grant with no referent); the declared-target
+        // no-referent sibling path is covered by
+        // `teyo_plus_one_with_no_target_edits_nothing` in
+        // `crates/engine/tests/integration/perpetual_base_power.rs`.
         let source = create_object(
             &mut state,
             CardId(1),
             PlayerId(0),
-            "Mutable Pupa".to_string(),
+            "Synthetic Source".to_string(),
             Zone::Battlefield,
         );
         let ability = ResolvedAbility::new(
