@@ -108,6 +108,14 @@ pub enum StackExitRule {
     /// CR 715.3d / CR 720.3d: The inset face replaces the resolving spell's
     /// default move to its owner's graveyard.
     InsetSpellResolution(InsetSpellFace),
+    /// CR 608.2n + CR 614.1a: The spell is in the final part of its own
+    /// resolution, so a linked-exile source's "as it resolves" rider
+    /// (CR 607.2b, Rod of Absorption) competes with the paid beam rule for its
+    /// default graveyard move. Carries no destination of its own — the beam
+    /// route is `ExileInsteadOfAnywhereElse`; this marker only distinguishes
+    /// the resolving move from any other exit (a counter is not "as it
+    /// resolves").
+    ResolutionMove,
     /// CR 715.4 / CR 720.4: A spell cast as its Adventure or Omen face has
     /// only its normal characteristics in every zone but the stack, so any
     /// exit (not just its own resolution) must show the card's normal face.

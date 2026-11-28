@@ -4236,9 +4236,11 @@ enum RodExitOrder {
     Beam,
 }
 
-/// Every exile-instead rule on the beam-cast inset spell's default
-/// stack-to-graveyard move, by the label its replacement prompt shows.
-fn rod_exit_candidate(runner: &GameRunner, label: &str) -> usize {
+/// One exile-instead rule on a beam-cast spell's default stack-to-graveyard
+/// move, by the label its replacement prompt shows. `expected` is the number
+/// of competing rules the prompt must offer (3 for an inset spell, 2 for an
+/// ordinary one).
+fn beam_exit_candidate(runner: &GameRunner, label: &str, expected: usize) -> usize {
     let WaitingFor::ReplacementChoice {
         player, candidates, ..
     } = &runner.state().waiting_for
@@ -4251,13 +4253,25 @@ fn rod_exit_candidate(runner: &GameRunner, label: &str) -> usize {
     assert_eq!(*player, P0);
     assert_eq!(
         candidates.len(),
-        3,
-        "inset, paid beam and Rod all offered: {candidates:?}"
+        expected,
+        "every applicable exile-instead rule is offered: {candidates:?}"
     );
     candidates
         .iter()
         .position(|candidate| candidate.description == label)
         .unwrap_or_else(|| panic!("no candidate labelled {label:?}: {candidates:?}"))
+}
+
+/// Every exile-instead rule on the beam-cast inset spell's default
+/// stack-to-graveyard move.
+fn rod_exit_candidate(runner: &GameRunner, label: &str) -> usize {
+    beam_exit_candidate(runner, label, 3)
+}
+
+/// The paid beam rule alone competes with Rod's rider for an ordinary
+/// beam-cast spell (no inset rule).
+fn plain_beam_exit_candidate(runner: &GameRunner, label: &str) -> usize {
+    beam_exit_candidate(runner, label, 2)
 }
 
 fn rod_linked_cards(runner: &GameRunner, spell: ObjectId) -> usize {
@@ -4353,4 +4367,158 @@ fn rod_of_absorption_first_exiles_a_beam_cast_omen_without_a_shuffle() {
             usize::from(matches!(order, RodExitOrder::Rod))
         );
     }
+}
+
+/// P0 beam-casts the ordinary sorcery Open Communications from the graveyard.
+/// `rod_controlled_by` puts Rod of Absorption on that player's battlefield.
+struct PlainBeamBoard {
+    runner: GameRunner,
+    card: ObjectId,
+    returned: ObjectId,
+}
+
+fn plain_beam_board(rod_controlled_by: Option<PlayerId>) -> PlainBeamBoard {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Open Communications", db);
+    let returned = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    if let Some(controller) = rod_controlled_by {
+        sc.add_real_card(controller, ROD_OF_ABSORPTION, Zone::Battlefield, db);
+    }
+    // Open Communications draws a card as it resolves.
+    sc.add_card_to_library_top(P0, "Library Card");
+    sc.with_mana_pool(P0, mana(ManaType::Blue, 3));
+    PlainBeamBoard {
+        runner: sc.build(),
+        card,
+        returned,
+    }
+}
+
+// CR 616.1e + CR 614.1a + CR 607.2b + CR 608.2n: an ordinary beam-cast
+// sorcery's default graveyard move offers both the paid beam exile rule and
+// Rod of Absorption's "as it resolves" rider; choosing Rod exiles the card
+// with Rod.
+#[test]
+fn rod_of_absorption_exiles_an_ordinary_beam_cast_sorcery_when_chosen() {
+    let mut board = plain_beam_board(Some(P1));
+    cast_with(
+        &mut board.runner,
+        board.card,
+        CastIntent::returning(board.returned),
+    );
+    pass_until_prompt(&mut board.runner);
+    let rod = plain_beam_exit_candidate(
+        &board.runner,
+        "Exile it instead of putting it into a graveyard",
+    );
+    board
+        .runner
+        .act(GameAction::ChooseReplacement { index: rod })
+        .unwrap();
+    assert_settled(&board.runner);
+    assert_eq!(zone(&board.runner, board.card), Zone::Exile);
+    assert_eq!(
+        rod_linked_cards(&board.runner, board.card),
+        1,
+        "Rod's replacement was applied, so the card is exiled with Rod"
+    );
+}
+
+// CR 616.1e + CR 607.2b: choosing the paid beam rule instead leaves the card
+// in exile but NOT linked to Rod — only the applied replacement links.
+#[test]
+fn beam_exile_chosen_over_rod_leaves_the_ordinary_beam_cast_sorcery_unlinked() {
+    let mut board = plain_beam_board(Some(P1));
+    cast_with(
+        &mut board.runner,
+        board.card,
+        CastIntent::returning(board.returned),
+    );
+    pass_until_prompt(&mut board.runner);
+    let beam = plain_beam_exit_candidate(&board.runner, "Exile it instead");
+    board
+        .runner
+        .act(GameAction::ChooseReplacement { index: beam })
+        .unwrap();
+    assert_settled(&board.runner);
+    assert_eq!(zone(&board.runner, board.card), Zone::Exile);
+    assert_eq!(
+        rod_linked_cards(&board.runner, board.card),
+        0,
+        "the beam rule exiled the card, so Rod never linked it"
+    );
+}
+
+// CR 614.1a + CR 608.2n: with no Rod in play the paid beam rule is the sole
+// replacement, so it applies without prompting.
+#[test]
+fn without_rod_an_ordinary_beam_cast_sorcery_exiles_without_a_prompt() {
+    let mut board = plain_beam_board(None);
+    cast_with(
+        &mut board.runner,
+        board.card,
+        CastIntent::returning(board.returned),
+    );
+    pass_until_prompt(&mut board.runner);
+    assert_settled(&mut board.runner);
+    assert!(
+        !matches!(
+            board.runner.state().waiting_for,
+            WaitingFor::ReplacementChoice { .. }
+        ),
+        "one applicable replacement applies without a CR 616.1 choice"
+    );
+    assert_eq!(zone(&board.runner, board.card), Zone::Exile);
+}
+
+// CR 701.6a + CR 614.1a + CR 608.2n: a countered beam-cast spell never
+// resolves, so Rod's "as it resolves" rider is not a candidate — the paid beam
+// rule still exiles it, with no Rod link and no prompt.
+#[test]
+fn countered_ordinary_beam_cast_sorcery_exiles_without_a_rod_link() {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Open Communications", db);
+    let returned = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    sc.add_real_card(P1, ROD_OF_ABSORPTION, Zone::Battlefield, db);
+    let counterspell = sc.add_real_card(P1, "Counterspell", Zone::Hand, db);
+    sc.add_card_to_library_top(P0, "Library Card");
+    sc.with_mana_pool(P0, mana(ManaType::Blue, 3));
+    sc.with_mana_pool(P1, mana(ManaType::Blue, 2));
+    let mut runner = sc.build();
+
+    cast_with(&mut runner, card, CastIntent::returning(returned));
+    runner.act(GameAction::PassPriority).expect("P0 passes");
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P1),
+        "P1 holds priority"
+    );
+    let spell_target = [TargetRef::Object(card)];
+    cast_with(
+        &mut runner,
+        counterspell,
+        CastIntent {
+            targets: &spell_target,
+            returned: None,
+            distribution: None,
+            variant: None,
+        },
+    );
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert_eq!(
+        set(&hand(&runner, P0)),
+        set(&[returned]),
+        "REACH: the countered spell never resolved — no card was drawn; \
+         only the creature returned for the beam cost is in hand"
+    );
+    assert_eq!(zone(&runner, card), Zone::Exile);
+    assert_eq!(
+        rod_linked_cards(&runner, card),
+        0,
+        "a counter is not a resolving move, so Rod never links the card"
+    );
 }

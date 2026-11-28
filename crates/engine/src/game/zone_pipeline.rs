@@ -9985,10 +9985,10 @@ fn deliver_replaced_batch_member(
         {
             return ZoneDeliveryResult::Done;
         }
-        // The move clears stack-only rules; snapshot the chosen inset outcome
+        // The move clears stack-only rules; snapshot the chosen exit outcome
         // here for both immediate and resumed delivery.
-        let inset_exit = (from == Zone::Stack)
-            .then(|| super::stack::inset_spell_exit_snapshot(state, object_id, &applied))
+        let resolving_exit = (from == Zone::Stack)
+            .then(|| super::stack::resolving_spell_exit_snapshot(state, object_id, &applied))
             .flatten();
         // CR 614.12a + CR 603.6d: the slice this delivery appends, whose entry a
         // pause before the as-enters continuation holds.
@@ -10681,8 +10681,8 @@ fn deliver_replaced_batch_member(
             events,
         );
         if matches!(result, ZoneDeliveryResult::Done) {
-            if let Some(exit) = inset_exit {
-                super::stack::settle_inset_spell_exit(state, object_id, exit, events);
+            if let Some(exit) = resolving_exit {
+                super::stack::settle_resolving_spell_exit(state, object_id, exit, events);
             }
         }
         if matches!(result, ZoneDeliveryResult::Done) && enters_attacking && entered_battlefield {

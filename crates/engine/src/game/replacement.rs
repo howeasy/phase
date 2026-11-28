@@ -519,16 +519,34 @@ fn is_stack_exit_linked_exile_replacement(rid: ReplacementId) -> bool {
     rid.index == STACK_EXIT_LINKED_EXILE_INDEX
 }
 
-/// CR 614.1a + CR 608.2n: a resolving inset spell whose graveyard move carries
-/// a linked-exile source's exile-instead rider. Only the resolution move
-/// (stamped with the inset rule) is "as it resolves"; a counter is not.
+/// CR 614.1a + CR 608.2n: a resolving spell whose graveyard move carries a
+/// linked-exile source's exile-instead rider. Only the resolution move (stamped
+/// with `InsetSpellResolution` or `ResolutionMove`) is "as it resolves"; a
+/// counter is not.
 fn stack_exit_linked_exile_applies(state: &GameState, object_id: ObjectId, to: Zone) -> bool {
     to == Zone::Graveyard
-        && stamped_inset_spell_face(state, object_id).is_some()
+        && resolution_move_stamped(state, object_id)
         && state
             .objects
             .get(&object_id)
             .is_some_and(|obj| obj.exile_from_stack_linked_source.is_some())
+}
+
+/// CR 608.2n + CR 614.1a: whether this object's stack exit is the final part
+/// of its own resolution — the only move an "as it resolves" rider may replace.
+fn resolution_move_stamped(state: &GameState, object_id: ObjectId) -> bool {
+    state
+        .objects
+        .get(&object_id)
+        .filter(|obj| obj.zone == Zone::Stack)
+        .is_some_and(|obj| {
+            obj.stack_exit_rules.iter().any(|rule| {
+                matches!(
+                    rule,
+                    StackExitRule::InsetSpellResolution(_) | StackExitRule::ResolutionMove
+                )
+            })
+        })
 }
 
 fn inset_spell_resolution_replacement_id(object_id: ObjectId) -> ReplacementId {
@@ -552,7 +570,9 @@ pub(super) fn stamped_inset_spell_face(
         .filter(|obj| obj.zone == Zone::Stack)?;
     obj.stack_exit_rules.iter().find_map(|rule| match rule {
         StackExitRule::InsetSpellResolution(face) => Some(*face),
-        StackExitRule::ExileInsteadOfAnywhereElse | StackExitRule::InsetFaceOnStack(_) => None,
+        StackExitRule::ExileInsteadOfAnywhereElse
+        | StackExitRule::ResolutionMove
+        | StackExitRule::InsetFaceOnStack(_) => None,
     })
 }
 
@@ -570,7 +590,7 @@ pub(super) fn inset_face_to_restore_on_stack_exit(
         StackExitRule::InsetSpellResolution(face) | StackExitRule::InsetFaceOnStack(face) => {
             Some(*face)
         }
-        StackExitRule::ExileInsteadOfAnywhereElse => None,
+        StackExitRule::ExileInsteadOfAnywhereElse | StackExitRule::ResolutionMove => None,
     })
 }
 
@@ -5199,7 +5219,7 @@ fn apply_stack_exit_exile_replacement(
 
 /// CR 614.1a + CR 614.6: a linked-exile source's exile-instead rider redirects
 /// the resolving spell's graveyard move to exile. Recording the link and the
-/// consequence rider is settled after delivery (`stack::settle_inset_spell_exit`).
+/// consequence rider is settled after delivery (`stack::settle_resolving_spell_exit`).
 fn apply_stack_exit_linked_exile_replacement(
     state: &GameState,
     mut event: ProposedEvent,

@@ -1227,8 +1227,11 @@ pub(super) fn restore_inset_face_if_showing(
     }
 }
 
-pub(super) struct InsetSpellExit {
-    face: InsetSpellFace,
+pub(super) struct ResolvingSpellExit {
+    /// The inset face to restore, for an Adventure/Omen spell. `None` for an
+    /// ordinary beam-cast spell, which owes no face restore or inset
+    /// consequence.
+    face: Option<InsetSpellFace>,
     outcome: InsetRuleOutcome,
     /// CR 614.1a + CR 607.2b: the linked-exile rider's outcome, present only
     /// when its replacement was the one applied to the spell's default move.
@@ -1248,12 +1251,17 @@ enum InsetRuleOutcome {
     Bypassed,
 }
 
-pub(super) fn inset_spell_exit_snapshot(
+/// CR 614.1a + CR 616.1e: snapshot what a resolving spell's default move must
+/// settle after delivery — the inset face rule (CR 715.3d / CR 720.3d) and the
+/// linked-exile rider (CR 607.2b + CR 406.6) — for both the immediate and the
+/// resumed delivery. `None` when the move owes neither: an ordinary spell with
+/// no linked source competing for its graveyard move.
+pub(super) fn resolving_spell_exit_snapshot(
     state: &GameState,
     object_id: ObjectId,
     applied: &HashSet<AppliedReplacementKey>,
-) -> Option<InsetSpellExit> {
-    let face = super::replacement::inset_face_to_restore_on_stack_exit(state, object_id)?;
+) -> Option<ResolvingSpellExit> {
+    let face = super::replacement::inset_face_to_restore_on_stack_exit(state, object_id);
     let key =
         AppliedReplacementKey::object(object_id, super::replacement::INSET_SPELL_RESOLUTION_INDEX);
     let outcome = if applied.contains(&key) {
@@ -1274,7 +1282,10 @@ pub(super) fn inset_spell_exit_snapshot(
             })
         })
         .flatten();
-    Some(InsetSpellExit {
+    if face.is_none() && linked_exile.is_none() {
+        return None;
+    }
+    Some(ResolvingSpellExit {
         face,
         outcome,
         linked_exile,
@@ -1283,13 +1294,17 @@ pub(super) fn inset_spell_exit_snapshot(
 
 /// CR 715.3d / CR 720.3d: Only the chosen inset rule grants permission or
 /// owes a shuffle. The normal characteristics return even if it was bypassed.
-pub(super) fn settle_inset_spell_exit(
+/// CR 607.2b: the linked-exile link is recorded only when its replacement was
+/// the one applied to this move.
+pub(super) fn settle_resolving_spell_exit(
     state: &mut GameState,
     object_id: ObjectId,
-    exit: InsetSpellExit,
+    exit: ResolvingSpellExit,
     events: &mut Vec<GameEvent>,
 ) {
-    restore_inset_face_if_showing(state, object_id, exit.face);
+    if let Some(face) = exit.face {
+        restore_inset_face_if_showing(state, object_id, face);
+    }
     // CR 607.2b + CR 406.6: exiled "with" the source that stamped the rider,
     // recorded only if the card actually landed in exile.
     // CR 603.7a: the consequence rider applies once the replacement has been
@@ -1306,10 +1321,10 @@ pub(super) fn settle_inset_spell_exit(
             );
         }
     }
-    if let (InsetRuleOutcome::Applied, Some(obj)) =
-        (exit.outcome, state.objects.get_mut(&object_id))
+    if let (InsetRuleOutcome::Applied, Some(face), Some(obj)) =
+        (exit.outcome, exit.face, state.objects.get_mut(&object_id))
     {
-        match exit.face {
+        match face {
             InsetSpellFace::Adventure if obj.zone == Zone::Exile => obj
                 .casting_permissions
                 .push(crate::types::ability::CastingPermission::AdventureCreature),
@@ -1339,21 +1354,25 @@ fn deliver_resolved_spell_off_stack(
     casting_variant: CastingVariant,
     events: &mut Vec<GameEvent>,
 ) -> ZoneMoveResult {
-    // CR 608.2n + CR 715.3d / CR 720.3d: Only the resolving spell's default
-    // graveyard move can carry the inset replacement.
-    if let (Zone::Graveyard, Some(face), Some(obj)) = (
-        dest,
-        casting_variant.beam_inset_face(),
-        state.objects.get_mut(&spell_id),
-    ) {
-        obj.stack_exit_rules
-            .push(StackExitRule::InsetSpellResolution(face));
+    // CR 608.2n + CR 715.3d / CR 720.3d + CR 614.1a: Only the resolving
+    // spell's default graveyard move can carry the inset replacement or — for
+    // any other beam-cast spell — the resolution-only marker that lets a
+    // linked-exile rider compete only for that move.
+    if dest == Zone::Graveyard {
+        if let Some(obj) = state.objects.get_mut(&spell_id) {
+            if let Some(face) = casting_variant.beam_inset_face() {
+                obj.stack_exit_rules
+                    .push(StackExitRule::InsetSpellResolution(face));
+            } else if matches!(casting_variant, CastingVariant::BeamMeUp { .. }) {
+                obj.stack_exit_rules.push(StackExitRule::ResolutionMove);
+            }
+        }
     }
-    // CR 614.1a + CR 616.1e: a beam-cast inset spell's default move offers the
+    // CR 614.1a + CR 616.1e: a beam-cast spell's default move offers the
     // linked-exile rider as one more candidate, so the zone-change delivery
     // (immediate or resumed) settles the link and rider only if it was applied.
     let settled_by_delivery =
-        dest == Zone::Graveyard && casting_variant.beam_inset_face().is_some();
+        dest == Zone::Graveyard && matches!(casting_variant, CastingVariant::BeamMeUp { .. });
     let stack_exile_link_source =
         stack_exile_linked_source(state, spell_id).filter(|_| !settled_by_delivery);
     // CR 603.7a + CR 702.170c: snapshot the exile-instead
@@ -2333,9 +2352,13 @@ fn resolved_spell_destination(
         // instead of putting it anywhere else any time it would leave the stack.
         // Flashback only appears on instants/sorceries — unconditional exile is correct.
         Zone::Exile
-    } else if casting_variant.beam_inset_face().is_some() {
-        // CR 608.2n + CR 616.1e: Propose the default move so that both the
-        // inset replacement and the beam exile rule can compete.
+    } else if matches!(casting_variant, CastingVariant::BeamMeUp { .. })
+        && !is_permanent_spell(state, entry_id)
+    {
+        // CR 608.2n + CR 616.1e: Propose the default move so that the beam
+        // exile rule, the inset replacement and any linked-exile rider (Rod of
+        // Absorption) can compete. Permanent beam-cast spells still enter the
+        // battlefield (CR 608.3), handled below.
         Zone::Graveyard
     } else if (casting_variant.replaces_stack_to_graveyard_with_exile()
         || stack_exile_linked_source(state, entry_id).is_some())
@@ -2556,7 +2579,8 @@ pub(super) fn finish_deferred_spell_resolution(
             DeferredFinalPart::Completed
         }
         // CR 616.1: The replacement-choice resume path delivers the parked
-        // move and settles any inset rule that it carried.
+        // move and settles the resolving spell's exit (inset rule and/or
+        // linked-exile rider).
         ZoneMoveResult::NeedsChoice(_) | ZoneMoveResult::NeedsAuraAttachmentChoice => {
             events.push(resolved);
             clear_deferred_final_part(state);
