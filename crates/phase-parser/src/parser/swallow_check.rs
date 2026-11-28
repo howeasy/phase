@@ -5764,7 +5764,7 @@ fn lone_scope_free_top_votes(parsed: &ParsedAbilities) -> Option<(Vec<String>, u
                 votes += 1;
                 let slot_scopes: usize = per_choice_effect
                     .iter()
-                    .map(def_tree_player_scope_count)
+                    .map(|slot| def_tree_player_scope_count(slot))
                     .sum();
                 let scoped_root = root_scopes > slot_scopes;
                 if let (
