@@ -1,0 +1,835 @@
+//! CR 115.1a + CR 601.2c + CR 602.2b: the declared recipient of
+//! `Effect::GiveControl` is a player target slot at position 0, ahead of the
+//! object the effect hands over. A three-player game is the discriminator:
+//! "target opponent" has two legal opponents, so a resolver-side
+//! unique-opponent fallback cannot pick one, and only a real announced slot
+//! lets the controller name the *second* opponent (P2).
+//!
+//! Rows 1-11 of plan §8 are the runtime witnesses for the announcement seams:
+//! `collect_target_slots_inner` / `collect_target_slot_specs` (slot position),
+//! `assign_targets_recursive` / `assign_selected_slots_recursive` (assignment),
+//! `node_has_target_sink` / `minimum_targets_in_chain` (recipient-only nodes),
+//! and `node_slot_filters` (retarget exposure, row 22). Every row is a printed
+//! card built from its verbatim Oracle text and printed type line; the printed
+//! mana cost is set so the cast/activation still goes through the production
+//! payment path. The handoff object's controller is read through
+//! `evaluate_layers` (CR 613.1b), not off a raw field left behind by the
+//! resolver.
+//!
+//! The last two rows are the validation witnesses:
+//!
+//! * alive-but-illegal recipient (plan §8 row 20): P1 answers Harmless Offering
+//!   with Teferi's Protection ("you gain protection from everything", CR 702.16j
+//!   — `MagicCompRules-20261106.txt:4100`). At resolution every claimed position
+//!   of the node is dropped, so no `EffectResolved { GiveControl }` and no
+//!   `ControllerChanged` exists and the permanent stays with P0.
+//! * retarget (plan §8 row 22): Deflecting Swat retargets Harmless Offering; the
+//!   prompt exposes the player position (`slot_pools[0]` contains P2, not P0),
+//!   and the submission `[Player(P2), Object]` is accepted and hands the
+//!   permanent to P2.
+//!
+//! The `[Object, Player]` row is the push-order witness for row 1: slot 0
+//! offers players and rejects an object, slot 1 offers the object.
+
+use engine::game::layers::evaluate_layers;
+use engine::game::scenario::{GameRunner, GameScenario, Outcome, P0, P1};
+use engine::game::EngineError;
+use engine::game::triggers::drain_order_triggers_with_identity;
+use engine::types::ability::{EffectKind, TargetRef};
+use engine::types::actions::GameAction;
+use engine::types::events::GameEvent;
+use engine::types::game_state::{CastPaymentMode, RetargetScope, WaitingFor};
+use engine::types::identifiers::ObjectId;
+use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
+use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
+use engine::types::zones::Zone;
+
+/// The second opponent of P0. A `unique_recipient_from_filter` fallback cannot
+/// elect it in a three-player game, so naming it proves the printed recipient
+/// was announced as a target slot.
+const P2: PlayerId = PlayerId(2);
+
+// --- Verbatim Oracle text (MTGJSON card data, base 2e83200477) -------------
+
+const DONATE: &str = "Target player gains control of target permanent you control.";
+const HARMLESS_OFFERING: &str = "Target opponent gains control of target permanent you control.";
+const WRONG_TURN: &str =
+    "Target opponent gains control of target creature. (If an attacking or blocking creature changes controllers, it's removed from combat.)";
+const RULES_OF_ACQUISITION: &str = "Choose one —\n• Follow the 3rd Rule — Gain control of target nonland permanent an opponent controls. That opponent draws three cards.\n• Follow the 98th Rule — Target opponent gains control of target nonland permanent you control. If they do, you draw three cards.";
+const HUMBLE_DEFECTOR: &str =
+    "{T}: Draw two cards. Target opponent gains control of this creature. Activate only during your turn.";
+const BAZAAR_TRADER: &str =
+    "{T}: Target player gains control of target artifact, creature, or land you control.";
+const JINXED_IDOL: &str = "At the beginning of your upkeep, this artifact deals 2 damage to you.\nSacrifice a creature: Target opponent gains control of this artifact.";
+const JINXED_RING: &str = "Whenever a nontoken permanent is put into your graveyard from the battlefield, this artifact deals 1 damage to you.\nSacrifice a creature: Target opponent gains control of this artifact. (This effect lasts indefinitely.)";
+const ZEDRUU: &str = "At the beginning of your upkeep, you gain X life and draw X cards, where X is the number of permanents you own that your opponents control.\n{U}{R}{W}: Target opponent gains control of target permanent you control.";
+const MINDSLAVER_TOOLKIT: &str = "{T}: Target opponent gains control of Mindslaver Toolkit.\n{X}, {T}: Choose any number —\n• You lose X life.\n• You discard X cards.\n• You sacrifice X permanents.";
+const STILTZKIN: &str = "Lifelink\n{2}, {T}: Target opponent gains control of another target permanent you control. If they do, you draw a card.";
+const TEFERIS_PROTECTION: &str = "Until your next turn, your life total can't change and you gain protection from everything. All permanents you control phase out. (While they're phased out, they're treated as though they don't exist. They phase in before you untap during your untap step.)\nExile Teferi's Protection.";
+const DEFLECTING_SWAT: &str = "If you control a commander, you may cast this spell without paying its mana cost.\nYou may choose new targets for target spell or ability.";
+
+// --- Boards and shared assertions -----------------------------------------
+
+fn three_player_scenario() -> GameScenario {
+    let mut scenario = GameScenario::new_n_player(3, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    for player in [P0, P1, P2] {
+        // Draws ("draw two cards", "you draw three cards", the draw riders) and
+        // the turn loop must not deck a player.
+        for _ in 0..8 {
+            scenario.add_card_to_library_top(player, "Island");
+        }
+    }
+    scenario
+}
+
+fn mana(kind: ManaType, count: usize) -> Vec<ManaUnit> {
+    vec![ManaUnit::new(kind, ObjectId(0), false, vec![]); count]
+}
+
+/// A pool that covers every printed cost below. Payment is not the subject of
+/// these rows; the pool only keeps the production cast/activation path honest.
+fn fund_p0(scenario: &mut GameScenario) {
+    scenario.with_mana_pool(
+        P0,
+        [
+            mana(ManaType::Colorless, 8),
+            mana(ManaType::White, 3),
+            mana(ManaType::Blue, 3),
+            mana(ManaType::Red, 3),
+        ]
+        .concat(),
+    );
+}
+
+fn fund_p1(scenario: &mut GameScenario) {
+    // Teferi's Protection {2}{W} and Deflecting Swat {2}{R} (no commander, so the
+    // free cast is unavailable).
+    scenario.with_mana_pool(
+        P1,
+        [
+            mana(ManaType::Colorless, 4),
+            mana(ManaType::White, 2),
+            mana(ManaType::Red, 2),
+        ]
+        .concat(),
+    );
+}
+
+/// CR 613.1b: control changes are applied in layer 2, so the assertion forces a
+/// full layer evaluation instead of reading a field the resolver may have left.
+fn controller_of(runner: &mut GameRunner, id: ObjectId) -> PlayerId {
+    runner.state_mut().layers_dirty.mark_full();
+    evaluate_layers(runner.state_mut());
+    runner.state().objects[&id].controller
+}
+
+fn handoffs(events: &[GameEvent]) -> usize {
+    events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                GameEvent::EffectResolved {
+                    kind: EffectKind::GiveControl,
+                    ..
+                }
+            )
+        })
+        .count()
+}
+
+fn control_changes(events: &[GameEvent], object: ObjectId) -> usize {
+    events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                GameEvent::ControllerChanged { object_id, .. } if *object_id == object
+            )
+        })
+        .count()
+}
+
+/// Every row's completion boundary: the stack is empty and the game is back at
+/// priority, one `GiveControl` resolution happened, and the object is under P2
+/// through layers.
+fn assert_handed_to_second_opponent(
+    outcome: &Outcome,
+    runner: &mut GameRunner,
+    object: ObjectId,
+    label: &str,
+) {
+    assert!(
+        matches!(outcome.final_waiting_for(), WaitingFor::Priority { .. }),
+        "{label}: the row must settle at priority, got {:?}",
+        outcome.final_waiting_for()
+    );
+    assert!(
+        outcome.state().stack.is_empty(),
+        "{label}: the stack must be empty"
+    );
+    assert_eq!(
+        handoffs(outcome.events()),
+        1,
+        "{label}: exactly one GiveControl resolution, events = {:?}",
+        outcome.events()
+    );
+    assert_eq!(
+        controller_of(runner, object),
+        P2,
+        "{label}: the announced recipient P2 (not P1) controls the object"
+    );
+}
+
+/// Drive priority until the stack empties, collecting the resolution events.
+fn settle(runner: &mut GameRunner) -> Vec<GameEvent> {
+    let mut events = Vec::new();
+    for _ in 0..32 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OrderTriggers { .. } => {
+                drain_order_triggers_with_identity(runner.state_mut());
+            }
+            // The pool is funded for every row; finalizing a payment window from
+            // it mirrors the fluent drivers.
+            WaitingFor::ManaPayment { .. } => {
+                events.extend(
+                    runner
+                        .act(GameAction::PassPriority)
+                        .expect("finalize mana payment during settle")
+                        .events,
+                );
+            }
+            WaitingFor::Priority { .. } => {
+                if runner.state().stack.is_empty() {
+                    return events;
+                }
+                events.extend(
+                    runner
+                        .act(GameAction::PassPriority)
+                        .expect("priority pass during settle")
+                        .events,
+                );
+            }
+            other => panic!("unexpected wait while settling: {other:?}"),
+        }
+    }
+    panic!("the game did not settle");
+}
+
+// --- Rows 1-4: spells with declared recipient + object --------------------
+
+/// Row 1: Donate. "Target player" is a declared recipient; P2 is the second
+/// opponent, so the handoff proves the slot.
+#[test]
+fn donate_hands_to_the_declared_second_opponent() {
+    let mut scenario = three_player_scenario();
+    let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let donate = scenario
+        .add_spell_to_hand_from_oracle(P0, "Donate", false, DONATE)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Blue],
+        })
+        .id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    let outcome = runner
+        .cast(donate)
+        .target_player(P2)
+        .target_object(bears)
+        .resolve();
+    assert_handed_to_second_opponent(&outcome, &mut runner, bears, "Donate");
+}
+
+/// Row 2: Harmless Offering. "Target opponent" is a declared recipient; the
+/// three-player row is discriminating.
+#[test]
+fn harmless_offering_hands_to_the_declared_second_opponent() {
+    let mut scenario = three_player_scenario();
+    let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let offering = scenario
+        .add_spell_to_hand_from_oracle(P0, "Harmless Offering", false, HARMLESS_OFFERING)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Red],
+        })
+        .id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    let outcome = runner
+        .cast(offering)
+        .target_player(P2)
+        .target_object(bears)
+        .resolve();
+    assert_handed_to_second_opponent(&outcome, &mut runner, bears, "Harmless Offering");
+}
+
+/// Row 3: Wrong Turn. The creature target has no controller restriction; the
+/// recipient is the declared second opponent.
+#[test]
+fn wrong_turn_hands_to_the_declared_second_opponent() {
+    let mut scenario = three_player_scenario();
+    let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let wrong_turn = scenario
+        .add_spell_to_hand_from_oracle(P0, "Wrong Turn", true, WRONG_TURN)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Blue],
+        })
+        .id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    let outcome = runner
+        .cast(wrong_turn)
+        .target_player(P2)
+        .target_object(bears)
+        .resolve();
+    assert_handed_to_second_opponent(&outcome, &mut runner, bears, "Wrong Turn");
+}
+
+/// Row 4: Rules of Acquisition, second mode ("Target opponent gains control of
+/// target nonland permanent you control. If they do, you draw three cards.").
+/// Mode 2 is index 1; the rider resolves after the handoff.
+#[test]
+fn rules_of_acquisition_hands_to_the_declared_second_opponent() {
+    let mut scenario = three_player_scenario();
+    let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let rules = scenario
+        .add_spell_to_hand_from_oracle(P0, "Rules of Acquisition", false, RULES_OF_ACQUISITION)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 3,
+            shards: vec![ManaCostShard::Blue, ManaCostShard::Blue],
+        })
+        .id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    let outcome = runner
+        .cast(rules)
+        .modes(&[1])
+        .target_player(P2)
+        .target_object(bears)
+        .resolve();
+    assert_handed_to_second_opponent(&outcome, &mut runner, bears, "Rules of Acquisition mode 2");
+}
+
+// --- Rows 5-11: activated abilities --------------------------------------
+
+/// Row 5: Humble Defector. A recipient-only node (`target: SelfRef`): the
+/// player slot is the ability's only target. The draw two cards is the reach
+/// guard that the first instruction really resolved.
+#[test]
+fn humble_defector_hands_itself_to_the_declared_second_opponent() {
+    let mut scenario = three_player_scenario();
+    let defector = scenario
+        .add_creature_from_oracle(P0, "Humble Defector", 2, 1, HUMBLE_DEFECTOR)
+        .with_subtypes(vec!["Human", "Rogue"])
+        .with_mana_cost(ManaCost::Cost {
+            generic: 1,
+            shards: vec![ManaCostShard::Red],
+        })
+        .id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    let outcome = runner.activate(defector, 0).target_player(P2).resolve();
+    assert_eq!(outcome.hand_drawn(P0), 2, "Humble Defector draws two");
+    assert_handed_to_second_opponent(&outcome, &mut runner, defector, "Humble Defector");
+}
+
+/// Row 6: Bazaar Trader. Declared "target player" recipient plus an
+/// artifact/creature/land object.
+#[test]
+fn bazaar_trader_hands_to_the_declared_second_opponent() {
+    let mut scenario = three_player_scenario();
+    let trader = scenario
+        .add_creature_from_oracle(P0, "Bazaar Trader", 1, 1, BAZAAR_TRADER)
+        .with_subtypes(vec!["Goblin"])
+        .with_mana_cost(ManaCost::Cost {
+            generic: 1,
+            shards: vec![ManaCostShard::Red],
+        })
+        .id();
+    let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    let outcome = runner
+        .activate(trader, 0)
+        .target_player(P2)
+        .target_object(bears)
+        .resolve();
+    assert_handed_to_second_opponent(&outcome, &mut runner, bears, "Bazaar Trader");
+}
+
+/// Row 7: Jinxed Idol. The sacrifice is the ability's cost; the recipient is
+/// the only target (object `SelfRef`).
+#[test]
+fn jinxed_idol_hands_itself_to_the_declared_second_opponent() {
+    let mut scenario = three_player_scenario();
+    let idol = scenario
+        .add_artifact_from_oracle(P0, "Jinxed Idol", JINXED_IDOL)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let fodder = scenario.add_creature(P0, "Sacrifice Fodder", 1, 1).id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    let outcome = runner
+        .activate(idol, 0)
+        .pay_with(&[fodder])
+        .target_player(P2)
+        .resolve();
+    assert_eq!(
+        outcome.zone_of(fodder),
+        Zone::Graveyard,
+        "the sacrifice cost was paid"
+    );
+    assert_handed_to_second_opponent(&outcome, &mut runner, idol, "Jinxed Idol");
+}
+
+/// Row 8: Jinxed Ring. Mirrors Jinxed Idol; sacrificing the fodder also triggers
+/// the Ring's "nontoken permanent ... graveyard" damage, which must not stop the
+/// handoff.
+#[test]
+fn jinxed_ring_hands_itself_to_the_declared_second_opponent() {
+    let mut scenario = three_player_scenario();
+    let ring = scenario
+        .add_artifact_from_oracle(P0, "Jinxed Ring", JINXED_RING)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let fodder = scenario.add_creature(P0, "Sacrifice Fodder", 1, 1).id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    let outcome = runner
+        .activate(ring, 0)
+        .pay_with(&[fodder])
+        .target_player(P2)
+        .resolve();
+    assert_eq!(outcome.zone_of(fodder), Zone::Graveyard);
+    assert_handed_to_second_opponent(&outcome, &mut runner, ring, "Jinxed Ring");
+}
+
+/// Row 9: Zedruu the Greathearted. `{U}{R}{W}` activated ability; declared
+/// "target opponent" recipient plus "target permanent you control".
+#[test]
+fn zedruu_hands_to_the_declared_second_opponent() {
+    let mut scenario = three_player_scenario();
+    let zedruu = scenario
+        .add_creature_from_oracle(P0, "Zedruu the Greathearted", 2, 4, ZEDRUU)
+        .with_subtypes(vec!["Minotaur", "Monk"])
+        .with_mana_cost(ManaCost::Cost {
+            generic: 1,
+            shards: vec![
+                ManaCostShard::Blue,
+                ManaCostShard::Red,
+                ManaCostShard::White,
+            ],
+        })
+        .id();
+    let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    let outcome = runner
+        .activate(zedruu, 0)
+        .target_player(P2)
+        .target_object(bears)
+        .resolve();
+    assert_handed_to_second_opponent(&outcome, &mut runner, bears, "Zedruu the Greathearted");
+}
+
+/// Row 10: Mindslaver Toolkit. `{T}` recipient-only activation.
+#[test]
+fn mindslaver_toolkit_hands_itself_to_the_declared_second_opponent() {
+    let mut scenario = three_player_scenario();
+    let toolkit = scenario
+        .add_artifact_from_oracle(P0, "Mindslaver Toolkit", MINDSLAVER_TOOLKIT)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    let outcome = runner.activate(toolkit, 0).target_player(P2).resolve();
+    assert_handed_to_second_opponent(&outcome, &mut runner, toolkit, "Mindslaver Toolkit");
+}
+
+/// Row 11: Stiltzkin, Moogle Merchant. `{2}, {T}`; "another target permanent"
+/// excludes Stiltzkin, so the handed object is a separate permanent.
+#[test]
+fn stiltzkin_hands_to_the_declared_second_opponent() {
+    let mut scenario = three_player_scenario();
+    let stiltzkin = scenario
+        .add_creature_from_oracle(P0, "Stiltzkin, Moogle Merchant", 1, 2, STILTZKIN)
+        .with_subtypes(vec!["Moogle"])
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![ManaCostShard::White],
+        })
+        .id();
+    let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    let outcome = runner
+        .activate(stiltzkin, 0)
+        .target_player(P2)
+        .target_object(bears)
+        .resolve();
+    assert_handed_to_second_opponent(&outcome, &mut runner, bears, "Stiltzkin, Moogle Merchant");
+}
+
+// --- Slot-order witness ---------------------------------------------------
+
+/// Push-order witness for row 1. CR 601.2c: targets are announced one per slot,
+/// in written order; the recipient is position 0. An object submitted at
+/// position 0 must be rejected as an illegal target, and position 1 must then
+/// offer the object.
+#[test]
+fn donate_rejects_an_object_in_the_player_slot_then_accepts_player_then_object() {
+    let mut scenario = three_player_scenario();
+    let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let donate = scenario
+        .add_spell_to_hand_from_oracle(P0, "Donate", false, DONATE)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Blue],
+        })
+        .id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    // The fluent driver answers prompts; this row has to inspect one, so open
+    // the pipeline by hand.
+    let card_id = runner.state().objects[&donate].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: donate,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("begin the Donate cast");
+
+    let WaitingFor::TargetSelection {
+        target_slots,
+        selection,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!("Donate must stop at its target prompt, got {:?}", runner.state().waiting_for);
+    };
+    assert_eq!(selection.current_slot, 0);
+    assert_eq!(target_slots.len(), 2, "recipient + object: {target_slots:?}");
+    assert!(
+        target_slots[0]
+            .legal_targets
+            .contains(&TargetRef::Player(P2)),
+        "slot 0 is the player recipient, got {:?}",
+        target_slots[0].legal_targets
+    );
+    assert!(
+        !target_slots[0]
+            .legal_targets
+            .contains(&TargetRef::Object(bears)),
+        "[Object, Player] must be rejected: slot 0 does not accept an object"
+    );
+
+    let rejected = runner.act(GameAction::ChooseTarget {
+        target: Some(TargetRef::Object(bears)),
+    });
+    assert!(
+        matches!(&rejected, Err(EngineError::InvalidAction(message)) if message.contains("Illegal target")),
+        "an object in the player slot is an illegal target, got {rejected:?}"
+    );
+
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Player(P2)),
+        })
+        .expect("the player recipient is accepted at slot 0");
+
+    let WaitingFor::TargetSelection {
+        target_slots,
+        selection,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!("the object slot must follow, got {:?}", runner.state().waiting_for);
+    };
+    assert_eq!(selection.current_slot, 1);
+    assert!(
+        target_slots[1]
+            .legal_targets
+            .contains(&TargetRef::Object(bears)),
+        "slot 1 is the object target, got {:?}",
+        target_slots[1].legal_targets
+    );
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(bears)),
+        })
+        .expect("the object target is accepted at slot 1");
+
+    let events = settle(&mut runner);
+    assert_eq!(handoffs(&events), 1, "events = {events:?}");
+    assert_eq!(
+        controller_of(&mut runner, bears),
+        P2,
+        "[Player, Object] order hands the permanent to P2"
+    );
+}
+
+// --- Validation witness: alive but illegal recipient (plan §8 row 20) ------
+
+/// CR 702.16j (verified at `MagicCompRules-20261106.txt:4100`) + CR 608.2b: P1
+/// is a legal recipient when Harmless Offering is announced, then gains
+/// protection from everything. At resolution the recipient is illegal, every
+/// claimed position is dropped, and the spell hands nothing over.
+#[test]
+fn teferi_protection_makes_the_declared_recipient_illegal_and_no_handoff_happens() {
+    let mut scenario = three_player_scenario();
+    let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let offering = scenario
+        .add_spell_to_hand_from_oracle(P0, "Harmless Offering", false, HARMLESS_OFFERING)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Red],
+        })
+        .id();
+    let protection = scenario
+        .add_spell_to_hand_from_oracle(P1, "Teferi's Protection", true, TEFERIS_PROTECTION)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::White],
+        })
+        .id();
+    fund_p0(&mut scenario);
+    fund_p1(&mut scenario);
+    let mut runner = scenario.build();
+
+    let mut offering_commit = runner
+        .cast(offering)
+        .target_player(P1)
+        .target_object(bears)
+        .commit();
+    offering_commit
+        .act(GameAction::PassPriority)
+        .expect("P0 passes to P1");
+    assert!(
+        matches!(
+            offering_commit.state().waiting_for,
+            WaitingFor::Priority { player: P1 }
+        ),
+        "P1 must receive priority in response, got {:?}",
+        offering_commit.state().waiting_for
+    );
+
+    // Teferi's Protection resolves above Harmless Offering; the driver then
+    // passes through Harmless Offering's own resolution.
+    let outcome = offering_commit.cast(protection).resolve();
+    drop(offering_commit);
+
+    // Reach guard: the protection really resolved and is still active.
+    assert!(
+        engine::game::static_abilities::player_has_protection_from_everything(
+            runner.state(),
+            P1
+        ),
+        "Teferi's Protection must grant P1 protection from everything"
+    );
+    assert_eq!(
+        handoffs(outcome.events()),
+        0,
+        "an illegal recipient must not resolve a GiveControl, events = {:?}",
+        outcome.events()
+    );
+    assert_eq!(
+        control_changes(outcome.events(), bears),
+        0,
+        "no ControllerChanged event for the offered permanent"
+    );
+    assert_eq!(
+        controller_of(&mut runner, bears),
+        P0,
+        "the illegal recipient never gains the permanent"
+    );
+    assert_eq!(runner.state().objects[&bears].zone, Zone::Battlefield);
+    // Reach guard for the negative: Harmless Offering really left the stack and
+    // resolved into its owner's graveyard, so "no handoff" is a resolution
+    // outcome, not a spell that never got there.
+    assert!(
+        outcome.state().stack.is_empty(),
+        "both spells must have left the stack"
+    );
+    assert_eq!(
+        outcome.zone_of(offering),
+        Zone::Graveyard,
+        "Harmless Offering resolved (and fizzled) into the graveyard"
+    );
+}
+
+// --- Retarget witness (plan §8 row 22) ------------------------------------
+
+/// CR 115.7d: Deflecting Swat's retarget prompt must expose the recipient
+/// position, and the submission must be able to name the other opponent. This
+/// is the witness that `assign_targets_recursive` records slot 0 through
+/// `push_chosen_target` and that `node_slot_filters` pushes the recipient into
+/// the retarget lead.
+#[test]
+fn deflecting_swat_retargets_the_recipient_slot_to_the_second_opponent() {
+    let mut scenario = three_player_scenario();
+    let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let offering = scenario
+        .add_spell_to_hand_from_oracle(P0, "Harmless Offering", false, HARMLESS_OFFERING)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Red],
+        })
+        .id();
+    let swat = scenario
+        .add_spell_to_hand_from_oracle(P1, "Deflecting Swat", true, DEFLECTING_SWAT)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Red],
+        })
+        .id();
+    fund_p0(&mut scenario);
+    fund_p1(&mut scenario);
+    let mut runner = scenario.build();
+
+    let mut offering_commit = runner
+        .cast(offering)
+        .target_player(P1)
+        .target_object(bears)
+        .commit();
+    offering_commit
+        .act(GameAction::PassPriority)
+        .expect("P0 passes to P1");
+    assert!(
+        matches!(
+            offering_commit.state().waiting_for,
+            WaitingFor::Priority { player: P1 }
+        ),
+        "P1 must receive priority to answer, got {:?}",
+        offering_commit.state().waiting_for
+    );
+
+    let mut swat_commit = offering_commit.cast(swat).target_object(offering).commit();
+
+    // CR 608.2d: the "you may choose new targets" decision.
+    for _ in 0..16 {
+        if matches!(
+            swat_commit.state().waiting_for,
+            WaitingFor::OptionalEffectChoice { .. }
+        ) {
+            break;
+        }
+        match swat_commit.state().waiting_for {
+            WaitingFor::Priority { .. } => {
+                swat_commit
+                    .act(GameAction::PassPriority)
+                    .expect("priority pass before the optional");
+            }
+            ref other => panic!("unexpected wait before the optional: {other:?}"),
+        }
+    }
+    let WaitingFor::OptionalEffectChoice { player, .. } =
+        swat_commit.state().waiting_for.clone()
+    else {
+        panic!(
+            "Deflecting Swat must offer 'you may choose new targets', got {:?}",
+            swat_commit.state().waiting_for
+        );
+    };
+    assert_eq!(player, P1, "the Swat's controller decides");
+    swat_commit
+        .act(GameAction::DecideOptionalEffect { accept: true })
+        .expect("accept the retarget");
+
+    for _ in 0..16 {
+        if matches!(
+            swat_commit.state().waiting_for,
+            WaitingFor::RetargetChoice { .. }
+        ) {
+            break;
+        }
+        match swat_commit.state().waiting_for {
+            WaitingFor::Priority { .. } => {
+                swat_commit
+                    .act(GameAction::PassPriority)
+                    .expect("priority pass before the retarget prompt");
+            }
+            ref other => panic!("unexpected wait before the retarget prompt: {other:?}"),
+        }
+    }
+
+    let WaitingFor::RetargetChoice {
+        player,
+        scope,
+        current_targets,
+        slot_pools,
+        ..
+    } = swat_commit.state().waiting_for.clone()
+    else {
+        panic!(
+            "the retarget prompt must expose both positions, got {:?}",
+            swat_commit.state().waiting_for
+        );
+    };
+    assert_eq!(player, P1, "the retarget's chooser is the Swat's controller");
+    assert!(matches!(scope, RetargetScope::All));
+    assert_eq!(
+        current_targets,
+        vec![TargetRef::Player(P1), TargetRef::Object(bears)],
+        "the chain exposes the recipient at position 0, then the object"
+    );
+    assert!(
+        slot_pools.len() >= 2,
+        "one pool per position, got {slot_pools:?}"
+    );
+    assert!(
+        slot_pools[0].contains(&TargetRef::Player(P2)),
+        "the other opponent is a legal new recipient, got {:?}",
+        slot_pools[0]
+    );
+    assert!(
+        !slot_pools[0].contains(&TargetRef::Player(P0)),
+        "the controller is not an opponent, got {:?}",
+        slot_pools[0]
+    );
+    assert!(
+        slot_pools[0]
+            .iter()
+            .all(|target| matches!(target, TargetRef::Player(_))),
+        "position 0 offers players only, got {:?}",
+        slot_pools[0]
+    );
+
+    swat_commit
+        .act(GameAction::RetargetSpell {
+            new_targets: vec![Some(TargetRef::Player(P2)), Some(TargetRef::Object(bears))],
+        })
+        .expect("retarget the recipient and keep the object");
+    assert!(
+        matches!(swat_commit.state().waiting_for, WaitingFor::Priority { .. }),
+        "retargeting returns to priority, got {:?}",
+        swat_commit.state().waiting_for
+    );
+    drop(swat_commit);
+    drop(offering_commit);
+
+    let events = settle(&mut runner);
+    assert_eq!(handoffs(&events), 1, "events = {events:?}");
+    assert_eq!(
+        controller_of(&mut runner, bears),
+        P2,
+        "the retargeted recipient P2 gains the permanent"
+    );
+}

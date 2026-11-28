@@ -16,9 +16,9 @@
 //!   damage and an opponent of your choice gains control of it." Ruling 2022-10-07: "An opponent
 //!   gaining control of it is part of the replacement effect and happens immediately".
 //! * Harmless Offering — "Target opponent gains control of target permanent you control." (declared:
-//!   the opponent is a printed target). The declared-shape sibling: its lowering must not change. Its
-//!   three-player announcement is a later checkpoint's change (nothing is announced at this
-//!   candidate), so the runtime row is the two-player case, a preserved behavior.
+//!   the opponent is a printed target). The declared-shape sibling: its lowering must not change.
+//!   The runtime row is three players and names the second opponent, so it discriminates the
+//!   announcement (slot 0) from a unique-opponent fallback.
 //! * Akroan Horse — "When this creature enters, an opponent gains control of it." Ruling 2013-09-15:
 //!   "doesn't target any opponent. In a multiplayer game, you choose the opponent as the ability
 //!   resolves." — the supported chosen-at-resolution sibling, unchanged by this lowering.
@@ -299,26 +299,29 @@ fn kharn_the_betrayer_replacement_hands_it_to_the_chosen_opponent() {
     );
 }
 
-/// Declared sibling (CR 115.1, CR 102.3): "Target opponent gains control of target permanent you
-/// control" keeps the declared recipient. With one opponent (two players) the declared recipient
-/// resolves to P1 at base and at head; the three-player announcement of this shape is a later
-/// checkpoint's change, so this row is a preserved-behavior sibling, not a discriminating witness.
+/// Declared sibling (CR 115.1, CR 102.3, CR 601.2c): "Target opponent gains control of target
+/// permanent you control" announces the recipient as target slot 0 and the permanent as slot 1.
+/// Three players make the row discriminating: P2 is the second opponent, so a unique-opponent
+/// fallback cannot elect it, and only the announced player slot can.
 #[test]
-fn harmless_offering_two_players_still_hands_it_to_the_only_opponent() {
-    let mut scenario = GameScenario::new();
-    scenario.at_phase(Phase::PreCombatMain);
+fn harmless_offering_three_players_hands_it_to_the_chosen_opponent() {
+    let mut scenario = three_player_scenario();
     let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
     let offering = scenario
         .add_spell_to_hand_from_oracle(P0, "Harmless Offering", false, HARMLESS_OFFERING)
         .id();
     let mut runner = scenario.build();
 
-    let outcome = runner.cast(offering).target_object(bears).resolve();
+    let outcome = runner
+        .cast(offering)
+        .target_player(P2)
+        .target_object(bears)
+        .resolve();
     drop(outcome);
     assert_eq!(
         controller_of(&mut runner, bears),
-        P1,
-        "the only opponent gains control of the chosen permanent"
+        P2,
+        "the declared recipient (P2, not P1) gains control of the chosen permanent"
     );
 }
 
