@@ -2238,3 +2238,181 @@ fn pillar_of_flame_redirected_damage_asks_its_replacement_order_and_binds_the_re
         );
     }
 }
+
+const SOULS_FIRE: &str =
+    "Target creature you control deals damage equal to its power to any target.";
+const BOON_REFLECTION: &str = "If you would gain life, you gain twice that much life instead.";
+
+/// CR 614.9 + CR 616.1 + CR 608.2c + CR 120.4c + CR 702.15b: a capped redirect splits one
+/// damage instruction into two portions (Harm's Way's next 2 of a 3-damage hit). Here it is the
+/// hit's only replacement, so it applies without an order prompt: 2 goes to P1's Ox and 1 stays
+/// on P0's. The remaining 1 is then DELIVERED and only afterwards pauses on the lifelink
+/// source's life gain (two "you gain twice that much life" replacements) -- so
+/// `resolve_with_splice` reaches its `DamageResult::NeedsChoice` arm after a portion was already
+/// split off. That split must be parked, not dropped with the batch ledger: P1 must still order
+/// Torbran against the resolved "prevent the next 3" for the redirected 2, and both portions
+/// must be dealt with the chosen orders before the runner returns to priority with an empty
+/// stack.
+#[test]
+fn partial_redirect_keeps_its_split_portion_when_the_remainder_pauses_after_delivery() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    // Red for Torbran, lifelink so the remainder's own delivery pauses (CR 702.15b).
+    let source = scenario
+        .add_creature(P0, "Lifelink Ember", 3, 3)
+        .with_color(vec![ManaColor::Red])
+        .lifelink()
+        .id();
+    let target = scenario.add_creature(P0, "Announced Ox", 0, 4).id();
+    let redirected = scenario.add_creature(P1, "Redirected Ox", 0, 5).id();
+    let torbran = scenario
+        .add_enchantment_from_oracle(P0, "Torbran, Thane of Red Fell", TORBRAN)
+        .id();
+    // Two copies of one life-gain doubler: two applicable GainLife replacements, so the gain
+    // needs the affected player's order (CR 616.1).
+    let boon_a = scenario
+        .add_enchantment_from_oracle(P0, "Boon Reflection", BOON_REFLECTION)
+        .id();
+    let boon_b = scenario
+        .add_enchantment_from_oracle(P0, "Boon Reflection", BOON_REFLECTION)
+        .id();
+    let salve = scenario
+        .add_spell_to_hand_from_oracle(P1, "Healing Salve", true, HEALING_SALVE_PREVENT)
+        .id();
+    let harms = scenario
+        .add_spell_to_hand_from_oracle(P0, "Harm's Way", true, HARMS_WAY)
+        .id();
+    let fire = scenario
+        .add_spell_to_hand_from_oracle(P0, "Soul's Fire", true, SOULS_FIRE)
+        .id();
+    let mut runner = scenario.build();
+
+    // P1's shield is already resolved on the redirect target when the damage starts.
+    runner.act(GameAction::PassPriority).unwrap();
+    runner.cast(salve).target_object(redirected).resolve();
+    rest(&runner);
+
+    // P0: the 3/3 source deals 3 to P0's own Ox; Harm's Way, cast in response, redirects the
+    // next 2 of that damage to P1's Ox.
+    let mut commit = runner.cast(fire).target_objects(&[source, target]).commit();
+    let response = commit.cast(harms).target_object(redirected).resolve();
+    assert!(
+        matches!(
+            response.final_waiting_for(),
+            WaitingFor::DamageSourceChoice { player, options, .. }
+                if *player == P0 && options.contains(&source)
+        ),
+        "Harm's Way must name the creature that deals the damage, got {:?}",
+        response.final_waiting_for()
+    );
+    commit
+        .act(GameAction::ChooseDamageSource { source })
+        .unwrap();
+
+    // The redirect is the hit's only replacement, so it applies unprompted: the 2-damage split
+    // portion is queued and the remaining 1 is dealt. Its lifelink gain is the delivery pause.
+    let outcome = commit.resolve();
+    let mut events: Vec<GameEvent> = outcome.events().to_vec();
+    hit(&events, source, target, 1);
+    assert_eq!(runner.state().objects[&target].damage_marked, 1);
+    assert_eq!(
+        runner.state().objects[&redirected].damage_marked,
+        0,
+        "the redirected portion waits for its own order; the remainder must not deliver it"
+    );
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the remaining 1 must pause on its lifelink gain's replacements, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(
+        player, P0,
+        "the gaining player orders the life-gain replacements"
+    );
+    assert_eq!(candidates.len(), 2);
+    let boon_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == boon_a)
+        .expect("the first Boon Reflection is a candidate");
+    assert!(
+        candidates.iter().any(|entry| entry.source_id == boon_b),
+        "the second Boon Reflection must compete, got {candidates:?}"
+    );
+
+    // Answering the delivery pause must resume the parked split portion: P1's Ox now asks its
+    // own damage order. A dropped split leaves the runner at priority with no such prompt.
+    let answer = runner
+        .act(GameAction::ChooseReplacement { index: boon_index })
+        .unwrap();
+    events.extend(answer.events);
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the split-off 2 must still ask P1's damage order, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(
+        player, P1,
+        "the redirect target's controller orders its replacements"
+    );
+    assert_eq!(candidates.len(), 2);
+    let torbran_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == torbran)
+        .expect("Torbran is a candidate");
+    assert!(
+        candidates.iter().any(|entry| entry.source_id != torbran),
+        "the resolved prevent shield must compete with Torbran, got {candidates:?}"
+    );
+
+    // Torbran first: 2 + 2 = 4, then "prevent the next 3" leaves 1 dealt to P1's Ox.
+    let answer = runner
+        .act(GameAction::ChooseReplacement {
+            index: torbran_index,
+        })
+        .unwrap();
+    events.extend(answer.events);
+    assert_eq!(
+        runner.state().objects[&redirected].damage_marked,
+        1,
+        "Torbran-first: 4 damage, 3 prevented, 1 dealt"
+    );
+    // That 1-damage leg's lifelink gain pauses too (the source has lifelink).
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the redirected hit's lifelink gain must pause too, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(player, P0);
+    let boon_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == boon_a)
+        .expect("the first Boon Reflection is a candidate");
+    let answer = runner
+        .act(GameAction::ChooseReplacement { index: boon_index })
+        .unwrap();
+    events.extend(answer.events);
+    rest(&runner);
+
+    // Each 1-damage leg's lifelink (CR 702.15b) is doubled twice: 1 -> 2 -> 4, so P0 gains 8.
+    assert_eq!(runner.life(P0), 28);
+    assert_eq!(runner.state().objects[&target].damage_marked, 1);
+    assert_eq!(runner.state().objects[&redirected].damage_marked, 1);
+    hit(&events, source, redirected, 1);
+    assert_eq!(
+        prevented(&events, redirected),
+        3,
+        "the shield spends its full 3 on the doubled damage"
+    );
+}

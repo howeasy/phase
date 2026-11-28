@@ -2292,18 +2292,18 @@ fn run_damage_batch(
 
 /// CR 614.9 + CR 616.1: a capped redirect split a portion of this instruction's damage off
 /// (`replacement::redirect_damage_event`) and the redirected part stopped on its own
-/// replacement-order choice. Take the split portion out of the batch ledger and run it (with
-/// the instruction's remaining recipients) through the batch, which asks that choice and owns
-/// the instruction's tail. `None` when no portion was split off, so the instruction goes on
-/// applying its remaining recipients inline.
-fn resume_split_redirect_portions(
+/// replacement-order choice. Run the already-taken split portions, together with the
+/// instruction's remaining recipients, through the batch that asks their replacement choices
+/// and owns the instruction's tail. `None` when the caller took no split portion, so the
+/// instruction goes on applying its remaining recipients inline.
+fn run_split_redirect_portions(
     state: &mut GameState,
     ability: &ResolvedAbility,
     ctx: &DamageContext,
     remaining: impl IntoIterator<Item = (TargetRef, u32)>,
+    split: Vec<SplitDamagePortion>,
     events: &mut Vec<GameEvent>,
 ) -> Result<Option<DamageTail>, EffectError> {
-    let split = take_split_portions(state);
     if split.is_empty() {
         return Ok(None);
     }
@@ -2326,6 +2326,124 @@ fn resume_split_redirect_portions(
             ..ParkedDamageBatch::default()
         },
         events,
+    )
+    .map(Some)
+}
+
+/// CR 608.2c: who places a damage instruction's tail beside a parked batch of split-off
+/// redirect portions.
+#[derive(Clone, Copy)]
+enum SplitBatchTail {
+    /// The caller already stashed the instruction's tail (a pending replacement choice), so
+    /// the parked batch must not carry it a second time.
+    AlreadyStashed,
+    /// The parked batch carries the instruction's tail itself.
+    CarriedByBatch,
+}
+
+/// CR 614.9 + CR 614.5 + CR 608.2c: park split-off redirect portions as one
+/// `ResumeDamageBatch` continuation under the prompt now standing, so the answer re-replaces
+/// and prompts each one while keeping its `applied` set — which is what stops the redirect that
+/// split it from applying twice (CR 614.5). The batch carries the instruction's completion event
+/// on its own, so no per-recipient `parent_kind` is needed beside it.
+fn park_split_redirect_portions(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    split: Vec<SplitDamagePortion>,
+    boundary: ChildStackDepth,
+    tail: SplitBatchTail,
+) -> Result<DamageTail, EffectError> {
+    let cleared_owner;
+    let owner = match tail {
+        SplitBatchTail::CarriedByBatch => ability,
+        SplitBatchTail::AlreadyStashed => {
+            cleared_owner = {
+                let mut owner = ability.clone();
+                owner.sub_ability = None;
+                owner
+            };
+            &cleared_owner
+        }
+    };
+    park_damage_batch(
+        state,
+        owner,
+        EffectKind::from(&ability.effect),
+        &[],
+        Vec::new(),
+        None,
+        ParkedDamageBatch {
+            split,
+            ..ParkedDamageBatch::default()
+        },
+        boundary,
+        &[],
+    )
+}
+
+/// CR 614.9 + CR 608.2c: finish one applied recipient of a `DealDamage` instruction. A capped
+/// redirect can split a portion of this recipient's damage off into the batch ledger even when
+/// the delivery itself paused on a prevention rider, so the split portions are taken before the
+/// pause is decided:
+///
+/// - a rider left its prompt standing: park the instruction's remaining recipients behind its
+///   answer (as before) and the split portions as one batch beneath them;
+/// - no rider: run the split portions inline with the remaining recipients.
+///
+/// `None` = neither paused nor split; the caller goes on applying its remaining recipients inline.
+fn resolve_applied_damage_portion(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    ctx: &DamageContext,
+    remaining: impl IntoIterator<Item = (TargetRef, u32)>,
+    boundary: ChildStackDepth,
+    events: &mut Vec<GameEvent>,
+) -> Result<Option<DamageTail>, EffectError> {
+    let split = take_split_portions(state);
+    if !replacement::damage_batch_has_paused_rider(state) {
+        return run_split_redirect_portions(state, ability, ctx, remaining, split, events);
+    }
+    let parked = park_recipients_behind_paused_rider(
+        state,
+        ability,
+        remaining
+            .into_iter()
+            .map(|(target, amount)| (ctx.source_id, target, amount)),
+        boundary,
+    )?;
+    if split.is_empty() {
+        return Ok(parked.then_some(DamageTail::Caller));
+    }
+    park_split_redirect_portions(
+        state,
+        ability,
+        split,
+        boundary,
+        SplitBatchTail::CarriedByBatch,
+    )
+    .map(Some)
+}
+
+/// CR 614.9 + CR 616.1e: after a delivery paused on a replacement-order choice, park the
+/// split-off redirect portions as one `ResumeDamageBatch` continuation so the answer re-replaces
+/// and prompts each one (keeping its `applied` set, CR 614.5) instead of dropping them with the
+/// batch ledger. The remaining recipients and the instruction's tail are already stashed, so the
+/// parked batch must not carry that tail again.
+fn park_split_redirect_portions_after_continuation(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    boundary: ChildStackDepth,
+) -> Result<Option<DamageTail>, EffectError> {
+    let split = take_split_portions(state);
+    if split.is_empty() {
+        return Ok(None);
+    }
+    park_split_redirect_portions(
+        state,
+        ability,
+        split,
+        boundary,
+        SplitBatchTail::AlreadyStashed,
     )
     .map(Some)
 }
@@ -3900,28 +4018,17 @@ fn resolve_with_splice(
     if let Some(distribution) = &ability.distribution {
         for (i, (target, amount)) in distribution.iter().enumerate() {
             match apply_damage_to_target(state, &ctx, target.clone(), *amount, false, events)? {
-                DamageResult::Applied(_)
-                    if replacement::damage_batch_has_paused_rider(state)
-                        && park_recipients_behind_paused_rider(
-                            state,
-                            ability,
-                            distribution[i + 1..]
-                                .iter()
-                                .map(|(t, a)| (ctx.source_id, t.clone(), *a)),
-                            boundary,
-                        )? =>
-                {
-                    return Ok(DamageTail::Caller);
-                }
                 DamageResult::Applied(_) => {
-                    // CR 614.9 + CR 616.1: a redirected portion of this damage split off
-                    // and stopped on its own replacement-order choice; the batch asks it
-                    // with the distributed targets after this one.
-                    if let Some(tail) = resume_split_redirect_portions(
+                    // CR 614.9 + CR 608.2c: a capped redirect can split a portion of this
+                    // damage off even as the delivery pauses on a prevention rider or a
+                    // later replacement choice; the helper takes the split portions before
+                    // either pause is decided so none is dropped with the batch ledger.
+                    if let Some(tail) = resolve_applied_damage_portion(
                         state,
                         ability,
                         &ctx,
                         distribution[i + 1..].iter().cloned(),
+                        boundary,
                         events,
                     )? {
                         return Ok(tail);
@@ -3940,6 +4047,14 @@ fn resolve_with_splice(
                         splice,
                         &damage_deliveries_since(dealing_from),
                     );
+                    // CR 614.9 + CR 614.5: a portion this same delivery split off must not
+                    // be dropped with the batch ledger; it resumes, keeping the
+                    // replacements already applied to it, after the pending choice.
+                    if let Some(tail) =
+                        park_split_redirect_portions_after_continuation(state, ability, boundary)?
+                    {
+                        return Ok(tail);
+                    }
                     return Ok(DamageTail::Stashed);
                 }
             }
@@ -3947,30 +4062,19 @@ fn resolve_with_splice(
     } else {
         for (i, target) in effective_targets.iter().enumerate() {
             match apply_damage_to_target(state, &ctx, target.clone(), num_dmg, false, events)? {
-                DamageResult::Applied(_)
-                    if replacement::damage_batch_has_paused_rider(state)
-                        && park_recipients_behind_paused_rider(
-                            state,
-                            ability,
-                            effective_targets[i + 1..]
-                                .iter()
-                                .map(|t| (ctx.source_id, t.clone(), num_dmg)),
-                            boundary,
-                        )? =>
-                {
-                    return Ok(DamageTail::Caller);
-                }
                 DamageResult::Applied(_) => {
-                    // CR 614.9 + CR 616.1: a redirected portion of this damage split off
-                    // and stopped on its own replacement-order choice; the batch asks it
-                    // with the recipients after this one.
-                    if let Some(tail) = resume_split_redirect_portions(
+                    // CR 614.9 + CR 608.2c: a capped redirect can split a portion of this
+                    // damage off even as the delivery pauses on a prevention rider or a
+                    // later replacement choice; the helper takes the split portions before
+                    // either pause is decided so none is dropped with the batch ledger.
+                    if let Some(tail) = resolve_applied_damage_portion(
                         state,
                         ability,
                         &ctx,
                         effective_targets[i + 1..]
                             .iter()
                             .map(|t| (t.clone(), num_dmg)),
+                        boundary,
                         events,
                     )? {
                         return Ok(tail);
@@ -3989,6 +4093,14 @@ fn resolve_with_splice(
                         remaining,
                         &damage_deliveries_since(dealing_from),
                     );
+                    // CR 614.9 + CR 614.5: a portion this same delivery split off must not
+                    // be dropped with the batch ledger; it resumes, keeping the
+                    // replacements already applied to it, after the pending choice.
+                    if let Some(tail) =
+                        park_split_redirect_portions_after_continuation(state, ability, boundary)?
+                    {
+                        return Ok(tail);
+                    }
                     return Ok(DamageTail::Stashed);
                 }
             }

@@ -37034,6 +37034,51 @@ mod tests {
         assert_eq!(*pins, vec![pin(1), pin(2), pin(4), pin(3)]);
     }
 
+    /// CR 120.8 + CR 400.7: the bulk (`HashSet`) path's two branches. An accumulator already
+    /// past `EXACT_RECIPIENT_LINEAR_DEDUPE_LIMIT` stays pointer-identical when a fold of more
+    /// than the limit is all duplicates, and a bulk fold appends only the new pins in arrival
+    /// order.
+    #[test]
+    fn exact_damage_fold_bulk_duplicate_only_keeps_shared_and_appends_in_arrival_order() {
+        let pin = |n: u64| ObjectIncarnationRef::of(ObjectId(n), 1);
+        let mut pins = Arc::new((1..=20).map(pin).collect::<Vec<_>>());
+        let shared = Arc::clone(&pins);
+
+        // 20 eligible receipts (> the linear-dedupe limit), every pin already present: the
+        // fold takes the bulk path, finds every pin in the set and leaves the Vec shared.
+        let duplicates: Vec<_> = (1..=20)
+            .rev()
+            .map(|n| exact_damage_record(pin(n), 1))
+            .collect();
+        assert!(duplicates.len() > EXACT_RECIPIENT_LINEAR_DEDUPE_LIMIT);
+        fold_exact_damage_recipients(&mut pins, &duplicates);
+        assert!(
+            Arc::ptr_eq(&pins, &shared),
+            "duplicate-only bulk fold must keep the accumulator shared"
+        );
+        assert_eq!(*pins, (1..=20).map(pin).collect::<Vec<_>>());
+
+        // 20 eligible new receipts (> the limit) arriving in descending order, plus a repeat
+        // inside the fold and an already-present pin: only the new pins append, in arrival
+        // order.
+        let mut arrivals: Vec<u64> = (21..=40).rev().collect();
+        arrivals.push(21); // repeat inside the fold
+        arrivals.push(5); // already in the accumulator
+        let receipts: Vec<_> = arrivals
+            .iter()
+            .map(|&n| exact_damage_record(pin(n), 2))
+            .collect();
+        assert!(receipts.len() > EXACT_RECIPIENT_LINEAR_DEDUPE_LIMIT);
+        fold_exact_damage_recipients(&mut pins, &receipts);
+        let mut expected: Vec<_> = (1..=20).map(pin).collect();
+        expected.extend((21..=40).rev().map(pin));
+        assert_eq!(*pins, expected);
+        assert!(
+            !Arc::ptr_eq(&pins, &shared),
+            "a bulk fold with new pins must take the copy path"
+        );
+    }
+
     fn continuation_die_context_fixture(effect: Effect) -> (GameState, ObjectId, GameEvent) {
         let mut state = GameState::new_two_player(42);
         let source = crate::game::zones::create_object(
