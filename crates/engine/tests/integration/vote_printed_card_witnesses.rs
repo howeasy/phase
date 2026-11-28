@@ -850,6 +850,131 @@ fn tyrants_choice_death_makes_each_opponent_sacrifice_a_creature_they_control() 
     }
 }
 
+/// Grudge Keeper (Creature — Zombie Wizard, {1}{B}, 2/1), verbatim.
+const GRUDGE_KEEPER: &str =
+    "Whenever players finish voting, each opponent who voted for a choice you didn't vote for loses 2 life.";
+
+struct TyrantObserver {
+    runner: GameRunner,
+    /// P1's "Whenever players finish voting" observer; it must stay on the battlefield.
+    keeper: ObjectId,
+    /// P1's other creature, the one P1 sacrifices.
+    p1_other: ObjectId,
+    /// P2's only creature, the one P2 sacrifices.
+    p2_creature: ObjectId,
+}
+
+/// Three players, P0 casts Tyrant's Choice. P1 controls Grudge Keeper plus one other creature; P2
+/// controls one creature. P0 and P2 vote death, P1 votes torture, so death wins and both opponents
+/// must sacrifice a creature of their choice.
+fn tyrant_observer_board() -> TyrantObserver {
+    let mut scenario = GameScenario::new_n_player(3, 23);
+    scenario.at_phase(Phase::PreCombatMain);
+    let keeper = {
+        let mut builder =
+            scenario.add_creature_from_oracle(P1, "Grudge Keeper", 2, 1, GRUDGE_KEEPER);
+        builder.with_subtypes(vec!["Zombie", "Wizard"]);
+        builder.id()
+    };
+    let p1_other = add_creature(&mut scenario, "Grizzly Bears", "Bear", 2, 2, P1, P1).id;
+    let p2_creature = add_creature(&mut scenario, "Pillarfield Ox", "Ox", 2, 4, P2, P2).id;
+    let swamps = add_swamps(&mut scenario, P0, 2);
+    let spell = {
+        let mut builder =
+            scenario.add_spell_to_hand_from_oracle(P0, "Tyrant's Choice", false, TYRANTS_CHOICE);
+        builder.with_mana_cost(printed_cost(1));
+        builder.id()
+    };
+    let mut runner = scenario.build();
+    cast_paying_printed_cost(&mut runner, P0, spell, &swamps);
+    TyrantObserver {
+        runner,
+        keeper,
+        p1_other,
+        p2_creature,
+    }
+}
+
+/// The vote's own `VoteResolved` observation is parked while the winning tally pauses on its
+/// sacrifice prompt and reaches the stack only once the action settles: Grudge Keeper's trigger
+/// must survive the pause, not be lost with the unparked vote events. Only P1 is prompted; P2
+/// controls a single creature, so its sacrifice is automatic and raises no prompt — P1's answer is
+/// the pause's last input.
+///
+/// Grudge Keeper's body ("each opponent who voted for a choice you didn't vote for loses 2 life")
+/// parses to `Effect::Unimplemented { name: "unbound_subject", .. }` at this head (see
+/// `tests/fixtures/integration_cards/g.jsonl`, key `grudge keeper`), so the trigger reaches the
+/// stack but resolves to nothing. Its life loss is therefore not asserted here; the reach below is
+/// what the pause used to lose.
+#[test]
+fn tyrants_choice_vote_finished_trigger_waits_for_the_sacrifice_to_settle() {
+    let mut t = tyrant_observer_board();
+    tyrant_ballot(&mut t.runner, P0, "death");
+    tyrant_ballot(&mut t.runner, P1, "torture");
+    tyrant_ballot(&mut t.runner, P2, "death");
+
+    // P1's sacrifice prompt is open; the vote's own events are parked, not on the stack.
+    assert_eq!(
+        sorted(offered_cards(&t.runner, P1)),
+        sorted(vec![t.keeper, t.p1_other]),
+        "P1 is offered exactly the creatures it controls"
+    );
+    assert!(
+        t.runner.state().stack.is_empty(),
+        "the pause skips the post-action scan: no trigger is on the stack yet"
+    );
+
+    // Keep the observer alive: sacrifice the other creature.
+    t.runner
+        .act(GameAction::SelectCards {
+            cards: vec![t.p1_other],
+        })
+        .expect("P1 sacrifices the non-Keeper creature");
+    // P1's answer is the pause's last input: P2's lone creature is sacrificed without a prompt,
+    // so the resolution settles here.
+    assert!(
+        matches!(t.runner.state().waiting_for, WaitingFor::Priority { .. }),
+        "the vote settles to priority, got {:?}",
+        t.runner.state().waiting_for
+    );
+    assert_eq!(
+        zone_of(&t.runner, t.p1_other),
+        Zone::Graveyard,
+        "P1's chosen creature is sacrificed"
+    );
+    assert_eq!(
+        zone_of(&t.runner, t.p2_creature),
+        Zone::Graveyard,
+        "P2's lone creature is sacrificed without a prompt"
+    );
+    assert_eq!(
+        zone_of(&t.runner, t.keeper),
+        Zone::Battlefield,
+        "Grudge Keeper is the creature P1 keeps"
+    );
+    assert_eq!(
+        t.runner.state().stack.len(),
+        1,
+        "exactly the Grudge Keeper trigger is on the stack"
+    );
+    assert_eq!(
+        t.runner.state().stack[0].source_id,
+        t.keeper,
+        "the stack entry is Grudge Keeper's trigger"
+    );
+
+    t.runner.advance_until_stack_empty();
+    assert!(
+        t.runner.state().stack.is_empty(),
+        "the trigger resolves off the stack"
+    );
+    assert!(
+        matches!(t.runner.state().waiting_for, WaitingFor::Priority { .. }),
+        "the game returns to priority, got {:?}",
+        t.runner.state().waiting_for
+    );
+}
+
 /// Torture wins 2 to 1 (P0 torture, P1 torture, P2 death): each of the two opponents loses 4, the
 /// caster loses nothing, and nobody sacrifices anything.
 #[test]

@@ -8773,8 +8773,8 @@ pub const VOTE_BODY_BATCH_ENTRY_GAP: &str = "Effect:vote_body_batch_entry";
 /// belongs to ticket 361, which fixes the delivery; the row and this gap go away with it.
 pub const VOTE_BODY_SCOPED_DISCARD_GAP: &str = "Effect:vote_body_scoped_discard";
 
-/// Does a top-tally outcome have a scoped link matching `predicate`? Per-vote bodies instead
-/// resolve once per vote with that voter bound, in turn order (CR 701.38a).
+/// Does a top-tally outcome have a scoped link matching `predicate`? This check is limited to
+/// `TopVotes`; `PerVote` uses separate scoped, aggregate and per-ballot dispatch paths.
 fn vote_body_has_scoped_link(
     def: &AbilityDefinition,
     predicate: impl Fn(&AbilityDefinition) -> bool,

@@ -2385,6 +2385,7 @@ fn append_vote_ballot_and_advance(
     idx: u32,
     round: VoteRoundState,
 ) -> ResolutionChoiceOutcome {
+    let events_start = events.len();
     let VoteRoundState {
         player,
         remaining_votes,
@@ -2503,6 +2504,8 @@ fn append_vote_ballot_and_advance(
             && state.waiting_for != waiting_before_tally
             && !matches!(state.waiting_for, WaitingFor::Priority { .. })
         {
+            // CR 603.2 + CR 603.3b: the vote's own events are parked for dispatch once the action settles; the pause skips the post-action trigger scan.
+            crate::game::triggers::park_observer_triggers_if_paused(state, events, events_start);
             return ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone());
         }
         ResolutionChoiceOutcome::WaitingFor(finish_with_continuation(state, controller, events))
