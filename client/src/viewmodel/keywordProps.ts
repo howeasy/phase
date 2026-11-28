@@ -343,7 +343,7 @@ const MANA_COST_KEYWORDS = new Set([
   "Harmonize", "Foretell", "Mutate", "Disturb", "Overload",
   "Spectacle", "Surge", "Encore", "Outlast", "Scavenge", "Fortify",
   "Plot", "Offspring", "LevelUp", "Warp", "Sneak", "WebSlinging", "BeamMeUp", "Squad",
-  "Transmute", "Transfigure", "Recover", "Cleave", "Replicate",
+  "Transmute", "Transfigure", "Recover", "Cleave",
   "MoreThanMeetsTheEye", "Freerunning", "Specialize",
 ]);
 

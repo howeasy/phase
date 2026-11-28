@@ -115,7 +115,13 @@ describe("CastingVariantModal", () => {
   });
 
   it("renders and dispatches a beam-me-up choice carrying an Adventure face", () => {
-    const stomp = gameObjectFactory.sorcery().inGraveyard().withId(53).named("Stomp").build();
+    const stomp = gameObjectFactory
+      .instant()
+      .inGraveyard()
+      .withId(53)
+      .named("Stomp")
+      .withCost(["Red"], 1)
+      .build();
     const waitingFor: WaitingFor = {
       type: "CastingVariantChoice",
       data: {
@@ -144,22 +150,24 @@ describe("CastingVariantModal", () => {
   });
 
   // CR 601.2f-h: a menu option that pays an alternative cost with a non-mana
-  // part (Tenacious Underdog's Blitz: "{2}{B}{B}, Pay 2 life") shows that part,
+  // part (an alternative Blitz cost carrying "Pay 2 life") shows that part,
   // exactly as the engine provides it; an option without one shows none.
+  // The card is SYNTHETIC: a menu with an Escape route beside a Blitz route,
+  // and no single printed card is claimed.
   it("renders the engine-provided non-mana part of an option's cost", () => {
-    const underdog = gameObjectFactory
+    const syntheticBlitz = gameObjectFactory
       .creature()
       .inGraveyard()
       .withId(42)
-      .named("Tenacious Underdog")
-      .withCost(["Black"])
+      .named("Synthetic Blitz Creature")
+      .withCost(["Black"], 1)
       .build();
     const waitingFor: WaitingFor = {
       type: "CastingVariantChoice",
       data: {
         player: 0,
-        object_id: underdog.id,
-        card_id: underdog.card_id,
+        object_id: syntheticBlitz.id,
+        card_id: syntheticBlitz.card_id,
         options: [
           {
             variant: { type: "Escape" },
@@ -178,7 +186,7 @@ describe("CastingVariantModal", () => {
     setGameStoreForTest({
       gameState: gameStateFactory
         .withPlayers(0, 1)
-        .withObjects(underdog)
+        .withObjects(syntheticBlitz)
         .waitingFor(waitingFor)
         .build(),
       legalActions: [
@@ -195,22 +203,24 @@ describe("CastingVariantModal", () => {
     expect(escape).not.toHaveTextContent("Pay");
   });
 
-  // CR 702.103a + CR 601.2h: Detective's Phoenix's Bestow option shows its
+  // CR 702.103a + CR 601.2h: a menu option that pays a bestow cost shows its
   // "Collect evidence 6" with the engine-provided threshold.
+  // The card is SYNTHETIC: a menu with an Escape route beside a Bestow route,
+  // and no single printed card is claimed.
   it("renders the engine-provided collect-evidence threshold of a bestow option", () => {
-    const phoenix = gameObjectFactory
+    const syntheticBestow = gameObjectFactory
       .creature()
       .inGraveyard()
       .withId(43)
-      .named("Detective's Phoenix")
+      .named("Synthetic Bestow Creature")
       .withCost(["Red"], 2)
       .build();
     const waitingFor: WaitingFor = {
       type: "CastingVariantChoice",
       data: {
         player: 0,
-        object_id: phoenix.id,
-        card_id: phoenix.card_id,
+        object_id: syntheticBestow.id,
+        card_id: syntheticBestow.card_id,
         options: [
           {
             variant: { type: "Escape" },
@@ -229,7 +239,7 @@ describe("CastingVariantModal", () => {
     setGameStoreForTest({
       gameState: gameStateFactory
         .withPlayers(0, 1)
-        .withObjects(phoenix)
+        .withObjects(syntheticBestow)
         .waitingFor(waitingFor)
         .build(),
       legalActions: [
@@ -249,7 +259,7 @@ describe("CastingVariantModal", () => {
   // shows that cost with the engine-provided count, never the raw tag.
   it("renders the engine-provided return-to-hand part of a beam-me-up option", () => {
     const stomp = gameObjectFactory
-      .sorcery()
+      .instant()
       .inGraveyard()
       .withId(44)
       .named("Stomp")
@@ -301,16 +311,17 @@ describe("CastingVariantModal", () => {
   // that source, and the viewer's filtered object map supplies its name.
   it("names the granting source when two beam-me-up options cost the same", () => {
     const stomp = gameObjectFactory
-      .sorcery()
+      .instant()
       .inGraveyard()
       .withId(45)
       .named("Stomp")
       .withCost(["Red"], 1)
       .build();
     const scotty = gameObjectFactory
-      .creature()
+      .creature(2, 3)
       .withId(60)
       .named("Scotty, Miracle Worker")
+      .withCost(["Blue", "Blue"], 1)
       .build();
     const waitingFor: WaitingFor = {
       type: "CastingVariantChoice",
@@ -363,13 +374,19 @@ describe("CastingVariantModal", () => {
   // source shows only its redacted name.
   it("renders the announced permission and its terms from the engine", () => {
     const decoy = gameObjectFactory
-      .creature()
+      .creature(3, 1)
       .inGraveyard()
       .withId(50)
       .named("Riveteers Decoy")
       .withCost(["Green"], 1)
       .build();
-    const muldrotha = gameObjectFactory.creature().withId(51).named("Muldrotha, the Gravetide").build();
+    const muldrotha = gameObjectFactory
+      .creature(6, 6)
+      .legendary()
+      .withId(51)
+      .named("Muldrotha, the Gravetide")
+      .withCost(["Black", "Green", "Blue"], 3)
+      .build();
     const hidden = gameObjectFactory.creature().withId(52).named("Face-down Permanent").build();
     const authority = (source: number, extra: boolean) => ({
       announcement: {

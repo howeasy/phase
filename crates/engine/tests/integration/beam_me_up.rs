@@ -3220,10 +3220,10 @@ fn two_scottys_grant_once_and_one_leaving_keeps_the_other_grant() {
         sc.add_card_to_library_top(P0, "Library Card B");
         sc.with_mana_pool(P0, mana(ManaType::Blue, 6));
         let mut runner = sc.build();
-        // The second Scotty is the printed card with only its legendary
-        // supertype removed, so the legend rule (CR 704.5j) does not remove
-        // one of the two granters this test compares; its parsed abilities
-        // are the card database's.
+        // The second copy is SYNTHETIC: it is the printed Scotty's abilities
+        // with its legendary supertype removed and its name changed, so the
+        // legend rule (CR 704.5j) does not remove one of the two granters this
+        // test compares; its parsed abilities are the card database's.
         retype(
             &mut runner,
             second,
@@ -3231,6 +3231,9 @@ fn two_scottys_grant_once_and_one_leaving_keeps_the_other_grant() {
             &[],
             &["Human", "Artificer"],
         );
+        let second_copy = runner.state_mut().objects.get_mut(&second).unwrap();
+        second_copy.name = "Synthetic Scotty copy".to_string();
+        second_copy.base_name = "Synthetic Scotty copy".to_string();
         runner.state_mut().layers_dirty.mark_full();
         evaluate_layers(runner.state_mut());
         (runner, first, second, sorcery)
@@ -3714,8 +3717,9 @@ fn scotty_grant_on_a_card_with_no_mana_cost_is_unpayable() {
 
 /// S13 (CR 118.6 + CR 113.2c): dropping Scotty's unpayable instance leaves an
 /// independent printed beam me up on the same card. SYNTHETIC: no printed card
-/// has both no mana cost and beam me up; this is the printed Open Communications
-/// loaded from the card database with its mana cost removed.
+/// has both no mana cost and beam me up; this object starts from the printed
+/// Open Communications loaded from the card database, but its mana cost is
+/// removed and it is renamed, so it no longer claims to be that card.
 #[test]
 fn unpayable_scotty_grant_leaves_a_printed_beam_me_up() {
     let (mut runner, _scotty, bears, cards) =
@@ -3724,7 +3728,10 @@ fn unpayable_scotty_grant_leaves_a_printed_beam_me_up() {
             vec![sorcery_in_graveyard(sc, P0, "Open Communications", db)]
         });
     let card = cards[0];
-    runner.state_mut().objects.get_mut(&card).unwrap().mana_cost = ManaCost::NoCost;
+    let object = runner.state_mut().objects.get_mut(&card).unwrap();
+    object.mana_cost = ManaCost::NoCost;
+    object.name = "Synthetic costless beam sorcery".to_string();
+    object.base_name = "Synthetic costless beam sorcery".to_string();
     runner.state_mut().layers_dirty.mark_full();
     evaluate_layers(runner.state_mut());
 
@@ -4223,6 +4230,50 @@ fn cast_beam_inset(board: &mut InsetBoard, face: InsetSpellFace) -> CastRecord {
     record
 }
 
+/// Cast the chosen inset face from the graveyard by electing a granted
+/// flashback route (Lier), the sibling of `cast_beam_inset`'s beam election.
+/// Flashback pays no return-to-hand cost.
+fn cast_flashback_inset(board: &mut InsetBoard, face: InsetSpellFace) -> CastRecord {
+    let InsetBoard {
+        runner,
+        card,
+        target,
+        ..
+    } = board;
+    offer_inset(runner, *card);
+    choose_inset(runner);
+    let targets = [match face {
+        InsetSpellFace::Adventure => TargetRef::Player(P1),
+        InsetSpellFace::Omen => TargetRef::Object(*target),
+    }];
+    let record = drive_cast(
+        runner,
+        *card,
+        CastIntent::default_choices()
+            .targeting(&targets)
+            .elect_flashback(),
+    );
+    assert!(
+        record.return_choices.is_none(),
+        "flashback pays no return cost"
+    );
+    assert_eq!(zone(runner, *card), Zone::Stack);
+    assert!(
+        runner.state().stack.iter().any(|entry| {
+            entry.id == *card
+                && matches!(
+                    entry.kind,
+                    StackEntryKind::Spell {
+                        casting_variant: CastingVariant::Flashback,
+                        ..
+                    }
+                )
+        }),
+        "the spell is on the stack under its flashback cost"
+    );
+    record
+}
+
 fn assert_permanent_face(runner: &GameRunner, id: ObjectId, name: &str, expected_zone: Zone) {
     let object = &runner.state().objects[&id];
     assert_eq!(object.zone, expected_zone);
@@ -4568,6 +4619,82 @@ fn an_unstolen_scotty_stomp_still_grants_the_adventure_permission() {
     assert_settled(&board.runner);
     assert_permanent_face(&board.runner, board.card, GIANT, Zone::Exile);
     assert!(has_adventure_permission(&board.runner, board.card));
+}
+
+// CR 715.3d + CR 118.9 + CR 702.34a: a flashed-back Stomp belongs to the
+// controller that paid its flashback cost. Taking the spell before it resolves
+// exiles it under the thief's control, so the thief — not the owner — may cast
+// the Giant even though no beam me up cost was paid.
+#[test]
+fn a_stolen_lier_flashback_stomp_lets_the_controller_not_the_owner_cast_the_giant() {
+    fn stolen_flashback_exiled() -> InsetBoard {
+        let mut board = inset_board(GIANT, Zone::Graveyard, &[SCOTTY, LIER], true);
+        cast_flashback_inset(&mut board, InsetSpellFace::Adventure);
+        steal_spell(&mut board.runner, board.card);
+        assert_eq!(
+            board.runner.state().objects[&board.card].controller,
+            P1,
+            "REACH: the layer-2 steal is live on the stack object"
+        );
+        pass_until_prompt(&mut board.runner);
+        assert_eq!(
+            choose_inset_exile(&mut board.runner),
+            P1,
+            "CR 616.1e: the stolen spell's controller orders its own stack exit"
+        );
+        assert_settled(&board.runner);
+        assert_permanent_face(&board.runner, board.card, GIANT, Zone::Exile);
+        board
+    }
+
+    let mut thief = stolen_flashback_exiled();
+    assert!(
+        !has_adventure_permission(&thief.runner, thief.card),
+        "CR 715.3d: the owner-only AdventureCreature permission is not granted"
+    );
+    assert!(
+        has_controller_cast_grant(&thief.runner, thief.card, P1),
+        "REACH: the exile grant names the spell's controller for {{2}}{{R}}"
+    );
+
+    // The thief: active in their precombat main with the Giant's printed cost.
+    add_giant_mana(&mut thief.runner, P1);
+    set_main_phase_window(&mut thief.runner, P1);
+    assert!(
+        offers_cast_of(&thief.runner, thief.card),
+        "CR 715.3d: the thief holds the creature cast"
+    );
+    let action = inset_cast_action(&thief.runner, thief.card);
+    thief
+        .runner
+        .act(action)
+        .expect("the thief casts the Giant from exile");
+    drive_cast(&mut thief.runner, thief.card, CastIntent::default_choices());
+    assert_eq!(
+        zone(&thief.runner, thief.card),
+        Zone::Stack,
+        "the Giant is a spell on the stack under its new controller"
+    );
+
+    // The owner: the identical exile, mana, and main-phase window, still no cast.
+    let mut owner = stolen_flashback_exiled();
+    add_giant_mana(&mut owner.runner, P0);
+    set_main_phase_window(&mut owner.runner, P0);
+    assert!(
+        !offers_cast_of(&owner.runner, owner.card),
+        "CR 715.3d: the owner has no permission for the stolen card"
+    );
+    let action = inset_cast_action(&owner.runner, owner.card);
+    let refused = owner.runner.act(action);
+    assert!(
+        refused.is_err(),
+        "the owner's cast is refused, got {refused:?}"
+    );
+    assert_eq!(
+        zone(&owner.runner, owner.card),
+        Zone::Exile,
+        "the refused cast leaves the card in exile"
+    );
 }
 
 #[test]

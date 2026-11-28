@@ -40413,9 +40413,9 @@ mod beam_inset_tests {
 
     /// F6 round 2: the back-face guard asks whether the stored face's statics
     /// could ADD beam me up off-zone, not merely whether it has statics.
-    /// Halvar // Sword of the Realms' back face pumps and grants vigilance, so
-    /// it must not open the Beam path; a back-face static that grants the
-    /// keyword to itself in the graveyard must.
+    /// SYNTHETIC card: no printed card has these back-face statics. A back-face
+    /// static that pumps and grants vigilance must not open the Beam path; a
+    /// back-face static that grants the keyword to itself in the graveyard must.
     #[test]
     fn back_face_static_only_opens_the_beam_gate_when_it_can_grant_the_keyword() {
         use crate::game::game_object::BackFaceData;
@@ -40429,23 +40429,23 @@ mod beam_inset_tests {
             &mut state,
             CardId(1),
             P0,
-            "Halvar, God of Battle".to_string(),
+            "Synthetic Front Face".to_string(),
             Zone::Graveyard,
         );
         let back = |statics: Vec<StaticDefinition>| BackFaceData {
-            name: "Sword of the Realms".to_string(),
+            name: "Synthetic Back Face".to_string(),
             static_definitions: statics.into(),
             ..BackFaceData::default()
         };
 
         // "Equipped creature gets +2/+0 and has vigilance": an anthem whose
         // affected set is neither itself nor a graveyard-functioning static.
-        let sword_of_the_realms = StaticDefinition::continuous()
+        let pump_and_vigilance = StaticDefinition::continuous()
             .affected(TargetFilter::Typed(TypedFilter::creature()))
             .modifications(vec![ContinuousModification::AddKeyword {
                 keyword: Keyword::Vigilance,
             }]);
-        state.objects.get_mut(&id).unwrap().back_face = Some(back(vec![sword_of_the_realms]));
+        state.objects.get_mut(&id).unwrap().back_face = Some(back(vec![pump_and_vigilance]));
         assert!(
             !object_could_have_beam_me_up(&state, id),
             "a pump-and-vigilance back-face static is not a beam me up contribution"

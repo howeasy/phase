@@ -27489,18 +27489,18 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
     /// precon-unplayable and warned, as its coverage status already says.
     #[test]
     fn held_keyword_cards_are_unplayable_and_warned() {
-        let face = build_oracle_face(
-            &printed_atomic_card(
-                "Sheltering Ancient",
-                SHELTERING_ANCIENT,
-                "{1}{G}",
-                "G",
-                &["Creature"],
-                &["Treefolk"],
-                &["Trample", "Cumulative upkeep"],
-            ),
-            None,
+        let mut atomic = printed_atomic_card(
+            "Sheltering Ancient",
+            SHELTERING_ANCIENT,
+            "{1}{G}",
+            "G",
+            &["Creature"],
+            &["Treefolk"],
+            &["Trample", "Cumulative upkeep"],
         );
+        atomic.power = Some("5".to_string());
+        atomic.toughness = Some("5".to_string());
+        let face = build_oracle_face(&atomic, None);
         assert!(
             // allow-raw-authority: asserts the parsed CardFace's printed keyword list, not a game object's effective keywords
             face.keywords.iter().any(|kw| matches!(
