@@ -1238,6 +1238,15 @@ pub(super) struct ResolvingSpellExit {
     /// consequence.
     face: Option<InsetSpellFace>,
     outcome: InsetRuleOutcome,
+    /// CR 715.3d + CR 118.9: how the resolving spell was cast, read from the
+    /// resolution carrier while the spell was still on the stack. `None` when
+    /// the exiting object is not the resolving carrier (a countered spell's
+    /// exit, or a move another resolution makes).
+    casting_variant: Option<CastingVariant>,
+    /// CR 715.3d: the spell's controller at exit. The stack exit resets the
+    /// object's controller to its owner fallback, so the permission decision
+    /// must read the pre-move value.
+    spell_controller: PlayerId,
     /// CR 614.1a + CR 607.2b: the linked-exile rider's outcome, present only
     /// when its replacement was the one applied to the spell's default move.
     linked_exile: Option<LinkedExileExit>,
@@ -1256,11 +1265,36 @@ enum InsetRuleOutcome {
     Bypassed,
 }
 
+/// CR 715.3d: how the resolving spell was cast, read from the resolution
+/// carrier while the exiting object is still on the stack. `None` when the
+/// exiting object is not the resolving carrier — a countered spell's exit, or
+/// a move another resolution makes, carries no resolving-spell variant.
+fn resolving_spell_casting_variant(
+    state: &GameState,
+    object_id: ObjectId,
+) -> Option<CastingVariant> {
+    state
+        .resolving_stack_entry
+        .as_ref()
+        .filter(|entry| entry.id == object_id)
+        .and_then(|entry| match &entry.kind {
+            StackEntryKind::Spell {
+                casting_variant, ..
+            } => Some(*casting_variant),
+            StackEntryKind::ActivatedAbility { .. }
+            | StackEntryKind::TriggeredAbility { .. }
+            | StackEntryKind::KeywordAction { .. }
+            | StackEntryKind::CombatDamage { .. } => None,
+        })
+}
+
 /// CR 614.1a + CR 616.1e: snapshot what a resolving spell's default move must
 /// settle after delivery — the inset face rule (CR 715.3d / CR 720.3d) and the
 /// linked-exile rider (CR 607.2b + CR 406.6) — for both the immediate and the
-/// resumed delivery. `None` when the move owes neither: an ordinary spell with
-/// no linked source competing for its graveyard move.
+/// resumed delivery. It also captures how the spell was cast and who controlled
+/// it, because the Adventure permission turns on the CR 715.3d
+/// owner/controller relation. `None` when the move owes neither: an ordinary
+/// spell with no linked source competing for its graveyard move.
 pub(super) fn resolving_spell_exit_snapshot(
     state: &GameState,
     object_id: ObjectId,
@@ -1290,9 +1324,12 @@ pub(super) fn resolving_spell_exit_snapshot(
     if face.is_none() && linked_exile.is_none() {
         return None;
     }
+    let spell_controller = state.objects.get(&object_id)?.controller;
     Some(ResolvingSpellExit {
         face,
         outcome,
+        casting_variant: resolving_spell_casting_variant(state, object_id),
+        spell_controller,
         linked_exile,
     })
 }
@@ -1329,10 +1366,22 @@ pub(super) fn settle_resolving_spell_exit(
     if let (InsetRuleOutcome::Applied, Some(face), Some(obj)) =
         (exit.outcome, exit.face, state.objects.get_mut(&object_id))
     {
+        // CR 715.3d + CR 118.9: the spell's controller exiles it, and only that
+        // player may play it. `AdventureCreature` is consumed solely by the
+        // card's owner (`casting::has_exile_cast_permission` reads
+        // `obj.owner == player`), so it cannot express the permission a
+        // controller other than the owner holds. A beam-cast Adventure stolen
+        // while on the stack (its alternative cost was paid by that controller,
+        // CR 118.9a) is exiled under the thief's control with no creature-cast
+        // permission, rather than handing the owner a cast the rules give to
+        // the controller.
+        let stolen_beam = matches!(exit.casting_variant, Some(CastingVariant::BeamMeUp { .. }))
+            && exit.spell_controller != obj.owner;
         match face {
-            InsetSpellFace::Adventure if obj.zone == Zone::Exile => obj
-                .casting_permissions
-                .push(crate::types::ability::CastingPermission::AdventureCreature),
+            InsetSpellFace::Adventure if obj.zone == Zone::Exile && !stolen_beam => {
+                obj.casting_permissions
+                    .push(crate::types::ability::CastingPermission::AdventureCreature);
+            }
             // CR 701.24c: Shuffle even if the card was redirected out of the
             // library move. If it did reach the library, delivery shuffled it.
             InsetSpellFace::Omen if obj.zone != Zone::Library => {

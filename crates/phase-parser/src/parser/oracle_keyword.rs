@@ -3247,7 +3247,7 @@ fn type_filter_subject_name(tf: &TypeFilter) -> String {
 /// exactly how a candidate recognizer starts silently swallowing card text.
 ///
 /// CR 702.29e adds the one NON-fixed rule (typecycling), handled separately below.
-pub(crate) const KEYWORD_COST_PREFIXES: [&str; 99] = [
+pub(crate) const KEYWORD_COST_PREFIXES: [&str; 100] = [
     "cycling",
     "basic landcycling",
     "flashback",

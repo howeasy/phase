@@ -23,12 +23,12 @@ use engine::game::keywords::{
     beam_me_up_granted_by, beam_me_up_instances, can_be_beamed_up, effective_beam_me_up_cost,
     object_has_effective_keyword_kind, BeamMeUpInstance,
 };
-use engine::game::layers::evaluate_layers;
+use engine::game::layers::{evaluate_layers, flush_layers};
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::ability::{
-    AbilityCost, CastingPermission, DigRestOrder, Effect, FilterProp, TargetFilter, TargetRef,
-    TypedFilter,
+    AbilityCost, CastingPermission, ContinuousModification, DigRestOrder, Duration, Effect,
+    FilterProp, TargetFilter, TargetRef, TypedFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::{CoreType, Supertype};
@@ -4236,6 +4236,55 @@ fn has_adventure_permission(runner: &GameRunner, id: ObjectId) -> bool {
         .contains(&CastingPermission::AdventureCreature)
 }
 
+/// CR 613.1b + CR 109.4: take control of the spell on the stack the way a
+/// real steal effect does — a layer-2 `ChangeController` continuous effect.
+/// Writing `objects[id].controller` directly does not survive: the next layer
+/// flush re-seeds a stack object's controller from its carrier.
+fn steal_spell(runner: &mut GameRunner, spell: ObjectId) {
+    let source = runner
+        .state()
+        .objects
+        .values()
+        .find(|obj| obj.name == SCOTTY)
+        .expect("Scotty staged the beam cast")
+        .id;
+    runner
+        .state_mut()
+        .add_transient_continuous_effect(
+            source,
+            P1,
+            Duration::UntilEndOfTurn,
+            TargetFilter::SpecificObject { id: spell },
+            vec![ContinuousModification::ChangeController],
+            None,
+        )
+        .expect("the steal installs");
+    flush_layers(runner.state_mut());
+}
+
+/// Answer the CR 616.1e stack-exit order with the inset candidate, returning
+/// the player the engine asked so a test can prove whose exit it is.
+fn choose_inset_exile(runner: &mut GameRunner) -> PlayerId {
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = &runner.state().waiting_for
+    else {
+        panic!(
+            "expected the stack-exit order, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let chooser = *player;
+    let index = candidates
+        .iter()
+        .position(|candidate| candidate.description == "Exile it, castable as its creature")
+        .expect("the Adventure candidate is offered");
+    runner
+        .act(GameAction::ChooseReplacement { index })
+        .expect("choose the inset exit");
+    chooser
+}
+
 #[derive(Clone, Copy)]
 enum InsetExitOrder {
     Inset,
@@ -4377,6 +4426,54 @@ fn a_beam_stomp_stack_exit_is_not_journaled_as_a_zone_change_command() {
             )),
         "CR 400.7: the generic zone-command journal excludes Stack exits (zones.rs move_to_zone_with_entry_flags), so a spell's exit outcome is never replayed from a recorded move; the face restore and the CR 715.3d permission live in settle_resolving_spell_exit"
     );
+}
+
+// CR 715.3d + CR 118.9: a beam-cast Adventure belongs to the controller that
+// paid the alternative cost. Taking the spell before it resolves exiles it
+// under the thief's control, so the owner must not receive the creature cast —
+// the permission belongs to the owner/controller relation, and `AdventureCreature`
+// is consumed only by the owner.
+#[test]
+fn a_stolen_scotty_stomp_grants_no_adventure_permission() {
+    let mut board = inset_board(GIANT, Zone::Graveyard, &[SCOTTY], true);
+    cast_beam_inset(&mut board, InsetSpellFace::Adventure);
+    steal_spell(&mut board.runner, board.card);
+    assert_eq!(
+        board.runner.state().objects[&board.card].controller,
+        P1,
+        "REACH: the layer-2 steal is live on the stack object"
+    );
+    pass_until_prompt(&mut board.runner);
+    assert_eq!(
+        choose_inset_exile(&mut board.runner),
+        P1,
+        "CR 616.1e: the stolen spell's controller orders its own stack exit"
+    );
+    assert_settled(&board.runner);
+    assert_permanent_face(&board.runner, board.card, GIANT, Zone::Exile);
+    assert!(
+        !has_adventure_permission(&board.runner, board.card),
+        "CR 715.3d: the card is exiled under the thief's control with no creature cast for the owner"
+    );
+}
+
+// CR 715.3d: with controller == owner the beam-cast Adventure still grants the
+// creature cast — the guard is the stolen owner/controller relation, not the
+// beam route itself.
+#[test]
+fn an_unstolen_scotty_stomp_still_grants_the_adventure_permission() {
+    let mut board = inset_board(GIANT, Zone::Graveyard, &[SCOTTY], true);
+    cast_beam_inset(&mut board, InsetSpellFace::Adventure);
+    assert_eq!(
+        board.runner.state().objects[&board.card].controller,
+        P0,
+        "REACH: the caster still controls the spell"
+    );
+    pass_until_prompt(&mut board.runner);
+    assert_eq!(choose_inset_exile(&mut board.runner), P0);
+    assert_settled(&board.runner);
+    assert_permanent_face(&board.runner, board.card, GIANT, Zone::Exile);
+    assert!(has_adventure_permission(&board.runner, board.card));
 }
 
 #[test]
