@@ -9,7 +9,7 @@ use crate::types::ability::{
     AbilityCost, ChoiceType, ChosenAttribute, CostPaidObjectSnapshot, DigRestOrder,
     DigRestSplitScope, Effect, EffectKind, ForwardedResultContext, GuessOutcome, LibraryPosition,
     ParentTargetMissingReason, QuantityExpr, QuantityRef, ReciprocalZoneChoiceRole,
-    ResolvedAbility, TapCreaturesSelectionMode, TargetRef,
+    ResolvedAbility, TapCreaturesSelectionMode, TargetRef, VoteTally,
 };
 use crate::types::actions::{GameAction, LearnOption, OutsideGameSelection};
 use crate::types::events::GameEvent;
@@ -2476,6 +2476,10 @@ fn append_vote_ballot_and_advance(
                 .collect(),
         });
         let candidate_object_ids: Vec<ObjectId> = candidate_objects.iter().copied().collect();
+        let keep_tally_prompt = matches!(tally_mode, VoteTally::TopVotes { .. })
+            && per_choice_effect
+                .iter()
+                .any(|ability| ability.player_scope.is_some());
         let waiting_before_tally = state.waiting_for.clone();
         let _ = effects::vote::resolve_tally(
             state,
@@ -2491,12 +2495,12 @@ fn append_vote_ballot_and_advance(
             &chain_root_targets,
             events,
         );
-        // CR 608.2c + CR 701.38: a per-choice body that stopped for a decision of its own
-        // (Expropriate's "choose a permanent owned by the voter", Sail into the West's
-        // "each player returns up to two cards", a sacrifice or discard choice) owns the
-        // prompt now. Its parked frames keep that prompt and then resume the remaining
-        // ballots; handing priority back here would drop the prompt.
-        if state.waiting_for != waiting_before_tally
+        // A top-votes vote whose winning body is player-scoped (Tyrant's Choice: "each opponent
+        // sacrifices a creature of their choice") owns the prompt it raised: its parked frames keep
+        // that prompt and then resume. Per-vote tallies and unscoped bodies are not touched and hand
+        // priority back as before.
+        if keep_tally_prompt
+            && state.waiting_for != waiting_before_tally
             && !matches!(state.waiting_for, WaitingFor::Priority { .. })
         {
             return ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone());

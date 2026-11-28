@@ -283,9 +283,11 @@ fn only_bite_magister_and_sail_report_vote_body_gaps() {
     );
 }
 
-/// A per-vote tally resolves each body once per vote with that voter bound, so the whole-table gap does
-/// not apply: Virtus's Maneuver (Battlebond friend-or-foe, a `PerVote` vote that was supported before this
-/// change) stays supported. Found by the whole-pool coverage diff, which listed it as newly unsupported.
+/// The seat-order gap classifier covers top-votes tallies only. Per-vote tallies keep their dispatch as
+/// on main, so Virtus's Maneuver (Battlebond friend-or-foe, a `PerVote` vote that was supported before
+/// this change) stays supported. This test checks the gap list only; it says nothing about how the
+/// resolver orders its decisions. Found by the whole-pool coverage diff, which listed it as newly
+/// unsupported.
 #[test]
 fn a_per_vote_friend_or_foe_body_is_not_in_the_gap() {
     let virtus = Row {

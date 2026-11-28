@@ -1058,3 +1058,126 @@ fn magister_of_worth_condemnation_wins_destroys_all_other_creatures() {
         assert_eq!(zone_of(&b.runner, id), Zone::Graveyard, "{id:?}");
     }
 }
+
+// ───────────────────────────── Per-vote characterization ─────────────────────────────
+
+/// Capital Punishment (Sorcery, {4}{B}{B}), verbatim.
+const CAPITAL_PUNISHMENT: &str = "Council's dilemma — Starting with you, each player votes for death or taxes. Each opponent sacrifices a creature of their choice for each death vote and discards a card for each taxes vote.";
+
+/// Characterization of main, not a claim of correct behaviour: Capital Punishment's per-vote tally is
+/// unchanged by this change and this test passes identically on the merge base and the head.
+/// What main produces: the sacrifice and discard are dropped on main, a known pre-existing defect that this test records and does not endorse.
+const CAPITAL_PUNISHMENT_OBSERVED: &str = "waiting_for=Priority { player: PlayerId(0) }; p1_creatures=[Battlefield, Battlefield]; p1_hand=[Hand, Hand]; p1_graveyard_len=0; stack_len=0";
+
+/// Characterization of main, not a claim of correct behaviour: this `PerVote` card is unchanged by
+/// this change and the test passes identically on the merge base and the head.
+#[test]
+fn capital_punishment_per_vote_prompts_are_unchanged() {
+    let mut scenario = GameScenario::new_n_player(2, 31);
+    scenario.at_phase(Phase::PreCombatMain);
+    let p1_creatures = vec![
+        add_creature(&mut scenario, "Grizzly Bears", "Bear", 2, 2, P1, P1).id,
+        add_creature(&mut scenario, "Hill Giant", "Giant", 3, 3, P1, P1).id,
+    ];
+    let p1_hand = vec![
+        add_hand_land(&mut scenario, P1, "Forest"),
+        add_hand_land(&mut scenario, P1, "Island"),
+    ];
+    let swamps = add_swamps(&mut scenario, P0, 6);
+    let spell = {
+        let mut builder = scenario.add_spell_to_hand_from_oracle(
+            P0,
+            "Capital Punishment",
+            false,
+            CAPITAL_PUNISHMENT,
+        );
+        builder.with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Black, ManaCostShard::Black],
+            generic: 4,
+        });
+        builder.id()
+    };
+    let mut runner = scenario.build();
+    cast_paying_printed_cost(&mut runner, P0, spell, &swamps);
+
+    ballot(&mut runner, P0, ["death", "taxes"], "death");
+    ballot(&mut runner, P1, ["death", "taxes"], "taxes");
+
+    let observed = format!(
+        "waiting_for={:?}; p1_creatures={:?}; p1_hand={:?}; p1_graveyard_len={}; stack_len={}",
+        runner.state().waiting_for,
+        p1_creatures
+            .iter()
+            .map(|id| zone_of(&runner, *id))
+            .collect::<Vec<_>>(),
+        p1_hand
+            .iter()
+            .map(|id| zone_of(&runner, *id))
+            .collect::<Vec<_>>(),
+        graveyard_of(&runner, P1).len(),
+        runner.state().stack.len(),
+    );
+    assert_eq!(
+        CAPITAL_PUNISHMENT_OBSERVED,
+        observed.as_str(),
+        "observed on this build: {observed:?}"
+    );
+}
+
+/// Virtus's Maneuver (Sorcery, {2}{B}), verbatim.
+const VIRTUS_MANEUVER: &str = "For each player, choose friend or foe. Each friend returns a creature card from their graveyard to their hand. Each foe sacrifices a creature of their choice.";
+
+/// Characterization of main, not a claim of correct behaviour: Virtus's Maneuver's per-vote tally is
+/// unchanged by this change and this test passes identically on the merge base and the head.
+/// What main produces: this test records main's value and does not endorse it.
+const VIRTUS_MANEUVER_OBSERVED: &str = "waiting_for=Priority { player: PlayerId(0) }; p0_grave=Hand; p1_grave=Graveyard; p0_creature=Battlefield; p1_creature=Graveyard; p1_hand=[Hand]; p1_graveyard_len=2; stack_len=0";
+
+/// Characterization of main, not a claim of correct behaviour: this `PerVote` card is unchanged by
+/// this change and the test passes identically on the merge base and the head.
+#[test]
+fn virtus_maneuver_per_vote_prompts_are_unchanged() {
+    let mut scenario = GameScenario::new_n_player(2, 37);
+    scenario.at_phase(Phase::PreCombatMain);
+    let p0_grave = scenario
+        .add_creature_to_graveyard(P0, "Grizzly Bears", 2, 2)
+        .id();
+    let p1_grave = scenario
+        .add_creature_to_graveyard(P1, "Hill Giant", 3, 3)
+        .id();
+    let p0_creature = add_creature(&mut scenario, "Runeclaw Bear", "Bear", 2, 2, P0, P0).id;
+    let p1_creature = add_creature(&mut scenario, "Pillarfield Ox", "Ox", 2, 4, P1, P1).id;
+    let p1_hand = vec![add_hand_land(&mut scenario, P1, "Mountain")];
+    let swamps = add_swamps(&mut scenario, P0, 3);
+    let spell = {
+        let mut builder =
+            scenario.add_spell_to_hand_from_oracle(P0, "Virtus's Maneuver", false, VIRTUS_MANEUVER);
+        builder.with_mana_cost(printed_cost(2));
+        builder.id()
+    };
+    let mut runner = scenario.build();
+    cast_paying_printed_cost(&mut runner, P0, spell, &swamps);
+
+    ballot(&mut runner, P0, ["friend", "foe"], "friend");
+    ballot(&mut runner, P1, ["friend", "foe"], "foe");
+
+    let observed = format!(
+        "waiting_for={:?}; p0_grave={:?}; p1_grave={:?}; p0_creature={:?}; p1_creature={:?}; \
+         p1_hand={:?}; p1_graveyard_len={}; stack_len={}",
+        runner.state().waiting_for,
+        zone_of(&runner, p0_grave),
+        zone_of(&runner, p1_grave),
+        zone_of(&runner, p0_creature),
+        zone_of(&runner, p1_creature),
+        p1_hand
+            .iter()
+            .map(|id| zone_of(&runner, *id))
+            .collect::<Vec<_>>(),
+        graveyard_of(&runner, P1).len(),
+        runner.state().stack.len(),
+    );
+    assert_eq!(
+        VIRTUS_MANEUVER_OBSERVED,
+        observed.as_str(),
+        "observed on this build: {observed:?}"
+    );
+}
