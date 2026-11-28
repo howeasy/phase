@@ -23999,19 +23999,6 @@ fn granted_alternative_cost(
     )
 }
 
-/// CR 118.3 + CR 601.2a: the object-paid required additional cost of the spell
-/// `object_id` being judged, when its declaration is mandatory.
-fn required_additional_cost(state: &GameState, object_id: ObjectId) -> Option<&AbilityCost> {
-    match state
-        .objects
-        .get(&object_id)
-        .and_then(|obj| obj.additional_cost.as_ref())
-    {
-        Some(AdditionalCost::Required(cost)) => Some(cost),
-        _ => None,
-    }
-}
-
 /// CR 118.3 + CR 601.2g-h: whether a beam me up cast's mana is payable beside
 /// the creature its return leg pays with. Mana abilities are activated before
 /// costs are paid (CR 601.2g), so the returned creature may still tap for mana,
@@ -24022,45 +24009,17 @@ fn required_additional_cost(state: &GameState, object_id: ObjectId) -> Option<&A
 /// The return is one creature by construction
 /// (`casting_costs::beam_me_up_return_creature_cost`), so one reserved
 /// candidate witnesses the payment.
-///
-/// When the cast also requires an object-paid additional cost (`required`), the
-/// return leg, every object leg of that cost and the mana are one joint
-/// payment: the mana is judged only under an assignment that gives each leg its
-/// own permanent.
 fn beam_me_up_mana_payable_with_probe(
     state: &GameState,
     player: PlayerId,
     prepared: &PreparedSpellCast,
     granted_by: Option<ObjectIncarnationRef>,
-    required: Option<&AbilityCost>,
     mana_payable_on: &impl Fn(&GameState) -> bool,
 ) -> bool {
     // Holding an object only removes resources, so mana unpayable with nothing
     // held can't be made payable by any reservation.
     if !mana_payable_on(state) {
         return false;
-    }
-    if let Some(required) = required {
-        // CR 118.3 + CR 601.2g-h: the return leg, every object leg of a required
-        // additional cost and the mana are one joint payment.
-        return casting_costs::beam_me_up_joint_reservation_payable(
-            state,
-            player,
-            prepared.object_id,
-            granted_by,
-            required,
-            &|held| {
-                reserved_payment_state(
-                    state,
-                    player,
-                    &PaymentReservation {
-                        life: 0,
-                        objects: held,
-                    },
-                )
-                .is_some_and(|scratch| mana_payable_on(&scratch))
-            },
-        );
     }
     casting_costs::beam_me_up_returnable_creatures(state, player, prepared.object_id, granted_by)
         .into_iter()
@@ -24188,7 +24147,11 @@ fn can_cast_prepared_now_with_probe(
         // objects, because the prompts settle one leg before the other and each
         // excludes what the other already selected. The cast is offered only
         // while some assignment leaves every leg its own permanent.
-        if let Some(cost) = required_additional_cost(state, prepared.object_id) {
+        if let Some(AdditionalCost::Required(cost)) = state
+            .objects
+            .get(&prepared.object_id)
+            .and_then(|obj| obj.additional_cost.as_ref())
+        {
             if !casting_costs::beam_me_up_return_pays_beside_required_cost(
                 state,
                 player,
@@ -24499,7 +24462,6 @@ fn can_cast_prepared_now_with_probe(
                             player,
                             prepared,
                             granted_by,
-                            required_additional_cost(state, prepared.object_id),
                             &mana_payable_on,
                         )
                     }
@@ -24566,7 +24528,6 @@ fn can_cast_prepared_now_with_probe(
             player,
             prepared,
             granted_by,
-            required_additional_cost(state, prepared.object_id),
             &mana_payable_on,
         ),
         _ => mana_payable_on(state),
