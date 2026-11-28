@@ -28892,7 +28892,7 @@ pub fn become_copy_recipient_slot_filter(effect: &Effect) -> Option<&TargetFilte
     }
 }
 
-/// CR 115.1a + CR 601.2c: the `Effect::GiveControl` recipient this node
+/// CR 115.1a/c/d + CR 601.2c: the `Effect::GiveControl` recipient this node
 /// ANNOUNCES as a target slot. ONE gate for every seam (both slot collectors,
 /// both assigners, the sink and minimum-reservation predicates, the CR 608.2b
 /// validator, the retarget slot ladder) and for coverage's narrowed
@@ -28901,7 +28901,7 @@ pub fn become_copy_recipient_slot_filter(effect: &Effect) -> Option<&TargetFilte
 /// Returns `None` when the declared shape is out of scope for announcement:
 /// `multi_target` ("any number of", "up to three" — a plural run, not one
 /// slot), `TargetSelectionMode::Random` ("chosen at random" cannot be a
-/// controller choice; CR 701.9b analogously), or `TargetChoiceTiming::Resolution` (the
+/// controller choice), or `TargetChoiceTiming::Resolution` (the
 /// recipient is not printed as "target"). All three keep the coverage gap.
 pub fn give_control_recipient_slot_filter<'a>(
     effect: &'a Effect,

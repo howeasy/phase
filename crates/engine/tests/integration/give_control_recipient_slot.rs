@@ -16,7 +16,7 @@
 //! `evaluate_layers` (CR 613.1b), not off a raw field left behind by the
 //! resolver.
 //!
-//! The last two rows are the validation witnesses:
+//! The validation witnesses:
 //!
 //! * alive-but-illegal recipient: P1 answers Harmless Offering
 //!   with Teferi's Protection ("you gain protection from everything", CR 702.16j
@@ -27,6 +27,10 @@
 //!   prompt exposes the player position (`slot_pools[0]` contains P2, not P0),
 //!   and the submission `[Player(P2), Object]` is accepted and hands the
 //!   permanent to P2.
+//! * partial legality (CR 608.2b): P1 answers Harmless Offering with Doom Blade
+//!   so the object target leaves the battlefield while the recipient stays
+//!   legal; the spell still resolves, the dead object slot is dropped, and no
+//!   permanent changes controller.
 //!
 //! The `[Object, Player]` row is the push-order witness for row 1: slot 0
 //! offers players and rejects an object, slot 1 offers the object.
@@ -39,6 +43,10 @@
 //! (Custody Battle), and a modal becomes-blocked trigger (Bill Ferny, Bree
 //! Swindler). Each row chooses the second opponent P2, so the unique-opponent
 //! fallback cannot satisfy it, and reads control back through layers.
+//!
+//! Row 20 is the whole-card witness for Mindslaver Toolkit's second ability
+//! (`{X}, {T}: Choose any number — …`): X=1 with all three modes chosen in one
+//! activation, then life, hand, and battlefield asserted separately.
 
 use engine::game::combat::AttackTarget;
 use engine::game::layers::evaluate_layers;
@@ -62,7 +70,7 @@ use engine::types::zones::Zone;
 /// was announced as a target slot.
 const P2: PlayerId = PlayerId(2);
 
-// --- Verbatim Oracle text (MTGJSON card data, base 2e83200477) -------------
+// --- Verbatim Oracle text (MTGJSON card data) ------------------------------
 
 const DONATE: &str = "Target player gains control of target permanent you control.";
 const HARMLESS_OFFERING: &str = "Target opponent gains control of target permanent you control.";
@@ -130,14 +138,15 @@ fn fund_p0(scenario: &mut GameScenario) {
 }
 
 fn fund_p1(scenario: &mut GameScenario) {
-    // Teferi's Protection {2}{W} and Deflecting Swat {2}{R} (no commander, so the
-    // free cast is unavailable).
+    // Teferi's Protection {2}{W}, Deflecting Swat {2}{R} (no commander, so the
+    // free cast is unavailable), and Doom Blade {1}{B}.
     scenario.with_mana_pool(
         P1,
         [
             mana(ManaType::Colorless, 4),
             mana(ManaType::White, 2),
             mana(ManaType::Red, 2),
+            mana(ManaType::Black, 2),
         ]
         .concat(),
     );
@@ -251,6 +260,27 @@ fn counters(runner: &GameRunner, id: ObjectId, kind: CounterType) -> u32 {
         .get(&kind)
         .copied()
         .unwrap_or(0)
+}
+
+fn life_of(runner: &GameRunner, player: PlayerId) -> i32 {
+    runner
+        .state()
+        .players
+        .iter()
+        .find(|seat| seat.id == player)
+        .expect("the player is seated")
+        .life
+}
+
+fn hand_len(runner: &GameRunner, player: PlayerId) -> usize {
+    runner
+        .state()
+        .players
+        .iter()
+        .find(|seat| seat.id == player)
+        .expect("the player is seated")
+        .hand
+        .len()
 }
 
 /// Battlefield tokens named `name`, in battlefield order.
@@ -1003,6 +1033,123 @@ fn teferi_protection_makes_the_declared_recipient_illegal_and_no_handoff_happens
     );
 }
 
+/// CR 608.2b + CR 115.1a/c/d: the object target becomes illegal in response
+/// while the recipient stays legal. P1 answers Harmless Offering with Doom Blade,
+/// destroying the offered permanent. The spell still resolves — one of its two
+/// targets is legal — but the dead object slot is dropped, so `GiveControl`
+/// resolves and hands nothing over, and the legal recipient controls nothing new.
+#[test]
+fn harmless_offering_object_target_becomes_illegal_while_the_recipient_stays_legal() {
+    let mut scenario = three_player_scenario();
+    let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let offering = scenario
+        .add_spell_to_hand_from_oracle(P0, "Harmless Offering", false, HARMLESS_OFFERING)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Red],
+        })
+        .id();
+    let doom = scenario
+        .add_spell_to_hand_from_oracle(P1, "Doom Blade", true, DOOM_BLADE)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 1,
+            shards: vec![ManaCostShard::Black],
+        })
+        .id();
+    fund_p0(&mut scenario);
+    fund_p1(&mut scenario);
+    let mut runner = scenario.build();
+
+    let mut offering_commit = runner
+        .cast(offering)
+        .target_player(P1)
+        .target_object(bears)
+        .commit();
+    offering_commit
+        .act(GameAction::PassPriority)
+        .expect("P0 passes to P1");
+    assert!(
+        matches!(
+            offering_commit.state().waiting_for,
+            WaitingFor::Priority { player: P1 }
+        ),
+        "P1 must receive priority in response, got {:?}",
+        offering_commit.state().waiting_for
+    );
+    let p1_battlefield_before: Vec<ObjectId> = offering_commit
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| offering_commit.state().objects[id].controller == P1)
+        .collect();
+
+    // Doom Blade resolves above Harmless Offering, destroying the offered
+    // permanent; P1 (the recipient) is untouched and remains a legal target.
+    let outcome = offering_commit.cast(doom).target_object(bears).resolve();
+    drop(offering_commit);
+
+    let controller_changes = outcome
+        .events()
+        .iter()
+        .filter(|event| matches!(event, GameEvent::ControllerChanged { .. }))
+        .count();
+    let give_control_subjects: Vec<bool> = outcome
+        .events()
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::EffectResolved {
+                kind: EffectKind::GiveControl,
+                subject,
+                ..
+            } => Some(subject.is_none()),
+            _ => None,
+        })
+        .collect();
+    let p1_battlefield_after: Vec<ObjectId> = outcome
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| outcome.state().objects[id].controller == P1)
+        .collect();
+
+    assert_eq!(
+        outcome.zone_of(bears),
+        Zone::Graveyard,
+        "Doom Blade destroyed the offered permanent in response"
+    );
+    assert!(
+        outcome.state().stack.is_empty(),
+        "both spells must have left the stack"
+    );
+    assert_eq!(
+        outcome.zone_of(offering),
+        Zone::Graveyard,
+        "Harmless Offering still resolves into the graveyard: one target stayed legal"
+    );
+    assert_eq!(
+        give_control_subjects,
+        vec![true],
+        "the effect resolves with a legal recipient, but hands nothing (no subject)"
+    );
+    assert_eq!(
+        controller_changes,
+        0,
+        "no GiveControl handoff of any permanent, events = {:?}",
+        outcome.events()
+    );
+    assert_eq!(
+        p1_battlefield_after, p1_battlefield_before,
+        "the legal recipient controls nothing new"
+    );
+    assert_eq!(
+        controller_of(&mut runner, bears),
+        P0,
+        "the destroyed permanent never changed controller"
+    );
+}
+
 // --- Retarget witness ------------------------------------
 
 /// CR 115.7d: Deflecting Swat's retarget prompt must expose the recipient
@@ -1623,5 +1770,164 @@ fn bill_ferny_blocked_mode_two_hands_off_the_horse() {
             .as_ref()
             .is_some_and(|combat| combat.removed_attackers_this_combat.contains(&bill)),
         "Bill Ferny is removed from combat"
+    );
+}
+
+// --- Whole-card witness: Mindslaver Toolkit's modal X ability --------------
+
+/// Row 20: Mindslaver Toolkit's second ability is
+/// `{X}, {T}: Choose any number — • You lose X life. • You discard X cards.
+/// • You sacrifice X permanents.` Row 10 witnesses only the first (GiveControl)
+/// ability of the 19 cards this change flips to supported, so this row drives the
+/// whole card: X=1, all three modes chosen in one activation, and each mode's
+/// outcome asserted separately. CR 700.2 (modal choice) + CR 107.3a (X).
+#[test]
+fn mindslaver_toolkit_choose_any_number_ability_applies_all_three_modes() {
+    let mut scenario = three_player_scenario();
+    let toolkit = scenario
+        .add_artifact_from_oracle(P0, "Mindslaver Toolkit", MINDSLAVER_TOOLKIT)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let fodder = scenario.add_creature(P0, "Sacrifice Fodder", 1, 1).id();
+    // Two cards, so "discard X cards" must ask WHICH card rather than discard the
+    // only one silently.
+    scenario.add_card_to_hand(P0, "Island");
+    let discarded = scenario.add_card_to_hand(P0, "Mountain");
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    let life_before = life_of(&runner, P0);
+    let hand_before = hand_len(&runner, P0);
+
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: toolkit,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("announce the {X}, {T} modal ability");
+
+    let mut saw_mode_prompt = false;
+    let mut saw_x_prompt = false;
+    let mut saw_discard_prompt = false;
+    let mut saw_sacrifice_prompt = false;
+    for _ in 0..64 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::AbilityModeChoice {
+                modal,
+                mode_abilities,
+                ..
+            } => {
+                assert_eq!(mode_abilities.len(), 3, "the three printed modes parsed");
+                assert!(
+                    modal.max_choices >= 3,
+                    "\"choose any number\" allows all three modes, got {}",
+                    modal.max_choices
+                );
+                runner
+                    .act(GameAction::SelectModes {
+                        indices: vec![0, 1, 2],
+                    })
+                    .expect("all three modes are chosen in one activation");
+                saw_mode_prompt = true;
+            }
+            WaitingFor::ChooseXValue { .. } => {
+                runner
+                    .act(GameAction::ChooseX { value: 1 })
+                    .expect("X = 1 is announced");
+                saw_x_prompt = true;
+            }
+            WaitingFor::ManaPayment { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("finalize the activated ability's mana payment");
+            }
+            WaitingFor::DiscardChoice {
+                player,
+                cards,
+                count,
+                ..
+            } => {
+                assert_eq!(player, P0, "the ability's controller discards");
+                assert_eq!(count, 1, "X = 1 discards one card");
+                assert!(cards.contains(&discarded), "the declared card is offered");
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![discarded],
+                    })
+                    .expect("discard the declared card");
+                saw_discard_prompt = true;
+            }
+            WaitingFor::EffectZoneChoice {
+                player,
+                cards,
+                count,
+                ..
+            } => {
+                assert_eq!(player, P0, "the ability's controller sacrifices");
+                assert_eq!(count, 1, "X = 1 sacrifices one permanent");
+                assert!(
+                    cards.contains(&fodder),
+                    "the fodder is an eligible permanent"
+                );
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![fodder],
+                    })
+                    .expect("sacrifice the declared permanent");
+                saw_sacrifice_prompt = true;
+            }
+            WaitingFor::OrderTriggers { .. } => {
+                drain_order_triggers_with_identity(runner.state_mut());
+            }
+            WaitingFor::Priority { .. } => {
+                if runner.state().stack.is_empty()
+                    && runner.state().deferred_triggers.is_empty()
+                    && runner.state().pending_trigger.is_none()
+                {
+                    break;
+                }
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("pass priority while the ability resolves");
+            }
+            other => panic!("unexpected wait for the modal ability: {other:?}"),
+        }
+    }
+
+    assert!(
+        saw_mode_prompt && saw_x_prompt && saw_discard_prompt && saw_sacrifice_prompt,
+        "every production prompt was exercised: modes={saw_mode_prompt}, x={saw_x_prompt}, \
+         discard={saw_discard_prompt}, sacrifice={saw_sacrifice_prompt}"
+    );
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
+        "the row settles at priority, got {:?}",
+        runner.state().waiting_for
+    );
+    assert_eq!(
+        life_of(&runner, P0),
+        life_before - 1,
+        "\"You lose X life\" resolved with X = 1"
+    );
+    assert_eq!(
+        hand_len(&runner, P0),
+        hand_before - 1,
+        "\"You discard X cards\" resolved with X = 1"
+    );
+    assert_eq!(
+        runner.state().objects[&discarded].zone,
+        Zone::Graveyard,
+        "the chosen card was discarded"
+    );
+    assert_eq!(
+        runner.state().objects[&fodder].zone,
+        Zone::Graveyard,
+        "\"You sacrifice X permanents\" resolved with X = 1"
+    );
+    assert_eq!(
+        runner.state().objects[&toolkit].zone,
+        Zone::Battlefield,
+        "the sacrificed permanent was the fodder, not the ability's source"
     );
 }

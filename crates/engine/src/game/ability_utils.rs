@@ -4591,7 +4591,7 @@ fn validate_targets_in_chain_inner(
         validated.multi_target.as_ref(),
         validated.target_selection_mode,
     ) {
-        // CR 115.1a + CR 608.2b: the announced recipient occupies position 0
+        // CR 115.1a/c/d + CR 608.2b: the announced recipient occupies position 0
         // and the generic object target position 1 (only when the effect
         // surfaces one). This arm must precede the generic `Some(filter)` arm
         // below, which would otherwise judge `targets[0]` (the player) against
@@ -5162,7 +5162,7 @@ pub(crate) fn node_has_stack_target_declaration_matching(
     {
         return false;
     }
-    // CR 115.1a + CR 601.2c: a `GiveControl` recipient is a declared target
+    // CR 115.1a/c/d + CR 601.2c: a `GiveControl` recipient is a declared target
     // role, but the parser-visible enumerator (`effect_stack_target_declaration_matching`)
     // is deliberately untouched (no parsed-output change). OR it in here, the
     // engine wrapper, so a recipient-only node is a cast/replacement/trigger
@@ -5858,7 +5858,7 @@ fn collect_target_slots_inner(
                 );
             }
         }
-        // CR 115.1a + CR 601.2c: an `Effect::GiveControl` whose recipient is
+        // CR 115.1a/c/d + CR 601.2c: an `Effect::GiveControl` whose recipient is
         // itself an announced target ("Target opponent gains control of target
         // permanent you control" — Harmless Offering) declares the RECIPIENT
         // BEFORE the permanent. Surfaced ahead of the generic
@@ -8030,7 +8030,7 @@ fn collect_target_slot_specs(
                 });
             }
         }
-        // CR 115.1a + CR 601.2c: EXACT MIRROR of the `GiveControl` recipient
+        // CR 115.1a/c/d + CR 601.2c: EXACT MIRROR of the `GiveControl` recipient
         // slot in `collect_target_slots_inner` — same gate, same position ahead
         // of the generic object slot below. NO assertion links spec order to
         // slot order, so a divergence here fails silently as misaligned
@@ -11288,7 +11288,7 @@ fn assign_targets_recursive(
             ));
         }
     }
-    // CR 115.1a + CR 601.2c: Mirror the `GiveControl` recipient slot pushed by
+    // CR 115.1a/c/d + CR 601.2c: Mirror the `GiveControl` recipient slot pushed by
     // `collect_target_slots`, at the SAME position — immediately before the
     // generic object consumption below. `push_chosen_target` records the
     // chosen slot (position 0), which is what the retarget ladder reads to
@@ -11745,7 +11745,7 @@ fn assign_selected_slots_recursive(
         }
         *next_slot += 1;
     }
-    // CR 115.1a + CR 601.2c: Mirror the `GiveControl` recipient slot for the
+    // CR 115.1a/c/d + CR 601.2c: Mirror the `GiveControl` recipient slot for the
     // ONE-SLOT-AT-A-TIME `ChooseTarget` walk (the path every AI game and the
     // scenario driver take), at the SAME position as in
     // `collect_target_slots_inner` — immediately before the generic object
@@ -12196,7 +12196,7 @@ fn node_has_target_sink(ability: &ResolvedAbility) -> bool {
         return true;
     }
 
-    // CR 115.1a + CR 601.2c: a `GiveControl` with an announced recipient
+    // CR 115.1a/c/d + CR 601.2c: a `GiveControl` with an announced recipient
     // consumes that player target into its own node (before the generic object
     // target). A recipient-only node ("Target opponent gains control of this
     // artifact" — Jinxed Idol) has NO generic slot at all, so without this arm
@@ -13980,7 +13980,7 @@ fn minimum_targets_in_chain(state: &GameState, ability: &ResolvedAbility) -> usi
     } else {
         0
     };
-    // CR 115.1a + CR 601.2c: the announced `GiveControl` recipient reserves
+    // CR 115.1a/c/d + CR 601.2c: the announced `GiveControl` recipient reserves
     // one slot of its own. The generic term below still reserves the object
     // slot; the helper is `None` for the multi/random/Resolution shapes, whose
     // own counts stay on their existing paths.
