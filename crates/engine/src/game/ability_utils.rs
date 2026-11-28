@@ -4597,24 +4597,42 @@ fn validate_targets_in_chain_inner(
         // below, which would otherwise judge `targets[0]` (the player) against
         // the OBJECT filter and drop it.
         //
-        // Drop-all is the same policy as the `mana_multi_role` arm above: when
-        // the recipient is illegal every CLAIMED position is `Dropped`, never
-        // `IllegalRetained`, so a recipient-only node's chain reaches the
-        // normal all-targets-illegal fizzle and `give_control_recipient`'s
-        // `unique_recipient_from_filter` fallback can never elect a different
-        // player.
+        // CR 608.2b judges the two slots INDEPENDENTLY: "illegal targets, if
+        // any, won't be affected by parts of the effect for which they're
+        // illegal", and the spell fails to resolve only when EVERY target, for
+        // every instance of the word "target", is now illegal. So an illegal
+        // recipient beside a still-legal object is `IllegalRetained` (storage
+        // keeps its position; the declared view and the fizzle stamp publish it
+        // as a hole) against a `Legal` object — the spell resolves and hands
+        // nothing over. Only when the object slot is absent or ALSO illegal is
+        // every claimed position `Dropped`, so a recipient-only node, or a node
+        // whose object left in response, still reaches the normal
+        // all-targets-illegal fizzle.
+        //
+        // Resolution-side obligation: `gain_control::give_control_recipient`
+        // reads this position's node-local stamp and hands nothing when it is
+        // illegal. It must never fall back to `unique_recipient_from_filter`
+        // for this shape, which could elect a different player.
         let object_filter = extract_target_filter_from_effect(&validated.effect);
         let claimed = (1 + usize::from(object_filter.is_some())).min(occurrence_count);
+        let object_filter = object_filter.filter(|_| claimed > 1);
         let mut verdicts = vec![OccurrenceVerdict::PassThrough; occurrence_count];
         if claimed > 0 {
-            if !occurrence_is_legal(view, state, 0, recipient_filter, &validated) {
-                verdicts[..claimed].fill(OccurrenceVerdict::Dropped);
-            } else {
+            if occurrence_is_legal(view, state, 0, recipient_filter, &validated) {
                 verdicts[0] = OccurrenceVerdict::Legal;
-                if let Some(filter) = object_filter.filter(|_| claimed > 1) {
+                if let Some(filter) = object_filter {
                     verdicts[1] =
                         legal_or_dropped(occurrence_is_legal(view, state, 1, filter, &validated));
                 }
+            } else if let Some(filter) = object_filter {
+                if occurrence_is_legal(view, state, 1, filter, &validated) {
+                    verdicts[0] = OccurrenceVerdict::IllegalRetained;
+                    verdicts[1] = OccurrenceVerdict::Legal;
+                } else {
+                    verdicts[..claimed].fill(OccurrenceVerdict::Dropped);
+                }
+            } else {
+                verdicts[..claimed].fill(OccurrenceVerdict::Dropped);
             }
         }
         NodeValidation::Verdicts(verdicts)
@@ -16054,6 +16072,159 @@ mod tests {
             minimum_targets_in_chain(&state, &ability),
             slots.len(),
             "CR 601.2c: the reservation must equal the collected slot count"
+        );
+    }
+
+    /// CR 608.2b: an illegal announced recipient beside a still-legal object is
+    /// `IllegalRetained` — the spell resolves and hands nothing over — while an
+    /// object that is ALSO illegal drops every claimed position and fizzles.
+    /// This is the actual resolution decision (`resolve_top` asks
+    /// `check_fizzle` over `flatten_specified_targets_in_chain`), which the
+    /// single-instruction integration rows cannot observe: a resolved no-op and
+    /// a fizzle leave the same event trace.
+    #[test]
+    fn give_control_illegal_recipient_is_retained_when_the_object_stays_legal() {
+        use crate::types::ability::{ContinuousModification, Duration};
+        use crate::types::keywords::{Keyword, ProtectionTarget};
+
+        let recipient =
+            TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent));
+        let object = TargetFilter::Typed(TypedFilter::permanent().controller(ControllerRef::You));
+
+        // `object_zone` models the offered permanent still being on the
+        // battlefield, or having left it in response (CR 400.7).
+        let build = |protect_recipient: bool, object_zone: Zone| {
+            let mut state = GameState::new_two_player(7);
+            let source = create_object(
+                &mut state,
+                crate::types::identifiers::CardId(1),
+                PlayerId(0),
+                "Harmless Offering".to_string(),
+                Zone::Stack,
+            );
+            let permanent = create_object(
+                &mut state,
+                crate::types::identifiers::CardId(2),
+                PlayerId(0),
+                "Grizzly Bears".to_string(),
+                object_zone,
+            );
+            state
+                .objects
+                .get_mut(&permanent)
+                .unwrap()
+                .card_types
+                .core_types
+                .extend([CoreType::Creature]);
+            if protect_recipient {
+                let _ = state.add_transient_continuous_effect(
+                    source,
+                    PlayerId(1),
+                    Duration::UntilEndOfTurn,
+                    TargetFilter::SpecificPlayer { id: PlayerId(1) },
+                    vec![ContinuousModification::AddKeyword {
+                        keyword: Keyword::Protection(ProtectionTarget::Everything),
+                    }],
+                    None,
+                );
+            }
+            let ability = ResolvedAbility::new(
+                Effect::GiveControl {
+                    target: object.clone(),
+                    recipient: recipient.clone(),
+                },
+                vec![TargetRef::Player(PlayerId(1)), TargetRef::Object(permanent)],
+                source,
+                PlayerId(0),
+            );
+            (state, ability, permanent)
+        };
+
+        // Reach guards: this really is the announced two-slot shape, and an
+        // all-legal pair stamps nothing.
+        let (state, ability, permanent) = build(false, Zone::Battlefield);
+        assert_eq!(
+            give_control_recipient_slot_filter(
+                &ability.effect,
+                ability.target_choice_timing,
+                ability.multi_target.as_ref(),
+                ability.target_selection_mode,
+            ),
+            Some(&recipient),
+            "reach guard: the recipient is the announced shape"
+        );
+        assert_eq!(
+            extract_target_filter_from_effect(&ability.effect),
+            Some(&object),
+            "reach guard: the generic path supplies the object slot"
+        );
+        let validated = validate_targets_in_chain(&state, &ability);
+        assert_eq!(
+            validated.targets,
+            vec![TargetRef::Player(PlayerId(1)), TargetRef::Object(permanent)],
+            "reach guard: a legal pair survives intact"
+        );
+        assert!(
+            validated.illegal_local_target_slots.is_empty(),
+            "reach guard: nothing is stamped illegal"
+        );
+
+        // Recipient illegal (protection from everything), object still legal:
+        // the recipient keeps its stored position and only it is stamped.
+        let (state, ability, permanent) = build(true, Zone::Battlefield);
+        let validated = validate_targets_in_chain(&state, &ability);
+        assert_eq!(
+            validated.targets,
+            vec![TargetRef::Player(PlayerId(1)), TargetRef::Object(permanent)],
+            "the illegal recipient is retained; the legal object survives"
+        );
+        assert_eq!(
+            validated.illegal_local_target_slots,
+            vec![0],
+            "only the recipient position is illegal"
+        );
+        assert_eq!(
+            validated.declared_player_target_slots,
+            vec![DeclaredPlayerTargetSlot {
+                declared_position: 0,
+                stored_position: Some(0),
+            }],
+            "the retained recipient maps to stored position 0"
+        );
+        assert!(
+            !crate::game::targeting::check_fizzle(
+                &flatten_specified_targets_in_chain(&ability),
+                &flatten_specified_targets_in_chain(&validated),
+            ),
+            "CR 608.2b: one legal target keeps the spell resolving"
+        );
+
+        // Both illegal: every claimed position is dropped and the chain fizzles.
+        let (state, ability, _) = build(true, Zone::Graveyard);
+        let validated = validate_targets_in_chain(&state, &ability);
+        assert!(
+            validated.targets.is_empty(),
+            "both targets illegal: every claimed position is dropped"
+        );
+        assert_eq!(
+            validated.illegal_local_target_slots,
+            vec![0, 1],
+            "both declared positions are illegal"
+        );
+        assert_eq!(
+            validated.declared_player_target_slots,
+            vec![DeclaredPlayerTargetSlot {
+                declared_position: 0,
+                stored_position: None,
+            }],
+            "the dropped recipient records no stored position"
+        );
+        assert!(
+            crate::game::targeting::check_fizzle(
+                &flatten_specified_targets_in_chain(&ability),
+                &flatten_specified_targets_in_chain(&validated),
+            ),
+            "CR 608.2b: every specified target illegal means the spell does not resolve"
         );
     }
 

@@ -5218,7 +5218,13 @@ fn transferred_gatta_and_luzzu_rider_uses_counter_chooser_for_apnap() {
         .find(|object| object.name == "Gatta and Luzzu" && object.zone == Zone::Battlefield)
         .expect("Gatta and Luzzu resolved")
         .id;
-    cast(&mut runner, offering, vec![TargetRef::Object(gatta)]);
+    // CR 115.1a + CR 601.2c: the printed recipient is a declared player slot
+    // ahead of the object, so both announced targets are supplied in order.
+    cast(
+        &mut runner,
+        offering,
+        vec![TargetRef::Player(P1), TargetRef::Object(gatta)],
+    );
     assert_eq!(runner.state().objects[&gatta].controller, P1);
     cast(&mut runner, harm, vec![TargetRef::Object(bears)]);
 

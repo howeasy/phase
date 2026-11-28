@@ -1,7 +1,8 @@
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::types::ability::{
-    ChoiceAssignmentSide, ContinuousModification, Duration, Effect, EffectError, EffectKind,
-    ObjectPlayerAssignment, ResolvedAbility, TargetFilter, TargetRef,
+    give_control_recipient_slot_filter, ChoiceAssignmentSide, ContinuousModification, Duration,
+    Effect, EffectError, EffectKind, ObjectPlayerAssignment, ResolvedAbility, TargetFilter,
+    TargetRef,
 };
 use crate::types::events::{
     ControlChangeEvidence, ControlChangeInstructionCapture, ControlChangeObservation, GameEvent,
@@ -511,6 +512,45 @@ impl ControlRecipient<'_> {
     }
 }
 
+/// CR 608.2b: whether THIS node announced its recipient through
+/// [`give_control_recipient_slot_filter`] and resolution validation found that
+/// position illegal. The recipient is declared position 0 of that shape.
+///
+/// Two stamps record the verdict, and either is enough: the node-local
+/// `illegal_local_target_slots` (a retained illegal occurrence) and
+/// `declared_player_target_slots` (`stored_position == None` when validation
+/// dropped it, which also covers a chain kept alive by another node's legal
+/// target). Reading both means the fallback cannot elect a replacement player
+/// for either storage outcome.
+fn announced_recipient_is_illegal(ability: &ResolvedAbility) -> bool {
+    if give_control_recipient_slot_filter(
+        &ability.effect,
+        ability.target_choice_timing,
+        ability.multi_target.as_ref(),
+        ability.target_selection_mode,
+    )
+    .is_none()
+    {
+        return false;
+    }
+
+    if let Some(slot) = ability
+        .declared_player_target_slots
+        .iter()
+        .find(|slot| slot.declared_position == 0)
+    {
+        return slot.stored_position.is_none()
+            || ability
+                .illegal_local_target_slots
+                .contains(&slot.declared_position);
+    }
+
+    // No validation record (a hand-built node): an announced player occurrence
+    // keeps position 0, and only a stamped position marks it illegal.
+    matches!(ability.targets.first(), Some(TargetRef::Player(_)))
+        && ability.illegal_local_target_slots.contains(&0)
+}
+
 /// CR 110.2 + CR 608.2c: the recipient authority of `GiveControl`.
 ///
 /// The per-object reference (`ChoiceAssignment { side: PlayerForObject }`) is
@@ -518,18 +558,28 @@ impl ControlRecipient<'_> {
 /// ability's own assignment recorded for it, so a stray player in
 /// `ability.targets` must not override it. Every other recipient form resolves
 /// to one player before any object is handed, exactly as before.
+///
+/// `Ok(None)` means this node announced its recipient and that recipient is
+/// illegal at resolution: CR 608.2b makes the handoff illegal for it, so the
+/// caller performs nothing. The `unique_recipient_from_filter` fallback below
+/// serves only nodes with NO announced player occurrence (hand-built AST); it
+/// must never elect a replacement for a stamped illegal one.
 fn give_control_recipient<'a>(
     state: &GameState,
     ability: &'a ResolvedAbility,
     recipient: &TargetFilter,
-) -> Result<ControlRecipient<'a>, EffectError> {
+) -> Result<Option<ControlRecipient<'a>>, EffectError> {
+    if announced_recipient_is_illegal(ability) {
+        return Ok(None);
+    }
+
     if let TargetFilter::ChoiceAssignment {
         side: ChoiceAssignmentSide::PlayerForObject,
     } = recipient
     {
-        return Ok(ControlRecipient::PerObject(
+        return Ok(Some(ControlRecipient::PerObject(
             &ability.context.object_player_assignment,
-        ));
+        )));
     }
 
     // CR 110.2 + CR 613.3: The recipient is the player target when one is
@@ -550,7 +600,7 @@ fn give_control_recipient<'a>(
     } else {
         unique_recipient_from_filter(state, recipient, ability)?
     };
-    Ok(ControlRecipient::Single(recipient_id))
+    Ok(Some(ControlRecipient::Single(recipient_id)))
 }
 
 /// CR 110.2: Give control of target permanent to a specified recipient player.
@@ -569,7 +619,15 @@ pub fn resolve_give(
         return Err(EffectError::MissingParam("GiveControl".to_string()));
     };
 
-    let recipient = give_control_recipient(state, ability, recipient)?;
+    // CR 608.2b: an announced recipient that is illegal at resolution means the
+    // handoff is a part of the effect the illegal target cannot be affected by.
+    // The spell still resolves while its object target is legal, so this returns
+    // a successful no-op: no control effect is installed, no `ControllerChanged`
+    // handoff and no `EffectResolved` (so "if they do" reads false) is
+    // published. It never falls back to another player.
+    let Some(recipient) = give_control_recipient(state, ability, recipient)? else {
+        return Ok(());
+    };
 
     let (boundary, object_ids) = instruction_boundary(state, ability, |state| {
         give_control_object_targets(state, ability, target)

@@ -7,22 +7,27 @@
 //!
 //! Rows 1-11 are the runtime witnesses for the announcement seams:
 //! `collect_target_slots_inner` / `collect_target_slot_specs` (slot position),
-//! `assign_targets_recursive` / `assign_selected_slots_recursive` (assignment),
+//! `assign_selected_slots_recursive` (slot-by-slot `ChooseTarget` assignment),
 //! `node_has_target_sink` / `minimum_targets_in_chain` (recipient-only nodes),
 //! and `node_slot_filters` (retarget exposure). Every row is a printed
 //! card built from its verbatim Oracle text and printed type line; the printed
 //! mana cost is set so the cast/activation still goes through the production
-//! payment path. The handoff object's controller is read through
-//! `evaluate_layers` (CR 613.1b), not off a raw field left behind by the
-//! resolver.
+//! payment path. The bulk `assign_targets_recursive` seam is witnessed
+//! separately by `harmless_offering_bulk_select_targets_hands_to_the_second_opponent`
+//! (`GameAction::SelectTargets`). The handoff object's controller is read
+//! through `evaluate_layers` (CR 613.1b), not off a raw field left behind by
+//! the resolver.
 //!
 //! The validation witnesses:
 //!
 //! * alive-but-illegal recipient: P1 answers Harmless Offering
 //!   with Teferi's Protection ("you gain protection from everything", CR 702.16j
-//!   ). At resolution every claimed position
-//!   of the node is dropped, so no `EffectResolved { GiveControl }` and no
-//!   `ControllerChanged` exists and the permanent stays with P0.
+//!   ). At resolution only the recipient is illegal while the offered permanent
+//!   stays legal, so CR 608.2b makes the spell RESOLVE and hand nothing over: no
+//!   control effect is installed and no `EffectResolved { GiveControl }` /
+//!   `ControllerChanged` is published, and the permanent stays with P0. When the
+//!   permanent is ALSO removed in response, every target is illegal and the spell
+//!   does not resolve.
 //! * retarget: Deflecting Swat retargets Harmless Offering; the
 //!   prompt exposes the player position (`slot_pools[0]` contains P2, not P0),
 //!   and the submission `[Player(P2), Object]` is accepted and hands the
@@ -619,6 +624,87 @@ fn harmless_offering_hands_to_the_declared_second_opponent() {
     assert_handed_to_second_opponent(&outcome, &mut runner, bears, "Harmless Offering");
 }
 
+/// CR 601.2c + CR 115.1: the BULK `GameAction::SelectTargets` submission assigns
+/// the whole announced target list at once (`assign_targets_recursive`), the
+/// production path the single-slot `ChooseTarget` rows above never reach. The
+/// printed recipient occupies slot 0 and the permanent slot 1, so a bulk
+/// submission in written order must hand the permanent to the announced P2.
+#[test]
+fn harmless_offering_bulk_select_targets_hands_to_the_second_opponent() {
+    let mut scenario = three_player_scenario();
+    let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let offering = scenario
+        .add_spell_to_hand_from_oracle(P0, "Harmless Offering", false, HARMLESS_OFFERING)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Red],
+        })
+        .id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    let card_id = runner.state().objects[&offering].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: offering,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("begin the Harmless Offering cast");
+
+    // Reach guard: the bulk action is only offered at the two-slot prompt, with
+    // the recipient first.
+    let WaitingFor::TargetSelection {
+        target_slots,
+        selection,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "Harmless Offering must stop at its target prompt, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(selection.current_slot, 0);
+    assert_eq!(
+        target_slots.len(),
+        2,
+        "recipient + object: {target_slots:?}"
+    );
+    assert!(
+        target_slots[0]
+            .legal_targets
+            .contains(&TargetRef::Player(P2)),
+        "slot 0 is the player recipient, got {:?}",
+        target_slots[0].legal_targets
+    );
+
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Player(P2), TargetRef::Object(bears)],
+        })
+        .expect("the bulk submission is accepted in written order");
+    assert!(
+        !matches!(
+            runner.state().waiting_for,
+            WaitingFor::TargetSelection { .. }
+        ),
+        "the bulk submission completes every slot, got {:?}",
+        runner.state().waiting_for
+    );
+
+    let events = settle(&mut runner);
+    assert_eq!(handoffs(&events), 1, "events = {events:?}");
+    assert_eq!(
+        controller_of(&mut runner, bears),
+        P2,
+        "the bulk submission handed the permanent to the announced recipient"
+    );
+    assert!(runner.state().stack.is_empty());
+    assert_eq!(runner.state().objects[&offering].zone, Zone::Graveyard);
+}
+
 /// Row 3: Wrong Turn. The creature target has no controller restriction; the
 /// recipient is the declared second opponent.
 #[test]
@@ -949,10 +1035,12 @@ fn donate_rejects_an_object_in_the_player_slot_then_accepts_player_then_object()
 
 // --- Validation witness: alive but illegal recipient ------
 
-/// CR 702.16j + CR 608.2b: P1
-/// is a legal recipient when Harmless Offering is announced, then gains
-/// protection from everything. At resolution the recipient is illegal, every
-/// claimed position is dropped, and the spell hands nothing over.
+/// CR 702.16j + CR 608.2b: P1 is a legal recipient when Harmless Offering is
+/// announced, then gains protection from everything. At resolution the recipient
+/// is illegal but the offered Grizzly Bears is still a legal target, so the
+/// spell RESOLVES and hands nothing over — the illegal target is the only part
+/// of the effect that isn't performed. A separate row covers the case where the
+/// object is also removed, which leaves every target illegal and fizzles.
 #[test]
 fn teferi_protection_makes_the_declared_recipient_illegal_and_no_handoff_happens() {
     let mut scenario = three_player_scenario();
@@ -980,6 +1068,20 @@ fn teferi_protection_makes_the_declared_recipient_illegal_and_no_handoff_happens
         .target_player(P1)
         .target_object(bears)
         .commit();
+    // Reach guard: both printed slots were really announced — recipient first,
+    // then the object — before protection makes the recipient illegal.
+    let announced = offering_commit
+        .state()
+        .stack
+        .iter()
+        .find_map(|entry| entry.ability())
+        .map(|ability| ability.targets.clone())
+        .expect("Harmless Offering is on the stack with its spell ability");
+    assert_eq!(
+        announced,
+        vec![TargetRef::Player(P1), TargetRef::Object(bears)],
+        "the recipient slot is announced ahead of the object"
+    );
     offering_commit
         .act(GameAction::PassPriority)
         .expect("P0 passes to P1");
@@ -1002,10 +1104,13 @@ fn teferi_protection_makes_the_declared_recipient_illegal_and_no_handoff_happens
         engine::game::static_abilities::player_has_protection_from_everything(runner.state(), P1),
         "Teferi's Protection must grant P1 protection from everything"
     );
+    // CR 608.2b: the recipient is the only illegal target, so no handoff is
+    // published. A three-player game makes a fallback observable: electing the
+    // other legal opponent P2 would transfer the permanent.
     assert_eq!(
         handoffs(outcome.events()),
         0,
-        "an illegal recipient must not resolve a GiveControl, events = {:?}",
+        "no GiveControl handoff for the illegal recipient, events = {:?}",
         outcome.events()
     );
     assert_eq!(
@@ -1016,20 +1121,132 @@ fn teferi_protection_makes_the_declared_recipient_illegal_and_no_handoff_happens
     assert_eq!(
         controller_of(&mut runner, bears),
         P0,
-        "the illegal recipient never gains the permanent"
+        "the illegal recipient never gains the permanent, and no fallback elects P2"
     );
     assert_eq!(runner.state().objects[&bears].zone, Zone::Battlefield);
-    // Reach guard for the negative: Harmless Offering really left the stack and
-    // resolved into its owner's graveyard, so "no handoff" is a resolution
-    // outcome, not a spell that never got there.
+    // CR 608.2b: the object target stayed legal, so the spell RESOLVES and only
+    // the illegal target is unaffected. A resolved no-op and a fizzle leave the
+    // same trace in this single-instruction spell's event stream (same stack
+    // exit, no handoff event), so the validator's independent verdicts and its
+    // `check_fizzle` answer are pinned directly by
+    // `ability_utils::tests::give_control_illegal_recipient_is_retained_when_the_object_stays_legal`.
     assert!(
         outcome.state().stack.is_empty(),
         "both spells must have left the stack"
     );
+    assert!(
+        matches!(outcome.final_waiting_for(), WaitingFor::Priority { .. }),
+        "the resolution returns priority, got {:?}",
+        outcome.final_waiting_for()
+    );
     assert_eq!(
         outcome.zone_of(offering),
         Zone::Graveyard,
-        "Harmless Offering resolved (and fizzled) into the graveyard"
+        "Harmless Offering resolved into the graveyard"
+    );
+}
+
+/// CR 608.2b: both targets become illegal before Harmless Offering resolves —
+/// P1 gains protection from everything and the offered permanent is destroyed
+/// in response. No target is legal any more, so the spell does not resolve and
+/// nothing changes hands.
+#[test]
+fn harmless_offering_does_not_resolve_when_both_targets_become_illegal() {
+    let mut scenario = three_player_scenario();
+    let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let offering = scenario
+        .add_spell_to_hand_from_oracle(P0, "Harmless Offering", false, HARMLESS_OFFERING)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Red],
+        })
+        .id();
+    let protection = scenario
+        .add_spell_to_hand_from_oracle(P1, "Teferi's Protection", true, TEFERIS_PROTECTION)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::White],
+        })
+        .id();
+    // P0 holds this instant: it is cast while P0 still has priority after the
+    // offering, so both illegal targets coexist before the offering resolves.
+    let doom = scenario
+        .add_spell_to_hand_from_oracle(P0, "Doom Blade", true, DOOM_BLADE)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 1,
+            shards: vec![ManaCostShard::Black],
+        })
+        .id();
+    fund_p0(&mut scenario);
+    fund_p1(&mut scenario);
+    let mut runner = scenario.build();
+
+    let mut offering_commit = runner
+        .cast(offering)
+        .target_player(P1)
+        .target_object(bears)
+        .commit();
+    let announced = offering_commit
+        .state()
+        .stack
+        .iter()
+        .find_map(|entry| entry.ability())
+        .map(|ability| ability.targets.clone())
+        .expect("Harmless Offering is on the stack with its spell ability");
+    assert_eq!(
+        announced,
+        vec![TargetRef::Player(P1), TargetRef::Object(bears)],
+        "the recipient slot is announced ahead of the object"
+    );
+
+    let mut doom_commit = offering_commit.cast(doom).target_object(bears).commit();
+    doom_commit
+        .act(GameAction::PassPriority)
+        .expect("P0 passes to P1");
+    assert!(
+        matches!(
+            doom_commit.state().waiting_for,
+            WaitingFor::Priority { player: P1 }
+        ),
+        "P1 must receive priority to answer, got {:?}",
+        doom_commit.state().waiting_for
+    );
+
+    // Stack, top to bottom: Teferi's Protection, Doom Blade, Harmless Offering.
+    // Protection makes the recipient illegal, Doom Blade destroys the object,
+    // and the offering then has no legal target left.
+    let outcome = doom_commit.cast(protection).resolve();
+    drop(doom_commit);
+    drop(offering_commit);
+
+    assert!(
+        engine::game::static_abilities::player_has_protection_from_everything(runner.state(), P1),
+        "Teferi's Protection must grant P1 protection from everything"
+    );
+    assert_eq!(
+        outcome.zone_of(bears),
+        Zone::Graveyard,
+        "Doom Blade destroyed the offered permanent in response"
+    );
+    assert_eq!(
+        handoffs(outcome.events()),
+        0,
+        "an all-illegal target set must not resolve a GiveControl, events = {:?}",
+        outcome.events()
+    );
+    assert_eq!(
+        control_changes(outcome.events(), bears),
+        0,
+        "no ControllerChanged event for the dead permanent"
+    );
+    assert!(
+        outcome.state().stack.is_empty(),
+        "every spell must have left the stack"
+    );
+    assert_eq!(
+        outcome.zone_of(offering),
+        Zone::Graveyard,
+        "Harmless Offering left the stack without resolving"
     );
 }
 
