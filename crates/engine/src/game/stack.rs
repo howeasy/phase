@@ -1357,14 +1357,14 @@ fn deliver_resolved_spell_off_stack(
     // CR 608.2n + CR 715.3d / CR 720.3d + CR 614.1a: Only the resolving
     // spell's default graveyard move can carry the inset replacement or — for
     // any other beam-cast spell — the resolution-only marker that lets a
-    // linked-exile rider compete only for that move. The inset face is read
-    // from the object showing it, so a paid-exile route (flashback, …) cast of
-    // an Adventure/Omen face reaches the same competition as a beam cast.
-    let shown_face = state
+    // linked-exile rider compete only for that move. A paid-exile route
+    // (flashback, …) cast of an Adventure/Omen face reaches the same
+    // competition as a beam cast; hand-cast Adventure/Omen stay with their own
+    // variant arms.
+    let inset_face = state
         .objects
         .get(&spell_id)
-        .and_then(super::casting::current_inset_spell_face);
-    let inset_face = casting_variant.beam_inset_face().or(shown_face);
+        .and_then(|obj| super::casting::paid_exile_inset_face(casting_variant, obj));
     if dest == Zone::Graveyard {
         if let Some(obj) = state.objects.get_mut(&spell_id) {
             if let Some(face) = inset_face {
@@ -1480,17 +1480,13 @@ fn finish_spell_stack_exit(
     // CR 400.7 + CR 712.11a (transformed or converted casts) + CR 715.4 /
     // CR 720.4 (Adventure and Omen): face-swapped stack spells revert to front
     // face when leaving the stack unless they resolved as that face onto
-    // the battlefield. The face is read from the object too, so a paid-exile
-    // (flashback, …) cast of an inset face restores it; the restore is
-    // idempotent and skips a face already restored by the delivery hook.
-    let shown_face = state
+    // the battlefield. A paid-exile (flashback, …) cast of an inset face reads
+    // that face from the object; hand-cast Adventure/Omen keep their own
+    // variant else-branch, which swaps the face unconditionally.
+    let inset_face = state
         .objects
         .get(&spell_id)
-        .and_then(super::casting::current_inset_spell_face);
-    let inset_face = casting_variant
-        .beam_inset_face()
-        .or(shown_face)
-        .or(casting_variant.inset_spell_face());
+        .and_then(|obj| super::casting::paid_exile_inset_face(casting_variant, obj));
     if let Some(face) = inset_face {
         // Delivery may have restored it already. A spell that moved itself
         // while resolving still owes this restore, but no inset consequence.
@@ -2366,7 +2362,9 @@ fn resolved_spell_destination(
         // shows an inset face proposes the default graveyard move, so the inset
         // replacement and the route's stamped `ExileInsteadOfAnywhereElse` rule
         // are both candidates and the affected player chooses the order. Only
-        // the applied rule settles the exit. A `GraveyardPermission` whose
+        // the applied rule settles the exit. Hand-cast Adventure/Omen never
+        // reach here — their own variant arms above own the face and the
+        // destination. A `GraveyardPermission` whose
         // permission names an exile destination is deliberately absent: that
         // destination is a static selection, not a competing rule, so proposing
         // the graveyard move here would drop it.

@@ -16685,6 +16685,21 @@ pub(crate) fn current_inset_spell_face(obj: &GameObject) -> Option<InsetSpellFac
     inset_spell_face_from_subtypes(&obj.card_types.subtypes)
 }
 
+/// CR 715.4 / CR 720.4: the inset face a spell shows on the stack only because
+/// it was paid for through a route that does not name it (flashback, aftermath,
+/// jump-start, …). Read from the object, because such a route swaps the card to
+/// its inset face without a `CastingVariant` inset payload. Hand-cast
+/// Adventure/Omen are excluded: their own variant arms own the face (restore it
+/// from the variant, not from the object's detected subtypes).
+pub(crate) fn paid_exile_inset_face(
+    variant: CastingVariant,
+    obj: &GameObject,
+) -> Option<InsetSpellFace> {
+    variant
+        .beam_inset_face()
+        .or_else(|| current_inset_spell_face(obj).filter(|_| variant.inset_spell_face().is_none()))
+}
+
 fn inset_spell_face_from_subtypes(subtypes: &[String]) -> Option<InsetSpellFace> {
     if subtypes
         .iter()

@@ -4324,7 +4324,7 @@ fn beam_me_up_tinker_needs_a_distinct_permanent_for_its_sacrifice() {
         (runner, tinker, memnite, ornithopter)
     }
 
-    let (mut runner, tinker, memnite, _) = stage(false);
+    let (runner, tinker, memnite, _) = stage(false);
     assert!(
         !offers_cast_of(&runner, tinker),
         "Memnite is the only artifact and the only creature to return, so one \
