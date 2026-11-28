@@ -394,6 +394,13 @@ impl<'a> CastIntent<'a> {
         self.variant = Some(|variant| matches!(variant, CastingVariant::Flashback));
         self
     }
+
+    /// Elects Underworld Breach's escape grant when the menu offers it beside
+    /// the beam route for the same inset face (CR 702.138a + CR 715.3a).
+    fn elect_escape(mut self) -> Self {
+        self.variant = Some(|variant| matches!(variant, CastingVariant::Escape));
+        self
+    }
 }
 
 /// Submit `GameAction::CastSpell` for `card` and answer every cast-time prompt
@@ -494,6 +501,25 @@ fn drive_cast(runner: &mut GameRunner, card: ObjectId, intent: CastIntent<'_>) -
                 GameAction::SelectCards {
                     cards: vec![returned],
                 }
+            }
+            // CR 702.138a + CR 601.2h: escape's "exile N other cards from your
+            // graveyard" additional cost. The prompt's eligible set already
+            // excludes the escaping card, so its first `count` entries pay it.
+            WaitingFor::PayCost {
+                player,
+                kind: PayCostKind::ExileFromZone { .. },
+                choices,
+                count,
+                ..
+            } => {
+                assert_eq!(player, P0, "the caster pays the escape exile");
+                let cards: Vec<ObjectId> = choices.iter().copied().take(count).collect();
+                assert_eq!(
+                    cards.len(),
+                    count,
+                    "the zone offers enough cards for the escape exile cost"
+                );
+                GameAction::SelectCards { cards }
             }
             WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
             WaitingFor::Priority { .. } => return record,
@@ -807,13 +833,13 @@ fn final_frontier_cast_with_beam_me_up_fetches_a_tapped_basic_and_is_exiled() {
     let db = shared_card_db().expect("the integration card database");
     let card = sorcery_in_graveyard(&mut sc, P0, "Final Frontier", db);
     let returned = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
-    // Stand-in library cards: textless fillers, and the "Forest" below is
-    // retyped to a Basic Land — Forest for the type filter only (no
-    // abilities); neither is a printed card.
+    // SYNTHETIC stand-in library cards: textless fillers, and the "Synthetic
+    // Forest stand-in" below is retyped to a Basic Land — Forest for the type
+    // filter only (no abilities). Neither is a printed card.
     for name in ["Filler A", "Filler B", "Filler C"] {
         sc.add_card_to_library_top(P0, name);
     }
-    let forest = sc.add_card_to_library_top(P0, "Forest");
+    let forest = sc.add_card_to_library_top(P0, "Synthetic Forest stand-in");
     sc.with_mana_pool(P0, mana(ManaType::Green, 2));
     let mut runner = sc.build();
     retype(
@@ -890,20 +916,21 @@ fn coffee_cast_with_beam_me_up_digs_and_randomizes_the_rest() {
     let db = shared_card_db().expect("the integration card database");
     let card = sorcery_in_graveyard(&mut sc, P0, "There's Coffee in that Nebula", db);
     let returned = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
-    // Library, top first: Plains, MV-4 creature, MV-2 creature, Island,
-    // sorcery; marker below them. Every card below is a textless stand-in
-    // staged for the dig filter only (no abilities), not a printed card.
-    // Stand-in library card: textless filler, the dig's bottom marker.
+    // Library, top first: Synthetic Plains stand-in, MV-4 creature, MV-2
+    // creature, Synthetic Island stand-in, sorcery; marker below them. Every
+    // card below is a SYNTHETIC textless stand-in staged for the dig filter
+    // only (no abilities), not a printed card.
+    // SYNTHETIC stand-in library card: textless filler, the dig's bottom marker.
     let marker = sc.add_card_to_library_top(P0, "Bottom Marker");
     // Stand-in library card: textless sorcery, costed for the MV filter only.
     let sorcery = sc
         .add_spell_to_library_top(P0, "Library Sorcery", false)
         .with_mana_cost(cost(1, &[]))
         .id();
-    // Stand-in library card: plain basic-land stand-in, not loaded from the
-    // card database.
+    // SYNTHETIC stand-in library card: plain basic-land stand-in, not loaded
+    // from the card database.
     let island = sc
-        .add_land_to_library_top(P0, "Island")
+        .add_land_to_library_top(P0, "Synthetic Island stand-in")
         .with_subtypes(vec!["Island"])
         .id();
     // Stand-in library card: textless, typed and costed for the dig filter
@@ -920,10 +947,10 @@ fn coffee_cast_with_beam_me_up_digs_and_randomizes_the_rest() {
         .as_creature()
         .with_mana_cost(cost(4, &[]))
         .id();
-    // Stand-in library card: plain basic-land stand-in, not loaded from the
-    // card database.
+    // SYNTHETIC stand-in library card: plain basic-land stand-in, not loaded
+    // from the card database.
     let plains = sc
-        .add_land_to_library_top(P0, "Plains")
+        .add_land_to_library_top(P0, "Synthetic Plains stand-in")
         .with_subtypes(vec!["Plains"])
         .id();
     sc.with_mana_pool(P0, mana(ManaType::White, 3));
@@ -4087,6 +4114,7 @@ fn a_free_cast_of_a_beam_me_up_card_needs_no_creature_at_all() {
 
 const SCOTTY: &str = "Scotty, Miracle Worker";
 const LIER: &str = "Lier, Disciple of the Drowned";
+const UNDERWORLD_BREACH: &str = "Underworld Breach";
 const KESS: &str = "Kess, Dissident Mage";
 const KARADOR: &str = "Karador, Ghost Chieftain";
 const REST_IN_PEACE: &str = "Rest in Peace";
@@ -4114,6 +4142,47 @@ fn inset_board_vs(
     response: &str,
     response_mana: usize,
 ) -> InsetBoard {
+    inset_board_full(
+        name,
+        origin,
+        supports,
+        with_return,
+        response,
+        response_mana,
+        &[],
+    )
+}
+
+/// `inset_board` with `fodder` textless cards staged in P0's graveyard, for an
+/// escape cast's "exile three other cards from your graveyard" additional cost
+/// (CR 702.138a).
+fn inset_board_with_graveyard(
+    name: &str,
+    origin: Zone,
+    supports: &[&str],
+    with_return: bool,
+    fodder: &[&str],
+) -> InsetBoard {
+    inset_board_full(
+        name,
+        origin,
+        supports,
+        with_return,
+        "Counterspell",
+        2,
+        fodder,
+    )
+}
+
+fn inset_board_full(
+    name: &str,
+    origin: Zone,
+    supports: &[&str],
+    with_return: bool,
+    response: &str,
+    response_mana: usize,
+    fodder: &[&str],
+) -> InsetBoard {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
     let db = shared_card_db().expect("the integration card database");
@@ -4137,6 +4206,7 @@ fn inset_board_vs(
     };
     sc.with_mana_pool(P0, pool);
     sc.with_mana_pool(P1, mana(ManaType::Blue, response_mana));
+    sc.with_graveyard(P0, fodder);
     InsetBoard {
         runner: sc.build(),
         card,
@@ -4288,6 +4358,52 @@ fn cast_flashback_inset(board: &mut InsetBoard, face: InsetSpellFace) -> CastRec
                 )
         }),
         "the spell is on the stack under its flashback cost"
+    );
+    record
+}
+
+/// Cast the chosen inset face from the graveyard by electing the granted
+/// escape route (Underworld Breach), the sibling of `cast_flashback_inset`'s
+/// flashback election. Escape pays no return-to-hand cost; `drive_cast`
+/// answers its "exile three other cards from your graveyard" additional cost
+/// (CR 702.138a + CR 601.2h).
+fn cast_escape_inset(board: &mut InsetBoard, face: InsetSpellFace) -> CastRecord {
+    let InsetBoard {
+        runner,
+        card,
+        target,
+        ..
+    } = board;
+    offer_inset(runner, *card);
+    choose_inset(runner);
+    let targets = [match face {
+        InsetSpellFace::Adventure => TargetRef::Player(P1),
+        InsetSpellFace::Omen => TargetRef::Object(*target),
+    }];
+    let record = drive_cast(
+        runner,
+        *card,
+        CastIntent::default_choices()
+            .targeting(&targets)
+            .elect_escape(),
+    );
+    assert!(
+        record.return_choices.is_none(),
+        "escape pays no return cost"
+    );
+    assert_eq!(zone(runner, *card), Zone::Stack);
+    assert!(
+        runner.state().stack.iter().any(|entry| {
+            entry.id == *card
+                && matches!(
+                    entry.kind,
+                    StackEntryKind::Spell {
+                        casting_variant: CastingVariant::Escape,
+                        ..
+                    }
+                )
+        }),
+        "the spell is on the stack under its escape cost"
     );
     record
 }
@@ -4696,6 +4812,96 @@ fn a_stolen_lier_flashback_stomp_lets_the_controller_not_the_owner_cast_the_gian
 
     // The owner: the identical exile, mana, and main-phase window, still no cast.
     let mut owner = stolen_flashback_exiled();
+    add_giant_mana(&mut owner.runner, P0);
+    set_main_phase_window(&mut owner.runner, P0);
+    assert!(
+        !offers_cast_of(&owner.runner, owner.card),
+        "CR 715.3d: the owner has no permission for the stolen card"
+    );
+    let action = inset_cast_action(&owner.runner, owner.card);
+    let refused = owner.runner.act(action);
+    assert!(
+        refused.is_err(),
+        "the owner's cast is refused, got {refused:?}"
+    );
+    assert_eq!(
+        zone(&owner.runner, owner.card),
+        Zone::Exile,
+        "the refused cast leaves the card in exile"
+    );
+}
+
+// CR 715.3d + CR 702.138a: an escaped Stomp belongs to the controller that
+// paid its escape cost (Underworld Breach grants escape to the graveyard card),
+// not the card's owner. Taking the spell before it resolves exiles it under the
+// thief's control, so the thief — not the owner — may cast the Giant.
+#[test]
+fn a_stolen_escaped_stomp_lets_the_controller_not_the_owner_cast_the_giant() {
+    fn stolen_escape_exiled() -> InsetBoard {
+        let mut board = inset_board_with_graveyard(
+            GIANT,
+            Zone::Graveyard,
+            &[SCOTTY, UNDERWORLD_BREACH],
+            true,
+            &["Escape Fodder A", "Escape Fodder B", "Escape Fodder C"],
+        );
+        let fodder: Vec<ObjectId> = board.runner.state().players[P0.0 as usize]
+            .graveyard
+            .iter()
+            .copied()
+            .filter(|id| *id != board.card)
+            .collect();
+        assert_eq!(fodder.len(), 3, "REACH: three other graveyard cards staged");
+        cast_escape_inset(&mut board, InsetSpellFace::Adventure);
+        assert!(
+            fodder
+                .iter()
+                .all(|id| zone(&board.runner, *id) == Zone::Exile),
+            "REACH: escape's additional cost exiled the three other cards"
+        );
+        steal_spell(&mut board.runner, board.card);
+        assert_eq!(
+            board.runner.state().objects[&board.card].controller,
+            P1,
+            "REACH: the layer-2 steal is live on the stack object"
+        );
+        pass_until_prompt(&mut board.runner);
+        assert_settled(&board.runner);
+        assert_permanent_face(&board.runner, board.card, GIANT, Zone::Exile);
+        board
+    }
+
+    let mut thief = stolen_escape_exiled();
+    assert!(
+        !has_adventure_permission(&thief.runner, thief.card),
+        "CR 715.3d: the owner-only AdventureCreature permission is not granted"
+    );
+    assert!(
+        has_controller_cast_grant(&thief.runner, thief.card, P1),
+        "REACH: the exile grant names the spell's controller for {{2}}{{R}}"
+    );
+
+    // The thief: active in their precombat main with the Giant's printed cost.
+    add_giant_mana(&mut thief.runner, P1);
+    set_main_phase_window(&mut thief.runner, P1);
+    assert!(
+        offers_cast_of(&thief.runner, thief.card),
+        "CR 715.3d: the thief holds the creature cast"
+    );
+    let action = inset_cast_action(&thief.runner, thief.card);
+    thief
+        .runner
+        .act(action)
+        .expect("the thief casts the Giant from exile");
+    drive_cast(&mut thief.runner, thief.card, CastIntent::default_choices());
+    assert_eq!(
+        zone(&thief.runner, thief.card),
+        Zone::Stack,
+        "the Giant is a spell on the stack under its new controller"
+    );
+
+    // The owner: the identical exile, mana, and main-phase window, still no cast.
+    let mut owner = stolen_escape_exiled();
     add_giant_mana(&mut owner.runner, P0);
     set_main_phase_window(&mut owner.runner, P0);
     assert!(

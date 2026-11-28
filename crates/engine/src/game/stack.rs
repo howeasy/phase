@@ -1366,26 +1366,29 @@ pub(super) fn settle_resolving_spell_exit(
     if let (InsetRuleOutcome::Applied, Some(face), Some(obj)) =
         (exit.outcome, exit.face, state.objects.get_mut(&object_id))
     {
-        // CR 715.3d + CR 118.9 + CR 702.34a: the spell's controller exiles it,
-        // and only that player may play it. `AdventureCreature` is consumed
-        // solely by the card's owner (`casting::has_exile_cast_permission`
+        // CR 715.3d + CR 118.9 + CR 702.34a + CR 702.138: the spell's controller
+        // exiles it, and only that player may play it. `AdventureCreature` is
+        // consumed solely by the card's owner (`casting::has_exile_cast_permission`
         // reads `obj.owner == player`), so it cannot express a grant held by a
-        // controller other than the owner. A paid-exile spell stolen while on
-        // the stack therefore gets an `ExileWithAltCost` grant whose
-        // `granted_to` names the spell's controller: a beam-cast Adventure
-        // whose alternative cost that controller paid (CR 118.9), or a
-        // flashback spell, which its controller exiles as it leaves the stack
-        // (CR 702.34a). `NormalCost` provenance restates the card's own
-        // printed cost, so the thief casts the creature face for its normal
-        // cost and the owner has no cast at all. The face was restored above,
-        // so `obj.mana_cost` is the front (creature) face's cost.
-        let stolen_paid_exile = matches!(
+        // controller other than the owner. A spell stolen while on the stack
+        // therefore gets an `ExileWithAltCost` grant whose `granted_to` names the
+        // spell's controller whenever it was cast through any variant other than
+        // the plain hand-cast Adventure: a beam-cast Adventure whose alternative
+        // cost that controller paid (CR 118.9), a flashback spell (CR 702.34a),
+        // an escaped spell (CR 702.138a), and every other cast route. The plain
+        // hand-cast Adventure variant (`CastingVariant::Adventure`) keeps
+        // `AdventureCreature` for its owner.
+        // `NormalCost` provenance restates the card's own printed cost, so the
+        // thief casts the creature face for its normal cost and the owner has no
+        // cast at all. The face was restored above, so `obj.mana_cost` is the
+        // front (creature) face's cost.
+        let stolen_non_hand_cast = matches!(
             exit.casting_variant,
-            Some(CastingVariant::BeamMeUp { .. } | CastingVariant::Flashback)
+            Some(variant) if variant != CastingVariant::Adventure
         ) && exit.spell_controller != obj.owner;
         match face {
             InsetSpellFace::Adventure if obj.zone == Zone::Exile => {
-                if stolen_paid_exile {
+                if stolen_non_hand_cast {
                     let cost = obj.mana_cost.clone();
                     obj.casting_permissions.push(
                         crate::types::ability::CastingPermission::ExileWithAltCost {
