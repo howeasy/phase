@@ -95,7 +95,8 @@ fn assert_opponent_choice(runner: &GameRunner, chooser: PlayerId, what: &str) {
         } => {
             assert_eq!(*player, chooser, "{what}: the controller chooses");
             assert!(
-                options.contains(&"1".to_string()) && options.contains(&"2".to_string()),
+                options.iter().any(|option| option == "1")
+                    && options.iter().any(|option| option == "2"),
                 "{what}: both opponents are offered, got {options:?}"
             );
             assert!(
