@@ -1075,11 +1075,11 @@ const CAPITAL_PUNISHMENT_OBSERVED: &str = "waiting_for=Priority { player: Player
 fn capital_punishment_per_vote_prompts_are_unchanged() {
     let mut scenario = GameScenario::new_n_player(2, 31);
     scenario.at_phase(Phase::PreCombatMain);
-    let p1_creatures = vec![
+    let p1_creatures = [
         add_creature(&mut scenario, "Grizzly Bears", "Bear", 2, 2, P1, P1).id,
         add_creature(&mut scenario, "Hill Giant", "Giant", 3, 3, P1, P1).id,
     ];
-    let p1_hand = vec![
+    let p1_hand = [
         add_hand_land(&mut scenario, P1, "Forest"),
         add_hand_land(&mut scenario, P1, "Island"),
     ];
@@ -1146,7 +1146,7 @@ fn virtus_maneuver_per_vote_prompts_are_unchanged() {
         .id();
     let p0_creature = add_creature(&mut scenario, "Runeclaw Bear", "Bear", 2, 2, P0, P0).id;
     let p1_creature = add_creature(&mut scenario, "Pillarfield Ox", "Ox", 2, 4, P1, P1).id;
-    let p1_hand = vec![add_hand_land(&mut scenario, P1, "Mountain")];
+    let p1_hand = [add_hand_land(&mut scenario, P1, "Mountain")];
     let swamps = add_swamps(&mut scenario, P0, 3);
     let spell = {
         let mut builder =
