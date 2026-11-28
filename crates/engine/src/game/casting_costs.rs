@@ -13340,6 +13340,43 @@ fn pay_additional_cost_with_source(
                     .iter()
                     .any(|kept| kept.selected_object() == Some(*id))
             });
+            // CR 118.3 + CR 601.2g-h: a beam me up cast's mana must stay payable
+            // with the creature its return leg holds. Mana abilities are
+            // activated before costs are paid (CR 601.2g), so the held creature
+            // may still tap, but one permanent can't pay two costs (CR 118.3),
+            // so only a candidate whose `Present` reservation leaves the locked
+            // total (`pending.cost`) payable is offered. An empty list falls to
+            // the count rejection below; the payment commit validates against
+            // the offered list, so this is no fail-open.
+            if matches!(pending.casting_variant, CastingVariant::BeamMeUp { .. }) {
+                let mana_payable_on = |probe_state: &GameState| {
+                    super::casting::can_feasibly_pay_mana_cost_with_probe(
+                        probe_state,
+                        player,
+                        Some(pending.object_id),
+                        &pending.cost,
+                        None,
+                    )
+                };
+                // Holding an object only removes resources, so mana unpayable
+                // with nothing held can't be made payable by any reservation.
+                if !mana_payable_on(state) {
+                    eligible.clear();
+                } else {
+                    eligible.retain(|candidate| {
+                        let held = [(*candidate, super::casting::ReservedUse::Present)];
+                        super::casting::reserved_payment_state(
+                            state,
+                            player,
+                            &super::casting::PaymentReservation {
+                                life: 0,
+                                objects: &held,
+                            },
+                        )
+                        .is_some_and(|scratch| mana_payable_on(&scratch))
+                    });
+                }
+            }
             if eligible.len() < count as usize {
                 return Err(EngineError::ActionNotAllowed(
                     "Not enough eligible permanents to return".into(),
@@ -15209,6 +15246,26 @@ pub(super) fn beam_me_up_required_cost_has_object_legs(
         std::slice::from_ref(required),
     )
     .is_empty()
+}
+
+/// CR 118.3 + CR 601.2h: the fence read over the card's own required additional
+/// cost, if it has one — shared by the castability gate and the dispatch refusal
+/// so both answer from [`beam_me_up_required_cost_has_object_legs`] alone.
+pub(super) fn beam_me_up_own_required_cost_has_object_legs(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+) -> bool {
+    match state
+        .objects
+        .get(&object_id)
+        .and_then(|obj| obj.additional_cost.as_ref())
+    {
+        Some(AdditionalCost::Required(cost)) => {
+            beam_me_up_required_cost_has_object_legs(state, player, object_id, cost)
+        }
+        _ => false,
+    }
 }
 
 /// CR 601.2f: What the lock seam at the head of [`pay_and_push_with_lock`] needs

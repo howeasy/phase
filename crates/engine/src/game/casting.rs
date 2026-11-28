@@ -18942,6 +18942,25 @@ fn continue_cast_from_prepared(
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
     let mut prepared = prepare_spell_cast(state, player, object_id)?;
+    // CR 118.3 + CR 601.2h: the candidate gate does not offer a beam me up cast
+    // whose required additional cost is paid with battlefield permanents (the
+    // two cost prompts exclude only what the other already selected, so a
+    // listed payment could strand), but a hand-built `CastSpell` reaches this
+    // seam without the candidate list. Refuse it here, before the spell is
+    // announced or any cost is paid.
+    if matches!(prepared.casting_variant, CastingVariant::BeamMeUp { .. })
+        && casting_costs::beam_me_up_own_required_cost_has_object_legs(
+            state,
+            player,
+            prepared.object_id,
+        )
+    {
+        return Err(EngineError::ActionNotAllowed(
+            "A beam me up cast whose required additional cost is paid with battlefield \
+             permanents is not supported"
+                .to_string(),
+        ));
+    }
     if let Some(prompt) = graveyard_slot_prompt(player, &prepared, payment_mode) {
         return Ok(prompt);
     }
@@ -24146,19 +24165,12 @@ fn can_cast_prepared_now_with_probe(
         // is paid with battlefield permanents is not offered: the two cost
         // prompts exclude only what the other already selected, so a listed
         // payment could strand; the spell stays castable by its other routes.
-        if let Some(AdditionalCost::Required(cost)) = state
-            .objects
-            .get(&prepared.object_id)
-            .and_then(|obj| obj.additional_cost.as_ref())
-        {
-            if casting_costs::beam_me_up_required_cost_has_object_legs(
-                state,
-                player,
-                prepared.object_id,
-                cost,
-            ) {
-                return false;
-            }
+        if casting_costs::beam_me_up_own_required_cost_has_object_legs(
+            state,
+            player,
+            prepared.object_id,
+        ) {
+            return false;
         }
     }
 

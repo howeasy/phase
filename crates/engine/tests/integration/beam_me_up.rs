@@ -1858,6 +1858,147 @@ fn beam_me_up_is_offered_when_the_cantor_is_not_needed_for_mana() {
     );
 }
 
+/// R18 follow-up (CR 118.3 + CR 601.2g-h): the return prompt lists only
+/// creatures the cast can still pay for. With one Forest, Wild Cantor must be
+/// sacrificed for the {1}, so the prompt offers the Bears alone — and the auto
+/// payment still completes by sacrificing the Cantor. The Manual cast walks the
+/// same prompt, pays with the Cantor and the Forest, and returns the Bears.
+#[test]
+fn beam_me_up_return_prompt_offers_only_a_creature_that_leaves_the_mana_payable() {
+    // Auto: the prompt is filtered, and the auto payer still finishes the cast.
+    let (mut runner, card, cantor, extra) = final_frontier_with_wild_cantor(Some("Grizzly Bears"));
+    let bears = extra.expect("the staged second creature");
+    assert_ne!(bears, cantor);
+    let record = cast_with(&mut runner, card, CastIntent::returning(bears));
+    assert_eq!(
+        record.return_choices,
+        Some(vec![bears]),
+        "the Cantor pays the {{1}}, so it can't be the returned creature"
+    );
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
+        "the auto payment completes: {:?}",
+        runner.state().waiting_for
+    );
+    assert_eq!(
+        zone(&runner, cantor),
+        Zone::Graveyard,
+        "the auto payment sacrificed the Cantor for mana"
+    );
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert_eq!(zone(&runner, card), Zone::Exile, "the beam spell is exiled");
+    assert_eq!(zone(&runner, bears), Zone::Hand, "the Bears returned");
+
+    // Manual: same prompt, then the explicit mana payment and commit.
+    let (mut runner, card, cantor, extra) = final_frontier_with_wild_cantor(Some("Grizzly Bears"));
+    let bears = extra.expect("the staged second creature");
+    let card_id = runner.state().objects[&card].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: card,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Manual,
+        })
+        .expect("cast Final Frontier with beam me up");
+    let WaitingFor::PayCost {
+        kind: PayCostKind::ReturnToHand,
+        choices,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected the return prompt, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(
+        choices,
+        vec![bears],
+        "Manual: the Cantor pays the {{1}}, so it can't be the returned creature"
+    );
+    select(&mut runner, vec![bears]);
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::ManaPayment { .. }),
+        "the mana window follows the return selection: {:?}",
+        runner.state().waiting_for
+    );
+    // CR 601.2g: the Cantor is sacrificed for mana before the return is paid;
+    // the Forest covers the {G}.
+    activate_for_mana(&mut runner, cantor);
+    runner
+        .act(GameAction::ChooseManaColor {
+            choice: ManaChoice::SingleColor(ManaType::Green),
+            count: 1,
+        })
+        .expect("Wild Cantor adds {G}");
+    assert_eq!(zone(&runner, cantor), Zone::Graveyard, "the Cantor paid");
+    let forest = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .find(|id| {
+            runner.state().objects[id]
+                .card_types
+                .core_types
+                .contains(&CoreType::Land)
+        })
+        .expect("the staged Forest");
+    activate_for_mana(&mut runner, forest);
+    runner
+        .act(GameAction::PassPriority)
+        .expect("the payment commits");
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
+        "the cast completes: {:?}",
+        runner.state().waiting_for
+    );
+    assert_eq!(zone(&runner, bears), Zone::Hand, "returned at the commit");
+    assert_eq!(pool_total(&runner, P0), 0, "the mana was spent");
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert_eq!(zone(&runner, card), Zone::Exile, "the beam spell is exiled");
+
+    // Control (CR 118.3): with two Forests the {1} is covered without the
+    // Cantor, so the only creature is still a legal return choice.
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Final Frontier", db);
+    let cantor = sc.add_real_card(P0, "Wild Cantor", Zone::Battlefield, db);
+    sc.add_basic_land(P0, ManaColor::Green);
+    sc.add_basic_land(P0, ManaColor::Green);
+    sc.add_card_to_library_top(P0, "Library Card");
+    let mut runner = sc.build();
+    assert!(offers_cast_of(&runner, card), "REACH: the cast is offered");
+    let card_id = runner.state().objects[&card].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: card,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast Final Frontier with beam me up");
+    let WaitingFor::PayCost {
+        kind: PayCostKind::ReturnToHand,
+        choices,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected the return prompt, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert!(
+        choices.contains(&cantor),
+        "two Forests leave the Cantor returnable: {choices:?}"
+    );
+}
+
 /// Scotty (grants beam me up at the spell's own mana cost) with Final Showdown
 /// ({W}, Spree) in the graveyard, one Plains and Wild Cantor. `extra_creature`
 /// stages a Grizzly Bears, `extra_land` a second Plains.
@@ -4428,7 +4569,7 @@ fn beam_me_up_is_not_offered_beside_a_required_object_paid_cost() {
     }
 
     for with_spare_artifact in [false, true] {
-        let (runner, tinker, memnite) = stage(with_spare_artifact);
+        let (mut runner, tinker, memnite) = stage(with_spare_artifact);
         // Reach guards: the beam me up alternative cost exists, and Memnite is a
         // legal return through Tinker's own granted instance.
         assert_eq!(
@@ -4453,6 +4594,53 @@ fn beam_me_up_is_not_offered_beside_a_required_object_paid_cost() {
         assert_eq!(zone(&runner, tinker), Zone::Graveyard);
         assert_eq!(zone(&runner, memnite), Zone::Battlefield);
         assert_eq!(pool_total(&runner, P0), 3);
+
+        // CR 118.3 + CR 601.2h: the candidate list is not the only entrance. A
+        // hand-built CastSpell must be refused by the dispatch seam, before the
+        // spell is announced or any cost is paid: zones and mana are untouched.
+        let object_zones = |runner: &GameRunner| -> Vec<(ObjectId, Zone)> {
+            let mut zones: Vec<(ObjectId, Zone)> = runner
+                .state()
+                .objects
+                .values()
+                .map(|obj| (obj.id, obj.zone))
+                .collect();
+            zones.sort_unstable_by_key(|(id, _)| *id);
+            zones
+        };
+        let card_id = runner.state().objects[&tinker].card_id;
+        let zones_before = object_zones(&runner);
+        let hand_before = set(&hand(&runner, P0));
+        let result = runner.act(GameAction::CastSpell {
+            object_id: tinker,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        });
+        let Err(error) = result else {
+            panic!(
+                "a direct CastSpell must refuse the fenced beam me up route \
+                 (spare artifact: {with_spare_artifact})"
+            );
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("required additional cost is paid with battlefield permanents"),
+            "the refusal names the fenced route: {error}"
+        );
+        assert_eq!(
+            object_zones(&runner),
+            zones_before,
+            "no object changed zone"
+        );
+        assert_eq!(
+            set(&hand(&runner, P0)),
+            hand_before,
+            "the hand is unchanged"
+        );
+        assert_eq!(pool_total(&runner, P0), 3, "the mana pool is unchanged");
+        assert_settled(&runner);
     }
 }
 
