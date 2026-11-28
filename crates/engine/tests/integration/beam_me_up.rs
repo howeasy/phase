@@ -35,7 +35,8 @@ use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
 use engine::types::game_state::{
     CastOfferKind, CastPaymentMode, CastingVariant, CastingVariantChoiceOption, ConvokeMode,
-    PayCostKind, PersistedGameState, PersistedRestoreFinalization, StackEntryKind, WaitingFor,
+    ManaChoice, PayCostKind, PersistedGameState, PersistedRestoreFinalization, StackEntryKind,
+    WaitingFor,
 };
 use engine::types::game_state_kinds::InsetSpellFace;
 use engine::types::identifiers::{ObjectId, ObjectIncarnationRef};
@@ -2695,90 +2696,130 @@ fn send_to_graveyard(runner: &mut GameRunner, id: ObjectId) {
     evaluate_layers(runner.state_mut());
 }
 
-/// S7 (CR 400.7 + CR 601.2a-b + CR 608.2n): the grant is latched at
-/// announcement. Scotty leaving the battlefield after Divination is announced
-/// via its grant but before the return is paid does not undo the cast: the
-/// return is still paid with a creature you control, the spell resolves, and
-/// then "exile that spell" applies. The latched incarnation is
-/// stale, so it binds nothing, and a new Scotty incarnation is not the granter.
+/// S7 (CR 400.7 + CR 601.2a-b + CR 601.2g-h + CR 608.2n): the grant is
+/// latched at announcement. Scotty leaving the battlefield after Divination is
+/// announced via its grant but before the return is moved does not undo the
+/// cast: the return is still paid with a creature you control, the spell
+/// resolves, and then "exile that spell" applies. The granter leaves through
+/// the public route — the return is selected first, then Scotty is sacrificed
+/// to Phyrexian Altar's mana ability in the mana-payment window (CR 601.2g),
+/// and the payment commit moves Bears (CR 601.2h) — so the test also drives the
+/// mana-payment continuation. The latched incarnation is stale, so it binds
+/// nothing, and a new Scotty incarnation is not the granter.
 #[test]
 fn scotty_leaving_before_the_return_is_paid_leaves_the_cast_intact() {
-    let ScottyBoard {
-        mut runner,
-        scotty,
-        bears,
-        sorcery,
-        ..
-    } = scotty_board(Phase::PreCombatMain, true, 3);
-    let bears = bears.unwrap();
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let db = shared_card_db().expect("the integration card database");
+    let scotty = sc.add_real_card(P0, "Scotty, Miracle Worker", Zone::Battlefield, db);
+    let bears = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let altar = sc.add_real_card(P0, "Phyrexian Altar", Zone::Battlefield, db);
+    let sorcery = sorcery_in_graveyard(&mut sc, P0, "Divination", db);
+    let instant = sc.add_real_card(P0, "Quick Study", Zone::Graveyard, db);
+    sc.add_card_to_library_top(P0, "Library Card A");
+    sc.add_card_to_library_top(P0, "Library Card B");
+    let mut pool = mana(ManaType::Blue, 2);
+    pool.extend(mana(ManaType::Green, 2));
+    sc.with_mana_pool(P0, pool);
+    let mut runner = sc.build();
+    runner.state_mut().layers_dirty.mark_full();
+    evaluate_layers(runner.state_mut());
+
     let scotty_ref = ObjectIncarnationRef::of(scotty, runner.state().objects[&scotty].incarnation);
     let card_id = runner.state().objects[&sorcery].card_id;
+    // CR 601.2g: Manual keeps the mana-ability window open even though the
+    // pool already covers {2}{U}; Auto would finalize the cast from the pool at
+    // the return selection and never reach the Altar.
     runner
         .act(GameAction::CastSpell {
             object_id: sorcery,
             card_id,
             targets: vec![],
-            payment_mode: CastPaymentMode::Auto,
+            payment_mode: CastPaymentMode::Manual,
         })
         .expect("announce the granted beam me up");
-    // Drive to the return prompt (CR 601.2h), then Scotty dies before answering.
-    for _ in 0..8 {
+
+    // CR 601.2g-h: the return is selected first; the mana window follows, and
+    // the granter pays through Phyrexian Altar — a legal mana ability — before
+    // the payment commit moves the selected creature.
+    let mut altar_sacrifice_paid = false;
+    let mut answered_return = false;
+    for _ in 0..16 {
         match runner.state().waiting_for.clone() {
+            WaitingFor::ManaPayment { .. } if !altar_sacrifice_paid => {
+                assert!(
+                    answered_return,
+                    "the return is selected before the mana window"
+                );
+                activate_for_mana(&mut runner, altar);
+                select(&mut runner, vec![scotty]);
+                runner
+                    .act(GameAction::ChooseManaColor {
+                        choice: ManaChoice::SingleColor(ManaType::Blue),
+                        count: 1,
+                    })
+                    .expect("Phyrexian Altar adds {U}");
+                altar_sacrifice_paid = true;
+                assert_eq!(
+                    zone(&runner, scotty),
+                    Zone::Graveyard,
+                    "the granter paid the Altar's sacrifice"
+                );
+                assert_eq!(
+                    zone(&runner, bears),
+                    Zone::Battlefield,
+                    "the returnable creature is not the sacrifice"
+                );
+                assert!(
+                    !scotty_ref.is_current(runner.state()),
+                    "the latched granter incarnation is stale"
+                );
+            }
+            WaitingFor::ManaPayment { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("commit the mana payment");
+            }
             WaitingFor::PayCost {
                 kind: PayCostKind::ReturnToHand,
+                choices,
+                count,
                 ..
-            } => break,
-            WaitingFor::ManaPayment { .. } => {
-                runner.act(GameAction::PassPriority).expect("pay mana");
+            } => {
+                assert_eq!(count, 1, "exactly one creature");
+                assert_eq!(choices, vec![bears], "Scotty is never a return choice");
+                select(&mut runner, vec![bears]);
+                answered_return = true;
             }
-            other => panic!("unexpected prompt before the return: {other:?}"),
+            WaitingFor::Priority { .. } => break,
+            other => panic!("unexpected prompt while casting Divination: {other:?}"),
         }
     }
-    let WaitingFor::PayCost {
-        kind: PayCostKind::ReturnToHand,
-        choices,
-        ..
-    } = runner.state().waiting_for.clone()
-    else {
-        panic!(
-            "never reached the return prompt: {:?}",
-            runner.state().waiting_for
-        );
-    };
-    assert_eq!(choices, vec![bears], "Scotty is never a return choice");
-    // Deliberate shortcut: the legal mid-cast exit is a mana ability that
-    // sacrifices Scotty (CR 601.2g), which comes before the return prompt is
-    // answered (CR 601.2h). Moving Scotty directly while the prompt is open is
-    // the latest point the granter can leave, so it stresses the latch harder
-    // than any legal route; it stands for that route, not a game action.
-    send_to_graveyard(&mut runner, scotty);
     assert!(
-        !scotty_ref.is_current(runner.state()),
-        "the latched granter incarnation is stale"
+        altar_sacrifice_paid,
+        "the Altar activation paid for the cast"
     );
+    assert!(answered_return, "the return cost was paid with Bears");
 
-    select(&mut runner, vec![bears]);
-    for _ in 0..4 {
-        if matches!(runner.state().waiting_for, WaitingFor::ManaPayment { .. }) {
-            runner.act(GameAction::PassPriority).expect("pay mana");
-        }
-    }
     assert_eq!(zone(&runner, bears), Zone::Hand, "Bears returned");
+    assert_eq!(
+        zone(&runner, scotty),
+        Zone::Graveyard,
+        "Scotty paid the Altar"
+    );
+    assert_eq!(
+        pool_total(&runner, P0),
+        2,
+        "two blue and two green plus the Altar's blue leave two after {{2}}{{U}}"
+    );
     pass_until_prompt(&mut runner);
     assert_settled(&runner);
     assert_eq!(hand(&runner, P0).len(), 3, "Bears plus two drawn cards");
     assert_eq!(zone(&runner, sorcery), Zone::Exile, "then exile that spell");
 
     // With Scotty gone, no other card in the graveyard keeps a beam me up.
-    let other = runner
-        .state()
-        .objects
-        .values()
-        .find(|o| o.zone == Zone::Graveyard && o.name == "Quick Study")
-        .map(|o| o.id)
-        .expect("Quick Study still in the graveyard");
     assert!(
-        effective_beam_me_up_cost(runner.state(), other).is_none(),
+        effective_beam_me_up_cost(runner.state(), instant).is_none(),
         "the grant ended with its source"
     );
 }
