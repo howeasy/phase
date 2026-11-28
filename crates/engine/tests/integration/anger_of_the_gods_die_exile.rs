@@ -26,7 +26,7 @@ use engine::game::scenario::{CastOutcome, GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::game::zones::move_to_zone;
 use engine::types::ability::{
-    DamageInstructionResult, PreventionAmount, ResolvedAbility, ShieldKind, TargetRef,
+    DamageInstructionResult, EffectKind, PreventionAmount, ResolvedAbility, ShieldKind, TargetRef,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
@@ -3222,6 +3222,162 @@ fn answered_redirect_split_still_asks_its_order() {
             },
         );
     }
+}
+
+/// CR 608.2c + CR 614.9 + CR 616.1e: Draconic Intervention's `DamageAll` pauses on the first
+/// non-Dragon's Furnace of Rath vs Harm's Way order, and answering Harm's Way sends that
+/// recipient's 2 damage to a shielded Dragon. The split carrier settles before the instruction's
+/// stashed remainder, so the remainder's continuation — the one that finishes the whole
+/// instruction — publishes the single `DamageAll` completion, after the last delivery. A carrier
+/// that publishes too reports the same instruction twice, the first time before the remaining
+/// creatures were dealt damage.
+#[test]
+fn answered_redirect_split_publishes_one_damage_all_completion() {
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let furnace = scenario.add_real_card(P0, "Furnace of Rath", Zone::Battlefield, db);
+    // Battlefield order makes this the first recipient, so its order prompt opens the split.
+    let first = scenario.add_creature(P0, "Zero Nine A", 0, 9).id();
+    let other = scenario.add_creature(P0, "Zero Nine B", 0, 9).id();
+    let dragon = scenario.add_real_card(P1, "Shivan Dragon", Zone::Battlefield, db);
+    let salve = scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db);
+    let harms = scenario.add_real_card(P0, "Harm's Way", Zone::Hand, db);
+    let draconic = scenario.add_real_card(P0, "Draconic Intervention", Zone::Hand, db);
+    // Doom Blade is an instant with mana value 2 ({1}{B}), so X = 2: Harm's Way redirects the
+    // first recipient's whole hit and the remaining creature takes 2.
+    let doom = scenario.add_real_card(P0, "Doom Blade", Zone::Graveyard, db);
+    scenario.with_mana_pool(P1, pool(&[ManaType::White]));
+    let mut runner = scenario.build();
+
+    // P1's shield is already resolved on the Dragon.
+    runner.act(GameAction::PassPriority).unwrap();
+    runner
+        .cast(salve)
+        .target_object(dragon)
+        .modes(&[1])
+        .resolve();
+    rest(&runner);
+
+    add_mana(
+        &mut runner,
+        &[
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Red,
+            ManaType::Red,
+        ],
+    );
+    let mut commit = runner.cast(draconic).pay_cost_with(&[doom]).commit();
+    add_mana_to_state(commit.state_mut(), &[ManaType::White]);
+    let response = commit.cast(harms).target_object(dragon).resolve();
+    assert!(
+        matches!(response.final_waiting_for(),
+            WaitingFor::DamageSourceChoice { player, options, .. }
+                if *player == P0 && options.contains(&draconic)),
+        "Harm's Way must name Draconic Intervention, got {:?}",
+        response.final_waiting_for()
+    );
+    // Every action this resolution takes, from the source choice through the Dragon's answer.
+    let mut events = commit
+        .act(GameAction::ChooseDamageSource { source: draconic })
+        .unwrap()
+        .events;
+    events.extend(commit.resolve().events().to_vec());
+
+    // Prompt 1: the first recipient orders Furnace against Harm's Way. Harm's Way first
+    // redirects the whole 2 onto the Dragon, so the stashed remainder holds only the other
+    // creature.
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = &runner.state().waiting_for
+    else {
+        panic!(
+            "expected P0's order prompt on the first recipient, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(*player, P0);
+    assert_eq!(candidates.len(), 2, "Furnace + Harm's Way: {candidates:?}");
+    let harms_index = candidates
+        .iter()
+        .position(|entry| entry.source_id != furnace)
+        .expect("Harm's Way competes with Furnace");
+    events.extend(
+        runner
+            .act(GameAction::ChooseReplacement { index: harms_index })
+            .unwrap()
+            .events,
+    );
+
+    // Prompt 2: the parked split orders Furnace against the Dragon's Salve. The remaining
+    // creature has not been dealt damage yet, so this answer carries the instruction's last
+    // delivery and its completion.
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = &runner.state().waiting_for
+    else {
+        panic!(
+            "expected P1's order prompt on the Dragon, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(*player, P1);
+    assert_eq!(candidates.len(), 2, "Furnace + Salve: {candidates:?}");
+    let furnace_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == furnace)
+        .expect("Furnace is a candidate");
+    events.extend(
+        runner
+            .act(GameAction::ChooseReplacement {
+                index: furnace_index,
+            })
+            .unwrap()
+            .events,
+    );
+    rest(&runner);
+
+    assert_eq!(
+        runner.state().objects[&first].damage_marked,
+        0,
+        "Harm's Way first: the whole 2 is redirected"
+    );
+    assert_eq!(
+        runner.state().objects[&other].damage_marked,
+        4,
+        "reach-guard: the remaining recipient takes its doubled 2 after the split"
+    );
+    assert_eq!(
+        runner.state().objects[&dragon].damage_marked,
+        1,
+        "Furnace first on the split: 4 dealt, the Salve prevents 3"
+    );
+
+    let completions: Vec<usize> = events
+        .iter()
+        .enumerate()
+        .filter_map(|(index, event)| match event {
+            GameEvent::EffectResolved {
+                kind: EffectKind::DamageAll,
+                ..
+            } => Some(index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        completions.len(),
+        1,
+        "one DamageAll completion per instruction; got events = {events:#?}"
+    );
+    let last_delivery = events
+        .iter()
+        .rposition(|event| matches!(event, GameEvent::DamageDealt { .. }))
+        .expect("the instruction dealt damage");
+    assert!(
+        completions[0] > last_delivery,
+        "the completion follows the last delivery; got events = {events:#?}"
+    );
 }
 
 /// CR 614.9 + CR 616.1 + CR 120.3: Flame Rift's `DamageEachPlayer` loop must drain a capped

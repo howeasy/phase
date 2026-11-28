@@ -23983,6 +23983,10 @@ pub enum Effect {
     /// replaced event joins `replaced` instead of being dealt at once. Must not be emitted by
     /// the parser.
     ResumeDamageBatch {
+        /// Completion this batch publishes once its last portion is delivered. A carrier of
+        /// portions whose instruction another continuation finishes stores
+        /// `EffectKind::ResumeDamageBatch` here and publishes none of its own (CR 608.2c: the
+        /// continuation that finishes the whole instruction publishes its completion).
         kind: EffectKind,
         replaced: Vec<ReplacedDamagePortion>,
         remaining: Vec<RawDamagePortion>,

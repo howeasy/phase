@@ -2827,11 +2827,18 @@ fn run_damage_batch_phases(
             );
         }
     }
-    events.push(GameEvent::EffectResolved {
-        kind,
-        source_id: ability.source_id,
-        subject: None,
-    });
+    // CR 608.2c: one instruction publishes one completion, from the continuation that finishes
+    // it. A batch labelled `EffectKind::ResumeDamageBatch` is an internal carrier of another
+    // instruction's portions (never built by the parser); the continuation below it finishes the
+    // instruction and publishes its `EffectResolved` (see [`tail_kind`]), so the carrier must not
+    // report the same instruction a second time.
+    if kind != EffectKind::ResumeDamageBatch {
+        events.push(GameEvent::EffectResolved {
+            kind,
+            source_id: ability.source_id,
+            subject: None,
+        });
+    }
     Ok(DamageTail::Caller)
 }
 
@@ -3433,14 +3440,21 @@ fn answered_damage_tail(
         .then(|| (frame.pending.chain.as_ref(), frame.pending.parent_kind))
 }
 
-/// CR 608.2c: completion kind of the instruction whose answer split a portion off. The kind
-/// belongs to the instruction, not to a stashed sub tail: for a single-recipient instruction
-/// with a sub-ability (Pillar, T3) `remaining_damage_head` returns only the rider
-/// (`stashed_tail`), so `EffectKind::from(&tail.effect)` would label the parked batch with the
-/// rider's kind and emit it twice.
+/// CR 608.2c: the completion the split carrier publishes for the instruction whose answer split
+/// a portion off. One instruction publishes one completion, and it comes from the continuation
+/// that finishes the whole instruction. A tail carrying a tagged parent kind (the `DamageAll` /
+/// `DamageEachPlayer` arms) publishes that kind itself when the drain retires it (CR 608.2c,
+/// `resolve_ability_chain`), and it retires only after this carrier: the split portions settle
+/// ahead of the instruction's remaining work. So the carrier publishes none of its own —
+/// `EffectKind::ResumeDamageBatch` is its internal label, never an instruction kind the parser
+/// emits. Otherwise no continuation owns the completion, and the kind belongs to the
+/// instruction, not to a stashed sub tail: for a single-recipient instruction with a sub-ability
+/// (Pillar, T3) `remaining_damage_head` returns only the rider (`stashed_tail`), so
+/// `EffectKind::from(&tail.effect)` would label the parked batch with the rider's kind.
 fn tail_kind(tail: Option<(&ResolvedAbility, Option<EffectKind>)>) -> EffectKind {
     match tail {
-        Some((_, Some(tagged))) => tagged, // DamageAll / DamageEachPlayer arms
+        // The parked instruction publishes this completion itself after the split portions.
+        Some((_, Some(_))) => EffectKind::ResumeDamageBatch,
         Some((chain, None)) if super::is_damage_continuation_node(chain) => {
             // remaining node or ResumeDamageBatch
             EffectKind::from(&chain.effect)
