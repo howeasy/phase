@@ -241,8 +241,12 @@ fn only_bite_magister_and_sail_report_vote_body_gaps() {
             .iter()
             .map(String::as_str)
             .filter(|gap| {
-                [VOTE_BODY_SCOPED_DISCARD_GAP, VOTE_BODY_SEAT_ORDER_GAP, VOTE_BODY_BATCH_ENTRY_GAP]
-                    .contains(gap)
+                [
+                    VOTE_BODY_SCOPED_DISCARD_GAP,
+                    VOTE_BODY_SEAT_ORDER_GAP,
+                    VOTE_BODY_BATCH_ENTRY_GAP,
+                ]
+                .contains(gap)
             })
             .collect();
         assert_eq!(vote_gaps.as_slice(), expected, "{}", row.name);
