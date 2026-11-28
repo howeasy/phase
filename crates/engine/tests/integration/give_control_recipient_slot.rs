@@ -30,16 +30,28 @@
 //!
 //! The `[Object, Player]` row is the push-order witness for row 1: slot 0
 //! offers players and rejects an object, slot 1 offers the object.
+//!
+//! Rows 12-19 of plan §8 drive the same announced recipient through printed
+//! triggered abilities: end step (Jinxed Choker), equipped-creature death
+//! (Avarice Amulet), ETB (Sleeper Agent), entering from a graveyard
+//! (Treacherous Pit-Dweller), begin combat (Iroh, Tea Master), another card to
+//! the graveyard (Measure of Wickedness), an Aura-granted upkeep trigger
+//! (Custody Battle), and a modal becomes-blocked trigger (Bill Ferny, Bree
+//! Swindler). Each row chooses the second opponent P2, so the unique-opponent
+//! fallback cannot satisfy it, and reads control back through layers.
 
+use engine::game::combat::AttackTarget;
 use engine::game::layers::evaluate_layers;
 use engine::game::scenario::{GameRunner, GameScenario, Outcome, P0, P1};
 use engine::game::EngineError;
 use engine::game::triggers::drain_order_triggers_with_identity;
 use engine::types::ability::{EffectKind, TargetRef};
 use engine::types::actions::GameAction;
+use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
 use engine::types::game_state::{CastPaymentMode, RetargetScope, WaitingFor};
 use engine::types::identifiers::ObjectId;
+use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
@@ -68,6 +80,19 @@ const MINDSLAVER_TOOLKIT: &str = "{T}: Target opponent gains control of Mindslav
 const STILTZKIN: &str = "Lifelink\n{2}, {T}: Target opponent gains control of another target permanent you control. If they do, you draw a card.";
 const TEFERIS_PROTECTION: &str = "Until your next turn, your life total can't change and you gain protection from everything. All permanents you control phase out. (While they're phased out, they're treated as though they don't exist. They phase in before you untap during your untap step.)\nExile Teferi's Protection.";
 const DEFLECTING_SWAT: &str = "If you control a commander, you may cast this spell without paying its mana cost.\nYou may choose new targets for target spell or ability.";
+
+const JINXED_CHOKER: &str = "At the beginning of your end step, target opponent gains control of this artifact and puts a charge counter on it.\nAt the beginning of your upkeep, this artifact deals damage to you equal to the number of charge counters on it.\n{3}: Put a charge counter on this artifact or remove one from it.";
+const AVARICE_AMULET: &str = "Equipped creature gets +2/+0 and has vigilance and \"At the beginning of your upkeep, draw a card.\"\nWhenever equipped creature dies, target opponent gains control of this Equipment.\nEquip {2} ({2}: Attach to target creature you control. Equip only as a sorcery.)";
+const SLEEPER_AGENT: &str = "When this creature enters, target opponent gains control of it.\nAt the beginning of your upkeep, this creature deals 2 damage to you.";
+const TREACHEROUS_PIT_DWELLER: &str = "When this creature enters from a graveyard, target opponent gains control of it.\nUndying (When this creature dies, if it had no +1/+1 counters on it, return it to the battlefield under its owner's control with a +1/+1 counter on it.)";
+const REANIMATE: &str = "Put target creature card from a graveyard onto the battlefield under your control. You lose life equal to that card's mana value.";
+const IROH_TEA_MASTER: &str = "When Iroh enters, create a Food token.\nAt the beginning of combat on your turn, you may have target opponent gain control of target permanent you control. When you do, create a 1/1 white Ally creature token. Put a +1/+1 counter on that token for each permanent you own that your opponents control.";
+const MEASURE_OF_WICKEDNESS: &str = "At the beginning of your end step, sacrifice this enchantment and you lose 8 life.\nWhenever another card is put into your graveyard from anywhere, target opponent gains control of this enchantment.";
+const CUSTODY_BATTLE: &str = "Enchant creature\nEnchanted creature has \"At the beginning of your upkeep, target opponent gains control of this creature unless you sacrifice a land.\"";
+const BILL_FERNY: &str = "Whenever Bill Ferny becomes blocked, choose one —\n• Create a Treasure token. (It's an artifact with \"{T}, Sacrifice this token: Add one mana of any color.\")\n• Target opponent gains control of target Horse you control. If they do, remove Bill Ferny from combat and create three Treasure tokens.";
+const DOOM_BLADE: &str = "Destroy target nonblack creature.";
+const CARRION_FEEDER: &str =
+    "This creature can't block.\nSacrifice a creature: Put a +1/+1 counter on this creature.";
 
 // --- Boards and shared assertions -----------------------------------------
 
@@ -98,6 +123,7 @@ fn fund_p0(scenario: &mut GameScenario) {
             mana(ManaType::White, 3),
             mana(ManaType::Blue, 3),
             mana(ManaType::Red, 3),
+            mana(ManaType::Black, 6),
         ]
         .concat(),
     );
@@ -216,6 +242,301 @@ fn settle(runner: &mut GameRunner) -> Vec<GameEvent> {
         }
     }
     panic!("the game did not settle");
+}
+
+/// Counters of `kind` on `id`; zero when the permanent carries none.
+fn counters(runner: &GameRunner, id: ObjectId, kind: CounterType) -> u32 {
+    runner
+        .state()
+        .objects[&id]
+        .counters
+        .get(&kind)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// Battlefield tokens named `name`, in battlefield order.
+fn tokens_named(runner: &GameRunner, name: &str) -> Vec<ObjectId> {
+    runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| {
+            let object = &runner.state().objects[id];
+            object.is_token && object.name == name
+        })
+        .collect()
+}
+
+fn token_named(runner: &GameRunner, name: &str) -> ObjectId {
+    tokens_named(runner, name)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| panic!("a token named {name:?} is on the battlefield"))
+}
+
+/// Drive a triggered row's prompts until the stack empties. Target prompts take
+/// the first unused declared preference they legally offer; modal prompts select
+/// `modes`; a "you may" is answered `accept_optional`; an "unless" payment is
+/// declined (none of these boards holds a land).
+///
+/// `expected_handoffs` is the boundary: an empty stack alone does not prove the
+/// trigger has been pushed yet, so the loop keeps passing priority until the
+/// promised `GiveControl` resolutions have happened.
+fn drive_prompts(
+    runner: &mut GameRunner,
+    wants: &[TargetRef],
+    modes: &[usize],
+    accept_optional: bool,
+    expected_handoffs: usize,
+) -> Vec<GameEvent> {
+    let mut wants = wants.to_vec();
+    let mut events = Vec::new();
+    for _ in 0..256 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OrderTriggers { .. } => {
+                drain_order_triggers_with_identity(runner.state_mut());
+            }
+            WaitingFor::TriggerTargetSelection {
+                target_slots,
+                selection,
+                ..
+            } => {
+                let slot = &target_slots[selection.current_slot];
+                let target = wants
+                    .iter()
+                    .position(|wanted| slot.legal_targets.contains(wanted))
+                    .map(|index| wants.remove(index))
+                    .or_else(|| slot.legal_targets.first().cloned());
+                events.extend(
+                    runner
+                        .act(GameAction::ChooseTarget { target })
+                        .expect("the declared trigger target is accepted")
+                        .events,
+                );
+            }
+            WaitingFor::TargetSelection {
+                target_slots,
+                selection,
+                ..
+            } => {
+                let slot = &target_slots[selection.current_slot];
+                let target = wants
+                    .iter()
+                    .position(|wanted| slot.legal_targets.contains(wanted))
+                    .map(|index| wants.remove(index))
+                    .or_else(|| slot.legal_targets.first().cloned());
+                events.extend(
+                    runner
+                        .act(GameAction::ChooseTarget { target })
+                        .expect("the declared resolution target is accepted")
+                        .events,
+                );
+            }
+            WaitingFor::ModeChoice { .. } | WaitingFor::AbilityModeChoice { .. } => {
+                events.extend(
+                    runner
+                        .act(GameAction::SelectModes {
+                            indices: modes.to_vec(),
+                        })
+                        .expect("the declared modes are accepted")
+                        .events,
+                );
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                events.extend(
+                    runner
+                        .act(GameAction::DecideOptionalEffect {
+                            accept: accept_optional,
+                        })
+                        .expect("the optional action is answered")
+                        .events,
+                );
+            }
+            WaitingFor::UnlessPayment { .. } => {
+                events.extend(
+                    runner
+                        .act(GameAction::PayUnlessCost { pay: false })
+                        .expect("the unless payment is declined")
+                        .events,
+                );
+            }
+            WaitingFor::ManaPayment { .. } => {
+                events.extend(
+                    runner
+                        .act(GameAction::PassPriority)
+                        .expect("the mana payment is finalized from the pool")
+                        .events,
+                );
+            }
+            WaitingFor::Priority { .. } => {
+                if runner.state().stack.is_empty()
+                    && runner.state().deferred_triggers.is_empty()
+                    && runner.state().pending_trigger.is_none()
+                    && handoffs(&events) >= expected_handoffs
+                {
+                    return events;
+                }
+                events.extend(
+                    runner
+                        .act(GameAction::PassPriority)
+                        .expect("priority pass while waiting for the trigger")
+                        .events,
+                );
+            }
+            other => panic!("unexpected wait while driving prompts: {other:?}"),
+        }
+    }
+    panic!(
+        "the prompts did not settle: {} GiveControl resolutions, events = {events:?}",
+        handoffs(&events)
+    );
+}
+
+/// Walk the production turn machinery to `phase` on `player`'s turn. Combat
+/// declaration windows are answered with no attackers and no blockers; a
+/// beginning-of-step trigger prompt is left pending for [`drive_prompts`].
+fn advance_turns_to(runner: &mut GameRunner, player: PlayerId, phase: Phase) -> Vec<GameEvent> {
+    let mut events = Vec::new();
+    for _ in 0..400 {
+        if runner.state().active_player == player && runner.state().phase == phase {
+            return events;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                events.extend(
+                    runner
+                        .act(GameAction::PassPriority)
+                        .expect("priority pass while advancing the turn")
+                        .events,
+                );
+            }
+            WaitingFor::DeclareAttackers { .. } => {
+                events.extend(
+                    runner
+                        .act(GameAction::DeclareAttackers {
+                            attacks: vec![],
+                            bands: vec![],
+                        })
+                        .expect("declaring no attackers is accepted")
+                        .events,
+                );
+            }
+            WaitingFor::DeclareBlockers { .. } => {
+                events.extend(
+                    runner
+                        .act(GameAction::DeclareBlockers {
+                            assignments: vec![],
+                        })
+                        .expect("declaring no blockers is accepted")
+                        .events,
+                );
+            }
+            WaitingFor::OrderTriggers { .. } => {
+                drain_order_triggers_with_identity(runner.state_mut());
+            }
+            WaitingFor::ManaPayment { .. } => {
+                events.extend(
+                    runner
+                        .act(GameAction::PassPriority)
+                        .expect("finalize a pending mana payment")
+                        .events,
+                );
+            }
+            other => panic!(
+                "unexpected wait while advancing to {phase:?} on {player:?}: {other:?}"
+            ),
+        }
+    }
+    panic!("the turn machinery never reached {phase:?} on {player:?}");
+}
+
+/// A manually driven trigger row's completion boundary: one GiveControl
+/// resolution in this drive, no live stack, and P2 controlling the object
+/// through layers (CR 613.1b).
+fn assert_second_opponent_controls(
+    runner: &mut GameRunner,
+    events: &[GameEvent],
+    object: ObjectId,
+    label: &str,
+) {
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
+        "{label}: the drive must settle at priority, got {:?}",
+        runner.state().waiting_for
+    );
+    assert!(
+        runner.state().stack.is_empty(),
+        "{label}: the stack must be empty"
+    );
+    assert!(
+        runner.state().deferred_triggers.is_empty() && runner.state().pending_trigger.is_none(),
+        "{label}: no trigger may still be owed"
+    );
+    assert_eq!(
+        handoffs(events),
+        1,
+        "{label}: exactly one GiveControl resolution, events = {events:?}"
+    );
+    assert_eq!(
+        controller_of(runner, object),
+        P2,
+        "{label}: P2 controls the object through layers"
+    );
+}
+
+/// Announce and resolve an equip ability through the production keyword-action
+/// pipeline (`GameAction::Equip` + the `EquipTarget` prompt).
+fn attach_equipment(runner: &mut GameRunner, equipment: ObjectId, target: ObjectId) {
+    let action = GameAction::Equip {
+        equipment_id: equipment,
+        target_id: target,
+    };
+    runner.act(action.clone()).expect("the equip ability is announced");
+    if matches!(runner.state().waiting_for, WaitingFor::EquipTarget { .. }) {
+        runner.act(action).expect("the equip target is accepted");
+    }
+    for _ in 0..16 {
+        if matches!(runner.state().waiting_for, WaitingFor::Priority { .. })
+            && runner.state().stack.is_empty()
+        {
+            return;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+                let _ = runner
+                    .act(GameAction::PassPriority)
+                    .expect("the equip ability resolves");
+            }
+            WaitingFor::OrderTriggers { .. } => {
+                drain_order_triggers_with_identity(runner.state_mut());
+            }
+            other => panic!("unexpected wait while resolving the equip: {other:?}"),
+        }
+    }
+    panic!("the equip ability did not resolve");
+}
+
+/// Pass priority until the declare-attackers (`blockers = false`) or
+/// declare-blockers (`blockers = true`) window is open.
+fn advance_to_combat_window(runner: &mut GameRunner, blockers: bool) {
+    for _ in 0..64 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareAttackers { .. } if !blockers => return,
+            WaitingFor::DeclareBlockers { .. } if blockers => return,
+            WaitingFor::Priority { .. } => {
+                let _ = runner
+                    .act(GameAction::PassPriority)
+                    .expect("priority pass before the combat window");
+            }
+            WaitingFor::OrderTriggers { .. } => {
+                drain_order_triggers_with_identity(runner.state_mut());
+            }
+            other => panic!("unexpected wait while reaching the combat window: {other:?}"),
+        }
+    }
+    panic!("the combat window was not reached");
 }
 
 // --- Rows 1-4: spells with declared recipient + object --------------------
@@ -831,5 +1152,466 @@ fn deflecting_swat_retargets_the_recipient_slot_to_the_second_opponent() {
         controller_of(&mut runner, bears),
         P2,
         "the retargeted recipient P2 gains the permanent"
+    );
+}
+
+// --- Rows 12-19: printed triggered abilities ------------------------------
+
+/// Row 12: Jinxed Choker. P0's end step hands it off exactly once; another
+/// player's end step while the same controller still holds it produces none;
+/// the new controller's own end step is a fresh legitimate trigger.
+#[test]
+fn jinxed_choker_end_step_hands_off_once_then_the_new_controller_triggers_again() {
+    let mut scenario = three_player_scenario();
+    let choker = scenario
+        .add_artifact_from_oracle(P0, "Jinxed Choker", JINXED_CHOKER)
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    let events = advance_turns_to(&mut runner, P0, Phase::End);
+    assert_eq!(
+        handoffs(&events),
+        0,
+        "no handoff before the end-step trigger resolves"
+    );
+    let events = drive_prompts(&mut runner, &[TargetRef::Player(P2)], &[], false, 1);
+    assert_second_opponent_controls(&mut runner, &events, choker, "Jinxed Choker (P0's end step)");
+    assert_eq!(
+        counters(&runner, choker, CounterType::Generic("charge".to_string())),
+        1,
+        "the trigger's sub-ability puts a charge counter on the Choker"
+    );
+
+    // P1's end step while P2 still controls it: "your end step" is false.
+    let events = advance_turns_to(&mut runner, P1, Phase::End);
+    assert_eq!(
+        handoffs(&events),
+        0,
+        "an opponent's end step produces no handoff: {events:?}"
+    );
+    assert!(
+        runner.state().stack.is_empty()
+            && runner.state().deferred_triggers.is_empty()
+            && runner.state().pending_trigger.is_none(),
+        "no trigger waits at P1's end step: {:?}",
+        runner.state().waiting_for
+    );
+    assert_eq!(
+        controller_of(&mut runner, choker),
+        P2,
+        "the Choker stays with P2"
+    );
+
+    // P2's own end step is a new legitimate trigger.
+    let events = advance_turns_to(&mut runner, P2, Phase::End);
+    assert_eq!(handoffs(&events), 0);
+    let events = drive_prompts(&mut runner, &[TargetRef::Player(P0)], &[], false, 1);
+    assert_eq!(
+        handoffs(&events),
+        1,
+        "the new controller's end step hands it on exactly once, events = {events:?}"
+    );
+    assert_eq!(
+        controller_of(&mut runner, choker),
+        P0,
+        "P2 names P0, its other opponent"
+    );
+    assert!(runner.state().stack.is_empty());
+}
+
+/// Row 12's discriminating negative: P1 is active while P0 still controls the
+/// Choker, so P1's end step raises no trigger. A choker that ignored
+/// `OnlyDuringYourTurn` would hand off here.
+#[test]
+fn jinxed_choker_does_not_trigger_on_an_opponents_end_step() {
+    let mut scenario = three_player_scenario();
+    let choker = scenario
+        .add_artifact_from_oracle(P0, "Jinxed Choker", JINXED_CHOKER)
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+    {
+        let state = runner.state_mut();
+        state.active_player = P1;
+        state.priority_player = P1;
+        state.waiting_for = WaitingFor::Priority { player: P1 };
+    }
+
+    let events = advance_turns_to(&mut runner, P1, Phase::End);
+    assert_eq!(runner.state().active_player, P1);
+    assert_eq!(runner.state().phase, Phase::End);
+    assert_eq!(
+        handoffs(&events),
+        0,
+        "an opponent's end step produces no handoff: {events:?}"
+    );
+    assert!(
+        runner.state().stack.is_empty()
+            && runner.state().deferred_triggers.is_empty()
+            && runner.state().pending_trigger.is_none(),
+        "no trigger waits: {:?}",
+        runner.state().waiting_for
+    );
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
+    assert_eq!(
+        controller_of(&mut runner, choker),
+        P0,
+        "P0 still controls the Choker"
+    );
+}
+
+/// Row 13: Avarice Amulet. Attach first, then the equipped creature dies; the
+/// dies trigger hands the Equipment to the declared second opponent.
+#[test]
+fn avarice_amulet_hands_off_when_the_equipped_creature_dies() {
+    let mut scenario = three_player_scenario();
+    let amulet = scenario
+        .add_artifact_from_oracle(P0, "Avarice Amulet", AVARICE_AMULET)
+        .with_subtypes(vec!["Equipment"])
+        .with_mana_cost(ManaCost::generic(4))
+        .id();
+    let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let doom = scenario
+        .add_spell_to_hand_from_oracle(P0, "Doom Blade", true, DOOM_BLADE)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 1,
+            shards: vec![ManaCostShard::Black],
+        })
+        .id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    attach_equipment(&mut runner, amulet, bears);
+    assert!(
+        runner.state().objects[&bears]
+            .attachments
+            .contains(&amulet),
+        "reach guard: the Amulet is attached to the equipped creature"
+    );
+
+    {
+        let _commit = runner.cast(doom).target_object(bears).commit();
+    }
+    let events = drive_prompts(&mut runner, &[TargetRef::Player(P2)], &[], false, 1);
+    assert_eq!(
+        runner.state().objects[&bears].zone,
+        Zone::Graveyard,
+        "the equipped creature died"
+    );
+    assert_second_opponent_controls(&mut runner, &events, amulet, "Avarice Amulet");
+}
+
+/// Row 14: Sleeper Agent. The enters-the-battlefield trigger hands the creature
+/// itself to the announced second opponent.
+#[test]
+fn sleeper_agent_etb_hands_itself_to_the_second_opponent() {
+    let mut scenario = three_player_scenario();
+    let sleeper = scenario
+        .add_creature_to_hand_from_oracle(P0, "Sleeper Agent", 3, 3, SLEEPER_AGENT)
+        .with_subtypes(vec!["Phyrexian", "Minion"])
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![ManaCostShard::Black],
+        })
+        .id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    {
+        let _commit = runner.cast(sleeper).commit();
+    }
+    let events = drive_prompts(&mut runner, &[TargetRef::Player(P2)], &[], false, 1);
+    assert_eq!(
+        runner.state().objects[&sleeper].zone,
+        Zone::Battlefield,
+        "Sleeper Agent resolved onto the battlefield"
+    );
+    assert_second_opponent_controls(&mut runner, &events, sleeper, "Sleeper Agent");
+}
+
+/// Row 15: Treacherous Pit-Dweller. Reanimate (a real printed reanimation
+/// spell) puts it onto the battlefield from the graveyard; its "enters from a
+/// graveyard" trigger hands it to the announced second opponent.
+#[test]
+fn treacherous_pit_dweller_entering_from_the_graveyard_hands_off() {
+    let mut scenario = three_player_scenario();
+    let pit = scenario
+        .add_creature_to_graveyard(P0, "Treacherous Pit-Dweller", 4, 3)
+        .from_oracle_text(TREACHEROUS_PIT_DWELLER)
+        .with_subtypes(vec!["Demon"])
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![ManaCostShard::Black, ManaCostShard::Black],
+        })
+        .id();
+    let reanimate = scenario
+        .add_spell_to_hand_from_oracle(P0, "Reanimate", false, REANIMATE)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![ManaCostShard::Black],
+        })
+        .id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    {
+        let _commit = runner.cast(reanimate).target_object(pit).commit();
+    }
+    let events = drive_prompts(&mut runner, &[TargetRef::Player(P2)], &[], false, 1);
+    assert_eq!(
+        runner.state().objects[&pit].zone,
+        Zone::Battlefield,
+        "Reanimate returned the Pit-Dweller to the battlefield"
+    );
+    assert_second_opponent_controls(&mut runner, &events, pit, "Treacherous Pit-Dweller");
+}
+
+/// Row 16: Iroh, Tea Master. The begin-combat "you may have target opponent
+/// gain control" trigger hands over the chosen permanent; the reflexive body
+/// then reads the created Ally token, not the handed permanent or the player.
+#[test]
+fn iroh_tea_master_hands_off_and_the_reflexive_body_reads_the_token() {
+    let mut scenario = three_player_scenario();
+    let iroh = scenario
+        .add_creature_from_oracle(P0, "Iroh, Tea Master", 2, 2, IROH_TEA_MASTER)
+        .with_subtypes(vec!["Human", "Citizen", "Ally"])
+        .with_mana_cost(ManaCost::Cost {
+            generic: 1,
+            shards: vec![ManaCostShard::Red, ManaCostShard::White],
+        })
+        .id();
+    let given = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    let advance = advance_turns_to(&mut runner, P0, Phase::BeginCombat);
+    assert_eq!(
+        handoffs(&advance),
+        0,
+        "the trigger has not resolved before its targets are answered"
+    );
+    let events = drive_prompts(
+        &mut runner,
+        &[TargetRef::Player(P2), TargetRef::Object(given)],
+        &[],
+        true,
+        1,
+    );
+    assert_second_opponent_controls(&mut runner, &events, given, "Iroh, Tea Master");
+
+    let ally = token_named(&runner, "Ally");
+    assert_eq!(
+        counters(&runner, ally, CounterType::Plus1Plus1),
+        1,
+        "the reflexive counter counts the permanent P0 owns that an opponent controls"
+    );
+    assert_eq!(
+        counters(&runner, given, CounterType::Plus1Plus1),
+        0,
+        "'that token' is the Ally, not the handed permanent"
+    );
+    assert_eq!(
+        counters(&runner, iroh, CounterType::Plus1Plus1),
+        0,
+        "the counter lands on neither the source nor the player"
+    );
+}
+
+/// Row 17: Measure of Wickedness. Exactly one card is put into P0's graveyard —
+/// the creature sacrificed to Carrion Feeder's activated ability. No spell card
+/// goes there too, so the trigger fires once.
+#[test]
+fn measure_of_wickedness_hands_off_when_a_card_hits_the_graveyard() {
+    let mut scenario = three_player_scenario();
+    let measure = scenario
+        .add_enchantment_from_oracle(P0, "Measure of Wickedness", MEASURE_OF_WICKEDNESS)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 3,
+            shards: vec![ManaCostShard::Black],
+        })
+        .id();
+    let feeder = scenario
+        .add_creature_from_oracle(P0, "Carrion Feeder", 1, 1, CARRION_FEEDER)
+        .with_subtypes(vec!["Zombie"])
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![ManaCostShard::Black],
+        })
+        .id();
+    let fodder = scenario.add_creature(P0, "Sacrifice Fodder", 1, 1).id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    // The activation driver panics on `TriggerTargetSelection`: the sacrifice
+    // cost is paid BEFORE the ability commits, so Measure's trigger asks for
+    // its player target during the announcement loop. Drive the activation by
+    // hand through the cost window, then use the shared prompt driver.
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: feeder,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("announce Carrion Feeder's sacrifice ability");
+    if matches!(runner.state().waiting_for, WaitingFor::PayCost { .. }) {
+        runner
+            .act(GameAction::SelectCards {
+                cards: vec![fodder],
+            })
+            .expect("sacrifice the fodder to pay the ability's cost");
+    }
+    assert_eq!(
+        runner.state().objects[&fodder].zone,
+        Zone::Graveyard,
+        "reach guard: exactly one card was put into P0's graveyard"
+    );
+    let events = drive_prompts(&mut runner, &[TargetRef::Player(P2)], &[], false, 1);
+    assert_eq!(
+        counters(&runner, feeder, CounterType::Plus1Plus1),
+        1,
+        "the Feeder's own ability resolved after the trigger"
+    );
+    assert_second_opponent_controls(&mut runner, &events, measure, "Measure of Wickedness");
+}
+
+/// Row 18: Custody Battle. The Aura-granted upkeep trigger belongs to the
+/// enchanted creature's controller and hands the creature off; with no land to
+/// sacrifice the "unless" is declined. The new controller's own upkeep then
+/// hands it back exactly once.
+#[test]
+fn custody_battle_upkeep_trigger_hands_off_and_the_new_controller_hands_back() {
+    let mut scenario = three_player_scenario();
+    let host = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    // Stage the Aura's identity BEFORE parsing and pass the MTGJSON keyword
+    // hint: the bare `from_oracle_text` inference cannot turn the space-form
+    // "Enchant creature" line into `Keyword::Enchant`, so the cast would have
+    // no enchant target and the unattached Aura would die to state-based
+    // actions. `from_oracle_text_with_keywords(&["enchant"], ..)` is the same
+    // staging used by `metamorphic_alteration.rs`.
+    let custody = scenario
+        .add_spell_to_hand(P0, "Custody Battle", false)
+        .as_enchantment()
+        .with_subtypes(vec!["Aura"])
+        .with_mana_cost(ManaCost::Cost {
+            generic: 1,
+            shards: vec![ManaCostShard::Red],
+        })
+        .from_oracle_text_with_keywords(&["enchant"], CUSTODY_BATTLE)
+        .id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    assert!(
+        runner
+            .state()
+            .objects[&custody]
+            .keywords
+            .iter()
+            .any(|keyword| matches!(keyword, Keyword::Enchant(_))),
+        "reach guard: the Enchant keyword parsed, so the cast announces an enchant target"
+    );
+    let outcome = runner.cast(custody).target_object(host).resolve();
+    assert_eq!(
+        outcome.zone_of(custody),
+        Zone::Battlefield,
+        "the Aura resolved onto the battlefield"
+    );
+    assert!(
+        runner.state().objects[&host].attachments.contains(&custody),
+        "reach guard: the Aura is attached and grants the upkeep trigger"
+    );
+
+    // P0's next upkeep: the granted trigger belongs to the host's controller.
+    let events = advance_turns_to(&mut runner, P0, Phase::Upkeep);
+    assert_eq!(handoffs(&events), 0);
+    let events = drive_prompts(&mut runner, &[TargetRef::Player(P2)], &[], false, 1);
+    assert_second_opponent_controls(&mut runner, &events, host, "Custody Battle (P0's upkeep)");
+
+    // The new controller's own upkeep hands it back exactly once.
+    let events = advance_turns_to(&mut runner, P2, Phase::Upkeep);
+    assert_eq!(
+        handoffs(&events),
+        0,
+        "the intervening opponents' upkeeps do not trigger: {events:?}"
+    );
+    let events = drive_prompts(&mut runner, &[TargetRef::Player(P0)], &[], false, 1);
+    assert_eq!(
+        handoffs(&events),
+        1,
+        "P2's upkeep hands it back once, events = {events:?}"
+    );
+    assert_eq!(
+        controller_of(&mut runner, host),
+        P0,
+        "P2 names its other opponent P0"
+    );
+    assert!(runner.state().stack.is_empty());
+}
+
+/// Row 19: Bill Ferny, Bree Swindler. Becomes-blocked, mode 2: the declared
+/// recipient gains the Horse, Bill is removed from combat, and three Treasure
+/// tokens are created.
+#[test]
+fn bill_ferny_blocked_mode_two_hands_off_the_horse() {
+    let mut scenario = three_player_scenario();
+    let bill = scenario
+        .add_creature_from_oracle(P0, "Bill Ferny, Bree Swindler", 2, 1, BILL_FERNY)
+        .with_subtypes(vec!["Human", "Rogue"])
+        .with_mana_cost(ManaCost::Cost {
+            generic: 1,
+            shards: vec![ManaCostShard::Blue],
+        })
+        .id();
+    let horse = scenario
+        .add_creature(P0, "Riding Horse", 2, 2)
+        .with_subtypes(vec!["Horse"])
+        .id();
+    let blocker = scenario.add_creature(P1, "Blocker", 1, 1).id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    advance_to_combat_window(&mut runner, false);
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![(bill, AttackTarget::Player(P1))],
+            bands: vec![],
+        })
+        .expect("Bill Ferny attacks P1");
+    advance_to_combat_window(&mut runner, true);
+    runner
+        .act(GameAction::DeclareBlockers {
+            assignments: vec![(blocker, bill)],
+        })
+        .expect("P1 blocks Bill Ferny");
+
+    let events = drive_prompts(
+        &mut runner,
+        &[TargetRef::Player(P2), TargetRef::Object(horse)],
+        &[1],
+        false,
+        1,
+    );
+    assert_second_opponent_controls(&mut runner, &events, horse, "Bill Ferny mode 2");
+
+    let treasure = tokens_named(&runner, "Treasure");
+    assert_eq!(
+        treasure.len(),
+        3,
+        "mode 2 creates three Treasure tokens, battlefield = {:?}",
+        runner.state().battlefield
+    );
+    assert!(
+        runner
+            .state()
+            .combat
+            .as_ref()
+            .is_some_and(|combat| combat.removed_attackers_this_combat.contains(&bill)),
+        "Bill Ferny is removed from combat"
     );
 }
