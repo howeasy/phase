@@ -2190,7 +2190,11 @@ pub fn parse_strict_braced_mana_cost(s: &str) -> Option<ManaCost> {
         let symbol = symbol.to_ascii_uppercase();
         match ManaCostShard::from_str(&symbol) {
             Ok(shard) => shards.push(shard),
-            Err(_) => generic += symbol.parse::<u32>().ok()?,
+            // An overflowing generic total rejects the whole cost (`None`)
+            // rather than wrapping round to a cheaper one.
+            Err(_) => {
+                generic = generic.checked_add(symbol.parse::<u32>().ok()?)?;
+            }
         }
     }
     Some(ManaCost::Cost { shards, generic })
@@ -4050,6 +4054,21 @@ mod tests {
             assert!(!cost(&[], 0).is_payable_whenever(&other));
             assert!(!other.is_payable_whenever(&cost(&[], 0)));
         }
+    }
+
+    /// A braced cost whose generic pips overflow `u32` is rejected outright
+    /// instead of wrapping into a cheaper cost.
+    #[test]
+    fn strict_braced_mana_cost_rejects_an_overflowing_generic_total() {
+        assert_eq!(
+            parse_strict_braced_mana_cost("{4294967295}"),
+            Some(cost(&[], u32::MAX))
+        );
+        assert_eq!(parse_strict_braced_mana_cost("{4294967295}{1}"), None);
+        assert_eq!(
+            parse_strict_braced_mana_cost("{2}{W}"),
+            Some(cost(&[ManaCostShard::White], 2))
+        );
     }
 
     #[test]

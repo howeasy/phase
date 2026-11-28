@@ -1857,6 +1857,65 @@ fn beam_me_up_is_offered_when_the_cantor_is_not_needed_for_mana() {
     );
 }
 
+/// Scotty (grants beam me up at the spell's own mana cost) with Final Showdown
+/// ({W}, Spree) in the graveyard, one Plains and Wild Cantor. `extra_creature`
+/// stages a Grizzly Bears, `extra_land` a second Plains.
+fn scotty_spree_board(extra_creature: bool, extra_land: bool) -> (GameRunner, ObjectId) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Final Showdown", db);
+    sc.add_real_card(P0, "Scotty, Miracle Worker", Zone::Battlefield, db);
+    sc.add_real_card(P0, "Wild Cantor", Zone::Battlefield, db);
+    sc.add_basic_land(P0, ManaColor::White);
+    if extra_creature {
+        sc.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
+    }
+    if extra_land {
+        sc.add_basic_land(P0, ManaColor::White);
+    }
+    sc.add_card_to_library_top(P0, "Library Card");
+    let mut runner = sc.build();
+    runner.state_mut().layers_dirty.mark_full();
+    evaluate_layers(runner.state_mut());
+    (runner, card)
+}
+
+/// R19 (CR 118.3 + CR 601.2g-h): a Spree mode's additional cost is part of the
+/// total the beam me up mana must cover, so the return creature is held against
+/// it exactly as the non-modal path holds it. Scotty can't be beamed up, so with
+/// Wild Cantor the only returnable creature and — beside one Plains — the only
+/// way to cover the mode's {1}, the two costs contend for it: no mode is
+/// affordable and the cast is not offered.
+#[test]
+fn beam_me_up_spree_mode_is_not_offered_when_the_cantor_must_pay_for_it() {
+    let (runner, card) = scotty_spree_board(false, false);
+    assert_eq!(
+        effective_beam_me_up_cost(runner.state(), card),
+        Some(cost(0, &[ManaCostShard::White])),
+        "REACH: the beam me up cost is Final Showdown's own {{W}}"
+    );
+    assert!(
+        !offers_cast_of(&runner, card),
+        "Wild Cantor can't pay the +{{1}} and be the returned creature"
+    );
+}
+
+/// R19 (CR 118.3 + CR 601.2g-h): an independent creature or land breaks the
+/// contention — the Cantor pays the {1} while the Bears are returned, or the
+/// second Plains pays it while the Cantor is returned — so the Spree cast is
+/// offered.
+#[test]
+fn beam_me_up_spree_mode_is_offered_when_another_creature_or_land_pays() {
+    for (extra_creature, extra_land) in [(true, false), (false, true)] {
+        let (runner, card) = scotty_spree_board(extra_creature, extra_land);
+        assert!(
+            offers_cast_of(&runner, card),
+            "extra_creature={extra_creature}, extra_land={extra_land}: the +{{1}} is covered"
+        );
+    }
+}
+
 /// R10 (CR 601.2f + CR 601.2g + CR 601.2h): the total cost is locked in with
 /// Goblin Electromancer's reduction while the Electromancer chosen for the
 /// return is still on the battlefield; it leaves only when the locked {1}{U}

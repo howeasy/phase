@@ -24445,13 +24445,28 @@ fn can_cast_prepared_now_with_probe(
                     return false;
                 };
                 let total = restrictions::add_mana_cost(&prepared.mana_cost, mode_cost);
-                can_feasibly_pay_mana_cost_with_probe(
-                    state,
-                    player,
-                    Some(prepared.object_id),
-                    &total,
-                    probe,
-                )
+                let mana_payable_on = |s: &GameState| {
+                    can_feasibly_pay_mana_cost_with_probe(
+                        s,
+                        player,
+                        Some(prepared.object_id),
+                        &total,
+                        probe,
+                    )
+                };
+                // CR 118.3 + CR 601.2g-h: a beam me up return creature can't also pay for the mode's mana.
+                match prepared.casting_variant {
+                    CastingVariant::BeamMeUp { granted_by, .. } => {
+                        beam_me_up_mana_payable_with_probe(
+                            state,
+                            player,
+                            prepared,
+                            granted_by,
+                            &mana_payable_on,
+                        )
+                    }
+                    _ => mana_payable_on(state),
+                }
             });
         }
     }
