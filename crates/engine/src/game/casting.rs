@@ -1980,7 +1980,10 @@ fn graveyard_spell_objects_available_to_cast(
         // additional-cost material available. Beam me up restricts the SPELL,
         // not the card, so it is judged per face the player may cast
         // (`beam_me_up_offered_from_graveyard`).
-        if (has_effective_graveyard_cast_keyword(state, player, obj_id, obj)
+        // The beam me up term is resolved below by
+        // `beam_me_up_offered_from_graveyard`, so this predicate excludes it and
+        // its contributions are computed once.
+        if (has_effective_graveyard_cast_keyword_without_beam_me_up(state, player, obj_id, obj)
             && (has_harmonize_keyword(state, obj_id)
                 || has_flashback_keyword(state, obj_id)
                 || has_aftermath_keyword(state, obj_id)
@@ -3080,6 +3083,19 @@ fn has_effective_graveyard_cast_keyword(
     state: &GameState,
     player: PlayerId,
     object_id: ObjectId,
+    obj: &crate::game::game_object::GameObject,
+) -> bool {
+    has_effective_graveyard_cast_keyword_without_beam_me_up(state, player, object_id, obj)
+        || beam_me_up_castable_from_graveyard(state, object_id)
+}
+
+/// CR 118.9 + CR 601.3: beam me up is judged per face by
+/// `beam_me_up_offered_from_graveyard`, so discovery keeps it out of this
+/// predicate to resolve its contributions once.
+fn has_effective_graveyard_cast_keyword_without_beam_me_up(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
     // Retained for call-site symmetry with the surrounding graveyard scan; all
     // keyword checks below are now off-zone-aware and key on `object_id` only.
     _obj: &crate::game::game_object::GameObject,
@@ -3087,7 +3103,6 @@ fn has_effective_graveyard_cast_keyword(
     super::keywords::object_has_effective_keyword_kind(state, object_id, KeywordKind::Escape)
         || has_retrace_keyword(state, object_id)
         || jumpstart_castable_from_graveyard(state, object_id)
-        || beam_me_up_castable_from_graveyard(state, object_id)
         || has_harmonize_keyword(state, object_id)
         || has_flashback_keyword(state, object_id)
         || has_aftermath_keyword(state, object_id)

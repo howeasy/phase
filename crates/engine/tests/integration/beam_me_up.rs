@@ -45,6 +45,7 @@ use engine::types::keywords::{Keyword, KeywordKind};
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
+use engine::types::resolved_commands::ResolvedRulesCommand;
 use engine::types::statics::{BeamMeUpProhibitionScope, StaticMode};
 use engine::types::zones::Zone;
 
@@ -4340,6 +4341,42 @@ fn scotty_stomp_exit_order_controls_adventure_permission() {
         );
         assert_eq!(board.runner.state().rng.get_word_pos(), rng);
     }
+}
+
+// Same journaling boundary as on main for a hand-cast Adventure: a Stack exit is
+// raw-moved, not recorded, so there is no recorded inset exit to replay. If Stack
+// exits are ever journaled, the command must carry the exit outcome (face, permission).
+#[test]
+fn a_beam_stomp_stack_exit_is_not_journaled_as_a_zone_change_command() {
+    let mut board = inset_board(GIANT, Zone::Graveyard, &[SCOTTY], true);
+    cast_beam_inset(&mut board, InsetSpellFace::Adventure);
+    pass_until_prompt(&mut board.runner);
+    let label = "Exile it, castable as its creature";
+    let index = InsetExitOrder::Inset.index(&board.runner, label);
+    board
+        .runner
+        .act(GameAction::ChooseReplacement { index })
+        .unwrap();
+    assert_settled(&board.runner);
+    assert_permanent_face(&board.runner, board.card, GIANT, Zone::Exile);
+    assert!(has_adventure_permission(&board.runner, board.card));
+
+    assert!(
+        !board
+            .runner
+            .state()
+            .resolved_rules_journal
+            .entries()
+            .iter()
+            .filter_map(|entry| entry.command.as_ref())
+            .any(|command| matches!(
+                command,
+                ResolvedRulesCommand::ZoneChange(change)
+                    if change.object.object_id == board.card
+                        && change.from == Zone::Stack
+            )),
+        "CR 400.7: the generic zone-command journal excludes Stack exits (zones.rs move_to_zone_with_entry_flags), so a spell's exit outcome is never replayed from a recorded move; the face restore and the CR 715.3d permission live in settle_resolving_spell_exit"
+    );
 }
 
 #[test]
