@@ -8768,9 +8768,9 @@ pub const VOTE_BODY_BATCH_ENTRY_GAP: &str = "Effect:vote_body_batch_entry";
 /// action discards the chosen cards (CR 608.2e), and an instruction that acts on multiple players is
 /// processed once for all of them (CR 608.2f). Delivery still hands a later player's replacement
 /// choice (CR 616.1) a chance to pause after earlier discards have landed, so the vote is
-/// unsupported and fails closed. This is a coverage gap and a deck-validation refusal, not a
-/// runtime fence: the runtime defect belongs to ticket 361, which fixes the delivery; the row and
-/// this gap go away with it.
+/// unsupported. This is a coverage gap and an unsupported-card entry in the deck coverage report;
+/// it does not reject an otherwise legal main deck. It is not a runtime fence: the runtime defect
+/// belongs to ticket 361, which fixes the delivery; the row and this gap go away with it.
 pub const VOTE_BODY_SCOPED_DISCARD_GAP: &str = "Effect:vote_body_scoped_discard";
 
 /// Does a top-tally outcome have a scoped link matching `predicate`? Per-vote bodies instead

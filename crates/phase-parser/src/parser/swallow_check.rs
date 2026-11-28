@@ -20266,10 +20266,11 @@ mod name_flip_vote_exemption_tests {
         }
     }
 
-    /// Trial of a Time Lord keeps its warning: it names no tie outcome, so the
-    /// threshold-clause grammar does not carry it.
+    /// Trial of a Time Lord keeps its warning because its text has no printed tie
+    /// clause: the threshold parser fills the unprinted tie slot with a no-op, so
+    /// the warning survives. This is not about a scope outside the vote's slots.
     #[test]
-    fn votes_with_a_scope_outside_their_slots_keep_warning() {
+    fn vote_without_a_printed_tie_clause_keeps_warning() {
         let parsed = parse(&TRIAL_OF_A_TIME_LORD);
         assert!(audit_ran(&parsed));
         assert!(has_top_votes_vote(&parsed));
