@@ -29794,6 +29794,503 @@ mod unpublished_event_source_tests {
             card_face_gaps(&kain)
         );
     }
+
+    /// CR 601.2c / CR 608.2d: `give_control_recipient_slot_filter` is the one
+    /// shape decision for every announcement seam and for the narrowed coverage
+    /// gap. This guard pins that decision on the verbatim printed Oracle of each
+    /// head-census row and asserts the node's own timing/multi/mode fields, so
+    /// the helper cannot drift by reading a field the node no longer carries.
+    #[test]
+    fn give_control_recipient_shape_invariant() {
+        use crate::types::ability::TargetChoiceTiming;
+
+        fn is_give_control(effect: &Effect) -> bool {
+            matches!(effect, Effect::GiveControl { .. })
+        }
+
+        fn is_gain_control(effect: &Effect) -> bool {
+            matches!(effect, Effect::GainControl { .. })
+        }
+
+        /// Visit every ability node reachable from `face` whose effect matches
+        /// `matches`: ability chains, trigger bodies (including direct effect
+        /// payloads), and triggers granted by statics/modifications — Custody
+        /// Battle's declared recipient lives in a `GrantTrigger`.
+        fn for_each_matching_effect(
+            face: &CardFace,
+            matches: fn(&Effect) -> bool,
+            mut visit: impl FnMut(&AbilityDefinition),
+        ) {
+            fn walk(
+                def: &AbilityDefinition,
+                matches: fn(&Effect) -> bool,
+                visit: &mut impl FnMut(&AbilityDefinition),
+            ) {
+                for_each_ability_tree_node(def, TokenStaticTraversal::Include, &mut |node, _| {
+                    if matches(&node.effect) {
+                        visit(node);
+                    }
+                });
+            }
+            for ability in &face.abilities {
+                walk(ability, matches, &mut visit);
+            }
+            for trigger in &face.triggers {
+                if let Some(execute) = trigger.execute.as_deref() {
+                    walk(execute, matches, &mut visit);
+                }
+            }
+            for replacement in &face.replacements {
+                visit_replacement_ability_payloads(replacement, |_, payload| {
+                    walk(payload, matches, &mut visit);
+                });
+            }
+            visit_face_modifications(face, &mut |modification| match modification {
+                ContinuousModification::GrantTrigger { trigger } => {
+                    if let Some(execute) = trigger.execute.as_deref() {
+                        walk(execute, matches, &mut visit);
+                    }
+                }
+                ContinuousModification::GrantAbility { definition } => {
+                    walk(definition, matches, &mut visit);
+                }
+                _ => {}
+            });
+        }
+
+        fn announced_slot(node: &AbilityDefinition) -> Option<&TargetFilter> {
+            give_control_recipient_slot_filter(
+                &node.effect,
+                node.target_choice_timing,
+                node.multi_target.as_ref(),
+                node.target_selection_mode,
+            )
+        }
+
+        // Announced (19): each claimed card announces one Stack-timed, singular,
+        // controller-chosen declared recipient, so its unbound gap is lost.
+        // Verbatim printed Oracle, copied from the card-data snapshot.
+        for (name, type_line, types, oracle) in [
+            (
+                "Avarice Amulet",
+                "Artifact — Equipment",
+                &["Artifact"][..],
+                "Equipped creature gets +2/+0 and has vigilance and \"At the beginning of your upkeep, draw a card.\"\nWhenever equipped creature dies, target opponent gains control of this Equipment.\nEquip {2} ({2}: Attach to target creature you control. Equip only as a sorcery.)",
+            ),
+            (
+                "Bazaar Trader",
+                "Creature — Goblin",
+                &["Creature"][..],
+                "{T}: Target player gains control of target artifact, creature, or land you control.",
+            ),
+            (
+                "Bill Ferny, Bree Swindler",
+                "Legendary Creature — Human Rogue",
+                &["Creature"][..],
+                "Whenever Bill Ferny becomes blocked, choose one —\n• Create a Treasure token. (It's an artifact with \"{T}, Sacrifice this token: Add one mana of any color.\")\n• Target opponent gains control of target Horse you control. If they do, remove Bill Ferny from combat and create three Treasure tokens.",
+            ),
+            (
+                "Custody Battle",
+                "Enchantment — Aura",
+                &["Enchantment"][..],
+                "Enchant creature\nEnchanted creature has \"At the beginning of your upkeep, target opponent gains control of this creature unless you sacrifice a land.\"",
+            ),
+            (
+                "Donate",
+                "Sorcery",
+                &["Sorcery"][..],
+                "Target player gains control of target permanent you control.",
+            ),
+            (
+                "Harmless Offering",
+                "Sorcery",
+                &["Sorcery"][..],
+                "Target opponent gains control of target permanent you control.",
+            ),
+            (
+                "Humble Defector",
+                "Creature — Human Rogue",
+                &["Creature"][..],
+                "{T}: Draw two cards. Target opponent gains control of this creature. Activate only during your turn.",
+            ),
+            (
+                "Iroh, Tea Master",
+                "Legendary Creature — Human Citizen Ally",
+                &["Creature"][..],
+                "When Iroh enters, create a Food token.\nAt the beginning of combat on your turn, you may have target opponent gain control of target permanent you control. When you do, create a 1/1 white Ally creature token. Put a +1/+1 counter on that token for each permanent you own that your opponents control.",
+            ),
+            (
+                "Jinxed Choker",
+                "Artifact",
+                &["Artifact"][..],
+                "At the beginning of your end step, target opponent gains control of this artifact and puts a charge counter on it.\nAt the beginning of your upkeep, this artifact deals damage to you equal to the number of charge counters on it.\n{3}: Put a charge counter on this artifact or remove one from it.",
+            ),
+            (
+                "Jinxed Idol",
+                "Artifact",
+                &["Artifact"][..],
+                "At the beginning of your upkeep, this artifact deals 2 damage to you.\nSacrifice a creature: Target opponent gains control of this artifact.",
+            ),
+            (
+                "Jinxed Ring",
+                "Artifact",
+                &["Artifact"][..],
+                "Whenever a nontoken permanent is put into your graveyard from the battlefield, this artifact deals 1 damage to you.\nSacrifice a creature: Target opponent gains control of this artifact. (This effect lasts indefinitely.)",
+            ),
+            (
+                "Measure of Wickedness",
+                "Enchantment",
+                &["Enchantment"][..],
+                "At the beginning of your end step, sacrifice this enchantment and you lose 8 life.\nWhenever another card is put into your graveyard from anywhere, target opponent gains control of this enchantment.",
+            ),
+            (
+                "Mindslaver Toolkit",
+                "Artifact",
+                &["Artifact"][..],
+                "{T}: Target opponent gains control of Mindslaver Toolkit.\n{X}, {T}: Choose any number —\n• You lose X life.\n• You discard X cards.\n• You sacrifice X permanents.",
+            ),
+            (
+                "Rules of Acquisition",
+                "Sorcery",
+                &["Sorcery"][..],
+                "Choose one —\n• Follow the 3rd Rule — Gain control of target nonland permanent an opponent controls. That opponent draws three cards.\n• Follow the 98th Rule — Target opponent gains control of target nonland permanent you control. If they do, you draw three cards.",
+            ),
+            (
+                "Sleeper Agent",
+                "Creature — Phyrexian Minion",
+                &["Creature"][..],
+                "When this creature enters, target opponent gains control of it.\nAt the beginning of your upkeep, this creature deals 2 damage to you.",
+            ),
+            (
+                "Stiltzkin, Moogle Merchant",
+                "Legendary Creature — Moogle",
+                &["Creature"][..],
+                "Lifelink\n{2}, {T}: Target opponent gains control of another target permanent you control. If they do, you draw a card.",
+            ),
+            (
+                "Treacherous Pit-Dweller",
+                "Creature — Demon",
+                &["Creature"][..],
+                "When this creature enters from a graveyard, target opponent gains control of it.\nUndying (When this creature dies, if it had no +1/+1 counters on it, return it to the battlefield under its owner's control with a +1/+1 counter on it.)",
+            ),
+            (
+                "Wrong Turn",
+                "Instant",
+                &["Instant"][..],
+                "Target opponent gains control of target creature. (If an attacking or blocking creature changes controllers, it's removed from combat.)",
+            ),
+            (
+                "Zedruu the Greathearted",
+                "Legendary Creature — Minotaur Monk",
+                &["Creature"][..],
+                "At the beginning of your upkeep, you gain X life and draw X cards, where X is the number of permanents you own that your opponents control.\n{U}{R}{W}: Target opponent gains control of target permanent you control.",
+            ),
+        ] {
+            let face = parsed_face(name, type_line, types, oracle);
+            let mut declared = 0;
+            for_each_matching_effect(&face, is_give_control, |node| {
+                declared += 1;
+                assert!(
+                    give_control_declared_recipient_filter(&node.effect).is_some(),
+                    "{name}: census row must parse as the declared shape: {:#?}",
+                    node.effect
+                );
+                assert_eq!(
+                    node.target_choice_timing,
+                    TargetChoiceTiming::Stack,
+                    "{name}: a printed target is announced while casting"
+                );
+                assert!(
+                    node.multi_target.is_none(),
+                    "{name}: the announced recipient is one slot, not a plural run"
+                );
+                assert!(
+                    node.target_selection_mode.is_chosen(),
+                    "{name}: the controller chooses the recipient"
+                );
+                assert!(
+                    announced_slot(node).is_some(),
+                    "{name}: the announcement gate must accept this row"
+                );
+            });
+            assert!(
+                declared > 0,
+                "{name}: reach guard — a declared GiveControl node must parse"
+            );
+            assert!(
+                !card_face_gaps(&face)
+                    .iter()
+                    .any(|gap| gap == GIVE_CONTROL_UNBOUND_RECIPIENT_GAP),
+                "{name}: an announced recipient loses the gap: {:?}",
+                card_face_gaps(&face)
+            );
+        }
+
+        // Gapped (4): the declared shape stays, but the gate declines it and the
+        // coverage gap is retained. The plural recipient run and Witch Hunt's
+        // random selection are the two declining axes at head.
+        #[derive(Clone, Copy)]
+        enum Declined {
+            Multi,
+            Random,
+        }
+        for (name, type_line, types, oracle, declined) in [
+            (
+                "Coveted Falcon",
+                "Artifact Creature — Bird",
+                &["Artifact", "Creature"][..],
+                "Flying\nWhenever this creature attacks, gain control of target permanent you own but don't control.\nDisguise {1}{U}\nWhen this creature is turned face up, target opponent gains control of any number of target permanents you control. Draw a card for each one they gained control of this way.",
+                Declined::Multi,
+            ),
+            (
+                "Domineering Will",
+                "Instant",
+                &["Instant"][..],
+                "Target player gains control of up to three target nonattacking creatures until end of turn. Untap those creatures. They block this turn if able.",
+                Declined::Multi,
+            ),
+            (
+                "Jon Irenicus, Shattered One",
+                "Legendary Creature — Elf Wizard",
+                &["Creature"][..],
+                "At the beginning of your end step, target opponent gains control of up to one target creature you control. Put two +1/+1 counters on it and tap it. It's goaded for the rest of the game and it gains \"This creature can't be sacrificed.\" (It attacks each combat if able and attacks a player other than you if able.)\nWhenever a creature you own but don't control attacks, you draw a card.",
+                Declined::Multi,
+            ),
+            (
+                "Witch Hunt",
+                "Enchantment",
+                &["Enchantment"][..],
+                "Players can't gain life.\nAt the beginning of your upkeep, this enchantment deals 4 damage to you.\nAt the beginning of your end step, target opponent chosen at random gains control of this enchantment.",
+                Declined::Random,
+            ),
+        ] {
+            let face = parsed_face(name, type_line, types, oracle);
+            let mut declared = 0;
+            for_each_matching_effect(&face, is_give_control, |node| {
+                declared += 1;
+                assert!(
+                    give_control_declared_recipient_filter(&node.effect).is_some(),
+                    "{name}: a gapped row is still a declared shape"
+                );
+                assert!(
+                    announced_slot(node).is_none(),
+                    "{name}: the gate declines this declared shape"
+                );
+                match declined {
+                    Declined::Multi => assert!(
+                        node.multi_target.is_some(),
+                        "{name}: declined because the recipient run is plural"
+                    ),
+                    Declined::Random => assert!(
+                        node.target_selection_mode.is_random(),
+                        "{name}: declined because the recipient is chosen at random"
+                    ),
+                }
+            });
+            assert!(
+                declared > 0,
+                "{name}: reach guard — a declared GiveControl node must parse"
+            );
+            assert!(
+                card_face_gaps(&face)
+                    .iter()
+                    .any(|gap| gap == GIVE_CONTROL_UNBOUND_RECIPIENT_GAP),
+                "{name}: the declined shape keeps the gap: {:?}",
+                card_face_gaps(&face)
+            );
+        }
+
+        // Announced-but-unclaimed: Waffle announces its declared recipient (the
+        // gap is lost) but stays unsupported on its commander line, so the lost
+        // gap is not a support claim.
+        let waffle = parsed_face(
+            "The Waffle Restaurant",
+            "Legendary Land",
+            &["Land"],
+            "The Waffle Restaurant can be your commander. If it is, your deck can contain any basic land cards and cards of any color identity that can create Food tokens.\n{T}: Add {C}.\n{3}, {T}: Target opponent gains control of any number of Foods you control. You draw that many cards and create that many Treasure tokens.",
+        );
+        let mut waffle_declared = 0;
+        for_each_matching_effect(&waffle, is_give_control, |node| {
+            waffle_declared += 1;
+            assert!(
+                give_control_declared_recipient_filter(&node.effect).is_some(),
+                "Waffle: the census row is a declared shape"
+            );
+            assert_eq!(
+                node.target_choice_timing,
+                TargetChoiceTiming::Stack,
+                "Waffle: announced while activating"
+            );
+            assert!(
+                node.multi_target.is_none(),
+                "Waffle: its object phrase is not a node-level plural recipient run"
+            );
+            assert!(
+                node.target_selection_mode.is_chosen(),
+                "Waffle: the controller chooses the recipient"
+            );
+            assert!(
+                announced_slot(node).is_some(),
+                "Waffle: the gate announces its declared recipient"
+            );
+        });
+        assert!(
+            waffle_declared > 0,
+            "Waffle: reach guard — a declared GiveControl node must parse"
+        );
+        assert_eq!(
+            card_face_gaps(&waffle),
+            vec!["Effect:effect_structure".to_string()],
+            "Waffle loses the recipient gap and keeps exactly its commander-line gap"
+        );
+        assert!(
+            !is_card_supported(&waffle, &build_trigger_registry(), &build_static_registry()),
+            "an announced recipient does not claim the card"
+        );
+
+        // Non-target siblings: a context/anaphoric recipient, not a printed
+        // "target" one, so the declared shape never forms and no slot is
+        // announced. Verbatim printed Oracle, copied from the card-data snapshot.
+        for (name, type_line, types, oracle) in [
+            (
+                "Khârn the Betrayer",
+                "Legendary Creature — Astartes Berserker",
+                &["Creature"][..],
+                "Berzerker — Khârn the Betrayer attacks or blocks each combat if able.\nSigil of Corruption — When you lose control of Khârn the Betrayer, draw two cards.\nThe Betrayer — If damage would be dealt to Khârn the Betrayer, prevent that damage and an opponent of your choice gains control of it.",
+            ),
+            (
+                "Vislor Turlough",
+                "Legendary Creature — Rogue",
+                &["Creature"][..],
+                "Deal with the Black Guardian — When Vislor Turlough enters, you may have an opponent gain control of it. If you do, it's goaded for as long as they control it.\nAt the beginning of your end step, draw a card, then you lose life equal to the number of cards in your hand.\nDoctor's companion (You can have two commanders if the other is the Doctor.)",
+            ),
+            (
+                "Kain, Traitorous Dragoon",
+                "Legendary Creature — Human Knight",
+                &["Creature"][..],
+                "Jump — During your turn, Kain has flying.\nWhenever Kain deals combat damage to a player, that player gains control of Kain. If they do, you draw that many cards, create that many tapped Treasure tokens, then lose that much life.",
+            ),
+            (
+                "Coveted Jewel",
+                "Artifact",
+                &["Artifact"][..],
+                "When this artifact enters, draw three cards.\n{T}: Add three mana of any one color.\nWhenever one or more creatures an opponent controls attack you and aren't blocked, that player draws three cards and gains control of this artifact. Untap it.",
+            ),
+            (
+                "Alexios, Deimos of Kosmos",
+                "Legendary Creature — Human Berserker",
+                &["Creature"][..],
+                "Trample\nAlexios attacks each combat if able, can't be sacrificed, and can't attack its owner.\nAt the beginning of each player's upkeep, that player gains control of Alexios, untaps it, and puts a +1/+1 counter on it. It gains haste until end of turn.",
+            ),
+            (
+                "Bucknard's Everfull Purse",
+                "Artifact",
+                &["Artifact"][..],
+                "{1}, {T}: Roll a d4 and create a number of Treasure tokens equal to the result. The player to your right gains control of this artifact.",
+            ),
+            (
+                "Act of Authority",
+                "Enchantment",
+                &["Enchantment"][..],
+                "When this enchantment enters, you may exile target artifact or enchantment.\nAt the beginning of your upkeep, you may exile target artifact or enchantment. If you do, its controller gains control of this enchantment.",
+            ),
+        ] {
+            let face = parsed_face(name, type_line, types, oracle);
+            let mut nodes = 0;
+            for_each_matching_effect(&face, is_give_control, |node| {
+                nodes += 1;
+                assert!(
+                    give_control_declared_recipient_filter(&node.effect).is_none(),
+                    "{name}: a context recipient is not the declared shape: {:#?}",
+                    node.effect
+                );
+                assert!(
+                    announced_slot(node).is_none(),
+                    "{name}: no slot is announced for a context recipient"
+                );
+            });
+            assert_eq!(nodes, 1, "{name}: reach guard — one GiveControl node");
+        }
+
+        // Dack Fayden is the ChoiceAssignment sibling: at head its "gain
+        // control" lines lower to `Effect::GainControl`, so the face has no
+        // GiveControl node for the declared-recipient gate to inspect.
+        let dack = parsed_face(
+            "Dack Fayden",
+            "Legendary Planeswalker — Dack",
+            &["Planeswalker"],
+            "[+1]: Target player draws two cards, then discards two cards.\n[−2]: Gain control of target artifact.\n[−6]: You get an emblem with \"Whenever you cast a spell that targets one or more permanents, gain control of those permanents.\"",
+        );
+        let mut dack_give = 0;
+        let mut dack_gain = 0;
+        for_each_matching_effect(&dack, is_give_control, |_| dack_give += 1);
+        for_each_matching_effect(&dack, is_gain_control, |_| dack_gain += 1);
+        assert_eq!(
+            dack_give, 0,
+            "Dack's control change is GainControl, not the GiveControl declared shape"
+        );
+        assert!(
+            dack_gain > 0,
+            "Dack: reach guard — a control-change effect must parse"
+        );
+
+        // Synthetic Resolution row: a declared shape that is Resolution-timed is
+        // declined even when every other field would announce. The declared-shape
+        // assert comes first, so a broken parser cannot make the declined
+        // assertion vacuously true.
+        let donate = parsed_face(
+            "Donate",
+            "Sorcery",
+            &["Sorcery"],
+            "Target player gains control of target permanent you control.",
+        );
+        let mut donate_nodes: Vec<AbilityDefinition> = Vec::new();
+        for_each_matching_effect(&donate, is_give_control, |node| {
+            donate_nodes.push((*node).clone())
+        });
+        let mut node = donate_nodes
+            .pop()
+            .expect("Donate: a declared GiveControl node must parse");
+        assert!(
+            donate_nodes.is_empty(),
+            "Donate: exactly one GiveControl node, got an extra"
+        );
+        assert!(
+            give_control_declared_recipient_filter(&node.effect).is_some(),
+            "reach guard — the parsed node is the declared shape"
+        );
+        assert_eq!(
+            node.target_choice_timing,
+            TargetChoiceTiming::Stack,
+            "reach guard — Donate announces at Stack"
+        );
+        assert!(
+            announced_slot(&node).is_some(),
+            "reach guard — Donate's Stack-timed recipient is announced"
+        );
+        node.target_choice_timing = TargetChoiceTiming::Resolution;
+        assert!(
+            give_control_declared_recipient_filter(&node.effect).is_some(),
+            "the synthetic row keeps the declared shape"
+        );
+        assert_eq!(
+            node.target_choice_timing,
+            TargetChoiceTiming::Resolution,
+            "the synthetic row is Resolution-timed"
+        );
+        assert!(
+            node.multi_target.is_none(),
+            "the synthetic row's only changed axis is timing"
+        );
+        assert!(
+            node.target_selection_mode.is_chosen(),
+            "the synthetic row's only changed axis is timing"
+        );
+        assert!(
+            announced_slot(&node).is_none(),
+            "a Resolution-timed declared recipient is not announced"
+        );
+    }
 }
 
 #[cfg(test)]
