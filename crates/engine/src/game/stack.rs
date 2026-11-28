@@ -1369,18 +1369,43 @@ pub(super) fn settle_resolving_spell_exit(
         // CR 715.3d + CR 118.9: the spell's controller exiles it, and only that
         // player may play it. `AdventureCreature` is consumed solely by the
         // card's owner (`casting::has_exile_cast_permission` reads
-        // `obj.owner == player`), so it cannot express the permission a
-        // controller other than the owner holds. A beam-cast Adventure stolen
-        // while on the stack (its alternative cost was paid by that controller,
-        // CR 118.9a) is exiled under the thief's control with no creature-cast
-        // permission, rather than handing the owner a cast the rules give to
-        // the controller.
+        // `obj.owner == player`), so it cannot express a grant held by a
+        // controller other than the owner. A beam-cast Adventure stolen while
+        // on the stack (its beam alternative cost was paid by that controller,
+        // CR 118.9) therefore gets an `ExileWithAltCost` grant whose
+        // `granted_to` names the spell's controller: `NormalCost` provenance
+        // restates the card's own printed cost, so the thief casts the
+        // creature face for its normal cost and the owner has no cast at all.
+        // The face was restored above, so `obj.mana_cost` is the front
+        // (creature) face's cost.
         let stolen_beam = matches!(exit.casting_variant, Some(CastingVariant::BeamMeUp { .. }))
             && exit.spell_controller != obj.owner;
         match face {
-            InsetSpellFace::Adventure if obj.zone == Zone::Exile && !stolen_beam => {
-                obj.casting_permissions
-                    .push(crate::types::ability::CastingPermission::AdventureCreature);
+            InsetSpellFace::Adventure if obj.zone == Zone::Exile => {
+                if stolen_beam {
+                    let cost = obj.mana_cost.clone();
+                    obj.casting_permissions.push(
+                        crate::types::ability::CastingPermission::ExileWithAltCost {
+                            cost,
+                            cost_provenance:
+                                crate::types::ability::ExileGrantCostProvenance::NormalCost,
+                            cast_transformed: false,
+                            constraint: None,
+                            granted_to: Some(exit.spell_controller),
+                            resolution_cleanup: None,
+                            duration: None,
+                            source_id: None,
+                            graveyard_replacement: None,
+                            enters_with_counter: None,
+                            enters_with_modifications: Default::default(),
+                            mana_spend_permission: None,
+                            cast_cost_modifier: None,
+                        },
+                    );
+                } else {
+                    obj.casting_permissions
+                        .push(crate::types::ability::CastingPermission::AdventureCreature);
+                }
             }
             // CR 701.24c: Shuffle even if the card was redirected out of the
             // library move. If it did reach the library, delivery shuffled it.

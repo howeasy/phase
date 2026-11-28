@@ -28,7 +28,7 @@ use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::ability::{
     AbilityCost, CastingPermission, ContinuousModification, DigRestOrder, Duration, Effect,
-    FilterProp, TargetFilter, TargetRef, TypedFilter,
+    ExileGrantCostProvenance, FilterProp, TargetFilter, TargetRef, TypedFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::{CoreType, Supertype};
@@ -4428,13 +4428,53 @@ fn a_beam_stomp_stack_exit_is_not_journaled_as_a_zone_change_command() {
     );
 }
 
-// CR 715.3d + CR 118.9: a beam-cast Adventure belongs to the controller that
-// paid the alternative cost. Taking the spell before it resolves exiles it
-// under the thief's control, so the owner must not receive the creature cast —
-// the permission belongs to the owner/controller relation, and `AdventureCreature`
-// is consumed only by the owner.
-#[test]
-fn a_stolen_scotty_stomp_grants_no_adventure_permission() {
+/// CR 715.3d + CR 118.9: the exile grant a stolen beam-cast Adventure leaves
+/// behind — a normal-cost `ExileWithAltCost` whose `granted_to` names `player`.
+fn has_controller_cast_grant(runner: &GameRunner, id: ObjectId, player: PlayerId) -> bool {
+    runner.state().objects[&id]
+        .casting_permissions
+        .iter()
+        .any(|permission| match permission {
+            CastingPermission::ExileWithAltCost {
+                cost: granted_cost,
+                cost_provenance,
+                granted_to: Some(grantee),
+                ..
+            } => {
+                *grantee == player
+                    && *cost_provenance == ExileGrantCostProvenance::NormalCost
+                    && *granted_cost == cost(2, &[ManaCostShard::Red])
+            }
+            _ => false,
+        })
+}
+
+/// Add the Giant's printed `{2}{R}` to `player`'s pool so a cast refused after
+/// this point is refused for authority, not affordability.
+fn add_giant_mana(runner: &mut GameRunner, player: PlayerId) {
+    let mut units = mana(ManaType::Colorless, 2);
+    units.extend(mana(ManaType::Red, 1));
+    let index = player.0 as usize;
+    for unit in units {
+        runner.state_mut().players[index].mana_pool.add(unit);
+    }
+}
+
+/// CR 505.1: put `player` on the play in a fresh precombat-main priority window
+/// with an empty stack, so a sorcery-speed creature cast is legal for them.
+fn set_main_phase_window(runner: &mut GameRunner, player: PlayerId) {
+    let state = runner.state_mut();
+    state.active_player = player;
+    state.priority_player = player;
+    state.phase = Phase::PreCombatMain;
+    state.priority_passes.clear();
+    state.waiting_for = WaitingFor::Priority { player };
+}
+
+/// Steal the beam-cast Stomp on the stack, let the thief order its CR 616.1e
+/// stack exit into the Adventure inset rule, and settle: the Giant is exiled
+/// and every control below starts from exactly that state.
+fn stolen_stomp_exiled() -> InsetBoard {
     let mut board = inset_board(GIANT, Zone::Graveyard, &[SCOTTY], true);
     cast_beam_inset(&mut board, InsetSpellFace::Adventure);
     steal_spell(&mut board.runner, board.card);
@@ -4451,9 +4491,63 @@ fn a_stolen_scotty_stomp_grants_no_adventure_permission() {
     );
     assert_settled(&board.runner);
     assert_permanent_face(&board.runner, board.card, GIANT, Zone::Exile);
+    board
+}
+
+// CR 715.3d + CR 118.9: a beam-cast Adventure belongs to the controller that
+// paid the alternative cost. Taking the spell before it resolves exiles it
+// under the thief's control, so the thief — not the owner — may play it: the
+// inset exit grants the controller the creature face for its printed cost,
+// and the owner has no cast even holding the same mana in the same window.
+#[test]
+fn a_stolen_scotty_stomp_lets_the_controller_not_the_owner_cast_the_giant() {
+    let mut thief = stolen_stomp_exiled();
     assert!(
-        !has_adventure_permission(&board.runner, board.card),
-        "CR 715.3d: the card is exiled under the thief's control with no creature cast for the owner"
+        !has_adventure_permission(&thief.runner, thief.card),
+        "CR 715.3d: the owner-only AdventureCreature permission is not granted"
+    );
+    assert!(
+        has_controller_cast_grant(&thief.runner, thief.card, P1),
+        "REACH: the exile grant names the spell's controller for {{2}}{{R}}"
+    );
+
+    // The thief: active in their precombat main with the Giant's printed cost.
+    add_giant_mana(&mut thief.runner, P1);
+    set_main_phase_window(&mut thief.runner, P1);
+    assert!(
+        offers_cast_of(&thief.runner, thief.card),
+        "CR 715.3d: the thief holds the creature cast"
+    );
+    let action = inset_cast_action(&thief.runner, thief.card);
+    thief
+        .runner
+        .act(action)
+        .expect("the thief casts the Giant from exile");
+    drive_cast(&mut thief.runner, thief.card, CastIntent::default_choices());
+    assert_eq!(
+        zone(&thief.runner, thief.card),
+        Zone::Stack,
+        "the Giant is a spell on the stack under its new controller"
+    );
+
+    // The owner: the identical exile, mana, and main-phase window, still no cast.
+    let mut owner = stolen_stomp_exiled();
+    add_giant_mana(&mut owner.runner, P0);
+    set_main_phase_window(&mut owner.runner, P0);
+    assert!(
+        !offers_cast_of(&owner.runner, owner.card),
+        "CR 715.3d: the owner has no permission for the stolen card"
+    );
+    let action = inset_cast_action(&owner.runner, owner.card);
+    let refused = owner.runner.act(action);
+    assert!(
+        refused.is_err(),
+        "the owner's cast is refused, got {refused:?}"
+    );
+    assert_eq!(
+        zone(&owner.runner, owner.card),
+        Zone::Exile,
+        "the refused cast leaves the card in exile"
     );
 }
 
