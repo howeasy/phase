@@ -109203,17 +109203,19 @@ fn die_exile_rider_after_single_target_damage_reads_exact_receipts() {
 // independent Hellbent clause is not a support claim.
 #[test]
 fn die_exile_rider_marks_the_printed_direct_spell_routes() {
-    for (name, oracle) in [
-        ("Annihilating Fire", "Annihilating Fire deals 3 damage to any target. If a creature dealt damage this way would die this turn, exile it instead."),
-        ("Demonfire", "Demonfire deals X damage to any target. If a creature dealt damage this way would die this turn, exile it instead.\nHellbent — If you have no cards in hand, this spell can't be countered and the damage can't be prevented."),
-        ("Incendiary Flow", "Incendiary Flow deals 3 damage to any target. If a creature dealt damage this way would die this turn, exile it instead."),
-        ("Pillar of Flame", "Pillar of Flame deals 2 damage to any target. If a creature dealt damage this way would die this turn, exile it instead."),
-        ("Red Sun's Zenith", "Red Sun's Zenith deals X damage to any target. If a creature dealt damage this way would die this turn, exile it instead. Shuffle Red Sun's Zenith into its owner's library."),
-        ("Spikefield Hazard", "Spikefield Hazard deals 1 damage to any target. If a permanent dealt damage this way would die this turn, exile it instead."),
-        ("Touch of the Void", "Devoid (This card has no color.)\nTouch of the Void deals 3 damage to any target. If a creature dealt damage this way would die this turn, exile it instead."),
-        ("Yamabushi's Flame", "Yamabushi's Flame deals 3 damage to any target. If a creature dealt damage this way would die this turn, exile it instead."),
+    // Printed core types per MTGJSON face: Annihilating Fire, Spikefield Hazard
+    // and Yamabushi's Flame are Instants; the rest are Sorceries.
+    for (name, oracle, card_type) in [
+        ("Annihilating Fire", "Annihilating Fire deals 3 damage to any target. If a creature dealt damage this way would die this turn, exile it instead.", "Instant"),
+        ("Demonfire", "Demonfire deals X damage to any target. If a creature dealt damage this way would die this turn, exile it instead.\nHellbent — If you have no cards in hand, this spell can't be countered and the damage can't be prevented.", "Sorcery"),
+        ("Incendiary Flow", "Incendiary Flow deals 3 damage to any target. If a creature dealt damage this way would die this turn, exile it instead.", "Sorcery"),
+        ("Pillar of Flame", "Pillar of Flame deals 2 damage to any target. If a creature dealt damage this way would die this turn, exile it instead.", "Sorcery"),
+        ("Red Sun's Zenith", "Red Sun's Zenith deals X damage to any target. If a creature dealt damage this way would die this turn, exile it instead. Shuffle Red Sun's Zenith into its owner's library.", "Sorcery"),
+        ("Spikefield Hazard", "Spikefield Hazard deals 1 damage to any target. If a permanent dealt damage this way would die this turn, exile it instead.", "Instant"),
+        ("Touch of the Void", "Devoid (This card has no color.)\nTouch of the Void deals 3 damage to any target. If a creature dealt damage this way would die this turn, exile it instead.", "Sorcery"),
+        ("Yamabushi's Flame", "Yamabushi's Flame deals 3 damage to any target. If a creature dealt damage this way would die this turn, exile it instead.", "Instant"),
     ] {
-        let parsed = parse_oracle_text(oracle, name, &[], &["Sorcery".to_string()], &[]);
+        let parsed = parse_oracle_text(oracle, name, &[], &[card_type.to_string()], &[]);
         let damage = &parsed.abilities[0];
         assert!(matches!(&*damage.effect, Effect::DealDamage { target: TargetFilter::Any, .. }), "{name}");
         let rider = damage.sub_ability.as_deref().expect(name);
@@ -109243,15 +109245,17 @@ fn die_exile_rider_marks_the_printed_direct_spell_routes() {
 // SHAPE: nearby grammars still use their own authority.
 #[test]
 fn die_exile_rider_does_not_claim_declared_source_or_regeneration_readers() {
+    // Printed core types per MTGJSON face: Cone of Flame is a Sorcery; the rest
+    // are Instants.
     let cases = [
-        ("Scorching Dragonfire", "Scorching Dragonfire deals 3 damage to target creature or planeswalker. If that creature or planeswalker would die this turn, exile it instead.", 1, true),
-        ("Fiery Annihilation", "Fiery Annihilation deals 5 damage to target creature. Exile up to one target Equipment attached to that creature. If that creature would die this turn, exile it instead.", 1, true),
-        ("Torch the Tower", "Bargain (You may sacrifice an artifact, enchantment, or token as you cast this spell.)\nTorch the Tower deals 2 damage to target creature or planeswalker. If this spell was bargained, instead it deals 3 damage to that permanent and you scry 1.\nIf a permanent dealt damage by Torch the Tower would die this turn, exile it instead.", 1, true),
-        ("Incinerate", "Incinerate deals 3 damage to any target. A creature dealt damage this way can't be regenerated this turn.", 1, false),
-        ("Cone of Flame", "Cone of Flame deals 1 damage to any target, 2 damage to another target, and 3 damage to a third target.", 3, false),
+        ("Scorching Dragonfire", "Scorching Dragonfire deals 3 damage to target creature or planeswalker. If that creature or planeswalker would die this turn, exile it instead.", 1, true, "Instant"),
+        ("Fiery Annihilation", "Fiery Annihilation deals 5 damage to target creature. Exile up to one target Equipment attached to that creature. If that creature would die this turn, exile it instead.", 1, true, "Instant"),
+        ("Torch the Tower", "Bargain (You may sacrifice an artifact, enchantment, or token as you cast this spell.)\nTorch the Tower deals 2 damage to target creature or planeswalker. If this spell was bargained, instead it deals 3 damage to that permanent and you scry 1.\nIf a permanent dealt damage by Torch the Tower would die this turn, exile it instead.", 1, true, "Instant"),
+        ("Incinerate", "Incinerate deals 3 damage to any target. A creature dealt damage this way can't be regenerated this turn.", 1, false, "Instant"),
+        ("Cone of Flame", "Cone of Flame deals 1 damage to any target, 2 damage to another target, and 3 damage to a third target.", 3, false, "Sorcery"),
     ];
-    for (name, oracle, minimum_damage_nodes, has_replacement) in cases {
-        let parsed = parse_oracle_text(oracle, name, &[], &["Instant".into()], &[]);
+    for (name, oracle, minimum_damage_nodes, has_replacement, card_type) in cases {
+        let parsed = parse_oracle_text(oracle, name, &[], &[card_type.to_string()], &[]);
         let mut pending: Vec<_> = parsed.abilities.iter().collect();
         let mut damage = 0usize;
         let mut replacement = false;
