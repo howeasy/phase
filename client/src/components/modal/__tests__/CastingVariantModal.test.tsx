@@ -296,6 +296,67 @@ describe("CastingVariantModal", () => {
     expect(beam).not.toHaveTextContent("ReturnToHand");
   });
 
+  // Two beam me up options priced the same are distinguishable by the object
+  // whose static ability granted one of them: the engine's `granted_by` names
+  // that source, and the viewer's filtered object map supplies its name.
+  it("names the granting source when two beam-me-up options cost the same", () => {
+    const stomp = gameObjectFactory
+      .sorcery()
+      .inGraveyard()
+      .withId(45)
+      .named("Stomp")
+      .withCost(["Red"], 1)
+      .build();
+    const scotty = gameObjectFactory
+      .creature()
+      .withId(60)
+      .named("Scotty, Miracle Worker")
+      .build();
+    const waitingFor: WaitingFor = {
+      type: "CastingVariantChoice",
+      data: {
+        player: 0,
+        object_id: stomp.id,
+        card_id: stomp.card_id,
+        options: [
+          {
+            variant: { type: "BeamMeUp" },
+            face: "Current",
+            mana_cost: { type: "Cost", shards: ["Red"], generic: 1 },
+          },
+          {
+            variant: {
+              type: "BeamMeUp",
+              data: { granted_by: { object_id: scotty.id, incarnation: 0 } },
+            },
+            face: "Current",
+            mana_cost: { type: "Cost", shards: ["Red"], generic: 1 },
+          },
+        ],
+      },
+    };
+    const printedAction: GameAction = { type: "ChooseCastingVariant", data: { index: 0 } };
+    const grantedAction: GameAction = { type: "ChooseCastingVariant", data: { index: 1 } };
+    const { dispatch } = setGameStoreForTest({
+      gameState: gameStateFactory
+        .withPlayers(0, 1)
+        .withObjects(stomp, scotty)
+        .waitingFor(waitingFor)
+        .build(),
+      legalActions: [printedAction, grantedAction],
+    });
+
+    render(<CastingVariantModal />);
+
+    expect(screen.getAllByText("via Scotty, Miracle Worker")).toHaveLength(1);
+
+    const [printed, granted] = screen.getAllByRole("button", { name: /Cast with Beam Me Up/ });
+    fireEvent.click(printed);
+    fireEvent.click(granted);
+    expect(dispatch).toHaveBeenNthCalledWith(1, printedAction);
+    expect(dispatch).toHaveBeenNthCalledWith(2, grantedAction);
+  });
+
   // CR 601.2a + CR 601.2b: each option names the graveyard permission it is
   // announced under, from the engine's authority, and shows that permission's
   // terms. The source's name is the viewer's filtered object: a face-down

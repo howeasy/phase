@@ -99,6 +99,7 @@ function CastingVariantContent({
               candidate.type === "ChooseCastingVariant" && candidate.data.index === index,
           );
           if (!action) return null;
+          const grantedByName = grantedBySourceName(option.variant, objects);
           return <button
             key={`${option.variant.type}-${index}`}
             onClick={() => dispatch(action)}
@@ -124,6 +125,11 @@ function CastingVariantContent({
                 )}
               </span>
             )}
+            {grantedByName && (
+              <span className="mt-1 block text-xs text-slate-300">
+                {t("castingVariant.viaSource", { name: grantedByName })}
+              </span>
+            )}
           </button>;
         })}
       </div>
@@ -141,6 +147,22 @@ function labelForVariant(variant: CastingVariant, t: TFunction<"game">): string 
   return key
     ? t(key)
     : t("castingVariant.variantFallback", { type: variant.type });
+}
+
+/**
+ * The engine names the object whose static ability granted a beam me up option
+ * its permission; an option without one is the card's own printed keyword. The
+ * name comes from the viewer's filtered object map, so a hidden grantor shows
+ * only what this viewer may see — or nothing at all.
+ */
+function grantedBySourceName(
+  variant: CastingVariant,
+  objects: Record<string, { name: string }> | undefined,
+): string | undefined {
+  if (variant.type !== "BeamMeUp") return undefined;
+  const grantedBy = variant.data?.granted_by;
+  if (!grantedBy) return undefined;
+  return objects?.[grantedBy.object_id]?.name;
 }
 
 /**
