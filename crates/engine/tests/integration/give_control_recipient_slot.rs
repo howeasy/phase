@@ -5,11 +5,11 @@
 //! unique-opponent fallback cannot pick one, and only a real announced slot
 //! lets the controller name the *second* opponent (P2).
 //!
-//! Rows 1-11 of plan §8 are the runtime witnesses for the announcement seams:
+//! Rows 1-11 are the runtime witnesses for the announcement seams:
 //! `collect_target_slots_inner` / `collect_target_slot_specs` (slot position),
 //! `assign_targets_recursive` / `assign_selected_slots_recursive` (assignment),
 //! `node_has_target_sink` / `minimum_targets_in_chain` (recipient-only nodes),
-//! and `node_slot_filters` (retarget exposure, row 22). Every row is a printed
+//! and `node_slot_filters` (retarget exposure). Every row is a printed
 //! card built from its verbatim Oracle text and printed type line; the printed
 //! mana cost is set so the cast/activation still goes through the production
 //! payment path. The handoff object's controller is read through
@@ -18,12 +18,12 @@
 //!
 //! The last two rows are the validation witnesses:
 //!
-//! * alive-but-illegal recipient (plan §8 row 20): P1 answers Harmless Offering
+//! * alive-but-illegal recipient: P1 answers Harmless Offering
 //!   with Teferi's Protection ("you gain protection from everything", CR 702.16j
-//!   — `MagicCompRules-20261106.txt:4100`). At resolution every claimed position
+//!   ). At resolution every claimed position
 //!   of the node is dropped, so no `EffectResolved { GiveControl }` and no
 //!   `ControllerChanged` exists and the permanent stays with P0.
-//! * retarget (plan §8 row 22): Deflecting Swat retargets Harmless Offering; the
+//! * retarget: Deflecting Swat retargets Harmless Offering; the
 //!   prompt exposes the player position (`slot_pools[0]` contains P2, not P0),
 //!   and the submission `[Player(P2), Object]` is accepted and hands the
 //!   permanent to P2.
@@ -31,7 +31,7 @@
 //! The `[Object, Player]` row is the push-order witness for row 1: slot 0
 //! offers players and rejects an object, slot 1 offers the object.
 //!
-//! Rows 12-19 of plan §8 drive the same announced recipient through printed
+//! Rows 12-19 drive the same announced recipient through printed
 //! triggered abilities: end step (Jinxed Choker), equipped-creature death
 //! (Avarice Amulet), ETB (Sleeper Agent), entering from a graveyard
 //! (Treacherous Pit-Dweller), begin combat (Iroh, Tea Master), another card to
@@ -43,8 +43,8 @@
 use engine::game::combat::AttackTarget;
 use engine::game::layers::evaluate_layers;
 use engine::game::scenario::{GameRunner, GameScenario, Outcome, P0, P1};
-use engine::game::EngineError;
 use engine::game::triggers::drain_order_triggers_with_identity;
+use engine::game::EngineError;
 use engine::types::ability::{EffectKind, TargetRef};
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
@@ -246,9 +246,7 @@ fn settle(runner: &mut GameRunner) -> Vec<GameEvent> {
 
 /// Counters of `kind` on `id`; zero when the permanent carries none.
 fn counters(runner: &GameRunner, id: ObjectId, kind: CounterType) -> u32 {
-    runner
-        .state()
-        .objects[&id]
+    runner.state().objects[&id]
         .counters
         .get(&kind)
         .copied()
@@ -444,9 +442,9 @@ fn advance_turns_to(runner: &mut GameRunner, player: PlayerId, phase: Phase) -> 
                         .events,
                 );
             }
-            other => panic!(
-                "unexpected wait while advancing to {phase:?} on {player:?}: {other:?}"
-            ),
+            other => {
+                panic!("unexpected wait while advancing to {phase:?} on {player:?}: {other:?}")
+            }
         }
     }
     panic!("the turn machinery never reached {phase:?} on {player:?}");
@@ -493,7 +491,9 @@ fn attach_equipment(runner: &mut GameRunner, equipment: ObjectId, target: Object
         equipment_id: equipment,
         target_id: target,
     };
-    runner.act(action.clone()).expect("the equip ability is announced");
+    runner
+        .act(action.clone())
+        .expect("the equip ability is announced");
     if matches!(runner.state().waiting_for, WaitingFor::EquipTarget { .. }) {
         runner.act(action).expect("the equip target is accepted");
     }
@@ -808,7 +808,7 @@ fn stiltzkin_hands_to_the_declared_second_opponent() {
 
 // --- Slot-order witness ---------------------------------------------------
 
-/// Push-order witness for row 1. CR 601.2c: targets are announced one per slot,
+/// Push-order witness for the first row. CR 601.2c: targets are announced one per slot,
 /// in written order; the recipient is position 0. An object submitted at
 /// position 0 must be rejected as an illegal target, and position 1 must then
 /// offer the object.
@@ -844,10 +844,17 @@ fn donate_rejects_an_object_in_the_player_slot_then_accepts_player_then_object()
         ..
     } = runner.state().waiting_for.clone()
     else {
-        panic!("Donate must stop at its target prompt, got {:?}", runner.state().waiting_for);
+        panic!(
+            "Donate must stop at its target prompt, got {:?}",
+            runner.state().waiting_for
+        );
     };
     assert_eq!(selection.current_slot, 0);
-    assert_eq!(target_slots.len(), 2, "recipient + object: {target_slots:?}");
+    assert_eq!(
+        target_slots.len(),
+        2,
+        "recipient + object: {target_slots:?}"
+    );
     assert!(
         target_slots[0]
             .legal_targets
@@ -882,7 +889,10 @@ fn donate_rejects_an_object_in_the_player_slot_then_accepts_player_then_object()
         ..
     } = runner.state().waiting_for.clone()
     else {
-        panic!("the object slot must follow, got {:?}", runner.state().waiting_for);
+        panic!(
+            "the object slot must follow, got {:?}",
+            runner.state().waiting_for
+        );
     };
     assert_eq!(selection.current_slot, 1);
     assert!(
@@ -907,9 +917,9 @@ fn donate_rejects_an_object_in_the_player_slot_then_accepts_player_then_object()
     );
 }
 
-// --- Validation witness: alive but illegal recipient (plan §8 row 20) ------
+// --- Validation witness: alive but illegal recipient ------
 
-/// CR 702.16j (verified at `MagicCompRules-20261106.txt:4100`) + CR 608.2b: P1
+/// CR 702.16j + CR 608.2b: P1
 /// is a legal recipient when Harmless Offering is announced, then gains
 /// protection from everything. At resolution the recipient is illegal, every
 /// claimed position is dropped, and the spell hands nothing over.
@@ -959,10 +969,7 @@ fn teferi_protection_makes_the_declared_recipient_illegal_and_no_handoff_happens
 
     // Reach guard: the protection really resolved and is still active.
     assert!(
-        engine::game::static_abilities::player_has_protection_from_everything(
-            runner.state(),
-            P1
-        ),
+        engine::game::static_abilities::player_has_protection_from_everything(runner.state(), P1),
         "Teferi's Protection must grant P1 protection from everything"
     );
     assert_eq!(
@@ -996,7 +1003,7 @@ fn teferi_protection_makes_the_declared_recipient_illegal_and_no_handoff_happens
     );
 }
 
-// --- Retarget witness (plan §8 row 22) ------------------------------------
+// --- Retarget witness ------------------------------------
 
 /// CR 115.7d: Deflecting Swat's retarget prompt must expose the recipient
 /// position, and the submission must be able to name the other opponent. This
@@ -1061,8 +1068,7 @@ fn deflecting_swat_retargets_the_recipient_slot_to_the_second_opponent() {
             ref other => panic!("unexpected wait before the optional: {other:?}"),
         }
     }
-    let WaitingFor::OptionalEffectChoice { player, .. } =
-        swat_commit.state().waiting_for.clone()
+    let WaitingFor::OptionalEffectChoice { player, .. } = swat_commit.state().waiting_for.clone()
     else {
         panic!(
             "Deflecting Swat must offer 'you may choose new targets', got {:?}",
@@ -1104,7 +1110,10 @@ fn deflecting_swat_retargets_the_recipient_slot_to_the_second_opponent() {
             swat_commit.state().waiting_for
         );
     };
-    assert_eq!(player, P1, "the retarget's chooser is the Swat's controller");
+    assert_eq!(
+        player, P1,
+        "the retarget's chooser is the Swat's controller"
+    );
     assert!(matches!(scope, RetargetScope::All));
     assert_eq!(
         current_targets,
@@ -1177,7 +1186,12 @@ fn jinxed_choker_end_step_hands_off_once_then_the_new_controller_triggers_again(
         "no handoff before the end-step trigger resolves"
     );
     let events = drive_prompts(&mut runner, &[TargetRef::Player(P2)], &[], false, 1);
-    assert_second_opponent_controls(&mut runner, &events, choker, "Jinxed Choker (P0's end step)");
+    assert_second_opponent_controls(
+        &mut runner,
+        &events,
+        choker,
+        "Jinxed Choker (P0's end step)",
+    );
     assert_eq!(
         counters(&runner, choker, CounterType::Generic("charge".to_string())),
         1,
@@ -1289,9 +1303,7 @@ fn avarice_amulet_hands_off_when_the_equipped_creature_dies() {
 
     attach_equipment(&mut runner, amulet, bears);
     assert!(
-        runner.state().objects[&bears]
-            .attachments
-            .contains(&amulet),
+        runner.state().objects[&bears].attachments.contains(&amulet),
         "reach guard: the Amulet is attached to the equipped creature"
     );
 
@@ -1508,9 +1520,7 @@ fn custody_battle_upkeep_trigger_hands_off_and_the_new_controller_hands_back() {
     let mut runner = scenario.build();
 
     assert!(
-        runner
-            .state()
-            .objects[&custody]
+        runner.state().objects[&custody]
             .keywords
             .iter()
             .any(|keyword| matches!(keyword, Keyword::Enchant(_))),

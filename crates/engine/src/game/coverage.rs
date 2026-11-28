@@ -8763,8 +8763,8 @@ fn ability_node_gaps(def: &AbilityDefinition) -> impl Iterator<Item = AbilityNod
     };
     let boundary = fan_out_control_boundary_is_unobservable(def)
         .then_some(AbilityNodeGap::UnobservableFanOutControl);
-    let recipient = give_control_recipient_is_unbound(def)
-        .then_some(AbilityNodeGap::UnboundControlRecipient);
+    let recipient =
+        give_control_recipient_is_unbound(def).then_some(AbilityNodeGap::UnboundControlRecipient);
     let cost = def
         .cost
         .as_ref()

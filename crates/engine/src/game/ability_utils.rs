@@ -9,9 +9,8 @@ use crate::types::ability::{
     extract_target_filter_from_effect, fight_declared_slot_filters,
     fight_subject_needs_target_slot, filter_references_target_opponent,
     give_control_recipient_slot_filter, is_any_target_filter, mass_all_target_filter,
-    move_counter_stack_target_filters,
-    one_sided_fight_source_supplies_quantity_creature, paired_subject_filters,
-    paired_subject_slot_filters, parent_target_combat_relation_slot_filter,
+    move_counter_stack_target_filters, one_sided_fight_source_supplies_quantity_creature,
+    paired_subject_filters, paired_subject_slot_filters, parent_target_combat_relation_slot_filter,
     payer_is_declared_target, quantity_slot_filter_selects_players, relative_controller_kind,
     target_filter_binds_prior_target, AbilityCondition, AbilityDefinition, AbilityKind,
     AdditionalCost, AttachSelection, AttachmentReferent, ChosenTargetSlots, ControllerRef,
@@ -4613,13 +4612,8 @@ fn validate_targets_in_chain_inner(
             } else {
                 verdicts[0] = OccurrenceVerdict::Legal;
                 if let Some(filter) = object_filter.filter(|_| claimed > 1) {
-                    verdicts[1] = legal_or_dropped(occurrence_is_legal(
-                        view,
-                        state,
-                        1,
-                        filter,
-                        &validated,
-                    ));
+                    verdicts[1] =
+                        legal_or_dropped(occurrence_is_legal(view, state, 1, filter, &validated));
                 }
             }
         }
