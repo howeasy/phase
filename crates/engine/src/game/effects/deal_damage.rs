@@ -3428,14 +3428,15 @@ fn park_answered_split_portions(
                 .unwrap_or(state.active_player),
         )
     });
-    owner.sub_ability = None; // AlreadyStashed: the tail is parked already
-                              // CR 608.2c: this node is the batch's CARRIER, not the parked tail. A tail cloned while
-                              // its instruction awaited delivery carries that `AwaitingDelivery` result; the carrier
-                              // would then publish it for itself (`publish_awaited_damage_result` runs on every chain
-                              // node) and finalizing it clears `damage_delivery_owner`. The driver would open the
-                              // carrier's delivery scope unowned, so the split's deliveries would record nowhere and
-                              // never fold into the tail's accumulator (the rider then binds no recipient). The tail
-                              // keeps its await; the carrier starts clean.
+    // AlreadyStashed: the tail is parked already
+    owner.sub_ability = None;
+    // CR 608.2c: this node is the batch's CARRIER, not the parked tail. A tail cloned while
+    // its instruction awaited delivery carries that `AwaitingDelivery` result; the carrier
+    // would then publish it for itself (`publish_awaited_damage_result` runs on every chain
+    // node) and finalizing it clears `damage_delivery_owner`. The driver would open the
+    // carrier's delivery scope unowned, so the split's deliveries would record nowhere and
+    // never fold into the tail's accumulator (the rider then binds no recipient). The tail
+    // keeps its await; the carrier starts clean.
     owner.context.direct_damage_result = None;
     park_damage_batch(
         state,
