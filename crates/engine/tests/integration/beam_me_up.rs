@@ -4445,6 +4445,97 @@ fn beam_me_up_tinker_needs_a_distinct_permanent_for_its_sacrifice() {
     assert_eq!(zone(&runner, memnite), Zone::Hand, "returned");
 }
 
+/// S1k: CR 118.3 + CR 601.2g-h: Familiar's Ruse's printed "return a creature
+/// you control" additional cost, beam me up's return and the mana are one joint
+/// payment. Scotty (which can't be beamed up), Grizzly Bears, Phyrexian Altar
+/// and one Island: Bears must be the beam return and Scotty Ruse's own return,
+/// leaving the Altar nothing to sacrifice for the second {U}. A second Island
+/// or a third creature lets the Altar pay without touching either return, so
+/// the cast is offered.
+#[test]
+fn beam_me_up_familiars_ruse_mana_must_be_payable_beside_its_own_return() {
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Extra {
+        None,
+        Island,
+        Creature,
+    }
+
+    fn stage(extra: Extra) -> (GameRunner, ObjectId) {
+        let mut sc = GameScenario::new();
+        sc.at_phase(Phase::PreCombatMain);
+        let db = shared_card_db().expect("the integration card database");
+        let scotty = sc.add_real_card(P0, "Scotty, Miracle Worker", Zone::Battlefield, db);
+        let ruse = sc.add_real_card(P0, "Familiar's Ruse", Zone::Graveyard, db);
+        let bears = sc.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
+        sc.add_real_card(P0, "Phyrexian Altar", Zone::Battlefield, db);
+        sc.add_basic_land(P0, ManaColor::Blue);
+        match extra {
+            Extra::None => {}
+            Extra::Island => {
+                sc.add_basic_land(P0, ManaColor::Blue);
+            }
+            Extra::Creature => {
+                sc.add_creature(P0, "Savannah Lions", 2, 1);
+            }
+        }
+        // CR 601.2c: Ruse needs a spell to counter, so keep a zero-cost spell
+        // on the stack while the graveyard cast is offered.
+        let target = sc.add_real_card(P0, "Ornithopter", Zone::Hand, db);
+        sc.add_card_to_library_top(P0, "Library Card");
+        let mut runner = sc.build();
+        runner.state_mut().layers_dirty.mark_full();
+        evaluate_layers(runner.state_mut());
+        assert_eq!(
+            effective_beam_me_up_cost(runner.state(), ruse),
+            Some(cost(0, &[ManaCostShard::Blue, ManaCostShard::Blue])),
+            "REACH: the beam me up cost is Ruse's own {{U}}{{U}}"
+        );
+        let granter = beam_me_up_granted_by(runner.state(), ruse)
+            .expect("REACH: Scotty grants the graveyard card beam me up");
+        assert!(can_be_beamed_up(runner.state(), bears, Some(granter)));
+        assert!(
+            !can_be_beamed_up(runner.state(), scotty, Some(granter)),
+            "REACH: Scotty can't be the beam return, so only the Bears are"
+        );
+        let card_id = runner.state().objects[&target].card_id;
+        runner
+            .act(GameAction::CastSpell {
+                object_id: target,
+                card_id,
+                targets: vec![],
+                payment_mode: CastPaymentMode::Auto,
+            })
+            .expect("cast Ornithopter as the counter target");
+        if matches!(runner.state().waiting_for, WaitingFor::ManaPayment { .. }) {
+            runner
+                .act(GameAction::PassPriority)
+                .expect("commit the zero-cost Ornithopter");
+        }
+        assert_eq!(
+            zone(&runner, target),
+            Zone::Stack,
+            "REACH: a spell is on the stack to counter"
+        );
+        (runner, ruse)
+    }
+
+    for (extra, offered) in [
+        (Extra::None, false),
+        (Extra::Island, true),
+        (Extra::Creature, true),
+    ] {
+        let (runner, ruse) = stage(extra);
+        assert_eq!(zone(&runner, ruse), Zone::Graveyard);
+        assert_eq!(
+            offers_cast_of(&runner, ruse),
+            offered,
+            "{extra:?}: both return legs take Bears and Scotty, so the Altar's \
+             sacrifice needs a third permanent"
+        );
+    }
+}
+
 /// CR 603.10a + CR 715.4: casting Stomp from the graveyard moves the CARD out of
 /// the graveyard, so "whenever a creature card leaves your graveyard" (Syr
 /// Konrad) looks back at the normal-face Bonecrusher Giant creature card, not

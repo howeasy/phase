@@ -15192,6 +15192,34 @@ pub(super) fn can_pay_beam_me_up_additional_cost(
     !beam_me_up_returnable_creatures(state, player, object_id, granted_by).is_empty()
 }
 
+/// CR 118.3 + CR 601.2h: the reservation legs of a beam me up cast's
+/// creature-return leg beside every object leg of the required additional cost
+/// `required`. `None` when the return leg has no candidate.
+fn beam_me_up_joint_legs(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+    granted_by: Option<crate::types::identifiers::ObjectIncarnationRef>,
+    required: &AbilityCost,
+) -> Option<Vec<super::cost_payability::ReservableLeg>> {
+    let returnable = beam_me_up_returnable_creatures(state, player, object_id, granted_by);
+    if returnable.is_empty() {
+        return None;
+    }
+    let mut legs = vec![super::cost_payability::ReservableLeg {
+        reserved_use: super::casting::ReservedUse::Present,
+        count: 1,
+        candidates: returnable,
+    }];
+    legs.extend(super::cost_payability::reservable_battlefield_legs(
+        state,
+        player,
+        object_id,
+        std::slice::from_ref(required),
+    ));
+    Some(legs)
+}
+
 /// CR 118.3 + CR 601.2h: whether a beam me up cast's creature-return leg and
 /// the required additional cost `required` can be paid with distinct
 /// permanents. The spell's costs are prompted one at a time (each prompt
@@ -15206,21 +15234,9 @@ pub(super) fn beam_me_up_return_pays_beside_required_cost(
     granted_by: Option<crate::types::identifiers::ObjectIncarnationRef>,
     required: &AbilityCost,
 ) -> bool {
-    let returnable = beam_me_up_returnable_creatures(state, player, object_id, granted_by);
-    if returnable.is_empty() {
+    let Some(legs) = beam_me_up_joint_legs(state, player, object_id, granted_by, required) else {
         return false;
-    }
-    let mut legs = vec![super::cost_payability::ReservableLeg {
-        reserved_use: super::casting::ReservedUse::Present,
-        count: 1,
-        candidates: returnable,
-    }];
-    legs.extend(super::cost_payability::reservable_battlefield_legs(
-        state,
-        player,
-        object_id,
-        std::slice::from_ref(required),
-    ));
+    };
     let mut held = Vec::new();
     let mut explored = 0;
     // The objects alone decide this; the mana judgment is the caller's separate
@@ -15233,6 +15249,35 @@ pub(super) fn beam_me_up_return_pays_beside_required_cost(
         RESERVATION_PROBE_BUDGET,
         &|_| true,
     ) != Some(false)
+}
+
+/// CR 118.3 + CR 601.2g-h: the return leg, every object leg of the required
+/// additional cost `required` and the mana are one joint payment. Searches the
+/// same assignments [`beam_me_up_return_pays_beside_required_cost`] does, and
+/// asks `payable` whether the mana is payable with each complete assignment
+/// held. An exhausted search budget counts as not payable: the conservative
+/// answer for an offer gate.
+pub(super) fn beam_me_up_joint_reservation_payable(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+    granted_by: Option<crate::types::identifiers::ObjectIncarnationRef>,
+    required: &AbilityCost,
+    payable: &impl Fn(&[(ObjectId, super::casting::ReservedUse)]) -> bool,
+) -> bool {
+    let Some(legs) = beam_me_up_joint_legs(state, player, object_id, granted_by, required) else {
+        return false;
+    };
+    let mut held = Vec::new();
+    let mut explored = 0;
+    assign_reserved_legs(
+        &legs,
+        &|_| false,
+        &mut held,
+        &mut explored,
+        RESERVATION_PROBE_BUDGET,
+        payable,
+    ) == Some(true)
 }
 
 /// CR 601.2f: What the lock seam at the head of [`pay_and_push_with_lock`] needs
