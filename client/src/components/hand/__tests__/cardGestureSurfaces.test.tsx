@@ -227,6 +227,7 @@ beforeEach(() => {
     mobileHandGesture: null,
     cardGestureHoldOwners: new Set(),
     draggingGestureOwners: new Set(),
+    cardCarrySettleOwners: new Set(),
   });
 });
 
@@ -301,7 +302,7 @@ describe("hand card surface", () => {
 
 describe("slim bar stacking", () => {
   /** A hand of `count` plain cards; ids start at 500. */
-  function slimHand(count: number): HTMLElement {
+  function fanHand(count: number, slimBar = true): HTMLElement {
     const ids = Array.from({ length: count }, (_, i) => 500 + i);
     const cards = ids.map((id) =>
       gameObjectFactory.withId(id).inHand().named(`Card ${id}`).build(),
@@ -311,7 +312,7 @@ describe("slim bar stacking", () => {
       .withObjects(...cards)
       .build();
     seed({ state });
-    const { container } = render(<PlayerHand slimBar />);
+    const { container } = render(<PlayerHand slimBar={slimBar} />);
     return container.querySelector<HTMLElement>("[data-player-hand]")!;
   }
 
@@ -320,7 +321,7 @@ describe("slim bar stacking", () => {
   }
 
   it("keeps the hand container from trapping the cards' layers", () => {
-    const hand = slimHand(3);
+    const hand = fanHand(3);
     // A `perspective` or a z-index here would make the container a stacking
     // context, and no card could ever paint above the docked bar.
     expect(hand.style.perspective).toBe("");
@@ -328,7 +329,7 @@ describe("slim bar stacking", () => {
   });
 
   it("keeps every resting card under the bar, however large the hand", () => {
-    const hand = slimHand(45);
+    const hand = fanHand(45);
     expect(Number(cardIn(hand, 500).style.zIndex)).toBe(0);
     expect(Number(cardIn(hand, 544).style.zIndex)).toBe(GAME_Z.slimBar - 1);
   });
@@ -357,14 +358,14 @@ describe("slim bar stacking", () => {
   });
 
   it("raises a selected card above the bar", () => {
-    const hand = slimHand(3);
+    const hand = fanHand(3);
     const card = cardIn(hand, 500);
     fireEvent.click(card);
     expect(Number(card.style.zIndex)).toBe(GAME_Z.handActive);
   });
 
   it("raises only the carried card, leaving its resting neighbours behind the bar", () => {
-    const hand = slimHand(3);
+    const hand = fanHand(3);
     const carried = cardIn(hand, 500);
     const resting = cardIn(hand, 501);
     const containerLayer = hand.style.zIndex;
@@ -379,7 +380,7 @@ describe("slim bar stacking", () => {
   });
 
   it("publishes one composed transform in the mock-up's order, fan angle included", () => {
-    const hand = slimHand(3);
+    const hand = fanHand(3);
     const carried = cardIn(hand, 500);
     // The left card of a three-card wide fan tilts -4deg; the carry must put
     // that fan angle into the same rotate() term as its own swing, inside one
@@ -401,6 +402,43 @@ describe("slim bar stacking", () => {
       from = at;
     }
     expect(transform).toContain("rotate(-4deg)");
+  });
+
+  it("keeps an expanded hand's resting layers unchanged while a card is dragged", () => {
+    const hand = fanHand(3);
+    fireEvent.click(hand);
+    // The container owns no layer; the cards do.
+    expect(hand.style.zIndex).toBe("");
+    const carried = cardIn(hand, 500);
+    const resting = cardIn(hand, 501);
+    const restingLayer = Number(resting.style.zIndex);
+    expect(restingLayer).toBeGreaterThanOrEqual(GAME_Z.handLifted);
+    expect(restingLayer).toBeLessThan(GAME_Z.slimBar);
+
+    act(() => handlersFor(carried).onDragStart(pointer("pointerdown"), pan({ x: 0, y: 0 })));
+    // Starting a drag must not drop the resting fan against the board or move
+    // any neighbour: only the carried card changes layer.
+    expect(hand.style.zIndex).toBe("");
+    expect(Number(resting.style.zIndex)).toBe(restingLayer);
+    expect(Number(carried.style.zIndex)).toBe(GAME_Z.handDrag);
+  });
+
+  it("keeps an active card above the bar while the hand is expanded", () => {
+    const hand = fanHand(3);
+    fireEvent.click(hand);
+    const card = cardIn(hand, 500);
+    fireEvent.click(card);
+    expect(hand.style.zIndex).toBe("");
+    expect(Number(card.style.zIndex)).toBe(GAME_Z.handActive);
+  });
+
+  it("carries a card above every resting sibling outside the slim bar", () => {
+    const hand = fanHand(47, false);
+    const carried = cardIn(hand, 500);
+    const topResting = Number(cardIn(hand, 546).style.zIndex);
+    expect(topResting).toBe(46);
+    act(() => handlersFor(carried).onDragStart(pointer("pointerdown"), pan({ x: 0, y: 0 })));
+    expect(Number(carried.style.zIndex)).toBeGreaterThan(topResting);
   });
 });
 

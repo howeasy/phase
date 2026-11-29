@@ -27,9 +27,10 @@
  * why the components still read {@link cardCarryEnabled}.
  */
 import { useCallback, useEffect, useRef } from "react";
-import { useMotionValue, useReducedMotion, type MotionValue } from "framer-motion";
+import { animate, useMotionValue, useReducedMotion, type MotionValue } from "framer-motion";
 
 import { usePreferencesStore } from "../stores/preferencesStore.ts";
+import { newCardGestureHoldOwner, useUiStore } from "../stores/uiStore.ts";
 
 /** The approved lift control: 70%. */
 export const CARD_CARRY_LIFT = 0.7;
@@ -47,6 +48,9 @@ export const CARD_CARRY_ROLL_PER_PX_PER_S = 0.018;
 export const CARD_CARRY_ROLL_GRIP_GAIN = 0.08;
 /** The mock-up's velocity low-pass time constant. */
 export const CARD_CARRY_VELOCITY_SMOOTHING_S = 0.045;
+/** The hand fan's own re-fan tween (`PlayerHand`'s 250 ms), restored for the
+ *  resting fan angle now that it lives in the composed transform. */
+export const CARD_CARRY_REFAN_DURATION_S = 0.25;
 /** The card's own perspective, `perspective(520px)` in the mock-up. */
 export const CARD_CARRY_PERSPECTIVE_PX = 520;
 /** Sheen normalization and cap. */
@@ -285,6 +289,16 @@ export function createCarrySimulation(options: {
     trailWeight: options.trailWeight ?? CARD_CARRY_TRAIL_WEIGHT,
     restRotation: options.restRotation ?? 0,
   };
+}
+
+/**
+ * Drop an abandoned pose. Reduced motion or speed 0 stops the frame loop
+ * mid-lift/mid-return; the reused card must come back at rest rather than
+ * resurrect the frozen springs on the next drag. A *live* re-grab keeps its
+ * springs (the mock-up's `down()`); this reset is only for a disabled interval.
+ */
+export function resetCarrySimulation(sim: CarrySimulation, restRotation = 0): void {
+  Object.assign(sim, createCarrySimulation({ restRotation }));
 }
 
 /** Start a carry at a card whose centre is `anchor` (viewport coordinates).
@@ -566,7 +580,10 @@ function round3(value: number): number {
  * the frame loop and the motion values the surface binds. It runs no frames
  * until a drag begins, and stops once the released pose is at rest.
  */
-export function useCardCarry(restRotation = 0): CardCarry {
+export function useCardCarry(
+  restRotation = 0,
+  restRotationDelaySeconds = 0,
+): CardCarry {
   const reduceMotion = useReducedMotion();
   const animationSpeedMultiplier = usePreferencesStore((s) => s.animationSpeedMultiplier);
   const enabled = cardCarryEnabled(reduceMotion === true, animationSpeedMultiplier);
@@ -574,6 +591,10 @@ export function useCardCarry(restRotation = 0): CardCarry {
   // it to zero and restores it on release, as the mock-up's `c.r` spring does.
   const restRotationRef = useRef(restRotation);
   restRotationRef.current = restRotation;
+  // The fan transition's per-card stagger, in seconds (the outer motion
+  // transition's `delay: index * 0.03` before the transform moved here).
+  const restRotationDelayRef = useRef(restRotationDelaySeconds);
+  restRotationDelayRef.current = restRotationDelaySeconds;
 
   const shadowX = useMotionValue(0);
   const shadowY = useMotionValue(0);
@@ -593,6 +614,29 @@ export function useCardCarry(restRotation = 0): CardCarry {
   enabledRef.current = enabled;
   const frameRef = useRef<number | null>(null);
   const lastFrameRef = useRef<number | null>(null);
+  // The in-flight re-fan tween, if any, and the board-clip settle claim this
+  // card holds while its released pose returns.
+  const refanTweenRef = useRef<{ stop: () => void } | null>(null);
+  const settleOwnerRef = useRef<string | null>(null);
+
+  const stopRefanTween = useCallback(() => {
+    refanTweenRef.current?.stop();
+    refanTweenRef.current = null;
+  }, []);
+
+  const endSettling = useCallback(() => {
+    const owner = settleOwnerRef.current;
+    if (owner === null) return;
+    settleOwnerRef.current = null;
+    useUiStore.getState().releaseCardCarrySettle(owner);
+  }, []);
+
+  const markSettling = useCallback(() => {
+    if (settleOwnerRef.current !== null) return;
+    const owner = newCardGestureHoldOwner();
+    settleOwnerRef.current = owner;
+    useUiStore.getState().acquireCardCarrySettle(owner);
+  }, []);
 
   const publish = useCallback(
     (sim: CarrySimulation) => {
@@ -658,8 +702,9 @@ export function useCardCarry(restRotation = 0): CardCarry {
       frameRef.current = null;
       lastFrameRef.current = null;
       publishRest();
+      endSettling();
     },
-    [publish, publishRest],
+    [publish, publishRest, endSettling],
   );
 
   const startFrames = useCallback(() => {
@@ -688,11 +733,16 @@ export function useCardCarry(restRotation = 0): CardCarry {
       if (!enabledRef.current) return;
       const sim = simulationRef.current;
       if (sim === null) return;
+      // A new grab owns the pose: the old return's tween and clip claim end
+      // here, while the pose springs themselves are preserved (the mock-up's
+      // `down()`).
+      stopRefanTween();
+      endSettling();
       beginCarry(sim, carryAnchorOf(target));
       sim.restRotation = restRotationRef.current;
       startFrames();
     },
-    [startFrames],
+    [endSettling, startFrames, stopRefanTween],
   );
 
   const sample = useCallback(
@@ -710,34 +760,56 @@ export function useCardCarry(restRotation = 0): CardCarry {
     const sim = simulationRef.current;
     if (sim === null || !sim.held) return;
     releaseCarry(sim);
+    // Frames below carry the pose home; the board column must stay unclipped
+    // (and above the log) until the last spring rests, not just until release.
+    if (enabledRef.current && typeof requestAnimationFrame === "function") markSettling();
     startFrames();
-  }, [startFrames]);
+  }, [markSettling, startFrames]);
 
   useEffect(() => {
     if (enabled) return;
     stopFrames();
+    stopRefanTween();
+    endSettling();
     const sim = simulationRef.current;
     if (sim !== null) {
-      sim.held = false;
+      // Motion was switched off mid-lift or mid-return: drop the frozen pose
+      // rather than resurrecting its springs on the next enabled drag.
+      resetCarrySimulation(sim, restRotationRef.current);
       publishRest();
     }
-  }, [enabled, publishRest, stopFrames]);
+  }, [enabled, endSettling, publishRest, stopFrames, stopRefanTween]);
 
   // The fan angle is part of the composed transform now, so a resting card
   // follows a hand that re-fans (a card played, drawn or reordered) even though
-  // no frames are running: keep the rest transform in step with the angle.
+  // no frames are running. A fresh angle tweens over the hand's own 250 ms (with
+  // its per-card stagger), inside the one composed transform string.
   useEffect(() => {
     if (!enabled) return;
     const sim = simulationRef.current;
     if (sim === null || sim.held || !carryIsAtRest(sim)) return;
-    transform.set(carryTransform(CARRY_REST_POSE, restRotation));
+    const target = carryTransform(CARRY_REST_POSE, restRotation);
+    if (target === transform.get()) return;
+    const controls = animate(transform, target, {
+      duration: CARD_CARRY_REFAN_DURATION_S,
+      delay: restRotationDelayRef.current,
+      ease: "easeInOut",
+    });
+    const handle = { stop: () => controls.stop() };
+    refanTweenRef.current = handle;
+    return () => {
+      handle.stop();
+      if (refanTweenRef.current === handle) refanTweenRef.current = null;
+    };
   }, [enabled, restRotation, transform]);
 
   useEffect(
     () => () => {
       stopFrames();
+      stopRefanTween();
+      endSettling();
     },
-    [stopFrames],
+    [endSettling, stopFrames, stopRefanTween],
   );
 
   return {

@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -36,11 +37,16 @@ export type PlayerBarLayout = "full" | "compact" | "collapsed";
 
 /** One degradation step per measurement pass: overflowing `full` gives the
  *  tiles' room back first (the brief's ordering), then the trailing content
- *  leaves the row. `collapsed` is terminal — the popover is the last resort. */
+ *  leaves the row. `collapsed` is terminal — the popover is the last resort.
+ *  `contentChanged` re-enters `full` after the content shrank (mana spent, a
+ *  badge gone) so the ladder can find the widest arrangement that now fits;
+ *  the ladder itself only ever degrades, so one pass cannot oscillate. */
 export function nextBarLayout(
   layout: PlayerBarLayout,
   overflowing: boolean,
+  contentChanged = false,
 ): PlayerBarLayout {
+  if (contentChanged) return "full";
   if (!overflowing) return layout;
   if (layout === "full") return "compact";
   if (layout === "compact") return "collapsed";
@@ -69,6 +75,25 @@ function rowOverflows(node: HTMLElement): boolean {
     if (box.width > 0 && box.right > row.right + 2) return true;
   }
   return false;
+}
+
+/** How much narrower the trailing row must get before it counts as a content
+ *  shrink: a badge gone, a mana pip spent. The same 2px slack as
+ *  {@link rowOverflows} keeps sub-pixel rounding from re-entering `full`. */
+const TRAILING_SHRINK_SLACK_PX = 2;
+
+/** Whether the inline trailing row narrowed at an unchanged arrangement. A
+ *  narrowing means content left the row (the ladder may now fit wider); a
+ *  widening only ever costs room. */
+export function trailingContentShrank(
+  previousWidth: number | null,
+  width: number | null,
+): boolean {
+  return (
+    previousWidth !== null
+    && width !== null
+    && width < previousWidth - TRAILING_SHRINK_SLACK_PX
+  );
 }
 
 /** The bar's slot is its nearest positioned ancestor (`inset-x-0`), whose
@@ -152,6 +177,21 @@ export function PlayerBar({
   // bumps it to force the measurement pass below to run even when the ladder
   // is already at `full`.
   const [, bumpMeasureRevision] = useState(0);
+  // Set when a layout change swaps the collapsed popover in or out, so the
+  // mutation observer does not mistake our own DOM change for new content.
+  const selfSwapRef = useRef(false);
+  // The previous commit's arrangement and inline trailing-content width. A
+  // content shrink (mana spent, a badge lost) is a width decrease at an
+  // unchanged arrangement; re-entering `full` then finds the widest fit again.
+  const prevLayoutRef = useRef(layout);
+  const prevTrailingWidthRef = useRef<number | null>(null);
+  // Re-enter the widest arrangement after the content shrank. The measurement
+  // pass above runs before paint and degrades the row again to the widest
+  // arrangement that fits, so this cannot oscillate.
+  const restoreWidestLayout = useCallback(() => {
+    setLayout((current) => nextBarLayout(current, false, true));
+    bumpMeasureRevision((revision) => revision + 1);
+  }, []);
   const TargetCluster = onClick ? "button" : "div";
   const hasTile = step.phase != null && PHASE_TILE_ORDER.includes(step.phase);
   const activeChrome = active ? ` ${HUD_ACTIVE_TURN_CLASSES[tone]}` : "";
@@ -159,9 +199,12 @@ export function PlayerBar({
   const stepChip = hasTile ? null : (
     <span
       data-testid="bar-step-name"
-      className="flex h-7 shrink-0 items-center whitespace-nowrap rounded-[7px] border border-cyan-300/45 bg-cyan-950/82 px-2 text-[11px] font-bold text-white"
+      title={step.step}
+      className={`flex h-7 items-center rounded-[7px] border border-cyan-300/45 bg-cyan-950/82 px-2 text-[11px] font-bold text-white ${
+        tight ? "min-w-0 max-w-full" : "shrink-0 whitespace-nowrap"
+      }`}
     >
-      {step.step}
+      <span className={tight ? "min-w-0 truncate" : undefined}>{step.step}</span>
     </span>
   );
 
@@ -173,9 +216,31 @@ export function PlayerBar({
     const content = contentRef.current;
     if (!content) return;
     const trailingNode = trailingRef.current;
+    // The inline trailing row exists only above `collapsed`; while collapsed it
+    // lives in the popover, so the close handler re-measures instead.
+    const trailingWidth = trailingNode?.scrollWidth ?? null;
+    const previousLayout = prevLayoutRef.current;
+    const previousWidth = prevTrailingWidthRef.current;
+    prevLayoutRef.current = layout;
+    prevTrailingWidthRef.current = trailingWidth;
+    if (
+      previousLayout === layout
+      && trailingContentShrank(previousWidth, trailingWidth)
+    ) {
+      // The row shrank at an unchanged arrangement. Re-enter the widest one;
+      // this pass cannot also measure a stale/still-clipped row.
+      restoreWidestLayout();
+      return;
+    }
     const overflowing =
       rowOverflows(content) || (trailingNode !== null && rowOverflows(trailingNode));
-    setLayout((current) => nextBarLayout(current, overflowing));
+    const next = nextBarLayout(layout, overflowing);
+    if (next === layout) return;
+    // Entering or leaving `collapsed` swaps the trailing row for the popover.
+    // That DOM change reaches the mutation observer, which must not read it as
+    // new content and reset the ladder — otherwise the two would oscillate.
+    if (layout === "collapsed" || next === "collapsed") selfSwapRef.current = true;
+    setLayout(next);
   });
 
   // Giving room back only happens on a slot resize: that is the one input the
@@ -209,14 +274,24 @@ export function PlayerBar({
         ? null
         : new ResizeObserver(() => remeasure());
     if (observer !== null && slot !== null) observer.observe(slot);
-    // A badge, mana pip or counter can appear without this component
-    // re-rendering (each one owns its own store subscription), and its width
-    // can grow inside a clipped row. Any content mutation re-measures.
+    // A badge, mana pip or counter can appear or disappear without this
+    // component re-rendering (each one owns its own store subscription). Any
+    // mutation gets a fresh measurement pass; the layout effect above compares
+    // the trailing row's width and re-enters the widest arrangement when the
+    // content shrank.
     const content = contentRef.current;
     const mutations =
       content === null || typeof MutationObserver === "undefined"
         ? null
-        : new MutationObserver(() => bumpMeasureRevision((revision) => revision + 1));
+        : new MutationObserver(() => {
+            if (selfSwapRef.current) {
+              selfSwapRef.current = false;
+              return;
+            }
+            // Any content mutation gets a fresh measurement pass; the layout
+            // effect above turns a width decrease into a wider arrangement.
+            bumpMeasureRevision((revision) => revision + 1);
+          });
     if (mutations !== null && content !== null) {
       mutations.observe(content, { childList: true, subtree: true, characterData: true });
     }
@@ -341,9 +416,13 @@ export function PlayerBar({
           {stepChip}
           <PhaseBarTiles />
         </div>
-        {/* Narrow: the current step alone, named. */}
+        {/* Narrow: the current step alone, named. Collapsed lets this group
+            give room back first, and its step name truncates, so the life
+            block and the details trigger are never clipped away. */}
         <div
-          className={`${layout === "full" ? "hidden" : "flex"} shrink-0 items-center gap-[6px]`}
+          className={`${layout === "full" ? "hidden" : "flex"} ${
+            tight ? "shrink" : "shrink-0"
+          } items-center gap-[6px]`}
         >
           {stepChip}
           {step.phase != null && hasTile ? <PhaseCurrentTile phase={step.phase} /> : null}
@@ -380,6 +459,13 @@ export function PlayerBar({
           <PopoverMenu
             ariaLabel={t("playerBar.moreAria")}
             menuWidthPx={248}
+            // The trailing content is unmounted while collapsed, so a mana
+            // spend or badge loss inside the popover is invisible to the
+            // content observer. Re-measure when the popover closes: the widest
+            // arrangement that now fits comes back.
+            onOpenChange={(open) => {
+              if (!open) restoreWidestLayout();
+            }}
             triggerClassName="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border border-white/10 bg-slate-950/90 text-sm font-bold text-slate-300 hover:border-white/20 hover:text-white"
           >
             {() => (

@@ -290,6 +290,10 @@ interface UiStoreState {
   /** The subset of hold owners whose desktop drag suppresses the hover
    *  preview. */
   draggingGestureOwners: ReadonlySet<string>;
+  /** Owners whose released card is still carrying home. The board column stays
+   *  unclipped (and above the docked log) until every claim settles, so the
+   *  return's tail is never cut at the column edge. */
+  cardCarrySettleOwners: ReadonlySet<string>;
   /**
    * A board choice layer (a modal prompt) is covering the board. Cards read
    * this to refuse a drag that was already active when the overlay appeared;
@@ -440,6 +444,10 @@ interface UiStoreActions {
   acquireCardGestureHold: (owner: string, options?: { hidesPreview?: boolean }) => void;
   /** Release one owner's hold. Another owner's hold is untouched. */
   releaseCardGestureHold: (owner: string) => void;
+  /** Claim the unclipped board column while a released carry returns. */
+  acquireCardCarrySettle: (owner: string) => void;
+  /** Release one carry's clip claim; another returning card is untouched. */
+  releaseCardCarrySettle: (owner: string) => void;
   setBoardChoiceLayerActive: (active: boolean) => void;
   flashTurnBanner: (text: string, turnNumber: number, isYourTurn: boolean) => void;
   /** Show the dice-roll / coin-flip overlay for the engine's already-known
@@ -547,6 +555,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   isDragging: false,
   cardGestureHoldOwners: new Set(),
   draggingGestureOwners: new Set(),
+  cardCarrySettleOwners: new Set(),
   boardChoiceLayerActive: false,
   showTurnBanner: false,
   turnBannerText: "",
@@ -886,6 +895,20 @@ export const useUiStore = create<UiStore>()((set, get) => ({
         draggingGestureOwners: dragging,
         isDragging: dragging.size > 0,
       };
+    }),
+  acquireCardCarrySettle: (owner) =>
+    set((state) => {
+      if (state.cardCarrySettleOwners.has(owner)) return {};
+      const settling = new Set(state.cardCarrySettleOwners);
+      settling.add(owner);
+      return { cardCarrySettleOwners: settling };
+    }),
+  releaseCardCarrySettle: (owner) =>
+    set((state) => {
+      if (!state.cardCarrySettleOwners.has(owner)) return {};
+      const settling = new Set(state.cardCarrySettleOwners);
+      settling.delete(owner);
+      return { cardCarrySettleOwners: settling };
     }),
   setBoardChoiceLayerActive: (active) => {
     if (get().boardChoiceLayerActive !== active) set({ boardChoiceLayerActive: active });

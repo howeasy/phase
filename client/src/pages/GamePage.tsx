@@ -1039,10 +1039,13 @@ function GamePageContent({
   // A carried card, its tilt and its separate shadow must never be cut. This
   // column clips and paint-contains the board (which is what keeps board
   // chrome out of the docked log and off the rails), so while a card gesture
-  // is live the column stops clipping, keeps its containing block for fixed
-  // children, and rises over the log so the card is drawn whole. Nothing about
-  // the resting hand's geometry, layer or the bar changes.
-  const cardCarried = useUiStore((s) => s.isDragging);
+  // is live — and until its released carry finishes springing home — the
+  // column stops clipping, keeps its containing block for fixed children, and
+  // rises over the log so the card is drawn whole. Nothing about the resting
+  // hand's geometry, layer or the bar changes.
+  const cardCarried = useUiStore(
+    (s) => s.isDragging || s.cardCarrySettleOwners.size > 0,
+  );
   useGameViewportLock();
   const focusedGridTemplateRows = useResolvedGridRows();
   const splitGridTemplateRows = useResolvedSplitGridRows();

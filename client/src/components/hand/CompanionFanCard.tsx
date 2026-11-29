@@ -25,6 +25,10 @@ interface CompanionFanCardProps {
   hoverY: number;
   /** Desktop slim bar: lift clear of the bar on hover and paint above it. */
   slimBar?: boolean;
+  /** The hand is deliberately lifted; resting companion joins the band. */
+  expanded?: boolean;
+  /** The layer a carried card uses, derived above every resting sibling. */
+  dragZIndex?: number;
   marginLeft: string | number;
   zIndex: number;
 }
@@ -49,6 +53,8 @@ const CompanionFanCard = memo(function CompanionFanCard({
   restingY,
   hoverY,
   slimBar = false,
+  expanded = false,
+  dragZIndex = GAME_Z.handDrag,
   marginLeft,
   zIndex,
 }: CompanionFanCardProps) {
@@ -94,6 +100,13 @@ const CompanionFanCard = memo(function CompanionFanCard({
   });
   // While the lift owns the pose its spring is the card's only size.
   const carrying = carry.enabled && gesture.phase !== "Idle";
+  // Resting under the slim bar; an expanded hand joins the lifted band above
+  // the battlefield row, exactly like the hand's own cards.
+  const restingZ = slimBar
+    ? (expanded
+        ? Math.min(GAME_Z.handLifted + zIndex, GAME_Z.slimBar - 1)
+        : Math.min(zIndex, GAME_Z.slimBar - 1))
+    : zIndex;
 
   return (
     <motion.div
@@ -113,8 +126,8 @@ const CompanionFanCard = memo(function CompanionFanCard({
       }}
       whileDrag={
         carry.enabled
-          ? { scale: 1, zIndex: GAME_Z.handDrag, transition: { duration: 0, delay: 0 } }
-          : { scale: 1.05, zIndex: GAME_Z.handDrag }
+          ? { scale: 1, zIndex: dragZIndex, transition: { duration: 0, delay: 0 } }
+          : { scale: 1.05, zIndex: dragZIndex }
       }
       transition={carrying
         ? { duration: 0, layout: { duration: 0.15, delay: 0 } }
@@ -131,7 +144,7 @@ const CompanionFanCard = memo(function CompanionFanCard({
       style={{
         marginLeft,
         // Resting under the slim bar; a hover or carry raises its own layer.
-        zIndex: slimBar ? Math.min(zIndex, GAME_Z.slimBar - 1) : zIndex,
+        zIndex: restingZ,
       }}
       title={
         canActivate

@@ -21,6 +21,7 @@ import {
   carryTransform,
   createCarrySimulation,
   releaseCarry,
+  resetCarrySimulation,
   sampleCarry,
   type CarrySimulation,
 } from "../cardCarry.ts";
@@ -78,7 +79,9 @@ describe("carry math (ported from the mock-up at 70 / 20 / 15)", () => {
 
   it("hangs the swing from the grip side, off centre", () => {
     expect(carryRollFromVelocity(100, { x: 10, y: -10 })).toBeCloseTo(-2.6, 6);
-    expect(carryRollFromVelocity(-100, { x: -10, y: 10 })).toBeCloseTo(2.6, 6);
+    // Caught below its centre the grip sign flips, but a -10 px grab still adds
+    // its +0.8° hang to the -1.8° swing: the mock-up's formula gives -1.0.
+    expect(carryRollFromVelocity(-100, { x: -10, y: 10 })).toBeCloseTo(-1.0, 6);
   });
 
   it("is a one-pole follow with no spring and no overshoot", () => {
@@ -136,6 +139,34 @@ describe("carry math (ported from the mock-up at 70 / 20 / 15)", () => {
     expect(sim.velocity).toEqual({ x: 0, y: 0 });
     expect(sim.target).toEqual({ x: 0, y: 0 });
     expect(sim.smooth).toEqual({ x: 0, y: 0 });
+  });
+
+  it("drops an abandoned pose when motion is disabled mid-return", () => {
+    const sim = createCarrySimulation({ restRotation: 6 });
+    beginCarry(sim, { centerX: 0, centerY: 0 });
+    sampleCarry(sim, { x: 0, y: 0 }, { x: 0, y: 0 });
+    sampleCarry(sim, { x: 120, y: -40 }, { x: 120, y: -40 });
+    settle(sim, 6);
+    releaseCarry(sim);
+    settle(sim, 6);
+    expect(Math.abs(carryPoseOf(sim).lift)).toBeGreaterThan(0.2);
+
+    // Reduced motion / speed 0 stops the frame loop: the frozen springs must
+    // not resurrect on the next enabled drag.
+    resetCarrySimulation(sim, 6);
+    expect(carryPoseOf(sim)).toEqual({
+      trailX: 0,
+      trailY: 0,
+      lift: 0,
+      rotateX: 0,
+      rotateY: 0,
+      roll: 0,
+    });
+    expect(sim.lift.velocity).toBe(0);
+    expect(sim.roll.velocity).toBe(0);
+    expect(sim.held).toBe(false);
+    expect(carryIsAtRest(sim)).toBe(true);
+    expect(sim.restRotation).toBe(6);
   });
 
   it("eases the resting fan angle upright while held and restores it", () => {

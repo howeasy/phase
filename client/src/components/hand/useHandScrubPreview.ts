@@ -255,8 +255,10 @@ export function useHandScrubPreview(
     // must not release.
     const pending = onReleaseToCast?.(castObjectId);
     if (!(pending instanceof Promise)) {
+      // A synchronous release reports no refusal: the submission owns the card
+      // already, so the overlay closes at once exactly as before.
       releaseHold(owner);
-      keepReturnPose(heldGesture);
+      setMobileHandGesture(null);
       return;
     }
     setMobileHandGesture(heldGesture);

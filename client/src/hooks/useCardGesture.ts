@@ -137,6 +137,8 @@ interface CardGesture {
   cancelled: boolean;
   /** The owned return animation, while it is still ticking. */
   returnAnimation: { stop?: () => void } | null;
+  /** The board-clip claim held while the return travels home. */
+  settleOwner: string | null;
 }
 
 function pointerIdOf(event: MouseEvent | TouchEvent | PointerEvent): number | null {
@@ -199,6 +201,10 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
    */
   const finish = useCallback((gesture: CardGesture) => {
     gesture.returnAnimation = null;
+    if (gesture.settleOwner !== null) {
+      useUiStore.getState().releaseCardCarrySettle(gesture.settleOwner);
+      gesture.settleOwner = null;
+    }
     if (gestureRef.current === gesture) {
       apply({ type: "settle" });
       gestureRef.current = null;
@@ -214,8 +220,19 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
    * hold, so the newer drag keeps its pose.
    */
   const returnToRest = useCallback((gesture: CardGesture) => {
+    if (gestureRef.current !== gesture) {
+      endHold(gesture.owner);
+      return;
+    }
+    // Claim the unclipped board column *before* dropping the auto-pass hold, so
+    // no render can see the drag gone and the clip restored in between. The
+    // card's outer return travels for 190 ms after release.
+    if (gesture.settleOwner === null) {
+      const settleOwner = newCardGestureHoldOwner();
+      gesture.settleOwner = settleOwner;
+      useUiStore.getState().acquireCardCarrySettle(settleOwner);
+    }
     endHold(gesture.owner);
-    if (gestureRef.current !== gesture) return;
     apply({ type: "cancel" });
     const element = scope.current;
     if (element === null) {
@@ -281,6 +298,7 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
         pointerId: pointerIdOf(event),
         cancelled: false,
         returnAnimation: null,
+        settleOwner: null,
       };
       gestureRef.current = gesture;
       liveRef.current = true;
@@ -291,6 +309,10 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
       if (previous !== null && previous.returnAnimation !== null) {
         previous.returnAnimation.stop?.();
         previous.returnAnimation = null;
+        if (previous.settleOwner !== null) {
+          useUiStore.getState().releaseCardCarrySettle(previous.settleOwner);
+          previous.settleOwner = null;
+        }
         endHold(previous.owner);
       }
       apply({ type: "lift" });
@@ -371,6 +393,11 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
     return () => {
       mountedRef.current = false;
       liveRef.current = false;
+      const gesture = gestureRef.current;
+      if (gesture !== null && gesture.settleOwner !== null) {
+        useUiStore.getState().releaseCardCarrySettle(gesture.settleOwner);
+        gesture.settleOwner = null;
+      }
       gestureRef.current = null;
       // Release only the owners this hook claimed: every card in the fan mounts
       // its own hook, and a neighbour's unmount is not our gesture's end.

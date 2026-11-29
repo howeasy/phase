@@ -22,6 +22,14 @@ export const GAME_Z = {
   slimBar: 40,
   /** A hovered or selected hand card: above the bar, below a carried one. */
   handActive: 41,
+  /**
+   * First layer of a resting hand card while the hand is deliberately expanded:
+   * above the battlefield row (`hudRail`) and still below the docked slim bar.
+   * An expanded hand owns these per-card layers instead of raising its
+   * container, so a hovered, selected or carried card can still rise above the
+   * bar and a drag changes no resting card's paint.
+   */
+  handLifted: 31,
   /** A carried hand card, above the docked slim bar and below modals. */
   handDrag: 45,
   modal: 50,

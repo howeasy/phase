@@ -621,6 +621,12 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
   const totalFanCards = exileCount + handSize + graveyardCards.length + companionCount;
   const verticalMetrics = handFanVerticalMetrics(isCompactHeight);
   const fan = handFanGeometry(totalFanCards, "--hand-card-w", verticalMetrics.arcScale);
+  // A carried card must outrank every resting sibling. Under the slim bar the
+  // bar itself bounds the band, so the fixed drag layer is enough. Everywhere
+  // else the resting fan uses its raw index (and the wings the hand size plus
+  // their offset), which can exceed the fixed layer in a 47+ card compact
+  // hand; derive one layer above the whole fan instead.
+  const dragZIndex = slimBar ? GAME_Z.handDrag : totalFanCards + GAME_Z.handDrag;
 
   return (
     <>
@@ -638,16 +644,17 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
         // so nothing loses depth.
         perspective: slimBar ? undefined : "800px",
         ...playerHandFanSizingStyle(totalFanCards),
-        // A deliberately expanded hand raises the whole container so the board
-        // row cannot paint over the lifted cards; it lands on the bar's own
-        // layer, so the bar (later in DOM) still wins the strip they share.
-        // While a card is merely selected, hovered or carried there is no
-        // container layer at all, so that card's own z-index can put it above
-        // the bar while every resting card stays below. A drag started from an
-        // expanded hand therefore drops the container layer too, so the carried
-        // card is never trapped under the bar.
+        // With the slim bar the container never takes a layer of its own. A
+        // container at the bar's level would trap hovered, selected and carried
+        // cards beneath it, and dropping that layer when a drag starts would
+        // drop every resting card with it. Instead an expanded hand gives each
+        // resting card a layer in `GAME_Z.handLifted`'s band (above the
+        // battlefield row, below the bar), so the resting fan paints the same
+        // whether or not a card is being dragged. Without the bar the
+        // `perspective` above already makes this a stacking context, so the
+        // expanded fan still raises the container over the board row.
         zIndex: slimBar
-          ? (expanded && draggingCardId == null ? GAME_Z.slimBar : undefined)
+          ? undefined
           : (draggingCardId != null || expanded ? 40 : undefined),
       }}
       {...handScrubHandlers}
@@ -692,16 +699,15 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
           clicks its empty area. Hovering a card must leave the hand's hit areas
           stable so moving between neighboring cards does not collapse previews.
           Keeping this uniform -50px
-          lift on a container — rather than baking `expanded` into each card's
-          animate target — lets the memoized HandCards skip re-rendering when the
-          hand expands/collapses. The lift lives on an inner wrapper so the outer
+          lift on a container — rather than a per-card y target — keeps the fan
+          geometry in one place. The lift lives on an inner wrapper so the outer
           container (which owns onMouseLeave) stays put and its collapse hit-area
           doesn't move under the cursor. It animates `top` rather than a
           transform: with the slim bar no card's stacking may be trapped in a
           transformed/`perspective` ancestor, or a hovered or carried card could
           never rise above the bar while its resting neighbours stay behind.
           The drag drop-arrow below is likewise driven by MotionValues (not state)
-          so pointer-move updates never re-render these memoized cards — do not
+          so pointer-move updates never re-render the memoized cards — do not
           lift the hovered slot into React state. */}
       <motion.div
         data-hand-fan
@@ -732,6 +738,8 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
                 restingY={verticalMetrics.restingY}
                 hoverY={verticalMetrics.hoverY}
                 slimBar={slimBar}
+                expanded={expanded}
+                dragZIndex={dragZIndex}
                 marginLeft={j === 0 ? 0 : fan.overlap}
                 zIndex={j}
                 theme={ZONE_THEME.exile}
@@ -775,6 +783,8 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
               hoverY={verticalMetrics.hoverY}
               slimBar={slimBar}
               marginLeft={handCardMarginLeft(i, fan)}
+              expanded={expanded}
+              dragZIndex={dragZIndex}
               isPlayable={isPlayable}
               isSelected={selectedCardId === obj.id}
               hasPriority={hasPriority}
@@ -815,6 +825,8 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
                 restingY={verticalMetrics.restingY}
                 hoverY={verticalMetrics.hoverY}
                 slimBar={slimBar}
+                expanded={expanded}
+                dragZIndex={dragZIndex}
                 marginLeft={j === 0 ? 0 : fan.overlap}
                 zIndex={handSize + j}
                 theme={ZONE_THEME.graveyard}
@@ -846,6 +858,8 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
               restingY={verticalMetrics.restingY}
               hoverY={verticalMetrics.hoverY}
               slimBar={slimBar}
+              expanded={expanded}
+              dragZIndex={dragZIndex}
               marginLeft={0}
               zIndex={handSize + graveyardCards.length}
             />
@@ -943,6 +957,11 @@ interface HandCardProps {
   /** Desktop slim bar: lift a hovered/selected card clear of the bar and paint
    *  it above the bar instead of the shallow nudge. */
   slimBar: boolean;
+  /** The hand is deliberately lifted: resting cards own a layer above the
+   *  battlefield row while the container takes none (see `PlayerHand`). */
+  expanded: boolean;
+  /** The layer a carried card uses, derived above every resting sibling. */
+  dragZIndex: number;
   marginLeft: string | number;
   isPlayable: boolean;
   isSelected: boolean;
@@ -990,6 +1009,8 @@ const HandCard = memo(function HandCard({
   restingY,
   hoverY,
   slimBar,
+  expanded,
+  dragZIndex,
   marginLeft,
   isPlayable,
   isSelected,
@@ -1045,8 +1066,9 @@ const HandCard = memo(function HandCard({
   // inner wrapper while the outer element stays the measured drag target and
   // the reorder anchor. The fan angle is passed so the held card can ease
   // upright and restore it on return. Reduced motion / speed 0 keeps today's
-  // whileDrag scale.
-  const carry = useCardCarry(rotation);
+  // whileDrag scale. The fan's own 250 ms tween keeps the per-card stagger the
+  // outer motion transition used before the composed transform took over.
+  const carry = useCardCarry(rotation, index * 0.03);
 
   // Inner-edge highlights: when this card flanks the active slot, light up the
   // edge facing the gap. The card to the LEFT of the gap lights its RIGHT edge;
@@ -1128,10 +1150,17 @@ const HandCard = memo(function HandCard({
   //
   // With the slim bar the card's own layer decides what the bar hides: resting
   // cards stay below it (clamped under `GAME_Z.slimBar` whatever the hand size),
-  // and hovering, selecting or carrying lifts this card above it. `-arcOffset`
-  // cancels the fan's downward arc and 28/36 clear the bar plus the hover scale,
-  // so an active card paints whole. Below `lg` there is no bar and the old
-  // hover lift and stacking are untouched.
+  // and hovering, selecting or carrying lifts this card above it. An expanded
+  // hand raises the resting cards into `GAME_Z.handLifted`'s band, because the
+  // container deliberately takes no layer of its own. `-arcOffset` cancels the
+  // fan's downward arc and 28/36 clear the bar plus the hover scale, so an
+  // active card paints whole. Below `lg` there is no bar and the old hover lift
+  // and stacking are untouched.
+  const restingZ = slimBar
+    ? (expanded
+        ? Math.min(GAME_Z.handLifted + index, GAME_Z.slimBar - 1)
+        : Math.min(index, GAME_Z.slimBar - 1))
+    : index;
 
   return (
     <motion.div
@@ -1158,8 +1187,8 @@ const HandCard = memo(function HandCard({
       }}
       whileDrag={
         carry.enabled
-          ? { scale: 1, zIndex: GAME_Z.handDrag, transition: { duration: 0, delay: 0 } }
-          : { scale: 1.05, zIndex: GAME_Z.handDrag }
+          ? { scale: 1, zIndex: dragZIndex, transition: { duration: 0, delay: 0 } }
+          : { scale: 1.05, zIndex: dragZIndex }
       }
       transition={carrying
         ? { duration: 0, layout: { duration: 0.15, delay: 0 } }
@@ -1195,14 +1224,13 @@ const HandCard = memo(function HandCard({
         // Selected card sits above every non-selected hand card. Offset by
         // handSize (not a fixed 20) so it still wins in a Commander-sized hand
         // whose plain indices can exceed 20. Under the slim bar the ordering is
-        // against the bar instead: resting cards stay under it (the clamp keeps
-        // even a >40-card hand below `GAME_Z.slimBar`), selected/hovered cards
-        // rise above it, and a carried card sits on top.
+        // against the bar instead: resting cards stay under it, selected and
+        // hovered cards rise above it, and a carried card sits on top.
         zIndex: isDragging
-          ? GAME_Z.handDrag
+          ? dragZIndex
           : isSelected
             ? (slimBar ? GAME_Z.handActive : handSize + 20)
-            : (slimBar ? Math.min(index, GAME_Z.slimBar - 1) : index),
+            : restingZ,
         visibility: flightHidden ? "hidden" : undefined,
       }}
       {...longPressHandlers}
@@ -1305,6 +1333,10 @@ interface ZoneFanCardProps {
   /** Desktop slim bar: lift a hovered/selected card clear of the bar instead
    *  of the shallow nudge, and let it paint above the bar. */
   slimBar: boolean;
+  /** The hand is deliberately lifted; resting wings join the lifted band. */
+  expanded?: boolean;
+  /** The layer a carried card uses, derived above every resting sibling. */
+  dragZIndex?: number;
   marginLeft: string | number;
   zIndex: number;
   theme: ZoneTheme;
@@ -1344,6 +1376,8 @@ const ZoneFanCard = memo(function ZoneFanCard({
   restingY,
   hoverY,
   slimBar,
+  expanded = false,
+  dragZIndex = GAME_Z.handDrag,
   marginLeft,
   zIndex,
   theme,
@@ -1407,6 +1441,13 @@ const ZoneFanCard = memo(function ZoneFanCard({
   // The lift spring is the wing's only size while the gesture owns the pose;
   // the hover growth would otherwise multiply it through its 250 ms transition.
   const carrying = carry.enabled && gesture.phase !== "Idle";
+  // Resting under the slim bar; an expanded hand joins the lifted band above
+  // the battlefield row, exactly like the hand's own cards.
+  const restingZ = slimBar
+    ? (expanded
+        ? Math.min(GAME_Z.handLifted + zIndex, GAME_Z.slimBar - 1)
+        : Math.min(zIndex, GAME_Z.slimBar - 1))
+    : zIndex;
 
   return (
     <motion.div
@@ -1436,8 +1477,8 @@ const ZoneFanCard = memo(function ZoneFanCard({
       }}
       whileDrag={
         carry.enabled
-          ? { scale: 1, zIndex: GAME_Z.handDrag, transition: { duration: 0, delay: 0 } }
-          : { scale: 1.05, zIndex: GAME_Z.handDrag }
+          ? { scale: 1, zIndex: dragZIndex, transition: { duration: 0, delay: 0 } }
+          : { scale: 1.05, zIndex: dragZIndex }
       }
       transition={carrying
         ? { duration: 0, layout: { duration: 0.15, delay: 0 } }
@@ -1460,7 +1501,7 @@ const ZoneFanCard = memo(function ZoneFanCard({
         marginLeft,
         // A resting wing sits under the slim bar like every resting card; a
         // hover or carry raises its own layer above the bar (see HandCard).
-        zIndex: slimBar ? Math.min(zIndex, GAME_Z.slimBar - 1) : zIndex,
+        zIndex: restingZ,
         visibility: flightHidden ? "hidden" : undefined,
       }}
       {...longPressHandlers}

@@ -139,7 +139,7 @@ describe("GamePage corner column", () => {
       useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false });
       setRailScale(1);
       setPilesScale(1);
-      useUiStore.setState({ fullControl: false, isDragging: false });
+      useUiStore.setState({ fullControl: false, isDragging: false, cardCarrySettleOwners: new Set() });
     });
   });
 
@@ -230,6 +230,25 @@ describe("GamePage corner column", () => {
     expect(column?.style.getPropertyValue("z-index")).toBe(String(GAME_Z.handDrag));
 
     act(() => useUiStore.setState({ isDragging: false }));
+    expect(column?.className).toContain("overflow-hidden");
+    expect(column?.className).toContain("contain-paint");
+    expect(column?.style.getPropertyValue("z-index")).toBe("");
+  });
+
+  it("keeps the board column unclipped until a released carry settles", () => {
+    renderGamePage();
+    const column = document.querySelector<HTMLElement>("[data-corner-column]");
+    act(() => {
+      useUiStore.getState().acquireCardCarrySettle("returning-card");
+      useUiStore.setState({ isDragging: false });
+    });
+    // The return's tail still travels after the pointer is up; clipping it at
+    // release would cut the card and its shadow at the column edge.
+    expect(column?.className).not.toContain("overflow-hidden");
+    expect(column?.className).not.toContain("contain-paint");
+    expect(column?.style.getPropertyValue("z-index")).toBe(String(GAME_Z.handDrag));
+
+    act(() => useUiStore.getState().releaseCardCarrySettle("returning-card"));
     expect(column?.className).toContain("overflow-hidden");
     expect(column?.className).toContain("contain-paint");
     expect(column?.style.getPropertyValue("z-index")).toBe("");
