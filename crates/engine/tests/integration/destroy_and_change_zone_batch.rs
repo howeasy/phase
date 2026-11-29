@@ -3982,13 +3982,34 @@ fn d10_singleton_inner_pause_emits_one_creature_destroyed() {
     let answered = runner
         .act(GameAction::ChooseReplacement { index: 0 })
         .expect("the ordering answer is legal");
+    // CR 616.1: the resolving spell's own card is also put into a graveyard.
+    // Rest in Peace and Leyline of the Void both watch that move too, so the
+    // spell card raises its own ordering choice after the destruction settles.
+    // It is a separate event; the victim already moved.
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::ReplacementChoice { .. }
+    ));
+    {
+        let pending = runner
+            .state()
+            .pending_replacement
+            .as_ref()
+            .expect("the resolving card's own graveyard move also orders its redirects");
+        assert_eq!(pending.proposed.affected_object_id(), Some(doom));
+    }
+    let answered_own_card = runner
+        .act(GameAction::ChooseReplacement { index: 0 })
+        .expect("the spell card's redirect order is answerable");
+    let mut answered_events = answered.events;
+    answered_events.extend(answered_own_card.events);
     let state = runner.state();
     assert_eq!(state.objects[&victim].zone, Zone::Exile);
-    assert_eq!(creature_destroyed_of(&answered.events, victim), 1);
-    let zone_at = answered.events.iter().position(|event| {
+    assert_eq!(creature_destroyed_of(&answered_events, victim), 1);
+    let zone_at = answered_events.iter().position(|event| {
         matches!(event, GameEvent::ZoneChanged { object_id, .. } if *object_id == victim)
     });
-    let destroyed_at = answered.events.iter().position(|event| {
+    let destroyed_at = answered_events.iter().position(|event| {
         matches!(event, GameEvent::CreatureDestroyed { object_id, .. } if *object_id == victim)
     });
     assert!(
@@ -4222,6 +4243,14 @@ fn d16_outer_prevention_stays_silent() {
     );
 }
 
+/// The real Sorcery "Omit Variables" (its card-data lowering is
+/// `Effect::Mill { count: 3, target: Controller }`). The fixture must not be
+/// named "Mill": CR 201.5 self-reference normalization rewrites a card's own
+/// printed name to `~`, so a card named after the keyword action would parse
+/// "Mill three cards." as "~ three cards." and resolve nothing.
+const OMIT_VARIABLES: &str =
+    "Mill three cards. (Put the top three cards of your library into your graveyard.)";
+
 /// D17 (CR 701.8a + CR 701.8b): a non-destruction graveyard move redirected by
 /// Rest in Peace is not a destruction. Nothing is staged and no
 /// `CreatureDestroyed` exists.
@@ -4233,7 +4262,7 @@ fn d17_non_destroy_graveyard_move_emits_no_destroyed() {
     let a = scenario.add_card_to_library_top(P0, "Bear A");
     let b = scenario.add_card_to_library_top(P0, "Bear B");
     let c = scenario.add_card_to_library_top(P0, "Bear C");
-    let mill = zero_cost_spell(&mut scenario, "Mill", "Mill three cards.");
+    let mill = zero_cost_spell(&mut scenario, "Omit Variables", OMIT_VARIABLES);
 
     let mut runner = scenario.build();
     let outcome = runner.cast(mill).resolve();

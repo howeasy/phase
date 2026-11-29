@@ -6863,9 +6863,58 @@ fn settle_batch_owner(
     }
     deferred_events.append(events);
     events.append(&mut deferred_events);
+    // CR 603.2c + CR 603.10a: a one-member destruction of a merged permanent is
+    // the scalar path that the staged admission now owns when it can pause. Its
+    // settlement claims the departure for every collector exactly as the legacy
+    // single merged departure did: the event-time suppressor applies and the
+    // incarnation-pinned watcher owns the one handoff. A non-merged single move
+    // and a population of two or more keep the staged owner's ordinary-only
+    // claim.
+    let single_staged_member = pending
+        .staged
+        .as_ref()
+        .is_some_and(|staged| staged.members.len() == 1);
+    let single_merged_destroy = single_staged_member
+        && matches!(
+            completion.as_ref(),
+            Some(
+                BatchCompletion::DestroyPopulationSettled { .. }
+                    | BatchCompletion::DestroyEventsOnlySettled,
+            )
+        )
+        && pending.staged.as_ref().is_some_and(|staged| {
+            let member_objects: HashSet<_> = staged
+                .members
+                .iter()
+                .map(|member| member.identity.object_id)
+                .collect();
+            staged
+                .members
+                .iter()
+                .any(|member| member.merged_departure.is_some())
+                || events.iter().any(|event| match event {
+                    GameEvent::ZoneChanged {
+                        object_id,
+                        from: None,
+                        ..
+                    } => state
+                        .objects
+                        .get(object_id)
+                        .and_then(|object| object.split_from_merge_survivor)
+                        .is_some_and(|survivor| member_objects.contains(&survivor.object_id)),
+                    _ => false,
+                })
+        });
     // CR 603.7b: staged population settlement collects ordinary triggers only;
-    // delayed triggers must still see the population's departure occurrences.
+    // delayed triggers must still see the population's departure occurrences,
+    // except for the one-member merged destruction handled above.
     let consumed_scope = match completion.as_ref() {
+        Some(
+            BatchCompletion::DestroyPopulationSettled { .. }
+            | BatchCompletion::DestroyEventsOnlySettled,
+        ) if single_merged_destroy => {
+            crate::game::triggers::ConsumedTriggerEventScope::AllCollectors
+        }
         Some(
             BatchCompletion::ChangeZonePopulationSettled { .. }
             | BatchCompletion::DestroyPopulationSettled { .. }
