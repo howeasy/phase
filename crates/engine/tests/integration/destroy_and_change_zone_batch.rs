@@ -3870,9 +3870,7 @@ fn staged_owner_at_pause(
     state: &GameState,
 ) -> Option<&engine::types::game_state::StagedBatchDelivery> {
     state.resolution_stack.iter().find_map(|frame| match frame {
-        engine::types::resolution::ResolutionFrame::BatchDelivery(batch) => {
-            batch.staged.as_ref()
-        }
+        engine::types::resolution::ResolutionFrame::BatchDelivery(batch) => batch.staged.as_ref(),
         _ => None,
     })
 }
@@ -4006,9 +4004,9 @@ fn d10_singleton_inner_pause_emits_one_creature_destroyed() {
     let state = runner.state();
     assert_eq!(state.objects[&victim].zone, Zone::Exile);
     assert_eq!(creature_destroyed_of(&answered_events, victim), 1);
-    let zone_at = answered_events.iter().position(|event| {
-        matches!(event, GameEvent::ZoneChanged { object_id, .. } if *object_id == victim)
-    });
+    let zone_at = answered_events.iter().position(
+        |event| matches!(event, GameEvent::ZoneChanged { object_id, .. } if *object_id == victim),
+    );
     let destroyed_at = answered_events.iter().position(|event| {
         matches!(event, GameEvent::CreatureDestroyed { object_id, .. } if *object_id == victim)
     });
@@ -4223,7 +4221,10 @@ fn d16_outer_prevention_stays_silent() {
         .copied()
         .filter(|aura| state.objects[aura].zone == Zone::Graveyard)
         .count();
-    assert_eq!(destroyed_auras, 1, "the applied armor destroys its own Aura");
+    assert_eq!(
+        destroyed_auras, 1,
+        "the applied armor destroys its own Aura"
+    );
     assert_eq!(
         [hyena, spider]
             .iter()
@@ -4284,10 +4285,14 @@ fn d17_non_destroy_graveyard_move_emits_no_destroyed() {
         "each milled card still reports its mill (CR 701.17a)"
     );
     assert!(
-        !outcome.state().resolution_stack.iter().any(|frame| matches!(
-            frame,
-            engine::types::resolution::ResolutionFrame::BatchDelivery(_)
-        )),
+        !outcome
+            .state()
+            .resolution_stack
+            .iter()
+            .any(|frame| matches!(
+                frame,
+                engine::types::resolution::ResolutionFrame::BatchDelivery(_)
+            )),
         "a mill never admits a staged destruction owner"
     );
 }
@@ -4305,20 +4310,23 @@ fn d18_pausable_singleton_is_staged_and_no_pause_singleton_is_not() {
     let plain = scenario.add_creature(P0, "Plain Bear", 2, 2).id();
     let murder = zero_cost_spell(&mut scenario, "Murder", MURDER);
     let mut runner = scenario.build();
-    let (plain_outcome, plain_work) =
-        engine::game::replacement::measure_replacement_work(|| {
-            runner.cast(murder).target_object(plain).resolve()
-        });
+    let (plain_outcome, plain_work) = engine::game::replacement::measure_replacement_work(|| {
+        runner.cast(murder).target_object(plain).resolve()
+    });
     assert_eq!(
         plain_work.destroy_stagings, 0,
         "a no-replacement kill never allocates a staged owner"
     );
     assert_eq!(zone_of(&plain_outcome, plain), Zone::Graveyard);
     assert_eq!(destroyed_events(&plain_outcome), 1);
-    assert!(!plain_outcome.state().resolution_stack.iter().any(|frame| matches!(
-        frame,
-        engine::types::resolution::ResolutionFrame::BatchDelivery(_)
-    )));
+    assert!(!plain_outcome
+        .state()
+        .resolution_stack
+        .iter()
+        .any(|frame| matches!(
+            frame,
+            engine::types::resolution::ResolutionFrame::BatchDelivery(_)
+        )));
 
     // (b) predicate true, mandatory shield: one staging, no prompt, no event.
     let mut scenario = GameScenario::new();

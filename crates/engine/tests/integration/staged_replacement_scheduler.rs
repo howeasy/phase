@@ -90,7 +90,9 @@ fn round_trip(runner: &mut GameRunner) {
 /// is reset to `Unconsulted`; neither may keep a retained outer event, and an
 /// `Abandoned` member never may.
 fn assert_no_outer_destroy_approval(state: &engine::types::game_state::GameState, case: &str) {
-    use engine::types::game_state::{StagedBatchMemberState, StagedDestroyOuterApproval, StagedMemberOperation};
+    use engine::types::game_state::{
+        StagedBatchMemberState, StagedDestroyOuterApproval, StagedMemberOperation,
+    };
     for frame in state.resolution_stack.iter() {
         if let engine::types::resolution::ResolutionFrame::BatchDelivery(batch) = frame {
             if let Some(staged) = batch.staged.as_ref() {

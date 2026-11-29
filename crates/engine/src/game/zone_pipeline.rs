@@ -4507,10 +4507,7 @@ fn approve_staged_destroy_outer(
 /// CR 701.8a + CR 614.5: the single writer of a member's outer destruction
 /// approval. Used by the live consult and by the already-approved admission
 /// that resumes a legacy outer pause.
-fn record_staged_destroy_outer_approval(
-    member: &mut StagedBatchMember,
-    approved: ProposedEvent,
-) {
+fn record_staged_destroy_outer_approval(member: &mut StagedBatchMember, approved: ProposedEvent) {
     let StagedMemberOperation::Destroy(operation) = member.operation else {
         panic!("only a Destroy member can approve its outer event");
     };
@@ -5713,7 +5710,10 @@ pub(crate) fn admit_staged_single_destroy_events_only(
 ) -> StagedFamilyOutcome {
     crate::game::replacement::count_replacement_work(|work| work.destroy_stagings += 1);
     let event_start = events.len();
-    let requests = vec![ZoneMoveRequest::state_based_action(object_id, Zone::Graveyard)];
+    let requests = vec![ZoneMoveRequest::state_based_action(
+        object_id,
+        Zone::Graveyard,
+    )];
     let logical_zone_change_group = crate::game::triggers::allocate_logical_zone_change_group(
         state,
         &ZoneChangeAnnouncement::all(&[object_id], Zone::Graveyard),

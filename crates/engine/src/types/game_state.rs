@@ -9655,9 +9655,7 @@ impl PendingBatchDeliveries {
                     if *object_id == member.identity.object_id
             );
             if !owns_approved_destroy || !consulted || !names_member {
-                return Err(
-                    "a staged member carries an outer approval it cannot own".to_string()
-                );
+                return Err("a staged member carries an outer approval it cannot own".to_string());
             }
         }
         match member.state {

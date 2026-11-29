@@ -3055,11 +3055,7 @@ fn handle_replacement_choice_inner(
                     // event-only owner so the later answer cannot lose
                     // `CreatureDestroyed`; otherwise the synchronous inner
                     // delivery is exact.
-                    if super::replacement::zone_move_may_pause(
-                        state,
-                        object_id,
-                        Zone::Graveyard,
-                    ) {
+                    if super::replacement::zone_move_may_pause(state, object_id, Zone::Graveyard) {
                         match crate::game::zone_pipeline::admit_staged_single_destroy_events_only(
                             state,
                             object_id,
