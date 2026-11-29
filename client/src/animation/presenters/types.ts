@@ -4,7 +4,7 @@
 // card VFX offer goes through here, so the same body runs above the Classic
 // DOM presentation and above the card VFX layer.
 
-import type { TargetRef } from "../../adapter/types.ts";
+import type { ObjectId, TargetRef } from "../../adapter/types.ts";
 import type { MeldForgePiece } from "../../components/animation/MeldForgeAnimation.tsx";
 import type { MillCard } from "../../components/animation/MillRevealAnimation.tsx";
 import type { RGB } from "../../components/animation/particleSystem.ts";
@@ -78,6 +78,27 @@ export interface ActiveMillReveal {
   to: Point;
   timeScale: number;
 }
+
+/** One drawn card's Classic flight: from the library pile to the hand slot it
+ *  will occupy once the step commits. */
+export interface ActiveHandDraw {
+  id: number;
+  objectId: number;
+  from: Point;
+  to: CardRect;
+  snapshot: AnimationImageSnapshot | null;
+  showBack: boolean;
+  /** Pace multiplier applied to the flight and its delay. */
+  timeScale: number;
+  /** Delay after the step starts, before pace: the card's slot among the draws
+   *  into its own owner's hand, times `CARD_DRAW_FLIGHT_STAGGER_MS`. */
+  delayMs: number;
+  reduceMotion: boolean;
+  /** The snapshot whose commit must land before the hand card is unveiled. */
+  snapshotSeq: number;
+}
+
+export type HandDrawRequest = Omit<ActiveHandDraw, "id">;
 
 export interface ActiveRippleReveal {
   id: number;
@@ -169,6 +190,19 @@ export interface ClassicPresenter {
     to: Point,
     timeScale: number,
   ): void;
+  /** Queue one card's library-to-hand travel and veil it until it lands. */
+  spawnHandDraw(draw: HandDrawRequest): void;
+  /** Where the card drawn at `slotIndex` of this step's `drawCount` draws
+   *  lands, in the committed fan's own geometry (viewport coordinates).
+   *  `drawnObjectId`, when given, identifies the card itself so its landing is
+   *  the slot the organized hand will show it in; `slotIndex`/`drawCount` stay
+   *  the fallback when the committed hand is unknown. */
+  handSlotRect(
+    ownerId: number,
+    slotIndex: number,
+    drawCount: number,
+    drawnObjectId?: ObjectId,
+  ): CardRect;
   spawnRippleReveal(cards: MillCard[], from: Point, timeScale: number): void;
   spawnMeldForge(forge: MeldForgeRequest): void;
   queuePendingDeath(request: PendingDeathRequest): void;
@@ -213,6 +247,11 @@ export interface CardVfxPresenter {
 export interface ChoreographyContext {
   readonly stepEffects: readonly StepEffect[];
   readonly owningStepMs: number;
+  /** What is left of `owningStepMs` when this presentation runs. The host
+   *  presents a step's effects with the whole duration; a card VFX layer that
+   *  hands an effect back to Classic later passes only the remainder, so the
+   *  Classic fallback still lands before its step ends. */
+  readonly remainingStepMs: number;
   readonly snapshotSeq: number;
   readonly pace: number;
   readonly vfxQuality: VfxQuality;

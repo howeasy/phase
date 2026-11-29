@@ -133,7 +133,13 @@ vi.mock("../../stores/gameStore", async () => ({
         lobbyProgress: null,
       }),
     ),
-    { setState: mockSetGameState },
+    {
+      setState: mockSetGameState,
+      // AnimationOverlay subscribes to the real zustand store for its
+      // abandonment/session-change teardown. This mock never changes state,
+      // so the subscription must exist and return an unsubscribe.
+      subscribe: () => () => {},
+    },
   ),
   clearGame: vi.fn(),
   hasRemoteHumans: (

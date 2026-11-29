@@ -6,6 +6,7 @@
 import { cardVfxSpecFor } from "../../components/animation/cardVfx/cardVfxSpecs.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { eventCategory } from "../types.ts";
 import type { AnimationEvent, StepEffect } from "../types.ts";
 import type { Choreography, ChoreographyContext } from "../presenters/types.ts";
 import { presentCardsRevealed } from "./cardsRevealed.ts";
@@ -44,7 +45,28 @@ function presentClassicEffect(effect: StepEffect, context: ChoreographyContext):
  *  each effect is shown exactly once. */
 export function presentEffect(effect: StepEffect, context: ChoreographyContext): void {
   const { event } = effect;
-  const classic = () => presentClassicEffect(effect, context);
+  // The effect's own paced clock: the presentation's pace times the category
+  // multiplier normalization baked into its duration. A zero effects-pacing
+  // leaves nothing on screen, so a draw does not fly; combat keeps its slam
+  // because a strike's step still covers the blow (see combatStrike). The
+  // presentation pace itself (speed 0) is the Director's to skip; a direct
+  // enqueue still presents, at pace 0.
+  const effectPacing = effect.pacing ?? 1;
+  if (!(effectPacing > 0) && eventCategory(event.type) === "effects") return;
+  // The Classic fallback can run later (the card VFX layer gives up on a face),
+  // so its context carries what is left of the step at that moment, not the
+  // step's original duration. Step durations are whole milliseconds, so a
+  // same-beat presentation rounds up to the whole one it was given and Classic
+  // keeps its own exact timing.
+  const presentedAtMs = performance.now();
+  const classic = () =>
+    presentClassicEffect(effect, {
+      ...context,
+      remainingStepMs: Math.max(
+        0,
+        Math.ceil(context.owningStepMs - (performance.now() - presentedAtMs)),
+      ),
+    });
   const spec = context.cardVfx.available
     ? cardVfxSpecFor(event, {
         pre: useGameStore.getState().gameState,

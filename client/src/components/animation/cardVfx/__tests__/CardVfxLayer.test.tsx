@@ -794,6 +794,20 @@ describe("CardVfxLayer present contract", () => {
     expect(unveilSpy).toHaveBeenCalledWith(X);
   });
 
+  it("V5-4: a draw whose owner's library pile is not on screen (focused three-seat layout) presents Classic", async () => {
+    const { present } = await readyLayer();
+    // The focused layout renders only the focused opponent's piles; seat 1's
+    // pile is on screen and seat 2's is not.
+    anchor({ "data-library-pile": "1" }, 40, 120);
+
+    const classic = present(
+      spec(X, { from: "Library", to: "Hand", ownerId: 2 }, { startFace: null, endFace: face(X) }),
+    );
+
+    expect(classic).toHaveBeenCalledTimes(1);
+    expect(veiled(X)).toBe(false);
+  });
+
   it("V4-2: casts and graveyard landings kick up no dust", async () => {
     const { present } = await readyLayer();
     handCard(X);

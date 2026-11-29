@@ -8,6 +8,7 @@ import { actionRejectionError, AdapterError, AdapterErrorCode } from "../adapter
 import { reportStructuredActionRejection } from "./actionRejectionReporter";
 import { attemptStateRehydrate, isEnginePanic, notifyEngineLost, routePanic } from "./engineRecovery";
 import { normalizeEvents } from "../animation/eventNormalizer";
+import type { CardDrawPresentation } from "../animation/types";
 import { director } from "../animation/director";
 import { SPECTATOR_PLAYER_ID } from "../constants/game";
 import { getPlayerId } from "../hooks/usePlayerId";
@@ -173,6 +174,20 @@ let inFlightLocalAction: {
  *  card-flight layer will present them. */
 function announcementStateFor(state: GameState): GameState | null {
   return useAnimationStore.getState().cardVfxReady ? state : null;
+}
+
+/**
+ * How the mounted presentation draws a card, so normalization covers exactly
+ * what will animate: the New style's layer (which times its own flights inside
+ * today's beat), the Classic flight, or reduced motion's fade. A layer that is
+ * not mounted or ready presents Classic, so that flight is covered instead.
+ */
+export function resolvedCardDrawPresentation(): CardDrawPresentation {
+  if (useAnimationStore.getState().cardVfxReady) return "new";
+  const reduceMotion = typeof window !== "undefined"
+    && typeof window.matchMedia === "function"
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return reduceMotion ? "fade" : "flight";
 }
 
 function isCurrentDispatchGeneration(generation: number): boolean {
@@ -658,10 +673,14 @@ async function processAction(
     ? []
     : normalizeEvents(events, {
         pacingMultipliers,
+        cardDrawPresentation: resolvedCardDrawPresentation(),
         announcementState: announcementStateFor(newState),
         // `gameState` was read before the action was submitted and the new
         // snapshot (`newState`) is still uncommitted: this is the pre-event state.
         preEventState: gameState,
+        // The commit has not landed either, so `newState` is the post-event
+        // state a drawn card's owner (and so its hand) is read from.
+        postEventState: newState,
       });
 
   // 7. Play animations through the Director, which owns the one clock. It
@@ -669,7 +688,12 @@ async function processAction(
   //    before the last beat of this action), plays each beat's SFX when that
   //    beat starts, and handles speed 0 and a hidden tab by queueing nothing.
   if (steps.length > 0) {
-    await director.play({ steps, snapshotSeq: snapshotResult.seq, state: newState });
+    await director.play({
+      steps,
+      snapshotSeq: snapshotResult.seq,
+      state: newState,
+      legalActionsByObject: snapshotResult.legalResult.legalActionsByObject,
+    });
   }
 
   // 8. Commit the snapshot captured in step 3b — the pair, together.
@@ -1059,14 +1083,21 @@ async function processRemoteUpdateInner(
     ? []
     : normalizeEvents(events, {
         pacingMultipliers,
+        cardDrawPresentation: resolvedCardDrawPresentation(),
         announcementState: announcementStateFor(state),
         preEventState,
+        postEventState: state,
       });
 
   // 4. Play animations through the Director (the one clock, paced by speed ×
   //    stack pressure on this remote path too).
   if (steps.length > 0) {
-    await director.play({ steps, snapshotSeq: snapshot.seq, state });
+    await director.play({
+      steps,
+      snapshotSeq: snapshot.seq,
+      state,
+      legalActionsByObject: snapshot.legalResult.legalActionsByObject,
+    });
   }
 
   // 5. Commit the pair after animations complete — revision-gated, so a remote

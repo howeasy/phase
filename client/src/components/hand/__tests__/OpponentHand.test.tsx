@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
+import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import {
   buildGameObjectWithCoreTypes,
@@ -71,10 +72,18 @@ describe("OpponentHand", () => {
       gameState: createGameState(),
     });
     useUiStore.setState({ focusedOpponent: 1 });
+    usePreferencesStore.setState({
+      animationSpeedMultiplier: 1,
+      pacingMultipliers: { effects: 1, combat: 1, banners: 1 },
+    });
   });
 
   afterEach(() => {
     cleanup();
+    usePreferencesStore.setState({
+      animationSpeedMultiplier: 1,
+      pacingMultipliers: { effects: 1, combat: 1, banners: 1 },
+    });
     Object.defineProperty(window, "innerHeight", {
       configurable: true,
       writable: true,
@@ -225,6 +234,30 @@ describe("OpponentHand", () => {
       expect(cardNode(container)!.style.opacity).toBe("0");
       expect(cardNode(container)!.style.transform).toBe("translateY(-60px)");
       expect(cardNode(container)!.style.visibility).toBe("");
+    });
+
+    it("mounts at rest at speed 0, when no flight will veil it", () => {
+      // Speed 0 queues no presentation at all, so the card must not play its
+      // entrance on a draw either.
+      usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
+
+      const { container } = render(<OpponentHand playerId={1} />);
+
+      expect(cardNode(container)!.style.opacity).toBe("1");
+      expect(cardNode(container)!.style.transform).not.toBe("translateY(-60px)");
+    });
+
+    it("mounts at rest at zero effects pacing, when no flight is presented", () => {
+      // A zero effects pacing drops the draw before its choreography takes a
+      // veil, so nothing would ever unveil a mounting card.
+      usePreferencesStore.setState({
+        pacingMultipliers: { effects: 0, combat: 1, banners: 1 },
+      });
+
+      const { container } = render(<OpponentHand playerId={1} />);
+
+      expect(cardNode(container)!.style.opacity).toBe("1");
+      expect(cardNode(container)!.style.transform).not.toBe("translateY(-60px)");
     });
 
     it("shows without replaying the entrance once the flight releases it", () => {

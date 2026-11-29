@@ -37,13 +37,14 @@ import {
   HAND_REORDER_SELECTOR,
 } from "./handInsertionSlot.ts";
 import { useCastableZoneObjects } from "../../hooks/useCastableZoneObjects.ts";
-import { useFlightVeil } from "../../hooks/useFlightVeil.ts";
+import { useFlightVeil, useHandCardAtRest } from "../../hooks/useFlightVeil.ts";
 import { ZONE_THEME, type ZoneTheme } from "../../viewmodel/zoneAffordance.ts";
 import { useCardOrganizer } from "../modal/cardChoice/useCardOrganizer.ts";
 import { CardOrganizerToolbar } from "../modal/cardChoice/CardOrganizerToolbar.tsx";
 import { PopoverMenu } from "../menu/PopoverMenu.tsx";
 import { CompanionFanCard } from "./CompanionFanCard.tsx";
 import {
+  handCardMarginLeft,
   handFanGeometry,
   handFanVerticalMetrics,
   playerHandFanSizingStyle,
@@ -645,6 +646,7 @@ export function PlayerHand({ interactionDisabled = false }: PlayerHandProps) {
           so pointer-move updates never re-render these memoized cards — do not
           lift the hovered slot into React state. */}
       <motion.div
+        data-hand-fan
         className="flex items-end justify-center"
         animate={{ y: expanded ? -50 : 0 }}
         transition={{ duration: 0.25 }}
@@ -711,7 +713,7 @@ export function PlayerHand({ interactionDisabled = false }: PlayerHandProps) {
               arcOffset={fan.arc(k)}
               restingY={verticalMetrics.restingY}
               hoverY={verticalMetrics.hoverY}
-              marginLeft={i === 0 ? 0 : fan.overlap}
+              marginLeft={handCardMarginLeft(i, fan)}
               isPlayable={isPlayable}
               isSelected={selectedCardId === obj.id}
               hasPriority={hasPriority}
@@ -929,6 +931,10 @@ const HandCard = memo(function HandCard({
       && s.mobileHandGesture.objectId === objectId,
   );
   const flightHidden = useFlightVeil(objectId);
+  // Speed 0 queues no presentation and effects pacing 0 drops the draw before
+  // its choreography takes a veil, so no flight will veil this card; it must
+  // mount at rest instead of playing its entrance on a draw.
+  const atRest = useHandCardAtRest();
 
   // Slide-apart displacement: derive this card's signed x offset from the shared
   // insertion signal. useTransform updates imperatively when the MotionValues
@@ -996,7 +1002,7 @@ const HandCard = memo(function HandCard({
       data-hand-rotation={rotation}
       data-object-id={objectId}
       layout
-      initial={flightHidden ? false : { opacity: 0, y: restingY + 10 }}
+      initial={flightHidden || atRest ? false : { opacity: 0, y: restingY + 10 }}
       animate={{
         opacity: 1,
         y: restingY + arcOffset,

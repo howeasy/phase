@@ -192,6 +192,10 @@ vi.mock("../../stores/gameStore", async () => {
       vi.fn((selector: (s: Record<string, unknown>) => unknown) => selector(snapshot())),
       // The real `useKeyboardShortcuts` listener reads the store imperatively.
       { getState: snapshot, setState: mockSetGameState },
+      // AnimationOverlay subscribes to the real zustand store for its
+      // abandonment/session-change teardown; this mock has no transitions to
+      // report, so it must still hand back an unsubscribe.
+      { subscribe: () => () => {} },
     ),
     clearGame: vi.fn(),
     // The real predicate, and `importActual` is what makes that claim true.

@@ -9,9 +9,7 @@ const COMPACT_HEIGHT_THRESHOLD = 500;
  * stay false.
  */
 export function useIsCompactHeight(): boolean {
-  const [compact, setCompact] = useState(
-    typeof window !== "undefined" && window.innerHeight < COMPACT_HEIGHT_THRESHOLD,
-  );
+  const [compact, setCompact] = useState(isCompactHeightViewport);
 
   useEffect(() => {
     function handleResize() {
@@ -22,4 +20,10 @@ export function useIsCompactHeight(): boolean {
   }, []);
 
   return compact;
+}
+
+/** Non-hook form of the same query, for plain functions that need the current
+ *  viewport's fan metrics (e.g. measuring a hand slot). */
+export function isCompactHeightViewport(): boolean {
+  return typeof window !== "undefined" && window.innerHeight < COMPACT_HEIGHT_THRESHOLD;
 }
