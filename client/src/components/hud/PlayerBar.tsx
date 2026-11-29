@@ -398,12 +398,17 @@ export function PlayerBar({
             <span
               data-testid="bar-turn-owner"
               title={step.turn}
-              className={`block max-w-full truncate text-[9px] font-bold uppercase tracking-[0.12em] ${step.tone}`}
+              className={`block max-w-full truncate text-[9px] font-bold uppercase leading-[11px] tracking-[0.12em] ${step.tone}`}
             >
               {step.turn}
             </span>
-            <LifeTotal playerId={playerId} size="lg" hideLabel />
-            <div className="mt-[3px] w-full">
+            {/* The mock-up's stack inside the 50px bar: 11px turn line, 25px
+                life, 3px gap, 4-5px bar. The shared life total carries its own
+                padding and line height, which would push past the bar. */}
+            <div data-testid="bar-life" className="flex leading-none [&_span]:!py-0 [&_span]:!leading-[25px]">
+              <LifeTotal playerId={playerId} size="lg" hideLabel />
+            </div>
+            <div className="mt-[3px] w-full leading-none">
               <LifeBar playerId={playerId} />
             </div>
           </div>
