@@ -1143,6 +1143,9 @@ export const PermanentCard = memo(function PermanentCard({
         y: movesWithPile ? 0 : lungeY ?? attackSlide,
         ...(lungeScale && !movesWithPile ? { scale: lungeScale } : {}),
       }}
+      // An arriving token's opacity belongs to its native entrance: without
+      // this the library fades it in over the top, ahead of its stagger slot.
+      initial={entranceRef.current ? false : undefined}
       transition={cardTransition}
       onClick={handleClick}
       {...longPressHandlers}
