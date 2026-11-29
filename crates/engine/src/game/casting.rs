@@ -24685,8 +24685,27 @@ fn can_cast_prepared_now_with_probe(
                 let Some(mode_cost) = modal.mode_costs.get(mode) else {
                     return false;
                 };
-                let total = restrictions::add_mana_cost(&prepared.mana_cost, mode_cost);
+                // CR 601.2f: the mode's additional cost joins the
+                // announcement-time base and the reductions apply to that
+                // total, exactly as the cast lock prices it — `prepared.mana_cost`
+                // is already reduced, so adding the surcharge to it would
+                // overprice the mode by every reduction.
                 let mana_payable_on = |s: &GameState| {
+                    let total = cast_mana_totals(
+                        s,
+                        player,
+                        prepared.object_id,
+                        CastBase::Announced(&restrictions::add_mana_cost(
+                            &prepared.base_mana_cost,
+                            mode_cost,
+                        )),
+                        &CastPricing {
+                            variant: Some(prepared.casting_variant),
+                            permission: prepared.casting_permission_index,
+                            ..CastPricing::OFFER
+                        },
+                    )
+                    .plain;
                     can_feasibly_pay_mana_cost_with_probe(
                         s,
                         player,

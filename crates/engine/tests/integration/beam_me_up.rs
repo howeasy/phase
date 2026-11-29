@@ -2301,6 +2301,61 @@ fn beam_me_up_spree_expensive_mode_is_selectable_when_another_creature_can_be_re
     assert_eq!(zone(&runner, card), Zone::Exile, "the beam spell is exiled");
 }
 
+/// CR 601.2f + CR 702.172a: a Spree mode's additional cost joins the
+/// announcement-time base BEFORE the reductions, exactly as the cast lock
+/// prices it. Goblin Electromancer's {1} reduction covers the +{1} mode, so
+/// with Scotty, one Plains and no other mana the cast is offered and the {W}
+/// total is paid while the Electromancer is returned.
+#[test]
+fn beam_me_up_spree_mode_surcharge_is_reduced_before_reservation() {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let db = shared_card_db().expect("the integration card database");
+    let card = sorcery_in_graveyard(&mut sc, P0, "Final Showdown", db);
+    sc.add_real_card(P0, "Scotty, Miracle Worker", Zone::Battlefield, db);
+    let electromancer = sc.add_real_card(P0, "Goblin Electromancer", Zone::Battlefield, db);
+    let plains = sc.add_basic_land(P0, ManaColor::White);
+    sc.add_card_to_library_top(P0, "Library Card");
+    let mut runner = sc.build();
+    runner.state_mut().layers_dirty.mark_full();
+    evaluate_layers(runner.state_mut());
+
+    assert!(
+        offers_cast_of(&runner, card),
+        "REACH: {{W}} + {{1}} minus the Electromancer's {{1}} is one Plains"
+    );
+
+    begin_showdown_cast(&mut runner, card);
+    assert!(
+        mode_selections(&runner, true)
+            .iter()
+            .any(|indices| indices == &[0]),
+        "the +{{1}} mode is accepted: {:?}",
+        mode_selections(&runner, true)
+    );
+    runner
+        .act(GameAction::SelectModes { indices: vec![0] })
+        .expect("the +{1} mode is accepted");
+
+    finish_beam_return(&mut runner, electromancer);
+    assert_eq!(mana_spent_on(&runner, card), 1, "{{W}} after the reduction");
+    assert_eq!(pool_total(&runner, P0), 0, "the mana was spent");
+    assert_eq!(
+        zone(&runner, electromancer),
+        Zone::Hand,
+        "the Electromancer pays for the cast by returning"
+    );
+    assert_eq!(
+        zone(&runner, plains),
+        Zone::Battlefield,
+        "the Plains paid the {{W}}"
+    );
+
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert_eq!(zone(&runner, card), Zone::Exile, "the beam spell is exiled");
+}
+
 /// R10 (CR 601.2f + CR 601.2g + CR 601.2h): the total cost is locked in with
 /// Goblin Electromancer's reduction while the Electromancer chosen for the
 /// return is still on the battlefield; it leaves only when the locked {1}{U}
