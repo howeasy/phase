@@ -1,30 +1,21 @@
 //! Persisted-restore witnesses for the Alchemy "perpetually" replay boundary.
 //!
-//! Every test drives a real production path (a cast, a planeswalker loyalty
-//! activation, or Forgefire Automaton's upkeep trigger), captures the game
-//! through [`PersistedGameState`], round-trips it through JSON, rehydrates the
-//! printed faces from a `CardDatabase`, and restores twice. The second restore
-//! must equal the first: a replay that appends to the live list instead of
-//! installing once on the reset printed base is visible there.
+//! Tests drive real production paths: casts, loyalty activations, and triggered
+//! abilities. Restore witnesses capture the game through [`PersistedGameState`],
+//! round-trip it through JSON, and rehydrate the printed faces from a
+//! `CardDatabase`. Absolute characteristic and edit counts distinguish a
+//! missing replay from an additive replay onto an already edited face.
 //!
 //! Digital-only Alchemy: the Comprehensive Rules have no entry for
 //! "perpetually"; the stored base-stat set is CR 208.4a and the layer that
 //! consumes it is CR 613.4b.
 //!
-//! Card provenance: Baffling Defenses, Teyo, Aegis Adept and Forgefire Automaton
-//! are not in the committed integration fixture, so their faces are built by the
-//! production MTGJSON -> Oracle path (`build_oracle_face`) from verbatim
-//! `AtomicCards` fields and the oracle ids stored in `data/card-data.json`
-//! (MTGJSON `5.3.0+20261127`). Grizzly Bears, Wall of Stone, Runeclaw Bear,
-//! Heir to Dragonfire, Tarmogoyf, Lightning Bolt, Clone, Unsummon and Scroll of
-//! Fate, Zombify and Valiant Emberkin are loaded from the committed fixture
-//! unchanged; Bonecrusher Giant //
-//! Stomp, Brutal Cathar // Moonrage Brute, Paradox Shaper // Omit Variables and
-//! Kazandu Mammoth // Kazandu Valley are loaded as whole printed pairs,
-//! re-emitted with their `layout`/`face_index` metadata so the production export
-//! loader reconstructs the other face. The test database is a subset of those faces
-//! only, so a restore either rehydrates the named printed card or the reach
-//! guard fails loudly.
+//! Cards absent from the integration fixture, including Shaile // Embrose, use
+//! the production MTGJSON -> Oracle path (`build_oracle_face`) with verbatim
+//! text and oracle ids from `data/card-data.json` (MTGJSON `5.3.0+20261127`).
+//! The other cards are loaded unchanged from the committed fixture. Printed
+//! pairs are exported with `layout`/`face_index` so the production loader
+//! reconstructs the other face. The test database contains only those faces.
 
 use std::collections::HashSet;
 
@@ -47,7 +38,7 @@ use engine::game::transform::{
 use engine::game::triggers::drain_order_triggers_with_identity;
 use engine::types::ability::{AbilityCost, PerpetualModification, QuantityExpr};
 use engine::types::actions::{AlternativeCastDecision, GameAction};
-use engine::types::card::CardFace;
+use engine::types::card::{CardFace, LayoutKind};
 use engine::types::card_type::CoreType;
 use engine::types::game_state::{
     CastPaymentMode, CastingVariant, DayNight, GameState, PersistedGameState,
@@ -55,6 +46,7 @@ use engine::types::game_state::{
 };
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaType, ManaUnit};
+use engine::types::object_data::BackFaceData;
 use engine::types::phase::Phase;
 use engine::types::resolved_commands::ResolvedRulesCommand;
 use engine::types::statics::StaticMode;
@@ -67,6 +59,14 @@ use crate::support::shared_card_db;
 const BAFFLING_DEFENSES: &str = "Target creature's base power perpetually becomes 0.";
 const TEYO_AGIS_ADEPT: &str = "[+1]: Up to one target creature's base power perpetually becomes equal to its toughness. It perpetually gains \"This creature can attack as though it didn't have defender.\"\n[−2]: Conjure a card named Lumbering Lightshield onto the battlefield.\n[−6]: You get an emblem with \"At the beginning of your end step, return target white creature card from your graveyard to the battlefield. You gain life equal to its toughness.\"";
 const FORGEFIRE_AUTOMATON: &str = "Prototype {2}{B} — 3/2\nAt the beginning of your upkeep, return target creature card with power less than this creature's power from your graveyard to the battlefield. Its base power perpetually becomes equal to this creature's power.";
+const SHAILE: &str = "Flying, vigilance\n{T}: Put a +1/+1 counter on each creature that entered the battlefield under your control this turn.";
+const EMBROSE: &str = "{T}: Put a +1/+1 counter on another target creature, then Embrose deals 2 damage to that creature.\nWhenever a creature you control with a +1/+1 counter on it dies, draw a card.";
+const VETERAN_CHARGER: &str = "When Veteran Charger enters the battlefield, choose a creature card in your hand. It perpetually gets +2/+2.";
+const STERN_SCOLDING: &str = "Counter target creature spell with power or toughness 2 or less.";
+const BLOODSPROUT_TALISMAN: &str = "Bloodsprout Talisman enters tapped.\n{T}, Pay 1 life: Choose a nonland card in your hand. It perpetually gains \"This spell costs {1} less to cast.\"";
+
+const SHAILE_NAME: &str = "Shaile, Dean of Radiance";
+const EMBROSE_NAME: &str = "Embrose, Dean of Shadow";
 
 const BAFFLING_ORACLE_ID: &str = "108c6fc6-6a6a-4f73-ba2b-ac8803f9801c";
 const TEYO_ORACLE_ID: &str = "9febfc66-2c2d-4a53-89eb-9650026abeed";
@@ -167,6 +167,65 @@ fn forgefire_automaton_face() -> CardFace {
     card.toughness = Some("5".to_string());
     card.mana_value = 7.0;
     build_oracle_face(&card, Some(FORGEFIRE_ORACLE_ID.to_string()))
+}
+
+fn veteran_charger_face() -> CardFace {
+    let mut card = atomic(
+        "Veteran Charger",
+        "Creature — Centaur Soldier",
+        &["Creature"],
+        &["Centaur", "Soldier"],
+        &[],
+        VETERAN_CHARGER,
+    );
+    card.mana_cost = Some("{2}{G}".to_string());
+    card.colors = strings(&["G"]);
+    card.color_identity = strings(&["G"]);
+    card.power = Some("2".to_string());
+    card.toughness = Some("2".to_string());
+    card.mana_value = 3.0;
+    build_oracle_face(
+        &card,
+        Some("28a92014-c911-4e64-9072-7f7d9c3d7544".to_string()),
+    )
+}
+
+fn stern_scolding_face() -> CardFace {
+    let mut card = atomic(
+        "Stern Scolding",
+        "Instant",
+        &["Instant"],
+        &[],
+        &[],
+        STERN_SCOLDING,
+    );
+    card.mana_cost = Some("{U}".to_string());
+    card.colors = strings(&["U"]);
+    card.color_identity = strings(&["U"]);
+    card.mana_value = 1.0;
+    build_oracle_face(
+        &card,
+        Some("3bc8a406-3ae7-4f56-a33c-b4a2c115b917".to_string()),
+    )
+}
+
+fn bloodsprout_talisman_face() -> CardFace {
+    let mut card = atomic(
+        "Bloodsprout Talisman",
+        "Artifact",
+        &["Artifact"],
+        &[],
+        &[],
+        BLOODSPROUT_TALISMAN,
+    );
+    card.mana_cost = Some("{B}{G}".to_string());
+    card.colors = strings(&["B", "G"]);
+    card.color_identity = strings(&["B", "G"]);
+    card.mana_value = 2.0;
+    build_oracle_face(
+        &card,
+        Some("761c1f3d-e5e0-43cc-8c27-c4ced68b381b".to_string()),
+    )
 }
 
 /// The printed single-face fixture cards every test may place, plus the
@@ -282,13 +341,78 @@ fn card_db(extra: &[CardFace]) -> CardDatabase {
 /// fixture pairs named as `(front face, export layout)`.
 fn card_db_with_layouts(extra: &[CardFace], pairs: &[(&str, &'static str)]) -> CardDatabase {
     let fixture = shared_card_db().expect("the committed integration fixture must load");
-    let mut entries: Vec<DbEntry> = FIXTURE_CARDS
-        .iter()
-        .map(|name| DbEntry::single(fixture_face(fixture, name)))
-        .collect();
+    let mut entries = fixture_entries(fixture);
     entries.extend(extra.iter().cloned().map(DbEntry::single));
     for &(front, layout) in pairs {
         entries.extend(fixture_pair(fixture, front, layout));
+    }
+    build_card_db(entries)
+}
+
+fn fixture_entries(fixture: &CardDatabase) -> Vec<DbEntry> {
+    FIXTURE_CARDS
+        .iter()
+        .map(|name| DbEntry::single(fixture_face(fixture, name)))
+        .collect()
+}
+
+fn shaile_card_db(extra: Vec<CardFace>) -> CardDatabase {
+    let fixture = shared_card_db().expect("the committed integration fixture must load");
+    let mut entries = fixture_entries(fixture);
+    entries.extend(extra.into_iter().map(DbEntry::single));
+    let faces = [
+        (
+            SHAILE_NAME,
+            "Bird",
+            "Cleric",
+            "W",
+            "{1}{W}",
+            1,
+            2,
+            "a",
+            SHAILE,
+        ),
+        (
+            EMBROSE_NAME,
+            "Human",
+            "Warlock",
+            "B",
+            "{2}{B}{B}",
+            4,
+            4,
+            "b",
+            EMBROSE,
+        ),
+    ];
+    for (index, (name, species, class, color, cost, pt, mv, side, text)) in
+        faces.into_iter().enumerate()
+    {
+        let mut card = atomic(
+            "Shaile, Dean of Radiance // Embrose, Dean of Shadow",
+            &format!("Legendary Creature — {species} {class}"),
+            &["Creature"],
+            &[species, class],
+            &["Legendary"],
+            text,
+        );
+        card.layout = "modal_dfc".to_string();
+        card.side = Some(side.to_string());
+        card.face_name = Some(name.to_string());
+        card.mana_cost = Some(cost.to_string());
+        card.colors = strings(&[color]);
+        card.color_identity = strings(&["W", "B"]);
+        card.power = Some(pt.to_string());
+        card.toughness = Some(pt.to_string());
+        card.mana_value = f64::from(mv);
+        entries.push(DbEntry {
+            key: name.to_lowercase(),
+            face: build_oracle_face(
+                &card,
+                Some("b0907441-30fe-436a-b29c-585b57eabfc3".to_string()),
+            ),
+            layout: Some("modal_dfc"),
+            face_index: Some(index),
+        });
     }
     build_card_db(entries)
 }
@@ -1923,6 +2047,320 @@ fn disturb_cast_replays_recorded_set_base_power() {
         snapshot(&restored, veteran),
         "a second restore must not append a second SetBasePower"
     );
+}
+
+fn assert_back_face_spell(state: &GameState, card: ObjectId, name: &str) {
+    let spell = &state.objects[&card];
+    assert_eq!((spell.zone, spell.name.as_str()), (Zone::Stack, name));
+    assert!(
+        spell.modal_back_face,
+        "the alternative face must be showing"
+    );
+    assert!(stack_casting_variant(state, card).is_some());
+}
+
+fn assert_swapped_face_in_hand<'a>(
+    state: &'a GameState,
+    card: ObjectId,
+    front: &str,
+    back: &str,
+    layout: LayoutKind,
+) -> &'a BackFaceData {
+    let object = &state.objects[&card];
+    assert_eq!((object.zone, object.name.as_str()), (Zone::Hand, front));
+    assert!(!object.modal_back_face);
+    let stash = object
+        .back_face
+        .as_ref()
+        .expect("the other half is stashed");
+    assert_eq!(stash.name, back);
+    assert_eq!(stash.layout_kind, Some(layout));
+    assert!(stash.is_swap_snapshot, "Remand must stash the cast face");
+    stash
+}
+
+fn assert_embrose_spell(
+    state: &GameState,
+    card: ObjectId,
+    (base_power, power, toughness): (i32, i32, i32),
+    mods: usize,
+    statics: (usize, usize),
+) {
+    assert_back_face_spell(state, card, EMBROSE_NAME);
+    let spell = &state.objects[&card];
+    assert_eq!(
+        (spell.base_power, spell.power, spell.toughness),
+        (Some(base_power), Some(power), Some(toughness))
+    );
+    assert_eq!(spell.perpetual_mods.len(), mods);
+    assert_eq!(attack_static_counts(state, card), statics);
+}
+
+fn choose_perpetual_hand_card(runner: &mut GameRunner, source: ObjectId, card: ObjectId) {
+    assert!(
+        matches!(
+            &runner.state().waiting_for,
+            WaitingFor::ChooseFromZoneChoice { player, cards, count: 1, source_id, .. }
+                if *player == P0 && *source_id == source && cards.contains(&card)
+        ),
+        "the resolving ability must offer the card in hand, got {:?}",
+        runner.state().waiting_for
+    );
+    runner
+        .act(GameAction::SelectCards { cards: vec![card] })
+        .expect("the perpetual edit must accept the chosen card");
+    runner.advance_until_stack_empty();
+    assert!(runner.state().stack.is_empty());
+}
+
+/// CR 712.11b: Embrose is the announced face; Baffling Defenses makes that
+/// printed 4/4 spell a legal target for Stern Scolding, including at restore.
+#[test]
+fn embrose_stack_power_allows_stern_scolding_and_survives_restore() {
+    let db = shaile_card_db(vec![
+        baffling_defenses_face(),
+        stern_scolding_face(),
+        extra_fixture_face("Unsummon"),
+    ]);
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let shaile = scenario.add_real_card(P0, SHAILE_NAME, Zone::Battlefield, &db);
+    let baffling = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, &db);
+    let unsummon = scenario.add_real_card(P1, "Unsummon", Zone::Hand, &db);
+    let scolding = scenario.add_real_card(P1, "Stern Scolding", Zone::Hand, &db);
+    let mut pool = mana(ManaType::Colorless, 3);
+    pool.extend(mana(ManaType::White, 1));
+    pool.extend(mana(ManaType::Black, 2));
+    scenario.with_mana_pool(P0, pool);
+    scenario.with_mana_pool(P1, mana(ManaType::Blue, 2));
+
+    let mut runner = scenario.build();
+    runner.cast(baffling).target_object(shaile).resolve();
+    assert_eq!(set_base_power(runner.state(), shaile), Some(0));
+    pass_to_p1(&mut runner);
+    runner.cast(unsummon).target_object(shaile).resolve();
+    let card = &runner.state().objects[&shaile];
+    assert_eq!((card.zone, card.name.as_str()), (Zone::Hand, SHAILE_NAME));
+    let back = card.back_face.as_ref().expect("printed Embrose face");
+    assert_eq!(back.name, EMBROSE_NAME);
+    assert_eq!((back.power, back.toughness), (Some(4), Some(4)));
+    assert!(!back.is_swap_snapshot);
+
+    runner.cast(shaile).modal_face(true).commit();
+    pass_to_p1(&mut runner);
+    assert_embrose_spell(runner.state(), shaile, (0, 0, 4), 1, (0, 0));
+    let saved = runner.state().clone();
+
+    runner.cast(scolding).target_object(shaile).resolve();
+    assert!(runner.state().stack.is_empty());
+    assert_eq!(runner.state().objects[&shaile].zone, Zone::Graveyard);
+
+    let restored = GameRunner::from_state(restore(&saved, &db));
+    assert_embrose_spell(restored.state(), shaile, (0, 0, 4), 1, (0, 0));
+}
+
+/// Veteran Charger's delta makes Shaile a 3/3 before Teyo freezes its power
+/// at 3. Remand then leaves Embrose's already edited face stashed in hand.
+fn remanded_embrose() -> (CardDatabase, GameRunner, ObjectId, ObjectId) {
+    let db = shaile_card_db(vec![
+        veteran_charger_face(),
+        teyo_agis_adept_face(),
+        extra_fixture_face("Unsummon"),
+        extra_fixture_face("Remand"),
+    ]);
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let shaile = scenario.add_real_card(P0, SHAILE_NAME, Zone::Hand, &db);
+    let charger = scenario.add_real_card(P0, "Veteran Charger", Zone::Hand, &db);
+    let second_charger = scenario.add_real_card(P0, "Veteran Charger", Zone::Hand, &db);
+    let teyo = scenario.add_real_card(P0, "Teyo, Aegis Adept", Zone::Battlefield, &db);
+    let unsummon = scenario.add_real_card(P1, "Unsummon", Zone::Hand, &db);
+    let remand = scenario.add_real_card(P1, "Remand", Zone::Hand, &db);
+    let drawn = scenario.add_real_card(P1, "Grizzly Bears", Zone::Library, &db);
+    // Both Charger casts, Shaile, and two casts of Embrose.
+    let mut pool = mana(ManaType::Colorless, 9);
+    pool.extend(mana(ManaType::Green, 2));
+    pool.extend(mana(ManaType::White, 1));
+    pool.extend(mana(ManaType::Black, 4));
+    scenario.with_mana_pool(P0, pool);
+    let mut response_pool = mana(ManaType::Colorless, 1);
+    response_pool.extend(mana(ManaType::Blue, 2));
+    scenario.with_mana_pool(P1, response_pool);
+
+    let mut runner = scenario.build();
+    runner.cast(charger).resolve();
+    choose_perpetual_hand_card(&mut runner, charger, shaile);
+    assert!(matches!(
+        runner.state().objects[&shaile].perpetual_mods.as_slice(),
+        [PerpetualModification::ModifyPowerToughness {
+            power: QuantityExpr::Fixed { value: 2 },
+            toughness: QuantityExpr::Fixed { value: 2 },
+            ..
+        }]
+    ));
+
+    runner.cast(shaile).modal_face(false).resolve();
+    let card = &runner.state().objects[&shaile];
+    assert_eq!(
+        (card.zone, card.name.as_str()),
+        (Zone::Battlefield, SHAILE_NAME)
+    );
+    assert_eq!((card.power, card.toughness), (Some(3), Some(3)));
+    let plus_one = loyalty_ability_index(&runner, teyo, 1);
+    runner
+        .activate(teyo, plus_one)
+        .target_object(shaile)
+        .resolve();
+    assert_eq!(recorded_set_base_power(runner.state(), shaile), Some(3));
+    pass_to_p1(&mut runner);
+    runner.cast(unsummon).target_object(shaile).resolve();
+    assert_eq!(runner.state().objects[&shaile].zone, Zone::Hand);
+
+    runner.cast(shaile).modal_face(true).commit();
+    pass_to_p1(&mut runner);
+    assert_embrose_spell(runner.state(), shaile, (3, 3, 6), 3, (1, 1));
+    runner.cast(remand).target_object(shaile).resolve();
+    assert!(runner.state().stack.is_empty());
+    assert_eq!(runner.state().objects[&drawn].zone, Zone::Hand);
+    assert_swapped_face_in_hand(
+        runner.state(),
+        shaile,
+        SHAILE_NAME,
+        EMBROSE_NAME,
+        LayoutKind::Modal,
+    );
+
+    (db, runner, shaile, second_charger)
+}
+
+#[test]
+fn remanded_embrose_recast_does_not_double_apply() {
+    let (_, mut runner, shaile, _) = remanded_embrose();
+    runner.cast(shaile).modal_face(true).commit();
+    assert_embrose_spell(runner.state(), shaile, (3, 3, 6), 3, (1, 1));
+}
+
+#[test]
+fn remanded_embrose_recast_keeps_new_hand_edit_once() {
+    let (_, mut runner, shaile, charger) = remanded_embrose();
+    runner.cast(charger).resolve();
+    choose_perpetual_hand_card(&mut runner, charger, shaile);
+    assert_eq!(runner.state().objects[&shaile].perpetual_mods.len(), 4);
+
+    runner.cast(shaile).modal_face(true).commit();
+    assert_embrose_spell(runner.state(), shaile, (5, 5, 8), 4, (1, 1));
+}
+
+#[test]
+fn remanded_embrose_recast_after_hand_restore_keeps_edits_once() {
+    let (db, runner, shaile, _) = remanded_embrose();
+    let mut restored = GameRunner::from_state(restore(runner.state(), &db));
+    assert_swapped_face_in_hand(
+        restored.state(),
+        shaile,
+        SHAILE_NAME,
+        EMBROSE_NAME,
+        LayoutKind::Modal,
+    );
+
+    restored.cast(shaile).modal_face(true).commit();
+    assert_embrose_spell(restored.state(), shaile, (3, 3, 6), 3, (1, 1));
+}
+
+fn assert_reduced_death_cast(runner: &mut GameRunner, split: ObjectId, bears: ObjectId) {
+    // CR 601.2f: the printed {1}{B} cost cannot be paid from this pool unless
+    // Death's own reduction survived. Life's {G} is also unpayable.
+    let pool = &runner.state().players[0].mana_pool;
+    assert_eq!((pool.total(), pool.count_color(ManaType::Black)), (1, 1));
+    runner
+        .cast(split)
+        .modal_face(true)
+        .target_object(bears)
+        .commit();
+    assert_back_face_spell(runner.state(), split, "Death");
+    assert!(runner.state().players[0].mana_pool.is_empty());
+    let spell = &runner.state().objects[&split];
+    assert_eq!(spell.perpetual_mods.len(), 1);
+    let live = spell
+        .static_definitions
+        .iter_all()
+        .filter(|def| matches!(def.mode, StaticMode::ModifyCost { .. }))
+        .count();
+    let base = spell
+        .base_static_definitions
+        .iter()
+        .filter(|def| matches!(def.mode, StaticMode::ModifyCost { .. }))
+        .count();
+    assert_eq!((live, base), (1, 1));
+}
+
+/// CR 709.3b: Only Death's characteristics exist on the stack. The edit made
+/// while Life is showing in hand must reach the stashed Death exactly once.
+#[test]
+fn remanded_death_recast_keeps_one_cost_reduction_live_and_restored() {
+    let db = card_db_with_layouts(
+        &[bloodsprout_talisman_face(), extra_fixture_face("Remand")],
+        &[("Life", "split")],
+    );
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let split = scenario.add_real_card(P0, "Life", Zone::Hand, &db);
+    let bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Graveyard, &db);
+    let talisman = scenario.add_real_card(P0, "Bloodsprout Talisman", Zone::Battlefield, &db);
+    let remand = scenario.add_real_card(P1, "Remand", Zone::Hand, &db);
+    let drawn = scenario.add_real_card(P1, "Grizzly Bears", Zone::Library, &db);
+    scenario.with_mana_pool(P0, mana(ManaType::Black, 3));
+    scenario.with_mana_pool(P1, mana(ManaType::Blue, 2));
+
+    let mut runner = scenario.build();
+    // The pre-existing Talisman has already untapped since it entered.
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&talisman)
+        .unwrap()
+        .tapped = false;
+    runner
+        .cast(split)
+        .modal_face(true)
+        .target_object(bears)
+        .commit();
+    assert_back_face_spell(runner.state(), split, "Death");
+    assert!(runner.state().objects[&split].perpetual_mods.is_empty());
+    pass_to_p1(&mut runner);
+    runner.cast(remand).target_object(split).resolve();
+    assert!(runner.state().stack.is_empty());
+    assert_eq!(runner.state().objects[&bears].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&drawn].zone, Zone::Hand);
+    assert_swapped_face_in_hand(runner.state(), split, "Life", "Death", LayoutKind::Split);
+
+    let life = runner.state().players[0].life;
+    let ability = runner.state().objects[&talisman]
+        .abilities
+        .iter()
+        .position(|ability| ability.cost.is_some())
+        .expect("Bloodsprout Talisman must have its printed activated ability");
+    runner.activate(talisman, ability).resolve();
+    choose_perpetual_hand_card(&mut runner, talisman, split);
+    assert!(runner.state().objects[&talisman].tapped);
+    assert_eq!(runner.state().players[0].life, life - 1);
+    assert_eq!(runner.state().objects[&split].perpetual_mods.len(), 1);
+    let stash =
+        assert_swapped_face_in_hand(runner.state(), split, "Life", "Death", LayoutKind::Split);
+    assert_eq!(
+        stash
+            .static_definitions
+            .iter_all()
+            .filter(|def| matches!(def.mode, StaticMode::ModifyCost { .. }))
+            .count(),
+        1
+    );
+
+    let saved = runner.state().clone();
+    assert_reduced_death_cast(&mut runner, split, bears);
+    let mut restored = GameRunner::from_state(restore(&saved, &db));
+    assert_swapped_face_in_hand(restored.state(), split, "Life", "Death", LayoutKind::Split);
+    assert_reduced_death_cast(&mut restored, split, bears);
 }
 
 /// Prepare: the exile copy of a prepared permanent's prepare spell has only
