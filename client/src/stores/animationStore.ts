@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { GameState } from "../adapter/types";
+import type { GameState, ObjectAction } from "../adapter/types";
 import type { AnimationStep, PositionSnapshot } from "../animation/types";
 
 /**
@@ -39,6 +39,15 @@ interface AnimationStoreState {
   isPlaying: boolean;
   positionRegistry: Map<number, DOMRect>;
   animationNewState: GameState | null;
+  /**
+   * The engine's legal actions for the state the presentation commits,
+   * captured from the same engine snapshot as `animationNewState` (one
+   * adapter round-trip; never re-read or inferred). The store's own
+   * `legalActionsByObject` still describes the state BEFORE the presented
+   * action, so a presentation that needs post-action legality (e.g. a drawn
+   * card that is castable once committed) must read this, not that.
+   */
+  animationLegalActionsByObject: Record<string, ObjectAction[]> | null;
   displayedLife: DisplayedLifeTotals | null;
   /**
    * Objects the active step presents itself — e.g. the two cards a meld forge
@@ -86,7 +95,10 @@ interface AnimationStoreActions {
   captureSnapshot: () => PositionSnapshot;
   registerPosition: (objectId: number, rect: DOMRect) => void;
   getPosition: (objectId: number) => DOMRect | undefined;
-  setAnimationNewState: (state: GameState | null) => void;
+  setAnimationNewState: (
+    state: GameState | null,
+    legalActionsByObject?: Record<string, ObjectAction[]> | null,
+  ) => void;
   /** Record an engine-reported life total whose hit has just landed on screen. */
   recordDisplayedLife: (playerId: number, life: number, engineCommitEpoch: number) => void;
   /** Hide these objects' board cards for the rest of the active step. */
@@ -114,6 +126,7 @@ export const useAnimationStore = create<AnimationStore>()((set, get) => ({
   isPlaying: false,
   positionRegistry: new Map(),
   animationNewState: null,
+  animationLegalActionsByObject: null,
   displayedLife: null,
   veiledObjectIds: NO_VEILED_OBJECTS,
   flightVeiledObjectIds: NO_VEILED_OBJECTS,
@@ -163,6 +176,7 @@ export const useAnimationStore = create<AnimationStore>()((set, get) => ({
         activeGeneration: state.activeGeneration + 1,
         isPlaying: false,
         animationNewState: null,
+        animationLegalActionsByObject: null,
         veiledObjectIds: NO_VEILED_OBJECTS,
         pace: null,
       }));
@@ -193,7 +207,10 @@ export const useAnimationStore = create<AnimationStore>()((set, get) => ({
 
   getPosition: (objectId) => get().positionRegistry.get(objectId),
 
-  setAnimationNewState: (state) => set({ animationNewState: state }),
+  setAnimationNewState: (state, legalActionsByObject) => set({
+    animationNewState: state,
+    animationLegalActionsByObject: state ? legalActionsByObject ?? null : null,
+  }),
 
   recordDisplayedLife: (playerId, life, engineCommitEpoch) => {
     set((state) => {
@@ -236,6 +253,7 @@ export const useAnimationStore = create<AnimationStore>()((set, get) => ({
     activeGeneration: state.activeGeneration + 1,
     isPlaying: false,
     animationNewState: null,
+    animationLegalActionsByObject: null,
     displayedLife: null,
     veiledObjectIds: NO_VEILED_OBJECTS,
     flightVeiledObjectIds: options?.keepFlightVeils

@@ -1,4 +1,4 @@
-import type { GameState } from "../adapter/types";
+import type { GameState, ObjectAction } from "../adapter/types";
 import { audioManager } from "../audio/AudioManager";
 import { useAnimationStore, type AnimationStore } from "../stores/animationStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
@@ -15,6 +15,9 @@ export interface DirectorInput {
   snapshotSeq: number;
   /** Post-action state: supplies `stack.length` for pressure and the overlay's `animationNewState`. */
   state: GameState;
+  /** The engine's legal result for that same snapshot. Presentation reads it
+   *  for post-action legality (the store still holds pre-action actions). */
+  legalActionsByObject?: Record<string, ObjectAction[]>;
 }
 
 export interface Director {
@@ -187,7 +190,7 @@ function setPace(pace: number): void {
 }
 
 async function play(input: DirectorInput): Promise<void> {
-  const { steps, snapshotSeq, state } = input;
+  const { steps, snapshotSeq, state, legalActionsByObject } = input;
   if (steps.length === 0) return;
   // A hidden tab queues nothing: no steps, no SFX, no timers.
   if (isDocumentHidden()) return;
@@ -206,7 +209,7 @@ async function play(input: DirectorInput): Promise<void> {
 
   // Publish the pace before the first beat is promoted, so its timer arms at it.
   setPace(pace);
-  useAnimationStore.getState().setAnimationNewState(state);
+  useAnimationStore.getState().setAnimationNewState(state, legalActionsByObject);
   const runId = ++runSeq;
   useAnimationStore.getState().enqueueSteps(steps, snapshotSeq, runId);
   await waitForRun(runId);

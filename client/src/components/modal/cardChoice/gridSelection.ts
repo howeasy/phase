@@ -121,6 +121,46 @@ export function filterCardsByName(
   );
 }
 
+export interface OrganizeCardsOptions {
+  sort: SortKey;
+  filter: FilterKey;
+  /** Display-name query; an empty string for none. */
+  query: string;
+  group: GroupKey;
+  /** Engine-provided legal-action Set, consumed only by the `"playable"`
+   *  filter. Never re-derived here — the engine owns legality. */
+  playableIds: ReadonlySet<ObjectId>;
+}
+
+export interface OrganizedCards {
+  /** `cards` after the hide-filter (input order preserved). */
+  filtered: ObjectId[];
+  /** `filtered` after the optional display-name query. */
+  matched: ObjectId[];
+  /** `matched` after the sort: the displayed order every consumer renders. */
+  ordered: ObjectId[];
+  /** `ordered` bucketed by the group key (one unnamed group when "none"). */
+  groups: { key: string; ids: ObjectId[] }[];
+}
+
+/**
+ * The single display pipeline for a list of cards: filter → query → sort →
+ * group. `useCardOrganizer` builds its `ordered` from here, and the draw
+ * presentation measures its landing against the same result, so a drawn card
+ * lands where the hand will actually show it instead of at the row's end.
+ */
+export function organizeCards(
+  cards: ObjectId[],
+  objects: ObjLookup,
+  options: OrganizeCardsOptions,
+): OrganizedCards {
+  const filtered = filterCards(cards, objects, options.filter, options.playableIds);
+  const matched = filterCardsByName(filtered, objects, options.query);
+  const ordered = orderCards(matched, objects, options.sort);
+  const groups = groupCards(ordered, objects, options.group);
+  return { filtered, matched, ordered, groups };
+}
+
 export function applyBulk(
   action: "all" | "invert" | "clear",
   ordered: ObjectId[],

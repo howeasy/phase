@@ -9,6 +9,7 @@ import { useGameStore } from "../../../stores/gameStore.ts";
 import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
 import { buildGameState, buildStackEntry } from "../../../test/factories/gameStateFactory.ts";
 import type { StepEffect } from "../../types.ts";
+import { CARD_DRAW_FLIGHT_MS, EVENT_DURATIONS } from "../../types.ts";
 import { createCardVfxPresenter } from "../../presenters/cardVfx.ts";
 import type { ChoreographyContext, ClassicPresenter } from "../../presenters/types.ts";
 import { presentEffect } from "../index.ts";
@@ -79,6 +80,12 @@ function recordingClassic(
     spawnReveal: () => calls.push("reveal"),
     spawnCastArc: (_from, _to, _snapshot, mode) => calls.push(`castArc:${mode}`),
     spawnMillReveal: () => calls.push("millReveal"),
+    spawnHandDraw: (draw) =>
+      calls.push(`handDraw:${draw.objectId}:${draw.showBack}:${draw.delayMs}:${draw.timeScale}`),
+    handSlotRect: (ownerId, slotIndex, drawCount, drawnObjectId) => {
+      calls.push(`handSlot:${ownerId}:${slotIndex}:${drawCount}:${drawnObjectId}`);
+      return { x: 300, y: 700, width: 80, height: 112 };
+    },
     spawnRippleReveal: () => calls.push("rippleReveal"),
     spawnMeldForge: () => calls.push("meldForge"),
     queuePendingDeath: () => calls.push("pendingDeath"),
@@ -130,6 +137,8 @@ function layerFor(mode: LayerMode) {
 
 interface RunOptions {
   cardElement?: (objectId: number) => HTMLElement | null;
+  /** The step's own duration, as the overlay hands it over. */
+  owningStepMs?: number;
 }
 
 function run(effect: StepEffect, mode: "none" | "decline" | "accept", options: RunOptions = {}) {
@@ -141,9 +150,11 @@ function run(effect: StepEffect, mode: "none" | "decline" | "accept", options: R
   const sfx = vi.spyOn(audioManager, "playSfx").mockImplementation((type, volume = 1) => {
     calls.push(`sfx:${type}:${volume}`);
   });
+  const owningStepMs = options.owningStepMs ?? 500;
   const context: ChoreographyContext = {
     stepEffects: [effect],
-    owningStepMs: 500,
+    owningStepMs,
+    remainingStepMs: owningStepMs,
     snapshotSeq: 1,
     pace: 1,
     vfxQuality: "full",
@@ -231,6 +242,12 @@ const tokenCreated = effectFor({
 const cardsRevealed = effectFor({
   type: "CardsRevealed",
   data: { player: 0, card_ids: [10], card_names: ["Opt"] },
+});
+
+const DRAWN = 11;
+const drawn = effectFor({
+  type: "ZoneChanged",
+  data: { object_id: DRAWN, from: "Library", to: "Hand" },
 });
 
 const meldCalls = [
@@ -377,6 +394,15 @@ const cases: Case[] = [
     none: ["rippleReveal"],
     accept: ["rippleReveal"],
   },
+  {
+    name: "ZoneChanged (library to hand draw)",
+    effect: drawn,
+    seed: () =>
+      seed(gameState(boardObject(DRAWN, "Library")), gameState(boardObject(DRAWN, "Hand"))),
+    specKinds: ["flight"],
+    none: ["handSlot:0:0:1:11", "handDraw:11:false:0:1"],
+    accept: [],
+  },
 ];
 
 beforeEach(() => {
@@ -421,6 +447,200 @@ describe("event choreographies under both presenters", () => {
   }
 });
 
+describe("a drawn card's presentation pacing", () => {
+  it("paces the Classic flight and stagger by the effect's category multiplier", () => {
+    seed(gameState(boardObject(DRAWN, "Library")), gameState(boardObject(DRAWN, "Hand")));
+    const first: StepEffect = { ...drawn, pacing: 2 };
+    const second: StepEffect = { ...drawn, pacing: 2 };
+    const calls: string[] = [];
+    const context: ChoreographyContext = {
+      stepEffects: [first, second],
+      owningStepMs: 1140,
+      remainingStepMs: 1140,
+      snapshotSeq: 1,
+      pace: 1,
+      vfxQuality: "full",
+      reduceMotion: false,
+      classic: recordingClassic(calls),
+      cardVfx: createCardVfxPresenter(() => null),
+    };
+
+    presentEffect(first, context);
+    presentEffect(second, context);
+
+    // The flight's own clock is the one the step was paced at.
+    expect(calls.filter((call) => call.startsWith("handDraw"))).toEqual([
+      "handDraw:11:false:0:2",
+      "handDraw:11:false:120:2",
+    ]);
+  });
+
+  it("presents nothing for a zero-paced effect", () => {
+    seed(gameState(boardObject(DRAWN, "Library")), gameState(boardObject(DRAWN, "Hand")));
+    const still: StepEffect = { ...drawn, pacing: 0 };
+    const calls: string[] = [];
+    const context: ChoreographyContext = {
+      stepEffects: [still],
+      owningStepMs: 0,
+      remainingStepMs: 0,
+      snapshotSeq: 1,
+      pace: 1,
+      vfxQuality: "full",
+      reduceMotion: false,
+      classic: recordingClassic(calls),
+      cardVfx: createCardVfxPresenter(() => null),
+    };
+
+    presentEffect(still, context);
+
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("a drawn card's Classic fallback inside the New style's beat", () => {
+  // The New style's draw step is today's ZoneChanged beat; its layer times its
+  // own shorter flight inside it. When the layer hands the draw back to Classic
+  // (a three-seat focused layout shows only one opponent's library pile, so a
+  // non-focused owner's pile is not on screen), the 450 ms Classic flight must
+  // still land before that beat ends.
+  const newStyleDraw: StepEffect = {
+    ...drawn,
+    duration: EVENT_DURATIONS.ZoneChanged,
+    drawStaggerMs: 0,
+  };
+
+  it("fits the Classic flight into the step the New style timed", () => {
+    seed(gameState(boardObject(DRAWN, "Library")), gameState(boardObject(DRAWN, "Hand")));
+
+    const { calls } = run(newStyleDraw, "decline", { owningStepMs: EVENT_DURATIONS.ZoneChanged });
+
+    const drawCall = calls.find((call) => call.startsWith("handDraw"));
+    if (!drawCall) throw new Error("no Classic draw presented");
+    const timeScale = Number(drawCall.split(":")[4]);
+    // The fallback lands when the step ends, not 50 ms later.
+    expect(CARD_DRAW_FLIGHT_MS * timeScale).toBeLessThanOrEqual(EVENT_DURATIONS.ZoneChanged + 1e-9);
+    expect(timeScale).toBeCloseTo(EVENT_DURATIONS.ZoneChanged / CARD_DRAW_FLIGHT_MS, 10);
+  });
+
+  it("fits a fallback the layer hands back late into what is left of the step", () => {
+    seed(gameState(boardObject(DRAWN, "Library")), gameState(boardObject(DRAWN, "Hand")));
+    const calls: string[] = [];
+    const classicCalls: (() => void)[] = [];
+    const layer: CardVfxLayerHandle = {
+      present(_spec, classic) {
+        classicCalls.push(classic);
+      },
+    };
+    const now = vi.spyOn(performance, "now").mockReturnValue(1_000);
+    const context: ChoreographyContext = {
+      stepEffects: [newStyleDraw],
+      owningStepMs: EVENT_DURATIONS.ZoneChanged,
+      remainingStepMs: EVENT_DURATIONS.ZoneChanged,
+      snapshotSeq: 1,
+      pace: 1,
+      vfxQuality: "full",
+      reduceMotion: false,
+      classic: recordingClassic(calls),
+      cardVfx: createCardVfxPresenter(() => layer),
+    };
+    const sfx = vi.spyOn(audioManager, "playSfx").mockImplementation(() => {});
+    try {
+      presentEffect(newStyleDraw, context);
+      // The layer gives up on the face 120 ms in: only 280 ms of the beat is left.
+      now.mockReturnValue(1_120);
+      classicCalls.forEach((classic) => classic());
+    } finally {
+      sfx.mockRestore();
+      now.mockRestore();
+    }
+
+    const drawCall = calls.find((call) => call.startsWith("handDraw"));
+    if (!drawCall) throw new Error("no Classic draw presented");
+    const timeScale = Number(drawCall.split(":")[4]);
+    expect(CARD_DRAW_FLIGHT_MS * timeScale).toBeLessThanOrEqual(280 + 1e-9);
+    expect(timeScale).toBeCloseTo(280 / CARD_DRAW_FLIGHT_MS, 10);
+  });
+});
+
+describe("a drawn card's flight plan is per hand", () => {
+  function presentDraws(ids: number[], owners: number[]): string[] {
+    const effects = ids.map((id) =>
+      effectFor({
+        type: "ZoneChanged",
+        data: { object_id: id, from: "Library", to: "Hand" },
+      }),
+    );
+    seed(
+      gameState(
+        ...ids.map((id, index) =>
+          buildGameObject({
+            id,
+            owner: owners[index],
+            zone: "Library",
+            display_visible_to_viewer: true,
+          }),
+        ),
+      ),
+      gameState(
+        ...ids.map((id, index) =>
+          buildGameObject({
+            id,
+            owner: owners[index],
+            zone: "Hand",
+            display_visible_to_viewer: true,
+          }),
+        ),
+      ),
+    );
+    const calls: string[] = [];
+    const context: ChoreographyContext = {
+      stepEffects: effects,
+      owningStepMs: 690,
+      remainingStepMs: 690,
+      snapshotSeq: 1,
+      pace: 1,
+      vfxQuality: "full",
+      reduceMotion: false,
+      classic: recordingClassic(calls),
+      cardVfx: createCardVfxPresenter(() => null),
+    };
+    for (const effect of effects) presentEffect(effect, context);
+    return calls;
+  }
+
+  it("starts every hand's first flight at the step's start", () => {
+    const calls = presentDraws([21, 22, 23], [0, 1, 2]);
+
+    expect(calls.filter((call) => call.startsWith("handSlot"))).toEqual([
+      "handSlot:0:0:1:21",
+      "handSlot:1:0:1:22",
+      "handSlot:2:0:1:23",
+    ]);
+    expect(calls.filter((call) => call.startsWith("handDraw"))).toEqual([
+      "handDraw:21:false:0:1",
+      "handDraw:22:false:0:1",
+      "handDraw:23:false:0:1",
+    ]);
+  });
+
+  it("gives each hand its own slots instead of a table-wide queue", () => {
+    const calls = presentDraws([21, 22, 23, 24], [0, 0, 0, 1]);
+
+    expect(calls.filter((call) => call.startsWith("handSlot"))).toEqual([
+      "handSlot:0:0:3:21",
+      "handSlot:0:1:3:22",
+      "handSlot:0:2:3:23",
+      "handSlot:1:0:1:24",
+    ]);
+    expect(calls.filter((call) => call.startsWith("handDraw"))).toEqual([
+      "handDraw:21:false:0:1",
+      "handDraw:22:false:120:1",
+      "handDraw:23:false:240:1",
+      "handDraw:24:false:0:1",
+    ]);
+  });
+});
+
 function boardObjectElement(): HTMLElement {
   const element = document.createElement("div");
   element.getBoundingClientRect = rect;
@@ -446,6 +666,7 @@ describe("a combat pair's returning hit", () => {
     const context: ChoreographyContext = {
       stepEffects: [out, back],
       owningStepMs: 900,
+      remainingStepMs: 900,
       snapshotSeq: 1,
       pace: 0.5,
       vfxQuality: "full",

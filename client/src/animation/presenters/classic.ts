@@ -8,17 +8,36 @@
 import { audioManager } from "../../audio/AudioManager.ts";
 import { applyScreenShake } from "../../components/animation/ScreenShake.tsx";
 import type { ParticleCanvasHandle } from "../../components/animation/ParticleCanvas.tsx";
+import {
+  OPPONENT_HAND_VERTICAL_SCALE,
+  handCardMarginLeft,
+  handFanGeometry,
+  handFanVerticalMetrics,
+  opponentHandFanSizingStyle,
+  playerHandFanSizingStyle,
+} from "../../components/hand/handFanPresentation.ts";
+import { isCompactHeightViewport } from "../../hooks/useIsCompactHeight.ts";
+import { selectCastableZoneObjects } from "../../hooks/useCastableZoneObjects.ts";
 import { currentSnapshot } from "../../hooks/useGameDispatch.ts";
+import { getPerspectivePlayerId } from "../../hooks/usePlayerId.ts";
+import { organizeCards } from "../../components/modal/cardChoice/gridSelection.ts";
+import { useAnimationStore } from "../../stores/animationStore.ts";
+import { useGameStore } from "../../stores/gameStore.ts";
+import { usePreferencesStore } from "../../stores/preferencesStore.ts";
+import { useUiStore } from "../../stores/uiStore.ts";
 import type { VfxQuality } from "../types.ts";
 import type {
   ActiveCastArc,
   ActiveFloat,
+  ActiveHandDraw,
   ActiveMeldForge,
   ActiveMillReveal,
   ActiveReveal,
   ActiveRippleReveal,
+  CardRect,
   ClassicPresenter,
   DeathClone,
+  HandDrawRequest,
   MeldForgeRequest,
   PendingDeath,
   PendingDeathRequest,
@@ -32,6 +51,7 @@ let shatterIdCounter = 0;
 let deathCloneIdCounter = 0;
 let castArcIdCounter = 0;
 let millRevealIdCounter = 0;
+let handDrawIdCounter = 0;
 let rippleRevealIdCounter = 0;
 let meldForgeIdCounter = 0;
 
@@ -55,6 +75,340 @@ function findCardElement(objectId: number): HTMLElement | null {
   );
 }
 
+/** The hand the pending commit will display for `ownerId`, in the player's
+ *  organized order: the engine's committed hand run through the same
+ *  `organizeCards` pipeline PlayerHand renders, with the hand's persisted sort
+ *  and ephemeral hide-filter. `null` before the post-event state exists, or for
+ *  an owner with no committed hand. */
+function committedDisplayedHand(ownerId: number): number[] | null {
+  const state = useAnimationStore.getState().animationNewState;
+  const hand = state?.players[ownerId]?.hand;
+  if (!state || !hand) return null;
+  // PlayerHand leaves the card a pending cast is holding on the stack out of
+  // the hand it displays; the committed fan is sized the same way.
+  const waitingFor = useGameStore.getState().waitingFor;
+  const pendingObjectId = waitingFor?.type === "TargetSelection"
+    ? waitingFor.data.pending_cast.object_id
+    : null;
+  // The playable filter reads the engine's legal actions for the state this
+  // commit displays — the incoming snapshot's, captured with that same state.
+  // The store's own map still describes the state BEFORE the draw, where a
+  // drawn card does not yet exist; using it would filter the card out of the
+  // committed fan. Legality is never inferred from the objects.
+  const playableIds = new Set(
+    Object.keys(useAnimationStore.getState().animationLegalActionsByObject ?? {}).map(Number),
+  );
+  return organizeCards(
+    hand.filter((id) => state.objects[id] != null && id !== pendingObjectId),
+    state.objects,
+    {
+      sort: usePreferencesStore.getState().handSort,
+      filter: useUiStore.getState().handFilter,
+      query: "",
+      group: "none",
+      playableIds,
+    },
+  ).ordered;
+}
+
+/** The card-size contract variables the hand's sizing expressions resolve
+ *  through; a hand scope may redefine them (split opponent seats do). */
+const CARD_SIZE_VARIABLES = ["--card-w", "--card-h", "--hand-card-scale"] as const;
+
+/** Castable wing cards currently rendered in one player's fan. */
+function countFanSection(fan: HTMLElement, zone: "Exile" | "Graveyard"): number {
+  return fan.querySelectorAll<HTMLElement>(`[data-zone-fan-card="${zone}"]`).length;
+}
+
+interface CommittedFanCounts {
+  exile: number;
+  graveyard: number;
+  companion: number;
+}
+
+/**
+ * The castable exile/graveyard wings and the companion the pending commit will
+ * show. Wings come from the incoming snapshot's state and legal result through
+ * the same pure selection `PlayerHand` renders with — the engine's legal
+ * actions, never today's DOM and never a client-inferred rule. `null` before
+ * that snapshot exists, when the measurement must keep today's counts.
+ */
+function committedFanCounts(ownerId: number): CommittedFanCounts | null {
+  const { animationNewState, animationLegalActionsByObject } = useAnimationStore.getState();
+  const player = animationNewState?.players[ownerId];
+  if (!animationNewState || !player) return null;
+  return {
+    exile: selectCastableZoneObjects(
+      animationNewState,
+      animationLegalActionsByObject,
+      "exile",
+      ownerId,
+    ).length,
+    graveyard: selectCastableZoneObjects(
+      animationNewState,
+      animationLegalActionsByObject,
+      "graveyard",
+      ownerId,
+    ).length,
+    companion: player.companion && !player.companion.used ? 1 : 0,
+  };
+}
+
+/**
+ * The viewport rect the card drawn at `slotIndex` of `drawCount` will occupy
+ * once the step commits.
+ *
+ * The measurement never touches the live hand. It builds an inert clone of the
+ * fan's row — the same flex element, placed at the hand container's own centre
+ * and resting edge, holding one card-sized slot per committed card — hides it,
+ * and measures the slot there. The clone is removed in the same synchronous
+ * pass. No live node is detached, restyled or reordered, so a pressed card
+ * keeps pointer capture throughout.
+ *
+ * A clone of today's children alone cannot show the committed row: the hand's
+ * membership changes (the organizer's sort and hide-filter, departing cards),
+ * the castable exile/graveyard wings change (engine legality at commit), and the
+ * overlap, tilt, arc and responsive width all change with the final count. The
+ * row is therefore built at the committed counts — the displayed hand from
+ * `committedDisplayedHand`, the wings from the incoming snapshot through the
+ * same pure selection `PlayerHand` renders with (`selectCastableZoneObjects`) —
+ * and each slot takes its width from the same `--hand-card-*` variables and its
+ * margin/arc from the same `handCardMarginLeft` / `handFanGeometry` helpers the
+ * cards render with. Only the row element, its classes and its animated lift are
+ * copied from the live fan; where it sits comes from the hand container.
+ *
+ * The player's own hand is displayed through its organizer's sort and
+ * hide-filter (`organizeCards`), so with `drawnObjectId` the card's committed
+ * slot is its position in that displayed order, and a draw the filter removes
+ * does not grow the fan. Without it (or before the post-event state exists),
+ * the step's draws are placed after today's cards in draw order, which is the
+ * committed order when nothing is organized.
+ *
+ * `null` when the hand is not laid out (no fan on this viewport), when a
+ * committed hand shows no hand cards at all, or when a measurement fails:
+ * callers fall back to the owner's HUD.
+ */
+export function measureHandSlot(
+  ownerId: number,
+  slotIndex: number,
+  drawCount: number,
+  drawnObjectId?: number,
+): CardRect | null {
+  let clone: HTMLElement | null = null;
+  try {
+    const local = ownerId === getPerspectivePlayerId();
+    const container = local
+      ? document.querySelector<HTMLElement>("[data-player-hand]")
+      : document.querySelector<HTMLElement>(`[data-opponent-hand="${ownerId}"]`);
+    if (!container || container.offsetWidth === 0) return null;
+    // The fan is the row the cards are laid out in (`[data-hand-fan]` on the
+    // player's hand; an opponent's hand container is its own fan).
+    const fan = local
+      ? container.querySelector<HTMLElement>("[data-hand-fan]")
+      : container;
+    if (!fan) return null;
+
+    const handCards = fan.querySelectorAll<HTMLElement>(
+      local ? "[data-hand-card]" : "[data-opponent-hand-card]",
+    ).length;
+    // The hand the commit will display, from the organizer's own pipeline. Only
+    // the player's own hand is organized; an opponent's hand is engine order,
+    // which is already what its fan renders.
+    const displayed = local && drawnObjectId !== undefined
+      ? committedDisplayedHand(ownerId)
+      : null;
+    if (displayed && displayed.length === 0) return null;
+    // The committed hand decides the fan's real count: a draw the hide-filter
+    // removes adds no card and must not widen the row. Without it, this step's
+    // draws go after today's cards in draw order.
+    const draws = displayed ? 0 : Math.max(drawCount, slotIndex + 1);
+    const finalHandCount = displayed ? displayed.length : handCards + draws;
+    if (finalHandCount === 0) return null;
+
+    // The wings and companion are decided at commit, not by today's DOM: a card
+    // milled into the graveyard may become castable, and one cast out of it may
+    // stop being. Read them from the incoming snapshot's state and legal result
+    // — the same inputs PlayerHand will render from — through the hook's own
+    // selection. Before that snapshot exists, today's row is the only authority.
+    const committed = local ? committedFanCounts(ownerId) : null;
+    const exileToday = local ? countFanSection(fan, "Exile") : 0;
+    const graveyardToday = local ? countFanSection(fan, "Graveyard") : 0;
+    const chromeToday = local
+      ? fan.children.length - handCards - exileToday - graveyardToday
+      : 0;
+    const exileCount = committed?.exile ?? exileToday;
+    const graveyardCount = committed?.graveyard ?? graveyardToday;
+    const companionCount = committed?.companion ?? chromeToday;
+    const finalTotal = local
+      ? exileCount + finalHandCount + graveyardCount + companionCount
+      : finalHandCount;
+
+    const metrics = handFanVerticalMetrics(
+      isCompactHeightViewport(),
+      local ? 1 : OPPONENT_HAND_VERTICAL_SCALE,
+    );
+    const fanGeometry = handFanGeometry(
+      finalTotal,
+      local ? "--hand-card-w" : "--opponent-hand-card-w",
+      metrics.arcScale,
+    );
+    const sizing = local
+      ? playerHandFanSizingStyle(finalTotal)
+      : opponentHandFanSizingStyle();
+
+    // The inert row: the fan's own element and classes, with its animated lift
+    // copied so the slots land where the committed cards will paint. The hand
+    // row is top-anchored in a constant-height player row and centred by its
+    // parent, so the container's top and centre — not today's row width — are
+    // what the commit keeps; the row takes its committed content width and is
+    // centred there. An opponent's container is its own fan, so its padding is
+    // inside the clone; the player's fan is a child, so the container's top
+    // inset is added. `opacity: 0` and `pointer-events: none` keep the clone out
+    // of sight and out of every gesture; its attribute hooks are stripped so no
+    // selector for the live hand can resolve it.
+    const containerBox = container.getBoundingClientRect();
+    const containerStyle = container.ownerDocument.defaultView?.getComputedStyle(container);
+    const containerTopInset = (parseFloat(containerStyle?.borderTopWidth ?? "") || 0)
+      + (parseFloat(containerStyle?.paddingTop ?? "") || 0);
+    const row = fan.cloneNode(false) as HTMLElement;
+    clone = row;
+    row.removeAttribute("data-hand-fan");
+    row.removeAttribute("data-opponent-hand");
+    row.removeAttribute("id");
+    row.setAttribute("data-hand-measure-clone", "");
+    row.setAttribute("aria-hidden", "true");
+    row.style.position = "fixed";
+    row.style.top = `${containerBox.top + (local ? containerTopInset : 0)}px`;
+    // Content-box keeps `max-content` the content width: the opponent container
+    // carries horizontal padding, and its committed cards are centred in that
+    // content width.
+    row.style.boxSizing = "content-box";
+    row.style.width = "max-content";
+    row.style.margin = "0";
+    row.style.pointerEvents = "none";
+    row.style.opacity = "0";
+    row.style.zIndex = "-1";
+    for (const [property, value] of Object.entries(sizing)) {
+      row.style.setProperty(property, String(value));
+    }
+    // The sizing expressions resolve through `--card-w` / `--card-h` /
+    // `--hand-card-scale`, and the hand's own scope may redefine them (a split
+    // opponent seat sets its own card width). The clone lives outside that
+    // scope, so carry the container's computed values across.
+    if (containerStyle) {
+      for (const property of CARD_SIZE_VARIABLES) {
+        const value = containerStyle.getPropertyValue(property);
+        if (value) row.style.setProperty(property, value);
+      }
+    }
+
+    const cardWidth = `var(${local ? "--hand-card-w" : "--opponent-hand-card-w"})`;
+    const cardHeight = `var(${local ? "--hand-card-h" : "--opponent-hand-card-h"})`;
+    /** One committed slot: card-sized and hidden, with the margin and resting
+     *  transform the real card at `position` takes. These are the only nodes
+     *  the measurement reads. */
+    const slot = (position: number, sectionIndex: number): HTMLElement => {
+      const card = document.createElement("div");
+      card.setAttribute("data-hand-measure-card", "");
+      card.style.width = cardWidth;
+      card.style.height = cardHeight;
+      card.style.marginLeft = String(handCardMarginLeft(sectionIndex, fanGeometry));
+      card.style.visibility = "hidden";
+      // Hand cards rest below their layout box; keeping the committed fan's
+      // arc and tilt on the slot lands the flight where the card paints.
+      const lift = metrics.restingY + fanGeometry.arc(position);
+      card.style.transform = local
+        ? `translateY(${lift}px) rotate(${fanGeometry.rotation(position)}deg)`
+        : `translateY(${-lift}px) rotate(${-fanGeometry.rotation(position)}deg)`;
+      return card;
+    };
+
+    // The drawn card's committed slot. A card the hide-filter removes has no
+    // slot in the committed fan, so it aims at the last one the fan shows.
+    let targetIndex: number;
+    if (displayed) {
+      const found = drawnObjectId === undefined ? -1 : displayed.indexOf(drawnObjectId);
+      targetIndex = found >= 0 ? found : displayed.length - 1;
+    } else {
+      if (draws <= 0) return null;
+      targetIndex = handCards + Math.min(slotIndex, draws - 1);
+    }
+
+    let target: HTMLElement | null = null;
+    // PlayerHand renders exile wing, hand, graveyard wing, companion in that
+    // order; each section restarts the margin sequence with its own first card.
+    // The arc/tilt position runs across the whole row. An opponent's fan is
+    // engine order followed by its hand-size badge.
+    if (local) {
+      for (let index = 0; index < exileCount; index++) {
+        row.append(slot(index, index));
+      }
+      for (let index = 0; index < finalHandCount; index++) {
+        const card = slot(exileCount + index, index);
+        row.append(card);
+        if (index === targetIndex) target = card;
+      }
+      for (let index = 0; index < graveyardCount; index++) {
+        row.append(slot(exileCount + finalHandCount + index, index));
+      }
+      for (let index = 0; index < companionCount; index++) {
+        row.append(slot(exileCount + finalHandCount + graveyardCount + index, 0));
+      }
+    } else {
+      for (let index = 0; index < finalHandCount; index++) {
+        const card = slot(index, index);
+        row.append(card);
+        if (index === targetIndex) target = card;
+      }
+      // OpponentHand.tsx adds a hand-size badge once the hand holds MORE THAN
+      // FIVE cards. It is a flex item in this row, so a draw crossing that
+      // threshold widens the centered fan.
+      if (finalHandCount > 5) {
+        const badge = document.createElement("span");
+        badge.className =
+          "ml-2 rounded bg-gray-700 px-1.5 py-0.5 text-xs font-medium text-gray-300";
+        badge.textContent = String(finalHandCount);
+        row.append(badge);
+      }
+    }
+    if (!target) return null;
+
+    document.body.append(row);
+    // Now that the committed row has its width, centre it on the container.
+    row.style.left = `${
+      containerBox.left + containerBox.width / 2 - row.getBoundingClientRect().width / 2
+    }px`;
+    // The player's container bottom-aligns its fan and has a minimum height
+    // (`items-end`, `min-h-*`): cards shorter than that minimum sit below the
+    // top inset by the difference.
+    if (local && containerStyle) {
+      const containerBottomInset = (parseFloat(containerStyle.borderBottomWidth) || 0)
+        + (parseFloat(containerStyle.paddingBottom) || 0);
+      const slack = Math.max(
+        0,
+        (parseFloat(containerStyle.minHeight) || 0)
+          - row.offsetHeight - containerTopInset - containerBottomInset,
+      );
+      row.style.top = `${containerBox.top + containerTopInset + slack}px`;
+    }
+    const rect = target.getBoundingClientRect();
+    const width = target.offsetWidth;
+    const height = target.offsetHeight;
+    if (width <= 0 || height <= 0) return null;
+    return {
+      x: rect.x + rect.width / 2 - width / 2,
+      y: rect.y + rect.height / 2 - height / 2,
+      width,
+      height,
+    };
+  } catch {
+    // A measurement must never cost the draw: the caller falls back to the HUD.
+    return null;
+  } finally {
+    clone?.remove();
+  }
+}
+
 /** A stable structural reference; the host owns the actual ref. */
 export interface ElementRef<T> {
   readonly current: T | null;
@@ -71,6 +425,7 @@ export interface ClassicPresenterDeps {
   setReveals: (update: (previous: ActiveReveal[]) => ActiveReveal[]) => void;
   setCastArcs: (update: (previous: ActiveCastArc[]) => ActiveCastArc[]) => void;
   setMillReveals: (update: (previous: ActiveMillReveal[]) => ActiveMillReveal[]) => void;
+  setHandDraws: (update: (previous: ActiveHandDraw[]) => ActiveHandDraw[]) => void;
   setRippleReveals: (update: (previous: ActiveRippleReveal[]) => ActiveRippleReveal[]) => void;
   setMeldForges: (update: (previous: ActiveMeldForge[]) => ActiveMeldForge[]) => void;
   setVignette: (vignette: { damageAmount: number } | null) => void;
@@ -155,6 +510,21 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
         ...prev,
         { id, cards, startIndex, from, to, timeScale },
       ]);
+    },
+
+    spawnHandDraw: (draw: HandDrawRequest) => {
+      const id = ++handDrawIdCounter;
+      // The hand card mounts only when the step commits; keep it hidden until
+      // this flight has landed so it does not play its own entrance over it.
+      useAnimationStore.getState().veilFlight(draw.objectId);
+      deps.setHandDraws((prev) => [...prev, { id, ...draw }]);
+    },
+
+    handSlotRect: (ownerId, slotIndex, drawCount, drawnObjectId) => {
+      const measured = measureHandSlot(ownerId, slotIndex, drawCount, drawnObjectId);
+      if (measured) return measured;
+      const hud = playerHudPosition(ownerId);
+      return { x: hud.x - 40, y: hud.y - 56, width: 80, height: 112 };
     },
 
     spawnRippleReveal: (cards, from, timeScale) => {

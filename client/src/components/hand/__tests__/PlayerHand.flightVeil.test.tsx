@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GameAction } from "../../../adapter/types.ts";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
+import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { gameObjectFactory } from "../../../test/factories/gameObjectFactory.ts";
 import { gameStateFactory } from "../../../test/factories/gameStateFactory.ts";
 import { handFanVerticalMetrics } from "../handFanPresentation.ts";
@@ -62,12 +63,20 @@ const surfaces = [
 
 beforeEach(() => {
   useAnimationStore.getState().clearQueue();
+  usePreferencesStore.setState({
+    animationSpeedMultiplier: 1,
+    pacingMultipliers: { effects: 1, combat: 1, banners: 1 },
+  });
   setGraveyardWingState();
 });
 
 afterEach(() => {
   cleanup();
   useAnimationStore.getState().clearQueue();
+  usePreferencesStore.setState({
+    animationSpeedMultiplier: 1,
+    pacingMultipliers: { effects: 1, combat: 1, banners: 1 },
+  });
   useGameStore.setState({ gameState: null, spellCosts: {}, legalActionsByObject: {} });
 });
 
@@ -145,5 +154,40 @@ describe("PlayerHand flight veil: per-object keying", () => {
     );
     expect(fanCard!.style.visibility).toBe("hidden");
     expect(handCard!.style.visibility).toBe("");
+  });
+});
+
+describe("PlayerHand at speed 0", () => {
+  it("mounts a newly drawn hand card at rest instead of playing its entrance", () => {
+    // Speed 0 queues no steps at all, so no flight will ever veil this card.
+    usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
+
+    const { container } = render(<PlayerHand />);
+
+    const node = container.querySelector<HTMLElement>(
+      `[data-hand-card][data-object-id="${HAND_CARD}"]`,
+    );
+    const restingY = handFanVerticalMetrics(false).restingY;
+    expect(node!.style.opacity).toBe("1");
+    expect(node!.style.transform).not.toBe(`translateY(${restingY + 10}px)`);
+  });
+});
+
+describe("PlayerHand at zero effects pacing", () => {
+  it("mounts a newly drawn hand card at rest when no flight is presented", () => {
+    // A zero effects pacing drops the draw before its choreography takes a
+    // veil, so nothing would ever unveil a mounting card.
+    usePreferencesStore.setState({
+      pacingMultipliers: { effects: 0, combat: 1, banners: 1 },
+    });
+
+    const { container } = render(<PlayerHand />);
+
+    const node = container.querySelector<HTMLElement>(
+      `[data-hand-card][data-object-id="${HAND_CARD}"]`,
+    );
+    const restingY = handFanVerticalMetrics(false).restingY;
+    expect(node!.style.opacity).toBe("1");
+    expect(node!.style.transform).not.toBe(`translateY(${restingY + 10}px)`);
   });
 });

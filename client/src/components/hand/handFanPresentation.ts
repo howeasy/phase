@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 
 import { fanGeometry, spreadFactor } from "../card/fanGeometry.ts";
+import type { FanGeometry } from "../card/fanGeometry.ts";
 
 const HAND_FAN_WIDTH_BUDGET_VW = 92;
 
@@ -60,4 +61,22 @@ export function playerHandFanSizingStyle(totalCards: number): CSSProperties {
     "--hand-card-w": `min(calc(var(--card-w) * var(--hand-card-scale)), ${widthCapVw}vw)`,
     "--hand-card-h": `calc(var(--hand-card-w) * ${HAND_CARD_HEIGHT_SCALE})`,
   } as CSSProperties;
+}
+
+/** The mirrored opponent surface's card size, in the same custom properties
+ *  its fan measures with. Sized by the base card, not the hand's responsive
+ *  budget. */
+export function opponentHandFanSizingStyle(): CSSProperties {
+  return {
+    "--opponent-hand-card-w": `calc(var(--card-w) * ${OPPONENT_CARD_SCALE})`,
+    "--opponent-hand-card-h": `calc(var(--card-h) * ${OPPONENT_CARD_SCALE})`,
+  } as CSSProperties;
+}
+
+/** The inline `margin-left` for the hand's card at `handIndex`: the first card
+ *  of the hand section keeps a seam, every later card tucks under its
+ *  predecessor by the fan's overlap. One rule for the rendered cards and for
+ *  the probes that measure a draw's committed slot. */
+export function handCardMarginLeft(handIndex: number, fan: FanGeometry): string | number {
+  return handIndex === 0 ? 0 : fan.overlap;
 }
