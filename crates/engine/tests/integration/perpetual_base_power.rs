@@ -15,7 +15,7 @@
 //! exercised through a real declare-attackers step (CR 508.1a).
 //!
 //! Every fixture uses a real printed card's verbatim Oracle text (MTGJSON
-//! `AtomicCards.json`, `meta.version` `5.3.0+20261102`); textless creatures are
+//! `AtomicCards.json`, `meta.version` `5.3.0+20261127`); textless creatures are
 //! printed vanilla creatures with their printed P/T.
 
 use engine::game::layers::evaluate_layers;
@@ -82,7 +82,8 @@ fn loyalty_ability_index(runner: &GameRunner, source: ObjectId, amount: i32) -> 
 }
 
 /// Whether a per-object self-static grants "can attack as though it didn't have
-/// defender" (CR 702.3b).
+/// defender" (CR 609.4 applies the permission to the defender restriction in
+/// CR 702.3b).
 fn has_attack_despite_defender_static(runner: &GameRunner, id: ObjectId) -> bool {
     runner.state().objects[&id]
         .static_definitions
@@ -176,8 +177,16 @@ fn baffling_defenses_sets_base_power_to_zero() {
         .add_spell_to_hand_from_oracle(P0, "Baffling Defenses", true, BAFFLING_DEFENSES)
         .with_mana_cost(parse_mtgjson_mana_cost("{1}{W}"))
         .id();
-    let bear = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
-    let control = scenario.add_creature(P0, "Runeclaw Bear", 2, 2).id();
+    let bear = scenario
+        .add_creature(P0, "Grizzly Bears", 2, 2)
+        .with_mana_cost(parse_mtgjson_mana_cost("{1}{G}"))
+        .with_subtypes(vec!["Bear"])
+        .id();
+    let control = scenario
+        .add_creature(P0, "Runeclaw Bear", 2, 2)
+        .with_mana_cost(parse_mtgjson_mana_cost("{1}{G}"))
+        .with_subtypes(vec!["Bear"])
+        .id();
     scenario.with_mana_pool(P0, mana(ManaType::White, 2));
 
     let mut runner = scenario.build();
@@ -233,17 +242,20 @@ fn teyo_plus_one_sets_target_base_power_to_its_toughness_and_grants_defender_att
 
     let teyo = scenario
         .add_planeswalker_from_oracle(P0, "Teyo, Aegis Adept", "Teyo", 4, TEYO_AGIS_ADEPT)
+        .with_mana_cost(parse_mtgjson_mana_cost("{2}{W}{W}"))
         .as_legendary()
         .id();
     let wall = scenario
         .add_creature_from_oracle(P0, "Wall of Stone", 0, 8, WALL_OF_STONE)
         .defender()
         .with_subtypes(vec!["Wall"])
+        .with_mana_cost(parse_mtgjson_mana_cost("{1}{R}{R}"))
         .id();
     let control = scenario
         .add_creature_from_oracle(P0, "Wall of Stone", 0, 8, WALL_OF_STONE)
         .defender()
         .with_subtypes(vec!["Wall"])
+        .with_mana_cost(parse_mtgjson_mana_cost("{1}{R}{R}"))
         .id();
 
     let mut runner = scenario.build();
@@ -334,12 +346,14 @@ fn teyo_set_base_power_is_frozen_when_toughness_changes_later() {
 
     let teyo = scenario
         .add_planeswalker_from_oracle(P0, "Teyo, Aegis Adept", "Teyo", 4, TEYO_AGIS_ADEPT)
+        .with_mana_cost(parse_mtgjson_mana_cost("{2}{W}{W}"))
         .as_legendary()
         .id();
     let wall = scenario
         .add_creature_from_oracle(P0, "Wall of Stone", 0, 8, WALL_OF_STONE)
         .defender()
         .with_subtypes(vec!["Wall"])
+        .with_mana_cost(parse_mtgjson_mana_cost("{1}{R}{R}"))
         .id();
     let giant_growth = scenario
         .add_spell_to_hand_from_oracle(P0, "Giant Growth", true, GIANT_GROWTH)
@@ -402,17 +416,20 @@ fn teyo_plus_one_with_no_target_edits_nothing() {
 
     let teyo = scenario
         .add_planeswalker_from_oracle(P0, "Teyo, Aegis Adept", "Teyo", 4, TEYO_AGIS_ADEPT)
+        .with_mana_cost(parse_mtgjson_mana_cost("{2}{W}{W}"))
         .as_legendary()
         .id();
     let wall = scenario
         .add_creature_from_oracle(P0, "Wall of Stone", 0, 8, WALL_OF_STONE)
         .defender()
         .with_subtypes(vec!["Wall"])
+        .with_mana_cost(parse_mtgjson_mana_cost("{1}{R}{R}"))
         .id();
     let control = scenario
         .add_creature_from_oracle(P0, "Wall of Stone", 0, 8, WALL_OF_STONE)
         .defender()
         .with_subtypes(vec!["Wall"])
+        .with_mana_cost(parse_mtgjson_mana_cost("{1}{R}{R}"))
         .id();
 
     let mut runner = scenario.build();
@@ -474,6 +491,7 @@ fn teyo_whole_card_loyalty_abilities_parse_without_gap() {
     scenario.at_phase(Phase::PreCombatMain);
     let teyo = scenario
         .add_planeswalker_from_oracle(P0, "Teyo, Aegis Adept", "Teyo", 4, TEYO_AGIS_ADEPT)
+        .with_mana_cost(parse_mtgjson_mana_cost("{2}{W}{W}"))
         .as_legendary()
         .id();
     let runner = scenario.build();
@@ -516,9 +534,12 @@ fn forgefire_automaton_rider_binds_the_returned_card() {
         .add_creature_from_oracle(P0, "Forgefire Automaton", 8, 5, FORGEFIRE_AUTOMATON)
         .as_artifact_creature()
         .with_subtypes(vec!["Construct"])
+        .with_mana_cost(parse_mtgjson_mana_cost("{7}"))
         .id();
     let bear = scenario
         .add_creature_to_graveyard(P0, "Runeclaw Bear", 2, 2)
+        .with_mana_cost(parse_mtgjson_mana_cost("{1}{G}"))
+        .with_subtypes(vec!["Bear"])
         .id();
 
     let mut runner = scenario.build();
@@ -623,8 +644,14 @@ fn argivian_welcome_chosen_card_rider_ignores_declined_destroy_slot() {
         .id();
     let chosen = scenario
         .add_creature_to_hand(P0, "Runeclaw Bear", 2, 2)
+        .with_mana_cost(parse_mtgjson_mana_cost("{1}{G}"))
+        .with_subtypes(vec!["Bear"])
         .id();
-    let boars = scenario.add_creature(P1, "Durkwood Boars", 4, 4).id();
+    let boars = scenario
+        .add_creature(P1, "Durkwood Boars", 4, 4)
+        .with_mana_cost(parse_mtgjson_mana_cost("{4}{G}"))
+        .with_subtypes(vec!["Boar"])
+        .id();
     // {W} + {U}
     scenario.with_mana_pool(P0, mana(ManaType::White, 1));
     scenario.with_mana_pool(P0, mana(ManaType::Blue, 1));
