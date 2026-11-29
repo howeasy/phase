@@ -4777,7 +4777,19 @@ fn war_doctor_redirected_damage_choice_precedes_remainders_counter_choice() {
 ///   must ride the newest split (the last-dealt portion, CR 120.4c), not gain beside it.
 ///
 /// Ajani's Pridemate sees exactly one gain either way.
-fn war_doctor_second_redirect_hands_deferred_lifelink(torbran_first: bool) {
+///
+/// `salves` resolved Healing Salves (mode 1, "prevent the next 3") shield the middle Ox before
+/// combat. With two, the Harm's Way answer leaves a second order prompt (CR 616.1f), and the
+/// Salve answered there prevents the surviving 2 outright: the split the Harm's Way answer
+/// parked is the event's last-dealt portion, so it must take the carried share (F5). With one,
+/// that same answer absorbs the only remaining shield, which isolates the extra prompt as the
+/// trigger. `restore_at_answer` saves and restores the state at that Salve prompt, so the fix
+/// must survive serialization.
+fn war_doctor_second_redirect_hands_deferred_lifelink(
+    torbran_first: bool,
+    salves: u8,
+    restore_at_answer: bool,
+) {
     use engine::game::combat::AttackTarget;
 
     let db = shared_card_db().expect("integration card fixture must load");
@@ -4794,6 +4806,9 @@ fn war_doctor_second_redirect_hands_deferred_lifelink(torbran_first: bool) {
     let pridemate = scenario.add_real_card(P0, "Ajani's Pridemate", Zone::Battlefield, db);
     let harms_p0 = scenario.add_real_card(P0, "Harm's Way", Zone::Hand, db);
     let harms_p1 = scenario.add_real_card(P1, "Harm's Way", Zone::Hand, db);
+    let resolved_salves: Vec<ObjectId> = (0..salves)
+        .map(|_| scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db))
+        .collect();
     let mut runner = scenario.build();
     rehydrate_game_from_card_db(runner.state_mut(), db);
 
@@ -4816,6 +4831,24 @@ fn war_doctor_second_redirect_hands_deferred_lifelink(torbran_first: bool) {
         runner.state().objects[&doctor].has_keyword(&Keyword::Lifelink),
         "Shadowspear grants The War Doctor lifelink"
     );
+
+    // CR 615: resolved "prevent the next 3" shields, cast in mode 1 (prevention; mode 0 would
+    // gain life instead), on the middle Ox.
+    for salve in resolved_salves {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { player, .. } if player == P0
+        ) {
+            runner.act(GameAction::PassPriority).unwrap();
+        }
+        add_mana_for(&mut runner, P1, &[ManaType::White]);
+        runner
+            .cast(salve)
+            .target_object(middle)
+            .modes(&[1])
+            .resolve();
+        rest(&runner);
+    }
 
     runner.advance_to_phase(Phase::BeginCombat);
     runner
@@ -4884,7 +4917,11 @@ fn war_doctor_second_redirect_hands_deferred_lifelink(torbran_first: bool) {
         player, P1,
         "the middle hit's controller orders its replacements"
     );
-    assert_eq!(candidates.len(), 2, "Torbran + Harm's Way: {candidates:?}");
+    assert_eq!(
+        candidates.len(),
+        2 + salves as usize,
+        "Torbran + Harm's Way + {salves} Salve(s): {candidates:?}"
+    );
     let torbran_index = candidates
         .iter()
         .position(|entry| entry.source_id == torbran)
@@ -4895,6 +4932,7 @@ fn war_doctor_second_redirect_hands_deferred_lifelink(torbran_first: bool) {
     let chosen = if torbran_first {
         torbran_index
     } else {
+        assert_eq!(salves, 0, "the Salve scenarios order Torbran first");
         1 - torbran_index
     };
     events.extend(
@@ -4903,16 +4941,103 @@ fn war_doctor_second_redirect_hands_deferred_lifelink(torbran_first: bool) {
             .unwrap()
             .events,
     );
+    if salves > 0 {
+        // CR 616.1f: the engine applies the chosen replacement and re-asks for what is still
+        // applicable. P1's Harm's Way is the only redirect candidate; a resolved Salve's
+        // candidate names its host (CR 615 + CR 611.2a) and carries the "Prevent damage" label.
+        let WaitingFor::ReplacementChoice {
+            player, candidates, ..
+        } = runner.state().waiting_for.clone()
+        else {
+            panic!(
+                "the shields must defer the Harm's Way order, got {:?}",
+                runner.state().waiting_for
+            );
+        };
+        assert_eq!(player, P1);
+        assert_eq!(
+            candidates.len(),
+            1 + salves as usize,
+            "Harm's Way + {salves} Salve(s): {candidates:?}"
+        );
+        let harms_index = candidates
+            .iter()
+            .position(|entry| entry.description != "Prevent damage")
+            .expect("Harm's Way is the only redirect candidate");
+        events.extend(
+            runner
+                .act(GameAction::ChooseReplacement { index: harms_index })
+                .unwrap()
+                .events,
+        );
+        if salves > 1 {
+            // CR 616.1f: two distinct shields still applicable to the surviving 2 ask their own
+            // order on the Harm's Way answer.
+            let WaitingFor::ReplacementChoice {
+                player, candidates, ..
+            } = runner.state().waiting_for.clone()
+            else {
+                panic!(
+                    "the two Salves must ask their order, got {:?}",
+                    runner.state().waiting_for
+                );
+            };
+            assert_eq!(player, P1);
+            assert_eq!(
+                candidates.len(),
+                salves as usize,
+                "the resolved Salves must compete: {candidates:?}"
+            );
+            assert!(
+                candidates
+                    .iter()
+                    .all(|entry| entry.description == "Prevent damage"),
+                "each Salve candidate is its host's prevention shield: {candidates:?}"
+            );
+            if restore_at_answer {
+                runner = restore(save(runner.state()));
+                events = Vec::new();
+                let WaitingFor::ReplacementChoice { candidates, .. } =
+                    runner.state().waiting_for.clone()
+                else {
+                    panic!(
+                        "the restored runner must still ask the Salve order, got {:?}",
+                        runner.state().waiting_for
+                    );
+                };
+                assert_eq!(
+                    candidates.len(),
+                    salves as usize,
+                    "two resolved Salves after restore: {candidates:?}"
+                );
+            }
+            events.extend(
+                runner
+                    .act(GameAction::ChooseReplacement { index: 0 })
+                    .unwrap()
+                    .events,
+            );
+        }
+    }
     runner.advance_until_stack_empty();
     rest(&runner);
 
     // 1 to P0's announced Ox, 2 to the second Ox P0 controls (Torbran does not grow damage dealt
-    // to P0's own permanent), and the middle hit's survivor only in the Torbran-first order.
+    // to P0's own permanent), and the middle hit's survivor only without a Salve.
     assert_eq!(runner.state().objects[&announced].damage_marked, 1);
     assert_eq!(runner.state().objects[&final_ox].damage_marked, 2);
     hit(&events, doctor, announced, 1);
     hit(&events, doctor, final_ox, 2);
-    let total = if torbran_first {
+    let total = if salves > 0 {
+        // CR 615: the Salve answer prevents the surviving 2 outright; the Doctor deals 1 + 2.
+        assert_eq!(
+            runner.state().objects[&middle].damage_marked,
+            0,
+            "the Salve prevents the Harm's Way survivor"
+        );
+        assert_eq!(prevented(&events, middle), 2);
+        3
+    } else if torbran_first {
         assert_eq!(runner.state().objects[&middle].damage_marked, 2);
         hit(&events, doctor, middle, 2);
         5
@@ -4952,8 +5077,299 @@ fn war_doctor_second_redirect_hands_deferred_lifelink(torbran_first: bool) {
 #[test]
 fn war_doctor_second_redirect_hands_deferred_lifelink_to_new_split() {
     for torbran_first in [true, false] {
-        war_doctor_second_redirect_hands_deferred_lifelink(torbran_first);
+        war_doctor_second_redirect_hands_deferred_lifelink(torbran_first, 0, false);
     }
+}
+
+/// CR 614.9 + CR 702.15b + CR 120.4c + CR 119.9: F5. When a second shield of the same damage
+/// event prevents the Harm's Way survivor outright, that answer appends no split of its own;
+/// the split the Harm's Way answer parked is still the event's last-dealt portion, so it must
+/// take the carried share and keep the source's one gain event. One Salve is the control: that
+/// answer absorbs the only remaining shield, so it hands its share to a split it created itself
+/// and the fix does not come into play.
+#[test]
+fn war_doctor_second_redirect_hands_deferred_lifelink_to_earlier_split() {
+    for restore_at_answer in [false, true] {
+        war_doctor_second_redirect_hands_deferred_lifelink(true, 2, restore_at_answer);
+    }
+    war_doctor_second_redirect_hands_deferred_lifelink(true, 1, false);
+}
+
+/// CR 614.9 + CR 702.15b + CR 120.4c + CR 119.9: F5's Execute-arm twin. A partial-prevention
+/// answer that leaves positive damage and appends no split is not the event's last-dealt
+/// portion; the split an earlier answer of the same delivery parked is. Folding the survivor's
+/// own share and the carried bonus onto that split keeps the source's one gain event.
+///
+/// The War Doctor (three time counters, so its attack trigger deals 3) is equipped with
+/// Shadowspear (lifelink) and attacks; its trigger targets P0's own Ox. P0's Harm's Way sends
+/// the next 2 to P1's middle Ox. Two resolved Heals shield the middle Ox ("prevent the next 1
+/// damage"), and Torbran plus Mechanized Warfare grow the middle hit to 5. P1's Harm's Way then
+/// sends 2 of it to P0's final Ox, leaving 3 on the middle Ox; the two Heals prevent 2 of that,
+/// so 1 is dealt. The Doctor deals 1 + 2 + 1 = 4 and P0 gains 4 in ONE gain event: the
+/// survivor's share must ride the final Ox's split, not gain beside it.
+#[test]
+fn war_doctor_partial_prevention_hands_deferred_lifelink_to_earlier_split() {
+    use engine::game::combat::AttackTarget;
+
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let doctor = scenario.add_real_card(P0, "The War Doctor", Zone::Battlefield, db);
+    scenario.with_counter(doctor, CounterType::Time, 3);
+    let shadowspear = scenario.add_real_card(P0, "Shadowspear", Zone::Battlefield, db);
+    let announced = scenario.add_creature(P0, "Announced Ox", 0, 4).id();
+    let middle = scenario.add_creature(P1, "Middle Ox", 0, 5).id();
+    let final_ox = scenario.add_creature(P0, "Final Ox", 0, 4).id();
+    let torbran = scenario.add_real_card(P0, "Torbran, Thane of Red Fell", Zone::Battlefield, db);
+    let warfare = scenario.add_real_card(P0, "Mechanized Warfare", Zone::Battlefield, db);
+    // CR 119.9: one life-gain event is one "whenever you gain life" trigger.
+    let pridemate = scenario.add_real_card(P0, "Ajani's Pridemate", Zone::Battlefield, db);
+    let harms_p0 = scenario.add_real_card(P0, "Harm's Way", Zone::Hand, db);
+    let harms_p1 = scenario.add_real_card(P1, "Harm's Way", Zone::Hand, db);
+    let heals: Vec<ObjectId> = (0..2)
+        .map(|_| scenario.add_real_card(P1, "Heal", Zone::Hand, db))
+        .collect();
+    let mut runner = scenario.build();
+    rehydrate_game_from_card_db(runner.state_mut(), db);
+
+    // Shadowspear's fixture order is index 0 = {1} hexproof/indestructible, index 1 = Equip {2}.
+    add_mana(&mut runner, &[ManaType::Colorless, ManaType::Colorless]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: shadowspear,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Shadowspear's Equip {2} begins");
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(doctor)],
+        })
+        .expect("The War Doctor is a legal equip target");
+    runner.advance_until_stack_empty();
+    assert!(
+        runner.state().objects[&doctor].has_keyword(&Keyword::Lifelink),
+        "Shadowspear grants The War Doctor lifelink"
+    );
+
+    // CR 615: two resolved "prevent the next 1" shields on the middle Ox.
+    for heal in heals {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { player, .. } if player == P0
+        ) {
+            runner.act(GameAction::PassPriority).unwrap();
+        }
+        add_mana_for(&mut runner, P1, &[ManaType::White]);
+        runner.cast(heal).target_object(middle).resolve();
+        rest(&runner);
+    }
+
+    runner.advance_to_phase(Phase::BeginCombat);
+    runner
+        .declare_attackers(&[(doctor, AttackTarget::Player(P1))])
+        .unwrap();
+    choose_damage_trigger_target(&mut runner, doctor, announced);
+
+    // P0's Harm's Way names the Doctor and redirects the next 2 to P1's Ox.
+    add_mana(&mut runner, &[ManaType::White]);
+    let response = runner.cast(harms_p0).target_object(middle).resolve();
+    assert!(
+        matches!(
+            response.final_waiting_for(),
+            WaitingFor::DamageSourceChoice { player, options, .. }
+                if *player == P0 && options.contains(&doctor)
+        ),
+        "P0's Harm's Way must name The War Doctor, got {:?}",
+        response.final_waiting_for()
+    );
+    runner
+        .act(GameAction::ChooseDamageSource { source: doctor })
+        .unwrap();
+
+    // P1's Harm's Way names the Doctor again and redirects that split's next 2 to P0's Ox.
+    if matches!(runner.state().waiting_for, WaitingFor::Priority { player, .. } if player == P0) {
+        runner.act(GameAction::PassPriority).unwrap();
+    }
+    add_mana_for(&mut runner, P1, &[ManaType::White]);
+    let response = runner.cast(harms_p1).target_object(final_ox).resolve();
+    assert!(
+        matches!(
+            response.final_waiting_for(),
+            WaitingFor::DamageSourceChoice { player, options, .. }
+                if *player == P1 && options.contains(&doctor)
+        ),
+        "P1's Harm's Way must name The War Doctor, got {:?}",
+        response.final_waiting_for()
+    );
+    runner
+        .act(GameAction::ChooseDamageSource { source: doctor })
+        .unwrap();
+
+    let mut events = settle_stack(&mut runner);
+    assert_eq!(
+        runner.state().objects[&announced].damage_marked,
+        0,
+        "the remainder waits for the split's own replacement"
+    );
+    assert_eq!(
+        runner.state().objects[&middle].damage_marked,
+        0,
+        "the redirected 2 waits for its own order"
+    );
+
+    // CR 616.1f: the middle hit's 2 orders Torbran, Mechanized Warfare, P1's Harm's Way, and the
+    // two Heal shields.
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the middle hit must ask its order first, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(
+        player, P1,
+        "the middle hit's controller orders its replacements"
+    );
+    assert_eq!(
+        candidates.len(),
+        5,
+        "Torbran + Mechanized Warfare + Harm's Way + two Heals: {candidates:?}"
+    );
+    let torbran_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == torbran)
+        .expect("Torbran is a candidate");
+    events.extend(
+        runner
+            .act(GameAction::ChooseReplacement {
+                index: torbran_index,
+            })
+            .unwrap()
+            .events,
+    );
+
+    // Prompt 2: Mechanized Warfare, P1's Harm's Way, and the two Heals. Torbran and Mechanized
+    // Warfare add +2 and +1 to the middle hit, so P1's Harm's Way redirects 2 of the 5.
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "Mechanized Warfare must defer the Harm's Way order, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(player, P1);
+    assert_eq!(
+        candidates.len(),
+        4,
+        "Mechanized Warfare + Harm's Way + two Heals: {candidates:?}"
+    );
+    let warfare_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == warfare)
+        .expect("Mechanized Warfare is a candidate");
+    events.extend(
+        runner
+            .act(GameAction::ChooseReplacement {
+                index: warfare_index,
+            })
+            .unwrap()
+            .events,
+    );
+
+    // Prompt 3: P1's Harm's Way and the two Heals.
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "Harm's Way must ask its order, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(player, P1);
+    assert_eq!(
+        candidates.len(),
+        3,
+        "Harm's Way + two Heals: {candidates:?}"
+    );
+    let harms_index = candidates
+        .iter()
+        .position(|entry| entry.description != "Prevent damage")
+        .expect("Harm's Way is the only redirect candidate");
+    events.extend(
+        runner
+            .act(GameAction::ChooseReplacement { index: harms_index })
+            .unwrap()
+            .events,
+    );
+
+    // Prompt 4: the surviving 3 on the middle Ox and its two Heal shields. The answer leaves
+    // 3 - 1 - 1 = 1 damage and appends no split.
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the two Heals must ask their order, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(player, P1);
+    assert_eq!(
+        candidates.len(),
+        2,
+        "the resolved Heals must compete: {candidates:?}"
+    );
+    assert!(
+        candidates
+            .iter()
+            .all(|entry| entry.description == "Prevent damage"),
+        "each Heal candidate is its host's prevention shield: {candidates:?}"
+    );
+    events.extend(
+        runner
+            .act(GameAction::ChooseReplacement { index: 0 })
+            .unwrap()
+            .events,
+    );
+    runner.advance_until_stack_empty();
+    rest(&runner);
+
+    // 1 to P0's announced Ox, 2 to P0's final Ox, 1 to the middle Ox.
+    assert_eq!(runner.state().objects[&announced].damage_marked, 1);
+    assert_eq!(runner.state().objects[&final_ox].damage_marked, 2);
+    assert_eq!(runner.state().objects[&middle].damage_marked, 1);
+    hit(&events, doctor, announced, 1);
+    hit(&events, doctor, final_ox, 2);
+    hit(&events, doctor, middle, 1);
+    assert_eq!(prevented(&events, middle), 2);
+
+    // CR 702.15b + CR 120.4c + CR 119.9: one damage event, one gain of its total dealt.
+    let gains: Vec<i32> = events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::LifeChanged {
+                player_id, amount, ..
+            } if *player_id == P0 && *amount > 0 => Some(*amount),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        gains,
+        vec![4],
+        "one event, one gain of the event's total dealt (1 + 2 + 1)"
+    );
+    assert_eq!(runner.life(P0), 24);
+    assert_eq!(
+        counters(&runner, pridemate, CounterType::Plus1Plus1),
+        1,
+        "Ajani's Pridemate must see exactly one life-gain event"
+    );
 }
 
 /// CR 702.15b + CR 120.4c + CR 614.9 + CR 615.1: F5. A split portion can be redirected
