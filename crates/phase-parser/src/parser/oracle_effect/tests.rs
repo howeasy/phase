@@ -52911,9 +52911,9 @@ fn perpetual_parser_maps_self_base_pt() {
     assert!(matches!(
         e,
         Effect::ApplyPerpetual {
-            modification: PerpetualModification::SetBasePowerToughness {
-                power: 4,
-                toughness: 1,
+            modification: PerpetualModification::SetBaseStats {
+                power: Some(QuantityExpr::Fixed { value: 4 }),
+                toughness: Some(QuantityExpr::Fixed { value: 1 }),
             },
             ..
         }
@@ -52924,9 +52924,9 @@ fn perpetual_parser_maps_self_base_pt() {
     assert!(matches!(
         e,
         Effect::ApplyPerpetual {
-            modification: PerpetualModification::SetBasePowerToughness {
-                power: 2,
-                toughness: 2,
+            modification: PerpetualModification::SetBaseStats {
+                power: Some(QuantityExpr::Fixed { value: 2 }),
+                toughness: Some(QuantityExpr::Fixed { value: 2 }),
             },
             ..
         }
@@ -52942,9 +52942,9 @@ fn perpetual_parser_maps_referenced_base_pt() {
         e,
         Effect::ApplyPerpetual {
             target: TargetFilter::ParentTarget,
-            modification: PerpetualModification::SetBasePowerToughness {
-                power: 1,
-                toughness: 1,
+            modification: PerpetualModification::SetBaseStats {
+                power: Some(QuantityExpr::Fixed { value: 1 }),
+                toughness: Some(QuantityExpr::Fixed { value: 1 }),
             },
             ..
         }
@@ -52955,9 +52955,9 @@ fn perpetual_parser_maps_referenced_base_pt() {
         e,
         Effect::ApplyPerpetual {
             target: TargetFilter::ParentTarget,
-            modification: PerpetualModification::SetBasePowerToughness {
-                power: 2,
-                toughness: 2,
+            modification: PerpetualModification::SetBaseStats {
+                power: Some(QuantityExpr::Fixed { value: 2 }),
+                toughness: Some(QuantityExpr::Fixed { value: 2 }),
             },
             ..
         }
@@ -52968,9 +52968,9 @@ fn perpetual_parser_maps_referenced_base_pt() {
         e,
         Effect::ApplyPerpetual {
             target: TargetFilter::ParentTarget,
-            modification: PerpetualModification::SetBasePowerToughness {
-                power: 3,
-                toughness: 3,
+            modification: PerpetualModification::SetBaseStats {
+                power: Some(QuantityExpr::Fixed { value: 3 }),
+                toughness: Some(QuantityExpr::Fixed { value: 3 }),
             },
             ..
         }

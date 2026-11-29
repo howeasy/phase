@@ -15265,8 +15265,8 @@ fn try_parse_perpetual_become(tp: TextPair) -> Option<Effect> {
 /// and toughness N/N"), referenced-object ("the duplicate/it perpetually has …"),
 /// and prior-clause anaphor ("its base power and toughness perpetually
 /// become …") → [`Effect::ApplyPerpetual`] with
-/// [`PerpetualModification::SetBasePowerToughness`] (High Fae Prankster, Three
-/// Tree Battalion, Blood Age Muster).
+/// [`PerpetualModification::SetBaseStats`] with both axes set (High Fae
+/// Prankster, Three Tree Battalion, Blood Age Muster).
 ///
 /// The clause tail must be fully consumed so riders (e.g. "… and gains flying")
 /// fall through instead of being silently dropped.
@@ -15294,9 +15294,9 @@ fn try_parse_perpetual_base_pt(tp: TextPair) -> Option<(Effect, ContinuousEffect
         return Some((
             Effect::ApplyPerpetual {
                 target: TargetFilter::ParentTarget,
-                modification: crate::types::ability::PerpetualModification::SetBasePowerToughness {
-                    power,
-                    toughness,
+                modification: PerpetualModification::SetBaseStats {
+                    power: Some(QuantityExpr::Fixed { value: power }),
+                    toughness: Some(QuantityExpr::Fixed { value: toughness }),
                 },
             },
             onset,
@@ -15313,9 +15313,9 @@ fn try_parse_perpetual_base_pt(tp: TextPair) -> Option<(Effect, ContinuousEffect
         return Some((
             Effect::ApplyPerpetual {
                 target: TargetFilter::ParentTarget,
-                modification: crate::types::ability::PerpetualModification::SetBasePowerToughness {
-                    power,
-                    toughness,
+                modification: PerpetualModification::SetBaseStats {
+                    power: Some(QuantityExpr::Fixed { value: power }),
+                    toughness: Some(QuantityExpr::Fixed { value: toughness }),
                 },
             },
             onset,
@@ -15331,9 +15331,9 @@ fn try_parse_perpetual_base_pt(tp: TextPair) -> Option<(Effect, ContinuousEffect
         return Some((
             Effect::ApplyPerpetual {
                 target: TargetFilter::ParentTarget,
-                modification: crate::types::ability::PerpetualModification::SetBasePowerToughness {
-                    power,
-                    toughness,
+                modification: PerpetualModification::SetBaseStats {
+                    power: Some(QuantityExpr::Fixed { value: power }),
+                    toughness: Some(QuantityExpr::Fixed { value: toughness }),
                 },
             },
             onset,
@@ -15368,9 +15368,9 @@ fn try_parse_perpetual_base_pt(tp: TextPair) -> Option<(Effect, ContinuousEffect
     Some((
         Effect::ApplyPerpetual {
             target: TargetFilter::Any,
-            modification: crate::types::ability::PerpetualModification::SetBasePowerToughness {
-                power,
-                toughness,
+            modification: PerpetualModification::SetBaseStats {
+                power: Some(QuantityExpr::Fixed { value: power }),
+                toughness: Some(QuantityExpr::Fixed { value: toughness }),
             },
         },
         onset,
@@ -32339,7 +32339,11 @@ fn has_typed_target_widened(effect: &Effect) -> bool {
         // claimed modification; every other ApplyPerpetual keeps HEAD behavior.
         Effect::ApplyPerpetual {
             target,
-            modification: PerpetualModification::SetBasePower { power: _ },
+            modification:
+                PerpetualModification::SetBaseStats {
+                    power: Some(_),
+                    toughness: None,
+                },
         } => target,
         // CR 115.1 + CR 608.2c: a shared "each <source> deals damage … to target
         // creature" recipient is a chosen typed referent (mirrors `has_typed_target`).

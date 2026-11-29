@@ -1812,7 +1812,10 @@ fn try_parse_subject_base_pt_set_clause_ast(
             predicate: Box::new(PredicateAst::Continuous {
                 effect: Effect::ApplyPerpetual {
                     target,
-                    modification: PerpetualModification::SetBasePower { power },
+                    modification: PerpetualModification::SetBaseStats {
+                        power: Some(power),
+                        toughness: None,
+                    },
                 },
                 duration: None,
                 sub_ability: None,
@@ -14734,8 +14737,8 @@ mod tests {
 
     /// Digital-only Alchemy (no CR entry for "perpetually"; CR 208.4a is the
     /// base-stat set, CR 613.4b the layer that consumes it): Baffling Defenses
-    /// lowers to `ApplyPerpetual/SetBasePower(Fixed 0)` on the declared creature
-    /// target, setting only base power.
+    /// lowers to `ApplyPerpetual` with `SetBaseStats` on the declared creature
+    /// target, setting only base power to zero.
     #[test]
     fn perpetual_base_power_baffling_fixed_zero() {
         let mut ctx = ParseContext::default();
@@ -14770,8 +14773,9 @@ mod tests {
         assert!(matches!(target, TargetFilter::Typed(_)));
         assert_eq!(
             modification,
-            PerpetualModification::SetBasePower {
-                power: QuantityExpr::Fixed { value: 0 }
+            PerpetualModification::SetBaseStats {
+                power: Some(QuantityExpr::Fixed { value: 0 }),
+                toughness: None,
             }
         );
     }
@@ -14812,12 +14816,13 @@ mod tests {
         };
         assert_eq!(
             modification,
-            PerpetualModification::SetBasePower {
-                power: QuantityExpr::Ref {
+            PerpetualModification::SetBaseStats {
+                power: Some(QuantityExpr::Ref {
                     qty: crate::types::ability::QuantityRef::Toughness {
                         scope: ObjectScope::Target
                     }
-                }
+                }),
+                toughness: None,
             }
         );
     }
@@ -14853,12 +14858,13 @@ mod tests {
         assert_eq!(target, TargetFilter::ParentTarget);
         assert_eq!(
             modification,
-            PerpetualModification::SetBasePower {
-                power: QuantityExpr::Ref {
+            PerpetualModification::SetBaseStats {
+                power: Some(QuantityExpr::Ref {
                     qty: crate::types::ability::QuantityRef::Power {
                         scope: ObjectScope::Source
                     }
-                }
+                }),
+                toughness: None,
             }
         );
     }
@@ -15017,8 +15023,9 @@ mod tests {
         ));
         assert_eq!(
             *modification,
-            PerpetualModification::SetBasePower {
-                power: QuantityExpr::Fixed { value: 0 }
+            PerpetualModification::SetBaseStats {
+                power: Some(QuantityExpr::Fixed { value: 0 }),
+                toughness: None,
             }
         );
 
@@ -15042,12 +15049,13 @@ mod tests {
         ));
         assert_eq!(
             *modification,
-            PerpetualModification::SetBasePower {
-                power: QuantityExpr::Ref {
+            PerpetualModification::SetBaseStats {
+                power: Some(QuantityExpr::Ref {
                     qty: crate::types::ability::QuantityRef::Toughness {
                         scope: ObjectScope::Target
                     }
-                }
+                }),
+                toughness: None,
             }
         );
 
@@ -15076,12 +15084,13 @@ mod tests {
         assert_eq!(*target, TargetFilter::ParentTarget);
         assert_eq!(
             *modification,
-            PerpetualModification::SetBasePower {
-                power: QuantityExpr::Ref {
+            PerpetualModification::SetBaseStats {
+                power: Some(QuantityExpr::Ref {
                     qty: crate::types::ability::QuantityRef::Power {
                         scope: ObjectScope::Source
                     }
-                }
+                }),
+                toughness: None,
             }
         );
     }
