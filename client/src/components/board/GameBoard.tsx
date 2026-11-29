@@ -308,18 +308,23 @@ export const GameBoard = memo(function GameBoard({
         {is1v1 ? (
           opponents[0] != null ? (
             <>
-              {/* On the opponent's board, under the hand row: the strip takes
-                  its own band instead of overlaying permanents. */}
-              {shownOpponentIsActive && (
-                <div className="@container flex w-full shrink-0 justify-center py-0.5">
-                  <OpponentPhaseStrip />
-                </div>
-              )}
               <PlayerArea
                 battlefieldView={focusedBattlefieldView ?? undefined}
                 playerId={opponents[0]}
                 mode="focused"
-                hud={oppHud}
+                // The strip hangs under the plate, as on a seat: the plate
+                // floats over the board, so a band of the strip's own would sit
+                // behind it. It takes no layout space and moves with the plate.
+                hud={
+                  <div className="relative">
+                    {oppHud}
+                    {shownOpponentIsActive && (
+                      <div className="absolute left-1/2 top-full mt-1 w-max -translate-x-1/2">
+                        <OpponentPhaseStrip layout="full" />
+                      </div>
+                    )}
+                  </div>
+                }
               />
             </>
           ) : (

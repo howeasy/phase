@@ -216,7 +216,7 @@ describe("GameBoard multiplayer layout", () => {
     expect(screen.getByTestId("opponent-phase-strip-full")).toBeInTheDocument();
   });
 
-  it("puts the strip on the sole opponent's board in a two-player game", () => {
+  it("hangs the strip under the sole opponent's plate in a two-player game", () => {
     const waitingFor = buildPriorityWaitingFor();
     useGameStore.setState({
       gameState: buildGameState({
@@ -231,12 +231,13 @@ describe("GameBoard multiplayer layout", () => {
     render(
       <GameBoard
         effectiveMultiplayerBoardLayout="focused"
-        oppHud={<div />}
+        oppHud={<div data-testid="opp-plate" />}
         playerHud={<div />}
       />,
     );
 
-    expect(screen.getByTestId("opponent-phase-strip-full")).toBeInTheDocument();
+    const strip = screen.getByTestId("opponent-phase-strip-full");
+    expect(screen.getByTestId("opp-plate").nextElementSibling).toContainElement(strip);
   });
 
   it("keeps the solid blocking ring when the blocked attacker has left combat (CR 509.1g)", async () => {
