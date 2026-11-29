@@ -1,6 +1,5 @@
 import { cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CSSProperties } from "react";
 
 import type { CompanionInfo, GameAction } from "../../../adapter/types.ts";
 import { getHandOverlap, spreadFactor } from "../../../components/card/fanGeometry.ts";
@@ -585,27 +584,26 @@ describe("a draw's whole-row geometry at the committed count", () => {
   });
 
   it("carries a hand scope's narrower fan width budget into the measurement", async () => {
-    // The desktop corner column narrows the budget on the game container, which
-    // the measurement clone does not sit inside.
+    // The desktop corner column narrows the budget on an ancestor of the hand,
+    // which the measurement clone does not sit inside. happy-dom does not
+    // inherit custom properties into computed style, so declare it on the hand.
+    const narrow = (container: HTMLElement) => {
+      const hand = container.querySelector<HTMLElement>("[data-player-hand]");
+      if (!hand) throw new Error("hand missing");
+      hand.style.setProperty("--hand-fan-width-budget", "60vw");
+    };
     setViewportSizing(400, 120, DEFAULT_HAND_SCALE);
-    const scoped = { "--hand-fan-width-budget": "60vw" } as CSSProperties;
     useGameStore.setState({ gameState: handOnlyState([...CAP_HAND]) });
-    const before = render(
-      <div style={scoped}>
-        <PlayerHand />
-      </div>,
-    );
+    const before = render(<PlayerHand />);
+    narrow(before.container);
 
     const predicted = measureHandSlot(0, 0, 1);
     before.unmount();
 
     usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
     useGameStore.setState({ gameState: handOnlyState([...CAP_HAND, DRAWN_THIRD]) });
-    const committed = render(
-      <div style={scoped}>
-        <PlayerHand />
-      </div>,
-    );
+    const committed = render(<PlayerHand />);
+    narrow(committed.container);
     const selector = `[data-hand-card][data-object-id="${DRAWN_THIRD}"]`;
     await committedAtRest(committed.container, selector);
 
