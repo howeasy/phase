@@ -562,8 +562,14 @@ fn announced_recipient_is_illegal(ability: &ResolvedAbility) -> bool {
 /// `Ok(None)` means this node announced its recipient and that recipient is
 /// illegal at resolution: CR 608.2b makes the handoff illegal for it, so the
 /// caller performs nothing. The `unique_recipient_from_filter` fallback below
-/// serves only nodes with NO announced player occurrence (hand-built AST); it
-/// must never elect a replacement for a stamped illegal one.
+/// serves only nodes with NO announced player occurrence: hand-built AST nodes,
+/// resolution-time recipients (a chosen player, an event-context anaphor, a
+/// seating neighbour), and any shape the restore gate leaves `Unknown` (a
+/// build error, an optional recipient, two recipient nodes). It must never
+/// elect a replacement for a stamped illegal one. A base-shaped one-object
+/// entry that the gate leaves `Unknown` still never reaches this fallback with
+/// a guessed recipient: validation drops the missing position-0 recipient
+/// occurrence, so the ability fizzles there.
 fn give_control_recipient<'a>(
     state: &GameState,
     ability: &'a ResolvedAbility,
@@ -808,6 +814,12 @@ fn assigned_battlefield_objects(state: &GameState, ability: &ResolvedAbility) ->
     objects
 }
 
+/// Resolve a recipient filter when `ability.targets` carries no player
+/// occurrence. Reached by hand-built nodes, resolution-time recipients, and any
+/// shape the restore gate leaves `Unknown`; a base-shaped one-object entry the
+/// gate leaves `Unknown` is refused earlier by validation (the missing
+/// position-0 recipient occurrence is dropped), so this never guesses a
+/// recipient for it.
 fn unique_recipient_from_filter(
     state: &GameState,
     filter: &TargetFilter,

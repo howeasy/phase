@@ -14102,10 +14102,11 @@ fn resolver_performed_outcome(
             &ability.effect,
             effect_events,
         )),
-        // CR 608.2b + CR 608.2d + CR 118.12: an accepted optional handoff that
-        // installed no control effect did nothing; the accept latch must not run
-        // the "When you do" rider. This also covers a prompt already parked in
-        // a save (the up-front feasibility gate cannot reach it).
+        // CR 608.2b + CR 608.2d + CR 118.12 + CR 603.12: an accepted optional
+        // handoff that installed no control effect did nothing; the accept latch
+        // must not run the "When you do" rider. This also covers a prompt
+        // already parked in a save (the up-front feasibility gate cannot reach
+        // it).
         Effect::GiveControl { .. } => Some(mandatory_parent_effect_performed(
             &ability.effect,
             effect_events,
@@ -29804,7 +29805,7 @@ fn resolve_chain_body(
             // option; accepting would leave its "when you do" reflexive to
             // read an action that never happened.
             | Effect::CollectEvidence { .. }
-            // CR 608.2b + CR 608.2d + CR 118.12: an optional handoff with an
+            // CR 608.2b + CR 608.2d + CR 603.12: an optional handoff with an
             // illegal recipient or no handable object is a declined option, not
             // a suppressed prompt that falls through to the resolver. The
             // explicit decline keeps the "When you do" reflexive (Iroh's Ally)
@@ -71551,7 +71552,7 @@ mod tests {
         );
     }
 
-    /// CR 608.2b + CR 608.2d + CR 118.12: an accepted optional handoff that
+    /// CR 608.2b + CR 608.2d + CR 603.12: an accepted optional handoff that
     /// installed no control effect did nothing, so the resolver verdict must
     /// override the accept latch and keep the "When you do" rider gated. This
     /// is the parked/legacy-prompt path the up-front feasibility gate cannot

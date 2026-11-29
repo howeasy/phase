@@ -54,19 +54,28 @@
 //! activation, then life, hand, and battlefield asserted separately.
 
 use engine::game::combat::AttackTarget;
+use engine::game::effects::change_zone::resolve_all;
+use engine::game::effects::resolve_ability_chain;
+use engine::game::engine::apply;
 use engine::game::layers::evaluate_layers;
 use engine::game::scenario::{GameRunner, GameScenario, Outcome, P0, P1};
 use engine::game::triggers::drain_order_triggers_with_identity;
+use engine::game::zones::create_object;
 use engine::game::EngineError;
-use engine::types::ability::{ChosenTargetSlots, EffectKind, TargetRef};
+use engine::types::ability::{
+    give_control_recipient_slot_filter, AbilityCost, ChosenTargetSlots, Effect, EffectKind,
+    LibraryInstructionActor, LibraryPosition, QuantityExpr, ResolvedAbility, TargetFilter,
+    TargetRef,
+};
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
 use engine::types::game_state::{
-    CastPaymentMode, GameState, PersistedGameState, PersistedRestoreError,
-    PersistedRestoreFinalization, RetargetScope, TargetSelectionProgress, WaitingFor,
+    CastPaymentMode, CostResume, GameState, PendingTriggerOrder, PersistedGameState,
+    PersistedRestoreError, PersistedRestoreFinalization, RetargetScope, StackEntryKind,
+    TargetSelectionProgress, TargetSelectionSlot, WaitingFor,
 };
-use engine::types::identifiers::ObjectId;
+use engine::types::identifiers::{CardId, ObjectId};
 use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
@@ -2464,10 +2473,13 @@ fn restore_state(state: GameState) -> Result<GameState, PersistedRestoreError> {
 }
 
 /// Cast Harmless Offering and park at its production two-slot target prompt.
-/// Returns the runner, the permanent being handed over, and the prompt.
+/// Returns the runner, the permanent being handed over, and the prompt. Two
+/// permanents are eligible so the base single-object slot itself could park (a
+/// lone legal target auto-selects), which is what the base-shaped tests mutate.
 fn harmless_offering_at_target_prompt() -> (GameRunner, ObjectId, WaitingFor) {
     let mut scenario = three_player_scenario();
     let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    scenario.add_creature(P0, "Runeclaw Bear", 2, 2);
     let offering = scenario
         .add_spell_to_hand_from_oracle(P0, "Harmless Offering", false, HARMLESS_OFFERING)
         .with_mana_cost(ManaCost::Cost {
@@ -2491,15 +2503,355 @@ fn harmless_offering_at_target_prompt() -> (GameRunner, ObjectId, WaitingFor) {
     (runner, bears, prompt)
 }
 
-/// CR 601.2c / CR 602.2b: a save written before the declared GiveControl
-/// recipient slot existed parks only the object slot. Restore must rebuild the
-/// printed two-slot announcement and accept the written-order answer.
+/// Iroh, Tea Master's begin-combat trigger parked at its production two-slot
+/// target prompt. Returns the runner and the permanent being handed over.
+fn iroh_trigger_at_target_prompt() -> (GameRunner, ObjectId) {
+    let mut scenario = three_player_scenario();
+    scenario
+        .add_creature_from_oracle(P0, "Iroh, Tea Master", 2, 2, IROH_TEA_MASTER)
+        .with_subtypes(vec!["Human", "Citizen", "Ally"])
+        .with_mana_cost(ManaCost::Cost {
+            generic: 1,
+            shards: vec![ManaCostShard::Red, ManaCostShard::White],
+        });
+    let given = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    advance_turns_to(&mut runner, P0, Phase::BeginCombat);
+    for _ in 0..128 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { .. } => return (runner, given),
+            WaitingFor::Priority { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("pass priority to Iroh's begin-combat trigger");
+            }
+            WaitingFor::OrderTriggers { .. } => {
+                drain_order_triggers_with_identity(runner.state_mut());
+            }
+            other => panic!("unexpected wait before Iroh's trigger prompt: {other:?}"),
+        }
+    }
+    panic!("Iroh's trigger never opened its target prompt");
+}
+
+/// Jinxed Choker's end-step trigger parked at its production recipient prompt.
+fn jinxed_choker_at_end_step_trigger_prompt() -> (GameRunner, ObjectId) {
+    let mut scenario = three_player_scenario();
+    let choker = scenario
+        .add_artifact_from_oracle(P0, "Jinxed Choker", JINXED_CHOKER)
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    advance_turns_to(&mut runner, P0, Phase::End);
+    for _ in 0..128 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { .. } => return (runner, choker),
+            WaitingFor::Priority { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("pass priority to the Choker end-step trigger");
+            }
+            WaitingFor::OrderTriggers { .. } => {
+                drain_order_triggers_with_identity(runner.state_mut());
+            }
+            WaitingFor::ManaPayment { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("finalize a pending mana payment");
+            }
+            other => panic!("unexpected wait before the Choker prompt: {other:?}"),
+        }
+    }
+    panic!("Jinxed Choker never opened its end-step trigger prompt");
+}
+
+/// Answer the Choker trigger's recipient (P2) so its ability is on the stack at
+/// the post-announcement priority window.
+fn jinxed_choker_trigger_at_priority() -> (GameRunner, ObjectId) {
+    let (mut runner, choker) = jinxed_choker_at_end_step_trigger_prompt();
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Player(P2)),
+        })
+        .expect("the Choker trigger accepts the second opponent");
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                return (runner, choker);
+            }
+            WaitingFor::OrderTriggers { .. } => {
+                drain_order_triggers_with_identity(runner.state_mut());
+            }
+            WaitingFor::Priority { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("priority pass after the Choker recipient");
+            }
+            other => panic!("unexpected wait after the Choker recipient: {other:?}"),
+        }
+    }
+    panic!("the Choker trigger never reached the stack");
+}
+
+/// Activate Jinxed Idol's "Sacrifice a creature: Target opponent gains control
+/// of this artifact" and stop at the priority window with the ability on the
+/// stack. Returns the runner, the Idol, and the sacrificed creature.
+fn jinxed_idol_activation_at_priority() -> (GameRunner, ObjectId, ObjectId) {
+    let mut scenario = three_player_scenario();
+    let idol = scenario
+        .add_artifact_from_oracle(P0, "Jinxed Idol", JINXED_IDOL)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let fodder = scenario.add_creature(P0, "Sacrifice Fodder", 1, 1).id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: idol,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("announce the Idol activation");
+    for _ in 0..32 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection {
+                target_slots,
+                selection,
+                ..
+            } => {
+                let slot = &target_slots[selection.current_slot];
+                assert!(
+                    slot.legal_targets.contains(&TargetRef::Player(P2)),
+                    "the recipient slot offers the second opponent: {slot:?}"
+                );
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Player(P2)),
+                    })
+                    .expect("the Idol recipient is accepted");
+            }
+            WaitingFor::PayCost { .. } => {
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![fodder],
+                    })
+                    .expect("the Idol sacrifice cost is paid");
+            }
+            WaitingFor::ManaPayment { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("finalize a pending mana payment");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                return (runner, idol, fodder);
+            }
+            other => panic!("unexpected wait during the Idol activation: {other:?}"),
+        }
+    }
+    panic!("the Idol activation never reached the stack");
+}
+
+/// Cast Harmless Offering with P1 as its recipient, then Deflecting Swat it and
+/// accept the retarget so the game parks at `RetargetChoice`. Returns that
+/// production prompt state, the Offering, and the permanent it hands over.
+fn deflecting_swat_at_retarget_prompt() -> (GameState, ObjectId, ObjectId) {
+    let mut scenario = three_player_scenario();
+    let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let offering = scenario
+        .add_spell_to_hand_from_oracle(P0, "Harmless Offering", false, HARMLESS_OFFERING)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Red],
+        })
+        .id();
+    let swat = scenario
+        .add_spell_to_hand_from_oracle(P1, "Deflecting Swat", true, DEFLECTING_SWAT)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Red],
+        })
+        .id();
+    fund_p0(&mut scenario);
+    fund_p1(&mut scenario);
+    let mut runner = scenario.build();
+
+    let mut offering_commit = runner
+        .cast(offering)
+        .target_player(P1)
+        .target_object(bears)
+        .commit();
+    offering_commit
+        .act(GameAction::PassPriority)
+        .expect("P0 passes to P1");
+    assert!(
+        matches!(
+            offering_commit.state().waiting_for,
+            WaitingFor::Priority { player: P1 }
+        ),
+        "P1 must receive priority to answer, got {:?}",
+        offering_commit.state().waiting_for
+    );
+
+    let mut swat_commit = offering_commit.cast(swat).target_object(offering).commit();
+    for _ in 0..16 {
+        match swat_commit.state().waiting_for {
+            WaitingFor::OptionalEffectChoice { .. } => break,
+            WaitingFor::Priority { .. } => {
+                swat_commit
+                    .act(GameAction::PassPriority)
+                    .expect("priority pass before the optional");
+            }
+            ref other => panic!("unexpected wait before the optional: {other:?}"),
+        }
+    }
+    swat_commit
+        .act(GameAction::DecideOptionalEffect { accept: true })
+        .expect("accept the retarget");
+    for _ in 0..16 {
+        match swat_commit.state().waiting_for {
+            WaitingFor::RetargetChoice { .. } => break,
+            WaitingFor::Priority { .. } => {
+                swat_commit
+                    .act(GameAction::PassPriority)
+                    .expect("priority pass before the retarget prompt");
+            }
+            ref other => panic!("unexpected wait before the retarget prompt: {other:?}"),
+        }
+    }
+    let state = swat_commit.state().clone();
+    assert!(
+        matches!(state.waiting_for, WaitingFor::RetargetChoice { .. }),
+        "the retarget prompt must be the production wait, got {:?}",
+        state.waiting_for
+    );
+    drop(swat_commit);
+    drop(offering_commit);
+    (state, offering, bears)
+}
+
+/// CR 115.1a + CR 601.2c: the reach guard. A carrier is in scope for the
+/// restore gate only when it is a declared-recipient `Effect::GiveControl`
+/// node — the same filter the gate walks.
+fn assert_give_control_recipient_node(ability: &ResolvedAbility) {
+    assert!(
+        give_control_recipient_slot_filter(
+            &ability.effect,
+            ability.target_choice_timing,
+            ability.multi_target.as_ref(),
+            ability.target_selection_mode,
+        )
+        .is_some(),
+        "the carrier is a declared-recipient GiveControl node: {ability:?}"
+    );
+}
+
+/// CR 601.2c: the base (pre-recipient) shape of a persisted slot list has no
+/// player occurrence anywhere.
+fn assert_no_player_slot(target_slots: &[TargetSelectionSlot]) {
+    assert!(
+        target_slots.iter().all(|slot| !slot
+            .legal_targets
+            .iter()
+            .any(|target| matches!(target, TargetRef::Player(_)))),
+        "the base shape has no player slot: {target_slots:?}"
+    );
+}
+
+/// CR 115.1a + CR 601.2c: the base (pre-recipient) ability shape stores only
+/// the object occurrences. This mutates a production ability and proves both
+/// halves: the production shape recorded the announced player occurrence, and
+/// the mutated shape has none.
+fn strip_recipient_from_ability(ability: &mut ResolvedAbility) {
+    assert_give_control_recipient_node(ability);
+    assert!(
+        ability
+            .targets
+            .iter()
+            .any(|target| matches!(target, TargetRef::Player(_))),
+        "the production carrier records the announced recipient: {ability:?}"
+    );
+    ability
+        .targets
+        .retain(|target| !matches!(target, TargetRef::Player(_)));
+    ability.target_pins.clear();
+    ability.chosen_target_slots = ChosenTargetSlots::Recorded((0..ability.targets.len()).collect());
+    ability.declared_player_target_slots.clear();
+    ability.illegal_local_target_slots.clear();
+    assert!(
+        !ability
+            .targets
+            .iter()
+            .any(|target| matches!(target, TargetRef::Player(_))),
+        "the mutated save lacks the player slot: {ability:?}"
+    );
+}
+
+/// CR 115.1a + CR 601.2c: the base shape of a production stack entry.
+fn strip_recipient_from_stack_entry(state: &mut GameState, index: usize) {
+    let ability = state.stack[index]
+        .ability_mut()
+        .expect("the carrier stack entry holds a resolved ability");
+    strip_recipient_from_ability(ability);
+}
+
+/// CR 608.2c + CR 601.2c: the base shape of a production entry that is already
+/// resolving (it sits in `resolving_stack_entry`, not `stack`).
+fn strip_recipient_from_resolving_entry(state: &mut GameState) {
+    let ability = state
+        .resolving_stack_entry
+        .as_mut()
+        .and_then(|entry| entry.ability_mut())
+        .expect("the resolving carrier holds a resolved ability");
+    strip_recipient_from_ability(ability);
+}
+
+/// CR 115.1a + CR 601.2c: the stack entry that records a declared-recipient
+/// `GiveControl` ability.
+fn give_control_stack_entry_index(state: &GameState) -> usize {
+    state
+        .stack
+        .iter()
+        .position(|entry| {
+            entry.ability().is_some_and(|ability| {
+                give_control_recipient_slot_filter(
+                    &ability.effect,
+                    ability.target_choice_timing,
+                    ability.multi_target.as_ref(),
+                    ability.target_selection_mode,
+                )
+                .is_some()
+            })
+        })
+        .expect("a declared-recipient GiveControl ability is on the stack")
+}
+
+fn assert_legacy_give_control_refusal(error: PersistedRestoreError) {
+    assert!(
+        matches!(
+            error,
+            PersistedRestoreError::LegacyGiveControlRecipientNotRestorable
+        ),
+        "expected LegacyGiveControlRecipientNotRestorable, got {error:?}"
+    );
+}
+
+/// CR 115.1a + CR 601.2c: a save written before the declared-recipient slot
+/// existed parked the object slot only. The intended player cannot be
+/// recovered, so restore refuses the save instead of resuming on a guessed
+/// recipient.
 ///
-/// The base shape is APPROXIMATED in memory from the production prompt (its
-/// object slot with a pristine selection); it is not a byte-for-byte base save.
+/// The base shape is made by mutating the production prompt: keep the object
+/// slot, drop the recipient slot, and start a pristine selection. The board
+/// holds two legal object targets, so the base single-object slot itself could
+/// park (a lone legal target auto-selects).
 #[test]
-fn restored_base_shaped_harmless_offering_prompt_is_rebuilt_and_answerable() {
-    let (runner, bears, prompt) = harmless_offering_at_target_prompt();
+fn restored_base_shaped_target_prompt_is_refused() {
+    let (runner, _bears, prompt) = harmless_offering_at_target_prompt();
     let WaitingFor::TargetSelection {
         player,
         pending_cast,
@@ -2509,6 +2861,9 @@ fn restored_base_shaped_harmless_offering_prompt_is_rebuilt_and_answerable() {
     else {
         panic!("Harmless Offering must stop at its target prompt");
     };
+    // Reach guard: the production prompt is the declared-recipient two-slot
+    // prompt, and the object slot has more than one legal target.
+    assert_give_control_recipient_node(&pending_cast.ability);
     assert_eq!(
         target_slots.len(),
         2,
@@ -2520,6 +2875,15 @@ fn restored_base_shaped_harmless_offering_prompt_is_rebuilt_and_answerable() {
             .iter()
             .all(|target| matches!(target, TargetRef::Player(_))),
         "slot 0 is the announced recipient: {target_slots:?}"
+    );
+    assert!(
+        target_slots[1]
+            .legal_targets
+            .iter()
+            .filter(|target| matches!(target, TargetRef::Object(_)))
+            .count()
+            >= 2,
+        "the base object slot would have parked on two legal targets: {target_slots:?}"
     );
     let object_slot = target_slots[1].clone();
 
@@ -2535,65 +2899,23 @@ fn restored_base_shaped_harmless_offering_prompt_is_rebuilt_and_answerable() {
             current_legal_targets: object_slot.legal_targets,
         },
     };
-
-    let restored = restore_state(stale).expect("the pre-recipient prompt is rebuilt");
-    let mut runner = GameRunner::from_state(restored);
-    let WaitingFor::TargetSelection {
-        target_slots,
-        selection,
-        ..
-    } = runner.state().waiting_for.clone()
-    else {
-        panic!(
-            "the restored prompt must still be a target prompt, got {:?}",
-            runner.state().waiting_for
-        );
+    let WaitingFor::TargetSelection { target_slots, .. } = &stale.waiting_for else {
+        unreachable!("just built a target prompt");
     };
-    assert_eq!(
-        target_slots.len(),
-        2,
-        "the recipient slot is rebuilt: {target_slots:?}"
-    );
-    assert_eq!(
-        selection.current_slot, 0,
-        "the rebuilt prompt starts at the recipient"
-    );
-    assert!(
-        target_slots[0]
-            .legal_targets
-            .contains(&TargetRef::Player(P1))
-            && target_slots[0]
-                .legal_targets
-                .contains(&TargetRef::Player(P2)),
-        "slot 0 offers both opponents, got {:?}",
-        target_slots[0].legal_targets
-    );
-    assert!(
-        !target_slots[0]
-            .legal_targets
-            .contains(&TargetRef::Player(P0)),
-        "the recipient is an opponent, got {:?}",
-        target_slots[0].legal_targets
-    );
+    assert_eq!(target_slots.len(), 1, "object slot only: {target_slots:?}");
+    assert_no_player_slot(target_slots);
 
-    runner
-        .act(GameAction::SelectTargets {
-            targets: vec![TargetRef::Player(P2), TargetRef::Object(bears)],
-        })
-        .expect("the rebuilt two-slot prompt accepts the written-order answer");
-    let events = settle(&mut runner);
-    assert_eq!(handoffs(&events), 1, "events = {events:?}");
-    assert_eq!(
-        controller_of(&mut runner, bears),
-        P2,
-        "the announced second opponent receives the permanent"
-    );
+    let error = restore_state(stale).expect_err("the pre-recipient prompt is refused");
+    assert_legacy_give_control_refusal(error);
 }
 
-/// CR 601.2c / CR 602.2b: a stale save whose parked selection has already
-/// announced past the missing slot cannot be resumed on a guessed recipient.
-/// The restore refuses it on purpose (trade-off documented on
-/// `restore_pending_target_selection`).
+/// CR 115.1a + CR 601.2c: a stale save whose parked selection has already
+/// announced past the missing recipient slot cannot be resumed on a guessed
+/// recipient.
+///
+/// The base shape is made by mutating the production prompt: keep only the
+/// object slot and park the selection past it (the object is already
+/// announced).
 #[test]
 fn restored_stale_prompt_with_announced_selection_is_refused() {
     let (runner, bears, prompt) = harmless_offering_at_target_prompt();
@@ -2606,6 +2928,12 @@ fn restored_stale_prompt_with_announced_selection_is_refused() {
     else {
         panic!("Harmless Offering must stop at its target prompt");
     };
+    assert_give_control_recipient_node(&pending_cast.ability);
+    assert_eq!(
+        target_slots.len(),
+        2,
+        "recipient + object: {target_slots:?}"
+    );
     let object_slot = target_slots[1].clone();
 
     let mut stale = runner.state().clone();
@@ -2620,20 +2948,19 @@ fn restored_stale_prompt_with_announced_selection_is_refused() {
             current_legal_targets: vec![],
         },
     };
+    let WaitingFor::TargetSelection { target_slots, .. } = &stale.waiting_for else {
+        unreachable!("just built a target prompt");
+    };
+    assert_no_player_slot(target_slots);
 
     let error = restore_state(stale)
         .expect_err("a stale prompt that already announced a target must be refused");
-    assert!(
-        matches!(
-            error,
-            PersistedRestoreError::PendingTargetSelectionNotRestorable { .. }
-        ),
-        "expected PendingTargetSelectionNotRestorable, got {error:?}"
-    );
+    assert_legacy_give_control_refusal(error);
 }
 
-/// CR 601.2c: the rebuild is gated on an announced GiveControl recipient, so an
-/// ordinary single-target prompt restores byte-for-byte and stays answerable.
+/// CR 601.2c: the gate is scoped to a declared-recipient GiveControl carrier,
+/// so an ordinary single-target prompt restores byte-for-byte and stays
+/// answerable.
 #[test]
 fn restored_non_give_control_prompt_is_untouched() {
     let mut scenario = three_player_scenario();
@@ -2712,48 +3039,16 @@ fn restored_non_give_control_prompt_is_untouched() {
     );
 }
 
-/// CR 603.3d: the trigger carrier has the same defect. Iroh's begin-combat
-/// trigger parks at `TriggerTargetSelection` with a declared recipient; the
-/// pre-recipient approximation is rebuilt from `state.pending_trigger`.
+/// CR 115.1a + CR 603.3d: Iroh's begin-combat trigger parks at
+/// `TriggerTargetSelection` with a declared recipient. A base save holds only
+/// the object slot, so the intended player cannot be recovered and restore
+/// refuses it.
+///
+/// The base shape is made by mutating the production trigger prompt: keep the
+/// object slot and start a pristine selection.
 #[test]
-fn restored_base_shaped_iroh_trigger_prompt_is_rebuilt() {
-    let mut scenario = three_player_scenario();
-    scenario
-        .add_creature_from_oracle(P0, "Iroh, Tea Master", 2, 2, IROH_TEA_MASTER)
-        .with_subtypes(vec!["Human", "Citizen", "Ally"])
-        .with_mana_cost(ManaCost::Cost {
-            generic: 1,
-            shards: vec![ManaCostShard::Red, ManaCostShard::White],
-        });
-    let given = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
-    fund_p0(&mut scenario);
-    let mut runner = scenario.build();
-
-    advance_turns_to(&mut runner, P0, Phase::BeginCombat);
-    let mut prompted = false;
-    for _ in 0..128 {
-        match runner.state().waiting_for.clone() {
-            WaitingFor::TriggerTargetSelection { .. } => {
-                prompted = true;
-                break;
-            }
-            WaitingFor::Priority { .. } => {
-                runner
-                    .act(GameAction::PassPriority)
-                    .expect("pass priority to Iroh's begin-combat trigger");
-            }
-            WaitingFor::OrderTriggers { .. } => {
-                drain_order_triggers_with_identity(runner.state_mut());
-            }
-            other => panic!("unexpected wait before Iroh's trigger prompt: {other:?}"),
-        }
-    }
-    assert!(
-        prompted,
-        "Iroh's trigger must open its target prompt, got {:?}",
-        runner.state().waiting_for
-    );
-
+fn restored_base_shaped_iroh_trigger_prompt_is_refused() {
+    let (runner, _given) = iroh_trigger_at_target_prompt();
     let WaitingFor::TriggerTargetSelection {
         player,
         trigger_controller,
@@ -2767,8 +3062,17 @@ fn restored_base_shaped_iroh_trigger_prompt_is_rebuilt() {
         description,
     } = runner.state().waiting_for.clone()
     else {
-        unreachable!("checked above");
+        panic!(
+            "Iroh's trigger must open its target prompt, got {:?}",
+            runner.state().waiting_for
+        );
     };
+    let pending_trigger = runner
+        .state()
+        .pending_trigger
+        .as_ref()
+        .expect("the trigger prompt carries its pending trigger");
+    assert_give_control_recipient_node(&pending_trigger.ability);
     assert_eq!(
         target_slots.len(),
         2,
@@ -2800,11 +3104,50 @@ fn restored_base_shaped_iroh_trigger_prompt_is_rebuilt() {
         source_id,
         description,
     };
+    let WaitingFor::TriggerTargetSelection { target_slots, .. } = &stale.waiting_for else {
+        unreachable!("just built a trigger target prompt");
+    };
+    assert_eq!(target_slots.len(), 1, "object slot only: {target_slots:?}");
+    assert_no_player_slot(target_slots);
 
-    let restored = restore_state(stale).expect("the pre-recipient trigger prompt is rebuilt");
+    let error = restore_state(stale).expect_err("the pre-recipient trigger prompt is refused");
+    assert_legacy_give_control_refusal(error);
+}
+
+/// CR 115.1a + CR 603.3d: the same Iroh prompt saved in the current format
+/// already records the announced recipient. Restore leaves it alone, and the
+/// second opponent receives the permanent.
+#[test]
+fn restored_current_format_iroh_trigger_prompt_is_untouched() {
+    let (runner, given) = iroh_trigger_at_target_prompt();
+    let original = runner.state().clone();
+    let WaitingFor::TriggerTargetSelection { target_slots, .. } = &original.waiting_for else {
+        panic!(
+            "Iroh's trigger must open its target prompt, got {:?}",
+            original.waiting_for
+        );
+    };
+    let pending_trigger = original
+        .pending_trigger
+        .as_ref()
+        .expect("the trigger prompt carries its pending trigger");
+    assert_give_control_recipient_node(&pending_trigger.ability);
+    assert_eq!(
+        target_slots.len(),
+        2,
+        "recipient + object: {target_slots:?}"
+    );
+    assert!(
+        target_slots[0]
+            .legal_targets
+            .contains(&TargetRef::Player(P2)),
+        "slot 0 offers the second opponent: {target_slots:?}"
+    );
+
+    let restored =
+        restore_state(original).expect("the current-format trigger prompt restores untouched");
     let mut runner = GameRunner::from_state(restored);
-    let WaitingFor::TriggerTargetSelection { target_slots, .. } =
-        runner.state().waiting_for.clone()
+    let WaitingFor::TriggerTargetSelection { target_slots, .. } = &runner.state().waiting_for
     else {
         panic!(
             "the restored prompt must still be a trigger target prompt, got {:?}",
@@ -2814,19 +3157,8 @@ fn restored_base_shaped_iroh_trigger_prompt_is_rebuilt() {
     assert_eq!(
         target_slots.len(),
         2,
-        "the recipient slot is rebuilt: {target_slots:?}"
+        "the prompt is untouched: {target_slots:?}"
     );
-    assert!(
-        target_slots[0]
-            .legal_targets
-            .contains(&TargetRef::Player(P1))
-            && target_slots[0]
-                .legal_targets
-                .contains(&TargetRef::Player(P2)),
-        "slot 0 offers both opponents, got {:?}",
-        target_slots[0].legal_targets
-    );
-
     let events = drive_prompts(
         &mut runner,
         &[TargetRef::Player(P2), TargetRef::Object(given)],
@@ -2834,76 +3166,7 @@ fn restored_base_shaped_iroh_trigger_prompt_is_rebuilt() {
         true,
         1,
     );
-    assert_second_opponent_controls(&mut runner, &events, given, "Iroh, Tea Master");
-}
-
-/// CR 601.2c / CR 608.2b: a pre-change save holds the spell ALREADY on the
-/// stack with only the object target. The validator must judge that occurrence
-/// against the object filter (Legal) and the resolver's no-announced-player
-/// fallback must hand the permanent to the sole legal opponent, exactly as the
-/// base build did — not fizzle the spell and not refuse the save.
-#[test]
-fn restored_legacy_single_object_stack_give_control_resolves_to_the_sole_opponent() {
-    let mut scenario = GameScenario::new_n_player(2, 42);
-    scenario.at_phase(Phase::PreCombatMain);
-    let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
-    let offering = scenario
-        .add_spell_to_hand_from_oracle(P0, "Harmless Offering", false, HARMLESS_OFFERING)
-        .with_mana_cost(ManaCost::Cost {
-            generic: 2,
-            shards: vec![ManaCostShard::Red],
-        })
-        .id();
-    fund_p0(&mut scenario);
-    let mut runner = scenario.build();
-
-    // The only legal opponent is P1, so the production cast can commit with
-    // both declared intents supplied.
-    drop(
-        runner
-            .cast(offering)
-            .target_player(P1)
-            .target_object(bears)
-            .commit(),
-    );
-    let mut stale = runner.state().clone();
-    {
-        let entry = stale
-            .stack
-            .iter_mut()
-            .find(|entry| entry.id == offering)
-            .expect("the spell is on the stack");
-        let ability = entry
-            .ability_mut()
-            .expect("the spell carries its resolved ability");
-        // The base writer stored only the announced object and could not pin
-        // the player or record a two-slot selection.
-        ability.targets = vec![TargetRef::Object(bears)];
-        ability.target_pins.clear();
-        ability.chosen_target_slots = ChosenTargetSlots::Recorded(vec![0]);
-        ability.declared_player_target_slots.clear();
-        ability.illegal_local_target_slots.clear();
-    }
-
-    let restored =
-        restore_state(stale).expect("a pre-recipient stack entry restores on the base shape");
-    let mut runner = GameRunner::from_state(restored);
-    assert!(
-        runner
-            .state()
-            .stack
-            .iter()
-            .any(|entry| entry.id == offering),
-        "the legacy stack entry survives restore"
-    );
-
-    let events = settle(&mut runner);
-    assert_eq!(handoffs(&events), 1, "events = {events:?}");
-    assert_eq!(
-        controller_of(&mut runner, bears),
-        P1,
-        "the sole legal opponent receives the permanent through the fallback"
-    );
+    assert_second_opponent_controls(&mut runner, &events, given, "Iroh, Tea Master restore");
 }
 
 /// CR 603.3d + CR 608.2b: a current-format save at Jinxed Choker's trigger
@@ -2966,4 +3229,1245 @@ fn restored_current_format_jinxed_choker_prompt_accepts_the_second_opponent() {
         1,
         "the restored trigger still puts its charge counter on the Choker"
     );
+}
+
+// --- Restore: a pre-recipient save's stack entry / retarget prompt --------
+
+/// Cast Harmless Offering with P2 as its recipient and stop at the priority
+/// window with the spell on the stack. Returns the runner, the Offering, and
+/// the permanent it hands over.
+fn harmless_offering_stack_at_priority() -> (GameRunner, ObjectId, ObjectId) {
+    let mut scenario = three_player_scenario();
+    let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let offering = scenario
+        .add_spell_to_hand_from_oracle(P0, "Harmless Offering", false, HARMLESS_OFFERING)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Red],
+        })
+        .id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    let commit = runner
+        .cast(offering)
+        .target_player(P2)
+        .target_object(bears)
+        .commit();
+    assert!(
+        matches!(commit.state().waiting_for, WaitingFor::Priority { .. }),
+        "the cast must commit at priority, got {:?}",
+        commit.state().waiting_for
+    );
+    drop(commit);
+    (runner, offering, bears)
+}
+
+/// CR 115.1a + CR 601.2c: a stack entry saved before the recipient slot
+/// existed stores only the object occurrence. Restore refuses it rather than
+/// guessing the player.
+///
+/// The base shape is made by mutating the production (current-format) stack
+/// entry: object occurrences only, no occurrence pin, no declared player stamp.
+#[test]
+fn restored_base_shaped_stack_entry_is_refused() {
+    let (runner, _offering, _bears) = harmless_offering_stack_at_priority();
+    let mut stale = runner.state().clone();
+    let index = give_control_stack_entry_index(&stale);
+    strip_recipient_from_stack_entry(&mut stale, index);
+
+    let error = restore_state(stale).expect_err("the pre-recipient stack entry is refused");
+    assert_legacy_give_control_refusal(error);
+}
+
+/// CR 115.1a + CR 601.2c: the current-format stack entry records the announced
+/// recipient, so restore leaves it alone and the recorded P2 receives the
+/// permanent.
+#[test]
+fn restored_current_format_stack_entry_is_untouched() {
+    let (runner, offering, bears) = harmless_offering_stack_at_priority();
+    let state = runner.state().clone();
+    let index = give_control_stack_entry_index(&state);
+    {
+        let ability = state.stack[index]
+            .ability()
+            .expect("the spell carries its resolved ability");
+        assert_give_control_recipient_node(ability);
+        assert!(
+            ability
+                .targets
+                .iter()
+                .any(|target| matches!(target, TargetRef::Player(P2))),
+            "the production entry records the announced P2: {ability:?}"
+        );
+    }
+
+    let mut runner = GameRunner::from_state(
+        restore_state(state).expect("the current-format stack entry restores"),
+    );
+    assert!(
+        runner
+            .state()
+            .stack
+            .iter()
+            .any(|entry| entry.id == offering),
+        "the stack entry survives restore"
+    );
+    let events = settle(&mut runner);
+    assert_eq!(handoffs(&events), 1, "events = {events:?}");
+    assert_eq!(
+        controller_of(&mut runner, bears),
+        P2,
+        "the recorded recipient receives the permanent"
+    );
+}
+
+/// CR 115.1a + CR 601.2c: Jinxed Idol's activation is recipient-only, so its
+/// base stack shape has no targets at all. Restore refuses it.
+///
+/// The base shape is made by mutating the production activation stack entry:
+/// empty targets, no pin, no declared player stamp.
+#[test]
+fn restored_base_shaped_recipient_only_stack_entry_is_refused() {
+    let (runner, _idol, _fodder) = jinxed_idol_activation_at_priority();
+    let mut stale = runner.state().clone();
+    let index = give_control_stack_entry_index(&stale);
+    strip_recipient_from_stack_entry(&mut stale, index);
+    assert!(
+        stale.stack[index]
+            .ability()
+            .expect("the activation carries its resolved ability")
+            .targets
+            .is_empty(),
+        "the base recipient-only entry has no targets"
+    );
+
+    let error = restore_state(stale).expect_err("the pre-recipient Idol entry is refused");
+    assert_legacy_give_control_refusal(error);
+}
+
+/// CR 115.1a + CR 602.2b: the current-format Jinxed Idol activation records the
+/// announced recipient, so restore leaves it alone and P2 gains the Idol.
+#[test]
+fn restored_current_format_jinxed_idol_stack_is_untouched() {
+    let (runner, idol, fodder) = jinxed_idol_activation_at_priority();
+    let state = runner.state().clone();
+    let index = give_control_stack_entry_index(&state);
+    {
+        let ability = state.stack[index]
+            .ability()
+            .expect("the activation carries its resolved ability");
+        assert_give_control_recipient_node(ability);
+        assert!(
+            ability
+                .targets
+                .iter()
+                .any(|target| matches!(target, TargetRef::Player(P2))),
+            "the production entry records the announced P2: {ability:?}"
+        );
+    }
+
+    let mut runner = GameRunner::from_state(
+        restore_state(state).expect("the current-format Idol activation restores"),
+    );
+    let events = settle(&mut runner);
+    assert_eq!(handoffs(&events), 1, "events = {events:?}");
+    assert_eq!(
+        controller_of(&mut runner, idol),
+        P2,
+        "the recorded recipient receives the Idol"
+    );
+    assert_eq!(
+        runner.state().objects[&fodder].zone,
+        Zone::Graveyard,
+        "the sacrifice cost stays paid"
+    );
+}
+
+/// CR 115.1a + CR 603.3d: Jinxed Choker's trigger is recipient-only, so its
+/// base stack shape has no targets. Restore refuses it.
+///
+/// The base shape is made by mutating the production trigger stack entry:
+/// empty targets, no pin, no declared player stamp.
+#[test]
+fn restored_base_shaped_trigger_stack_entry_is_refused() {
+    let (runner, _choker) = jinxed_choker_trigger_at_priority();
+    let mut stale = runner.state().clone();
+    let index = give_control_stack_entry_index(&stale);
+    strip_recipient_from_stack_entry(&mut stale, index);
+    assert!(
+        stale.stack[index]
+            .ability()
+            .expect("the trigger carries its resolved ability")
+            .targets
+            .is_empty(),
+        "the base recipient-only trigger entry has no targets"
+    );
+
+    let error = restore_state(stale).expect_err("the pre-recipient Choker entry is refused");
+    assert_legacy_give_control_refusal(error);
+}
+
+/// CR 115.1a + CR 603.3d: the current-format Choker trigger records the
+/// announced recipient, so restore leaves it alone, P2 gains the artifact, and
+/// the trigger still adds its charge counter.
+#[test]
+fn restored_current_format_trigger_stack_entry_is_untouched() {
+    let (runner, choker) = jinxed_choker_trigger_at_priority();
+    let state = runner.state().clone();
+    let index = give_control_stack_entry_index(&state);
+    {
+        let ability = state.stack[index]
+            .ability()
+            .expect("the trigger carries its resolved ability");
+        assert_give_control_recipient_node(ability);
+        assert!(
+            ability
+                .targets
+                .iter()
+                .any(|target| matches!(target, TargetRef::Player(P2))),
+            "the production trigger records the announced P2: {ability:?}"
+        );
+    }
+
+    let mut runner = GameRunner::from_state(
+        restore_state(state).expect("the current-format trigger stack entry restores"),
+    );
+    let events = settle(&mut runner);
+    assert_eq!(handoffs(&events), 1, "events = {events:?}");
+    assert_eq!(
+        controller_of(&mut runner, choker),
+        P2,
+        "the recorded recipient receives the Choker"
+    );
+    assert_eq!(
+        counters(&runner, choker, CounterType::Generic("charge".to_string())),
+        1,
+        "the restored trigger still adds its charge counter"
+    );
+}
+
+/// CR 115.1a + CR 115.7d: a retarget prompt persists no ability copy, so the
+/// stack entry it names is the announcement authority. A base-shaped entry
+/// makes the prompt unresumable and restore refuses it.
+///
+/// The base shape is made by mutating the stack entry named by the
+/// `RetargetChoice`: object occurrences only, no pin, no declared player stamp.
+#[test]
+fn restored_base_shaped_retarget_prompt_is_refused() {
+    let (state, _offering, _bears) = deflecting_swat_at_retarget_prompt();
+    let WaitingFor::RetargetChoice {
+        stack_entry_index, ..
+    } = &state.waiting_for
+    else {
+        panic!(
+            "the retarget prompt must be the production wait, got {:?}",
+            state.waiting_for
+        );
+    };
+    let index = *stack_entry_index;
+    let mut stale = state.clone();
+    // Reach guard: the prompt names the declared-recipient entry, and the
+    // mutation strips its recorded recipient.
+    assert_give_control_recipient_node(
+        stale.stack[index]
+            .ability()
+            .expect("the retargeted spell carries its resolved ability"),
+    );
+    strip_recipient_from_stack_entry(&mut stale, index);
+
+    let error = restore_state(stale).expect_err("the pre-recipient retarget prompt is refused");
+    assert_legacy_give_control_refusal(error);
+}
+
+/// CR 115.1a + CR 115.7d: the current-format retarget prompt and the stack
+/// entry it names both record the recipient, so restore leaves them alone and
+/// the retarget answer still hands the permanent to P2.
+#[test]
+fn restored_current_format_retarget_prompt_is_untouched() {
+    let (state, _offering, bears) = deflecting_swat_at_retarget_prompt();
+    let WaitingFor::RetargetChoice {
+        stack_entry_index, ..
+    } = &state.waiting_for
+    else {
+        panic!(
+            "the retarget prompt must be the production wait, got {:?}",
+            state.waiting_for
+        );
+    };
+    let index = *stack_entry_index;
+    assert_give_control_recipient_node(
+        state.stack[index]
+            .ability()
+            .expect("the retargeted spell carries its resolved ability"),
+    );
+
+    let mut runner = GameRunner::from_state(
+        restore_state(state).expect("the current-format retarget prompt restores"),
+    );
+    let WaitingFor::RetargetChoice { slot_pools, .. } = &runner.state().waiting_for else {
+        panic!(
+            "the retarget prompt survives restore, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert!(
+        slot_pools[0].contains(&TargetRef::Player(P2)),
+        "the restored prompt still offers the second opponent: {slot_pools:?}"
+    );
+    runner
+        .act(GameAction::RetargetSpell {
+            new_targets: vec![Some(TargetRef::Player(P2)), Some(TargetRef::Object(bears))],
+        })
+        .expect("the restored retarget prompt accepts the answer");
+    let events = settle(&mut runner);
+    assert_eq!(handoffs(&events), 1, "events = {events:?}");
+    assert_eq!(
+        controller_of(&mut runner, bears),
+        P2,
+        "the retargeted recipient P2 gains the permanent"
+    );
+}
+
+// --- Restore: the cost-payment, mana-payment and modal carriers -----------
+
+/// CR 115.1a + CR 601.2c + CR 602.2b: Jinxed Idol's "Sacrifice a creature:
+/// Target opponent gains control of this artifact" declares its recipient
+/// before it asks for the sacrifice cost, so the production `PayCost` carrier
+/// (`CostResume::Spell`) already records the announced player. Returns the
+/// runner parked at that cost prompt, the Idol, and the sacrifice.
+fn jinxed_idol_at_pay_cost_prompt() -> (GameRunner, ObjectId, ObjectId) {
+    let mut scenario = three_player_scenario();
+    let idol = scenario
+        .add_artifact_from_oracle(P0, "Jinxed Idol", JINXED_IDOL)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let fodder = scenario.add_creature(P0, "Sacrifice Fodder", 1, 1).id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: idol,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("announce the Idol activation");
+    for _ in 0..32 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection {
+                target_slots,
+                selection,
+                ..
+            } => {
+                let slot = &target_slots[selection.current_slot];
+                assert!(
+                    slot.legal_targets.contains(&TargetRef::Player(P2)),
+                    "the recipient slot offers the second opponent: {slot:?}"
+                );
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Player(P2)),
+                    })
+                    .expect("the Idol recipient is accepted");
+            }
+            WaitingFor::PayCost { .. } => return (runner, idol, fodder),
+            other => panic!("unexpected wait before the Idol sacrifice: {other:?}"),
+        }
+    }
+    panic!("the Idol activation never reached its sacrifice prompt");
+}
+
+/// CR 115.1a + CR 601.2c + CR 602.2b: the base shape of a `PayCost` carrier is
+/// the production ability with its player occurrence removed (no pin, no
+/// declared player stamp). The gate judges it because the activation declared
+/// its target before the cost.
+#[test]
+fn restored_base_shaped_pay_cost_prompt_is_refused() {
+    let (runner, _idol, _fodder) = jinxed_idol_at_pay_cost_prompt();
+    let mut stale = runner.state().clone();
+    let WaitingFor::PayCost {
+        resume: CostResume::Spell { spell },
+        ..
+    } = &mut stale.waiting_for
+    else {
+        panic!("the Idol must park at its sacrifice cost prompt");
+    };
+    // Reach guard: this is the announced GiveControl ability, the production
+    // shape records P2, and the sacrifice sits after target declaration (the
+    // deferred cost-before-targets route would leave `deferred_target_selection`
+    // set, and the gate would decline to judge it).
+    assert_give_control_recipient_node(&spell.ability);
+    assert!(
+        spell.ability.targets.contains(&TargetRef::Player(P2)),
+        "the production cost prompt records the announced recipient: {:?}",
+        spell.ability
+    );
+    assert!(
+        !spell.deferred_target_selection,
+        "targets precede this cost: {:?}",
+        spell.ability
+    );
+    strip_recipient_from_ability(&mut spell.ability);
+    assert!(
+        !spell.ability.targets.contains(&TargetRef::Player(P2)),
+        "the mutated cost prompt lacks the player slot: {:?}",
+        spell.ability
+    );
+
+    let error = restore_state(stale).expect_err("the pre-recipient cost prompt is refused");
+    assert_legacy_give_control_refusal(error);
+}
+
+/// CR 115.1a + CR 601.2c + CR 602.2b: the current-format Idol cost prompt
+/// records P2, so it restores and the paid sacrifice hands the Idol to P2.
+#[test]
+fn restored_current_format_pay_cost_prompt_completes() {
+    let (runner, idol, fodder) = jinxed_idol_at_pay_cost_prompt();
+    let WaitingFor::PayCost {
+        resume: CostResume::Spell { spell },
+        ..
+    } = &runner.state().waiting_for
+    else {
+        panic!(
+            "the Idol must park at its sacrifice cost prompt, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert!(
+        spell.ability.targets.contains(&TargetRef::Player(P2)),
+        "the production cost prompt records the announced recipient: {:?}",
+        spell.ability
+    );
+
+    let mut runner = GameRunner::from_state(
+        restore_state(runner.state().clone()).expect("the current-format cost prompt restores"),
+    );
+    assert!(
+        matches!(
+            &runner.state().waiting_for,
+            WaitingFor::PayCost {
+                resume: CostResume::Spell { .. },
+                ..
+            }
+        ),
+        "the cost prompt survives restore, got {:?}",
+        runner.state().waiting_for
+    );
+    runner
+        .act(GameAction::SelectCards {
+            cards: vec![fodder],
+        })
+        .expect("the restored cost prompt accepts the sacrifice");
+    let events = settle(&mut runner);
+    assert_eq!(handoffs(&events), 1, "events = {events:?}");
+    assert_eq!(
+        controller_of(&mut runner, idol),
+        P2,
+        "the recorded recipient receives the Idol"
+    );
+    assert_eq!(
+        runner.state().objects[&fodder].zone,
+        Zone::Graveyard,
+        "the restored sacrifice cost stays paid"
+    );
+}
+
+/// CR 601.2c + CR 601.2g-h: cast Harmless Offering in manual payment mode with
+/// its two targets declared, and park at `ManaPayment`. The spell is the
+/// `GameState::pending_cast` external owner, whose stage is `Costs`
+/// (`game_state.rs:14541-14564`), and its targets were announced on the
+/// ordinary route, so the gate judges it. Returns the runner, the Offering,
+/// and the permanent being handed over.
+fn harmless_offering_at_mana_payment() -> (GameRunner, ObjectId, ObjectId) {
+    let mut scenario = three_player_scenario();
+    let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    scenario.add_creature(P0, "Runeclaw Bear", 2, 2);
+    let offering = scenario
+        .add_spell_to_hand_from_oracle(P0, "Harmless Offering", false, HARMLESS_OFFERING)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Red],
+        })
+        .id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    let card_id = runner.state().objects[&offering].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: offering,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Manual,
+        })
+        .expect("begin the manual Harmless Offering cast");
+    for _ in 0..32 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection {
+                target_slots,
+                selection,
+                ..
+            } => {
+                let slot = &target_slots[selection.current_slot];
+                let target = if slot.legal_targets.contains(&TargetRef::Player(P2)) {
+                    TargetRef::Player(P2)
+                } else {
+                    TargetRef::Object(bears)
+                };
+                assert!(
+                    slot.legal_targets.contains(&target),
+                    "the declared target is legal at its slot: {slot:?}"
+                );
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(target),
+                    })
+                    .expect("the declared target is accepted");
+            }
+            WaitingFor::ManaPayment { .. } => return (runner, offering, bears),
+            other => panic!("unexpected wait before the manual mana payment: {other:?}"),
+        }
+    }
+    panic!("the manual cast never reached its mana payment");
+}
+
+/// CR 601.2c + CR 601.2g-h: a save written before the recipient slot existed
+/// stores the external `pending_cast` at `ManaPayment` with the player
+/// occurrence removed. Restore refuses it instead of resuming on a guessed
+/// recipient.
+///
+/// The base shape is made by mutating the production external `pending_cast`:
+/// object occurrences only, no pin, no declared player stamp.
+#[test]
+fn restored_base_shaped_pending_cast_at_mana_payment_is_refused() {
+    let (runner, _offering, _bears) = harmless_offering_at_mana_payment();
+    let state = runner.state();
+    // Reach guard: the external owner is live at `ManaPayment`, its stage is
+    // `Costs` (the external-owner arm of `pending_cast_stage`), and the
+    // production ability records the announced recipient.
+    assert!(
+        matches!(
+            state.waiting_for,
+            WaitingFor::ManaPayment { player, .. } if player == P0
+        ),
+        "the cast must park at its mana payment, got {:?}",
+        state.waiting_for
+    );
+    let pending = state
+        .pending_cast
+        .as_deref()
+        .expect("ManaPayment carries the external pending cast");
+    assert_give_control_recipient_node(&pending.ability);
+    assert!(
+        pending.ability.targets.contains(&TargetRef::Player(P2)),
+        "the production mana payment records the announced recipient: {:?}",
+        pending.ability
+    );
+    assert!(
+        !pending.deferred_target_selection,
+        "the ordinary route declared targets before paying: {:?}",
+        pending.ability
+    );
+
+    let mut stale = runner.state().clone();
+    let pending = stale
+        .pending_cast
+        .as_deref_mut()
+        .expect("the mutated save still carries the cast");
+    strip_recipient_from_ability(&mut pending.ability);
+    assert!(
+        !pending.ability.targets.contains(&TargetRef::Player(P2)),
+        "the mutated mana payment lacks the player slot: {:?}",
+        pending.ability
+    );
+
+    let error = restore_state(stale).expect_err("the pre-recipient mana payment is refused");
+    assert_legacy_give_control_refusal(error);
+}
+
+/// CR 601.2c + CR 601.2g-h: the current-format mana payment records P2, so it
+/// restores, pays from the pool, and the Offering hands the permanent to P2.
+#[test]
+fn restored_current_format_mana_payment_completes() {
+    let (runner, _offering, bears) = harmless_offering_at_mana_payment();
+    let pending = runner
+        .state()
+        .pending_cast
+        .as_deref()
+        .expect("ManaPayment carries the external pending cast");
+    assert!(
+        pending.ability.targets.contains(&TargetRef::Player(P2)),
+        "the production mana payment records the announced recipient: {:?}",
+        pending.ability
+    );
+
+    let mut runner = GameRunner::from_state(
+        restore_state(runner.state().clone()).expect("the current-format mana payment restores"),
+    );
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::ManaPayment { .. }),
+        "the mana payment survives restore, got {:?}",
+        runner.state().waiting_for
+    );
+    let events = settle(&mut runner);
+    assert_eq!(handoffs(&events), 1, "events = {events:?}");
+    assert_eq!(
+        controller_of(&mut runner, bears),
+        P2,
+        "the recorded recipient receives the permanent"
+    );
+}
+
+/// CR 700.2 + CR 601.2b: Rules of Acquisition's mode 2 ("Target opponent gains
+/// control of target nonland permanent you control. If they do, you draw three
+/// cards.") parked at its two-slot target prompt. Two permanents are eligible
+/// so the base single-object slot itself could park.
+fn rules_of_acquisition_at_target_prompt() -> (GameRunner, ObjectId) {
+    let mut scenario = three_player_scenario();
+    let given = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    scenario.add_creature(P0, "Runeclaw Bear", 2, 2);
+    let rules = scenario
+        .add_spell_to_hand_from_oracle(P0, "Rules of Acquisition", false, RULES_OF_ACQUISITION)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 3,
+            shards: vec![ManaCostShard::Blue, ManaCostShard::Blue],
+        })
+        .id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    let card_id = runner.state().objects[&rules].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: rules,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("begin the Rules of Acquisition cast");
+    for _ in 0..32 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ModeChoice { .. } => {
+                runner
+                    .act(GameAction::SelectModes { indices: vec![1] })
+                    .expect("mode 2 is chosen");
+            }
+            WaitingFor::TargetSelection { .. } => return (runner, given),
+            other => panic!("unexpected wait before the modal target prompt: {other:?}"),
+        }
+    }
+    panic!("the modal cast never reached its target prompt");
+}
+
+/// CR 700.2 + CR 115.1a + CR 601.2c: a base save of a modal spell's target
+/// prompt stores only the object slot, so the intended recipient cannot be
+/// recovered and restore refuses it.
+///
+/// The base shape is made by mutating the production prompt: keep the object
+/// slot and start a pristine selection.
+#[test]
+fn restored_base_shaped_modal_target_prompt_is_refused() {
+    let (runner, _given) = rules_of_acquisition_at_target_prompt();
+    let WaitingFor::TargetSelection {
+        player,
+        pending_cast,
+        target_slots,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the modal spell must stop at its target prompt, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    // Reach guard: the chosen mode's carrier is the declared-recipient node,
+    // the production prompt has recipient + object, and the object slot offers
+    // more than one legal permanent (so the base slot could park).
+    assert_give_control_recipient_node(&pending_cast.ability);
+    assert_eq!(
+        target_slots.len(),
+        2,
+        "recipient + object: {target_slots:?}"
+    );
+    assert!(
+        target_slots[0]
+            .legal_targets
+            .iter()
+            .all(|target| matches!(target, TargetRef::Player(_))),
+        "slot 0 is the announced recipient: {target_slots:?}"
+    );
+    assert!(
+        target_slots[1]
+            .legal_targets
+            .iter()
+            .filter(|target| matches!(target, TargetRef::Object(_)))
+            .count()
+            >= 2,
+        "the base object slot would have parked on two legal targets: {target_slots:?}"
+    );
+    let object_slot = target_slots[1].clone();
+
+    let mut stale = runner.state().clone();
+    stale.waiting_for = WaitingFor::TargetSelection {
+        player,
+        pending_cast,
+        target_slots: vec![object_slot.clone()],
+        mode_labels: vec![],
+        selection: TargetSelectionProgress {
+            current_slot: 0,
+            selected_slots: vec![],
+            current_legal_targets: object_slot.legal_targets,
+        },
+    };
+    let WaitingFor::TargetSelection { target_slots, .. } = &stale.waiting_for else {
+        unreachable!("just built a modal target prompt");
+    };
+    assert_eq!(target_slots.len(), 1, "object slot only: {target_slots:?}");
+    assert_no_player_slot(target_slots);
+
+    let error = restore_state(stale).expect_err("the pre-recipient modal prompt is refused");
+    assert_legacy_give_control_refusal(error);
+}
+
+/// CR 700.2 + CR 115.1a + CR 601.2c: the current-format mode-2 prompt records
+/// the announced recipient, so it restores and hands the permanent to P2.
+#[test]
+fn restored_current_format_modal_prompt_is_untouched() {
+    let (runner, given) = rules_of_acquisition_at_target_prompt();
+    let WaitingFor::TargetSelection { target_slots, .. } = &runner.state().waiting_for else {
+        panic!(
+            "the modal spell must stop at its target prompt, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(
+        target_slots.len(),
+        2,
+        "the current format announces both slots: {target_slots:?}"
+    );
+    assert!(
+        target_slots[0]
+            .legal_targets
+            .contains(&TargetRef::Player(P2)),
+        "slot 0 offers the second opponent: {target_slots:?}"
+    );
+
+    let mut runner = GameRunner::from_state(
+        restore_state(runner.state().clone()).expect("the current-format modal prompt restores"),
+    );
+    let WaitingFor::TargetSelection { target_slots, .. } = &runner.state().waiting_for else {
+        panic!(
+            "the modal target prompt survives restore, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(
+        target_slots.len(),
+        2,
+        "the prompt is untouched: {target_slots:?}"
+    );
+    let events = drive_prompts(
+        &mut runner,
+        &[TargetRef::Player(P2), TargetRef::Object(given)],
+        &[],
+        false,
+        1,
+    );
+    assert_second_opponent_controls(&mut runner, &events, given, "Rules of Acquisition restore");
+}
+
+/// CR 700.2 + CR 601.2b: Rules of Acquisition's pre-target `ModeChoice` is a
+/// `Proposal`-stage carrier, so the recipient has not been announced and the
+/// gate leaves the save alone.
+fn rules_of_acquisition_at_mode_choice() -> GameRunner {
+    let mut scenario = three_player_scenario();
+    scenario.add_creature(P0, "Grizzly Bears", 2, 2);
+    let rules = scenario
+        .add_spell_to_hand_from_oracle(P0, "Rules of Acquisition", false, RULES_OF_ACQUISITION)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 3,
+            shards: vec![ManaCostShard::Blue, ManaCostShard::Blue],
+        })
+        .id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    let card_id = runner.state().objects[&rules].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: rules,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("begin the Rules of Acquisition cast");
+    if matches!(runner.state().waiting_for, WaitingFor::ModeChoice { .. }) {
+        return runner;
+    }
+    panic!(
+        "the modal cast must stop at its mode choice first, got {:?}",
+        runner.state().waiting_for
+    );
+}
+
+/// CR 700.2 + CR 601.2b: a pre-target modal prompt restores untouched; the
+/// gate does not treat an unannounced recipient as missing.
+#[test]
+fn restored_pre_target_modal_prompt_is_untouched() {
+    let runner = rules_of_acquisition_at_mode_choice();
+    assert!(
+        matches!(&runner.state().waiting_for, WaitingFor::ModeChoice { .. }),
+        "the helper parks at the mode choice, got {:?}",
+        runner.state().waiting_for
+    );
+
+    let restored = restore_state(runner.state().clone())
+        .expect("the pre-target modal prompt restores untouched");
+    assert!(
+        matches!(&restored.waiting_for, WaitingFor::ModeChoice { .. }),
+        "the mode choice survives restore, got {:?}",
+        restored.waiting_for
+    );
+}
+
+// --- Restore: a resolving stack entry -------------------------------------
+
+/// CR 608.2c + CR 601.2c: create a real mid-resolution prompt (the mass-library
+/// ordering choice `ChangeZoneAll` opens) and replace its resolving carrier
+/// with a production Harmless Offering stack entry. The prompt is the production
+/// authority; only the carrier is transplanted, so the gate sees the same
+/// `resolving_stack_entry` shape a real resolution pause persists.
+fn resolving_state_with_offering_entry() -> GameState {
+    let mut state = GameState::new_two_player(42);
+    state.phase = Phase::PreCombatMain;
+    state.active_player = P0;
+    state.priority_player = P0;
+    state.waiting_for = WaitingFor::Priority { player: P0 };
+    let first = create_object(
+        &mut state,
+        CardId(500),
+        P0,
+        "First Creature".to_string(),
+        Zone::Battlefield,
+    );
+    let second = create_object(
+        &mut state,
+        CardId(501),
+        P0,
+        "Second Creature".to_string(),
+        Zone::Battlefield,
+    );
+    for card in [first, second] {
+        let object = state
+            .objects
+            .get_mut(&card)
+            .expect("newly created card exists");
+        object
+            .card_types
+            .core_types
+            .push(engine::types::card_type::CoreType::Creature);
+        object.base_card_types = object.card_types.clone();
+    }
+    let ability = ResolvedAbility::new(
+        Effect::ChangeZoneAll {
+            actor: LibraryInstructionActor::Controller,
+            origin: Some(Zone::Battlefield),
+            destination: Zone::Library,
+            target: TargetFilter::Controller,
+            enters_under: None,
+            enter_tapped: engine::types::zones::EtbTapState::Unspecified,
+            enters_attacking: false,
+            enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
+            face_down_profile: None,
+            library_position: Some(LibraryPosition::Bottom),
+            library_shuffle: Default::default(),
+            random_order: false,
+        },
+        vec![],
+        ObjectId(900),
+        P0,
+    );
+    state.resolving_stack_entry = Some(engine::types::game_state::StackEntry {
+        id: ObjectId(901),
+        source_id: ability.source_id,
+        controller: P0,
+        kind: StackEntryKind::ActivatedAbility {
+            source_id: ability.source_id,
+            ability: Box::new(ability.clone()),
+        },
+    });
+    resolve_all(&mut state, &ability, &mut Vec::new())
+        .expect("the real ChangeZoneAll opens its mass ordering prompt");
+    assert!(
+        matches!(state.waiting_for, WaitingFor::EffectZoneChoice { .. }),
+        "the production mid-resolution prompt is parked, got {:?}",
+        state.waiting_for
+    );
+
+    state.resolving_stack_entry = Some(fresh_offering_entry(&mut state));
+    state
+}
+
+/// CR 115.1a + CR 601.2c: a production stack entry moved into
+/// `resolving_stack_entry` of a real parked resolution, then stripped to the
+/// base shape. Restore refuses it rather than guessing the recipient.
+#[test]
+fn restored_base_shaped_resolving_stack_entry_is_refused() {
+    // Admission first: the same graft, unmutated, passes the restore
+    // validators and reaches the finalizer.
+    restore_state(resolving_state_with_offering_entry())
+        .expect("the production resolving entry is admissible");
+    let mut stale = resolving_state_with_offering_entry();
+    // Reach guard: the real resolution prompt is parked, and the resolving
+    // carrier is the production declared-recipient ability that records P2.
+    assert!(
+        matches!(stale.waiting_for, WaitingFor::EffectZoneChoice { .. }),
+        "the graft sits on the real resolution prompt, got {:?}",
+        stale.waiting_for
+    );
+    assert_give_control_recipient_node(
+        stale
+            .resolving_stack_entry
+            .as_ref()
+            .and_then(|entry| entry.ability())
+            .expect("the resolving carrier holds the production ability"),
+    );
+    strip_recipient_from_resolving_entry(&mut stale);
+    assert!(
+        !stale
+            .resolving_stack_entry
+            .as_ref()
+            .and_then(|entry| entry.ability())
+            .expect("the resolving carrier survives the mutation")
+            .targets
+            .iter()
+            .any(|target| matches!(target, TargetRef::Player(_))),
+        "the mutated save lacks the player slot"
+    );
+
+    let error = restore_state(stale).expect_err("the pre-recipient resolving entry is refused");
+    assert_legacy_give_control_refusal(error);
+}
+
+/// CR 608.2c + CR 601.2c: the current-format resolving entry records the
+/// announced recipient, so the real mid-resolution prompt restores with the
+/// carrier untouched.
+#[test]
+fn restored_current_format_resolving_stack_entry_is_untouched() {
+    let restored = restore_state(resolving_state_with_offering_entry())
+        .expect("the current-format resolving entry restores");
+    assert!(
+        matches!(&restored.waiting_for, WaitingFor::EffectZoneChoice { .. }),
+        "the mid-resolution prompt survives restore, got {:?}",
+        restored.waiting_for
+    );
+    let ability = restored
+        .resolving_stack_entry
+        .as_ref()
+        .and_then(|entry| entry.ability())
+        .expect("the resolving carrier survives restore");
+    assert_give_control_recipient_node(ability);
+    assert!(
+        ability.targets.contains(&TargetRef::Player(P2)),
+        "the restored carrier still records P2: {ability:?}"
+    );
+}
+
+// --- Restore: a recovery checkpoint --------------------------------------
+
+/// Maralen of the Mornsong, verbatim Oracle text: a CR 121.3 can't-draw effect.
+const MARALEN_ORACLE: &str = "Players can't draw cards.\nAt the beginning of each player's draw step, that player loses 3 life, searches their library for a card, puts it into their hand, then shuffles.";
+/// Humility, verbatim Oracle text: mutes Maralen while it is on the battlefield.
+const HUMILITY_ORACLE: &str =
+    "All creatures lose all abilities and have base power and toughness 1/1.";
+/// Stinkweed Imp, verbatim Oracle text: Dredge 5 makes P0's draw a replacement
+/// choice, which is the paused prompt a checkpoint is taken against.
+const STINKWEED_IMP_ORACLE: &str = "Flying\nWhenever this creature deals combat damage to a creature, destroy that creature.\nDredge 5 (If you would draw a card, you may mill five cards instead. If you do, return this card from your graveyard to your hand.)";
+const CHECKPOINT_LIBRARY: [&str; 12] = [
+    "Library 1",
+    "Library 2",
+    "Library 3",
+    "Library 4",
+    "Library 5",
+    "Library 6",
+    "Library 7",
+    "Library 8",
+    "Library 9",
+    "Library 10",
+    "Library 11",
+    "Library 12",
+];
+
+/// CR 121.2: one one-card draw instruction, as a resolution-time cost leg.
+fn draw_one_cost() -> AbilityCost {
+    AbilityCost::EffectCost {
+        effect: Box::new(Effect::Draw {
+            count: QuantityExpr::Fixed { value: 1 },
+            target: TargetFilter::Controller,
+        }),
+    }
+}
+
+/// CR 118.12 + CR 614.17a: stage a real resolution-time draw cost, park at its
+/// Dredge replacement prompt, and concede Maralen's controller. Humility (under
+/// P2) is still on the battlefield, so drawing remains possible and the accepted
+/// prefix stays parked with its recovery checkpoint. Two Dredge sources and two
+/// draw legs keep a replacement prompt parked after the checkpoint contract
+/// re-settles the first one. Returns the runner.
+fn staged_draw_cost_checkpoint() -> GameRunner {
+    let mut scenario = GameScenario::new_n_player(3, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    for player in [P0, P1, P2] {
+        scenario.with_library_top(player, &CHECKPOINT_LIBRARY);
+    }
+    let source = scenario.add_creature(P0, "Draw Cost Source", 1, 1).id();
+    for _ in 0..2 {
+        scenario
+            .add_creature_to_graveyard(P0, "Stinkweed Imp", 1, 2)
+            .from_oracle_text(STINKWEED_IMP_ORACLE);
+    }
+    scenario.add_creature_from_oracle(P1, "Maralen of the Mornsong", 2, 3, MARALEN_ORACLE);
+    scenario.add_enchantment_from_oracle(P2, "Humility", HUMILITY_ORACLE);
+    scenario.add_card_to_hand(P0, "Hand A");
+    scenario.add_card_to_hand(P0, "Hand B");
+    let mut runner = scenario.build();
+    evaluate_layers(runner.state_mut());
+
+    let root = ResolvedAbility::new(
+        Effect::PayCost {
+            cost: AbilityCost::Composite {
+                costs: vec![draw_one_cost(), draw_one_cost()],
+            },
+            scale: None,
+            payer: TargetFilter::Controller,
+        },
+        vec![],
+        source,
+        P0,
+    );
+    resolve_ability_chain(runner.state_mut(), &root, &mut Vec::new(), 0)
+        .expect("the staged draw cost resolves to its Dredge prompt");
+    assert!(
+        runner.state().payment_transaction.is_some(),
+        "the resolution-time payment is staged"
+    );
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::ReplacementChoice { player: P0, .. }
+        ),
+        "the Dredge replacement choice is the pause, got {:?}",
+        runner.state().waiting_for
+    );
+
+    apply(
+        runner.state_mut(),
+        P1,
+        GameAction::Concede { player_id: P1 },
+    )
+    .expect("Maralen's controller concedes during the staged payment");
+    assert!(
+        runner
+            .state()
+            .payment_transaction
+            .as_deref()
+            .and_then(|transaction| transaction.recovered.as_deref())
+            .is_some(),
+        "the concession parks the accepted prefix as a recovery checkpoint"
+    );
+    runner
+}
+
+/// CR 115.1a + CR 601.2c + CR 614.17a: insert the production Harmless Offering
+/// stack entry into the checkpoint's own state. Only the checkpoint is mutated;
+/// its `waiting_for` is left alone, so the checkpoint admission check
+/// (`nested.waiting_for == canonical`) still holds.
+fn checkpoint_with_offering_entry(strip_recipient: bool) -> GameState {
+    let mut runner = staged_draw_cost_checkpoint();
+    let checkpoint = runner
+        .state_mut()
+        .payment_transaction
+        .as_deref_mut()
+        .and_then(|transaction| transaction.recovered.as_deref_mut())
+        .expect("the checkpoint is live");
+    let entry = fresh_offering_entry(&mut checkpoint.state);
+    checkpoint.state.stack.push_back(entry);
+    if strip_recipient {
+        let index = give_control_stack_entry_index(&checkpoint.state);
+        strip_recipient_from_stack_entry(&mut checkpoint.state, index);
+    } else {
+        assert!(
+            checkpoint
+                .state
+                .stack
+                .iter()
+                .filter_map(|entry| entry.ability())
+                .any(|ability| ability.targets.contains(&TargetRef::Player(P2))),
+            "the production checkpoint entry records the announced recipient"
+        );
+    }
+    runner.state().clone()
+}
+
+/// CR 115.1a + CR 601.2c + CR 614.17a: the checkpoint is a second executable
+/// game. A base-shaped GiveControl ability inside it is refused.
+#[test]
+fn restored_base_shaped_checkpoint_is_refused() {
+    // Admission first: the same checkpoint graft, unmutated, restores. The
+    // checkpoint's `waiting_for` is untouched, so the admission equality
+    // (`nested.waiting_for == canonical`) holds for both variants.
+    restore_state(checkpoint_with_offering_entry(false))
+        .expect("the current-format checkpoint entry is admissible");
+    let error = restore_state(checkpoint_with_offering_entry(true))
+        .expect_err("the pre-recipient checkpoint is refused");
+    assert_legacy_give_control_refusal(error);
+}
+
+/// CR 115.1a + CR 601.2c + CR 614.17a: the current-format checkpoint records
+/// the recipient, so restore leaves the checkpoint's own state alone.
+#[test]
+fn restored_current_format_checkpoint_is_untouched() {
+    let restored = restore_state(checkpoint_with_offering_entry(false))
+        .expect("the current-format checkpoint restores");
+    let checkpoint = restored
+        .payment_transaction
+        .as_deref()
+        .and_then(|transaction| transaction.recovered.as_deref())
+        .expect("the checkpoint survives restore");
+    let ability = checkpoint
+        .state
+        .stack
+        .iter()
+        .filter_map(|entry| entry.ability())
+        .find(|ability| {
+            give_control_recipient_slot_filter(
+                &ability.effect,
+                ability.target_choice_timing,
+                ability.multi_target.as_ref(),
+                ability.target_selection_mode,
+            )
+            .is_some()
+        })
+        .expect("the grafted GiveControl entry survives restore");
+    assert!(
+        ability.targets.contains(&TargetRef::Player(P2)),
+        "the checkpoint entry still records P2: {ability:?}"
+    );
+}
+
+// --- Restore: a target prompt nested under trigger ordering ---------------
+
+/// CR 603.3b + CR 601.2c: hand-build the ordering envelope around a production
+/// Harmless Offering `TargetSelection` prompt. The top-level prompt is
+/// `OrderTriggers`; the carrier under test is
+/// `pending_trigger_order.resume_after_ordering`. The ordering groups are empty
+/// because this is a shape test for the nested scan, not a trigger-count test.
+/// `strip_recipient` removes the persisted player slot from the production
+/// prompt's slot list.
+fn offering_prompt_under_trigger_ordering(strip_recipient: bool) -> GameState {
+    let (runner, _bears, prompt) = harmless_offering_at_target_prompt();
+    let nested = if strip_recipient {
+        let WaitingFor::TargetSelection {
+            player,
+            pending_cast,
+            target_slots,
+            ..
+        } = prompt
+        else {
+            panic!("the production prompt is a target prompt");
+        };
+        let object_slot = target_slots[1].clone();
+        WaitingFor::TargetSelection {
+            player,
+            pending_cast,
+            target_slots: vec![object_slot.clone()],
+            mode_labels: vec![],
+            selection: TargetSelectionProgress {
+                current_slot: 0,
+                selected_slots: vec![],
+                current_legal_targets: object_slot.legal_targets,
+            },
+        }
+    } else {
+        prompt
+    };
+    let mut state = runner.state().clone();
+    state.waiting_for = WaitingFor::OrderTriggers {
+        player: P0,
+        triggers: vec![],
+    };
+    state.pending_trigger_order = Some(PendingTriggerOrder {
+        groups: vec![],
+        resume_after_ordering: Some(Box::new(nested)),
+    });
+    state
+}
+
+/// CR 603.3b + CR 601.2c: a base-shaped target prompt nested in
+/// `resume_after_ordering` is scanned by the same prompt rule as the top level,
+/// so restore refuses it.
+///
+/// The ordering envelope is hand-built around the production prompt (the
+/// integration test target cannot call the crate-private gate directly, so the
+/// scan is exercised through the public restore chokepoint). The production
+/// prompt itself is unmutated except for the base-shape slot removal.
+#[test]
+fn restored_base_shaped_prompt_under_trigger_ordering_is_refused() {
+    let state = offering_prompt_under_trigger_ordering(true);
+    // Reach guard: the nested carrier is the declared-recipient prompt and its
+    // persisted slot list has no player occurrence.
+    let WaitingFor::TargetSelection {
+        pending_cast,
+        target_slots,
+        ..
+    } = state
+        .pending_trigger_order
+        .as_ref()
+        .and_then(|order| order.resume_after_ordering.as_deref())
+        .expect("the nested wait is present")
+    else {
+        panic!("the nested wait is a target prompt");
+    };
+    assert_give_control_recipient_node(&pending_cast.ability);
+    assert_no_player_slot(target_slots);
+
+    let error = restore_state(state).expect_err("the pre-recipient nested prompt is refused");
+    assert_legacy_give_control_refusal(error);
+}
+
+/// CR 115.1a + CR 601.2c: a production Harmless Offering stack entry with a
+/// fresh source object, for transplanting into another state's stack or
+/// `resolving_stack_entry`. The ability is the production announcement shape;
+/// only the identity fields are remapped so the host state owns the object.
+fn fresh_offering_entry(state: &mut GameState) -> engine::types::game_state::StackEntry {
+    let (runner, _offering, _bears) = harmless_offering_stack_at_priority();
+    let index = give_control_stack_entry_index(runner.state());
+    let mut entry = runner.state().stack[index].clone();
+    let source_id = create_object(
+        state,
+        CardId(9001),
+        P0,
+        "Harmless Offering".to_string(),
+        Zone::Stack,
+    );
+    entry.id = source_id;
+    entry.source_id = source_id;
+    if let StackEntryKind::Spell { card_id, .. } = &mut entry.kind {
+        *card_id = CardId(9001);
+    }
+    if let Some(ability) = entry.ability_mut() {
+        ability.source_id = source_id;
+        // The host state owns a different object at the original target id, so
+        // the production pins and cast/source epochs cannot describe it. The
+        // player occurrence and its chosen-position record are the announcement
+        // fact the gate reads.
+        ability.target_pins.clear();
+        ability.target_incarnations.clear();
+        ability.source_incarnation = None;
+        ability.announced_source_incarnation = None;
+        ability.cast_occurrence = None;
+    }
+    entry
 }

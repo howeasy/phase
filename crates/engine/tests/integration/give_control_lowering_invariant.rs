@@ -338,7 +338,6 @@ fn akroan_horse_etb_still_hands_it_to_the_chosen_opponent_in_three_players() {
         .as_artifact_creature()
         .with_subtypes(vec!["Horse"])
         .with_mana_cost(ManaCost::generic(4))
-        .with_color(vec![ManaColor::White])
         .id();
     // Printed {4}: four real untapped lands pay through the production
     // auto-tap path.

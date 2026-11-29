@@ -3,5 +3,5 @@
     "full",
     "wire"
   ],
-  "reason": "WaitingFor::TargetSelection and TriggerTargetSelection now carry a declared GiveControl recipient slot; an older peer offers or answers a prompt that omits a required target"
+  "reason": "WaitingFor::TargetSelection and TriggerTargetSelection now carry a declared GiveControl recipient slot; an older peer offers or answers a prompt that omits a required target, and a save written before the slot existed is refused at restore"
 }

@@ -22348,15 +22348,16 @@ pub enum PersistedRestoreError {
     /// during it, so the order the rule requires cannot be rebuilt.
     #[error("RESTORE_INCOMPATIBLE_TRIGGER_PLACEMENT: This saved game was paused while triggered abilities were being put on the stack, and it was made by an earlier version of the game that did not record which of them belong to that step. Their order cannot be rebuilt as the rules require, so it cannot be continued.")]
     LegacyTriggerPlacementNotRestorable,
-    /// CR 601.2c / CR 602.2b / CR 603.3d: a target prompt saved before the
-    /// declared `Effect::GiveControl` recipient slot existed no longer matches
-    /// the ability's printed announcement, and the save has already announced
-    /// past the missing slot (or the ability is modal). The prompt is never
-    /// rebuilt on a guessed announcement.
-    #[error("RESTORE_INCOMPATIBLE_PENDING_TARGET_SELECTION: This saved game was paused while targets were being chosen for an ability that puts a permanent under another player's control, and it was made by an earlier version of the game that did not record the recipient as a separate target. The prompt cannot be rebuilt as the rules require, so it cannot be continued.")]
-    PendingTargetSelectionNotRestorable { object_id: ObjectId },
     #[error("RESTORE_INCOMPATIBLE_ESCAPE_ENTRY: This saved game was paused while a permanent cast with Escape was entering. The earlier version could apply both counter amounts. Load a save from before the cast or start a new game.")]
     LegacyEscapeEntryNotRestorable,
+    /// CR 115.1 + CR 601.2c: a save written before a declared-recipient
+    /// `Effect::GiveControl` recorded the player it hands the permanent to as a
+    /// separate target has already announced past that slot, or parked a
+    /// prompt that only holds the object slot. The intended player cannot be
+    /// recovered from the save, so it is refused rather than resumed on a
+    /// guessed recipient.
+    #[error("RESTORE_INCOMPATIBLE_GIVE_CONTROL_RECIPIENT: This saved game was paused while an ability that hands a permanent to another player had not recorded the recipient the current game records as a target. The intended player cannot be known, so it cannot be continued.")]
+    LegacyGiveControlRecipientNotRestorable,
 }
 
 /// CR 118.12 + CR 400.7: the object-naming prompts a staged payment parks
@@ -22488,6 +22489,18 @@ impl PreparedPersistedGameState {
             .and_then(|transaction| transaction.recovered.as_deref_mut())
         {
             crate::game::layers::flush_layers(&mut checkpoint.state);
+        }
+        // CR 115.1 + CR 601.2c: the checkpoint is a second executable game, so
+        // its own announcement shapes decide whether a pre-recipient
+        // GiveControl ability can be continued. Refusing before the answerable
+        // probe lets the specific error win over a generic
+        // `InvalidPaymentTransaction`.
+        if let Some(checkpoint) = state
+            .payment_transaction
+            .as_deref()
+            .and_then(|transaction| transaction.recovered.as_deref())
+        {
+            crate::game::engine::refuse_legacy_give_control_recipient(&checkpoint.state)?;
         }
         state
             .validate_recovered_prompt_answerable()

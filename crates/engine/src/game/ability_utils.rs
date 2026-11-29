@@ -35,9 +35,9 @@ use crate::types::ability::mana_multi_role;
 #[cfg(test)]
 use crate::types::counter::CounterType;
 use crate::types::game_state::{
-    ChainStep, DistributionScope, DistributionUnit, GameState, PtDirection, RetargetSlotAddress,
-    StackEntryKind, TargetEffectDetail, TargetSelectionConstraint, TargetSelectionProgress,
-    TargetSelectionSlot,
+    ChainStep, DistributionScope, DistributionUnit, GameState, PendingCast, PtDirection,
+    RetargetSlotAddress, StackEntryKind, TargetEffectDetail, TargetSelectionConstraint,
+    TargetSelectionProgress, TargetSelectionSlot,
 };
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef, LEGACY_INCARNATION};
 use crate::types::player::PlayerId;
@@ -4591,21 +4591,7 @@ fn validate_targets_in_chain_inner(
         validated.target_choice_timing,
         validated.multi_target.as_ref(),
         validated.target_selection_mode,
-    )
-    .filter(|_| {
-        // CR 601.2c + CR 608.2b: a save written before the declared recipient
-        // slot existed holds the pre-change base shape — the object alone at
-        // position 0, with no player occurrence. That is not a current-format
-        // two-slot node, so this arm declines it and the generic
-        // `Some(filter)` arm below judges the object against the effect's own
-        // OBJECT filter, exactly as base did. At resolution the resolver's
-        // no-announced-player fallback (`gain_control::give_control_recipient`
-        // -> `unique_recipient_from_filter`) hands the permanent to the sole
-        // legal opponent in a two-player game.
-        !(occurrence_count == 1
-            && matches!(validated.targets.first(), Some(TargetRef::Object(_)))
-            && extract_target_filter_from_effect(&validated.effect).is_some())
-    }) {
+    ) {
         // CR 115.1a/c/d + CR 608.2b: the announced recipient occupies position 0
         // and the generic object target position 1 (only when the effect
         // surfaces one). This arm must precede the generic `Some(filter)` arm
@@ -5014,6 +5000,193 @@ fn validate_targets_in_chain_inner(
     }
     restamp_chosen_group_targets(&mut validated);
     validated
+}
+
+/// CR 115.1 + CR 601.2c: what a saved ability's announcement says about the
+/// player slot a declared-recipient [`Effect::GiveControl`] announces.
+///
+/// A restore must refuse only a save whose shape PROVES the recipient slot
+/// absent; every state this predicate cannot decide is [`Self::Unknown`] and
+/// is left to the existing behaviour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecipientVerdict {
+    /// No announced `GiveControl` recipient node exists in the chain.
+    NotApplicable,
+    /// The announcement structure records the recipient slot.
+    Present,
+    /// The announcement structure proves the single recipient slot absent.
+    Missing,
+    /// The shape does not decide either way (optional, plural, unrecorded, or
+    /// an event-seeded player occurrence).
+    Unknown,
+}
+
+/// CR 601.2b + CR 601.2c: whether this cast/activation has already declared
+/// its targets. False while the cast is on the deferred route, where costs are
+/// paid BEFORE targets (`PendingCast::deferred_target_selection` is set by every
+/// producer and cleared by `begin_deferred_target_selection` immediately before
+/// it builds the target slots).
+pub(crate) fn targets_already_announced(pending: &PendingCast) -> bool {
+    !pending.deferred_target_selection
+}
+
+/// CR 115.1a + CR 601.2c: read the recipient slot from the ANNOUNCEMENT
+/// structure only — no live slot build. The walk is the announcement authority
+/// ([`walk_announced_nodes`]), which visits exactly the nodes that own
+/// announced targets: `WhenYouDo` riders, unpaid `AdditionalCostPaidInstead`
+/// children, every `ElseAbility` edge, children of a deferring parent and
+/// `Inherited` riders are skipped. A recipient node is one where
+/// [`give_control_recipient_slot_filter`] is `Some`.
+///
+/// The recipient is printed at declared position 0, and each node owns its
+/// announced targets, so a recipient node with no player occurrence proves the
+/// one player-only slot absent. A player stored on another node neither fills
+/// it nor makes the recipient's absence ambiguous. A full expected-slot count is
+/// deliberately not computed: the only slot authority is state-dependent
+/// ([`build_target_slots_for_announcement`]), and a build error must not turn a
+/// provable legacy entry into `Unknown`.
+pub(crate) fn announced_recipient_verdict(ability: &ResolvedAbility) -> RecipientVerdict {
+    let mut recipient_nodes: Vec<&ResolvedAbility> = Vec::new();
+    walk_announced_nodes(ability, &mut |node, _| {
+        if give_control_recipient_slot_filter(
+            &node.effect,
+            node.target_choice_timing,
+            node.multi_target.as_ref(),
+            node.target_selection_mode,
+        )
+        .is_some()
+        {
+            recipient_nodes.push(node);
+        }
+    });
+
+    if recipient_nodes.is_empty() {
+        return RecipientVerdict::NotApplicable;
+    }
+    // CR 601.2c: an "up to one" recipient may legally be declined, so an empty
+    // player occurrence is not proof the slot was absent.
+    if recipient_nodes.iter().any(|node| node.optional_targeting) {
+        return RecipientVerdict::Unknown;
+    }
+    // Two announced recipient nodes cannot be told apart from the saved shape.
+    let [node] = recipient_nodes.as_slice() else {
+        return RecipientVerdict::Unknown;
+    };
+
+    // CR 115.1 + CR 608.2b: the declared player slot at position 0 is recorded
+    // even when validation dropped the occurrence as illegal, so both a stored
+    // position and the dropped stamp prove the announcement.
+    if node.declared_player_target_slots.iter().any(|declared| {
+        declared.declared_position == 0 && matches!(declared.stored_position, Some(0) | None)
+    }) {
+        return RecipientVerdict::Present;
+    }
+
+    // CR 601.2c: a node saved without a record cannot prove which occurrences
+    // were announced.
+    if node.chosen_target_slots.is_unrecorded() {
+        return RecipientVerdict::Unknown;
+    }
+
+    // CR 601.2c: a `Player` occurrence at position 0 may be an event-seeded
+    // parent target rather than the announced recipient; only the recorded
+    // choice at position 0 proves the recipient.
+    if matches!(node.targets.first(), Some(TargetRef::Player(_))) {
+        return if node.chosen_target_slots.slots().contains(&0) {
+            RecipientVerdict::Present
+        } else {
+            RecipientVerdict::Unknown
+        };
+    }
+
+    RecipientVerdict::Missing
+}
+
+/// CR 115.1a + CR 601.2c: read the recipient slot against the slot list a
+/// prompt persisted. The rebuild is announcement structure only: `legal_targets`
+/// is deliberately NOT compared. The saved list records announcement-time
+/// candidates while the rebuild runs against the restored board, so continuous
+/// effects, controller changes and zone/incarnation churn can change legality
+/// without changing the announced slot. Target legality is also what CR 608.2b
+/// re-checks at resolution, not a restore fact.
+///
+/// Equal shapes ⇒ `Present`. One surplus slot that is a player-only
+/// `EffectKind::GiveControl` slot whose removal makes the lists shape-equal ⇒
+/// `Missing`. Anything else, including an unresolved X or a build error, ⇒
+/// `Unknown`.
+pub(crate) fn prompt_recipient_verdict(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    distribute: Option<&DistributionUnit>,
+    persisted: &[TargetSelectionSlot],
+) -> RecipientVerdict {
+    let mut slots = match build_target_slots_for_announcement(state, ability) {
+        Ok(TargetSlotBuildOutcome::Slots(slots)) => slots,
+        // CR 601.2b: X is announced before targets; CR 601.2c cannot be judged
+        // from a slot list that still depends on it.
+        Ok(TargetSlotBuildOutcome::RequiresChosenX) | Err(_) => {
+            return RecipientVerdict::Unknown;
+        }
+    };
+    cap_distribution_target_slots(state, ability, distribute, &mut slots);
+
+    if slots.len() == persisted.len()
+        && slots
+            .iter()
+            .zip(persisted)
+            .all(|(rebuilt, saved)| slot_shapes_match(rebuilt, saved))
+    {
+        return RecipientVerdict::Present;
+    }
+
+    if slots.len() == persisted.len() + 1 {
+        // The surplus must be exactly one removable player-only recipient
+        // slot; two candidates cannot be told apart from the saved shape.
+        let removable = (0..slots.len())
+            .filter(|&index| {
+                let slot = &slots[index];
+                slot.effect_kind == EffectKind::GiveControl
+                    && !slot.legal_targets.is_empty()
+                    && slot
+                        .legal_targets
+                        .iter()
+                        .all(|target| matches!(target, TargetRef::Player(_)))
+                    && slot_shapes_match_removing(&slots, persisted, index)
+            })
+            .count();
+        if removable == 1 {
+            return RecipientVerdict::Missing;
+        }
+    }
+
+    RecipientVerdict::Unknown
+}
+
+/// CR 601.2c: announcement structure of a rebuilt target slot against the slot
+/// a save recorded — optional, chooser, effect kind and effect detail. See
+/// [`prompt_recipient_verdict`] for why `legal_targets` is excluded.
+fn slot_shapes_match(a: &TargetSelectionSlot, b: &TargetSelectionSlot) -> bool {
+    a.optional == b.optional
+        && a.chooser == b.chooser
+        && a.effect_kind == b.effect_kind
+        && a.effect_detail == b.effect_detail
+}
+
+/// CR 601.2c: whether `slots` is `persisted` plus the one surplus slot at
+/// index `removed`, shape-wise.
+fn slot_shapes_match_removing(
+    slots: &[TargetSelectionSlot],
+    persisted: &[TargetSelectionSlot],
+    removed: usize,
+) -> bool {
+    slots.len() == persisted.len() + 1
+        && removed < slots.len()
+        && slots
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != removed)
+            .zip(persisted)
+            .all(|((_, rebuilt), saved)| slot_shapes_match(rebuilt, saved))
 }
 
 /// CR 608.2b + CR 608.2c: set an inheriting rider's `targets` (and its selected
@@ -16264,94 +16437,6 @@ mod tests {
                 &flatten_specified_targets_in_chain(&validated),
             ),
             "CR 608.2b: every specified target illegal means the spell does not resolve"
-        );
-    }
-
-    /// CR 601.2c + CR 608.2b: a pre-change save carries the `GiveControl`
-    /// object alone at position 0 because the declared recipient slot did not
-    /// exist. The validator must judge that occurrence against the effect's
-    /// OBJECT filter and keep it Legal (the generic arm), not judge it against
-    /// the recipient filter and drop it.
-    #[test]
-    fn give_control_legacy_single_object_shape_is_validated_legal() {
-        let mut state = GameState::new_two_player(7);
-        let source = create_object(
-            &mut state,
-            crate::types::identifiers::CardId(1),
-            PlayerId(0),
-            "Give Control Legacy Source".to_string(),
-            Zone::Stack,
-        );
-        let permanent = create_object(
-            &mut state,
-            crate::types::identifiers::CardId(2),
-            PlayerId(0),
-            "Grizzly Bears".to_string(),
-            Zone::Battlefield,
-        );
-        state
-            .objects
-            .get_mut(&permanent)
-            .unwrap()
-            .card_types
-            .core_types
-            .extend([CoreType::Creature]);
-
-        let recipient =
-            TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent));
-        let object = TargetFilter::Typed(TypedFilter::permanent().controller(ControllerRef::You));
-        let mut ability = ResolvedAbility::new(
-            Effect::GiveControl {
-                target: object.clone(),
-                recipient: recipient.clone(),
-            },
-            vec![TargetRef::Object(permanent)],
-            source,
-            PlayerId(0),
-        );
-        // The old writer could not pin or record the recipient metadata either.
-        ability.target_pins.clear();
-        ability.chosen_target_slots = ChosenTargetSlots::Recorded(vec![0]);
-
-        // Reach guards: the recipient arm applies to this node, and the effect
-        // surfaces the object filter the legacy occurrence must be judged by.
-        assert_eq!(
-            give_control_recipient_slot_filter(
-                &ability.effect,
-                ability.target_choice_timing,
-                ability.multi_target.as_ref(),
-                ability.target_selection_mode,
-            ),
-            Some(&recipient),
-            "reach guard: the node is the declared recipient shape"
-        );
-        assert_eq!(
-            extract_target_filter_from_effect(&ability.effect),
-            Some(&object),
-            "reach guard: the generic path supplies the object slot"
-        );
-
-        let validated = validate_targets_in_chain(&state, &ability);
-        assert_eq!(
-            validated.targets,
-            vec![TargetRef::Object(permanent)],
-            "the legacy object occurrence is Legal and survives validation"
-        );
-        assert!(
-            validated.illegal_local_target_slots.is_empty(),
-            "no declared-player stamp may mark the object position illegal: {:?}",
-            validated.illegal_local_target_slots
-        );
-        assert!(
-            validated.declared_player_target_slots.is_empty(),
-            "the legacy shape announced no player occurrence"
-        );
-        assert!(
-            !crate::game::targeting::check_fizzle(
-                &flatten_specified_targets_in_chain(&ability),
-                &flatten_specified_targets_in_chain(&validated),
-            ),
-            "CR 608.2b: one legal object target keeps the spell resolving"
         );
     }
 
@@ -32649,6 +32734,220 @@ mod tests {
                 .object_slots(|_| CoinObjectPresence::Certain)
                 .collect::<Vec<_>>(),
             vec![0]
+        );
+    }
+
+    /// SYNTHETIC node factory for the recipient-announcement predicates — not a
+    /// card proof. A stack-timed declared-recipient `GiveControl` node.
+    fn synthetic_recipient_node(recipient: TargetFilter) -> ResolvedAbility {
+        ResolvedAbility::new(
+            Effect::GiveControl {
+                target: TargetFilter::Typed(
+                    TypedFilter::permanent().controller(ControllerRef::You),
+                ),
+                recipient,
+            },
+            Vec::new(),
+            ObjectId(1),
+            PlayerId(0),
+        )
+    }
+
+    /// CR 601.2b + CR 601.2c: a cast is past its target declaration unless it
+    /// is on the deferred route, where costs are paid before targets. Uses the
+    /// production parser's own Harmless Offering ability.
+    #[test]
+    fn targets_already_announced_is_false_on_the_pre_target_route() {
+        use crate::types::identifiers::CardId;
+        use crate::types::mana::ManaCost;
+
+        let parsed = crate::parser::oracle::parse_oracle_text(
+            "Target opponent gains control of target permanent you control.",
+            "Harmless Offering",
+            &[],
+            &["Sorcery".to_string()],
+            &[],
+        );
+        let definition = parsed
+            .abilities
+            .first()
+            .expect("Harmless Offering parses to one spell ability");
+        let ability = build_resolved_from_def(definition, ObjectId(1), PlayerId(0));
+        assert!(
+            matches!(&ability.effect, Effect::GiveControl { .. }),
+            "reach guard: the parsed spell is the GiveControl shape, got {:?}",
+            ability.effect
+        );
+
+        let mut pending = PendingCast::new(ObjectId(1), CardId(1), ability, ManaCost::NoCost);
+        assert!(
+            targets_already_announced(&pending),
+            "the ordinary route declares targets before the cost prompt"
+        );
+        pending.deferred_target_selection = true;
+        assert!(
+            !targets_already_announced(&pending),
+            "the deferred route pays costs before targets"
+        );
+    }
+
+    /// CR 115.1 + CR 608.2b, SYNTHETIC shape (not a card proof): a recipient
+    /// occurrence dropped as illegal still records its declared position, which
+    /// proves the slot was announced.
+    #[test]
+    fn dropped_recipient_stamp_is_present() {
+        let mut ability = synthetic_recipient_node(TargetFilter::Player);
+        ability.declared_player_target_slots = vec![DeclaredPlayerTargetSlot {
+            declared_position: 0,
+            stored_position: None,
+        }];
+        ability.chosen_target_slots = ChosenTargetSlots::Recorded(Vec::new());
+
+        assert_eq!(
+            announced_recipient_verdict(&ability),
+            RecipientVerdict::Present,
+            "the CR 608.2b dropped stamp still proves the announcement"
+        );
+    }
+
+    /// CR 601.2c, SYNTHETIC shapes (not card proofs): an optional recipient,
+    /// two announced recipient nodes, and an unrecorded slot cannot be resolved
+    /// from structure alone and must stay `Unknown`.
+    #[test]
+    fn recipient_unknowns_are_not_refused() {
+        let mut optional = synthetic_recipient_node(TargetFilter::Player);
+        optional.optional_targeting = true;
+        assert_eq!(
+            announced_recipient_verdict(&optional),
+            RecipientVerdict::Unknown,
+            "an \"up to one\" recipient may legally be declined"
+        );
+
+        let mut twice = synthetic_recipient_node(TargetFilter::Player);
+        twice.sub_ability = Some(Box::new(synthetic_recipient_node(TargetFilter::Player)));
+        assert_eq!(
+            announced_recipient_verdict(&twice),
+            RecipientVerdict::Unknown,
+            "two announced recipient nodes cannot be told apart"
+        );
+
+        let mut unrecorded = synthetic_recipient_node(TargetFilter::Player);
+        unrecorded.chosen_target_slots = ChosenTargetSlots::Unrecorded;
+        assert_eq!(
+            announced_recipient_verdict(&unrecorded),
+            RecipientVerdict::Unknown,
+            "an unrecorded node proves nothing about its announced targets"
+        );
+    }
+
+    /// CR 115.1 + CR 601.2c: the prompt rule compares announcement structure
+    /// against the persisted slot list. Real card: the production parser's own
+    /// Harmless Offering ability; the base shape is the current-format output
+    /// with the recipient slot removed.
+    #[test]
+    fn prompt_recipient_verdict_distinguishes_the_surplus_player_slot() {
+        use crate::types::identifiers::CardId;
+
+        let mut state = GameState::new_two_player(7);
+        let source = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(0),
+            "Harmless Offering Source".to_string(),
+            Zone::Stack,
+        );
+        let donated = create_object(
+            &mut state,
+            CardId(2),
+            PlayerId(0),
+            "Donated Permanent".to_string(),
+            Zone::Battlefield,
+        );
+        state
+            .objects
+            .get_mut(&donated)
+            .unwrap()
+            .card_types
+            .core_types
+            .extend([CoreType::Artifact]);
+
+        let parsed = crate::parser::oracle::parse_oracle_text(
+            "Target opponent gains control of target permanent you control.",
+            "Harmless Offering",
+            &[],
+            &["Sorcery".to_string()],
+            &[],
+        );
+        let definition = parsed
+            .abilities
+            .first()
+            .expect("Harmless Offering parses to one spell ability");
+        let ability = build_resolved_from_def(definition, source, PlayerId(0));
+
+        let slots = match build_target_slots_for_announcement(&state, &ability) {
+            Ok(TargetSlotBuildOutcome::Slots(slots)) => slots,
+            Ok(TargetSlotBuildOutcome::RequiresChosenX) => {
+                panic!("Harmless Offering needs no X")
+            }
+            Err(error) => panic!("Harmless Offering slots fail to build: {error:?}"),
+        };
+        assert_eq!(
+            slots.len(),
+            2,
+            "recipient slot, then object slot: {slots:?}"
+        );
+        assert!(
+            slots[0]
+                .legal_targets
+                .iter()
+                .all(|target| matches!(target, TargetRef::Player(_))),
+            "reach guard: slot 0 is the player recipient, got {:?}",
+            slots[0].legal_targets
+        );
+        assert_eq!(
+            prompt_recipient_verdict(&state, &ability, None, &slots),
+            RecipientVerdict::Present,
+            "the current-format announcement is shape-equal"
+        );
+
+        // Base shape: the object slot alone, as a pre-recipient save recorded it.
+        let base = vec![slots[1].clone()];
+        assert_eq!(
+            prompt_recipient_verdict(&state, &ability, None, &base),
+            RecipientVerdict::Missing,
+            "the missing player-only surplus proves the recipient slot absent"
+        );
+    }
+
+    /// CR 603.12 + CR 601.2c, SYNTHETIC shape (not a card proof): a `WhenYouDo`
+    /// rider's targets are chosen as it resolves, so the announcement walk does
+    /// not visit it and the chain has no announced recipient.
+    #[test]
+    fn non_announced_give_control_node_is_not_visited() {
+        let mut root = ResolvedAbility::new(Effect::NoOp, Vec::new(), ObjectId(1), PlayerId(0));
+        let mut rider = synthetic_recipient_node(TargetFilter::Player);
+        rider.condition = Some(AbilityCondition::WhenYouDo);
+        root.sub_ability = Some(Box::new(rider));
+
+        // Reach guard: the skipped child itself carries the declared recipient.
+        {
+            let rider = root.sub_ability.as_deref().expect("the rider is attached");
+            assert!(
+                give_control_recipient_slot_filter(
+                    &rider.effect,
+                    rider.target_choice_timing,
+                    rider.multi_target.as_ref(),
+                    rider.target_selection_mode,
+                )
+                .is_some(),
+                "reach guard: the skipped child is the recipient shape"
+            );
+        }
+
+        assert_eq!(
+            announced_recipient_verdict(&root),
+            RecipientVerdict::NotApplicable,
+            "a WhenYouDo rider announces no targets"
         );
     }
 }
