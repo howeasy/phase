@@ -6,13 +6,16 @@ import { useAnimationStore } from "../stores/animationStore.ts";
 import { usePreferencesStore } from "../stores/preferencesStore.ts";
 
 /** Whether a card surface must not paint because a card flight is presenting
- *  its object (see `animationStore.flightVeiledObjectIds`), or because the
- *  surface began its exit while one was and has not re-entered since. A
- *  surface that mounts with this true skips its entrance: framer reads
- *  `initial` only at mount, so gating `initial` on this value suppresses the
- *  entrance for a veiled mount only. */
+ *  its object (see `animationStore.flightVeiledObjectIds`), the pending-cast
+ *  hold is the one intended copy (see `holdVeiledObjectIds`), or the surface
+ *  began its exit while one was and has not re-entered since. A surface that
+ *  mounts with this true skips its entrance: framer reads `initial` only at
+ *  mount, so gating `initial` on this value suppresses the entrance for a
+ *  veiled mount only. */
 export function useFlightVeil(objectId: ObjectId): boolean {
-  const veiled = useAnimationStore((s) => s.flightVeiledObjectIds.has(objectId));
+  const veiled = useAnimationStore(
+    (s) => s.flightVeiledObjectIds.has(objectId) || s.holdVeiledObjectIds.has(objectId),
+  );
   const isPresent = useIsPresent();
   // A surface leaving while veiled stays hidden for its whole exit animation,
   // even if the flight lands first; otherwise it would flash back into view.

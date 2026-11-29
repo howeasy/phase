@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { ManaCostPips } from "../mana/ManaCostPips.tsx";
 import { spellCostDisplay } from "../../viewmodel/costLabel.ts";
+import { pendingCastObjectId } from "../../viewmodel/pendingCast.ts";
 import { useBackFaceSpellCost } from "../../hooks/useBackFaceSpellCost.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
@@ -61,11 +62,9 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
 
   const waitingForType = useGameStore((s) => s.waitingFor?.type);
 
-  const pendingObjectId = useGameStore((s) => {
-    const wf = s.waitingFor;
-    if (wf?.type === "TargetSelection") return wf.data.pending_cast.object_id;
-    return s.gameState?.pending_cast?.object_id ?? null;
-  });
+  const pendingObjectId = useGameStore((s) =>
+    pendingCastObjectId(s.waitingFor, s.gameState?.pending_cast),
+  );
 
   useEffect(() => {
     if (!interactionDisabled) return;

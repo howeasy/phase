@@ -63,6 +63,15 @@ interface AnimationStoreState {
    * outlive its step. Only `clearQueue` resets it.
    */
   flightVeiledObjectIds: ReadonlySet<number>;
+  /**
+   * Objects the pending-cast hold is the one visible copy of. A cast announced
+   * onto the stack keeps its object in the origin zone until the payment
+   * commits (CR 601.2a), so the hand card, the commander slot and the stack
+   * entry all render the same object. The hold owns this veil for as long as it
+   * is up; it is not reset by a step change or a queue skip, which may happen
+   * while the prompt is still open.
+   */
+  holdVeiledObjectIds: ReadonlySet<number>;
   /** Whether the card VFX layer is mounted and initialised, so it presents
    *  steps as GL effects (the New style); Classic presents them otherwise. */
   cardVfxReady: boolean;
@@ -108,6 +117,10 @@ interface AnimationStoreActions {
   veilFlight: (objectId: number) => void;
   /** Release a flight veil. */
   unveilFlight: (objectId: number) => void;
+  /** Hide every surface of the object a pending-cast hold is presenting. */
+  veilForHold: (objectId: number) => void;
+  /** Release the pending-cast hold's veil. */
+  unveilForHold: (objectId: number) => void;
   setCardVfxReady: (ready: boolean) => void;
   /** Record that no snapshot handed to the presentation so far will commit. */
   abandonPendingSnapshotCommits: () => void;
@@ -131,6 +144,7 @@ export const useAnimationStore = create<AnimationStore>()((set, get) => ({
   displayedLife: null,
   veiledObjectIds: NO_VEILED_OBJECTS,
   flightVeiledObjectIds: NO_VEILED_OBJECTS,
+  holdVeiledObjectIds: NO_VEILED_OBJECTS,
   cardVfxReady: false,
   pace: null,
   presentationSnapshotSeq: 0,
@@ -239,6 +253,18 @@ export const useAnimationStore = create<AnimationStore>()((set, get) => ({
       const next = new Set(state.flightVeiledObjectIds);
       next.delete(objectId);
       return { flightVeiledObjectIds: next };
+    });
+  },
+
+  veilForHold: (objectId) => {
+    set((state) => ({ holdVeiledObjectIds: new Set([...state.holdVeiledObjectIds, objectId]) }));
+  },
+
+  unveilForHold: (objectId) => {
+    set((state) => {
+      const next = new Set(state.holdVeiledObjectIds);
+      next.delete(objectId);
+      return { holdVeiledObjectIds: next };
     });
   },
 

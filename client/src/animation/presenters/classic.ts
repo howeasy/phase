@@ -21,6 +21,7 @@ import { selectCastableZoneObjects } from "../../hooks/useCastableZoneObjects.ts
 import { currentSnapshot } from "../../hooks/useGameDispatch.ts";
 import { getPerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { organizeCards } from "../../components/modal/cardChoice/gridSelection.ts";
+import { pendingCastObjectId } from "../../viewmodel/pendingCast.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
@@ -92,10 +93,11 @@ function committedDisplayedHand(ownerId: number): number[] | null {
   if (!state || !hand) return null;
   // PlayerHand leaves the card a pending cast is holding on the stack out of
   // the hand it displays; the committed fan is sized the same way.
-  const waitingFor = useGameStore.getState().waitingFor;
-  const pendingObjectId = waitingFor?.type === "TargetSelection"
-    ? waitingFor.data.pending_cast.object_id
-    : null;
+  const store = useGameStore.getState();
+  const pendingObjectId = pendingCastObjectId(
+    store.waitingFor,
+    store.gameState?.pending_cast,
+  );
   // The playable filter reads the engine's legal actions for the state this
   // commit displays — the incoming snapshot's, captured with that same state.
   // The store's own map still describes the state BEFORE the draw, where a
@@ -522,14 +524,14 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
       deps.setReveals((prev) => [...prev, { id, position, colors }]);
     },
 
-    spawnCastArc: (from, to, snapshot, mode, timeScale, objectId) => {
+    spawnCastArc: (from, to, snapshot, mode, timeScale, objectId, snapshotSeq) => {
       const id = ++castArcIdCounter;
       // The arc carries the card itself: hide its surfaces (hand, stack entry,
       // destination) until the arc lands, so no frame shows two copies.
       useAnimationStore.getState().veilFlight(objectId);
       deps.setCastArcs((previous) => [
         ...previous,
-        { id, objectId, from, to, snapshot, mode, timeScale },
+        { id, objectId, from, to, snapshot, mode, timeScale, snapshotSeq },
       ]);
     },
 

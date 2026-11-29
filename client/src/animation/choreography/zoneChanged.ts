@@ -77,6 +77,10 @@ export const presentZoneChanged: Choreography = (effect, context) => {
     ?? useAnimationStore.getState().animationNewState?.objects[object_id]?.owner
     ?? 0;
   if (toZone === "Battlefield") {
+    // The landing may be skipped (reduced motion, minimal VFX, or no measured
+    // destination); consume the drag's release point either way so it cannot
+    // start some later, unrelated flight.
+    const landingRelease = takeReleaseOrigin(object_id);
     const pos = classic.objectPosition(object_id);
     if (pos) {
       const gameState = useGameStore.getState().gameState;
@@ -89,14 +93,25 @@ export const presentZoneChanged: Choreography = (effect, context) => {
         if (fromZone === "Stack") {
           const snapshot = visiblePreEventSnapshot(object_id);
           const stackPos = { x: window.innerWidth * 0.75, y: window.innerHeight * 0.4 };
-          classic.spawnCastArc(stackPos, pos, snapshot, "resolve-permanent", Math.min(1, pace), object_id);
-        } else if (fromZone === "Hand" || fromZone === "Graveyard" || fromZone === "Exile") {
+          classic.spawnCastArc(
+            stackPos,
+            pos,
+            snapshot,
+            "resolve-permanent",
+            Math.min(1, pace),
+            object_id,
+            context.snapshotSeq,
+          );
+        } else if (
+          // Reduced motion shows this newer route's result at once.
+          reduceMotion !== true &&
+          (fromZone === "Hand" || fromZone === "Graveyard" || fromZone === "Exile")
+        ) {
           // A permanent played or put onto the battlefield without the stack
           // sets down from where the card was: the release point of a drag,
           // else its hand/wing slot.
-          const release = takeReleaseOrigin(object_id);
-          const fromPoint = release
-            ? { x: release.centerX, y: release.centerY }
+          const fromPoint = landingRelease
+            ? { x: landingRelease.centerX, y: landingRelease.centerY }
             : classic.objectPosition(object_id);
           if (fromPoint) {
             classic.spawnCastArc(
@@ -106,6 +121,7 @@ export const presentZoneChanged: Choreography = (effect, context) => {
               "resolve-permanent",
               Math.min(1, pace),
               object_id,
+              context.snapshotSeq,
             );
           }
         }
@@ -129,10 +145,11 @@ export const presentZoneChanged: Choreography = (effect, context) => {
         "resolve-spell",
         Math.min(1, pace),
         object_id,
+        context.snapshotSeq,
       );
     }
   } else if (fromZone === "Stack" && toZone === "Exile") {
-    if (vfxQuality !== "minimal") {
+    if (vfxQuality !== "minimal" && reduceMotion !== true) {
       // A spell the engine sends to exile fades the same way, toward its
       // owner's exile pile (or in place when that pile is not on screen).
       const snapshot = visiblePreEventSnapshot(object_id);
@@ -145,10 +162,11 @@ export const presentZoneChanged: Choreography = (effect, context) => {
         "resolve-spell",
         Math.min(1, pace),
         object_id,
+        context.snapshotSeq,
       );
     }
   } else if (fromZone === "Stack" && (toZone === "Hand" || toZone === "Library")) {
-    if (vfxQuality !== "minimal") {
+    if (vfxQuality !== "minimal" && reduceMotion !== true) {
       // A spell returned from the stack fades to its owner's hand slot or
       // library pile (the board motion's 260 ms fade-and-move).
       const snapshot = visiblePreEventSnapshot(object_id);
@@ -162,7 +180,15 @@ export const presentZoneChanged: Choreography = (effect, context) => {
             );
             return pile ? classic.center(pile) : stackPos;
           })();
-      classic.spawnCastArc(stackPos, target, snapshot, "resolve-spell", Math.min(1, pace), object_id);
+      classic.spawnCastArc(
+        stackPos,
+        target,
+        snapshot,
+        "resolve-spell",
+        Math.min(1, pace),
+        object_id,
+        context.snapshotSeq,
+      );
     }
   } else if (fromZone === "Library" && toZone === "Hand") {
     // CR 121.1: the drawn card travels from its owner's library to their hand.

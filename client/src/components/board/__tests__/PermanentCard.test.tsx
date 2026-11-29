@@ -10,6 +10,7 @@ import type {
 import { dispatchAction, dispatchInteraction } from "../../../game/dispatch.ts";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { clearTokenArrivals, registerTokenArrival } from "../../../animation/tokenArrival.ts";
+import { TOKEN_SOURCE_GLOW_BRIGHTNESS } from "../../../animation/boardMotion.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
@@ -369,6 +370,53 @@ describe("PermanentCard", () => {
 
     const card = container.querySelector('[data-permanent-card="1"]');
     expect(card).not.toHaveAttribute("data-token-arrival");
+  });
+
+  it("ends the token entrance after its delay and fade", () => {
+    vi.useFakeTimers();
+    try {
+      registerTokenArrival(1, 70, 200);
+      const { container } = renderPermanent();
+
+      const card = container.querySelector('[data-permanent-card="1"]');
+      expect(card).toHaveAttribute("data-token-arrival", "70");
+
+      act(() => vi.advanceTimersByTime(70 + 200));
+
+      // The entrance branch must not override the card's ordinary opacity,
+      // scale or lunge for the rest of its life.
+      expect(card).not.toHaveAttribute("data-token-arrival");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("glows the batch's source when the token mounts", () => {
+    const source = document.createElement("div");
+    source.setAttribute("data-object-id", "2");
+    const animate = vi.fn();
+    source.animate = animate as unknown as Element["animate"];
+    document.body.appendChild(source);
+    try {
+      registerTokenArrival(1, 0, 200, {
+        key: "token-glow:2:1",
+        sourceId: 2,
+        durationMs: 360,
+      });
+
+      renderPermanent();
+
+      expect(animate).toHaveBeenCalledWith(
+        [
+          { filter: "brightness(1)" },
+          { filter: `brightness(${TOKEN_SOURCE_GLOW_BRIGHTNESS})`, offset: 0.5 },
+          { filter: "brightness(1)" },
+        ],
+        { duration: 360, easing: "ease-in-out" },
+      );
+    } finally {
+      source.remove();
+    }
   });
 
   it("badges a face-up card-art token copy as a token", () => {

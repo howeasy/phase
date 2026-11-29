@@ -64,11 +64,17 @@ export function GraveyardPile({ playerId, onClick, size }: GraveyardPileProps) {
   const graveyard = useGameStore(
     (s) => s.gameState?.players[pileSeat]?.graveyard ?? EMPTY,
   );
-  // A card still in flight toward this pile is not shown yet: the top slot
-  // shows what would be visible without it (the count still includes it).
+  // A card a flight (or the pending-cast hold) is presenting itself is not
+  // shown here yet: the top slot shows what would be visible without it (the
+  // count still includes it), so the cast card never appears twice.
   const shownTopId = useAnimationStore((s) => {
     for (let i = graveyard.length - 1; i >= 0; i--) {
-      if (!s.flightVeiledObjectIds.has(graveyard[i])) return graveyard[i];
+      if (
+        !s.flightVeiledObjectIds.has(graveyard[i])
+        && !s.holdVeiledObjectIds.has(graveyard[i])
+      ) {
+        return graveyard[i];
+      }
     }
     return null;
   });

@@ -91,7 +91,8 @@ export type CastArcMode = "cast" | "resolve-permanent" | "resolve-spell";
 
 export interface ActiveCastArc {
   id: number;
-  /** The card the arc carries; its surfaces stay veiled until it completes. */
+  /** The card the arc carries; its surfaces stay veiled until the step's
+   *  snapshot commits (the arc can land before the commit). */
   objectId: ObjectId;
   from: Point;
   to: Point;
@@ -99,6 +100,8 @@ export interface ActiveCastArc {
   mode: CastArcMode;
   /** Fixed when the arc spawns, so a later pace change cannot retime it mid-flight. */
   timeScale: number;
+  /** The snapshot the presentation animates; the veil releases on its commit. */
+  snapshotSeq: number;
 }
 
 export interface ActiveMillReveal {
@@ -230,6 +233,7 @@ export interface ClassicPresenter {
     mode: CastArcMode,
     timeScale: number,
     objectId: ObjectId,
+    snapshotSeq: number,
   ): void;
   spawnMillReveal(
     cards: MillCard[],
