@@ -5,7 +5,7 @@ import type { ObjectId } from "../../adapter/types.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
 import { useCardHover } from "../../hooks/useCardHover.ts";
 import { isUnbounded, pillsOf, useCounterDisplay } from "../../hooks/useCounterDisplay.ts";
-import { useCanActForWaitingState, usePlayerId, waitingPlayer } from "../../hooks/usePlayerId.ts";
+import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { cardImageLookup } from "../../services/cardImageLookup.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
@@ -15,6 +15,7 @@ import {
   resolveObjectActivation,
 } from "../../viewmodel/cardActionChoice.ts";
 import { COUNTER_COLORS, formatCounterType } from "../../viewmodel/cardProps.ts";
+import { TARGET_MARK } from "../../viewmodel/boardAffordance.ts";
 import { getWaitingForObjectChoiceIds } from "../../viewmodel/gameStateView.ts";
 import { CardImage } from "../card/CardImage.tsx";
 import { CounterTooltip } from "../ui/CounterTooltip.tsx";
@@ -62,8 +63,8 @@ interface Props {
  */
 export function DialogAttachmentCard({ objectId, widthPx, onDismiss }: Props) {
   const { t } = useTranslation("game");
-  const playerId = usePlayerId();
   const obj = useGameStore((s) => s.gameState?.objects[objectId]);
+  const canActForWaitingState = useCanActForWaitingState();
 
   // Target eligibility: pulled directly from the engine's WaitingFor state via
   // the same authority the battlefield uses (`GameBoard` seeds
@@ -74,10 +75,14 @@ export function DialogAttachmentCard({ objectId, widthPx, onDismiss }: Props) {
   // object-choice prompt other than plain targeting. CR 707.9: Copy Enchantment
   // asks for an enchantment to copy via `CopyTargetChoice`, and an attached
   // Curse is an enchantment permanent (CR 303.4a), so it must be clickable.
+  // Authorization is the REAL seat's (`useCanActForWaitingState`; under a CR 723
+  // turn-control effect the controller answers for the piloted player) and the
+  // membership test is the engine's object-choice set. Comparing the prompt's
+  // semantic player to the real seat would refuse a prompt the engine addressed
+  // to the piloted player.
   const isValidTarget = useGameStore((s) => {
-    const wf = s.waitingFor;
-    if (waitingPlayer(wf) !== playerId) return false;
-    return getWaitingForObjectChoiceIds(wf).includes(objectId);
+    if (!canActForWaitingState) return false;
+    return getWaitingForObjectChoiceIds(s.waitingFor).includes(objectId);
   });
 
   // Activation: collect every legal action the engine has registered against
@@ -87,7 +92,6 @@ export function DialogAttachmentCard({ objectId, widthPx, onDismiss }: Props) {
   const legalActionsByObject = useGameStore((s) => s.legalActionsByObject);
   const waitingFor = useGameStore((s) => s.waitingFor);
   const objects = useGameStore((s) => s.gameState?.objects);
-  const canActForWaitingState = useCanActForWaitingState();
   const objectActions = useMemo(
     () => (legalActionsByObject ? collectObjectActions(legalActionsByObject, objectId) : []),
     [legalActionsByObject, objectId],
@@ -169,11 +173,11 @@ export function DialogAttachmentCard({ objectId, widthPx, onDismiss }: Props) {
     }
   };
 
-  // Glow ring conveys actionability — same color vocabulary PermanentCard
-  // uses (lime for valid target, cyan for activatable) so the dialog reads
-  // visually consistent with the battlefield.
+  // Glow ring conveys actionability — same colour vocabulary PermanentCard
+  // uses (dashed lime for a valid target, cyan for activatable) so the dialog
+  // reads visually consistent with the battlefield.
   const glowClass = isValidTarget
-    ? "outline outline-2 outline-black/80 ring-4 ring-lime-300 shadow-[0_0_18px_6px_rgba(190,242,100,0.72),inset_0_0_18px_4px_rgba(190,242,100,0.22)]"
+    ? TARGET_MARK
     : isActivatable
       ? "ring-2 ring-cyan-400 shadow-[0_0_14px_4px_rgba(34,211,238,0.55)]"
       : "";

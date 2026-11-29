@@ -19,7 +19,7 @@ import {
   isFaceDownExileCardVisibleToViewer,
   isLibraryCardRevealedToViewer,
 } from "../../viewmodel/gameStateView.ts";
-import { CASTABLE_AFFORDANCE_ACTIVE } from "../../viewmodel/castableAffordance.ts";
+import { TARGET_MARK } from "../../viewmodel/boardAffordance.ts";
 import {
   collectObjectActions,
   isManaObjectAction,
@@ -294,7 +294,7 @@ function ZoneCard({
     interactive ? "cursor-pointer " : ""
   }${
     isValidTarget
-      ? CASTABLE_AFFORDANCE_ACTIVE
+      ? TARGET_MARK
       : canDelve
         ? "ring-2 ring-cyan-400 shadow-[0_0_14px_4px_rgba(34,211,238,0.55)]"
         : canCast
@@ -333,12 +333,12 @@ function ZoneCard({
       )}
       {canCast && !isValidTarget && (
         <>
-          {/* Arena-style purple "playable" affordance — same treatment as the
-              ZoneHand castable stack, replacing the per-card "Cast/Play" button
-              so castable cards keep their natural size. pointer-events-none lets
+          {/* Arena-style "playable" affordance in the shared actionability
+              cyan (solid ring), replacing the per-card "Cast/Play" button so
+              castable cards keep their natural size. pointer-events-none lets
               clicks fall through to the card's own onClick (handleCast). */}
-          <div className="pointer-events-none absolute inset-0 rounded-lg bg-purple-600/30 transition-colors group-hover:bg-purple-600/10" />
-          <div className="pointer-events-none absolute inset-0 rounded-lg ring-2 ring-purple-400/70 shadow-[0_0_12px_3px_rgba(147,51,234,0.5)]" />
+          <div className="pointer-events-none absolute inset-0 rounded-lg bg-cyan-600/30 transition-colors group-hover:bg-cyan-600/10" />
+          <div className="pointer-events-none absolute inset-0 rounded-lg ring-2 ring-cyan-400/70 shadow-[0_0_12px_3px_rgba(34,211,238,0.5)]" />
         </>
       )}
     </>

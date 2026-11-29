@@ -1348,6 +1348,19 @@ select.select-dark option {
   animation: contest-click-pop 90ms ease-out;
 }
 
+/* Combat/target arrows that concern the viewer: a white dash travels toward the
+   target. The arrow itself is drawn by `CombatArrow`; this class only animates the
+   overlay path, which is rendered only when flow is enabled. */
+@keyframes combat-arrow-flow {
+  to {
+    stroke-dashoffset: -48;
+  }
+}
+
+.combat-arrow-flow {
+  animation: combat-arrow-flow 900ms linear infinite;
+}
+
 /* Eye to Eye: the eye of a staring contest. `StaringStage` sets `--stare-strain` (0-1,
    rising for as long as the contest runs) and `data-pose`; everything the eye does is
    a function of those two, so the amplitude of each movement simply scales with strain.

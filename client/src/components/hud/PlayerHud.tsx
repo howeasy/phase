@@ -77,7 +77,7 @@ export function PlayerHud({ ref }: PlayerHudProps) {
     }
   }, [isValidTarget, dispatch, playerId]);
 
-  const hudTone = isValidTarget ? "cyan" : isMyTurn ? "emerald" : "neutral";
+  const hudTone = isValidTarget ? "lime" : isMyTurn ? "emerald" : "neutral";
   // The plate becomes a button that targets this player while it is a valid
   // target, and a tap on a badge inside it is then a tap on that button.
   // Otherwise the badges only explain, so a tap shows their explanation.

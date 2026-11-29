@@ -587,6 +587,34 @@ describe("StackEntry", () => {
       expect(screen.queryByTitle("You")).not.toBeInTheDocument();
     });
 
+    // CR 723.1 / CR 723.3: real seat 0 pilots seat 1's turn, so the board
+    // renders seat 1 at the bottom and a spell it controls reads as yours.
+    it("labels the piloted seat's spell as yours under turn control", () => {
+      const entry: StackEntryType = buildStackEntry({
+        id: 79,
+        source_id: 44,
+        controller: 1,
+        kind: { type: "Spell", data: { card_id: 1, actual_mana_spent: 0 } },
+      });
+      const gameState = createGameState({
+        objects: buildObjectMap(
+          buildGameObject({ id: 44, card_id: 1, name: "Piloted Spell", zone: "Stack" }),
+        ),
+        stack: [entry],
+        turn_decision_controller: 0,
+        active_player: 1,
+      });
+
+      act(() => {
+        useGameStore.setState({ gameState, waitingFor: gameState.waiting_for });
+      });
+
+      render(<StackEntry entry={entry} index={0} isTop cardSize={{ width: 120, height: 168 }} />);
+
+      expect(screen.getByTitle("You")).toBeInTheDocument();
+      expect(screen.queryByTitle("Opp")).not.toBeInTheDocument();
+    });
+
     it("falls back to entry.controller when details is absent, never to seat 0", () => {
       // HOSTILE: `details` absent must not crash and must not silently
       // default to PlayerId(0) — this is exactly why the TS field is optional.
@@ -655,7 +683,7 @@ describe("StackEntry", () => {
         copyRetargetWaitingForFactory.withData({ target_slots: [objectSlot()] }).build(),
       );
 
-      expect(ringHost().className).toContain("ring-cyan-300");
+      expect(ringHost().className).toContain("outline-lime-300");
 
       fireEvent.click(node());
 
@@ -686,7 +714,7 @@ describe("StackEntry", () => {
         />,
       );
 
-      expect(ringHost().className).toContain("ring-cyan-300");
+      expect(ringHost().className).toContain("outline-lime-300");
       fireEvent.click(node());
       expect(dispatchActionMock).toHaveBeenCalledWith({
         type: "ChooseTarget",
@@ -719,7 +747,7 @@ describe("StackEntry", () => {
         />,
       );
 
-      expect(ringHost().className).not.toContain("ring-cyan-300");
+      expect(ringHost().className).not.toContain("outline-lime-300");
 
       fireEvent.click(node());
 
@@ -742,7 +770,7 @@ describe("StackEntry", () => {
           .build(),
       );
 
-      expect(ringHost().className).toContain("ring-cyan-300");
+      expect(ringHost().className).toContain("outline-lime-300");
 
       fireEvent.click(node());
 
@@ -785,7 +813,7 @@ describe("StackEntry", () => {
       const entry = buildEntry();
       mount(entry, waitingFor);
 
-      expect(ringHost().className).toContain("ring-cyan-300");
+      expect(ringHost().className).toContain("outline-lime-300");
       fireEvent.click(node());
       expect(dispatchActionMock).toHaveBeenCalledWith({
         type: "ChooseTarget",
@@ -804,7 +832,7 @@ describe("StackEntry", () => {
           .build(),
       );
 
-      expect(ringHost().className).toContain("ring-cyan-300");
+      expect(ringHost().className).toContain("outline-lime-300");
 
       fireEvent.click(node());
 
@@ -828,7 +856,7 @@ describe("StackEntry", () => {
           .build(),
       );
 
-      expect(ringHost().className).not.toContain("ring-cyan-300");
+      expect(ringHost().className).not.toContain("outline-lime-300");
     });
 
     // Row 6 — hostile: a prompt that names no objects at all. Paired guard for
@@ -852,7 +880,7 @@ describe("StackEntry", () => {
         />,
       );
 
-      expect(ringHost().className).not.toContain("ring-cyan-300");
+      expect(ringHost().className).not.toContain("outline-lime-300");
 
       fireEvent.click(node());
 
@@ -878,13 +906,13 @@ describe("StackEntry", () => {
 
       // Reach-guard: this fixture really does glow, so the assertion below is
       // measuring the lifecycle and not a prompt that never lit up.
-      expect(ringHost().className).toContain("ring-cyan-300");
+      expect(ringHost().className).toContain("outline-lime-300");
 
       act(() => {
         useGameStore.setState({ waitingFor: { type: "GameOver", data: { winner: 0 } } });
       });
 
-      expect(ringHost().className).not.toContain("ring-cyan-300");
+      expect(ringHost().className).not.toContain("outline-lime-300");
       // Non-vacuity: the snapshot deliberately still holds the old prompt, so
       // the two fields have genuinely diverged and the glow followed the live one.
       expect(useGameStore.getState().gameState?.waiting_for?.type).toBe("TargetSelection");

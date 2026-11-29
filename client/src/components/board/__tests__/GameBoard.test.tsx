@@ -239,6 +239,45 @@ describe("GameBoard multiplayer layout", () => {
     expect(screen.getByTestId("opponent-phase-strip-full")).toBeInTheDocument();
   });
 
+  it("keeps the solid blocking ring when the blocked attacker has left combat (CR 509.1g)", async () => {
+    const state = createFourPlayerState();
+    const blocker = buildGameObjectWithCoreTypes(["Creature"], {
+      id: 50, name: "Alpha", owner: 0, controller: 0, zone: "Battlefield",
+      printed_ref: { oracle_id: ORACLE, face_name: "Alpha" },
+      display_visible_to_viewer: true,
+      printing: { set_code: "own", collector_number: "1" },
+    });
+    state.objects = buildObjectMap(blocker);
+    state.battlefield = [50];
+    // The engine pruned the attacker from `blocker_assignments` but the
+    // creature is still a blocking creature: its `blocker_to_attacker` key
+    // survives with an empty attacker list (CR 510.1d).
+    state.combat = {
+      attackers: [],
+      blocker_assignments: {},
+      blocker_to_attacker: { "50": [] },
+      blockers_declared_by: [],
+      pending_blocker_declaration_events: [],
+      damage_assignments: {},
+      first_strike_done: false,
+      damage_step_index: null,
+      pending_damage: [],
+      regular_damage_done: false,
+    };
+    useGameStore.setState({ gameState: state, waitingFor: state.waiting_for });
+
+    render(<GameBoard effectiveMultiplayerBoardLayout="focused" />);
+
+    const highlight = await waitFor(() => {
+      const element = document.querySelector(
+        '[data-object-id="50"] [data-card-affordance-highlight="true"]',
+      );
+      expect(element).not.toBeNull();
+      return element as HTMLElement;
+    });
+    expect(highlight.className).toContain("ring-sky-400");
+  });
+
   it.each(["focused", "split"] as const)("updates real collapsed creature and land surfaces on unchanged state (%s)", async (layout) => {
     const state = createFourPlayerState();
     const objects = [0, 1, 2, 3].flatMap((controller) =>

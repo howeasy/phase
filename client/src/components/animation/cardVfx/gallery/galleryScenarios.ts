@@ -486,6 +486,10 @@ export const GALLERY_SCENARIOS: Record<string, GalleryScenario> = {
         const combat = state.combat!;
         combat.blocker_assignments = { [BEARS]: [HILL_GIANT] };
         combat.blocker_to_attacker = { [HILL_GIANT]: [BEARS] };
+        // CR 509.1h: the engine stamps the sticky blocked bit on the attacker.
+        combat.attackers = combat.attackers.map((attacker) =>
+          attacker.object_id === BEARS ? { ...attacker, blocked: true } : attacker,
+        );
         combat.blockers_declared_by = [OPPONENT];
         return [{ type: "BlockersDeclared", data: { assignments: [[HILL_GIANT, BEARS]] } }];
       },

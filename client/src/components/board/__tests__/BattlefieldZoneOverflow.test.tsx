@@ -93,6 +93,7 @@ function renderOverflow(options: {
         blockableAttackerIds: new Set(),
         boardChoiceObjectIds: options.boardChoiceObjectIds ?? new Set(),
         committedAttackerIds: options.committedAttackerIds ?? new Set(),
+        committedBlockerIds: new Set(),
         incomingAttackerCounts: new Map(),
         manaTappableObjectIds: new Set([1]),
         selectableSacrificeObjectIds: options.selectableSacrificeObjectIds ?? new Set(),

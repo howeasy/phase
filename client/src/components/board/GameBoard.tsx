@@ -10,6 +10,7 @@ import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { seatAttentionTone } from "../../viewmodel/stateDisplay.ts";
 import type { LightSide, LightTone } from "../../viewmodel/stateDisplay.ts";
 import { sortCreaturesForBlockers } from "../../viewmodel/blockerSorting.ts";
+import { blockingCreatures } from "../../viewmodel/combatView.ts";
 import { deriveActivationAffordances } from "../../viewmodel/cardActionChoice.ts";
 import {
   buildPlayerBattlefieldView,
@@ -120,6 +121,7 @@ export const GameBoard = memo(function GameBoard({
     const selectableManaCostCreatureIds = new Set<number>();
     const undoableTapObjectIds = new Set<number>();
     const committedAttackerIds = new Set<number>();
+    const committedBlockerIds = new Set<number>();
     const incomingAttackerCounts = new Map<number, number>();
 
     if (gameState?.combat?.attackers) {
@@ -132,6 +134,14 @@ export const GameBoard = memo(function GameBoard({
           incomingAttackerCounts.set(t.data, (incomingAttackerCounts.get(t.data) ?? 0) + 1);
         }
       }
+    }
+
+    // CR 509.1g: the engine's blocking-creature authority is key presence in
+    // `blocker_to_attacker`, whose list empties (but stays a key) when every
+    // attacker the creature blocked leaves combat. Reading the attacker-keyed
+    // assignments would drop a creature that is still blocking.
+    for (const blockerId of blockingCreatures(gameState?.combat)) {
+      committedBlockerIds.add(blockerId);
     }
 
     // The undo (UntapLandForMana) is legal only in the three WaitingFor states
@@ -209,6 +219,7 @@ export const GameBoard = memo(function GameBoard({
         blockableAttackerIds,
         boardChoiceObjectIds,
         committedAttackerIds,
+        committedBlockerIds,
         incomingAttackerCounts,
         selectableSacrificeObjectIds,
         selectableManaCostCreatureIds,
@@ -223,6 +234,7 @@ export const GameBoard = memo(function GameBoard({
       blockableAttackerIds,
       boardChoiceObjectIds,
       committedAttackerIds,
+      committedBlockerIds,
       incomingAttackerCounts,
       selectableSacrificeObjectIds,
       selectableManaCostCreatureIds,

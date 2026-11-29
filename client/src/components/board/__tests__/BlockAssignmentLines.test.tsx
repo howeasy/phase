@@ -1,6 +1,7 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { GameState } from "../../../adapter/types.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
@@ -25,6 +26,9 @@ describe("BlockAssignmentLines", () => {
       return rafCallbacks.length;
     });
     useGameStore.setState({ gameMode: "local" });
+    useGameStore.setState((state) => ({
+      gameSessionGeneration: state.gameSessionGeneration + 1,
+    }));
     usePreferencesStore.setState({ multiplayerBoardLayout: "focused", vfxQuality: "minimal" });
     useUiStore.setState({
       blockerAssignments: new Map(),
@@ -80,7 +84,9 @@ describe("BlockAssignmentLines", () => {
     const portal = document.querySelector("svg");
     expect(portal).toHaveClass(GAME_Z_LAYER.combatArrow);
     expect(portal).not.toHaveClass(GAME_Z_LAYER.dialogHost);
-    expect(document.querySelectorAll('path[marker-end="url(#block-arrow-head)"]')).toHaveLength(4);
+    // One head per arrow, on its foreground line only (the under-stroke is
+    // wider, so a marker there would draw a larger duplicate head).
+    expect(document.querySelectorAll('path[marker-end="url(#block-arrow-head)"]')).toHaveLength(2);
   });
 
   it("keeps the raw-combat HUD indicator branch for an offscreen blocker", () => {
@@ -116,6 +122,193 @@ describe("BlockAssignmentLines", () => {
       rafCallbacks.shift()?.(0);
     });
 
-    expect(document.querySelectorAll('path[marker-end="url(#block-arrow-head)"]')).toHaveLength(2);
+    expect(document.querySelectorAll('path[marker-end="url(#block-arrow-head)"]')).toHaveLength(1);
+    // The HUD arrow carries the block declaration's key, so it shares
+    // identity with the creature-form arrow when the blocker becomes visible.
+    expect(document.querySelector("[data-arrow-key]")).toHaveAttribute(
+      "data-arrow-key",
+      "20:100",
+    );
+  });
+
+  it("draws a block that concerns the viewer in sky at 5px with the glow and flow", () => {
+    usePreferencesStore.setState({ vfxQuality: "full" });
+    const blocker = buildGameObject({ id: 20, controller: 0 });
+    const attacker = buildGameObject({ id: 100, controller: 1 });
+    const gameState = buildGameState({
+      players: buildPlayers([0, 1, 2, 3]),
+      seat_order: [0, 1, 2, 3],
+      objects: buildObjectMap(blocker, attacker),
+      derived: { blocker_assignment_pairs: [[20, 100]] },
+    });
+    useGameStore.setState({ gameState, waitingFor: gameState.waiting_for });
+
+    for (const id of [20, 100]) {
+      const anchor = document.createElement("div");
+      anchor.dataset.objectId = String(id);
+      document.body.append(anchor);
+    }
+
+    render(<BlockAssignmentLines effectiveMultiplayerBoardLayout="focused" />);
+    act(() => {
+      rafCallbacks.shift()?.(0);
+    });
+
+    const line = document.querySelector("[data-arrow-line]");
+    expect(line).toHaveAttribute("stroke", "#38bdf8");
+    expect(line).toHaveAttribute("stroke-width", "5");
+    expect(line?.getAttribute("style")).toContain("drop-shadow");
+    expect(document.querySelector("[data-arrow-flow]")).not.toBeNull();
+  });
+
+  // CR 723.1 / CR 723.3: turn control moves the RENDERED bottom seat to the
+  // piloted player while the client keeps its real seat. Emphasis and
+  // visibility are display facts, so both follow the rendered seat.
+  describe("under a turn-control effect (CR 723.1 / CR 723.3)", () => {
+    const turnControlSeat: Partial<GameState> = {
+      players: buildPlayers([0, 1, 2, 3]),
+      seat_order: [0, 1, 2, 3],
+      turn_decision_controller: 0,
+      active_player: 3,
+    };
+
+    it("draws a block by the piloted seat at the concerning weight", () => {
+      usePreferencesStore.setState({ vfxQuality: "full" });
+      const blocker = buildGameObject({ id: 20, controller: 3 });
+      const attacker = buildGameObject({ id: 100, controller: 1 });
+      const gameState = buildGameState({
+        ...turnControlSeat,
+        objects: buildObjectMap(blocker, attacker),
+        derived: { blocker_assignment_pairs: [[20, 100]] },
+      });
+      useGameStore.setState({ gameState, waitingFor: gameState.waiting_for });
+
+      for (const id of [20, 100]) {
+        const anchor = document.createElement("div");
+        anchor.dataset.objectId = String(id);
+        document.body.append(anchor);
+      }
+
+      render(<BlockAssignmentLines effectiveMultiplayerBoardLayout="focused" />);
+      act(() => {
+        rafCallbacks.shift()?.(0);
+      });
+
+      const line = document.querySelector("[data-arrow-line]");
+      expect(line).toHaveAttribute("stroke-width", "5");
+      expect(line?.getAttribute("style")).toContain("drop-shadow");
+    });
+
+    it("moves the real seat's off-screen block to its HUD indicator", () => {
+      // Seat 0 is the real seat and is NOT rendered under the piloted seat 3;
+      // only its opponent tab exists, so the block has no creature anchor.
+      const blocker = buildGameObject({ id: 20, controller: 0 });
+      const attacker = buildGameObject({ id: 100, controller: 1 });
+      const gameState = buildGameState({
+        ...turnControlSeat,
+        objects: buildObjectMap(blocker, attacker),
+        combat: {
+          attackers: [],
+          blocker_assignments: { 100: [20] },
+          blocker_to_attacker: {},
+          blockers_declared_by: [],
+          pending_blocker_declaration_events: [],
+          damage_assignments: {},
+          first_strike_done: false,
+          damage_step_index: null,
+          pending_damage: [],
+          regular_damage_done: false,
+        },
+      });
+      useGameStore.setState({ gameState, waitingFor: gameState.waiting_for });
+
+      const blockerHud = document.createElement("div");
+      blockerHud.dataset.playerHud = "0";
+      const attackerAnchor = document.createElement("div");
+      attackerAnchor.dataset.objectId = "100";
+      document.body.append(blockerHud, attackerAnchor);
+
+      render(<BlockAssignmentLines effectiveMultiplayerBoardLayout="focused" />);
+      act(() => {
+        rafCallbacks.shift()?.(0);
+      });
+
+      expect(document.querySelector("[data-arrow-key]")).toHaveAttribute(
+        "data-arrow-key",
+        "20:100",
+      );
+    });
+
+    it("draws one HUD indicator per off-screen blocker of the same attacker", () => {
+      // 3+ players: two different off-screen seats block the same attacker.
+      const firstBlocker = buildGameObject({ id: 20, controller: 0 });
+      const secondBlocker = buildGameObject({ id: 21, controller: 2 });
+      const attacker = buildGameObject({ id: 100, controller: 1 });
+      const gameState = buildGameState({
+        ...turnControlSeat,
+        objects: buildObjectMap(firstBlocker, secondBlocker, attacker),
+        combat: {
+          attackers: [],
+          blocker_assignments: { 100: [20, 21] },
+          blocker_to_attacker: {},
+          blockers_declared_by: [],
+          pending_blocker_declaration_events: [],
+          damage_assignments: {},
+          first_strike_done: false,
+          damage_step_index: null,
+          pending_damage: [],
+          regular_damage_done: false,
+        },
+      });
+      useGameStore.setState({ gameState, waitingFor: gameState.waiting_for });
+
+      const firstHud = document.createElement("div");
+      firstHud.dataset.playerHud = "0";
+      const secondHud = document.createElement("div");
+      secondHud.dataset.playerHud = "2";
+      const attackerAnchor = document.createElement("div");
+      attackerAnchor.dataset.objectId = "100";
+      document.body.append(firstHud, secondHud, attackerAnchor);
+
+      render(<BlockAssignmentLines effectiveMultiplayerBoardLayout="focused" />);
+      act(() => {
+        rafCallbacks.shift()?.(0);
+      });
+
+      const keys = Array.from(
+        document.querySelectorAll("[data-arrow-key]"),
+        (element) => element.getAttribute("data-arrow-key"),
+      );
+      expect(keys.sort()).toEqual(["20:100", "21:100"]);
+    });
+  });
+
+  it("keeps another pair's block at the quiet weight with no glow or flow", () => {
+    usePreferencesStore.setState({ vfxQuality: "full" });
+    const blocker = buildGameObject({ id: 20, controller: 2 });
+    const attacker = buildGameObject({ id: 100, controller: 3 });
+    const gameState = buildGameState({
+      players: buildPlayers([0, 1, 2, 3]),
+      seat_order: [0, 1, 2, 3],
+      objects: buildObjectMap(blocker, attacker),
+      derived: { blocker_assignment_pairs: [[20, 100]] },
+    });
+    useGameStore.setState({ gameState, waitingFor: gameState.waiting_for });
+
+    for (const id of [20, 100]) {
+      const anchor = document.createElement("div");
+      anchor.dataset.objectId = String(id);
+      document.body.append(anchor);
+    }
+
+    render(<BlockAssignmentLines effectiveMultiplayerBoardLayout="focused" />);
+    act(() => {
+      rafCallbacks.shift()?.(0);
+    });
+
+    const line = document.querySelector("[data-arrow-line]");
+    expect(line).toHaveAttribute("stroke-width", "3.5");
+    expect(line?.getAttribute("style")).toBeNull();
+    expect(document.querySelector("[data-arrow-flow]")).toBeNull();
   });
 });

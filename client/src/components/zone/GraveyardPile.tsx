@@ -6,6 +6,7 @@ import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { getWaitingForObjectChoiceIds, resolvePileSeat } from "../../viewmodel/gameStateView.ts";
+import { TARGET_MARK } from "../../viewmodel/boardAffordance.ts";
 import { collectObjectActions, isManaObjectAction } from "../../viewmodel/cardActionChoice.ts";
 import { objectImageProps } from "../../services/cardImageLookup.ts";
 import { CardArtFallback } from "../card/CardArtFallback.tsx";
@@ -117,7 +118,7 @@ export function GraveyardPile({ playerId, onClick, size }: GraveyardPileProps) {
   return (
     <button
       onClick={(event) => onClick(event.currentTarget)}
-      className={`group relative cursor-pointer ${hasTargetableCards || hasDelveableCards ? "ring-2 ring-amber-400/60 rounded-lg shadow-[0_0_12px_3px_rgba(201,176,55,0.8)]" : ""}`}
+      className={`group relative cursor-pointer ${hasTargetableCards ? `rounded-lg ${TARGET_MARK}` : hasDelveableCards ? "ring-2 ring-amber-400/60 rounded-lg shadow-[0_0_12px_3px_rgba(201,176,55,0.8)]" : ""}`}
       title={t("zone.graveyardTitle", { count })}
       data-graveyard-pile={pileSeat}
       data-grouped-ids={graveyard.join(" ")}

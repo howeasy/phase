@@ -2437,6 +2437,14 @@ export interface AttackerInfo {
   object_id: ObjectId;
   defending_player: PlayerId;
   attack_target: AttackTarget;
+  /**
+   * CR 509.1h: once this creature is blocked it stays blocked for the rest of
+   * combat, even after every blocker leaves. The engine records that here
+   * (`game/combat.rs::AttackerInfo.blocked`, `#[serde(default)]`) and never
+   * clears it, so this flag — not the current `blocker_assignments` list — is
+   * the "blocked" authority. Absent only in a pre-flag snapshot, read as false.
+   */
+  blocked?: boolean;
   /** CR 702.22c: the band this attacker was declared in, or `null` outside one. */
   band_id?: number | null;
 }

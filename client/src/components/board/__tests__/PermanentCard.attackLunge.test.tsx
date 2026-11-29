@@ -109,6 +109,7 @@ function boardValue(committed: number[]) {
     blockableAttackerIds: new Set<number>(),
     boardChoiceObjectIds: new Set<number>(),
     committedAttackerIds: new Set(committed),
+    committedBlockerIds: new Set<number>(),
     incomingAttackerCounts: new Map<number, number>(),
     manaTappableObjectIds: new Set<number>(),
     selectableSacrificeObjectIds: new Set<number>(),
@@ -264,6 +265,27 @@ describe("PermanentCard committed-attacker lunge", () => {
       expect(played[1]).not.toBe(played[2]);
       expect(times).toHaveLength(4);
     }
+  });
+
+  // CR 723.1 / CR 723.3: under turn control the board renders the piloted seat
+  // at the bottom, so a card the REAL seat controls is drawn in an opponent
+  // pane and must slide/lunge downward like one.
+  it("slides and lunges a card the rendered seat does not control downward under turn control", () => {
+    const state = {
+      ...makeState(2),
+      turn_decision_controller: 0,
+      active_player: 1,
+    };
+    act(() => {
+      useGameStore.setState({ gameState: state, waitingFor: state.waiting_for });
+    });
+    const { rerender } = render(view([]));
+
+    rerender(view([OBJECT]));
+
+    const played = frames(lastCard().animate?.y);
+    expect(played[1]).toBeCloseTo(-12);
+    expect(played[played.length - 1]).toBe(30);
   });
 
   it("reads a null power as the 2–3 band", () => {

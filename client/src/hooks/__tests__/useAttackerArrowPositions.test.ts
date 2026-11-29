@@ -79,6 +79,8 @@ describe("useAttackerArrowPositions", () => {
     expect(result.current).toEqual([
       {
         key: "1->p2",
+        attackerId: 1,
+        target: { kind: "player", playerId: 2 },
         from: { x: 20, y: 35 },
         to: { x: 120, y: 50 },
         isAtMe: true,
@@ -97,6 +99,8 @@ describe("useAttackerArrowPositions", () => {
     expect(result.current).toEqual([
       {
         key: "1->p2",
+        attackerId: 1,
+        target: { kind: "player", playerId: 2 },
         from: { x: 50, y: 35 },
         to: { x: 220, y: 50 },
         isAtMe: true,

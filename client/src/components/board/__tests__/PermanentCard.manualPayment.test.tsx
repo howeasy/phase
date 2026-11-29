@@ -71,6 +71,7 @@ function renderSpeaker() {
         blockableAttackerIds: new Set(),
         boardChoiceObjectIds: new Set(),
         committedAttackerIds: new Set(),
+        committedBlockerIds: new Set(),
         incomingAttackerCounts: new Map(),
         manaTappableObjectIds: new Set(),
         selectableSacrificeObjectIds: new Set(),

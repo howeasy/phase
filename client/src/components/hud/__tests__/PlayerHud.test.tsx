@@ -269,6 +269,21 @@ describe("PlayerHud", () => {
       expect(dispatch).not.toHaveBeenCalled();
     });
 
+    // One colour for one meaning: a valid target is the dashed lime mark the
+    // battlefield, stack and zones use — never the turn colour.
+    it("marks a targetable seat in dashed lime and an inert seat without it", () => {
+      mount(targetSelection([0]));
+      const targetPlate = document.querySelector("[data-hud-plate]")!;
+      expect(targetPlate.className).toContain("border-dashed");
+      expect(targetPlate.className).toContain("border-lime-300/70");
+
+      cleanup();
+      mount(targetSelection([1]));
+      const inertPlate = document.querySelector("[data-hud-plate]")!;
+      expect(inertPlate.className).not.toContain("border-dashed");
+      expect(inertPlate.className).not.toContain("border-lime-300/70");
+    });
+
     // V7 — the fix. `dispatch.ts` silently refuses a spectator's action, so
     // offering the affordance at all is a false live-looking control.
     it("gives a spectating client no affordance, and the seated client the same fixture as a reach guard", () => {

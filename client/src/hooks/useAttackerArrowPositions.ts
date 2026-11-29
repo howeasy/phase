@@ -25,6 +25,8 @@ export interface AttackerArrow {
 
 export interface AttackerArrowPos {
   key: string;
+  attackerId: ObjectId;
+  target: AttackerArrowTarget;
   from: Pos;
   to: Pos;
   isAtMe: boolean;
@@ -57,11 +59,18 @@ function targetKey(target: AttackerArrowTarget): string {
     : `o:${target.objectId}`;
 }
 
-function arrowKey(arrow: AttackerArrow): string {
-  const suffix = arrow.target.kind === "player"
-    ? `p${arrow.target.playerId}`
-    : `o${arrow.target.objectId}`;
-  return `${arrow.attackerId}->${suffix}`;
+/** The one key for an attack declaration, independent of which anchor draws
+ *  it. The on-board creature arrow and the off-screen HUD indicator are the
+ *  same declaration, so growth must not restart when focus moves it between
+ *  the two forms. */
+export function attackerArrowKey(
+  attackerId: ObjectId,
+  target: AttackerArrowTarget,
+): string {
+  const suffix = target.kind === "player"
+    ? `p${target.playerId}`
+    : `o${target.objectId}`;
+  return `${attackerId}->${suffix}`;
 }
 
 /** RAF-polled positions for attacker → target pairs. Target can be a player
@@ -122,7 +131,9 @@ export function useAttackerArrowPositions(
         const toRect = current.get(targetKey(a.target));
         if (!fromRect || !toRect) continue;
         next.push({
-          key: arrowKey(a),
+          key: attackerArrowKey(a.attackerId, a.target),
+          attackerId: a.attackerId,
+          target: a.target,
           from: {
             x: fromRect.left + fromRect.width / 2,
             y: fromRect.top + fromRect.height / 2,

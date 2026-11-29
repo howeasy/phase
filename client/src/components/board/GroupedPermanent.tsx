@@ -12,7 +12,7 @@ import { useTranslation } from "react-i18next";
 
 import type { AttackerInfo, GameObject, ObjectId, WaitingFor } from "../../adapter/types.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
-import { useCanActForWaitingState, usePlayerId } from "../../hooks/usePlayerId.ts";
+import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import type { GroupedPermanent as GroupedPermanentType } from "../../viewmodel/battlefieldProps";
 import {
@@ -26,6 +26,13 @@ import {
   type BoardChoiceView,
 } from "../../viewmodel/gameStateView.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
+import {
+  ATTACK_MARK,
+  ATTACK_RING,
+  BLOCK_MARK,
+  BLOCK_RING,
+  TARGET_MARK,
+} from "../../viewmodel/boardAffordance.ts";
 import { type BlockerAssignments, useUiStore } from "../../stores/uiStore.ts";
 import { blockersByAttacker, blockTargetSelection, partitionBlockTargets } from "../../utils/combat.ts";
 import { useBoardInteractionState } from "./BoardInteractionContext.tsx";
@@ -57,41 +64,6 @@ interface CollapsedPickerPosition {
   maxHeight: number;
 }
 
-function waitingForPlayer(waitingFor: WaitingFor | null | undefined): number | null {
-  switch (waitingFor?.type) {
-    case "TargetSelection":
-    case "DeclareAttackers":
-    case "DeclareBlockers":
-    case "EquipTarget":
-    case "CopyTargetChoice":
-    case "ExploreChoice":
-    case "PopulateChoice":
-    case "ReturnAsAuraTarget":
-    case "ChooseTokenHost":
-    case "TriggerTargetSelection":
-    case "RetargetChoice":
-    case "ChooseObjectsSelection":
-    case "PayCost":
-    case "EffectZoneChoice":
-    case "WardSacrificeChoice":
-    case "UnlessBounceChoice":
-    case "ChooseRingBearer":
-    case "BlightChoice":
-    case "UnlessBlightChoice":
-    case "CrewVehicle":
-    case "StationTarget":
-    case "SaddleMount":
-    case "HarmonizeTapChoice":
-    case "KeepWithinTotalPowerChoice":
-    case "KeepExactPermanentsChoice":
-    case "UntapChoice":
-    case "ChooseUntapSubset":
-      return waitingFor.data.player;
-    default:
-      return null;
-  }
-}
-
 export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   group,
   rowType,
@@ -101,7 +73,6 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   const { t } = useTranslation("game");
   const [pickerOpen, setPickerOpen] = useState(false);
   const collapsedAnchorRef = useRef<HTMLDivElement | null>(null);
-  const playerId = usePlayerId();
   const canActForWaitingState = useCanActForWaitingState();
   const battlefieldCardDisplay = usePreferencesStore((s) => s.battlefieldCardDisplay);
   const combatMode = useUiStore((s) => s.combatMode);
@@ -120,6 +91,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   const {
     boardChoiceObjectIds,
     committedAttackerIds,
+    committedBlockerIds,
     validAttackerIds,
     validTargetObjectIds,
   } = useBoardInteractionState();
@@ -135,7 +107,11 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
         : null;
     }
 
-    if (waitingForPlayer(waitingFor) !== playerId) return null;
+    // The engine's prompt is already viewer-scoped, so `canActForWaitingState`
+    // (which resolves the REAL seat, including the CR 723 turn-control
+    // controller) is the whole gate. Comparing `data.player` to the real seat
+    // would refuse a prompt the engine addressed to the piloted player.
+    if (!canActForWaitingState) return null;
 
     if (combatMode === "attackers") {
       const eligibleIds = group.ids.filter((id) => validAttackerIds.has(id));
@@ -196,7 +172,6 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
     gameObjects,
     group.ids,
     pendingBlocker,
-    playerId,
     renderMode,
     validAttackerIds,
     validTargetObjectIds,
@@ -212,7 +187,16 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   const selectedAttackerCount = group.ids.filter((id) => selectedAttackers.includes(id)).length;
   const selectedTapCount = group.ids.filter((id) => selectedCardIds.includes(id)).length;
   const assignedBlockerCount = group.ids.filter((id) => blockerAssignments.has(id)).length;
+  // A blocker picked from this pile but not yet assigned to an attacker is
+  // already "picked", not a candidate: the pile keeps the solid sky ring.
+  const hasPendingBlocker =
+    combatMode === "blockers"
+    && pendingBlocker !== null
+    && group.ids.includes(pendingBlocker);
   const committedAttackerCount = group.ids.filter((id) => committedAttackerIds.has(id)).length;
+  // CR 509.1a: the engine's committed blocks survive the UI's own
+  // `blockerAssignments` reset, so a pile of committed blockers keeps its mark.
+  const committedBlockerCount = group.ids.filter((id) => committedBlockerIds.has(id)).length;
   const directBlockers = useMemo(
     () => blockersByAttacker(blockerAssignments),
     [blockerAssignments],
@@ -224,14 +208,23 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
     : 0;
   const canOpenPicker = pickerContext != null;
 
+  // One colour per meaning for the pile too. Solid orange/sky are picked or
+  // committed attackers/blockers; dashed orange/sky are the same declaration
+  // step offering a member; dashed lime is every other pick the pile can answer.
   const aggregateRingClass =
-    selectedAttackerCount > 0 || assignedBlockerCount > 0 || committedAttackerCount > 0
-      ? "ring-2 ring-orange-500 shadow-[0_0_12px_3px_rgba(249,115,22,0.7)]"
-      : selectedTapCount > 0
-        ? "ring-2 ring-emerald-400 shadow-[0_0_14px_4px_rgba(52,211,153,0.55)]"
-        : canOpenPicker
-          ? "outline outline-2 outline-black/80 ring-4 ring-lime-300 shadow-[0_0_18px_6px_rgba(190,242,100,0.72),inset_0_0_18px_4px_rgba(190,242,100,0.22)]"
-          : "";
+    selectedAttackerCount > 0 || committedAttackerCount > 0
+      ? ATTACK_RING
+      : assignedBlockerCount > 0 || committedBlockerCount > 0 || hasPendingBlocker
+        ? BLOCK_RING
+        : selectedTapCount > 0
+          ? "ring-2 ring-emerald-400 shadow-[0_0_14px_4px_rgba(52,211,153,0.55)]"
+          : pickerContext?.mode === "attackers"
+            ? ATTACK_MARK
+            : pickerContext?.mode === "blockers"
+              ? BLOCK_MARK
+              : canOpenPicker
+                ? TARGET_MARK
+                : "";
 
   if (renderMode === "single") {
     // SHOULD-FIX #1 (singleton trap): getGroupRenderMode returns "single" for
@@ -387,13 +380,13 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
         }
       />
 
-      {/* Count badge — orange glow during blocker mode to hint at expansion */}
+      {/* Count badge — sky glow during blocker mode to hint at expansion */}
       <button
         type="button"
         onClick={onExpand}
         className={`absolute left-1 top-1 z-30 flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-[10px] font-bold text-white transition-colors hover:bg-black ${
           combatMode === "blockers"
-            ? "ring-2 ring-orange-500 shadow-[0_0_8px_2px_rgba(249,115,22,0.6)]"
+            ? "ring-2 ring-sky-400 shadow-[0_0_8px_2px_rgba(56,189,248,0.6)]"
             : "ring-1 ring-gray-500"
         }`}
         aria-label={`Expand ${group.name} group`}

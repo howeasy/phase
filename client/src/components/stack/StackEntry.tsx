@@ -12,13 +12,14 @@ import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import { useLongPress } from "../../hooks/useLongPress.ts";
 import { useLocalizedCardContent } from "../../hooks/useLocalizedCardContent.ts";
 import { CardTextReference } from "../card/CardTextReference.tsx";
-import { useCanActForWaitingState, usePlayerId } from "../../hooks/usePlayerId.ts";
+import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
 import { objectImageProps } from "../../services/cardImageLookup.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { getWaitingForObjectChoiceIds } from "../../viewmodel/gameStateView.ts";
+import { TARGET_MARK } from "../../viewmodel/boardAffordance.ts";
 import { renderDescription } from "../../utils/description.ts";
 import { stackEntryDescription } from "../../utils/stackEntryDescription.ts";
 import { ManaCostPips } from "../mana/ManaCostPips.tsx";
@@ -68,7 +69,11 @@ interface StackEntryProps {
 export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds, index, isTop, isPending, cardSize, style, onHoverChange, pacingMultiplier = 1, groupCount = 1, details }: StackEntryProps) {
   const { t } = useTranslation(["game", "common"]);
   const isMobile = useIsMobile();
-  const playerId = usePlayerId();
+  // The stack labels a controller "you" relative to the seat the board shows
+  // at the bottom, so a spell both stacked and displayed by the piloted seat
+  // under a CR 723 turn-control effect reads as yours. Authorization stays on
+  // `useCanActForWaitingState`.
+  const perspectivePlayerId = usePerspectivePlayerId();
   const objects = useGameStore((s) => s.gameState?.objects);
   const waitingFor = useGameStore((s) => s.waitingFor);
   const canActForWaitingState = useCanActForWaitingState();
@@ -205,10 +210,10 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   // engine fields.
   const liveController = details?.controller ?? entry.controller;
   const controllerLabel =
-    liveController === playerId ? t("stack.controllerYou") : t("stack.controllerOpp");
+    liveController === perspectivePlayerId ? t("stack.controllerYou") : t("stack.controllerOpp");
   const seatColor = useSeatColor(liveController);
   const controllerInitial =
-    liveController === playerId
+    liveController === perspectivePlayerId
       ? t("stack.controllerInitialYou")
       : t("stack.controllerInitialOpp", { seat: liveController });
 
@@ -223,10 +228,9 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   const isValidTarget =
     canActForWaitingState && getWaitingForObjectChoiceIds(waitingFor).includes(choiceObjectId);
 
-  // Ring style: targeting glow overrides default ring
-  const ringClass = isValidTarget
-    ? "ring-4 ring-cyan-300 shadow-[0_0_18px_5px_rgba(103,232,249,0.85)]"
-    : "ring-1 ring-white/10";
+  // Ring style: the prompt's targeting mark overrides the default ring. A
+  // dashed lime outline matches the battlefield and zone target mark.
+  const ringClass = isValidTarget ? TARGET_MARK : "ring-1 ring-white/10";
 
   const handleClick = () => {
     if (longPressFired.current) { longPressFired.current = false; return; }
@@ -272,7 +276,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
       {/* Card image with explicit inline dimensions (Tailwind can't handle dynamic values) */}
       <div
         style={{ width: cardSize.width, height: cardSize.height }}
-        className={`overflow-hidden rounded-lg shadow-lg ${ringClass}`}
+        className={`overflow-hidden rounded-lg ${isValidTarget ? "" : "shadow-lg"} ${ringClass}`}
       >
         {isLoading ? (
           <div

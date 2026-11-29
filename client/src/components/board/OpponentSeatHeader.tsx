@@ -95,7 +95,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
   const badgeScale = compact ? "[&>*]:scale-[0.62]" : "[&>*]:scale-75";
   const identityWidth = compact ? "w-[min(72%,18rem)]" : "w-[min(64%,28rem)]";
   const rootTargetChrome = isValidPlayerTarget
-    ? "cursor-pointer hover:border-cyan-300/70 hover:bg-cyan-950/45 hover:shadow-[0_0_24px_rgba(34,211,238,0.22)]"
+    ? "cursor-pointer hover:border-lime-300/70 hover:bg-lime-950/45 hover:shadow-[0_0_24px_rgba(163,230,53,0.22)]"
     : "";
   // Turn mark (mock-up `tm-outline`): rose border only. No rose background
   // tint, inset ring, outer glow or underline — those read as "deciding",
@@ -105,7 +105,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
   return (
     <div
       className={`relative z-10 flex min-w-0 items-center justify-end rounded-sm border border-white/8 bg-slate-950/64 shadow-[0_8px_18px_rgba(0,0,0,0.24)] backdrop-blur-md transition-[background-color,border-color,box-shadow] duration-150 ${rootChrome} ${activeTurnChrome} ${rootTargetChrome} ${pulseTone ? `state-plate-pulse state-plate-pulse-${pulseTone}` : ""} ${
-        isValidPlayerTarget ? "ring-1 ring-cyan-300/55" : ""
+        isValidPlayerTarget ? "border-dashed ring-1 ring-lime-300/60" : ""
       }`}
       data-testid={`opponent-seat-header-${playerId}`}
       data-player-hud={String(playerId)}
@@ -119,7 +119,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
       {isValidPlayerTarget ? (
         <button
           type="button"
-          className="absolute inset-0 z-0 cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200/75 focus-visible:ring-offset-1 focus-visible:ring-offset-slate-950"
+          className="absolute inset-0 z-0 cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-200/75 focus-visible:ring-offset-1 focus-visible:ring-offset-slate-950"
           onClick={choosePlayerTarget}
           aria-label={t("opponentHud.targetPlayer", { name: label })}
           title={t("opponentHud.clickToTarget", { name: label })}
@@ -137,7 +137,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
             seatColor={seatColor}
             title={isValidPlayerTarget ? t("opponentHud.clickToTarget", { name: label }) : label}
             className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-md border bg-slate-950 font-bold text-white transition ${avatarSize} ${
-              isValidPlayerTarget ? "pointer-events-none ring-2 ring-cyan-300/70" : "pointer-events-auto"
+              isValidPlayerTarget ? "pointer-events-none outline-2 outline-dashed outline-lime-300" : "pointer-events-auto"
             }`}
             style={{ borderColor: `${seatColor}cc`, backgroundColor: `${seatColor}44` }}
             onAvatarError={avatar.advanceFailedSource}
@@ -153,7 +153,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
         ) : (
           <div
             className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-md border bg-slate-950 font-bold text-white transition ${avatarSize} ${
-              isValidPlayerTarget ? "ring-2 ring-cyan-300/70" : ""
+              isValidPlayerTarget ? "outline-2 outline-dashed outline-lime-300" : ""
             }`}
             style={{ borderColor: `${seatColor}cc`, backgroundColor: `${seatColor}44` }}
             title={label}
