@@ -2736,9 +2736,16 @@ pub(crate) fn finalize_persisted_restore(
 /// `ability_utils::announced_recipient_verdict` /
 /// `ability_utils::prompt_recipient_verdict`:
 /// - every `state.stack` entry and `state.resolving_stack_entry` ability, except
-///   the trigger under construction (`state.pending_trigger_entry`), which
-///   CR 603.3d leaves without announced targets and which a
-///   `TriggerTargetSelection` prompt judges through its persisted slot list;
+///   two entries whose announcement is still in flight: the trigger under
+///   construction (`state.pending_trigger_entry`), which CR 603.3d leaves
+///   without announced targets and which a `TriggerTargetSelection` prompt
+///   judges through its persisted slot list; and the fresh spell copy named by
+///   `WaitingFor::CopyRetarget`'s `copy_id` in `CopyChoiceMode::Announce`,
+///   which CR 601.2c + CR 707.12 puts on the stack before its targets are
+///   announced and whose walk holds the announced slots and picks. A `Retarget`
+///   walk names a copy whose targets are already announced, so its entry is
+///   scanned normally; a pre-mode save is classified by the same shape
+///   authority the restore hook uses;
 /// - a `WaitingFor::RetargetChoice` through the stack entry it names, identity
 ///   checked by `stack_entry_id`;
 /// - every live pending cast, classified by `GameState::pending_cast_stage`:
@@ -2768,6 +2775,7 @@ pub(crate) fn finalize_persisted_restore(
 pub(crate) fn refuse_legacy_give_control_recipient(
     state: &GameState,
 ) -> Result<(), PersistedRestoreError> {
+    let announcing_copy = copy_announcement_entry_id(state);
     for entry in state.stack.iter().chain(state.resolving_stack_entry.iter()) {
         // CR 603.3d: a triggered ability is put on the stack BEFORE its targets
         // are announced, so the entry tracked by `pending_trigger_entry` sits
@@ -2775,6 +2783,13 @@ pub(crate) fn refuse_legacy_give_control_recipient(
         // prompt it does not cover, such as a mode or division prompt) owns that
         // entry; the announcement scan must not read its in-flight target list.
         if state.pending_trigger_entry == Some(entry.id) {
+            continue;
+        }
+        // CR 601.2c + CR 707.12: a fresh spell copy is likewise put on the stack
+        // before its targets are announced. Its announcement lives in the
+        // `CopyRetarget` walk, not in the entry, so the entry legitimately
+        // records none and must not be read as a legacy shape.
+        if announcing_copy == Some(entry.id) {
             continue;
         }
         if let Some(ability) = entry.ability() {
@@ -2837,6 +2852,37 @@ pub(crate) fn refuse_legacy_give_control_recipient(
     }
 
     Ok(())
+}
+
+/// CR 601.2c + CR 707.12: the stack entry a `CopyRetarget` walk is announcing
+/// for, when the walk is an announcement. The walk is the announcement
+/// authority for that entry: the copy sits on the stack with no recorded target
+/// until the walk finalizes. A `Retarget` walk names a copy whose targets are
+/// already announced and is scanned normally. `WaitingFor::RetargetChoice` is
+/// the only other wait variant that names a stack entry
+/// (`stack_entry_index`/`stack_entry_id`), and that entry has already announced
+/// its targets, so it is deliberately not exempt. A pre-mode save is classified
+/// by the same shape authority the restore hook uses; a malformed walk is not
+/// exempt (and fails closed in restore).
+fn copy_announcement_entry_id(state: &GameState) -> Option<ObjectId> {
+    let WaitingFor::CopyRetarget {
+        copy_id,
+        target_slots,
+        current_slot,
+        mode,
+        ..
+    } = &state.waiting_for
+    else {
+        return None;
+    };
+    match mode {
+        Some(crate::types::game_state::CopyChoiceMode::Announce) => Some(*copy_id),
+        Some(crate::types::game_state::CopyChoiceMode::Retarget) => None,
+        None => match effects::copy_choice::legacy_walk_shape(target_slots, *current_slot, *mode) {
+            Ok((crate::types::game_state::CopyChoiceMode::Announce, _)) => Some(*copy_id),
+            Ok((crate::types::game_state::CopyChoiceMode::Retarget, _)) | Err(_) => None,
+        },
+    }
 }
 
 /// CR 115.1 + CR 601.2c: judge one carrier's announcement shape. Only a

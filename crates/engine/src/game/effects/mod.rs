@@ -14102,11 +14102,10 @@ fn resolver_performed_outcome(
             &ability.effect,
             effect_events,
         )),
-        // CR 608.2b + CR 608.2d + CR 118.12 + CR 603.12: an accepted optional
-        // handoff that installed no control effect did nothing; the accept latch
-        // must not run the "When you do" rider. This also covers a prompt
-        // already parked in a save (the up-front feasibility gate cannot reach
-        // it).
+        // CR 608.2b + CR 608.2d + CR 603.12: an accepted optional handoff that
+        // installed no control effect did nothing; the accept latch must not run
+        // the "When you do" rider. This also covers a prompt already parked in a
+        // save (the up-front feasibility gate cannot reach it).
         Effect::GiveControl { .. } => Some(mandatory_parent_effect_performed(
             &ability.effect,
             effect_events,

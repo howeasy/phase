@@ -19,8 +19,8 @@ use crate::types::events::{GameEvent, PlayerActionKind};
 use crate::types::format::FormatConfig;
 use crate::types::game_state::PostReplacementDrainStack;
 use crate::types::game_state::{
-    ActionResult, CastPaymentMode, CastingVariant, PendingCast, ProductionOverride,
-    TargetSelectionProgress, WaitingFor,
+    ActionResult, CastPaymentMode, CastingVariant, CopyChoiceMode, PendingCast,
+    PersistedRestoreError, ProductionOverride, TargetSelectionProgress, WaitingFor,
 };
 use crate::types::identifiers::{CardId, ObjectId, TriggerFiring};
 use crate::types::log::{GameLogEntry, LogCategory, LogSegment};
@@ -458,6 +458,100 @@ fn choose_new_targets_all_allows_unchanged_illegal_target() {
         .map(|ability| ability.targets.clone())
         .expect("spell remains on stack");
     assert_eq!(targets, vec![unchanged]);
+}
+
+/// State-shape test: a current-format save may park a freshly cast spell copy at
+/// `WaitingFor::CopyRetarget` in `CopyChoiceMode::Announce`. CR 601.2c + CR
+/// 707.12 put the copy on the stack before its targets are announced, so the
+/// entry named by `copy_id` legitimately records none; the walk is that
+/// announcement's authority. The same entry without the wait is the provably
+/// missing recipient shape the legacy gate refuses (CR 115.1a + CR 601.2c).
+#[test]
+fn copy_announcement_wait_exempts_its_fresh_copy_from_the_legacy_recipient_gate() {
+    let mut state = GameState::new_two_player(42);
+    let copy_id = create_object(
+        &mut state,
+        CardId(9_401),
+        PlayerId(0),
+        "Harmless Offering".to_string(),
+        Zone::Stack,
+    );
+    let parsed = parse_oracle_text(
+        "Target opponent gains control of target permanent you control.",
+        "Harmless Offering",
+        &[],
+        &["Sorcery".to_string()],
+        &[],
+    );
+    let definition = parsed
+        .abilities
+        .into_iter()
+        .find(|ability| ability.kind == AbilityKind::Spell)
+        .expect("Harmless Offering parses one spell ability");
+    let mut ability =
+        crate::game::ability_utils::build_resolved_from_def(&definition, copy_id, PlayerId(0));
+    // The production copy-entry shape: the announcement has not recorded a target.
+    ability.start_target_record_recursive();
+    assert!(
+        crate::types::ability::give_control_recipient_slot_filter(
+            &ability.effect,
+            ability.target_choice_timing,
+            ability.multi_target.as_ref(),
+            ability.target_selection_mode,
+        )
+        .is_some(),
+        "reach guard: the parsed carrier declares a recipient slot"
+    );
+    assert!(
+        ability.targets.is_empty(),
+        "reach guard: the fresh copy announces nothing yet"
+    );
+    assert_eq!(
+        announced_recipient_verdict(&ability),
+        RecipientVerdict::Missing,
+        "reach guard: the entry alone proves the recipient absent"
+    );
+    state.stack.push_back(StackEntry {
+        id: copy_id,
+        source_id: copy_id,
+        controller: PlayerId(0),
+        kind: StackEntryKind::Spell {
+            card_id: CardId(9_401),
+            ability: Some(Box::new(ability)),
+            casting_variant: CastingVariant::Normal,
+            actual_mana_spent: 0,
+        },
+    });
+
+    state.waiting_for = WaitingFor::Priority {
+        player: PlayerId(0),
+    };
+    assert!(
+        matches!(
+            refuse_legacy_give_control_recipient(&state),
+            Err(PersistedRestoreError::LegacyGiveControlRecipientNotRestorable)
+        ),
+        "without the copy wait the entry is refused"
+    );
+
+    state.waiting_for = WaitingFor::CopyRetarget {
+        player: PlayerId(0),
+        controller: None,
+        copy_id,
+        target_slots: Vec::new(),
+        effect_kind: EffectKind::CopySpell,
+        effect_source_id: Some(copy_id),
+        current_slot: 0,
+        paradigm_remaining_offers: None,
+        mode: Some(CopyChoiceMode::Announce),
+        picks: Some(Vec::new()),
+        can_keep_rest: false,
+        announcer_election: None,
+    };
+    assert!(
+        refuse_legacy_give_control_recipient(&state).is_ok(),
+        "a current-format copy announcement is not a legacy recipient shape"
+    );
 }
 
 #[test]
