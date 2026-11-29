@@ -3474,18 +3474,23 @@ fn prevention_shield_route(
     })
 }
 
-/// CR 608.2h + CR 702.15b: Whether a redirected portion of `source_id`'s damage
-/// whose own replacement order leaves a choice standing may be parked in the
-/// damage batch's ledger as a [`SplitDamagePortion`], for the batch to ask that
-/// choice with the rest of its damage. The parked path re-reads the source when
-/// the portion is finally dealt
-/// ([`super::effects::deal_damage::DamageContext::from_source`]), so it is only
-/// sound while the live object is still the incarnation that dealt the damage
-/// (CR 608.2h — a departed source must answer from its last known information,
-/// CR 702.15c) and while that source has no lifelink (CR 702.15b — a leg parked
-/// apart from the batch would settle lifelink on its own rather than once for the
-/// whole event). Otherwise the parked portion is dropped here, as a single
-/// unbatched event does.
+/// Whether a redirected portion of `source_id`'s damage whose own replacement
+/// order leaves a choice standing may be parked in the damage batch's ledger as
+/// a [`SplitDamagePortion`], for the batch to ask that choice with the rest of
+/// its damage (CR 614.9 + CR 120.4b: the redirected part is a portion of the
+/// same damage event).
+///
+/// The parked path re-reads the source when the portion is finally dealt
+/// ([`super::effects::deal_damage::DamageContext::from_source`]), so it is
+/// limited to the live incarnation that dealt the damage and to a source with no
+/// lifelink. For a departed or lifelink source the gate keeps main's behaviour:
+/// the parked portion is dropped, and the new recipient takes nothing. That drop
+/// is a KNOWN LIMITATION carried over from main, not a rules-derived result —
+/// the rules still deal the redirected damage, settle lifelink for all of the
+/// source's damage in that event, and answer a departed source from its last
+/// known information.
+/// Carrying those sources needs lifelink/LKI support through the split batch,
+/// which is not part of this change.
 ///
 /// This gates only the parked-choice site
 /// ([`redirect_damage_event`]'s `NeedsChoice` arm). The ledger branch for a batch
@@ -3718,8 +3723,8 @@ fn redirect_damage_event(
                     // damage batch (single-target damage does) and the source may be
                     // split (see `can_split_redirect`), the portion is parked in the
                     // batch's ledger for the batch to ask that choice with the rest of
-                    // the damage; otherwise it is dropped here, as a single unbatched
-                    // event does.
+                    // the damage; otherwise it is dropped here (known limitation — see
+                    // `can_split_redirect`).
                     ReplacementResult::NeedsChoice(_) => {
                         // CR 614.9 + 616.1: the recipient is the event as every applied
                         // redirect left it. `apply_chosen_replacement` mutates
@@ -3741,12 +3746,16 @@ fn redirect_damage_event(
                             }
                         });
                         state.pending_replacement = None;
-                        // CR 608.2h + CR 702.15b: unlike the held-riders branch,
-                        // a portion parked here waits for the batch to ask its
-                        // choice, so it is carried only for a source the batch
-                        // can re-read as the incarnation that dealt the damage
-                        // and that does not settle lifelink; otherwise it is
-                        // dropped here.
+                        // The split path keeps main's behaviour for the sources
+                        // `can_split_redirect` excludes: the parked portion is
+                        // dropped here, not carried. This is a KNOWN LIMITATION
+                        // carried over from main, not a rules claim — the rules
+                        // still deal the redirected damage, settle lifelink for
+                        // all of the source's damage in that event, and answer a
+                        // departed source from its last known information.
+                        // Carrying these sources needs lifelink/LKI support
+                        // through the split batch, which is not part of this
+                        // change.
                         let ledger = if can_split_redirect(state, source_id, source_incarnation) {
                             state.damage_batch_ledger.as_mut()
                         } else {

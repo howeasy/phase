@@ -1075,8 +1075,10 @@ fn assert_lifelink_source(runner: &mut GameRunner, source: ObjectId) {
     );
 }
 
-/// CR 608.2h + CR 702.15b: a live lifelink source's parked redirect portion is
-/// dropped, not carried as a split leg. Soul's Fire (printed: "Target creature
+/// PIN (known limitation): a live lifelink source's parked redirect portion is
+/// dropped, not carried as a split leg. This test pins main's behaviour so a
+/// future fix — the rules would still deal the redirected damage — must change
+/// it deliberately. Soul's Fire (printed: "Target creature
 /// you control deals damage equal to its power to any target.") has P0's
 /// Shadowspear-equipped Leyline Tyrant (printed 4/4 red Dragon; Shadowspear:
 /// "Equipped creature gets +1/+1 and has trample and lifelink.") deal 5 to P0.
@@ -1152,9 +1154,12 @@ fn harms_way_drops_a_lifelink_sources_parked_redirect_portion() {
     );
 }
 
-/// CR 608.2h + CR 702.15b + CR 702.15c: a source that left the battlefield
-/// before its parked redirect portion would be delivered may not carry that
-/// portion as a split leg either. Fanatical Firebrand (printed: "Haste\n{T},
+/// PIN (known limitation): a source that left the battlefield before its parked
+/// redirect portion would be delivered does not carry that portion as a split
+/// leg either. This test pins main's behaviour so a future fix — the rules would
+/// answer the departed source from its last known information and still deal the
+/// redirected damage — must change it deliberately. Fanatical Firebrand
+/// (printed: "Haste\n{T},
 /// Sacrifice this creature: It deals 1 damage to any target.") sacrifices itself
 /// to pay its own damage ability, so the live object at its id is already the
 /// graveyard incarnation when Harm's Way's redirect parks: the portion is
@@ -1382,6 +1387,246 @@ fn prey_upon_redirects_a_lifelink_creatures_fight_damage_through_its_own_order()
         vec![1],
         "one lifelink settlement for the redirected leg: {events:#?}"
     );
+}
+
+/// F5 — pins a known limitation for spell damage with lifelink redirected
+/// to a recipient with multiple applicable replacement effects.
+/// Judith, Carnage Connoisseur (printed Oracle text, read
+/// back from the fixture: "Whenever you cast an instant or sorcery spell,
+/// choose one —\n• That spell gains deathtouch and lifelink.\n• Create a 2/2 red
+/// Imp creature token with \"When this token dies, it deals 2 damage to each
+/// opponent.\"") grants mode 0 to P0's Annihilating Fire (printed: "Annihilating
+/// Fire deals 3 damage to any target. If a creature dealt damage this way would
+/// die this turn, exile it instead."). P0 aims the Fire at P1's Colossal
+/// Dreadmaw (printed: "Trample"); P1's Harm's Way (printed: "The next 2 damage
+/// that a source of your choice would deal to you and/or permanents you
+/// control this turn is dealt to any target instead.") redirects it to P1's
+/// Shivan Dragon (printed: "Flying\n{R}: This creature gets +1/+0 until end of
+/// turn."), where Furnace of Rath (printed: "If a source would deal damage to a
+/// permanent or player, it deals double that damage to that permanent or player
+/// instead.") and a resolved Healing Salve (printed: "Choose one —\n• Target
+/// player gains 3 life.\n• Prevent the next 3 damage that would be dealt to any
+/// target this turn.", prevent-3 mode) would both apply to damage to the Dragon.
+///
+/// Judith's trigger is modal, so it pauses at `AbilityModeChoice` as the spell
+/// is cast (CR 603.3c + CR 700.2b); this drives the cast through the public
+/// actions instead of the fluent cast driver. Every replacement order prompt
+/// is answered at index 0, passing priority until the stack resolves.
+///
+/// With lifelink granted by Judith, the redirected portion is not delivered to
+/// Shivan Dragon, and there is no second replacement order prompt. The measured
+/// result matches main (`9dbb36ec83`) with Annihilating Fire's exile rider removed
+/// from the fixture, except that Dreadmaw ends in exile here and in the graveyard
+/// on main. This pins current engine behavior, not a rules claim. A future fix
+/// that delivers the redirected portion must deliberately update these assertions.
+#[test]
+fn annihilating_fire_given_lifelink_by_judith_redirect_to_ordered_recipient_board() {
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let _judith = scenario.add_real_card(P0, "Judith, Carnage Connoisseur", Zone::Battlefield, db);
+    let dreadmaw = scenario.add_real_card(P1, "Colossal Dreadmaw", Zone::Battlefield, db);
+    let dragon = scenario.add_real_card(P1, "Shivan Dragon", Zone::Battlefield, db);
+    let _furnace = scenario.add_real_card(P1, "Furnace of Rath", Zone::Battlefield, db);
+    let fire = scenario.add_real_card(P0, "Annihilating Fire", Zone::Hand, db);
+    let salve = scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db);
+    let harms = scenario.add_real_card(P1, "Harm's Way", Zone::Hand, db);
+    // {1}{R}{R} Annihilating Fire; {W} Healing Salve and {W} Harm's Way.
+    scenario.with_mana_pool(
+        P0,
+        pool(&[ManaType::Red, ManaType::Red, ManaType::Colorless]),
+    );
+    scenario.with_mana_pool(P1, pool(&[ManaType::White, ManaType::White]));
+    let mut runner = scenario.build();
+    let start_p0 = runner.life(P0);
+    let mut prompts: Vec<(&'static str, usize)> = Vec::new();
+
+    // P1 shields the future redirect recipient before the Fire is cast.
+    runner
+        .act(GameAction::PassPriority)
+        .expect("P0 passes to P1");
+    runner
+        .cast(salve)
+        .target_object(dragon)
+        .modes(&[1])
+        .resolve();
+    rest(&runner);
+
+    // P0 casts Annihilating Fire at P1's Dreadmaw. Judith's modal cast trigger
+    // surfaces its mode choice during the cast, so drive the public actions.
+    let fire_card_id = runner.state().objects[&fire].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: fire,
+            card_id: fire_card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("P0 casts Annihilating Fire");
+    for _ in 0..64 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(dreadmaw)),
+                    })
+                    .expect("Annihilating Fire targets the Dreadmaw");
+            }
+            WaitingFor::ManaPayment { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("pay for Annihilating Fire");
+            }
+            WaitingFor::AbilityModeChoice { modal, .. } => {
+                prompts.push(("AbilityModeChoice", modal.mode_count));
+                runner
+                    .act(GameAction::SelectModes { indices: vec![0] })
+                    .expect("Judith grants the spell deathtouch and lifelink");
+            }
+            WaitingFor::TriggerTargetSelection { .. } => {
+                runner
+                    .choose_first_legal_target()
+                    .expect("Judith's mode targets the triggering spell");
+            }
+            WaitingFor::OrderTriggers { .. } => {
+                engine::game::triggers::drain_order_triggers_with_identity(runner.state_mut());
+            }
+            WaitingFor::Priority { .. } => break,
+            other => panic!("unexpected Annihilating Fire cast prompt: {other:?}"),
+        }
+    }
+
+    // Hand priority to P1 for the response; answer a deferred Judith mode
+    // choice here if the engine dispenses it only after the cast returns.
+    for _ in 0..8 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { player } if player == P1 => break,
+            WaitingFor::Priority { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("pass priority to P1");
+            }
+            WaitingFor::AbilityModeChoice { modal, .. } => {
+                prompts.push(("AbilityModeChoice", modal.mode_count));
+                runner
+                    .act(GameAction::SelectModes { indices: vec![0] })
+                    .expect("Judith grants the spell deathtouch and lifelink");
+            }
+            other => panic!("unexpected state while handing priority to P1: {other:?}"),
+        }
+    }
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { player } if player == P1
+        ),
+        "P1 must hold priority for the response, got {:?}",
+        runner.state().waiting_for
+    );
+
+    // P1 redirects 2 of the Fire's damage to the shielded Dragon.
+    let response = runner.cast(harms).target_object(dragon).resolve();
+    let WaitingFor::DamageSourceChoice {
+        player, options, ..
+    } = response.final_waiting_for()
+    else {
+        panic!(
+            "Harm's Way must stop at its CR 609.7a source choice, got {:?}",
+            response.final_waiting_for()
+        );
+    };
+    prompts.push(("DamageSourceChoice", options.len()));
+    assert_eq!(*player, P1, "P1 controls the redirection");
+    assert!(
+        options.contains(&fire),
+        "Annihilating Fire must be offered as the source: {options:?}"
+    );
+    runner
+        .act(GameAction::ChooseDamageSource { source: fire })
+        .expect("P1 names Annihilating Fire as the redirected source");
+
+    // Answer every remaining order prompt at index 0, passing priority until
+    // the stack resolves and priority returns.
+    for _ in 0..64 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                if runner.state().stack.is_empty() {
+                    break;
+                }
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("pass priority to resolve the stack");
+            }
+            WaitingFor::ReplacementChoice { candidates, .. } => {
+                prompts.push(("ReplacementChoice", candidates.len()));
+                runner
+                    .act(GameAction::ChooseReplacement { index: 0 })
+                    .expect("order the replacements at index 0");
+            }
+            WaitingFor::AbilityModeChoice { modal, .. } => {
+                prompts.push(("AbilityModeChoice", modal.mode_count));
+                runner
+                    .act(GameAction::SelectModes { indices: vec![0] })
+                    .expect("mode 0");
+            }
+            WaitingFor::OrderTriggers { .. } => {
+                engine::game::triggers::drain_order_triggers_with_identity(runner.state_mut());
+            }
+            other => panic!("unexpected resolution prompt: {other:?}"),
+        }
+    }
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
+        "priority must return after the stack resolves, got {:?}",
+        runner.state().waiting_for
+    );
+    assert!(
+        runner.state().stack.is_empty(),
+        "the stack must be empty when priority returns"
+    );
+
+    for (variant, candidates) in &prompts {
+        eprintln!("F5-EVIDENCE prompt {variant} candidates={candidates}");
+    }
+    eprintln!("F5-EVIDENCE P0 life {}", runner.life(P0));
+    eprintln!("F5-EVIDENCE P1 life {}", runner.life(P1));
+    eprintln!(
+        "F5-EVIDENCE original target (Colossal Dreadmaw) damage_marked {}",
+        damage_marked(&runner, dreadmaw)
+    );
+    eprintln!(
+        "F5-EVIDENCE Shivan Dragon damage_marked {}",
+        damage_marked(&runner, dragon)
+    );
+    eprintln!(
+        "F5-EVIDENCE original target (Colossal Dreadmaw) zone {:?}",
+        runner.state().objects[&dreadmaw].zone
+    );
+    eprintln!(
+        "F5-EVIDENCE Shivan Dragon zone {:?}",
+        runner.state().objects[&dragon].zone
+    );
+    eprintln!(
+        "F5-EVIDENCE Judith lifelink gain {}",
+        runner.life(P0) - start_p0
+    );
+
+    assert_eq!(
+        prompts.as_slice(),
+        &[
+            ("AbilityModeChoice", 2),
+            ("DamageSourceChoice", 5),
+            ("ReplacementChoice", 2),
+        ],
+        "the Dragon does not get a second replacement order prompt"
+    );
+    assert_eq!(runner.life(P0), 24, "P0 life");
+    assert_eq!(runner.life(P1), 20, "P1 life");
+    assert_eq!(damage_marked(&runner, dreadmaw), 0, "Dreadmaw damage");
+    assert_eq!(runner.state().objects[&dreadmaw].zone, Zone::Exile);
+    assert_eq!(damage_marked(&runner, dragon), 0, "Dragon damage");
+    assert_eq!(runner.state().objects[&dragon].zone, Zone::Battlefield);
+    assert_eq!(runner.life(P0) - start_p0, 4, "Judith lifelink gain");
 }
 
 /// LOW review finding — CR 608.2c + CR 614.9 + CR 616.1: a divided `DealDamage`

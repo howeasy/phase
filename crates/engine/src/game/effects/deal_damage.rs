@@ -3139,9 +3139,16 @@ fn take_split_portions(state: &mut GameState) -> Vec<SplitDamagePortion> {
         .unwrap_or_default()
 }
 
-/// CR 614.9 + CR 614.5: a split-off part as a portion, dealt by its source as it is now
-/// (CR 608.2h). It meets its new recipient's gate (CR 702.16e: protection from the source prevents
-/// it; `None` then) and keeps the replacements already applied to it.
+/// CR 614.9 + CR 614.5: a split-off part as a portion, dealt with a fresh live
+/// read of its source (`DamageContext::from_source`). It meets its new
+/// recipient's gate (CR 702.16e: protection from the source prevents it; `None`
+/// then) and keeps the replacements already applied to it.
+///
+/// The live read covers only the sources `replacement::can_split_redirect`
+/// admits. A portion parked for any other source (the held-riders branch is not
+/// gated) is read from whatever now holds the id; that gap, and the missing
+/// lifelink settlement for it, are the known limitation documented on
+/// `can_split_redirect`.
 fn split_portion(
     state: &GameState,
     ability: &ResolvedAbility,
