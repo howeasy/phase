@@ -316,7 +316,7 @@ describe("mobile hand drawer activation confirm setting (441)", () => {
       controller: 0,
       zone: "Hand",
       name: "Pride of the Clouds",
-      card_types: { core_types: ["Creature"], subtypes: ["Elemental", "Cat"] },
+      card_types: { core_types: ["Creature"], supertypes: [], subtypes: ["Elemental", "Cat"] },
       mana_cost: { type: "Cost", shards: ["White", "Blue"], generic: 0 },
       power: 1,
       toughness: 1,

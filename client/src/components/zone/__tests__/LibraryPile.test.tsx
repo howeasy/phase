@@ -154,7 +154,6 @@ const DUST_ANIMUS_ABILITIES: GameObject["abilities"] = [
     },
     sub_ability: null,
     duration: null,
-    description: null,
     target_prompt: null,
     activation_restrictions: [{ type: "AsSorcery" }],
     activation_zone: "Hand",
