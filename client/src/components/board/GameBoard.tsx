@@ -312,15 +312,18 @@ export const GameBoard = memo(function GameBoard({
                 battlefieldView={focusedBattlefieldView ?? undefined}
                 playerId={opponents[0]}
                 mode="focused"
-                // The strip hangs under the plate, as on a seat: the plate
-                // floats over the board, so a band of the strip's own would sit
-                // behind it. It takes no layout space and moves with the plate.
+                // The strip sits beside the plate: the plate floats over the
+                // board, with the opponent's creatures right under it, so a strip
+                // above or below would cover or hide behind something. Beside it
+                // stays within the plate's own height and moves with the plate.
+                // Below `lg` the ten tiles do not fit, so it names the step only.
                 hud={
                   <div className="relative">
                     {oppHud}
                     {shownOpponentIsActive && (
-                      <div className="absolute left-1/2 top-full mt-1 w-max -translate-x-1/2">
-                        <OpponentPhaseStrip layout="full" />
+                      <div className="absolute left-full top-1/2 ml-2 w-max -translate-y-1/2">
+                        <OpponentPhaseStrip layout="full" className="hidden lg:flex" />
+                        <OpponentPhaseStrip layout="compact" className="lg:hidden" />
                       </div>
                     )}
                   </div>

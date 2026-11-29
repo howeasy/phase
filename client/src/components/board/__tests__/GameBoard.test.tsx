@@ -216,7 +216,7 @@ describe("GameBoard multiplayer layout", () => {
     expect(screen.getByTestId("opponent-phase-strip-full")).toBeInTheDocument();
   });
 
-  it("hangs the strip under the sole opponent's plate in a two-player game", () => {
+  it("puts the strip beside the sole opponent's plate in a two-player game", () => {
     const waitingFor = buildPriorityWaitingFor();
     useGameStore.setState({
       gameState: buildGameState({
@@ -237,7 +237,11 @@ describe("GameBoard multiplayer layout", () => {
     );
 
     const strip = screen.getByTestId("opponent-phase-strip-full");
-    expect(screen.getByTestId("opp-plate").nextElementSibling).toContainElement(strip);
+    const beside = screen.getByTestId("opp-plate").nextElementSibling;
+    expect(beside).toContainElement(strip);
+    expect(beside).toContainElement(screen.getByTestId("opponent-phase-strip-compact"));
+    // Out of the plate's own height, never over the creatures under it.
+    expect(beside).toHaveClass("absolute", "left-full", "top-1/2");
   });
 
   it("keeps the solid blocking ring when the blocked attacker has left combat (CR 509.1g)", async () => {

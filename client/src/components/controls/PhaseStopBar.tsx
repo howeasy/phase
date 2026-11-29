@@ -435,14 +435,15 @@ export function PhaseTick() {
  * local row's `data-phase-current`; giving an opponent pane that attribute
  * would steal the local tick. `layout="full"` is used where the board is always
  * wide enough (the shown board in the focused/tabbed and two-player layouts);
- * the split panes use the container-width switch on their own pane.
+ * the split panes use the container-width switch on their own pane, and
+ * `layout="compact"` is the step's icon and name alone.
  */
 export function OpponentPhaseStrip({
   className = "",
   layout = "auto",
 }: {
   className?: string;
-  layout?: "auto" | "full";
+  layout?: "auto" | "full" | "compact";
 } = {}) {
   const phase = useGameStore((s) => s.gameState?.phase);
 
@@ -450,10 +451,12 @@ export function OpponentPhaseStrip({
 
   return (
     <div className={`flex justify-center ${className}`}>
-      <PhaseStripTiles
-        className={layout === "full" ? "flex" : "hidden @min-[250px]:flex"}
-      />
-      {layout === "auto" && <PhaseStripCompact phase={phase} />}
+      {layout !== "compact" && (
+        <PhaseStripTiles
+          className={layout === "full" ? "flex" : "hidden @min-[250px]:flex"}
+        />
+      )}
+      {layout !== "full" && <PhaseStripCompact phase={phase} />}
     </div>
   );
 }
