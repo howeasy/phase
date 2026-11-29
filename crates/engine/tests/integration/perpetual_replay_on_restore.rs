@@ -968,7 +968,10 @@ fn graveyard_cda_base_set_survives_restore() {
     );
 
     let plus_one = loyalty_ability_index(&runner, teyo, 1);
-    runner.activate(teyo, plus_one).target_object(goyf).resolve();
+    runner
+        .activate(teyo, plus_one)
+        .target_object(goyf)
+        .resolve();
     flush_layers(&mut runner);
 
     let edited = snapshot(runner.state(), goyf);
@@ -1021,8 +1024,7 @@ fn graveyard_cda_base_set_survives_restore() {
 
     let second = restore(&restored, &db);
     assert_eq!(
-        second.objects[&goyf].perpetual_mods,
-        card.perpetual_mods,
+        second.objects[&goyf].perpetual_mods, card.perpetual_mods,
         "a second restore must not duplicate the recorded edit"
     );
     assert_eq!(second.objects[&goyf].base_power, Some(3));
@@ -1062,7 +1064,12 @@ fn brutal_cathar_transform_restore_and_second_edit() {
     flush_layers(&mut runner);
     let front = snapshot(runner.state(), cathar);
     assert_eq!(
-        (front.base_power, front.base_toughness, front.power, front.toughness),
+        (
+            front.base_power,
+            front.base_toughness,
+            front.power,
+            front.toughness
+        ),
         (Some(0), Some(2), Some(0), Some(2))
     );
     assert_eq!(front.mods, 1);
@@ -1119,7 +1126,10 @@ fn brutal_cathar_transform_restore_and_second_edit() {
         (Some(3), Some(3)),
         "Teyo freezes the Brute's toughness (3) as the target's base power"
     );
-    assert_eq!((second.base_toughness, second.toughness), (Some(3), Some(3)));
+    assert_eq!(
+        (second.base_toughness, second.toughness),
+        (Some(3), Some(3))
+    );
     assert_eq!(
         second.mods, 3,
         "Baffling, Teyo's set and Teyo's sibling grant"
@@ -1246,7 +1256,9 @@ fn transform_journal_replay_is_deterministic() {
         .rev()
         .filter_map(|entry| entry.command.clone())
         .find_map(|command| match command {
-            ResolvedRulesCommand::ObjectTransform(command) if command.object.object_id == cathar => {
+            ResolvedRulesCommand::ObjectTransform(command)
+                if command.object.object_id == cathar =>
+            {
                 Some(command)
             }
             _ => None,
@@ -1360,7 +1372,10 @@ fn disturb_cast_replays_recorded_set_base_power() {
 
     let printed_front_power = printed_power(&db, "Lunarch Veteran");
     let printed_back_power = printed_power(&db, "Luminous Phantom");
-    assert_eq!(printed_front_power, 1, "reach control: the front face is 1/1");
+    assert_eq!(
+        printed_front_power, 1,
+        "reach control: the front face is 1/1"
+    );
     assert_eq!(
         printed_back_power, 1,
         "reach control: the printed back face is a 1/1"
