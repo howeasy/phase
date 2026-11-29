@@ -143,6 +143,10 @@ vi.mock("../../hooks/usePlayerId", () => ({
   usePlayerId: () => 0,
   usePerspectivePlayerId: () => 0,
   useCanActForWaitingState: () => true,
+  // The shortcut listener calls this imperative form on the Space/priority
+  // path. Omitting it made the Space case throw instead of reaching the
+  // PassPriority branch the test is meant to rule out.
+  getCanActForWaitingState: () => true,
   waitingPlayer: () => null,
   getPlayerId: () => 0,
 }));
@@ -363,20 +367,80 @@ describe("GamePage — ability chooser keyboard handoff", () => {
     expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
   });
 
-  it("does not confirm on a held key's repeat", async () => {
-    // Repeat suppression accompanies the focus handoff every ability chooser
-    // gets; it does not wait for `confirmActivations` to arm the pointer guard.
+  it("leaves a held Enter to the focused option instead of confirming it or toggling auto-pass", async () => {
+    // The chooser is open under a Priority prompt for the local seat, so the
+    // real Space/Enter shortcut branch is live. A key already down when the
+    // chooser opens auto-repeats; the repeat must neither activate the focused
+    // row nor reach the shortcut listener behind the dialog.
     seedChooser();
+    const user = userEvent.setup();
     render(gamePageElement());
     const option = await focusedChooserOption();
 
-    // A held Enter auto-repeats; its activation click must be dropped.
-    fireEvent.keyDown(option, { key: "Enter", repeat: true });
+    fireEvent.keyDown(option, { key: "Enter", code: "Enter" });
+    fireEvent.keyDown(option, { key: "Enter", code: "Enter", repeat: true });
     fireEvent.click(option);
 
     expect(dispatchMock).not.toHaveBeenCalled();
-    expect(dispatchActionMock).not.toHaveBeenCalledWith({ type: "PassPriority" });
     expect(useUiStore.getState().pendingAbilityChoice).not.toBeNull();
+
+    // A repeat that lands outside the dialog (focus not yet handed over, or
+    // the row it started on is gone) reaches the window listener, not the
+    // FocusScope. It must still not toggle auto-pass while the chooser is open.
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", code: "Enter", repeat: true }),
+      );
+    });
+    expect(dispatchActionMock).not.toHaveBeenCalledWith({ type: "PassPriority" });
+    expect(dispatchActionMock).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "SetAutoPass" }),
+    );
+
+    // Releasing the key re-arms it: a fresh press confirms as before.
+    fireEvent.keyUp(option, { key: "Enter", code: "Enter" });
+    fireEvent.keyUp(window, { key: "Enter", code: "Enter" });
+    await user.keyboard("{Enter}");
+
+    expect(dispatchMock).toHaveBeenCalledTimes(1);
+    expect(dispatchMock).toHaveBeenCalledWith(ACTIVATION_ACTION);
+    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
+  });
+
+  it("leaves a held Space to the focused option instead of passing priority", async () => {
+    // Same Priority prompt and same held key, but Space is the shortcut's other
+    // activation key. With the chooser open it must not reach PassPriority.
+    seedChooser();
+    const user = userEvent.setup();
+    render(gamePageElement());
+    const option = await focusedChooserOption();
+
+    fireEvent.keyDown(option, { key: " ", code: "Space" });
+    fireEvent.keyDown(option, { key: " ", code: "Space", repeat: true });
+    fireEvent.click(option);
+
+    expect(dispatchMock).not.toHaveBeenCalled();
+    expect(useUiStore.getState().pendingAbilityChoice).not.toBeNull();
+
+    // The repeat outside the dialog is the one that would otherwise reach
+    // PassPriority. Removing the guard must fail this assertion.
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: " ", code: "Space", repeat: true }),
+      );
+    });
+    expect(dispatchActionMock).not.toHaveBeenCalledWith({ type: "PassPriority" });
+    expect(dispatchActionMock).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "SetAutoPass" }),
+    );
+
+    fireEvent.keyUp(option, { key: " ", code: "Space" });
+    fireEvent.keyUp(window, { key: " ", code: "Space" });
+    await user.keyboard(" ");
+
+    expect(dispatchMock).toHaveBeenCalledTimes(1);
+    expect(dispatchMock).toHaveBeenCalledWith(ACTIVATION_ACTION);
+    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
   });
 
   it("clears a chooser whose object vanished, and Enter then reaches the shortcut", async () => {

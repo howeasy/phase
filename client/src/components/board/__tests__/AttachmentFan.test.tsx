@@ -99,7 +99,15 @@ function makeObject(overrides: Partial<GameObject>): GameObject {
   });
 }
 
-function makeState(options: { attachments?: number[]; freedName?: string; freedAbilities?: unknown[]; hostName?: string; bootsName?: string } = {}): GameState {
+function makeState(options: {
+  attachments?: number[];
+  freedName?: string;
+  freedAbilities?: unknown[];
+  freedOverrides?: Partial<GameObject>;
+  hostName?: string;
+  hostOverrides?: Partial<GameObject>;
+  bootsName?: string;
+} = {}): GameState {
   const attachments = options.attachments ?? [FREED_ID];
   const host = makeObject({
     id: HOST_ID,
@@ -107,6 +115,7 @@ function makeState(options: { attachments?: number[]; freedName?: string; freedA
     name: options.hostName ?? "Kilo, Apogee Mind",
     attachments,
     card_types: { supertypes: ["Legendary"], core_types: ["Creature"], subtypes: ["Robot"] },
+    ...options.hostOverrides,
   });
   const freed = makeObject({
     id: FREED_ID,
@@ -118,6 +127,7 @@ function makeState(options: { attachments?: number[]; freedName?: string; freedA
       { effect: { type: "Tap" } },
       { effect: { type: "Untap" } },
     ]) as GameObject["abilities"],
+    ...options.freedOverrides,
   });
   const boots = makeObject({
     id: BOOTS_ID,
@@ -128,13 +138,16 @@ function makeState(options: { attachments?: number[]; freedName?: string; freedA
   });
 
   return buildGameState({
-    // Player 0 holds one colorless mana so the synthetic {1} activation in the
-    // 441 confirmation rows is payable from this fixture's own pool.
+    // Player 0 holds the colours the two printed Auras' activations cost:
+    // Ocular Halo's {W} ability in the 441 rows and Freed from the Real's {U}.
     players: buildPlayers([
       {
         id: 0,
         mana_pool: {
-          mana: [{ color: "Colorless", source_id: 1, pip_id: 1, snow: false, restrictions: [] }],
+          mana: [
+            { color: "White", source_id: 1, pip_id: 1, snow: false, restrictions: [] },
+            { color: "Blue", source_id: 2, pip_id: 2, snow: false, restrictions: [] },
+          ],
         },
       },
       1,
@@ -153,7 +166,9 @@ function seed(options: {
   attachments?: number[];
   freedName?: string;
   freedAbilities?: unknown[];
+  freedOverrides?: Partial<GameObject>;
   hostName?: string;
+  hostOverrides?: Partial<GameObject>;
   bootsName?: string;
   viewerInteraction?: ViewerInteraction | null;
 } = {}) {
@@ -162,7 +177,9 @@ function seed(options: {
     attachments,
     freedName: options.freedName,
     freedAbilities: options.freedAbilities,
+    freedOverrides: options.freedOverrides,
     hostName: options.hostName,
+    hostOverrides: options.hostOverrides,
     bootsName: options.bootsName,
   });
   const waitingFor = options.waitingFor ?? gameState.waiting_for;
@@ -667,36 +684,130 @@ describe("AttachmentFan activation confirm setting (441)", () => {
     useUiStore.setState({ attachmentFanHostId: null, pendingAbilityChoice: null });
   });
 
-  // Synthetic aura: exactly one activated ability, so the single published
-  // action is the card's whole ability list — no real card is trimmed to fit.
-  const AURA_NAME = "Test Aura";
-  // Synthetic host and sibling attachment for these confirmation rows. The base
-  // fixture's real names (Kilo / Swiftfoot Boots) carry printed text that would
-  // be trimmed here, so this describe names its objects for the shape under
-  // test instead of borrowing a real card's identity.
-  const HOST_NAME = "Test Fan Host";
-  const BOOTS_NAME = "Test Fan Attachment";
-  // Synthetic and complete: an activated ability with a payable {1} cost and a
-  // description, so nothing in this row resembles a printed card. The engine
-  // published this entry (index 0); a runtime-granted ability past the list has
-  // no entry at all and keeps auto-dispatching (F2).
+  // Ocular Halo (DIS) — a printed Aura with "Enchant creature". Its own
+  // activated ability is only "{W}: Enchanted creature gains vigilance until
+  // end of turn."; "{T}: Draw a card." is a static grant to the enchanted
+  // creature, so it lives in static_definitions and never in this Aura's
+  // ability list. Copied from card-data.json ("ocular halo").
+  const AURA_NAME = "Ocular Halo";
+  const AURA_KEYWORDS = [
+    { Enchant: { type: "Typed", type_filters: ["Creature"], controller: null, properties: [] } },
+  ];
   const AURA_ABILITIES = [
     {
       kind: "Activated",
-      cost: { type: "Mana", cost: { type: "Cost", shards: [], generic: 1 } },
-      description: "{1}: Tap enchanted creature.",
-      effect: { type: "Tap" },
+      effect: {
+        type: "GenericEffect",
+        static_abilities: [
+          {
+            mode: "Continuous",
+            affected: {
+              type: "Typed",
+              type_filters: ["Creature"],
+              controller: null,
+              properties: [{ type: "EnchantedBy" }],
+            },
+            modifications: [{ type: "AddKeyword", keyword: "Vigilance" }],
+            condition: null,
+            affected_zone: null,
+            effect_zone: null,
+            active_zones: [],
+            characteristic_defining: false,
+            description: "gain vigilance",
+          },
+        ],
+        duration: "UntilEndOfTurn",
+        target: null,
+      },
+      cost: { type: "Mana", cost: { type: "Cost", shards: ["White"], generic: 0 } },
+      sub_ability: null,
+      duration: "UntilEndOfTurn",
+      description: "{W}: Enchanted creature gains vigilance until end of turn.",
+      target_prompt: null,
+      condition: null,
+      optional_targeting: false,
+      optional: false,
+      forward_result: false,
     },
   ];
+  const AURA_GRANT = [
+    {
+      mode: "Continuous",
+      affected: {
+        type: "Typed",
+        type_filters: ["Creature"],
+        controller: null,
+        properties: [{ type: "EnchantedBy" }],
+      },
+      modifications: [
+        {
+          type: "GrantAbility",
+          definition: {
+            kind: "Activated",
+            effect: {
+              type: "Draw",
+              count: { type: "Fixed", value: 1 },
+              target: { type: "Controller" },
+            },
+            cost: { type: "Tap" },
+            sub_ability: null,
+            duration: null,
+            description: "{T}: Draw a card.",
+            target_prompt: null,
+            condition: null,
+            optional_targeting: false,
+            optional: false,
+            forward_result: false,
+          },
+        },
+      ],
+      condition: null,
+      affected_zone: null,
+      effect_zone: null,
+      active_zones: [],
+      characteristic_defining: false,
+      description: 'Enchanted creature has "{T}: Draw a card."',
+    },
+  ];
+  const AURA_OVERRIDES = {
+    keywords: AURA_KEYWORDS,
+    mana_cost: { type: "Cost", shards: ["Blue"], generic: 3 },
+    color: ["Blue"],
+    base_color: ["Blue"],
+    static_definitions: AURA_GRANT,
+  } satisfies Partial<GameObject>;
+  // The single action the engine published for this Aura: ability index 0, its
+  // {W} vigilance activation. The fixture's White mana makes it payable.
+  const AURA_ACTIVATION: GameAction = {
+    type: "ActivateAbility",
+    data: { source_id: FREED_ID, ability_index: 0 },
+  };
+  // Grizzly Bears (printed 2/2 vanilla Creature — Bear) hosts the Aura, so the
+  // host carries no printed text or abilities this fixture could omit.
+  const HOST_NAME = "Grizzly Bears";
+  const HOST_OVERRIDES = {
+    card_types: { supertypes: [], core_types: ["Creature"], subtypes: ["Bear"] },
+    power: 2,
+    toughness: 2,
+    base_power: 2,
+    base_toughness: 2,
+    mana_cost: { type: "Cost", shards: ["Green"], generic: 1 },
+    color: ["Green"],
+    base_color: ["Green"],
+  } satisfies Partial<GameObject>;
+  // Synthetic sibling attachment: these rows only need its Equipment shape.
+  const BOOTS_NAME = "Test Fan Attachment";
 
   it("on: a lone non-mana ability opens the chooser instead of dispatching", () => {
     usePreferencesStore.setState({ confirmActivations: true });
     seed({
       freedName: AURA_NAME,
       freedAbilities: AURA_ABILITIES,
+      freedOverrides: AURA_OVERRIDES,
       hostName: HOST_NAME,
+      hostOverrides: HOST_OVERRIDES,
       bootsName: BOOTS_NAME,
-      legalActionsByObject: { [String(FREED_ID)]: [FREED_TAP] },
+      legalActionsByObject: { [String(FREED_ID)]: [AURA_ACTIVATION] },
     });
 
     fireEvent.click(fanCard(AURA_NAME));
@@ -704,7 +815,7 @@ describe("AttachmentFan activation confirm setting (441)", () => {
     expect(dispatchAction).not.toHaveBeenCalled();
     expect(useUiStore.getState().pendingAbilityChoice).toEqual({
       objectId: FREED_ID,
-      actions: [FREED_TAP],
+      actions: [AURA_ACTIVATION],
     });
   });
 
@@ -712,14 +823,16 @@ describe("AttachmentFan activation confirm setting (441)", () => {
     seed({
       freedName: AURA_NAME,
       freedAbilities: AURA_ABILITIES,
+      freedOverrides: AURA_OVERRIDES,
       hostName: HOST_NAME,
+      hostOverrides: HOST_OVERRIDES,
       bootsName: BOOTS_NAME,
-      legalActionsByObject: { [String(FREED_ID)]: [FREED_TAP] },
+      legalActionsByObject: { [String(FREED_ID)]: [AURA_ACTIVATION] },
     });
 
     fireEvent.click(fanCard(AURA_NAME));
 
-    expect(dispatchAction).toHaveBeenCalledWith(FREED_TAP);
+    expect(dispatchAction).toHaveBeenCalledWith(AURA_ACTIVATION);
     expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
   });
 });
