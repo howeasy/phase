@@ -301,32 +301,79 @@ describe("visual-pack owned hand surfaces", () => {
  * 441 — the mobile drawer routes a lone non-mana `ActivateAbility` to the
  * chooser while `confirmActivations` is on, and dispatches it while off.
  * The drawer itself gets no ring (spec §2: it closes when the chooser opens).
- * Synthetic fixture only: the hand card's activation costs mana, not {T} —
- * a tap cost cannot be paid from hand (the permanent is not on the battlefield)
- * — and names Hand as its activation zone (CR 113.6), so the engine would
- * publish it for this card. The seeded player holds the two colorless mana its
- * {2} cost requires, so the activation is payable.
+ * Fixture: Pride of the Clouds, copied from its printed card-data entry. Its
+ * Forecast ability (CR 702.57a-b: activated from hand, revealing the card,
+ * only during its controller's upkeep and once each turn) names Hand as its
+ * activation zone (CR 113.6), so the engine publishes it for the card in
+ * hand. The game is in the local player's upkeep with priority, and the
+ * seeded pool pays the printed {2}{W}{U}.
  */
 describe("mobile hand drawer activation confirm setting (441)", () => {
-  function seedDrawerPinger(confirm: boolean) {
+  function seedDrawerForecast(confirm: boolean) {
     const card = buildGameObject({
       id: 33,
       owner: 0,
       controller: 0,
       zone: "Hand",
-      name: "Test Drawer Pinger",
+      name: "Pride of the Clouds",
+      card_types: { core_types: ["Creature"], subtypes: ["Elemental", "Cat"] },
+      mana_cost: { type: "Cost", shards: ["White", "Blue"], generic: 0 },
+      power: 1,
+      toughness: 1,
+      base_power: 1,
+      base_toughness: 1,
+      color: ["White", "Blue"],
+      base_color: ["White", "Blue"],
+      keywords: ["Flying"],
+      base_keywords: ["Flying"],
       abilities: [
         {
           kind: "Activated",
-          // CR 113.6: activated abilities default to functioning only on the
-          // battlefield; a hand-zone activation must name Hand (the serialized
-          // key is `activation_zone`, as `AbilityDefinition` emits it).
+          effect: {
+            type: "Token",
+            name: "Bird",
+            power: { type: "Fixed", value: 1 },
+            toughness: { type: "Fixed", value: 1 },
+            types: ["Creature", "Bird"],
+            colors: ["White", "Blue"],
+            keywords: ["Flying"],
+            tapped: false,
+            count: { type: "Fixed", value: 1 },
+            owner: { type: "Controller" },
+            enters_attacking: false,
+          },
+          cost: {
+            type: "Composite",
+            costs: [
+              {
+                type: "Mana",
+                cost: { type: "Cost", shards: ["White", "Blue"], generic: 2 },
+              },
+              {
+                type: "Reveal",
+                count: { type: "Fixed", value: 1 },
+                filter: {
+                  type: "Typed",
+                  type_filters: [],
+                  controller: null,
+                  properties: [],
+                },
+              },
+            ],
+          },
+          sub_ability: null,
+          duration: null,
+          description:
+            "Forecast \u2014 {2}{W}{U}, Reveal ~ from your hand: Create a 1/1 white and blue Bird creature token with flying.",
+          target_prompt: null,
+          activation_restrictions: [{ type: "DuringYourUpkeep" }, { type: "OnlyOnceEachTurn" }],
           activation_zone: "Hand",
-          cost: { type: "Mana", cost: { type: "Cost", shards: [], generic: 2 } },
-          description: "{2}: Test Drawer Pinger deals 1 damage.",
-          effect: { type: "DealDamage" },
+          condition: null,
+          optional_targeting: false,
+          optional: false,
+          forward_result: false,
         },
-      ] as GameObject["abilities"],
+      ] as unknown as GameObject["abilities"],
     });
     const action: GameAction = {
       type: "ActivateAbility",
@@ -340,11 +387,13 @@ describe("mobile hand drawer activation confirm setting (441)", () => {
           {
             id: 0,
             hand: [card.id],
-            // Payable: two colorless mana covers the {2} generic cost.
+            // Payable: {W}{U} plus two more mana covers the printed {2}{W}{U}.
             mana_pool: {
               mana: [
-                { color: "Colorless", source_id: 1, pip_id: 1, snow: false, restrictions: [] },
-                { color: "Colorless", source_id: 2, pip_id: 2, snow: false, restrictions: [] },
+                { color: "White", source_id: 1, pip_id: 1, snow: false, restrictions: [] },
+                { color: "Blue", source_id: 2, pip_id: 2, snow: false, restrictions: [] },
+                { color: "Colorless", source_id: 3, pip_id: 3, snow: false, restrictions: [] },
+                { color: "Colorless", source_id: 4, pip_id: 4, snow: false, restrictions: [] },
               ],
             },
           },
@@ -352,6 +401,10 @@ describe("mobile hand drawer activation confirm setting (441)", () => {
         ]),
         objects: buildObjectMap(card),
         seat_order: [0, 1],
+        // CR 702.57b: Forecast is activated only during its controller's upkeep.
+        phase: "Upkeep",
+        active_player: 0,
+        priority_player: 0,
         waiting_for: waitingFor,
       }),
       waitingFor,
@@ -383,7 +436,7 @@ describe("mobile hand drawer activation confirm setting (441)", () => {
   });
 
   it("on: a lone non-mana ability opens the chooser instead of dispatching", () => {
-    const { card, action } = seedDrawerPinger(true);
+    const { card, action } = seedDrawerForecast(true);
 
     const { container } = render(<MobileHandDrawer />);
     fireEvent.click(container.querySelector(`[data-object-id="${card.id}"]`) as HTMLElement);
@@ -396,7 +449,7 @@ describe("mobile hand drawer activation confirm setting (441)", () => {
   });
 
   it("off: the same lone ability dispatches", () => {
-    const { card, action } = seedDrawerPinger(false);
+    const { card, action } = seedDrawerForecast(false);
 
     const { container } = render(<MobileHandDrawer />);
     fireEvent.click(container.querySelector(`[data-object-id="${card.id}"]`) as HTMLElement);

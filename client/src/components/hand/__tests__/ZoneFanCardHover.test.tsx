@@ -54,6 +54,7 @@ function graveyardWingState(
     name?: string;
     abilities?: GameObject["abilities"];
     actions?: GameAction[];
+    configure?: (card: GameObject) => void;
   } = {},
 ) {
   const gyCard = gameObjectFactory
@@ -62,6 +63,7 @@ function graveyardWingState(
     .named(options.name ?? "Encore Card")
     .build();
   gyCard.abilities = options.abilities ?? [];
+  options.configure?.(gyCard);
   const handCard = gameObjectFactory.withId(302).inHand().named("Hand Card").build();
   const gameState = gameStateFactory
     .withPlayers(
@@ -69,11 +71,11 @@ function graveyardWingState(
         id: 0,
         hand: [handCard.id],
         graveyard: [gyCard.id],
-        // Payable: two colorless mana covers the {2} generic cost the 441
-        // graveyard/wing activation fixture assigns.
+        // Payable: {R} plus one more mana covers Vithian Stinger's printed
+        // Unearth {1}{R} (the 441 graveyard/wing activation fixture).
         mana_pool: {
           mana: [
-            { color: "Colorless", source_id: 1, pip_id: 1, snow: false, restrictions: [] },
+            { color: "Red", source_id: 1, pip_id: 1, snow: false, restrictions: [] },
             { color: "Colorless", source_id: 2, pip_id: 2, snow: false, restrictions: [] },
           ],
         },
@@ -228,29 +230,72 @@ describe("castable graveyard/exile wing hover", () => {
 /**
  * 441 — the hand surface of the activation confirm: the source ring while the
  * chooser is open, and the `confirmActivations` route for a lone non-mana
- * `ActivateAbility`. Fictional fixture name only; the seeded player holds the
- * two colorless mana the {2} cost requires.
+ * `ActivateAbility`. The hand card is Pride of the Clouds (printed Forecast,
+ * CR 702.57a-b) in its controller's upkeep; the wing card is Vithian Stinger
+ * with its printed Unearth {1}{R} (CR 702.84a). The seeded player holds mana
+ * for both printed costs.
  */
 describe("hand pending ability choice (441)", () => {
-  function seedHandPinger() {
+  function seedHandForecast() {
     const card = gameObjectFactory
       .withId(302)
       .inHand()
-      .named("Test Hand Pinger")
+      .named("Pride of the Clouds")
       .build();
-    // Synthetic card and ability: the printed entry at index 0 is the only
-    // ability, so `ability_index: 0` is its real index.
+    // Printed Pride of the Clouds (card-data): {W}{U} Creature 1/1 Flying, its
+    // Forecast being the only ability, so `ability_index: 0` is its real index.
+    card.card_types = { supertypes: [], core_types: ["Creature"], subtypes: ["Elemental", "Cat"] };
+    card.mana_cost = { type: "Cost", shards: ["White", "Blue"], generic: 0 };
+    card.power = 1;
+    card.toughness = 1;
+    card.base_power = 1;
+    card.base_toughness = 1;
+    card.color = ["White", "Blue"];
+    card.base_color = ["White", "Blue"];
+    card.keywords = ["Flying"];
+    card.base_keywords = ["Flying"];
     card.abilities = [
       {
         kind: "Activated",
-        // CR 113.6: activated abilities default to the battlefield; a
-        // hand-zone activation must name Hand on its definition.
+        effect: {
+          type: "Token",
+          name: "Bird",
+          power: { type: "Fixed", value: 1 },
+          toughness: { type: "Fixed", value: 1 },
+          types: ["Creature", "Bird"],
+          colors: ["White", "Blue"],
+          keywords: ["Flying"],
+          tapped: false,
+          count: { type: "Fixed", value: 1 },
+          owner: { type: "Controller" },
+          enters_attacking: false,
+        },
+        cost: {
+          type: "Composite",
+          costs: [
+            { type: "Mana", cost: { type: "Cost", shards: ["White", "Blue"], generic: 2 } },
+            {
+              type: "Reveal",
+              count: { type: "Fixed", value: 1 },
+              filter: { type: "Typed", type_filters: [], controller: null, properties: [] },
+            },
+          ],
+        },
+        sub_ability: null,
+        duration: null,
+        description:
+          "Forecast \u2014 {2}{W}{U}, Reveal ~ from your hand: Create a 1/1 white and blue Bird creature token with flying.",
+        target_prompt: null,
+        activation_restrictions: [{ type: "DuringYourUpkeep" }, { type: "OnlyOnceEachTurn" }],
+        // CR 113.6: activated abilities default to the battlefield; Forecast
+        // names Hand as its activation zone.
         activation_zone: "Hand",
-        cost: { type: "Mana", cost: { type: "Cost", shards: [], generic: 2 } },
-        description: "{2}: Test Hand Pinger deals 1 damage.",
-        effect: { type: "DealDamage" },
+        condition: null,
+        optional_targeting: false,
+        optional: false,
+        forward_result: false,
       },
-    ];
+    ] as unknown as GameObject["abilities"];
     const action: GameAction = {
       type: "ActivateAbility",
       data: { source_id: card.id, ability_index: 0 },
@@ -260,16 +305,21 @@ describe("hand pending ability choice (441)", () => {
         {
           id: 0,
           hand: [card.id],
-          // Payable: two colorless mana covers the {2} generic cost.
+          // Payable: {W}{U} plus two more mana covers the printed {2}{W}{U}.
           mana_pool: {
             mana: [
-              { color: "Colorless", source_id: 1, pip_id: 1, snow: false, restrictions: [] },
-              { color: "Colorless", source_id: 2, pip_id: 2, snow: false, restrictions: [] },
+              { color: "White", source_id: 1, pip_id: 1, snow: false, restrictions: [] },
+              { color: "Blue", source_id: 2, pip_id: 2, snow: false, restrictions: [] },
+              { color: "Colorless", source_id: 3, pip_id: 3, snow: false, restrictions: [] },
+              { color: "Colorless", source_id: 4, pip_id: 4, snow: false, restrictions: [] },
             ],
           },
         },
         1,
       )
+      // CR 702.57b: Forecast is activated only during its controller's upkeep.
+      .activePlayer(0)
+      .inPhase("Upkeep")
       .withObjects(card)
       .build();
     useGameStore.setState({
@@ -303,7 +353,7 @@ describe("hand pending ability choice (441)", () => {
   });
 
   it("rings the hand card face while the chooser is open and clears it after", () => {
-    const { card, action } = seedHandPinger();
+    const { card, action } = seedHandForecast();
     usePreferencesStore.setState({ confirmActivations: true });
 
     const { container } = render(<PlayerHand />);
@@ -325,24 +375,164 @@ describe("hand pending ability choice (441)", () => {
   });
 
   it("rings a graveyard wing card that opened the chooser (the fan stays up)", () => {
-    // Synthetic fixture: "Test Graveyard Ability" is fictional, so the mana-cost
-    // graveyard activation below misstates no printed card.
-    const ability = {
+    // Printed Vithian Stinger (card-data): its {T} ping is ability index 0 and
+    // Unearth {1}{R} (CR 702.84a, activation_zone Graveyard, sorcery timing) is
+    // index 1, which is the action the engine publishes from the graveyard.
+    const unearthExile = {
+      kind: "Spell",
+      effect: {
+        type: "ChangeZone",
+        origin: "Battlefield",
+        destination: "Exile",
+        target: { type: "SelfRef" },
+        owner_library: false,
+        enter_transformed: false,
+        enter_tapped: false,
+        enters_attacking: false,
+      },
+      cost: null,
+      sub_ability: null,
+      duration: null,
+      description: null,
+      target_prompt: null,
+      condition: null,
+      optional_targeting: false,
+      optional: false,
+      forward_result: false,
+    };
+    const ping = {
       kind: "Activated",
-      // CR 113.6: this wing activation functions only from the graveyard.
+      effect: {
+        type: "DealDamage",
+        amount: { type: "Fixed", value: 1 },
+        target: { type: "Any" },
+      },
+      cost: { type: "Tap" },
+      sub_ability: null,
+      duration: null,
+      description: "{T}: ~ deals 1 damage to any target.",
+      target_prompt: null,
+      condition: null,
+      optional_targeting: false,
+      optional: false,
+      forward_result: false,
+    };
+    const unearth = {
+      kind: "Activated",
+      effect: {
+        type: "ChangeZone",
+        origin: "Graveyard",
+        destination: "Battlefield",
+        target: { type: "SelfRef" },
+        owner_library: false,
+        enter_transformed: false,
+        enter_tapped: false,
+        enters_attacking: false,
+      },
+      cost: { type: "Mana", cost: { type: "Cost", shards: ["Red"], generic: 1 } },
+      sub_ability: {
+        kind: "Spell",
+        effect: {
+          type: "GenericEffect",
+          static_abilities: [
+            {
+              mode: "Continuous",
+              affected: { type: "SelfRef" },
+              modifications: [{ type: "AddKeyword", keyword: "Haste" }],
+              condition: null,
+              affected_zone: null,
+              effect_zone: null,
+              active_zones: [],
+              characteristic_defining: false,
+              description: null,
+            },
+          ],
+          duration: "Permanent",
+          target: null,
+        },
+        cost: null,
+        sub_ability: {
+          kind: "Spell",
+          effect: {
+            type: "CreateDelayedTrigger",
+            condition: { type: "AtNextPhase", phase: "End" },
+            effect: unearthExile,
+            uses_tracked_set: false,
+          },
+          cost: null,
+          sub_ability: {
+            kind: "Spell",
+            effect: {
+              type: "AddTargetReplacement",
+              replacement: {
+                event: "Moved",
+                execute: unearthExile,
+                mode: { type: "Mandatory" },
+                valid_card: { type: "SelfRef" },
+                description: null,
+                condition: null,
+                expiry: { type: "UntilHostLeavesPlay" },
+              },
+              target: { type: "SelfRef" },
+            },
+            cost: null,
+            sub_ability: null,
+            duration: null,
+            description:
+              "If it would leave the battlefield, exile it instead of putting it anywhere else.",
+            target_prompt: null,
+            condition: null,
+            optional_targeting: false,
+            optional: false,
+            forward_result: false,
+          },
+          duration: null,
+          description: "Exile it at the beginning of the next end step.",
+          target_prompt: null,
+          condition: null,
+          optional_targeting: false,
+          optional: false,
+          forward_result: false,
+        },
+        duration: "Permanent",
+        description: "It gains haste.",
+        target_prompt: null,
+        condition: null,
+        optional_targeting: false,
+        optional: false,
+        forward_result: false,
+      },
+      duration: null,
+      description: null,
+      target_prompt: null,
+      activation_restrictions: [{ type: "AsSorcery" }],
+      // CR 113.6: Unearth functions only from the graveyard.
       activation_zone: "Graveyard",
-      cost: { type: "Mana", cost: { type: "Cost", shards: [], generic: 2 } },
-      description: "{2}: Test Graveyard Ability deals 1 damage.",
-      effect: { type: "DealDamage" },
+      condition: null,
+      optional_targeting: false,
+      optional: false,
+      forward_result: false,
     };
     const action: GameAction = {
       type: "ActivateAbility",
-      data: { source_id: 301, ability_index: 0 },
+      data: { source_id: 301, ability_index: 1 },
     };
     const { gyCard } = graveyardWingState({
-      name: "Test Graveyard Ability",
-      abilities: [ability] as GameObject["abilities"],
+      name: "Vithian Stinger",
+      abilities: [ping, unearth] as unknown as GameObject["abilities"],
       actions: [action],
+      configure: (card) => {
+        card.card_types = { supertypes: [], core_types: ["Creature"], subtypes: ["Human", "Shaman"] };
+        card.mana_cost = { type: "Cost", shards: ["Red"], generic: 2 };
+        card.power = 0;
+        card.toughness = 1;
+        card.base_power = 0;
+        card.base_toughness = 1;
+        card.color = ["Red"];
+        card.base_color = ["Red"];
+        card.keywords = [{ Unearth: { type: "Cost", shards: ["Red"], generic: 1 } }] as unknown as GameObject["keywords"];
+        card.base_keywords = card.keywords;
+      },
     });
     usePreferencesStore.setState({ confirmActivations: true });
 
@@ -369,7 +559,7 @@ describe("hand pending ability choice (441)", () => {
   });
 
   it("confirm setting sends a lone non-mana hand ability to the chooser instead of dispatching", () => {
-    const { card, action } = seedHandPinger();
+    const { card, action } = seedHandForecast();
     usePreferencesStore.setState({ confirmActivations: true });
 
     const { container } = render(<PlayerHand />);
@@ -383,7 +573,7 @@ describe("hand pending ability choice (441)", () => {
   });
 
   it("dispatches the same lone hand ability when the confirm setting is off", () => {
-    const { action } = seedHandPinger();
+    const { action } = seedHandForecast();
 
     const { container } = render(<PlayerHand />);
     fireEvent.dblClick(container.querySelector("[data-hand-card]") as HTMLElement);

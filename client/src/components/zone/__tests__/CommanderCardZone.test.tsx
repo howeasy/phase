@@ -497,7 +497,268 @@ describe("ConspiracyCardZone", () => {
  * (double-click / drag) and `ActivateNinjutsu`, and the preference gates a lone
  * non-mana `ActivateAbility` (CR 702.49d keyword activations keep their existing
  * gesture — see `requiresConfirmation` in `viewmodel/cardActionChoice.ts`).
+ *
+ * The commander is Yuriko, the Tiger's Shadow with her real printed card data.
+ * Her "Commander ninjutsu {U}{B}" (CR 702.49d) is offered once per unblocked
+ * attacker the player controls, in the declare blockers step, while {U}{B} is
+ * payable. The scene is built to be exactly that.
  */
+const YURIKO_TRIGGER_TEXT =
+  "Whenever a Ninja you control deals combat damage to a player, reveal the top card of your library and put that card into your hand. Each opponent loses life equal to that card's mana value.";
+
+const YURIKO_NINJUTSU_COST = { type: "Cost", shards: ["Blue", "Black"], generic: 0 } as const;
+
+const YURIKO_TRIGGERS: GameObject["trigger_definitions"] = [
+  {
+    mode: "DamageDone",
+    execute: {
+      kind: "Spell",
+      effect: { type: "RevealTop", player: { type: "Controller" }, count: 1 },
+      cost: null,
+      sub_ability: {
+        kind: "Spell",
+        effect: {
+          type: "ChangeZone",
+          origin: null,
+          destination: "Hand",
+          target: { type: "ParentTarget" },
+          owner_library: false,
+          enter_transformed: false,
+          enter_tapped: false,
+          enters_attacking: false,
+        },
+        cost: null,
+        sub_ability: {
+          kind: "Spell",
+          effect: {
+            type: "LoseLife",
+            amount: {
+              type: "Ref",
+              qty: { type: "ObjectManaValue", scope: { type: "Demonstrative" } },
+            },
+          },
+          cost: null,
+          sub_ability: null,
+          duration: null,
+          description: null,
+          target_prompt: null,
+          condition: null,
+          optional_targeting: false,
+          optional: false,
+          forward_result: false,
+          player_scope: { type: "Opponent" },
+          sub_link: "SequentialSibling",
+        },
+        duration: null,
+        description: null,
+        target_prompt: null,
+        condition: null,
+        optional_targeting: false,
+        optional: false,
+        forward_result: false,
+      },
+      duration: null,
+      description: null,
+      target_prompt: null,
+      condition: null,
+      optional_targeting: false,
+      optional: false,
+      forward_result: false,
+    },
+    valid_card: null,
+    origin: null,
+    destination: null,
+    trigger_zones: ["Battlefield"],
+    phase: null,
+    optional: false,
+    damage_kind: "CombatOnly",
+    secondary: false,
+    valid_target: { type: "Player" },
+    valid_source: {
+      type: "Typed",
+      type_filters: [{ Subtype: "Ninja" }],
+      controller: "You",
+      properties: [],
+    },
+    description: YURIKO_TRIGGER_TEXT,
+    constraint: null,
+    condition: null,
+    batched: false,
+  },
+];
+
+function yurikoCommander(): GameObject {
+  return buildCommanderGameObject({
+    id: COMMANDER_ID,
+    name: "Yuriko, the Tiger's Shadow",
+    owner: 0,
+    controller: 0,
+    card_types: { supertypes: ["Legendary"], core_types: ["Creature"], subtypes: ["Human", "Ninja"] },
+    mana_cost: { type: "Cost", shards: ["Blue", "Black"], generic: 1 },
+    color: ["Blue", "Black"],
+    base_color: ["Blue", "Black"],
+    power: 1,
+    toughness: 3,
+    base_power: 1,
+    base_toughness: 3,
+    keywords: [{ CommanderNinjutsu: YURIKO_NINJUTSU_COST }],
+    base_keywords: [{ CommanderNinjutsu: YURIKO_NINJUTSU_COST }],
+    abilities: [
+      {
+        kind: "Activated",
+        effect: { type: "RuntimeHandled", handler: "NinjutsuFamily" },
+        cost: { type: "NinjutsuFamily", variant: "CommanderNinjutsu", mana_cost: YURIKO_NINJUTSU_COST },
+        sub_ability: null,
+        duration: null,
+        description: null,
+        target_prompt: null,
+        condition: null,
+        optional_targeting: false,
+        optional: false,
+        forward_result: false,
+      },
+    ],
+    trigger_definitions: YURIKO_TRIGGERS,
+  });
+}
+
+// Real vanilla creatures from card-data (no Oracle text, no abilities): Grizzly
+// Bears {1}{G} 2/2 Bear and Savannah Lions {W} 2/1 Cat.
+const GRIZZLY_BEARS_ID = 9;
+const SAVANNAH_LIONS_ID = 12;
+const ISLAND_ID = 21;
+const SWAMP_ID = 22;
+const SWAMP_TWO_ID = 23;
+
+function grizzlyBears(): GameObject {
+  return buildGameObject({
+    id: GRIZZLY_BEARS_ID,
+    card_id: GRIZZLY_BEARS_ID,
+    name: "Grizzly Bears",
+    card_types: { supertypes: [], core_types: ["Creature"], subtypes: ["Bear"] },
+    mana_cost: { type: "Cost", shards: ["Green"], generic: 1 },
+    color: ["Green"],
+    base_color: ["Green"],
+    power: 2,
+    toughness: 2,
+    base_power: 2,
+    base_toughness: 2,
+    tapped: true,
+  });
+}
+
+function savannahLions(): GameObject {
+  return buildGameObject({
+    id: SAVANNAH_LIONS_ID,
+    card_id: SAVANNAH_LIONS_ID,
+    name: "Savannah Lions",
+    card_types: { supertypes: [], core_types: ["Creature"], subtypes: ["Cat"] },
+    mana_cost: { type: "Cost", shards: ["White"], generic: 0 },
+    color: ["White"],
+    base_color: ["White"],
+    power: 2,
+    toughness: 1,
+    base_power: 2,
+    base_toughness: 1,
+    tapped: true,
+  });
+}
+
+// Real basic lands, printed "({T}: Add {U}.)" / "({T}: Add {B}.)".
+function basicLand(id: number, name: "Island" | "Swamp"): GameObject {
+  const color = name === "Island" ? "Blue" : "Black";
+  return buildGameObject({
+    id,
+    card_id: id,
+    name,
+    card_types: { supertypes: ["Basic"], core_types: ["Land"], subtypes: [name] },
+    abilities: [
+      {
+        kind: "Activated",
+        effect: { type: "Mana", produced: { type: "Fixed", colors: [color] } },
+        cost: { type: "Tap" },
+        sub_ability: null,
+        duration: null,
+        description: null,
+        target_prompt: null,
+        condition: null,
+        optional_targeting: false,
+        optional: false,
+        forward_result: false,
+        is_mana_ability: true,
+      },
+    ],
+  });
+}
+
+/**
+ * Seed a coherent commander-ninjutsu scene. `combat` (default): declare blockers
+ * step, the player's `attackers` are declared, tapped and unblocked, and an
+ * untapped Island + Swamp pay {U}{B}; the caller supplies one ActivateNinjutsu
+ * per returnable attacker. `main`: the player's precombat main phase with three
+ * untapped lands paying Yuriko's {1}{U}{B}, no combat, so a cast is the legal
+ * action.
+ */
+function seedYuriko(
+  actions: GameAction[],
+  options: { scene?: "combat" | "main"; attackers?: GameObject[] } = {},
+) {
+  const scene = options.scene ?? "combat";
+  const commander = yurikoCommander();
+  const attackers = scene === "combat" ? (options.attackers ?? []) : [];
+  const lands = [
+    basicLand(ISLAND_ID, "Island"),
+    basicLand(SWAMP_ID, "Swamp"),
+    ...(scene === "main" ? [basicLand(SWAMP_TWO_ID, "Swamp")] : []),
+  ];
+  const permanents = [...attackers, ...lands];
+  const gameState = buildGameState({
+    active_player: 0,
+    priority_player: 0,
+    phase: scene === "combat" ? "DeclareBlockers" : "PreCombatMain",
+    turn_decision_controller: null,
+    players: buildPlayers([0, 1]),
+    objects: buildObjectMap(commander, ...permanents),
+    command_zone: [commander.id],
+    battlefield: permanents.map((object) => object.id),
+    exile: [],
+    stack: [],
+    combat:
+      scene === "combat"
+        ? {
+            attackers: attackers.map((attacker) => ({
+              object_id: attacker.id,
+              defending_player: 1,
+              attack_target: { type: "Player", data: 1 },
+            })),
+            blocker_assignments: {},
+            blocker_to_attacker: {},
+            blockers_declared_by: [1],
+            pending_blocker_declaration_events: [],
+            damage_assignments: {},
+            first_strike_done: false,
+            damage_step_index: null,
+            pending_damage: [],
+            regular_damage_done: false,
+          }
+        : null,
+    waiting_for: buildPriorityWaitingFor({ data: { player: 0 } }),
+  });
+  useGameStore.setState({
+    gameMode: "local",
+    gameState,
+    waitingFor: gameState.waiting_for,
+    legalActions: actions,
+    legalActionsByObject: { [String(COMMANDER_ID)]: actions },
+    spellCosts: {},
+  });
+  useUiStore.setState({
+    inspectedObjectId: null,
+    pendingAbilityChoice: null,
+    debugInteractionMode: false,
+  });
+}
+
 describe("CommanderCardZone pending ability choice ring (441)", () => {
   beforeEach(() => {
     vi.mocked(dispatchAction).mockClear();
@@ -510,17 +771,18 @@ describe("CommanderCardZone pending ability choice ring (441)", () => {
     useUiStore.setState({ pendingAbilityChoice: null });
   });
 
-  it("rings exactly one tile when two ninjutsu options open the chooser from the real click", () => {
-    // The engine publishes one ActivateNinjutsu per returnable attacker, so
-    // two attackers is the genuine multi-option gesture this surface handles.
-    const actions = [ninjutsuAction(9), ninjutsuAction(12)];
-    seedStores(actions);
+  it("rings exactly one tile when Yuriko's commander ninjutsu offers two returnable attackers", () => {
+    // CR 702.49d: one ActivateNinjutsu per unblocked attacker the player
+    // controls (Grizzly Bears, Savannah Lions), so the click is a real choice.
+    const actions = [ninjutsuAction(GRIZZLY_BEARS_ID), ninjutsuAction(SAVANNAH_LIONS_ID)];
+    seedYuriko(actions, { attackers: [grizzlyBears(), savannahLions()] });
 
     const { container } = render(<CommanderCardZone playerId={0} />);
     const tile = screen.getByRole("button");
 
     fireEvent.click(tile);
 
+    expect(dispatchAction).not.toHaveBeenCalled();
     expect(useUiStore.getState().pendingAbilityChoice).toEqual({
       objectId: COMMANDER_ID,
       actions,
@@ -536,9 +798,11 @@ describe("CommanderCardZone pending ability choice ring (441)", () => {
   });
 
   it("gives the pending ring precedence over the amber actionable ring", () => {
-    // A castable commander (amber) plus two ninjutsu options: the click opens
-    // the ninjutsu chooser and the cyan ring must replace the amber one.
-    seedStores([castAction(), ninjutsuAction(9), ninjutsuAction(12)]);
+    // Commander ninjutsu makes the tile actionable (amber) until the click
+    // opens the chooser; the cyan ring must then replace the amber one. Casting
+    // Yuriko is a sorcery-speed play, so it is not offered in the same step.
+    const actions = [ninjutsuAction(GRIZZLY_BEARS_ID), ninjutsuAction(SAVANNAH_LIONS_ID)];
+    seedYuriko(actions, { attackers: [grizzlyBears(), savannahLions()] });
 
     const { container } = render(<CommanderCardZone playerId={0} />);
     const tile = screen.getByRole("button");
@@ -550,18 +814,19 @@ describe("CommanderCardZone pending ability choice ring (441)", () => {
 
     expect(useUiStore.getState().pendingAbilityChoice).toEqual({
       objectId: COMMANDER_ID,
-      actions: [ninjutsuAction(9), ninjutsuAction(12)],
+      actions,
     });
     expect(tile.className).toContain("ring-cyan-300");
-    // The amber castable ring is gone, not layered under the cyan one.
+    // The amber actionable ring is gone, not layered under the cyan one.
     expect(
       container.querySelector('[class*="ring-amber-400/60"]'),
     ).toBeNull();
-    expect(tile.getAttribute("title")).toContain("Cast Mock Commander");
+    expect(tile.getAttribute("title")).toContain("Commander ninjutsu: Yuriko, the Tiger's Shadow");
   });
 
   it("keeps the amber ring when no chooser is pending", () => {
-    seedStores([castAction()]);
+    // Main phase, Yuriko castable from the command zone for {1}{U}{B}.
+    seedYuriko([castAction()], { scene: "main" });
 
     const { container } = render(<CommanderCardZone playerId={0} />);
 
@@ -572,9 +837,10 @@ describe("CommanderCardZone pending ability choice ring (441)", () => {
   });
 
   it("does not gate commander ninjutsu on confirmActivations (keyword activation)", () => {
-    const action = ninjutsuAction(9);
+    // One unblocked attacker, one legal ActivateNinjutsu.
+    const action = ninjutsuAction(GRIZZLY_BEARS_ID);
     usePreferencesStore.setState({ confirmActivations: true });
-    seedStores([action]);
+    seedYuriko([action], { attackers: [grizzlyBears()] });
 
     render(<CommanderCardZone playerId={0} />);
     fireEvent.click(screen.getByRole("button"));

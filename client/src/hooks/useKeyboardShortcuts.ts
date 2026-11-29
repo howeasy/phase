@@ -121,6 +121,8 @@ export function useKeyboardShortcuts({
       // must activate natively (a fresh press confirms the choice), so these
       // keys must neither pass priority nor toggle auto-pass behind it.
       // Escape still falls through to its own handling below.
+      // The capture-phase recorder below already marks these keys, so this
+      // branch is the second line of defence if that recorder is bypassed.
       if (uiState.pendingAbilityChoice != null && (e.key === " " || e.key === "Enter")) {
         // Remember the physical key: if it is still down when the chooser
         // closes, its repeats must stay inert.

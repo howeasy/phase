@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -14,6 +15,7 @@ import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildGameObjectWithCoreTypes, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
 import { buildGameState, buildPlayers, buildPriorityWaitingFor } from "../../../test/factories/gameStateFactory.ts";
 import { LibraryPile } from "../LibraryPile.tsx";
+import { ZoneViewer } from "../ZoneViewer.tsx";
 
 vi.mock("../../../hooks/useCardImage", () => ({
   useCardBackImage: () => ({ src: "/test-card-back.png", isLoading: false }),
@@ -127,6 +129,39 @@ const SOL_RING_ABILITIES: GameObject["abilities"] = [
       type: "Mana",
       produced: { type: "Colorless", count: { type: "Fixed", value: 2 } },
     },
+  },
+];
+
+/**
+ * Dust Animus's real printed abilities (card-data): its Plot {1}{W} as written
+ * on the card, an activated sorcery-speed hand-zone special action that exiles
+ * the card as part of its cost. The runtime library plot is appended after it.
+ */
+const DUST_ANIMUS_ABILITIES: GameObject["abilities"] = [
+  {
+    kind: "Activated",
+    effect: {
+      type: "GrantCastingPermission",
+      permission: { type: "Plotted", turn_plotted: 0 },
+      target: { type: "SelfRef" },
+    },
+    cost: {
+      type: "Composite",
+      costs: [
+        { type: "Mana", cost: { type: "Cost", shards: ["White"], generic: 1 } },
+        { type: "Exile", count: 1, zone: "Hand", filter: { type: "SelfRef" } },
+      ],
+    },
+    sub_ability: null,
+    duration: null,
+    description: null,
+    target_prompt: null,
+    activation_restrictions: [{ type: "AsSorcery" }],
+    activation_zone: "Hand",
+    condition: null,
+    optional_targeting: false,
+    optional: false,
+    forward_result: false,
   },
 ];
 
@@ -599,31 +634,68 @@ describe("LibraryPile activation confirm setting (441)", () => {
     expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
   });
 
-  it("rings exactly one visible top card, with no amber ring, when a plot-and-cast bucket opens the chooser", () => {
-    // Synthetic top card (not a real card): the engine bucket is the genuine
-    // Future Sight shape — the card can be cast, and CR 702.170f plot is offered
-    // as a second action, here at index 0 because the card prints no activated
-    // ability. Two actions is the reachable gesture, so `handlePlay` cannot
-    // auto-dispatch and must open the chooser through the pile's own click.
+  it("rings exactly one visible top card, with no amber ring, when the library viewer hands a plot-and-cast bucket to the chooser", () => {
+    // Real printed Dust Animus (card-data): {1}{W} Creature - Spirit 2/3 with
+    // Flying and "Plot {1}{W}". Its printed Plot is an activated ability whose
+    // `activation_zone` is Hand, kept at `abilities[0]`. A printed card does
+    // not plot or cast itself from the library: that needs outside effects.
+    // Fblthp, Lost on the Range (CR 702.170f) lets its controller plot the top
+    // card, and a play-from-top effect (Future Sight style) lets them cast it.
+    // The engine appends the plot special action after the printed abilities,
+    // so it is `ability_index: 1`. Two actions is the reachable gesture, so
+    // the lone-action authority cannot auto-dispatch and the chooser opens.
     const cast = castAction(42);
-    const plot = activateAction(42, 0);
+    const plot = activateAction(42, 1);
     const actions = [cast, plot];
     setStore({
-      topCardName: "Synthetic Plot Creature",
+      topCardName: "Dust Animus",
       topCoreTypes: ["Creature"],
-      topOverrides: { abilities: [] },
+      topOverrides: {
+        mana_cost: { type: "Cost", shards: ["White"], generic: 1 },
+        card_types: { supertypes: [], core_types: ["Creature"], subtypes: ["Spirit"] },
+        power: 2,
+        toughness: 3,
+        base_power: 2,
+        base_toughness: 3,
+        color: ["White"],
+        base_color: ["White"],
+        keywords: ["Flying", { Plot: { type: "Cost", shards: ["White"], generic: 1 } }],
+        base_keywords: ["Flying", { Plot: { type: "Cost", shards: ["White"], generic: 1 } }],
+        abilities: DUST_ANIMUS_ABILITIES,
+      },
       canPeek: true,
       actions,
     });
 
-    const { container } = render(<LibraryPile playerId={0} />);
+    // The same wiring GamePage uses: the pile's `onView` opens the ZoneViewer
+    // for the library, and the viewer's own cast gesture closes it again.
+    function GamePageLibraryHarness() {
+      const [viewing, setViewing] = useState(false);
+      return (
+        <>
+          <LibraryPile playerId={0} onView={() => setViewing(true)} />
+          {viewing && (
+            <ZoneViewer zone="library" playerId={0} onClose={() => setViewing(false)} />
+          )}
+        </>
+      );
+    }
+
+    const { container } = render(<GamePageLibraryHarness />);
     const button = screen.getByRole("button", {
-      name: /activate synthetic plot creature from top of library/i,
+      name: /activate dust animus from top of library/i,
     });
     expect(button.className).toContain("ring-amber-500/60");
-    expect(screen.getByRole("img", { name: "Synthetic Plot Creature" })).toBeInTheDocument();
 
+    // Click 1: the visible pile opens the viewer, it does not dispatch or choose.
     fireEvent.click(button);
+    expect(dispatchMock).not.toHaveBeenCalled();
+    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
+
+    // Click 2: the viewer tile owns the cast/plot gesture and hands the whole
+    // bucket to the chooser, then closes.
+    fireEvent.click(screen.getByTitle("Activate from Library: Dust Animus"));
+    expect(screen.queryByTitle("Activate from Library: Dust Animus")).toBeNull();
 
     expect(dispatchMock).not.toHaveBeenCalled();
     expect(useUiStore.getState().pendingAbilityChoice).toEqual({
