@@ -2986,6 +2986,7 @@ impl GameObject {
         if self.perpetual_mods.is_empty() {
             return;
         }
+        let base_before = (self.base_power, self.base_toughness);
         let modifications = self.perpetual_mods.clone();
         for modification in &modifications {
             let installed = self.install_perpetual_modification(modification, all_creature_types);
@@ -2996,6 +2997,27 @@ impl GameObject {
             // Release: an uninstallable recorded edit is impossible (the push
             // gate in `apply_perpetual_modification` refuses to record one); it
             // installs nothing and this loop proceeds to the next edit.
+        }
+        // Digital-only (no CR entry for "perpetually"): a battlefield permanent's
+        // live P/T is reseeded from its base by every layer recalculation, but the
+        // layer pass does not re-derive live P/T for a card outside the battlefield
+        // (hand, graveyard, stack, exile, ...), where the live P/T IS the base
+        // P/T the face installed. Without this write, a replay that moved
+        // `base_power` (Tarmogoyf's frozen 3 over the printed `*`-as-0) leaves the
+        // same card reading the freshly reset printed value live while its
+        // persisted base says 3 — pre- and post-restore reads of one object
+        // disagree.
+        //
+        // Only an axis the replay actually rewrote is synced: an axis the replay
+        // left at its printed reset already agrees with live, and skipping it
+        // means the live write cannot clobber a value outside this function's
+        // responsibility. The stash scratch path snapshots only `base_*`, so its
+        // live write is inert (`snapshot_object_base_face`).
+        if self.base_power != base_before.0 {
+            self.power = self.base_power;
+        }
+        if self.base_toughness != base_before.1 {
+            self.toughness = self.base_toughness;
         }
         // Replaying rewrites printed-base inputs, same as an install.
         self.restore_token_art_baseline();

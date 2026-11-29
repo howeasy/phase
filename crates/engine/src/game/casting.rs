@@ -16499,10 +16499,10 @@ fn swap_to_alternative_spell_face(obj: &mut crate::game::game_object::GameObject
     }
 }
 
-/// CR 712.8c + CR 712.11a-c: Swap to the printed alternative spell face for a
-/// Disturb or More Than Meets the Eye cast, replaying the object's recorded
-/// perpetual edits onto that freshly installed printed base before the spell
-/// is characterized.
+/// CR 712.8c + CR 712.11a: Swap to the printed alternative spell face for a
+/// Disturb (CR 702.146) or More Than Meets the Eye (CR 702.162a) cast,
+/// replaying the object's recorded perpetual edits onto that freshly installed
+/// printed base before the spell is characterized.
 ///
 /// Digital-only (no CR entry for "perpetually"). The cast swap installs the
 /// card's printed back face, so a recorded perpetual edit must be replayed

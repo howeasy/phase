@@ -17,7 +17,8 @@
 //! `AtomicCards` fields and the oracle ids stored in `data/card-data.json`
 //! (MTGJSON `5.3.0+20261127`). Grizzly Bears, Wall of Stone, Runeclaw Bear,
 //! Heir to Dragonfire, Tarmogoyf, Lightning Bolt, Clone, Unsummon and Scroll of
-//! Fate are loaded from the committed fixture unchanged; Bonecrusher Giant //
+//! Fate, Zombify and Valiant Emberkin are loaded from the committed fixture
+//! unchanged; Bonecrusher Giant //
 //! Stomp, Brutal Cathar // Moonrage Brute, Paradox Shaper // Omit Variables and
 //! Kazandu Mammoth // Kazandu Valley are loaded as whole printed pairs,
 //! re-emitted with their `layout`/`face_index` metadata so the production export
@@ -25,11 +26,14 @@
 //! only, so a restore either rehydrates the named printed card or the reach
 //! guard fails loudly.
 
+use std::collections::HashSet;
+
 use engine::database::mtgjson::{AtomicCard, AtomicIdentifiers, SetRelatedCards};
 use engine::database::synthesis::build_oracle_face;
 use engine::database::CardDatabase;
 use engine::game::effects::prepare::prepare_object;
 use engine::game::layers::evaluate_layers;
+use engine::game::perf_counters;
 use engine::game::printed_cards::{
     printed_ref_from_face, rehydrate_game_from_card_db_with_finalization,
     CardDbRehydrationFinalization,
@@ -42,7 +46,7 @@ use engine::game::transform::{
 };
 use engine::game::triggers::drain_order_triggers_with_identity;
 use engine::types::ability::{AbilityCost, PerpetualModification, QuantityExpr};
-use engine::types::actions::GameAction;
+use engine::types::actions::{AlternativeCastDecision, GameAction};
 use engine::types::card::CardFace;
 use engine::types::card_type::CoreType;
 use engine::types::game_state::{
@@ -314,6 +318,24 @@ fn set_base_power(state: &GameState, id: ObjectId) -> Option<i32> {
     } else {
         None
     }
+}
+
+/// CR 604.3 + CR 205.2a: Tarmogoyf's toughness is 1 plus the number of DISTINCT
+/// card types among cards in all graveyards, so it is derived from the live
+/// graveyard contents rather than pinned: every spell that resolves into a
+/// graveyard can add a type (a resolved Zombify contributes `Sorcery`). Mirrors
+/// the engine's `QuantityRef::DistinctCardTypes` scan over the all-graveyards
+/// `CardTypeSetSource::Zone` population.
+fn goyf_toughness_from_graveyards(state: &GameState) -> i32 {
+    let mut seen: HashSet<CoreType> = HashSet::new();
+    for player in &state.players {
+        for &id in state.graveyard_of(player.id).iter() {
+            if let Some(object) = state.objects.get(&id) {
+                seen.extend(object.card_types.core_types.iter().copied());
+            }
+        }
+    }
+    1 + seen.len() as i32
 }
 
 /// The last frozen `SetBasePower` value recorded on the object, ignoring any
@@ -632,49 +654,51 @@ fn forgefire_returned_card_keeps_base_power_after_restore() {
     assert_eq!(snapshot(&second, bear), snapshot(&first, bear));
 }
 
-/// `ModifyPowerToughness` is not additive across a restore: the database reset
-/// prints the Heir at 2/2, and the recorded +3/+3 must install once, never on
-/// top of its own previous result (8/8).
+/// `ModifyPowerToughness` is not additive across a restore: Valiant Emberkin's
+/// real enters trigger installs its printed `+1/+0` once on Heir to Dragonfire,
+/// the database reset prints the Heir back at 2/2, and the recorded delta must
+/// install once more — never on top of its own previous result (4/2).
 ///
-/// No printed card is claimed by this test: Heir to Dragonfire's own perpetual
-/// clause is still `Unimplemented` at this head, so the edit is installed
-/// through the public `GameObject` authority rather than a resolver. The card
-/// still supplies a real printed face and printed cost/P/T for the restore.
+/// Printed card provenance: Valiant Emberkin's `EntersOrAttacks` trigger parses
+/// to `ApplyPerpetual` with a `ModifyPowerToughness { +1/+0 }` modification in
+/// the committed integration fixture (`v.jsonl`), so this edit comes from the
+/// real trigger resolver, not a hand-applied `GameObject` call.
 #[test]
 fn modify_pt_restore_is_not_double_applied() {
-    let db = card_db(&[]);
+    let db = card_db(&[extra_fixture_face("Valiant Emberkin")]);
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let heir = scenario.add_real_card(P0, "Heir to Dragonfire", Zone::Battlefield, &db);
+    let emberkin = scenario.add_real_card(P0, "Valiant Emberkin", Zone::Hand, &db);
+    let mut pool = mana(ManaType::Red, 1);
+    pool.extend(mana(ManaType::White, 1));
+    pool.extend(mana(ManaType::Colorless, 1));
+    scenario.with_mana_pool(P0, pool);
 
     let mut runner = scenario.build();
-    let all_creature_types = runner.state().all_creature_types.clone();
-    runner
-        .state_mut()
-        .objects
-        .get_mut(&heir)
-        .expect("the Heir is on the battlefield")
-        .apply_perpetual_modification(
-            &PerpetualModification::ModifyPowerToughness {
-                power: QuantityExpr::Fixed { value: 3 },
-                toughness: QuantityExpr::Fixed { value: 3 },
-                keywords: Vec::new(),
-            },
-            &all_creature_types,
-        );
+    cast_and_drive_enters_trigger(&mut runner, emberkin, heir);
     flush_layers(&mut runner);
 
+    assert_eq!(
+        runner.state().objects[&emberkin].power,
+        Some(1),
+        "the enters trigger must target the declared Heir, not its own source"
+    );
     let printed = printed_power(&db, "Heir to Dragonfire");
     assert_eq!(printed, 2);
     let pre = snapshot(runner.state(), heir);
-    assert_eq!((pre.base_power, pre.power), (Some(5), Some(5)));
-    assert_eq!((pre.base_toughness, pre.toughness), (Some(5), Some(5)));
-    assert_eq!(pre.mods, 1);
+    assert_eq!((pre.base_power, pre.power), (Some(3), Some(3)));
+    assert_eq!((pre.base_toughness, pre.toughness), (Some(2), Some(2)));
+    assert_eq!(
+        pre.mods, 1,
+        "one recorded ModifyPowerToughness, got {:?}",
+        pre.mods
+    );
     assert_ne!(pre.base_power, Some(printed));
     assert_ne!(
         pre.base_power,
-        Some(printed + 6),
-        "the delta must not have been applied twice before the restore"
+        Some(printed + 2),
+        "the +1 delta must not have been applied twice before the restore"
     );
 
     let state = runner.state().clone();
@@ -682,11 +706,42 @@ fn modify_pt_restore_is_not_double_applied() {
     assert_eq!(snapshot(&first, heir), pre);
     assert_ne!(
         snapshot(&first, heir).base_power,
-        Some(printed + 6),
+        Some(printed + 2),
         "the restore must not add the recorded delta on top of its previous result"
     );
     let second = restore(&first, &db);
     assert_eq!(snapshot(&second, heir), snapshot(&first, heir));
+}
+
+/// Cast `spell` and answer its enters-trigger target prompt with `prefer`,
+/// passing priority until the stack is empty.
+///
+/// The declared `.target_object(prefer)` is unused by the creature spell (it
+/// has no target slot) and is reused by the scenario driver for the CR 603.3d
+/// trigger slot, so the two legal creatures never make the target choice
+/// ambiguous.
+fn cast_and_drive_enters_trigger(runner: &mut GameRunner, spell: ObjectId, prefer: ObjectId) {
+    runner.cast(spell).target_object(prefer).resolve();
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(engine::types::TargetRef::Object(prefer)),
+                    })
+                    .expect("the perpetual +1/+0 trigger must accept the preferred creature");
+            }
+            WaitingFor::OrderTriggers { .. } => {
+                drain_order_triggers_with_identity(runner.state_mut());
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass priority");
+            }
+            other => panic!("unexpected wait while resolving the enters trigger: {other:?}"),
+        }
+    }
+    panic!("the enters trigger did not settle");
 }
 
 /// Pass priority once from the active player to P1 (two-player game).
@@ -856,6 +911,118 @@ fn prototype_set_survives_restore() {
     assert_eq!(snapshot(&second, forgefire), snapshot(&restored, forgefire));
 }
 
+/// Prototype + perpetual set entered through the INCREMENTAL flush: a
+/// prototyped Forgefire Automaton carrying Baffling Defenses' frozen
+/// `SetBasePower(0)` is bounced by Unsummon, then recast prototyped. The
+/// Stack -> Battlefield entry marks `EnteredObjects` (no CDA, no counters, no
+/// attachments, no zone-membership static on the empty board), so
+/// `apply_layers_incremental` reseeds the entrant from its base, the
+/// Type-layer `apply_prototype_characteristics` writes 3/2 over it, and only
+/// the incremental SetPT step re-asserts the recorded 0.
+///
+/// Discriminating: delete `apply_perpetual_base_pt_overrides` from
+/// `apply_layers_incremental` and the live power is the prototype's 3 (the
+/// assertion fails). The counter assertion records that the entry really took
+/// the incremental arm; a CDA entrant or a board static reading the zone
+/// membership would escalate to the full pass and hide this hunk.
+#[test]
+fn prototype_set_reasserted_on_incremental_entry() {
+    let db = card_db(&[
+        baffling_defenses_face(),
+        forgefire_automaton_face(),
+        extra_fixture_face("Unsummon"),
+    ]);
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let forgefire = scenario.add_real_card(P0, "Forgefire Automaton", Zone::Hand, &db);
+    let baffling = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, &db);
+    let unsummon = scenario.add_real_card(P1, "Unsummon", Zone::Hand, &db);
+    let mut pool = mana(ManaType::Black, 2);
+    pool.extend(mana(ManaType::White, 1));
+    pool.extend(mana(ManaType::Colorless, 5));
+    scenario.with_mana_pool(P0, pool);
+    scenario.with_mana_pool(P1, mana(ManaType::Blue, 1));
+
+    let mut runner = scenario.build();
+    // CR 118.9 + CR 702.160a: the eight-mana pool pays both the printed {7}
+    // and the prototype {2}{B}, so the engine asks which cost to pay; electing
+    // the alternative (prototype) cost is this test's premise.
+    runner
+        .cast(forgefire)
+        .casting_variant(CastingVariant::Prototype)
+        .alternative_cast(AlternativeCastDecision::Alternative)
+        .resolve();
+    flush_layers(&mut runner);
+    {
+        let obj = &runner.state().objects[&forgefire];
+        assert_eq!(obj.zone, Zone::Battlefield);
+        assert!(
+            obj.prototype_form.is_some(),
+            "reach guard: the first cast really took the prototype cost"
+        );
+        assert_eq!((obj.power, obj.toughness), (Some(3), Some(2)));
+    }
+
+    runner.cast(baffling).target_object(forgefire).resolve();
+    flush_layers(&mut runner);
+    assert_eq!(
+        set_base_power(runner.state(), forgefire),
+        Some(0),
+        "reach guard: the real Baffling Defenses cast recorded SetBasePower(0)"
+    );
+
+    pass_to_p1(&mut runner);
+    runner.cast(unsummon).target_object(forgefire).resolve();
+    {
+        let obj = &runner.state().objects[&forgefire];
+        assert_eq!(obj.zone, Zone::Hand, "Unsummon really returned the card");
+        assert!(
+            obj.prototype_form.is_none(),
+            "the prototype form ends on the zone change"
+        );
+        assert_eq!(
+            obj.base_power,
+            Some(0),
+            "the recorded set follows the card to hand"
+        );
+        assert_eq!(obj.perpetual_mods.len(), 1);
+    }
+
+    perf_counters::reset();
+    runner
+        .cast(forgefire)
+        .casting_variant(CastingVariant::Prototype)
+        .alternative_cast(AlternativeCastDecision::Alternative)
+        .resolve();
+    let perf = perf_counters::snapshot();
+    assert!(
+        perf.layers_incremental >= 1,
+        "reach guard: the entry must settle through the incremental arm or this test \
+         cannot witness that hunk (escalated={}, full={})",
+        perf.layers_escalated,
+        perf.layers_full_eval
+    );
+
+    // No forced full pass here: the entry's own flush is the authority this
+    // test witnesses. A full pass would re-apply the same override and mask a
+    // missing incremental step.
+    assert_eq!(runner.state().objects[&forgefire].zone, Zone::Battlefield);
+    assert!(runner.state().objects[&forgefire].prototype_form.is_some());
+    let entered = snapshot(runner.state(), forgefire);
+    assert_eq!(
+        entered.power,
+        Some(0),
+        "the incremental SetPT step must re-assert the frozen set over the prototype's 3"
+    );
+    assert_eq!(entered.base_power, Some(0));
+    assert_eq!(
+        entered.toughness,
+        Some(2),
+        "the prototype form still supplies the live toughness"
+    );
+    assert_eq!(entered.mods, 1);
+}
+
 /// CDA: Tarmogoyf's printed `*`/`1+*` is a characteristic-defining ability
 /// (CR 604.3) that functions in every zone. With a creature and an instant in
 /// the graveyards the live body is 2/3; Baffling Defenses' perpetual set wins
@@ -941,6 +1108,14 @@ fn tarmogoyf_cda_set_pre_and_post_restore() {
 /// non-zero set restores 3. The `2/3` pre-edit reach guard proves the CDA was
 /// live when Teyo resolved, and the pre-restore `3` proves the freeze was not
 /// already the printed value.
+///
+/// The LIVE power is asserted alongside `base_power` on purpose: no layer pass
+/// runs over a graveyard card, so the replay authority
+/// (`GameObject::replay_perpetual_mods`) is the only step that can carry the
+/// replayed `base_power` into live `power`. Without that sync the restored card
+/// keeps the printed `*`-as-0 live value while its base says 3 — the
+/// pre-/post-restore disagreement this witness pins (the same object read
+/// Some(3) before the restore and Some(0) after it).
 #[test]
 fn graveyard_cda_base_set_survives_restore() {
     let db = card_db(&[teyo_agis_adept_face()]);
@@ -999,6 +1174,11 @@ fn graveyard_cda_base_set_survives_restore() {
         Some(3),
         "the frozen set follows the card off the battlefield"
     );
+    assert_eq!(
+        dead.power,
+        Some(3),
+        "the frozen set is also the live power off the battlefield"
+    );
     assert_eq!(dead.perpetual_mods.len(), 2);
 
     let state = runner.state().clone();
@@ -1009,6 +1189,11 @@ fn graveyard_cda_base_set_survives_restore() {
         card.base_power,
         Some(3),
         "a missing replay leaves the printed `*`-as-0 base power"
+    );
+    assert_eq!(
+        card.power,
+        Some(3),
+        "the live power must be the replayed set, not the printed `*`-as-0"
     );
     assert_eq!(
         card.perpetual_mods.len(),
@@ -1028,6 +1213,156 @@ fn graveyard_cda_base_set_survives_restore() {
         "a second restore must not duplicate the recorded edit"
     );
     assert_eq!(second.objects[&goyf].base_power, Some(3));
+    assert_eq!(
+        second.objects[&goyf].power,
+        Some(3),
+        "a second restore must keep the live power at the frozen set"
+    );
+}
+
+/// Graveyard return: a Tarmogoyf carrying Teyo's frozen `SetBasePower(3)` dies
+/// and is returned by Zombify, a real printed reanimation spell. The base power
+/// after entry must be the recorded set (3), and a card-database restore must
+/// reproduce it. Resolving Zombify puts its own sorcery card into a graveyard,
+/// so the CDA counts a third card type and the live toughness becomes 4; the
+/// expected toughness is therefore derived from the live graveyard contents
+/// instead of pinned to the pre-Zombify 3.
+///
+/// Layer path: the entry settles a FULL pass, not the incremental flush.
+/// `zones.rs` marks a full pass because a live static reads the Graveyard zone
+/// membership (Tarmogoyf's own CDA), and `entered_object_blocks_incremental`
+/// (guard 2: a CDA source) would escalate a CDA entrant anyway. The counter
+/// assertion below records that. This therefore witnesses the full-pass SetPT
+/// step on the reanimation entry path; the incremental step's discriminator is
+/// a prototype-form 7a overwrite, witnessed separately by
+/// [`prototype_set_reasserted_on_incremental_entry`].
+#[test]
+fn zombify_returned_cda_set_live_power_after_entry_and_restore() {
+    let db = card_db(&[teyo_agis_adept_face(), extra_fixture_face("Zombify")]);
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let goyf = scenario.add_real_card(P0, "Tarmogoyf", Zone::Battlefield, &db);
+    let teyo = scenario.add_real_card(P0, "Teyo, Aegis Adept", Zone::Battlefield, &db);
+    let bolt = scenario.add_real_card(P0, "Lightning Bolt", Zone::Hand, &db);
+    let zombify = scenario.add_real_card(P0, "Zombify", Zone::Hand, &db);
+    // CR 604.3: one creature and one instant among all graveyards make the
+    // characteristic-defining ability 2/3 (its toughness is the count plus 1).
+    scenario.add_real_card(P0, "Grizzly Bears", Zone::Graveyard, &db);
+    scenario.add_real_card(P1, "Lightning Bolt", Zone::Graveyard, &db);
+    let mut pool = mana(ManaType::Black, 1);
+    pool.extend(mana(ManaType::Colorless, 3));
+    pool.extend(mana(ManaType::Red, 1));
+    scenario.with_mana_pool(P0, pool);
+
+    let mut runner = scenario.build();
+    flush_layers(&mut runner);
+    let cda = {
+        let obj = &runner.state().objects[&goyf];
+        (obj.power, obj.toughness)
+    };
+    assert_eq!(
+        cda,
+        (Some(2), Some(3)),
+        "reach guard: two card types in the graveyards give the CDA 2/3"
+    );
+
+    let plus_one = loyalty_ability_index(&runner, teyo, 1);
+    runner
+        .activate(teyo, plus_one)
+        .target_object(goyf)
+        .resolve();
+    flush_layers(&mut runner);
+    assert_eq!(
+        recorded_set_base_power(runner.state(), goyf),
+        Some(3),
+        "reach guard: Teyo really froze toughness 3 as the base power"
+    );
+
+    runner.cast(bolt).target_object(goyf).resolve();
+    // CR 704.5g: lethal damage destroys the creature as a state-based action.
+    check_state_based_actions(runner.state_mut(), &mut Vec::new());
+    assert_eq!(
+        runner.state().objects[&goyf].zone,
+        Zone::Graveyard,
+        "reach guard: the creature really died before the return"
+    );
+
+    assert_eq!(
+        runner.state().objects[&zombify].zone,
+        Zone::Hand,
+        "reach guard: the printed reanimation spell is in hand, not pre-applied"
+    );
+    perf_counters::reset();
+    runner.cast(zombify).target_object(goyf).resolve();
+    engine::game::layers::flush_layers(runner.state_mut());
+    assert_eq!(
+        runner.state().objects[&zombify].zone,
+        Zone::Graveyard,
+        "reach guard: Zombify really was cast and resolved"
+    );
+    let perf = perf_counters::snapshot();
+    assert_eq!(
+        perf.layers_incremental, 0,
+        "a CDA entrant cannot settle through the incremental flush"
+    );
+    assert!(
+        perf.layers_full_eval > 0,
+        "the reanimation entry must settle a full layer pass"
+    );
+
+    flush_layers(&mut runner);
+    let entered = snapshot(runner.state(), goyf);
+    assert_eq!(
+        runner.state().objects[&goyf].zone,
+        Zone::Battlefield,
+        "Zombify must return the card to the battlefield"
+    );
+    assert_eq!(entered.base_power, Some(3));
+    assert_eq!(
+        entered.power,
+        Some(3),
+        "live power must be the frozen set (after Zombify the CDA's own count is \
+         also 3, so the base_power assertion above is what pins the replay)"
+    );
+    let toughness_now = goyf_toughness_from_graveyards(runner.state());
+    assert_eq!(
+        toughness_now, 4,
+        "reach guard: the resolved Zombify adds a sorcery to the graveyards, so \
+         the CDA counts creature + instant + sorcery"
+    );
+    assert_eq!(
+        entered.toughness,
+        Some(toughness_now),
+        "CR 604.3: the live toughness is 1 + the distinct card types in all graveyards"
+    );
+    assert_eq!(entered.mods, 2);
+    assert_eq!(recorded_set_base_power(runner.state(), goyf), Some(3));
+
+    let state = runner.state().clone();
+    let restored = restore(&state, &db);
+    assert_eq!(restored.objects[&goyf].zone, Zone::Battlefield);
+    let card = snapshot(&restored, goyf);
+    assert_eq!(card.base_power, Some(3));
+    assert_eq!(
+        card.power,
+        Some(3),
+        "the restore must keep the live power at the recorded set"
+    );
+    assert_eq!(
+        goyf_toughness_from_graveyards(&restored),
+        4,
+        "reach guard: the restore keeps the same three card types in the graveyards"
+    );
+    assert_eq!(
+        card.toughness,
+        Some(goyf_toughness_from_graveyards(&restored)),
+        "the restore must reproduce the CDA toughness derived from the graveyard contents"
+    );
+    assert_eq!(card.mods, 2);
+    assert_eq!(recorded_set_base_power(&restored, goyf), Some(3));
+
+    let second = restore(&restored, &db);
+    assert_eq!(snapshot(&second, goyf), card);
 }
 
 /// Transform: Brutal Cathar // Moonrage Brute carries Baffling Defenses' set

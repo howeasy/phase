@@ -4209,11 +4209,21 @@ fn derive_layer_characteristics(state: &mut GameState) -> Vec<ObjectId> {
         // (CDA/prototype overwrite) and before the 7b bucket, so ordinary 7b
         // setters and P/T stickers still win by timestamp. The remote reset ids
         // are included because off-battlefield objects are not in `bf_ids`.
+        //
+        // Filter to objects that actually carry a perpetual edit BEFORE sorting
+        // and deduping: the step is a no-op on every other board, and this is
+        // the full pass that runs per evaluation.
         if *layer == Layer::SetPT {
             let mut ids: Vec<ObjectId> = bf_ids
                 .iter()
                 .copied()
                 .chain(remote_pt_reset_ids.iter().copied())
+                .filter(|id| {
+                    state
+                        .objects
+                        .get(id)
+                        .is_some_and(|obj| !obj.perpetual_mods.is_empty())
+                })
                 .collect();
             ids.sort_unstable();
             ids.dedup();
