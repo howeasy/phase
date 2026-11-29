@@ -1592,13 +1592,11 @@ fn transform_journal_replay_is_deterministic() {
         .iter()
         .rev()
         .filter_map(|entry| entry.command.clone())
-        .find_map(|command| match command {
-            ResolvedRulesCommand::ObjectTransform(command)
-                if command.object.object_id == cathar =>
-            {
-                Some(command)
-            }
-            _ => None,
+        .find_map(|command| {
+            let ResolvedRulesCommand::ObjectTransform(command) = command else {
+                return None;
+            };
+            (command.object.object_id == cathar).then_some(command)
         })
         .expect("reach guard: the transform is journaled as a resolved command");
     assert!(

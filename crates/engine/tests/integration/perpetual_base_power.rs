@@ -63,11 +63,14 @@ fn set_base_power_values(runner: &GameRunner, id: ObjectId) -> Vec<i32> {
     runner.state().objects[&id]
         .perpetual_mods
         .iter()
-        .filter_map(|modification| match modification {
-            PerpetualModification::SetBasePower {
-                power: QuantityExpr::Fixed { value },
-            } => Some(*value),
-            _ => None,
+        .filter_map(|modification| {
+            let PerpetualModification::SetBasePower { power } = modification else {
+                return None;
+            };
+            let QuantityExpr::Fixed { value } = power else {
+                return None;
+            };
+            Some(*value)
         })
         .collect()
 }
@@ -96,18 +99,18 @@ fn has_attack_despite_defender_grant(runner: &GameRunner, id: ObjectId) -> bool 
     runner.state().objects[&id]
         .perpetual_mods
         .iter()
-        .any(|modification| match modification {
-            PerpetualModification::GrantAbility { modifications } => {
-                modifications.iter().any(|grant| {
-                    matches!(
-                        grant,
-                        PerpetualGrantModification::AddStaticMode {
-                            mode: StaticMode::CanAttackWithDefender
-                        }
-                    )
-                })
-            }
-            _ => false,
+        .any(|modification| {
+            let PerpetualModification::GrantAbility { modifications } = modification else {
+                return false;
+            };
+            modifications.iter().any(|grant| {
+                matches!(
+                    grant,
+                    PerpetualGrantModification::AddStaticMode {
+                        mode: StaticMode::CanAttackWithDefender
+                    }
+                )
+            })
         })
 }
 
