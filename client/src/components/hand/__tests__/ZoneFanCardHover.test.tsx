@@ -243,7 +243,9 @@ describe("hand pending ability choice (441)", () => {
       .named("Pride of the Clouds")
       .build();
     // Printed Pride of the Clouds (card-data): {W}{U} Creature 1/1 Flying, its
-    // Forecast being the only ability, so `ability_index: 0` is its real index.
+    // Forecast is its only activated ability (the +1/+1 flying count is a
+    // static, carried in static_definitions), so `ability_index: 0` is its real
+    // index.
     card.card_types = { supertypes: [], core_types: ["Creature"], subtypes: ["Elemental", "Cat"] };
     card.mana_cost = { type: "Cost", shards: ["White", "Blue"], generic: 0 };
     card.power = 1;
@@ -274,11 +276,7 @@ describe("hand pending ability choice (441)", () => {
           type: "Composite",
           costs: [
             { type: "Mana", cost: { type: "Cost", shards: ["White", "Blue"], generic: 2 } },
-            {
-              type: "Reveal",
-              count: { type: "Fixed", value: 1 },
-              filter: { type: "Typed", type_filters: [], controller: null, properties: [] },
-            },
+            { type: "Reveal", count: { type: "Fixed", value: 1 } },
           ],
         },
         sub_ability: null,
@@ -296,6 +294,50 @@ describe("hand pending ability choice (441)", () => {
         forward_result: false,
       },
     ] as unknown as GameObject["abilities"];
+    card.static_definitions = [
+      {
+        mode: "Continuous",
+        affected: { type: "SelfRef" },
+        modifications: [
+          {
+            type: "AddDynamicPower",
+            value: {
+              type: "Ref",
+              qty: {
+                type: "ObjectCount",
+                filter: {
+                  type: "Typed",
+                  type_filters: ["Creature"],
+                  controller: null,
+                  properties: [{ type: "Another" }, { type: "WithKeyword", value: "Flying" }],
+                },
+              },
+            },
+          },
+          {
+            type: "AddDynamicToughness",
+            value: {
+              type: "Ref",
+              qty: {
+                type: "ObjectCount",
+                filter: {
+                  type: "Typed",
+                  type_filters: ["Creature"],
+                  controller: null,
+                  properties: [{ type: "Another" }, { type: "WithKeyword", value: "Flying" }],
+                },
+              },
+            },
+          },
+        ],
+        condition: null,
+        affected_zone: null,
+        effect_zone: null,
+        active_zones: [],
+        characteristic_defining: false,
+        description: "~ gets +1/+1 for each other creature on the battlefield with flying.",
+      },
+    ];
     const action: GameAction = {
       type: "ActivateAbility",
       data: { source_id: card.id, ability_index: 0 },

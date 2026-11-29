@@ -349,16 +349,7 @@ describe("mobile hand drawer activation confirm setting (441)", () => {
                 type: "Mana",
                 cost: { type: "Cost", shards: ["White", "Blue"], generic: 2 },
               },
-              {
-                type: "Reveal",
-                count: { type: "Fixed", value: 1 },
-                filter: {
-                  type: "Typed",
-                  type_filters: [],
-                  controller: null,
-                  properties: [],
-                },
-              },
+              { type: "Reveal", count: { type: "Fixed", value: 1 } },
             ],
           },
           sub_ability: null,
@@ -374,6 +365,50 @@ describe("mobile hand drawer activation confirm setting (441)", () => {
           forward_result: false,
         },
       ] as unknown as GameObject["abilities"],
+      static_definitions: [
+        {
+          mode: "Continuous",
+          affected: { type: "SelfRef" },
+          modifications: [
+            {
+              type: "AddDynamicPower",
+              value: {
+                type: "Ref",
+                qty: {
+                  type: "ObjectCount",
+                  filter: {
+                    type: "Typed",
+                    type_filters: ["Creature"],
+                    controller: null,
+                    properties: [{ type: "Another" }, { type: "WithKeyword", value: "Flying" }],
+                  },
+                },
+              },
+            },
+            {
+              type: "AddDynamicToughness",
+              value: {
+                type: "Ref",
+                qty: {
+                  type: "ObjectCount",
+                  filter: {
+                    type: "Typed",
+                    type_filters: ["Creature"],
+                    controller: null,
+                    properties: [{ type: "Another" }, { type: "WithKeyword", value: "Flying" }],
+                  },
+                },
+              },
+            },
+          ],
+          condition: null,
+          affected_zone: null,
+          effect_zone: null,
+          active_zones: [],
+          characteristic_defining: false,
+          description: "~ gets +1/+1 for each other creature on the battlefield with flying.",
+        },
+      ],
     });
     const action: GameAction = {
       type: "ActivateAbility",
