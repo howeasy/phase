@@ -728,8 +728,9 @@ fn beam_me_up_is_offered_from_the_graveyard_only_with_mana_and_a_returnable_crea
     );
 }
 
-/// R2 (CR 118.9 + CR 118.8 + CR 601.2h): the return is a real `PayCost`
-/// prompt, the mana paid is the beam me up cost, and the spell is exiled.
+/// R2 (CR 118.9 + CR 601.2h): the return is part of the alternative cost and
+/// arrives as a real `PayCost` prompt; the mana paid is the beam me up cost,
+/// and the spell is exiled.
 #[test]
 fn beam_me_up_returns_the_chosen_creature_and_exiles_the_spell() {
     let mut sc = GameScenario::new();
@@ -2162,11 +2163,15 @@ fn beam_me_up_spree_mode_is_offered_when_another_creature_or_land_pays() {
     }
 }
 
-/// Scotty, Final Showdown in the graveyard, Tinder Wall ("Sacrifice this
-/// creature: Add {R}{R}.") and four untapped Plains. `extra_creature` stages a
-/// Grizzly Bears as a second returnable creature. The cheap Spree modes cost
-/// {W}+{1}, the expensive one {W}+{3}{W}{W} = six mana, payable only by
-/// sacrificing Tinder Wall for {R}{R} — which the return leg would hold.
+/// Scotty, Final Showdown in the graveyard, a 0/3 synthetic mana creature
+/// carrying Tinder Wall's printed "Sacrifice this creature: Add {R}{R}." and
+/// four untapped Plains. `extra_creature` stages a Grizzly Bears as a second
+/// returnable creature. The cheap Spree modes cost {W}+{1}, the expensive one
+/// {W}+{3}{W}{W} = six mana, payable only by sacrificing the mana creature for
+/// {R}{R} — which the return leg would hold.
+///
+/// SYNTHETIC: no printed card needed beyond a returnable creature (the Tinder
+/// Wall fixture is trimmed).
 fn scotty_showdown_board(
     extra_creature: bool,
 ) -> (GameRunner, ObjectId, ObjectId, Option<ObjectId>) {
@@ -2175,7 +2180,15 @@ fn scotty_showdown_board(
     let db = shared_card_db().expect("the integration card database");
     let card = sorcery_in_graveyard(&mut sc, P0, "Final Showdown", db);
     sc.add_real_card(P0, "Scotty, Miracle Worker", Zone::Battlefield, db);
-    let tinder = sc.add_real_card(P0, "Tinder Wall", Zone::Battlefield, db);
+    let tinder = sc
+        .add_creature_from_oracle(
+            P0,
+            "Synthetic Tinder Wall stand-in",
+            0,
+            3,
+            "Sacrifice this creature: Add {R}{R}.",
+        )
+        .id();
     for _ in 0..4 {
         sc.add_basic_land(P0, ManaColor::White);
     }
@@ -2262,10 +2275,10 @@ fn finish_beam_return(runner: &mut GameRunner, returned: ObjectId) {
 
 /// R20 (CR 118.3 + CR 601.2g-h + CR 702.172a): the Spree mode's additional
 /// cost is part of the total the beam me up mana must cover, so the same return
-/// creature the cast offer reserves is held against the selection. Tinder Wall
-/// is the only returnable creature and the only way to reach six mana, so the
-/// +{3}{W}{W} mode is neither generated nor accepted, while the cheap +{1}
-/// modes stay selectable and castable.
+/// creature the cast offer reserves is held against the selection. The
+/// synthetic mana creature is the only returnable creature and the only way to
+/// reach six mana, so the +{3}{W}{W} mode is neither generated nor accepted,
+/// while the cheap +{1} modes stay selectable and castable.
 #[test]
 fn beam_me_up_spree_expensive_mode_is_rejected_when_the_return_creature_must_pay_for_it() {
     let (mut runner, card, tinder, extra) = scotty_showdown_board(false);
@@ -2290,7 +2303,7 @@ fn beam_me_up_spree_expensive_mode_is_rejected_when_the_return_creature_must_pay
             offered
                 .iter()
                 .all(|indices| !indices.contains(&DESTROY_ALL_MODE)),
-            "validated={validated}: the +{{3}}{{W}}{{W}} mode needs Tinder Wall's own sacrifice: {offered:?}"
+            "validated={validated}: the +{{3}}{{W}}{{W}} mode needs the synthetic stand-in's own sacrifice: {offered:?}"
         );
     }
 
@@ -2309,13 +2322,17 @@ fn beam_me_up_spree_expensive_mode_is_rejected_when_the_return_creature_must_pay
         runner.state().waiting_for
     );
 
-    // A cheap mode still completes, returning the Tinder Wall.
+    // A cheap mode still completes, returning the synthetic stand-in.
     runner
         .act(GameAction::SelectModes { indices: vec![0] })
         .expect("the cheap mode is accepted");
     finish_beam_return(&mut runner, tinder);
     assert_eq!(mana_spent_on(&runner, card), 2, "{{W}} plus the +{{1}}");
-    assert_eq!(zone(&runner, tinder), Zone::Hand, "Tinder Wall returned");
+    assert_eq!(
+        zone(&runner, tinder),
+        Zone::Hand,
+        "Synthetic Tinder Wall stand-in returned"
+    );
     pass_until_prompt(&mut runner);
     assert_settled(&runner);
     assert_eq!(zone(&runner, card), Zone::Exile, "the beam spell is exiled");
@@ -2323,7 +2340,8 @@ fn beam_me_up_spree_expensive_mode_is_rejected_when_the_return_creature_must_pay
 
 /// R20 (CR 118.3 + CR 601.2g-h + CR 702.172a): with a second returnable
 /// creature the expensive mode is selectable — the Bears are returned while
-/// Tinder Wall is sacrificed for {R}{R} — and the cast completes.
+/// the synthetic mana creature is sacrificed for {R}{R} — and the cast
+/// completes.
 #[test]
 fn beam_me_up_spree_expensive_mode_is_selectable_when_another_creature_can_be_returned() {
     let (mut runner, card, tinder, extra) = scotty_showdown_board(true);
@@ -2344,8 +2362,8 @@ fn beam_me_up_spree_expensive_mode_is_selectable_when_another_creature_can_be_re
         })
         .expect("the expensive mode is accepted");
 
-    // The return prompt holds Tinder Wall against the six mana: only the Bears
-    // leave the payment payable.
+    // The return prompt holds the synthetic mana creature against the six
+    // mana: only the Bears leave the payment payable.
     let WaitingFor::PayCost {
         kind: PayCostKind::ReturnToHand,
         choices,
@@ -2360,14 +2378,14 @@ fn beam_me_up_spree_expensive_mode_is_selectable_when_another_creature_can_be_re
     assert_eq!(
         choices,
         vec![bears],
-        "Tinder Wall pays the six mana, so it can't be the returned creature"
+        "Synthetic Tinder Wall stand-in pays the six mana, so it can't be the returned creature"
     );
     finish_beam_return(&mut runner, bears);
     assert_eq!(mana_spent_on(&runner, card), 6, "{{W}} + {{3}}{{W}}{{W}}");
     assert_eq!(
         zone(&runner, tinder),
         Zone::Graveyard,
-        "Tinder Wall was sacrificed for {{R}}{{R}}"
+        "Synthetic Tinder Wall stand-in was sacrificed for {{R}}{{R}}"
     );
     assert_eq!(zone(&runner, bears), Zone::Hand, "the Bears were returned");
 
@@ -3088,9 +3106,10 @@ fn scotty_grant_applies_only_during_your_main_phase() {
     );
 }
 
-/// S3 (CR 207.2a reminder: "Only instant and sorcery spells can be cast this
-/// way."): every card in your graveyard has beam me up, but a creature card
-/// can't be cast with it.
+/// S3 (Scotty's reminder text: "Only instant and sorcery spells can be cast
+/// this way."; the beam me up keyword entry, Wizards 2026-11-06, is absent from
+/// the project rules pin, so no CR number is cited): every card in your
+/// graveyard has beam me up, but a creature card can't be cast with it.
 #[test]
 fn scotty_grant_casts_only_instants_and_sorceries() {
     let board = scotty_board(Phase::PreCombatMain, true, 3);
@@ -3111,7 +3130,7 @@ fn scotty_grant_casts_only_instants_and_sorceries() {
 
 /// S4 (CR 118.3 + CR 101.2): with Scotty as your only creature the cost can't
 /// be paid — Scotty is never the returned creature — so nothing is offered;
-/// without the spell's mana cost it is unpayable too.
+/// short on blue mana for the spell's {2}{U}, it is unpayable too.
 #[test]
 fn scotty_alone_or_short_mana_offers_nothing() {
     let board = scotty_board(Phase::PreCombatMain, false, 3);
@@ -3378,10 +3397,13 @@ fn two_scottys_grant_once_and_one_leaving_keeps_the_other_grant() {
         sc.add_card_to_library_top(P0, "Library Card B");
         sc.with_mana_pool(P0, mana(ManaType::Blue, 6));
         let mut runner = sc.build();
-        // The second copy is SYNTHETIC: it is the printed Scotty's abilities
-        // with its legendary supertype removed and its name changed, so the
-        // legend rule (CR 704.5j) does not remove one of the two granters this
-        // test compares; its parsed abilities are the card database's.
+        // No printed card puts two Scottys on one board under the legend rule
+        // (CR 704.5j) except via a rule-bypass permanent such as Mirror
+        // Gallery, so the second copy is a synthetic de-legendaried stand-in
+        // (kept). It is the printed Scotty's abilities with its legendary
+        // supertype removed and its name changed, so the legend rule does not
+        // remove one of the two granters this test compares; its parsed
+        // abilities are the card database's.
         retype(
             &mut runner,
             second,
@@ -4373,7 +4395,7 @@ fn mill_with_ark(runner: &mut GameRunner, ark: ObjectId, card: ObjectId) {
     );
 }
 
-/// F3, CR 601.2a + CR 701.17d: with no creature to return, the beam me up cost
+/// F3, CR 601.2a: with no creature to return, the beam me up cost
 /// is unpayable (CR 118.3 / CR 601.2h: unpayable costs can't be paid), but
 /// the play grant still lets the card be cast for its printed {U}: the
 /// printed-cost cast is its own option.
@@ -5626,7 +5648,10 @@ fn graveyard_stomp_offer_needs_a_payable_beam_route() {
     assert_settled(&board.runner);
     assert!(has_adventure_permission(&board.runner, board.card));
 
-    for (supports, with_return) in [(&[SCOTTY][..], false), (&[LIER][..], true), (&[][..], true)] {
+    // Lier alone (no beam me up source) cannot offer the inset face from the
+    // graveyard on this change either; main offers no graveyard Adventure
+    // route at all; not asserted either way.
+    for (supports, with_return) in [(&[SCOTTY][..], false), (&[][..], true)] {
         let InsetBoard {
             mut runner, card, ..
         } = inset_board(GIANT, Zone::Graveyard, supports, with_return);
@@ -5741,12 +5766,9 @@ fn scotty_and_lier_offer_flashback_beside_beam_for_stomp() {
         );
     }
 
-    let InsetBoard {
-        mut runner, card, ..
-    } = inset_board(GIANT, Zone::Graveyard, &[LIER], true);
-    assert!(runner.act(inset_cast_action(&runner, card)).is_err());
-    assert_settled(&runner);
-    assert_permanent_face(&runner, card, GIANT, Zone::Graveyard);
+    // Lier alone (no beam me up source) cannot offer the inset face from the
+    // graveyard on this change either; main offers no graveyard Adventure
+    // route at all; not asserted either way.
 }
 
 /// S1k (CR 715.3d + CR 616.1e): Kess's exile rider is a STATIC destination

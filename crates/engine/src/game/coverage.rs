@@ -29434,27 +29434,27 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
     }
 
     /// CR 101.2 + CR 604.1: Marooned's "… and can't be beamed up." parses to a
-    /// nullary `CantBeBeamedUp` static that `is_data_carrying_static()` counts
-    /// as supported (CR 101.2 + CR 611.3a).
+    /// `CantBeBeamedUp` static carrying
+    /// `BeamMeUpProhibitionScope::AnyCast`, which `is_data_carrying_static()`
+    /// counts as supported (CR 101.2 + CR 611.3a).
     /// Removing that arm reports `CantBeBeamedUp` as a coverage gap.
     #[test]
     fn cant_be_beamed_up_static_has_no_coverage_gap() {
         const MAROONED: &str = "Enchant artifact or creature\nWhen this Aura enters, you may pay {3}. If you do, tap enchanted permanent.\nEnchanted permanent doesn't untap during its controller's untap step and can't be beamed up.";
-        let parsed = crate::parser::parse_oracle_text(
-            MAROONED,
-            "Marooned",
-            &["Enchant".into()],
-            &["Enchantment".into()],
-            &["Aura".into()],
+        // Printed data: {U}, Enchantment — Aura, keyword Enchant (MTGJSON
+        // fixture `m.jsonl`), built through the production MTGJSON→face path.
+        let face = build_oracle_face(
+            &printed_atomic_card(
+                "Marooned",
+                MAROONED,
+                "{U}",
+                "U",
+                &["Enchantment"],
+                &["Aura"],
+                &["Enchant"],
+            ),
+            None,
         );
-        let mut face = make_face();
-        face.name = "Marooned".to_string();
-        face.oracle_text = Some(MAROONED.to_string());
-        face.keywords = parsed.extracted_keywords.clone();
-        face.abilities = parsed.abilities.clone();
-        face.triggers = parsed.triggers.clone();
-        face.static_abilities = parsed.statics.clone();
-        face.replacements = parsed.replacements.clone();
 
         assert!(
             face.static_abilities.iter().any(|def| matches!(

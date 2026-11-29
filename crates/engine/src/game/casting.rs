@@ -40401,14 +40401,16 @@ mod beam_inset_tests {
     fn board(with_return: bool) -> (GameState, ObjectId) {
         let mut scenario = GameScenario::new();
         scenario.at_phase(Phase::PreCombatMain);
-        let card = scenario.add_creature_to_hand(P0, "Normal face", 4, 3).id();
+        let card = scenario
+            .add_creature_to_hand(P0, "Synthetic normal face", 4, 3)
+            .id();
         let inset = scenario
-            .add_spell_to_hand_from_oracle(P0, "Inset spell", true, "Draw a card.")
+            .add_spell_to_hand_from_oracle(P0, "Synthetic inset spell", true, "Draw a card.")
             .with_keyword(Keyword::BeamMeUp(cost(1)))
             .with_mana_cost(cost(1))
             .id();
         if with_return {
-            scenario.add_creature(P0, "Returnable creature", 2, 2);
+            scenario.add_creature(P0, "Synthetic returnable creature", 2, 2);
         }
         scenario.with_mana_pool(
             P0,
@@ -40490,7 +40492,7 @@ mod beam_inset_tests {
         assert!(matches!(result, Err(EngineError::InvalidAction(_))));
         let obj = &state.objects[&card];
         assert_eq!(obj.zone, Zone::Graveyard);
-        assert_eq!(obj.name, "Normal face");
+        assert_eq!(obj.name, "Synthetic normal face");
         assert!(obj.card_types.core_types.contains(&CoreType::Creature));
         assert_eq!(
             obj.back_face.as_ref().unwrap().layout_kind,

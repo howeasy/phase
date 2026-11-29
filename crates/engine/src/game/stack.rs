@@ -7871,7 +7871,7 @@ mod tests {
             state,
             CardId(1),
             PlayerId(0),
-            "Inset spell".into(),
+            "Synthetic inset spell".into(),
             Zone::Stack,
         );
         let obj = state.objects.get_mut(&id).unwrap();
@@ -7883,7 +7883,7 @@ mod tests {
             }
             .to_string(),
         );
-        let mut back = back_face_data("Normal face", CoreType::Creature, None, None);
+        let mut back = back_face_data("Synthetic normal face", CoreType::Creature, None, None);
         back.power = Some(2);
         back.toughness = Some(2);
         back.layout_kind = Some(crate::types::card::LayoutKind::Single);
@@ -7894,7 +7894,7 @@ mod tests {
     fn assert_normal_inset_face(state: &GameState, id: ObjectId, zone: Zone, permission: bool) {
         let obj = &state.objects[&id];
         assert_eq!(obj.zone, zone);
-        assert_eq!(obj.name, "Normal face");
+        assert_eq!(obj.name, "Synthetic normal face");
         assert!(obj.card_types.core_types.contains(&CoreType::Creature));
         assert!(obj.stack_exit_rules.is_empty());
         assert_eq!(
@@ -8024,7 +8024,7 @@ mod tests {
         state.resolving_spell_final_part = Some(OwedSpellFinalPart { spell });
         let mut events = Vec::new();
         move_to_zone(&mut state, spell, Zone::Exile, &mut events);
-        assert_eq!(state.objects[&spell].name, "Inset spell");
+        assert_eq!(state.objects[&spell].name, "Synthetic inset spell");
         assert_eq!(
             finish_deferred_resolution_of_departed_spell(&mut state, &mut events),
             DeferredFinalPart::Completed,

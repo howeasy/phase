@@ -2998,7 +2998,7 @@ mod tests {
             &mut state,
             CardId(1),
             PlayerId(1),
-            "Legacy Spell".to_string(),
+            "Synthetic legacy spell".to_string(),
             Zone::Stack,
         );
         state

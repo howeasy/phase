@@ -3,5 +3,5 @@
     "full",
     "wire"
   ],
-  "reason": "Scotty, Miracle Worker: StaticMode::CantBeBeamedUp becomes a struct variant carrying BeamMeUpProhibitionScope (AnyCast | GrantedBySource), FilterProp::CanBeBeamedUp and CastingVariant::BeamMeUp gain an optional granted_by incarnation latch, and StaticCondition gains CurrentPhaseIs; old peers cannot decode the reshaped CantBeBeamedUp mode or the new condition tag."
+  "reason": "Scotty, Miracle Worker and Marooned: StaticMode::CantBeBeamedUp (carrying BeamMeUpProhibitionScope AnyCast | GrantedBySource), FilterProp::CanBeBeamedUp, CastingVariant::BeamMeUp with its granted_by incarnation latch, and StaticCondition::CurrentPhaseIs are new serialized tags; old peers cannot decode them."
 }
