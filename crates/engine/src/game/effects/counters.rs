@@ -2185,8 +2185,14 @@ pub(crate) fn resolved_counter_additions(
             // CR 608.2b: a target that became illegal (left the battlefield, or was
             // returned as the spell's own cost) is not affected: the legal-target
             // pruning keeps `ability.targets` current, so a distribution entry
-            // whose target was pruned gets no counters.
-            .filter(|(target, _)| ability.targets.is_empty() || ability.targets.contains(target))
+            // whose target was pruned gets no counters. Pruning EVERY target
+            // empties `targets` too, so the local illegal-slot stamp is what
+            // distinguishes that case from an ability that never recorded targets
+            // (and therefore has a distribution that is not target-keyed).
+            .filter(|(target, _)| {
+                ability.targets.contains(target)
+                    || (ability.targets.is_empty() && ability.illegal_local_target_slots.is_empty())
+            })
             .filter_map(|(target, count)| {
                 if let crate::types::ability::TargetRef::Object(obj_id) = target {
                     Some(object_counter_addition(

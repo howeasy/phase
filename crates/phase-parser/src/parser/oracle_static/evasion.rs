@@ -1776,9 +1776,13 @@ pub(crate) fn try_split_and_terminal_object_prohibition(
 
     let affected = defs[0].affected.clone()?;
     let condition = defs[0].condition.clone();
-    // CR 604.1: a static ability line is one statement, so its leading
-    // condition qualifies the split-off prohibition as well as its sibling
-    // definition (a card-text reading, no rule number states it).
+    // A leading condition on the line qualifies the split-off prohibition as
+    // well as its sibling definition: one printed sentence is one statement.
+    // No printed card has a conditional "doesn't untap … and can't be
+    // <terminal>" line — Marooned, Assault Suit, and Garland, Royal Kidnapper
+    // are all unconditional — so this only matters for synthetic text. It is a
+    // card-text reading; no rule number states that a leading condition
+    // governs the whole sentence, so none is cited here.
     let mut prohibition = StaticDefinition::new(mode)
         .affected(affected)
         .description(text.to_string());

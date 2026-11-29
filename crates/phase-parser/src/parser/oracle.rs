@@ -1248,11 +1248,11 @@ pub(crate) fn parse_graveyard_keyword_continuation(
         }
         GrantedCastKeywordKind::BeamMeUp => {
             // Beam me up (Wizards 2026-11-06 keyword entry; absent from the
-            // project rules pin) + CR
-            // 118.9: "The beam me up cost is equal to that spell's mana cost."
-            // (Scotty, Miracle Worker). Mirrors the Mayhem continuation; the
-            // cost resolves to the card's own mana cost via
-            // `ManaCost::SelfManaCost` (`effective_beam_me_up_cost`).
+            // project rules pin). CR 118.9 (alternative cost) + Scotty, Miracle
+            // Worker Oracle text: "The beam me up cost is equal to that spell's
+            // mana cost." Mirrors the Mayhem continuation; the cost resolves
+            // to the card's own mana cost via `ManaCost::SelfManaCost`
+            // (`effective_beam_me_up_cost`).
             let (_, rest) = nom_on_lower(text, &lower, |i| {
                 value(
                     (),

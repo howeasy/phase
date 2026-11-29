@@ -3451,9 +3451,12 @@ fn is_enchanted_permanent_scope(affected: &Option<TargetFilter>) -> bool {
     )
 }
 
-/// CR 604.1: a leading condition on the line gates the split-off prohibition
-/// too (maintainer review of #10654: "preserve conditions when extending that
-/// class"). Reach guard: the untap restriction carries the condition.
+/// A leading condition on the line gates the split-off prohibition too
+/// (maintainer review of #10654: "preserve conditions when extending that
+/// class"). The line here is SYNTHETIC: no printed card has a conditional
+/// "doesn't untap … and can't be <terminal>" line — the nearest printed users
+/// (Marooned, Assault Suit, Garland, Royal Kidnapper) are all unconditional.
+/// Reach guard: the untap restriction carries the condition.
 #[test]
 fn cant_be_beamed_up_split_keeps_the_lines_condition() {
     let defs = parse_static_line_multi(
@@ -3467,6 +3470,25 @@ fn cant_be_beamed_up_split_keeps_the_lines_condition() {
     assert_eq!(
         defs[1].condition, defs[0].condition,
         "the prohibition shares the condition"
+    );
+}
+
+/// Regression guard for the condition propagation above: Assault Suit's
+/// printed line (MTGJSON AtomicCards, verbatim) is unconditional, so its
+/// split-off `CantBeSacrificed` must not acquire a condition. The same static
+/// line feeds `try_split_and_terminal_object_prohibition`.
+#[test]
+fn assault_suit_printed_line_cant_be_sacrificed_is_unconditional() {
+    let defs = parse_static_line_multi(
+        "Equipped creature gets +2/+2, has haste, can't attack you or planeswalkers you control, and can't be sacrificed.",
+    );
+    let cant = defs
+        .iter()
+        .find(|d| d.mode == StaticMode::Other("CantBeSacrificed".to_string()))
+        .expect("expected a CantBeSacrificed static");
+    assert!(
+        cant.condition.is_none(),
+        "Assault Suit's printed line is unconditional, got {cant:?}"
     );
 }
 

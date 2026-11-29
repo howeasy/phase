@@ -996,9 +996,10 @@ fn coffee_cast_with_beam_me_up_digs_and_randomizes_the_rest() {
     // only (no abilities), not a printed card.
     // SYNTHETIC stand-in library card: textless filler, the dig's bottom marker.
     let marker = sc.add_card_to_library_top(P0, "Bottom Marker");
-    // Stand-in library card: textless sorcery, costed for the MV filter only.
+    // SYNTHETIC stand-in library card: textless sorcery, costed for the MV
+    // filter only.
     let sorcery = sc
-        .add_spell_to_library_top(P0, "Library Sorcery", false)
+        .add_spell_to_library_top(P0, "Synthetic library sorcery", false)
         .with_mana_cost(cost(1, &[]))
         .id();
     // SYNTHETIC stand-in library card: plain basic-land stand-in, not loaded
@@ -1007,17 +1008,17 @@ fn coffee_cast_with_beam_me_up_digs_and_randomizes_the_rest() {
         .add_land_to_library_top(P0, "Synthetic Island stand-in")
         .with_subtypes(vec!["Island"])
         .id();
-    // Stand-in library card: textless, typed and costed for the dig filter
-    // only (no abilities).
+    // SYNTHETIC stand-in library card: textless, typed and costed for the dig
+    // filter only (no abilities).
     let two_drop = sc
-        .add_spell_to_library_top(P0, "Two Drop", false)
+        .add_spell_to_library_top(P0, "Synthetic two-drop", false)
         .as_creature()
         .with_mana_cost(cost(2, &[]))
         .id();
-    // Stand-in library card: textless, typed and costed for the dig filter
-    // only (no abilities).
+    // SYNTHETIC stand-in library card: textless, typed and costed for the dig
+    // filter only (no abilities).
     let four_drop = sc
-        .add_spell_to_library_top(P0, "Four Drop", false)
+        .add_spell_to_library_top(P0, "Synthetic four-drop", false)
         .as_creature()
         .with_mana_cost(cost(4, &[]))
         .id();
@@ -2631,7 +2632,8 @@ fn beam_me_up_returned_commander_offers_the_command_zone_at_the_commit() {
     sc.at_phase(Phase::PreCombatMain);
     let db = shared_card_db().expect("the integration card database");
     let card = sorcery_in_graveyard(&mut sc, P0, "Final Frontier", db);
-    let commander = sc.add_creature(P0, "Commander Bear", 2, 2).id();
+    // SYNTHETIC commander stand-in: textless 2/2, not a printed card.
+    let commander = sc.add_creature(P0, "Synthetic commander", 2, 2).id();
     sc.with_commander(commander);
     sc.add_card_to_library_top(P0, "Library Card");
     sc.with_mana_pool(P0, mana(ManaType::Green, 2));
@@ -4707,7 +4709,8 @@ fn inset_board_full(
     }
     let card = sc.add_real_card(P0, name, origin, db);
     let returned = with_return.then(|| sc.add_creature(P0, "Grizzly Bears", 2, 2).id());
-    let target = sc.add_creature(P1, "Omen target", 1, 6).id();
+    // SYNTHETIC 1/6 omen target stand-in: textless, not a printed card.
+    let target = sc.add_creature(P1, "Synthetic 1/6 omen target", 1, 6).id();
     let counterspell = sc.add_real_card(P1, response, Zone::Hand, db);
     for name in ["Library A", "Library B", "Library C", "Library D"] {
         sc.add_card_to_library_top(P0, name);
