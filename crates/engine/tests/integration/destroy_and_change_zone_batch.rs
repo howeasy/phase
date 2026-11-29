@@ -5394,6 +5394,22 @@ fn destroy_preview_optional_prevention_can_be_declined() {
 }
 
 #[test]
+fn destroy_preview_optional_prevention_does_not_escape_a_shield_counter() {
+    let (mut scenario, source, victim) = destroy_preview_fixture(false);
+    scenario.with_counter(victim, CounterType::Shield, 1);
+    let mut runner = scenario.build();
+    // Infrastructure: a declineable prevention beside a mandatory shield
+    // counter. Declining it still leaves the shield counter, and accepting it
+    // replaces the destruction, so no ordering destroys.
+    install_preview_regeneration(
+        &mut runner,
+        victim,
+        ReplacementMode::Optional { decline: None },
+    );
+    assert_destroy_preview(&mut runner, source, false);
+}
+
+#[test]
 fn destroy_preview_static_regeneration_prohibition_is_inert() {
     let (scenario, source, victim) = destroy_preview_fixture(false);
     let mut runner = scenario.build();

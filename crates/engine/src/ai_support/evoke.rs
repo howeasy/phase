@@ -298,22 +298,27 @@ fn destroy_would_succeed(
         ),
         applied: std::collections::HashSet::new(),
     };
-    let mut saw_prevention = false;
+    let mut saw_mandatory_prevention = false;
     for rid in
         replacement::find_applicable_replacements(state, &event, replacement::replacement_registry())
     {
         match replacement::classify_replacement_candidate(state, rid, &event) {
             CandidateDisposition::Inert => {}
-            CandidateDisposition::MandatoryPrevention => saw_prevention = true,
-            CandidateDisposition::OptionalPrevention
-            | CandidateDisposition::Redirect
-            | CandidateDisposition::Other => return true,
+            CandidateDisposition::MandatoryPrevention => saw_mandatory_prevention = true,
+            // CR 616.1e: the affected player may decline a prevention effect
+            // that offers a decline branch, so on its own it never rules out
+            // destruction; with a mandatory prevention also applicable it
+            // cannot help, because whichever effect is applied first prevents
+            // the event (CR 616.1f).
+            CandidateDisposition::OptionalPrevention => {}
+            CandidateDisposition::Redirect | CandidateDisposition::Other => return true,
         }
     }
     // CR 614.5 + CR 614.6 + CR 616.1f: an inert candidate takes its one
-    // opportunity without changing the event; every order of a nonempty
-    // all-mandatory-prevention set ends prevented, including after inert ones.
-    !saw_prevention
+    // opportunity without changing the event; a nonempty mandatory-prevention
+    // set ends prevented in every order, including after inert or declined
+    // optional candidates.
+    !saw_mandatory_prevention
 }
 
 /// Ask the real counter resolver whether this candidate can actually be
