@@ -16,11 +16,12 @@
 //! production MTGJSON -> Oracle path (`build_oracle_face`) from verbatim
 //! `AtomicCards` fields and the oracle ids stored in `data/card-data.json`
 //! (MTGJSON `5.3.0+20261127`). Grizzly Bears, Wall of Stone, Runeclaw Bear,
-//! Heir to Dragonfire, Tarmogoyf and Lightning Bolt are loaded from the
-//! committed fixture unchanged; Brutal Cathar // Moonrage Brute and Paradox
-//! Shaper // Omit Variables are loaded as whole printed pairs, re-emitted with
-//! their `layout`/`face_index` metadata so the production export loader
-//! reconstructs the other face. The test database is a subset of those faces
+//! Heir to Dragonfire, Tarmogoyf, Lightning Bolt, Clone, Unsummon and Scroll of
+//! Fate are loaded from the committed fixture unchanged; Bonecrusher Giant //
+//! Stomp, Brutal Cathar // Moonrage Brute, Paradox Shaper // Omit Variables and
+//! Kazandu Mammoth // Kazandu Valley are loaded as whole printed pairs,
+//! re-emitted with their `layout`/`face_index` metadata so the production export
+//! loader reconstructs the other face. The test database is a subset of those faces
 //! only, so a restore either rehydrates the named printed card or the reach
 //! guard fails loudly.
 
@@ -43,9 +44,10 @@ use engine::game::triggers::drain_order_triggers_with_identity;
 use engine::types::ability::{AbilityCost, PerpetualModification, QuantityExpr};
 use engine::types::actions::GameAction;
 use engine::types::card::CardFace;
+use engine::types::card_type::CoreType;
 use engine::types::game_state::{
-    CastingVariant, DayNight, GameState, PersistedGameState, PersistedRestoreFinalization,
-    WaitingFor,
+    CastPaymentMode, CastingVariant, DayNight, GameState, PersistedGameState,
+    PersistedRestoreFinalization, StackEntryKind, WaitingFor,
 };
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaType, ManaUnit};
@@ -206,6 +208,17 @@ fn fixture_face(fixture: &CardDatabase, name: &str) -> CardFace {
         .clone()
 }
 
+/// A committed-fixture single face outside [`FIXTURE_CARDS`], added only to the
+/// card database of the test that names it. Whole printed pairs must still go
+/// through [`card_db_with_layouts`], which keeps the pair metadata a restore
+/// needs to reconstruct the other face.
+fn extra_fixture_face(name: &str) -> CardFace {
+    fixture_face(
+        shared_card_db().expect("the committed integration fixture must load"),
+        name,
+    )
+}
+
 /// Both printed faces of a fixture multi-face card, tagged with the layout and
 /// face order the export loader reconstructs the pair from.
 fn fixture_pair(fixture: &CardDatabase, front: &str, layout: &'static str) -> [DbEntry; 2] {
@@ -301,6 +314,26 @@ fn set_base_power(state: &GameState, id: ObjectId) -> Option<i32> {
     } else {
         None
     }
+}
+
+/// The last frozen `SetBasePower` value recorded on the object, ignoring any
+/// sibling edits (Teyo's attack-permission grant). `None` when no base-power set
+/// is recorded.
+fn recorded_set_base_power(state: &GameState, id: ObjectId) -> Option<i32> {
+    state.objects[&id]
+        .perpetual_mods
+        .iter()
+        .rev()
+        .find_map(|modification| {
+            if let PerpetualModification::SetBasePower {
+                power: QuantityExpr::Fixed { value },
+            } = modification
+            {
+                Some(*value)
+            } else {
+                None
+            }
+        })
 }
 
 fn mana(color: ManaType, count: usize) -> Vec<ManaUnit> {
@@ -671,6 +704,64 @@ fn pass_to_p1(runner: &mut GameRunner) {
     );
 }
 
+/// The casting variant recorded on the stack entry for `id`, if it is a spell.
+fn stack_casting_variant(state: &GameState, id: ObjectId) -> Option<CastingVariant> {
+    state
+        .stack
+        .iter()
+        .find(|entry| entry.id == id)
+        .and_then(|entry| match entry.kind {
+            StackEntryKind::Spell {
+                card_id: _,
+                ability: _,
+                casting_variant,
+                actual_mana_spent: _,
+            } => Some(casting_variant),
+            StackEntryKind::ActivatedAbility { .. }
+            | StackEntryKind::TriggeredAbility { .. }
+            | StackEntryKind::KeywordAction { .. }
+            | StackEntryKind::CombatDamage { .. } => None,
+        })
+}
+
+/// Activate Scroll of Fate's `{T}: Manifest a card from your hand` and manifest
+/// `card` with it, passing priority until the ability has resolved and the
+/// stack is empty.
+fn manifest_with_scroll_of_fate(runner: &mut GameRunner, scroll: ObjectId, card: ObjectId) {
+    let index = runner.state().objects[&scroll]
+        .abilities
+        .iter()
+        .position(|ability| ability.cost.is_some())
+        .expect("Scroll of Fate must carry its {T} activated ability");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: scroll,
+            ability_index: index,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Scroll of Fate's {T} ability must be activatable");
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ChooseFromZoneChoice { .. } => {
+                runner
+                    .act(GameAction::SelectCards { cards: vec![card] })
+                    .expect("the card to manifest must be selectable from hand");
+            }
+            WaitingFor::ManaPayment { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("finalize the tap cost");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass priority");
+            }
+            other => panic!("unexpected wait while manifesting with Scroll of Fate: {other:?}"),
+        }
+    }
+    panic!("the Scroll of Fate activation did not settle");
+}
+
 /// The one linked exile copy of `donor`'s prepare spell (CR 722.3c).
 fn prepared_copy_id(state: &GameState, donor: ObjectId) -> ObjectId {
     let mut ids: Vec<ObjectId> = state
@@ -839,48 +930,57 @@ fn tarmogoyf_cda_set_pre_and_post_restore() {
 /// Graveyard: a perpetually set base power follows the card across the
 /// battlefield-to-graveyard move (CR 400.7 the object is the same card; the
 /// digital-only "perpetually" edit has no CR entry and is modelled on CR
-/// 208.4a + CR 613.4b). The card is edited through the real Baffling Defenses
-/// cast on the battlefield, then really dies to Lightning Bolt (CR 704.5g).
+/// 208.4a + CR 613.4b). The edit is Teyo's real `[+1]`, which freezes the
+/// target's toughness as its base power: a Tarmogoyf with a creature and an
+/// instant among the graveyards has CDA toughness 3 (CR 604.3), so the recorded
+/// set is `SetBasePower(3)`. The card then really dies to Lightning Bolt
+/// (CR 704.5g).
 ///
-/// Note (doubt recorded deliberately): the printed Tarmogoyf `*` parses to
-/// `base_power = Some(0)` (`parse_pt` maps a dynamic value to 0), so `base == 0`
-/// after the restore is also what a *missing* replay would produce. This test
-/// therefore guards the graveyard zone move and the single recorded edit, not
-/// the replay itself; swapping the edit for a non-zero set (the Teyo path) would
-/// make it reverse-fail.
+/// Discriminating: the printed `*` parses to `base_power = Some(0)` (`parse_pt`
+/// maps a dynamic value to 0), so a missing replay restores 0 while the frozen
+/// non-zero set restores 3. The `2/3` pre-edit reach guard proves the CDA was
+/// live when Teyo resolved, and the pre-restore `3` proves the freeze was not
+/// already the printed value.
 #[test]
 fn graveyard_cda_base_set_survives_restore() {
-    let db = card_db(&[baffling_defenses_face()]);
+    let db = card_db(&[teyo_agis_adept_face()]);
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    let goyf = scenario.add_real_card(P0, "Tarmogoyf", Zone::Hand, &db);
-    let baffling = scenario.add_real_card(P1, "Baffling Defenses", Zone::Hand, &db);
-    let bolt = scenario.add_real_card(P1, "Lightning Bolt", Zone::Hand, &db);
+    let goyf = scenario.add_real_card(P0, "Tarmogoyf", Zone::Battlefield, &db);
+    let teyo = scenario.add_real_card(P0, "Teyo, Aegis Adept", Zone::Battlefield, &db);
+    let bolt = scenario.add_real_card(P0, "Lightning Bolt", Zone::Hand, &db);
+    // CR 604.3: one creature and one instant among all graveyards make the
+    // characteristic-defining ability 2/3 (its toughness is the count plus 1).
     scenario.add_real_card(P0, "Grizzly Bears", Zone::Graveyard, &db);
-    let mut p0_pool = mana(ManaType::Green, 1);
-    p0_pool.extend(mana(ManaType::Colorless, 1));
-    scenario.with_mana_pool(P0, p0_pool);
-    let mut p1_pool = mana(ManaType::White, 1);
-    p1_pool.extend(mana(ManaType::Colorless, 1));
-    p1_pool.extend(mana(ManaType::Red, 1));
-    scenario.with_mana_pool(P1, p1_pool);
+    scenario.add_real_card(P1, "Lightning Bolt", Zone::Graveyard, &db);
+    scenario.with_mana_pool(P0, mana(ManaType::Red, 1));
 
     let mut runner = scenario.build();
-    runner.cast(goyf).resolve();
+    flush_layers(&mut runner);
+    let cda = {
+        let obj = &runner.state().objects[&goyf];
+        (obj.power, obj.toughness)
+    };
+    assert_eq!(
+        cda,
+        (Some(2), Some(3)),
+        "reach guard: two card types in the graveyards give the CDA 2/3"
+    );
+
+    let plus_one = loyalty_ability_index(&runner, teyo, 1);
+    runner.activate(teyo, plus_one).target_object(goyf).resolve();
     flush_layers(&mut runner);
 
-    pass_to_p1(&mut runner);
-    runner.cast(baffling).target_object(goyf).resolve();
-    flush_layers(&mut runner);
     let edited = snapshot(runner.state(), goyf);
     assert_eq!(
         (edited.base_power, edited.power),
-        (Some(0), Some(0)),
-        "reach guard: the set landed while the card was on the battlefield"
+        (Some(3), Some(3)),
+        "Teyo freezes the target's toughness (3) as the target's base power"
     );
-    assert_eq!(edited.mods, 1);
+    assert_eq!(edited.toughness, Some(3), "the set touches only power");
+    assert_eq!(edited.mods, 2, "SetBasePower(3) plus the sibling grant");
+    assert_eq!(recorded_set_base_power(runner.state(), goyf), Some(3));
 
-    pass_to_p1(&mut runner);
     runner.cast(bolt).target_object(goyf).resolve();
     // CR 704.5g: lethal damage destroys the creature as a state-based action.
     check_state_based_actions(runner.state_mut(), &mut Vec::new());
@@ -889,28 +989,43 @@ fn graveyard_cda_base_set_survives_restore() {
     assert_eq!(
         dead.zone,
         Zone::Graveyard,
-        "the 3 damage must kill the 0-power creature"
+        "the 3 damage must kill the 3-toughness creature"
     );
-    assert_eq!(dead.base_power, Some(0));
-    assert_eq!(dead.perpetual_mods.len(), 1);
+    assert_eq!(
+        dead.base_power,
+        Some(3),
+        "the frozen set follows the card off the battlefield"
+    );
+    assert_eq!(dead.perpetual_mods.len(), 2);
 
     let state = runner.state().clone();
     let restored = restore(&state, &db);
     let card = &restored.objects[&goyf];
     assert_eq!(card.zone, Zone::Graveyard);
-    assert_eq!(card.base_power, Some(0));
+    assert_eq!(
+        card.base_power,
+        Some(3),
+        "a missing replay leaves the printed `*`-as-0 base power"
+    );
     assert_eq!(
         card.perpetual_mods.len(),
-        1,
-        "the single recorded edit must survive the zone move and restore"
+        2,
+        "both recorded edits survive the zone move and restore"
     );
-    assert_eq!(set_base_power(&restored, goyf), Some(0));
+    assert_eq!(recorded_set_base_power(&restored, goyf), Some(3));
+    assert_eq!(
+        attack_static_counts(&restored, goyf),
+        (1, 1),
+        "the sibling attack-permission grant replays into the live and base lists"
+    );
+
     let second = restore(&restored, &db);
     assert_eq!(
         second.objects[&goyf].perpetual_mods,
         card.perpetual_mods,
         "a second restore must not duplicate the recorded edit"
     );
+    assert_eq!(second.objects[&goyf].base_power, Some(3));
 }
 
 /// Transform: Brutal Cathar // Moonrage Brute carries Baffling Defenses' set
@@ -1194,4 +1309,326 @@ fn prepare_copy_does_not_inherit_mods() {
     let donor = &restored.objects[&shaper];
     assert_eq!(donor.base_power, Some(0));
     assert_eq!(donor.perpetual_mods.len(), 1);
+}
+
+/// Adventure face gate: an edit recorded on the creature card is not applied to
+/// its Adventure spell half. Bonecrusher Giant really takes Baffling Defenses'
+/// `SetBasePower(0)` on the battlefield, is really bounced by Unsummon, and is
+/// then really cast as Stomp (CR 715.3a). The Stomp object on the stack has no
+/// printed P/T and no Creature type (CR 715.3b), so the spell face must keep
+/// `None` base P/T while the recorded edit stays in `perpetual_mods`.
+///
+/// Discriminating: the gate is the `stored_is_creature && shown_is_spell` clause
+/// of `perpetual_replay_target_is_own_face`'s Adventure branch. Deleting it
+/// (returning true) makes the rehydrate replay install `SetBasePower(0)` onto
+/// the spell face, so the restored `base_power` is `Some(0)` and this test
+/// fails.
+#[test]
+fn adventure_stomp_restore_does_not_modify_spell_face() {
+    let db = card_db_with_layouts(
+        &[baffling_defenses_face(), extra_fixture_face("Unsummon")],
+        &[("Bonecrusher Giant", "adventure")],
+    );
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let giant = scenario.add_real_card(P0, "Bonecrusher Giant", Zone::Battlefield, &db);
+    let baffling = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, &db);
+    let unsummon = scenario.add_real_card(P1, "Unsummon", Zone::Hand, &db);
+    let mut p0_pool = mana(ManaType::White, 1);
+    p0_pool.extend(mana(ManaType::Colorless, 2));
+    p0_pool.extend(mana(ManaType::Red, 1));
+    scenario.with_mana_pool(P0, p0_pool);
+    scenario.with_mana_pool(P1, mana(ManaType::Blue, 1));
+
+    let mut runner = scenario.build();
+    runner.cast(baffling).target_object(giant).resolve();
+    flush_layers(&mut runner);
+    assert_eq!(
+        set_base_power(runner.state(), giant),
+        Some(0),
+        "reach guard: the real cast recorded SetBasePower(0)"
+    );
+
+    pass_to_p1(&mut runner);
+    runner.cast(unsummon).target_object(giant).resolve();
+    assert_eq!(runner.state().objects[&giant].zone, Zone::Hand);
+    assert_eq!(
+        runner.state().objects[&giant].perpetual_mods.len(),
+        1,
+        "the recorded edit follows the card to its owner's hand"
+    );
+
+    {
+        let commit = runner
+            .cast(giant)
+            .adventure_face(false)
+            .target_player(P1)
+            .commit();
+        assert_eq!(
+            stack_casting_variant(commit.state(), giant),
+            Some(CastingVariant::Adventure),
+            "reach guard: the cast really took the Adventure spell face"
+        );
+        let spell = &commit.state().objects[&giant];
+        assert_eq!(spell.name, "Stomp");
+        assert_eq!(
+            (
+                spell.base_power,
+                spell.base_toughness,
+                spell.power,
+                spell.toughness
+            ),
+            (None, None, None, None),
+            "the live spell face has no P/T before any restore"
+        );
+        assert_eq!(set_base_power(commit.state(), giant), Some(0));
+    }
+
+    let restored = restore(&runner.state().clone(), &db);
+    let spell = &restored.objects[&giant];
+    assert_eq!(spell.zone, Zone::Stack);
+    assert_eq!(spell.name, "Stomp");
+    assert_eq!(
+        (spell.base_power, spell.base_toughness),
+        (None, None),
+        "the Adventure spell face must not receive the recorded base-power set"
+    );
+    assert_eq!((spell.power, spell.toughness), (None, None));
+    assert!(
+        !spell.card_types.core_types.contains(&CoreType::Creature),
+        "CR 715.3b: the spell has only the Adventure face's types"
+    );
+    assert!(spell.card_types.core_types.contains(&CoreType::Instant));
+    assert_eq!(
+        set_base_power(&restored, giant),
+        Some(0),
+        "the edit stays recorded on the card; only its application is gated"
+    );
+    assert_eq!(
+        stack_casting_variant(&restored, giant),
+        Some(CastingVariant::Adventure)
+    );
+    let second = restore(&restored, &db);
+    assert_eq!(
+        (
+            second.objects[&giant].base_power,
+            second.objects[&giant].base_toughness
+        ),
+        (None, None)
+    );
+}
+
+/// MDFC land face gate: a spell//land modal card carrying a recorded base-power
+/// set must keep no P/T when played as its land face. The card is the fixture's
+/// real Kazandu Mammoth // Kazandu Valley pair: edited on the battlefield by
+/// Baffling Defenses, bounced by Unsummon, then played as the land face (the
+/// production `PlayLand` route auto-elects the land back face of a
+/// creature//land MDFC).
+///
+/// Shatterskull Smashing // Shatterskull, the Hammer Pass is deliberately not
+/// used: its front face is a sorcery, and Baffling Defenses and Teyo both target
+/// creatures, so no production path can record a perpetual set on it before the
+/// land face is played. Kazandu Mammoth reaches the same
+/// `CopiedFaceUp::ModalBack` gate through a real path.
+///
+/// Discriminating: the gate is the P/T-axis clause (`base_power.is_some() ||
+/// base_toughness.is_some()`) of that `ModalBack` branch. Removing it lets the
+/// rehydrate replay install `SetBasePower(0)`; the layer-7b step then writes live
+/// 0 power, so `base_power`/`power` become `Some(0)` and this test fails.
+#[test]
+fn mdfc_land_face_restore_has_no_pt() {
+    let db = card_db_with_layouts(
+        &[baffling_defenses_face(), extra_fixture_face("Unsummon")],
+        &[("Kazandu Mammoth", "modal_dfc")],
+    );
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let mammoth = scenario.add_real_card(P0, "Kazandu Mammoth", Zone::Battlefield, &db);
+    let baffling = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, &db);
+    let unsummon = scenario.add_real_card(P1, "Unsummon", Zone::Hand, &db);
+    let mut p0_pool = mana(ManaType::White, 1);
+    p0_pool.extend(mana(ManaType::Colorless, 1));
+    scenario.with_mana_pool(P0, p0_pool);
+    scenario.with_mana_pool(P1, mana(ManaType::Blue, 1));
+
+    let mut runner = scenario.build();
+    runner.cast(baffling).target_object(mammoth).resolve();
+    flush_layers(&mut runner);
+    assert_eq!(set_base_power(runner.state(), mammoth), Some(0));
+
+    pass_to_p1(&mut runner);
+    runner.cast(unsummon).target_object(mammoth).resolve();
+    assert_eq!(runner.state().objects[&mammoth].zone, Zone::Hand);
+    assert_eq!(runner.state().objects[&mammoth].perpetual_mods.len(), 1);
+
+    let card_id = runner.state().objects[&mammoth].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: mammoth,
+            card_id,
+        })
+        .expect("the modal land face must be playable from hand");
+    flush_layers(&mut runner);
+    let land = &runner.state().objects[&mammoth];
+    assert_eq!(land.zone, Zone::Battlefield);
+    assert_eq!(land.name, "Kazandu Valley");
+    assert_eq!(
+        (land.base_power, land.base_toughness),
+        (None, None),
+        "reach guard: the land face is installed before the restore"
+    );
+    assert_eq!(land.perpetual_mods.len(), 1);
+
+    let restored = restore(&runner.state().clone(), &db);
+    let land = &restored.objects[&mammoth];
+    assert_eq!(land.zone, Zone::Battlefield);
+    assert_eq!(land.name, "Kazandu Valley");
+    assert_eq!(
+        (
+            land.base_power,
+            land.base_toughness,
+            land.power,
+            land.toughness
+        ),
+        (None, None, None, None),
+        "the land face must not receive the recorded base-power set"
+    );
+    assert_eq!(set_base_power(&restored, mammoth), Some(0));
+    let second = restore(&restored, &db);
+    assert_eq!(
+        (
+            second.objects[&mammoth].base_power,
+            second.objects[&mammoth].power
+        ),
+        (None, None)
+    );
+}
+
+/// Face-down gate: a manifest's CR 708.2a 2/2 is not overwritten by a recorded
+/// perpetual base-power set. Grizzly Bears really takes Baffling Defenses, is
+/// really bounced by Unsummon, and is then really manifested face down by Scroll
+/// of Fate's `{T}` ability. The live 2/2 must survive the next layer pass even
+/// though `SetBasePower(0)` is still recorded on the card.
+///
+/// Discriminating: the face-down exclusion is duplicated — `obj.face_down` in
+/// `apply_perpetual_base_pt_overrides` and the first term of
+/// `perpetual_replay_target_is_own_face`. Removing either one alone changes
+/// nothing (the other still skips); removing BOTH makes the layer-7b step write
+/// live power 0 over the face-down 2/2, and the `(2, 2)` assertion fails.
+#[test]
+fn face_down_2_2_survives_recorded_set() {
+    let db = card_db(&[
+        baffling_defenses_face(),
+        extra_fixture_face("Unsummon"),
+        extra_fixture_face("Scroll of Fate"),
+    ]);
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, &db);
+    let scroll = scenario.add_real_card(P0, "Scroll of Fate", Zone::Battlefield, &db);
+    let baffling = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, &db);
+    let unsummon = scenario.add_real_card(P1, "Unsummon", Zone::Hand, &db);
+    let mut p0_pool = mana(ManaType::White, 1);
+    p0_pool.extend(mana(ManaType::Colorless, 1));
+    scenario.with_mana_pool(P0, p0_pool);
+    scenario.with_mana_pool(P1, mana(ManaType::Blue, 1));
+
+    let mut runner = scenario.build();
+    runner.cast(baffling).target_object(bears).resolve();
+    flush_layers(&mut runner);
+    assert_eq!(set_base_power(runner.state(), bears), Some(0));
+
+    pass_to_p1(&mut runner);
+    runner.cast(unsummon).target_object(bears).resolve();
+    assert_eq!(runner.state().objects[&bears].zone, Zone::Hand);
+    assert_eq!(runner.state().objects[&bears].perpetual_mods.len(), 1);
+
+    manifest_with_scroll_of_fate(&mut runner, scroll, bears);
+    flush_layers(&mut runner);
+
+    let manifested = &runner.state().objects[&bears];
+    assert_eq!(manifested.zone, Zone::Battlefield);
+    assert!(
+        manifested.face_down,
+        "reach guard: Scroll of Fate manifested the card face down"
+    );
+    assert_eq!(
+        manifested.perpetual_mods.len(),
+        1,
+        "the recorded set stays on the card under the face-down profile"
+    );
+    assert_eq!(set_base_power(runner.state(), bears), Some(0));
+    assert_eq!(
+        (manifested.power, manifested.toughness),
+        (Some(2), Some(2)),
+        "CR 708.2a: the face-down profile wins over the recorded 7b set"
+    );
+}
+
+/// Layer-1 copy gate: a copy effect's characteristics win over a perpetual
+/// base-power set recorded on the copy object. Clone really enters as a copy of
+/// Grizzly Bears, and Baffling Defenses is then really cast on the Clone. The
+/// layer pass must keep the copied 2/2 live even though `SetBasePower(0)` is
+/// recorded on the Clone.
+///
+/// Modelling choice, not a CR rule: `apply_perpetual_base_pt_overrides` skips
+/// the layer-7b override whenever `layer1_copy_effect.is_some()`, so the copy's
+/// layer-1 characteristics stand. A strict CR 613.4b reading would let the later
+/// set win over the copy; the source documents face authority as the copied
+/// characteristics, and this test pins the implemented choice. The copied
+/// Grizzly Bears is the object whose body is copied, not the edited object; the
+/// Clone received the set itself, so this is the gate's case.
+///
+/// Discriminating: removing the `obj.layer1_copy_effect.is_some()` clause makes
+/// the 7b step write live power 0 (the recorded set) over the copied 2/2, and
+/// the `power == Some(2)` assertion fails.
+#[test]
+fn layer1_copy_keeps_copied_pt() {
+    let db = card_db(&[baffling_defenses_face(), extra_fixture_face("Clone")]);
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, &db);
+    let clone = scenario.add_real_card(P0, "Clone", Zone::Hand, &db);
+    let baffling = scenario.add_real_card(P1, "Baffling Defenses", Zone::Hand, &db);
+    let mut p0_pool = mana(ManaType::Colorless, 3);
+    p0_pool.extend(mana(ManaType::Blue, 1));
+    scenario.with_mana_pool(P0, p0_pool);
+    let mut p1_pool = mana(ManaType::White, 1);
+    p1_pool.extend(mana(ManaType::Colorless, 1));
+    scenario.with_mana_pool(P1, p1_pool);
+
+    let mut runner = scenario.build();
+    runner
+        .cast(clone)
+        .replacement_choice(0)
+        .copy_target(bears)
+        .resolve();
+    flush_layers(&mut runner);
+    assert_eq!(runner.state().objects[&clone].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&clone].name, "Grizzly Bears");
+    assert!(
+        runner.state().objects[&clone].layer1_copy_effect.is_some(),
+        "reach guard: the layer-1 copy effect is active"
+    );
+
+    pass_to_p1(&mut runner);
+    runner.cast(baffling).target_object(clone).resolve();
+    flush_layers(&mut runner);
+
+    let copied = &runner.state().objects[&clone];
+    assert!(
+        copied.layer1_copy_effect.is_some(),
+        "reach guard: the copy effect still applies after the edit"
+    );
+    assert_eq!(
+        set_base_power(runner.state(), clone),
+        Some(0),
+        "the Clone received its own recorded SetBasePower(0)"
+    );
+    assert_eq!(copied.base_power, Some(0));
+    assert_eq!(
+        (copied.power, copied.toughness),
+        (Some(2), Some(2)),
+        "the gate keeps the copied Grizzly Bears body live"
+    );
 }
