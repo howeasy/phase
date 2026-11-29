@@ -304,7 +304,8 @@ describe("visual-pack owned hand surfaces", () => {
  * Synthetic fixture only: the hand card's activation costs mana, not {T} —
  * a tap cost cannot be paid from hand (the permanent is not on the battlefield)
  * — and names Hand as its activation zone (CR 113.6), so the engine would
- * publish it for this card.
+ * publish it for this card. The seeded player holds the two colorless mana its
+ * {2} cost requires, so the activation is payable.
  */
 describe("mobile hand drawer activation confirm setting (441)", () => {
   function seedDrawerPinger(confirm: boolean) {
@@ -335,7 +336,20 @@ describe("mobile hand drawer activation confirm setting (441)", () => {
     useGameStore.setState({
       gameMode: "local",
       gameState: buildGameState({
-        players: buildPlayers([{ id: 0, hand: [card.id] }, 1]),
+        players: buildPlayers([
+          {
+            id: 0,
+            hand: [card.id],
+            // Payable: two colorless mana covers the {2} generic cost.
+            mana_pool: {
+              mana: [
+                { color: "Colorless", source_id: 1, pip_id: 1, snow: false, restrictions: [] },
+                { color: "Colorless", source_id: 2, pip_id: 2, snow: false, restrictions: [] },
+              ],
+            },
+          },
+          1,
+        ]),
         objects: buildObjectMap(card),
         seat_order: [0, 1],
         waiting_for: waitingFor,

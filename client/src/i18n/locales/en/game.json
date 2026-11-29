@@ -1297,7 +1297,6 @@
       "rematch": "Rematch"
     },
     "abilityChoice": {
-      "grantedAbility": "Activate ability",
       "subtitleSneak": "Choose which attacker to return (Sneak cost)",
       "subtitlePreparedCopy": "Cast the prepared spell?",
       "subtitleActivate": "Activate this ability?",

@@ -6,10 +6,12 @@ import { ChoiceModal } from "../ChoiceModal.tsx";
 
 /**
  * The confirm step is the `ChoiceModal` with `pointerGuardMs > 0` and exactly
- * one action. A fast double-click/double-tap dispatches a pointerdown on the
- * option immediately after the click that opened the chooser, so that pointer
- * click must be swallowed for the guard window. Keyboard activation (Enter or
- * Space, without auto-repeat), close, Escape and the backdrop stay immediate.
+ * one action. A fast double-click/double-tap fires a pointer click on the
+ * option immediately after the click that opened the chooser, so that click
+ * must be swallowed for the guard window. A click is classified by itself:
+ * `MouseEvent.detail === 0` is keyboard/assistive activation and is never
+ * delayed; `detail >= 1` is a real pointer click and is dropped only inside the
+ * window. Close, Escape and the backdrop stay immediate.
  *
  * The fictional card name keeps these tests from being mistaken for a
  * card-specific behaviour.
@@ -60,7 +62,16 @@ describe("ChoiceModal pointer guard for the confirm step", () => {
     const { onChoose, option } = renderModal({ pointerGuardMs: GUARD_MS });
 
     fireEvent.pointerDown(option);
-    fireEvent.click(option);
+    fireEvent.click(option, { detail: 1 });
+
+    expect(onChoose).not.toHaveBeenCalled();
+  });
+
+  it("rejects both clicks of a pointer double-click inside the window", () => {
+    const { onChoose, option } = renderModal({ pointerGuardMs: GUARD_MS });
+
+    fireEvent.click(option, { detail: 1 });
+    fireEvent.click(option, { detail: 1 });
 
     expect(onChoose).not.toHaveBeenCalled();
   });
@@ -70,16 +81,41 @@ describe("ChoiceModal pointer guard for the confirm step", () => {
 
     nowMs = GUARD_MS + 1;
     fireEvent.pointerDown(option);
+    fireEvent.click(option, { detail: 1 });
+
+    expect(onChoose).toHaveBeenCalledTimes(1);
+    expect(onChoose).toHaveBeenCalledWith("0");
+  });
+
+  it("accepts a keyboard click (detail 0) immediately inside the window", () => {
+    const { onChoose, option } = renderModal({ pointerGuardMs: GUARD_MS });
+
+    fireEvent.keyDown(option, { key: "Enter" });
     fireEvent.click(option);
 
     expect(onChoose).toHaveBeenCalledTimes(1);
     expect(onChoose).toHaveBeenCalledWith("0");
   });
 
-  it("accepts an activation with no pointerdown immediately (keyboard/programmatic)", () => {
+  it("does not let a held unrelated key block a fresh Enter", () => {
     const { onChoose, option } = renderModal({ pointerGuardMs: GUARD_MS });
 
+    // Holding `a` auto-repeats, but it is not an activation key.
+    fireEvent.keyDown(option, { key: "a", repeat: true });
     fireEvent.keyDown(option, { key: "Enter" });
+    fireEvent.click(option);
+
+    expect(onChoose).toHaveBeenCalledTimes(1);
+    expect(onChoose).toHaveBeenCalledWith("0");
+  });
+
+  it("ignores a pointer press that produced no click", () => {
+    const { onChoose, option } = renderModal({ pointerGuardMs: GUARD_MS });
+
+    // The gesture was cancelled, so there is no click to classify; the later
+    // keyboard activation must not inherit it.
+    fireEvent.pointerDown(option);
+    fireEvent.pointerCancel(option);
     fireEvent.click(option);
 
     expect(onChoose).toHaveBeenCalledTimes(1);
@@ -122,25 +158,23 @@ describe("ChoiceModal pointer guard for the confirm step", () => {
     const { onChoose, option } = renderModal();
 
     fireEvent.pointerDown(option);
-    fireEvent.click(option);
+    fireEvent.click(option, { detail: 1 });
 
     expect(onChoose).toHaveBeenCalledTimes(1);
     expect(onChoose).toHaveBeenCalledWith("0");
   });
 
-  it("rejects the second tap of a touch double-tap even after pointerup/leave", () => {
+  it("rejects a touch tap inside the window even after pointerup/leave", () => {
     const { onChoose, option } = renderModal({ pointerGuardMs: GUARD_MS });
 
     // A touch browser fires pointerup and pointerleave BEFORE the click that
-    // follows the same tap; clearing the pointer origin on either would let the
-    // tap accept the chooser it just opened.
+    // follows the same tap. The click is classified by its own detail, not by
+    // the gesture's completion.
     fireEvent.pointerDown(option, { button: 0, pointerType: "touch", pointerId: 1 });
     fireEvent.pointerUp(option, { button: 0, pointerType: "touch", pointerId: 1 });
     fireEvent.pointerLeave(option, { button: 0, pointerType: "touch", pointerId: 1 });
-    // A cancelled gesture must not clear the record either: the click that
-    // follows still belongs to the press that opened the chooser.
     fireEvent.pointerCancel(option, { button: 0, pointerType: "touch", pointerId: 1 });
-    fireEvent.click(option);
+    fireEvent.click(option, { detail: 1 });
 
     expect(onChoose).not.toHaveBeenCalled();
   });
@@ -152,19 +186,7 @@ describe("ChoiceModal pointer guard for the confirm step", () => {
     fireEvent.pointerDown(option, { button: 0, pointerType: "touch", pointerId: 1 });
     fireEvent.pointerUp(option, { button: 0, pointerType: "touch", pointerId: 1 });
     fireEvent.pointerLeave(option, { button: 0, pointerType: "touch", pointerId: 1 });
-    fireEvent.click(option);
-
-    expect(onChoose).toHaveBeenCalledTimes(1);
-    expect(onChoose).toHaveBeenCalledWith("0");
-  });
-
-  it("does not treat a secondary-button press as the click's origin", () => {
-    const { onChoose, option } = renderModal({ pointerGuardMs: GUARD_MS });
-
-    // A context-menu press on the option must not swallow a later
-    // programmatic/keyboard click inside the window.
-    fireEvent.pointerDown(option, { button: 2 });
-    fireEvent.click(option);
+    fireEvent.click(option, { detail: 1 });
 
     expect(onChoose).toHaveBeenCalledTimes(1);
     expect(onChoose).toHaveBeenCalledWith("0");
@@ -183,7 +205,7 @@ describe("ChoiceModal pointer guard for the confirm step", () => {
     // Releasing the held key is what ends suppression.
     fireEvent.keyUp(option, { key: "Enter", code: "Enter" });
     nowMs = GUARD_MS + 1;
-    fireEvent.click(option);
+    fireEvent.click(option, { detail: 1 });
     expect(onChoose).toHaveBeenCalledTimes(1);
     expect(onChoose).toHaveBeenCalledWith("0");
   });

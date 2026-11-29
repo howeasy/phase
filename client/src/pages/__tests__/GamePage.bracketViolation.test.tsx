@@ -897,16 +897,18 @@ describe("GamePage — CR 118.3 unaffordable-ability rows in the ability picker"
     expect(optionButton("0")).not.toHaveAttribute("data-option-disabled");
   });
 
-  it("names a runtime-granted ActivateAbility instead of showing its index", () => {
-    // Plot from the top of the library (CR 702.170f) is a runtime-granted
-    // ability: the action's index is past `obj.abilities`, so `abilityLabel`
-    // has no definition to read and falls back to "0".
+  it("does not invent a label for an undescribed ActivateAbility forced into the picker", () => {
+    // Plot from the top of the library (CR 702.170f) is runtime-granted: its
+    // index is past `obj.abilities`. The production path never opens this picker
+    // for it as a lone action (`requiresConfirmation` keeps it auto-dispatching);
+    // this direct seed pins the raw fallback now that the special label branch
+    // and its locale key are gone. No kind or cost is inferred here.
     seedPicker({}, [
       { type: "ActivateAbility", data: { source_id: ENGINE_ID, ability_index: 5 } },
     ]);
 
-    expect(optionLabels()[0]).toBe("Activate ability");
-    expect(optionLabels()[0]).not.toBe("0");
+    expect(optionLabels()[0]).toBe("0");
+    expect(optionLabels()[0]).not.toBe("Activate ability");
   });
 
   // Row 17 (b) — the empty-read-out control. With no withheld abilities the

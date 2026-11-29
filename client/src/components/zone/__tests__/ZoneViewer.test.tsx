@@ -75,6 +75,44 @@ function makeCastAction(objectId: number): GameAction {
   };
 }
 
+/**
+ * Sol Ring's real printed mana ability (CR 605.1a): "{T}: Add {C}{C}."
+ * `is_mana_ability` is the engine-derived flag. CR 702.170f plot-from-library
+ * is appended after the printed abilities, so on Sol Ring it is
+ * `ability_index: 1`.
+ */
+const SOL_RING_ABILITIES: GameObject["abilities"] = [
+  {
+    kind: "Activated",
+    is_mana_ability: true,
+    cost: { type: "Tap" },
+    description: "{T}: Add {C}{C}.",
+    effect: {
+      type: "Mana",
+      produced: { type: "Colorless", count: { type: "Fixed", value: 2 } },
+    },
+  },
+];
+
+/** A revealed top-of-library Sol Ring with its printed ability intact. */
+function makeSolRing(overrides: Partial<GameObject> = {}): GameObject {
+  return buildGameObjectWithCoreTypes(["Artifact"], {
+    id: 30,
+    card_id: 300,
+    zone: "Library",
+    name: "Sol Ring",
+    mana_cost: { type: "Cost", shards: [], generic: 1 },
+    keywords: [],
+    base_keywords: [],
+    color: [],
+    base_color: [],
+    abilities: SOL_RING_ABILITIES,
+    display_visible_to_viewer: true,
+    entered_battlefield_turn: null,
+    ...overrides,
+  });
+}
+
 function makeState(object: GameObject) {
   return buildGameState({
     active_player: 0,
@@ -390,20 +428,13 @@ describe("ZoneViewer", () => {
 
   it("dispatches the engine-surfaced plot activation for a revealed library top (Fblthp)", () => {
     // CR 702.170f: Fblthp, Lost on the Range lets its controller plot the top
-    // card. The engine surfaces it as an ActivateAbility on the top card whose
-    // runtime-granted index is past the serialized `abilities`.
-    const top = makeObject({
-      id: 30,
-      zone: "Library",
-      name: "Mystic Sanctuary",
-      display_visible_to_viewer: true,
-      keywords: [],
-      base_keywords: [],
-      abilities: [],
-    });
+    // card. The engine surfaces it as an ActivateAbility appended after the
+    // card's printed abilities — Sol Ring keeps "{T}: Add {C}{C}" at index 0, so
+    // plot is index 1.
+    const top = makeSolRing();
     const plot: GameAction = {
       type: "ActivateAbility",
-      data: { source_id: top.id, ability_index: 0 },
+      data: { source_id: top.id, ability_index: 1 },
     };
     const base = makeState(top);
     const gameState = {
@@ -422,7 +453,7 @@ describe("ZoneViewer", () => {
     });
 
     render(<ZoneViewer zone="library" playerId={0} onClose={vi.fn()} />);
-    fireEvent.click(screen.getByTitle("Activate from Library: Mystic Sanctuary"));
+    fireEvent.click(screen.getByTitle("Activate from Library: Sol Ring"));
 
     expect(dispatch).toHaveBeenCalledTimes(1);
     expect(dispatch).toHaveBeenCalledWith(plot);
@@ -430,8 +461,10 @@ describe("ZoneViewer", () => {
 
   /**
    * 441 — graveyard/exile viewer: the confirm setting routes a lone non-mana
-   * `ActivateAbility` (plot / Unearth / Encore) to the chooser instead of
-   * dispatching it.
+   * `ActivateAbility` with a published `abilities` entry (Unearth / Encore and
+   * printed abilities) to the chooser instead of dispatching it. The entry may
+   * carry no description. A runtime-granted action with no entry at its index
+   * (plot from the library top) keeps auto-dispatching.
    */
   describe("activation confirm setting (441)", () => {
     afterEach(() => {
@@ -439,22 +472,14 @@ describe("ZoneViewer", () => {
       useUiStore.setState({ pendingAbilityChoice: null });
     });
 
-    function seedLibraryPlot(confirm: boolean) {
-      // Synthetic fixture: "Test Library Spell" is fictional. Plot is a
-      // runtime-granted ability appended after the serialized list, so the
-      // action's index 0 is outside this object's (empty) printed abilities.
-      const top = makeObject({
-        id: 30,
-        zone: "Library",
-        name: "Test Library Spell",
-        display_visible_to_viewer: true,
-        keywords: [],
-        base_keywords: [],
-        abilities: [],
-      });
+    function seedLibraryPlot(confirm: boolean, abilityIndex = 1) {
+      // Real Sol Ring: its printed "{T}: Add {C}{C}" stays at index 0; plot is
+      // the runtime-granted ability appended at index 1, with no entry in
+      // `abilities`.
+      const top = makeSolRing();
       const plot: GameAction = {
         type: "ActivateAbility",
-        data: { source_id: top.id, ability_index: 0 },
+        data: { source_id: top.id, ability_index: abilityIndex },
       };
       const base = makeState(top);
       const gameState = {
@@ -474,24 +499,22 @@ describe("ZoneViewer", () => {
       return plot;
     }
 
-    it("on: a lone plot activation opens the chooser instead of dispatching", () => {
+    it("on: an entry-less runtime-granted plot activation dispatches directly", () => {
       const plot = seedLibraryPlot(true);
 
       render(<ZoneViewer zone="library" playerId={0} onClose={vi.fn()} />);
-      fireEvent.click(screen.getByTitle("Activate from Library: Test Library Spell"));
+      fireEvent.click(screen.getByTitle("Activate from Library: Sol Ring"));
 
-      expect(dispatch).not.toHaveBeenCalled();
-      expect(useUiStore.getState().pendingAbilityChoice).toEqual({
-        objectId: 30,
-        actions: [plot],
-      });
+      expect(dispatch).toHaveBeenCalledTimes(1);
+      expect(dispatch).toHaveBeenCalledWith(plot);
+      expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
     });
 
     it("off: the same plot activation dispatches", () => {
       const plot = seedLibraryPlot(false);
 
       render(<ZoneViewer zone="library" playerId={0} onClose={vi.fn()} />);
-      fireEvent.click(screen.getByTitle("Activate from Library: Test Library Spell"));
+      fireEvent.click(screen.getByTitle("Activate from Library: Sol Ring"));
 
       expect(dispatch).toHaveBeenCalledWith(plot);
       expect(useUiStore.getState().pendingAbilityChoice).toBeNull();

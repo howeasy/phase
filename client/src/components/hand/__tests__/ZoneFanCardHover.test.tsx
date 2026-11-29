@@ -64,7 +64,22 @@ function graveyardWingState(
   gyCard.abilities = options.abilities ?? [];
   const handCard = gameObjectFactory.withId(302).inHand().named("Hand Card").build();
   const gameState = gameStateFactory
-    .withPlayers({ id: 0, hand: [handCard.id], graveyard: [gyCard.id] }, 1)
+    .withPlayers(
+      {
+        id: 0,
+        hand: [handCard.id],
+        graveyard: [gyCard.id],
+        // Payable: two colorless mana covers the {2} generic cost the 441
+        // graveyard/wing activation fixture assigns.
+        mana_pool: {
+          mana: [
+            { color: "Colorless", source_id: 1, pip_id: 1, snow: false, restrictions: [] },
+            { color: "Colorless", source_id: 2, pip_id: 2, snow: false, restrictions: [] },
+          ],
+        },
+      },
+      1,
+    )
     .withObjects(gyCard, handCard)
     .build();
   useGameStore.setState({
@@ -213,7 +228,8 @@ describe("castable graveyard/exile wing hover", () => {
 /**
  * 441 — the hand surface of the activation confirm: the source ring while the
  * chooser is open, and the `confirmActivations` route for a lone non-mana
- * `ActivateAbility`. Fictional fixture name only.
+ * `ActivateAbility`. Fictional fixture name only; the seeded player holds the
+ * two colorless mana the {2} cost requires.
  */
 describe("hand pending ability choice (441)", () => {
   function seedHandPinger() {
@@ -222,6 +238,8 @@ describe("hand pending ability choice (441)", () => {
       .inHand()
       .named("Test Hand Pinger")
       .build();
+    // Synthetic card and ability: the printed entry at index 0 is the only
+    // ability, so `ability_index: 0` is its real index.
     card.abilities = [
       {
         kind: "Activated",
@@ -238,7 +256,20 @@ describe("hand pending ability choice (441)", () => {
       data: { source_id: card.id, ability_index: 0 },
     };
     const gameState = gameStateFactory
-      .withPlayers({ id: 0, hand: [card.id] }, 1)
+      .withPlayers(
+        {
+          id: 0,
+          hand: [card.id],
+          // Payable: two colorless mana covers the {2} generic cost.
+          mana_pool: {
+            mana: [
+              { color: "Colorless", source_id: 1, pip_id: 1, snow: false, restrictions: [] },
+              { color: "Colorless", source_id: 2, pip_id: 2, snow: false, restrictions: [] },
+            ],
+          },
+        },
+        1,
+      )
       .withObjects(card)
       .build();
     useGameStore.setState({
@@ -272,15 +303,23 @@ describe("hand pending ability choice (441)", () => {
   });
 
   it("rings the hand card face while the chooser is open and clears it after", () => {
-    const { card } = seedHandPinger();
-    act(() =>
-      useUiStore.setState({ pendingAbilityChoice: { objectId: card.id, actions: [] } }),
-    );
+    const { card, action } = seedHandPinger();
+    usePreferencesStore.setState({ confirmActivations: true });
 
     const { container } = render(<PlayerHand />);
+    // Open the chooser through the hand card's real gesture (double click ->
+    // playCard -> resolveSingleActionDispatch), never by writing
+    // pendingAbilityChoice directly.
+    fireEvent.dblClick(container.querySelector("[data-hand-card]") as HTMLElement);
+
+    expect(useUiStore.getState().pendingAbilityChoice).toEqual({
+      objectId: card.id,
+      actions: [action],
+    });
     expect(handFace(container).className).toContain("ring-cyan-300");
     expect(handFace(container).className).toContain("transition-shadow");
 
+    // The ring tracks the pending source; closing the chooser clears it.
     act(() => useUiStore.setState({ pendingAbilityChoice: null }));
     expect(handFace(container).className).not.toContain("ring-cyan-300");
   });

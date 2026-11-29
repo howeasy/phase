@@ -3636,6 +3636,10 @@ function AbilityChoiceModal() {
       // copies, keyword activations and the preference being off keep today's
       // instant click.
       pointerGuardMs={pointerGuardMsFor(confirmActivations, pending.actions)}
+      // The chooser is the prompt the player is already answering: land
+      // keyboard focus on its first offered row so Enter/Space confirms
+      // without a pointer.
+      autoFocusFirstOption
       footer={<CardTextReference text={localized?.oracle_text} />}
       subtitle={subtitle}
       previewCardName={obj.name}
@@ -3662,15 +3666,11 @@ function AbilityChoiceModal() {
           action.type === "ActivateAbility"
             ? obj.abilities[action.data.ability_index]
             : undefined;
-        // A runtime-granted ability (e.g. plot from the top of the library) has
-        // no serialized definition, so `abilityChoiceLabel` falls back to the
-        // bare index ("0"). Name what the row does instead of showing a number.
-        if (action.type === "ActivateAbility" && ability == null) {
-          return {
-            id: String(i),
-            label: t("gamePage.abilityChoice.grantedAbility"),
-          };
-        }
+        // An undescribed runtime-granted ability (e.g. plot from the top of the
+        // library) never reaches this picker as a lone action:
+        // `requiresConfirmation` keeps it auto-dispatching. If a sibling action
+        // opens the picker, the engine text `abilityChoiceLabel` produced is the
+        // only label available — no kind or cost is inferred here.
         const badge = loyaltyBadge(ability?.cost);
         if (badge) {
           return {

@@ -26,7 +26,7 @@ vi.mock("../../../hooks/useGameDispatch.ts", () => ({
   useGameDispatch: () => dispatchMock,
 }));
 
-function makeObject(id: number, name: string): GameObject {
+function makeObject(id: number, name: string, overrides: Partial<GameObject> = {}): GameObject {
   return buildGameObjectWithCoreTypes(["Artifact"], {
     id,
     card_id: id,
@@ -35,21 +35,24 @@ function makeObject(id: number, name: string): GameObject {
     mana_cost: { type: "Cost", shards: [], generic: 1 },
     timestamp: 1,
     entered_battlefield_turn: null,
+    ...overrides,
   });
 }
 
 function setStore({
   topCardId = 42,
   topCardName = "Sol Ring",
+  topOverrides,
   canPeek,
   actions,
 }: {
   topCardId?: number;
   topCardName?: string;
+  topOverrides?: Partial<GameObject>;
   canPeek: boolean;
   actions: GameAction[];
 }) {
-  const top = makeObject(topCardId, topCardName);
+  const top = makeObject(topCardId, topCardName, topOverrides);
   top.display_visible_to_viewer = canPeek;
   const gameState = buildGameState({
     active_player: 0,
@@ -101,12 +104,31 @@ function playLandAction(objectId: number): GameAction {
   };
 }
 
-// CR 702.170f: the plot special action Fblthp, Lost on the Range grants to the
-// top card — a runtime-granted ability, so it is absent from `abilities`.
-function plotAction(objectId: number): GameAction {
+/**
+ * Sol Ring's real printed mana ability (CR 605.1a): "{T}: Add {C}{C}."
+ * `is_mana_ability` is the engine-derived flag. CR 702.170f plot-from-library
+ * is appended after the printed abilities, so on Sol Ring it is
+ * `ability_index: 1`.
+ */
+const SOL_RING_ABILITIES: GameObject["abilities"] = [
+  {
+    kind: "Activated",
+    is_mana_ability: true,
+    cost: { type: "Tap" },
+    description: "{T}: Add {C}{C}.",
+    effect: {
+      type: "Mana",
+      produced: { type: "Colorless", count: { type: "Fixed", value: 2 } },
+    },
+  },
+];
+
+// One activated ability on `objectId`. The CR 702.170f plot special action has
+// no entry in `abilities`, so plot fixtures append it past the printed list.
+function activateAction(objectId: number, abilityIndex: number): GameAction {
   return {
     type: "ActivateAbility",
-    data: { source_id: objectId, ability_index: 0 },
+    data: { source_id: objectId, ability_index: abilityIndex },
   };
 }
 
@@ -255,13 +277,19 @@ describe("LibraryPile play/cast surfacing (#297)", () => {
   });
 
   it("dispatches an engine-surfaced plot activation on the top card (Fblthp)", () => {
-    setStore({ canPeek: true, actions: [plotAction(42)] });
+    // Sol Ring's printed ability keeps index 0; plot is appended at index 1.
+    const action = activateAction(42, 1);
+    setStore({
+      canPeek: true,
+      topOverrides: { abilities: SOL_RING_ABILITIES },
+      actions: [action],
+    });
     render(<LibraryPile playerId={0} />);
     const button = screen.getByRole("button", { name: /activate sol ring from top of library/i });
     expect(button).toHaveAttribute("data-library-top-cast", "true");
     fireEvent.click(button);
     expect(dispatchMock).toHaveBeenCalledTimes(1);
-    expect(dispatchMock).toHaveBeenCalledWith(plotAction(42));
+    expect(dispatchMock).toHaveBeenCalledWith(action);
   });
 
   it("routes multi-action top cards to the ability-choice modal", () => {
@@ -509,12 +537,13 @@ describe("LibraryPile flight veil", () => {
 
 /**
  * 441 — library top: the confirm setting routes a lone non-mana
- * `ActivateAbility` (the CR 702.170f plot special action) to the chooser instead
- * of dispatching it. Play/cast actions are untouched.
+ * `ActivateAbility` with a published `abilities` entry to the chooser instead
+ * of dispatching it. The entry may carry no description. Play/cast actions are
+ * untouched.
  *
- * Synthetic top cards: "Test Library Spell" is fictional, so the runtime-granted
- * plot action below (index 0, past its empty serialized `abilities`) is not
- * attributed to a printed card.
+ * A runtime-granted action with no entry at its index (the CR 702.170f plot
+ * special action, appended after Sol Ring's printed ability) keeps
+ * auto-dispatching: the client has no entry, kind, or cost to confirm.
  */
 describe("LibraryPile activation confirm setting (441)", () => {
   beforeEach(() => {
@@ -529,36 +558,55 @@ describe("LibraryPile activation confirm setting (441)", () => {
     useUiStore.setState({ pendingAbilityChoice: null });
   });
 
-  it("on: a lone plot activation opens the chooser instead of dispatching", () => {
-    const action = plotAction(42);
+  it("on: an entry-less runtime-granted plot activation dispatches directly", () => {
+    // Plot is appended at index 1, past Sol Ring's printed ability, so there is
+    // no entry for the preference to gate. It must dispatch directly.
+    const action = activateAction(42, 1);
     usePreferencesStore.setState({ confirmActivations: true });
-    setStore({ topCardName: "Test Library Spell", canPeek: true, actions: [action] });
-
-    render(<LibraryPile playerId={0} />);
-    fireEvent.click(screen.getByRole("button", { name: /activate test library spell from top of library/i }));
-
-    expect(dispatchMock).not.toHaveBeenCalled();
-    expect(useUiStore.getState().pendingAbilityChoice).toEqual({
-      objectId: 42,
+    setStore({
+      canPeek: true,
+      topOverrides: { abilities: SOL_RING_ABILITIES },
       actions: [action],
     });
+
+    render(<LibraryPile playerId={0} />);
+    fireEvent.click(screen.getByRole("button", { name: /activate sol ring from top of library/i }));
+
+    expect(dispatchMock).toHaveBeenCalledTimes(1);
+    expect(dispatchMock).toHaveBeenCalledWith(action);
+    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
   });
 
   it("off: the same plot activation dispatches", () => {
-    const action = plotAction(42);
-    setStore({ topCardName: "Test Library Spell", canPeek: true, actions: [action] });
+    const action = activateAction(42, 1);
+    setStore({
+      canPeek: true,
+      topOverrides: { abilities: SOL_RING_ABILITIES },
+      actions: [action],
+    });
 
     render(<LibraryPile playerId={0} />);
-    fireEvent.click(screen.getByRole("button", { name: /activate test library spell from top of library/i }));
+    fireEvent.click(screen.getByRole("button", { name: /activate sol ring from top of library/i }));
 
     expect(dispatchMock).toHaveBeenCalledWith(action);
     expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
   });
 
-  it("rings exactly one top card, with no amber ring, when the chooser opens from the real click", () => {
-    const action = plotAction(42);
+  it("rings exactly one top card, with no amber ring, when a published activation opens the chooser", () => {
+    // The ring is the chooser's pending-source affordance. A published entry is
+    // gated even without a description, unlike the entry-less plot rows above.
+    const action = activateAction(42, 0);
     usePreferencesStore.setState({ confirmActivations: true });
-    setStore({ topCardName: "Test Library Spell", canPeek: true, actions: [action] });
+    setStore({
+      topCardName: "Test Library Spell",
+      topOverrides: {
+        abilities: [
+          { effect: { type: "Tap" }, consumes_source: false },
+        ],
+      },
+      canPeek: true,
+      actions: [action],
+    });
 
     const { container } = render(<LibraryPile playerId={0} />);
     const button = screen.getByRole("button", {

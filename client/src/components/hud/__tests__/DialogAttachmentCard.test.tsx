@@ -99,6 +99,9 @@ function seed(options: {
   counters?: GameObject["counters"];
   derived?: GameState["derived"];
 }) {
+  // The default fixture is a published ability entry with no description. The
+  // confirm setting gates any entry the engine published (runtime-granted
+  // abilities with no entry keep auto-dispatching).
   const base = makeCurse(options.abilities ?? [{ effect: { type: "Tap" } }], options.name);
   const curse = options.counters ? { ...base, counters: options.counters } : base;
   const waitingFor = options.waitingFor ?? buildPriorityWaitingFor();

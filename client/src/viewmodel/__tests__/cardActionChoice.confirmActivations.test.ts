@@ -12,9 +12,12 @@ import { CONFIRM_ACTIVATION_GUARD_MS } from "../../constants/game.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 
 /**
- * `confirmActivations` preference: a lone non-mana ActivateAbility that today
- * auto-dispatches must instead surface the existing ability chooser (so a
- * second tap commits, Esc pays nothing). Mana abilities (CR 605.1a) and land
+ * `confirmActivations` preference: a lone non-mana ActivateAbility with a
+ * published `object.abilities` entry must surface the existing ability chooser
+ * (so a second tap commits, Esc pays nothing). The entry's existence is the
+ * gate — it may carry no description. Runtime-granted abilities with no entry
+ * at that index (plot from the library top) keep auto-dispatching: the client
+ * has no entry, kind, or cost to present. Mana abilities (CR 605.1a) and land
  * taps stay one tap; keyword actions are not ActivateAbility and are untouched.
  *
  * Fictional names only — never attach a made-up ability to a real card.
@@ -42,7 +45,12 @@ function makeTestPinger(overrides: Partial<GameObject> = {}): GameObject {
     card_types: { supertypes: [], core_types: ["Creature"], subtypes: [] },
     mana_cost: { type: "Cost", shards: [], generic: 1 },
     keywords: [],
-    abilities: [{ effect: { type: "Damage" }, consumes_source: false }],
+    // The engine published this ability entry (index 0), so the preference
+    // gate applies. A runtime-granted ability has no entry here at all (see the
+    // no-entry case below); the description string is not the discriminator.
+    abilities: [
+      { effect: { type: "Damage" }, consumes_source: false, description: "{T}: Deal 1 damage." },
+    ],
     trigger_definitions: [],
     replacement_definitions: [],
     static_definitions: [],
@@ -138,11 +146,32 @@ describe("confirmActivations preference", () => {
     expect(resolveSingleActionDispatch([pingAbility], object)).toBe(pingAbility);
   });
 
-  it("on: a lone non-mana ActivateAbility requires the chooser", () => {
+  it("on: a published non-mana ActivateAbility requires the chooser", () => {
     usePreferencesStore.setState({ confirmActivations: true });
     const object = makeTestPinger();
     expect(requiresConfirmation(pingAbility, object)).toBe(true);
     expect(resolveSingleActionDispatch([pingAbility], object)).toBeNull();
+  });
+
+  it("on: a published entry without a description still requires the chooser", () => {
+    usePreferencesStore.setState({ confirmActivations: true });
+    // The engine published an entry (index 0) but serialized no description.
+    // The entry's existence is the gate; the display string is not.
+    const object = makeTestPinger({
+      abilities: [{ effect: { type: "Damage" }, consumes_source: false }],
+    });
+    expect(requiresConfirmation(pingAbility, object)).toBe(true);
+    expect(resolveSingleActionDispatch([pingAbility], object)).toBeNull();
+  });
+
+  it("on: an index with no published entry (runtime-granted plot) auto-dispatches", () => {
+    usePreferencesStore.setState({ confirmActivations: true });
+    // Index 0 is past this object's empty serialized list: the engine's plot
+    // special action (CR 702.170f). With no entry there is no ability for the
+    // client to gate, so the preference does not apply.
+    const object = makeTestPinger({ abilities: [] });
+    expect(requiresConfirmation(pingAbility, object)).toBe(false);
+    expect(resolveSingleActionDispatch([pingAbility], object)).toBe(pingAbility);
   });
 
   it("on: a mana ability still auto-dispatches", () => {

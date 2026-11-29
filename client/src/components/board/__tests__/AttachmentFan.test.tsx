@@ -656,6 +656,10 @@ describe("AttachmentFan activation confirm setting (441)", () => {
   // Synthetic aura: exactly one activated ability, so the single published
   // action is the card's whole ability list — no real card is trimmed to fit.
   const AURA_NAME = "Test Aura";
+  // The engine published this ability entry (index 0). The preference gates on
+  // the entry's existence, not on it carrying a description, so no display
+  // string is needed here; a runtime-granted ability past the list has no entry
+  // at all and keeps auto-dispatching (F2).
   const AURA_ABILITIES = [{ effect: { type: "Tap" } }];
 
   it("on: a lone non-mana ability opens the chooser instead of dispatching", () => {

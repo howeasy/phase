@@ -1297,7 +1297,6 @@
       "rematch": "再戦"
     },
     "abilityChoice": {
-      "grantedAbility": "Activate ability",
       "subtitleSneak": "戻す攻撃クリーチャーを選択（Sneakコスト）",
       "subtitlePreparedCopy": "準備した呪文を唱えますか？",
       "subtitleActivate": "この能力を起動しますか？",

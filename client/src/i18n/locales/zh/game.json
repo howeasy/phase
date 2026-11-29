@@ -1503,7 +1503,6 @@
   },
   "gamePage": {
     "abilityChoice": {
-      "grantedAbility": "Activate ability",
       "subtitleActivate": "起动此异能？",
       "subtitleChoose": "选择要起动的异能",
       "subtitlePlay": "选择如何打出此牌",

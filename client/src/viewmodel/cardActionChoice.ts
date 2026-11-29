@@ -59,13 +59,23 @@ export function isManaObjectAction(action: GameAction, object: GameObject | unde
  * `consumes_source === false` and, with `confirmActivations` off, continue to
  * auto-dispatch on a single tap.
  *
- * The `confirmActivations` gameplay preference additionally gates every lone
+ * The `confirmActivations` gameplay preference additionally gates a lone
  * non-mana `ActivateAbility` (loyalty abilities included) behind the same
  * chooser: the player opts in to a second tap. CR 605.1a mana abilities are
  * exempt — a land tap or mana dork stays one tap — and keyword activations
  * (Equip / Crew / Station / Saddle) are not `ActivateAbility`, so they keep
  * their existing gesture. Read at decision time via `getState()`, since every
  * caller dispatches from a click handler rather than rendering this verdict.
+ *
+ * The preference clause is keyed on the engine having published an ability
+ * entry at `ability_index` (`ability != null`), not on that entry carrying a
+ * `description` string — some published abilities serialize without one, and
+ * the entry's existence is the contract. An `ActivateAbility` whose
+ * `ability_index` is past `object.abilities` is runtime-granted (e.g. the plot
+ * special action on the top of the library, CR 702.170f): the engine publishes
+ * no entry, kind, or description for it, so the client cannot justify a
+ * confirm row and keeps the pre-feature auto-dispatch. Kind and cost are never
+ * inferred client-side.
  */
 export function requiresConfirmation(
   action: GameAction,
@@ -73,9 +83,11 @@ export function requiresConfirmation(
 ): boolean {
   if (action.type === "CastPreparedCopy") return true;
   if (action.type !== "ActivateAbility") return false;
-  if (object?.abilities?.[action.data.ability_index]?.consumes_source === true) return true;
+  const ability = object?.abilities?.[action.data.ability_index];
+  if (ability?.consumes_source === true) return true;
   return (
-    usePreferencesStore.getState().confirmActivations
+    ability != null
+    && usePreferencesStore.getState().confirmActivations
     && !isManaObjectAction(action, object)
   );
 }
