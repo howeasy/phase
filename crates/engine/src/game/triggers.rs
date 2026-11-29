@@ -7200,6 +7200,102 @@ pub(crate) fn sync_logical_zone_change_simultaneity_stamps(
     }
 }
 
+/// CR 608.2c + CR 603.10a + CR 603.2c: the last slot of a target list stamps
+/// the whole instruction's departures after earlier slots may already have
+/// been collected and claimed. Consumed claims and queued trigger witnesses
+/// compare the complete event, so `mark_simultaneous_departures`'s assignment
+/// of `co_departed` would make one collected departure look like a fresh
+/// occurrence and fire its trigger twice. Carry the final stamp onto every
+/// claim and deferred/witness copy of the same battlefield departure.
+pub(crate) fn restamp_collected_occurrence_copies(state: &mut GameState, events: &[GameEvent]) {
+    let departures: Vec<&GameEvent> = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                GameEvent::ZoneChanged {
+                    from: Some(Zone::Battlefield),
+                    ..
+                }
+            )
+        })
+        .collect();
+    if departures.is_empty() {
+        return;
+    }
+    for claim in &mut state.consumed_before_priority_trigger_events {
+        if let Some(stamped) = departures
+            .iter()
+            .copied()
+            .find(|stamped| same_zone_change_occurrence(*stamped, &claim.event))
+        {
+            claim.event = stamped.clone();
+        }
+    }
+    for context in &mut state.deferred_triggers {
+        for event in context
+            .trigger_events
+            .iter_mut()
+            .chain(context.pending.trigger_event.iter_mut())
+            .chain(context.causes.iter_mut())
+        {
+            restamp_occurrence_copy(event, &departures);
+        }
+    }
+}
+
+/// Whether two events are copies of one battlefield departure occurrence:
+/// same object and incarnation (through the record's source context), same
+/// zone pair.
+fn same_zone_change_occurrence(left: &GameEvent, right: &GameEvent) -> bool {
+    match (left, right) {
+        (
+            GameEvent::ZoneChanged {
+                object_id: left_id,
+                from: left_from,
+                to: left_to,
+                record: left_record,
+                ..
+            },
+            GameEvent::ZoneChanged {
+                object_id: right_id,
+                from: right_from,
+                to: right_to,
+                record: right_record,
+                ..
+            },
+        ) => {
+            left_id == right_id
+                && left_from == right_from
+                && left_to == right_to
+                && left_record
+                    .trigger_source_context()
+                    .map(|context| context.identity.reference)
+                    == right_record
+                        .trigger_source_context()
+                        .map(|context| context.identity.reference)
+        }
+        _ => false,
+    }
+}
+
+fn restamp_occurrence_copy(event: &mut GameEvent, departures: &[&GameEvent]) {
+    if let GameEvent::AbilityTriggered { causes, .. } = event {
+        for cause in causes {
+            restamp_occurrence_copy(cause, departures);
+        }
+        return;
+    }
+    let restamped = departures
+        .iter()
+        .copied()
+        .find(|stamped| same_zone_change_occurrence(*stamped, &*event))
+        .cloned();
+    if let Some(restamped) = restamped {
+        *event = restamped;
+    }
+}
+
 /// The record of the group's retained occurrence that `event` is a copy of: the same object
 /// moved between the same zones under the same source-context reference. `None` for any other
 /// event.
@@ -7378,44 +7474,34 @@ pub(crate) fn mark_logical_zone_events_consumed_before_priority_for(
         })
         .collect();
     // CR 603.2c + CR 603.7b: an owner that closes the occurrence for both
-    // collectors delivers its recorded deaths directly to incarnation-pinned
-    // watchers. Keep the complete claim for all other watchers.
+    // collectors must offer the recorded departures to every delayed watcher
+    // that can observe them. An incarnation pin only selects which departure a
+    // pinned watcher follows; filtering the handoff on it left unpinned
+    // duration watchers ("whenever a creature dies this turn", Death Frenzy)
+    // uncollected while the AllCollectors claim suppressed their later pass.
     if scope == ConsumedTriggerEventScope::AllCollectors {
-        let mut deaths = Vec::new();
-        let mut pins = HashSet::new();
-        for claim in &occurrences {
-            if matches!(
-                claim.event,
-                GameEvent::ZoneChanged {
-                    to: Zone::Graveyard,
-                    ..
-                }
-            ) {
-                if let Some(pin) = recorded_battlefield_departure_pin(&claim.event) {
-                    pins.insert(pin);
-                    deaths.push(claim.event.clone());
-                }
-            }
-        }
-        if !deaths.is_empty() {
-            // CR 603.10a: the owner observed the death before delivering the
-            // move, when a departing permanent's suppressor could still apply.
+        // Every watcher's own condition decides what the occurrence is. A
+        // merged permanent's components are put into the destination as new
+        // objects (`from: None`), so a "dies"/"leaves the battlefield" watcher
+        // sees only the survivor, while an origin-agnostic watcher ("a card is
+        // put into a graveyard from anywhere") still sees each component.
+        let zone_changes: Vec<GameEvent> = occurrences
+            .iter()
+            .map(|claim| claim.event.clone())
+            .collect();
+        if !zone_changes.is_empty() {
+            // CR 603.10: the owner observed the occurrence before delivering
+            // the move, when a departing permanent's suppressor could apply.
             let (_, suppressors) = group
                 .immediately_before_latches()
                 .expect("completed departure owner must have an immediately-before latch");
             let matched = collect_matching_delayed_triggers_with(
                 state,
-                &deaths,
+                &zone_changes,
                 DelayedTriggerEventScope::Any,
                 AsEntersRollScan::Held,
                 Some(suppressors),
-                Some(&|delayed| {
-                    delayed
-                        .ability
-                        .context
-                        .delayed_watch_incarnation
-                        .is_some_and(|pin| pins.contains(&pin))
-                }),
+                None,
                 None,
             );
             resolve_and_apply_trigger_collection(
@@ -21101,6 +21187,21 @@ fn collect_matching_delayed_triggers_with(
         if let Some((event_index, trigger_event, matched_alternative)) = matched {
             if !scope.accepts(&trigger_event) {
                 continue;
+            }
+            // CR 603.2g: an event-time suppressor that was on the battlefield
+            // before the occurrence also suppresses a delayed watcher. Only a
+            // completed logical owner supplies the pre-delivery latch; live
+            // callers keep their previous (unlatched) behavior.
+            if let Some(immediately_before) = immediately_before_suppressors {
+                let latched = latched_suppress_trigger_statics(immediately_before, &trigger_event);
+                if event_is_suppressed_by_static_triggers_cached(
+                    state,
+                    &trigger_event,
+                    delayed.ability.trigger_source.as_ref(),
+                    &latched,
+                ) {
+                    continue;
+                }
             }
             // CR 603.4 (first half): "When the trigger event occurs, the ability
             // checks whether the stated condition is true. The ability triggers

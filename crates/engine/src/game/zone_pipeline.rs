@@ -6865,11 +6865,12 @@ fn settle_batch_owner(
     events.append(&mut deferred_events);
     // CR 603.2c + CR 603.10a: a one-member destruction of a merged permanent is
     // the scalar path that the staged admission now owns when it can pause. Its
-    // settlement claims the departure for every collector exactly as the legacy
-    // single merged departure did: the event-time suppressor applies and the
-    // incarnation-pinned watcher owns the one handoff. A non-merged single move
-    // and a population of two or more keep the staged owner's ordinary-only
-    // claim.
+    // settlement offers the departure to every applicable delayed watcher
+    // under the event-time suppressor latch before closing the occurrence for
+    // both collectors; the handoff is not limited to incarnation-pinned
+    // watchers (an unpinned duration watcher such as Death Frenzy would
+    // otherwise be claimed and lost). A non-merged single move and a population
+    // of two or more keep the staged owner's ordinary-only claim.
     let single_staged_member = pending
         .staged
         .as_ref()

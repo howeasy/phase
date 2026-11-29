@@ -335,6 +335,10 @@ pub fn resolve(
     // slot of a list restamps the whole list, so every slot's departure is in
     // one group.
     crate::game::zones::stamp_simultaneous_from_slice(state, &mut events[instruction_start..]);
+    crate::game::triggers::restamp_collected_occurrence_copies(
+        state,
+        &events[instruction_start..],
+    );
 
     events.push(GameEvent::EffectResolved {
         kind: EffectKind::from(&ability.effect),
@@ -345,7 +349,7 @@ pub fn resolve(
     Ok(())
 }
 
-/// CR 701.8a: the objects a single-target `Destroy` node destroys. Shared by
+/// CR 701.8a: the objects a single-target `Destroy` node destroys. Shared by `resolve` and `stack_reach`,
 /// `resolve` and `stack_reach`, so a pending node is read with the resolver's
 /// own binding.
 pub(super) fn destroyed_targets(state: &GameState, ability: &ResolvedAbility) -> Vec<TargetRef> {
@@ -571,6 +575,10 @@ pub fn resolve_all(
     // other Prevented destruction) stays on the battlefield and emits no
     // departure, so it is in no survivor's co-departed group.
     crate::game::zones::stamp_simultaneous_from_slice(state, &mut events[instruction_start..]);
+    crate::game::triggers::restamp_collected_occurrence_copies(
+        state,
+        &events[instruction_start..],
+    );
 
     events.push(GameEvent::EffectResolved {
         kind: EffectKind::from(&ability.effect),
