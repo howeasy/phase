@@ -18,6 +18,7 @@ describe("GAME_Z", () => {
     expect(GAME_Z_LAYER.hudRail).toBe(`z-${GAME_Z.hudRail}`);
     expect(GAME_Z_LAYER.boardChoiceGrid).toBe(`z-[${GAME_Z.boardChoiceGrid}]`);
     expect(GAME_Z_LAYER.dialogHost).toBe(`z-${GAME_Z.dialogHost}`);
+    expect(GAME_Z_LAYER.handDrag).toBe(`z-[${GAME_Z.handDrag}]`);
     expect(GAME_Z_LAYER.modal).toBe(`z-${GAME_Z.modal}`);
     expect(GAME_Z_LAYER.floatingOverlay).toBe(`z-[${GAME_Z.floatingOverlay}]`);
     expect(GAME_Z_LAYER.nestedDialog).toBe(`z-[${GAME_Z.nestedDialog}]`);

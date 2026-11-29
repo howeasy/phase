@@ -35,6 +35,7 @@ import {
 } from "./handInsertionSlot.ts";
 import { useCastableZoneObjects } from "../../hooks/useCastableZoneObjects.ts";
 import { useFlightVeil, useHandCardAtRest } from "../../hooks/useFlightVeil.ts";
+import { CARD_CARRY_PERSPECTIVE_PX, useCardCarry } from "../../animation/cardCarry.ts";
 import { ZONE_THEME, type ZoneTheme } from "../../viewmodel/zoneAffordance.ts";
 import { useCardOrganizer } from "../modal/cardChoice/useCardOrganizer.ts";
 import { CardOrganizerToolbar } from "../modal/cardChoice/CardOrganizerToolbar.tsx";
@@ -1014,6 +1015,13 @@ const HandCard = memo(function HandCard({
   const displaceSpring = useSpring(displaceTarget, { stiffness: 550, damping: 70 });
   const displaceX = shouldReduceMotion ? displaceTarget : displaceSpring;
 
+  // Pick-up and carry (lift, trail, tilt, swing, sheen, shadow) lives on an
+  // inner wrapper while the outer element stays the measured drag target and
+  // the reorder anchor. The fan angle is passed so the held card can ease
+  // upright and restore it on return. Reduced motion / speed 0 keeps today's
+  // whileDrag scale.
+  const carry = useCardCarry(rotation);
+
   // Inner-edge highlights: when this card flanks the active slot, light up the
   // edge facing the gap. The card to the LEFT of the gap lights its RIGHT edge;
   // the card to the RIGHT lights its LEFT edge. Driven by the same shared signal
@@ -1065,13 +1073,23 @@ const HandCard = memo(function HandCard({
     decide: ({ offset, point }) => onDecideRelease(objectId, offset, point),
     commitPlay: () => commitPlay(objectId),
     commitReorder: () => commitReorder(objectId),
-    onLift: () => {
+    onLift: (event) => {
+      carry.begin(event.currentTarget instanceof Element ? event.currentTarget : null);
       inspectObject(null);
       onDragStartProp(objectId);
     },
-    onRelease: onDragStop,
-    onCancel: onDragStop,
-    onSample: (info) => onDrag(objectId, info),
+    onRelease: () => {
+      carry.release();
+      onDragStop();
+    },
+    onCancel: () => {
+      carry.release();
+      onDragStop();
+    },
+    onSample: (info) => {
+      carry.sample(info.offset, info.point);
+      onDrag(objectId, info);
+    },
   });
 
   // `rotation`, `arcOffset` and `marginLeft` come from the parent's whole-row
@@ -1098,7 +1116,7 @@ const HandCard = memo(function HandCard({
       }}
       exit={{ opacity: 0, scale: 0.8 }}
       whileHover={{ y: slimBar ? -arcOffset - 36 : hoverY + arcOffset, scale: 1.08, zIndex: 30 }}
-      whileDrag={{ scale: 1.05, zIndex: 9999 }}
+      whileDrag={carry.enabled ? { scale: 1, zIndex: 9999 } : { scale: 1.05, zIndex: 9999 }}
       transition={{
         delay: index * 0.03,
         duration: 0.25,
@@ -1138,6 +1156,36 @@ const HandCard = memo(function HandCard({
         className={`relative rounded-lg ${glowClass} ${isSelected ? "ring-2 ring-cyan-400" : ""}`}
         style={{ x: displaceX }}
       >
+        {/* The lift's separate shadow: a sibling, so the card's tilt and sheen
+            never rotate or clip it. It carries the trail with the card. */}
+        {carry.enabled && (
+          <motion.div
+            aria-hidden
+            className="pointer-events-none absolute inset-0 rounded-lg bg-black"
+            style={{
+              x: carry.shadowX,
+              y: carry.shadowY,
+              scale: carry.shadowScale,
+              opacity: carry.shadowOpacity,
+              filter: carry.shadowFilter,
+            }}
+          />
+        )}
+        <motion.div
+          className="relative"
+          style={carry.enabled
+            ? {
+                x: carry.trailX,
+                y: carry.trailY,
+                rotateX: carry.rotateX,
+                rotateY: carry.rotateY,
+                rotate: carry.roll,
+                scale: carry.scale,
+                transformPerspective: CARD_CARRY_PERSPECTIVE_PX,
+                willChange: "transform",
+              }
+            : undefined}
+        >
         <CardImage
           cardName={cardName}
           size="normal"
@@ -1170,6 +1218,20 @@ const HandCard = memo(function HandCard({
         <div className="pointer-events-none absolute inset-0 @container">
           <ManaCostPips cost={displayCost} isReduced={isReduced} backFace={backFace} size="fluid" />
         </div>
+        {carry.enabled && (
+          <motion.div
+            aria-hidden
+            className="pointer-events-none absolute inset-0 rounded-lg"
+            style={{
+              opacity: carry.sheenOpacity,
+              backgroundImage:
+                "linear-gradient(115deg, transparent 35%, rgba(255,255,255,0.5) 50%, transparent 65%)",
+              backgroundSize: "260% 100%",
+              backgroundPosition: carry.sheenPosition,
+            }}
+          />
+        )}
+        </motion.div>
       </motion.div>
     </motion.div>
   );
@@ -1257,6 +1319,9 @@ const ZoneFanCard = memo(function ZoneFanCard({
   const effectiveCost = useGameStore((s) => s.spellCosts[String(objectId)]);
   const { displayCost, isReduced } = spellCostDisplay(effectiveCost, manaCost);
   const backFace = useBackFaceSpellCost(objectId, backFaceManaCost);
+  // The same carry as a hand card; a wing lifts, trails, tilts and springs home
+  // identically, but can only cast.
+  const carry = useCardCarry(rotation);
   // No reorder branch: a wing card can only be flung up to cast, and a short or
   // sideways drag springs home sending nothing.
   const gesture = useCardGesture<HTMLDivElement>({
@@ -1274,12 +1339,20 @@ const ZoneFanCard = memo(function ZoneFanCard({
       livePrompt: false,
     }),
     commitPlay: () => commitPlay(objectId),
-    onLift: () => {
+    onLift: (event) => {
+      carry.begin(event.currentTarget instanceof Element ? event.currentTarget : null);
       inspectObject(null);
       onDragStart(objectId);
     },
-    onRelease: onDragStop,
-    onCancel: onDragStop,
+    onRelease: () => {
+      carry.release();
+      onDragStop();
+    },
+    onCancel: () => {
+      carry.release();
+      onDragStop();
+    },
+    onSample: (info) => carry.sample(info.offset, info.point),
   });
 
   return (
@@ -1304,7 +1377,7 @@ const ZoneFanCard = memo(function ZoneFanCard({
       }}
       exit={{ opacity: 0, scale: 0.8 }}
       whileHover={{ y: slimBar ? -arcOffset - 36 : hoverY + arcOffset, scale: 1.08, zIndex: 30 }}
-      whileDrag={{ scale: 1.05, zIndex: 9999 }}
+      whileDrag={carry.enabled ? { scale: 1, zIndex: 9999 } : { scale: 1.05, zIndex: 9999 }}
       transition={{ duration: 0.25, layout: { duration: 0.15, delay: 0 } }}
       {...gesture.surface}
       onClick={(e) => {
@@ -1323,6 +1396,34 @@ const ZoneFanCard = memo(function ZoneFanCard({
       style={{ marginLeft, zIndex, visibility: flightHidden ? "hidden" : undefined }}
       {...longPressHandlers}
     >
+      {carry.enabled && (
+        <motion.div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 rounded-lg bg-black"
+          style={{
+            x: carry.shadowX,
+            y: carry.shadowY,
+            scale: carry.shadowScale,
+            opacity: carry.shadowOpacity,
+            filter: carry.shadowFilter,
+          }}
+        />
+      )}
+      <motion.div
+        className="relative"
+        style={carry.enabled
+          ? {
+              x: carry.trailX,
+              y: carry.trailY,
+              rotateX: carry.rotateX,
+              rotateY: carry.rotateY,
+              rotate: carry.roll,
+              scale: carry.scale,
+              transformPerspective: CARD_CARRY_PERSPECTIVE_PX,
+              willChange: "transform",
+            }
+          : undefined}
+      >
       <div
         className={`relative overflow-hidden rounded-lg border ${theme.cardBorder} ${
           isSelected ? "ring-2 ring-cyan-400" : ""
@@ -1346,6 +1447,20 @@ const ZoneFanCard = memo(function ZoneFanCard({
       <div className="pointer-events-none absolute inset-0 @container">
         <ManaCostPips cost={displayCost} isReduced={isReduced} backFace={backFace} size="fluid" />
       </div>
+      {carry.enabled && (
+        <motion.div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 rounded-lg"
+          style={{
+            opacity: carry.sheenOpacity,
+            backgroundImage:
+              "linear-gradient(115deg, transparent 35%, rgba(255,255,255,0.5) 50%, transparent 65%)",
+            backgroundSize: "260% 100%",
+            backgroundPosition: carry.sheenPosition,
+          }}
+        />
+      )}
+      </motion.div>
     </motion.div>
   );
 });

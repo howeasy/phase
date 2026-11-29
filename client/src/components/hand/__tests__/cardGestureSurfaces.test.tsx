@@ -43,7 +43,10 @@ vi.mock("framer-motion", async (importOriginal) => {
     if (typeof style !== "object" || style === null) return undefined;
     const resolved: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(style)) {
-      if (key === "x" || key === "y" || key === "scale" || key === "rotate") continue;
+      if (
+        key === "x" || key === "y" || key === "scale" || key === "rotate"
+        || key === "rotateX" || key === "rotateY" || key === "transformPerspective"
+      ) continue;
       const getter = value as { get?: () => unknown } | null;
       resolved[key] = typeof getter?.get === "function" ? getter.get() : value;
     }

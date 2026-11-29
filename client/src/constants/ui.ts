@@ -18,6 +18,8 @@ export const GAME_Z = {
   hudRail: 30,
   boardChoiceGrid: 35,
   dialogHost: 40,
+  /** A carried hand card, above the docked slim bar (z-40) and below modals. */
+  handDrag: 45,
   modal: 50,
   floatingOverlay: 60,
   nestedDialog: 70,
@@ -30,6 +32,7 @@ export const GAME_Z_LAYER = {
   hudRail: "z-30",
   boardChoiceGrid: "z-[35]",
   dialogHost: "z-40",
+  handDrag: "z-[45]",
   modal: "z-50",
   floatingOverlay: "z-[60]",
   nestedDialog: "z-[70]",

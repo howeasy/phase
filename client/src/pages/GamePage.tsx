@@ -240,7 +240,7 @@ import {
   shouldRenderFocusedOpponentTopRow,
 } from "../viewmodel/gameStateView.ts";
 import { gameButtonClass } from "../components/ui/buttonStyles.ts";
-import { GAME_Z_LAYER } from "../constants/ui.ts";
+import { GAME_Z, GAME_Z_LAYER } from "../constants/ui.ts";
 
 type ZoneRailStyle = CSSProperties & {
   "--card-w": string;
@@ -1036,6 +1036,10 @@ function GamePageContent({
   // The docked slim bar is the normal-height desktop HUD. Below `lg`, and on
   // compact-height desktops, the old stacked HUD stays in the board.
   const slimBar = !isMobile && !isCompactHeight;
+  // Any card gesture (hand, wing, companion, commander) lifts this band out of
+  // the slim bar's clip for its duration, so the carried card, its tilt and its
+  // separate shadow are never cut by the resting-hand clip line.
+  const cardGestureHeld = useUiStore((s) => s.isDragging);
   useGameViewportLock();
   const focusedGridTemplateRows = useResolvedGridRows();
   const splitGridTemplateRows = useResolvedSplitGridRows();
@@ -1828,15 +1832,19 @@ function GamePageContent({
               and clipped at exactly 6px above the bar. That keeps the visible
               part of every resting card equal to today's — the same geometry,
               moved up — while no card ever paints under the bar. The negative
-              top inset lets a hovered, selected or dragged card that lifts
-              clear of the line paint above the band instead of being cut. */}
+              top inset lets a hovered or selected card that lifts clear of the
+              line paint above the band instead of being cut. While a card is
+              actually being carried the clip is removed entirely and the band
+              sits above the bar, so the dragged card, its tilt and its shadow
+              are never cut anywhere on screen. */}
           <div
             className={slimBar ? "absolute inset-x-0" : undefined}
             style={slimBar
               ? {
                   bottom: "var(--player-bar-clearance, 0px)",
                   height: "var(--game-player-row-height)",
-                  clipPath: "inset(-2000px 0 0 0)",
+                  clipPath: cardGestureHeld ? "none" : "inset(-2000px 0 0 0)",
+                  zIndex: cardGestureHeld ? GAME_Z.handDrag : undefined,
                 }
               : undefined}
           >

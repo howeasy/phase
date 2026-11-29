@@ -82,8 +82,10 @@ export interface CardGestureOptions {
   readonly commitReorder?: () => void;
   /** The surface's own per-sample work (arrow, slot highlight, preview). */
   readonly onSample?: (info: PanInfo) => void;
-  /** A gesture has lifted: arm the surface's preview/measurement work. */
-  readonly onLift?: () => void;
+  /** A gesture has lifted: arm the surface's preview/measurement work. The
+   *  initiating pointer event lets a surface measure the card before it moves
+   *  (the carry reads the grabbed card's untranslated centre from it). */
+  readonly onLift?: (event: MouseEvent | TouchEvent | PointerEvent) => void;
   /** The pointer was released, before the release decision commits anything. */
   readonly onRelease?: () => void;
   /** The gesture was taken away before its release: clear whatever the lift
@@ -290,7 +292,7 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
         endHold(previous.owner);
       }
       apply({ type: "lift" });
-      optionsRef.current.onLift?.();
+      optionsRef.current.onLift?.(event);
     },
     [acquireHold, apply, endHold],
   );

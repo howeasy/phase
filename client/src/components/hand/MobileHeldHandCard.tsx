@@ -1,13 +1,8 @@
 import { useLayoutEffect } from "react";
 import { createPortal } from "react-dom";
-import {
-  motion,
-  useMotionValue,
-  useReducedMotion,
-  useSpring,
-  useTransform,
-  useVelocity,
-} from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
+
+import { CARD_CARRY_PERSPECTIVE_PX, useCardCarry } from "../../animation/cardCarry.ts";
 
 import type { GameObject } from "../../adapter/types.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -39,42 +34,26 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
   const backFace = useBackFaceSpellCost(object?.id, object?.back_face?.mana_cost);
   const shouldReduceMotion = useReducedMotion();
   const animationSpeedMultiplier = usePreferencesStore((s) => s.animationSpeedMultiplier);
-  const dragOffsetX = useMotionValue(gesture?.offsetX ?? 0);
-  const dragOffsetY = useMotionValue(gesture?.offsetY ?? 0);
-  const dragVelocityX = useVelocity(dragOffsetX);
-  const dragVelocityY = useVelocity(dragOffsetY);
-  const rotateTarget = useTransform(
-    dragVelocityX,
-    [-900, 0, 900],
-    [-5.5, 0, 5.5],
-    { clamp: true },
-  );
-  const rotateXTarget = useTransform(
-    dragVelocityY,
-    [-900, 0, 900],
-    [3.5, 0, -3.5],
-    { clamp: true },
-  );
-  const rotate = useSpring(rotateTarget, {
-    damping: 18,
-    mass: 0.45,
-    stiffness: 260,
-  });
-  const rotateX = useSpring(rotateXTarget, {
-    damping: 20,
-    mass: 0.45,
-    stiffness: 280,
-  });
-  const dynamicMotionEnabled =
-    animationSpeedMultiplier > 0 && !shouldReduceMotion;
+  // The same carry as the desktop fan. The overlay's left/top stay a direct
+  // mapping from the live pointer; the carry owns only the grown, tilted look
+  // and the short inner trail.
+  const carry = useCardCarry();
+  const dynamicMotionEnabled = carry.enabled;
+
+  useLayoutEffect(() => {
+    if (gesture?.phase !== "drag") return undefined;
+    const origin = gesture.sourceOrigin;
+    carry.begin({
+      centerX: origin.centerX,
+      centerY: origin.top + origin.height / 2,
+    });
+    return () => carry.release();
+  }, [carry.begin, carry.release, gesture?.objectId, gesture?.phase, gesture?.sourceOrigin]);
 
   useLayoutEffect(() => {
     if (gesture?.phase !== "drag") return;
-    // Position remains a direct mapping from the live pointer. These motion
-    // values feed only the visual tilt, so the spring can never add input lag.
-    dragOffsetX.set(gesture.offsetX);
-    dragOffsetY.set(gesture.offsetY);
-  }, [dragOffsetX, dragOffsetY, gesture?.offsetX, gesture?.offsetY, gesture?.phase]);
+    carry.sample({ x: gesture.offsetX, y: gesture.offsetY });
+  }, [carry.sample, gesture?.offsetX, gesture?.offsetY, gesture?.phase]);
 
   if (
     typeof document === "undefined"
@@ -95,26 +74,21 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
 
   return createPortal(
     <motion.div
-      className={`pointer-events-none fixed z-[180] overflow-visible rounded-lg drop-shadow-[0_16px_22px_rgba(0,0,0,0.58)] ${highlightClass}`}
+      className={`pointer-events-none fixed z-[180] overflow-visible rounded-lg ${carry.enabled ? "" : "drop-shadow-[0_16px_22px_rgba(0,0,0,0.58)]"}`}
       style={{
         height: sourceOrigin.height,
         left: sourceOrigin.centerX - sourceOrigin.width / 2 + gesture.offsetX,
         top: sourceOrigin.top + gesture.offsetY,
-        rotate: dynamicMotionEnabled ? rotate : 0,
-        rotateX: dynamicMotionEnabled ? rotateX : 0,
-        transformOrigin: "50% 100%",
-        transformPerspective: 700,
         width: sourceOrigin.width,
       }}
       initial={
         animationSpeedMultiplier > 0
           ? {
               opacity: 0,
-              scale: 1,
             }
           : false
       }
-      animate={{ opacity: 1, scale: 1 }}
+      animate={{ opacity: 1 }}
       transition={{
         duration: (shouldReduceMotion ? 0.06 : 0.12) * animationSpeedMultiplier,
         ease: [0.22, 1, 0.36, 1],
@@ -123,6 +97,39 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
       data-mobile-held-card-motion={dynamicMotionEnabled ? "velocity" : undefined}
       data-mobile-held-card-state={gesture.castReady ? "cast-ready" : gesture.playable ? "playable" : "held"}
     >
+      {carry.enabled && (
+        <motion.div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 rounded-lg bg-black"
+          style={{
+            x: carry.shadowX,
+            y: carry.shadowY,
+            scale: carry.shadowScale,
+            opacity: carry.shadowOpacity,
+            filter: carry.shadowFilter,
+          }}
+        />
+      )}
+      <motion.div
+        className={`relative h-full w-full ${highlightClass}`}
+        data-mobile-held-card-carry
+        style={carry.enabled
+          ? {
+              scale: carry.scale,
+              rotateX: carry.rotateX,
+              rotateY: carry.rotateY,
+              rotate: carry.roll,
+              transformPerspective: CARD_CARRY_PERSPECTIVE_PX,
+              willChange: "transform",
+            }
+          : undefined}
+      >
+      <motion.div
+        className="relative h-full w-full"
+        style={carry.enabled
+          ? { x: carry.trailX, y: carry.trailY }
+          : undefined}
+      >
       <CardImage
         cardName={object.name}
         size="normal"
@@ -138,6 +145,21 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
       {stormCopyCount !== undefined && (
         <StormCopyBadge count={stormCopyCount} variant="held" />
       )}
+      {carry.enabled && (
+        <motion.div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 rounded-lg"
+          style={{
+            opacity: carry.sheenOpacity,
+            backgroundImage:
+              "linear-gradient(115deg, transparent 35%, rgba(255,255,255,0.5) 50%, transparent 65%)",
+            backgroundSize: "260% 100%",
+            backgroundPosition: carry.sheenPosition,
+          }}
+        />
+      )}
+      </motion.div>
+      </motion.div>
     </motion.div>,
     document.body,
   );

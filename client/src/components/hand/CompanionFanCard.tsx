@@ -9,6 +9,7 @@ import { useCardGesture } from "../../hooks/useCardGesture.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { dispatchAction, dispatchActionWithOutcome } from "../../game/dispatch.ts";
 import { decideCardRelease } from "../../game/cardGesture/release.ts";
+import { CARD_CARRY_PERSPECTIVE_PX, useCardCarry } from "../../animation/cardCarry.ts";
 import type { ZoneTheme } from "../../viewmodel/zoneAffordance.ts";
 
 interface CompanionFanCardProps {
@@ -66,6 +67,8 @@ const CompanionFanCard = memo(function CompanionFanCard({
     void dispatchAction({ type: "CompanionToHand" });
   };
   const interactionDisabled = useUiStore((s) => s.boardChoiceLayerActive);
+  // The wing/hand carry, identically: the companion is another card in the fan.
+  const carry = useCardCarry(rotation);
   const gesture = useCardGesture<HTMLDivElement>({
     source: "companion",
     draggable: canActivate,
@@ -81,6 +84,12 @@ const CompanionFanCard = memo(function CompanionFanCard({
       livePrompt: false,
     }),
     commitPlay: () => dispatchActionWithOutcome({ type: "CompanionToHand" }),
+    onLift: (event) => {
+      carry.begin(event.currentTarget instanceof Element ? event.currentTarget : null);
+    },
+    onSample: (info) => carry.sample(info.offset, info.point),
+    onRelease: () => carry.release(),
+    onCancel: () => carry.release(),
   });
 
   return (
@@ -91,7 +100,7 @@ const CompanionFanCard = memo(function CompanionFanCard({
       animate={{ opacity: 1, y: restingY + arcOffset, rotate: rotation }}
       exit={{ opacity: 0, scale: 0.8 }}
       whileHover={{ y: slimBar ? -arcOffset - 36 : hoverY + arcOffset, scale: 1.08, zIndex: 30 }}
-      whileDrag={{ scale: 1.05, zIndex: 9999 }}
+      whileDrag={carry.enabled ? { scale: 1, zIndex: 9999 } : { scale: 1.05, zIndex: 9999 }}
       transition={{ duration: 0.25, layout: { duration: 0.15, delay: 0 } }}
       {...gesture.surface}
       onClick={(e) => {
@@ -109,6 +118,34 @@ const CompanionFanCard = memo(function CompanionFanCard({
           : t("zone.companionTitle", { name: cardName })
       }
     >
+      {carry.enabled && (
+        <motion.div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 rounded-lg bg-black"
+          style={{
+            x: carry.shadowX,
+            y: carry.shadowY,
+            scale: carry.shadowScale,
+            opacity: carry.shadowOpacity,
+            filter: carry.shadowFilter,
+          }}
+        />
+      )}
+      <motion.div
+        className="relative"
+        style={carry.enabled
+          ? {
+              x: carry.trailX,
+              y: carry.trailY,
+              rotateX: carry.rotateX,
+              rotateY: carry.rotateY,
+              rotate: carry.roll,
+              scale: carry.scale,
+              transformPerspective: CARD_CARRY_PERSPECTIVE_PX,
+              willChange: "transform",
+            }
+          : undefined}
+      >
       <div
         className={`relative overflow-hidden rounded-lg border ${theme.cardBorder}`}
       >
@@ -136,6 +173,20 @@ const CompanionFanCard = memo(function CompanionFanCard({
       {canActivate && (
         <div className={`pointer-events-none absolute inset-0 rounded-lg ${theme.ring}`} />
       )}
+      {carry.enabled && (
+        <motion.div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 rounded-lg"
+          style={{
+            opacity: carry.sheenOpacity,
+            backgroundImage:
+              "linear-gradient(115deg, transparent 35%, rgba(255,255,255,0.5) 50%, transparent 65%)",
+            backgroundSize: "260% 100%",
+            backgroundPosition: carry.sheenPosition,
+          }}
+        />
+      )}
+      </motion.div>
     </motion.div>
   );
 });

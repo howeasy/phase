@@ -6,6 +6,7 @@ import type { GameObject, PlayerId } from "../../adapter/types.ts";
 import { dispatchAction, dispatchActionWithOutcome } from "../../game/dispatch.ts";
 import { decideCardRelease } from "../../game/cardGesture/release.ts";
 import { previewAutomaticManaPayment } from "../../game/manaPaymentPreview.ts";
+import { CARD_CARRY_PERSPECTIVE_PX, useCardCarry } from "../../animation/cardCarry.ts";
 import { useCardGesture } from "../../hooks/useCardGesture.ts";
 import { useCardHover } from "../../hooks/useCardHover.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
@@ -191,6 +192,9 @@ function CommanderCard({
     useGameStore.getState().clearManaPaymentPreview();
   }, []);
   const interactionDisabled = useUiStore((s) => s.boardChoiceLayerActive);
+  // The commander wears the same carry as the hand fan: it grows, trails,
+  // tilts and springs home, with the separate shadow, wherever the column sits.
+  const carry = useCardCarry();
   // One gesture: upward and vertically dominant only (80 px), re-read at
   // release, so a drag that returns below the band casts nothing. The click
   // path (inspect / ninjutsu) and double-click cast are untouched.
@@ -211,9 +215,19 @@ function CommanderCard({
     commitPlay: () => castAction
       ? dispatchActionWithOutcome(castAction)
       : Promise.resolve({ status: "superseded", cause: "abandoned" } as const),
-    onLift: startManaPaymentPreview,
-    onRelease: stopManaPaymentPreview,
-    onCancel: stopManaPaymentPreview,
+    onLift: (event) => {
+      carry.begin(event.currentTarget instanceof Element ? event.currentTarget : null);
+      startManaPaymentPreview();
+    },
+    onSample: (info) => carry.sample(info.offset, info.point),
+    onRelease: () => {
+      carry.release();
+      stopManaPaymentPreview();
+    },
+    onCancel: () => {
+      carry.release();
+      stopManaPaymentPreview();
+    },
   });
 
   return (
@@ -243,7 +257,9 @@ function CommanderCard({
       }}
       onDoubleClick={canCast ? () => dispatchAction(castAction) : undefined}
       {...gesture.surface}
-      whileDrag={{ cursor: "grabbing", scale: 1.04 }}
+      whileDrag={carry.enabled
+        ? { cursor: "grabbing", scale: 1 }
+        : { cursor: "grabbing", scale: 1.04 }}
       data-object-id={commander.id}
       className={`group relative ${
         canCast ? "cursor-grab" : canNinjutsu ? "cursor-pointer" : "cursor-default"
@@ -269,6 +285,34 @@ function CommanderCard({
       }
       style={{ width: "var(--card-w)", height: "var(--card-h)" }}
     >
+      {carry.enabled && (
+        <motion.div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 rounded-lg bg-black"
+          style={{
+            x: carry.shadowX,
+            y: carry.shadowY,
+            scale: carry.shadowScale,
+            opacity: carry.shadowOpacity,
+            filter: carry.shadowFilter,
+          }}
+        />
+      )}
+      <motion.div
+        className="relative h-full w-full"
+        style={carry.enabled
+          ? {
+              x: carry.trailX,
+              y: carry.trailY,
+              rotateX: carry.rotateX,
+              rotateY: carry.rotateY,
+              rotate: carry.roll,
+              scale: carry.scale,
+              transformPerspective: CARD_CARRY_PERSPECTIVE_PX,
+              willChange: "transform",
+            }
+          : undefined}
+      >
       {/* Card image */}
       <div className="relative h-full w-full overflow-hidden rounded-lg border border-amber-400/60 shadow-md">
         {/* Three-state art contract, mirroring StackEntry: a pulsing skeleton
@@ -340,6 +384,20 @@ function CommanderCard({
           className="absolute right-[4%] top-[2%]"
         />
       )}
+      {carry.enabled && (
+        <motion.div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 rounded-lg"
+          style={{
+            opacity: carry.sheenOpacity,
+            backgroundImage:
+              "linear-gradient(115deg, transparent 35%, rgba(255,255,255,0.5) 50%, transparent 65%)",
+            backgroundSize: "260% 100%",
+            backgroundPosition: carry.sheenPosition,
+          }}
+        />
+      )}
+      </motion.div>
     </motion.button>
   );
 }
