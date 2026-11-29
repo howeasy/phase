@@ -515,6 +515,66 @@ export function getKeywordDetail(kw: Keyword): string | null {
   return null;
 }
 
+/**
+ * Locale keys for the words a protection quality prints. Engine tokens are
+ * matched exactly (PascalCase wire values) and are never printed themselves:
+ * a token with no key has no printed form in this locale.
+ */
+const PROTECTION_COLOR_KEYS = {
+  White: "game:keywordDetail.protectionColorWhite",
+  Blue: "game:keywordDetail.protectionColorBlue",
+  Black: "game:keywordDetail.protectionColorBlack",
+  Red: "game:keywordDetail.protectionColorRed",
+  Green: "game:keywordDetail.protectionColorGreen",
+} as const;
+
+const PROTECTION_SUPERTYPE_KEYS = {
+  Legendary: "game:keywordDetail.protectionSupertypeLegendary",
+  Basic: "game:keywordDetail.protectionSupertypeBasic",
+  Snow: "game:keywordDetail.protectionSupertypeSnow",
+  World: "game:keywordDetail.protectionSupertypeWorld",
+} as const;
+
+/** CR 205.2a: card types as plural nouns, one word per locale. */
+const PROTECTION_TYPE_KEYS = {
+  Artifact: "game:keywordDetail.protectionTypeArtifact",
+  Creature: "game:keywordDetail.protectionTypeCreature",
+  Enchantment: "game:keywordDetail.protectionTypeEnchantment",
+  Instant: "game:keywordDetail.protectionTypeInstant",
+  Land: "game:keywordDetail.protectionTypeLand",
+  Planeswalker: "game:keywordDetail.protectionTypePlaneswalker",
+  Sorcery: "game:keywordDetail.protectionTypeSorcery",
+  Battle: "game:keywordDetail.protectionTypeBattle",
+  Kindred: "game:keywordDetail.protectionTypeKindred",
+} as const;
+
+type ProtectionWordKey =
+  | (typeof PROTECTION_COLOR_KEYS)[keyof typeof PROTECTION_COLOR_KEYS]
+  | (typeof PROTECTION_SUPERTYPE_KEYS)[keyof typeof PROTECTION_SUPERTYPE_KEYS]
+  | (typeof PROTECTION_TYPE_KEYS)[keyof typeof PROTECTION_TYPE_KEYS];
+
+/** Translated word for an exact engine token, or null when it has no key. */
+function protectionWord(
+  keys: Readonly<Record<string, ProtectionWordKey>>,
+  token: unknown,
+): string | null {
+  if (
+    typeof token !== "string" ||
+    !Object.prototype.hasOwnProperty.call(keys, token)
+  ) {
+    return null;
+  }
+  return i18n.t(keys[token]);
+}
+
+function protectionNonWord(word: string): string {
+  return i18n.t("game:keywordDetail.protectionNonWord", { word });
+}
+
+function formatProtectionFrom(quality: string): string {
+  return i18n.t("game:keywordDetail.protectionFrom", { quality });
+}
+
 function formatProtection(val: unknown): string {
   if (typeof val === "string") {
     if (val === "Multicolored") return "from multicolored";
@@ -526,8 +586,142 @@ function formatProtection(val: unknown): string {
     if ("Color" in obj) return `from ${obj.Color.toLowerCase()}`;
     if ("CardType" in obj) return `from ${obj.CardType.toLowerCase()}s`;
     if ("Quality" in obj) return `from ${obj.Quality}`;
+    if ("Filter" in obj) return formatProtectionFilter(obj.Filter);
   }
   return "";
+}
+
+/**
+ * CR 702.16a + CR 105 + CR 205.4: the word(s) one typed-filter property prints
+ * as within a protection quality ("white", "nonlegendary", "multicolored",
+ * "white or blue"), or null when the shape has no printed form here.
+ */
+function formatProtectionProperty(prop: unknown): string | null {
+  if (!prop || typeof prop !== "object" || !("type" in prop)) return null;
+  const { type } = prop;
+  switch (type) {
+    case "HasSupertype":
+      return "value" in prop
+        ? protectionWord(PROTECTION_SUPERTYPE_KEYS, prop.value)
+        : null;
+    case "NotSupertype": {
+      const word =
+        "value" in prop
+          ? protectionWord(PROTECTION_SUPERTYPE_KEYS, prop.value)
+          : null;
+      return word === null ? null : protectionNonWord(word);
+    }
+    case "HasColor":
+      return "color" in prop
+        ? protectionWord(PROTECTION_COLOR_KEYS, prop.color)
+        : null;
+    case "NotColor": {
+      const word =
+        "color" in prop
+          ? protectionWord(PROTECTION_COLOR_KEYS, prop.color)
+          : null;
+      return word === null ? null : protectionNonWord(word);
+    }
+    case "Not": {
+      if (!("prop" in prop) || !prop.prop || typeof prop.prop !== "object") return null;
+      const inner = prop.prop;
+      if (!("type" in inner)) return null;
+      if (inner.type !== "HasSupertype" && inner.type !== "HasColor") return null;
+      const word = formatProtectionProperty(inner);
+      return word === null ? null : protectionNonWord(word);
+    }
+    case "AnyOf": {
+      if (!("props" in prop) || !Array.isArray(prop.props) || prop.props.length === 0) {
+        return null;
+      }
+      const words = prop.props.map(formatProtectionProperty);
+      if (words.some((word) => word === null)) return null;
+      return words.join(
+        i18n.t("game:keywordDetail.protectionOrSeparator"),
+      );
+    }
+    case "ColorCount": {
+      if (!("comparator" in prop) || !("count" in prop)) return null;
+      const { comparator, count } = prop;
+      if (typeof count !== "number") return null;
+      if (comparator === "GE") {
+        if (count === 1) return i18n.t("game:keywordDetail.protectionColored");
+        if (count === 2) return i18n.t("game:keywordDetail.protectionMulticolored");
+        return null;
+      }
+      if (comparator === "EQ") {
+        if (count === 0) return i18n.t("game:keywordDetail.protectionColorless");
+        if (count === 1) return i18n.t("game:keywordDetail.protectionMonocolored");
+        if (count >= 2) {
+          return i18n.t("game:keywordDetail.protectionNColored", { count });
+        }
+        return null;
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * CR 702.16a + CR 205.2 + CR 205.4: one `type_filters` entry prints only when
+ * it names a single card type — a bare card type (as the locale's plural noun)
+ * or its negation. Subtypes, `AnyOf`, and unknown type names have no
+ * locale-provided word here, so they print nothing rather than an inferred
+ * English plural.
+ */
+function formatProtectionTypeFilter(entry: unknown): string | null {
+  if (typeof entry === "string") {
+    return protectionWord(PROTECTION_TYPE_KEYS, entry);
+  }
+  if (!entry || typeof entry !== "object") return null;
+  const { Non: negated } = entry as { Non?: unknown };
+  if (typeof negated !== "string") return null;
+  const word = protectionWord(PROTECTION_TYPE_KEYS, negated);
+  return word === null ? null : protectionNonWord(word);
+}
+
+/**
+ * CR 702.16a: a typed protection quality prints as the noun phrase the engine
+ * lowered it from: properties, then the type line (plural), then the controller
+ * ("from nonwhite nonlegendary creatures", "from snow", "from creatures your
+ * opponents control"). Mirrors the engine's own keyword renderer; a shape with
+ * no printed form here (a mana-value filter, a subtype, a compound type line)
+ * prints nothing.
+ */
+function formatProtectionFilter(filter: unknown): string {
+  if (!filter || typeof filter !== "object") return "";
+  const typed = filter as {
+    type?: string;
+    type_filters?: unknown[];
+    controller?: unknown;
+    properties?: unknown[];
+  };
+  if (typed.type !== "Typed") return "";
+  const words: string[] = [];
+  for (const prop of typed.properties ?? []) {
+    const word = formatProtectionProperty(prop);
+    if (word === null) return "";
+    words.push(word);
+  }
+  const typeFilters = typed.type_filters ?? [];
+  if (typeFilters.length > 1) return "";
+  if (typeFilters.length === 1) {
+    const word = formatProtectionTypeFilter(typeFilters[0]);
+    if (word === null) return "";
+    words.push(word);
+  }
+  if (typed.controller === "You") {
+    words.push(i18n.t("game:keywordDetail.protectionYouControl"));
+  } else if (typed.controller === "Opponent") {
+    words.push(i18n.t("game:keywordDetail.protectionOpponentsControl"));
+  } else if (typed.controller != null) {
+    return "";
+  }
+  return words.length > 0
+    ? formatProtectionFrom(words.join(" "))
+    : "";
 }
 
 function formatWard(val: unknown): string {
