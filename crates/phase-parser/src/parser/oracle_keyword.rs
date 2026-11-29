@@ -4408,6 +4408,9 @@ mod tests {
     fn beam_me_up_full_oracle_text_parses_to_the_keyword_on_every_printed_card() {
         use crate::parser::oracle::parse_oracle_text;
 
+        // Synthetic: the control drops the printed beam me up paragraph, so it
+        // must not carry a real card's name.
+        const SYNTHETIC_CONTROL_NAME: &str = "Synthetic first-paragraph control";
         let types = ["Sorcery".to_string()];
         // MTGJSON's keyword array for each printed carrier.
         let keyword_names = ["Beam me up".to_string()];
@@ -4431,7 +4434,17 @@ mod tests {
             crate::parser::test_support::assert_no_unimplemented(&parsed.abilities[0]);
 
             let first_paragraph = oracle.lines().next().unwrap();
-            let first_only = parse_oracle_text(first_paragraph, name, &keyword_names, &types, &[]);
+            // Transporter Malfunction's first paragraph names the card itself;
+            // splice the synthetic name in so self-reference normalization still
+            // applies and the control never claims to be the printed card.
+            let control_text = first_paragraph.replace(name, SYNTHETIC_CONTROL_NAME);
+            let first_only = parse_oracle_text(
+                &control_text,
+                SYNTHETIC_CONTROL_NAME,
+                &keyword_names,
+                &types,
+                &[],
+            );
             assert_eq!(
                 parsed.abilities, first_only.abilities,
                 "[{name}] the beam me up paragraph changed the spell's abilities"

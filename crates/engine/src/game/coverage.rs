@@ -27476,11 +27476,14 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         // removed, its first line is reported.
         let mut stripped = face.clone();
         stripped.abilities.clear();
+        // Synthetic: the control keeps the printed Oracle text but drops the
+        // parsed ability, so it must not carry Energize's real name.
+        stripped.name = "Synthetic stripped Energize control".to_string();
         assert!(
             audit_card_lines(oracle, &stripped)
                 .iter()
                 .any(|f| matches!(f, SemanticFinding::SilentDrop { .. })),
-            "the audit must scan Energize's lines"
+            "the audit must scan the stripped control's lines"
         );
     }
 
