@@ -2795,11 +2795,11 @@ fn hand_leg_lifelink_to_split(
 ///
 /// `split_len_before` is the awaiting batch's split count captured before the answer
 /// (`awaiting_batch_split_len`), so an answer's own portions are preferred to earlier ones.
-fn answered_split_target<'a>(
-    batch: &'a mut ResolvedAbility,
+fn answered_split_target(
+    batch: &mut ResolvedAbility,
     source: ObjectId,
     split_len_before: usize,
-) -> Option<&'a mut SplitDamagePortion> {
+) -> Option<&mut SplitDamagePortion> {
     let parked = batch.context.parked_damage_batch.as_mut()?;
     let start = if parked.split.len() > split_len_before {
         split_len_before
@@ -2817,10 +2817,10 @@ fn answered_split_target<'a>(
 /// an answer created through its own replacement before the deferred choice is asked, so that
 /// split has left `parked.split` and now sits in `replaced`; Phase C is still blocked by the
 /// choice, so it is undelivered and remains the event's last-dealt portion (CR 119.9).
-fn answered_replaced_target<'a>(
-    batch: &'a mut ResolvedAbility,
+fn answered_replaced_target(
+    batch: &mut ResolvedAbility,
     source: ObjectId,
-) -> Option<&'a mut ReplacedDamagePortion> {
+) -> Option<&mut ReplacedDamagePortion> {
     let Effect::ResumeDamageBatch { replaced, .. } = &mut batch.effect else {
         return None;
     };
