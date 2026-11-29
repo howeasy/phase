@@ -13019,6 +13019,10 @@ fn perpetual_modification_reads_filter_population(
         PerpetualModification::SetBasePower { power } => {
             quantity_expr_counts_population_matching(power, leaf)
         }
+        PerpetualModification::SetBaseStats { power, toughness } => power
+            .iter()
+            .chain(toughness)
+            .any(|expr| quantity_expr_counts_population_matching(expr, leaf)),
         PerpetualModification::SetBasePowerToughness { .. }
         | PerpetualModification::ModifyCost { .. } => false,
     }

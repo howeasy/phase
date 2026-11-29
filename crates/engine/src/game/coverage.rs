@@ -12179,11 +12179,9 @@ fn extract_effect_quantity_features(
                 extract_quantity_features(qty, features);
             }
         }
-        // Digital-only Alchemy (no CR entry): the noted value and a perpetual
-        // P/T delta's exprs are live quantities — extract their refs so an
-        // unhandled reference nested inside either is classified unhandled
-        // rather than silently advertised as supported. Other
-        // `PerpetualModification` variants carry no `QuantityExpr`.
+        // Digital-only Alchemy (no CR entry): notes and perpetual P/T
+        // edits can carry live quantities. Extract their refs so an
+        // unhandled reference is not silently advertised as supported.
         Effect::NoteNumber { value, .. } => extract_quantity_features(value, features),
         Effect::ApplyPerpetual {
             modification:
@@ -12199,6 +12197,14 @@ fn extract_effect_quantity_features(
             modification: PerpetualModification::SetBasePower { power },
             ..
         } => extract_quantity_features(power, features),
+        Effect::ApplyPerpetual {
+            modification: PerpetualModification::SetBaseStats { power, toughness },
+            ..
+        } => {
+            for expr in power.iter().chain(toughness) {
+                extract_quantity_features(expr, features);
+            }
+        }
         _ => {}
     }
 }

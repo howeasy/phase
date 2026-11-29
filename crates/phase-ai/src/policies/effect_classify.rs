@@ -2129,11 +2129,10 @@ fn boon_filter_side(filter: &TargetFilter) -> BoonTargetSide {
 
 /// Direction of a perpetual edit for its TARGET (before the holder-relative
 /// re-base): signed P/T deltas, keyword grants, and cost changes each carry
-/// their own sign. Absolute sets (`Become`, `SetBasePowerToughness`,
-/// `SetBasePower`) are directionless without the target's base stats, and
-/// dynamic (`X`) deltas freeze only at application time, so both stay
-/// Contextual. A zero-delta edit with a keyword rider (the Jaheira combined
-/// shape with no P/T movement) takes the rider's sign.
+/// their own sign. Absolute base-stat sets are directionless without the
+/// target's base stats, and dynamic (`X`) deltas freeze only at application
+/// time, so both stay Contextual. A zero-delta edit with a keyword rider
+/// (the Jaheira combined shape with no P/T movement) takes the rider's sign.
 fn perpetual_modification_direction(modification: &PerpetualModification) -> EffectPolarity {
     match modification {
         PerpetualModification::ModifyPowerToughness {
@@ -2157,7 +2156,8 @@ fn perpetual_modification_direction(modification: &PerpetualModification) -> Eff
         PerpetualModification::GrantKeywords { keywords } => perpetual_keyword_sign(keywords),
         PerpetualModification::Become { .. }
         | PerpetualModification::SetBasePowerToughness { .. }
-        | PerpetualModification::SetBasePower { power: _ } => EffectPolarity::Contextual,
+        | PerpetualModification::SetBasePower { power: _ }
+        | PerpetualModification::SetBaseStats { .. } => EffectPolarity::Contextual,
         PerpetualModification::ModifyCost { mode, .. } => match mode {
             engine::types::statics::CostModifyMode::Reduce => EffectPolarity::Beneficial,
             // A raise — or a floor, which can only ever raise what is paid —

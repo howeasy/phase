@@ -2658,12 +2658,34 @@ impl GameObject {
                 }
                 PerpetualModification::SetBasePowerToughness { .. }
                 | PerpetualModification::SetBasePower { .. }
+                | PerpetualModification::SetBaseStats { .. }
                 | PerpetualModification::ModifyPowerToughness { .. }
                 | PerpetualModification::GrantKeywords { .. }
                 | PerpetualModification::Become { .. } => {}
             }
         }
         definitions
+    }
+
+    /// Validate both optional axes before the caller changes either one.
+    fn frozen_perpetual_base_stats(
+        power: Option<&crate::types::ability::QuantityExpr>,
+        toughness: Option<&crate::types::ability::QuantityExpr>,
+    ) -> Option<(Option<i32>, Option<i32>)> {
+        use crate::types::ability::QuantityExpr;
+
+        let fixed_axis = |expr: Option<&QuantityExpr>| match expr {
+            None => Some(None),
+            Some(QuantityExpr::Fixed { value }) => Some(Some(*value)),
+            Some(_) => {
+                debug_assert!(
+                    false,
+                    "live base-stat exprs must be frozen by effects/perpetual.rs"
+                );
+                None
+            }
+        };
+        Some((fixed_axis(power)?, fixed_axis(toughness)?))
     }
 
     /// Install one Alchemy "perpetually" modification's characteristic changes
@@ -2717,6 +2739,23 @@ impl GameObject {
                     self.base_power = Some(*value);
                     // base_toughness / layer_base_toughness untouched
                     self.layer_base_power = Some(*value);
+                }
+            }
+            PerpetualModification::SetBaseStats { power, toughness } => {
+                let Some((power, toughness)) =
+                    Self::frozen_perpetual_base_stats(power.as_ref(), toughness.as_ref())
+                else {
+                    return false;
+                };
+                if face_has_pt {
+                    if let Some(power) = power {
+                        self.base_power = Some(power);
+                        self.layer_base_power = Some(power);
+                    }
+                    if let Some(toughness) = toughness {
+                        self.base_toughness = Some(toughness);
+                        self.layer_base_toughness = Some(toughness);
+                    }
                 }
             }
             PerpetualModification::ModifyPowerToughness {
@@ -3094,6 +3133,19 @@ impl GameObject {
                         continue;
                     };
                     power = Some(*value);
+                }
+                PerpetualModification::SetBaseStats {
+                    power: set_power,
+                    toughness: set_toughness,
+                } => {
+                    let Some((set_power, set_toughness)) = Self::frozen_perpetual_base_stats(
+                        set_power.as_ref(),
+                        set_toughness.as_ref(),
+                    ) else {
+                        continue;
+                    };
+                    power = set_power.or(power);
+                    toughness = set_toughness.or(toughness);
                 }
                 PerpetualModification::ModifyPowerToughness {
                     power: power_delta,
@@ -5182,6 +5234,47 @@ mod tests {
     };
     use crate::types::counter::parse_counter_type;
     use crate::types::triggers::TriggerMode;
+
+    #[test]
+    fn set_base_stats_refuses_either_live_axis_atomically() {
+        use crate::types::ability::{PerpetualModification, QuantityExpr, QuantityRef};
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+
+        let live = QuantityExpr::Ref {
+            qty: QuantityRef::NotedNumber,
+        };
+        let fixed = QuantityExpr::Fixed { value: 12 };
+        for (power, toughness) in [(fixed.clone(), live.clone()), (live, fixed)] {
+            let mut obj = GameObject::new(
+                ObjectId(1),
+                CardId(1),
+                PlayerId(0),
+                "Synthetic".to_string(),
+                Zone::Battlefield,
+            );
+            obj.base_power = Some(3);
+            obj.base_toughness = Some(8);
+            obj.layer_base_power = Some(3);
+            obj.layer_base_toughness = Some(8);
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                obj.apply_perpetual_modification(
+                    &PerpetualModification::SetBaseStats {
+                        power: Some(power),
+                        toughness: Some(toughness),
+                    },
+                    &[],
+                );
+            }));
+
+            assert_eq!(result.is_err(), cfg!(debug_assertions));
+            assert_eq!((obj.base_power, obj.base_toughness), (Some(3), Some(8)));
+            assert_eq!(
+                (obj.layer_base_power, obj.layer_base_toughness),
+                (Some(3), Some(8))
+            );
+            assert!(obj.perpetual_mods.is_empty());
+        }
+    }
 
     /// Stamp all five cast-payment fields non-default, including a synthetic
     /// Phyrexian life payment, to verify the shared reset authority.

@@ -274,6 +274,15 @@ pub fn resolve(
                 value: resolve_quantity_with_targets(state, power, ability),
             },
         },
+        PerpetualModification::SetBaseStats { power, toughness } => {
+            let freeze = |expr: &QuantityExpr| QuantityExpr::Fixed {
+                value: resolve_quantity_with_targets(state, expr, ability),
+            };
+            PerpetualModification::SetBaseStats {
+                power: power.as_ref().map(freeze),
+                toughness: toughness.as_ref().map(freeze),
+            }
+        }
         other => other.clone(),
     };
     let target = target.clone();
@@ -320,6 +329,62 @@ mod tests {
     use crate::types::keywords::Keyword;
     use crate::types::player::PlayerId;
     use crate::types::zones::Zone;
+
+    #[test]
+    fn set_base_stats_freezes_present_axes_before_installing() {
+        use crate::types::ability::{ObjectScope, QuantityRef};
+
+        for (power, toughness) in [(true, true), (true, false), (false, true), (false, false)] {
+            let mut state = GameState::new_two_player(7);
+            let id = create_object(
+                &mut state,
+                CardId(1),
+                PlayerId(0),
+                "Synthetic".to_string(),
+                Zone::Battlefield,
+            );
+            let obj = state.objects.get_mut(&id).unwrap();
+            obj.base_power = Some(3);
+            obj.base_toughness = Some(8);
+            crate::game::layers::mark_layers_full(&mut state);
+            crate::game::layers::flush_layers(&mut state);
+
+            let ability = ResolvedAbility::new(
+                Effect::ApplyPerpetual {
+                    target: TargetFilter::Any,
+                    modification: PerpetualModification::SetBaseStats {
+                        power: power.then_some(QuantityExpr::Ref {
+                            qty: QuantityRef::Toughness {
+                                scope: ObjectScope::Target,
+                            },
+                        }),
+                        toughness: toughness.then_some(QuantityExpr::Ref {
+                            qty: QuantityRef::Power {
+                                scope: ObjectScope::Target,
+                            },
+                        }),
+                    },
+                },
+                vec![TargetRef::Object(id)],
+                id,
+                PlayerId(0),
+            );
+            super::resolve(&mut state, &ability, &mut Vec::new()).unwrap();
+            crate::game::layers::flush_layers(&mut state);
+
+            let obj = state.objects.get(&id).unwrap();
+            let overrides = (power.then_some(8), toughness.then_some(3));
+            let expected = (overrides.0.or(Some(3)), overrides.1.or(Some(8)));
+            assert_eq!((obj.base_power, obj.base_toughness), expected);
+            assert_eq!((obj.power, obj.toughness), expected);
+            assert_eq!(obj.perpetual_base_pt_override(), overrides);
+            let frozen = PerpetualModification::SetBaseStats {
+                power: overrides.0.map(|value| QuantityExpr::Fixed { value }),
+                toughness: overrides.1.map(|value| QuantityExpr::Fixed { value }),
+            };
+            assert_eq!(obj.perpetual_mods.as_slice(), &[frozen]);
+        }
+    }
 
     #[test]
     fn perpetual_sets_base_power_toughness_and_records_it() {

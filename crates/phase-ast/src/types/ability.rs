@@ -23590,9 +23590,7 @@ impl TryFrom<ContinuousModification> for PerpetualGrantModification {
 /// edits and the static-mode and cost grants. Other edits are not guaranteed
 /// to survive the copy.
 ///
-/// Base power/toughness also carries the single-axis `SetBasePower` form for
-/// phrases that set only one characteristic ("base power perpetually becomes
-/// 0"); see that variant's note for its relationship to the fixed pair form.
+/// Base-stat sets may replace either characteristic independently.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]
 #[serde(tag = "kind")]
 pub enum PerpetualModification {
@@ -23606,12 +23604,18 @@ pub enum PerpetualModification {
     /// (Baffling Defenses, Teyo, Aegis Adept, Forgefire Automaton). `power` is live
     /// only until `effects/perpetual.rs` freezes it; only `Fixed` persists.
     ///
-    /// Parameterization note: separate from the fixed `SetBasePowerToughness`
-    /// pair, whose wire shape and four parser constructors stay untouched. When a
-    /// base-toughness-only perpetual card prints, refactor BOTH into one per-axis
-    /// `SetBaseStats { power: Option<QuantityExpr>, toughness: Option<QuantityExpr> }`
-    /// rather than adding a second single-axis sibling.
+    /// `SetBaseStats` is the per-axis form; this variant remains for existing producers.
     SetBasePower { power: QuantityExpr },
+    /// Digital-only Alchemy (no CR entry for "perpetually"; CR 208.4a +
+    /// CR 613.4b describe base-stat sets). Each axis is independent: `None`
+    /// leaves it unchanged, including when both are absent. `Some` is frozen
+    /// to `Fixed` at application time before the modification is recorded.
+    SetBaseStats {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        power: Option<QuantityExpr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        toughness: Option<QuantityExpr>,
+    },
     /// "[object] perpetually gets +N/+M" — permanently modifies base power and
     /// toughness by the given deltas (Heir to Dragonfire, Tiana's Vehicle).
     /// Fixed deltas are `QuantityExpr::Fixed`; the dynamic "+X/+X / +X/+0,
@@ -35805,9 +35809,7 @@ macro_rules! define_effect_quantity_walk {
             }
             // Digital-only Alchemy (no CR entry): a perpetual P/T delta's
             // exprs are live quantities pre-freeze — visit them so
-            // fixed-ness audits see through the modification. Other
-            // `PerpetualModification` variants carry no `QuantityExpr` and
-            // stay in the empty arm below.
+            // fixed-ness audits see through the modification.
             Effect::ApplyPerpetual {
                 modification:
                     PerpetualModification::ModifyPowerToughness { power, toughness, .. },
@@ -35824,6 +35826,17 @@ macro_rules! define_effect_quantity_walk {
                 ..
             } => {
                 f(power);
+            }
+            Effect::ApplyPerpetual {
+                modification: PerpetualModification::SetBaseStats { power, toughness },
+                ..
+            } => {
+                if let Some(power) = power {
+                    f(power);
+                }
+                if let Some(toughness) = toughness {
+                    f(toughness);
+                }
             }
             Effect::PumpAll {
                 power, toughness, ..
@@ -49977,6 +49990,76 @@ mod tests {
         let mut visited = Vec::new();
         effect.for_each_quantity_expr(&mut |quantity| visited.push(quantity.clone()));
         assert_eq!(visited, vec![power, toughness]);
+    }
+
+    #[test]
+    fn set_base_stats_quantity_walks_visit_only_present_axes() {
+        for (power, toughness) in [(true, true), (true, false), (false, true), (false, false)] {
+            let mut effect = Effect::ApplyPerpetual {
+                target: TargetFilter::Any,
+                modification: PerpetualModification::SetBaseStats {
+                    power: power.then_some(QuantityExpr::Fixed { value: 2 }),
+                    toughness: toughness.then_some(QuantityExpr::Fixed { value: 5 }),
+                },
+            };
+            let mut expected = Vec::new();
+            expected.extend(power.then_some(QuantityExpr::Fixed { value: 2 }));
+            expected.extend(toughness.then_some(QuantityExpr::Fixed { value: 5 }));
+            let mut visited = Vec::new();
+            effect.for_each_quantity_expr(&mut |expr| visited.push(expr.clone()));
+            assert_eq!(visited, expected);
+
+            effect.for_each_quantity_expr_mut(&mut |expr| {
+                let QuantityExpr::Fixed { value } = expr else {
+                    unreachable!();
+                };
+                *value += 10;
+            });
+            assert!(matches!(
+                effect,
+                Effect::ApplyPerpetual {
+                    modification: PerpetualModification::SetBaseStats {
+                        power: rewritten_power,
+                        toughness: rewritten_toughness,
+                    },
+                    ..
+                } if rewritten_power == power.then_some(QuantityExpr::Fixed { value: 12 })
+                    && rewritten_toughness == toughness.then_some(QuantityExpr::Fixed { value: 15 })
+            ));
+        }
+    }
+
+    #[test]
+    fn set_base_stats_serde_round_trip_omits_absent_axes() {
+        use serde_json::json;
+
+        let p = json!({"type": "Fixed", "value": 0});
+        let t = json!({"type": "Fixed", "value": 5});
+        for (power, toughness, wire) in [
+            (
+                Some(0),
+                Some(5),
+                json!({"kind": "SetBaseStats", "power": p, "toughness": t}),
+            ),
+            (Some(0), None, json!({"kind": "SetBaseStats", "power": p})),
+            (
+                None,
+                Some(5),
+                json!({"kind": "SetBaseStats", "toughness": t}),
+            ),
+            (None, None, json!({"kind": "SetBaseStats"})),
+        ] {
+            let modification = PerpetualModification::SetBaseStats {
+                power: power.map(|value| QuantityExpr::Fixed { value }),
+                toughness: toughness.map(|value| QuantityExpr::Fixed { value }),
+            };
+            let encoded = serde_json::to_value(&modification).unwrap();
+            assert_eq!(encoded, wire);
+            assert_eq!(
+                serde_json::from_value::<PerpetualModification>(encoded).unwrap(),
+                modification
+            );
+        }
     }
 
     /// M8 serde contract: the unified P/T axis emits `power`/`toughness`
