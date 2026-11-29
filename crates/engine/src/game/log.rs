@@ -2206,6 +2206,7 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
             toughness,
             power_delta,
             toughness_delta,
+            ..
         } => vec![
             card_seg(state, *object_id),
             text(&format!(
@@ -3423,10 +3424,12 @@ mod tests {
             },
             GameEvent::PowerToughnessChanged {
                 object_id: ObjectId(1),
+                incarnation: 1,
                 power: 4,
                 toughness: 5,
                 power_delta: 2,
                 toughness_delta: 2,
+                kind: crate::types::events::PowerToughnessChangeKind::LayerReevaluation,
             },
         ];
         let entries = resolve_log_entries(&events, &state, &state);

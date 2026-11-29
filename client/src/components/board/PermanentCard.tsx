@@ -1027,6 +1027,7 @@ export const PermanentCard = memo(function PermanentCard({
       ref={cardRef}
       data-object-id={objectId}
       data-permanent-card={objectId}
+      data-object-incarnation={obj?.incarnation ?? 0}
       data-tap-angle={isRotatedFull ? tapAngle : undefined}
       {...(touchableRef ? { [UN_TOUCH_ATTRIBUTE]: objectId, [UN_TOUCH_INCARNATION_ATTRIBUTE]: touchableRef.incarnation } : {})}
       data-grouped-ids={coveredIds && coveredIds.length > 1 ? coveredIds.join(" ") : undefined}

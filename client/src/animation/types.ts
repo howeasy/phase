@@ -128,6 +128,9 @@ export const EVENT_DURATIONS: Record<string, number> = {
   PermanentTapped: 200,
   PermanentUntapped: 200,
   Melded: MELD_FORGE_DURATION_MS,
+  // The boundary pump glow. Longer than a tap so one highlight reads as a
+  // resolution, not a status flick.
+  PowerToughnessChanged: 600,
 };
 
 export const DEFAULT_DURATION = 200;

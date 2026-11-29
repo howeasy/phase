@@ -929,4 +929,62 @@ describe("normalizeEvents", () => {
     expect(steps).toHaveLength(1);
     expect(steps[0].duration).toBe(GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS);
   });
+
+  describe("PowerToughnessChanged", () => {
+    function glow(objectId: number, power: number, toughness: number): GameEvent {
+      return {
+        type: "PowerToughnessChanged",
+        data: {
+          object_id: objectId,
+          incarnation: 1,
+          power,
+          toughness,
+          power_delta: 3,
+          toughness_delta: 3,
+          kind: "BoundaryPresentation",
+        },
+      };
+    }
+
+    it("keeps the SBA layer report and legacy events non-visual", () => {
+      const layerReport: GameEvent = {
+        type: "PowerToughnessChanged",
+        data: {
+          object_id: 1,
+          incarnation: 1,
+          power: 4,
+          toughness: 4,
+          power_delta: 3,
+          toughness_delta: 3,
+          kind: "LayerReevaluation",
+        },
+      };
+      const legacy: GameEvent = {
+        type: "PowerToughnessChanged",
+        data: { object_id: 1, power: 4, toughness: 4, power_delta: 3, toughness_delta: 3 },
+      };
+
+      expect(normalizeEvents([layerReport])).toEqual([]);
+      expect(normalizeEvents([legacy])).toEqual([]);
+    });
+
+    it("presents the boundary diff at the pump duration", () => {
+      const steps = normalizeEvents([glow(1, 4, 4)]);
+
+      expect(steps).toHaveLength(1);
+      expect(steps[0].effects.map((effect) => effect.event)).toEqual([glow(1, 4, 4)]);
+      expect(steps[0].duration).toBe(EVENT_DURATIONS.PowerToughnessChanged);
+    });
+
+    it("collapses a mass pump into one step", () => {
+      const steps = normalizeEvents([glow(1, 4, 4), glow(2, 5, 5), glow(3, 6, 6)]);
+
+      expect(steps).toHaveLength(1);
+      expect(steps[0].effects.map((effect) => effect.event.type)).toEqual([
+        "PowerToughnessChanged",
+        "PowerToughnessChanged",
+        "PowerToughnessChanged",
+      ]);
+    });
+  });
 });

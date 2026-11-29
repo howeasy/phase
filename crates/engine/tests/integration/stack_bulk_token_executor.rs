@@ -5,7 +5,8 @@
 //! event-trigger collection, and the last member's checkpoint is the caller's
 //! ordinary pass. Every row compares the bulk run with the sequential
 //! reference (no session, every seat passes, one entry per boundary) on the
-//! whole serialized state and the event sequence without `PriorityPassed`.
+//! whole serialized state, the event sequence without `PriorityPassed` and the
+//! boundary P/T presentation, and the net presented P/T deltas.
 
 use engine::ai_support::AiDecisionContract;
 use engine::game::engine::{apply, apply_verified_ai_priority_pass};
@@ -19,7 +20,7 @@ use engine::types::ability::{
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::{CoreType, Supertype};
-use engine::types::events::GameEvent;
+use engine::types::events::{GameEvent, PowerToughnessChangeKind};
 use engine::types::game_state::{
     AutoPassMode, AutoPassRequest, GameState, StackEntryKind, StackResolutionAutoPassOverlay,
     StackResolutionBudget, StackResolutionEntryFence, StackResolutionPolicy,
@@ -220,20 +221,57 @@ fn resolve_all(mut state: GameState) -> Drive {
     }
 }
 
-fn without_priority_passes(events: &[GameEvent]) -> Vec<&GameEvent> {
+/// The events that must match across drives: everything except the
+/// per-boundary bookkeeping (`PriorityPassed` and the boundary P/T
+/// presentation, whose placement and grouping follow the action boundaries).
+fn without_boundary_events(events: &[GameEvent]) -> Vec<&GameEvent> {
     events
         .iter()
-        .filter(|event| !matches!(event, GameEvent::PriorityPassed { .. }))
+        .filter(|event| {
+            !matches!(
+                event,
+                GameEvent::PriorityPassed { .. }
+                    | GameEvent::PowerToughnessChanged {
+                        kind: PowerToughnessChangeKind::BoundaryPresentation,
+                        ..
+                    }
+            )
+        })
         .collect()
 }
 
-/// C5.5: the whole serialized state and the event sequence without
-/// `PriorityPassed` (priority-window bookkeeping) equal the sequential run.
+/// Net presented (power, toughness) delta per object over a whole drive.
+fn net_presented_deltas(events: &[GameEvent]) -> BTreeMap<ObjectId, (i64, i64)> {
+    let mut net = BTreeMap::new();
+    for event in events {
+        if let GameEvent::PowerToughnessChanged {
+            object_id,
+            power_delta,
+            toughness_delta,
+            kind: PowerToughnessChangeKind::BoundaryPresentation,
+            ..
+        } = event
+        {
+            let entry: &mut (i64, i64) = net.entry(*object_id).or_default();
+            entry.0 += power_delta;
+            entry.1 += toughness_delta;
+        }
+    }
+    net
+}
+
+/// C5.5: the whole serialized state, the event sequence without per-boundary
+/// bookkeeping, and the net presented P/T deltas equal the sequential run.
 fn assert_equals_sequential(row: &str, bulk: &Drive, reference: &Drive) {
     assert_eq!(
-        without_priority_passes(&bulk.events),
-        without_priority_passes(&reference.events),
+        without_boundary_events(&bulk.events),
+        without_boundary_events(&reference.events),
         "{row}: events differ from the sequential reference"
+    );
+    assert_eq!(
+        net_presented_deltas(&bulk.events),
+        net_presented_deltas(&reference.events),
+        "{row}: net presented P/T differs from the sequential reference"
     );
     let bulk_state = serde_json::to_value(&bulk.state).expect("state serializes");
     let reference_state = serde_json::to_value(&reference.state).expect("state serializes");
@@ -1062,7 +1100,17 @@ fn run_beside_a_completed_targeted_trigger() {
         let s0 = runner.state().clone();
         assert_eq!(s0.stack.len(), RUN + 1);
         assert!(s0.pending_trigger_event_batch.is_empty());
+        let TargetRef::Object(countered) = target_slots[0].legal_targets[0] else {
+            panic!("Bristly Bill targets a creature");
+        };
         let (bulk, reference) = parity("A9", s0);
+        // Equal empty maps would satisfy parity: the counter must be presented.
+        for drive in [&bulk, &reference] {
+            assert_eq!(
+                net_presented_deltas(&drive.events),
+                BTreeMap::from([(countered, (1, 1))])
+            );
+        }
         assert_eq!(tokens_named(&reference.state, "Insect"), RUN);
         assert_eq!(bulk.counters.bulk_entries, RUN as u64);
     }

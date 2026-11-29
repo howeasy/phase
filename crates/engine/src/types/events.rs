@@ -1071,6 +1071,28 @@ pub enum LossReason {
     OpponentWon,
 }
 
+/// Which producer reported a [`GameEvent::PowerToughnessChanged`].
+///
+/// The two producers answer different questions and must not be conflated:
+///
+/// * [`Self::LayerReevaluation`] — the state-based-action layer flush
+///   (`game::sba`) observed that a creature's settled P/T differs from the
+///   value before its re-evaluation. It keeps its log line and existing
+///   observers; it is never the visual pump effect.
+/// * [`Self::BoundaryPresentation`] — the action boundary compared its
+///   pre-action snapshot with the settled post-action state for the visual
+///   pump effect. It carries no log entry; only the client animation reads it.
+///
+/// Legacy serialized events omit the field. Serde defaults it to
+/// [`Self::LayerReevaluation`], so an event authored before the marker existed
+/// can never start a visual effect it was not authored for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PowerToughnessChangeKind {
+    #[default]
+    LayerReevaluation,
+    BoundaryPresentation,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data")]
 pub enum GameEvent {
@@ -2352,14 +2374,26 @@ pub enum GameEvent {
         source_id: ObjectId,
         tallies: Vec<(String, u32)>,
     },
-    /// Emitted when layer re-evaluation changes a creature's effective power/toughness.
-    /// Generic event — not tied to any specific card or effect.
+    /// Emitted when a creature's effective power/toughness changes: either by
+    /// layer re-evaluation (`PowerToughnessChangeKind::LayerReevaluation`) or
+    /// by the action-boundary presentation diff
+    /// (`PowerToughnessChangeKind::BoundaryPresentation`). Generic event — not
+    /// tied to any specific card or effect.
     PowerToughnessChanged {
         object_id: ObjectId,
+        /// CR 400.7: storage-identity epoch of the reported object, so a
+        /// consumer holding this event can reject an id later reused by a new
+        /// incarnation. `0` on events serialized before the field existed.
+        #[serde(default)]
+        incarnation: u64,
         power: i32,
         toughness: i32,
-        power_delta: i32,
-        toughness_delta: i32,
+        /// Exact `new - old`, so `old = new - delta` holds for every pair of
+        /// readings. The difference of two `i32` values needs 33 bits.
+        power_delta: i64,
+        toughness_delta: i64,
+        #[serde(default)]
+        kind: PowerToughnessChangeKind,
     },
     /// CR 702.85a: Cascade exiled the entire library (or whatever remained
     /// after replacement effects) without finding a nonland card with
@@ -2804,14 +2838,38 @@ mod tests {
     fn power_toughness_changed_roundtrips() {
         let event = GameEvent::PowerToughnessChanged {
             object_id: ObjectId(7),
+            incarnation: 3,
             power: 5,
             toughness: 6,
             power_delta: 2,
             toughness_delta: 2,
+            kind: crate::types::events::PowerToughnessChangeKind::BoundaryPresentation,
         };
         let serialized = serde_json::to_string(&event).unwrap();
         let deserialized: GameEvent = serde_json::from_str(&serialized).unwrap();
         assert_eq!(event, deserialized);
+    }
+
+    /// A `PowerToughnessChanged` written before `incarnation`/`kind` existed
+    /// must decode as a non-visual layer report at unknown incarnation: an old
+    /// event must never start the client pump glow, and `0` must fall back to
+    /// an id-only element lookup rather than rejecting the event.
+    #[test]
+    fn power_toughness_changed_legacy_json_defaults_to_layer_reevaluation() {
+        let legacy = r#"{"type":"PowerToughnessChanged","data":{"object_id":7,"power":5,"toughness":6,"power_delta":2,"toughness_delta":2}}"#;
+        let event: GameEvent = serde_json::from_str(legacy).unwrap();
+        assert_eq!(
+            event,
+            GameEvent::PowerToughnessChanged {
+                object_id: ObjectId(7),
+                incarnation: 0,
+                power: 5,
+                toughness: 6,
+                power_delta: 2,
+                toughness_delta: 2,
+                kind: crate::types::events::PowerToughnessChangeKind::LayerReevaluation,
+            }
+        );
     }
 
     // ---------------------------------------------------------------------

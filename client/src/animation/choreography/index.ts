@@ -14,6 +14,7 @@ import { presentDestruction } from "./destruction.ts";
 import { presentGroupedDamageFlurry } from "./groupedDamageFlurry.ts";
 import { presentLifeChanged } from "./lifeChanged.ts";
 import { presentMelded } from "./melded.ts";
+import { presentPowerToughnessChanged } from "./powerToughnessChanged.ts";
 import { presentSpellCast } from "./spellCast.ts";
 import { presentTokenCreated } from "./tokenCreated.ts";
 import { presentTurnStarted } from "./turnStarted.ts";
@@ -31,6 +32,7 @@ const CHOREOGRAPHIES: Partial<Record<AnimationEvent["type"], Choreography>> = {
   Melded: presentMelded,
   TokenCreated: presentTokenCreated,
   CardsRevealed: presentCardsRevealed,
+  PowerToughnessChanged: presentPowerToughnessChanged,
 };
 
 function presentClassicEffect(effect: StepEffect, context: ChoreographyContext): void {

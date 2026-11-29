@@ -34,7 +34,6 @@ const NON_VISUAL_EVENTS = new Set([
   "ExtraTurnCreated",
   "ManaAdded",
   "DamageCleared",
-  "PowerToughnessChanged",
   "CardsDrawn",
   "CardDrawn",
   "PermanentTapped",
@@ -75,6 +74,13 @@ const NON_VISUAL_EVENTS = new Set([
  *  so tapping a land plays no ability-activation step or sound. The `kind`
  *  field is supplied by the engine. */
 function isNonVisualEvent(event: GameEvent): boolean {
+  if (event.type === "PowerToughnessChanged") {
+    // Only the action boundary's presentation diff glows. The SBA layer
+    // report (and every legacy event without a `kind`) keeps its log-only
+    // behavior, so one action cannot produce a second glow or a duplicate
+    // visual step.
+    return event.data.kind !== "BoundaryPresentation";
+  }
   return NON_VISUAL_EVENTS.has(event.type)
     || (event.type === "AbilityActivated" && event.data.kind === "Mana");
 }
@@ -194,6 +200,9 @@ function findCombatPairMatch(
 const GROUPING_STRATEGIES: Map<string, GroupingStrategy> = new Map([
   ["CreatureDestroyed", sameTypeGrouping],
   ["PermanentSacrificed", sameTypeGrouping],
+  // A mass pump (Overrun, Infest) reports one boundary event per creature;
+  // they are one action and must glow in one step.
+  ["PowerToughnessChanged", sameTypeGrouping],
 ]);
 
 /**

@@ -15,9 +15,10 @@ use crate::types::actions::{
     DebugAction, DebugCardCreationKind, GameAction, MayTriggerAutoChoiceOp, PriorityYieldOp,
     ResolveAllConsentDecision, ResolveAllScope, TriggerOrderTemplateOp,
 };
+use crate::types::card_type::CoreType;
 #[cfg(test)]
 use crate::types::events::ManaTapState;
-use crate::types::events::{BendingType, ContestRound, GameEvent};
+use crate::types::events::{BendingType, ContestRound, GameEvent, PowerToughnessChangeKind};
 use crate::types::game_state::{
     ActionResult, AssistState, AutoMayChoice, AutoPassMode, AutoPassRequest, BatchCompletion,
     CastOfferKind, CastingVariant, ConvokeMode, CostResume, CounterCostRootSubtree,
@@ -2998,6 +2999,85 @@ fn finalize_action_rules_state(state: &mut GameState, events: &mut Vec<GameEvent
     );
 }
 
+/// Emits the action-boundary presentation diff for the client's power/toughness
+/// glow: one [`GameEvent::PowerToughnessChanged`] with
+/// [`PowerToughnessChangeKind::BoundaryPresentation`] per battlefield creature
+/// whose *settled* power or toughness changed across this action.
+///
+/// This is deliberately not the SBA producer (`game::sba`). The SBA event is a
+/// layer-re-evaluation report with its own log line; this one is purely
+/// presentational, so it is appended after `resolve_log_entries` and therefore
+/// adds no log entry. Callers must append it after the auto-pass drive so the
+/// resolution ceiling (`MAX_EVENT_GROWTH`) never counts it.
+///
+/// Only pairs that exist in both snapshots are reported: an entry (absent
+/// before) and a departure (absent after) are not a change of a permanent's
+/// P/T. Mutate-absorbed components are marked `Battlefield` but are in no zone
+/// list, so iterating `after.battlefield` already excludes them. CR 400.7: a
+/// matched `incarnation` proves both snapshots describe the same object, so an
+/// id reused across a departure can never pair.
+fn emit_power_toughness_presentation(
+    before: &GameState,
+    after: &GameState,
+    events: &mut Vec<GameEvent>,
+) {
+    // CR 613.1: power and toughness are read after the layers are applied. A
+    // snapshot taken with the layers still dirty holds unmaterialized values,
+    // and diffing against them would report a change that never happened.
+    let settled_before = before.layers_dirty.is_dirty().then(|| {
+        let mut settled = before.clone();
+        super::layers::flush_layers(&mut settled);
+        settled
+    });
+    let before = settled_before.as_ref().unwrap_or(before);
+    // The same holds for `after`. The Resolve All remainder can return with a
+    // late write unsettled (a Horde activation paid after the post-action
+    // pipeline). The glow reads a settled copy and leaves the game state as
+    // the drive left it.
+    let settled_after = after.layers_dirty.is_dirty().then(|| {
+        let mut settled = after.clone();
+        super::layers::flush_layers(&mut settled);
+        settled
+    });
+    let after = settled_after.as_ref().unwrap_or(after);
+    for &id in &after.battlefield {
+        let (Some(old), Some(new)) = (before.objects.get(&id), after.objects.get(&id)) else {
+            continue;
+        };
+        // A phased-out permanent is not a permanent that exists (CR 702.26b),
+        // so phasing in or out is not a P/T change of one object.
+        if !old.is_phased_in_permanent() || !new.is_phased_in_permanent() {
+            continue;
+        }
+        if old.incarnation != new.incarnation {
+            continue;
+        }
+        let is_creature = |object: &crate::game::game_object::GameObject| {
+            object.card_types.core_types.contains(&CoreType::Creature)
+        };
+        if !is_creature(old) || !is_creature(new) {
+            continue;
+        }
+        let (Some(old_power), Some(old_toughness), Some(power), Some(toughness)) =
+            (old.power, old.toughness, new.power, new.toughness)
+        else {
+            continue;
+        };
+        if old_power == power && old_toughness == toughness {
+            continue;
+        }
+        events.push(GameEvent::PowerToughnessChanged {
+            object_id: id,
+            incarnation: new.incarnation,
+            power,
+            toughness,
+            power_delta: i64::from(power) - i64::from(old_power),
+            toughness_delta: i64::from(toughness) - i64::from(old_toughness),
+            kind: PowerToughnessChangeKind::BoundaryPresentation,
+        });
+    }
+}
+
 fn finish_action_boundary_with_lifecycle(
     state: &mut GameState,
     raw: RawActionApplication,
@@ -3161,6 +3241,11 @@ fn finish_action_boundary_with_lifecycle(
     } else {
         super::log::resolve_log_entries(&result.events, &boundary_snapshot, state)
     };
+    // Appended after the log derivation so the glow adds no log entry. A
+    // reversed activation restored the pre-action state, so nothing changed.
+    if !reversed {
+        emit_power_toughness_presentation(&boundary_snapshot, state, &mut result.events);
+    }
     if preserve_interaction && !auto_pass_advanced {
         interaction::preserve_interaction_slots(state, previous_interaction_slots.clone());
     } else if interaction::rebind_interaction_slots_after_action(
@@ -10380,6 +10465,7 @@ pub(crate) fn resume_stack_resolution_session_runner(
         finalize_display_state(state);
         result.log_entries =
             super::log::resolve_log_entries(&result.events, &boundary_snapshot, state);
+        emit_power_toughness_presentation(&boundary_snapshot, state, &mut result.events);
         interaction::ensure_interaction_authority(state);
         #[cfg(debug_assertions)]
         debug_assert_runtime_resolution_invariants(state);
@@ -11238,8 +11324,10 @@ pub(crate) fn resume_auto_pass_after_resolve_all(
                 reconcile_terminal_sba
             };
         reconcile_terminal_result_completing_resolution(state, &mut result, reconcile)?;
-
         let log_entries = super::log::resolve_log_entries(&result.events, &before, state);
+        // After the log derivation, before the batch absorbs the events: the
+        // glow adds no log entry.
+        emit_power_toughness_presentation(&before, state, &mut result.events);
         batch.items_resolved = batch.items_resolved.saturating_add(
             result
                 .events
@@ -28675,5 +28763,113 @@ mod damage_history_priority_cost_tests {
                 "auto-pass sampling must defer unread full-history ranking"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod power_toughness_presentation_tests {
+    use super::*;
+    use crate::game::zones::create_object;
+    use crate::types::game_state::LayersDirty;
+
+    /// A settled board holding one creature at the given power and toughness.
+    fn board(reading: i32) -> (GameState, ObjectId) {
+        let mut state = GameState::new_two_player(42);
+        let id = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(0),
+            "Synthetic Extreme Creature".to_string(),
+            Zone::Battlefield,
+        );
+        let object = state.objects.get_mut(&id).expect("just created");
+        object.card_types.core_types.push(CoreType::Creature);
+        object.power = Some(reading);
+        object.toughness = Some(reading);
+        state.layers_dirty = LayersDirty::Clean;
+        (state, id)
+    }
+
+    fn presented_deltas(old: i32, new: i32) -> (i64, i64) {
+        let (before, id) = board(old);
+        let mut after = before.clone();
+        let object = after.objects.get_mut(&id).expect("same board");
+        object.power = Some(new);
+        object.toughness = Some(new);
+        let mut events = Vec::new();
+        emit_power_toughness_presentation(&before, &after, &mut events);
+        let [GameEvent::PowerToughnessChanged {
+            power,
+            toughness,
+            power_delta,
+            toughness_delta,
+            kind: PowerToughnessChangeKind::BoundaryPresentation,
+            ..
+        }] = events.as_slice()
+        else {
+            panic!("expected one presentation event, got {events:?}");
+        };
+        assert_eq!((*power, *toughness), (new, new));
+        (*power_delta, *toughness_delta)
+    }
+
+    #[test]
+    fn an_increase_wider_than_i32_is_exact() {
+        let expected = i64::from(i32::MAX) + 1;
+        assert_eq!(presented_deltas(-1, i32::MAX), (expected, expected));
+    }
+
+    #[test]
+    fn a_decrease_wider_than_i32_is_exact() {
+        let expected = -i64::from(i32::MAX) - 2;
+        assert_eq!(presented_deltas(i32::MAX, -2), (expected, expected));
+    }
+
+    /// CR 613.1 + CR 122.1a: a write left unsettled when the boundary is
+    /// compared still reads as its settled value, and the compared state is
+    /// not flushed by the comparison.
+    #[test]
+    fn an_unsettled_after_state_is_read_settled_without_being_changed() {
+        let (mut before, id) = board(2);
+        let object = before.objects.get_mut(&id).expect("just created");
+        object.base_power = Some(2);
+        object.base_toughness = Some(2);
+        object.base_card_types = object.card_types.clone();
+        let mut after = before.clone();
+        after
+            .objects
+            .get_mut(&id)
+            .expect("same board")
+            .counters
+            .insert(crate::types::counter::CounterType::Plus1Plus1, 1);
+        after.layers_dirty.mark_full();
+
+        let mut events = Vec::new();
+        emit_power_toughness_presentation(&before, &after, &mut events);
+
+        assert!(
+            matches!(
+                events.as_slice(),
+                [GameEvent::PowerToughnessChanged {
+                    power: 3,
+                    toughness: 3,
+                    power_delta: 1,
+                    toughness_delta: 1,
+                    ..
+                }]
+            ),
+            "{events:?}"
+        );
+        assert!(after.layers_dirty.is_dirty());
+        assert_eq!(after.objects[&id].power, Some(2));
+    }
+
+    /// The exact reverse of the increase above. Its difference is `i32::MIN`,
+    /// which `i32` holds, so this pins the value without discriminating the
+    /// widening.
+    #[test]
+    fn the_reverse_of_the_widest_increase_is_exact() {
+        let expected = i64::from(i32::MIN);
+        assert_eq!(presented_deltas(i32::MAX, -1), (expected, expected));
     }
 }

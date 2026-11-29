@@ -1955,6 +1955,9 @@ export interface AbilityBlockEntry {
 
 export interface GameObject {
   id: ObjectId;
+  /** CR 400.7: monotonic storage-identity epoch, bumped on every real zone
+   *  change. `0`/absent on saves written before it was transported. */
+  incarnation?: number;
   card_id: CardId;
   owner: PlayerId;
   controller: PlayerId;
@@ -4147,7 +4150,24 @@ export type GameEvent =
   | { type: "PlayerCounterChanged"; data: { player: PlayerId; counter_kind: PlayerCounterKind; delta: number } }
   | { type: "SpeedChanged"; data: { player: PlayerId; old_speed: number | null; new_speed: number | null } }
   | { type: "CreatureExploited"; data: { exploiter: ObjectId; exploiter_incarnation?: number | null; sacrificed: ObjectId } }
-  | { type: "PowerToughnessChanged"; data: { object_id: ObjectId; power: number; toughness: number; power_delta: number; toughness_delta: number } }
+  // CR 400.7: `incarnation` pins the reported object's storage-identity epoch;
+  // `kind` distinguishes the SBA layer report (log only) from the action
+  // boundary's presentation diff (the pump glow). Older events omit both:
+  // `0` means unknown incarnation (id-only element lookup) and the kind
+  // defaults to the non-visual layer report.
+  | {
+      type: "PowerToughnessChanged";
+      data: {
+        object_id: ObjectId;
+        incarnation?: number;
+        power: number;
+        toughness: number;
+        /** Exact `new - old`; may exceed the 32-bit range of the readings. */
+        power_delta: number;
+        toughness_delta: number;
+        kind?: "LayerReevaluation" | "BoundaryPresentation";
+      };
+    }
   | { type: "RoomEntered"; data: { player_id: PlayerId; dungeon: DungeonId; room_index: number; room_name: string } }
   | { type: "BecomesPlotted"; data: { object_id: ObjectId; player_id: PlayerId } }
   | { type: "DungeonCompleted"; data: { player_id: PlayerId; dungeon: DungeonId } }

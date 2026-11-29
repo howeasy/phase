@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "PowerToughnessChanged carries incarnation and a change kind for the action-boundary pump glow; its power and toughness deltas are exact 64-bit integers"
+}

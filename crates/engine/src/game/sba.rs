@@ -236,10 +236,12 @@ fn run_state_based_action_iterations(
                     if new_p != *old_p || new_t != *old_t {
                         events.push(GameEvent::PowerToughnessChanged {
                             object_id: *id,
+                            incarnation: obj.incarnation,
                             power: new_p,
                             toughness: new_t,
-                            power_delta: new_p - old_p,
-                            toughness_delta: new_t - old_t,
+                            power_delta: i64::from(new_p) - i64::from(*old_p),
+                            toughness_delta: i64::from(new_t) - i64::from(*old_t),
+                            kind: crate::types::events::PowerToughnessChangeKind::LayerReevaluation,
                         });
                     }
                 }
@@ -3117,6 +3119,64 @@ mod tests {
         obj.toughness = Some(toughness);
         obj.entered_battlefield_turn = Some(state.turn_number);
         id
+    }
+
+    /// The layer report's deltas when a re-evaluation moves a creature's power
+    /// and toughness from `old` to `new`.
+    fn layer_report_deltas(old: i32, new: i32) -> (i64, i64) {
+        let mut state = setup();
+        let id = create_creature(
+            &mut state,
+            CardId(1),
+            PlayerId(0),
+            "Synthetic Extreme Creature",
+            old,
+            old,
+        );
+        let object = state.objects.get_mut(&id).unwrap();
+        object.base_card_types = object.card_types.clone();
+        object.base_power = Some(new);
+        object.base_toughness = Some(new);
+        state.layers_dirty.mark_full();
+        let mut events = Vec::new();
+        check_state_based_actions(&mut state, &mut events);
+        events
+            .iter()
+            .find_map(|event| match event {
+                GameEvent::PowerToughnessChanged {
+                    object_id,
+                    power,
+                    toughness,
+                    power_delta,
+                    toughness_delta,
+                    ..
+                } if *object_id == id => {
+                    assert_eq!((*power, *toughness), (new, new));
+                    Some((*power_delta, *toughness_delta))
+                }
+                _ => None,
+            })
+            .expect("the re-evaluation reports the change")
+    }
+
+    #[test]
+    fn layer_report_increase_wider_than_i32_is_exact() {
+        let expected = i64::from(i32::MAX) + 1;
+        assert_eq!(layer_report_deltas(-1, i32::MAX), (expected, expected));
+    }
+
+    #[test]
+    fn layer_report_decrease_wider_than_i32_is_exact() {
+        let expected = -i64::from(i32::MAX) - 2;
+        assert_eq!(layer_report_deltas(i32::MAX, -2), (expected, expected));
+    }
+
+    /// Pins the exact reverse of the increase above; `i32::MIN` fits in `i32`,
+    /// so it does not discriminate the widening.
+    #[test]
+    fn layer_report_reverse_of_the_widest_increase_is_exact() {
+        let expected = i64::from(i32::MIN);
+        assert_eq!(layer_report_deltas(i32::MAX, -1), (expected, expected));
     }
 
     /// CR 301.6: a land permanent — the legal host class for Fortification,
