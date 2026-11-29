@@ -6718,10 +6718,9 @@ mod tests {
             events
                 .iter()
                 .filter_map(|event| match event {
-                    GameEvent::StackResolved {
-                        object_id,
-                        outcome,
-                    } if *object_id == entry => Some(*outcome),
+                    GameEvent::StackResolved { object_id, outcome } if *object_id == entry => {
+                        Some(*outcome)
+                    }
                     _ => None,
                 })
                 .collect::<Vec<_>>()
@@ -17940,7 +17939,9 @@ mod tests {
         let resolved_once = |events: &[GameEvent], id: ObjectId| {
             events
                 .iter()
-                .filter(|e| matches!(e, GameEvent::StackResolved { object_id, .. } if *object_id == id))
+                .filter(
+                    |e| matches!(e, GameEvent::StackResolved { object_id, .. } if *object_id == id),
+                )
                 .count()
         };
 

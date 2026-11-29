@@ -508,10 +508,9 @@ fn equip_stack_outcomes(equip: &EquipOutcome) -> Vec<StackResolutionOutcome> {
         .events
         .iter()
         .filter_map(|event| match event {
-            GameEvent::StackResolved {
-                object_id,
-                outcome,
-            } if *object_id == equip.equip_entry => Some(*outcome),
+            GameEvent::StackResolved { object_id, outcome } if *object_id == equip.equip_entry => {
+                Some(*outcome)
+            }
             _ => None,
         })
         .collect()

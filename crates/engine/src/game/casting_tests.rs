@@ -44680,10 +44680,9 @@ fn bestow_illegal_target_at_resolution_reverts_to_creature() {
     let outcomes: Vec<_> = events
         .iter()
         .filter_map(|event| match event {
-            GameEvent::StackResolved {
-                object_id,
-                outcome,
-            } if *object_id == bestow_id => Some(*outcome),
+            GameEvent::StackResolved { object_id, outcome } if *object_id == bestow_id => {
+                Some(*outcome)
+            }
             _ => None,
         })
         .collect();

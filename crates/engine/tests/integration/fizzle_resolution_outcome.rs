@@ -25,7 +25,8 @@ use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 
 const LIGHTNING_BOLT: &str = "Lightning Bolt deals 3 damage to any target.";
-const FORKED_BOLT: &str = "Forked Bolt deals 2 damage divided as you choose among one or two targets.";
+const FORKED_BOLT: &str =
+    "Forked Bolt deals 2 damage divided as you choose among one or two targets.";
 const LOST_IN_THE_SPIRIT_WORLD: &str = "Return up to one target creature to its owner's hand. Create a 1/1 colorless Spirit creature token with \"This token can't block or be blocked by non-Spirit creatures.\"";
 const FIREBOLT: &str = "Firebolt deals 2 damage to any target.\nFlashback {4}{R} (You may cast this card from your graveyard for its flashback cost. Then exile it.)";
 const PRODIGAL_SORCERER: &str = "{T}: This creature deals 1 damage to any target.";
@@ -48,10 +49,9 @@ fn stack_outcomes(events: &[GameEvent], entry: ObjectId) -> Vec<StackResolutionO
     events
         .iter()
         .filter_map(|event| match event {
-            GameEvent::StackResolved {
-                object_id,
-                outcome,
-            } if *object_id == entry => Some(*outcome),
+            GameEvent::StackResolved { object_id, outcome } if *object_id == entry => {
+                Some(*outcome)
+            }
             _ => None,
         })
         .collect()
@@ -91,7 +91,12 @@ fn spell_fizzle_reports_all_targets_illegal() {
     let (mut runner, bolt, bear) = bolt_board();
 
     let mut commit = runner.cast(bolt).target_object(bear).commit();
-    let entry = commit.state().stack.back().expect("the bolt is on the stack").id;
+    let entry = commit
+        .state()
+        .stack
+        .back()
+        .expect("the bolt is on the stack")
+        .id;
     zones::move_to_zone(commit.state_mut(), bear, Zone::Graveyard, &mut Vec::new());
     let outcome = commit.resolve();
 
@@ -101,7 +106,8 @@ fn spell_fizzle_reports_all_targets_illegal() {
         "CR 608.2b: exactly one fizzle report, with the fizzle outcome"
     );
     assert_eq!(
-        outcome.state().players[1].life, 20,
+        outcome.state().players[1].life,
+        20,
         "CR 608.2b: a fizzled spell deals no damage"
     );
     assert_eq!(
@@ -118,7 +124,12 @@ fn normal_spell_resolution_reports_resolved() {
     let (mut runner, bolt, bear) = bolt_board();
 
     let commit = runner.cast(bolt).target_object(bear).commit();
-    let entry = commit.state().stack.back().expect("the bolt is on the stack").id;
+    let entry = commit
+        .state()
+        .stack
+        .back()
+        .expect("the bolt is on the stack")
+        .id;
     let outcome = commit.resolve();
 
     assert_eq!(
@@ -172,7 +183,12 @@ fn activated_ability_fizzle_reports_all_targets_illegal() {
             targets: vec![TargetRef::Object(bear)],
         })
         .expect("target the bear");
-    let entry = runner.state().stack.back().expect("the ability is on the stack").id;
+    let entry = runner
+        .state()
+        .stack
+        .back()
+        .expect("the ability is on the stack")
+        .id;
 
     zones::move_to_zone(runner.state_mut(), bear, Zone::Graveyard, &mut Vec::new());
     runner.act(GameAction::PassPriority).expect("P0 passes");
@@ -217,7 +233,8 @@ fn activated_ability_with_legal_target_reports_resolved() {
         "the ability resolved"
     );
     assert_eq!(
-        outcome.state().objects[&bear].damage_marked, 1,
+        outcome.state().objects[&bear].damage_marked,
+        1,
         "the legal target took the ability's 1 damage"
     );
 }
@@ -246,7 +263,12 @@ fn some_of_several_targets_illegal_still_resolves() {
             (TargetRef::Object(second), 1),
         ])
         .commit();
-    let entry = commit.state().stack.back().expect("Forked Bolt is on the stack").id;
+    let entry = commit
+        .state()
+        .stack
+        .back()
+        .expect("Forked Bolt is on the stack")
+        .id;
     zones::move_to_zone(commit.state_mut(), first, Zone::Graveyard, &mut Vec::new());
     let outcome = commit.resolve();
 
@@ -256,7 +278,8 @@ fn some_of_several_targets_illegal_still_resolves() {
         "CR 608.2b: one illegal target of two does not stop resolution"
     );
     assert_eq!(
-        outcome.state().objects[&second].damage_marked, 1,
+        outcome.state().objects[&second].damage_marked,
+        1,
         "the surviving target takes its announced 1 of the 2 damage"
     );
 }
@@ -357,7 +380,12 @@ fn flashback_fizzle_reports_fizzle_and_exiles() {
         .casting_variant(CastingVariant::Flashback)
         .target_object(bear)
         .commit();
-    let entry = commit.state().stack.back().expect("Firebolt is on the stack").id;
+    let entry = commit
+        .state()
+        .stack
+        .back()
+        .expect("Firebolt is on the stack")
+        .id;
     zones::move_to_zone(commit.state_mut(), bear, Zone::Graveyard, &mut Vec::new());
     let outcome = commit.resolve();
 
@@ -391,7 +419,12 @@ fn flashback_fizzle_reports_fizzle_and_exiles() {
 fn non_flashback_fizzle_goes_to_graveyard() {
     let (mut runner, bolt, bear) = bolt_board();
     let mut commit = runner.cast(bolt).target_object(bear).commit();
-    let entry = commit.state().stack.back().expect("the bolt is on the stack").id;
+    let entry = commit
+        .state()
+        .stack
+        .back()
+        .expect("the bolt is on the stack")
+        .id;
     zones::move_to_zone(commit.state_mut(), bear, Zone::Graveyard, &mut Vec::new());
     let outcome: CastOutcome = commit.resolve();
 
