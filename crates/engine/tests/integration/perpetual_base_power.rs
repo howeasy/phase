@@ -246,14 +246,14 @@ fn teyo_plus_one_sets_target_base_power_to_its_toughness_and_grants_defender_att
         .as_legendary()
         .id();
     let wall = scenario
-        .add_creature_from_oracle(P0, "Wall of Stone", 0, 8, WALL_OF_STONE)
-        .defender()
+        .add_creature(P0, "Wall of Stone", 0, 8)
+        .from_oracle_text_with_keywords(&["Defender"], WALL_OF_STONE)
         .with_subtypes(vec!["Wall"])
         .with_mana_cost(parse_mtgjson_mana_cost("{1}{R}{R}"))
         .id();
     let control = scenario
-        .add_creature_from_oracle(P0, "Wall of Stone", 0, 8, WALL_OF_STONE)
-        .defender()
+        .add_creature(P0, "Wall of Stone", 0, 8)
+        .from_oracle_text_with_keywords(&["Defender"], WALL_OF_STONE)
         .with_subtypes(vec!["Wall"])
         .with_mana_cost(parse_mtgjson_mana_cost("{1}{R}{R}"))
         .id();
@@ -350,8 +350,8 @@ fn teyo_set_base_power_is_frozen_when_toughness_changes_later() {
         .as_legendary()
         .id();
     let wall = scenario
-        .add_creature_from_oracle(P0, "Wall of Stone", 0, 8, WALL_OF_STONE)
-        .defender()
+        .add_creature(P0, "Wall of Stone", 0, 8)
+        .from_oracle_text_with_keywords(&["Defender"], WALL_OF_STONE)
         .with_subtypes(vec!["Wall"])
         .with_mana_cost(parse_mtgjson_mana_cost("{1}{R}{R}"))
         .id();
@@ -396,6 +396,24 @@ fn teyo_set_base_power_is_frozen_when_toughness_changes_later() {
         pumped.has_keyword(&Keyword::Defender),
         "the Wall must keep its printed Defender"
     );
+    // The fixture's keyword-hint parse must install the printed keyword exactly
+    // once and no spell ability (the reminder-bearing line is a keyword line,
+    // not an unimplemented effect).
+    assert_eq!(
+        pumped
+            .keywords
+            .iter()
+            .filter(|keyword| **keyword == Keyword::Defender)
+            .count(),
+        1,
+        "the printed keyword line must yield exactly one Defender, got {:?}",
+        pumped.keywords
+    );
+    assert!(
+        pumped.abilities.is_empty(),
+        "Defender is a keyword, not a spell ability (found {} spell abilities)",
+        pumped.abilities.len()
+    );
     assert_eq!(
         set_base_power_values(&runner, wall),
         vec![8],
@@ -420,14 +438,14 @@ fn teyo_plus_one_with_no_target_edits_nothing() {
         .as_legendary()
         .id();
     let wall = scenario
-        .add_creature_from_oracle(P0, "Wall of Stone", 0, 8, WALL_OF_STONE)
-        .defender()
+        .add_creature(P0, "Wall of Stone", 0, 8)
+        .from_oracle_text_with_keywords(&["Defender"], WALL_OF_STONE)
         .with_subtypes(vec!["Wall"])
         .with_mana_cost(parse_mtgjson_mana_cost("{1}{R}{R}"))
         .id();
     let control = scenario
-        .add_creature_from_oracle(P0, "Wall of Stone", 0, 8, WALL_OF_STONE)
-        .defender()
+        .add_creature(P0, "Wall of Stone", 0, 8)
+        .from_oracle_text_with_keywords(&["Defender"], WALL_OF_STONE)
         .with_subtypes(vec!["Wall"])
         .with_mana_cost(parse_mtgjson_mana_cost("{1}{R}{R}"))
         .id();
