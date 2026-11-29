@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  ACTIVATED_ABILITY_COPY_MS,
+  ACTIVATED_ABILITY_COPY_OPACITY,
+  ACTIVATED_ABILITY_DIP_PX,
   ATTACH_TUCK_MS,
   CONTROL_EDGE_DELAY_MS,
   CONTROL_EDGE_MS,
@@ -15,6 +18,7 @@ import {
   SHUFFLE_RIFFLE_MS,
   SHUFFLE_STAGGER_MS,
   TRANSFORM_TOTAL_MS,
+  activatedAbilityDipKeyframes,
   controlEdgeKeyframes,
   momentScale,
   seatCloseTiming,
@@ -38,6 +42,17 @@ describe("gaps motion: the mock-up's numbers", () => {
     expect(CONTROL_EDGE_DELAY_MS).toBe(180);
     expect(CONTROL_EDGE_MS).toBe(420);
     expect(CONTROL_MOMENT_MS).toBe(600);
+  });
+
+  it("dips an activated ability's source 5 px while its copy flies in 220 ms", () => {
+    expect(ACTIVATED_ABILITY_COPY_MS).toBe(220);
+    expect(ACTIVATED_ABILITY_DIP_PX).toBe(5);
+    expect(ACTIVATED_ABILITY_COPY_OPACITY).toBe(0.9);
+    const frames = activatedAbilityDipKeyframes();
+    expect(frames).toHaveLength(3);
+    expect(frames[1]?.translate).toBe("0 -5px");
+    // The dip returns to rest, so the source keeps its own committed pose.
+    expect(frames[0]?.translate).toBe(frames[2]?.translate);
   });
 
   it("keeps a leaving seat's three cards 40 ms apart and closes in 380 ms", () => {

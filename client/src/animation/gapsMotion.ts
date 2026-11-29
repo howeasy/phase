@@ -1,8 +1,8 @@
 /**
  * Missing-moment motion: the approved animations' timing and geometry.
  *
- * Ported from `design/animation-gaps/gaps-mockup.html` (options 1A, 2A, 4A,
- * 5B). Every value is the mock-up's script value at the default speed; the
+ * Ported from `design/animation-gaps/gaps-mockup.html` (options 1A, 2A, 3A,
+ * 4A, 5B). Every value is the mock-up's script value at the default speed; the
  * presenter multiplies it by the presentation pace. Pure functions only —
  * nothing here touches the DOM — so the numbers are unit-testable.
  */
@@ -53,6 +53,14 @@ export const SEAT_CLOSE_TOTAL_MS = 380;
 /** The eliminated tab's committed width (`max-w-[3.25rem]`), kept in the same
  *  unit as that class so a larger root font scales both together. */
 export const SEAT_OUT_MARKER_WIDTH = "3.25rem";
+
+/** An activated ability's card-sized copy travelling from its source to the
+ *  stack, and the source's own dip on the same clock (mock-up `220`). */
+export const ACTIVATED_ABILITY_COPY_MS = 220;
+/** How far the source dips while the copy leaves (mock-up `-5px`). */
+export const ACTIVATED_ABILITY_DIP_PX = 5;
+/** The copy's opacity while it flies (mock-up `copy.style.opacity = .9`). */
+export const ACTIVATED_ABILITY_COPY_OPACITY = 0.9;
 
 /** A library riffle's split-and-rejoin (mock-up `260`). */
 export const SHUFFLE_RIFFLE_MS = 260;
@@ -172,6 +180,16 @@ export function momentScale(
   if (!(scale > 0) || nominalMs <= 0) return 0;
   if (clock.owningStepMs <= 0) return scale;
   return Math.min(scale, clock.owningStepMs / nominalMs);
+}
+
+/** The source's dip while its ability's copy sets out: still, 5 px up, still,
+ *  with no fill so the committed card's own tap owns its final pose. */
+export function activatedAbilityDipKeyframes(): Keyframe[] {
+  return [
+    { translate: "0 0" },
+    { translate: `0 -${ACTIVATED_ABILITY_DIP_PX}px` },
+    { translate: "0 0" },
+  ];
 }
 
 /** A board edge's single rose show (mock-up `[opacity 0, 1, 0]`, 420 ms). */

@@ -120,6 +120,11 @@ function recordingClassic(
         `cardTurn:${turn.objectId}:${turn.mode}:${turn.timeScale}`
         + `:${turn.before ? "face" : "back"}:${turn.after ? "face" : "back"}`,
       ),
+    spawnAbilityCopy: (copy) =>
+      calls.push(
+        `abilityCopy:${copy.sourceId}:${copy.stackEntryId}:${copy.timeScale}`
+        + `:${copy.snapshot ? "face" : "back"}`,
+      ),
     spawnAttachmentTuck: (attachmentId, target, timeScale) =>
       calls.push(
         `attachmentTuck:${attachmentId}:${"Object" in target ? `object:${target.Object}` : `player:${target.Player}`}:${timeScale}`,

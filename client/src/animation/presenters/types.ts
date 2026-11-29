@@ -110,6 +110,37 @@ export interface ActiveMillReveal {
   timeScale: number;
 }
 
+/**
+ * A card-sized copy of an activated ability's source gliding to the stack,
+ * while the source itself dips 5 px and stays. The copy's stack entry is
+ * veiled from launch until the copy lands and the presented snapshot commits,
+ * so the real entry never plays a second arrival over the flight.
+ */
+export interface ActiveAbilityCopy {
+  id: number;
+  /** The object the copy is taken from; its own committed card keeps its tap
+   *  or zone change, so the flight never moves or hides the source itself. */
+  sourceId: ObjectId;
+  /** The activating ability's stack entry, hidden until this flight releases. */
+  stackEntryId: ObjectId;
+  /** The source card's centre where the copy starts, and the stack slot's
+   *  centre where the committed entry will appear. */
+  from: Point;
+  to: Point;
+  /** The source card's laid-out size; the copy is card-sized. */
+  size: Size;
+  /** The face the viewer may see on the source; `null` shows a card back. */
+  snapshot: AnimationImageSnapshot | null;
+  /** Fixed when the copy spawns, so a later pace change cannot retime it. */
+  timeScale: number;
+  /** The snapshot whose commit must land before the stack entry is unveiled. */
+  snapshotSeq: number;
+}
+
+/** What a choreography asks for; the presenter measures the source and the
+ *  stack slot at presentation time. */
+export type AbilityCopyRequest = Omit<ActiveAbilityCopy, "id" | "from" | "to" | "size">;
+
 /** A countered spell's fizzle where it sits on the stack. */
 export interface ActiveFizzle {
   id: number;
@@ -259,6 +290,9 @@ export interface ClassicPresenter {
     to: Point,
     timeScale: number,
   ): void;
+  /** An activated ability's card-sized copy: dip its source, veil the arriving
+   *  stack entry, and glide the copy from the source to that entry's slot. */
+  spawnAbilityCopy(copy: AbilityCopyRequest): void;
   /** Queue one card's library-to-hand travel and veil it until it lands. */
   spawnHandDraw(draw: HandDrawRequest): void;
   /** Where the card drawn at `slotIndex` of this step's `drawCount` draws

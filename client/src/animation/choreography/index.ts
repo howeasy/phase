@@ -10,6 +10,7 @@ import { eventCategory } from "../types.ts";
 import type { AnimationEvent, StepEffect } from "../types.ts";
 import type { Choreography, ChoreographyContext } from "../presenters/types.ts";
 import { presentAttached } from "./attached.ts";
+import { presentActivatedAbility } from "./activatedAbility.ts";
 import { presentCardsRevealed } from "./cardsRevealed.ts";
 import { presentControllerChanged } from "./controllerChanged.ts";
 import { presentDamageDealt } from "./damageDealt.ts";
@@ -45,6 +46,7 @@ const CHOREOGRAPHIES: Partial<Record<AnimationEvent["type"], Choreography>> = {
   TurnedFaceUp: presentTransformed,
   TurnedFaceDown: presentTransformed,
   Attached: presentAttached,
+  AbilityActivated: presentActivatedAbility,
   ControllerChanged: presentControllerChanged,
   PlayerLost: presentPlayerLost,
   PlayerPerformedAction: presentLibraryShuffle,

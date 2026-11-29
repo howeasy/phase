@@ -149,6 +149,8 @@ export const EVENT_DURATIONS: Record<string, number> = {
   TurnedFaceDown: 260,
   // The equipment/Aura tucks under its host.
   Attached: 220,
+  // A card-sized copy of an activated ability's source glides to the stack.
+  AbilityActivated: 220,
   // The creature slides to its new controller's board (240 ms), and that
   // board's rose edge starts at 180 ms and runs 420 ms.
   ControllerChanged: 600,

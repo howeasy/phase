@@ -74,6 +74,9 @@ const NON_VISUAL_EVENTS = new Set([
   // CR 603.2: bookkeeping for observer triggers, same class as
   // SagaChapterAbilityResolved; the observed ability's stack entry animates.
   "AbilityTriggered",
+  // Emitted alongside `AbilityActivated` for keyword-tagged activations, so
+  // the activation's own flight is the only presentation.
+  "ExhaustAbilityActivated",
   "ReplacementApplied",
   "Regenerated",
   "AttackersDeclared",

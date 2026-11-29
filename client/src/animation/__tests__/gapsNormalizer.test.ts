@@ -50,6 +50,23 @@ describe("normalizing the missing moments", () => {
     expect(steps[0]?.duration).toBe(380);
   });
 
+  it("gives an activated ability one 220 ms copy beat", () => {
+    const steps = normalizeEvents([
+      { type: "AbilityActivated", data: { player_id: 0, source_id: 1, stack_entry: 9 } },
+    ]);
+    expect(steps).toHaveLength(1);
+    expect(steps[0]?.duration).toBe(220);
+  });
+
+  it("adds no second beat for the exhaust bookkeeping emitted beside an activation", () => {
+    const steps = normalizeEvents([
+      { type: "AbilityActivated", data: { player_id: 0, source_id: 1, stack_entry: 9 } },
+      { type: "ExhaustAbilityActivated", data: { player_id: 0, source_id: 1, is_mana_ability: false } },
+    ]);
+    expect(steps).toHaveLength(1);
+    expect(steps[0]?.effects.map((effect) => effect.event.type)).toEqual(["AbilityActivated"]);
+  });
+
   it("covers the riffle's full stagger, not just one card", () => {
     const [step] = normalizeEvents([
       { type: "PlayerPerformedAction", data: { player_id: 1, action: "ShuffledLibrary" } },
@@ -75,8 +92,13 @@ describe("normalizing the missing moments", () => {
       [{ type: "PlayerLost", data: { player_id: 1, reasons: ["Conceded"] } }],
       { pacingMultipliers: pacing },
     );
+    const [activated] = normalizeEvents(
+      [{ type: "AbilityActivated", data: { player_id: 0, source_id: 1, stack_entry: 9 } }],
+      { pacingMultipliers: pacing },
+    );
     expect(turn?.duration).toBe(130);
     expect(shuffle?.duration).toBe(154);
     expect(leave?.duration).toBe(190);
+    expect(activated?.duration).toBe(110);
   });
 });

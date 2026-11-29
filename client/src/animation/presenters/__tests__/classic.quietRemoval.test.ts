@@ -25,6 +25,7 @@ function presenterFactory() {
     setRippleReveals: vi.fn(),
     setFizzles: vi.fn(),
     setCardTurns: vi.fn(),
+    setAbilityCopies: vi.fn(),
     setMeldForges: vi.fn(),
     setVignette: vi.fn(),
     addPendingDeath: vi.fn(),

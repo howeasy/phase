@@ -11,7 +11,9 @@ import {
   releaseQuietRemovalVeil,
   veilQuietRemoval,
 } from "../../animation/presenters/quietRemovalVeil.ts";
+import { releaseFlightVeilOnCommit } from "../../animation/presenters/flightVeilHold.ts";
 import type {
+  ActiveAbilityCopy,
   ActiveCardTurn,
   ActiveCastArc,
   ActiveFizzle,
@@ -32,6 +34,7 @@ import { usePresentationPace } from "../../hooks/usePresentationPace.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
+import { AbilityCopyAnimation } from "./AbilityCopyAnimation.tsx";
 import { CardRevealBurst } from "./CardRevealBurst.tsx";
 import { CardTurnAnimation } from "./CardTurnAnimation.tsx";
 import { CastArcAnimation } from "./CastArcAnimation.tsx";
@@ -126,6 +129,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   const [activeRippleReveals, setActiveRippleReveals] = useState<ActiveRippleReveal[]>([]);
   const [activeFizzles, setActiveFizzles] = useState<ActiveFizzle[]>([]);
   const [activeCardTurns, setActiveCardTurns] = useState<ActiveCardTurn[]>([]);
+  const [activeAbilityCopies, setActiveAbilityCopies] = useState<ActiveAbilityCopy[]>([]);
   const [activeMeldForges, setActiveMeldForges] = useState<ActiveMeldForge[]>([]);
   // The flights this overlay owns: the list as the teardown paths read it, and
   // the cancel of each landed flight's wait for its commit.
@@ -162,6 +166,31 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       useAnimationStore.getState().unveilFlight(fizzle.objectId);
     }
     fizzlesRef.current = [];
+  }, []);
+  // Ability copies veil the stack entry each will become. The mirror keeps a
+  // teardown able to release every veil synchronously, and the holds are the
+  // landed copies still waiting on their commit.
+  const abilityCopiesRef = useRef<ActiveAbilityCopy[]>([]);
+  const abilityCopyHoldsRef = useRef(
+    new Map<number, { stackEntryId: number; cancel: () => void }>(),
+  );
+  // Copies a teardown retired, so a late completion cannot re-hold their veil.
+  const discardedAbilityCopyIdsRef = useRef(new Set<number>());
+  useEffect(() => {
+    abilityCopiesRef.current = activeAbilityCopies;
+  }, [activeAbilityCopies]);
+  useEffect(() => () => {
+    const { unveilFlight } = useAnimationStore.getState();
+    for (const wait of abilityCopyHoldsRef.current.values()) {
+      wait.cancel();
+      unveilFlight(wait.stackEntryId);
+    }
+    abilityCopyHoldsRef.current.clear();
+    for (const copy of abilityCopiesRef.current) {
+      discardedAbilityCopyIdsRef.current.add(copy.id);
+      unveilFlight(copy.stackEntryId);
+    }
+    abilityCopiesRef.current = [];
   }, []);
 
   const vfxQuality = usePreferencesStore((s) => s.vfxQuality);
@@ -270,6 +299,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
         setRippleReveals: setActiveRippleReveals,
         setFizzles: setActiveFizzles,
         setCardTurns: setActiveCardTurns,
+        setAbilityCopies: setActiveAbilityCopies,
         setMeldForges: setActiveMeldForges,
         setVignette: setActiveVignette,
         addPendingDeath,
@@ -404,6 +434,53 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
 
   const handleRevealComplete = useCallback((id: number) => {
     setActiveReveals((prev) => prev.filter((r) => r.id !== id));
+  }, []);
+
+  /**
+   * A landed copy waits for its stack entry's snapshot to commit before
+   * unveiling, so the entry mounts hidden and then appears once — it never
+   * plays its own arrival beside the copy. A direct enqueue with no snapshot
+   * marker releases at once.
+   */
+  const handleAbilityCopyComplete = useCallback((copy: ActiveAbilityCopy) => {
+    // A copy retired by a teardown is gone; its completion must not re-hold.
+    if (discardedAbilityCopyIdsRef.current.has(copy.id)) return;
+    discardedAbilityCopyIdsRef.current.add(copy.id);
+    abilityCopiesRef.current = abilityCopiesRef.current.filter((item) => item.id !== copy.id);
+    setActiveAbilityCopies((prev) => prev.filter((item) => item.id !== copy.id));
+    let released = false;
+    const cancel = releaseFlightVeilOnCommit(copy.stackEntryId, copy.snapshotSeq, () => {
+      released = true;
+      abilityCopyHoldsRef.current.delete(copy.id);
+    });
+    if (!released) {
+      abilityCopyHoldsRef.current.set(copy.id, { stackEntryId: copy.stackEntryId, cancel });
+    }
+  }, []);
+
+  /**
+   * Retire copies the presentation will never finish, releasing each veil and
+   * its wait for the commit. Abandonment strands copies whose snapshot can no
+   * longer commit; a session change strands them all.
+   */
+  const discardAbilityCopies = useCallback((match: (copy: ActiveAbilityCopy) => boolean) => {
+    const kept: ActiveAbilityCopy[] = [];
+    let changed = false;
+    for (const copy of abilityCopiesRef.current) {
+      if (!match(copy)) {
+        kept.push(copy);
+        continue;
+      }
+      changed = true;
+      discardedAbilityCopyIdsRef.current.add(copy.id);
+      const wait = abilityCopyHoldsRef.current.get(copy.id);
+      wait?.cancel();
+      abilityCopyHoldsRef.current.delete(copy.id);
+      useAnimationStore.getState().unveilFlight(copy.stackEntryId);
+    }
+    if (!changed) return;
+    abilityCopiesRef.current = kept;
+    setActiveAbilityCopies(kept);
   }, []);
 
   const handleShatterComplete = useCallback((id: number) => {
@@ -547,17 +624,27 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       // are discarded here too.
       discardHandDraws((draw) => draw.snapshotSeq <= state.abandonedSnapshotSeq);
       discardQuietRemovals((box) => box.snapshotSeq <= state.abandonedSnapshotSeq);
+      discardAbilityCopies((copy) => copy.snapshotSeq <= state.abandonedSnapshotSeq);
     });
     const stopGame = useGameStore.subscribe((state, previous) => {
       if (state.gameSessionGeneration === previous.gameSessionGeneration) return;
       discardHandDraws(() => true);
       discardQuietRemovals(() => true);
+      discardAbilityCopies(() => true);
+      // A landed copy's veil waits in the holds map, not in the copy list, and
+      // a session boundary releases it too.
+      const { unveilFlight } = useAnimationStore.getState();
+      for (const wait of abilityCopyHoldsRef.current.values()) {
+        wait.cancel();
+        unveilFlight(wait.stackEntryId);
+      }
+      abilityCopyHoldsRef.current.clear();
     });
     return () => {
       stopAnimation();
       stopGame();
     };
-  }, [discardHandDraws, discardQuietRemovals]);
+  }, [discardHandDraws, discardQuietRemovals, discardAbilityCopies]);
 
   // The overlay is the only thing that lands a flight: an unmount must not
   // leave a veil behind for the card's next mount to inherit.
@@ -695,6 +782,15 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
           key={`card-turn-${turn.id}`}
           turn={turn}
           onComplete={() => handleCardTurnComplete(turn.id)}
+        />
+      ))}
+
+      {/* Activated abilities' card-sized copies gliding to the stack (z-46) */}
+      {activeAbilityCopies.map((copy) => (
+        <AbilityCopyAnimation
+          key={`ability-copy-${copy.id}`}
+          copy={copy}
+          onComplete={() => handleAbilityCopyComplete(copy)}
         />
       ))}
 

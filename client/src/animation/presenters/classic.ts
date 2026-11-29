@@ -27,6 +27,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import {
+  ACTIVATED_ABILITY_COPY_MS,
   ATTACH_TUCK_MS,
   CONTROL_EDGE_DELAY_MS,
   CONTROL_EDGE_MS,
@@ -34,6 +35,7 @@ import {
   MOMENT_EASE_OUT,
   SEAT_LIFT_PX,
   SEAT_OUT_MARKER_WIDTH,
+  activatedAbilityDipKeyframes,
   controlEdgeKeyframes,
   pacedMs,
   seatCloseTiming,
@@ -42,6 +44,7 @@ import {
 } from "../gapsMotion.ts";
 import type { VfxQuality } from "../types.ts";
 import type {
+  ActiveAbilityCopy,
   ActiveCastArc,
   ActiveCardTurn,
   ActiveFizzle,
@@ -78,6 +81,7 @@ let meldForgeIdCounter = 0;
 let quietRemovalIdCounter = 0;
 let fizzleIdCounter = 0;
 let cardTurnIdCounter = 0;
+let abilityCopyIdCounter = 0;
 
 /** The next id for a death effect: a struck card's clone and a ready image's
  *  shatter share one sequence, as they did before the presenters split. */
@@ -460,6 +464,7 @@ export interface ClassicPresenterDeps {
   setRippleReveals: (update: (previous: ActiveRippleReveal[]) => ActiveRippleReveal[]) => void;
   setFizzles: (update: (previous: ActiveFizzle[]) => ActiveFizzle[]) => void;
   setCardTurns: (update: (previous: ActiveCardTurn[]) => ActiveCardTurn[]) => void;
+  setAbilityCopies: (update: (previous: ActiveAbilityCopy[]) => ActiveAbilityCopy[]) => void;
   setMeldForges: (update: (previous: ActiveMeldForge[]) => ActiveMeldForge[]) => void;
   setVignette: (vignette: { damageAmount: number } | null) => void;
   addPendingDeath: (pending: PendingDeath) => void;
@@ -526,6 +531,31 @@ function playerBoardElement(playerId: number): HTMLElement | null {
     ?? document.querySelector<HTMLElement>(`[data-testid="opponent-seat-pane-${playerId}"]`)
     ?? document.querySelector<HTMLElement>(`[data-player-hud="${playerId}"]`)
   );
+}
+
+/**
+ * Where an activated ability's copy lands. Stack entries append at the pile's
+ * end, so the arriving entry's slot is one measured stagger step past the last
+ * drawn entry (the pile's own per-index offset, whatever the viewport changes
+ * it to). A lone entry has no step to measure, so the copy lands on it; with no
+ * pile on screen it aims where a cast's arc does. The real entry mounts only at
+ * the commit, under the flight's veil.
+ */
+function abilityCopyTarget(): Point {
+  const entries = [...document.querySelectorAll<HTMLElement>("[data-stack-entry]")]
+    .map((entry) => entry.getBoundingClientRect())
+    .filter((rect) => rect.width > 0);
+  const lastRect = entries[entries.length - 1];
+  if (!lastRect) {
+    return { x: window.innerWidth * 0.75, y: window.innerHeight * 0.4 };
+  }
+  const previous = entries.length > 1 ? entries[entries.length - 2]! : null;
+  const stepX = previous ? lastRect.x - previous.x : 0;
+  const stepY = previous ? lastRect.y - previous.y : 0;
+  return {
+    x: lastRect.x + stepX + lastRect.width / 2,
+    y: lastRect.y + stepY + lastRect.height / 2,
+  };
 }
 
 export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPresenter {
@@ -619,6 +649,35 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
       deps.setMillReveals((prev) => [
         ...prev,
         { id, cards, timing, from, to, timeScale },
+      ]);
+    },
+
+    spawnAbilityCopy: (copy) => {
+      const element = findCardElement(copy.sourceId);
+      const source = objectRect(copy.sourceId);
+      // Off screen there is no card to dip or measure: the committed entry
+      // shows the result without a flight.
+      if (!element || !source) return;
+      if (typeof element.animate === "function") {
+        element.animate(activatedAbilityDipKeyframes(), {
+          duration: pacedMs(ACTIVATED_ABILITY_COPY_MS, copy.timeScale),
+          easing: MOMENT_EASE_OUT,
+          fill: "none",
+        });
+      }
+      // The copy carries the card: hide the entry it becomes until the copy
+      // lands and the presented snapshot commits, so no frame shows both.
+      useAnimationStore.getState().veilFlight(copy.stackEntryId);
+      const id = ++abilityCopyIdCounter;
+      deps.setAbilityCopies((previous) => [
+        ...previous,
+        {
+          id,
+          ...copy,
+          from: { x: source.x + source.width / 2, y: source.y + source.height / 2 },
+          to: abilityCopyTarget(),
+          size: { width: source.width, height: source.height },
+        },
       ]);
     },
 

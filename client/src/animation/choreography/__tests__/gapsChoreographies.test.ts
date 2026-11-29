@@ -62,6 +62,12 @@ function recordingClassic(
         + `:${turn.before ? "face" : "back"}:${turn.after ? "face" : "back"}`,
       );
     },
+    spawnAbilityCopy: (copy) => {
+      calls.values.push(
+        `abilityCopy:${copy.sourceId}:${copy.stackEntryId}:${copy.timeScale}`
+        + `:${copy.snapshot ? "face" : "back"}`,
+      );
+    },
     spawnAttachmentTuck: (attachmentId, target, timeScale) => {
       calls.values.push(
         `attachmentTuck:${attachmentId}:${"Object" in target ? `object:${target.Object}` : `player:${target.Player}`}:${timeScale}`,
@@ -205,6 +211,59 @@ describe("a permanent turning over", () => {
 
     expect(reduced.values).toEqual([]);
     expect(absent.values).toEqual([]);
+  });
+});
+
+describe("an activated ability's copy", () => {
+  it("flies from the source to the entry the engine named for it", () => {
+    seed(state(boardObject(X)), state(boardObject(X)));
+    const calls: Calls = { values: [], slideEdges: [] };
+    const effect = effectFor(
+      { type: "AbilityActivated", data: { player_id: 0, source_id: X, stack_entry: Y } },
+      220,
+    );
+
+    presentEffect(effect, contextFor(effect, calls));
+
+    expect(calls.values).toEqual([`abilityCopy:${X}:${Y}:1:face`]);
+  });
+
+  it("scales the copy by the effect's own category pacing", () => {
+    seed(state(boardObject(X)), state(boardObject(X)));
+    const calls: Calls = { values: [], slideEdges: [] };
+    const effect: StepEffect = {
+      event: { type: "AbilityActivated", data: { player_id: 0, source_id: X, stack_entry: Y } },
+      duration: 110,
+      pacing: 0.5,
+    };
+
+    presentEffect(effect, contextFor(effect, calls, { owningStepMs: 110 }));
+
+    expect(calls.values).toEqual([`abilityCopy:${X}:${Y}:0.5:face`]);
+  });
+
+  it("shows the committed entry at once without a stack entry, a board surface or motion", () => {
+    seed(state(boardObject(X)), state(boardObject(X)));
+    const legacy: Calls = { values: [], slideEdges: [] };
+    const legacyEffect = effectFor(
+      { type: "AbilityActivated", data: { player_id: 0, source_id: X } },
+      220,
+    );
+    presentEffect(legacyEffect, contextFor(legacyEffect, legacy));
+
+    const absent: Calls = { values: [], slideEdges: [] };
+    const named = effectFor(
+      { type: "AbilityActivated", data: { player_id: 0, source_id: X, stack_entry: Y } },
+      220,
+    );
+    presentEffect(named, contextFor(named, absent, { objectRect: () => null }));
+
+    const reduced: Calls = { values: [], slideEdges: [] };
+    presentEffect(named, contextFor(named, reduced, { reduceMotion: true }));
+
+    expect(legacy.values).toEqual([]);
+    expect(absent.values).toEqual([]);
+    expect(reduced.values).toEqual([]);
   });
 });
 

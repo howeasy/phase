@@ -3,10 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { createClassicPresenter } from "../classic.ts";
-import type { ActiveCardTurn } from "../types.ts";
+import type { ActiveAbilityCopy, ActiveCardTurn } from "../types.ts";
 
 function presenterFactory(getPosition: (objectId: number) => DOMRect | undefined = () => undefined) {
   const setCardTurns = vi.fn();
+  const setAbilityCopies = vi.fn();
   const presenter = createClassicPresenter({
     containerRef: { current: null },
     particleRef: { current: null },
@@ -23,12 +24,13 @@ function presenterFactory(getPosition: (objectId: number) => DOMRect | undefined
     setRippleReveals: vi.fn(),
     setFizzles: vi.fn(),
     setCardTurns,
+    setAbilityCopies,
     setMeldForges: vi.fn(),
     setVignette: vi.fn(),
     addPendingDeath: vi.fn(),
     scheduleStepTimeout: vi.fn(),
   });
-  return { presenter, setCardTurns };
+  return { presenter, setCardTurns, setAbilityCopies };
 }
 
 interface MockAnimation {
@@ -49,14 +51,14 @@ function animateOf(element: Element): ReturnType<typeof vi.fn> {
 
 beforeEach(() => {
   useGameStore.setState({ gameState: null, lastCommittedSeq: 0 });
-  useAnimationStore.setState({ abandonedSnapshotSeq: 0 });
+  useAnimationStore.setState({ abandonedSnapshotSeq: 0, flightVeiledObjectIds: new Set<number>() });
   document.body.innerHTML = "";
 });
 
 afterEach(() => {
   document.body.innerHTML = "";
   useGameStore.setState({ gameState: null, lastCommittedSeq: 0 });
-  useAnimationStore.setState({ abandonedSnapshotSeq: 0 });
+  useAnimationStore.setState({ abandonedSnapshotSeq: 0, flightVeiledObjectIds: new Set<number>() });
 });
 
 describe("the missing moments in the Classic presenter", () => {
@@ -76,6 +78,75 @@ describe("the missing moments in the Classic presenter", () => {
     expect(setCardTurns).toHaveBeenCalledTimes(1);
     const update = setCardTurns.mock.calls[0]?.[0] as (previous: ActiveCardTurn[]) => ActiveCardTurn[];
     expect(update([])).toEqual([expect.objectContaining({ objectId: 7, mode: "turn", timeScale: 1 })]);
+  });
+
+  it("dips an ability's source 5 px and sends a card-sized copy to its stack slot", () => {
+    document.body.innerHTML = `
+      <div data-object-id="7"></div>
+      <div data-stack-entry="20"></div>
+      <div data-stack-entry="21"></div>
+    `;
+    const source = document.querySelector<HTMLElement>('[data-object-id="7"]')!;
+    const previous = document.querySelector<HTMLElement>('[data-stack-entry="20"]')!;
+    const last = document.querySelector<HTMLElement>('[data-stack-entry="21"]')!;
+    stubAnimate(source);
+    stubAnimate(last);
+    previous.getBoundingClientRect = () => new DOMRect(600, 100, 60, 80);
+    last.getBoundingClientRect = () => new DOMRect(610, 138, 60, 80);
+    const { presenter, setAbilityCopies } = presenterFactory(() => new DOMRect(10, 20, 60, 80));
+
+    presenter.spawnAbilityCopy({
+      sourceId: 7,
+      stackEntryId: 21,
+      snapshot: null,
+      timeScale: 1,
+      snapshotSeq: 5,
+    });
+
+    // The source dips and returns; no filled frame can override its own tap.
+    const [frames, timing] = animateOf(source).mock.calls[0]! as [Keyframe[], KeyframeAnimationOptions];
+    expect(frames[1]?.translate).toBe("0 -5px");
+    expect(timing.duration).toBe(220);
+    expect(timing.fill).toBe("none");
+
+    // Only the arriving stack entry is veiled, never the source permanent.
+    expect(useAnimationStore.getState().flightVeiledObjectIds.has(21)).toBe(true);
+    expect(useAnimationStore.getState().flightVeiledObjectIds.has(7)).toBe(false);
+    // Existing entries keep their own 180 ms layout transition; this flight
+    // never animates them a second time.
+    expect(animateOf(last)).not.toHaveBeenCalled();
+
+    const update = setAbilityCopies.mock.calls[0]?.[0] as (
+      previous: ActiveAbilityCopy[],
+    ) => ActiveAbilityCopy[];
+    const [copy] = update([]);
+    expect(copy).toMatchObject({
+      sourceId: 7,
+      stackEntryId: 21,
+      // The source's centre, the entry's measured size, and one stagger step
+      // past the last entry (the pile's own per-index offset).
+      from: { x: 40, y: 60 },
+      to: { x: 650, y: 216 },
+      size: { width: 60, height: 80 },
+      timeScale: 1,
+      snapshotSeq: 5,
+    });
+  });
+
+  it("sends no copy or veil when the source has no board surface", () => {
+    document.body.innerHTML = `<div data-stack-entry="21"></div>`;
+    const { presenter, setAbilityCopies } = presenterFactory();
+
+    presenter.spawnAbilityCopy({
+      sourceId: 7,
+      stackEntryId: 21,
+      snapshot: null,
+      timeScale: 1,
+      snapshotSeq: 5,
+    });
+
+    expect(setAbilityCopies).not.toHaveBeenCalled();
+    expect(useAnimationStore.getState().flightVeiledObjectIds.size).toBe(0);
   });
 
   it("tucks an attachment under its host and keeps the host above it", () => {
