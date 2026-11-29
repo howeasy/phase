@@ -79,7 +79,7 @@ describe("PlayerArea", () => {
     const anchor = container.querySelector("[data-player-hud-anchor]");
     expect(anchor).not.toBeNull();
     expect(anchor?.getAttribute("style")).toContain(
-      "calc(var(--corner-hand-reserve, 0px) / -2)",
+      "max(calc(var(--corner-hand-reserve, 0px) / -2), min(0px, calc(14rem - 50vw + var(--game-log-width, 0px) / 2)))",
     );
   });
 
