@@ -3,7 +3,6 @@ import {
   type DamageCause,
   damageCauseOf,
   type ResolvingOrigin,
-  resolvingSourceOf,
 } from "../../../animation/damageCause.ts";
 import type { AnimationEvent } from "../../../animation/types.ts";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
@@ -13,10 +12,8 @@ import {
   type CardFlightSpec,
   type CardFlightSpecContext,
   cardFlightSpecFor,
-  counterLeaveMs,
   flightPresents,
   type RippleLook,
-  rippleLookFor,
   type SweepLook,
   type SweepSpec,
 } from "./cardFlightSpecs.ts";
@@ -293,16 +290,9 @@ function damageStrikeSpecFor(
   return { kind: "damage", ...cause, target, amount, pace, owningStepMs, snapshotSeq };
 }
 
-// CR 701.6a: to counter a spell or ability is to cancel it, removing it from
-// the stack. The ripple leaves from what counters it, as its damage would.
-function counterRippleSpecFor(event: AnimationEvent, { pre, pace }: CardFlightSpecContext): CounterRippleSpec | null {
-  if (pace <= 0 || event.type !== "SpellCountered") return null;
-  const resolving = resolvingSourceOf(event.data.countered_by, pre);
-  if (!resolving) return null;
-  const { source, origin } = resolving;
-  const look = rippleLookFor(source.color);
-  return { kind: "ripple", origin, targetId: event.data.object_id, look, pace, leaveMs: counterLeaveMs(pace) };
-}
+// CR 701.6a: a countered spell is presented by the Classic fizzle
+// (`choreography/spellCountered`); its GL ripple and wash were removed with
+// the old counter effect so nothing plays on top of the fizzle.
 
 // CR 122.1: a counter is a marker placed on an object; it plays where the
 // permanent it is put on or removed from lies.
@@ -330,7 +320,6 @@ export function cardVfxSpecFor(event: AnimationEvent, context: CardFlightSpecCon
     cardShatterSpecFor(event, context) ??
     exileDissolveSpecFor(event, context) ??
     damageStrikeSpecFor(event, context) ??
-    counterRippleSpecFor(event, context) ??
     counterChangeSpecFor(event, context)
   );
 }

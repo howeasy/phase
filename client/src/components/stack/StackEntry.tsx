@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 
-import { motion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 
@@ -24,6 +24,7 @@ import { renderDescription } from "../../utils/description.ts";
 import { stackEntryDescription } from "../../utils/stackEntryDescription.ts";
 import { triggerArrival } from "./triggerArrival.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
+import { BOARD_STACK_SLIDE_MS } from "../../animation/boardMotion.ts";
 import { ManaCostPips } from "../mana/ManaCostPips.tsx";
 import { getCardImageSrcSetProps } from "../card/cardImageSrcSet.ts";
 import { PopoverMenu } from "../menu/PopoverMenu.tsx";
@@ -152,6 +153,12 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
       : sourceObj?.mana_cost;
   const isTriggered = entry.kind.type === "TriggeredAbility";
   const animationSpeed = usePreferencesStore((s) => s.animationSpeedMultiplier);
+  const reduceMotion = useReducedMotion();
+  // Cards already on the stack slide down to make room in the board motion's
+  // 180 ms, scaled by the same pace as the entry's own beat.
+  const stackSlideMs = reduceMotion || !(animationSpeed > 0) || pacingMultiplier === 0
+    ? 0
+    : (BOARD_STACK_SLIDE_MS / 1000) * pacingMultiplier * animationSpeed;
   // CR 400.7 + CR 704.5d: the card identity an `AllCopies` yield matches on.
   // Prefer the engine-stamped `source_card_id` (set on triggered abilities so it
   // survives the source ceasing — a token that left the battlefield is gone from
@@ -253,10 +260,14 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
       transition={
         // A triggered ability arrives a beat after the tag on its card.
         isTriggered
-          ? triggerArrival(index, pacingMultiplier, animationSpeed)
+          ? {
+              ...triggerArrival(index, pacingMultiplier, animationSpeed),
+              layout: { duration: stackSlideMs, ease: "easeOut" as const },
+            }
           : {
               delay: index * 0.03 * pacingMultiplier,
               duration: pacingMultiplier === 0 ? 0 : undefined,
+              layout: { duration: stackSlideMs, ease: "easeOut" as const },
             }
       }
       style={flightHidden ? { ...style, visibility: "hidden" } : style}

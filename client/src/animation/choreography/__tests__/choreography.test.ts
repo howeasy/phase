@@ -18,6 +18,9 @@ import type { AnimationEvent, StepEffect } from "../../types.ts";
 import { CARD_DRAW_FLIGHT_MS, EVENT_DURATIONS } from "../../types.ts";
 import type { BatchTiming } from "../../batchTiming.ts";
 import { FLIGHT_BATCH_MAX } from "../../../components/animation/cardVfx/cardFlightSpecs.ts";
+import { clearCounterFizzles } from "../../counterFizzle.ts";
+import { TOKEN_FADE_MS, TOKEN_STAGGER_MS } from "../../boardMotion.ts";
+import { clearTokenArrivals, peekTokenArrival } from "../../tokenArrival.ts";
 import { createCardVfxPresenter } from "../../presenters/cardVfx.ts";
 import type { ChoreographyContext, ClassicPresenter } from "../../presenters/types.ts";
 import { presentEffect } from "../index.ts";
@@ -110,6 +113,8 @@ function recordingClassic(
       return { x: 300, y: 700, width: 80, height: 112 };
     },
     spawnRippleReveal: () => calls.push("rippleReveal"),
+    spawnFizzle: (fizzle) =>
+      calls.push(`fizzle:${fizzle.objectId}:${fizzle.snapshot ? "face" : "back"}`),
     spawnMeldForge: () => calls.push("meldForge"),
     queuePendingDeath: () => calls.push("pendingDeath"),
     showVignette: (amount) => calls.push(`vignette:${amount}`),
@@ -259,6 +264,11 @@ const spellCast = effectFor({
   data: { card_id: X, controller: 0, object_id: X },
 });
 
+const spellCountered = effectFor({
+  type: "SpellCountered",
+  data: { object_id: X, countered_by: Y },
+});
+
 const turnStarted = effectFor({ type: "TurnStarted", data: { player_id: 0, turn_number: 1 } });
 
 const zoneEntered = effectFor({
@@ -390,7 +400,7 @@ const cases: Case[] = [
     seed: () =>
       seed(gameState(boardObject(X, "Hand")), gameState(boardObject(X, "Stack"))),
     specKinds: ["flight"],
-    none: ["particles.spellImpact", "castArc:cast"],
+    none: ["castArc:cast"],
     accept: [],
   },
   {
@@ -405,8 +415,16 @@ const cases: Case[] = [
     effect: zoneEntered,
     seed: () => seed(gameState(boardObject(X, "Stack")), gameState(boardObject(X))),
     specKinds: ["flight"],
-    none: ["reveal", "particles.summonBurst", "castArc:resolve-permanent"],
+    none: ["reveal", "castArc:resolve-permanent"],
     accept: [],
+  },
+  {
+    name: "SpellCountered",
+    effect: spellCountered,
+    seed: () => seed(gameState(boardObject(X, "Stack")), gameState(boardObject(X, "Graveyard"))),
+    specKinds: [],
+    none: ["fizzle:7:face"],
+    accept: ["fizzle:7:face"],
   },
   {
     name: "Melded",
@@ -420,8 +438,8 @@ const cases: Case[] = [
     name: "TokenCreated",
     effect: tokenCreated,
     seed: () => seed(gameState(boardObject(X)), gameState(boardObject(TOKEN))),
-    specKinds: ["flight"],
-    none: ["reveal", "particles.summonBurst"],
+    specKinds: [],
+    none: [],
     accept: [],
   },
   {
@@ -444,12 +462,16 @@ const cases: Case[] = [
 
 beforeEach(() => {
   vi.useFakeTimers();
+  clearCounterFizzles();
+  clearTokenArrivals();
   useGameStore.getState().reset();
   useAnimationStore.getState().clearQueue();
   useAnimationStore.getState().setAnimationNewState(null);
 });
 
 afterEach(() => {
+  clearCounterFizzles();
+  clearTokenArrivals();
   useAnimationStore.getState().clearQueue();
   useAnimationStore.getState().setAnimationNewState(null);
   useGameStore.getState().reset();
@@ -482,6 +504,42 @@ describe("event choreographies under both presenters", () => {
       expect(accept.knockbacks).toBe(testCase.knockbacks?.accept ?? 0);
     });
   }
+});
+
+describe("a token's arrival", () => {
+  it("registers the 200 ms fade-in 70 ms apart and glows the source once per batch", () => {
+    const source = document.createElement("div");
+    const animate = vi.fn();
+    source.animate = animate as unknown as Element["animate"];
+    const first = effectFor({ type: "TokenCreated", data: { object_id: TOKEN, name: "Soldier", source_id: X } });
+    const second = effectFor({ type: "TokenCreated", data: { object_id: TOKEN + 1, name: "Soldier", source_id: X } });
+    seed(gameState(boardObject(X)), gameState(boardObject(TOKEN), boardObject(TOKEN + 1)));
+
+    const calls: string[] = [];
+    const context: ChoreographyContext = {
+      stepEffects: [first, second],
+      owningStepMs: 500,
+      remainingStepMs: 500,
+      snapshotSeq: 1,
+      pace: 1,
+      vfxQuality: "full",
+      reduceMotion: false,
+      classic: recordingClassic(calls, () => source),
+      cardVfx: createCardVfxPresenter(() => null),
+    };
+
+    presentEffect(first, context);
+    presentEffect(second, context);
+
+    expect(peekTokenArrival(TOKEN)).toMatchObject({ delayMs: 0, fadeMs: TOKEN_FADE_MS });
+    expect(peekTokenArrival(TOKEN + 1)).toMatchObject({
+      delayMs: TOKEN_STAGGER_MS,
+      fadeMs: TOKEN_FADE_MS,
+    });
+    // One soft glow per batch, and no reveal or burst.
+    expect(animate).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual([]);
+  });
 });
 
 describe("a drawn card's presentation pacing", () => {

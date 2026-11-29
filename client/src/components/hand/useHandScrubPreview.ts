@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 
 import { HAND_PLAY_THRESHOLD_PX } from "../../game/cardGesture/release.ts";
+import { clearReleaseOrigin, rememberReleaseOrigin } from "../../animation/releaseOrigin.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { newCardGestureHoldOwner, useUiStore, type MobileHandGesture } from "../../stores/uiStore.ts";
 
@@ -256,6 +257,20 @@ export function useHandScrubPreview(
     // settles: a card whose dispatch is still in flight is still held, and a
     // gesture that starts meanwhile claims a newer owner that this settlement
     // must not release.
+    // Remember where the held overlay was let go, so the cast's flight starts
+    // from the finger's release point rather than the drawer's slot.
+    if (heldGesture) {
+      rememberReleaseOrigin(castObjectId, {
+        centerX: heldGesture.sourceOrigin.centerX + heldGesture.offsetX,
+        centerY:
+          heldGesture.sourceOrigin.top
+          + heldGesture.sourceOrigin.height / 2
+          + heldGesture.offsetY,
+        width: heldGesture.sourceOrigin.width,
+        height: heldGesture.sourceOrigin.height,
+        angleDeg: 0,
+      });
+    }
     const pending = onReleaseToCast?.(castObjectId);
     if (!(pending instanceof Promise)) {
       // A synchronous release reports no refusal: the submission owns the card
@@ -266,18 +281,24 @@ export function useHandScrubPreview(
     }
     setMobileHandGesture(heldGesture);
     // The auto-pass hold ends when the submission settles, whatever its answer.
-    // A refusal (or a superseded dispatch) then springs the card home; a played
-    // card's landing is the next slice's flight, so its overlay still closes.
+    // A refusal (or a superseded dispatch) springs the card home; a played
+    // card's overlay closes and its cast flight starts from the release point
+    // recorded above.
     void pending.then(
       (outcome) => {
         releaseHold(owner);
         if (gestureGenerationRef.current !== generation) return;
-        if (didNotPlay(outcome)) keepReturnPose(heldGesture);
-        else setMobileHandGesture(null);
+        if (didNotPlay(outcome)) {
+          clearReleaseOrigin(castObjectId);
+          keepReturnPose(heldGesture);
+        } else setMobileHandGesture(null);
       },
       () => {
         releaseHold(owner);
-        if (gestureGenerationRef.current === generation) keepReturnPose(heldGesture);
+        if (gestureGenerationRef.current === generation) {
+          clearReleaseOrigin(castObjectId);
+          keepReturnPose(heldGesture);
+        }
       },
     );
   }, [clearActiveCard, clearClickSuppression, clearHoldTimer, dismissPreview, keepReturnPose, onReleaseToCast, releaseHold, setMobileHandGesture]);

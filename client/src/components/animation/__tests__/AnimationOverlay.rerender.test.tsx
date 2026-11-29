@@ -1,4 +1,4 @@
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import type { RefObject } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -43,6 +43,10 @@ vi.mock("../ParticleCanvas.tsx", async () => {
 vi.mock("framer-motion", async (importOriginal) => ({
   ...(await importOriginal<typeof import("framer-motion")>()),
   useReducedMotion: () => false,
+}));
+
+vi.mock("../CastArcAnimation.tsx", () => ({
+  CastArcAnimation: () => <div data-testid="cast-arc" />,
 }));
 
 const X = 7;
@@ -93,10 +97,10 @@ describe("AnimationOverlay re-render", () => {
 
     const { rerender } = render(<AnimationOverlay containerRef={containerRef} />);
     expect(useAnimationStore.getState().activeStep).not.toBeNull();
-    expect(particles.spellImpact).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByTestId("cast-arc")).toHaveLength(1);
 
     rerender(<AnimationOverlay containerRef={containerRef} />);
 
-    expect(particles.spellImpact).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByTestId("cast-arc")).toHaveLength(1);
   });
 });

@@ -31,6 +31,11 @@ import {
   UNPLAYABLE_GLIDE_EASE,
   UNPLAYABLE_GLIDE_MS,
 } from "../animation/unplayableCard.ts";
+import {
+  clearReleaseOrigin,
+  rememberReleaseFromElement,
+} from "../animation/releaseOrigin.ts";
+import type { ObjectId } from "../adapter/types.ts";
 import type { DispatchOutcome } from "../game/dispatch.ts";
 import {
   CARD_GESTURE_IDLE,
@@ -72,6 +77,9 @@ export interface CardGestureReleaseContext {
 
 export interface CardGestureOptions<T extends HTMLElement = HTMLElement> {
   readonly source: CardGestureSource;
+  /** The object this surface plays. A dragged play records its release point
+   *  under this id so its cast or landing starts where the card actually is. */
+  readonly objectId?: ObjectId;
   /** Framer's `drag` gate: whether this surface can start a gesture at all. */
   readonly draggable: boolean;
   /** An overlay owns the board; a gesture already active must not send. */
@@ -302,6 +310,10 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
     // Keep the board column unclipped through the shake too: the surface has
     // already dropped its drag state, and the card is still raised.
     claimSettle(gesture);
+    // A refusal is not a play: the card stops holding gameplay at once, so an
+    // automatic pass is never delayed by the 170 ms shake. The carry-settle
+    // claim above is what keeps the return unclipped.
+    endHold(gesture.owner);
     setRefusing(true);
     const shake = playUnplayableShake(element, motionOff());
     gesture.returnAnimation = shake;
@@ -350,6 +362,9 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
     // Not this pointer's gesture any more: its release acts on nothing, and a
     // click that follows is not the cancelled drag's to swallow.
     movedRef.current = false;
+    if (optionsRef.current.objectId !== undefined) {
+      clearReleaseOrigin(optionsRef.current.objectId);
+    }
     optionsRef.current.onCancel?.();
     returnToRest(gesture);
   }, [returnToRest]);
@@ -368,9 +383,15 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
       finish(gesture);
       return;
     }
-    // A refused or superseded submission never played: the card comes home —
-    // unless a newer pointer lifted it meanwhile, in which case this gesture
-    // only releases its own hold and the newer drag keeps the card.
+    // A refused or superseded submission never played: its saved release point
+    // must not start a later, unrelated flight of the same object. A newer
+    // gesture's point is its own and stays.
+    if (gestureRef.current === gesture && optionsRef.current.objectId !== undefined) {
+      clearReleaseOrigin(optionsRef.current.objectId);
+    }
+    // The card comes home — unless a newer pointer lifted it meanwhile, in
+    // which case this gesture only releases its own hold and the newer drag
+    // keeps the card.
     returnToRest(gesture);
   }, [apply, finish, returnToRest]);
 
@@ -393,6 +414,11 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
       liveRef.current = true;
       movedRef.current = false;
       setRefusing(false);
+      // A fresh lift invalidates the card's previous release point: only the
+      // release that is about to be submitted may start its flight.
+      if (optionsRef.current.objectId !== undefined) {
+        clearReleaseOrigin(optionsRef.current.objectId);
+      }
       // Claim the new hold before dropping the stopped return's: auto-pass must
       // never see the board unheld between the two.
       acquireHold(gesture.owner);
@@ -480,11 +506,16 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
           apply({ type: "release" });
           break;
         case "play":
+          // The card may spring home before the engine's step presents; save
+          // where it was let go so the cast or landing starts there.
+          if (optionsRef.current.objectId !== undefined) {
+            rememberReleaseFromElement(optionsRef.current.objectId, scope.current);
+          }
           void settlePlay(gesture);
           break;
       }
     },
-    [apply, refuseToRest, returnToRest, settlePlay, motionOff],
+    [apply, refuseToRest, returnToRest, settlePlay, motionOff, scope],
   );
 
   const consumeClick = useCallback(() => {

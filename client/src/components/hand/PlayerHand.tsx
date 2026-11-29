@@ -128,11 +128,12 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
   const legalActionsByObject = useGameStore((s) => s.legalActionsByObject);
   const manaPaymentPreviewRequestId = useRef(0);
 
-  // Hide the card being cast (shown on stack as preview during TargetSelection)
+  // Hide the card being cast while its choice or payment is open; the board's
+  // pending-cast hold shows it at a clear spot until the cast commits.
   const pendingObjectId = useGameStore((s) => {
     const wf = s.waitingFor;
     if (wf?.type === "TargetSelection") return wf.data.pending_cast.object_id;
-    return null;
+    return s.gameState?.pending_cast?.object_id ?? null;
   });
 
   const canActForWaitingState = useCanActForWaitingState();
@@ -187,8 +188,10 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
   // sees them and they can never be dragged into the middle of the hand. Their
   // only drag gesture is flick-up-to-cast. They DO carry `data-card-hover` —
   // that attribute means "inspectable", not "reorderable" (see ZoneFanCard).
-  const exileCards = useCastableZoneObjects("exile", playerId);
-  const graveyardCards = useCastableZoneObjects("graveyard", playerId);
+  const exileCards = useCastableZoneObjects("exile", playerId)
+    .filter((object) => object.id !== pendingObjectId);
+  const graveyardCards = useCastableZoneObjects("graveyard", playerId)
+    .filter((object) => object.id !== pendingObjectId);
 
   // The perspective player's companion trails the fan as its far-right card
   // (see CompanionFanCard). Like the wings it carries no `data-hand-card`, so it
@@ -1131,6 +1134,7 @@ const HandCard = memo(function HandCard({
   // `onSample` callback.
   const gesture = useCardGesture<HTMLDivElement>({
     source: "hand",
+    objectId,
     draggable: true,
     disabled,
     restY: () => restingY + arcOffset,
@@ -1444,6 +1448,7 @@ const ZoneFanCard = memo(function ZoneFanCard({
   // sideways drag springs home sending nothing.
   const gesture = useCardGesture<HTMLDivElement>({
     source: "wing",
+    objectId,
     draggable: true,
     disabled,
     restY: () => restingY + arcOffset,

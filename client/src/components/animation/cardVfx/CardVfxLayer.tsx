@@ -19,6 +19,7 @@ import {
 import type { Texture } from "three";
 
 import type { ObjectId } from "../../../adapter/types.ts";
+import { clearReleaseOrigin, peekReleaseOrigin } from "../../../animation/releaseOrigin.ts";
 import { useCardBackImage } from "../../../hooks/useCardImage.ts";
 import type { CardImageSource } from "../../../services/visualPacks/types.ts";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
@@ -838,6 +839,9 @@ class CardVfxController {
       front,
       flip: flipFor(spec),
       pace: spec.pace,
+      flightMs: spec.flightMs,
+      fadeOut: spec.fadeOut,
+      flightLiftPx: spec.flightLiftPx,
       delayMs: Math.max(0, presentedMs + spec.delayMs - now),
       wash: wash && { startMs: presentedMs + wash.atMs, durationMs: wash.durationMs, look: wash.look },
       drainMs: spec.drainMs,
@@ -848,7 +852,6 @@ class CardVfxController {
       landProvisional: spec.landProvisional,
       rest,
       tier: this.tier,
-      landingColors: spec.endColors,
       aim: (origin) => this.aim(route, objectId, origin),
       committed: () => committed(snapshotSeq),
       // A pile stands in for its card before the commit moves it there, so
@@ -867,6 +870,9 @@ class CardVfxController {
       runAll(classics);
       return;
     }
+    // The release point has served its one flight; any later move of this
+    // object (a resolution, a return) starts from its own surface.
+    clearReleaseOrigin(objectId);
     this.hold(objectId, "flight", holder);
   }
 
@@ -931,9 +937,25 @@ class CardVfxController {
   }
 
   private measureSource(spec: CardFlightSpec): CardPose | null {
+    if (!this.canvas) return null;
+    const canvasRect = this.canvas.getBoundingClientRect();
+    // A dragged cast or play starts where the player let the card go, not from
+    // the hand slot it may have sprung back to before this step presented.
+    const released = peekReleaseOrigin(spec.objectId);
+    if (released) {
+      const pose: CardPose = {
+        x: released.centerX - canvasRect.left,
+        y: released.centerY - canvasRect.top,
+        w: released.width,
+        h: released.height,
+        angleDeg: released.angleDeg,
+      };
+      if (spec.route.from === "Stack") this.lastStackPose = pose;
+      return pose;
+    }
     const el = sourceElement(spec.route, spec.sourceId);
-    if (!el || !this.canvas) return null;
-    const pose = measureCardPose(el, this.canvas.getBoundingClientRect());
+    if (!el) return null;
+    const pose = measureCardPose(el, canvasRect);
     if (spec.route.from === "Stack") this.lastStackPose = pose;
     return pose;
   }

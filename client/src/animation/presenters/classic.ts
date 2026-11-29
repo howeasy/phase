@@ -28,6 +28,7 @@ import { useUiStore } from "../../stores/uiStore.ts";
 import type { VfxQuality } from "../types.ts";
 import type {
   ActiveCastArc,
+  ActiveFizzle,
   ActiveFloat,
   ActiveHandDraw,
   ActiveMeldForge,
@@ -37,6 +38,7 @@ import type {
   CardRect,
   ClassicPresenter,
   DeathClone,
+  FizzleRequest,
   HandDrawRequest,
   MeldForgeRequest,
   PendingDeath,
@@ -57,6 +59,7 @@ let handDrawIdCounter = 0;
 let rippleRevealIdCounter = 0;
 let meldForgeIdCounter = 0;
 let quietRemovalIdCounter = 0;
+let fizzleIdCounter = 0;
 
 /** The next id for a death effect: a struck card's clone and a ready image's
  *  shatter share one sequence, as they did before the presenters split. */
@@ -437,6 +440,7 @@ export interface ClassicPresenterDeps {
   setMillReveals: (update: (previous: ActiveMillReveal[]) => ActiveMillReveal[]) => void;
   setHandDraws: (update: (previous: ActiveHandDraw[]) => ActiveHandDraw[]) => void;
   setRippleReveals: (update: (previous: ActiveRippleReveal[]) => ActiveRippleReveal[]) => void;
+  setFizzles: (update: (previous: ActiveFizzle[]) => ActiveFizzle[]) => void;
   setMeldForges: (update: (previous: ActiveMeldForge[]) => ActiveMeldForge[]) => void;
   setVignette: (vignette: { damageAmount: number } | null) => void;
   addPendingDeath: (pending: PendingDeath) => void;
@@ -518,11 +522,14 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
       deps.setReveals((prev) => [...prev, { id, position, colors }]);
     },
 
-    spawnCastArc: (from, to, snapshot, mode, timeScale) => {
+    spawnCastArc: (from, to, snapshot, mode, timeScale, objectId) => {
       const id = ++castArcIdCounter;
+      // The arc carries the card itself: hide its surfaces (hand, stack entry,
+      // destination) until the arc lands, so no frame shows two copies.
+      useAnimationStore.getState().veilFlight(objectId);
       deps.setCastArcs((previous) => [
         ...previous,
-        { id, from, to, snapshot, mode, timeScale },
+        { id, objectId, from, to, snapshot, mode, timeScale },
       ]);
     },
 
@@ -552,6 +559,11 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
     spawnRippleReveal: (cards, from, timeScale) => {
       const id = ++rippleRevealIdCounter;
       deps.setRippleReveals((prev) => [...prev, { id, cards, from, timeScale }]);
+    },
+
+    spawnFizzle: (fizzle: FizzleRequest) => {
+      const id = ++fizzleIdCounter;
+      deps.setFizzles((previous) => [...previous, { id, ...fizzle }]);
     },
 
     spawnMeldForge: (forge: MeldForgeRequest) => {

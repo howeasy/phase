@@ -59,6 +59,10 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
   // cubic ease-out glide home. Reduced motion / speed 0 keeps the plain return.
   const refused = returning && gesture?.refused === true && !motionOff;
   const overlayRef = useRef<HTMLDivElement>(null);
+  // The drag effect's cleanup must not lower a refused card's lift while it
+  // shakes; the refusal effect below owns that release.
+  const deferCarryReleaseRef = useRef(false);
+  deferCarryReleaseRef.current = refused;
 
   const clearReturn = useCallback(() => {
     const current = useUiStore.getState().mobileHandGesture;
@@ -82,6 +86,18 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
     return () => shake.stop();
   }, [refused]);
 
+  // A refused card keeps its lift for the whole 170 ms shake and lowers as it
+  // glides home; every other return lowers it immediately. The cleanup also
+  // covers an unmount mid-shake, so the carry can never be left raised.
+  useEffect(() => {
+    if (!refused) return undefined;
+    const timer = setTimeout(() => carry.release(), UNPLAYABLE_SHAKE_MS);
+    return () => {
+      clearTimeout(timer);
+      carry.release();
+    };
+  }, [carry.release, refused]);
+
   // Reduced motion or speed 0 keeps today's drag exactly: the released overlay
   // closes at once instead of flying home.
   useLayoutEffect(() => {
@@ -96,7 +112,11 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
       centerX: origin.centerX,
       centerY: origin.top + origin.height / 2,
     });
-    return () => carry.release();
+    return () => {
+      // Deferred for a refusal (see the refused-return effect); immediate on
+      // cancel, a plain return, and unmount.
+      if (!deferCarryReleaseRef.current) carry.release();
+    };
   }, [carry.begin, carry.release, gesture?.objectId, gesture?.phase, gesture?.sourceOrigin]);
 
   useLayoutEffect(() => {

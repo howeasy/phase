@@ -9,6 +9,7 @@ import type {
 } from "../../../adapter/generated/interaction";
 import { dispatchAction, dispatchInteraction } from "../../../game/dispatch.ts";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
+import { clearTokenArrivals, registerTokenArrival } from "../../../animation/tokenArrival.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
@@ -352,6 +353,22 @@ describe("PermanentCard", () => {
 
   afterEach(() => {
     cleanup();
+    clearTokenArrivals();
+  });
+
+  it("fades a token's card in from 92% after its batch delay", () => {
+    registerTokenArrival(1, 70, 200);
+    const { container } = renderPermanent();
+
+    const card = container.querySelector('[data-permanent-card="1"]');
+    expect(card).toHaveAttribute("data-token-arrival", "70");
+  });
+
+  it("leaves a card with no registered arrival at rest", () => {
+    const { container } = renderPermanent();
+
+    const card = container.querySelector('[data-permanent-card="1"]');
+    expect(card).not.toHaveAttribute("data-token-arrival");
   });
 
   it("badges a face-up card-art token copy as a token", () => {

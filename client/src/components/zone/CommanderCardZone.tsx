@@ -12,6 +12,7 @@ import { useCardGesture } from "../../hooks/useCardGesture.ts";
 import { useUnplayableNudge } from "../../hooks/useUnplayableNudge.ts";
 import { useCardHover } from "../../hooks/useCardHover.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
+import { useFlightVeil } from "../../hooks/useFlightVeil.ts";
 import { useLocalizedCardName } from "../../hooks/useEngineCardData.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { getPlayerId, useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
@@ -194,6 +195,11 @@ function CommanderCard({
     useGameStore.getState().clearManaPaymentPreview();
   }, []);
   const interactionDisabled = useUiStore((s) => s.boardChoiceLayerActive);
+  // A cast of this commander waits at the board's pending-cast hold instead of
+  // showing twice in the command zone.
+  const pendingCast = useGameStore((s) => s.gameState?.pending_cast?.object_id === commander.id);
+  // A cancelled cast's glide home veils this card until it lands.
+  const flightHidden = useFlightVeil(commander.id);
   const { rose: refusalRose, nudge } = useUnplayableNudge();
   const nudgeRef = useRef<HTMLDivElement>(null);
   // The commander wears the same carry as the hand fan: it grows, trails,
@@ -204,6 +210,7 @@ function CommanderCard({
   // path (inspect / ninjutsu) and double-click cast are untouched.
   const gesture = useCardGesture<HTMLButtonElement>({
     source: "commander",
+    objectId: commander.id,
     // An uncasteable commander still lifts for the refusal shake; the release
     // decision remains gated on `canCast`, so it can never submit a cast.
     draggable: !interactionDisabled,
@@ -274,6 +281,7 @@ function CommanderCard({
         ? { cursor: "grabbing", scale: 1 }
         : { cursor: "grabbing", scale: 1.04 }}
       data-object-id={commander.id}
+      data-command-card={commander.id}
       className={`group relative ${
         canCast ? "cursor-grab" : canNinjutsu ? "cursor-pointer" : "cursor-default"
       }`}
@@ -296,7 +304,11 @@ function CommanderCard({
                 ? t("zone.commanderTitleTax", { name: displayName, tax })
                 : t("zone.commanderTitle", { name: displayName })
       }
-      style={{ width: "var(--card-w)", height: "var(--card-h)" }}
+      style={{
+        width: "var(--card-w)",
+        height: "var(--card-h)",
+        visibility: pendingCast || flightHidden ? "hidden" : undefined,
+      }}
     >
       {carry.enabled && (
         <motion.div

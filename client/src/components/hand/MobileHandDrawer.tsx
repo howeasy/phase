@@ -10,6 +10,7 @@ import { useUiStore } from "../../stores/uiStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
 import { useCardHover } from "../../hooks/useCardHover.ts";
+import { useFlightVeil } from "../../hooks/useFlightVeil.ts";
 import { useUnplayableNudge } from "../../hooks/useUnplayableNudge.ts";
 import { UNPLAYABLE_ROSE_EDGE } from "../../animation/unplayableCard.ts";
 import { getCardImageSrcSetProps } from "../card/cardImageSrcSet.ts";
@@ -63,7 +64,7 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
   const pendingObjectId = useGameStore((s) => {
     const wf = s.waitingFor;
     if (wf?.type === "TargetSelection") return wf.data.pending_cast.object_id;
-    return null;
+    return s.gameState?.pending_cast?.object_id ?? null;
   });
 
   useEffect(() => {
@@ -282,6 +283,8 @@ const DrawerCard = memo(function DrawerCard({
   const inspectObject = useUiStore((s) => s.inspectObject);
   const setPreviewSticky = useUiStore((s) => s.setPreviewSticky);
   const effectiveCost = useGameStore((s) => s.spellCosts[String(objectId)]);
+  // A cancelled cast's glide home veils this card until it lands.
+  const flightHidden = useFlightVeil(objectId);
   const { src, rungs, advanceFailedSource } = useCardImage(cardName, {
     size: "normal",
     oracleId,
@@ -341,6 +344,8 @@ const DrawerCard = memo(function DrawerCard({
       ref={cardRef}
       className={`relative aspect-[5/7] w-full overflow-hidden rounded-lg bg-gray-800 transition-shadow duration-150 ${glowClass} ${refusalClass}`}
       data-object-id={objectId}
+      data-drawer-card={objectId}
+      style={{ visibility: flightHidden ? "hidden" : undefined }}
       onClick={handleClick}
       {...handlers}
     >

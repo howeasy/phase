@@ -23,6 +23,7 @@ function presenterFactory() {
     setMillReveals: vi.fn(),
     setHandDraws: vi.fn(),
     setRippleReveals: vi.fn(),
+    setFizzles: vi.fn(),
     setMeldForges: vi.fn(),
     setVignette: vi.fn(),
     addPendingDeath: vi.fn(),

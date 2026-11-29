@@ -13,6 +13,7 @@ import {
 } from "../../animation/presenters/quietRemovalVeil.ts";
 import type {
   ActiveCastArc,
+  ActiveFizzle,
   ActiveFloat,
   ActiveHandDraw,
   ActiveMeldForge,
@@ -34,6 +35,7 @@ import { CardRevealBurst } from "./CardRevealBurst.tsx";
 import { CastArcAnimation } from "./CastArcAnimation.tsx";
 import { DamageVignette } from "./DamageVignette.tsx";
 import { DeathShatter } from "./DeathShatter.tsx";
+import { FizzleAnimation } from "./FizzleAnimation.tsx";
 import { FloatingNumber } from "./FloatingNumber.tsx";
 import { HandDrawAnimation } from "./HandDrawAnimation.tsx";
 import { MeldForgeAnimation } from "./MeldForgeAnimation.tsx";
@@ -44,6 +46,7 @@ import type { ParticleCanvasHandle } from "./ParticleCanvas.tsx";
 import { QuietRemovalAnimation } from "./QuietRemovalAnimation.tsx";
 import { ResolvedAnimationImage } from "./ResolvedAnimationImage.tsx";
 import { CardVfxLayer, type CardVfxLayerHandle, cardVfxSupported } from "./cardVfx/CardVfxLayer.tsx";
+import { PendingCastHoldCard } from "../board/PendingCastHoldCard.tsx";
 
 type DeathReadinessOutcome =
   | { type: "ready"; image: HTMLImageElement }
@@ -119,6 +122,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   const [activeMillReveals, setActiveMillReveals] = useState<ActiveMillReveal[]>([]);
   const [activeHandDraws, setActiveHandDraws] = useState<ActiveHandDraw[]>([]);
   const [activeRippleReveals, setActiveRippleReveals] = useState<ActiveRippleReveal[]>([]);
+  const [activeFizzles, setActiveFizzles] = useState<ActiveFizzle[]>([]);
   const [activeMeldForges, setActiveMeldForges] = useState<ActiveMeldForge[]>([]);
   // The flights this overlay owns: the list as the teardown paths read it, and
   // the cancel of each landed flight's wait for its commit.
@@ -134,6 +138,28 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   useEffect(() => {
     quietRemovalsRef.current = activeQuietRemovals;
   }, [activeQuietRemovals]);
+  // Cast arcs veil the card they carry; an overlay that goes away mid-arc must
+  // return those cards to view.
+  const castArcsRef = useRef<ActiveCastArc[]>([]);
+  useEffect(() => {
+    castArcsRef.current = activeCastArcs;
+  }, [activeCastArcs]);
+  useEffect(() => () => {
+    for (const arc of castArcsRef.current) {
+      useAnimationStore.getState().unveilFlight(arc.objectId);
+    }
+    castArcsRef.current = [];
+  }, []);
+  const fizzlesRef = useRef<ActiveFizzle[]>([]);
+  useEffect(() => {
+    fizzlesRef.current = activeFizzles;
+  }, [activeFizzles]);
+  useEffect(() => () => {
+    for (const fizzle of fizzlesRef.current) {
+      useAnimationStore.getState().unveilFlight(fizzle.objectId);
+    }
+    fizzlesRef.current = [];
+  }, []);
 
   const vfxQuality = usePreferencesStore((s) => s.vfxQuality);
   // One clock, one pace: the Director's speed × stack pressure while its run
@@ -239,6 +265,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
         setMillReveals: setActiveMillReveals,
         setHandDraws: setActiveHandDraws,
         setRippleReveals: setActiveRippleReveals,
+        setFizzles: setActiveFizzles,
         setMeldForges: setActiveMeldForges,
         setVignette: setActiveVignette,
         addPendingDeath,
@@ -379,8 +406,18 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     setActiveShatters((prev) => prev.filter((s) => s.id !== id));
   }, []);
 
-  const handleCastArcComplete = useCallback((id: number) => {
+  const handleCastArcComplete = useCallback((id: number, objectId: number) => {
+    useAnimationStore.getState().unveilFlight(objectId);
     setActiveCastArcs((prev) => prev.filter((a) => a.id !== id));
+  }, []);
+
+  const handleFizzleStart = useCallback((objectId: number) => {
+    useAnimationStore.getState().veilFlight(objectId);
+  }, []);
+
+  const handleFizzleComplete = useCallback((id: number, objectId: number) => {
+    useAnimationStore.getState().unveilFlight(objectId);
+    setActiveFizzles((prev) => prev.filter((fizzle) => fizzle.id !== id));
   }, []);
 
   /**
@@ -631,6 +668,19 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
         />
       ))}
 
+      {/* The card a pending cast holds while its choice or payment is open */}
+      <PendingCastHoldCard />
+
+      {/* Countered spells fizzling where they sit on the stack (z-46) */}
+      {activeFizzles.map((fizzle) => (
+        <FizzleAnimation
+          key={`fizzle-${fizzle.id}`}
+          fizzle={fizzle}
+          onStart={() => handleFizzleStart(fizzle.objectId)}
+          onComplete={() => handleFizzleComplete(fizzle.id, fizzle.objectId)}
+        />
+      ))}
+
       {/* Cast arc animations (z-45) */}
       {activeCastArcs.map((arc) => (
         <CastArcAnimation
@@ -640,7 +690,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
           snapshot={arc.snapshot}
           mode={arc.mode}
           timeScale={arc.timeScale}
-          onComplete={() => handleCastArcComplete(arc.id)}
+          onComplete={() => handleCastArcComplete(arc.id, arc.objectId)}
         />
       ))}
 

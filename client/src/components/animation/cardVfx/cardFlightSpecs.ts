@@ -1,5 +1,7 @@
 import type { GameState, ManaColor, ObjectId, PlayerId, Zone } from "../../../adapter/types.ts";
 import { batchDelayMs } from "../../../animation/batchTiming.ts";
+import { boardFlightFades, boardFlightLiftPx, boardFlightMs } from "../../../animation/boardMotion.ts";
+import { isCounterFizzleMove } from "../../../animation/counterFizzle.ts";
 import { resolvingEntry } from "../../../animation/damageCause.ts";
 import {
   isQuietGraveyardMove,
@@ -159,6 +161,15 @@ export interface CardFlightSpec {
   endColors: readonly ManaColor[] | null;
   /** The animation-speed multiplier every flight duration is scaled by. */
   pace: number;
+  /** The flight's own duration before pace, from the board-motion mock-up
+   *  (`boardFlightMs`), or `null`/absent to keep the destination's profile. */
+  flightMs?: number | null;
+  /** Whether the card fades away as it travels: a resolving spell leaves the
+   *  stack as it fades, instead of landing visibly on its destination. */
+  fadeOut?: boolean;
+  /** The flight's arc height, from the board-motion mock-up; absent/null keeps
+   *  the curve's own peak. */
+  flightLiftPx?: number | null;
   /** The owning step's scaled duration, which bounds face readiness. */
   owningStepMs: number;
   /** The snapshot the owning step animates (`QueuedStep.snapshotSeq`). */
@@ -233,17 +244,6 @@ function zoneChangeOf(event: AnimationEvent, post: GameState | null): RoutedObje
   return to && owner !== undefined ? { objectId, sourceId: objectId, route: { from, to, ownerId: owner } } : null;
 }
 
-/** CR 111.1: an effect puts a token onto the battlefield; it comes out of the
- *  source that created it, when that source is a spell on the stack or a
- *  permanent. */
-function tokenOf(objectId: ObjectId, sourceId: ObjectId, pre: GameState | null, post: GameState | null): RoutedObject | null {
-  const from = pre?.objects[sourceId]?.zone;
-  const owner = post?.objects[objectId]?.owner;
-  return (from === "Stack" || from === "Battlefield") && owner !== undefined
-    ? { objectId, sourceId, route: { from, to: "Battlefield", ownerId: owner } }
-    : null;
-}
-
 /** CR 601.2a: whether a spell was announced in an earlier batch whose cast
  *  paused for a choice; it went to the stack at its announcement. */
 export function castAnnounced(objectId: ObjectId, pre: GameState | null): boolean {
@@ -256,8 +256,8 @@ function routedObjectFor(event: AnimationEvent, pre: GameState | null, post: Gam
       return castAnnounced(event.data.object_id, pre) ? null : castOf(event.data.object_id, pre, post);
     case "StackPushed":
       return castOf(event.data.object_id, pre, post);
-    case "TokenCreated":
-      return tokenOf(event.data.object_id, event.data.source_id, pre, post);
+    // CR 111.1: a token's arrival is the fade-in on its card
+    // (`choreography/tokenCreated`), not a flight.
     default:
       return zoneChangeOf(event, post);
   }
@@ -327,6 +327,11 @@ function quietGraveyardFlight(
     endFace,
     endColors: after && endFace ? after.color : null,
     pace: quietPace,
+    // The quiet removal keeps its own approved clock (lead + 420 ms panel),
+    // not the board motion's spell fade.
+    flightMs: null,
+    fadeOut: false,
+    flightLiftPx: null,
     owningStepMs,
     snapshotSeq,
     delayMs: staggerMs + QUIET_REMOVAL_LEAD_MS * quietPace,
@@ -346,32 +351,22 @@ function quietGraveyardFlight(
   };
 }
 
-/** CR 701.6a: a countered spell is removed from the stack and put into its
- *  owner's graveyard. Its counter's ripple reaches it and washes it out before
- *  it leaves. (The countering spell leaves once it has, CR 608.2n; the engine
- *  can report that move a step later, so the ripple carries its time.) `null`
- *  for a move from the stack that no counter in the step made. */
-function counteredLeave(
-  objectId: ObjectId,
-  route: CardFlightRoute,
-  { pre, pace, stepEvents }: CardFlightSpecContext,
-): Pick<CardFlightSpec, "delayMs" | "wash"> | null {
-  if (route.from !== "Stack") return null;
-  for (const event of stepEvents) {
-    if (event.type !== "SpellCountered" || event.data.object_id !== objectId) continue;
-    const look = rippleLookFor(pre?.objects[event.data.countered_by]?.color ?? []);
-    const wash = { atMs: COUNTER_RIPPLE_MS * pace, durationMs: COUNTER_WASH_MS * pace, look };
-    return { delayMs: counterLeaveMs(pace), wash };
-  }
-  return null;
-}
-
 /** The card flight that presents `event`, or `null` when the event has no
  *  flight (it then presents Classic). A zero or negative pace has no flight,
  *  matching the step timers' instant mode. */
 export function cardFlightSpecFor(event: AnimationEvent, context: CardFlightSpecContext): CardFlightSpec | null {
   const { pre, post, pace, owningStepMs, snapshotSeq, stepEvents } = context;
   if (pace <= 0) return null;
+  // A countered spell fizzles where it sits (the Classic fizzle); its move must
+  // not fly and play over the fizzle. The same-step event and the short registry
+  // cover a move the engine reports a step later.
+  if (
+    event.type === "ZoneChanged" &&
+    event.data.from === "Stack" &&
+    isCounterFizzleMove(event.data.object_id, stepEvents)
+  ) {
+    return null;
+  }
   // A quiet removal is not in FLIGHT_ZONE_CHANGES: a battlefield → graveyard
   // move is normally the destruction's own break-where-it-lies, so only this
   // uncovered move flies. A destruction or sacrifice keeps its effect.
@@ -396,13 +391,14 @@ export function cardFlightSpecFor(event: AnimationEvent, context: CardFlightSpec
     endFace,
     endColors: endFace && endObject ? endObject.color : null,
     pace,
+    flightMs: boardFlightMs(routed.route),
+    fadeOut: boardFlightFades(routed.route),
+    flightLiftPx: boardFlightLiftPx(routed.route),
     owningStepMs,
     snapshotSeq,
     // A swept card leaves when the front reaches it, not in its batch's turn.
-    ...(counteredLeave(objectId, routed.route, context) ?? {
-      delayMs: sweep ? 0 : delayFor(batch, pace, owningStepMs),
-      wash: null,
-    }),
+    delayMs: sweep ? 0 : delayFor(batch, pace, owningStepMs),
+    wash: null,
     // Only a quiet removal drains; every other flight shows its colours, lifts
     // and lands on a stand-in.
     drainMs: 0,

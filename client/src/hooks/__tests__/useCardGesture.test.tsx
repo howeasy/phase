@@ -13,6 +13,7 @@ vi.mock("framer-motion", async (importOriginal) => ({
 }));
 
 import { useCardGesture } from "../useCardGesture";
+import { clearReleaseOrigins, takeReleaseOrigin } from "../../animation/releaseOrigin";
 import { decideCardRelease } from "../../game/cardGesture/release";
 import type { DispatchOutcome } from "../../game/dispatch";
 import { useGameStore } from "../../stores/gameStore";
@@ -47,6 +48,8 @@ async function flush(): Promise<void> {
 
 function setup(overrides: {
   disabled?: boolean;
+  eligible?: boolean;
+  objectId?: number;
   outcome?: (call: number) => Promise<DispatchOutcome>;
 } = {}) {
   let call = 0;
@@ -57,10 +60,12 @@ function setup(overrides: {
   const commitReorder = vi.fn();
   const onCancel = vi.fn();
   const onRelease = vi.fn();
+  const onRefuseGlide = vi.fn();
   const onGestureEnd = vi.fn();
   const { result, rerender } = renderHook(
     ({ disabled }: { disabled: boolean }) => useCardGesture({
       source: "hand",
+      objectId: overrides.objectId,
       draggable: true,
       disabled,
       restY: () => 0,
@@ -69,7 +74,7 @@ function setup(overrides: {
         offset,
         insideHand: false,
         reorderAllowed: true,
-        eligible: true,
+        eligible: overrides.eligible ?? true,
         disabled,
         livePrompt: false,
       }),
@@ -77,11 +82,12 @@ function setup(overrides: {
       commitReorder,
       onCancel,
       onRelease,
+      onRefuseGlide,
       onGestureEnd,
     }),
     { initialProps: { disabled: overrides.disabled ?? false } },
   );
-  return { result, rerender, commitPlay, commitReorder, onCancel, onRelease, onGestureEnd };
+  return { result, rerender, commitPlay, commitReorder, onCancel, onRelease, onRefuseGlide, onGestureEnd };
 }
 
 beforeEach(() => {
@@ -91,6 +97,7 @@ beforeEach(() => {
   useUiStore.setState({
     isDragging: false,
     cardGestureHoldOwners: new Set(),
+    cardCarrySettleOwners: new Set(),
     draggingGestureOwners: new Set(),
     boardChoiceLayerActive: false,
   });
@@ -99,6 +106,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  clearReleaseOrigins();
 });
 
 describe("useCardGesture", () => {
@@ -159,6 +167,89 @@ describe("useCardGesture", () => {
     expect(commitPlay).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => expect(animation.animate).toHaveBeenCalledTimes(1));
     await vi.waitFor(() => expect(useUiStore.getState().isDragging).toBe(false));
+  });
+
+  it("drops the gameplay hold at once on a refusal while the shake still runs", async () => {
+    const shake = deferred<void>();
+    const cancel = vi.fn();
+    const originalAnimate = Object.prototype.hasOwnProperty.call(Element.prototype, "animate")
+      ? Element.prototype.animate
+      : undefined;
+    const shakeAnimate = vi.fn(() => ({
+      finished: shake.promise,
+      cancel,
+    }) as unknown as Animation);
+    Object.defineProperty(Element.prototype, "animate", {
+      configurable: true,
+      value: shakeAnimate,
+    });
+    try {
+      const { result, onRefuseGlide } = setup({ eligible: false });
+      act(() => result.current.surface.onDragStart(pointerEvent("pointerdown"), pan({ x: 0, y: 0 })));
+      act(() => result.current.surface.onDrag(pointerEvent("pointermove"), pan({ x: 0, y: -90 })));
+      expect(isCardGestureHeld(useUiStore.getState())).toBe(true);
+
+      act(() => result.current.surface.onDragEnd(pointerEvent("pointerup"), pan({ x: 0, y: -90 })));
+      // The refusal has started its shake, and the gameplay hold is gone: an
+      // automatic pass is never delayed by the 170 ms nudge.
+      expect(shakeAnimate).toHaveBeenCalledTimes(1);
+      expect(isCardGestureHeld(useUiStore.getState())).toBe(false);
+      // The carry-settle claim keeps the board column unclipped through it.
+      expect(useUiStore.getState().cardCarrySettleOwners.size).toBe(1);
+      expect(onRefuseGlide).not.toHaveBeenCalled();
+      expect(animation.animate).not.toHaveBeenCalled();
+
+      await act(async () => {
+        shake.resolve();
+        await shake.promise;
+      });
+      await vi.waitFor(() => expect(animation.animate).toHaveBeenCalledTimes(1));
+      expect(onRefuseGlide).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(result.current.phase).toBe("Idle"));
+      await flush();
+      expect(useUiStore.getState().cardCarrySettleOwners.size).toBe(0);
+    } finally {
+      Object.defineProperty(Element.prototype, "animate", {
+        configurable: true,
+        value: originalAnimate,
+      });
+    }
+  });
+
+  it("saves a dragged play's release point, and starts a click from the hand slot", () => {
+    const { result } = setup({ objectId: 7 });
+    const element = animation.scope.current;
+    expect(element).not.toBeNull();
+    element!.style.transform = "translate3d(0, -90px, 0) rotate(-4deg)";
+    element!.getBoundingClientRect = () => ({
+      left: 100,
+      top: 200,
+      width: 80,
+      height: 112,
+      right: 180,
+      bottom: 312,
+      x: 100,
+      y: 200,
+      toJSON: () => ({}),
+    }) as DOMRect;
+
+    act(() => result.current.surface.onDragStart(pointerEvent("pointerdown"), pan({ x: 0, y: 0 })));
+    act(() => result.current.surface.onDrag(pointerEvent("pointermove"), pan({ x: 0, y: -90 })));
+    act(() => result.current.surface.onDragEnd(pointerEvent("pointerup"), pan({ x: 0, y: -90 })));
+
+    expect(takeReleaseOrigin(7)).toMatchObject({
+      centerX: 140,
+      centerY: 256,
+      width: 80,
+      height: 112,
+      angleDeg: -4,
+    });
+
+    // A click (no moved drag) records nothing: its flight measures the hand
+    // slot, which is still where the card rests.
+    act(() => result.current.surface.onDragStart(pointerEvent("pointerdown"), pan({ x: 0, y: 0 })));
+    act(() => result.current.surface.onDragEnd(pointerEvent("pointerup"), pan({ x: 0, y: 0 })));
+    expect(takeReleaseOrigin(7)).toBeNull();
   });
 
   it("never acts on pointercancel", () => {

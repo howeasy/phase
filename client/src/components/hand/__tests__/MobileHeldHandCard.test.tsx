@@ -1,8 +1,9 @@
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { UNPLAYABLE_SHAKE_MS } from "../../../animation/unplayableCard.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
-import type { MobileHandGesture } from "../../../stores/uiStore.ts";
+import { useUiStore, type MobileHandGesture } from "../../../stores/uiStore.ts";
 import { buildGameObject } from "../../../test/factories/gameObjectFactory.ts";
 import { MobileHeldHandCard } from "../MobileHeldHandCard.tsx";
 
@@ -13,6 +14,7 @@ vi.mock("../../card/CardImage.tsx", () => ({
 afterEach(() => {
   cleanup();
   usePreferencesStore.setState({ animationSpeedMultiplier: 1 });
+  useUiStore.setState({ cardCarrySettleOwners: new Set() });
 });
 
 describe("MobileHeldHandCard", () => {
@@ -90,5 +92,48 @@ describe("MobileHeldHandCard", () => {
     expect(document.querySelector("[data-mobile-held-card]")).not.toHaveAttribute(
       "data-mobile-held-card-motion",
     );
+  });
+
+  it("keeps a refused card's lift through the shake, then lowers it", () => {
+    vi.useFakeTimers();
+    const acquire = vi.spyOn(useUiStore.getState(), "acquireCardCarrySettle");
+    try {
+      const view = render(<MobileHeldHandCard gesture={gesture} object={object} />);
+      view.rerender(
+        <MobileHeldHandCard
+          gesture={{ ...gesture, phase: "return", playable: false, castReady: false, refused: true }}
+          object={object}
+        />,
+      );
+      // Lifting the carry settles nothing yet; the shake is still running.
+      expect(acquire).not.toHaveBeenCalled();
+      act(() => vi.advanceTimersByTime(UNPLAYABLE_SHAKE_MS - 1));
+      expect(acquire).not.toHaveBeenCalled();
+
+      // The shake ended, so the carry is lowered now.
+      act(() => vi.advanceTimersByTime(1));
+      expect(acquire).toHaveBeenCalledTimes(1);
+      view.unmount();
+    } finally {
+      acquire.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("lowers a plain return's lift immediately", () => {
+    const acquire = vi.spyOn(useUiStore.getState(), "acquireCardCarrySettle");
+    try {
+      const view = render(<MobileHeldHandCard gesture={gesture} object={object} />);
+      view.rerender(
+        <MobileHeldHandCard
+          gesture={{ ...gesture, phase: "return", playable: false, castReady: false }}
+          object={object}
+        />,
+      );
+
+      expect(acquire).toHaveBeenCalledTimes(1);
+    } finally {
+      acquire.mockRestore();
+    }
   });
 });

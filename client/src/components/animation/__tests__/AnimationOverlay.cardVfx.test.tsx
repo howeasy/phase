@@ -112,7 +112,8 @@ const hardcodedStackPoint = () => ({ x: window.innerWidth * 0.75, y: window.inne
 
 function expectClassicCast() {
   expect(castArcs()).toEqual([expect.objectContaining({ mode: "cast", to: hardcodedStackPoint() })]);
-  expect(particles.spellImpact).toHaveBeenCalledTimes(1);
+  // The board motion adds no burst to a cast: the glide is the whole effect.
+  expect(particles.spellImpact).not.toHaveBeenCalled();
 }
 
 const overlayCanvas = () => document.querySelector("canvas[data-card-vfx]");
@@ -262,7 +263,7 @@ describe("AnimationOverlay announced casts", () => {
     });
   }
 
-  it("V10-12: a spell announced under a ready layer bursts on the stack at its cast without flying again", () => {
+  it("V10-12: a spell announced under a ready layer presents nothing at its cast; the announcement already flew it", () => {
     layer.supported = true;
     layer.present.mockImplementation((_spec, classic) => classic());
     useAnimationStore.getState().setCardVfxReady(true);
@@ -271,7 +272,7 @@ describe("AnimationOverlay announced casts", () => {
     renderOverlay();
 
     expect(castArcs()).toEqual([]);
-    expect(particles.spellImpact).toHaveBeenCalledTimes(1);
+    expect(particles.spellImpact).not.toHaveBeenCalled();
   });
 
   it("V10-12: without a ready layer the announced cast keeps its Classic arc", () => {

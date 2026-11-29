@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { GameEvent, GameObject, GameState, ManaColor, TargetRef, Zone } from "../../../../adapter/types.ts";
 import { normalizeEvents } from "../../../../animation/eventNormalizer.ts";
+import { clearCounterFizzles, markCounterFizzle } from "../../../../animation/counterFizzle.ts";
 import type { AnimationEvent } from "../../../../animation/types.ts";
 import { buildObjectMap, gameObjectFactory } from "../../../../test/factories/gameObjectFactory.ts";
 import { buildGameState, buildStackEntry } from "../../../../test/factories/gameStateFactory.ts";
@@ -14,8 +15,6 @@ import {
 import {
   cardFlightSpecFor,
   type CardFlightSpecContext,
-  COUNTER_RIPPLE_MS,
-  COUNTER_WASH_MS,
   FLIGHT_BATCH_MAX,
 } from "../cardFlightSpecs.ts";
 import { cardVfxSpecFor } from "../cardVfxSpecs.ts";
@@ -258,7 +257,7 @@ describe("cardFlightSpecFor zone moves", () => {
     expect(cardFlightSpecFor(sacrificed, context(pre, stateWith()))).toBeNull();
   });
 
-  it("V11-3: a token comes out of the spell or permanent that created it, showing its face from the start", () => {
+  it("V11-3: a token creation has no flight; the token's card fades in where it lands", () => {
     const created: AnimationEvent = { type: "TokenCreated", data: { object_id: TOKEN, name: "Elf Warrior", source_id: SOURCE } };
     const token = visible(gameObjectFactory.withId(TOKEN).named("Elf Warrior").creature(1, 1).onBattlefield().build());
     const source = gameObjectFactory.withId(SOURCE).named("Elvish Promenade");
@@ -266,17 +265,8 @@ describe("cardFlightSpecFor zone moves", () => {
 
     for (const zone of ["Stack", "Battlefield"] as const) {
       const pre = stateWith(visible(source.params({ zone }).build()));
-      expect(cardFlightSpecFor(created, context(pre, post))).toMatchObject({
-        objectId: TOKEN,
-        sourceId: SOURCE,
-        route: { from: zone, to: "Battlefield", ownerId: 0 },
-        startFace: { cardName: "Elf Warrior" },
-        endFace: { cardName: "Elf Warrior" },
-      });
+      expect(cardFlightSpecFor(created, context(pre, post))).toBeNull();
     }
-    // A source in another zone, or none, has no surface the token leaves from.
-    expect(cardFlightSpecFor(created, context(stateWith(visible(source.params({ zone: "Graveyard" }).build())), post))).toBeNull();
-    expect(cardFlightSpecFor(created, context(stateWith(), post))).toBeNull();
   });
 
   it("V11-4: a batch past the cap presents Classic; the rest leave inside the step's first half", () => {
@@ -542,7 +532,7 @@ describe("cardVfxSpecFor", () => {
     expect(cardVfxSpecFor(sacrificed, context(token, inGraveyard, 1, [moved("Graveyard"), sacrificed]))).toMatchObject({ kind: "dissolve", look: "sacrifice" });
   });
 
-  it("V11-5: a token's entry from no zone has no card VFX; its creation flies it", () => {
+  it("V11-5: a token's entry from no zone has no card VFX; its creation fades it in", () => {
     const entered: AnimationEvent = { type: "ZoneChanged", data: { object_id: X, from: null, to: "Battlefield" } };
     const token = stateWith(visible(card.onBattlefield().params({ is_token: true }).build()));
     expect(cardVfxSpecFor(entered, context(null, token))).toBeNull();
@@ -667,40 +657,28 @@ describe("a counter", () => {
     return context(pre, post, pace, step);
   }
 
-  it("V14-3: the countered spell waits for the ripple, washes out in its counter's look, then leaves", () => {
-    const wait = (COUNTER_RIPPLE_MS + COUNTER_WASH_MS) * 2;
-    expect(cardFlightSpecFor(toGraveyard(X), counterContext(["Blue"], 2))).toMatchObject({
-      route: { from: "Stack", to: "Graveyard", ownerId: 1 },
-      delayMs: wait,
-      wash: { atMs: COUNTER_RIPPLE_MS * 2, durationMs: COUNTER_WASH_MS * 2, look: "water" },
-    });
-    expect(cardFlightSpecFor(toGraveyard(X), counterContext(["White"]))?.wash?.look).toBe("pale");
-  });
-
-  it("V14-3: other moves from the stack, the counter's own among them, keep their stagger and are not washed", () => {
+  it("V14-3: a countered spell's move has no flight; the fizzle presents it where it sits", () => {
+    expect(cardFlightSpecFor(toGraveyard(X), counterContext(["Blue"], 2))).toBeNull();
+    // Other moves from the stack keep their own stagger.
     const ctx = counterContext(["Blue"]);
-    // Second and third in the step's Stack→Graveyard batch: the ripple, not
-    // the step, holds the counter until the spell it counters has washed out.
     expect(cardFlightSpecFor(step[2], ctx)).toMatchObject({ objectId: OTHER, delayMs: 90, wash: null });
     expect(cardFlightSpecFor(step[3], ctx)).toMatchObject({ objectId: COUNTER, delayMs: 180, wash: null });
   });
 
-  it("V14-4: a counter's ripple leaves from the resolving counter to the countered entry", () => {
-    expect(cardVfxSpecFor(countered, counterContext(["Blue"]))).toEqual({
-      kind: "ripple",
-      origin: { zone: "Stack", objectId: COUNTER, ownerId: 0 },
-      targetId: X,
-      look: "water",
-      pace: 1,
-      leaveMs: COUNTER_RIPPLE_MS + COUNTER_WASH_MS,
-    });
-    expect(cardVfxSpecFor(countered, counterContext(["Black"], 2))).toMatchObject({
-      look: "pale",
-      leaveMs: (COUNTER_RIPPLE_MS + COUNTER_WASH_MS) * 2,
-    });
+  it("V14-3b: a countered spell's move a step later still stands down", () => {
+    const pre = stateWith(visible(giant.params({ zone: "Stack" }).build()));
+    const post = stateWith(visible(giant.inGraveyard().build()));
+    markCounterFizzle(X);
+    try {
+      expect(cardFlightSpecFor(toGraveyard(X), context(pre, post, 1, [toGraveyard(X)]))).toBeNull();
+    } finally {
+      clearCounterFizzles();
+    }
+  });
+
+  it("V14-4: the counter's ripple and wash are gone; SpellCountered has no card VFX spec", () => {
+    expect(cardVfxSpecFor(countered, counterContext(["Blue"]))).toBeNull();
     expect(cardVfxSpecFor(countered, counterContext(["Blue"], 0))).toBeNull();
-    // A counter that is not what resolves (none on the stack) has no ripple.
-    expect(cardVfxSpecFor(countered, context(stateWith(), null))).toBeNull();
   });
 });
 
@@ -766,5 +744,42 @@ describe("a sweep", () => {
     expect(cardVfxSpecFor(destroyedEvent(X), sweepContext(["White"], step, "Graveyard"))).toMatchObject({
       sweep: { casterId: 1, memberIds: [X, OTHER] },
     });
+  });
+});
+
+describe("the board motion's flights", () => {
+  it("casts to the stack in 260 ms, sets a permanent down in 280 ms and fades a resolving spell in 260 ms", () => {
+    const preHand = stateWith(visible(card.inHand().build()));
+    const stack = stateWith(visible(card.params({ zone: "Stack" }).build()));
+    expect(cardFlightSpecFor(spellCast, context(preHand, stack))).toMatchObject({
+      route: { from: "Hand", to: "Stack" },
+      flightMs: 260,
+      flightLiftPx: 22,
+      fadeOut: false,
+    });
+
+    // A land played without the stack takes the same set-down.
+    expect(cardFlightSpecFor(zoneChanged("Hand", "Battlefield"), context(preHand, stateWith(visible(card.onBattlefield().build())))))
+      .toMatchObject({ flightMs: 280, flightLiftPx: 16 });
+
+    expect(cardFlightSpecFor(zoneChanged("Stack", "Battlefield"), context(stack, stateWith(visible(card.onBattlefield().build())))))
+      .toMatchObject({ flightMs: 280, flightLiftPx: 16, fadeOut: false });
+
+    const instant = gameObjectFactory.withId(X).named("Lightning Bolt").instant();
+    const preSpell = stateWith(visible(instant.params({ zone: "Stack" }).build()));
+    const postGraveyard = stateWith(visible(instant.inGraveyard().build()));
+    expect(cardFlightSpecFor(zoneChanged("Stack", "Graveyard"), context(preSpell, postGraveyard)))
+      .toMatchObject({ flightMs: 260, flightLiftPx: 0, fadeOut: true });
+  });
+
+  it("leaves a draw and a quiet removal on their own clocks", () => {
+    expect(cardFlightSpecFor(
+      zoneChanged("Library", "Hand"),
+      context(stateWith(hidden(card.params({ zone: "Library" }).build())), stateWith(visible(card.inHand().build()))),
+    )?.flightMs).toBeNull();
+
+    const battlefield = stateWith(visible(card.onBattlefield().build()));
+    const move: AnimationEvent = { type: "ZoneChanged", data: { object_id: X, from: "Battlefield", to: "Graveyard" } };
+    expect(cardFlightSpecFor(move, context(battlefield, stateWith(), 1, [move]))?.flightMs).toBeNull();
   });
 });

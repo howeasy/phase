@@ -1,4 +1,20 @@
-import { motion } from "framer-motion";
+import { animate, motion } from "framer-motion";
+import { useRef } from "react";
+
+import {
+  BOARD_CAST_ARC_LIFT_PX,
+  BOARD_CAST_ARC_TILT_DEG,
+  BOARD_CAST_MS,
+  BOARD_LAND_ARC_LIFT_PX,
+  BOARD_LAND_ARC_TILT_DEG,
+  BOARD_LAND_MS,
+  BOARD_LAND_PRESS_MS,
+  BOARD_LAND_PRESS_SCALE_X,
+  BOARD_LAND_PRESS_SCALE_Y,
+  BOARD_SPELL_FADE_MS,
+  BOARD_SPELL_FADE_SCALE,
+  boardArcSamples,
+} from "../../animation/boardMotion.ts";
 
 import {
   ResolvedAnimationImage,
@@ -17,7 +33,6 @@ interface CastArcAnimationProps {
 
 const CARD_WIDTH = 80;
 const CARD_HEIGHT = 112;
-const ARC_HEIGHT = 100;
 
 function CardTileFallback({ cardName }: { cardName: string | null }) {
   return (
@@ -53,6 +68,12 @@ function CastCardImage({ snapshot }: { snapshot: AnimationImageSnapshot | null }
   );
 }
 
+/**
+ * The board motion's cast, landing and spell flights (mock-up
+ * `board-motion-mockup.html`): a nearly flat 260 ms glide to the stack, a
+ * 280 ms set-down with a 110 ms press, and a 260 ms fade away to the graveyard.
+ * No burst, ring or glow attends any of them.
+ */
 export function CastArcAnimation({
   from,
   to,
@@ -61,17 +82,28 @@ export function CastArcAnimation({
   timeScale = 1,
   onComplete,
 }: CastArcAnimationProps) {
+  const cardRef = useRef<HTMLDivElement>(null);
+  const finishedRef = useRef(false);
+
   // `normal`, not `small`: this renders a bare image element with no ladder at
   // CARD_WIDTH 80 (160 device px at DPR 2), so the real 146px asset would
   // upscale. Requesting `normal` keeps this overlay byte-identical to before
   // `small` became a distinct asset.
   if (mode === "resolve-spell") {
-    // Instant/sorcery: fade out with scale reduction at current position
+    // A resolving spell fades and shrinks on its way to its zone.
     return (
       <motion.div
-        initial={{ opacity: 1, scale: 1 }}
-        animate={{ opacity: 0, scale: 0.3 }}
-        transition={{ duration: 0.3 * timeScale, ease: "easeIn" }}
+        initial={{ x: 0, y: 0, opacity: 1, scale: 1 }}
+        animate={{
+          x: to.x - from.x,
+          y: to.y - from.y,
+          opacity: 0,
+          scale: BOARD_SPELL_FADE_SCALE,
+        }}
+        transition={{
+          duration: (BOARD_SPELL_FADE_MS / 1000) * timeScale,
+          ease: [0.45, 0, 0.35, 1],
+        }}
         onAnimationComplete={onComplete}
         style={{
           position: "fixed",
@@ -83,7 +115,6 @@ export function CastArcAnimation({
           zIndex: 45,
           borderRadius: 6,
           overflow: "hidden",
-          boxShadow: "0 0 12px rgba(59, 130, 246, 0.5)",
         }}
       >
         <CastCardImage snapshot={snapshot} />
@@ -91,35 +122,58 @@ export function CastArcAnimation({
     );
   }
 
-  // Cast (hand->stack) or resolve-permanent (stack->battlefield): parabolic arc
-  const midX = (from.x + to.x) / 2;
-  const midY = Math.min(from.y, to.y) - ARC_HEIGHT;
-  const duration = (mode === "cast" ? 0.4 : 0.3) * timeScale;
+  const landing = mode === "resolve-permanent";
+  const samples = boardArcSamples(from, to, {
+    lift: landing ? BOARD_LAND_ARC_LIFT_PX : BOARD_CAST_ARC_LIFT_PX,
+    tilt: landing ? BOARD_LAND_ARC_TILT_DEG : BOARD_CAST_ARC_TILT_DEG,
+  });
+  const flightMs = landing ? BOARD_LAND_MS : BOARD_CAST_MS;
+
+  // A landed permanent takes the mock-up's barely visible press before the
+  // overlay leaves; the real card now stands in its place.
+  const finish = () => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    if (!landing || cardRef.current === null) {
+      onComplete();
+      return;
+    }
+    const element = cardRef.current;
+    const halfMs = (BOARD_LAND_PRESS_MS / 2 / 1000) * timeScale;
+    void Promise.resolve(
+      animate(
+        element,
+        { scaleX: BOARD_LAND_PRESS_SCALE_X, scaleY: BOARD_LAND_PRESS_SCALE_Y },
+        { duration: halfMs, ease: "linear" },
+      ),
+    )
+      .then(() =>
+        Promise.resolve(
+          animate(element, { scaleX: 1, scaleY: 1 }, { duration: halfMs, ease: "linear" }),
+        ),
+      )
+      .then(onComplete, onComplete);
+  };
 
   return (
     <motion.div
-      initial={{
-        x: from.x - CARD_WIDTH / 2,
-        y: from.y - CARD_HEIGHT / 2,
-        scale: 1,
-        opacity: 1,
-      }}
+      ref={cardRef}
+      initial={{ x: 0, y: 0, rotate: 0, scale: 1, opacity: 1 }}
       animate={{
-        x: [from.x - CARD_WIDTH / 2, midX - CARD_WIDTH / 2, to.x - CARD_WIDTH / 2],
-        y: [from.y - CARD_HEIGHT / 2, midY - CARD_HEIGHT / 2, to.y - CARD_HEIGHT / 2],
-        scale: [1, 1.1, 1],
-        opacity: 1,
+        x: samples.map((sample) => sample.x - from.x),
+        y: samples.map((sample) => sample.y - from.y),
+        rotate: samples.map((sample) => sample.rotateDeg),
+        scale: samples.map((sample) => sample.scale),
       }}
       transition={{
-        duration,
-        ease: "easeInOut",
-        times: [0, 0.5, 1],
+        duration: (flightMs / 1000) * timeScale,
+        ease: "linear",
       }}
-      onAnimationComplete={onComplete}
+      onAnimationComplete={finish}
       style={{
         position: "fixed",
-        left: 0,
-        top: 0,
+        left: from.x - CARD_WIDTH / 2,
+        top: from.y - CARD_HEIGHT / 2,
         width: CARD_WIDTH,
         height: CARD_HEIGHT,
         pointerEvents: "none",
@@ -129,24 +183,6 @@ export function CastArcAnimation({
       }}
     >
       <CastCardImage snapshot={snapshot} />
-      {/* Glow intensifies at destination */}
-      <motion.div
-        initial={{ boxShadow: "0 0 4px rgba(59, 130, 246, 0.2)" }}
-        animate={{
-          boxShadow: [
-            "0 0 4px rgba(59, 130, 246, 0.2)",
-            "0 0 16px rgba(59, 130, 246, 0.6)",
-            "0 0 24px rgba(59, 130, 246, 0.8)",
-          ],
-        }}
-        transition={{ duration, times: [0, 0.5, 1] }}
-        style={{
-          position: "absolute",
-          inset: 0,
-          borderRadius: 6,
-          pointerEvents: "none",
-        }}
-      />
     </motion.div>
   );
 }

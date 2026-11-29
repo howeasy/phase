@@ -91,6 +91,8 @@ export type CastArcMode = "cast" | "resolve-permanent" | "resolve-spell";
 
 export interface ActiveCastArc {
   id: number;
+  /** The card the arc carries; its surfaces stay veiled until it completes. */
+  objectId: ObjectId;
   from: Point;
   to: Point;
   snapshot: AnimationImageSnapshot | null;
@@ -107,6 +109,20 @@ export interface ActiveMillReveal {
   to: Point;
   timeScale: number;
 }
+
+/** A countered spell's fizzle where it sits on the stack. */
+export interface ActiveFizzle {
+  id: number;
+  /** The countered entry; its surfaces stay veiled until the fizzle ends. */
+  objectId: ObjectId;
+  position: CardRect;
+  /** The face the viewer saw before the counter; `null` shows the card back. */
+  snapshot: AnimationImageSnapshot | null;
+  /** The presentation's pace: the 220 ms flicker and 300 ms thin-out scale. */
+  pace: number;
+}
+
+export type FizzleRequest = Omit<ActiveFizzle, "id">;
 
 /** One drawn card's Classic flight: from the library pile to the hand slot it
  *  will occupy once the step commits. */
@@ -213,6 +229,7 @@ export interface ClassicPresenter {
     snapshot: AnimationImageSnapshot | null,
     mode: CastArcMode,
     timeScale: number,
+    objectId: ObjectId,
   ): void;
   spawnMillReveal(
     cards: MillCard[],
@@ -235,6 +252,8 @@ export interface ClassicPresenter {
     drawnObjectId?: ObjectId,
   ): CardRect;
   spawnRippleReveal(cards: MillCard[], from: Point, timeScale: number): void;
+  /** A countered spell's fizzle where it sits on the stack. */
+  spawnFizzle(fizzle: FizzleRequest): void;
   spawnMeldForge(forge: MeldForgeRequest): void;
   queuePendingDeath(request: PendingDeathRequest): void;
 
@@ -255,7 +274,9 @@ export interface ClassicPresenter {
   playerHudPosition(playerId: number): Point;
   /** Where a damage event's target is on screen. */
   damageTargetPosition(target: TargetRef): Point;
-  center(rect: DOMRect): Point;
+  /** A rectangle's centre. Only x/y/width/height are read, so a measured
+   *  `CardRect` (a hand slot, say) works as well as a live `DOMRect`. */
+  center(rect: CardRect): Point;
   cardElement(objectId: number): HTMLElement | null;
   pileRect(pile: "library" | "graveyard", seat: number): DOMRect | null;
   /** The owner's exile pile's node, when it is on screen and laid out. */

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { useUiStore, isCardGestureHeld } from "../../../stores/uiStore.ts";
+import { clearReleaseOrigins, takeReleaseOrigin } from "../../../animation/releaseOrigin.ts";
 import { useHandScrubPreview } from "../useHandScrubPreview.ts";
 
 function rect(left: number, right: number): DOMRect {
@@ -57,6 +58,7 @@ function ScrubHarness({
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  clearReleaseOrigins();
   useUiStore.getState().dismissPreview();
   useUiStore.setState({
     isDragging: false,
@@ -292,6 +294,45 @@ describe("useHandScrubPreview", () => {
     expect(onReleaseToCast).toHaveBeenCalledWith(11);
     expect(useUiStore.getState().mobileHandGesture).toBeNull();
     expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("records the finger's release point for the cast's flight", () => {
+    vi.useFakeTimers();
+    const onReleaseToCast = vi.fn();
+    render(
+      <ScrubHarness
+        onOpen={vi.fn()}
+        isPlayable={(objectId) => objectId === 11}
+        canReleaseToCast={(objectId) => objectId === 11}
+        onReleaseToCast={onReleaseToCast}
+      />,
+    );
+    const hand = screen.getByTestId("hand");
+    hand.getBoundingClientRect = () => rect(0, 200);
+    screen.getByTestId("card-11").getBoundingClientRect = () => rect(0, 100);
+
+    fireEvent.pointerDown(hand, {
+      button: 0,
+      clientX: 40,
+      clientY: 100,
+      isPrimary: true,
+      pointerId: 21,
+      pointerType: "touch",
+    });
+    act(() => vi.advanceTimersByTime(400));
+    fireEvent.pointerMove(hand, { clientX: 45, clientY: 88, isPrimary: true, pointerId: 21, pointerType: "touch" });
+    fireEvent.pointerMove(hand, { clientX: 48, clientY: 39, isPrimary: true, pointerId: 21, pointerType: "touch" });
+    fireEvent.pointerMove(hand, { clientX: 52, clientY: 10, isPrimary: true, pointerId: 21, pointerType: "touch" });
+    fireEvent.pointerUp(hand, { button: 0, clientX: 52, clientY: 10, isPrimary: true, pointerId: 21, pointerType: "touch" });
+
+    expect(onReleaseToCast).toHaveBeenCalledWith(11);
+    expect(takeReleaseOrigin(11)).toMatchObject({
+      centerX: 62,
+      centerY: 20,
+      width: 100,
+      height: 140,
+      angleDeg: 0,
+    });
   });
 
   it("disarms casting after returning toward the hand, including at pointer release", () => {

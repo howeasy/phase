@@ -742,34 +742,28 @@ describe("CardVfxLayer present contract", () => {
     expect(unveilSpy).toHaveBeenCalledWith(X);
   });
 
-  it.each([
-    ["full", true],
-    ["reduced", false],
-  ] as const)("V4-1: a battlefield landing at tier %s kicks up dust: %s", async (tier, dusty) => {
-    const { present } = await readyLayer({ tier });
-    anchor({ "data-stack-entry": String(X) }, 700, 200);
-    present(spec(X, RESOLVE));
-    await frames(1);
-    addFace(anchor({ "data-permanent-card": String(X) }, 300, 400));
-    act(() => {
-      useGameStore.setState((state) => ({
-        engineCommitEpoch: state.engineCommitEpoch + 1,
-        lastCommittedSeq: state.lastCommittedSeq + 1,
-      }));
-    });
-    await advance(RESOLVE_FLIGHT_MS + SETTLE_MS + 5 * FRAME_MS);
-    expect(veiled(X)).toBe(false);
+  it.each(["full", "reduced"] as const)(
+    "V4-1: a battlefield landing at tier %s kicks up no dust; the flat mock-up has none",
+    async (tier) => {
+      const { present } = await readyLayer({ tier });
+      anchor({ "data-stack-entry": String(X) }, 700, 200);
+      present(spec(X, RESOLVE));
+      await frames(1);
+      addFace(anchor({ "data-permanent-card": String(X) }, 300, 400));
+      act(() => {
+        useGameStore.setState((state) => ({
+          engineCommitEpoch: state.engineCommitEpoch + 1,
+          lastCommittedSeq: state.lastCommittedSeq + 1,
+        }));
+      });
+      await advance(RESOLVE_FLIGHT_MS + SETTLE_MS + 5 * FRAME_MS);
+      expect(veiled(X)).toBe(false);
 
-    const dustRenders = calls("render").filter((call) => hasVisible(call, "landing-dust"));
-    expect(dustRenders.length > 0).toBe(dusty);
-    // One landing, one dust cloud; it clears itself and the loop goes idle.
-    for (const call of dustRenders) {
-      expect(call.children?.filter((child) => child.name === "landing-dust")).toHaveLength(1);
-    }
-    await advance(1000);
-    expect(hasVisible(last(calls("render")) as RendererCall, "landing-dust")).toBe(false);
-    expect(canvas().style.visibility).toBe("hidden");
-  });
+      expect(calls("render").some((call) => hasVisible(call, "landing-dust"))).toBe(false);
+      await advance(1000);
+      expect(canvas().style.visibility).toBe("hidden");
+    },
+  );
 
   it("V5-3: a draw leaves the library after its stagger and lands in the veiled hand slot", async () => {
     const { present } = await readyLayer();

@@ -29,6 +29,8 @@ import { useSpectatorMode } from "../../hooks/useSpectatorMode.ts";
 import { isUnbounded, pillsOf, useCounterDisplay } from "../../hooks/useCounterDisplay.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { attackLungeBand, sampleLunge } from "../../animation/attackLunge.ts";
+import { TOKEN_ENTER_SCALE } from "../../animation/boardMotion.ts";
+import { peekTokenArrival, type TokenArrival } from "../../animation/tokenArrival.ts";
 import {
   forgetEndedAttacks,
   lungeRecord,
@@ -576,6 +578,14 @@ export const PermanentCard = memo(function PermanentCard({
   // attack nobody picked here, on the update that declares it. The ledger lets a
   // redrawn card carry on where it was. A restored session is never a new attack.
   const reduceMotion = useReducedMotion() === true;
+  // A token's first mount fades in from 92% (the board-motion mock-up); the
+  // arrival is registered when the engine's TokenCreated presents. Read once
+  // per mount so later re-renders never replay it.
+  const tokenArrivalRef = useRef<TokenArrival | null | undefined>(undefined);
+  if (tokenArrivalRef.current === undefined) {
+    tokenArrivalRef.current = reduceMotion ? null : peekTokenArrival(objectId);
+  }
+  const tokenArrival = tokenArrivalRef.current ?? null;
   const attackingNow =
     committedAttackerIds.has(objectId)
     || (combatMode === "attackers" && selectedAttackers.includes(objectId));
@@ -1034,6 +1044,7 @@ export const PermanentCard = memo(function PermanentCard({
       {...(touchableRef ? { [UN_TOUCH_ATTRIBUTE]: objectId, [UN_TOUCH_INCARNATION_ATTRIBUTE]: touchableRef.incarnation } : {})}
       data-grouped-ids={coveredIds && coveredIds.length > 1 ? coveredIds.join(" ") : undefined}
       data-card-hover
+      data-token-arrival={tokenArrival ? Math.round(tokenArrival.delayMs) : undefined}
       layoutId={`permanent-${objectId}`}
       className="relative inline-flex w-fit cursor-pointer overflow-visible rounded-lg self-end select-none"
       style={{
@@ -1046,13 +1057,28 @@ export const PermanentCard = memo(function PermanentCard({
             ? `${visibleExileLinks.length * EXILE_GHOST_OFFSET_PX}px`
             : undefined,
       }}
+      initial={tokenArrival ? { opacity: 0, scale: TOKEN_ENTER_SCALE } : undefined}
       animate={{
         rotate: isRotatedFull ? tapAngle : 0,
-        opacity: tapOpacity,
+        opacity: tokenArrival ? 1 : tapOpacity,
         y: lungeY ?? attackSlide,
-        ...(lungeScale ? { scale: lungeScale } : {}),
+        ...(tokenArrival ? { scale: 1 } : lungeScale ? { scale: lungeScale } : {}),
       }}
-      transition={cardTransition}
+      transition={tokenArrival
+        ? {
+            ...cardTransition,
+            opacity: {
+              duration: tokenArrival.fadeMs / 1000,
+              delay: tokenArrival.delayMs / 1000,
+              ease: "easeOut" as const,
+            },
+            scale: {
+              duration: tokenArrival.fadeMs / 1000,
+              delay: tokenArrival.delayMs / 1000,
+              ease: "easeOut" as const,
+            },
+          }
+        : cardTransition}
       onClick={handleClick}
       {...longPressHandlers}
       onPointerEnter={handlePointerEnter}

@@ -5,6 +5,8 @@ import { buildGameState, buildPlayers, buildStackEntry } from "../../test/factor
 import { buildGameObject, buildObjectMap } from "../../test/factories/gameObjectFactory";
 import type { AnimationStep } from "../types";
 import { normalizeEvents } from "../eventNormalizer";
+import { TOKEN_FADE_MS, tokenEntryDelayMs } from "../boardMotion";
+import { COUNTER_FIZZLE_MS } from "../counterFizzle";
 import {
   QUIET_REMOVAL_BOX_MS,
   QUIET_REMOVAL_FLIGHT_MS,
@@ -436,10 +438,23 @@ describe("normalizeEvents", () => {
     const steps = normalizeEvents(tokenIds.flatMap(tokenEtbPair));
 
     expect(steps).toHaveLength(1);
-    expect(steps[0].duration).toBe(EVENT_DURATIONS.TokenCreated);
+    // The batch's last fade-in ends inside its step.
+    expect(steps[0].duration).toBe(
+      tokenEntryDelayMs(GROUPED_TOKEN_CREATION_THRESHOLD - 1, GROUPED_TOKEN_CREATION_THRESHOLD)
+      + TOKEN_FADE_MS,
+    );
     expect(steps[0].effects.filter((effect) => effect.event.type === "TokenCreated")).toHaveLength(
       GROUPED_TOKEN_CREATION_THRESHOLD,
     );
+  });
+
+  it("keeps a countered spell's fizzle inside its step", () => {
+    const steps = normalizeEvents([
+      { type: "SpellCountered", data: { object_id: 1, countered_by: 2 } },
+    ]);
+
+    expect(steps).toHaveLength(1);
+    expect(steps[0].duration).toBe(COUNTER_FIZZLE_MS);
   });
 
   it("keeps small token creation runs uncollapsed", () => {
