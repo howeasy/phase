@@ -1,4 +1,10 @@
-import type { CSSProperties } from "react";
+import {
+  useRef,
+  useState,
+  type CSSProperties,
+  type FocusEvent,
+  type KeyboardEvent,
+} from "react";
 
 import { motion, useReducedMotion } from "framer-motion";
 import { useTranslation } from "react-i18next";
@@ -17,6 +23,7 @@ import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
 import { objectImageProps } from "../../services/cardImageLookup.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { getWaitingForObjectChoiceIds } from "../../viewmodel/gameStateView.ts";
 import { TARGET_MARK } from "../../viewmodel/boardAffordance.ts";
@@ -67,11 +74,20 @@ interface StackEntryProps {
   /** All object identities represented by a compact group. */
   groupedObjectIds?: ObjectId[];
   details?: StackEntryDisplay;
+  /** A plain touch tap on the entry. Lifts this entry's target arcs until the
+   *  next tap lands elsewhere; mouse clicks leave the default highlight. */
+  onTap?: () => void;
 }
 
-export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds, index, isTop, isPending, cardSize, style, onHoverChange, pacingMultiplier = 1, groupCount = 1, details }: StackEntryProps) {
+export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds, index, isTop, isPending, cardSize, style, onHoverChange, pacingMultiplier = 1, groupCount = 1, details, onTap }: StackEntryProps) {
   const { t } = useTranslation(["game", "common"]);
   const isMobile = useIsMobile();
+  // Which pointer started the press, so a mouse click keeps hover semantics
+  // while a touch tap also pins the active arcs.
+  const lastPointerType = useRef<string | null>(null);
+  // The full player name is revealed on tap/activation of the name tag; a long
+  // name stays truncated on the card itself.
+  const [showControllerName, setShowControllerName] = useState(false);
   // The stack labels a controller "you" relative to the seat the board shows
   // at the bottom, so a spell both stacked and displayed by the piloted seat
   // under a CR 723 turn-control effect reads as yours. Authorization stays on
@@ -97,7 +113,10 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   // SetPriorityYield through PopoverMenu). Long-press stays uniformly bound to
   // inspect-and-pin for every entry, so it never competes with the mobile
   // card-preview gesture and the yield control isn't a hidden gesture.
-  const { handlers: longPressHandlers, firedRef: longPressFired } = useLongPress(() => {
+  const {
+    handlers: { onPointerDown: onLongPressPointerDown, ...longPressHandlers },
+    firedRef: longPressFired,
+  } = useLongPress(() => {
     inspectObject(entry.source_id);
     setPreviewSticky(true);
     onHoverChange?.(true);
@@ -196,6 +215,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
       : t("stack.triggered"));
   const triggerDescription = stackEntryDescription(entry, details, sourceName);
   const targetLabels = details?.targets?.map((target) => target.label) ?? [];
+  const hiddenTargetCount = Math.max(0, targetLabels.length - 2);
   const selectedModeLabels = isSpell ? details?.selected_mode_labels ?? [] : [];
   // The chosen {X} is a resolved value (like a chosen color), not just a cost —
   // pull it out for a dedicated, always-visible badge and drop it from the
@@ -219,13 +239,15 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   // `details?.targets` all use it above), not a semantic choice between two
   // engine fields.
   const liveController = details?.controller ?? entry.controller;
-  const controllerLabel =
-    liveController === perspectivePlayerId ? t("stack.controllerYou") : t("stack.controllerOpp");
   const seatColor = useSeatColor(liveController);
-  const controllerInitial =
+  // The same answer as `getPlayerDisplayName` ("You" for the displayed seat,
+  // the player's name, else "Opp N"), but read through a live subscription so
+  // a name the lobby learns later re-renders the tag.
+  const playerNames = useMultiplayerStore((s) => s.playerNames);
+  const controllerName =
     liveController === perspectivePlayerId
-      ? t("stack.controllerInitialYou")
-      : t("stack.controllerInitialOpp", { seat: liveController });
+      ? t("player.you")
+      : playerNames.get(liveController) ?? t("player.opponent", { seat: liveController + 1 });
 
   // Targeting: whether the engine is currently asking THIS seat to choose an
   // object and this stack entry is one of the choices. `getWaitingForObjectChoiceIds`
@@ -242,13 +264,51 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   // dashed lime outline matches the battlefield and zone target mark.
   const ringClass = isValidTarget ? TARGET_MARK : "ring-1 ring-white/10";
 
-  const handleClick = () => {
-    if (longPressFired.current) { longPressFired.current = false; return; }
+  // The entry is one keyboard target: its accessible name carries the card and,
+  // for an ability, what kind it is.
+  const accessibleEntryName =
+    [displaySourceName, isSpell ? "" : abilityLabel].filter(Boolean).join(", ") || t("stack.title");
+
+  // One path for a click, Enter and Space: choose the entry when the engine
+  // offers it, otherwise inspect its source.
+  const performEntryAction = () => {
     if (isValidTarget) {
       dispatchAction({ type: "ChooseTarget", data: { target: { Object: choiceObjectId } } });
     } else {
       inspectObject(entry.source_id);
     }
+  };
+
+  const handleClick = () => {
+    if (longPressFired.current) { longPressFired.current = false; return; }
+    // A plain touch tap also pins this entry's target arcs. A mouse click
+    // already has hover, and a long press was consumed above.
+    if (lastPointerType.current === "touch" || lastPointerType.current === "pen") onTap?.();
+    performEntryAction();
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // Nested buttons (read, yield, +N more, the name tag) keep their own keys.
+    if (event.target !== event.currentTarget) return;
+    if (event.key === "Enter" || event.key === " " || event.key === "Spacebar") {
+      event.preventDefault();
+      performEntryAction();
+    }
+  };
+
+  const handleEntryFocus = (event: FocusEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return;
+    inspectObject(entry.source_id);
+    onHoverChange?.(true);
+  };
+
+  const handleEntryBlur = (event: FocusEvent<HTMLDivElement>) => {
+    // Keep the preview while focus moves between the entry and its controls;
+    // clear it only when focus leaves the whole entry.
+    const next = event.relatedTarget;
+    if (next instanceof Node && event.currentTarget.contains(next)) return;
+    inspectObject(null);
+    onHoverChange?.(false);
   };
 
   return (
@@ -275,8 +335,14 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
       data-object-id={entry.id}
       data-grouped-ids={groupedObjectIds && groupedObjectIds.length > 1 ? groupedObjectIds.join(" ") : undefined}
       data-card-hover
-      className="relative cursor-pointer"
+      role="button"
+      tabIndex={0}
+      aria-label={accessibleEntryName}
+      className="relative cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
       onClick={handleClick}
+      onKeyDown={handleKeyDown}
+      onFocus={handleEntryFocus}
+      onBlur={handleEntryBlur}
       onMouseEnter={isMobile ? undefined : () => {
         inspectObject(entry.source_id);
         onHoverChange?.(true);
@@ -286,6 +352,10 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
         onHoverChange?.(false);
       }}
       {...longPressHandlers}
+      onPointerDown={(event) => {
+        lastPointerType.current = event.pointerType;
+        onLongPressPointerDown(event);
+      }}
     >
       {/* Seat-color left-edge bar — identifies controller at a glance in multiplayer. */}
       <div
@@ -342,17 +412,18 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
 
       {/* Badge: ×N coalesce count for engine-grouped mass triggers. */}
       {groupCount > 1 && (
-        <span className="absolute -left-2 -top-2 rounded-full bg-purple-600 px-2 py-0.5 text-[11px] font-bold text-white shadow-md">
+        <span className="absolute -left-1.5 -top-2 rounded-full bg-purple-600 px-2 py-0.5 text-[11px] font-bold leading-none text-white shadow-md">
           ×{groupCount}
         </span>
       )}
 
       {/* Chosen {X} value — a resolved choice the player needs to see at a
-          glance (e.g. Fireball cast for X=5). Top-left so it never competes with
-          the top-right status badge or the capped cost-chip row. */}
+          glance (e.g. Fireball cast for X=5). Stacked directly under the ×N
+          badge at the same left edge, so the two never overlap (they used to
+          share one corner) and the name line below them stays clear. */}
       {xValue !== undefined && (
         <span
-          className="absolute -left-1 -top-2 z-10 rounded-full bg-purple-600 px-2 py-0.5 text-[10px] font-bold text-white shadow-md"
+          className="absolute -left-1.5 top-[10px] z-10 rounded-full bg-purple-600 px-2 py-0.5 text-[10px] font-bold leading-none text-white shadow-md"
           title={t("stack.paidXValue", { value: xValue })}
         >
           X={xValue}
@@ -379,13 +450,13 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
           <RichLabel
             text={abilityLabel}
             size="xs"
-            className="block truncate pr-8 text-[9px] font-semibold text-purple-300"
+            className="block truncate pr-8 text-[10px] font-semibold text-purple-300"
           />
           {triggerDescription && (
             <RichLabel
               text={triggerDescription}
               size="xs"
-              className="mt-0.5 line-clamp-3 pr-6 text-[8px] leading-tight text-gray-300"
+              className="mt-0.5 line-clamp-3 pr-6 text-[10px] leading-tight text-gray-300"
             />
           )}
         </div>
@@ -405,8 +476,8 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
           }}
           renderTrigger={({ ref, open, toggle }) => (
             // 44px touch target on the left edge, mirroring the yield control on
-            // the right edge, so it never covers the bottom-right controller
-            // avatar and a near-miss tap does not fall through to ChooseTarget.
+            // the right edge, so it never covers the bottom ability overlay and
+            // a near-miss tap does not fall through to ChooseTarget.
             <button
               ref={ref}
               type="button"
@@ -461,7 +532,15 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
       )}
 
       {(stormCopyCount !== undefined || revealedLabel !== undefined || targetLabels.length > 0 || paidLabels.length > 0 || contextLabels.length > 0) && (
-        <div className="absolute left-1 right-1 top-5 flex flex-wrap gap-1">
+        <div
+          // Keep the chip row clear of the yield control's 44px tap area; that
+          // control sits on the card's right middle.
+          className={`absolute left-1 right-1 flex flex-wrap gap-1 ${isTriggered ? "pr-11" : ""}`}
+          // One 18px line under the name tag, which itself grows with the card
+          // so the title-bar pips and the fixed-px badges stay clear at any
+          // player-set stack scale.
+          style={{ top: "calc(max(26px, 10.5%) + 18px)" }}
+        >
           {stormCopyCount !== undefined && (
             <span
               className="max-w-full rounded bg-violet-950/90 px-1.5 py-0.5 text-[8px] font-semibold text-violet-100 shadow"
@@ -482,12 +561,64 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
           {targetLabels.slice(0, 2).map((label) => (
             <span
               key={`target-${label}`}
-              className="max-w-full rounded bg-cyan-950/90 px-1.5 py-0.5 text-[8px] font-semibold text-cyan-100 shadow"
+              className="max-w-full truncate rounded bg-cyan-950/90 px-1.5 py-0.5 text-[8px] font-semibold text-cyan-100 shadow"
               title={t("stack.targetingLabel", { label })}
             >
               → {label}
             </span>
           ))}
+          {hiddenTargetCount > 0 && (
+            // A real button, not a hover affordance: a phone cannot hover. It
+            // lists every target in a portaled dialog that closes on outside
+            // click or Escape; opening it never inspects or chooses the card.
+            <PopoverMenu
+              ariaLabel={t("stack.allTargets")}
+              variant="dialog"
+              menuWidthPx={240}
+              renderTrigger={({ ref, open, toggle }) => (
+                <button
+                  ref={ref}
+                  type="button"
+                  data-testid="stack-more-targets"
+                  aria-haspopup="dialog"
+                  aria-expanded={open}
+                  aria-label={t("stack.moreTargets", { count: hiddenTargetCount })}
+                  title={t("stack.titleTargets", { targets: targetLabels.join(", ") })}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={toggle}
+                  className="max-w-full rounded bg-cyan-800/95 px-1.5 py-0.5 text-[8px] font-semibold text-cyan-50 shadow ring-1 ring-cyan-400/60 hover:bg-cyan-700"
+                >
+                  {t("stack.moreTargets", { count: hiddenTargetCount })}
+                </button>
+              )}
+            >
+              {(close) => (
+                <div className="p-3">
+                  <h2 className="text-xs font-semibold uppercase tracking-wide text-cyan-200">
+                    {t("stack.allTargets")}
+                  </h2>
+                  <ul className="mt-1.5 space-y-1">
+                    {targetLabels.map((label, targetIndex) => (
+                      <li
+                        key={`${targetIndex}-${label}`}
+                        className="truncate text-sm text-slate-100"
+                        title={t("stack.targetingLabel", { label })}
+                      >
+                        → {label}
+                      </li>
+                    ))}
+                  </ul>
+                  <button
+                    type="button"
+                    onClick={close}
+                    className="mt-3 min-h-11 rounded-lg border border-white/20 px-3 text-sm text-white"
+                  >
+                    {t("common:actions.close")}
+                  </button>
+                </div>
+              )}
+            </PopoverMenu>
+          )}
           {paidLabels.slice(0, 2).map((label) => (
             <span
               key={`paid-${label}`}
@@ -548,7 +679,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
                 title={active ? t("priorityYield.menuButtonActive") : t("priorityYield.menuButton")}
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={toggle}
-                className={`group absolute right-1 top-1/2 z-30 flex -translate-y-1/2 items-center rounded-full p-2 shadow-md ring-1 backdrop-blur-sm transition-colors ${
+                className={`group absolute right-1 top-1/2 z-30 flex min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-full p-2 shadow-md ring-1 backdrop-blur-sm transition-colors ${
                   active
                     ? "bg-amber-500/95 text-black ring-amber-300"
                     : open
@@ -642,17 +773,38 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
         </PopoverMenu>
       )}
 
-      {/* Controller seat avatar — colored initial anchors identity to every surface
-          where this player appears (stack, HUD, log). */}
-      <span
-        title={controllerLabel}
-        className={`absolute flex h-4 min-w-4 items-center justify-center rounded-full border border-black/30 px-[3px] text-[9px] font-bold text-black shadow ${
-          isSpell ? "bottom-1 left-1" : "bottom-1 right-1"
-        }`}
-        style={{ backgroundColor: seatColor }}
+      {/* Controller name line — the seat-coloured tag under the card's title on
+          every entry, replacing the old round initial badge. A long name
+          truncates; its full form is the tooltip/accessible name and is shown
+          on tapping or activating the tag, which never inspects or chooses the
+          card. */}
+      <button
+        type="button"
+        data-testid="stack-controller-name"
+        aria-label={controllerName}
+        title={controllerName}
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation();
+          setShowControllerName((shown) => !shown);
+        }}
+        onKeyDown={(event) => event.stopPropagation()}
+        onBlur={() => setShowControllerName(false)}
+        className="absolute left-[7px] z-20 max-w-[65%] truncate rounded-full px-1.5 text-[10px] font-bold leading-4 text-black shadow"
+        // Under the printed title and clear of both the fixed-px count badges
+        // (bottom 24px) and the card-scaled cost pips (bottom ~9.3% height).
+        style={{ top: "max(26px, 10.5%)", backgroundColor: seatColor }}
       >
-        {controllerInitial}
-      </span>
+        {controllerName}
+      </button>
+      {showControllerName && (
+        <span
+          role="tooltip"
+          className="pointer-events-none absolute bottom-2 left-2 z-40 max-w-[calc(100%-8px)] break-words rounded-md bg-slate-950/95 px-2 py-1 text-[10px] font-semibold text-white shadow-lg ring-1 ring-white/20"
+        >
+          {controllerName}
+        </span>
+      )}
     </motion.div>
   );
 }

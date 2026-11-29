@@ -496,11 +496,12 @@ describe("StackDisplay real grouped surfaces", () => {
       render(<StackDisplay effectiveMultiplayerBoardLayout="focused" />);
       expect(renderedIds()).toEqual([10]);
       frame();
-      const arc = Array.from(document.querySelectorAll<SVGPathElement>('path[fill="none"]'))
+      const arc = Array.from(document.querySelectorAll<SVGPathElement>("[data-arrow-line]"))
         .find((path) => path.getAttribute("d")?.startsWith("M 140 160 "));
       expect(arc).toBeDefined();
-      expect(arc).toHaveAttribute("stroke", "#C9B037");
-      expect(arc).toHaveAttribute("opacity", "1");
+      expect(arc).toHaveAttribute("stroke", "#a3e635");
+      expect(arc).not.toHaveAttribute("opacity");
+      expect(arc).toHaveAttribute("stroke-width", "3.5");
     } finally {
       hud.remove();
     }

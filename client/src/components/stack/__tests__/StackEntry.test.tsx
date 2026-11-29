@@ -581,9 +581,10 @@ describe("StackEntry", () => {
       );
 
       // REVERT-FAILING: reverting the `details?.controller ?? entry.controller`
-      // fallback to a bare `entry.controller` read makes this badge show "You"/"Y".
-      expect(screen.getByTitle("Opp")).toBeInTheDocument();
-      expect(screen.getByText("P1")).toBeInTheDocument();
+      // fallback to a bare `entry.controller` read makes this tag show "You".
+      const tag = screen.getByTestId("stack-controller-name");
+      expect(tag).toHaveTextContent("Opp 2");
+      expect(tag).toHaveAttribute("title", "Opp 2");
       expect(screen.queryByTitle("You")).not.toBeInTheDocument();
     });
 
@@ -611,8 +612,8 @@ describe("StackEntry", () => {
 
       render(<StackEntry entry={entry} index={0} isTop cardSize={{ width: 120, height: 168 }} />);
 
-      expect(screen.getByTitle("You")).toBeInTheDocument();
-      expect(screen.queryByTitle("Opp")).not.toBeInTheDocument();
+      expect(screen.getByTestId("stack-controller-name")).toHaveTextContent("You");
+      expect(screen.queryByText("Opp 2")).not.toBeInTheDocument();
     });
 
     it("falls back to entry.controller when details is absent, never to seat 0", () => {
@@ -637,8 +638,9 @@ describe("StackEntry", () => {
 
       render(<StackEntry entry={entry} index={0} isTop cardSize={{ width: 120, height: 168 }} />);
 
-      expect(screen.getByTitle("Opp")).toBeInTheDocument();
-      expect(screen.getByText("P1")).toBeInTheDocument();
+      const tag = screen.getByTestId("stack-controller-name");
+      expect(tag).toHaveTextContent("Opp 2");
+      expect(tag).toHaveAttribute("title", "Opp 2");
     });
   });
 
