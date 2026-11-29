@@ -41,6 +41,7 @@ const BAFFLING_DEFENSES: &str = "Target creature's base power perpetually become
 const TEYO_AGIS_ADEPT: &str = "[+1]: Up to one target creature's base power perpetually becomes equal to its toughness. It perpetually gains \"This creature can attack as though it didn't have defender.\"\n[−2]: Conjure a card named Lumbering Lightshield onto the battlefield.\n[−6]: You get an emblem with \"At the beginning of your end step, return target white creature card from your graveyard to the battlefield. You gain life equal to its toughness.\"";
 const FORGEFIRE_AUTOMATON: &str = "Prototype {2}{B} — 3/2\nAt the beginning of your upkeep, return target creature card with power less than this creature's power from your graveyard to the battlefield. Its base power perpetually becomes equal to this creature's power.";
 const WALL_OF_STONE: &str = "Defender (This creature can't attack.)";
+const GIANT_GROWTH: &str = "Target creature gets +3/+3 until end of turn.";
 const ARGIVIAN_WELCOME: &str =
     "Destroy up to one target creature with power 4 or greater.\nChoose a nonland card in your hand. It perpetually gains flash.";
 
@@ -316,6 +317,76 @@ fn teyo_plus_one_sets_target_base_power_to_its_toughness_and_grants_defender_att
     runner
         .declare_attackers(&[(wall, engine::game::combat::AttackTarget::Player(P1))])
         .expect("declaring the granted Wall as an attacker must be accepted");
+}
+
+/// Teyo `[+1]` freezes base power at application time: a later `+3/+3` changes
+/// live P/T but never the recorded base power (CR 611.2 + CR 613.4c).
+///
+/// Discriminating: the Wall's toughness is 8 when the `[+1]` resolves and 11
+/// after Giant Growth. A base-power edit left as the live "equal to its
+/// toughness" expression would re-evaluate to 11; the frozen
+/// `SetBasePower { Fixed(8) }` keeps base power 8, live power 8 + 3 = 11, and
+/// one recorded edit.
+#[test]
+fn teyo_set_base_power_is_frozen_when_toughness_changes_later() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+
+    let teyo = scenario
+        .add_planeswalker_from_oracle(P0, "Teyo, Aegis Adept", "Teyo", 4, TEYO_AGIS_ADEPT)
+        .as_legendary()
+        .id();
+    let wall = scenario
+        .add_creature_from_oracle(P0, "Wall of Stone", 0, 8, WALL_OF_STONE)
+        .defender()
+        .with_subtypes(vec!["Wall"])
+        .id();
+    let giant_growth = scenario
+        .add_spell_to_hand_from_oracle(P0, "Giant Growth", true, GIANT_GROWTH)
+        .with_mana_cost(parse_mtgjson_mana_cost("{G}"))
+        .id();
+    scenario.with_mana_pool(P0, mana(ManaType::Green, 1));
+
+    let mut runner = scenario.build();
+
+    let plus_one = loyalty_ability_index(&runner, teyo, 1);
+    runner
+        .activate(teyo, plus_one)
+        .target_object(wall)
+        .resolve();
+    flush_layers(&mut runner);
+    // Reach guard: the base-power set really happened before the pump.
+    assert_eq!(
+        runner.state().objects[&wall].base_power,
+        Some(8),
+        "the [+1] must freeze base power at the Wall's toughness"
+    );
+
+    runner.cast(giant_growth).target_object(wall).resolve();
+    flush_layers(&mut runner);
+
+    let pumped = &runner.state().objects[&wall];
+    assert_eq!(
+        pumped.base_power,
+        Some(8),
+        "a frozen base-power set must not follow the later toughness increase"
+    );
+    assert_eq!(
+        pumped.base_toughness,
+        Some(8),
+        "Giant Growth changes only live toughness, never base toughness"
+    );
+    assert_eq!(pumped.toughness, Some(11), "8 base + 3 from Giant Growth");
+    assert_eq!(pumped.power, Some(11), "base power 8 plus the +3/+3 effect");
+    assert!(
+        pumped.has_keyword(&Keyword::Defender),
+        "the Wall must keep its printed Defender"
+    );
+    assert_eq!(
+        set_base_power_values(&runner, wall),
+        vec![8],
+        "exactly one frozen edit, recorded at 8"
+    );
 }
 
 /// Teyo `[+1]` with NO target: the declined optional slot names no object, so
