@@ -4996,7 +4996,7 @@ fn war_doctor_second_redirect_hands_deferred_lifelink(
             );
             if restore_at_answer {
                 runner = restore(save(runner.state()));
-                events = Vec::new();
+                events.clear();
                 let WaitingFor::ReplacementChoice { candidates, .. } =
                     runner.state().waiting_for.clone()
                 else {
