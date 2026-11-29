@@ -3077,10 +3077,10 @@ impl GameObject {
     ///
     /// Digital-only (no CR entry for "perpetually"). A set-valued edit
     /// overrides; a delta adds only to an axis a set has already touched.
-    /// `None` means no set edit touched that axis, so a layer-7a CDA or
-    /// prototype/alternative form stands — the documented residual for a
-    /// delta-only edit over a CDA (identical to the pre-replay behavior; the
-    /// named perpetual set cards never produce that shape).
+    /// `None` means no set edit touched that axis, so a layer-7a CDA
+    /// (CR 613.4a) or prototype's alternative baseline (CR 718.3b) stands.
+    /// This preserves the pre-replay behavior for a delta-only edit over a
+    /// CDA; the named perpetual set cards never produce that shape.
     pub(crate) fn perpetual_base_pt_override(&self) -> (Option<i32>, Option<i32>) {
         use crate::types::ability::{PerpetualModification, QuantityExpr};
         let (mut power, mut toughness) = (None, None);

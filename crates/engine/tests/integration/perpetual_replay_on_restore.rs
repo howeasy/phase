@@ -589,9 +589,30 @@ fn restore_wire_before_layers(persisted: PersistedGameState, db: &CardDatabase) 
         .expect("a persisted state finalizes after rehydration")
 }
 
+/// Capture the rehydrated state before restore finalization can reapply layers.
+fn restore_wire_before_finalization(persisted: PersistedGameState, db: &CardDatabase) -> GameState {
+    let json = serde_json::to_string(&persisted).expect("a persisted state serializes");
+    let mut pre_finalization = None;
+    serde_json::from_str::<PersistedGameState>(&json)
+        .expect("a persisted state decodes")
+        .prepare_for_restore(PersistedRestoreFinalization::DeferUntilRehydrated)
+        .expect("a persisted state prepares for restore")
+        .finalize_after_rehydration(|state| {
+            rehydrate_game_from_card_db_with_finalization(
+                state,
+                db,
+                CardDbRehydrationFinalization::Defer,
+            );
+            pre_finalization = Some(state.clone());
+            Ok(())
+        })
+        .expect("a persisted state finalizes after rehydration");
+    pre_finalization.expect("the restore captured the rehydrated state")
+}
+
 /// The same trusted restore path, stopped at the rehydration boundary.
 fn restore_rehydrated_only(state: &GameState, db: &CardDatabase) -> GameState {
-    restore_wire_before_layers(PersistedGameState::capture(state.clone()), db)
+    restore_wire_before_finalization(PersistedGameState::capture(state.clone()), db)
 }
 
 /// Wait until the Automaton's upkeep trigger is presented. With exactly one
@@ -1484,8 +1505,8 @@ fn hand_plain_card_replay_sync_sets_live_power() {
         assert_eq!(card.perpetual_mods.len(), 1);
     }
 
-    let boundary = restore_rehydrated_only(runner.state(), &db);
-    let card = &boundary.objects[&bears];
+    let pre_finalization = restore_rehydrated_only(runner.state(), &db);
+    let card = &pre_finalization.objects[&bears];
     assert_eq!(card.zone, Zone::Hand);
     assert_eq!(
         (card.base_power, card.power),
@@ -2436,11 +2457,9 @@ fn prepare_copy_does_not_inherit_mods() {
 /// printed P/T and no Creature type (CR 715.3b), so the spell face must keep
 /// `None` base P/T while the recorded edit stays in `perpetual_mods`.
 ///
-/// Discriminating: the gate is the `stored_is_creature && shown_is_spell` clause
-/// of `perpetual_replay_target_is_own_face`'s Adventure branch. Deleting it
-/// (returning true) makes the rehydrate replay install `SetBasePower(0)` onto
-/// the spell face, so the restored `base_power` is `Some(0)` and this test
-/// fails.
+/// The printed-P/T guard in the installer (CR 208.3 / CR 208.3a) also keeps
+/// these P/T values unset. These pins do not distinguish removal of the
+/// Adventure face gate; a non-P/T edit would be needed to isolate that gate.
 #[test]
 fn adventure_stomp_restore_does_not_modify_spell_face() {
     let db = card_db_with_layouts(

@@ -3822,14 +3822,7 @@ fn layer_restored_on_remote_objects(layer: Layer) -> bool {
 /// prototyped spell); the ordered SetPT pass reapplies any eligible sticker.
 /// Its independent type, colour, keyword and static state is untouched, and it
 /// never enters the genuine-recipient cache.
-///
-/// Returns every object whose P/T baseline this call reset (genuine recipients
-/// plus sticker-only carriers), so the SetPT step can re-apply a perpetual
-/// base-P/T edit to an off-battlefield object the layer pass reset.
-fn reset_remote_layer_recipients(
-    state: &mut GameState,
-    recipients: im::HashSet<ObjectId>,
-) -> Vec<ObjectId> {
+fn reset_remote_layer_recipients(state: &mut GameState, recipients: im::HashSet<ObjectId>) {
     let sticker_only_carriers: Vec<ObjectId> = crate::game::stickers::public_zone_sticker_carriers(
         state,
         crate::types::stickers::StickerKind::PowerToughness,
@@ -3866,12 +3859,7 @@ fn reset_remote_layer_recipients(
     // colour or power/toughness effect).
     // CR 718.3b: a prototyped spell has only its alternative power, toughness and
     // mana cost, and is the colour of that cost.
-    apply_prototype_characteristics(state, reset_ids.iter().copied());
-    // Return the reset ids so the SetPT step can re-apply perpetual base-P/T
-    // edits that belong to these off-battlefield objects.
-    reset_ids.sort_unstable();
-    reset_ids.dedup();
-    reset_ids
+    apply_prototype_characteristics(state, reset_ids);
 }
 
 /// Unconditional full layer evaluation (CR 613.1).
@@ -4001,9 +3989,9 @@ fn derive_layer_characteristics(state: &mut GameState) -> Vec<ObjectId> {
             obj.reset_keywords_to_base();
         }
     }
-    // The call's reset side effect is what this pass needs; the returned ids are
-    // not, because the SetPT step below scans every object with a recorded edit.
-    let _remote_pt_reset_ids = reset_remote_layer_recipients(state, remote_layer_recipients);
+    // Reset the prior recipients' baselines. SetPT reasserts recorded
+    // perpetual base-P/T sets independently of which objects were reset here.
+    reset_remote_layer_recipients(state, remote_layer_recipients);
 
     // CR 613.1 + CR 611.2c: Stack-zone continuous effects grant keywords to objects ON THE
     // STACK — a spell that "gains rebound" (Taigam, Ojutai Master; CR 702.88a: rebound
@@ -4207,14 +4195,15 @@ fn derive_layer_characteristics(state: &mut GameState) -> Vec<ObjectId> {
             continue;
         }
 
-        // CR 613.4a + CR 613.4b: re-assert perpetual base-P/T sets after 7a
-        // (CDA/prototype overwrite) and before the 7b bucket, so ordinary 7b
-        // setters and P/T stickers still win by timestamp. Scan every object,
-        // not just `bf_ids` + the previous pass's remote recipients: a spell on
-        // the stack (a prototyped recast) and an object that became a remote
-        // recipient during THIS pass (a CDA/prototype just overwritten in 7a)
-        // must be re-asserted here too. The step itself skips objects with no
-        // recorded edit, so the board-wide walk is one filter per evaluation.
+        // Re-assert perpetual base-P/T sets after any layer-7a CDA (CR 613.4a)
+        // and after prototype's alternative baseline under CR 718.3b, but
+        // before the 7b bucket (CR 613.4b), so ordinary 7b setters and P/T
+        // stickers still win by timestamp. Scan every object, not just `bf_ids`
+        // + the previous pass's remote recipients: a spell on the stack (a
+        // prototyped recast) and an object that became a remote recipient during
+        // THIS pass (a layer-7a CDA or CR 718.3b prototype baseline was just
+        // applied) must be re-asserted here too. The step itself skips objects
+        // with no recorded edit, so the board-wide walk is one filter per evaluation.
         if *layer == Layer::SetPT {
             let ids: Vec<ObjectId> = state
                 .objects
