@@ -32,8 +32,8 @@ use engine::game::scenario::{GameRunner, GameScenario, Outcome, P0, P1};
 use engine::game::zones::create_object;
 use engine::parser::oracle_effect::parse_effect_chain;
 use engine::types::ability::{
-    AbilityDefinition, AbilityKind, Effect, ReplacementDefinition, ReplacementMode,
-    ResolvedAbility, TargetFilter, TargetRef, TriggerDefinition, TypedFilter,
+    AbilityDefinition, AbilityKind, DelayedTriggerCondition, Effect, ReplacementDefinition,
+    ReplacementMode, ResolvedAbility, TargetFilter, TargetRef, TriggerDefinition, TypedFilter,
 };
 use engine::types::ability::{
     ControllerRef, EffectKind, FaceDownProfile, LibraryShuffleMode, QuantityExpr,
@@ -43,7 +43,8 @@ use engine::types::card_type::CoreType;
 use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
 use engine::types::game_state::{
-    GameState, PersistedGameState, PersistedRestoreFinalization, ReplacementChoiceKind, WaitingFor,
+    DelayedTrigger, GameState, PersistedGameState, PersistedRestoreFinalization,
+    ReplacementChoiceKind, WaitingFor,
 };
 use engine::types::identifiers::{CardId, ObjectId, ObjectIncarnationRef};
 use engine::types::keywords::Keyword;
@@ -3458,46 +3459,46 @@ fn staged_member_that_left_during_a_pause_is_not_consulted() {
 /// controls would deal damage to a player, you may prevent that damage"),
 /// where the choice authority is the replacement source's controller under
 /// CR 616.1. Used here to park a real replacement choice, not to test ordering.
+fn source_authority_optional_replacement(card: &str) -> ReplacementDefinition {
+    ReplacementDefinition::new(ReplacementEvent::Moved)
+        .mode(ReplacementMode::Optional { decline: None })
+        .valid_card(TargetFilter::Typed(engine::types::ability::TypedFilter {
+            type_filters: vec![engine::types::ability::TypeFilter::Creature],
+            controller: None,
+            properties: vec![engine::types::ability::FilterProp::Named {
+                name: card.to_string(),
+            }],
+        }))
+        .choice_authority(engine::types::ability::ReplacementChoiceAuthority::SourceController)
+        .execute(AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::ChangeZone {
+                actor: engine::types::ability::LibraryInstructionActor::Controller,
+                library_shuffle: Default::default(),
+                origin: None,
+                destination: Zone::Exile,
+                target: TargetFilter::Any,
+                owner_library: false,
+                enter_transformed: false,
+                enters_under: None,
+                enter_tapped: engine::types::zones::EtbTapState::Unspecified,
+                enters_attacking: false,
+                up_to: false,
+                enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
+                face_down_profile: None,
+                enters_modified_if: None,
+            },
+        ))
+}
+
 fn add_source_authority_optional_replacement(state: &mut GameState, watcher: ObjectId, card: &str) {
     state
         .objects
         .get_mut(&watcher)
         .expect("watcher exists")
         .replacement_definitions
-        .push(
-            ReplacementDefinition::new(ReplacementEvent::Moved)
-                .mode(ReplacementMode::Optional { decline: None })
-                .valid_card(TargetFilter::Typed(engine::types::ability::TypedFilter {
-                    type_filters: vec![engine::types::ability::TypeFilter::Creature],
-                    controller: None,
-                    properties: vec![engine::types::ability::FilterProp::Named {
-                        name: card.to_string(),
-                    }],
-                }))
-                .choice_authority(
-                    engine::types::ability::ReplacementChoiceAuthority::SourceController,
-                )
-                .execute(AbilityDefinition::new(
-                    AbilityKind::Spell,
-                    Effect::ChangeZone {
-                        actor: engine::types::ability::LibraryInstructionActor::Controller,
-                        library_shuffle: Default::default(),
-                        origin: None,
-                        destination: Zone::Exile,
-                        target: TargetFilter::Any,
-                        owner_library: false,
-                        enter_transformed: false,
-                        enters_under: None,
-                        enter_tapped: engine::types::zones::EtbTapState::Unspecified,
-                        enters_attacking: false,
-                        up_to: false,
-                        enter_with_counters: vec![],
-                        conditional_enter_with_counters: vec![],
-                        face_down_profile: None,
-                        enters_modified_if: None,
-                    },
-                )),
-        );
+        .push(source_authority_optional_replacement(card));
 }
 
 /// Serialize, decode through the checked restore boundary, and reopen.
@@ -4738,21 +4739,33 @@ fn destroy_population_completion_wire() -> serde_json::Value {
         .clone()
 }
 
-/// The crafted mixed wire must be rejected by some checked boundary: decode, the
-/// restore preparation, finalization, or the explicit stack validation. The SBA
+/// The first rejection message from the checked restore boundaries: decode, the
+/// restore preparation, finalization, or the explicit stack validation. `None`
+/// means every boundary accepted the wire.
+fn checked_restore_error(wire: serde_json::Value) -> Option<String> {
+    let persisted = match serde_json::from_value::<PersistedGameState>(wire) {
+        Ok(persisted) => persisted,
+        Err(error) => return Some(error.to_string()),
+    };
+    let prepared = match persisted.prepare_for_restore(PersistedRestoreFinalization::Immediate) {
+        Ok(prepared) => prepared,
+        Err(error) => return Some(format!("{error:?}")),
+    };
+    match prepared.finalize_immediately() {
+        Err(error) => Some(format!("{error:?}")),
+        Ok(state) => state
+            .resolution_stack
+            .validate(&state.waiting_for)
+            .err()
+            .map(|error| format!("{error:?}")),
+    }
+}
+
+/// The crafted mixed wire must be rejected by some checked boundary. The SBA
 /// family exception is keyed on the typed completion, so the other destruction
 /// completion cannot admit the mixed population.
 fn reject_crafted_mixed_wire(wire: serde_json::Value) -> bool {
-    let Ok(persisted) = serde_json::from_value::<PersistedGameState>(wire) else {
-        return true;
-    };
-    let Ok(prepared) = persisted.prepare_for_restore(PersistedRestoreFinalization::Immediate) else {
-        return true;
-    };
-    match prepared.finalize_immediately() {
-        Err(_) => true,
-        Ok(state) => state.resolution_stack.validate(&state.waiting_for).is_err(),
-    }
+    checked_restore_error(wire).is_some()
 }
 
 /// D20 (CR 704.5f + CR 704.5g + CR 704.3): a zero-toughness death and a lethal
@@ -4897,7 +4910,15 @@ fn d21_unpaused_sba_iteration_stamp_does_not_double_fire() {
     let life_before = runner.state().players[0].life;
 
     let mut events = Vec::new();
-    check_state_based_actions(runner.state_mut(), &mut events);
+    let (_, work) = engine::game::replacement::measure_replacement_work(|| {
+        check_state_based_actions(runner.state_mut(), &mut events);
+    });
+    // Reach: the lethal death really was admitted to the staged SBA owner; the
+    // double-fire guard below would be vacuous on the old synchronous path.
+    assert_eq!(
+        work.destroy_stagings, 1,
+        "the lethal SBA death is admitted to one staged owner"
+    );
     let creature_departure = events
         .iter()
         .find_map(|event| match event {
@@ -4949,5 +4970,220 @@ fn d21_unpaused_sba_iteration_stamp_does_not_double_fire() {
         WaitingFor::Priority { .. }
     ));
     assert!(runner.state().stack.is_empty());
+    assert!(runner.state().resolution_stack.is_empty());
+}
+
+/// D27 (CR 704.3 + CR 701.8a): a state-based destruction redirected back onto
+/// the battlefield is `Remained`; the SBA fixpoint must not re-derive the same
+/// lethal damage. The scrub is the only thing that clears the marked damage, so
+/// removing it makes this test report nine destructions instead of one.
+#[test]
+fn d27_sba_battlefield_redirect_scrubs_damage_and_settles_once() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let victim = {
+        let mut builder = scenario.add_creature(P0, "Resilient Bear", 2, 2);
+        let id = builder.id();
+        // Infrastructure exception: no printed card performs this exact
+        // Battlefield→Battlefield destruction substitution (same fixture as
+        // `destroy_redirect_to_battlefield_delivery_tail.rs:26-29`).
+        builder.with_replacement_definition(self_redirect_to_battlefield());
+        id
+    };
+    let mut runner = scenario.build();
+    {
+        let object = runner.state_mut().objects.get_mut(&victim).unwrap();
+        object.damage_marked = 2;
+        object.dealt_deathtouch_damage = true;
+    }
+
+    let mut events = Vec::new();
+    let (_, work) = engine::game::replacement::measure_replacement_work(|| {
+        check_state_based_actions(runner.state_mut(), &mut events);
+    });
+    assert_eq!(
+        work.destroy_stagings, 1,
+        "the lethal SBA death is admitted to the staged owner exactly once"
+    );
+    assert_eq!(
+        runner.state().objects[&victim].zone,
+        Zone::Battlefield,
+        "the redirected destruction remains"
+    );
+    assert_eq!(
+        creature_destroyed_of(&events, victim),
+        1,
+        "bounded completion: exactly one destruction occurrence, not one per SBA iteration"
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                event,
+                GameEvent::ZoneChanged { object_id, .. } if *object_id == victim
+            ))
+            .count(),
+        0,
+        "a Battlefield-to-Battlefield move emits no ZoneChanged"
+    );
+    let object = &runner.state().objects[&victim];
+    assert_eq!(
+        object.damage_marked, 0,
+        "the SBA fixpoint guard clears the marked lethal damage"
+    );
+    assert!(
+        !object.dealt_deathtouch_damage,
+        "the SBA fixpoint guard clears the deathtouch damage flag"
+    );
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
+    assert!(runner.state().stack.is_empty());
+    assert!(runner.state().resolution_stack.is_empty());
+}
+
+/// D28 (CR 704.3): a retained SBA owner is still pending, so its completion must
+/// not already carry `settled_deaths`; a crafted save that does is refused before
+/// settlement's `assert!` can see it.
+#[test]
+fn d28_pending_sba_completion_with_settled_deaths_is_rejected() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let victim = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    scenario.add_enchantment_from_oracle(P1, "Rest in Peace", REST_IN_PEACE);
+    scenario.add_enchantment_from_oracle(P1, "Leyline of the Void", LEYLINE_OF_THE_VOID);
+    let mut runner = scenario.build();
+    runner.state_mut().objects.get_mut(&victim).unwrap().damage_marked = 2;
+
+    let mut events = Vec::new();
+    check_state_based_actions(runner.state_mut(), &mut events);
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::ReplacementChoice { .. }
+    ));
+    assert!(
+        staged_owner_at_pause(runner.state()).is_some(),
+        "premise: the SBA death is retained as a pending staged owner"
+    );
+
+    let wire = serde_json::to_value(PersistedGameState::capture(runner.state().clone()))
+        .expect("the SBA pause serializes");
+    assert!(
+        checked_restore_error(wire.clone()).is_none(),
+        "the unmodified pending SBA owner restores"
+    );
+
+    let mut crafted = wire;
+    let payload = find_staged_batch_payload(&mut crafted)
+        .expect("the SBA pause carries a staged batch");
+    payload["completion"]["StateBasedDestroyPopulationSettled"]["settled_deaths"] =
+        serde_json::json!([victim]);
+    let error = checked_restore_error(crafted).expect("a settled pending SBA owner is rejected");
+    assert!(
+        error.contains("settled deaths"),
+        "the rejection names the settled death payload, got: {error}"
+    );
+}
+
+/// D29 (CR 603.7b + CR 616.1): a one-shot delayed dies watcher survives a save
+/// at the SBA replacement pause and fires exactly once when the resumed decline
+/// delivers the death. Declining keeps the death in the graveyard so the
+/// `WhenDies` condition, not an exile stand-in, is exercised.
+///
+/// Infrastructure exception: the exact typed watcher is installed directly
+/// (the same fixture shape as `concede_resumed_family_sba.rs`), because the
+/// test isolates the delayed-occurrence seam, not a printed card's parser.
+#[test]
+fn d29_delayed_dies_watcher_fires_once_across_pause_save_and_resume() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let victim = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let watcher = {
+        let mut builder = scenario.add_creature(P0, "Death Watcher", 1, 1);
+        let id = builder.id();
+        builder.with_replacement_definition(source_authority_optional_replacement("Grizzly Bears"));
+        id
+    };
+    let mut runner = scenario.build();
+    runner.state_mut().delayed_triggers.push(DelayedTrigger::new(
+        DelayedTriggerCondition::WhenDies {
+            filter: TargetFilter::SpecificObject { id: victim },
+        },
+        Box::new(ResolvedAbility::new(
+            Effect::GainLife {
+                amount: QuantityExpr::Fixed { value: 2 },
+                player: TargetFilter::Controller,
+            },
+            vec![],
+            watcher,
+            P0,
+        )),
+        P0,
+        watcher,
+        true,
+    ));
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&victim)
+        .unwrap()
+        .damage_marked = 2;
+    let life_before = runner.state().players[0].life;
+
+    let mut events = Vec::new();
+    let (_, work) = engine::game::replacement::measure_replacement_work(|| {
+        check_state_based_actions(runner.state_mut(), &mut events);
+    });
+    assert_eq!(
+        work.destroy_stagings, 1,
+        "the lethal SBA death is admitted to the staged owner"
+    );
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::ReplacementChoice { .. }
+        ),
+        "premise: the optional graveyard redirect pauses, got {:?}",
+        runner.state().waiting_for
+    );
+    assert_eq!(runner.state().objects[&victim].zone, Zone::Battlefield);
+    assert_eq!(
+        creature_destroyed_of(&events, victim),
+        0,
+        "the pause precedes the death, so nothing is delivered before the save"
+    );
+
+    round_trip_staged(&mut runner);
+    let answered = runner
+        .act(GameAction::ChooseReplacement { index: 1 })
+        .expect("declining the optional redirect is legal");
+    assert_eq!(
+        runner.state().objects[&victim].zone,
+        Zone::Graveyard,
+        "the declined redirect delivers the death to the graveyard"
+    );
+    assert_eq!(
+        creature_destroyed_of(&answered.events, victim),
+        1,
+        "the resumed destruction reports once"
+    );
+    assert_eq!(
+        runner.state().stack.len(),
+        1,
+        "the delayed dies watcher is placed exactly once after the restored resume"
+    );
+    assert_eq!(runner.state().stack[0].source_id, watcher);
+    runner.advance_until_stack_empty();
+    assert_eq!(
+        runner.state().players[0].life,
+        life_before + 2,
+        "the one-shot delayed watcher resolves exactly once"
+    );
+    assert!(runner.state().delayed_triggers.is_empty());
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
     assert!(runner.state().resolution_stack.is_empty());
 }

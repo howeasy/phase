@@ -9300,6 +9300,20 @@ impl PendingBatchDeliveries {
             self.completion.as_ref(),
             Some(BatchCompletion::StateBasedDestroyPopulationSettled { .. })
         );
+        // CR 704.3: a retained owner is still pending. Its completion fills
+        // `settled_deaths` exactly once at settlement (`settle_batch_delivery_outcome`),
+        // so a parked owner that already carries the list is a crafted save whose
+        // settlement assertion would otherwise be the first place the contradiction
+        // surfaces.
+        if let Some(BatchCompletion::StateBasedDestroyPopulationSettled {
+            settled_deaths: Some(_),
+        }) = self.completion.as_ref()
+        {
+            return Err(
+                "a pending state-based destroy population already carries its settled deaths"
+                    .to_string(),
+            );
+        }
         let destroy_family = matches!(members[0].operation, StagedMemberOperation::Destroy(_));
         if members
             .iter()
