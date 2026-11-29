@@ -1,5 +1,6 @@
 import { cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CSSProperties } from "react";
 
 import type { CompanionInfo, GameAction } from "../../../adapter/types.ts";
 import { getHandOverlap, spreadFactor } from "../../../components/card/fanGeometry.ts";
@@ -118,8 +119,16 @@ class LengthParser {
       this.expect("(");
       if (name === "var") {
         const property = this.customPropertyName();
+        let fallback: number | null = null;
+        if (this.peek() === ",") {
+          this.index += 1;
+          fallback = this.sum();
+        }
         this.expect(")");
-        return resolveLength(inlineCustomProperty(this.element, property), this.element);
+        const declared = inlineCustomProperty(this.element, property);
+        if (declared !== null) return resolveLength(declared, this.element);
+        if (fallback !== null) return fallback;
+        throw new Error(`unresolved custom property: ${property}`);
       }
       if (name === "calc" || name === "min" || name === "max") {
         const values = [this.sum()];
@@ -188,12 +197,12 @@ class LengthParser {
 
 /** The cascade for the properties the fan writes: the nearest inline custom
  *  property wins, as it would in the rendered page. */
-function inlineCustomProperty(element: HTMLElement, name: string): string {
+function inlineCustomProperty(element: HTMLElement, name: string): string | null {
   for (let node: HTMLElement | null = element; node; node = node.parentElement) {
     const value = node.style.getPropertyValue(name).trim();
     if (value) return value;
   }
-  throw new Error(`unresolved custom property: ${name}`);
+  return null;
 }
 
 function resolveLength(value: string, element: HTMLElement): number {
@@ -573,6 +582,35 @@ describe("a draw's whole-row geometry at the committed count", () => {
     expect(predicted).toEqual(committedRect(committed.container, selector));
     // Capped: 92vw / the three-card fan's width budget, not the 168px card.
     expect(predicted!.width).toBeCloseTo((0.92 * 400) / spreadFactor(3, "wide"), 1);
+  });
+
+  it("carries a hand scope's narrower fan width budget into the measurement", async () => {
+    // The desktop corner column narrows the budget on the game container, which
+    // the measurement clone does not sit inside.
+    setViewportSizing(400, 120, DEFAULT_HAND_SCALE);
+    const scoped = { "--hand-fan-width-budget": "60vw" } as CSSProperties;
+    useGameStore.setState({ gameState: handOnlyState([...CAP_HAND]) });
+    const before = render(
+      <div style={scoped}>
+        <PlayerHand />
+      </div>,
+    );
+
+    const predicted = measureHandSlot(0, 0, 1);
+    before.unmount();
+
+    usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
+    useGameStore.setState({ gameState: handOnlyState([...CAP_HAND, DRAWN_THIRD]) });
+    const committed = render(
+      <div style={scoped}>
+        <PlayerHand />
+      </div>,
+    );
+    const selector = `[data-hand-card][data-object-id="${DRAWN_THIRD}"]`;
+    await committedAtRest(committed.container, selector);
+
+    expect(predicted).toEqual(committedRect(committed.container, selector));
+    expect(predicted!.width).toBeCloseTo((0.6 * 400) / spreadFactor(3, "wide"), 1);
   });
 
   it("lays out the hand-size badge a sixth card adds to an opponent's fan", async () => {

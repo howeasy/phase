@@ -761,6 +761,7 @@ describe("a shared-life side's landed total", () => {
     const context: ChoreographyContext = {
       stepEffects: [effect],
       owningStepMs: 300,
+      remainingStepMs: 300,
       snapshotSeq: 1,
       pace: 1,
       vfxQuality: "minimal",
@@ -943,6 +944,7 @@ describe("a step's mill batch", () => {
     const context: ChoreographyContext = {
       stepEffects: events.map(effectFor),
       owningStepMs: STEP_MS,
+      remainingStepMs: STEP_MS,
       snapshotSeq: 1,
       pace: 1,
       vfxQuality: "full",
@@ -965,6 +967,7 @@ describe("a step's mill batch", () => {
     const context: ChoreographyContext = {
       stepEffects: millEvents(1).map(effectFor),
       owningStepMs: STEP_MS,
+      remainingStepMs: STEP_MS,
       snapshotSeq: 1,
       pace: 1,
       vfxQuality: "full",

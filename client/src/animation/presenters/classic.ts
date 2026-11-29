@@ -114,9 +114,15 @@ function committedDisplayedHand(ownerId: number): number[] | null {
   ).ordered;
 }
 
-/** The card-size contract variables the hand's sizing expressions resolve
- *  through; a hand scope may redefine them (split opponent seats do). */
-const CARD_SIZE_VARIABLES = ["--card-w", "--card-h", "--hand-card-scale"] as const;
+/** The contract variables the hand's sizing expressions resolve through; a hand
+ *  scope may redefine them (split opponent seats do, and the game page scopes
+ *  the fan's width budget to what the corner column leaves). */
+const CARD_SIZE_VARIABLES = [
+  "--card-w",
+  "--card-h",
+  "--hand-card-scale",
+  "--hand-fan-width-budget",
+] as const;
 
 /** Castable wing cards currently rendered in one player's fan. */
 function countFanSection(fan: HTMLElement, zone: "Exile" | "Graveyard"): number {

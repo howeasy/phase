@@ -15,6 +15,7 @@ function context(overrides: Partial<ChoreographyContext> = {}): ChoreographyCont
   return {
     stepEffects: [],
     owningStepMs: 600,
+    remainingStepMs: 600,
     snapshotSeq: 1,
     pace: 1,
     vfxQuality: "full",
