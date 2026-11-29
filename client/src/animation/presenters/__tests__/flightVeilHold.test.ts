@@ -60,6 +60,51 @@ describe("a flight veil held for a mounting destination", () => {
     expect(veiled()).toBe(false);
   });
 
+  it("releases an abandoned hold after commit has begun waiting for the mount", () => {
+    const released = vi.fn();
+    useAnimationStore.getState().veilFlight(OBJECT);
+    releaseFlightVeilOnCommit(OBJECT, SEQ, released, { mountedSelector: SELECTOR });
+    useGameStore.setState({ lastCommittedSeq: SEQ });
+    vi.advanceTimersByTime(32);
+    expect(veiled()).toBe(true);
+
+    useAnimationStore.setState({ abandonedSnapshotSeq: SEQ });
+    expect(veiled()).toBe(false);
+    expect(released).toHaveBeenCalledOnce();
+
+    useAnimationStore.getState().veilFlight(OBJECT);
+    vi.advanceTimersByTime(5200);
+    expect(veiled()).toBe(true);
+    expect(released).toHaveBeenCalledOnce();
+  });
+
+  it("releases on a session change during the post-commit mount wait", () => {
+    useAnimationStore.getState().veilFlight(OBJECT);
+    releaseFlightVeilOnCommit(OBJECT, SEQ, undefined, { mountedSelector: SELECTOR });
+    useGameStore.setState({ lastCommittedSeq: SEQ });
+    expect(veiled()).toBe(true);
+
+    useGameStore.setState({ gameSessionGeneration: useGameStore.getState().gameSessionGeneration + 1 });
+    expect(veiled()).toBe(false);
+    useAnimationStore.getState().veilFlight(OBJECT);
+    vi.advanceTimersByTime(5200);
+    expect(veiled()).toBe(true);
+  });
+
+  it("cancels every post-commit timer before its owner releases the veil", () => {
+    useAnimationStore.getState().veilFlight(OBJECT);
+    const cancel = releaseFlightVeilOnCommit(OBJECT, SEQ, undefined, { mountedSelector: SELECTOR });
+    useGameStore.setState({ lastCommittedSeq: SEQ });
+    expect(veiled()).toBe(true);
+
+    cancel();
+    useAnimationStore.getState().unveilFlight(OBJECT);
+    useAnimationStore.getState().veilFlight(OBJECT);
+    useAnimationStore.setState({ abandonedSnapshotSeq: SEQ });
+    vi.advanceTimersByTime(5200);
+    expect(veiled()).toBe(true);
+  });
+
   it("leaves the veil to its owner when the wait is cancelled", () => {
     useAnimationStore.getState().veilFlight(OBJECT);
     const cancel = releaseFlightVeilOnCommit(OBJECT, SEQ, undefined, { mountedSelector: SELECTOR });

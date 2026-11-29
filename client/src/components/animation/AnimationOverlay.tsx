@@ -587,10 +587,10 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   }, []);
 
   /**
-   * A landed all-targets fizzle stays on screen until its snapshot commits:
-   * the card is veiled and the faded target arcs are still mounted, so the
-   * entry and its arcs cannot reappear over the pre-commit stack. The record
-   * is retired by the wait, or by abandonment and teardown.
+   * A landed all-targets fizzle stays on screen until its committed entry has
+   * unmounted, including AnimatePresence's retained exit. Releasing in the
+   * commit itself can unveil the entry before its exit latch observes removal.
+   * Abandonment and teardown still retire the record immediately.
    */
   const handleAllTargetsFizzleComplete = useCallback((fizzle: ActiveAllTargetsFizzle) => {
     if (landedAllTargetsFizzleIdsRef.current.has(fizzle.id)) return;
@@ -603,7 +603,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
         (item) => item.id !== fizzle.id,
       );
       setActiveAllTargetsFizzles((prev) => prev.filter((item) => item.id !== fizzle.id));
-    });
+    }, { removedSelector: `[data-stack-entry="${fizzle.objectId}"]` });
     if (!released) {
       allTargetsFizzleHoldsRef.current.set(fizzle.id, {
         objectId: fizzle.objectId,

@@ -214,6 +214,34 @@ describe("AnimationOverlay activated-ability copies", () => {
     expect(veiled(ENTRY)).toBe(false);
   });
 
+  it.each(["abandonment", "session change", "unmount"] as const)(
+    "releases a post-commit mount wait on %s without touching a newer veil",
+    async (reason) => {
+      seed();
+      const view = render(<AnimationOverlay containerRef={containerRef} />);
+      await advancePainted(300);
+      expect(copies()).toBe(0);
+      document.querySelector(`[data-stack-entry="${ENTRY}"]`)?.remove();
+      act(() => useGameStore.setState({ lastCommittedSeq: 1 }));
+      await advancePainted(32);
+      expect(veiled(ENTRY)).toBe(true);
+
+      act(() => {
+        if (reason === "abandonment") abandonPendingDispatches();
+        else if (reason === "session change") {
+          useGameStore.setState({
+            gameSessionGeneration: useGameStore.getState().gameSessionGeneration + 1,
+          });
+        } else view.unmount();
+      });
+      expect(veiled(ENTRY)).toBe(false);
+
+      act(() => useAnimationStore.getState().veilFlight(ENTRY));
+      await advancePainted(5200);
+      expect(veiled(ENTRY)).toBe(true);
+    },
+  );
+
   it("releases the veil and drops the copy on unmount", () => {
     seed();
     const { unmount } = render(<AnimationOverlay containerRef={containerRef} />);

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type * as Motion from "framer-motion";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 import type { CardPrinting, GameState, StackEntryDisplay } from "../../../adapter/types.ts";
 import { StackDisplay } from "../StackDisplay.tsx";
@@ -11,6 +12,7 @@ import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
+import { useKeyboardShortcuts } from "../../../hooks/useKeyboardShortcuts.ts";
 import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
 import {
   buildGameState,
@@ -159,6 +161,11 @@ function frame() {
     frames.clear();
     for (const callback of pending) callback(performance.now());
   });
+}
+
+function KeyboardHarness() {
+  useKeyboardShortcuts();
+  return null;
 }
 
 describe("StackDisplay real grouped surfaces", () => {
@@ -505,5 +512,51 @@ describe("StackDisplay real grouped surfaces", () => {
     } finally {
       hud.remove();
     }
+  });
+
+  it.each(["{Enter}", " "])("keeps %s activation on the focused panel control", async (key) => {
+    seed({ printings: [printingA], grouped: false });
+    const user = userEvent.setup();
+    render(<><KeyboardHarness /><StackDisplay effectiveMultiplayerBoardLayout="focused" /></>);
+
+    const dock = screen.getByTestId("stack-dock-toggle");
+    const initialSide = usePreferencesStore.getState().stackDockSide;
+    dock.focus();
+    await user.keyboard(key);
+    expect(usePreferencesStore.getState().stackDockSide).not.toBe(initialSide);
+
+    screen.getByTestId("stack-collapse").focus();
+    await user.keyboard(key);
+    const expand = screen.getByTestId("stack-collapsed-tab");
+    expand.focus();
+    await user.keyboard(key);
+    expect(screen.queryByTestId("stack-collapsed-tab")).not.toBeInTheDocument();
+    expect(dispatchAction).not.toHaveBeenCalled();
+
+    // The same keys outside the panel retain their global game actions.
+    screen.getByTestId("stack-collapse").blur();
+    await user.keyboard(" {Enter}");
+    expect(dispatchAction).toHaveBeenNthCalledWith(1, { type: "PassPriority" });
+    expect(dispatchAction).toHaveBeenNthCalledWith(2, {
+      type: "SetAutoPass",
+      data: { mode: { type: "UntilTurnBoundary", until: "EndOfCurrentTurn" } },
+    });
+  });
+
+  it.each(["{Enter}", " "])("keeps %s activation on a portaled yield option", async (key) => {
+    seed({ printings: [printingA], grouped: false, sourceKind: "emblem" });
+    const user = userEvent.setup();
+    render(<><KeyboardHarness /><StackDisplay effectiveMultiplayerBoardLayout="focused" /></>);
+    await user.click(screen.getByRole("button", { name: "Auto-pass this trigger" }));
+    const option = screen.getAllByRole("menuitem")[0];
+    expect(option.closest("[data-stack-entry]")).toBeNull();
+    option.focus();
+    await user.keyboard(key);
+
+    expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({
+      type: "SetPriorityYield",
+      data: { op: { type: "Add", data: { source_id: 1010, scope: "ThisObject" } } },
+    });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
 });

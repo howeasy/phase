@@ -653,6 +653,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
         <PopoverMenu
           ariaLabel={matchingYield ? t("priorityYield.menuButtonActive") : t("priorityYield.menuButton")}
           menuWidthPx={248}
+          ownsActivationKeys
           onOpenChange={(menuOpen) => {
             // Drop any hover/sticky card preview when the menu opens so it isn't
             // left lingering on screen while the player reads the options.

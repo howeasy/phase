@@ -1,5 +1,5 @@
 import { act, cleanup, render } from "@testing-library/react";
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameObject } from "../../../adapter/types.ts";
@@ -11,6 +11,7 @@ import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObj
 import { buildGameState, buildStackEntry } from "../../../test/factories/gameStateFactory.ts";
 import type { ActiveAllTargetsFizzle } from "../../../animation/presenters/types.ts";
 import { AnimationOverlay } from "../AnimationOverlay.tsx";
+import { StackDisplay } from "../../stack/StackDisplay.tsx";
 
 interface RecordedFizzle {
   fizzle: ActiveAllTargetsFizzle;
@@ -19,6 +20,33 @@ interface RecordedFizzle {
 }
 
 const recorded = vi.hoisted(() => ({ fizzles: [] as RecordedFizzle[] }));
+
+vi.mock("../../../hooks/useCardImage.ts", () => ({
+  useCardImage: () => ({ src: "/test-card.png", isLoading: false }),
+}));
+vi.mock("../../flexlayout/DraggableWidget.tsx", () => ({
+  DraggableWidget: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}));
+
+// Drive real AnimatePresence exits on the same clock as the veil's surface poll.
+const frames = vi.hoisted(() => {
+  const scheduled = new Map<number, FrameRequestCallback>();
+  let nextId = 1;
+  globalThis.requestAnimationFrame = (callback) => {
+    const id = nextId++;
+    scheduled.set(id, callback);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => { scheduled.delete(id); };
+  Reflect.deleteProperty(Element.prototype, "animate");
+  return {
+    paint(timestamp: number) {
+      const due = [...scheduled.values()];
+      scheduled.clear();
+      for (const callback of due) callback(timestamp);
+    },
+  };
+});
 
 // `vi.mock` factories are hoisted above this file's imports, so React is only
 // reachable through a dynamic import here; the start callback must run as an
@@ -149,6 +177,43 @@ describe("AnimationOverlay all-targets fizzles", () => {
     act(() => useGameStore.setState({ lastCommittedSeq: 1 }));
     expect(veiled()).toBe(false);
     expect(fizzles()).toBe(0);
+  });
+
+  it("keeps the real StackDisplay entry hidden through its committed removal", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      seed();
+      render(<>
+        <AnimationOverlay containerRef={containerRef} />
+        <StackDisplay effectiveMultiplayerBoardLayout="focused" />
+      </>);
+      const entry = document.querySelector<HTMLElement>(`[data-stack-entry="${SPELL}"]`)!;
+      expect(entry).toHaveStyle({ visibility: "hidden" });
+      act(() => latest().onComplete());
+
+      act(() => useGameStore.setState({
+        gameState: buildGameState({ objects: buildObjectMap(spell("Graveyard")), stack: [] }),
+        lastCommittedSeq: 1,
+      }));
+      // AnimatePresence retains the real last card while the panel exits.
+      expect(entry).toBeInTheDocument();
+      expect(entry).toHaveStyle({ visibility: "hidden" });
+      expect(veiled()).toBe(true);
+
+      for (let elapsed = 0; elapsed < 2000; elapsed += 16) {
+        await act(async () => {
+          vi.advanceTimersByTime(16);
+          frames.paint(performance.now());
+        });
+        if (entry.isConnected) expect(entry).toHaveStyle({ visibility: "hidden" });
+      }
+      expect(entry).not.toBeInTheDocument();
+      expect(veiled()).toBe(false);
+      expect(fizzles()).toBe(0);
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
   });
 
   it("releases the card and the overlay when the dispatch is abandoned", () => {

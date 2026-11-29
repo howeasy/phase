@@ -27,6 +27,9 @@ export interface FlightVeilHoldOptions {
    * replay its entrance. Without a selector, the hold releases at the commit.
    */
   mountedSelector?: string;
+  /** Keep a departing surface hidden until its exit has actually unmounted it.
+   * Unlike a mount wait, removal cannot time out and expose an exiting card. */
+  removedSelector?: string;
 }
 
 /**
@@ -51,6 +54,8 @@ export function releaseFlightVeilOnCommit(
   let stopAnimation: (() => void) | null = null;
   let surfaceTimer: ReturnType<typeof setTimeout> | null = null;
   let waitedMs = 0;
+  let waitingForSurface = false;
+  const sessionGeneration = useGameStore.getState().gameSessionGeneration;
   const stopWatching = () => {
     stopGame?.();
     stopAnimation?.();
@@ -72,12 +77,14 @@ export function releaseFlightVeilOnCommit(
   };
   const waitForSurface = () => {
     if (settled) return;
-    const selector = options.mountedSelector;
+    const selector = options.removedSelector ?? options.mountedSelector;
+    const surfaceReady = selector === undefined || typeof document === "undefined"
+      || (options.removedSelector !== undefined
+        ? document.querySelector(selector) === null
+        : document.querySelector(selector) !== null);
     if (
-      selector === undefined
-      || typeof document === "undefined"
-      || document.querySelector(selector)
-      || waitedMs >= SURFACE_WAIT_MS
+      surfaceReady
+      || (options.removedSelector === undefined && waitedMs >= SURFACE_WAIT_MS)
     ) {
       finish();
       return;
@@ -87,14 +94,19 @@ export function releaseFlightVeilOnCommit(
   };
   const settle = () => {
     if (settled) return;
-    if (useGameStore.getState().lastCommittedSeq >= snapshotSeq) {
-      // The commit update has not rendered the destination yet; hide the
-      // object through that render so its mounted state is the veiled one.
-      stopWatching();
-      waitForSurface();
+    if (
+      useGameStore.getState().gameSessionGeneration !== sessionGeneration
+      || useAnimationStore.getState().abandonedSnapshotSeq >= snapshotSeq
+    ) {
+      finish();
       return;
     }
-    if (useAnimationStore.getState().abandonedSnapshotSeq >= snapshotSeq) finish();
+    if (!waitingForSurface && useGameStore.getState().lastCommittedSeq >= snapshotSeq) {
+      // Keep both subscriptions alive throughout the surface wait: a landed
+      // flight can still be abandoned before React mounts its destination.
+      waitingForSurface = true;
+      waitForSurface();
+    }
   };
   if (snapshotSeq <= 0) {
     finish();

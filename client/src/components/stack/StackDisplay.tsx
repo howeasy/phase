@@ -539,6 +539,12 @@ export function StackDisplay({
           animate={{ x: isCollapsed ? collapsedX : 0 }}
           transition={{ type: "spring", stiffness: 340, damping: 34 }}
           data-testid="stack-panel"
+          onKeyDown={(event) => {
+            // Panel controls own activation; other game shortcuts still bubble.
+            if (event.key === "Enter" || event.key === " " || event.key === "Spacebar") {
+              event.stopPropagation();
+            }
+          }}
           className="relative"
           style={{ width: panelWidth, height: panelHeight }}
         >
