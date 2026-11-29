@@ -1,11 +1,20 @@
 import type { GameEvent, GameState } from "../adapter/types";
-import type { AnimationEvent, AnimationStep, PacingCategory, StepEffect } from "./types";
+import type {
+  AnimationEvent,
+  AnimationStep,
+  CardDrawPresentation,
+  PacingCategory,
+  StepEffect,
+} from "./types";
 import {
   type CombatStrikeBand,
   combatStrikeBandForEvent,
   combatStrikeStepMs,
 } from "./combatStrike";
 import {
+  CARD_DRAW_FADE_MS,
+  CARD_DRAW_FLIGHT_MS,
+  CARD_DRAW_FLIGHT_STAGGER_MS,
   DEFAULT_DURATION,
   EVENT_DURATIONS,
   GROUPED_COMBAT_DAMAGE_DURATION_MS,
@@ -100,6 +109,9 @@ interface NormalizeEventsOptions {
    *  `eventCategory()` and the matching multiplier scales its base duration.
    *  Defaults to neutral pacing (1.0) for every category. */
   pacingMultipliers?: Record<PacingCategory, number>;
+  /** The resolved presentation for a drawn card, which decides how much of its
+   *  step the flight needs. Defaults to the Classic flight, the longest. */
+  cardDrawPresentation?: CardDrawPresentation;
   /** The post-event state, when card flights present steps. A spell announced
    *  onto the stack (CR 601.2a) whose cast then pauses for a choice is cast in
    *  a later batch, after the card has left where it was cast from; its
@@ -237,18 +249,47 @@ function meldPresentedZoneChanges(events: GameEvent[]): Set<number> {
 // Step construction helpers
 // ---------------------------------------------------------------------------
 
+/** A drawn card: the Classic flight covers this move, so its step must last
+ *  long enough for the card to reach the hand before the beat can end. */
+function isCardDraw(
+  event: AnimationEvent,
+): event is Extract<AnimationEvent, { type: "ZoneChanged" }> {
+  return event.type === "ZoneChanged"
+    && event.data.from === "Library"
+    && event.data.to === "Hand";
+}
+
+/** What a drawn card's step must cover for each resolved presentation. The New
+ *  style's layer times its own flights inside today's `ZoneChanged` beat, so its
+ *  draw adds no coverage. Classic covers its DOM flight and the stagger before
+ *  the last draw; reduced motion covers only its in-place fade. */
+const CARD_DRAW_TIMINGS: Record<
+  CardDrawPresentation,
+  { durationMs: number; staggerMs: number }
+> = {
+  new: { durationMs: EVENT_DURATIONS.ZoneChanged, staggerMs: 0 },
+  flight: { durationMs: CARD_DRAW_FLIGHT_MS, staggerMs: CARD_DRAW_FLIGHT_STAGGER_MS },
+  fade: { durationMs: CARD_DRAW_FADE_MS, staggerMs: CARD_DRAW_FLIGHT_STAGGER_MS },
+};
+
 function toEffect(
   event: GameEvent,
   pacingMultipliers: Record<PacingCategory, number>,
+  cardDrawPresentation: CardDrawPresentation,
   strikeBand?: CombatStrikeBand,
 ): StepEffect {
-  const baseDuration = EVENT_DURATIONS[event.type] ?? DEFAULT_DURATION;
+  const drawTiming = isCardDraw(event) ? CARD_DRAW_TIMINGS[cardDrawPresentation] : null;
+  const baseDuration = drawTiming
+    ? drawTiming.durationMs
+    : EVENT_DURATIONS[event.type] ?? DEFAULT_DURATION;
   const multiplier = pacingMultipliers[eventCategory(event.type)];
   const pacedMs = Math.round(baseDuration * multiplier);
   const effect: StepEffect = {
     event,
     duration: strikeBand ? combatStrikeStepMs(strikeBand, pacedMs) : pacedMs,
+    pacing: multiplier,
   };
+  if (drawTiming) effect.drawStaggerMs = drawTiming.staggerMs;
   if (strikeBand) effect.strikeBand = strikeBand;
   return effect;
 }
@@ -263,7 +304,19 @@ function groupedCombatDamageDuration(
 }
 
 function stepDuration(effects: StepEffect[]): number {
-  return Math.max(...effects.map((e) => e.duration));
+  let duration = Math.max(...effects.map((e) => e.duration));
+  // Draws of one step leave in order, so the step must outlast the last one.
+  let drawIndex = 0;
+  for (const effect of effects) {
+    if (!isCardDraw(effect.event)) continue;
+    // `effect.duration` already carries the effects pacing multiplier; the gap
+    // before the next draw follows it so the whole draw stays one beat. A
+    // presentation with no stagger (the New style) leaves the beat untouched.
+    const gap = (effect.drawStaggerMs ?? 0) * (effect.pacing ?? 1);
+    duration = Math.max(duration, effect.duration + drawIndex * gap);
+    drawIndex += 1;
+  }
+  return duration;
 }
 
 function isCombatPlayerDamage(
@@ -719,6 +772,7 @@ function findCollapsedEventRun(
   events: GameEvent[],
   startIndex: number,
   pacingMultipliers: Record<PacingCategory, number>,
+  cardDrawPresentation: CardDrawPresentation,
   rule: EventRunCollapseRule,
 ): FallbackRun | null {
   const effects: StepEffect[] = [];
@@ -732,7 +786,9 @@ function findCollapsedEventRun(
     unitCount++;
     if (unitCount <= rule.maxAnimatedUnits) {
       for (let offset = 0; offset < unitLength; offset++) {
-        effects.push(toEffect(events[index + offset], pacingMultipliers));
+        effects.push(
+          toEffect(events[index + offset], pacingMultipliers, cardDrawPresentation),
+        );
       }
     }
     index += unitLength;
@@ -750,9 +806,16 @@ function findCollapsedEventRunByRule(
   events: GameEvent[],
   startIndex: number,
   pacingMultipliers: Record<PacingCategory, number>,
+  cardDrawPresentation: CardDrawPresentation,
 ): FallbackRun | null {
   for (const rule of EVENT_RUN_COLLAPSE_RULES) {
-    const run = findCollapsedEventRun(events, startIndex, pacingMultipliers, rule);
+    const run = findCollapsedEventRun(
+      events,
+      startIndex,
+      pacingMultipliers,
+      cardDrawPresentation,
+      rule,
+    );
     if (run) return run;
   }
   return null;
@@ -898,6 +961,7 @@ export function normalizeEvents(
   options?: NormalizeEventsOptions,
 ): AnimationStep[] {
   const pacingMultipliers = options?.pacingMultipliers ?? defaultPacingMultipliers();
+  const cardDrawPresentation = options?.cardDrawPresentation ?? "flight";
   // One band decision per combat hit, from the state before this batch.
   const strikeBands = new Map<GameEvent, CombatStrikeBand>();
   for (const event of events) {
@@ -923,7 +987,12 @@ export function normalizeEvents(
       continue;
     }
 
-    const collapsedRun = findCollapsedEventRunByRule(events, index, pacingMultipliers);
+    const collapsedRun = findCollapsedEventRunByRule(
+      events,
+      index,
+      pacingMultipliers,
+      cardDrawPresentation,
+    );
     if (collapsedRun) {
       steps.push(collapsedRun.step);
       index = collapsedRun.nextIndex - 1;
@@ -943,7 +1012,7 @@ export function normalizeEvents(
     const isAnnouncement = event.type === "StackPushed" && announcements.has(event.data.object_id);
     if (isNonVisualEvent(event) && !isAnnouncement) continue;
 
-    const effect = toEffect(event, pacingMultipliers, strikeBands.get(event));
+    const effect = toEffect(event, pacingMultipliers, cardDrawPresentation, strikeBands.get(event));
 
     if (destructionTail && index <= destructionTail.until) {
       destructionTail.step.effects.push(effect);

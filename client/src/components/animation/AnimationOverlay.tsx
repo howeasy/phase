@@ -10,6 +10,7 @@ import { createCardVfxPresenter } from "../../animation/presenters/cardVfx.ts";
 import type {
   ActiveCastArc,
   ActiveFloat,
+  ActiveHandDraw,
   ActiveMeldForge,
   ActiveMillReveal,
   ActiveReveal,
@@ -22,12 +23,14 @@ import type {
 import type { StepEffect } from "../../animation/types.ts";
 import { usePresentationPace } from "../../hooks/usePresentationPace.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
+import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { CardRevealBurst } from "./CardRevealBurst.tsx";
 import { CastArcAnimation } from "./CastArcAnimation.tsx";
 import { DamageVignette } from "./DamageVignette.tsx";
 import { DeathShatter } from "./DeathShatter.tsx";
 import { FloatingNumber } from "./FloatingNumber.tsx";
+import { HandDrawAnimation } from "./HandDrawAnimation.tsx";
 import { MeldForgeAnimation } from "./MeldForgeAnimation.tsx";
 import { MillRevealAnimation } from "./MillRevealAnimation.tsx";
 import { RippleRevealAnimation } from "./RippleRevealAnimation.tsx";
@@ -101,8 +104,18 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   const pendingDeathsRef = useRef<PendingDeath[]>([]);
   const [activeCastArcs, setActiveCastArcs] = useState<ActiveCastArc[]>([]);
   const [activeMillReveals, setActiveMillReveals] = useState<ActiveMillReveal[]>([]);
+  const [activeHandDraws, setActiveHandDraws] = useState<ActiveHandDraw[]>([]);
   const [activeRippleReveals, setActiveRippleReveals] = useState<ActiveRippleReveal[]>([]);
   const [activeMeldForges, setActiveMeldForges] = useState<ActiveMeldForge[]>([]);
+  // The flights this overlay owns: the list as the teardown paths read it, and
+  // the cancel of each landed flight's wait for its commit.
+  const handDrawsRef = useRef<ActiveHandDraw[]>([]);
+  const handDrawHoldsRef = useRef(new Map<number, () => void>());
+  // Flights a teardown retired, so a late completion cannot re-hold their veil.
+  const discardedHandDrawIdsRef = useRef(new Set<number>());
+  useEffect(() => {
+    handDrawsRef.current = activeHandDraws;
+  }, [activeHandDraws]);
 
   const vfxQuality = usePreferencesStore((s) => s.vfxQuality);
   // One clock, one pace: the Director's speed × stack pressure while its run
@@ -194,6 +207,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
         setReveals: setActiveReveals,
         setCastArcs: setActiveCastArcs,
         setMillReveals: setActiveMillReveals,
+        setHandDraws: setActiveHandDraws,
         setRippleReveals: setActiveRippleReveals,
         setMeldForges: setActiveMeldForges,
         setVignette: setActiveVignette,
@@ -274,6 +288,152 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
 
   const handleCastArcComplete = useCallback((id: number) => {
     setActiveCastArcs((prev) => prev.filter((a) => a.id !== id));
+  }, []);
+
+  /**
+   * The drawn card must stay veiled until its own hand surface mounts: the
+   * step commits after the flight, and a card that mounts unveiled would play
+   * its hand entrance beside the flight. A flight that lands before the commit
+   * waits for it; an abandoned dispatch never commits, so it releases at once.
+   * Only the wait for the mount, which begins at the commit, is time-bounded:
+   * a long draw step legitimately lands its first cards seconds before the
+   * commit, and timing them out would unveil and replay them early.
+   *
+   * `registerCancel` receives a cancel that stops the wait without unveiling,
+   * for the owner that retires the flight instead (unmount, abandonment,
+   * session change).
+   */
+  const holdHandDrawVeil = useCallback((
+    draw: ActiveHandDraw,
+    onReleased: () => void,
+    registerCancel: (cancel: () => void) => void,
+  ) => {
+    const { objectId, snapshotSeq } = draw;
+    let settled = false;
+    let frameRequest: number | null = null;
+    // Armed only once the commit has landed: the pre-commit wait has no clock.
+    let mountDeadline: ReturnType<typeof setTimeout> | null = null;
+    let stopGame: (() => void) | null = null;
+    let stopAnimation: (() => void) | null = null;
+    const stopWatching = () => {
+      stopGame?.();
+      stopAnimation?.();
+      stopGame = null;
+      stopAnimation = null;
+    };
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      stopWatching();
+      if (mountDeadline !== null) clearTimeout(mountDeadline);
+      useAnimationStore.getState().unveilFlight(objectId);
+      onReleased();
+    };
+    const waitForMount = () => {
+      let frames = 0;
+      const check = () => {
+        if (settled) return;
+        frameRequest = null;
+        const mounted = document.querySelector(
+          `[data-hand-card][data-object-id="${objectId}"], [data-opponent-hand-card="${objectId}"]`,
+        );
+        // A hand that is not on screen (or a stalled render) must not hold the
+        // veil forever; `mountDeadline` is the same bound for a paused tab.
+        if (mounted || frames++ >= 60) finish();
+        else frameRequest = requestAnimationFrame(check);
+      };
+      check();
+    };
+    const settle = () => {
+      if (settled) return;
+      if (useGameStore.getState().lastCommittedSeq >= snapshotSeq) {
+        stopWatching();
+        if (mountDeadline === null) mountDeadline = setTimeout(finish, 5000);
+        waitForMount();
+        return;
+      }
+      const abandoned = useAnimationStore.getState().abandonedSnapshotSeq;
+      if (abandoned > 0 && snapshotSeq <= abandoned) finish();
+    };
+    stopGame = useGameStore.subscribe(settle);
+    stopAnimation = useAnimationStore.subscribe(settle);
+    // Registered before the first settle, so a hold that finishes at once still
+    // leaves its owner a (now no-op) cancel to drop with the flight.
+    registerCancel(() => {
+      if (settled) return;
+      settled = true;
+      stopWatching();
+      if (mountDeadline !== null) clearTimeout(mountDeadline);
+      if (frameRequest !== null) cancelAnimationFrame(frameRequest);
+    });
+    settle();
+  }, []);
+
+  const handleHandDrawComplete = useCallback((draw: ActiveHandDraw) => {
+    // A flight retired by a teardown is gone; its completion must not re-hold.
+    if (discardedHandDrawIdsRef.current.has(draw.id)) return;
+    // Keep the landed card on screen until the commit moves it into the hand,
+    // so a longer merged step leaves no empty gap between flight and hand.
+    holdHandDrawVeil(draw, () => {
+      handDrawHoldsRef.current.delete(draw.id);
+      discardedHandDrawIdsRef.current.add(draw.id);
+      handDrawsRef.current = handDrawsRef.current.filter((item) => item.id !== draw.id);
+      setActiveHandDraws((prev) => prev.filter((item) => item.id !== draw.id));
+    }, (cancel) => handDrawHoldsRef.current.set(draw.id, cancel));
+  }, [holdHandDrawVeil]);
+
+  /**
+   * Retire flights the presentation will never land, releasing each veil and
+   * its wait so a reused object id cannot stay hidden. Abandonment (undo,
+   * restore, a finished game) strands flights whose snapshot can no longer
+   * commit; a session change strands them all.
+   */
+  const discardHandDraws = useCallback((match: (draw: ActiveHandDraw) => boolean) => {
+    const kept: ActiveHandDraw[] = [];
+    for (const draw of handDrawsRef.current) {
+      if (!match(draw)) {
+        kept.push(draw);
+        continue;
+      }
+      handDrawHoldsRef.current.get(draw.id)?.();
+      handDrawHoldsRef.current.delete(draw.id);
+      discardedHandDrawIdsRef.current.add(draw.id);
+      useAnimationStore.getState().unveilFlight(draw.objectId);
+    }
+    if (kept.length === handDrawsRef.current.length) return;
+    handDrawsRef.current = kept;
+    setActiveHandDraws(kept);
+  }, []);
+
+  useEffect(() => {
+    const stopAnimation = useAnimationStore.subscribe((state, previous) => {
+      if (state.abandonedSnapshotSeq === previous.abandonedSnapshotSeq) return;
+      // A finished game keeps its presentation (`abandonPendingSnapshotCommits`)
+      // rather than going through `director.abandon`, so the flights it strands
+      // are discarded here too.
+      discardHandDraws((draw) => draw.snapshotSeq <= state.abandonedSnapshotSeq);
+    });
+    const stopGame = useGameStore.subscribe((state, previous) => {
+      if (state.gameSessionGeneration === previous.gameSessionGeneration) return;
+      discardHandDraws(() => true);
+    });
+    return () => {
+      stopAnimation();
+      stopGame();
+    };
+  }, [discardHandDraws]);
+
+  // The overlay is the only thing that lands a flight: an unmount must not
+  // leave a veil behind for the card's next mount to inherit.
+  useEffect(() => () => {
+    for (const cancel of handDrawHoldsRef.current.values()) cancel();
+    handDrawHoldsRef.current.clear();
+    const { unveilFlight } = useAnimationStore.getState();
+    for (const draw of handDrawsRef.current) {
+      discardedHandDrawIdsRef.current.add(draw.id);
+      unveilFlight(draw.objectId);
+    }
+    handDrawsRef.current = [];
   }, []);
 
   const handleMillRevealComplete = useCallback((id: number) => {
@@ -366,6 +526,21 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
           mode={arc.mode}
           timeScale={arc.timeScale}
           onComplete={() => handleCastArcComplete(arc.id)}
+        />
+      ))}
+
+      {/* Classic draw flights (z-45): library pile to the drawn card's hand slot */}
+      {activeHandDraws.map((draw) => (
+        <HandDrawAnimation
+          key={`hand-draw-${draw.id}`}
+          from={draw.from}
+          to={draw.to}
+          snapshot={draw.snapshot}
+          showBack={draw.showBack}
+          timeScale={draw.timeScale}
+          delayMs={draw.delayMs}
+          reduceMotion={draw.reduceMotion}
+          onComplete={() => handleHandDrawComplete(draw)}
         />
       ))}
 

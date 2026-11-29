@@ -79,6 +79,26 @@ export interface ActiveMillReveal {
   timeScale: number;
 }
 
+/** One drawn card's Classic flight: from the library pile to the hand slot it
+ *  will occupy once the step commits. */
+export interface ActiveHandDraw {
+  id: number;
+  objectId: number;
+  from: Point;
+  to: CardRect;
+  snapshot: AnimationImageSnapshot | null;
+  showBack: boolean;
+  /** Pace multiplier applied to the flight and its delay. */
+  timeScale: number;
+  /** Delay after the step starts, before pace (`index * CARD_DRAW_FLIGHT_STAGGER_MS`). */
+  delayMs: number;
+  reduceMotion: boolean;
+  /** The snapshot whose commit must land before the hand card is unveiled. */
+  snapshotSeq: number;
+}
+
+export type HandDrawRequest = Omit<ActiveHandDraw, "id">;
+
 export interface ActiveRippleReveal {
   id: number;
   cards: MillCard[];
@@ -169,6 +189,11 @@ export interface ClassicPresenter {
     to: Point,
     timeScale: number,
   ): void;
+  /** Queue one card's library-to-hand travel and veil it until it lands. */
+  spawnHandDraw(draw: HandDrawRequest): void;
+  /** Where the card drawn at `slotIndex` of this step's `drawCount` draws
+   *  lands, in the committed fan's own geometry (viewport coordinates). */
+  handSlotRect(ownerId: number, slotIndex: number, drawCount: number): CardRect;
   spawnRippleReveal(cards: MillCard[], from: Point, timeScale: number): void;
   spawnMeldForge(forge: MeldForgeRequest): void;
   queuePendingDeath(request: PendingDeathRequest): void;

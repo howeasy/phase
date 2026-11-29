@@ -6,6 +6,7 @@
 import { cardVfxSpecFor } from "../../components/animation/cardVfx/cardVfxSpecs.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { eventCategory } from "../types.ts";
 import type { AnimationEvent, StepEffect } from "../types.ts";
 import type { Choreography, ChoreographyContext } from "../presenters/types.ts";
 import { presentCardsRevealed } from "./cardsRevealed.ts";
@@ -42,6 +43,14 @@ function presentClassicEffect(effect: StepEffect, context: ChoreographyContext):
  *  each effect is shown exactly once. */
 export function presentEffect(effect: StepEffect, context: ChoreographyContext): void {
   const { event } = effect;
+  // The effect's own paced clock: the presentation's pace times the category
+  // multiplier normalization baked into its duration. A zero effects-pacing
+  // leaves nothing on screen, so a draw does not fly; combat keeps its slam
+  // because a strike's step still covers the blow (see combatStrike). The
+  // presentation pace itself (speed 0) is the Director's to skip; a direct
+  // enqueue still presents, at pace 0.
+  const effectPacing = effect.pacing ?? 1;
+  if (!(effectPacing > 0) && eventCategory(event.type) === "effects") return;
   const classic = () => presentClassicEffect(effect, context);
   const spec = context.cardVfx.available
     ? cardVfxSpecFor(event, {

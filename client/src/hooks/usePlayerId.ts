@@ -134,11 +134,35 @@ export function getCanActForWaitingState(): boolean {
   );
 }
 
+/**
+ * The one turn-control rule both perspective entry points below share
+ * (CR 723.1): while this client decides for another player, the board renders
+ * that player's seat. Stated once so a plain caller cannot drift from the hook.
+ */
+function resolvePerspectiveSeat(playerId: PlayerId, gameState: GameState | null): PlayerId {
+  if (!gameState) return playerId;
+  return gameState.turn_decision_controller === playerId ? gameState.active_player : playerId;
+}
+
 export function usePerspectivePlayerId(): PlayerId {
   const playerId = usePlayerId();
   const gameState = useGameStore((s) => s.gameState);
-  if (!gameState) return playerId;
-  return gameState.turn_decision_controller === playerId ? gameState.active_player : playerId;
+  return resolvePerspectiveSeat(playerId, gameState);
+}
+
+/**
+ * Non-React perspective getter for plain functions (e.g. DOM measurements),
+ * the same displayed seat `usePerspectivePlayerId()` renders: the client's
+ * display seat (seat 0 while spectating, like `usePlayerId()`) resolved
+ * through turn control.
+ */
+export function getPerspectivePlayerId(): PlayerId {
+  const displaySeat = resolveLocalSeat(
+    useGameStore.getState().gameMode,
+    useMultiplayerStore.getState().activePlayerId,
+    PLAYER_ID,
+  );
+  return resolvePerspectiveSeat(displaySeat, useGameStore.getState().gameState);
 }
 
 export function useCanActForWaitingState(): boolean {

@@ -79,6 +79,15 @@ export interface StepEffect {
    *  the pre-event state. Absent for non-combat damage and for calls with no
    *  pre-event state (today's fixed slam). */
   strikeBand?: CombatStrikeBand;
+  /** The pacing multiplier of this effect's category, already applied to
+   *  `duration`. Presentation scales a Classic card flight's own clock and its
+   *  stagger by the same value, so the flight cannot outlast the paced step.
+   *  Absent (as in hand-built test steps) means neutral pacing. */
+  pacing?: number;
+  /** For a drawn card: the gap before the next draw of its step, before
+   *  pacing. Absent when the presented flight needs no per-draw stagger covered
+   *  by the step (the New style times its own flights inside today's beat). */
+  drawStaggerMs?: number;
 }
 
 export interface AnimationStep {
@@ -132,6 +141,26 @@ export const EVENT_DURATIONS: Record<string, number> = {
 
 export const DEFAULT_DURATION = 200;
 
+/**
+ * A card drawn in the Classic style travels from its library to its hand slot
+ * in this long (before the animation-speed multiplier), and several draws in
+ * one step leave this far apart. The step's duration covers the last flight,
+ * so a draw never adds a second timed step. The New style's layer times its own
+ * flights inside today's `ZoneChanged` beat instead — see
+ * {@link CardDrawPresentation}.
+ */
+export const CARD_DRAW_FLIGHT_MS = 450;
+export const CARD_DRAW_FLIGHT_STAGGER_MS = 120;
+/** Reduced motion fades the card in place in this long instead of a flight. */
+export const CARD_DRAW_FADE_MS = 250;
+
+/** How the resolved presentation draws a card, which decides what the drawn
+ *  card's step must cover:
+ *  - `new`: the card VFX layer's own flight, timed inside today's ZoneChanged
+ *    beat (no extra coverage).
+ *  - `flight`: the Classic DOM flight and its per-draw stagger.
+ *  - `fade`: reduced motion's in-place fade and its per-draw stagger. */
+export type CardDrawPresentation = "new" | "flight" | "fade";
 
 /** How long the card slam flight phase takes before impact (ms, before speed multiplier). */
 export const CARD_SLAM_FLIGHT_MS = 200;

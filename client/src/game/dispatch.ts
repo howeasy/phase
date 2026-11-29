@@ -8,6 +8,7 @@ import { actionRejectionError, AdapterError, AdapterErrorCode } from "../adapter
 import { reportStructuredActionRejection } from "./actionRejectionReporter";
 import { attemptStateRehydrate, isEnginePanic, notifyEngineLost, routePanic } from "./engineRecovery";
 import { normalizeEvents } from "../animation/eventNormalizer";
+import type { CardDrawPresentation } from "../animation/types";
 import { director } from "../animation/director";
 import { SPECTATOR_PLAYER_ID } from "../constants/game";
 import { getPlayerId } from "../hooks/usePlayerId";
@@ -173,6 +174,20 @@ let inFlightLocalAction: {
  *  card-flight layer will present them. */
 function announcementStateFor(state: GameState): GameState | null {
   return useAnimationStore.getState().cardVfxReady ? state : null;
+}
+
+/**
+ * How the mounted presentation draws a card, so normalization covers exactly
+ * what will animate: the New style's layer (which times its own flights inside
+ * today's beat), the Classic flight, or reduced motion's fade. A layer that is
+ * not mounted or ready presents Classic, so that flight is covered instead.
+ */
+export function resolvedCardDrawPresentation(): CardDrawPresentation {
+  if (useAnimationStore.getState().cardVfxReady) return "new";
+  const reduceMotion = typeof window !== "undefined"
+    && typeof window.matchMedia === "function"
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return reduceMotion ? "fade" : "flight";
 }
 
 function isCurrentDispatchGeneration(generation: number): boolean {
@@ -658,6 +673,7 @@ async function processAction(
     ? []
     : normalizeEvents(events, {
         pacingMultipliers,
+        cardDrawPresentation: resolvedCardDrawPresentation(),
         announcementState: announcementStateFor(newState),
         // `gameState` was read before the action was submitted and the new
         // snapshot (`newState`) is still uncommitted: this is the pre-event state.
@@ -1059,6 +1075,7 @@ async function processRemoteUpdateInner(
     ? []
     : normalizeEvents(events, {
         pacingMultipliers,
+        cardDrawPresentation: resolvedCardDrawPresentation(),
         announcementState: announcementStateFor(state),
         preEventState,
       });

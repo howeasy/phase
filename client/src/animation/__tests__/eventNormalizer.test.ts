@@ -5,6 +5,9 @@ import { buildStackEntry } from "../../test/factories/gameStateFactory";
 import type { AnimationStep } from "../types";
 import { normalizeEvents } from "../eventNormalizer";
 import {
+  CARD_DRAW_FADE_MS,
+  CARD_DRAW_FLIGHT_MS,
+  CARD_DRAW_FLIGHT_STAGGER_MS,
   EVENT_DURATIONS,
   GROUPED_COMBAT_DAMAGE_DURATION_MS,
   GROUPED_COMBAT_DAMAGE_THRESHOLD,
@@ -928,5 +931,71 @@ describe("normalizeEvents", () => {
 
     expect(steps).toHaveLength(1);
     expect(steps[0].duration).toBe(GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS);
+  });
+
+  describe("library-to-hand draw timing", () => {
+    const draw = (objectId: number): GameEvent => ({
+      type: "ZoneChanged",
+      data: { object_id: objectId, from: "Library", to: "Hand" },
+    });
+
+    it("makes a single draw's step cover its flight", () => {
+      const steps = normalizeEvents([draw(1)]);
+
+      expect(steps).toHaveLength(1);
+      expect(steps[0].duration).toBe(CARD_DRAW_FLIGHT_MS);
+    });
+
+    it("spaces several draws inside one step and covers the last flight", () => {
+      const steps = normalizeEvents([draw(1), draw(2), draw(3)]);
+
+      expect(steps).toHaveLength(1);
+      expect(steps[0].duration).toBe(
+        CARD_DRAW_FLIGHT_MS + 2 * CARD_DRAW_FLIGHT_STAGGER_MS,
+      );
+    });
+
+    it("leaves other zone changes at their own duration", () => {
+      const steps = normalizeEvents([
+        { type: "ZoneChanged", data: { object_id: 1, from: "Stack", to: "Battlefield" } },
+      ]);
+
+      expect(steps).toHaveLength(1);
+      expect(steps[0].duration).toBe(EVENT_DURATIONS.ZoneChanged);
+    });
+
+    it("scales the flight and the gap with effects pacing", () => {
+      const steps = normalizeEvents([draw(1), draw(2)], {
+        pacingMultipliers: { effects: 2, combat: 1, banners: 1 },
+      });
+
+      expect(steps).toHaveLength(1);
+      expect(steps[0].duration).toBe(
+        (CARD_DRAW_FLIGHT_MS + CARD_DRAW_FLIGHT_STAGGER_MS) * 2,
+      );
+      // The flight's own clock reads the same multiplier the step was built at.
+      expect(steps[0].effects[0].pacing).toBe(2);
+      expect(steps[0].effects[0].drawStaggerMs).toBe(CARD_DRAW_FLIGHT_STAGGER_MS);
+    });
+
+    it("keeps the New style's draw step at today's ZoneChanged duration", () => {
+      const steps = normalizeEvents([draw(1), draw(2)], {
+        cardDrawPresentation: "new",
+      });
+
+      expect(steps).toHaveLength(1);
+      // The layer times its own flights inside the beat; the beat is unchanged.
+      expect(steps[0].duration).toBe(EVENT_DURATIONS.ZoneChanged);
+    });
+
+    it("covers only reduced motion's fade when the card fades in place", () => {
+      const single = normalizeEvents([draw(1)], { cardDrawPresentation: "fade" });
+      expect(single[0].duration).toBe(CARD_DRAW_FADE_MS);
+
+      const staggered = normalizeEvents([draw(1), draw(2)], {
+        cardDrawPresentation: "fade",
+      });
+      expect(staggered[0].duration).toBe(CARD_DRAW_FADE_MS + CARD_DRAW_FLIGHT_STAGGER_MS);
+    });
   });
 });
