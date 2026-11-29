@@ -5572,12 +5572,12 @@ mod tests {
         state.active_player = PlayerId(0);
         state.phase = Phase::PreCombatMain;
         let teammate = PlayerId(1);
-        // Only Divination's card type matters for this timing check.
+        // Synthetic sorcery stand-in (no printed counterpart): only its card type matters for this timing check.
         let mut sorcery = GameObject::new(
             ObjectId(10),
             CardId(10),
             teammate,
-            "Divination".to_string(),
+            "Synthetic Sorcery".to_string(),
             Zone::Hand,
         );
         sorcery.card_types.core_types.push(CoreType::Sorcery);
