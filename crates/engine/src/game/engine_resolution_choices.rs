@@ -12586,6 +12586,17 @@ pub(crate) fn run_batch_completion(
             // effect/event continuation owns the result.
             crate::game::zone_pipeline::BatchMoveResult::Done
         }
+        BatchCompletion::StateBasedDestroyPopulationSettled { settled_deaths } => {
+            // CR 704.3 + CR 603.10a: a state-based-action death check publishes
+            // no tracked set and no `EffectResolved`. The completion stamps only
+            // the settled death events; the CR 704.3 iteration stamp remains the
+            // simultaneity authority and the ordinary collector at the next
+            // priority collects every occurrence exactly once.
+            let deaths = settled_deaths
+                .expect("state-based destroy population completion must be settled");
+            crate::game::sba::stamp_sba_event_departures(state, events, &deaths);
+            crate::game::zone_pipeline::BatchMoveResult::Done
+        }
         BatchCompletion::ChangeZonePopulationSettled { tail, settled } => {
             let settled = settled.expect("ChangeZone population completion must be settled");
             // CR 608.2c + CR 400.7j: retire the structural parent first so the

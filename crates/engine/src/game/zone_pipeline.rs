@@ -2595,11 +2595,13 @@ fn retain_batch_segment(
     handback: Option<&PendingComponentDeliveryParent>,
     collector: crate::game::triggers::EntryOccurrenceCollector,
 ) -> Result<(), String> {
-    match handback {
-        None => crate::game::triggers::append_and_collect_logical_zone_trigger_segment_for(
+    match (handback, collector) {
+        (Some(_), _) | (None, crate::game::triggers::EntryOccurrenceCollector::RetainOnly) => {
+            group.append_delivery_events(events)
+        }
+        (None, _) => crate::game::triggers::append_and_collect_logical_zone_trigger_segment_for(
             state, group, events, collector,
         ),
-        Some(_) => group.append_delivery_events(events),
     }
 }
 
@@ -2884,6 +2886,12 @@ fn staged_segment_collector(
             BatchCompletion::DestroyPopulationSettled { .. }
             | BatchCompletion::DestroyEventsOnlySettled,
         ) => crate::game::triggers::EntryOccurrenceCollector::AfterSimultaneousEntryEffects,
+        // CR 704.3 + CR 603.2c: a state-based-action population claims nothing
+        // before the CR 704.3 iteration stamp; the ordinary collector at the
+        // next priority owns every occurrence.
+        Some(BatchCompletion::StateBasedDestroyPopulationSettled { .. }) => {
+            crate::game::triggers::EntryOccurrenceCollector::RetainOnly
+        }
         _ => crate::game::triggers::EntryOccurrenceCollector::Owner,
     }
 }
@@ -4772,6 +4780,15 @@ fn mark_staged_member_terminal(
     };
     let mut destroyed = None;
     let mut change_zone_bookkeeping = None;
+    let mut scrub_remained_damage = None;
+    // CR 704.3: only the state-based death population is re-derived by the SBA
+    // fixpoint, so only it needs the synchronous path's "a destruction
+    // redirected back onto the battlefield does not re-fire" damage scrub. An
+    // effect destroy runs once and keeps its marked damage.
+    let state_based_death = matches!(
+        owner.completion.as_ref(),
+        Some(BatchCompletion::StateBasedDestroyPopulationSettled { .. })
+    );
     release_staged_asking(owner, index);
     if let Some(staged) = owner.staged.as_mut() {
         if let Some(member) = staged.members.get_mut(index) {
@@ -4786,6 +4803,19 @@ fn mark_staged_member_terminal(
                 change_zone_bookkeeping =
                     Some((member.identity.object_id, member.approved_event.clone()));
             }
+            if state_based_death
+                && terminal == ZoneMoveCompletion::Remained
+                && matches!(
+                    member.approved_event.as_ref(),
+                    Some(ProposedEvent::ZoneChange {
+                        from: Zone::Battlefield,
+                        to: Zone::Battlefield,
+                        ..
+                    })
+                )
+            {
+                scrub_remained_damage = Some(member.identity.object_id);
+            }
             member.state = StagedBatchMemberState::Terminal;
             member.approved_post_replacement = None;
             member.terminal = Some(terminal);
@@ -4794,6 +4824,18 @@ fn mark_staged_member_terminal(
         staged.cursor = staged.cursor.max(index + 1);
     }
     owner.paused_current = None;
+    if let Some(object_id) = scrub_remained_damage {
+        // CR 704.3: the next checked iteration must not re-derive the same
+        // lethal destruction from damage a replaced move left in place.
+        if let Some(object) = state
+            .objects
+            .get_mut(&object_id)
+            .filter(|object| object.zone == Zone::Battlefield)
+        {
+            object.damage_marked = 0;
+            object.dealt_deathtouch_damage = false;
+        }
+    }
     if let Some((object_id, source_id)) = destroyed {
         // CR 701.8a: the singleton emits `CreatureDestroyed` for both an inner
         // `Moved` and an inner `Prevented`; the outer approval is the witness.
@@ -5742,6 +5784,72 @@ pub(crate) fn admit_staged_single_destroy_events_only(
     }
     let mut owner = new_staged_owner(state, &requests, logical_zone_change_group, staged, None);
     owner.completion = Some(BatchCompletion::DestroyEventsOnlySettled);
+    let boundary = state.resolution_stack.capture_child_boundary();
+    match run_staged_batch(state, &mut owner, events, event_start) {
+        StagedStop::Paused | StagedStop::Arranging => {
+            state.repark_batch_owner_below_children(owner, boundary);
+            StagedFamilyOutcome::Paused
+        }
+        StagedStop::Delivered => {
+            record_staged_terminals_for_settlement(&mut owner, &events[event_start..]);
+            let deferred_events = owner.deferred_events.clone();
+            let mut scoped_events = events[event_start..].to_vec();
+            settle_batch_owner(state, owner, deferred_events, &mut scoped_events);
+            events.truncate(event_start);
+            events.extend(scoped_events);
+            StagedFamilyOutcome::Settled
+        }
+    }
+}
+
+/// CR 704.5f + CR 704.5g + CR 704.5h + CR 704.3: admit one state-based-action
+/// creature-death check as a single mixed staged population. Zero-toughness
+/// members are plain graveyard moves; lethal and deathtouch members are
+/// destructions with no source. The population is admitted only when one of
+/// its deaths can pause ([`replacement::destruction_may_pause`] /
+/// [`replacement::zone_move_may_pause`]), so the no-replacement SBA path keeps
+/// its existing synchronous behavior.
+///
+/// The completion publishes nothing and claims nothing: the CR 704.3 iteration
+/// stamp remains the simultaneity authority and the ordinary collector at the
+/// next priority collects every occurrence exactly once.
+pub(crate) fn admit_staged_state_based_deaths(
+    state: &mut GameState,
+    deaths: &[crate::game::sba::CreatureDeathSba],
+    logical_zone_change_group: LogicalZoneChangeGroup,
+    events: &mut Vec<GameEvent>,
+) -> StagedFamilyOutcome {
+    debug_assert!(
+        !deaths.is_empty(),
+        "an empty SBA death check allocates no staged owner"
+    );
+    crate::game::replacement::count_replacement_work(|work| work.destroy_stagings += 1);
+    let event_start = events.len();
+    let requests: Vec<ZoneMoveRequest> = deaths
+        .iter()
+        .map(|death| ZoneMoveRequest::state_based_action(death.object_id(), Zone::Graveyard))
+        .collect();
+    let mut staged = new_staged_batch(state, &requests, Vec::new());
+    for (member, death) in staged.members.iter_mut().zip(deaths) {
+        // CR 704.5f-h: every member was on the battlefield when the check ran.
+        member.expected_origin = Some(Zone::Battlefield);
+        member.operation = match death {
+            crate::game::sba::CreatureDeathSba::Destroy(_) => {
+                StagedMemberOperation::Destroy(StagedDestroyOperation {
+                    // CR 704.5g + CR 704.5h: a state-based destruction has no
+                    // destroying source.
+                    source: None,
+                    cant_regenerate: false,
+                    outer: StagedDestroyOuterApproval::Unapproved,
+                })
+            }
+            crate::game::sba::CreatureDeathSba::ZeroToughness(_) => StagedMemberOperation::ZoneMove,
+        };
+    }
+    let mut owner = new_staged_owner(state, &requests, logical_zone_change_group, staged, None);
+    owner.completion = Some(BatchCompletion::StateBasedDestroyPopulationSettled {
+        settled_deaths: None,
+    });
     let boundary = state.resolution_stack.capture_child_boundary();
     match run_staged_batch(state, &mut owner, events, event_start) {
         StagedStop::Paused | StagedStop::Arranging => {
@@ -6815,6 +6923,15 @@ fn settle_batch_owner(
     let component_delivery_parent = pending.component_delivery_parent.clone();
     let paused_current = pending.paused_current.clone();
     let completion = pending.completion.clone();
+    // CR 704.3 + CR 603.2c: a state-based-action population retains its
+    // occurrences and claims none. Its simultaneity is not final until the
+    // CR 704.3 iteration stamp, and the ordinary collector at the next priority
+    // is their single collector; collecting here would let the stamp make a
+    // collected claim look fresh and fire it twice.
+    let retain_only_sba = matches!(
+        completion.as_ref(),
+        Some(BatchCompletion::StateBasedDestroyPopulationSettled { .. })
+    );
     record_staged_terminals_for_settlement(
         &mut pending,
         deferred_events.iter().chain(events.iter()),
@@ -6839,23 +6956,40 @@ fn settle_batch_owner(
             BatchCompletion::DestroyPopulationSettled { .. }
             | BatchCompletion::DestroyEventsOnlySettled,
         ) => crate::game::triggers::EntryOccurrenceCollector::AfterSimultaneousEntryEffects,
+        Some(BatchCompletion::StateBasedDestroyPopulationSettled { .. }) => {
+            crate::game::triggers::EntryOccurrenceCollector::RetainOnly
+        }
         _ => crate::game::triggers::EntryOccurrenceCollector::Owner,
     };
     // CR 730.3 + CR 603.2c: a component batch that delivers for an announcing
     // owner leaves its events in that owner's slice; the owner collects the one
     // departure once. Only an unowned batch is its own collector.
     if component_delivery_parent.is_none() {
-        crate::game::triggers::complete_logical_zone_trigger_collection_for(
-            state,
-            &mut pending.logical_zone_change_group,
-            events,
-            collector,
-        )
-        .expect("completed staged batch owns every terminal zone-change outcome");
-        crate::game::triggers::sync_logical_zone_change_simultaneity_stamps(
-            &pending.logical_zone_change_group,
-            &mut deferred_events,
-        );
+        if retain_only_sba {
+            // CR 704.3 + CR 603.2c: retain the delivered segment only. No
+            // trigger collection and no consumed claim: the CR 704.3 iteration
+            // stamp and the next priority's ordinary collector own it.
+            pending
+                .logical_zone_change_group
+                .append_delivery_events(events)
+                .expect("state-based death batch retains its final segment");
+            crate::game::triggers::sync_logical_zone_change_simultaneity_stamps(
+                &pending.logical_zone_change_group,
+                &mut deferred_events,
+            );
+        } else {
+            crate::game::triggers::complete_logical_zone_trigger_collection_for(
+                state,
+                &mut pending.logical_zone_change_group,
+                events,
+                collector,
+            )
+            .expect("completed staged batch owns every terminal zone-change outcome");
+            crate::game::triggers::sync_logical_zone_change_simultaneity_stamps(
+                &pending.logical_zone_change_group,
+                &mut deferred_events,
+            );
+        }
     } else {
         pending
             .logical_zone_change_group
@@ -6920,7 +7054,8 @@ fn settle_batch_owner(
         Some(
             BatchCompletion::ChangeZonePopulationSettled { .. }
             | BatchCompletion::DestroyPopulationSettled { .. }
-            | BatchCompletion::DestroyEventsOnlySettled,
+            | BatchCompletion::DestroyEventsOnlySettled
+            | BatchCompletion::StateBasedDestroyPopulationSettled { .. },
         ) => crate::game::triggers::ConsumedTriggerEventScope::OrdinaryCollectorsOnly,
         None
         | Some(
@@ -6966,7 +7101,7 @@ fn settle_batch_owner(
             | BatchCompletion::HordeMillFromLossDeliveryComplete { .. },
         ) => crate::game::triggers::ConsumedTriggerEventScope::AllCollectors,
     };
-    if component_delivery_parent.is_none() {
+    if component_delivery_parent.is_none() && !retain_only_sba {
         // CR 603.7b: the single merged destruction is the one batch family whose
         // owner is the only collector that will ever see its departure. Every
         // other family keeps the shared seam's pinned-only handoff and leaves

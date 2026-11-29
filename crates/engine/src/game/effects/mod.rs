@@ -7128,7 +7128,8 @@ fn batch_completion_matches(
             resolved_chain_matches(ability, query)
         }
         BatchCompletion::ChangeZonePopulationSettled { .. }
-        | BatchCompletion::DestroyEventsOnlySettled => false,
+        | BatchCompletion::DestroyEventsOnlySettled
+        | BatchCompletion::StateBasedDestroyPopulationSettled { .. } => false,
         BatchCompletion::LibrarySearchDeliverySettled { resume }
         | BatchCompletion::SearchPartitionPrimaryDelivered { resume, .. } => {
             library_search_resume_matches(resume, query)

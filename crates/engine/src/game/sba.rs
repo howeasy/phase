@@ -11,7 +11,7 @@ use crate::types::ability::{ControllerRef, FilterProp, TargetFilter, TypedFilter
 use crate::types::card_type::{CoreType, Supertype};
 use crate::types::counter::CounterType;
 use crate::types::events::{GameEvent, LossReason};
-use crate::types::game_state::{GameState, WaitingFor};
+use crate::types::game_state::{GameState, WaitingFor, ZoneChangeAnnouncement};
 use crate::types::identifiers::ObjectId;
 use crate::types::match_config::MatchPhase;
 use crate::types::player::PlayerId;
@@ -998,13 +998,13 @@ pub(crate) fn move_to_graveyard_via_pipeline(
 /// CR 704.5f-h: Creature-death SBAs share a batch, while preserving whether
 /// each creature is put into a graveyard or destroyed.
 #[derive(Clone, Copy)]
-enum CreatureDeathSba {
+pub(crate) enum CreatureDeathSba {
     ZeroToughness(ObjectId),
     Destroy(ObjectId),
 }
 
 impl CreatureDeathSba {
-    fn object_id(self) -> ObjectId {
+    pub(crate) fn object_id(self) -> ObjectId {
         match self {
             Self::ZeroToughness(id) | Self::Destroy(id) => id,
         }
@@ -1085,6 +1085,9 @@ fn check_lethal_damage(
         .into_iter()
         .map(CreatureDeathSba::Destroy)
         .collect();
+    if to_die.is_empty() {
+        return;
+    }
     perform_creature_deaths(state, events, any_performed, &to_die);
 }
 
@@ -1094,6 +1097,35 @@ fn perform_creature_deaths(
     any_performed: &mut bool,
     to_die: &[CreatureDeathSba],
 ) {
+    // CR 704.3: an empty check performs no action and allocates no owner.
+    if to_die.is_empty() {
+        return;
+    }
+    // CR 704.5f-h + CR 704.3 + CR 616.1: admit the check as one mixed staged
+    // population only when one of its deaths can surface a replacement choice.
+    // The population owns the whole co-dying set, so a pause never drops the
+    // later members' events. With no possible pause the existing synchronous
+    // path is exact and pays no owner allocation.
+    let may_pause = to_die.iter().any(|death| match *death {
+        CreatureDeathSba::Destroy(id) => {
+            replacement::destruction_may_pause(state, id, None, false)
+        }
+        CreatureDeathSba::ZeroToughness(id) => {
+            replacement::zone_move_may_pause(state, id, Zone::Graveyard)
+        }
+    });
+    if may_pause {
+        let ids: Vec<ObjectId> = to_die.iter().map(|death| death.object_id()).collect();
+        let group = crate::game::triggers::allocate_logical_zone_change_group(
+            state,
+            &ZoneChangeAnnouncement::all(&ids, Zone::Graveyard),
+        );
+        zone_pipeline::admit_staged_state_based_deaths(state, to_die, group, events);
+        // CR 704.3: the check performed actions. The fixpoint re-runs after a
+        // pause and re-derives any undelivered death.
+        *any_performed = true;
+        return;
+    }
     // CR 704.3 + CR 614.6: zero-toughness and lethal-damage SBAs are
     // simultaneous. Consult every graveyard move (and, for lethal damage, its
     // destruction) while the complete co-dying set is still present, then
@@ -1359,6 +1391,23 @@ fn perform_creature_deaths(
     // CR 701.19a/b: a creature whose destruction was Prevented (regeneration)
     // stays on the battlefield, so `departed_subset` excludes it from the group.
     stamp_sba_departures(state, events, &performed_ids);
+}
+
+/// CR 704.3 + CR 603.10a: stamp one settled state-based-action death check's
+/// events as one simultaneous departure group. This is the event-only half of
+/// [`stamp_sba_departures`]: it makes no consumed claim, because the CR 704.3
+/// iteration stamp remains the simultaneity authority and the ordinary
+/// collector at the next priority collects every occurrence once.
+pub(crate) fn stamp_sba_event_departures(
+    state: &GameState,
+    events: &mut [GameEvent],
+    performed: &[ObjectId],
+) {
+    let departed = zones::departed_subset(state, performed);
+    if departed.len() < 2 {
+        return;
+    }
+    zones::mark_simultaneous_departures(events, &departed);
 }
 
 /// CR 603.2c + CR 704.3: the simultaneous-departure stamp changes the

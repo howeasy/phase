@@ -9291,12 +9291,51 @@ impl PendingBatchDeliveries {
             }
             Self::validate_staged_member(member)?;
         }
-        // One batch is one operation family.
+        // One batch is one operation family, except a state-based-action death
+        // check, which is simultaneously zero-toughness put-into-graveyard moves
+        // and lethal/deathtouch destructions (CR 704.5f-h + CR 704.3). The typed
+        // completion is the family authority, so a crafted mixed batch carrying
+        // any other completion is still rejected.
+        let state_based_deaths = matches!(
+            self.completion.as_ref(),
+            Some(BatchCompletion::StateBasedDestroyPopulationSettled { .. })
+        );
         let destroy_family = matches!(members[0].operation, StagedMemberOperation::Destroy(_));
-        if members.iter().any(|member| {
-            matches!(member.operation, StagedMemberOperation::Destroy(_)) != destroy_family
-        }) {
+        if members
+            .iter()
+            .any(|member| {
+                matches!(member.operation, StagedMemberOperation::Destroy(_)) != destroy_family
+            })
+            && !state_based_deaths
+        {
             return Err("staged batch mixes operation families".to_string());
+        }
+        if state_based_deaths {
+            for member in members {
+                // CR 704.5g + CR 704.5h: a state-based destruction has no
+                // destroying source and is never cant-regenerate.
+                if matches!(
+                    &member.operation,
+                    StagedMemberOperation::Destroy(operation)
+                        if operation.source.is_some() || operation.cant_regenerate
+                ) {
+                    return Err(
+                        "a state-based destroy member carries an effect source or \
+                         cant-regenerate"
+                            .to_string(),
+                    );
+                }
+                // CR 704.5f-h: every member of this check leaves the
+                // battlefield for its owner's graveyard.
+                if member.expected_origin != Some(Zone::Battlefield)
+                    || member.request.destination != Zone::Graveyard
+                {
+                    return Err(
+                        "a state-based death member is not a battlefield-to-graveyard move"
+                            .to_string(),
+                    );
+                }
+            }
         }
         if destroy_family
             && matches!(
@@ -10252,8 +10291,10 @@ pub enum BatchDeliveryStage {
     Delivering,
 }
 
-/// The operation family a staged member belongs to. A batch is
-/// homogeneous: every member is one variant or the other.
+/// The operation family a staged member belongs to. A batch is homogeneous
+/// except for one state-based-action creature-death check (CR 704.3), whose
+/// members are the zero-toughness `ZoneMove`s and the lethal/deathtouch
+/// `Destroy`s of that one simultaneous event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum StagedMemberOperation {
     /// An ordinary replaceable zone move; the member's request IS the event.
@@ -10643,6 +10684,23 @@ pub(crate) fn settle_batch_delivery_outcome(
                             })
                         ) && member.state != StagedBatchMemberState::Abandoned
                     })
+                    .map(|member| member.identity.object_id)
+                    .collect(),
+            );
+        }
+        BatchCompletion::StateBasedDestroyPopulationSettled { settled_deaths } => {
+            // CR 704.5f-h + CR 704.3: the population's members are the exact
+            // co-dying set. Zero-toughness members are ZoneMove; lethal and
+            // deathtouch members are Destroy. An Abandoned member never
+            // departed, so it is excluded from the simultaneity stamp.
+            assert!(
+                settled_deaths.is_none(),
+                "state-based destroy population settled twice"
+            );
+            *settled_deaths = Some(
+                members
+                    .iter()
+                    .filter(|member| member.state != StagedBatchMemberState::Abandoned)
                     .map(|member| member.identity.object_id)
                     .collect(),
             );
@@ -11304,6 +11362,18 @@ pub enum BatchCompletion {
     /// set, no `EffectResolved` — because the caller's own continuation owns
     /// its result. The member terminal still emits its `CreatureDestroyed`.
     DestroyEventsOnlySettled,
+    /// CR 704.5f + CR 704.5g + CR 704.5h + CR 704.3: one state-based-action
+    /// creature-death check settled as a single population. Zero-toughness
+    /// members are plain graveyard moves; lethal/deathtouch members are
+    /// destructions with no source. `settled_deaths` is filled exactly once by
+    /// settlement with every member that was not `Abandoned`, and the
+    /// completion stamps only those events: the CR 704.3 iteration stamp stays
+    /// the simultaneity authority, and the ordinary collector at the next
+    /// priority remains the one collector of every occurrence.
+    StateBasedDestroyPopulationSettled {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        settled_deaths: Option<Vec<ObjectId>>,
+    },
     /// CR 608.2c + CR 614.1 + CR 603.10a: one admitted ChangeZone population
     /// settled. The tail carries the producer's finish parameters; `settled`
     /// is filled exactly once by settlement from the member terminals and the
@@ -34830,7 +34900,8 @@ fn visit_batch_completion_chains<'a>(
             f(ability, SuspendedChainEvent::Ambient)
         }
         BatchCompletion::ChangeZonePopulationSettled { .. }
-        | BatchCompletion::DestroyEventsOnlySettled => Ok(()),
+        | BatchCompletion::DestroyEventsOnlySettled
+        | BatchCompletion::StateBasedDestroyPopulationSettled { .. } => Ok(()),
         // CR 701.23a + CR 608.2c: a settled search delivery resumes its scoped
         // "after the search" tail.
         BatchCompletion::LibrarySearchDeliverySettled { resume }

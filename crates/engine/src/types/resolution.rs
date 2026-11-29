@@ -6211,9 +6211,10 @@ impl ResolutionStack {
 /// absent; earlier versions decode it as absent.
 /// Version 18 makes a staged destruction member's `source` optional (absent
 /// means a state-based destruction), retains the approved outer `Destroy` event
-/// as `approved_outer`, and adds the `DestroyEventsOnlySettled` batch
-/// completion. A v17 numeric `source` decodes as `Some`, and an absent
-/// `approved_outer` means the legacy member carries no outer applied set.
+/// as `approved_outer`, and adds the `DestroyEventsOnlySettled` and
+/// `StateBasedDestroyPopulationSettled` batch completions. A v17 numeric
+/// `source` decodes as `Some`, and an absent `approved_outer` means the legacy
+/// member carries no outer applied set.
 pub const RESOLUTION_STATE_WIRE_VERSION: u64 = 18;
 
 /// Historical full-state resolution wire version accepted only for migration.

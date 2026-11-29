@@ -6999,6 +6999,11 @@ pub(crate) enum EntryOccurrenceCollector {
     /// ordinary instruction-aware collector checks those entries while the owner retains
     /// collection of the announced departures.
     AfterSimultaneousEntryEffects,
+    /// CR 704.3 + CR 603.2c: retain the occurrence on its logical owner and collect
+    /// nothing. A state-based-action population owns events whose simultaneity is
+    /// not final until the CR 704.3 iteration stamp, so the ordinary collector at
+    /// the next priority is their single collector.
+    RetainOnly,
 }
 
 impl EntryOccurrenceCollector {
@@ -7046,6 +7051,7 @@ impl EntryOccurrenceCollector {
     ) -> Self {
         match self {
             Self::Owner => Self::Owner,
+            Self::RetainOnly => Self::RetainOnly,
             Self::AfterSimultaneousEntryEffects => {
                 let hands_off_whole_group = group
                     .all_origin_occurrences
@@ -7082,6 +7088,7 @@ fn owner_collects_occurrence(collector: EntryOccurrenceCollector, event: &GameEv
                 ..
             }
         ),
+        EntryOccurrenceCollector::RetainOnly => false,
     }
 }
 
