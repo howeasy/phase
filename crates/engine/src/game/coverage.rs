@@ -19476,7 +19476,7 @@ mod tests {
 
     use super::*;
     use crate::database::legality::{legalities_to_export_map, LegalityStatus};
-    use crate::database::mtgjson::{AtomicCard, AtomicIdentifiers};
+    use crate::database::mtgjson::{parse_mtgjson_mana_cost, AtomicCard, AtomicIdentifiers};
     use crate::database::synthesis::build_oracle_face;
     use crate::parser::oracle_ir::diagnostic::{CascadeSlot, OracleDiagnostic};
     use crate::types::ability::{
@@ -27423,7 +27423,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             },
             side: None,
             face_name: None,
-            mana_value: 2.0,
+            mana_value: f64::from(parse_mtgjson_mana_cost(mana_cost).mana_value()),
             legalities: Default::default(),
             leadership_skills: None,
             printings: Vec::new(),
@@ -29377,18 +29377,17 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         const MAROONED: &str = "Enchant artifact or creature\nWhen this Aura enters, you may pay {3}. If you do, tap enchanted permanent.\nEnchanted permanent doesn't untap during its controller's untap step and can't be beamed up.";
         // Printed data: {U}, Enchantment — Aura, keyword Enchant (MTGJSON
         // fixture `m.jsonl`), built through the production MTGJSON→face path.
-        let face = build_oracle_face(
-            &printed_atomic_card(
-                "Marooned",
-                MAROONED,
-                "{U}",
-                "U",
-                &["Enchantment"],
-                &["Aura"],
-                &["Enchant"],
-            ),
-            None,
+        let atomic = printed_atomic_card(
+            "Marooned",
+            MAROONED,
+            "{U}",
+            "U",
+            &["Enchantment"],
+            &["Aura"],
+            &["Enchant"],
         );
+        let face = build_oracle_face(&atomic, None);
+        assert_eq!((atomic.mana_value, face.mana_cost.mana_value()), (1.0, 1));
 
         assert!(
             face.static_abilities.iter().any(|def| matches!(
