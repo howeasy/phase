@@ -36,6 +36,7 @@ use engine::parser::parse_oracle_text;
 use engine::types::actions::GameAction;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
+use engine::types::mana::{ManaColor, ManaCost};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
@@ -334,8 +335,16 @@ fn akroan_horse_etb_still_hands_it_to_the_chosen_opponent_in_three_players() {
     let mut scenario = three_player_scenario();
     let horse = scenario
         .add_creature_to_hand_from_oracle(P0, "Akroan Horse", 0, 4, AKROAN_HORSE)
+        .as_artifact_creature()
         .with_subtypes(vec!["Horse"])
+        .with_mana_cost(ManaCost::generic(4))
+        .with_color(vec![ManaColor::White])
         .id();
+    // Printed {4}: four real untapped lands pay through the production
+    // auto-tap path.
+    for _ in 0..4 {
+        scenario.add_basic_land(P0, ManaColor::White);
+    }
     let mut runner = scenario.build();
 
     let outcome = runner.cast(horse).choose_option("2").resolve();

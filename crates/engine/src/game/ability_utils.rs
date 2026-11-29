@@ -4590,7 +4590,21 @@ fn validate_targets_in_chain_inner(
         validated.target_choice_timing,
         validated.multi_target.as_ref(),
         validated.target_selection_mode,
-    ) {
+    )
+    .filter(|_| {
+        // CR 601.2c + CR 608.2b: a save written before the declared recipient
+        // slot existed holds the pre-change base shape — the object alone at
+        // position 0, with no player occurrence. That is not a current-format
+        // two-slot node, so this arm declines it and the generic
+        // `Some(filter)` arm below judges the object against the effect's own
+        // OBJECT filter, exactly as base did. At resolution the resolver's
+        // no-announced-player fallback (`gain_control::give_control_recipient`
+        // -> `unique_recipient_from_filter`) hands the permanent to the sole
+        // legal opponent in a two-player game.
+        !(occurrence_count == 1
+            && matches!(validated.targets.first(), Some(TargetRef::Object(_)))
+            && extract_target_filter_from_effect(&validated.effect).is_some())
+    }) {
         // CR 115.1a/c/d + CR 608.2b: the announced recipient occupies position 0
         // and the generic object target position 1 (only when the effect
         // surfaces one). This arm must precede the generic `Some(filter)` arm
@@ -16225,6 +16239,94 @@ mod tests {
                 &flatten_specified_targets_in_chain(&validated),
             ),
             "CR 608.2b: every specified target illegal means the spell does not resolve"
+        );
+    }
+
+    /// CR 601.2c + CR 608.2b: a pre-change save carries the `GiveControl`
+    /// object alone at position 0 because the declared recipient slot did not
+    /// exist. The validator must judge that occurrence against the effect's
+    /// OBJECT filter and keep it Legal (the generic arm), not judge it against
+    /// the recipient filter and drop it.
+    #[test]
+    fn give_control_legacy_single_object_shape_is_validated_legal() {
+        let mut state = GameState::new_two_player(7);
+        let source = create_object(
+            &mut state,
+            crate::types::identifiers::CardId(1),
+            PlayerId(0),
+            "Give Control Legacy Source".to_string(),
+            Zone::Stack,
+        );
+        let permanent = create_object(
+            &mut state,
+            crate::types::identifiers::CardId(2),
+            PlayerId(0),
+            "Grizzly Bears".to_string(),
+            Zone::Battlefield,
+        );
+        state
+            .objects
+            .get_mut(&permanent)
+            .unwrap()
+            .card_types
+            .core_types
+            .extend([CoreType::Creature]);
+
+        let recipient =
+            TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent));
+        let object = TargetFilter::Typed(TypedFilter::permanent().controller(ControllerRef::You));
+        let mut ability = ResolvedAbility::new(
+            Effect::GiveControl {
+                target: object.clone(),
+                recipient: recipient.clone(),
+            },
+            vec![TargetRef::Object(permanent)],
+            source,
+            PlayerId(0),
+        );
+        // The old writer could not pin or record the recipient metadata either.
+        ability.target_pins.clear();
+        ability.chosen_target_slots = ChosenTargetSlots::Recorded(vec![0]);
+
+        // Reach guards: the recipient arm applies to this node, and the effect
+        // surfaces the object filter the legacy occurrence must be judged by.
+        assert_eq!(
+            give_control_recipient_slot_filter(
+                &ability.effect,
+                ability.target_choice_timing,
+                ability.multi_target.as_ref(),
+                ability.target_selection_mode,
+            ),
+            Some(&recipient),
+            "reach guard: the node is the declared recipient shape"
+        );
+        assert_eq!(
+            extract_target_filter_from_effect(&ability.effect),
+            Some(&object),
+            "reach guard: the generic path supplies the object slot"
+        );
+
+        let validated = validate_targets_in_chain(&state, &ability);
+        assert_eq!(
+            validated.targets,
+            vec![TargetRef::Object(permanent)],
+            "the legacy object occurrence is Legal and survives validation"
+        );
+        assert!(
+            validated.illegal_local_target_slots.is_empty(),
+            "no declared-player stamp may mark the object position illegal: {:?}",
+            validated.illegal_local_target_slots
+        );
+        assert!(
+            validated.declared_player_target_slots.is_empty(),
+            "the legacy shape announced no player occurrence"
+        );
+        assert!(
+            !crate::game::targeting::check_fizzle(
+                &flatten_specified_targets_in_chain(&ability),
+                &flatten_specified_targets_in_chain(&validated),
+            ),
+            "CR 608.2b: one legal object target keeps the spell resolving"
         );
     }
 

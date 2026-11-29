@@ -1831,7 +1831,7 @@ fn iroh_protected_recipient_handoff_noop_does_not_create_the_ally() {
         .id();
     fund_p0(&mut scenario);
     // Teferi's Protection {2}{W}. A seeded mana pool would be emptied at the
-    // end of P0's precombat main (CR 500.4) before `advance_turns_to` reaches
+    // end of P0's precombat main (CR 500.5) before `advance_turns_to` reaches
     // begin combat, so P1 holds real untapped Plains that pay through the
     // production auto-tap path instead of floating mana.
     for _ in 0..3 {
@@ -2491,58 +2491,6 @@ fn harmless_offering_at_target_prompt() -> (GameRunner, ObjectId, WaitingFor) {
     (runner, bears, prompt)
 }
 
-/// Cast Harmless Offering through its production target prompt, announce P2
-/// and the permanent, and stop once the spell is on the stack. The stored
-/// targets are the current two-slot shape `[Player(recipient), Object]`.
-fn harmless_offering_on_stack() -> (GameRunner, ObjectId, ObjectId) {
-    let (mut runner, bears, prompt) = harmless_offering_at_target_prompt();
-    let WaitingFor::TargetSelection { pending_cast, .. } = prompt else {
-        panic!("Harmless Offering must stop at its target prompt");
-    };
-    let offering = pending_cast.object_id;
-    runner
-        .act(GameAction::SelectTargets {
-            targets: vec![TargetRef::Player(P2), TargetRef::Object(bears)],
-        })
-        .expect("announce the printed recipient and the object");
-    // An automatic payment may still have to finalize; passing its window does
-    // not resolve the spell, which is already on the stack by then.
-    for _ in 0..8 {
-        if runner
-            .state()
-            .stack
-            .iter()
-            .any(|entry| entry.id == offering)
-            && matches!(runner.state().waiting_for, WaitingFor::Priority { .. })
-        {
-            break;
-        }
-        match runner.state().waiting_for.clone() {
-            WaitingFor::ManaPayment { .. } => {
-                runner
-                    .act(GameAction::PassPriority)
-                    .expect("finalize the cast payment");
-            }
-            other => panic!("unexpected wait after announcing targets: {other:?}"),
-        }
-    }
-    let entry = runner
-        .state()
-        .stack
-        .iter()
-        .find(|entry| entry.id == offering)
-        .expect("the spell is on the stack");
-    let ability = entry
-        .ability()
-        .expect("the spell carries its resolved ability");
-    assert_eq!(
-        ability.targets,
-        vec![TargetRef::Player(P2), TargetRef::Object(bears)],
-        "reach guard: the current format stores the recipient first"
-    );
-    (runner, offering, bears)
-}
-
 /// CR 601.2c / CR 602.2b: a save written before the declared GiveControl
 /// recipient slot existed parks only the object slot. Restore must rebuild the
 /// printed two-slot announcement and accept the written-order answer.
@@ -2889,49 +2837,56 @@ fn restored_base_shaped_iroh_trigger_prompt_is_rebuilt() {
     assert_second_opponent_controls(&mut runner, &events, given, "Iroh, Tea Master");
 }
 
-/// CR 601.2c / CR 608.2b: a pre-change save can hold the spell ALREADY on the
-/// stack with only the object target. The new validator judges position 0
-/// against the recipient filter, so restoring it would silently fizzle a legal
-/// old game. The exact pre-recipient shape is refused instead of guessing a
-/// recipient.
+/// CR 601.2c / CR 608.2b: a pre-change save holds the spell ALREADY on the
+/// stack with only the object target. The validator must judge that occurrence
+/// against the object filter (Legal) and the resolver's no-announced-player
+/// fallback must hand the permanent to the sole legal opponent, exactly as the
+/// base build did — not fizzle the spell and not refuse the save.
 #[test]
-fn restored_legacy_stack_give_control_without_the_recipient_is_refused() {
-    let (runner, offering, bears) = harmless_offering_on_stack();
-    let mut stale = runner.state().clone();
-    let entry = stale
-        .stack
-        .iter_mut()
-        .find(|entry| entry.id == offering)
-        .expect("the spell is on the stack");
-    let ability = entry
-        .ability_mut()
-        .expect("the spell carries its resolved ability");
-    ability.targets = vec![TargetRef::Object(bears)];
-    // The base writer never recorded the recipient, so it could not have
-    // pinned a player occurrence or chosen a second slot either.
-    ability.target_pins.clear();
-    ability.chosen_target_slots = ChosenTargetSlots::Recorded(vec![0]);
+fn restored_legacy_single_object_stack_give_control_resolves_to_the_sole_opponent() {
+    let mut scenario = GameScenario::new_n_player(2, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let offering = scenario
+        .add_spell_to_hand_from_oracle(P0, "Harmless Offering", false, HARMLESS_OFFERING)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Red],
+        })
+        .id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
 
-    let error = restore_state(stale)
-        .expect_err("a pre-recipient stack entry must not resolve on a guessed recipient");
-    assert!(
-        matches!(
-            error,
-            PersistedRestoreError::StackGiveControlRecipientNotRestorable { object_id }
-                if object_id == offering
-        ),
-        "expected StackGiveControlRecipientNotRestorable, got {error:?}"
+    // The only legal opponent is P1, so the production cast can commit with
+    // both declared intents supplied.
+    drop(
+        runner
+            .cast(offering)
+            .target_player(P1)
+            .target_object(bears)
+            .commit(),
     );
-}
+    let mut stale = runner.state().clone();
+    {
+        let entry = stale
+            .stack
+            .iter_mut()
+            .find(|entry| entry.id == offering)
+            .expect("the spell is on the stack");
+        let ability = entry
+            .ability_mut()
+            .expect("the spell carries its resolved ability");
+        // The base writer stored only the announced object and could not pin
+        // the player or record a two-slot selection.
+        ability.targets = vec![TargetRef::Object(bears)];
+        ability.target_pins.clear();
+        ability.chosen_target_slots = ChosenTargetSlots::Recorded(vec![0]);
+        ability.declared_player_target_slots.clear();
+        ability.illegal_local_target_slots.clear();
+    }
 
-/// CR 601.2c / CR 608.2b: a current-format stack entry already stores the
-/// announced player, so the new refusal must not touch it; it restores and
-/// still hands the permanent to that stored recipient.
-#[test]
-fn restored_current_format_stack_give_control_still_resolves() {
-    let (runner, offering, bears) = harmless_offering_on_stack();
-    let restored = restore_state(runner.state().clone())
-        .expect("a stack entry that already stores the recipient restores untouched");
+    let restored =
+        restore_state(stale).expect("a pre-recipient stack entry restores on the base shape");
     let mut runner = GameRunner::from_state(restored);
     assert!(
         runner
@@ -2939,14 +2894,76 @@ fn restored_current_format_stack_give_control_still_resolves() {
             .stack
             .iter()
             .any(|entry| entry.id == offering),
-        "the current-format spell survives restore on the stack"
+        "the legacy stack entry survives restore"
     );
 
     let events = settle(&mut runner);
     assert_eq!(handoffs(&events), 1, "events = {events:?}");
     assert_eq!(
         controller_of(&mut runner, bears),
-        P2,
-        "the stored recipient receives the permanent"
+        P1,
+        "the sole legal opponent receives the permanent through the fallback"
+    );
+}
+
+/// CR 603.3d + CR 608.2b: a current-format save at Jinxed Choker's trigger
+/// prompt already stores the announced recipient and the trigger itself is not
+/// on the stack yet, so its stack shape is empty. Restore must leave the
+/// prompt alone, accept the second opponent, and resolve both the handoff and
+/// the charge counter.
+#[test]
+fn restored_current_format_jinxed_choker_prompt_accepts_the_second_opponent() {
+    let mut scenario = three_player_scenario();
+    let choker = scenario
+        .add_artifact_from_oracle(P0, "Jinxed Choker", JINXED_CHOKER)
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    advance_turns_to(&mut runner, P0, Phase::End);
+    let mut prompted = false;
+    for _ in 0..128 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { target_slots, .. } => {
+                assert_eq!(
+                    target_slots.len(),
+                    1,
+                    "the current format announces the recipient slot only: {target_slots:?}"
+                );
+                prompted = true;
+                break;
+            }
+            WaitingFor::Priority { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("pass priority to the Choker end-step trigger");
+            }
+            WaitingFor::OrderTriggers { .. } => {
+                drain_order_triggers_with_identity(runner.state_mut());
+            }
+            WaitingFor::ManaPayment { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("finalize a pending mana payment");
+            }
+            other => panic!("unexpected wait before the Choker prompt: {other:?}"),
+        }
+    }
+    assert!(
+        prompted,
+        "Jinxed Choker must park at its target prompt, got {:?}",
+        runner.state().waiting_for
+    );
+
+    let restored = restore_state(runner.state().clone())
+        .expect("a current-format Choker prompt restores untouched");
+    let mut runner = GameRunner::from_state(restored);
+    let events = drive_prompts(&mut runner, &[TargetRef::Player(P2)], &[], false, 1);
+    assert_second_opponent_controls(&mut runner, &events, choker, "Jinxed Choker restore");
+    assert_eq!(
+        counters(&runner, choker, CounterType::Generic("charge".to_string())),
+        1,
+        "the restored trigger still puts its charge counter on the Choker"
     );
 }

@@ -2706,12 +2706,6 @@ pub(crate) fn finalize_persisted_restore(
 ) -> Result<(), PersistedRestoreError> {
     finalize_rules_state(state);
     restore_pending_target_selection(state)?;
-    // CR 601.2c + CR 608.2b: a save written before the declared GiveControl
-    // recipient slot existed may already hold the spell or ability on the
-    // stack with only its object target. The validator would judge that object
-    // against the player filter and fizzle the spell, so the entry is refused
-    // rather than resolved on a guessed recipient.
-    refuse_legacy_stack_give_control_recipient(state)?;
     super::casting_costs::restore_conspire_payment_origin(state);
     super::casting_costs::validate_restored_replicate_payment(state)
         .map_err(PersistedRestoreError::InvalidPaymentTransaction)?;
@@ -2795,16 +2789,10 @@ fn restore_pending_target_selection(state: &mut GameState) -> Result<(), Persist
             &pending_cast.target_constraints,
         )
         .map_err(|error| PersistedRestoreError::PrioritySettlementFailed(error.to_string()))?;
-        // CR 601.2c + CR 115.1: keep the saved announcer. It was bound from the
-        // real prompt, which may route the announcement to a player other than
-        // the ability's controller ("of an opponent's choice"). The rebuilt
-        // first slot is the only thing that can prove the saved value cannot be
-        // right, and only when it names a different chooser explicitly.
-        let player = restored
-            .first()
-            .and_then(|slot| slot.chooser)
-            .filter(|chooser| *chooser != player)
-            .unwrap_or(player);
+        // CR 601.2c + CR 115.1: keep the saved announcer unchanged. It was
+        // bound from the real prompt, which may route the announcement to a
+        // player other than the ability's controller ("of an opponent's
+        // choice").
         state.waiting_for = WaitingFor::TargetSelection {
             player,
             pending_cast,
@@ -2941,76 +2929,6 @@ fn restored_announcement_target_slots(
             && announcement_slots_removing_match(persisted, &slots, index)
     });
     Ok(missing_player_slot.then_some(slots))
-}
-
-/// CR 601.2c + CR 608.2b: a save written before the declared `Effect::GiveControl`
-/// recipient slot existed may already hold the spell or ability on the stack,
-/// with only the object target stored. The new CR 608.2b validator judges
-/// position 0 against the recipient (player) filter, so such an entry would
-/// resolve as countered on resolution instead of handing the permanent over.
-/// The recipient is never guessed: the restore is refused.
-///
-/// Only the exact pre-change shape is refused. The recomputed announcement list
-/// is one slot longer than the stored targets, the missing slot is the
-/// `GiveControl` recipient (an all-player slot), and every stored target is a
-/// legal choice of the slot it aligns with after removing that one. A
-/// current-format entry (recipient already stored) and every other entry are
-/// untouched.
-fn refuse_legacy_stack_give_control_recipient(
-    state: &GameState,
-) -> Result<(), PersistedRestoreError> {
-    for entry in &state.stack {
-        let Some(ability) = entry.ability() else {
-            continue;
-        };
-        if !chain_declares_give_control_recipient(ability) {
-            continue;
-        }
-        let mut slots = match build_target_slots_for_announcement(state, ability) {
-            Ok(TargetSlotBuildOutcome::Slots(slots)) => slots,
-            // CR 601.2b: X is announced before targets; a deferred-X shape is
-            // not this defect. An unknown build is left untouched as well.
-            Ok(TargetSlotBuildOutcome::RequiresChosenX) | Err(_) => continue,
-        };
-        // A stack entry does not carry the cast's distribution unit. The cap
-        // only acts on a divisible `DealDamage`/`PutCounter`, and `GiveControl`
-        // is neither, so it is a no-op for the shape this guards.
-        cap_distribution_target_slots(state, ability, None, &mut slots);
-        let stored = ability_utils::flatten_targets_in_chain(ability);
-        if stack_targets_are_pre_recipient_shape(&stored, &slots) {
-            return Err(
-                PersistedRestoreError::StackGiveControlRecipientNotRestorable {
-                    object_id: entry.id,
-                },
-            );
-        }
-    }
-    Ok(())
-}
-
-/// CR 601.2c + CR 608.2b: whether `stored` is the pre-recipient stack shape —
-/// the rebuilt announcement has exactly one extra `GiveControl` recipient slot,
-/// and every stored target fits the slot it occupies once that slot is removed.
-fn stack_targets_are_pre_recipient_shape(
-    stored: &[TargetRef],
-    rebuilt: &[TargetSelectionSlot],
-) -> bool {
-    if rebuilt.len() != stored.len() + 1 {
-        return false;
-    }
-    (0..rebuilt.len()).any(|missing| {
-        let missing_slot = &rebuilt[missing];
-        missing_slot.effect_kind == EffectKind::GiveControl
-            && !missing_slot.legal_targets.is_empty()
-            && missing_slot
-                .legal_targets
-                .iter()
-                .all(|target| matches!(target, TargetRef::Player(_)))
-            && stored.iter().enumerate().all(|(index, target)| {
-                let aligned = &rebuilt[if index < missing { index } else { index + 1 }];
-                aligned.legal_targets.contains(target)
-            })
-    })
 }
 
 fn selection_is_pristine(selection: &TargetSelectionProgress) -> bool {
