@@ -3,5 +3,5 @@
     "full",
     "wire"
   ],
-  "reason": "Add PerpetualModification::SetBasePower (single-axis perpetual base power) to the serialized game-state type"
+  "reason": "Merge PerpetualModification::SetBasePowerToughness into SetBaseStats (optional power and toughness axes); the old fixed-pair tag still decodes through a serde alias"
 }
