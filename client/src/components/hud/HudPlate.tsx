@@ -8,7 +8,7 @@ import { useUiStore } from "../../stores/uiStore.ts";
 import { AvatarHoverPreview } from "./AvatarHoverPreview.tsx";
 import { UnderAttackOverlay } from "./UnderAttackOverlay.tsx";
 
-type HudTone = "neutral" | "emerald" | "rose" | "amber" | "lime";
+export type HudTone = "neutral" | "emerald" | "rose" | "amber" | "lime";
 
 interface HudPlateProps {
   label: string;
@@ -40,7 +40,7 @@ interface HudPlateProps {
   lifeBar?: ReactNode;
 }
 
-const TONE_CLASSES: Record<HudTone, string> = {
+export const HUD_TONE_CLASSES: Record<HudTone, string> = {
   neutral: "border-white/12 bg-slate-950/90 text-slate-100 shadow-[0_1px_0_rgba(255,255,255,0.05)]",
   emerald: "border-emerald-400/28 bg-emerald-950/72 text-emerald-50 shadow-[0_1px_0_rgba(255,255,255,0.05)]",
   // Turn mark (mock-up `tm-outline`, two-player layout): rose border only, on
@@ -52,7 +52,7 @@ const TONE_CLASSES: Record<HudTone, string> = {
   lime: "border-lime-300/70 border-dashed bg-lime-950/60 text-lime-50 shadow-[0_1px_0_rgba(255,255,255,0.05)]",
 };
 
-const ACTIVE_TURN_CLASSES: Record<HudTone, string> = {
+export const HUD_ACTIVE_TURN_CLASSES: Record<HudTone, string> = {
   neutral: "border-white/35 ring-1 ring-white/40 shadow-[0_0_0_1px_rgba(255,255,255,0.16),0_0_24px_rgba(226,232,240,0.22)]",
   emerald: "border-emerald-300/60 ring-1 ring-emerald-300/60 shadow-[0_0_0_1px_rgba(110,231,183,0.18),0_0_26px_rgba(16,185,129,0.34)]",
   // Active turn keeps only the rose border; the rose glow is the separate
@@ -83,7 +83,7 @@ export function HudPlate({
   const avatar = usePlayerAvatarImage(avatarIdentity ?? null);
   const hasAvatarIdentity = avatarIdentity != null;
   const Component = onClick ? "button" : "div";
-  const activeChrome = active ? ` ${ACTIVE_TURN_CLASSES[tone]}` : "";
+  const activeChrome = active ? ` ${HUD_ACTIVE_TURN_CLASSES[tone]}` : "";
   const isDebugHighlighted = useUiStore(
     (s) => playerId != null && s.debugHighlightedPlayerId === playerId,
   );
@@ -105,7 +105,8 @@ export function HudPlate({
       type={onClick ? "button" : undefined}
       onClick={onClick}
       data-hud-plate=""
-      className={`group relative inline-flex max-w-full items-center border transition-[border-color,background-color,box-shadow] duration-150 ${plateChrome} ${TONE_CLASSES[tone]}${activeChrome} ${
+      data-hud-target=""
+      className={`group relative inline-flex max-w-full items-center border transition-[border-color,background-color,box-shadow] duration-150 ${plateChrome} ${HUD_TONE_CLASSES[tone]}${activeChrome} ${
         attentionTone ? ` state-plate-pulse state-plate-pulse-${attentionTone}` : ""
       } ${
         onClick ? "cursor-pointer hover:border-white/30 hover:bg-slate-900/92" : ""
@@ -132,14 +133,14 @@ export function HudPlate({
           label={label}
           avatarUrl={avatar.src}
           seatColor={seatColor}
-          compact={compact}
+          size={compact ? "compact" : "default"}
           onAvatarError={avatar.advanceFailedSource}
         />
       ) : hasAvatarIdentity ? (
         <HudAvatarFallback
           label={label}
           seatColor={seatColor}
-          compact={compact}
+          size={compact ? "compact" : "default"}
           isLoading={avatar.isLoading}
         />
       ) : null}
@@ -176,17 +177,25 @@ export function HudPlate({
   return plate;
 }
 
-function HudAvatar({
+export type HudAvatarSize = "default" | "compact" | "bar";
+
+const HUD_AVATAR_SIZE: Record<HudAvatarSize, string> = {
+  default: "h-12 w-10 lg:h-14 lg:w-12",
+  compact: "h-8 w-7",
+  bar: "h-10 w-[34px]",
+};
+
+export function HudAvatar({
   label,
   avatarUrl,
   seatColor,
-  compact,
+  size,
   onAvatarError,
 }: {
   label: string;
   avatarUrl: string;
   seatColor?: string;
-  compact: boolean;
+  size: HudAvatarSize;
   onAvatarError(failedSrc: string): void;
 }) {
   return (
@@ -195,7 +204,7 @@ function HudAvatar({
       label={label}
       seatColor={seatColor}
       title={label}
-      className={`relative shrink-0 overflow-hidden rounded-lg border border-white/15 bg-slate-950 shadow-[0_10px_24px_rgba(0,0,0,0.35)] ${compact ? "h-8 w-7" : "h-12 w-10 lg:h-14 lg:w-12"}`}
+      className={`relative shrink-0 overflow-hidden rounded-lg border border-white/15 bg-slate-950 shadow-[0_10px_24px_rgba(0,0,0,0.35)] ${HUD_AVATAR_SIZE[size]}`}
       style={seatColor ? {
         borderColor: `${seatColor}cc`,
         boxShadow: `0 0 0 1px ${seatColor}55, 0 10px 24px rgba(0,0,0,0.35)`,
@@ -213,22 +222,22 @@ function HudAvatar({
   );
 }
 
-function HudAvatarFallback({
+export function HudAvatarFallback({
   label,
   seatColor,
-  compact,
+  size,
   isLoading,
 }: {
   label: string;
   seatColor?: string;
-  compact: boolean;
+  size: HudAvatarSize;
   isLoading: boolean;
 }) {
   return (
     <div
       aria-hidden={isLoading || undefined}
       title={isLoading ? undefined : label}
-      className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-lg border border-white/15 bg-slate-950 font-bold text-white/90 shadow-[0_10px_24px_rgba(0,0,0,0.35)] ${compact ? "h-8 w-7" : "h-12 w-10 lg:h-14 lg:w-12"}`}
+      className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-lg border border-white/15 bg-slate-950 font-bold text-white/90 shadow-[0_10px_24px_rgba(0,0,0,0.35)] ${HUD_AVATAR_SIZE[size]}`}
       style={seatColor ? {
         borderColor: `${seatColor}cc`,
         backgroundColor: `${seatColor}44`,

@@ -18,6 +18,7 @@ import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import type { GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
 import type { PlayerBattlefieldView } from "../../viewmodel/gameStateView.ts";
 import { BattlefieldRow } from "./BattlefieldRow.tsx";
+import type { BattlefieldOwnerSide } from "./BattlefieldRow.tsx";
 import { BattlefieldZoneOverflow } from "./BattlefieldZoneOverflow.tsx";
 import { CompactStrip } from "./CompactStrip.tsx";
 import { CommandDock } from "../zone/CommandDock.tsx";
@@ -229,6 +230,9 @@ export function PlayerArea({
   // boundary markers so the editor grabs a single, predictable divider — the
   // ratio it sets is global, so every area reflows in step.
   const isOwnArea = mode === "full";
+  // The local player's creatures cap at 104px, an opponent's at 76px. Every
+  // row the area renders belongs to this side.
+  const ownerSide: BattlefieldOwnerSide = isOwnArea ? "local" : "opponent";
   const partitioned = battlefieldView;
 
   const creatures = creatureOverride ?? partitioned?.creatures ?? [];
@@ -287,6 +291,7 @@ export function PlayerArea({
             className="justify-start px-0"
             showCollapseControl={isOwnArea}
             splitOverview={splitOverview}
+            ownerSide={ownerSide}
           />
         </>
       ),
@@ -311,6 +316,7 @@ export function PlayerArea({
           className="justify-end px-0"
           showCollapseControl={isOwnArea}
           splitOverview={splitOverview}
+          ownerSide={ownerSide}
         />
       ),
     },
@@ -475,6 +481,7 @@ export function PlayerArea({
                 side="left"
                 className="w-full"
                 splitOverview={splitOverview}
+                ownerSide={ownerSide}
               />
             </div>
           </>
@@ -485,6 +492,7 @@ export function PlayerArea({
                 groups={creatures}
                 zone="creatures"
                 side="left"
+                ownerSide={ownerSide}
               />
             </div>
             <div className={`relative ${isCompactHeight ? "min-h-0 max-h-[40%]" : "shrink-0"}`}>

@@ -12,7 +12,6 @@ import { OpponentHand } from "../hand/OpponentHand.tsx";
 import { ExilePile } from "../zone/ExilePile.tsx";
 import { GraveyardPile } from "../zone/GraveyardPile.tsx";
 import { LibraryPile } from "../zone/LibraryPile.tsx";
-import { OpponentPhaseStrip } from "../controls/PhaseStopBar.tsx";
 import { OpponentSeatHeader } from "./OpponentSeatHeader.tsx";
 import { PlayerArea } from "./PlayerArea.tsx";
 
@@ -75,7 +74,7 @@ export function OpponentSeatPane({
 
   return (
     <section
-      className={`@container group/opponent-seat relative flex min-h-0 min-w-0 flex-1 flex-col overflow-visible border-x border-t bg-slate-950/42 transition-[background-color,border-color,box-shadow] duration-200 hover:bg-slate-900/58 focus-within:bg-slate-900/58 ${
+      className={`group/opponent-seat relative flex min-h-0 min-w-0 flex-1 flex-col overflow-visible border-x border-t bg-slate-950/42 transition-[background-color,border-color,box-shadow] duration-200 hover:bg-slate-900/58 focus-within:bg-slate-900/58 ${
         isWaitingOnThisPlayer ? "ring-1 ring-amber-300/40" : ""
       }`}
       data-testid={`opponent-seat-pane-${playerId}`}
@@ -154,17 +153,9 @@ export function OpponentSeatPane({
             />
           </div>
         </div>
-        {/* Version 2 "Icons only": the player whose turn it is gets the phase
-            strip on their board. `@container` on the pane switches it to the
-            single icon + name below 250px. */}
-        {isActiveTurn && (
-          <div
-            data-testid={`opponent-step-strip-${playerId}`}
-            className="mt-1 flex min-w-0 justify-center"
-          >
-            <OpponentPhaseStrip />
-          </div>
-        )}
+        {/* No phase tiles on an opponent's board: their turn and step are on
+            the local slim bar, where every stop is also reachable. The rose
+            pane outline still marks the acting seat. */}
       </div>
       <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-visible pb-3 pt-0.5">
         <PlayerArea

@@ -1,7 +1,7 @@
 /**
- * Version 2, "Icons only" (phase-multiplayer-mockup.html, `look==='seat'`,
- * `marker==='plain'`): the player whose turn it is gets a small copy of the
- * phase row on their board. The phase reading improvements apply to it.
+ * The slim bar's phase tiles (replaces the deleted opponent-only strip): all
+ * ten step tiles, grouped 3/5/2 as the old stacked row was, sharing the same
+ * stop and progress authority.
  */
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -9,122 +9,57 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { buildGameState } from "../../../test/factories/gameStateFactory.ts";
-import { OpponentPhaseStrip } from "../PhaseStopBar.tsx";
+import { PhaseBarTiles, PhaseCurrentTile } from "../PhaseStopBar.tsx";
 
-describe("OpponentPhaseStrip", () => {
+describe("PhaseBarTiles", () => {
   beforeEach(() => {
     useGameStore.setState({
-      gameState: buildGameState({
-        phase: "DeclareAttackers",
-        steps_started_this_turn: {
-          Upkeep: 1,
-          Draw: 1,
-          PreCombatMain: 1,
-          BeginCombat: 1,
-          DeclareAttackers: 1,
-        },
-      }),
+      gameState: buildGameState({ phase: "DeclareAttackers" }),
+      waitingFor: null,
     });
-    usePreferencesStore.setState({
-      phaseStops: [],
-      animationSpeedMultiplier: 1,
-    });
+    usePreferencesStore.setState({ phaseStops: [], animationSpeedMultiplier: 1 });
   });
 
   afterEach(() => {
     cleanup();
   });
 
-  it("renders all ten tiles and keeps a compact copy that names the step", () => {
-    render(<OpponentPhaseStrip />);
+  it("renders all ten tiles in step order with the current one named", () => {
+    render(<PhaseBarTiles />);
 
-    const full = screen.getByTestId("opponent-phase-strip-full");
-    expect(within(full).getAllByRole("button")).toHaveLength(10);
-    expect(full.querySelector('[data-phase-strip-current="true"]')).not.toBeNull();
+    const tiles = screen.getByTestId("bar-phase-tiles");
+    expect(within(tiles).getAllByRole("button", { name: /^Phase stop:/ })).toHaveLength(10);
 
-    // Ten 20px tiles plus a named current tile cannot fit 250px, so the full
-    // strip marks the step with the tick; the narrow form names it.
-    const compact = screen.getByTestId("opponent-phase-strip-compact");
-    expect(within(compact).getAllByRole("button")).toHaveLength(1);
-    expect(compact).toHaveTextContent("Attackers");
-    expect(compact.querySelector("[data-phase-static-tick]")).not.toBeNull();
+    const current = within(tiles).getByRole("button", { name: /Declare attackers step/ });
+    expect(current).toHaveAttribute("data-phase-current", "true");
+    expect(current).toHaveTextContent("Attackers");
+    expect(current).toHaveClass("h-7");
+
+    const idle = within(tiles).getByRole("button", { name: /Beginning of combat step/ });
+    expect(idle).not.toHaveAttribute("data-phase-current");
+    expect(idle).toHaveClass("h-7", "w-7");
   });
 
-  it("shows all ten icons at 250px and the single icon below it", () => {
-    render(<OpponentPhaseStrip />);
+  it("keeps the three group breaks between the ten tiles", () => {
+    render(<PhaseBarTiles />);
 
-    const full = screen.getByTestId("opponent-phase-strip-full");
-    expect(full).toHaveClass("hidden", "@min-[250px]:flex");
-
-    const compact = screen.getByTestId("opponent-phase-strip-compact");
-    expect(compact).toHaveClass("@min-[250px]:hidden");
+    const tiles = screen.getByTestId("bar-phase-tiles");
+    const spacers = Array.from(tiles.children).filter(
+      (child) => child.tagName === "SPAN",
+    );
+    expect(spacers).toHaveLength(2);
+    for (const spacer of spacers) expect(spacer).toHaveClass("w-[5px]");
   });
 
-  it("applies the progress read to the strip", () => {
+  it("keeps the stop control on the single narrow tile", () => {
     usePreferencesStore.setState({
-      phaseStops: [{ phase: "EndCombat", scope: "OwnTurn" }],
+      phaseStops: [{ phase: "DeclareAttackers", scope: "OwnTurn" }],
     });
-    render(<OpponentPhaseStrip />);
 
-    const full = screen.getByTestId("opponent-phase-strip-full");
-    const upkeep = within(full).getByRole("button", {
-      name: /Phase stop: Upkeep step\./,
-    });
-    expect(upkeep).toHaveAttribute("data-phase-done", "true");
+    render(<PhaseCurrentTile phase="DeclareAttackers" />);
 
-    const blockers = within(full).getByRole("button", {
-      name: /Phase stop: Declare blockers step\./,
-    });
-    expect(blockers).toHaveAttribute("data-phase-dimmed", "true");
-
-    const endCombat = within(full).getByRole("button", {
-      name: /Phase stop: End of combat step\./,
-    });
-    expect(endCombat).not.toHaveAttribute("data-phase-dimmed");
-  });
-
-  it("reads the same reported-step authority as the local row, not the phase index", () => {
-    // The engine's tally has no blockers/combat-damage entry (CR 508.8 skipped
-    // them) while the postcombat main is current: the strip must not fill them.
-    useGameStore.setState({
-      gameState: buildGameState({
-        phase: "PostCombatMain",
-        steps_started_this_turn: {
-          Upkeep: 1,
-          Draw: 1,
-          PreCombatMain: 1,
-          BeginCombat: 1,
-          PostCombatMain: 1,
-        },
-      }),
-    });
-    render(<OpponentPhaseStrip />);
-
-    const full = screen.getByTestId("opponent-phase-strip-full");
-    const blockers = within(full).getByRole("button", {
-      name: /Phase stop: Declare blockers step\./,
-    });
-    expect(blockers).not.toHaveAttribute("data-phase-done");
-    expect(blockers).not.toHaveAttribute("data-phase-dimmed");
-
-    const postCombat = within(full).getByRole("button", {
-      name: /Phase stop: Second main phase\./,
-    });
-    expect(postCombat).toHaveAttribute("data-phase-strip-current", "true");
-  });
-
-  it("draws an amber tick on the current strip tile", () => {
-    render(<OpponentPhaseStrip />);
-
-    expect(screen.getByTestId("opponent-phase-strip-tick")).toBeInTheDocument();
-  });
-
-  it("renders the full strip alone when the board is known to be wide", () => {
-    render(<OpponentPhaseStrip layout="full" />);
-
-    const full = screen.getByTestId("opponent-phase-strip-full");
-    expect(full).toHaveClass("flex");
-    expect(full).not.toHaveClass("hidden");
-    expect(screen.queryByTestId("opponent-phase-strip-compact")).toBeNull();
+    const tile = screen.getByRole("button", { name: /Declare attackers step/ });
+    expect(tile).toHaveAttribute("data-phase-stop", "OwnTurn");
+    expect(tile.querySelector("[data-phase-stop-bar]")).not.toBeNull();
   });
 });

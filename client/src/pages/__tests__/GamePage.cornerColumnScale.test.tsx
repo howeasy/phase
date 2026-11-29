@@ -158,6 +158,45 @@ describe("GamePage corner column", () => {
     });
   });
 
+  it("docks the slim bar under the hand and keeps the player row height unchanged", () => {
+    renderGamePage();
+
+    const row = document.querySelector<HTMLElement>('[data-flex-zone="player-row"]');
+    expect(row?.style.getPropertyValue("height")).toBe("var(--game-player-row-height)");
+
+    // The hand band is lifted by the bar's clearance and clipped at its bottom.
+    const handRow = document.querySelector<HTMLElement>('[data-flex-zone="playerHandRow"]');
+    const band = handRow?.parentElement;
+    expect(band?.style.getPropertyValue("bottom")).toBe("var(--player-bar-clearance, 0px)");
+    expect(band?.style.getPropertyValue("height")).toBe("var(--game-player-row-height)");
+    expect(band?.style.getPropertyValue("clip-path")).toBe("inset(-2000px 0 0 0)");
+
+    // The HUD is one content-sized Flex Layout widget in the bar layer.
+    const hud = document.querySelector<HTMLElement>('[data-flex-zone="playerHud"]');
+    expect(hud).not.toBeNull();
+    expect(hud?.querySelector("[data-player-hud]")).not.toBeNull();
+    expect(hud?.parentElement?.style.getPropertyValue("bottom")).toBe(
+      "var(--player-bar-bottom, 0px)",
+    );
+    expect(hud?.parentElement?.style.getPropertyValue("padding-left")).toBe(
+      "var(--hand-piles-reserve, 0px)",
+    );
+    expect(hud?.parentElement?.style.getPropertyValue("padding-right")).toBe(
+      "var(--corner-hand-reserve, 0px)",
+    );
+  });
+
+  it("declares the 50px bar and its 6px gaps for the desktop only", () => {
+    const root = STYLESHEET.match(/:root\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
+    expect(root).toContain("--player-bar-height: 0px;");
+    const desktop = STYLESHEET.match(/@media \(min-width: 64rem\) \{([\s\S]*?)\n\}/)?.[1] ?? "";
+    expect(desktop).toContain("--player-bar-height: 50px;");
+    expect(desktop).toContain("--player-bar-bottom: 6px;");
+    expect(desktop).toContain(
+      "--player-bar-clearance: calc(var(--player-bar-height) + var(--player-bar-bottom) + 6px)",
+    );
+  });
+
   it("publishes the rail's stored box scale as the hand reserve's base width", () => {
     renderGamePage();
 

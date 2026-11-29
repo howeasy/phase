@@ -77,6 +77,9 @@ const ARROW_TIP_FRAC = 20 / 24;
 
 interface PlayerHandProps {
   interactionDisabled?: boolean;
+  /** The desktop slim bar is docked under this hand, so hover/selection lift
+   *  clear of the hand's clip line (see GamePage). Off everywhere else. */
+  slimBar?: boolean;
 }
 
 /** What a card's own next step is when it is released as a play. */
@@ -84,7 +87,7 @@ type PlayPlan =
   | { readonly kind: "dispatch"; readonly action: ObjectAction }
   | { readonly kind: "choose"; readonly objectId: ObjectId; readonly actions: ObjectAction[] };
 
-export function PlayerHand({ interactionDisabled = false }: PlayerHandProps) {
+export function PlayerHand({ interactionDisabled = false, slimBar = false }: PlayerHandProps) {
   const { t } = useTranslation("game");
   const playerId = usePerspectivePlayerId();
   const handContainerRef = useRef<HTMLDivElement | null>(null);
@@ -104,6 +107,13 @@ export function PlayerHand({ interactionDisabled = false }: PlayerHandProps) {
   const setMobileHandOpen = useUiStore((s) => s.setMobileHandOpen);
   const isMobile = useIsMobile();
   const isCompactHeight = useIsCompactHeight();
+  // The desktop slim bar clips the fan 6px above itself. A resting card stays
+  // partly below that line (today's visible part); any card the player is
+  // looking at or moving must rise clear of it, so hover/selection lift to the
+  // band's edge instead of the shallow 10px nudge. Only the page that mounts
+  // the bar passes this; below `lg` and on a compact-height desktop the old
+  // lift and clip are untouched.
+
   const [expanded, setExpanded] = useState(false);
   const [selectedCardId, setSelectedCardId] = useState<number | null>(null);
   const [draggingCardId, setDraggingCardId] = useState<number | null>(null);
@@ -700,6 +710,7 @@ export function PlayerHand({ interactionDisabled = false }: PlayerHandProps) {
                 arcOffset={fan.arc(j)}
                 restingY={verticalMetrics.restingY}
                 hoverY={verticalMetrics.hoverY}
+                slimBar={slimBar}
                 marginLeft={j === 0 ? 0 : fan.overlap}
                 zIndex={j}
                 theme={ZONE_THEME.exile}
@@ -741,6 +752,7 @@ export function PlayerHand({ interactionDisabled = false }: PlayerHandProps) {
               arcOffset={fan.arc(k)}
               restingY={verticalMetrics.restingY}
               hoverY={verticalMetrics.hoverY}
+              slimBar={slimBar}
               marginLeft={handCardMarginLeft(i, fan)}
               isPlayable={isPlayable}
               isSelected={selectedCardId === obj.id}
@@ -781,6 +793,7 @@ export function PlayerHand({ interactionDisabled = false }: PlayerHandProps) {
                 arcOffset={fan.arc(k)}
                 restingY={verticalMetrics.restingY}
                 hoverY={verticalMetrics.hoverY}
+                slimBar={slimBar}
                 marginLeft={j === 0 ? 0 : fan.overlap}
                 zIndex={handSize + j}
                 theme={ZONE_THEME.graveyard}
@@ -811,6 +824,7 @@ export function PlayerHand({ interactionDisabled = false }: PlayerHandProps) {
               arcOffset={fan.arc(exileCount + handSize + graveyardCards.length)}
               restingY={verticalMetrics.restingY}
               hoverY={verticalMetrics.hoverY}
+              slimBar={slimBar}
               marginLeft={0}
               zIndex={handSize + graveyardCards.length}
             />
@@ -904,6 +918,9 @@ interface HandCardProps {
   arcOffset: number;
   restingY: number;
   hoverY: number;
+  /** Desktop slim bar: lift a hovered/selected card clear of the hand's
+   *  clip line (see the band in GamePage) instead of the shallow nudge. */
+  slimBar: boolean;
   marginLeft: string | number;
   isPlayable: boolean;
   isSelected: boolean;
@@ -950,6 +967,7 @@ const HandCard = memo(function HandCard({
   arcOffset,
   restingY,
   hoverY,
+  slimBar,
   marginLeft,
   isPlayable,
   isSelected,
@@ -1059,6 +1077,10 @@ const HandCard = memo(function HandCard({
   // `rotation`, `arcOffset` and `marginLeft` come from the parent's whole-row
   // `fanGeometry` (sized by hand + wing count) so the hand stays continuous with
   // any castable wings. `index`/`handSize` remain purely for the reorder system.
+  //
+  // With the slim bar the hand is clipped just above it; `-arcOffset` cancels
+  // the fan's downward arc and 28/36 cover the tallest desktop card's overhang
+  // past the clip line plus the hover scale, so an active card paints whole.
 
   return (
     <motion.div
@@ -1071,11 +1093,11 @@ const HandCard = memo(function HandCard({
       initial={flightHidden || atRest ? false : { opacity: 0, y: restingY + 10 }}
       animate={{
         opacity: 1,
-        y: restingY + arcOffset,
+        y: isSelected && slimBar ? -arcOffset - 28 : restingY + arcOffset,
         rotate: rotation,
       }}
       exit={{ opacity: 0, scale: 0.8 }}
-      whileHover={{ y: hoverY + arcOffset, scale: 1.08, zIndex: 30 }}
+      whileHover={{ y: slimBar ? -arcOffset - 36 : hoverY + arcOffset, scale: 1.08, zIndex: 30 }}
       whileDrag={{ scale: 1.05, zIndex: 9999 }}
       transition={{
         delay: index * 0.03,
@@ -1168,6 +1190,9 @@ interface ZoneFanCardProps {
   arcOffset: number;
   restingY: number;
   hoverY: number;
+  /** Desktop slim bar: lift a hovered/selected card clear of the hand's
+   *  clip line (see the band in GamePage) instead of the shallow nudge. */
+  slimBar: boolean;
   marginLeft: string | number;
   zIndex: number;
   theme: ZoneTheme;
@@ -1206,6 +1231,7 @@ const ZoneFanCard = memo(function ZoneFanCard({
   arcOffset,
   restingY,
   hoverY,
+  slimBar,
   marginLeft,
   zIndex,
   theme,
@@ -1271,9 +1297,13 @@ const ZoneFanCard = memo(function ZoneFanCard({
       data-card-hover
       layout
       initial={flightHidden ? false : { opacity: 0, y: restingY + 10 }}
-      animate={{ opacity: 1, y: restingY + arcOffset, rotate: rotation }}
+      animate={{
+        opacity: 1,
+        y: isSelected && slimBar ? -arcOffset - 28 : restingY + arcOffset,
+        rotate: rotation,
+      }}
       exit={{ opacity: 0, scale: 0.8 }}
-      whileHover={{ y: hoverY + arcOffset, scale: 1.08, zIndex: 30 }}
+      whileHover={{ y: slimBar ? -arcOffset - 36 : hoverY + arcOffset, scale: 1.08, zIndex: 30 }}
       whileDrag={{ scale: 1.05, zIndex: 9999 }}
       transition={{ duration: 0.25, layout: { duration: 0.15, delay: 0 } }}
       {...gesture.surface}

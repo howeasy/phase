@@ -65,31 +65,52 @@ describe("PlayerHud", () => {
     expect(ref.current?.querySelector("[data-player-hud-side-controls]")).not.toBeNull();
   });
 
-  it("puts every phase group in one row above the plate, centred on the hand", () => {
-    // Layout B: combat steps no longer sit in the action rail; all ten tiles
-    // share one row, shifted left by half the hand's corner-column reserve so
-    // the row is centred between the hand's edges rather than on the board.
+  it("puts all ten phase tiles in the docked bar, with the current one named", () => {
+    // The desktop slim bar replaces the stacked label/tiles/plate: one 50px
+    // row with the tiles between the life block and the plate's content. The
+    // amber tick follows the same `data-phase-current` marker as before.
     render(<PlayerHud />);
 
-    const row = screen.getByTestId("hud-phase-row");
-    expect(row).toHaveClass(
-      "hidden",
-      "lg:flex",
-      "absolute",
-      "bottom-full",
-      "left-1/2",
-      "-translate-x-1/2",
-    );
+    const bar = document.querySelector<HTMLElement>("[data-hud-plate]");
+    expect(bar).not.toBeNull();
+    expect(bar).toHaveClass("h-[50px]", "rounded-[10px]");
 
-    const groups = screen.getByTestId("hud-phase-groups");
-    expect(within(groups).getAllByRole("button", { name: /^Phase stop:/ })).toHaveLength(10);
-    // No phase tile is left behind in the plate row.
-    expect(within(row).getAllByRole("button", { name: /^Phase stop:/ })).toHaveLength(10);
+    const tiles = screen.getByTestId("bar-phase-tiles");
+    expect(within(tiles).getAllByRole("button", { name: /^Phase stop:/ })).toHaveLength(10);
 
-    const current = within(groups).getByRole("button", { name: /First main phase/ });
+    const current = within(tiles).getByRole("button", { name: /First main phase/ });
     expect(current).toHaveAttribute("data-phase-current", "true");
     expect(current).toHaveTextContent("Main 1");
-    expect(current).toHaveClass("lg:w-auto");
+    expect(current).toHaveClass("h-7");
+
+    // The turn-owner line is the bar's own block, and no step name lives on it.
+    expect(bar).toHaveTextContent("Your turn");
+    expect(bar).not.toHaveTextContent("Main 1 ·");
+    // The old floating row and its three groups are gone on the normal desktop.
+    expect(screen.queryByTestId("hud-phase-row")).toBeNull();
+  });
+
+  it("keeps every stop reachable from the narrow bar through the popover", () => {
+    render(<PlayerHud />);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Open phase stop settings/ }),
+    );
+
+    const stops = screen.getByTestId("bar-phase-stops");
+    expect(within(stops).getAllByRole("button", { name: /^Phase stop:/ })).toHaveLength(10);
+  });
+
+  it("names steps without a tile (Untap) in the bar", () => {
+    act(() => {
+      useGameStore.setState({ gameState: buildGameState({ phase: "Untap" }) });
+    });
+
+    render(<PlayerHud />);
+
+    const names = screen.getAllByTestId("bar-step-name");
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) expect(name).toHaveTextContent("Untap");
   });
 
   it("hides local zero poison counters", () => {
@@ -125,7 +146,7 @@ describe("PlayerHud", () => {
   // otherwise (HudPlate.tsx), so `[data-hud-plate]`'s tagName reads
   // `isValidTarget` directly.
   describe("player-target affordance", () => {
-    const plateTag = () => document.querySelector("[data-hud-plate]")?.tagName;
+    const plateTag = () => document.querySelector("[data-hud-target]")?.tagName;
 
     function mount(waitingFor: WaitingFor, gameState: GameState = buildGameState()) {
       const dispatch = vi.fn().mockResolvedValue([]);
@@ -169,7 +190,7 @@ describe("PlayerHud", () => {
       );
 
       expect(plateTag()).toBe("BUTTON");
-      fireEvent.click(document.querySelector("[data-hud-plate]")!);
+      fireEvent.click(document.querySelector("[data-hud-target]")!);
       expect(dispatch).toHaveBeenCalledWith({
         type: "ChooseTarget",
         data: { target: { Player: 0 } },
@@ -187,7 +208,7 @@ describe("PlayerHud", () => {
       );
 
       expect(plateTag()).toBe("BUTTON");
-      fireEvent.click(document.querySelector("[data-hud-plate]")!);
+      fireEvent.click(document.querySelector("[data-hud-target]")!);
       expect(dispatch).toHaveBeenCalledWith({
         type: "ChooseTarget",
         data: { target: { Player: 0 } },
@@ -205,7 +226,7 @@ describe("PlayerHud", () => {
       );
 
       expect(plateTag()).toBe("BUTTON");
-      fireEvent.click(document.querySelector("[data-hud-plate]")!);
+      fireEvent.click(document.querySelector("[data-hud-target]")!);
       expect(dispatch).toHaveBeenCalledWith({
         type: "ChooseTarget",
         data: { target: { Player: 0 } },
@@ -224,7 +245,7 @@ describe("PlayerHud", () => {
       );
 
       expect(plateTag()).toBe("BUTTON");
-      fireEvent.click(document.querySelector("[data-hud-plate]")!);
+      fireEvent.click(document.querySelector("[data-hud-target]")!);
       expect(dispatch).toHaveBeenCalledWith({
         type: "ChooseTarget",
         data: { target: { Player: 0 } },
@@ -241,7 +262,7 @@ describe("PlayerHud", () => {
       });
 
       expect(plateTag()).toBe("BUTTON");
-      fireEvent.click(document.querySelector("[data-hud-plate]")!);
+      fireEvent.click(document.querySelector("[data-hud-target]")!);
       expect(dispatch).toHaveBeenCalledWith({
         type: "ChooseTarget",
         data: { target: { Player: 0 } },
@@ -255,7 +276,7 @@ describe("PlayerHud", () => {
       });
 
       expect(plateTag()).toBe("DIV");
-      fireEvent.click(document.querySelector("[data-hud-plate]")!);
+      fireEvent.click(document.querySelector("[data-hud-target]")!);
       expect(dispatch).not.toHaveBeenCalled();
     });
 
@@ -265,7 +286,7 @@ describe("PlayerHud", () => {
       const { dispatch } = mount(targetSelection([1]));
 
       expect(plateTag()).toBe("DIV");
-      fireEvent.click(document.querySelector("[data-hud-plate]")!);
+      fireEvent.click(document.querySelector("[data-hud-target]")!);
       expect(dispatch).not.toHaveBeenCalled();
     });
 
@@ -289,7 +310,7 @@ describe("PlayerHud", () => {
     it("gives a spectating client no affordance, and the seated client the same fixture as a reach guard", () => {
       const seated = mount(targetSelection([0]));
       expect(plateTag()).toBe("BUTTON");
-      fireEvent.click(document.querySelector("[data-hud-plate]")!);
+      fireEvent.click(document.querySelector("[data-hud-target]")!);
       expect(seated.dispatch).toHaveBeenCalledWith({
         type: "ChooseTarget",
         data: { target: { Player: 0 } },
@@ -309,7 +330,7 @@ describe("PlayerHud", () => {
       render(<PlayerHud />);
 
       expect(plateTag()).toBe("DIV");
-      fireEvent.click(document.querySelector("[data-hud-plate]")!);
+      fireEvent.click(document.querySelector("[data-hud-target]")!);
       expect(dispatch).not.toHaveBeenCalled();
     });
 
@@ -346,7 +367,7 @@ describe("PlayerHud", () => {
         expect(document.querySelector("[data-player-hud]")?.getAttribute("data-player-hud"))
           .toBe("1");
         expect(plateTag()).toBe("BUTTON");
-        fireEvent.click(document.querySelector("[data-hud-plate]")!);
+        fireEvent.click(document.querySelector("[data-hud-target]")!);
         expect(dispatch).toHaveBeenCalledWith({
           type: "ChooseTarget",
           data: { target: { Player: 1 } },
@@ -359,7 +380,7 @@ describe("PlayerHud", () => {
         expect(document.querySelector("[data-player-hud]")?.getAttribute("data-player-hud"))
           .toBe("1");
         expect(plateTag()).toBe("DIV");
-        fireEvent.click(document.querySelector("[data-hud-plate]")!);
+        fireEvent.click(document.querySelector("[data-hud-target]")!);
         expect(dispatch).not.toHaveBeenCalled();
       });
     });

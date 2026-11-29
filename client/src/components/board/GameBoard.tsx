@@ -26,7 +26,6 @@ import {
 import { BoardInteractionContext } from "./BoardInteractionContext.tsx";
 import { ArchenemyPanel } from "./ArchenemyPanel.tsx";
 import { CombatLine } from "./CombatLine.tsx";
-import { OpponentPhaseStrip } from "../controls/PhaseStopBar.tsx";
 import { OpponentSeatPane } from "./OpponentSeatPane.tsx";
 import { StateLight } from "../state/StateLight.tsx";
 import { PlayerArea } from "./PlayerArea.tsx";
@@ -269,13 +268,6 @@ export const GameBoard = memo(function GameBoard({
     : is1v1
       ? opponents[0] ?? null
       : focusedId;
-  // Version 2 "Icons only": the shown board carries the step strip when the
-  // player whose turn it is is that opponent. A teammate's shared turn is the
-  // team's, not an opponent's, so it keeps the ally chrome and no rose strip.
-  const shownOpponentIsActive = shownOpponentId != null
-    && gameState.active_player === shownOpponentId
-    && !(stateDisplay.turnIsTeammate
-      && stateDisplay.turnSeats.includes(shownOpponentId));
   const opponentLightTone = shownOpponentId == null
     ? null
     : seatAttentionTone(stateDisplay, shownOpponentId);
@@ -312,23 +304,10 @@ export const GameBoard = memo(function GameBoard({
                 battlefieldView={focusedBattlefieldView ?? undefined}
                 playerId={opponents[0]}
                 mode="focused"
-                // The strip sits beside the plate: the plate floats over the
-                // board, with the opponent's creatures right under it, so a strip
-                // above or below would cover or hide behind something. Beside it
-                // stays within the plate's own height and moves with the plate.
-                // Below `xl` the ten tiles may not fit beside the plate (the
-                // docked game log narrows the board), so it names the step only.
-                hud={
-                  <div className="relative">
-                    {oppHud}
-                    {shownOpponentIsActive && (
-                      <div className="absolute left-full top-1/2 ml-2 w-max -translate-y-1/2">
-                        <OpponentPhaseStrip layout="full" className="hidden xl:flex" />
-                        <OpponentPhaseStrip layout="compact" className="xl:hidden" />
-                      </div>
-                    )}
-                  </div>
-                }
+                // The opponent plate only. The opponent's phase reading lives
+                // on the local slim bar now; the shown board keeps the rose
+                // outline while they are the active player.
+                hud={oppHud}
               />
             </>
           ) : (
@@ -377,15 +356,9 @@ export const GameBoard = memo(function GameBoard({
             >
               {oppHud}
             </DraggableWidget>
-            {/* Version 2 "Icons only": the shown opponent's board carries the
-                phase strip in the tabbed layout; split panes render their own
-                copy inside `OpponentSeatPane`. It sits under the tab rail so
-                neither covers the other. */}
-            {shownOpponentIsActive && (
-              <div className="@container flex w-full shrink-0 justify-center py-0.5">
-                <OpponentPhaseStrip />
-              </div>
-            )}
+            {/* The shown opponent's board no longer carries phase tiles: the
+                opponent's step lives on the local slim bar (turn owner + the
+                named current tile), and every stop remains on that bar. */}
             {focusedId != null ? (
               <PlayerArea
                 battlefieldView={focusedBattlefieldView ?? undefined}

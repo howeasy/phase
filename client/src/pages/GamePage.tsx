@@ -45,6 +45,7 @@ import { useResolvedGridRows, useResolvedSplitGridRows } from "../hooks/useResol
 import { useDebugHandReveal } from "../hooks/useDebugHandReveal";
 import { isValidFinalView } from "../services/fullTerminalResult";
 import { useIsMobile } from "../hooks/useIsMobile.ts";
+import { useIsCompactHeight } from "../hooks/useIsCompactHeight.ts";
 import { formatLifeReadout, lifeReadout } from "../hooks/useDisplayedLife.ts";
 import { useLocalizedCardContent } from "../hooks/useLocalizedCardContent.ts";
 import { CardTextReference } from "../components/card/CardTextReference.tsx";
@@ -1031,6 +1032,10 @@ function GamePageContent({
   const lobbyProgress = useGameStore((s) => s.lobbyProgress);
   const dispatch = useGameDispatch();
   const isMobile = useIsMobile();
+  const isCompactHeight = useIsCompactHeight();
+  // The docked slim bar is the normal-height desktop HUD. Below `lg`, and on
+  // compact-height desktops, the old stacked HUD stays in the board.
+  const slimBar = !isMobile && !isCompactHeight;
   useGameViewportLock();
   const focusedGridTemplateRows = useResolvedGridRows();
   const splitGridTemplateRows = useResolvedSplitGridRows();
@@ -1790,7 +1795,7 @@ function GamePageContent({
           <GameBoard
             effectiveMultiplayerBoardLayout={effectiveMultiplayerBoardLayout}
             oppHud={oppHud}
-            playerHud={playerHud}
+            playerHud={slimBar ? undefined : playerHud}
             commandZoneInCorner={!isSpectatorMode && !isMobile}
             onKickPlayer={isP2PHost ? handleKickPlayer : undefined}
             onViewZone={handleViewZone}
@@ -1817,20 +1822,38 @@ function GamePageContent({
           {/* The fan reserves the desktop corner column on its right and the
               bottom-left pile cluster on its left, so it never runs under
               either. Both tokens are zero below `lg`, so mobile geometry is
-              unchanged. */}
+              unchanged.
+
+              With the slim bar the hand band is lifted by the bar's clearance
+              and clipped at exactly 6px above the bar. That keeps the visible
+              part of every resting card equal to today's — the same geometry,
+              moved up — while no card ever paints under the bar. The negative
+              top inset lets a hovered, selected or dragged card that lifts
+              clear of the line paint above the band instead of being cut. */}
           <div
-            className="flex items-end justify-center"
-            data-flex-zone="playerHandRow"
-            style={{
-              paddingLeft: "var(--hand-piles-reserve, 0px)",
-              paddingRight: "var(--corner-hand-reserve, 0px)",
-            }}
+            className={slimBar ? "absolute inset-x-0" : undefined}
+            style={slimBar
+              ? {
+                  bottom: "var(--player-bar-clearance, 0px)",
+                  height: "var(--game-player-row-height)",
+                  clipPath: "inset(-2000px 0 0 0)",
+                }
+              : undefined}
           >
-            {/* Castable graveyard/exile cards now render as colored wings inside
-                PlayerHand's own fan (see ZoneFanCard), so the row is just the hand.
-                The `playerHandRow` flex-zone hook drives the mobile hand-lift
-                transform in index.css. */}
-            <PlayerHand interactionDisabled={boardChoiceLayerActive} />
+            <div
+              className="flex items-end justify-center"
+              data-flex-zone="playerHandRow"
+              style={{
+                paddingLeft: "var(--hand-piles-reserve, 0px)",
+                paddingRight: "var(--corner-hand-reserve, 0px)",
+              }}
+            >
+              {/* Castable graveyard/exile cards now render as colored wings inside
+                  PlayerHand's own fan (see ZoneFanCard), so the row is just the hand.
+                  The `playerHandRow` flex-zone hook drives the mobile hand-lift
+                  transform in index.css. */}
+              <PlayerHand interactionDisabled={boardChoiceLayerActive} slimBar={slimBar} />
+            </div>
           </div>
           <DraggableWidget
             target={{ kind: "widget", key: "playerPiles" }}
@@ -1869,6 +1892,29 @@ function GamePageContent({
               />
             </div>
           </DraggableWidget>
+          {/* The slim bar, docked under the hand and centred on the same centre
+              as the hand: the layer pads by the same two reserves the hand row
+              uses, so the bar's centre and the fan's centre coincide at every
+              width (including the docked game log, whose width the board
+              column already excludes). It stays a Flex Layout widget. */}
+          {slimBar && (
+            <div
+              className="@container pointer-events-none absolute inset-x-0 z-40 flex justify-center"
+              style={{
+                bottom: "var(--player-bar-bottom, 0px)",
+                paddingLeft: "var(--hand-piles-reserve, 0px)",
+                paddingRight: "var(--corner-hand-reserve, 0px)",
+              }}
+            >
+              <DraggableWidget
+                target={{ kind: "widget", key: "playerHud" }}
+                flexZone="playerHud"
+                className="pointer-events-auto w-fit min-w-0 max-w-full"
+              >
+                {playerHud}
+              </DraggableWidget>
+            </div>
+          )}
         </div>
       </div>
 

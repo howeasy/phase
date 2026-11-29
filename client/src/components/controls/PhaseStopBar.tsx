@@ -1,6 +1,6 @@
 import type { ParseKeys, TFunction } from "i18next";
 import type { Phase, PhaseStop, PhaseStopScope } from "../../adapter/types";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useGameStore } from "../../stores/gameStore";
@@ -188,12 +188,11 @@ export function usePhaseStopCycle(phase: Phase): {
 }
 
 /**
- * One phase tile. Three densities share the same read:
- * - `row`: the desktop row above the plate; the current tile widens to name
- *   its step, and the single global `PhaseTick` draws the amber mark.
- * - `strip`: the opponent's small copy on their board; the strip draws its own
- *   travelling tick.
- * - `compact`: a narrow board's single tile, named by a sibling label.
+ * One phase tile. Two densities share the same read:
+ * - `row`: the landscape-phone combat group behind the action rail's "more"
+ *   control; the current tile widens to name its step.
+ * - `bar`: the desktop slim bar's ten tiles (28px); the current one widens to
+ *   name its step, and the single global `PhaseTick` draws the amber mark.
  *
  * Progress (mock-up `progress`): a tile is filled with a thin underline only
  * when the engine's own `steps_started_this_turn` tally reports that step
@@ -211,7 +210,7 @@ function PhaseDot({
   density = "row",
 }: {
   phase: Phase;
-  density?: "row" | "strip" | "compact";
+  density?: "row" | "bar";
 }) {
   const { t } = useTranslation("game");
   const tooltipId = useId();
@@ -237,16 +236,13 @@ function PhaseDot({
   const flash = usePhaseFlash(isActive);
   const tooltip = getPhaseTooltip(t, phase, stop?.scope, isActive);
 
-  // The full opponent strip keeps every tile at 20px: ten tiles plus a named
-  // current tile cannot fit the mock-up's 250px switch. Its compact form and
-  // the local row carry the step name instead, and the strip's amber tick and
-  // flash mark the current tile.
-  const sizing =
-    density === "strip" || density === "compact"
-      ? "h-5 w-5 rounded-[6px] p-0"
-      : `h-6 w-6 gap-1.5 rounded-[7px] lg:h-8 lg:p-1 ${
-          isActive ? "lg:w-auto lg:min-w-8 lg:px-2" : "lg:w-8"
-        }`;
+  // The slim bar uses 28px tiles (mock-up `.tile`); the row density stays the
+  // landscape phone's larger, tap-friendlier size.
+  const sizing = density === "bar"
+    ? `h-7 rounded-[7px] p-0 ${isActive ? "w-auto gap-1.5 px-2" : "w-7"}`
+    : `h-6 w-6 gap-1.5 rounded-[7px] lg:h-8 lg:p-1 ${
+        isActive ? "lg:w-auto lg:min-w-8 lg:px-2" : "lg:w-8"
+      }`;
   const fill = isActive
     ? "bg-cyan-950/82 text-white"
     : isDone
@@ -259,7 +255,9 @@ function PhaseDot({
     : isActive ? "border-cyan-300/45" : "border-transparent";
   const dimmed = isLater && !hasStop ? "opacity-55" : "";
   const iconClass =
-    density === "row" ? "h-3 w-3 shrink-0 lg:h-4 lg:w-4" : "h-3 w-3 shrink-0";
+    density === "bar"
+      ? "h-3.5 w-3.5 shrink-0"
+      : "h-3 w-3 shrink-0 lg:h-4 lg:w-4";
 
   return (
     <button
@@ -268,32 +266,24 @@ function PhaseDot({
       aria-label={tooltip}
       aria-describedby={tooltipId}
       aria-pressed={hasStop}
-      data-phase-current={density === "row" && isActive ? "true" : undefined}
-      data-phase-strip-current={
-        density !== "row" && isActive ? "true" : undefined
-      }
+      data-phase-current={isActive ? "true" : undefined}
       data-phase-done={isDone ? "true" : undefined}
       data-phase-dimmed={isLater && !hasStop ? "true" : undefined}
       data-phase-stop={stop?.scope}
       className={`group relative flex items-center justify-center border transition-colors duration-150 ${sizing} ${border} ${fill} ${dimmed} ${flash ? "phase-tile-flash" : ""}`}
     >
       <PhaseIconFor phase={phase} className={iconClass} />
-      {isActive && density === "row" && (
+      {isActive && (
         <span
           aria-hidden
-          className="hidden whitespace-nowrap text-[11px] font-bold lg:inline"
+          className={
+            density === "bar"
+              ? "whitespace-nowrap text-[11px] font-bold"
+              : "hidden whitespace-nowrap text-[11px] font-bold lg:inline"
+          }
         >
           {t(`phaseShortName.${phase}`)}
         </span>
-      )}
-      {density === "compact" && isActive && (
-        // The compact strip is the only tile on screen; the amber mark is the
-        // same one the full strip's travelling tick carries.
-        <span
-          aria-hidden
-          data-phase-static-tick
-          className="pointer-events-none absolute -bottom-1 left-1/2 h-0.5 w-3 -translate-x-1/2 rounded-sm bg-amber-500 shadow-[0_0_8px_#f59e0b]"
-        />
       )}
       {isDone && !isActive && (
         <span
@@ -316,8 +306,9 @@ function PhaseDot({
   );
 }
 
-/** Upkeep, Draw, Main1 — the left group of the phase row above the local plate.
- *  Hidden on mobile (<lg) where the dots are too small to tap and crowd the HUD. */
+/** Upkeep, Draw, Main1 — the left group of the compact-height desktop's
+ *  stacked row above the plate (below `lg`, and on a short desktop window, the
+ *  layout is unchanged). */
 export function PhaseIndicatorLeft() {
   return (
     <div className="hidden items-center gap-0.5 rounded-[10px] border border-white/10 bg-slate-950/88 px-1 py-1 lg:flex lg:px-1.5">
@@ -328,8 +319,7 @@ export function PhaseIndicatorLeft() {
   );
 }
 
-/** Main2, End — the right group of the phase row above the local plate.
- *  Hidden on mobile (<lg) where the dots are too small to tap and crowd the HUD. */
+/** Main2, End — the right group of the compact-height desktop's stacked row. */
 export function PhaseIndicatorRight() {
   return (
     <div className="hidden items-center gap-0.5 rounded-[10px] border border-white/10 bg-slate-950/88 px-1 py-1 lg:flex lg:px-1.5">
@@ -340,8 +330,44 @@ export function PhaseIndicatorRight() {
   );
 }
 
-/** BeginCombat through EndCombat — beside the other two groups above the local
- *  play plate on desktop; landscape phones keep a copy in the action rail. */
+/** The ten tiles, in step order, on the desktop slim bar. The three groups the
+ *  old stacked row split into stay visually grouped: 3px between tiles and a
+ *  5px spacer before Begin Combat and before the second main (mock-up
+ *  `tiles`). */
+const PHASE_GROUP_BREAK_BEFORE: Partial<Record<Phase, true>> = {
+  BeginCombat: true,
+  PostCombatMain: true,
+};
+
+export function PhaseBarTiles({ className = "" }: { className?: string } = {}) {
+  return (
+    <div
+      data-testid="bar-phase-tiles"
+      className={`flex items-center gap-[3px] ${className}`}
+    >
+      {PHASE_TILE_ORDER.map((phase) => (
+        <Fragment key={phase}>
+          {PHASE_GROUP_BREAK_BEFORE[phase] && (
+            <span aria-hidden className="w-[5px]" />
+          )}
+          <PhaseDot phase={phase} density="bar" />
+        </Fragment>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * The one phase tile the slim bar keeps when the hand area is too narrow for
+ * all ten. It still carries its own stop control; the bar's overflow popover
+ * exposes the other nine steps' stops.
+ */
+export function PhaseCurrentTile({ phase }: { phase: Phase }) {
+  return <PhaseDot phase={phase} density="bar" />;
+}
+
+/** BeginCombat through EndCombat — landscape phones keep this copy in the
+ *  action rail; the desktop bar renders every phase itself. */
 export function CombatPhaseIndicator() {
   const isCompactHeight = useIsCompactHeight();
   // Hide on landscape phones — non-essential and eats horizontal real estate
@@ -378,17 +404,25 @@ export function PhaseTick() {
       return;
     }
     const measure = () => {
-      const tile = document.querySelector<HTMLElement>('[data-phase-current="true"]');
-      if (!tile) {
+      // The slim bar renders the wide and narrow tile sets together and lets a
+      // container query pick one; only the displayed tile has a layout box, so
+      // skip hidden candidates instead of giving up on the first.
+      let rect: DOMRect | null = null;
+      for (const tile of document.querySelectorAll<HTMLElement>(
+        '[data-phase-current="true"]',
+      )) {
+        const candidate = tile.getBoundingClientRect();
+        if (candidate.width > 0 && candidate.height > 0) {
+          rect = candidate;
+          break;
+        }
+      }
+      if (!rect) {
         setPosition(null);
         return;
       }
-      const rect = tile.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) {
-        setPosition(null);
-        return;
-      }
-      const next = { left: rect.left + rect.width / 2, top: rect.top - 5 };
+      const box = rect;
+      const next = { left: box.left + box.width / 2, top: box.top - 5 };
       setPosition((previous) =>
         previous
         && Math.abs(previous.left - next.left) < 0.5
@@ -422,139 +456,5 @@ export function PhaseTick() {
         transition: speed > 0 ? undefined : "none",
       }}
     />
-  );
-}
-
-/**
- * A small copy of the phase row on an opponent's board (mock-up `stepStrip`,
- * version "Phase moves to the seat"): all ten tiles when the board is at least
- * 250px wide, otherwise the current icon and its name. The phase reading
- * improvements apply unchanged — the strip uses the same `PhaseDot`.
- *
- * The strip draws its own amber tick because the global `PhaseTick` follows the
- * local row's `data-phase-current`; giving an opponent pane that attribute
- * would steal the local tick. `layout="full"` is used where the board is always
- * wide enough (the shown board in the focused/tabbed and two-player layouts);
- * the split panes use the container-width switch on their own pane, and
- * `layout="compact"` is the step's icon and name alone.
- */
-export function OpponentPhaseStrip({
-  className = "",
-  layout = "auto",
-}: {
-  className?: string;
-  layout?: "auto" | "full" | "compact";
-} = {}) {
-  const phase = useGameStore((s) => s.gameState?.phase);
-
-  if (phase === undefined) return null;
-
-  return (
-    <div className={`flex justify-center ${className}`}>
-      {layout !== "compact" && (
-        <PhaseStripTiles
-          className={layout === "full" ? "flex" : "hidden @min-[250px]:flex"}
-        />
-      )}
-      {layout !== "full" && <PhaseStripCompact phase={phase} />}
-    </div>
-  );
-}
-
-/** The ten-tile strip with its own travelling amber tick. `className` is the
- *  caller's responsive display class (the container-width switch); the tick
- *  follows the tile marked `data-phase-strip-current`. */
-function PhaseStripTiles({ className }: { className: string }) {
-  const phase = useGameStore((s) => s.gameState?.phase);
-  const speed = usePreferencesStore((s) => s.animationSpeedMultiplier);
-  const stripRef = useRef<HTMLDivElement>(null);
-  const [tick, setTick] = useState<{ left: number; top: number } | null>(null);
-
-  useLayoutEffect(() => {
-    const strip = stripRef.current;
-    if (!strip || phase === undefined) {
-      setTick(null);
-      return;
-    }
-    const measure = () => {
-      const tile = strip.querySelector<HTMLElement>(
-        '[data-phase-strip-current="true"]',
-      );
-      if (!tile) {
-        setTick(null);
-        return;
-      }
-      const stripBox = strip.getBoundingClientRect();
-      const tileBox = tile.getBoundingClientRect();
-      const next = {
-        left: tileBox.left - stripBox.left + tileBox.width / 2,
-        // The mock-up's strip mark sits under the tile (the table's sits above).
-        top: tileBox.bottom - stripBox.top + 1,
-      };
-      setTick((previous) =>
-        previous
-        && Math.abs(previous.left - next.left) < 0.5
-        && Math.abs(previous.top - next.top) < 0.5
-          ? previous
-          : next,
-      );
-    };
-
-    measure();
-    const frame = requestAnimationFrame(measure);
-    // A board resizing (split panes reflowing, the focused board replacing the
-    // tabs) moves the tick without a window resize; the observer also fires
-    // when the full strip becomes displayed after the compact form.
-    const observer = typeof ResizeObserver === "undefined"
-      ? null
-      : new ResizeObserver(measure);
-    observer?.observe(strip);
-    window.addEventListener("resize", measure);
-    return () => {
-      cancelAnimationFrame(frame);
-      observer?.disconnect();
-      window.removeEventListener("resize", measure);
-    };
-  }, [phase]);
-
-  return (
-    <div
-      ref={stripRef}
-      data-testid="opponent-phase-strip-full"
-      className={`relative items-center gap-0.5 rounded-[8px] border border-white/10 bg-slate-950/90 px-1 py-1 ${className}`}
-    >
-      {PHASE_TILE_ORDER.map((tile) => (
-        <PhaseDot key={tile} phase={tile} density="strip" />
-      ))}
-      {tick && (
-        <span
-          aria-hidden
-          data-testid="opponent-phase-strip-tick"
-          className="phase-strip-tick"
-          style={{
-            left: `${tick.left}px`,
-            top: `${tick.top}px`,
-            transition: speed > 0 ? undefined : "none",
-          }}
-        />
-      )}
-    </div>
-  );
-}
-
-/** Below 250px: the current icon and its name, matching the mock-up's
- *  `.strip.compact`. The tile keeps its stop control. */
-function PhaseStripCompact({ phase }: { phase: Phase }) {
-  const { t } = useTranslation("game");
-  return (
-    <div
-      data-testid="opponent-phase-strip-compact"
-      className="flex items-center gap-1.5 rounded-[8px] border border-white/10 bg-slate-950/90 px-1.5 py-1 @min-[250px]:hidden"
-    >
-      <PhaseDot phase={phase} density="compact" />
-      <span className="whitespace-nowrap text-[10px] font-semibold text-slate-200">
-        {t(`phaseShortName.${phase}`)}
-      </span>
-    </div>
   );
 }

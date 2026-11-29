@@ -61,8 +61,8 @@ export function ActionRailStatusRow({ playerHud, hideTurnStatus = false }: Actio
       className={`hidden flex-row items-center gap-1.5 max-lg:landscape:flex lg:flex ${compact ? "flex-wrap-reverse justify-end [&>*]:shrink-0" : ""} ${toolbar ? "w-full flex-nowrap justify-end [&>*]:shrink-0" : ""}`}
       style={maxWidth === undefined ? undefined : { maxWidth }}
     >
-      {/* <lg only: desktop conveys phase via the PhaseDot strips in
-          PlayerHud, which are hidden on mobile. */}
+      {/* <lg only: desktop conveys phase via the slim bar's phase tiles,
+          which are hidden on mobile. */}
       <MobilePhaseChip className="lg:hidden" compact={compact} />
       {toolbar ? (
         <>

@@ -174,7 +174,7 @@ describe("GameBoard multiplayer layout", () => {
     expect(document.querySelector('[data-player-hud="3"]')).toBeTruthy();
   });
 
-  it("marks the acting split opponent with the rose border only and its step strip", () => {
+  it("marks the acting split opponent with the rose border only, without phase tiles", () => {
     const state = createFourPlayerState();
     state.active_player = 1;
     state.phase = "DeclareAttackers";
@@ -194,12 +194,13 @@ describe("GameBoard multiplayer layout", () => {
     expect(activePane.className).not.toContain("bg-rose-950/30");
     expect(activePane.style.boxShadow).not.toMatch(/244,\s*63,\s*94/);
 
-    expect(screen.getByTestId("opponent-step-strip-1")).toBeInTheDocument();
-    expect(screen.getByTestId("opponent-phase-strip-full")).toBeInTheDocument();
-    expect(screen.queryByTestId("opponent-step-strip-2")).toBeNull();
+    // No phase tiles on any opponent board, at every width.
+    expect(screen.queryByTestId("opponent-step-strip-1")).toBeNull();
+    expect(screen.queryByTestId("opponent-phase-strip-full")).toBeNull();
+    expect(screen.queryByTestId("opponent-phase-strip-compact")).toBeNull();
   });
 
-  it("puts the strip on the shown board in the tabbed layout", () => {
+  it("leaves the shown board in the tabbed layout without phase tiles", () => {
     const state = createFourPlayerState();
     state.active_player = 2;
     state.phase = "DeclareBlockers";
@@ -213,10 +214,10 @@ describe("GameBoard multiplayer layout", () => {
       />,
     );
 
-    expect(screen.getByTestId("opponent-phase-strip-full")).toBeInTheDocument();
+    expect(screen.queryByTestId("opponent-phase-strip-full")).toBeNull();
   });
 
-  it("puts the strip beside the sole opponent's plate in a two-player game", () => {
+  it("renders the sole opponent's plate in a two-player game without a phase strip", () => {
     const waitingFor = buildPriorityWaitingFor();
     useGameStore.setState({
       gameState: buildGameState({
@@ -236,12 +237,9 @@ describe("GameBoard multiplayer layout", () => {
       />,
     );
 
-    const strip = screen.getByTestId("opponent-phase-strip-full");
-    const beside = screen.getByTestId("opp-plate").nextElementSibling;
-    expect(beside).toContainElement(strip);
-    expect(beside).toContainElement(screen.getByTestId("opponent-phase-strip-compact"));
-    // Out of the plate's own height, never over the creatures under it.
-    expect(beside).toHaveClass("absolute", "left-full", "top-1/2");
+    expect(screen.getByTestId("opp-plate")).toBeInTheDocument();
+    expect(screen.queryByTestId("opponent-phase-strip-full")).toBeNull();
+    expect(screen.queryByTestId("opponent-phase-strip-compact")).toBeNull();
   });
 
   it("keeps the solid blocking ring when the blocked attacker has left combat (CR 509.1g)", async () => {

@@ -17,6 +17,27 @@ import {
   visibleStaggerCount,
 } from "./groupRenderMode.ts";
 
+/** Which side of the table a battlefield row belongs to. The local player's
+ *  creatures cap at 104px; an opponent's at 76px (mock-up `size: 'small'`).
+ *  Typed rather than a boolean so a future side (e.g. a teammate pane) has a
+ *  slot instead of a second flag. */
+export type BattlefieldOwnerSide = "local" | "opponent";
+
+/** The creature card-height bounds for one board. The readable minimum never
+ *  exceeds the owner's cap; compact height keeps the smaller of 90 and the
+ *  cap (mock-up `size: 'small'`). */
+export function creatureCardHeightBounds(
+  ownerSide: BattlefieldOwnerSide,
+  isCompactHeight: boolean,
+  splitOverview: boolean,
+): { min: number; max: number } {
+  const cap = ownerSide === "local" ? 104 : 76;
+  return {
+    min: Math.min(splitOverview ? 44 : isCompactHeight ? 56 : 80, cap),
+    max: isCompactHeight ? Math.min(90, cap) : cap,
+  };
+}
+
 interface BattlefieldRowProps {
   groups: GroupedPermanent[];
   rowType: BattlefieldRowType;
@@ -35,6 +56,9 @@ interface BattlefieldRowProps {
    *  third-width pane's short creature band, bleeding cards over the rows
    *  above; a lower floor lets the measure-based fit actually fit. */
   splitOverview?: boolean;
+  /** Whose board this is: the local player's creatures cap at 104px, an
+   *  opponent's at 76px. Non-creature rows ignore it. */
+  ownerSide?: BattlefieldOwnerSide;
 }
 
 const ROW_JUSTIFY: Record<string, string> = {
@@ -80,6 +104,7 @@ export function BattlefieldRow({
   dividerBeforeIndex,
   fixedSize = false,
   splitOverview = false,
+  ownerSide = "local",
 }: BattlefieldRowProps) {
   const { t } = useTranslation("game");
   const battlefieldCardDisplay = usePreferencesStore((s) => s.battlefieldCardDisplay);
@@ -142,9 +167,11 @@ export function BattlefieldRow({
    *  wrapped rows fit the band, and it's only the up-clamp to this floor that
    *  can break containment — 44px matches the pane's mini-card scale, so the
    *  clamp stops firing for any band tall enough to matter. */
-  const MIN_CARD_H = splitOverview ? 44 : isCompactHeight ? 56 : 80;
-  /** Maximum creature card height — prevents oversized cards with few creatures */
-  const MAX_CARD_H = isCompactHeight ? 90 : 150;
+  const { min: MIN_CARD_H, max: MAX_CARD_H } = creatureCardHeightBounds(
+    ownerSide,
+    isCompactHeight,
+    splitOverview,
+  );
   let creatureWrap = false;
   const renderedGroups = groups.map((group) => {
     const manualExpanded = expandedGroupIds.has(group.ids[0]);
@@ -235,13 +262,14 @@ export function BattlefieldRow({
         } as React.CSSProperties;
       }
     } else {
-      // Fallback before measurement
+      // Fallback before measurement. The owner cap still applies so the first
+      // paint cannot show a creature taller than the board's limit.
       const creatureScale = getCreatureScale(Math.ceil(totalVisibleSlotWidth), battlefieldCardDisplay);
       rowStyle = {
-        "--art-crop-w": `calc(var(--art-crop-base) * var(--card-size-scale) * var(--art-crop-viewport-scale) * ${creatureScale})`,
-        "--art-crop-h": `calc(var(--art-crop-base) * var(--card-size-scale) * var(--art-crop-viewport-scale) * ${creatureScale} * 0.75)`,
-        "--card-w": `calc(var(--card-base) * var(--card-size-scale) * var(--card-viewport-scale) * ${creatureScale})`,
-        "--card-h": `calc(var(--card-base) * var(--card-size-scale) * var(--card-viewport-scale) * ${creatureScale} * 1.4)`,
+        "--art-crop-w": `min(calc(var(--art-crop-base) * var(--card-size-scale) * var(--art-crop-viewport-scale) * ${creatureScale}), ${MAX_CARD_H * ART_CROP_AR}px)`,
+        "--art-crop-h": `min(calc(var(--art-crop-base) * var(--card-size-scale) * var(--art-crop-viewport-scale) * ${creatureScale} * 0.75), ${MAX_CARD_H}px)`,
+        "--card-w": `min(calc(var(--card-base) * var(--card-size-scale) * var(--card-viewport-scale) * ${creatureScale}), ${MAX_CARD_H * FULL_CARD_AR}px)`,
+        "--card-h": `min(calc(var(--card-base) * var(--card-size-scale) * var(--card-viewport-scale) * ${creatureScale} * 1.4), ${MAX_CARD_H}px)`,
       } as React.CSSProperties;
     }
   }
@@ -263,6 +291,7 @@ export function BattlefieldRow({
   return (
     <div
       ref={containerRef}
+      data-owner-side={ownerSide}
       className={`relative flex ${minH} ${rowType === "creatures" ? `${creatureClass} ${creatureWrap ? "gap-x-2 gap-y-3" : "gap-2"}` : nonCreatureClass} ${ROW_JUSTIFY[rowType]} ${className ?? ""}`}
       style={rowStyle}
     >
