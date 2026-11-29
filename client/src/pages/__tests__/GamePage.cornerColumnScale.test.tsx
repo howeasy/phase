@@ -2,14 +2,16 @@
  * The desktop corner column reserves its width for the hand. The rail is a Flex
  * Layout widget whose whole box can be scaled up to 2x (`setFlexScale` clamps
  * at 2), and it grows inward from its docked bottom-right corner — so at 2x it
- * covers the right of the fan unless the hand reserve follows the scale.
+ * covers the right of the fan unless the hand reserve follows the scale. The
+ * bottom-left pile cluster is the same class of box (`scaleKey="playerPiles"`)
+ * and reserves the hand's left.
  *
- * Two halves, both required: `GamePage` publishes the rail's stored scale as
- * the container's `--corner-column-width`, and `index.css`'s desktop
- * `[data-corner-column]` rule re-derives the reserve (and the fan budget, and
- * through PlayerArea the plate shift) from that width on the same element.
- * The `:root` copies alone would keep the fixed 300px, because a custom
- * property's `var()`s resolve where the property is declared.
+ * Two halves, both required: `GamePage` publishes the rail's and the pile
+ * cluster's stored scales, and `index.css`'s desktop `[data-corner-column]`
+ * rule re-derives the reserves (and the fan budget, and through PlayerArea the
+ * plate shift) from them on the same element. The `:root` copies alone would
+ * keep the fixed 300px, because a custom property's `var()`s resolve where the
+ * property is declared.
  */
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -105,6 +107,12 @@ function setRailScale(scale: number) {
   }));
 }
 
+function setPilesScale(scale: number) {
+  usePreferencesStore.setState((state) => ({
+    flexLayout: { ...state.flexLayout, scales: { ...state.flexLayout.scales, playerPiles: scale } },
+  }));
+}
+
 function renderGamePage() {
   return render(
     <MemoryRouter initialEntries={["/game/corner-column?mode=join"]}>
@@ -129,6 +137,7 @@ describe("GamePage corner column", () => {
       });
       useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false });
       setRailScale(1);
+      setPilesScale(1);
       useUiStore.setState({ fullControl: false });
     });
   });
@@ -145,6 +154,7 @@ describe("GamePage corner column", () => {
       });
       useMultiplayerStore.setState({ activePlayerId: null, isSpectator: false });
       setRailScale(1);
+      setPilesScale(1);
     });
   });
 
@@ -162,19 +172,58 @@ describe("GamePage corner column", () => {
     expect(container?.style.getPropertyValue("--corner-column-width")).toBe("calc(300px * 2)");
   });
 
-  it("re-derives the reserve, the plate shift and the fan budget from that width on the desktop", () => {
+  it("publishes the pile cluster's stored box scale and reserves it on the hand row", () => {
+    renderGamePage();
+
+    const container = document.querySelector<HTMLElement>("[data-corner-column]");
+    expect(container?.style.getPropertyValue("--player-piles-widget-scale")).toBe("1");
+    const row = document.querySelector<HTMLElement>('[data-flex-zone="playerHandRow"]');
+    expect(row?.style.getPropertyValue("padding-left")).toBe("var(--hand-piles-reserve, 0px)");
+
+    act(() => setPilesScale(2));
+    expect(container?.style.getPropertyValue("--player-piles-widget-scale")).toBe("2");
+  });
+
+  it("re-derives the reserves, the plate shift and the fan budget on the desktop", () => {
+    // Below `lg` and by default the left reserve is zero.
+    expect(STYLESHEET).toContain("--hand-piles-reserve: 0px;");
+
     const desktop = STYLESHEET.match(/@media \(min-width: 64rem\) \{([\s\S]*?)\n\}/);
     expect(desktop, "the desktop corner block exists").not.toBeNull();
 
     const rule = desktop?.[1].match(/\[data-corner-column\]\s*\{([^}]*)\}/);
     expect(rule, "the desktop block re-derives on the game container").not.toBeNull();
 
-    const body = rule?.[1] ?? "";
+    const body = (rule?.[1] ?? "").replace(/\s+/g, " ");
     expect(body).toContain("--corner-column-width: 300px");
     expect(body).toContain("--corner-hand-reserve: calc(var(--corner-column-width) + 1rem)");
-    expect(body).toContain(
-      "--hand-fan-width-budget: calc(100vw - var(--game-log-width, 0px) - var(--corner-hand-reserve) - 1rem)",
+    // Three piles, two 0.5rem gaps, 0.75rem padding both sides, at the widget scale.
+    expect(body).toMatch(
+      /--hand-piles-reserve: calc\( \(3 \* clamp\(45px, 4\.5vw, 70px\) \+ 2\.5rem\) \* var\(--player-piles-widget-scale, 1\) \)/,
     );
+    // The piles and the log come out of the budget, with an 18rem floor.
+    expect(body).toMatch(
+      /--hand-fan-width-budget: max\( 18rem, calc\( 100vw - var\(--game-log-width, 0px\) - var\(--corner-hand-reserve\) - var\(--hand-piles-reserve\) - 1rem \) \)/,
+    );
+  });
+
+  it("keeps the left reserve for a spectator and drops only the corner reserve", () => {
+    act(() => useMultiplayerStore.setState({ isSpectator: true }));
+    renderGamePage();
+    // The page restores the saved panel choice on mount, so close it after.
+    act(() => useUiStore.setState({ logPanelOpen: false }));
+
+    const container = document.querySelector<HTMLElement>("[data-corner-column]");
+    expect(container?.style.getPropertyValue("--corner-column-width")).toBe("0px");
+    expect(container?.style.getPropertyValue("--corner-hand-reserve")).toBe("0px");
+    // The pile scale is still published, so the desktop rule derives the left
+    // reserve and subtracts it (plus the log) from the budget.
+    expect(container?.style.getPropertyValue("--player-piles-widget-scale")).toBe("1");
+    expect(container?.style.getPropertyValue("--game-log-width")).toBe("0px");
+
+    act(() => useUiStore.setState({ logPanelOpen: true }));
+    expect(container?.style.getPropertyValue("--game-log-width")).toBe("20rem");
+    act(() => useUiStore.setState({ logPanelOpen: false }));
   });
 
   it("takes the docked game log's width out of the fan budget while it is open", () => {

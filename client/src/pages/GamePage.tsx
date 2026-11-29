@@ -1501,6 +1501,10 @@ function GamePageContent({
   // 300 × scale; the hand reserve (and the plate shift and fan budget derived
   // from it, see index.css) must follow it or a scaled-up rail covers the fan.
   const actionRailScale = usePreferencesStore((s) => s.flexLayout.scales?.actionRail ?? 1);
+  // The bottom-left pile cluster's Flex Layout box scale, which widens it
+  // inward from its docked corner. The hand's left reserve and the fan budget
+  // (index.css) derive from it, so a scaled-up cluster cannot cover the fan.
+  const playerPilesScale = usePreferencesStore((s) => s.flexLayout.scales?.playerPiles ?? 1);
 
   const isReconnecting = reconnectState.status !== "idle";
   const topOverlayOffsetPx = reconnectState.status === "idle" ? 0 : 56;
@@ -1524,17 +1528,30 @@ function GamePageContent({
     // moved rail is their own placement.
     //
     // A spectator has no corner column (no action buttons), so the hand does
-    // not reserve its width and stays centred exactly as before layout B.
+    // not reserve its width on the right. It still shows the pile cluster, so
+    // the scale it publishes keeps the left reserve and the budget's
+    // subtraction from the desktop rule in index.css.
     ...(isSpectatorMode
-      ? {
-          "--corner-column-width": "0px",
-          "--corner-hand-reserve": "0px",
-          "--hand-fan-width-budget": "92vw",
-        }
+      ? isMobile
+        ? {
+            "--corner-column-width": "0px",
+            "--corner-hand-reserve": "0px",
+            "--hand-piles-reserve": "0px",
+            "--hand-fan-width-budget": "92vw",
+          }
+        : {
+            "--corner-column-width": "0px",
+            "--corner-hand-reserve": "0px",
+            "--player-piles-widget-scale": `${playerPilesScale}`,
+            "--game-log-width": logPanelOpen ? "20rem" : "0px",
+          }
       : isMobile
-        ? {}
+        // Below `lg` the pile cluster keeps its previous geometry: only the
+        // desktop hand row and fan budget reserve it.
+        ? { "--hand-piles-reserve": "0px" }
         : {
             "--corner-column-width": `calc(300px * ${actionRailScale})`,
+            "--player-piles-widget-scale": `${playerPilesScale}`,
             // The desktop game log docks beside the board (`lg:w-80`), so the
             // fan's budget gives up its width too.
             "--game-log-width": logPanelOpen ? "20rem" : "0px",
@@ -1797,13 +1814,17 @@ function GamePageContent({
           style={{ height: "var(--game-player-row-height)" }}
           data-flex-zone="player-row"
         >
-          {/* The fan reserves the desktop corner column, so it ends at the
-              column's left edge instead of running under it. Zero below `lg`
-              (`--corner-column-width`), so mobile geometry is unchanged. */}
+          {/* The fan reserves the desktop corner column on its right and the
+              bottom-left pile cluster on its left, so it never runs under
+              either. Both tokens are zero below `lg`, so mobile geometry is
+              unchanged. */}
           <div
             className="flex items-end justify-center"
             data-flex-zone="playerHandRow"
-            style={{ paddingRight: "var(--corner-hand-reserve, 0px)" }}
+            style={{
+              paddingLeft: "var(--hand-piles-reserve, 0px)",
+              paddingRight: "var(--corner-hand-reserve, 0px)",
+            }}
           >
             {/* Castable graveyard/exile cards now render as colored wings inside
                 PlayerHand's own fan (see ZoneFanCard), so the row is just the hand.

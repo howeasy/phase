@@ -71,7 +71,7 @@ describe("PlayerArea", () => {
     expect(container.querySelector('[data-debug-label="Command"]')).not.toBeNull();
   });
 
-  it("centres the local plate on the hand by half the corner-column reserve", () => {
+  it("centres the local plate on the hand by half the piles-minus-corner reserve", () => {
     const { container } = render(
       <PlayerArea playerId={1} mode="full" hud={<div data-testid="hud-stub" />} />,
     );
@@ -79,7 +79,7 @@ describe("PlayerArea", () => {
     const anchor = container.querySelector("[data-player-hud-anchor]");
     expect(anchor).not.toBeNull();
     expect(anchor?.getAttribute("style")).toContain(
-      "calc(max(calc(var(--corner-hand-reserve, 0px) / -2), min(0px, calc(14rem - 50vw + var(--game-log-width, 0px) / 2))))",
+      "calc(max(calc((var(--hand-piles-reserve, 0px) - var(--corner-hand-reserve, 0px)) / 2), min(0px, calc(14rem - 50vw + var(--game-log-width, 0px) / 2))))",
     );
   });
 

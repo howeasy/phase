@@ -8,6 +8,7 @@ import { buildGameState, buildStackEntry } from "../../../../test/factories/game
 import {
   QUIET_REMOVAL_DRAIN_MS,
   QUIET_REMOVAL_LEAD_MS,
+  QUIET_REMOVAL_LIFT_MS,
   QUIET_REMOVAL_STAGGER_MS,
 } from "../../../../animation/quietRemoval.ts";
 import {
@@ -40,8 +41,9 @@ function context(
   post: GameState | null,
   pace = 1,
   stepEvents: readonly AnimationEvent[] = [],
+  effectPacing = 1,
 ): CardFlightSpecContext {
-  return { pre, post, pace, owningStepMs: 500, snapshotSeq: 1, stepEvents };
+  return { pre, post, pace, owningStepMs: 500, snapshotSeq: 1, stepEvents, effectPacing };
 }
 
 const spellCast: AnimationEvent = {
@@ -432,6 +434,26 @@ describe("a quiet removal", () => {
       moved,
       context(pre, stateWith(visible(card.inGraveyard().build())), 1, [moved]),
     )).toBeNull();
+  });
+
+  it("V18-30: the effect's pacing scales the flight's clock and yields no flight at 0", () => {
+    const pre = stateWith(visible(bears.onBattlefield().build()));
+    const post = stateWith(visible(bears.inGraveyard().build()));
+
+    const half = cardFlightSpecFor(moved, context(pre, post, 1, [moved], 0.5));
+    expect(half).toMatchObject({
+      pace: 0.5,
+      delayMs: QUIET_REMOVAL_LEAD_MS * 0.5,
+      drainMs: QUIET_REMOVAL_DRAIN_MS * 0.5,
+      drainDelayMs: 0,
+    });
+    expect(half?.lift?.riseMs).toBe(QUIET_REMOVAL_LIFT_MS * 0.5);
+
+    const double = cardFlightSpecFor(moved, context(pre, post, 1, [moved], 2));
+    expect(double).toMatchObject({ pace: 2, delayMs: QUIET_REMOVAL_LEAD_MS * 2 });
+    expect(double?.lift?.riseMs).toBe(QUIET_REMOVAL_LIFT_MS * 2);
+
+    expect(cardFlightSpecFor(moved, context(pre, post, 1, [moved], 0))).toBeNull();
   });
 });
 

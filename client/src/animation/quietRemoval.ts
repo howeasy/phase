@@ -31,6 +31,10 @@ export const QUIET_REMOVAL_LEAD_MS = 140;
 /** The whole New-style effect, before pace: the lead plus the Graveyard panel
  *  flight. `cardFlight.test` pins it to the flight profile. */
 export const QUIET_REMOVAL_FLIGHT_MS = 560;
+/** The Classic box's whole life at pace 1, before the pace multiplier. Both a
+ *  graveyard and an exile removal present this box in the Classic presentation,
+ *  and a New-style exile still uses it where the card VFX layer has no effect. */
+export const QUIET_REMOVAL_BOX_MS = 400;
 /** How far apart simultaneous quiet removals set off, before pace. The whole
  *  effect waits by its card's place — the mock-up's `STAGGER`, which no step
  *  budget squeezes. */

@@ -6,6 +6,11 @@ import { buildGameObject, buildObjectMap } from "../../test/factories/gameObject
 import type { AnimationStep } from "../types";
 import { normalizeEvents } from "../eventNormalizer";
 import {
+  QUIET_REMOVAL_BOX_MS,
+  QUIET_REMOVAL_FLIGHT_MS,
+  QUIET_REMOVAL_STAGGER_MS,
+} from "../quietRemoval";
+import {
   CARD_DRAW_FADE_MS,
   CARD_DRAW_FLIGHT_MS,
   CARD_DRAW_FLIGHT_STAGGER_MS,
@@ -1128,5 +1133,93 @@ describe("normalizeEvents", () => {
       });
       expect(staggered[0].duration).toBe(CARD_DRAW_FADE_MS + CARD_DRAW_FLIGHT_STAGGER_MS);
     });
+  });
+
+  describe("quiet removal step timing", () => {
+    const quietMove = (objectId: number): GameEvent => ({
+      type: "ZoneChanged",
+      data: { object_id: objectId, from: "Battlefield", to: "Graveyard" },
+    });
+    const exileMove = (objectId: number): GameEvent => ({
+      type: "ZoneChanged",
+      data: { object_id: objectId, from: "Battlefield", to: "Exile" },
+    });
+    const effectsPacing = (effects: number) => ({ effects, combat: 1, banners: 1 });
+
+    it.each([
+      { presentation: "flight" as const, length: QUIET_REMOVAL_BOX_MS },
+      { presentation: "new" as const, length: QUIET_REMOVAL_FLIGHT_MS },
+    ])("covers one removal at its $presentation length", ({ presentation, length }) => {
+      const steps = normalizeEvents([quietMove(1)], { cardDrawPresentation: presentation });
+
+      expect(steps).toHaveLength(1);
+      expect(steps[0].duration).toBe(length);
+    });
+
+    it.each([
+      { presentation: "flight" as const, length: QUIET_REMOVAL_BOX_MS },
+      { presentation: "new" as const, length: QUIET_REMOVAL_FLIGHT_MS },
+    ])("covers the last of a $presentation batch, stagger included", ({ presentation, length }) => {
+      const steps = normalizeEvents([quietMove(1), quietMove(2), quietMove(3)], {
+        cardDrawPresentation: presentation,
+      });
+
+      expect(steps).toHaveLength(1);
+      expect(steps[0].duration).toBe(length + 2 * QUIET_REMOVAL_STAGGER_MS);
+    });
+
+    it.each([
+      { presentation: "flight" as const, length: QUIET_REMOVAL_BOX_MS },
+      { presentation: "new" as const, length: QUIET_REMOVAL_FLIGHT_MS },
+    ])("paces a $presentation batch at 0.5 and 2", ({ presentation, length }) => {
+      const batch = [quietMove(1), quietMove(2), quietMove(3)];
+
+      for (const pacing of [0.5, 2]) {
+        const options = {
+          cardDrawPresentation: presentation,
+          pacingMultipliers: effectsPacing(pacing),
+        };
+        const single = normalizeEvents([quietMove(1)], options);
+        expect(single[0].duration).toBe(Math.round(length * pacing));
+
+        const steps = normalizeEvents(batch, options);
+        expect(steps[0].duration).toBe(
+          Math.round((length + 2 * QUIET_REMOVAL_STAGGER_MS) * pacing),
+        );
+      }
+    });
+
+    it("adds nothing at zero effects pacing", () => {
+      const steps = normalizeEvents([quietMove(1), quietMove(2)], {
+        cardDrawPresentation: "new",
+        pacingMultipliers: effectsPacing(0),
+      });
+
+      expect(steps).toHaveLength(1);
+      expect(steps[0].duration).toBe(0);
+    });
+
+    it("covers a New-style exile's stagger on top of today's duration", () => {
+      const steps = normalizeEvents([exileMove(1), exileMove(2), exileMove(3)], {
+        cardDrawPresentation: "new",
+      });
+
+      expect(steps[0].duration).toBe(
+        EVENT_DURATIONS.ZoneChanged + 2 * QUIET_REMOVAL_STAGGER_MS,
+      );
+    });
+
+    it.each(["flight", "new"] as const)(
+      "keeps a destruction's step at today's duration (%s)",
+      (presentation) => {
+        const steps = normalizeEvents(
+          [quietMove(1), { type: "CreatureDestroyed", data: { object_id: 1, source_id: null } }],
+          { cardDrawPresentation: presentation },
+        );
+
+        expect(steps).toHaveLength(1);
+        expect(steps[0].duration).toBe(EVENT_DURATIONS.ZoneChanged);
+      },
+    );
   });
 });

@@ -903,6 +903,38 @@ describe("a quiet removal's Classic box", () => {
     expect(one.calls).toEqual(["quietRemoval:graveyard:Card 7:1:false:10:20:63:88:0"]);
     expect(two.calls).toEqual(["quietRemoval:graveyard:Card 8:1:false:10:20:63:88:90"]);
   });
+
+  it("V18-30: the box's clock follows the effect's pacing, and zero pacing shows nothing", () => {
+    seed(
+      gameState(boardObject(X), boardObject(Y)),
+      gameState(boardObject(X, "Graveyard"), boardObject(Y, "Graveyard")),
+    );
+    const first = {
+      ...effectFor({ type: "ZoneChanged", data: { object_id: X, from: "Battlefield", to: "Graveyard" } }),
+      pacing: 0.5,
+    };
+    const second = {
+      ...effectFor({ type: "ZoneChanged", data: { object_id: Y, from: "Battlefield", to: "Graveyard" } }),
+      pacing: 0.5,
+    };
+
+    // The second box starts 45 ms in (its place × 90 × the effect pacing) and
+    // lives at half speed.
+    expect(run(second, "none", { stepEffects: [first, second] }).calls).toEqual([
+      "quietRemoval:graveyard:Card 8:0.5:false:10:20:63:88:45",
+    ]);
+    expect(run(first, "none", { stepEffects: [first] }).calls).toEqual([
+      "quietRemoval:graveyard:Card 7:0.5:false:10:20:63:88:0",
+    ]);
+
+    const fast = { ...effectFor({ type: "ZoneChanged", data: { object_id: X, from: "Battlefield", to: "Graveyard" } }), pacing: 2 };
+    expect(run(fast, "none", { stepEffects: [fast] }).calls).toEqual([
+      "quietRemoval:graveyard:Card 7:2:false:10:20:63:88:0",
+    ]);
+
+    const stopped = { ...effectFor({ type: "ZoneChanged", data: { object_id: X, from: "Battlefield", to: "Graveyard" } }), pacing: 0 };
+    expect(run(stopped, "none", { stepEffects: [stopped] }).calls).toEqual([]);
+  });
 });
 
 describe("a step's mill batch", () => {

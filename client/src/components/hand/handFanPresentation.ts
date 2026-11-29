@@ -5,8 +5,9 @@ import type { FanGeometry } from "../card/fanGeometry.ts";
 
 /** Width one fan may occupy. CSS owns the value: `92vw` everywhere except on
  *  desktop, where `--hand-fan-width-budget` is the viewport minus the corner
- *  column's reserve. Sharing one variable keeps the fan's card-size cap in step
- *  with the hand row's right inset without duplicating the arithmetic here. */
+ *  column's reserve and the pile cluster's reserve (floored so the cards stay
+ *  usable). Sharing one variable keeps the fan's card-size cap in step with the
+ *  hand row's insets without duplicating the arithmetic here. */
 const HAND_FAN_WIDTH_BUDGET = "var(--hand-fan-width-budget, 92vw)";
 
 /** Resting cards sit mostly below the viewport edge, matching Arena's shallow

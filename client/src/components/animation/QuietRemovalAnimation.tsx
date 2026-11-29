@@ -9,9 +9,8 @@ import { motion } from "framer-motion";
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { QuietRemoval } from "../../animation/presenters/types.ts";
+import { QUIET_REMOVAL_BOX_MS } from "../../animation/quietRemoval.ts";
 
-/** One box's whole life at pace 1, before the pace multiplier. */
-export const QUIET_REMOVAL_BOX_MS = 400;
 /** How far an exile box rises, in px. */
 export const QUIET_REMOVAL_RISE_PX = 26;
 /** The share of the life the box holds before it starts to leave. */

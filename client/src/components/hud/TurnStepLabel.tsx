@@ -65,9 +65,9 @@ export function TurnStepLabel({
     <div
       data-testid="turn-step-label"
       className={`${placement === "inline"
-        ? "max-w-full"
+        ? "inline-block max-w-full"
         : "pointer-events-none absolute bottom-full left-1/2 z-30 mb-1 max-w-[min(22rem,calc(100vw-1rem))] -translate-x-1/2"
-      } truncate whitespace-nowrap text-center text-[11px] font-semibold tracking-[0.04em] [@media(max-height:500px)]:hidden ${tone} ${className}`}
+      } truncate whitespace-nowrap rounded-md border border-white/15 bg-slate-950/90 px-1.5 py-0.5 text-center text-[11px] font-semibold tracking-[0.04em] [@media(max-height:500px)]:hidden ${tone} ${className}`}
     >
       {t("stateDisplay.stepAndTurn", { step, turn })}
     </div>

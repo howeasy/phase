@@ -35,6 +35,9 @@ export const presentZoneChanged: Choreography = (effect, context) => {
 
   const { object_id, from: fromZone, to: toZone } = event.data;
   const stepEvents = stepEffects.map((stepEffect) => stepEffect.event);
+  // The effect's own paced clock: the presentation's pace times this category
+  // multiplier. Zero effects pacing leaves nothing to present.
+  const effectPacing = effect.pacing ?? 1;
   const state = useGameStore.getState().gameState;
   // The move's owner, read from before it for a token that has ceased to exist
   // (CR 111.7), and only for the boxes this move may present.
@@ -73,7 +76,6 @@ export const presentZoneChanged: Choreography = (effect, context) => {
     // The flight runs at the same paced clock as its step: the presentation's
     // pace times this effect's category multiplier. Zero effects pacing leaves
     // nothing to present (the step itself is already over).
-    const effectPacing = effect.pacing ?? 1;
     if (!(effectPacing > 0)) return;
     const drawPace = pace * effectPacing;
     const drawnObject = (id: number) =>
@@ -163,6 +165,8 @@ export const presentZoneChanged: Choreography = (effect, context) => {
     // CR 704.5f/j/i/m: no destruction or sacrifice presents this move, so the
     // box stands where the card lay — or at its owner's pile, then at that
     // seat's HUD, and shows nothing when neither end is on screen.
+    if (!(effectPacing > 0)) return;
+    const quietPace = pace * effectPacing;
     const source = classic.objectRect(object_id);
     const pile = classic.pileRect(
       "graveyard",
@@ -183,15 +187,17 @@ export const presentZoneChanged: Choreography = (effect, context) => {
         position: box,
         // A card the engine has not shown to this viewer keeps its name out.
         cardName: visiblePreEventSnapshot(object_id)?.cardName ?? null,
-        timeScale: pace,
+        timeScale: quietPace,
         reduceMotion: reduceMotion === true,
-        delayMs: quietRemovalDelayMs(event, stepEvents, pace),
+        delayMs: quietRemovalDelayMs(event, stepEvents, quietPace),
         snapshotSeq: context.snapshotSeq,
       });
     }
   } else if (isUncoveredExileMove(event, stepEvents)) {
     // CR 701.13a: the pale box rises from the card's place, or from the pile
     // it left, the stack, its owner's exile pile, or that seat's HUD.
+    if (!(effectPacing > 0)) return;
+    const quietPace = pace * effectPacing;
     const source = classic.objectRect(object_id);
     const origin = fromZone === "Graveyard"
       ? classic.pileRect("graveyard", resolvePileSeat(state, "graveyard", moveOwnerId))
@@ -218,9 +224,9 @@ export const presentZoneChanged: Choreography = (effect, context) => {
         look: "exile",
         position: box,
         cardName: visiblePreEventSnapshot(object_id)?.cardName ?? null,
-        timeScale: pace,
+        timeScale: quietPace,
         reduceMotion: reduceMotion === true,
-        delayMs: quietRemovalDelayMs(event, stepEvents, pace),
+        delayMs: quietRemovalDelayMs(event, stepEvents, quietPace),
         snapshotSeq: context.snapshotSeq,
       });
     }

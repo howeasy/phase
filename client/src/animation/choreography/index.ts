@@ -72,6 +72,7 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
         pre: useGameStore.getState().gameState,
         post: useAnimationStore.getState().animationNewState,
         pace: context.pace,
+        effectPacing,
         owningStepMs: context.owningStepMs,
         snapshotSeq: context.snapshotSeq,
         stepEvents: context.stepEffects.map((stepEffect) => stepEffect.event),

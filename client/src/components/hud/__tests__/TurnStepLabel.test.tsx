@@ -83,6 +83,36 @@ describe("TurnStepLabel", () => {
     expect(label).toHaveClass("text-emerald-300");
   });
 
+  it("backs the step line with the compact HUD surface in both placements", () => {
+    setup({ seat: 0, players: 2, activePlayer: 1 });
+
+    const floating = render(<TurnStepLabel />);
+    const label = screen.getByTestId("turn-step-label");
+    expect(label).toHaveClass(
+      "bg-slate-950/90",
+      "border",
+      "border-white/15",
+      "rounded-md",
+      "px-1.5",
+      "py-0.5",
+    );
+    // The backing hugs the text: the floating copy is absolutely positioned.
+    expect(label).toHaveClass("absolute");
+    floating.unmount();
+
+    render(<TurnStepLabel placement="inline" />);
+    const inline = screen.getByTestId("turn-step-label");
+    expect(inline).toHaveClass(
+      "inline-block",
+      "max-w-full",
+      "truncate",
+      "bg-slate-950/90",
+      "border-white/15",
+      "rounded-md",
+      "text-[11px]",
+    );
+  });
+
   it("names the individual opponent at a 3+ player table", () => {
     setup({
       seat: 0,

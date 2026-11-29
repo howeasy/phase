@@ -200,6 +200,9 @@ export interface CardFlightSpecContext {
   snapshotSeq: number;
   /** Every event in the owning step, in order. */
   stepEvents: readonly AnimationEvent[];
+  /** The owning effect's category pacing multiplier, which its presentation
+   *  clock includes. Absent (as in hand-built specs) means neutral pacing. */
+  effectPacing?: number;
 }
 
 /** The gap between consecutive flights of one zone change in a step, before pace. */
@@ -295,11 +298,15 @@ function delayFor({ index, size }: { index: number; size: number }, pace: number
  *  has ceased to exist (CR 111.7) and is gone from the post-event state. */
 function quietGraveyardFlight(
   event: Extract<AnimationEvent, { type: "ZoneChanged" }>,
-  { pre, post, pace, owningStepMs, snapshotSeq, stepEvents }: CardFlightSpecContext,
+  { pre, post, pace, effectPacing, owningStepMs, snapshotSeq, stepEvents }: CardFlightSpecContext,
 ): CardFlightSpec | null {
   const objectId = event.data.object_id;
   const before = pre?.objects[objectId];
   if (!before || before.zone !== "Battlefield") return null;
+  // The flight runs on the effect's own paced clock, like the step that covers
+  // it: presentation speed times the effect's category multiplier.
+  const quietPace = pace * (effectPacing ?? 1);
+  if (!(quietPace > 0)) return null;
   const place = quietRemovalPlace(event, stepEvents);
   if (place >= FLIGHT_BATCH_MAX) return null;
   const after = post?.objects[objectId];
@@ -310,7 +317,7 @@ function quietGraveyardFlight(
   // The mock-up's whole effect waits its place, drain included; the lead then
   // holds the colour drain and the lift before the card sets off. The step
   // budget does not squeeze the stagger.
-  const staggerMs = quietRemovalDelayMs(event, stepEvents, pace);
+  const staggerMs = quietRemovalDelayMs(event, stepEvents, quietPace);
   return {
     kind: "flight",
     objectId,
@@ -319,15 +326,15 @@ function quietGraveyardFlight(
     startFace,
     endFace,
     endColors: after && endFace ? after.color : null,
-    pace,
+    pace: quietPace,
     owningStepMs,
     snapshotSeq,
-    delayMs: staggerMs + QUIET_REMOVAL_LEAD_MS * pace,
+    delayMs: staggerMs + QUIET_REMOVAL_LEAD_MS * quietPace,
     wash: null,
-    drainMs: QUIET_REMOVAL_DRAIN_MS * pace,
+    drainMs: QUIET_REMOVAL_DRAIN_MS * quietPace,
     drainDelayMs: staggerMs,
     lift: {
-      riseMs: QUIET_REMOVAL_LIFT_MS * pace,
+      riseMs: QUIET_REMOVAL_LIFT_MS * quietPace,
       px: QUIET_REMOVAL_LIFT_PX,
       grow: QUIET_REMOVAL_GROW,
     },

@@ -102,9 +102,10 @@ export function PlayerHud({ ref }: PlayerHudProps) {
       {isMobile && <TurnStepLabel className="lg:hidden" />}
       {/* Desktop: all ten phase tiles in ONE row above the plate (layout B,
           mock-up `look==='button'`). The plate itself is centred on the hand
-          (`PlayerArea`), which reserves `--corner-hand-reserve` on its right,
-          so this row needs no further offset. The amber PhaseTick follows
-          `data-phase-current` into whichever group holds the current step. */}
+          (`PlayerArea`), which reserves the pile cluster on its left and the
+          `--corner-hand-reserve` on its right, so this row needs no further
+          offset. The amber PhaseTick follows `data-phase-current` into
+          whichever group holds the current step. */}
       {!isMobile && (
         <div
           data-testid="hud-phase-row"
