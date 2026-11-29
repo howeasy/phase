@@ -3475,15 +3475,23 @@ fn prevention_shield_route(
 }
 
 /// CR 608.2h + CR 702.15b: Whether a redirected portion of `source_id`'s damage
-/// may ride along the damage batch as a [`SplitDamagePortion`]. The split path
-/// re-reads the source when the portion is finally dealt
+/// whose own replacement order leaves a choice standing may be parked in the
+/// damage batch's ledger as a [`SplitDamagePortion`], for the batch to ask that
+/// choice with the rest of its damage. The parked path re-reads the source when
+/// the portion is finally dealt
 /// ([`super::effects::deal_damage::DamageContext::from_source`]), so it is only
 /// sound while the live object is still the incarnation that dealt the damage
 /// (CR 608.2h — a departed source must answer from its last known information,
-/// CR 702.15c) and while that source has no lifelink (CR 702.15b — splitting one
-/// damage event into two legs would settle lifelink once per leg). Either case
-/// takes the ordinary single-event path instead: the portion is dealt inline,
-/// or, when it would itself park a replacement choice, dropped.
+/// CR 702.15c) and while that source has no lifelink (CR 702.15b — a leg parked
+/// apart from the batch would settle lifelink on its own rather than once for the
+/// whole event). Otherwise the parked portion is dropped here, as a single
+/// unbatched event does.
+///
+/// This gates only the parked-choice site
+/// ([`redirect_damage_event`]'s `NeedsChoice` arm). The ledger branch for a batch
+/// already settling its original choices (`DamageBatchLedger::held_riders`) is
+/// not gated: it carries the redirected portion as a batch portion regardless of
+/// source incarnation or lifelink.
 fn can_split_redirect(
     state: &GameState,
     source_id: ObjectId,
@@ -3646,19 +3654,10 @@ fn redirect_damage_event(
                 // the redirected part is another portion of the same damage: the batch carries it
                 // through replacement with the rest, asks its choices in APNAP order and deals it
                 // with the rest.
-                // CR 608.2h + CR 702.15b: only a source the batch can still read
-                // as the incarnation that dealt the damage, and which does not
-                // settle lifelink, may carry the redirected portion as a split
-                // portion; every other source takes the ordinary inline delivery
-                // a single damage event would use.
-                let split_ledger = if can_split_redirect(state, source_id, source_incarnation) {
-                    state
-                        .damage_batch_ledger
-                        .as_mut()
-                        .filter(|ledger| ledger.held_riders.is_some())
-                } else {
-                    None
-                };
+                let split_ledger = state
+                    .damage_batch_ledger
+                    .as_mut()
+                    .filter(|ledger| ledger.held_riders.is_some());
                 if let Some(ledger) = split_ledger {
                     let mut kept: Vec<_> = applied.iter().copied().collect();
                     kept.sort_unstable();
@@ -3742,11 +3741,12 @@ fn redirect_damage_event(
                             }
                         });
                         state.pending_replacement = None;
-                        // CR 608.2h + CR 702.15b: same gate as the held-riders
-                        // branch. A source the batch cannot re-read as the
-                        // incarnation that dealt the damage, or that settles
-                        // lifelink, has its parked portion dropped here instead
-                        // of carried as a split.
+                        // CR 608.2h + CR 702.15b: unlike the held-riders branch,
+                        // a portion parked here waits for the batch to ask its
+                        // choice, so it is carried only for a source the batch
+                        // can re-read as the incarnation that dealt the damage
+                        // and that does not settle lifelink; otherwise it is
+                        // dropped here.
                         let ledger = if can_split_redirect(state, source_id, source_incarnation) {
                             state.damage_batch_ledger.as_mut()
                         } else {

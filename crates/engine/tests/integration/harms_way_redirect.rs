@@ -21,7 +21,7 @@ use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
 use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
-use engine::types::game_state::{CastPaymentMode, StackEntryKind, WaitingFor};
+use engine::types::game_state::{CastPaymentMode, GameState, StackEntryKind, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaType, ManaUnit};
 use engine::types::phase::Phase;
@@ -1215,5 +1215,382 @@ fn harms_way_drops_a_departed_sources_parked_redirect_portion() {
     assert_eq!(
         counters, 0,
         "the dropped redirect produces no life-gain event for the Pridemate"
+    );
+}
+
+/// F5 — CR 614.9 + CR 120.4b + CR 702.15b: a lifelink creature's fight damage
+/// redirected inside a two-phase batch is carried as that batch's split portion,
+/// not dropped. Prey Upon (printed: "Target creature you control fights target
+/// creature you don't control. (Each deals damage equal to its power to the
+/// other.)") has P0's Child of Night (printed 2/1 with lifelink) fight P1's
+/// Colossal Dreadmaw (printed 6/6 with trample). P1's Harm's Way redirects the
+/// full 2 damage to P1's Shivan Dragon, where Furnace of Rath (printed: "If a
+/// source would deal damage to a permanent or player, it deals double that
+/// damage to that permanent or player instead.") and Healing Salve (mode 1:
+/// prevent the next 3) both apply, so the redirected leg asks its own CR 616.1
+/// order. Gating the held-riders split on `can_split_redirect` (which excludes
+/// lifelink sources) drops that leg silently. Save at the order prompt, restore,
+/// answer Furnace first, and assert the Dragon takes the post-prevention 1 while
+/// P0 gains exactly that 1 from lifelink.
+#[test]
+fn prey_upon_redirects_a_lifelink_creatures_fight_damage_through_its_own_order() {
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let child = scenario.add_real_card(P0, "Child of Night", Zone::Battlefield, db);
+    let dreadmaw = scenario.add_real_card(P1, "Colossal Dreadmaw", Zone::Battlefield, db);
+    let dragon = scenario.add_real_card(P1, "Shivan Dragon", Zone::Battlefield, db);
+    let furnace = scenario.add_real_card(P1, "Furnace of Rath", Zone::Battlefield, db);
+    let prey = scenario.add_real_card(P0, "Prey Upon", Zone::Hand, db);
+    let salve = scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db);
+    let harms = scenario.add_real_card(P1, "Harm's Way", Zone::Hand, db);
+    // {G} Prey Upon; {W}{W} Healing Salve + Harm's Way.
+    scenario.with_mana_pool(P0, pool(&[ManaType::Green]));
+    scenario.with_mana_pool(P1, pool(&[ManaType::White, ManaType::White]));
+    let mut runner = scenario.build();
+
+    // Healing Salve (prevent 3) shields the Dragon before the fight.
+    runner
+        .act(GameAction::PassPriority)
+        .expect("P0 passes to P1");
+    runner
+        .cast(salve)
+        .target_object(dragon)
+        .modes(&[1])
+        .resolve();
+    rest(&runner);
+
+    // Harm's Way names Child of Night as its source; it waits for the fight.
+    runner
+        .act(GameAction::PassPriority)
+        .expect("P0 passes to P1");
+    let response = runner.cast(harms).target_object(dragon).resolve();
+    let WaitingFor::DamageSourceChoice {
+        player, options, ..
+    } = response.final_waiting_for()
+    else {
+        panic!(
+            "Harm's Way must stop at its source choice, got {:?}",
+            response.final_waiting_for()
+        );
+    };
+    assert_eq!(*player, P1);
+    assert!(
+        options.contains(&child),
+        "Child of Night must be offered as the source: {options:?}"
+    );
+    runner
+        .act(GameAction::ChooseDamageSource { source: child })
+        .expect("P1 names Child of Night");
+    rest(&runner);
+
+    // The fight's first order: the 2 damage to the Dreadmaw meets Furnace of
+    // Rath and Harm's Way. Redirect first, so Harm's Way carries the full 2.
+    let fight = runner
+        .cast(prey)
+        .target_objects(&[child, dreadmaw])
+        .resolve();
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = &runner.state().waiting_for
+    else {
+        panic!(
+            "expected the Dreadmaw portion's order prompt, got {:?}",
+            fight.final_waiting_for()
+        );
+    };
+    assert_eq!(
+        *player, P1,
+        "the Dreadmaw's controller orders its replacements"
+    );
+    assert_eq!(candidates.len(), 2, "Furnace + Harm's Way: {candidates:?}");
+    let furnace_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == furnace)
+        .expect("Furnace of Rath is a candidate");
+    let harms_index = 1 - furnace_index;
+    runner
+        .act(GameAction::ChooseReplacement { index: harms_index })
+        .expect("Harm's Way first redirects the full 2");
+
+    // The redirected leg is the Dragon's own damage event: it must ask its
+    // order rather than be dropped as an ungated split.
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = &runner.state().waiting_for
+    else {
+        panic!(
+            "the redirected leg must ask the Dragon's order, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(*player, P1);
+    assert_eq!(
+        candidates.len(),
+        2,
+        "Furnace + Healing Salve: {candidates:?}"
+    );
+
+    // Persist the parked split at the choice and continue on the restored game.
+    let json = serde_json::to_string(runner.state()).expect("serialize the parked split");
+    *runner.state_mut() = serde_json::from_str::<GameState>(&json).expect("restore");
+    let WaitingFor::ReplacementChoice { candidates, .. } = &runner.state().waiting_for else {
+        panic!(
+            "the parked split must survive save/restore, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let furnace_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == furnace)
+        .expect("Furnace of Rath remains a candidate after restore");
+
+    let events = runner
+        .act(GameAction::ChooseReplacement {
+            index: furnace_index,
+        })
+        .expect("Furnace first doubles the redirected 2 before Salve")
+        .events;
+
+    rest(&runner);
+    assert_eq!(
+        damage_marked(&runner, dragon),
+        1,
+        "2 doubled by Furnace to 4, Healing Salve prevents 3, the Dragon takes 1"
+    );
+    assert_eq!(
+        damage_marked(&runner, dreadmaw),
+        0,
+        "the whole 2 was redirected off the Dreadmaw"
+    );
+    assert_eq!(
+        runner.life(P0),
+        21,
+        "lifelink gains exactly the 1 damage the leg actually dealt"
+    );
+    let gains: Vec<i32> = events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::LifeChanged {
+                player_id, amount, ..
+            } if *player_id == P0 && *amount > 0 => Some(*amount),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        gains,
+        vec![1],
+        "one lifelink settlement for the redirected leg: {events:#?}"
+    );
+}
+
+/// LOW review finding — CR 608.2c + CR 614.9 + CR 616.1: a divided `DealDamage`
+/// instruction whose remaining target's own portion also parks on a CR 616.1
+/// replacement order settles both targets and still draws once; the damage
+/// completion count is deliberately not asserted here (a paused damage node
+/// publishes no `EffectResolved { DealDamage }` after its answer on this engine,
+/// redirect or not). Electrolyze (printed: "Electrolyze deals 2 damage
+/// divided as you choose among one or two targets.\nDraw a card.") targets P1's
+/// A and B with 1 each. Harm's Way (P1) sends A's point to B, and P0's Torbran
+/// (printed: "If a red source you control would deal damage to an opponent or a
+/// permanent an opponent controls, it deals that much damage plus 2 instead.")
+/// is ordered first on A's hit, so the redirect spends Harm's Way's full budget
+/// and carries Torbran into B. B's own remaining 1 then meets Torbran and its
+/// Healing Salve shield (prevent 3) as a second order prompt. Both legs resolve;
+/// B takes 2, A takes 1, and the stashed draw survives.
+#[test]
+fn electrolyze_remaining_targets_own_order_choice_settles_both_targets_and_draws_once() {
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["P0 draw"]);
+    let torbran = scenario.add_real_card(P0, "Torbran, Thane of Red Fell", Zone::Battlefield, db);
+    let a = scenario.add_creature(P1, "A", 5, 5).id();
+    let b = scenario.add_creature(P1, "B", 5, 5).id();
+    let electrolyze = scenario.add_real_card(P0, "Electrolyze", Zone::Hand, db);
+    let salve = scenario.add_real_card(P1, "Healing Salve", Zone::Hand, db);
+    let harms = scenario.add_real_card(P1, "Harm's Way", Zone::Hand, db);
+    scenario.with_mana_pool(P1, pool(&[ManaType::White, ManaType::White]));
+    let mut runner = scenario.build();
+    add_mana(
+        &mut runner,
+        &[ManaType::Blue, ManaType::Red, ManaType::Colorless],
+    );
+
+    // (1) Healing Salve (prevent 3) shields B.
+    runner
+        .act(GameAction::PassPriority)
+        .expect("P0 passes to P1");
+    runner.cast(salve).target_object(b).modes(&[1]).resolve();
+    rest(&runner);
+
+    // (2) Electrolyze divides 1 to A and 1 to B.
+    let card_id = runner.state().objects[&electrolyze].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: electrolyze,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("casting Electrolyze reaches target selection");
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ));
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(a)),
+        })
+        .expect("first target (A)");
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(b)),
+        })
+        .expect("second target (B)");
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
+        runner
+            .act(GameAction::ChooseTarget { target: None })
+            .expect("skipping the optional target tail");
+    }
+    let WaitingFor::DistributeAmong { total, targets, .. } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected DistributeAmong after Electrolyze's targets, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(total, 2, "Electrolyze's damage pool");
+    assert_eq!(targets.len(), 2, "both chosen targets participate");
+    runner
+        .act(GameAction::DistributeAmong {
+            distribution: vec![(TargetRef::Object(a), 1), (TargetRef::Object(b), 1)],
+        })
+        .expect("1/1 distribution");
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player: P0 }
+    ));
+
+    // (3) Harm's Way in response, naming Electrolyze and B as the recipient.
+    runner
+        .act(GameAction::PassPriority)
+        .expect("P0 passes to P1");
+    let response = runner.cast(harms).target_object(b).resolve();
+    assert!(
+        matches!(response.final_waiting_for(),
+            WaitingFor::DamageSourceChoice { player, options, .. }
+                if *player == P1 && options.contains(&electrolyze)),
+        "Harm's Way must name Electrolyze, got {:?}",
+        response.final_waiting_for()
+    );
+    runner
+        .act(GameAction::ChooseDamageSource {
+            source: electrolyze,
+        })
+        .expect("P1 chooses Electrolyze");
+    runner.pass_both_players();
+
+    // First order: A's 1 meets Torbran and Harm's Way. Torbran first, so the
+    // redirect spends the whole 2-damage budget carrying Torbran to B.
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = &runner.state().waiting_for
+    else {
+        panic!(
+            "expected P1's order prompt on A, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(*player, P1, "A's controller orders its replacements");
+    assert_eq!(candidates.len(), 2, "Torbran + Harm's Way: {candidates:?}");
+    let torbran_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == torbran)
+        .expect("Torbran is a candidate");
+    let harms_index = 1 - torbran_index;
+    assert_ne!(
+        candidates[harms_index].source_id, torbran,
+        "the second candidate is Harm's Way"
+    );
+    let mut events = runner
+        .act(GameAction::ChooseReplacement {
+            index: torbran_index,
+        })
+        .expect("Torbran first on A")
+        .events;
+
+    // The remaining target B's own 1 must ask its order (Torbran + Salve).
+    let mut second_changes = 0;
+    while matches!(
+        runner.state().waiting_for,
+        WaitingFor::ReplacementChoice { .. }
+    ) {
+        second_changes += 1;
+        assert!(second_changes < 5, "no runaway replacement prompts");
+        let WaitingFor::ReplacementChoice {
+            player, candidates, ..
+        } = runner.state().waiting_for.clone()
+        else {
+            unreachable!();
+        };
+        assert_eq!(player, P1, "B's controller orders its replacements");
+        assert_eq!(
+            candidates.len(),
+            2,
+            "Torbran + Healing Salve: {candidates:?}"
+        );
+        let torbran_index = candidates
+            .iter()
+            .position(|entry| entry.source_id == torbran)
+            .expect("Torbran is a candidate");
+        events.extend(
+            runner
+                .act(GameAction::ChooseReplacement {
+                    index: torbran_index,
+                })
+                .expect("Torbran first on B")
+                .events,
+        );
+    }
+    assert_eq!(
+        second_changes, 1,
+        "the remaining target's own damage parks exactly once"
+    );
+    rest(&runner);
+    assert_eq!(
+        runner.state().objects[&a].damage_marked,
+        1,
+        "A keeps the 1 Torbran did not cover"
+    );
+    assert_eq!(
+        runner.state().objects[&b].damage_marked,
+        2,
+        "B's own 1 is prevented in full; the redirected 2 remains after Salve"
+    );
+
+    // A paused damage node publishes no `EffectResolved { DealDamage }`
+    // completion after its answer on this engine regardless of redirects
+    // (pre-existing: the same holds for a plain paused single-target damage
+    // spell), so the completion count is deliberately not asserted here.
+    let draw_completions = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                GameEvent::EffectResolved {
+                    kind: EffectKind::Draw,
+                    source_id,
+                    ..
+                } if *source_id == electrolyze
+            )
+        })
+        .count();
+    assert_eq!(
+        draw_completions, 1,
+        "the stashed draw ran once: {events:#?}"
     );
 }
