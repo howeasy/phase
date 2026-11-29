@@ -2878,6 +2878,13 @@ fn component_arrangement_admission(
     })
 }
 
+fn is_state_based_death_batch(owner: &PendingBatchDeliveries) -> bool {
+    matches!(
+        owner.completion.as_ref(),
+        Some(BatchCompletion::StateBasedDestroyPopulationSettled { .. })
+    )
+}
+
 fn staged_segment_collector(
     owner: &PendingBatchDeliveries,
 ) -> crate::game::triggers::EntryOccurrenceCollector {
@@ -3105,7 +3112,12 @@ fn park_staged_run_events(
         collector,
     )
     .expect("paused staged batch retains its exact approval segment");
-    owner.deferred_events.extend(events.drain(run_start..));
+    // CR 616.1g: the replacement's own actions precede a choice inside its
+    // continuation. SBA delivery keeps the scalar path's observable event
+    // order rather than withholding those actions until the whole check ends.
+    if !is_state_based_death_batch(owner) {
+        owner.deferred_events.extend(events.drain(run_start..));
+    }
 }
 
 /// Drive the staged lifecycle from its current stage to the next stop. The
@@ -3130,6 +3142,20 @@ fn run_staged_batch(
         };
         match stage {
             BatchDeliveryStage::Approving => {
+                // CR 704.3 + CR 616.1g: SBA fallback delivery completes the
+                // current death, including its replacement's continuation,
+                // before consulting the next one. Only effect populations use
+                // the common-approval decision scheduler.
+                if is_state_based_death_batch(owner)
+                    && owner.staged.as_ref().is_some_and(|staged| {
+                        staged.cursor.checked_sub(1).is_some_and(|index| {
+                            staged.members[index].state == StagedBatchMemberState::Approved
+                        })
+                    })
+                {
+                    begin_staged_arrangement(state, owner);
+                    continue;
+                }
                 match drive_staged_approval(state, owner, events, &mut run) {
                     StagedConsult::Continue => continue,
                     StagedConsult::Paused => {
@@ -3159,6 +3185,15 @@ fn run_staged_batch(
             BatchDeliveryStage::Delivering => {
                 let approval_end = events.len();
                 let stop = deliver_staged_members(state, owner, events);
+                if owner
+                    .staged
+                    .as_ref()
+                    .is_some_and(|staged| staged.stage == BatchDeliveryStage::Approving)
+                {
+                    // The approved SBA prefix was delivered; consult its next
+                    // member without publishing a spurious pause.
+                    continue;
+                }
                 if stop != StagedStop::Delivered {
                     park_staged_run_events(state, owner, events, run_start, approval_end);
                 }
@@ -3334,6 +3369,12 @@ fn settle_staged_consult(
 ) -> StagedConsult {
     if result != StagedConsult::Paused {
         return result;
+    }
+    if is_state_based_death_batch(owner) {
+        let staged = owner.staged.as_mut().expect("the SBA owner is staged");
+        staged.cursor = staged.cursor.max(index + 1);
+        staged.asking = Some(staged.members[index].identity);
+        return StagedConsult::Paused;
     }
     let kind = match owner
         .staged
@@ -5075,6 +5116,17 @@ pub(crate) fn staged_arrangement_groups(
 /// approvals. Top/Bottom and domain-gated numbered positions are grouped;
 /// request-origin groups replay the legacy insertion order without a prompt.
 fn begin_staged_arrangement(state: &GameState, owner: &mut PendingBatchDeliveries) {
+    if is_state_based_death_batch(owner) {
+        // CR 704.3: the scalar SBA fallback places this approved member
+        // directly. A merged departure's physical-card arrangement remains
+        // owned by its component delivery, not by the unconsulted suffix.
+        let staged = owner.staged.as_mut().expect("the SBA owner is staged");
+        staged.cursor = staged.cursor.saturating_sub(1);
+        staged.stage = BatchDeliveryStage::Delivering;
+        owner.paused_current = None;
+        sync_staged_requests(owner);
+        return;
+    }
     let arrange_physical_arrivals = arranges_physical_library_arrivals(owner);
     let Some(staged) = owner.staged.as_mut() else {
         return;
@@ -5333,6 +5385,11 @@ fn deliver_staged_members(
                 continue;
             }
             StagedBatchMemberState::Approved => {}
+            StagedBatchMemberState::Unconsulted if is_state_based_death_batch(owner) => {
+                owner.staged.as_mut().expect("the SBA owner is staged").stage =
+                    BatchDeliveryStage::Approving;
+                return StagedStop::Delivered;
+            }
             _ => return StagedStop::Paused,
         }
         let live_identity = state
@@ -5802,13 +5859,11 @@ pub(crate) fn admit_staged_single_destroy_events_only(
     }
 }
 
-/// CR 704.5f + CR 704.5g + CR 704.5h + CR 704.3: admit one state-based-action
-/// creature-death check as a single mixed staged population. Zero-toughness
-/// members are plain graveyard moves; lethal and deathtouch members are
-/// destructions with no source. The population is admitted only when one of
-/// its deaths can pause ([`replacement::destruction_may_pause`] /
-/// [`replacement::zone_move_may_pause`]), so the no-replacement SBA path keeps
-/// its existing synchronous behavior.
+/// CR 704.5f + CR 704.5g + CR 704.5h + CR 704.3: retain one state-based-action
+/// creature-death check as a single mixed population. Zero-toughness members
+/// are plain graveyard moves; lethal and deathtouch members are destructions
+/// with no source. Unlike effect populations, the scalar SBA fallback's
+/// per-member consultation, delivery and continuation order is preserved.
 ///
 /// The completion publishes nothing and claims nothing: the CR 704.3 iteration
 /// stamp remains the simultaneity authority and the ordinary collector at the
@@ -7575,14 +7630,27 @@ fn drain_staged_batch(
     // is this member's consultation: retain it under the same delegation and
     // occurrence policy as `park_staged_run_events`. A delivery-stage window
     // belongs to the paused member's delivery, retained below from its boundary.
-    let resume_start = owner.deferred_events.len();
-    owner.deferred_events.append(events);
     let stage = owner.staged.as_ref().map(|staged| staged.stage);
+    let sba = is_state_based_death_batch(&owner);
+    let resume_start = owner.deferred_events.len();
+    // SBA resume output has already happened and stays public, but it must
+    // not be appended to the logical group again by this run's settlement.
+    let mut sba_resume_events = if sba {
+        std::mem::take(events)
+    } else {
+        owner.deferred_events.append(events);
+        Vec::new()
+    };
     if stage == Some(BatchDeliveryStage::Approving) {
+        let resumed_events = if sba {
+            sba_resume_events.as_slice()
+        } else {
+            &owner.deferred_events[resume_start..]
+        };
         retain_batch_segment(
             state,
             &mut owner.logical_zone_change_group,
-            &owner.deferred_events[resume_start..],
+            resumed_events,
             owner.component_delivery_parent.as_ref(),
             collector,
         )
@@ -7646,6 +7714,10 @@ fn drain_staged_batch(
             let deferred_events = std::mem::take(&mut owner.deferred_events);
             settle_batch_owner(state, owner, deferred_events, events);
         }
+    }
+    if sba {
+        sba_resume_events.append(events);
+        *events = sba_resume_events;
     }
 }
 

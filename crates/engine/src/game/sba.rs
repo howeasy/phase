@@ -93,6 +93,10 @@ fn mid_resolution_entry_pauses_sba(state: &GameState) -> bool {
         && !matches!(state.waiting_for, WaitingFor::Priority { .. });
     paused_on_prompt
         || state.pending_replacement.is_some()
+        // CR 704.3 + CR 704.4: a retained batch still owns its unfinished
+        // event, even when its scheduler holds the replacement record or a
+        // continuation owns the prompt. Do not derive a second death owner.
+        || state.resolution_stack.staged_batch_owners().next().is_some()
         || matches!(state.waiting_for, WaitingFor::ReturnAsAuraTarget { .. })
 }
 
@@ -1091,6 +1095,37 @@ fn check_lethal_damage(
     perform_creature_deaths(state, events, any_performed, &to_die);
 }
 
+/// CR 704.5f-h + CR 730.3: retain a death's inner move when it or a physical
+/// component has a graveyard replacement. Outer destruction prevention alone
+/// does not owe an inner move; an unrelated drain or a merge alone is not a
+/// reason to replace the existing synchronous SBA delivery.
+fn death_move_needs_staged_delivery(state: &GameState, id: ObjectId) -> bool {
+    let Some(object) = state.objects.get(&id) else {
+        return false;
+    };
+    std::iter::once(id)
+        .chain(
+            object
+                .merged_components
+                .iter()
+                .copied()
+                .filter(|member_id| *member_id != id),
+        )
+        .any(|member_id| {
+            let Some(member) = state.objects.get(&member_id) else {
+                return false;
+            };
+            let proposed =
+                ProposedEvent::zone_change(member_id, member.zone, Zone::Graveyard, None);
+            !replacement::find_applicable_replacements(
+                state,
+                &proposed,
+                replacement::replacement_registry(),
+            )
+            .is_empty()
+        })
+}
+
 fn perform_creature_deaths(
     state: &mut GameState,
     events: &mut Vec<GameEvent>,
@@ -1099,31 +1134,6 @@ fn perform_creature_deaths(
 ) {
     // CR 704.3: an empty check performs no action and allocates no owner.
     if to_die.is_empty() {
-        return;
-    }
-    // CR 704.5f-h + CR 704.3 + CR 616.1: admit the check as one mixed staged
-    // population only when one of its deaths can surface a replacement choice.
-    // The population owns the whole co-dying set, so a pause never drops the
-    // later members' events. With no possible pause the existing synchronous
-    // path is exact and pays no owner allocation.
-    let may_pause = to_die.iter().any(|death| match *death {
-        CreatureDeathSba::Destroy(id) => {
-            replacement::destruction_may_pause(state, id, None, false)
-        }
-        CreatureDeathSba::ZeroToughness(id) => {
-            replacement::zone_move_may_pause(state, id, Zone::Graveyard)
-        }
-    });
-    if may_pause {
-        let ids: Vec<ObjectId> = to_die.iter().map(|death| death.object_id()).collect();
-        let group = crate::game::triggers::allocate_logical_zone_change_group(
-            state,
-            &ZoneChangeAnnouncement::all(&ids, Zone::Graveyard),
-        );
-        zone_pipeline::admit_staged_state_based_deaths(state, to_die, group, events);
-        // CR 704.3: the check performed actions. The fixpoint re-runs after a
-        // pause and re-derives any undelivered death.
-        *any_performed = true;
         return;
     }
     // CR 704.3 + CR 614.6: zero-toughness and lethal-damage SBAs are
@@ -1252,6 +1262,23 @@ fn perform_creature_deaths(
 
         *state = snapshot;
         events.truncate(events_start);
+    }
+    // CR 704.3 + CR 616.1: preserve the co-dying-source transaction above.
+    // After a rollback, the retained population follows the same per-member
+    // consultation/delivery order as the scalar fallback, keeping every
+    // unreached death across the pause.
+    if to_die
+        .iter()
+        .any(|death| death_move_needs_staged_delivery(state, death.object_id()))
+    {
+        let ids: Vec<ObjectId> = to_die.iter().map(|death| death.object_id()).collect();
+        let group = crate::game::triggers::allocate_logical_zone_change_group(
+            state,
+            &ZoneChangeAnnouncement::all(&ids, Zone::Graveyard),
+        );
+        zone_pipeline::admit_staged_state_based_deaths(state, to_die, group, events);
+        *any_performed = true;
+        return;
     }
 
     // CR 701.19b: Route a single death (or a rolled-back, choice-bearing batch)
