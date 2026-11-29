@@ -1049,6 +1049,17 @@ describe("normalizeEvents", () => {
       expect(steps[0].duration).toBe(CARD_DRAW_FLIGHT_MS);
     });
 
+    it("marks each drawn card with the hand it joins", () => {
+      const { events, state } = tableDraws([1, 2]);
+
+      const owners = normalizeEvents(events, { postEventState: state })
+        .flatMap((step) => step.effects.map((effect) => effect.drawOwner));
+
+      expect(owners).toEqual([0, 1, 1]);
+      expect(normalizeEvents(events).flatMap((step) => step.effects.map((effect) => effect.drawOwner)))
+        .toEqual([undefined, undefined, undefined]);
+    });
+
     it("covers each hand's own stagger, not one queue across the table", () => {
       const { events, state } = tableDraws([3, 1, 1]);
 

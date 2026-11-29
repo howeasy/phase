@@ -1155,5 +1155,15 @@ export function normalizeEvents(
     });
   }
 
+  for (const step of steps) {
+    for (const effect of step.effects) {
+      if (!isCardDraw(effect.event)) continue;
+      const id = effect.event.data.object_id;
+      const owner = options?.postEventState?.objects[id]?.owner
+        ?? options?.preEventState?.objects[id]?.owner;
+      if (owner !== undefined) effect.drawOwner = owner;
+    }
+  }
+
   return steps;
 }

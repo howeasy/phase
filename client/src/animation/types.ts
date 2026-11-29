@@ -1,4 +1,4 @@
-import type { GameEvent, GameState } from "../adapter/types";
+import type { GameEvent, GameState, PlayerId } from "../adapter/types";
 import type { CombatStrikeBand } from "./combatStrike";
 import { damageCauseOf } from "./damageCause";
 
@@ -88,6 +88,9 @@ export interface StepEffect {
    *  pacing. Absent when the presented flight needs no per-draw stagger covered
    *  by the step (the New style times its own flights inside today's beat). */
   drawStaggerMs?: number;
+  /** For a drawn card: the player whose hand it joins, so the draw sound can be
+   *  limited to this client's own draws. Absent when neither state lists it. */
+  drawOwner?: PlayerId;
 }
 
 export interface AnimationStep {

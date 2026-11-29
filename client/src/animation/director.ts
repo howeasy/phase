@@ -1,5 +1,6 @@
 import type { GameState, ObjectAction } from "../adapter/types";
 import { audioManager } from "../audio/AudioManager";
+import { getPlayerId } from "../hooks/usePlayerId";
 import { useAnimationStore, type AnimationStore } from "../stores/animationStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
 import { pressureMultiplier } from "../utils/stackPressure";
@@ -116,7 +117,7 @@ function handleStepChange(): void {
   const beat = compileBeat(step);
   // Only a play() run is audible; a direct enqueue is a test or a preview.
   if (step.runId !== undefined && beat.sfx.length > 0) {
-    audioManager.playSfxForStep(beat.sfx);
+    audioManager.playSfxForStep(beat.sfx, getPlayerId());
   }
 }
 
@@ -203,7 +204,7 @@ async function play(input: DirectorInput): Promise<void> {
   if (pace <= 0) {
     // Instant speed: no queue, every SFX at once (the legacy behavior). Pace is
     // not published: nothing is presented, so there is no run to pace.
-    for (const step of steps) audioManager.playSfxForStep(step.effects);
+    for (const step of steps) audioManager.playSfxForStep(step.effects, getPlayerId());
     return;
   }
 
