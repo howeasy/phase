@@ -424,7 +424,7 @@ export function PlayerArea({
       // stops short of half, so the phase row (about 27rem) stays inside
       // the left edge. Opponent HUDs keep the board centre.
       style={mode === "full"
-        ? { marginLeft: "max(calc(var(--corner-hand-reserve, 0px) / -2), min(0px, calc(14rem - 50vw + var(--game-log-width, 0px) / 2)))" }
+        ? { marginLeft: "calc(max(calc(var(--corner-hand-reserve, 0px) / -2), min(0px, calc(14rem - 50vw + var(--game-log-width, 0px) / 2))))" }
         : undefined}
     >
       {/* Inner node owns the drag offset so the outer `-translate-x-1/2`
