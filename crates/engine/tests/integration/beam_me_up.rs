@@ -278,6 +278,16 @@ fn offers_cast_of(runner: &GameRunner, object: ObjectId) -> bool {
     )
 }
 
+/// Whether the legal action list offers any activation of `source`.
+fn offers_activation_of(runner: &GameRunner, source: ObjectId) -> bool {
+    legal_actions(runner.state()).iter().any(|action| {
+        matches!(
+            action,
+            GameAction::ActivateAbility { source_id, .. } if *source_id == source
+        )
+    })
+}
+
 /// Stage a printed beam me up card in `owner`'s graveyard, loaded from the
 /// integration card database through the production path.
 fn sorcery_in_graveyard(
@@ -3642,8 +3652,8 @@ fn printed_and_scotty_beam_me_up_costs_are_both_offered() {
 
 /// P0 controls Scotty (full Oracle text) and Grizzly Bears, has `pool` in its
 /// mana pool, and it is P0's precombat main phase. `graveyard` stages P0's
-/// graveyard; `rehydrate` rehydrates real cards (CR 712.8a back faces,
-/// 2026-09-25 edition numbering) before layers are evaluated.
+/// graveyard; `rehydrate` rehydrates real cards (CR 712.8a back faces) before
+/// layers are evaluated.
 fn scotty_board_with(
     pool: Vec<ManaUnit>,
     rehydrate: Option<&CardDatabase>,
@@ -3667,8 +3677,8 @@ fn scotty_board_with(
     (runner, scotty, bears, cards)
 }
 
-/// S11 (CR 712.8a + CR 712.11b + CR 712.11c, all 2026-09-25 edition numbering):
-/// Blex, Vexing Pest is a creature card in the graveyard, but its modal back
+/// S11 (CR 712.8a + CR 712.11b + CR 712.11c): Blex, Vexing Pest is a creature
+/// card in the graveyard, but its modal back
 /// face, Search for Blex, is a sorcery. Scotty's beam me up casts only instant
 /// and sorcery spells and "the beam me up cost is equal to that spell's mana
 /// cost", so the card is offered, only the Search for Blex face may be chosen,
@@ -3791,8 +3801,7 @@ fn scotty_casts_a_modal_dfc_sorcery_back_face_for_that_faces_mana_cost() {
     assert_eq!(zone(&runner, blex), Zone::Exile, "then exile that spell");
 }
 
-/// S14 (CR 712.11c (2026-09-25 edition numbering) + CR 601.2a): choosing Blex's
-/// creature front face at the
+/// S14 (CR 712.11c + CR 601.2a): choosing Blex's creature front face at the
 /// face prompt of a beam me up cast is refused by `apply()` itself, not only
 /// left out of the legal actions, and the refusal changes nothing: the card
 /// stays in the graveyard, no creature is returned and no mana is spent.
@@ -4129,6 +4138,50 @@ fn scotty_grant_survives_or_is_removed_by_yixlid_jailer_by_timestamp() {
     assert_eq!(zone(&runner, bears), Zone::Hand);
     assert_eq!(hand(&runner, P0).len(), 3, "Bears plus two drawn cards");
     assert_eq!(zone(&runner, scotty), Zone::Battlefield);
+}
+
+/// CR 613.1f + CR 400.7 + CR 601.2a: the cast-side counterpart of S16. Yixlid
+/// Jailer's layer-6 "Cards in graveyards lose all abilities" must keep hiding a
+/// graveyard card's ACTIVATED abilities while the card sits there, even though a
+/// spell cast out of that graveyard reads its printed spell ability (the
+/// cast-side fix in `combined_spell_ability_def`). Jack-o'-Lantern's
+/// "{1}, Exile this card from your graveyard: Add one mana of any color." is
+/// offered without Jailer and withheld under it; the control board is the reach
+/// guard that keeps the negative from being vacuous.
+#[test]
+fn yixlid_jailer_hides_a_graveyard_activated_ability() {
+    fn stage(with_jailer: bool) -> (GameRunner, ObjectId) {
+        let mut sc = GameScenario::new();
+        sc.at_phase(Phase::PreCombatMain);
+        let db = shared_card_db().expect("the integration card database");
+        if with_jailer {
+            sc.add_real_card(P0, "Yixlid Jailer", Zone::Battlefield, db);
+        }
+        let lantern = sc.add_real_card(P0, "Jack-o'-Lantern", Zone::Graveyard, db);
+        // The ability's {1} is payable from this pool, so affordability cannot
+        // be what withholds it under Jailer.
+        sc.with_mana_pool(P0, mana(ManaType::Colorless, 1));
+        let mut runner = sc.build();
+        runner.state_mut().layers_dirty.mark_full();
+        evaluate_layers(runner.state_mut());
+        (runner, lantern)
+    }
+
+    // Control: without Jailer the printed graveyard mana ability is offered.
+    let (runner, lantern) = stage(false);
+    assert_eq!(zone(&runner, lantern), Zone::Graveyard);
+    assert!(
+        offers_activation_of(&runner, lantern),
+        "REACH: the printed graveyard activation is offered without Jailer"
+    );
+
+    let (runner, lantern) = stage(true);
+    assert_eq!(zone(&runner, lantern), Zone::Graveyard);
+    assert!(
+        !offers_activation_of(&runner, lantern),
+        "CR 613.1f: Jailer's layer-6 removal empties the graveyard card's abilities, \
+         so its activated ability is not offered"
+    );
 }
 
 /// S17 (CR 709.3a + CR 709.3b + CR 709.4b + CR 202.3d + CR 118.9c): Scotty's
@@ -5114,6 +5167,26 @@ fn a_beam_stomp_stack_exit_is_not_journaled_as_a_zone_change_command() {
     assert_settled(&board.runner);
     assert_permanent_face(&board.runner, board.card, GIANT, Zone::Exile);
     assert!(has_adventure_permission(&board.runner, board.card));
+
+    // REACH: the same journal does record zone changes in this run — the
+    // creature paid for the beam me up cast returning from the battlefield to
+    // its owner's hand — so the Stack-exit absence below is not vacuous.
+    let returned = board.returned.expect("the beam cast returned a creature");
+    assert!(
+        board
+            .runner
+            .state()
+            .resolved_rules_journal
+            .entries()
+            .iter()
+            .filter_map(|entry| entry.command.as_ref())
+            .any(|command| matches!(
+                command,
+                ResolvedRulesCommand::ZoneChange(change)
+                    if change.object.object_id == returned && change.from == Zone::Battlefield
+            )),
+        "REACH: the journal records the returned creature's battlefield exit, so it is live for the Stack-exit negative"
+    );
 
     assert!(
         !board

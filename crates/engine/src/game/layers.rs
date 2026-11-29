@@ -12614,15 +12614,17 @@ fn unstarted_effect_generator_is_suppressed(
 ///   `StackSpell`-filtered statics); `{keywords, controller}` reset. CR 112.2: this pass also
 ///   reseeds each stack object's controller from its `StackEntry` default.
 ///
-/// SCOPE OF THIS PREDICATE — it does NOT govern the keyword half only. It has two callers:
+/// SCOPE OF THIS PREDICATE — it does NOT govern the keyword half only. Its callers are:
 /// `effects::effect::affected_object_ids`, which binds a resolution-time grant only to cards in
-/// the zones the pass does not own, and `collect_scan_zones`' `TargetFilter::SpecificObject`
+/// the zones the pass does not own; `collect_scan_zones`' `TargetFilter::SpecificObject`
 /// arm, which picks the scan zone for EVERY identity-filtered continuous effect regardless of
 /// modification kind. That includes the `ContinuousModification::ChangeController` that
 /// `exchange_control::resolve` installs on a stolen spell, so `Zone::Stack`'s membership here
 /// is load-bearing for the CR 613.1b controller derivation and not merely for keyword grants.
 /// Narrowing this predicate would silently stop a stolen spell's control change from reaching
-/// its object.
+/// its object. The last caller is `casting::spell_ability_source`, which reads the live ability
+/// list only in these zones and the printed baseline (`base_abilities`) elsewhere (CR 400.7 +
+/// CR 601.2a: a spell cast from an off-zone card has the card's printed characteristics).
 ///
 /// Every OTHER zone (library, graveyard, exile) is owned by `off_zone_characteristics`, which
 /// computes keywords ON DEMAND from base + active effects and never materializes them.
@@ -13631,31 +13633,9 @@ fn apply_continuous_effect_filtered(
                 }
             }
             ContinuousModification::RemoveAllAbilities => {
-                // CR 613.1f + CR 400.7: Layer 6 removes the object's ABILITY LIST. For a
-                // zone this pass does not own (Library/Graveyard/Exile/Command) Step 1
-                // never reclaims that write, so it is permanent rather than a
-                // characteristic (the pass owns Battlefield/Hand/Stack: battlefield
-                // re-seeds the full set, hand/stack re-seed keywords). It is also what the
-                // cast path reads: a card cast out of the graveyard keeps this ObjectId
-                // onto the stack (CR 400.7 makes a new object, but the materialized field
-                // rides the id), and `combined_spell_ability_def` then finds no spell
-                // ability, so the spell resolves as a no-op (Yixlid Jailer + a beam me up
-                // grant that survives by timestamp). Off-zone KEYWORD removal is still
-                // applied on demand by `off_zone_characteristics`, so this skip does not
-                // weaken flashback-class suppression.
-                //
-                // Scoped to the ability list, not the whole arm: trigger and static
-                // definitions are read from the live lists off-zone (trigger collection
-                // walks `obj.trigger_definitions`; `zones::counters_persist_on_move`
-                // walks `static_definitions`), so clearing them here is the mechanism
-                // that suppresses e.g. Genesis's graveyard upkeep trigger under Jailer.
-                // Their off-zone restore is the pre-existing leak class this fix does not
-                // widen.
-                if layer_pass_materializes_keywords(obj.zone) {
-                    Arc::make_mut(&mut obj.abilities).clear();
-                    // CR 613.1f: every ability added after this removal is granted.
-                    obj.granted_abilities_from = Some(0);
-                }
+                Arc::make_mut(&mut obj.abilities).clear();
+                // CR 613.1f: every ability added after this removal is granted.
+                obj.granted_abilities_from = Some(0);
                 obj.trigger_definitions.clear();
                 // CR 613.1f + CR 611.2c: Layer 6 removes the object's ABILITIES.
                 // A rule effect that a resolved spell or ability stored here as a

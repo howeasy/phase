@@ -1127,11 +1127,44 @@ impl PriorityCastProbe {
     }
 }
 
+/// CR 400.7 + CR 601.2a: The ability list a spell's on-stack characteristics
+/// are read from.
+///
+/// A card cast out of a zone the layer pass does not own (library, graveyard,
+/// exile, command) becomes a new object on the stack and "has all the
+/// characteristics of the card" (CR 601.2a). An off-zone Layer-6
+/// `RemoveAllAbilities` — Yixlid Jailer's "Cards in graveyards lose all
+/// abilities" — is materialized into the ORIGIN object's live `abilities`
+/// (CR 613.1f), but that effect applies only while the card is in that zone,
+/// so it must not decide what the spell does. Read the printed baseline there.
+///
+/// Zones the pass owns (battlefield, hand, stack) keep reading the live list
+/// unchanged: the pass's reset-then-apply contract owns that field there, and
+/// every cast-time text/face swap (cleave, alternative spell faces) writes
+/// both fields anyway.
+///
+/// The live list is the fallback for an off-zone object whose printed baseline
+/// was never materialized (a lightweight constructor or a legacy save), so the
+/// change cannot turn a previously readable spell into "no spell ability".
+fn spell_ability_source(obj: &crate::game::game_object::GameObject) -> &[AbilityDefinition] {
+    if crate::game::layers::layer_pass_materializes_keywords(obj.zone) {
+        return &obj.abilities;
+    }
+    let has_spell = |defs: &[AbilityDefinition]| {
+        defs.iter()
+            .any(|ability| ability.kind == AbilityKind::Spell)
+    };
+    if has_spell(&obj.base_abilities) || !has_spell(&obj.abilities) {
+        &obj.base_abilities
+    } else {
+        &obj.abilities
+    }
+}
+
 pub(crate) fn combined_spell_ability_def(
     obj: &crate::game::game_object::GameObject,
 ) -> Option<AbilityDefinition> {
-    let mut spell_abilities = obj
-        .abilities
+    let mut spell_abilities = spell_ability_source(obj)
         .iter()
         .filter(|a| a.kind == AbilityKind::Spell);
     let mut combined = spell_abilities.next()?.clone();
