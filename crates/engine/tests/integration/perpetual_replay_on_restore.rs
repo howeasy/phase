@@ -15,30 +15,42 @@
 //! are not in the committed integration fixture, so their faces are built by the
 //! production MTGJSON -> Oracle path (`build_oracle_face`) from verbatim
 //! `AtomicCards` fields and the oracle ids stored in `data/card-data.json`
-//! (MTGJSON `5.3.0+20261127`). Grizzly Bears, Wall of Stone, Runeclaw Bear and
-//! Heir to Dragonfire are loaded from the committed fixture unchanged. The test
-//! database is a subset of those faces only, so a restore either rehydrates the
-//! named printed card or the reach guard fails loudly.
+//! (MTGJSON `5.3.0+20261127`). Grizzly Bears, Wall of Stone, Runeclaw Bear,
+//! Heir to Dragonfire, Tarmogoyf and Lightning Bolt are loaded from the
+//! committed fixture unchanged; Brutal Cathar // Moonrage Brute and Paradox
+//! Shaper // Omit Variables are loaded as whole printed pairs, re-emitted with
+//! their `layout`/`face_index` metadata so the production export loader
+//! reconstructs the other face. The test database is a subset of those faces
+//! only, so a restore either rehydrates the named printed card or the reach
+//! guard fails loudly.
 
 use engine::database::mtgjson::{AtomicCard, AtomicIdentifiers, SetRelatedCards};
 use engine::database::synthesis::build_oracle_face;
 use engine::database::CardDatabase;
+use engine::game::effects::prepare::prepare_object;
 use engine::game::layers::evaluate_layers;
 use engine::game::printed_cards::{
-    rehydrate_game_from_card_db_with_finalization, CardDbRehydrationFinalization,
+    printed_ref_from_face, rehydrate_game_from_card_db_with_finalization,
+    CardDbRehydrationFinalization,
 };
-use engine::game::scenario::{GameRunner, GameScenario, P0};
+use engine::game::sba::check_state_based_actions;
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
+use engine::game::transform::{
+    apply_resolved_transform, transform_permanent_with_cause, TransformCause,
+};
 use engine::game::triggers::drain_order_triggers_with_identity;
 use engine::types::ability::{AbilityCost, PerpetualModification, QuantityExpr};
 use engine::types::actions::GameAction;
 use engine::types::card::CardFace;
 use engine::types::game_state::{
-    GameState, PersistedGameState, PersistedRestoreFinalization, WaitingFor,
+    CastingVariant, DayNight, GameState, PersistedGameState, PersistedRestoreFinalization,
+    WaitingFor,
 };
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaType, ManaUnit};
 use engine::types::phase::Phase;
+use engine::types::resolved_commands::ResolvedRulesCommand;
 use engine::types::statics::StaticMode;
 use engine::types::zones::Zone;
 use engine::types::PtValue;
@@ -151,35 +163,117 @@ fn forgefire_automaton_face() -> CardFace {
     build_oracle_face(&card, Some(FORGEFIRE_ORACLE_ID.to_string()))
 }
 
-/// The printed fixture cards every test may place, plus the caller's synthetic
-/// faces. Keys are the database's lowercase lookup keys.
-const FIXTURE_CARDS: [&str; 4] = [
+/// The printed single-face fixture cards every test may place, plus the
+/// caller's synthetic faces. Keys are the database's lowercase lookup keys.
+/// Multi-face cards (Brutal Cathar // Moonrage Brute, Paradox Shaper // Omit
+/// Variables) are added as whole pairs by [`card_db_with_layouts`], because the
+/// production loader needs the pair's `layout`/`face_index` metadata to
+/// reconstruct the other face.
+const FIXTURE_CARDS: [&str; 6] = [
     "Grizzly Bears",
     "Wall of Stone",
     "Runeclaw Bear",
     "Heir to Dragonfire",
+    "Tarmogoyf",
+    "Lightning Bolt",
 ];
 
-fn card_db(extra: &[CardFace]) -> CardDatabase {
-    let fixture = shared_card_db().expect("the committed integration fixture must load");
-    let mut records = serde_json::Map::new();
-    for name in FIXTURE_CARDS {
-        let face = fixture
-            .get_face_by_name(name)
-            .unwrap_or_else(|| panic!("the integration fixture is missing {name}"));
-        records.insert(
-            name.to_lowercase(),
-            serde_json::to_value(face).expect("a fixture face serializes"),
-        );
+/// One card-data export record. `layout`/`face_index` are the multi-face
+/// metadata `CardDatabase::from_json_str` indexes; single-face cards carry
+/// neither.
+struct DbEntry {
+    key: String,
+    face: CardFace,
+    layout: Option<&'static str>,
+    face_index: Option<usize>,
+}
+
+impl DbEntry {
+    fn single(face: CardFace) -> Self {
+        Self {
+            key: face.name.to_lowercase(),
+            face,
+            layout: None,
+            face_index: None,
+        }
     }
-    for face in extra {
-        records.insert(
-            face.name.to_lowercase(),
-            serde_json::to_value(face).expect("a synthetic face serializes"),
-        );
+}
+
+fn fixture_face(fixture: &CardDatabase, name: &str) -> CardFace {
+    fixture
+        .get_face_by_name(name)
+        .unwrap_or_else(|| panic!("the integration fixture is missing {name}"))
+        .clone()
+}
+
+/// Both printed faces of a fixture multi-face card, tagged with the layout and
+/// face order the export loader reconstructs the pair from.
+fn fixture_pair(fixture: &CardDatabase, front: &str, layout: &'static str) -> [DbEntry; 2] {
+    let front_face = fixture_face(fixture, front);
+    let printed_ref = printed_ref_from_face(&front_face)
+        .unwrap_or_else(|| panic!("the fixture card {front} has no oracle id"));
+    let back_face = fixture
+        .get_other_face_by_printed_ref(&printed_ref)
+        .unwrap_or_else(|| panic!("the integration fixture has no sibling face for {front}"))
+        .clone();
+    [
+        DbEntry {
+            key: front_face.name.to_lowercase(),
+            face: front_face,
+            layout: Some(layout),
+            face_index: Some(0),
+        },
+        DbEntry {
+            key: back_face.name.to_lowercase(),
+            face: back_face,
+            layout: Some(layout),
+            face_index: Some(1),
+        },
+    ]
+}
+
+fn build_card_db(entries: Vec<DbEntry>) -> CardDatabase {
+    let mut records = serde_json::Map::new();
+    for entry in entries {
+        let mut value = serde_json::to_value(&entry.face).expect("a test card face serializes");
+        let object = value
+            .as_object_mut()
+            .expect("a card face serializes as a JSON object");
+        if let Some(layout) = entry.layout {
+            object.insert(
+                "layout".to_string(),
+                serde_json::Value::String(layout.to_string()),
+            );
+        }
+        if let Some(face_index) = entry.face_index {
+            object.insert(
+                "face_index".to_string(),
+                serde_json::Value::from(face_index as u64),
+            );
+        }
+        records.insert(entry.key, value);
     }
     CardDatabase::from_json_str(&serde_json::Value::Object(records).to_string())
         .expect("the test card database parses")
+}
+
+fn card_db(extra: &[CardFace]) -> CardDatabase {
+    card_db_with_layouts(extra, &[])
+}
+
+/// The printed fixture cards, the caller's synthetic single faces, and whole
+/// fixture pairs named as `(front face, export layout)`.
+fn card_db_with_layouts(extra: &[CardFace], pairs: &[(&str, &'static str)]) -> CardDatabase {
+    let fixture = shared_card_db().expect("the committed integration fixture must load");
+    let mut entries: Vec<DbEntry> = FIXTURE_CARDS
+        .iter()
+        .map(|name| DbEntry::single(fixture_face(fixture, name)))
+        .collect();
+    entries.extend(extra.iter().cloned().map(DbEntry::single));
+    for &(front, layout) in pairs {
+        entries.extend(fixture_pair(fixture, front, layout));
+    }
+    build_card_db(entries)
 }
 
 fn printed_power(db: &CardDatabase, name: &str) -> i32 {
@@ -560,4 +654,544 @@ fn modify_pt_restore_is_not_double_applied() {
     );
     let second = restore(&first, &db);
     assert_eq!(snapshot(&second, heir), snapshot(&first, heir));
+}
+
+/// Pass priority once from the active player to P1 (two-player game).
+fn pass_to_p1(runner: &mut GameRunner) {
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P0),
+        "P0 must hold priority before passing, got {:?}",
+        runner.state().waiting_for
+    );
+    runner.act(GameAction::PassPriority).expect("pass priority");
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P1),
+        "P1 must hold priority after the pass, got {:?}",
+        runner.state().waiting_for
+    );
+}
+
+/// The one linked exile copy of `donor`'s prepare spell (CR 722.3c).
+fn prepared_copy_id(state: &GameState, donor: ObjectId) -> ObjectId {
+    let mut ids: Vec<ObjectId> = state
+        .objects
+        .iter()
+        .filter(|(_, obj)| obj.prepared_copy_source == Some(donor))
+        .map(|(id, _)| *id)
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids.len(), 1, "exactly one linked prepare copy, got {ids:?}");
+    ids[0]
+}
+
+/// Prototype: a prototyped Forgefire Automaton is the {2}{B} 3/2 alternative
+/// set (CR 702.160a + CR 718.3b). Baffling Defenses' perpetual `SetBasePower(0)`
+/// wins layer 7b over the prototype's 7a-installed power (CR 208.4a + CR
+/// 613.4b), leaving live 0/2 and base 0; a card-database reset must re-install
+/// the prototype form and replay the recorded set once.
+///
+/// Discriminating: without the 7b override the live power is the prototype's 3
+/// both before and after the restore; without the face reset/replay the restored
+/// base power returns to the printed 8 and the live power to the prototype's 3.
+/// The prototype-form reach guard keeps a non-prototype cast (printed 8/5) from
+/// passing this test.
+#[test]
+fn prototype_set_survives_restore() {
+    let db = card_db(&[baffling_defenses_face(), forgefire_automaton_face()]);
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let forgefire = scenario.add_real_card(P0, "Forgefire Automaton", Zone::Hand, &db);
+    let baffling = scenario.add_real_card(P1, "Baffling Defenses", Zone::Hand, &db);
+    let mut p0_pool = mana(ManaType::Black, 1);
+    p0_pool.extend(mana(ManaType::Colorless, 2));
+    scenario.with_mana_pool(P0, p0_pool);
+    let mut p1_pool = mana(ManaType::White, 1);
+    p1_pool.extend(mana(ManaType::Colorless, 1));
+    scenario.with_mana_pool(P1, p1_pool);
+
+    let mut runner = scenario.build();
+    runner
+        .cast(forgefire)
+        .casting_variant(CastingVariant::Prototype)
+        .resolve();
+    flush_layers(&mut runner);
+
+    let (zone, prototype_used, power, toughness) = {
+        let obj = &runner.state().objects[&forgefire];
+        (
+            obj.zone,
+            obj.prototype_form.is_some(),
+            obj.power,
+            obj.toughness,
+        )
+    };
+    assert_eq!(zone, Zone::Battlefield);
+    assert!(
+        prototype_used,
+        "reach guard: the cast really took the prototype alternative cost"
+    );
+    assert_eq!(
+        (power, toughness),
+        (Some(3), Some(2)),
+        "CR 718.3b: the permanent has the alternative 3/2 characteristics"
+    );
+
+    pass_to_p1(&mut runner);
+    runner.cast(baffling).target_object(forgefire).resolve();
+    flush_layers(&mut runner);
+
+    let printed = printed_power(&db, "Forgefire Automaton");
+    assert_eq!(printed, 8, "the normal printed power is the control value");
+    let pre = snapshot(runner.state(), forgefire);
+    assert_eq!(
+        (pre.base_power, pre.base_toughness, pre.power, pre.toughness),
+        (Some(0), Some(5), Some(0), Some(2)),
+        "the 7b set overwrites the prototype's live power; the prototype form \
+         still supplies the live toughness while the printed base toughness is 5"
+    );
+    assert_eq!(pre.mods, 1, "one recorded SetBasePower, got {:?}", pre.mods);
+    assert_ne!(pre.power, Some(printed));
+    assert_eq!(set_base_power(runner.state(), forgefire), Some(0));
+
+    let state = runner.state().clone();
+    let restored = restore(&state, &db);
+    assert_eq!(snapshot(&restored, forgefire), pre);
+    assert!(
+        restored.objects[&forgefire].prototype_form.is_some(),
+        "the prototype form must survive the card-database reset"
+    );
+    assert_eq!(set_base_power(&restored, forgefire), Some(0));
+    let second = restore(&restored, &db);
+    assert_eq!(snapshot(&second, forgefire), snapshot(&restored, forgefire));
+}
+
+/// CDA: Tarmogoyf's printed `*`/`1+*` is a characteristic-defining ability
+/// (CR 604.3) that functions in every zone. With a creature and an instant in
+/// the graveyards the live body is 2/3; Baffling Defenses' perpetual set wins
+/// layer 7b for power only (CR 208.4a + CR 613.4b), so live 0/3 and base 0, and
+/// the CDA is overwritten again after a restore.
+///
+/// Discriminating: without the 7b override the live power is the CDA's 2 before
+/// and after the restore; without the face reset/replay the restored base is the
+/// printed `*`-as-0 and the live power re-derives to 2. The pre-edit 2/3 reach
+/// guard proves the CDA was actually doing the work.
+#[test]
+fn tarmogoyf_cda_set_pre_and_post_restore() {
+    let db = card_db(&[baffling_defenses_face()]);
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let goyf = scenario.add_real_card(P0, "Tarmogoyf", Zone::Hand, &db);
+    let baffling = scenario.add_real_card(P1, "Baffling Defenses", Zone::Hand, &db);
+    scenario.add_real_card(P0, "Grizzly Bears", Zone::Graveyard, &db);
+    scenario.add_real_card(P1, "Lightning Bolt", Zone::Graveyard, &db);
+    let mut p0_pool = mana(ManaType::Green, 1);
+    p0_pool.extend(mana(ManaType::Colorless, 1));
+    scenario.with_mana_pool(P0, p0_pool);
+    let mut p1_pool = mana(ManaType::White, 1);
+    p1_pool.extend(mana(ManaType::Colorless, 1));
+    scenario.with_mana_pool(P1, p1_pool);
+
+    let mut runner = scenario.build();
+    runner.cast(goyf).resolve();
+    flush_layers(&mut runner);
+
+    let (zone, cda_power, cda_toughness, printed_base) = {
+        let obj = &runner.state().objects[&goyf];
+        (obj.zone, obj.power, obj.toughness, obj.base_power)
+    };
+    assert_eq!(zone, Zone::Battlefield);
+    assert_eq!(
+        (cda_power, cda_toughness),
+        (Some(2), Some(3)),
+        "reach guard: two card types in the graveyards give the CDA 2/3"
+    );
+    assert_ne!(
+        cda_power, printed_base,
+        "the live power must be layer-derived, not the printed base"
+    );
+
+    pass_to_p1(&mut runner);
+    runner.cast(baffling).target_object(goyf).resolve();
+    flush_layers(&mut runner);
+
+    let pre = snapshot(runner.state(), goyf);
+    assert_eq!(
+        (pre.base_power, pre.power),
+        (Some(0), Some(0)),
+        "the 7b set overwrites the CDA's live power"
+    );
+    assert_eq!(
+        pre.toughness,
+        Some(3),
+        "toughness is still the CDA value (two card types + 1)"
+    );
+    assert_eq!(pre.mods, 1, "one recorded SetBasePower, got {:?}", pre.mods);
+    assert_eq!(set_base_power(runner.state(), goyf), Some(0));
+
+    let state = runner.state().clone();
+    let restored = restore(&state, &db);
+    assert_eq!(snapshot(&restored, goyf), pre);
+    assert_eq!(set_base_power(&restored, goyf), Some(0));
+    let second = restore(&restored, &db);
+    assert_eq!(snapshot(&second, goyf), snapshot(&restored, goyf));
+}
+
+/// Graveyard: a perpetually set base power follows the card across the
+/// battlefield-to-graveyard move (CR 400.7 the object is the same card; the
+/// digital-only "perpetually" edit has no CR entry and is modelled on CR
+/// 208.4a + CR 613.4b). The card is edited through the real Baffling Defenses
+/// cast on the battlefield, then really dies to Lightning Bolt (CR 704.5g).
+///
+/// Note (doubt recorded deliberately): the printed Tarmogoyf `*` parses to
+/// `base_power = Some(0)` (`parse_pt` maps a dynamic value to 0), so `base == 0`
+/// after the restore is also what a *missing* replay would produce. This test
+/// therefore guards the graveyard zone move and the single recorded edit, not
+/// the replay itself; swapping the edit for a non-zero set (the Teyo path) would
+/// make it reverse-fail.
+#[test]
+fn graveyard_cda_base_set_survives_restore() {
+    let db = card_db(&[baffling_defenses_face()]);
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let goyf = scenario.add_real_card(P0, "Tarmogoyf", Zone::Hand, &db);
+    let baffling = scenario.add_real_card(P1, "Baffling Defenses", Zone::Hand, &db);
+    let bolt = scenario.add_real_card(P1, "Lightning Bolt", Zone::Hand, &db);
+    scenario.add_real_card(P0, "Grizzly Bears", Zone::Graveyard, &db);
+    let mut p0_pool = mana(ManaType::Green, 1);
+    p0_pool.extend(mana(ManaType::Colorless, 1));
+    scenario.with_mana_pool(P0, p0_pool);
+    let mut p1_pool = mana(ManaType::White, 1);
+    p1_pool.extend(mana(ManaType::Colorless, 1));
+    p1_pool.extend(mana(ManaType::Red, 1));
+    scenario.with_mana_pool(P1, p1_pool);
+
+    let mut runner = scenario.build();
+    runner.cast(goyf).resolve();
+    flush_layers(&mut runner);
+
+    pass_to_p1(&mut runner);
+    runner.cast(baffling).target_object(goyf).resolve();
+    flush_layers(&mut runner);
+    let edited = snapshot(runner.state(), goyf);
+    assert_eq!(
+        (edited.base_power, edited.power),
+        (Some(0), Some(0)),
+        "reach guard: the set landed while the card was on the battlefield"
+    );
+    assert_eq!(edited.mods, 1);
+
+    pass_to_p1(&mut runner);
+    runner.cast(bolt).target_object(goyf).resolve();
+    // CR 704.5g: lethal damage destroys the creature as a state-based action.
+    check_state_based_actions(runner.state_mut(), &mut Vec::new());
+
+    let dead = &runner.state().objects[&goyf];
+    assert_eq!(
+        dead.zone,
+        Zone::Graveyard,
+        "the 3 damage must kill the 0-power creature"
+    );
+    assert_eq!(dead.base_power, Some(0));
+    assert_eq!(dead.perpetual_mods.len(), 1);
+
+    let state = runner.state().clone();
+    let restored = restore(&state, &db);
+    let card = &restored.objects[&goyf];
+    assert_eq!(card.zone, Zone::Graveyard);
+    assert_eq!(card.base_power, Some(0));
+    assert_eq!(
+        card.perpetual_mods.len(),
+        1,
+        "the single recorded edit must survive the zone move and restore"
+    );
+    assert_eq!(set_base_power(&restored, goyf), Some(0));
+    let second = restore(&restored, &db);
+    assert_eq!(
+        second.objects[&goyf].perpetual_mods,
+        card.perpetual_mods,
+        "a second restore must not duplicate the recorded edit"
+    );
+}
+
+/// Transform: Brutal Cathar // Moonrage Brute carries Baffling Defenses' set
+/// through a real daybound/nightbound transform (CR 701.27a + CR 702.145b), a
+/// restore while transformed, a second real edit (Teyo `[+1]`, a set equal to
+/// the Brute's toughness plus its sibling grant), and a transform back to day.
+///
+/// The second edit is applied while the front face is stashed, so the
+/// apply-time stash patch must install it on the hidden Brutal Cathar as well;
+/// the front then carries both base-power sets (0 then 3) and the granted
+/// self-static. Discriminating: without the transform replay the Brute is the
+/// printed 3/3; without the rehydrate/scratch replay the restored transformed
+/// object loses the set; without the apply-time stash patch the front returns
+/// with only the first set (base 0, live 0/2).
+#[test]
+fn brutal_cathar_transform_restore_and_second_edit() {
+    let db = card_db_with_layouts(
+        &[baffling_defenses_face(), teyo_agis_adept_face()],
+        &[("Brutal Cathar", "transform")],
+    );
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let cathar = scenario.add_real_card(P0, "Brutal Cathar", Zone::Battlefield, &db);
+    let teyo = scenario.add_real_card(P0, "Teyo, Aegis Adept", Zone::Battlefield, &db);
+    let baffling = scenario.add_real_card(P1, "Baffling Defenses", Zone::Hand, &db);
+    let mut p1_pool = mana(ManaType::White, 1);
+    p1_pool.extend(mana(ManaType::Colorless, 1));
+    scenario.with_mana_pool(P1, p1_pool);
+
+    let mut runner = scenario.build();
+    assert_eq!(runner.state().objects[&cathar].name, "Brutal Cathar");
+    pass_to_p1(&mut runner);
+    runner.cast(baffling).target_object(cathar).resolve();
+    flush_layers(&mut runner);
+    let front = snapshot(runner.state(), cathar);
+    assert_eq!(
+        (front.base_power, front.base_toughness, front.power, front.toughness),
+        (Some(0), Some(2), Some(0), Some(2))
+    );
+    assert_eq!(front.mods, 1);
+
+    runner.state_mut().day_night = Some(DayNight::Day);
+    transform_permanent_with_cause(
+        runner.state_mut(),
+        cathar,
+        TransformCause::DayNightDesignation,
+        &mut Vec::new(),
+    )
+    .expect("the daybound permanent must transform into its nightbound face");
+    runner.state_mut().day_night = Some(DayNight::Night);
+    flush_layers(&mut runner);
+
+    let pre = snapshot(runner.state(), cathar);
+    let transformed = &runner.state().objects[&cathar];
+    assert_eq!(transformed.name, "Moonrage Brute");
+    assert!(transformed.transformed);
+    assert_eq!(
+        (pre.base_power, pre.base_toughness, pre.power, pre.toughness),
+        (Some(0), Some(3), Some(0), Some(3)),
+        "the printed 3/3 back face keeps the replayed set"
+    );
+    assert_eq!(pre.mods, 1);
+
+    let state = runner.state().clone();
+    let restored = restore(&state, &db);
+    assert_eq!(snapshot(&restored, cathar), pre);
+    let restored_obj = &restored.objects[&cathar];
+    assert_eq!(restored_obj.name, "Moonrage Brute");
+    assert!(restored_obj.transformed);
+    assert_eq!(
+        restored_obj
+            .back_face
+            .as_ref()
+            .expect("the front face is stashed while transformed")
+            .power,
+        Some(0),
+        "the stashed Brutal Cathar carries the recorded edit"
+    );
+
+    let mut runner = GameRunner::from_state(restored);
+    let plus_one = loyalty_ability_index(&runner, teyo, 1);
+    runner
+        .activate(teyo, plus_one)
+        .target_object(cathar)
+        .resolve();
+    flush_layers(&mut runner);
+
+    let second = snapshot(runner.state(), cathar);
+    assert_eq!(
+        (second.base_power, second.power),
+        (Some(3), Some(3)),
+        "Teyo freezes the Brute's toughness (3) as the target's base power"
+    );
+    assert_eq!((second.base_toughness, second.toughness), (Some(3), Some(3)));
+    assert_eq!(
+        second.mods, 3,
+        "Baffling, Teyo's set and Teyo's sibling grant"
+    );
+    assert_eq!(attack_static_counts(runner.state(), cathar), (1, 1));
+
+    runner.state_mut().day_night = Some(DayNight::Day);
+    transform_permanent_with_cause(
+        runner.state_mut(),
+        cathar,
+        TransformCause::DayNightDesignation,
+        &mut Vec::new(),
+    )
+    .expect("the nightbound permanent must transform back into its daybound face");
+    flush_layers(&mut runner);
+
+    let front = &runner.state().objects[&cathar];
+    assert_eq!(front.name, "Brutal Cathar");
+    assert!(!front.transformed);
+    let post = snapshot(runner.state(), cathar);
+    assert_eq!(
+        (post.base_power, post.power),
+        (Some(3), Some(3)),
+        "the returned front carries both base-power sets (0 then 3)"
+    );
+    assert_eq!((post.base_toughness, post.toughness), (Some(2), Some(2)));
+    assert_eq!(post.mods, 3);
+    assert_eq!(
+        attack_static_counts(runner.state(), cathar),
+        (1, 1),
+        "Teyo's sibling grant is in the stash the transform turns up"
+    );
+}
+
+/// Journal replay: the transform is recorded as an exact resolved command and
+/// re-applying it with `apply_resolved_transform` rebuilds the same face, live
+/// and base P/T, and the recorded edit exactly once (CR 701.27a; the journal is
+/// CR 733's resolved-command record).
+///
+/// Discriminating: removing the printed-incoming replay in
+/// `swap_object_faces_replaying_printed_incoming` makes the journal-built state
+/// the printed 3/3 with no set applied; a list replay that appends instead of
+/// installing once leaves two `SetBasePower` entries.
+#[test]
+fn transform_journal_replay_is_deterministic() {
+    let db = card_db_with_layouts(
+        &[baffling_defenses_face()],
+        &[("Brutal Cathar", "transform")],
+    );
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let cathar = scenario.add_real_card(P0, "Brutal Cathar", Zone::Battlefield, &db);
+    let baffling = scenario.add_real_card(P1, "Baffling Defenses", Zone::Hand, &db);
+    let mut p1_pool = mana(ManaType::White, 1);
+    p1_pool.extend(mana(ManaType::Colorless, 1));
+    scenario.with_mana_pool(P1, p1_pool);
+
+    let mut runner = scenario.build();
+    pass_to_p1(&mut runner);
+    runner.cast(baffling).target_object(cathar).resolve();
+    flush_layers(&mut runner);
+
+    let pre_transform = runner.state().clone();
+    transform_permanent_with_cause(
+        runner.state_mut(),
+        cathar,
+        TransformCause::DayNightDesignation,
+        &mut Vec::new(),
+    )
+    .expect("the daybound permanent must transform");
+    flush_layers(&mut runner);
+    let original = runner.state().objects[&cathar].clone();
+
+    let command = runner
+        .state()
+        .resolved_rules_journal
+        .entries()
+        .iter()
+        .rev()
+        .filter_map(|entry| entry.command.clone())
+        .find_map(|command| match command {
+            ResolvedRulesCommand::ObjectTransform(command) if command.object.object_id == cathar => {
+                Some(command)
+            }
+            _ => None,
+        })
+        .expect("reach guard: the transform is journaled as a resolved command");
+    assert!(
+        !command.expected_old_transformed && command.resulting_transformed,
+        "the recorded transition is front face -> back face"
+    );
+
+    let mut replay = pre_transform;
+    apply_resolved_transform(&mut replay, &command)
+        .expect("the recorded transform replays against its captured predecessor");
+    replay.layers_dirty.mark_full();
+    evaluate_layers(&mut replay);
+    let replayed = &replay.objects[&cathar];
+
+    assert_eq!(replayed.name, original.name);
+    assert_eq!(replayed.transformed, original.transformed);
+    assert_eq!(
+        (replayed.base_power, replayed.power, replayed.toughness),
+        (original.base_power, original.power, original.toughness),
+        "replay must reproduce the base and live body"
+    );
+    assert_eq!(
+        replayed.perpetual_mods, original.perpetual_mods,
+        "replay must not append a second recorded edit"
+    );
+    assert_eq!(
+        replayed
+            .perpetual_mods
+            .iter()
+            .filter(|modification| matches!(
+                modification,
+                PerpetualModification::SetBasePower { .. }
+            ))
+            .count(),
+        1,
+        "exactly one replayed SetBasePower"
+    );
+    assert_eq!(set_base_power(&replay, cathar), Some(0));
+}
+
+/// Prepare: the exile copy of a prepared permanent's prepare spell has only
+/// that spell's characteristics (CR 722.3c), so it must not inherit the donor's
+/// recorded perpetual edit, while the donor keeps its base 0 across a restore.
+/// Paradox Shaper's prepare spell is the printed sorcery Omit Variables (no
+/// P/T); the copy is created through the production `prepare_object` authority.
+///
+/// Discriminating: reverting the `strip_non_copiable_state` clear leaves the
+/// donor's `SetBasePower(0)` on the copy (`perpetual_mods` non-empty).
+#[test]
+fn prepare_copy_does_not_inherit_mods() {
+    let db = card_db_with_layouts(
+        &[baffling_defenses_face()],
+        &[("Paradox Shaper", "prepare")],
+    );
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let shaper = scenario.add_real_card(P0, "Paradox Shaper", Zone::Battlefield, &db);
+    let baffling = scenario.add_real_card(P1, "Baffling Defenses", Zone::Hand, &db);
+    let mut p1_pool = mana(ManaType::White, 1);
+    p1_pool.extend(mana(ManaType::Colorless, 1));
+    scenario.with_mana_pool(P1, p1_pool);
+
+    let mut runner = scenario.build();
+    pass_to_p1(&mut runner);
+    runner.cast(baffling).target_object(shaper).resolve();
+    flush_layers(&mut runner);
+
+    let pre = snapshot(runner.state(), shaper);
+    assert_eq!((pre.base_power, pre.power), (Some(0), Some(0)));
+    assert_eq!(pre.mods, 1);
+
+    prepare_object(runner.state_mut(), shaper, &mut Vec::new());
+    flush_layers(&mut runner);
+    assert!(
+        runner.state().objects[&shaper].prepared.is_some(),
+        "reach guard: the Shaper really became prepared"
+    );
+
+    let copy = &runner.state().objects[&prepared_copy_id(runner.state(), shaper)];
+    assert_eq!(copy.zone, Zone::Exile);
+    assert_eq!(copy.name, "Omit Variables");
+    assert!(
+        copy.perpetual_mods.is_empty(),
+        "CR 722.3c: the prepare-spell copy has only its own characteristics"
+    );
+    assert_eq!(
+        (copy.power, copy.toughness),
+        (None, None),
+        "the prepare spell has no printed power or toughness"
+    );
+    let donor = &runner.state().objects[&shaper];
+    assert_eq!(donor.base_power, Some(0));
+    assert_eq!(donor.perpetual_mods.len(), 1);
+
+    let restored = restore(&runner.state().clone(), &db);
+    let restored_copy = prepared_copy_id(&restored, shaper);
+    let copy = &restored.objects[&restored_copy];
+    assert_eq!(copy.zone, Zone::Exile);
+    assert_eq!(copy.name, "Omit Variables");
+    assert!(copy.perpetual_mods.is_empty());
+    assert_eq!((copy.power, copy.toughness), (None, None));
+    let donor = &restored.objects[&shaper];
+    assert_eq!(donor.base_power, Some(0));
+    assert_eq!(donor.perpetual_mods.len(), 1);
 }
