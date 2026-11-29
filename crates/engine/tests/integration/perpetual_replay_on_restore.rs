@@ -1163,6 +1163,13 @@ fn brutal_cathar_transform_restore_and_second_edit() {
 /// `swap_object_faces_replaying_printed_incoming` makes the journal-built state
 /// the printed 3/3 with no set applied; a list replay that appends instead of
 /// installing once leaves two `SetBasePower` entries.
+///
+/// The comparison is also anchored absolutely, not only by `original` vs
+/// `replayed`: both the live transform and the journal replay must read base
+/// power 0 and live power 0 against the printed back face's 3. A replay removed
+/// from the engine changes `original` and the replay alike, so the relative
+/// assertions alone would still agree; the absolute values pin which state the
+/// replay produced.
 #[test]
 fn transform_journal_replay_is_deterministic() {
     let db = card_db_with_layouts(
@@ -1191,7 +1198,45 @@ fn transform_journal_replay_is_deterministic() {
     )
     .expect("the daybound permanent must transform");
     flush_layers(&mut runner);
+    let printed_brute_power = printed_power(&db, "Moonrage Brute");
+    assert_eq!(
+        printed_brute_power, 3,
+        "reach control: the database's printed Moonrage Brute is 3/3"
+    );
     let original = runner.state().objects[&cathar].clone();
+    assert_eq!(original.name, "Moonrage Brute");
+    assert_eq!(
+        original.base_power,
+        Some(0),
+        "the live transform must carry the recorded set on the printed back face"
+    );
+    assert_eq!(
+        original.power,
+        Some(0),
+        "layer 7b must read the recorded set as the live power"
+    );
+    assert_ne!(
+        original.power,
+        Some(printed_brute_power),
+        "absolute anchor: the recorded set is not the printed back-face power"
+    );
+    assert_eq!(
+        original
+            .perpetual_mods
+            .iter()
+            .filter(|modification| matches!(
+                modification,
+                PerpetualModification::SetBasePower { .. }
+            ))
+            .count(),
+        1,
+        "the original carries exactly one recorded SetBasePower"
+    );
+    assert_eq!(
+        set_base_power(runner.state(), cathar),
+        Some(0),
+        "the original's sole recorded edit is the frozen SetBasePower(0)"
+    );
 
     let command = runner
         .state()
@@ -1222,6 +1267,21 @@ fn transform_journal_replay_is_deterministic() {
     assert_eq!(replayed.name, original.name);
     assert_eq!(replayed.transformed, original.transformed);
     assert_eq!(
+        replayed.base_power,
+        Some(0),
+        "the replayed back face must carry the recorded set, not the printed 3"
+    );
+    assert_eq!(
+        replayed.power,
+        Some(0),
+        "the replayed live power must read the recorded set"
+    );
+    assert_ne!(
+        replayed.power,
+        Some(printed_brute_power),
+        "absolute anchor: without the transform replay the printed 3 comes back"
+    );
+    assert_eq!(
         (replayed.base_power, replayed.power, replayed.toughness),
         (original.base_power, original.power, original.toughness),
         "replay must reproduce the base and live body"
@@ -1243,6 +1303,116 @@ fn transform_journal_replay_is_deterministic() {
         "exactly one replayed SetBasePower"
     );
     assert_eq!(set_base_power(&replay, cathar), Some(0));
+}
+
+/// Disturb cast: a card carrying Baffling Defenses' `SetBasePower(0)` while it
+/// was a creature on the battlefield is cast from the graveyard transformed
+/// (CR 702.146a + CR 712.8c). The cast-time face swap installs the printed
+/// Luminous Phantom 1/1 (CR 712.8c), so the recorded set must be replayed onto
+/// that face; a persisted restore must agree with the live permanent (CR 712.8e).
+///
+/// Discriminating: without the `Disturb | MoreThanMeetsTheEye` cast-swap replay
+/// the live back face keeps the printed power 1, so `(base_power, power)` is
+/// `(1, 1)` and the absolute assertions fail. Deleting only the restore-side
+/// replay makes the restored value disagree with the live one.
+#[test]
+fn disturb_cast_replays_recorded_set_base_power() {
+    let db = card_db_with_layouts(
+        &[baffling_defenses_face()],
+        &[("Lunarch Veteran", "transform")],
+    );
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let veteran = scenario.add_real_card(P0, "Lunarch Veteran", Zone::Battlefield, &db);
+    let baffling = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, &db);
+    let bolt = scenario.add_real_card(P0, "Lightning Bolt", Zone::Hand, &db);
+    // Baffling Defenses {1}{W}, Lightning Bolt {R} and Disturb {1}{W} are all
+    // paid from this one pool; the spare red keeps Bolt fundable even when
+    // Baffling Defenses' generic half is paid with a red unit.
+    let mut pool = mana(ManaType::White, 4);
+    pool.extend(mana(ManaType::Red, 2));
+    scenario.with_mana_pool(P0, pool);
+
+    let mut runner = scenario.build();
+    runner.cast(baffling).target_object(veteran).resolve();
+    flush_layers(&mut runner);
+    assert_eq!(
+        snapshot(runner.state(), veteran).base_power,
+        Some(0),
+        "reach guard: Baffling Defenses recorded SetBasePower(0)"
+    );
+
+    runner.cast(bolt).target_object(veteran).resolve();
+    check_state_based_actions(runner.state_mut(), &mut Vec::new());
+
+    let dead = &runner.state().objects[&veteran];
+    assert_eq!(
+        dead.zone,
+        Zone::Graveyard,
+        "the 3 damage must kill the 0/1 Lunarch Veteran"
+    );
+    assert_eq!(
+        dead.base_power,
+        Some(0),
+        "the frozen set follows the card into the graveyard"
+    );
+    assert_eq!(recorded_set_base_power(runner.state(), veteran), Some(0));
+
+    let printed_front_power = printed_power(&db, "Lunarch Veteran");
+    let printed_back_power = printed_power(&db, "Luminous Phantom");
+    assert_eq!(printed_front_power, 1, "reach control: the front face is 1/1");
+    assert_eq!(
+        printed_back_power, 1,
+        "reach control: the printed back face is a 1/1"
+    );
+
+    runner
+        .cast(veteran)
+        .casting_variant(CastingVariant::Disturb)
+        .resolve();
+    flush_layers(&mut runner);
+
+    let live = snapshot(runner.state(), veteran);
+    let permanent = &runner.state().objects[&veteran];
+    assert_eq!(
+        (permanent.zone, permanent.name.as_str()),
+        (Zone::Battlefield, "Luminous Phantom"),
+        "the disturb cast resolves with the back face up"
+    );
+    assert_eq!(
+        (live.base_power, live.power),
+        (Some(0), Some(0)),
+        "the cast swap must replay the recorded set onto the printed 1/1"
+    );
+    assert_eq!(
+        (live.base_toughness, live.toughness),
+        (Some(1), Some(1)),
+        "the recorded set touches only power"
+    );
+    assert_eq!(live.mods, 1, "replay must not append another recording");
+    assert_ne!(
+        live.power,
+        Some(printed_back_power),
+        "absolute anchor: the live power is the recorded 0, not the printed 1"
+    );
+    assert_eq!(recorded_set_base_power(runner.state(), veteran), Some(0));
+
+    let state = runner.state().clone();
+    let restored = restore(&state, &db);
+    assert_eq!(
+        snapshot(&restored, veteran),
+        live,
+        "live and restored back face must carry the same recorded set"
+    );
+    assert_eq!(restored.objects[&veteran].name, "Luminous Phantom");
+    assert_eq!(restored.objects[&veteran].base_power, Some(0));
+
+    let second = restore(&restored, &db);
+    assert_eq!(
+        snapshot(&second, veteran),
+        snapshot(&restored, veteran),
+        "a second restore must not append a second SetBasePower"
+    );
 }
 
 /// Prepare: the exile copy of a prepared permanent's prepare spell has only

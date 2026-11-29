@@ -9309,26 +9309,7 @@ fn apply_casting_variant_characteristics(
             }
         }
         CastingVariant::MoreThanMeetsTheEye | CastingVariant::Disturb => {
-            // Digital-only (no CR entry for "perpetually"): the cast swap
-            // installs the card's printed back face, so a recorded perpetual
-            // edit must be replayed there before the spell is characterized.
-            // Live, resolution only sets `transformed` without another swap, so
-            // without this replay live and restored state would disagree (the
-            // restored stack object is `Front` with a Transform stash, and the
-            // restored battlefield permanent is a real `TransformedBack`).
-            // Skipped for a swap-snapshot incoming face, which already carries
-            // the edits exactly once.
-            let all_creature_types = &state.all_creature_types;
-            if let Some(object) = state.objects.get_mut(&object_id) {
-                let incoming_is_printed = object
-                    .back_face
-                    .as_ref()
-                    .is_some_and(|face| !face.is_swap_snapshot);
-                swap_to_alternative_spell_face(object);
-                if incoming_is_printed {
-                    object.replay_perpetual_mods(all_creature_types);
-                }
-            }
+            swap_to_alternative_spell_face_replaying_perpetual(state, object_id, variant);
         }
         CastingVariant::FaceDown => {
             let profile = face_down_cast_profile(&*state, object_id);
@@ -16510,6 +16491,47 @@ fn swap_to_alternative_spell_face(obj: &mut crate::game::game_object::GameObject
     }
 }
 
+/// CR 712.8c + CR 712.11a-c: Swap to the printed alternative spell face for a
+/// Disturb or More Than Meets the Eye cast, replaying the object's recorded
+/// perpetual edits onto that freshly installed printed base before the spell
+/// is characterized.
+///
+/// Digital-only (no CR entry for "perpetually"). The cast swap installs the
+/// card's printed back face, so a recorded perpetual edit must be replayed
+/// there. Live, resolution only sets `transformed` without another swap, so
+/// without this replay live and restored state would disagree (the restored
+/// stack object is `Front` with a Transform stash, and the restored battlefield
+/// permanent is a real `TransformedBack`).
+///
+/// This is the one authority for the cast swap: the offer/commit simulations in
+/// [`apply_casting_variant_characteristics`] and the real cast in
+/// [`continue_cast_with_alternative_spell_face`] both go through it. Only the
+/// two variants that put a printed back face on the stack replay; the
+/// Adventure/Omen swap runs elsewhere and does not reach this helper. Skipped
+/// for a swap-snapshot incoming face, which already carries the edits exactly
+/// once.
+fn swap_to_alternative_spell_face_replaying_perpetual(
+    state: &mut GameState,
+    object_id: ObjectId,
+    variant: CastingVariant,
+) {
+    let replays_printed_base = matches!(
+        variant,
+        CastingVariant::MoreThanMeetsTheEye | CastingVariant::Disturb
+    );
+    let all_creature_types = &state.all_creature_types;
+    if let Some(object) = state.objects.get_mut(&object_id) {
+        let incoming_is_printed = object
+            .back_face
+            .as_ref()
+            .is_some_and(|face| !face.is_swap_snapshot);
+        swap_to_alternative_spell_face(object);
+        if replays_printed_base && incoming_is_printed {
+            object.replay_perpetual_mods(all_creature_types);
+        }
+    }
+}
+
 /// CR 715 / CR 720: Returns the Adventure-family spell layout if this object
 /// has normal creature characteristics plus an inset instant/sorcery spell
 /// face that may be chosen while casting from hand.
@@ -18745,9 +18767,7 @@ fn continue_cast_with_alternative_spell_face(
 ) -> Result<WaitingFor, EngineError> {
     // CR 712.8c + CR 712.11a-c: cast-transformed/converted spells are put on
     // the stack back face up and evaluated using only back-face characteristics.
-    if let Some(obj) = state.objects.get_mut(&object_id) {
-        swap_to_alternative_spell_face(obj);
-    }
+    swap_to_alternative_spell_face_replaying_perpetual(state, object_id, variant);
     let mut prepared =
         match prepare_spell_cast_with_variant_override(state, player, object_id, Some(variant)) {
             Ok(prepared) => prepared,
