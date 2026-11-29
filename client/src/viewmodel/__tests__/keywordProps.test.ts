@@ -124,12 +124,11 @@ describe("getKeywordDetail", () => {
     const typed = (properties: unknown[], type_filters: unknown[], controller: unknown = null) => ({
       Protection: { Filter: { type: "Typed", type_filters, controller, properties } },
     });
-    expect(getKeywordDetail(typed([], ["Creature", { Non: { Subtype: "Spirit" } }]))).toBe(
-      "from non-Spirit creatures",
-    );
-    expect(getKeywordDetail(typed([], ["Creature", { Subtype: "God" }]))).toBe(
-      "from God creatures",
-    );
+    // A subtype and a compound type line have no locale-provided word here.
+    expect(getKeywordDetail(typed([], ["Creature", { Non: { Subtype: "Spirit" } }]))).toBe("");
+    expect(getKeywordDetail(typed([], ["Creature", { Subtype: "God" }]))).toBe("");
+    expect(getKeywordDetail(typed([], [{ Subtype: "Spirit" }]))).toBe("");
+    expect(getKeywordDetail(typed([], [{ Non: { Subtype: "Spirit" } }]))).toBe("");
     expect(
       getKeywordDetail(typed([{ type: "HasSupertype", value: "Legendary" }], ["Creature"])),
     ).toBe("from legendary creatures");
@@ -190,7 +189,7 @@ describe("getKeywordDetail", () => {
     expect(
       getKeywordDetail(typed([{ type: "ColorCount", comparator: "EQ", count: 3 }], ["Creature"])),
     ).toBe("from 3-colored creatures");
-    // A y-ending type line keeps the English y→ies plural (byte-identical).
+    // A y-ending card type's plural is locale-provided, not inferred.
     expect(getKeywordDetail(typed([], ["Sorcery"]))).toBe("from sorceries");
     expect(getKeywordDetail(typed([], ["Creature"], "Opponent"))).toBe(
       "from creatures your opponents control",
@@ -253,6 +252,10 @@ describe("getKeywordDetail", () => {
     ).toBe("");
     // A malformed type-filter entry prints nothing instead of throwing.
     expect(getKeywordDetail(typed([], [null]))).toBe("");
+    // More than one card type has no single printed word.
+    expect(getKeywordDetail(typed([], ["Creature", "Artifact"]))).toBe("");
+    // An unknown card type has no locale word.
+    expect(getKeywordDetail(typed([], ["Spell"]))).toBe("");
     // An empty AnyOf property has no word.
     expect(getKeywordDetail(typed([{ type: "AnyOf", props: [] }], ["Creature"]))).toBe("");
     // Only the color-count shapes the parser lowers have a printed form.
@@ -274,14 +277,29 @@ describe("getKeywordDetail", () => {
       "keywordDetail.protectionYouControl": "YOU-CONTROL",
       "keywordDetail.protectionOpponentsControl": "THEIR-CONTROL",
       "keywordDetail.protectionNonWord": "NW<{{word}}>",
-      "keywordDetail.protectionNonSubtype": "NS<{{word}}>",
       "keywordDetail.protectionColored": "COLORED-C",
       "keywordDetail.protectionMulticolored": "MULTI-C",
       "keywordDetail.protectionColorless": "LESS-C",
       "keywordDetail.protectionMonocolored": "MONO-C",
       "keywordDetail.protectionNColored": "NC<{{count}}>",
-      "keywordDetail.protectionPluralS": "PS<{{noun}}>",
-      "keywordDetail.protectionPluralY": "PY<{{stem}}>",
+      "keywordDetail.protectionColorWhite": "c-white",
+      "keywordDetail.protectionColorBlue": "c-blue",
+      "keywordDetail.protectionColorBlack": "c-black",
+      "keywordDetail.protectionColorRed": "c-red",
+      "keywordDetail.protectionColorGreen": "c-green",
+      "keywordDetail.protectionSupertypeLegendary": "s-legendary",
+      "keywordDetail.protectionSupertypeBasic": "s-basic",
+      "keywordDetail.protectionSupertypeSnow": "s-snow",
+      "keywordDetail.protectionSupertypeWorld": "s-world",
+      "keywordDetail.protectionTypeArtifact": "t-artifact",
+      "keywordDetail.protectionTypeCreature": "t-creature",
+      "keywordDetail.protectionTypeEnchantment": "t-enchantment",
+      "keywordDetail.protectionTypeInstant": "t-instant",
+      "keywordDetail.protectionTypeLand": "t-land",
+      "keywordDetail.protectionTypePlaneswalker": "t-planeswalker",
+      "keywordDetail.protectionTypeSorcery": "t-sorcery",
+      "keywordDetail.protectionTypeBattle": "t-battle",
+      "keywordDetail.protectionTypeKindred": "t-kindred",
     };
     const previousLanguage = i18n.language;
     const previous = new Map<string, string>(
@@ -311,6 +329,9 @@ describe("getKeywordDetail", () => {
                 props: [
                   { type: "HasColor", color: "White" },
                   { type: "HasColor", color: "Blue" },
+                  { type: "HasColor", color: "Black" },
+                  { type: "HasColor", color: "Red" },
+                  { type: "HasColor", color: "Green" },
                 ],
               },
             ],
@@ -318,48 +339,108 @@ describe("getKeywordDetail", () => {
             "You",
           ),
         ),
-      ).toBe("FROM white OR blue PS<creature> YOU-CONTROL");
+      ).toBe("FROM c-white OR c-blue OR c-black OR c-red OR c-green t-creature YOU-CONTROL");
       expect(getKeywordDetail(typed([], ["Creature"], "Opponent"))).toBe(
-        "FROM PS<creature> THEIR-CONTROL",
+        "FROM t-creature THEIR-CONTROL",
       );
       // CR 702.16a: every typed-property word comes from the active locale.
       expect(
         getKeywordDetail(typed([{ type: "NotSupertype", value: "Legendary" }], ["Creature"])),
-      ).toBe("FROM NW<legendary> PS<creature>");
+      ).toBe("FROM NW<s-legendary> t-creature");
       expect(
         getKeywordDetail(typed([{ type: "NotColor", color: "White" }], ["Creature"])),
-      ).toBe("FROM NW<white> PS<creature>");
+      ).toBe("FROM NW<c-white> t-creature");
       expect(
         getKeywordDetail(
           typed([{ type: "Not", prop: { type: "HasSupertype", value: "Legendary" } }], ["Creature"]),
         ),
-      ).toBe("FROM NW<legendary> PS<creature>");
-      // A negated subtype uses the hyphenated template.
-      expect(getKeywordDetail(typed([], [{ Non: { Subtype: "Spirit" } }]))).toBe(
-        "FROM PS<NS<Spirit>>",
-      );
+      ).toBe("FROM NW<s-legendary> t-creature");
+      // Ronom Hulk's "protection from snow": a supertype with no type line.
+      expect(
+        getKeywordDetail(typed([{ type: "HasSupertype", value: "Snow" }], [])),
+      ).toBe("FROM s-snow");
+      // Every supertype reads its own key.
+      expect(
+        getKeywordDetail(
+          typed(
+            [
+              {
+                type: "AnyOf",
+                props: [
+                  { type: "HasSupertype", value: "Legendary" },
+                  { type: "HasSupertype", value: "Basic" },
+                  { type: "HasSupertype", value: "Snow" },
+                  { type: "HasSupertype", value: "World" },
+                ],
+              },
+            ],
+            [],
+          ),
+        ),
+      ).toBe("FROM s-legendary OR s-basic OR s-snow OR s-world");
+      // Every card type reads its plural key, bare and negated.
+      const typeMarkers = [
+        ["Artifact", "t-artifact"],
+        ["Creature", "t-creature"],
+        ["Enchantment", "t-enchantment"],
+        ["Instant", "t-instant"],
+        ["Land", "t-land"],
+        ["Planeswalker", "t-planeswalker"],
+        ["Sorcery", "t-sorcery"],
+        ["Battle", "t-battle"],
+        ["Kindred", "t-kindred"],
+      ] as const;
+      for (const [cardType, marker] of typeMarkers) {
+        expect(getKeywordDetail(typed([], [cardType]))).toBe(`FROM ${marker}`);
+        expect(getKeywordDetail(typed([], [{ Non: cardType }]))).toBe(`FROM NW<${marker}>`);
+      }
+      // Subtypes, compound type lines, and unknown types print nothing.
+      expect(getKeywordDetail(typed([], [{ Subtype: "Spirit" }]))).toBe("");
+      expect(getKeywordDetail(typed([], [{ Non: { Subtype: "Spirit" } }]))).toBe("");
+      expect(getKeywordDetail(typed([], ["Creature", "Artifact"]))).toBe("");
+      expect(getKeywordDetail(typed([], ["Spell"]))).toBe("");
       // CR 105: color-count shapes.
       expect(
         getKeywordDetail(typed([{ type: "ColorCount", comparator: "GE", count: 1 }], ["Creature"])),
-      ).toBe("FROM COLORED-C PS<creature>");
+      ).toBe("FROM COLORED-C t-creature");
       expect(
         getKeywordDetail(typed([{ type: "ColorCount", comparator: "GE", count: 2 }], ["Creature"])),
-      ).toBe("FROM MULTI-C PS<creature>");
+      ).toBe("FROM MULTI-C t-creature");
       expect(
         getKeywordDetail(typed([{ type: "ColorCount", comparator: "EQ", count: 0 }], ["Creature"])),
-      ).toBe("FROM LESS-C PS<creature>");
+      ).toBe("FROM LESS-C t-creature");
       expect(
         getKeywordDetail(typed([{ type: "ColorCount", comparator: "EQ", count: 1 }], ["Creature"])),
-      ).toBe("FROM MONO-C PS<creature>");
+      ).toBe("FROM MONO-C t-creature");
       expect(
         getKeywordDetail(typed([{ type: "ColorCount", comparator: "EQ", count: 3 }], ["Creature"])),
-      ).toBe("FROM NC<3> PS<creature>");
-      // A y-ending type line pluralizes from the stem template.
-      expect(getKeywordDetail(typed([], ["Sorcery"]))).toBe("FROM PY<sorcer>");
+      ).toBe("FROM NC<3> t-creature");
     } finally {
       for (const [key, value] of previous) {
         i18n.addResource("de", "game", key, value);
       }
+      await i18n.changeLanguage(previousLanguage);
+    }
+  });
+
+  it("renders protection from snow in Japanese", async () => {
+    // Ronom Hulk's engine payload: a HasSupertype Snow property, no type line.
+    const previousLanguage = i18n.language;
+    await i18n.changeLanguage("ja");
+    try {
+      expect(
+        getKeywordDetail({
+          Protection: {
+            Filter: {
+              type: "Typed",
+              type_filters: [],
+              controller: null,
+              properties: [{ type: "HasSupertype", value: "Snow" }],
+            },
+          },
+        }),
+      ).toBe("氷雪から");
+    } finally {
       await i18n.changeLanguage(previousLanguage);
     }
   });
