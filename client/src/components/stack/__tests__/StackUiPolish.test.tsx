@@ -406,20 +406,38 @@ describe("player names", () => {
     expect(screen.getByTestId("stack-controller-name")).toHaveTextContent("You");
   });
 
-  it("grows the fan by 14px on desktop and on narrow screens", () => {
+  it("steps each covered card past its whole name tag at every card size", () => {
     const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const cases = [
+      { width: viewport.width, scale: 1 },
+      { width: 700, scale: 1 },
+      { width: viewport.width, scale: 1.5 },
+    ] as const;
     try {
-      seedStack(trigger(10, "First"), trigger(11, "Second"));
-      render(<StackDisplay effectiveMultiplayerBoardLayout="focused" />);
-      const second = document.querySelector<HTMLElement>('[data-stack-entry="11"]')!;
-      expect(second.style.top).toBe("38px");
-      cleanup();
+      for (const { width, scale } of cases) {
+        Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: width });
+        act(() => {
+          usePreferencesStore.setState((state) => ({
+            flexLayout: {
+              ...state.flexLayout,
+              scales: { ...state.flexLayout.scales, stack: scale },
+            },
+          }));
+        });
+        seedStack(trigger(10, "First"), trigger(11, "Second"));
+        render(<StackDisplay effectiveMultiplayerBoardLayout="focused" />);
 
-      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 700 });
-      seedStack(trigger(10, "First"), trigger(11, "Second"));
-      render(<StackDisplay effectiveMultiplayerBoardLayout="focused" />);
-      const narrowSecond = document.querySelector<HTMLElement>('[data-stack-entry="11"]')!;
-      expect(narrowSecond.style.top).toBe("34px");
+        const first = document.querySelector<HTMLElement>('[data-stack-entry="10"]')!;
+        const cardHeight = Number.parseFloat(
+          first.querySelector<HTMLElement>("img")!.parentElement!.style.height,
+        );
+        // The tag's own top (10.5% with a 26px floor) plus its 16px line box
+        // must end before the next card starts.
+        const tagBottom = Math.ceil(Math.max(26, cardHeight * 0.105)) + 16;
+        const second = document.querySelector<HTMLElement>('[data-stack-entry="11"]')!;
+        expect(Number.parseFloat(second.style.top), `card ${cardHeight}px`).toBeGreaterThanOrEqual(tagBottom);
+        cleanup();
+      }
     } finally {
       Object.defineProperty(window, "innerWidth", {
         configurable: true,
@@ -431,6 +449,7 @@ describe("player names", () => {
         writable: true,
         value: viewport.height,
       });
+      act(() => usePreferencesStore.setState(usePreferencesStore.getInitialState()));
     }
   });
 });

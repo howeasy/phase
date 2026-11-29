@@ -145,7 +145,7 @@ afterEach(() => {
 });
 
 describe("AnimationOverlay Classic cast arc", () => {
-  it("holds the arc's veil until the step's snapshot commits", () => {
+  it("holds the arc's veil until the destination stack entry mounts", async () => {
     seed();
     render(<AnimationOverlay containerRef={containerRef} />);
 
@@ -158,14 +158,28 @@ describe("AnimationOverlay Classic cast arc", () => {
     expect(veiled()).toBe(true);
 
     act(() => useGameStore.setState({ lastCommittedSeq: 1 }));
+    // The commit update has introduced the entry, but it has not mounted yet:
+    // releasing inside that update would replay its entrance.
+    expect(veiled()).toBe(true);
+
+    const entry = document.createElement("div");
+    entry.setAttribute("data-stack-entry", String(CAST));
+    document.body.appendChild(entry);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 32));
+    });
+
     expect(veiled()).toBe(false);
   });
 
-  it("releases at once when the commit has already landed", () => {
+  it("releases at once when the commit and the destination have landed", () => {
     seed();
     render(<AnimationOverlay containerRef={containerRef} />);
 
     act(() => useGameStore.setState({ lastCommittedSeq: 1 }));
+    const entry = document.createElement("div");
+    entry.setAttribute("data-stack-entry", String(CAST));
+    document.body.appendChild(entry);
     act(() => latestArc().onComplete());
 
     expect(veiled()).toBe(false);

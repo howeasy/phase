@@ -32,6 +32,7 @@ import { stackEntryDescription } from "../../utils/stackEntryDescription.ts";
 import { triggerArrival } from "./triggerArrival.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { BOARD_STACK_SLIDE_MS } from "../../animation/boardMotion.ts";
+import { STACK_NAME_TAG_TOP } from "./stackLayout.ts";
 import { ManaCostPips } from "../mana/ManaCostPips.tsx";
 import { getCardImageSrcSetProps } from "../card/cardImageSrcSet.ts";
 import { PopoverMenu } from "../menu/PopoverMenu.tsx";
@@ -793,7 +794,9 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
         className="absolute left-[7px] z-20 max-w-[65%] truncate rounded-full px-1.5 text-[10px] font-bold leading-4 text-black shadow"
         // Under the printed title and clear of both the fixed-px count badges
         // (bottom 24px) and the card-scaled cost pips (bottom ~9.3% height).
-        style={{ top: "max(26px, 10.5%)", backgroundColor: seatColor }}
+        // StackDisplay steps the fan from this same top so the next card never
+        // covers the tag; see stackLayout.ts.
+        style={{ top: STACK_NAME_TAG_TOP, backgroundColor: seatColor }}
       >
         {controllerName}
       </button>

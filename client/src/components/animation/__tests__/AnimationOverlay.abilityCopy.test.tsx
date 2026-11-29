@@ -142,7 +142,7 @@ afterEach(() => {
 });
 
 describe("AnimationOverlay activated-ability copies", () => {
-  it("holds the arriving stack entry's veil until the presented snapshot commits", async () => {
+  it("holds the arriving stack entry's veil until the commit mounts it", async () => {
     seed();
     render(<AnimationOverlay containerRef={containerRef} />);
 
@@ -157,7 +157,16 @@ describe("AnimationOverlay activated-ability copies", () => {
     expect(copies()).toBe(0);
     expect(veiled(ENTRY)).toBe(true);
 
+    // The measurement anchor is not the committed entry; the real one mounts
+    // only with the commit's render.
+    document.querySelector(`[data-stack-entry="${ENTRY}"]`)?.remove();
     act(() => useGameStore.setState({ lastCommittedSeq: 1 }));
+    expect(veiled(ENTRY)).toBe(true);
+
+    const entry = document.createElement("div");
+    entry.setAttribute("data-stack-entry", String(ENTRY));
+    document.body.appendChild(entry);
+    await advancePainted(32);
 
     expect(veiled(ENTRY)).toBe(false);
   });

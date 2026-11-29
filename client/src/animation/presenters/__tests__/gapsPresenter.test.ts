@@ -73,6 +73,7 @@ describe("the missing moments in the Classic presenter", () => {
       after: null,
       timeScale: 1,
       mode: "turn",
+      snapshotSeq: 5,
     };
 
     presenter.spawnCardTurn(turn);
@@ -160,6 +161,7 @@ describe("the missing moments in the Classic presenter", () => {
       snapshot: null,
       destination: { x: 300, y: 400 },
       pace: 1,
+      snapshotSeq: 5,
     });
 
     expect(setAllTargetsFizzles).toHaveBeenCalledTimes(1);
@@ -182,7 +184,7 @@ describe("the missing moments in the Classic presenter", () => {
       objectId === 7 ? new DOMRect(10, 20, 60, 80) : new DOMRect(110, 20, 60, 80),
     );
 
-    presenter.spawnAttachmentTuck(7, { Object: 8 }, 1);
+    presenter.spawnAttachmentTuck(7, { Object: 8 }, 1, 5);
 
     expect(animateOf(attachment)).toHaveBeenCalledTimes(1);
     const [frames, timing] = animateOf(attachment).mock.calls[0]! as [Keyframe[], KeyframeAnimationOptions];
@@ -196,6 +198,11 @@ describe("the missing moments in the Classic presenter", () => {
     animation.onfinish?.();
     expect(host.style.zIndex).toBe("");
     expect(attachment.style.zIndex).toBe("");
+
+    // The commit cancels the filled frame, so a reused card cannot keep the
+    // offset into the next state.
+    useGameStore.setState({ lastCommittedSeq: 5 });
+    expect(animation.cancel).toHaveBeenCalled();
   });
 
   it("slides a controlled card to the new board and shows its rose edge once", () => {
@@ -206,11 +213,11 @@ describe("the missing moments in the Classic presenter", () => {
     const card = document.querySelector<HTMLElement>('[data-object-id="7"]')!;
     const board = document.querySelector<HTMLElement>('[data-testid="player-area-1"]')!;
     board.getBoundingClientRect = () => new DOMRect(200, 100, 200, 120);
-    stubAnimate(card);
+    const cardAnimation = stubAnimate(card);
     stubAnimate(board);
     const { presenter } = presenterFactory(() => new DOMRect(10, 20, 60, 80));
 
-    presenter.spawnControlSlide(7, 1, 1, true);
+    presenter.spawnControlSlide(7, 1, 1, true, 5);
 
     const [frames, timing] = animateOf(card).mock.calls[0]! as [Keyframe[], KeyframeAnimationOptions];
     expect(frames[1]?.translate).toBe("260px 100px");
@@ -220,6 +227,49 @@ describe("the missing moments in the Classic presenter", () => {
     expect(`${edgeFrames[1]?.boxShadow}`).toContain("#e8a0a8");
     expect(edgeTiming.duration).toBe(420);
     expect(edgeTiming.delay).toBe(180);
+
+    // The commit cancels the filled slide rather than leaving the card
+    // translated into the next state.
+    useGameStore.setState({ lastCommittedSeq: 5 });
+    expect(cardAnimation.cancel).toHaveBeenCalled();
+  });
+
+  it("cancels a filled slide when the step is abandoned", () => {
+    document.body.innerHTML = `
+      <div data-object-id="7"></div>
+      <div data-testid="player-area-1"></div>
+    `;
+    const card = document.querySelector<HTMLElement>('[data-object-id="7"]')!;
+    const board = document.querySelector<HTMLElement>('[data-testid="player-area-1"]')!;
+    board.getBoundingClientRect = () => new DOMRect(200, 100, 200, 120);
+    const animation = stubAnimate(card);
+    stubAnimate(board);
+    const { presenter } = presenterFactory(() => new DOMRect(10, 20, 60, 80));
+
+    presenter.spawnControlSlide(7, 1, 1, false, 5);
+    useAnimationStore.setState({ abandonedSnapshotSeq: 5 });
+
+    expect(animation.cancel).toHaveBeenCalled();
+  });
+
+  it("cancels a filled slide on a session change", () => {
+    document.body.innerHTML = `
+      <div data-object-id="7"></div>
+      <div data-testid="player-area-1"></div>
+    `;
+    const card = document.querySelector<HTMLElement>('[data-object-id="7"]')!;
+    const board = document.querySelector<HTMLElement>('[data-testid="player-area-1"]')!;
+    board.getBoundingClientRect = () => new DOMRect(200, 100, 200, 120);
+    const animation = stubAnimate(card);
+    stubAnimate(board);
+    const { presenter } = presenterFactory(() => new DOMRect(10, 20, 60, 80));
+
+    presenter.spawnControlSlide(7, 1, 1, false, 5);
+    useGameStore.setState({
+      gameSessionGeneration: useGameStore.getState().gameSessionGeneration + 1,
+    });
+
+    expect(animation.cancel).toHaveBeenCalled();
   });
 
   it("dims the board, lifts each card and narrows the seat tab", () => {

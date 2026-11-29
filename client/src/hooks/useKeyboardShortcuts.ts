@@ -78,6 +78,17 @@ export function useKeyboardShortcuts({
         return;
       }
 
+      // A stack entry and every control inside it own Enter/Space: the entry
+      // chooses or inspects itself, and those keys must never fall through to
+      // the priority pass or the auto-pass toggle behind it.
+      if (
+        (e.key === "Enter" || e.key === " " || e.key === "Spacebar")
+        && target instanceof Element
+        && target.closest("[data-stack-entry]") !== null
+      ) {
+        return;
+      }
+
       const {
         gameState,
         waitingFor,

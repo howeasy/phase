@@ -493,6 +493,9 @@ const MOMENT_COMMIT_GRACE_MS = 15_000;
  */
 function cancelWhenCommitted(animations: Animation[], snapshotSeq: number): void {
   if (snapshotSeq <= 0 || animations.length === 0) return;
+  // A new session reuses the same DOM card for a different object; its
+  // filled translate must not carry over.
+  const sessionGeneration = useGameStore.getState().gameSessionGeneration;
   let stopped = false;
   let stopGame = () => {};
   let stopAnimation = () => {};
@@ -519,6 +522,10 @@ function cancelWhenCommitted(animations: Animation[], snapshotSeq: number): void
   };
   const settle = () => {
     if (stopped) return;
+    if (useGameStore.getState().gameSessionGeneration !== sessionGeneration) {
+      cancelAll();
+      return;
+    }
     if (useGameStore.getState().lastCommittedSeq >= snapshotSeq) {
       cancelAll();
       return;
@@ -721,10 +728,14 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
 
     spawnCardTurn: (turn: CardTurnRequest) => {
       const id = ++cardTurnIdCounter;
+      // The overlay paints both faces over the card's square; the real
+      // permanent must not show through beside it, nor return its old face
+      // when the turn ends before the step commits.
+      useAnimationStore.getState().veilFlight(turn.objectId);
       deps.setCardTurns((previous) => [...previous, { id, ...turn }]);
     },
 
-    spawnAttachmentTuck: (attachmentId, target, timeScale) => {
+    spawnAttachmentTuck: (attachmentId, target, timeScale, snapshotSeq) => {
       const attachment = findCardElement(attachmentId);
       const attachmentRect = objectRect(attachmentId);
       const hostRect =
@@ -762,17 +773,19 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
       );
       // The tuck's own clock is the step's whole duration, so handing the
       // stacking order back when it finishes cannot uncover the host early.
-      // Leaving the filled transform in place until the commit lets Framer
-      // measure the card where it now sits instead of replaying the move.
+      // The filled transform stays until the commit lets Framer measure the
+      // card where it now sits instead of replaying the move; abandonment
+      // cancels it so a reused card cannot keep the offset.
       const restoreStacking = () => {
         if (host) host.style.zIndex = hostZIndex;
         attachment.style.zIndex = attachmentZIndex;
       };
       animation.onfinish = restoreStacking;
       animation.oncancel = restoreStacking;
+      cancelWhenCommitted([animation], snapshotSeq);
     },
 
-    spawnControlSlide: (objectId, newController, timeScale, showEdge) => {
+    spawnControlSlide: (objectId, newController, timeScale, showEdge, snapshotSeq) => {
       const element = findCardElement(objectId);
       const start = objectRect(objectId);
       const board = playerBoardElement(newController);
@@ -781,28 +794,35 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
       const dx = end.x + end.width / 2 - (start.x + start.width / 2);
       const dy = end.y + end.height / 2 - (start.y + start.height / 2);
 
-      element.animate(
-        [
-          { translate: "0 0" },
-          { translate: `${dx}px ${dy}px` },
-        ],
-        {
-          duration: pacedMs(CONTROL_SLIDE_MS, timeScale),
-          easing: MOMENT_EASE_OUT,
-          fill: "forwards",
-        },
-      );
+      const animations: Animation[] = [
+        element.animate(
+          [
+            { translate: "0 0" },
+            { translate: `${dx}px ${dy}px` },
+          ],
+          {
+            duration: pacedMs(CONTROL_SLIDE_MS, timeScale),
+            easing: MOMENT_EASE_OUT,
+            fill: "forwards",
+          },
+        ),
+      ];
       if (showEdge && typeof board.animate === "function") {
-        board.animate(controlEdgeKeyframes(), {
-          duration: pacedMs(CONTROL_EDGE_MS, timeScale),
-          delay: pacedMs(CONTROL_EDGE_DELAY_MS, timeScale),
-          easing: "ease-in-out",
-          fill: "none",
-        });
+        animations.push(
+          board.animate(controlEdgeKeyframes(), {
+            duration: pacedMs(CONTROL_EDGE_MS, timeScale),
+            delay: pacedMs(CONTROL_EDGE_DELAY_MS, timeScale),
+            easing: "ease-in-out",
+            fill: "none",
+          }),
+        );
       }
       // Both animations finish inside the step; the old element is replaced
-      // at the commit, and leaving its filled transform lets Framer measure it
-      // at the destination rather than starting a second slide.
+      // at the commit, and the filled transform stays until then so Framer
+      // measures it at the destination rather than starting a second slide.
+      // A commit or an abandoned step cancels it, so a reused card cannot
+      // keep the offset.
+      cancelWhenCommitted(animations, snapshotSeq);
     },
 
     spawnSeatClose: (playerId, timeScale, snapshotSeq) => {

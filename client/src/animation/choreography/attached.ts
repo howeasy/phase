@@ -26,5 +26,5 @@ export const presentAttached: Choreography = (effect, context) => {
   const before = useGameStore.getState().gameState?.objects[attachmentId];
   if (before?.zone !== "Battlefield") return;
   if (!classic.objectRect(attachmentId)) return;
-  classic.spawnAttachmentTuck(attachmentId, target, timeScale);
+  classic.spawnAttachmentTuck(attachmentId, target, timeScale, context.snapshotSeq);
 };

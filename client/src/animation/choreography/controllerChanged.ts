@@ -32,5 +32,6 @@ export const presentControllerChanged: Choreography = (effect, context) => {
     newController,
     timeScale,
     firstIntoBoard === effect,
+    context.snapshotSeq,
   );
 };

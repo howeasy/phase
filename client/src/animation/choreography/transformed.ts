@@ -50,5 +50,6 @@ export const presentTransformed: Choreography = (effect, context) => {
     timeScale,
     // The Classic style keeps the 260 ms beat as a plain cross-fade.
     mode: context.cardVfx.available ? "turn" : "fade",
+    snapshotSeq: context.snapshotSeq,
   });
 };

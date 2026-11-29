@@ -36,14 +36,14 @@ vi.mock("../../flexlayout/DraggableWidget.tsx", () => ({
 // A landscape phone, the device class of the report (#11004).
 const VIEWPORT_WIDTH = 844;
 const VIEWPORT_HEIGHT = 390;
-// Two entries at 844x390 make a 287px panel: 204x285 cards scaled by 0.648
-// (0.72 for the viewport width times 0.9 for its height) to 132x185, a 38px
+// Two entries at 844x390 make a 293px panel: 204x285 cards scaled by 0.648
+// (0.72 for the viewport width times 0.9 for its height) to 132x185, a 44px
 // stagger, 14px of padding above and below the pile, and the 36px header.
-// Centred on 43% of the height, its top lands at 24.2px, which puts the header
-// at 24.2px to 60.2px, under the focused-layout prompt fixture below. This is
+// Centred on 43% of the height, its top lands at 21.2px, which puts the header
+// at 21.2px to 57.2px, under the focused-layout prompt fixture below. This is
 // the panel's position before the fix, and it must stay the position whenever
 // no prompt is shown.
-const UNCOVERED_TOP = VIEWPORT_HEIGHT * 0.43 - 287 / 2;
+const UNCOVERED_TOP = VIEWPORT_HEIGHT * 0.43 - 293 / 2;
 // The focused layout starts the prompt 0.25rem down; the split layout starts
 // it 4.25rem down on a phone, below the seat panes. These fixtures give the
 // block a round 60px in both; a one-line block measures about 55px.
@@ -208,9 +208,9 @@ describe("StackDisplay under a targeting prompt", () => {
   });
 
   it("leaves a panel that already sits below the prompt where it is", () => {
-    // At 844x700 the same 287px panel centres on 43% of the height, at
-    // 157.5px, well below the prompt fixture's 64px bottom edge.
-    const lowerTop = 700 * 0.43 - 287 / 2;
+    // At 844x700 the same 293px panel centres on 43% of the height, at
+    // 154.5px, well below the prompt fixture's 64px bottom edge.
+    const lowerTop = 700 * 0.43 - 293 / 2;
     setViewport(VIEWPORT_WIDTH, 700);
     mockPromptEdges(() => FOCUSED_PROMPT);
     seed();
@@ -223,8 +223,8 @@ describe("StackDisplay under a targeting prompt", () => {
   });
 
   it("moves a deep stack pinned at the top inset below the prompt", () => {
-    // Ten entries make a 562px panel (112x156 cards, the size floor, and a
-    // 38px stagger), taller than the viewport, so with no prompt it pins at
+    // Ten entries make a 616px panel (112x156 cards, the size floor, and a
+    // 44px stagger), taller than the viewport, so with no prompt it pins at
     // the 12px top inset and its pile scrolls.
     mockPromptEdges(() => FOCUSED_PROMPT);
     seed({ entryCount: 10 });
@@ -248,7 +248,7 @@ describe("StackDisplay under a targeting prompt", () => {
     render(board());
     expect(panelTop()).toBe(FOCUSED_PROMPT.bottom + PROMPT_GAP);
 
-    // Below the expanded prompt the 287px panel no longer fits above the
+    // Below the expanded prompt the 293px panel no longer fits above the
     // bottom inset, so it pins under the prompt with its header in view and
     // its pile scrolls in the room left above the inset.
     fireEvent.click(screen.getByRole("button", { name: `Show the full description: ${DESCRIPTION}` }));
@@ -295,20 +295,19 @@ describe("StackDisplay under a targeting prompt", () => {
   });
 
   // In the split layout the prompt starts 68px down, below the seat panes. A
-  // four-entry panel is 334px tall and is held up so its bottom keeps the 12px
-  // inset: on a 360px window it starts at 14px, on 370px at 24px (exactly the
-  // 8px gap above the prompt), on 380px at 34px and on 390px at 44px. Ten
-  // entries make a 562px panel that cannot fit, so it pins at the 12px top
-  // inset; two entries centre on 58% of the height, at 82.7px. A header (36px)
-  // that ends at least 8px above the prompt stays where it is; any other starts
-  // 8px below the prompt.
+  // four-entry panel is 352px tall and is held up so its bottom keeps the 12px
+  // inset: on a 360px window it starts at 12px, on 370px at 12px, on 380px at
+  // 16px and on 390px at 26px. Ten entries make a 616px panel that cannot fit,
+  // so it pins at the 12px top inset; two entries centre on 58% of the height,
+  // at 79.7px. A header (36px) that ends at least 8px above the prompt stays
+  // where it is; any other starts 8px below the prompt.
   it.each([
     ["is pinned at the top inset, well clear of", 10, 390, 12, 12],
-    ["ends with room to spare above", 4, 360, 14, 14],
-    ["ends exactly the gap above", 4, 370, 24, 24],
-    ["ends inside the gap above", 4, 380, 34, SPLIT_PROMPT.bottom + PROMPT_GAP],
-    ["overlaps the top of", 4, 390, 44, SPLIT_PROMPT.bottom + PROMPT_GAP],
-    ["sits under", 2, 390, 82.7, SPLIT_PROMPT.bottom + PROMPT_GAP],
+    ["ends with room to spare above", 4, 360, 12, 12],
+    ["still clears while held up", 4, 370, 12, 12],
+    ["ends inside the gap above", 4, 380, 16, 16],
+    ["overlaps the top of", 4, 390, 26, SPLIT_PROMPT.bottom + PROMPT_GAP],
+    ["sits under", 2, 390, 79.7, SPLIT_PROMPT.bottom + PROMPT_GAP],
   ] as const)(
     "split layout: a header that %s the prompt",
     (_case, entryCount, viewportHeight, uncoveredTop, promptedTop) => {

@@ -72,5 +72,6 @@ export const presentStackResolved: Choreography = (effect, context) => {
     snapshot: visiblePreEventSnapshot(snapshotId),
     destination: destinationPoint(effect.fizzleDestination, objectId, classic),
     pace: timeScale,
+    snapshotSeq: context.snapshotSeq,
   });
 };

@@ -66,6 +66,25 @@ interface AnimationOverlayProps {
 
 const NO_STEP_EFFECTS: readonly StepEffect[] = [];
 
+/**
+ * Where a landed arc's card becomes visible: a cast lands on its stack entry,
+ * a resolving permanent on its board card, and a spell's fade on a pile that
+ * carries no per-object surface (so it releases at the commit).
+ */
+function castArcMountedSelector(
+  mode: ActiveCastArc["mode"],
+  objectId: number,
+): string | undefined {
+  switch (mode) {
+    case "cast":
+      return `[data-stack-entry="${objectId}"]`;
+    case "resolve-permanent":
+      return `[data-permanent-card="${objectId}"]`;
+    case "resolve-spell":
+      return undefined;
+  }
+}
+
 function PendingDeathImage({
   pending,
   onSettled,
@@ -207,17 +226,28 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     abilityCopiesRef.current = [];
   }, []);
   // CR 608.2b: the all-targets fizzle carries the card itself, so its veil is
-  // the overlay's to release on every teardown path.
+  // the overlay's to release on every teardown path. A landed fizzle stays
+  // mounted until its snapshot commits, so its faded target arcs do not return
+  // before the entry leaves the stack; the holds are those landed fizzles.
   const allTargetsFizzlesRef = useRef<ActiveAllTargetsFizzle[]>([]);
+  const allTargetsFizzleHoldsRef = useRef(
+    new Map<number, { objectId: number; cancel: () => void }>(),
+  );
+  const landedAllTargetsFizzleIdsRef = useRef(new Set<number>());
   useEffect(() => {
     allTargetsFizzlesRef.current = activeAllTargetsFizzles;
   }, [activeAllTargetsFizzles]);
-  useEffect(() => () => {
-    for (const fizzle of allTargetsFizzlesRef.current) {
-      useAnimationStore.getState().unveilFlight(fizzle.objectId);
-    }
-    allTargetsFizzlesRef.current = [];
-  }, []);
+  // Permanents turning over veil their real surface; the land's overlay stays
+  // until the commit so the old face cannot return early and no hole shows.
+  const cardTurnsRef = useRef<ActiveCardTurn[]>([]);
+  const cardTurnHoldsRef = useRef(
+    new Map<number, { objectId: number; cancel: () => void }>(),
+  );
+  const landedCardTurnIdsRef = useRef(new Set<number>());
+  const discardedCardTurnIdsRef = useRef(new Set<number>());
+  useEffect(() => {
+    cardTurnsRef.current = activeCardTurns;
+  }, [activeCardTurns]);
 
   const vfxQuality = usePreferencesStore((s) => s.vfxQuality);
   // One clock, one pace: the Director's speed × stack pressure while its run
@@ -479,7 +509,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     const cancel = releaseFlightVeilOnCommit(copy.stackEntryId, copy.snapshotSeq, () => {
       released = true;
       abilityCopyHoldsRef.current.delete(copy.id);
-    });
+    }, { mountedSelector: `[data-stack-entry="${copy.stackEntryId}"]` });
     if (!released) {
       abilityCopyHoldsRef.current.set(copy.id, { stackEntryId: copy.stackEntryId, cancel });
     }
@@ -518,65 +548,33 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
    * A cast arc lands in 260 ms, but its step may last longer and the engine
    * commits only after its last beat. Releasing the veil at landing would show
    * the card back in its origin zone, then again on the stack. Keep the veil
-   * until the snapshot commits; an abandoned snapshot settles on landing.
+   * until the snapshot commits and the destination has mounted; an abandoned
+   * snapshot settles on landing.
    */
   const holdCastArcVeil = useCallback((
     arcId: number,
     objectId: number,
     snapshotSeq: number,
+    mode: ActiveCastArc["mode"],
   ) => {
-    let settled = false;
-    let stopGame: (() => void) | null = null;
-    let stopAnimation: (() => void) | null = null;
-    const stopWatching = () => {
-      stopGame?.();
-      stopAnimation?.();
-      stopGame = null;
-      stopAnimation = null;
-    };
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      stopWatching();
+    let released = false;
+    const cancel = releaseFlightVeilOnCommit(objectId, snapshotSeq, () => {
+      released = true;
       castArcHoldsRef.current.delete(arcId);
-      useAnimationStore.getState().unveilFlight(objectId);
-    };
-    const settle = () => {
-      if (settled) return;
-      if (useGameStore.getState().lastCommittedSeq >= snapshotSeq) {
-        finish();
-        return;
-      }
-      const abandoned = useAnimationStore.getState().abandonedSnapshotSeq;
-      if (abandoned > 0 && snapshotSeq <= abandoned) finish();
-    };
-    stopGame = useGameStore.subscribe(settle);
-    stopAnimation = useAnimationStore.subscribe(settle);
-    castArcHoldsRef.current.set(arcId, {
-      objectId,
-      snapshotSeq,
-      // Owner teardown retires the wait without unveiling here; the teardown
-      // paths release the veil themselves.
-      cancel: () => {
-        if (settled) return;
-        settled = true;
-        stopWatching();
-      },
-    });
-    settle();
+    }, { mountedSelector: castArcMountedSelector(mode, objectId) });
+    if (!released) {
+      castArcHoldsRef.current.set(arcId, { objectId, snapshotSeq, cancel });
+    }
   }, []);
 
   const handleCastArcComplete = useCallback((
     id: number,
     objectId: number,
     snapshotSeq: number,
+    mode: ActiveCastArc["mode"],
   ) => {
     setActiveCastArcs((prev) => prev.filter((a) => a.id !== id));
-    if (useGameStore.getState().lastCommittedSeq >= snapshotSeq) {
-      useAnimationStore.getState().unveilFlight(objectId);
-      return;
-    }
-    holdCastArcVeil(id, objectId, snapshotSeq);
+    holdCastArcVeil(id, objectId, snapshotSeq, mode);
   }, [holdCastArcVeil]);
 
   const handleFizzleStart = useCallback((objectId: number) => {
@@ -588,9 +586,102 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     setActiveFizzles((prev) => prev.filter((fizzle) => fizzle.id !== id));
   }, []);
 
-  const handleAllTargetsFizzleComplete = useCallback((id: number, objectId: number) => {
-    useAnimationStore.getState().unveilFlight(objectId);
-    setActiveAllTargetsFizzles((prev) => prev.filter((fizzle) => fizzle.id !== id));
+  /**
+   * A landed all-targets fizzle stays on screen until its snapshot commits:
+   * the card is veiled and the faded target arcs are still mounted, so the
+   * entry and its arcs cannot reappear over the pre-commit stack. The record
+   * is retired by the wait, or by abandonment and teardown.
+   */
+  const handleAllTargetsFizzleComplete = useCallback((fizzle: ActiveAllTargetsFizzle) => {
+    if (landedAllTargetsFizzleIdsRef.current.has(fizzle.id)) return;
+    landedAllTargetsFizzleIdsRef.current.add(fizzle.id);
+    let released = false;
+    const cancel = releaseFlightVeilOnCommit(fizzle.objectId, fizzle.snapshotSeq, () => {
+      released = true;
+      allTargetsFizzleHoldsRef.current.delete(fizzle.id);
+      allTargetsFizzlesRef.current = allTargetsFizzlesRef.current.filter(
+        (item) => item.id !== fizzle.id,
+      );
+      setActiveAllTargetsFizzles((prev) => prev.filter((item) => item.id !== fizzle.id));
+    });
+    if (!released) {
+      allTargetsFizzleHoldsRef.current.set(fizzle.id, {
+        objectId: fizzle.objectId,
+        cancel,
+      });
+    }
+  }, []);
+
+  /**
+   * Retire fizzles the presentation will never finish. Abandonment and a
+   * session change strand them; their veils and faded arcs must return at
+   * once, not wait on a commit that cannot come.
+   */
+  const discardAllTargetsFizzles = useCallback(
+    (match: (fizzle: ActiveAllTargetsFizzle) => boolean) => {
+      const kept: ActiveAllTargetsFizzle[] = [];
+      let changed = false;
+      for (const fizzle of allTargetsFizzlesRef.current) {
+        if (!match(fizzle)) {
+          kept.push(fizzle);
+          continue;
+        }
+        changed = true;
+        landedAllTargetsFizzleIdsRef.current.add(fizzle.id);
+        const wait = allTargetsFizzleHoldsRef.current.get(fizzle.id);
+        wait?.cancel();
+        allTargetsFizzleHoldsRef.current.delete(fizzle.id);
+        useAnimationStore.getState().unveilFlight(fizzle.objectId);
+      }
+      if (!changed) return;
+      allTargetsFizzlesRef.current = kept;
+      setActiveAllTargetsFizzles(kept);
+    },
+    [],
+  );
+
+  /**
+   * A permanent's turn keeps its overlay, and the real card stays veiled,
+   * until the presented snapshot commits. Removing the overlay at the end of
+   * the 260 ms turn would otherwise expose the old face on the still-uncommitted
+   * board, and the real card would have shown through whenever it painted
+   * above the overlay.
+   */
+  const handleCardTurnComplete = useCallback((turn: ActiveCardTurn) => {
+    if (discardedCardTurnIdsRef.current.has(turn.id)) return;
+    if (landedCardTurnIdsRef.current.has(turn.id)) return;
+    landedCardTurnIdsRef.current.add(turn.id);
+    let released = false;
+    const cancel = releaseFlightVeilOnCommit(turn.objectId, turn.snapshotSeq, () => {
+      released = true;
+      cardTurnHoldsRef.current.delete(turn.id);
+      cardTurnsRef.current = cardTurnsRef.current.filter((item) => item.id !== turn.id);
+      setActiveCardTurns((prev) => prev.filter((item) => item.id !== turn.id));
+    });
+    if (!released) {
+      cardTurnHoldsRef.current.set(turn.id, { objectId: turn.objectId, cancel });
+    }
+  }, []);
+
+  /** Retire turns the presentation will never finish, releasing their veils. */
+  const discardCardTurns = useCallback((match: (turn: ActiveCardTurn) => boolean) => {
+    const kept: ActiveCardTurn[] = [];
+    let changed = false;
+    for (const turn of cardTurnsRef.current) {
+      if (!match(turn)) {
+        kept.push(turn);
+        continue;
+      }
+      changed = true;
+      discardedCardTurnIdsRef.current.add(turn.id);
+      const wait = cardTurnHoldsRef.current.get(turn.id);
+      wait?.cancel();
+      cardTurnHoldsRef.current.delete(turn.id);
+      useAnimationStore.getState().unveilFlight(turn.objectId);
+    }
+    if (!changed) return;
+    cardTurnsRef.current = kept;
+    setActiveCardTurns(kept);
   }, []);
 
   /**
@@ -732,12 +823,16 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       discardQuietRemovals((box) => box.snapshotSeq <= state.abandonedSnapshotSeq);
       discardAbilityCopies((copy) => copy.snapshotSeq <= state.abandonedSnapshotSeq);
       discardCastArcHolds((held) => held.snapshotSeq <= state.abandonedSnapshotSeq);
+      discardAllTargetsFizzles((fizzle) => fizzle.snapshotSeq <= state.abandonedSnapshotSeq);
+      discardCardTurns((turn) => turn.snapshotSeq <= state.abandonedSnapshotSeq);
     });
     const stopGame = useGameStore.subscribe((state, previous) => {
       if (state.gameSessionGeneration === previous.gameSessionGeneration) return;
       discardHandDraws(() => true);
       discardQuietRemovals(() => true);
       discardAbilityCopies(() => true);
+      discardAllTargetsFizzles(() => true);
+      discardCardTurns(() => true);
       // A landed copy's veil waits in the holds map, not in the copy list, and
       // a session boundary releases it too.
       const { unveilFlight } = useAnimationStore.getState();
@@ -755,7 +850,14 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       stopAnimation();
       stopGame();
     };
-  }, [discardHandDraws, discardQuietRemovals, discardAbilityCopies, discardCastArcHolds]);
+  }, [
+    discardHandDraws,
+    discardQuietRemovals,
+    discardAbilityCopies,
+    discardCastArcHolds,
+    discardAllTargetsFizzles,
+    discardCardTurns,
+  ]);
 
   // The overlay is the only thing that lands a flight: an unmount must not
   // leave a veil behind for the card's next mount to inherit.
@@ -778,6 +880,23 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     quietRemovalWaitsRef.current.clear();
     for (const box of quietRemovalsRef.current) unveilFlight(box.objectId);
     quietRemovalsRef.current = [];
+    // A landed fizzle waits in its hold map, and one still playing in the
+    // record list; both own the card's veil.
+    for (const wait of allTargetsFizzleHoldsRef.current.values()) {
+      wait.cancel();
+      unveilFlight(wait.objectId);
+    }
+    allTargetsFizzleHoldsRef.current.clear();
+    for (const fizzle of allTargetsFizzlesRef.current) unveilFlight(fizzle.objectId);
+    allTargetsFizzlesRef.current = [];
+    // Turns veil the real permanent and wait in the same way.
+    for (const wait of cardTurnHoldsRef.current.values()) {
+      wait.cancel();
+      unveilFlight(wait.objectId);
+    }
+    cardTurnHoldsRef.current.clear();
+    for (const turn of cardTurnsRef.current) unveilFlight(turn.objectId);
+    cardTurnsRef.current = [];
   }, []);
 
   const handleMillRevealComplete = useCallback((id: number) => {
@@ -786,10 +905,6 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
 
   const handleRippleRevealComplete = useCallback((id: number) => {
     setActiveRippleReveals((prev) => prev.filter((m) => m.id !== id));
-  }, []);
-
-  const handleCardTurnComplete = useCallback((id: number) => {
-    setActiveCardTurns((prev) => prev.filter((turn) => turn.id !== id));
   }, []);
 
   const handleMeldForgeComplete = useCallback((id: number) => {
@@ -893,7 +1008,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
           key={`all-targets-fizzle-${fizzle.id}`}
           fizzle={fizzle}
           onStart={() => handleFizzleStart(fizzle.objectId)}
-          onComplete={() => handleAllTargetsFizzleComplete(fizzle.id, fizzle.objectId)}
+          onComplete={() => handleAllTargetsFizzleComplete(fizzle)}
         />
       ))}
 
@@ -902,7 +1017,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
         <CardTurnAnimation
           key={`card-turn-${turn.id}`}
           turn={turn}
-          onComplete={() => handleCardTurnComplete(turn.id)}
+          onComplete={() => handleCardTurnComplete(turn)}
         />
       ))}
 
@@ -924,7 +1039,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
           snapshot={arc.snapshot}
           mode={arc.mode}
           timeScale={arc.timeScale}
-          onComplete={() => handleCastArcComplete(arc.id, arc.objectId, arc.snapshotSeq)}
+          onComplete={() => handleCastArcComplete(arc.id, arc.objectId, arc.snapshotSeq, arc.mode)}
         />
       ))}
 

@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
 import { StackEntry } from "./StackEntry.tsx";
+import { stackFanStepPx } from "./stackLayout.ts";
 import { pressureMultiplier } from "../../utils/stackPressure.ts";
 import { effectiveStackPressure } from "../../utils/stackThroughput.ts";
 import { StackTargetArcs } from "./StackTargetArcs.tsx";
@@ -51,9 +52,6 @@ function shouldSplitStackGroup(
   });
 }
 
-// The draw title's name line grows the fan's vertical step by 14px over the
-// pre-name values (24 → 38 desktop, 20 → 34 below 768px).
-const STAGGER_Y = 38;
 const STAGGER_X = 10;
 const PANEL_PADDING_X = 16;
 const PANEL_PADDING_Y = 14;
@@ -374,7 +372,9 @@ export function StackDisplay({
     height: Math.max(156, Math.round(rawCardSize.height * responsiveScale)),
   };
   const staggerX = viewport.width < 768 ? 5 : STAGGER_X;
-  const staggerY = viewport.width < 768 ? 34 : STAGGER_Y;
+  // The fan steps by the controller tag's own bottom edge: the next card must
+  // not cover any of it, at the floor card size or a player-scaled one.
+  const staggerY = stackFanStepPx(cardSize.height);
   const panelPaddingX = viewport.width < 768 ? 12 : PANEL_PADDING_X;
   const panelPaddingY = viewport.width < 768 ? 10 : PANEL_PADDING_Y;
   const rightOffsetPx =

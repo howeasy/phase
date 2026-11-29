@@ -100,7 +100,8 @@ export interface ActiveCastArc {
   mode: CastArcMode;
   /** Fixed when the arc spawns, so a later pace change cannot retime it mid-flight. */
   timeScale: number;
-  /** The snapshot the presentation animates; the veil releases on its commit. */
+  /** The snapshot the presentation animates; the veil releases once its
+   *  commit has mounted the destination surface. */
   snapshotSeq: number;
 }
 
@@ -136,7 +137,8 @@ export interface ActiveAbilityCopy {
   snapshot: AnimationImageSnapshot | null;
   /** Fixed when the copy spawns, so a later pace change cannot retime it. */
   timeScale: number;
-  /** The snapshot whose commit must land before the stack entry is unveiled. */
+  /** The snapshot whose commit must mount the stack entry before it is
+   *  unveiled. */
   snapshotSeq: number;
 }
 
@@ -174,6 +176,8 @@ export interface ActiveAllTargetsFizzle {
   destination: Point | null;
   /** Fixed when the fizzle spawns: the 100/170/200 ms clock scales by it. */
   pace: number;
+  /** The snapshot whose commit must land before the card and its arcs return. */
+  snapshotSeq: number;
 }
 
 export type AllTargetsFizzleRequest = Omit<ActiveAllTargetsFizzle, "id">;
@@ -195,6 +199,8 @@ export interface ActiveCardTurn {
   /** Fixed when the turn spawns, so a later pace change cannot retime it. */
   timeScale: number;
   mode: "turn" | "fade";
+  /** The snapshot whose commit must land before the real permanent returns. */
+  snapshotSeq: number;
 }
 
 export type CardTurnRequest = Omit<ActiveCardTurn, "id">;
@@ -337,15 +343,24 @@ export interface ClassicPresenter {
   spawnAllTargetsFizzle(fizzle: AllTargetsFizzleRequest): void;
   /** A permanent turning over in place (transform / face up / face down). */
   spawnCardTurn(turn: CardTurnRequest): void;
-  /** An Equipment or Aura sliding under its host. */
-  spawnAttachmentTuck(attachmentId: ObjectId, target: TargetRef, timeScale: number): void;
+  /** An Equipment or Aura sliding under its host. `snapshotSeq` releases the
+   *  filled transform at the commit, or at abandonment. */
+  spawnAttachmentTuck(
+    attachmentId: ObjectId,
+    target: TargetRef,
+    timeScale: number,
+    snapshotSeq: number,
+  ): void;
   /** A creature sliding to its new controller's board, which shows one rose
-   *  edge when `showEdge` is set (the first such move into that board). */
+   *  edge when `showEdge` is set (the first such move into that board).
+   *  `snapshotSeq` releases the filled transform at the commit, or at
+   *  abandonment. */
   spawnControlSlide(
     objectId: ObjectId,
     newController: PlayerId,
     timeScale: number,
     showEdge: boolean,
+    snapshotSeq: number,
   ): void;
   /** A leaving player's board dimming and cards lifting, then the seat
    *  narrowing to its Out marker and the neighbours reflowing. */
