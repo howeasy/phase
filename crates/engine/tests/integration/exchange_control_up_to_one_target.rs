@@ -39,7 +39,7 @@ use engine::game::scenario::{CastCommit, CastOutcome, GameRunner, GameScenario, 
 use engine::game::triggers::hypothetical_trigger_fireable;
 use engine::types::ability::{EffectKind, IllegalTargetsDisposition, ResolvedAbility, TargetRef};
 use engine::types::actions::GameAction;
-use engine::types::events::GameEvent;
+use engine::types::events::{GameEvent, StackResolutionOutcome};
 use engine::types::game_state::{StackEntryKind, TargetSelectionSlot, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
@@ -247,6 +247,36 @@ fn respond_and_settle<'commit>(
         response_commit.state().stack,
         response_commit.state().waiting_for
     );
+}
+
+/// The outcomes reported for one exact stack entry.
+fn stack_outcomes(outcome: &CastOutcome, entry: ObjectId) -> Vec<StackResolutionOutcome> {
+    outcome
+        .events()
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::StackResolved {
+                object_id,
+                outcome,
+            } if *object_id == entry => Some(*outcome),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The stack entry id of `source`'s triggered ability, if it is on the stack.
+fn trigger_entry_id(
+    state: &engine::types::game_state::GameState,
+    source: ObjectId,
+) -> Option<ObjectId> {
+    state
+        .stack
+        .iter()
+        .find(|entry| {
+            entry.source_id == source
+                && matches!(entry.kind, StackEntryKind::TriggeredAbility { .. })
+        })
+        .map(|entry| entry.id)
 }
 
 fn exchange_resolutions(outcome: &CastOutcome, source: ObjectId) -> usize {
@@ -491,9 +521,16 @@ fn gilded_drake_still_resolves_when_its_target_is_bounced_and_is_sacrificed() {
         IllegalTargetsDisposition::StillResolves,
         "REACH GUARD: the parsed override reached the stack entry"
     );
+    let trigger_entry = trigger_entry_id(state, drake)
+        .expect("the Drake's trigger entry is still on the stack");
 
     let outcome = settled.resolve();
 
+    assert_eq!(
+        stack_outcomes(&outcome, trigger_entry),
+        vec![StackResolutionOutcome::Resolved],
+        "CR 101.1 + CR 608.2b: the printed \"still resolves\" override reports Resolved"
+    );
     assert_eq!(
         sacrificed_permanents(&outcome),
         vec![drake],
@@ -616,10 +653,17 @@ fn volatile_stormdrake_without_the_override_does_not_resolve_when_its_target_is_
         IllegalTargetsDisposition::DoesNotResolve,
         "REACH GUARD: the Stormdrake carries the CR 608.2b default"
     );
+    let trigger_entry = trigger_entry_id(state, stormdrake)
+        .expect("the Stormdrake's trigger entry is still on the stack");
     let energy_before = state.players[0].energy;
 
     let outcome = settled.resolve();
 
+    assert_eq!(
+        stack_outcomes(&outcome, trigger_entry),
+        vec![StackResolutionOutcome::AllTargetsIllegal],
+        "CR 608.2b: the trigger does not resolve, and reports why"
+    );
     assert_eq!(
         exchange_resolutions(&outcome, stormdrake),
         0,

@@ -1392,7 +1392,8 @@ mod tests {
                 matches!(
                     event,
                     GameEvent::StackResolved {
-                        object_id: ObjectId(1)
+                        object_id: ObjectId(1),
+                        ..
                     }
                 )
             }),

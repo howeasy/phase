@@ -8,7 +8,7 @@ use crate::types::ability::{
 };
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterType;
-use crate::types::events::GameEvent;
+use crate::types::events::{GameEvent, StackResolutionOutcome};
 use crate::types::game_state::{
     AutoMayChoice, CastOfferKind, CastingVariant, CyclingOccurrence, DepartedStackSpell, ExileLink,
     ExileLinkKind, GameState, MayTriggerAutoChoiceKey, OwedSpellFinalPart,
@@ -2372,6 +2372,7 @@ pub(super) fn finish_deferred_spell_resolution(
     });
     let resolved = GameEvent::StackResolved {
         object_id: entry.id,
+        outcome: StackResolutionOutcome::Resolved,
     };
     let Some(arming) =
         arm_on_resolution_hooks(state, &entry, ability.as_ref(), live_controller, events)
@@ -2458,6 +2459,7 @@ fn finish_deferred_resolution_of_departed_spell(
     }
     events.push(GameEvent::StackResolved {
         object_id: spell_id,
+        outcome: StackResolutionOutcome::Resolved,
     });
     DeferredFinalPart::Completed
 }
@@ -2574,9 +2576,10 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
     // Returning early keeps the keyword-action branch out of the targeting /
     // fizzle / permanent-spell pipeline below.
     if let StackEntryKind::KeywordAction { action } = entry.kind {
-        resolve_keyword_action(state, entry.controller, action, events);
+        let outcome = resolve_keyword_action(state, entry.controller, action, events);
         events.push(GameEvent::StackResolved {
             object_id: entry.id,
+            outcome,
         });
         finish_resolving_stack_entry(
             state,
@@ -2595,6 +2598,7 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
     if !bind_resolution_scope(state, &entry, trigger_event_batch) {
         events.push(GameEvent::StackResolved {
             object_id: entry.id,
+            outcome: StackResolutionOutcome::InterveningIfFalse,
         });
         finish_resolving_stack_entry(
             state,
@@ -2718,6 +2722,7 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
         // resolve.
         events.push(GameEvent::StackResolved {
             object_id: entry.id,
+            outcome: StackResolutionOutcome::NoLegalTarget,
         });
         state.current_trigger_event = None;
         state.current_trigger_events.clear();
@@ -2847,6 +2852,7 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
                 };
                 events.push(GameEvent::StackResolved {
                     object_id: entry.id,
+                    outcome: StackResolutionOutcome::Resolved,
                 });
                 state.current_trigger_event = None;
                 state.current_trigger_events.clear();
@@ -2970,6 +2976,7 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
                 }
                 events.push(GameEvent::StackResolved {
                     object_id: entry.id,
+                    outcome: StackResolutionOutcome::AllTargetsIllegal,
                 });
                 state.current_trigger_event = None;
                 state.current_trigger_events.clear();
@@ -3045,6 +3052,7 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
             None => {
                 events.push(GameEvent::StackResolved {
                     object_id: entry.id,
+                    outcome: StackResolutionOutcome::Resolved,
                 });
                 state.current_trigger_event = None;
                 state.current_trigger_events.clear();
@@ -3408,6 +3416,7 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
                                     );
                                     events.push(GameEvent::StackResolved {
                                         object_id: entry.id,
+                                        outcome: StackResolutionOutcome::Resolved,
                                     });
                                     state.current_trigger_event = None;
                                     state.current_trigger_events.clear();
@@ -3534,6 +3543,7 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
                         | ZoneMoveResult::NeedsAuraAttachmentChoice => {
                             events.push(GameEvent::StackResolved {
                                 object_id: entry.id,
+                                outcome: StackResolutionOutcome::Resolved,
                             });
                             state.current_trigger_event = None;
                             state.current_trigger_events.clear();
@@ -3580,6 +3590,7 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
                     // the replacement choice is pending.
                     events.push(GameEvent::StackResolved {
                         object_id: entry.id,
+                        outcome: StackResolutionOutcome::Resolved,
                     });
                     state.current_trigger_event = None;
                     state.current_trigger_events.clear();
@@ -3623,6 +3634,7 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
                         // carried through the pending-resolution resume path.
                         events.push(GameEvent::StackResolved {
                             object_id: entry.id,
+                            outcome: StackResolutionOutcome::Resolved,
                         });
                         state.current_trigger_event = None;
                         state.current_trigger_events.clear();
@@ -4034,6 +4046,7 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
 
     events.push(GameEvent::StackResolved {
         object_id: entry.id,
+        outcome: StackResolutionOutcome::Resolved,
     });
     // CR 608.2p: "Once all possible steps described in 608.2c–n are completed,
     // any abilities that trigger when that spell or ability resolves trigger."
@@ -4081,7 +4094,7 @@ fn resolve_keyword_action(
     controller: PlayerId,
     action: KeywordAction,
     events: &mut Vec<GameEvent>,
-) {
+) -> StackResolutionOutcome {
     match action {
         // CR 608.2b + CR 702.6a + CR 400.7: equip's one target is the creature chosen
         // at activation, rechecked as "target creature you control". One that left the
@@ -4110,7 +4123,9 @@ fn resolve_keyword_action(
                 equipment.object_id,
                 source,
             ) {
-                return;
+                // CR 608.2b: the ability's one target is illegal, so it doesn't
+                // resolve. Nothing moves and no `EffectResolved` is emitted.
+                return StackResolutionOutcome::AllTargetsIllegal;
             }
             // CR 113.7a + CR 400.7 + CR 702.26b: the ability resolves independently.
             // Only the original, phased-in Equipment can move.
@@ -4223,7 +4238,9 @@ fn resolve_keyword_action(
                             counters_added,
                         }],
                     );
-                    return;
+                    // The counter placement still completed; Station's own
+                    // instructions finished, so it resolved.
+                    return StackResolutionOutcome::Resolved;
                 }
             }
             events.push(GameEvent::Stationed {
@@ -4238,6 +4255,9 @@ fn resolve_keyword_action(
             });
         }
     }
+    // Equip's illegal-target early return above is the only non-resolving
+    // shape (CR 608.2b); every other keyword action completed its instructions.
+    StackResolutionOutcome::Resolved
 }
 
 // ── Session-authorized multi-entry resolution ────────────────────────────
@@ -6604,6 +6624,136 @@ mod tests {
         GameState::new_two_player(42)
     }
 
+    /// CR 603.3d: a stack object that needs a required target the game cannot
+    /// offer is removed rather than resolving as a CR 608.2b fizzle, so it
+    /// reports `NoLegalTarget`. This site is restore/edge-only in production —
+    /// a trigger with no legal choice is dropped before it reaches the stack
+    /// (`engine::pop_uncommitted_pending_trigger_entry`) — so the test drives
+    /// `resolve_top` directly. Paired reach control: the same effect with a
+    /// declared legal target reports `Resolved` and deals its damage.
+    #[test]
+    fn no_legal_target_is_not_a_fizzle() {
+        let push_missing_target_trigger = |state: &mut GameState, source: ObjectId| {
+            let entry_id = ObjectId(state.next_object_id);
+            state.next_object_id += 1;
+            let mut pushed = Vec::new();
+            push_to_stack(
+                state,
+                StackEntry {
+                    id: entry_id,
+                    source_id: source,
+                    controller: PlayerId(0),
+                    kind: StackEntryKind::TriggeredAbility {
+                        source_id: source,
+                        ability: Box::new(ResolvedAbility::new(
+                            Effect::DealDamage {
+                                amount: QuantityExpr::Fixed { value: 1 },
+                                target: TargetFilter::Typed(TypedFilter {
+                                    type_filters: vec![TypeFilter::Creature],
+                                    controller: None,
+                                    properties: Vec::new(),
+                                }),
+                                damage_source: None,
+                                excess: None,
+                            },
+                            Vec::new(),
+                            source,
+                            PlayerId(0),
+                        )),
+                        condition: None,
+                        trigger_event: None,
+                        description: None,
+                        source_name: "No-legal-target trigger".to_string(),
+                        subject_match_count: None,
+                        die_result: None,
+                        provenance: None,
+                    },
+                },
+                &mut pushed,
+            );
+            entry_id
+        };
+        let outcomes_for = |events: &[GameEvent], entry: ObjectId| {
+            events
+                .iter()
+                .filter_map(|event| match event {
+                    GameEvent::StackResolved {
+                        object_id,
+                        outcome,
+                    } if *object_id == entry => Some(*outcome),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        // No creature exists, so the required slot has no legal target.
+        let mut state = setup();
+        let source = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(0),
+            "Empty-Board Trigger".to_string(),
+            Zone::Battlefield,
+        );
+        let entry = push_missing_target_trigger(&mut state, source);
+
+        let mut events = Vec::new();
+        resolve_top(&mut state, &mut events);
+
+        assert_eq!(
+            outcomes_for(&events, entry),
+            vec![StackResolutionOutcome::NoLegalTarget],
+            "CR 603.3d: a missing required stack target is not a CR 608.2b fizzle"
+        );
+
+        // Paired reach control: with a declared legal target the trigger resolves.
+        let mut state = setup();
+        let source = create_object(
+            &mut state,
+            CardId(2),
+            PlayerId(0),
+            "Legal-Target Trigger".to_string(),
+            Zone::Battlefield,
+        );
+        let target = create_object(
+            &mut state,
+            CardId(3),
+            PlayerId(1),
+            "Bear".to_string(),
+            Zone::Battlefield,
+        );
+        state
+            .objects
+            .get_mut(&target)
+            .unwrap()
+            .card_types
+            .core_types
+            .push(CoreType::Creature);
+        let entry = push_missing_target_trigger(&mut state, source);
+        let StackEntryKind::TriggeredAbility { ability, .. } = &mut state
+            .stack
+            .back_mut()
+            .expect("the trigger is on the stack")
+            .kind
+        else {
+            unreachable!("just pushed a triggered ability");
+        };
+        ability.targets = vec![TargetRef::Object(target)];
+
+        let mut events = Vec::new();
+        resolve_top(&mut state, &mut events);
+
+        assert_eq!(
+            outcomes_for(&events, entry),
+            vec![StackResolutionOutcome::Resolved],
+            "the reach control resolves instead of reporting a missing target"
+        );
+        assert_eq!(
+            state.objects[&target].damage_marked, 1,
+            "the reach control's legal target took the trigger's 1 damage"
+        );
+    }
+
     /// CR 109.4 + CR 113.8 + CR 400.7 + CR 608.2h + CR 613.1b: the resolving
     /// object's controller is its live, layer-derived controller while this
     /// resolution's object is on the stack; its last known controller once it has
@@ -7298,7 +7448,7 @@ mod tests {
         assert_eq!(state.objects[&source].zone, Zone::Graveyard);
         assert!(events.iter().any(|event| matches!(
             event,
-            GameEvent::StackResolved { object_id } if *object_id == source
+            GameEvent::StackResolved { object_id, .. } if *object_id == source
         )));
     }
 
@@ -7354,7 +7504,7 @@ mod tests {
         assert_eq!(
             events
                 .iter()
-                .filter(|event| matches!(event, GameEvent::StackResolved { object_id } if *object_id == source_id))
+                .filter(|event| matches!(event, GameEvent::StackResolved { object_id, .. } if *object_id == source_id))
                 .count(),
             1
         );
@@ -7599,7 +7749,7 @@ mod tests {
         assert_eq!(state.objects[&spell].zone, Zone::Graveyard);
         assert!(state.players[0].graveyard.contains(&spell));
         assert!(events.iter().any(
-            |event| matches!(event, GameEvent::StackResolved { object_id } if *object_id == spell)
+            |event| matches!(event, GameEvent::StackResolved { object_id, .. } if *object_id == spell)
         ));
         assert!(
             state.resolving_stack_entry.is_none(),
@@ -7749,7 +7899,7 @@ mod tests {
                     .iter()
                     .filter(|event| matches!(
                         event,
-                        GameEvent::StackResolved { object_id } if *object_id == spell
+                        GameEvent::StackResolved { object_id, .. } if *object_id == spell
                     ))
                     .count(),
                 1
@@ -7803,7 +7953,7 @@ mod tests {
                 .iter()
                 .filter(|event| matches!(
                     event,
-                    GameEvent::StackResolved { object_id } if *object_id == spell
+                    GameEvent::StackResolved { object_id, .. } if *object_id == spell
                 ))
                 .count(),
             1
@@ -8072,7 +8222,7 @@ mod tests {
         assert!(state.stack.is_empty());
         assert_eq!(state.objects[&spell].zone, Zone::Graveyard);
         assert!(events.iter().any(
-            |event| matches!(event, GameEvent::StackResolved { object_id } if *object_id == spell)
+            |event| matches!(event, GameEvent::StackResolved { object_id, .. } if *object_id == spell)
         ));
     }
 
@@ -8433,7 +8583,7 @@ mod tests {
         ));
         assert!(events
             .iter()
-            .any(|event| matches!(event, GameEvent::StackResolved { object_id } if *object_id == entry_id)));
+            .any(|event| matches!(event, GameEvent::StackResolved { object_id, .. } if *object_id == entry_id)));
     }
 
     #[test]
@@ -17690,7 +17840,7 @@ mod tests {
         let resolved_once = |events: &[GameEvent], id: ObjectId| {
             events
                 .iter()
-                .filter(|e| matches!(e, GameEvent::StackResolved { object_id } if *object_id == id))
+                .filter(|e| matches!(e, GameEvent::StackResolved { object_id, .. } if *object_id == id))
                 .count()
         };
 
@@ -17914,12 +18064,15 @@ mod tests {
     fn the_shared_resolution_scope_binder_reaches_every_baseline_binding_shape() {
         let event_a = GameEvent::StackResolved {
             object_id: ObjectId(9001),
+            outcome: StackResolutionOutcome::Resolved,
         };
         let event_b = GameEvent::StackResolved {
             object_id: ObjectId(9002),
+            outcome: StackResolutionOutcome::Resolved,
         };
         let sentinel = GameEvent::StackResolved {
             object_id: ObjectId(9999),
+            outcome: StackResolutionOutcome::Resolved,
         };
 
         // Every row starts from a distinguishable sentinel scope, so a row that

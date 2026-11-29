@@ -18,7 +18,7 @@ use engine::game::game_object::AttachTarget;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::{EffectKind, KeywordAction, TargetRef};
 use engine::types::actions::GameAction;
-use engine::types::events::GameEvent;
+use engine::types::events::{GameEvent, StackResolutionOutcome};
 use engine::types::game_state::{
     CastPaymentMode, PersistedGameState, PersistedRestoreError, ShardChoice, StackEntryKind,
     WaitingFor,
@@ -206,6 +206,8 @@ struct EquipOutcome {
     blade: ObjectId,
     bears: ObjectId,
     vanguard: ObjectId,
+    /// The stack entry of the second equip whose resolution was observed.
+    equip_entry: ObjectId,
     events: Vec<GameEvent>,
 }
 
@@ -485,7 +487,7 @@ fn equip_then(change: EquipChange) -> EquipOutcome {
         .events;
     assert!(
         events.iter().any(
-            |e| matches!(e, GameEvent::StackResolved { object_id } if *object_id == equip_entry)
+            |e| matches!(e, GameEvent::StackResolved { object_id, .. } if *object_id == equip_entry)
         ),
         "reach guard: the second equip left the stack: {events:?}"
     );
@@ -495,8 +497,24 @@ fn equip_then(change: EquipChange) -> EquipOutcome {
         blade,
         bears,
         vanguard,
+        equip_entry,
         events,
     }
+}
+
+/// The `StackResolved` outcomes reported for the observed equip entry.
+fn equip_stack_outcomes(equip: &EquipOutcome) -> Vec<StackResolutionOutcome> {
+    equip
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::StackResolved {
+                object_id,
+                outcome,
+            } if *object_id == equip.equip_entry => Some(*outcome),
+            _ => None,
+        })
+        .collect()
 }
 
 fn equip_resolved(outcome: &EquipOutcome) -> bool {
@@ -531,6 +549,11 @@ fn assert_equip_did_not_resolve(outcome: &EquipOutcome, context: &str) {
         !equip_resolved(outcome),
         "{context}: an equip that doesn't resolve emits no EffectResolved: {:?}",
         outcome.events
+    );
+    assert_eq!(
+        equip_stack_outcomes(outcome),
+        vec![StackResolutionOutcome::AllTargetsIllegal],
+        "{context}: CR 608.2b: an equip whose one target is illegal reports the fizzle"
     );
 }
 
@@ -611,7 +634,7 @@ fn equip_source_last_known_color_rechecks_protection() {
             .expect("resolve equip")
             .events;
         assert!(events.iter().any(
-            |e| matches!(e, GameEvent::StackResolved { object_id } if *object_id == equip_entry)
+            |e| matches!(e, GameEvent::StackResolved { object_id, .. } if *object_id == equip_entry)
         ));
         let resolved = events.iter().any(|e| matches!(e, GameEvent::EffectResolved { kind: EffectKind::Equip, source_id, .. } if *source_id == blade));
         assert_eq!(
@@ -630,6 +653,11 @@ fn equip_source_returned_as_a_new_permanent() {
     let outcome = equip_then(EquipChange::EquipmentFlickered);
     assert!(equip_resolved(&outcome));
     assert_eq!(
+        equip_stack_outcomes(&outcome),
+        vec![StackResolutionOutcome::Resolved],
+        "CR 113.7a + CR 400.7: the target stayed legal, so the equip resolved"
+    );
+    assert_eq!(
         outcome.runner.state().objects[&outcome.blade].attached_to,
         None
     );
@@ -641,6 +669,11 @@ fn equip_source_returned_as_a_new_permanent() {
 fn equip_source_phased_out_with_its_host() {
     let mut outcome = equip_then(EquipChange::EquipmentPhasedOut);
     assert!(equip_resolved(&outcome));
+    assert_eq!(
+        equip_stack_outcomes(&outcome),
+        vec![StackResolutionOutcome::Resolved],
+        "CR 702.26b: the target stayed legal, so the equip resolved without moving"
+    );
     assert_eq!(
         outcome.runner.state().objects[&outcome.blade].attached_to,
         Some(AttachTarget::Object(outcome.vanguard))
@@ -1118,7 +1151,7 @@ fn equip_after_memnarch_takes_bonesplitter(chosen: PlayerId) {
         .events;
     assert!(runner.state().stack.is_empty());
     assert!(events.iter().any(
-        |event| matches!(event, GameEvent::StackResolved { object_id } if *object_id == equip_entry)
+        |event| matches!(event, GameEvent::StackResolved { object_id, .. } if *object_id == equip_entry)
     ));
     let resolved = events.iter().any(|event| matches!(event, GameEvent::EffectResolved { kind: EffectKind::Equip, source_id, .. } if *source_id == blade));
     assert_eq!(

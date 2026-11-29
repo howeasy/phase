@@ -27337,7 +27337,7 @@ mod resolving_carrier_settle_tests {
             events
                 .iter()
                 .filter(|event| matches!(event,
-                    GameEvent::StackResolved { object_id } if *object_id == hymn))
+                    GameEvent::StackResolved { object_id, .. } if *object_id == hymn))
                 .count(),
             1
         );
@@ -27498,7 +27498,7 @@ mod resolving_carrier_settle_tests {
             events
                 .iter()
                 .filter(|event| matches!(event,
-                    GameEvent::StackResolved { object_id } if *object_id == hymn))
+                    GameEvent::StackResolved { object_id, .. } if *object_id == hymn))
                 .count(),
             1
         );
@@ -27628,7 +27628,7 @@ mod resolving_carrier_settle_tests {
             events
                 .iter()
                 .filter(|event| matches!(event,
-                    GameEvent::StackResolved { object_id } if *object_id == consider))
+                    GameEvent::StackResolved { object_id, .. } if *object_id == consider))
                 .count(),
             1
         );
