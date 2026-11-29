@@ -115,6 +115,21 @@ function recordingClassic(
     spawnRippleReveal: () => calls.push("rippleReveal"),
     spawnFizzle: (fizzle) =>
       calls.push(`fizzle:${fizzle.objectId}:${fizzle.snapshot ? "face" : "back"}`),
+    spawnCardTurn: (turn) =>
+      calls.push(
+        `cardTurn:${turn.objectId}:${turn.mode}:${turn.timeScale}`
+        + `:${turn.before ? "face" : "back"}:${turn.after ? "face" : "back"}`,
+      ),
+    spawnAttachmentTuck: (attachmentId, target, timeScale) =>
+      calls.push(
+        `attachmentTuck:${attachmentId}:${"Object" in target ? `object:${target.Object}` : `player:${target.Player}`}:${timeScale}`,
+      ),
+    spawnControlSlide: (objectId, controller, timeScale, showEdge) =>
+      calls.push(`controlSlide:${objectId}:${controller}:${timeScale}:${showEdge}`),
+    spawnSeatClose: (playerId, timeScale) =>
+      calls.push(`seatClose:${playerId}:${timeScale}`),
+    spawnLibraryRiffle: (playerId, timeScale, mode) =>
+      calls.push(`libraryRiffle:${playerId}:${timeScale}:${mode}`),
     spawnMeldForge: () => calls.push("meldForge"),
     queuePendingDeath: () => calls.push("pendingDeath"),
     showVignette: (amount) => calls.push(`vignette:${amount}`),

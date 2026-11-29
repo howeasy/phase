@@ -12,6 +12,7 @@ import {
   veilQuietRemoval,
 } from "../../animation/presenters/quietRemovalVeil.ts";
 import type {
+  ActiveCardTurn,
   ActiveCastArc,
   ActiveFizzle,
   ActiveFloat,
@@ -32,6 +33,7 @@ import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { CardRevealBurst } from "./CardRevealBurst.tsx";
+import { CardTurnAnimation } from "./CardTurnAnimation.tsx";
 import { CastArcAnimation } from "./CastArcAnimation.tsx";
 import { DamageVignette } from "./DamageVignette.tsx";
 import { DeathShatter } from "./DeathShatter.tsx";
@@ -123,6 +125,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   const [activeHandDraws, setActiveHandDraws] = useState<ActiveHandDraw[]>([]);
   const [activeRippleReveals, setActiveRippleReveals] = useState<ActiveRippleReveal[]>([]);
   const [activeFizzles, setActiveFizzles] = useState<ActiveFizzle[]>([]);
+  const [activeCardTurns, setActiveCardTurns] = useState<ActiveCardTurn[]>([]);
   const [activeMeldForges, setActiveMeldForges] = useState<ActiveMeldForge[]>([]);
   // The flights this overlay owns: the list as the teardown paths read it, and
   // the cancel of each landed flight's wait for its commit.
@@ -266,6 +269,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
         setHandDraws: setActiveHandDraws,
         setRippleReveals: setActiveRippleReveals,
         setFizzles: setActiveFizzles,
+        setCardTurns: setActiveCardTurns,
         setMeldForges: setActiveMeldForges,
         setVignette: setActiveVignette,
         addPendingDeath,
@@ -586,6 +590,10 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     setActiveRippleReveals((prev) => prev.filter((m) => m.id !== id));
   }, []);
 
+  const handleCardTurnComplete = useCallback((id: number) => {
+    setActiveCardTurns((prev) => prev.filter((turn) => turn.id !== id));
+  }, []);
+
   const handleMeldForgeComplete = useCallback((id: number) => {
     setActiveMeldForges((prev) => prev.filter((m) => m.id !== id));
   }, []);
@@ -678,6 +686,15 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
           fizzle={fizzle}
           onStart={() => handleFizzleStart(fizzle.objectId)}
           onComplete={() => handleFizzleComplete(fizzle.id, fizzle.objectId)}
+        />
+      ))}
+
+      {/* Permanents turning over in place (z-46) */}
+      {activeCardTurns.map((turn) => (
+        <CardTurnAnimation
+          key={`card-turn-${turn.id}`}
+          turn={turn}
+          onComplete={() => handleCardTurnComplete(turn.id)}
         />
       ))}
 

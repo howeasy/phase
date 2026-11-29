@@ -21,6 +21,7 @@ import {
   combatStrikeBandForEvent,
   combatStrikeStepMs,
 } from "./combatStrike";
+import { shuffleRiffleTiming } from "./gapsMotion";
 import {
   CARD_DRAW_FADE_MS,
   CARD_DRAW_FLIGHT_MS,
@@ -63,6 +64,10 @@ const NON_VISUAL_EVENTS = new Set([
   // library — same reason CombatDamageDealtToPlayer is non-visual beside
   // DamageDealt. Without this a Mill 5 queues five extra empty steps.
   "Milled",
+  // CR 701.3d: an attachment leaving its host has no movement of its own; the
+  // card stays where it is and the projection updates. Without this it would
+  // queue a beat with nothing on screen.
+  "Unattached",
   // CR 714.2: same class as StackResolved — the chapter ability's own effects
   // are what the player sees; this event exists for meta-triggers.
   "SagaChapterAbilityResolved",
@@ -162,6 +167,13 @@ function sameTypeGrouping(effect: StepEffect, lastStep: AnimationStep): boolean 
   );
 }
 
+/** Group only a consecutive run of one event type. Unlike `sameTypeGrouping`
+ *  it never adopts a battlefield departure: a player leaving is its own
+ *  moment, not a tail of the moves that emptied their board. */
+function sameEventTypeGrouping(effect: StepEffect, lastStep: AnimationStep): boolean {
+  return lastStep.effects.every(({ event }) => event.type === effect.event.type);
+}
+
 type DestructionType = "CreatureDestroyed" | "PermanentSacrificed";
 
 /** CR 701.24a: a library redirect may report its shuffle before the destruction completes. */
@@ -230,6 +242,20 @@ const GROUPING_STRATEGIES: Map<string, GroupingStrategy> = new Map([
   // A mass pump (Overrun, Infest) reports one boundary event per creature;
   // they are one action and must glow in one step.
   ["PowerToughnessChanged", sameTypeGrouping],
+  // A mass transform turns every reported permanent in one step.
+  ["Transformed", sameEventTypeGrouping],
+  ["TurnedFaceUp", sameEventTypeGrouping],
+  ["TurnedFaceDown", sameEventTypeGrouping],
+  // A mass attach slides every attachment in one step.
+  ["Attached", sameEventTypeGrouping],
+  // One control change, or one mass change, slides together; the new board's
+  // rose edge still shows once (the first move into it).
+  ["ControllerChanged", sameEventTypeGrouping],
+  // A team's members all leave in one step, so their seats close together.
+  // This variant also adopts the battlefield departures between them (the
+  // leave's own board moves), which would otherwise split one team's loss
+  // into a step per member.
+  ["PlayerLost", sameTypeGrouping],
 ]);
 
 /**
@@ -303,9 +329,14 @@ function toEffect(
   strikeBand?: CombatStrikeBand,
 ): StepEffect {
   const drawTiming = isCardDraw(event) ? CARD_DRAW_TIMINGS[cardDrawPresentation] : null;
+  // CR 701.24: the riffle's last card starts 12 ms after the one before, so
+  // its step covers the full stagger rather than a single card's 260 ms.
+  const shuffleTiming = libraryShuffle(event) ? shuffleRiffleTiming(1) : null;
   const baseDuration = drawTiming
     ? drawTiming.durationMs
-    : EVENT_DURATIONS[event.type] ?? DEFAULT_DURATION;
+    : shuffleTiming
+      ? shuffleTiming.totalMs
+      : EVENT_DURATIONS[event.type] ?? DEFAULT_DURATION;
   const multiplier = pacingMultipliers[eventCategory(event.type)];
   const pacedMs = Math.round(baseDuration * multiplier);
   const effect: StepEffect = {

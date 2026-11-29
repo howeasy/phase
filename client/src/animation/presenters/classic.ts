@@ -21,13 +21,29 @@ import { selectCastableZoneObjects } from "../../hooks/useCastableZoneObjects.ts
 import { currentSnapshot } from "../../hooks/useGameDispatch.ts";
 import { getPerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { organizeCards } from "../../components/modal/cardChoice/gridSelection.ts";
+import { resolvePileSeat } from "../../viewmodel/gameStateView.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
+import {
+  ATTACH_TUCK_MS,
+  CONTROL_EDGE_DELAY_MS,
+  CONTROL_EDGE_MS,
+  CONTROL_SLIDE_MS,
+  MOMENT_EASE_OUT,
+  SEAT_LIFT_PX,
+  SEAT_OUT_MARKER_WIDTH,
+  controlEdgeKeyframes,
+  pacedMs,
+  seatCloseTiming,
+  shuffleRiffleOffset,
+  shuffleRiffleTiming,
+} from "../gapsMotion.ts";
 import type { VfxQuality } from "../types.ts";
 import type {
   ActiveCastArc,
+  ActiveCardTurn,
   ActiveFizzle,
   ActiveFloat,
   ActiveHandDraw,
@@ -36,6 +52,7 @@ import type {
   ActiveReveal,
   ActiveRippleReveal,
   CardRect,
+  CardTurnRequest,
   ClassicPresenter,
   DeathClone,
   FizzleRequest,
@@ -60,6 +77,7 @@ let rippleRevealIdCounter = 0;
 let meldForgeIdCounter = 0;
 let quietRemovalIdCounter = 0;
 let fizzleIdCounter = 0;
+let cardTurnIdCounter = 0;
 
 /** The next id for a death effect: a struck card's clone and a ready image's
  *  shatter share one sequence, as they did before the presenters split. */
@@ -441,10 +459,73 @@ export interface ClassicPresenterDeps {
   setHandDraws: (update: (previous: ActiveHandDraw[]) => ActiveHandDraw[]) => void;
   setRippleReveals: (update: (previous: ActiveRippleReveal[]) => ActiveRippleReveal[]) => void;
   setFizzles: (update: (previous: ActiveFizzle[]) => ActiveFizzle[]) => void;
+  setCardTurns: (update: (previous: ActiveCardTurn[]) => ActiveCardTurn[]) => void;
   setMeldForges: (update: (previous: ActiveMeldForge[]) => ActiveMeldForge[]) => void;
   setVignette: (vignette: { damageAmount: number } | null) => void;
   addPendingDeath: (pending: PendingDeath) => void;
   scheduleStepTimeout: (callback: () => void, delay: number) => void;
+}
+
+/** How long a landed WAAPI animation may hold its final frame: the step commits
+ *  well inside this, and a presentation that is abandoned without a commit
+ *  must not leave an effect on a reused element forever. */
+const MOMENT_COMMIT_GRACE_MS = 15_000;
+
+/**
+ * Keep one moment's animations on screen until their snapshot commits, then
+ * drop them so the committed layout's own classes own the final state. This
+ * is what makes a narrowed seat hand back to `max-w-[3.25rem]` without a
+ * second visual pass, and what stops a forwarded `fill` from overriding a
+ * reused card after the step.
+ */
+function cancelWhenCommitted(animations: Animation[], snapshotSeq: number): void {
+  if (snapshotSeq <= 0 || animations.length === 0) return;
+  let stopped = false;
+  let stopGame = () => {};
+  let stopAnimation = () => {};
+  let fallback: number | null = null;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    stopGame();
+    stopAnimation();
+    if (fallback !== null) {
+      clearTimeout(fallback);
+      fallback = null;
+    }
+  };
+  const cancelAll = () => {
+    for (const animation of animations) {
+      try {
+        animation.cancel();
+      } catch {
+        // A detached element's animation is already gone.
+      }
+    }
+    stop();
+  };
+  const settle = () => {
+    if (stopped) return;
+    if (useGameStore.getState().lastCommittedSeq >= snapshotSeq) {
+      cancelAll();
+      return;
+    }
+    if (useAnimationStore.getState().abandonedSnapshotSeq >= snapshotSeq) cancelAll();
+  };
+  stopGame = useGameStore.subscribe(settle);
+  stopAnimation = useAnimationStore.subscribe(settle);
+  fallback = window.setTimeout(cancelAll, MOMENT_COMMIT_GRACE_MS);
+  settle();
+}
+
+/** The on-screen surface standing in for `playerId`'s board: their area when
+ *  rendered, else their split pane, else their plate (an off-screen seat). */
+function playerBoardElement(playerId: number): HTMLElement | null {
+  return (
+    document.querySelector<HTMLElement>(`[data-testid="player-area-${playerId}"]`)
+    ?? document.querySelector<HTMLElement>(`[data-testid="opponent-seat-pane-${playerId}"]`)
+    ?? document.querySelector<HTMLElement>(`[data-player-hud="${playerId}"]`)
+  );
 }
 
 export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPresenter {
@@ -564,6 +645,260 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
     spawnFizzle: (fizzle: FizzleRequest) => {
       const id = ++fizzleIdCounter;
       deps.setFizzles((previous) => [...previous, { id, ...fizzle }]);
+    },
+
+    spawnCardTurn: (turn: CardTurnRequest) => {
+      const id = ++cardTurnIdCounter;
+      deps.setCardTurns((previous) => [...previous, { id, ...turn }]);
+    },
+
+    spawnAttachmentTuck: (attachmentId, target, timeScale) => {
+      const attachment = findCardElement(attachmentId);
+      const attachmentRect = objectRect(attachmentId);
+      const hostRect =
+        "Object" in target ? objectRect(target.Object) : playerHudRect(target.Player);
+      if (!attachment || !attachmentRect || !hostRect) return;
+      if (typeof attachment.animate !== "function") return;
+
+      const from = { x: attachmentRect.x + attachmentRect.width / 2, y: attachmentRect.y + attachmentRect.height / 2 };
+      const to = { x: hostRect.x + hostRect.width / 2, y: hostRect.y + hostRect.height / 2 };
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+
+      // The attachment ends under the host visually, not over its face. A host
+      // card carries `z-60` while hovered and `z-50` while attacking; one
+      // above both is only for the duration of the tuck and is handed back by
+      // the host's next render.
+      const host = "Object" in target ? findCardElement(target.Object) : null;
+      const hostZIndex = host?.style.zIndex ?? "";
+      const attachmentZIndex = attachment.style.zIndex;
+      if (host) {
+        host.style.zIndex = "61";
+        attachment.style.zIndex = "60";
+      }
+
+      const animation = attachment.animate(
+        [
+          { translate: "0 0" },
+          { translate: `${dx}px ${dy}px` },
+        ],
+        {
+          duration: pacedMs(ATTACH_TUCK_MS, timeScale),
+          easing: MOMENT_EASE_OUT,
+          fill: "forwards",
+        },
+      );
+      // The tuck's own clock is the step's whole duration, so handing the
+      // stacking order back when it finishes cannot uncover the host early.
+      // Leaving the filled transform in place until the commit lets Framer
+      // measure the card where it now sits instead of replaying the move.
+      const restoreStacking = () => {
+        if (host) host.style.zIndex = hostZIndex;
+        attachment.style.zIndex = attachmentZIndex;
+      };
+      animation.onfinish = restoreStacking;
+      animation.oncancel = restoreStacking;
+    },
+
+    spawnControlSlide: (objectId, newController, timeScale, showEdge) => {
+      const element = findCardElement(objectId);
+      const start = objectRect(objectId);
+      const board = playerBoardElement(newController);
+      if (!element || !start || !board || typeof element.animate !== "function") return;
+      const end = board.getBoundingClientRect();
+      const dx = end.x + end.width / 2 - (start.x + start.width / 2);
+      const dy = end.y + end.height / 2 - (start.y + start.height / 2);
+
+      element.animate(
+        [
+          { translate: "0 0" },
+          { translate: `${dx}px ${dy}px` },
+        ],
+        {
+          duration: pacedMs(CONTROL_SLIDE_MS, timeScale),
+          easing: MOMENT_EASE_OUT,
+          fill: "forwards",
+        },
+      );
+      if (showEdge && typeof board.animate === "function") {
+        board.animate(controlEdgeKeyframes(), {
+          duration: pacedMs(CONTROL_EDGE_MS, timeScale),
+          delay: pacedMs(CONTROL_EDGE_DELAY_MS, timeScale),
+          easing: "ease-in-out",
+          fill: "none",
+        });
+      }
+      // Both animations finish inside the step; the old element is replaced
+      // at the commit, and leaving its filled transform lets Framer measure it
+      // at the destination rather than starting a second slide.
+    },
+
+    spawnSeatClose: (playerId, timeScale, snapshotSeq) => {
+      // A split seat's pane holds the header, hand and zone rail besides the
+      // board; closing the pane closes the whole seat. The other layouts show
+      // the board area itself.
+      const pane = document.querySelector<HTMLElement>(
+        `[data-testid="opponent-seat-pane-${playerId}"]`,
+      );
+      const board = pane ?? playerBoardElement(playerId);
+      const plate = document.querySelector<HTMLElement>(`[data-player-hud="${playerId}"]`);
+      const cards = board
+        ? Array.from(board.querySelectorAll<HTMLElement>("[data-permanent-card]"))
+        : [];
+      const timing = seatCloseTiming(timeScale, cards.length);
+      const animations: Animation[] = [];
+
+      if (board && typeof board.animate === "function") {
+        animations.push(
+          board.animate(
+            [
+              { filter: "grayscale(0) brightness(1)", opacity: "1" },
+              { filter: "grayscale(1) brightness(.55)", opacity: ".4" },
+            ],
+            { duration: timing.dimMs, easing: "ease-out", fill: "forwards" },
+          ),
+        );
+      }
+      cards.forEach((card, index) => {
+        if (typeof card.animate !== "function") return;
+        animations.push(
+          card.animate(
+            [
+              { opacity: "1", translate: "0 0" },
+              { opacity: "0", translate: `0 -${SEAT_LIFT_PX}px` },
+            ],
+            {
+              duration: timing.liftMs,
+              delay: timing.liftDelaysMs[index] ?? 0,
+              easing: "ease-out",
+              fill: "forwards",
+            },
+          ),
+        );
+      });
+
+      // A split pane is its own seat: it folds toward its left edge while the
+      // committed grid drops it. The tabbed layout's tab narrows instead.
+      if (
+        board
+        && board.dataset.testid?.startsWith("opponent-seat-pane")
+        && typeof board.animate === "function"
+      ) {
+        animations.push(
+          board.animate(
+            [
+              { transform: "scaleX(1)", transformOrigin: "left center" },
+              { transform: "scaleX(.12)", opacity: "0" },
+            ],
+            {
+              duration: timing.reflowMs,
+              delay: timing.reflowDelayMs,
+              easing: MOMENT_EASE_OUT,
+              fill: "forwards",
+            },
+          ),
+        );
+      }
+
+      // The multiplayer opponent tab is the seat that narrows to its Out
+      // marker; the tab's own flex row reflows its neighbours for free. A
+      // 1v1 plate or the local player's HUD is not a seat in a strip, so it
+      // only dims with the board.
+      if (plate && typeof plate.animate === "function") {
+        if (plate.tagName === "BUTTON") {
+          const computed = window.getComputedStyle(plate);
+          animations.push(
+            plate.animate(
+              [
+                { filter: "grayscale(0) brightness(1)", opacity: "1" },
+                { filter: "grayscale(1) brightness(.55)", opacity: ".4" },
+              ],
+              { duration: timing.dimMs, easing: "ease-out", fill: "forwards" },
+            ),
+            plate.animate(
+              [
+                {
+                  flexGrow: computed.flexGrow || "1",
+                  flexBasis: computed.flexBasis || "0px",
+                  maxWidth: computed.maxWidth || "16rem",
+                  minWidth: computed.minWidth || "5.5rem",
+                },
+                {
+                  flexGrow: "0",
+                  flexBasis: SEAT_OUT_MARKER_WIDTH,
+                  maxWidth: SEAT_OUT_MARKER_WIDTH,
+                  minWidth: SEAT_OUT_MARKER_WIDTH,
+                },
+              ],
+              {
+                duration: timing.reflowMs,
+                delay: timing.reflowDelayMs,
+                easing: MOMENT_EASE_OUT,
+                fill: "forwards",
+              },
+            ),
+          );
+        } else {
+          animations.push(
+            plate.animate(
+              [
+                { filter: "grayscale(0) brightness(1)" },
+                { filter: "grayscale(1) brightness(.55)" },
+              ],
+              { duration: timing.dimMs, easing: "ease-out", fill: "forwards" },
+            ),
+          );
+        }
+      }
+      cancelWhenCommitted(animations, snapshotSeq);
+    },
+
+    spawnLibraryRiffle: (playerId, timeScale, mode) => {
+      const state = useGameStore.getState().gameState;
+      const seat = resolvePileSeat(state, "library", playerId);
+      const pile = document.querySelector<HTMLElement>(`[data-library-pile="${seat}"]`);
+      // An off-screen seat has no pile surface; its plate is the one place
+      // that can carry the same beat without showing any card.
+      const target = pile ?? document.querySelector<HTMLElement>(`[data-player-hud="${playerId}"]`);
+      if (!target || typeof target.animate !== "function") return;
+
+      // Classic keeps the same beat with one quiet opacity dip instead of the
+      // New style's split; so does an off-screen plate. Reduced motion never
+      // reaches here.
+      if (mode === "fade" || pile === null) {
+        target.animate(
+          [
+            { opacity: "1" },
+            { opacity: ".72", offset: 0.45 },
+            { opacity: "1" },
+          ],
+          { duration: shuffleRiffleTiming(timeScale).durationMs, easing: "ease-in-out" },
+        );
+        return;
+      }
+
+      const timing = shuffleRiffleTiming(timeScale);
+      // Only the pile's visible leaves move; the count badge and anything the
+      // pile shell adds stay put. The faces never change and no card leaves
+      // its slot, so the split cannot hint at the new order.
+      const leaves = Array.from(pile.children).slice(0, timing.delaysMs.length);
+      leaves.forEach((leaf, index) => {
+        if (typeof (leaf as HTMLElement).animate !== "function") return;
+        const offset = shuffleRiffleOffset(index);
+        (leaf as HTMLElement).animate(
+          [
+            { translate: "0 0", rotate: "0deg" },
+            { translate: `${offset.x}px 0`, rotate: `${offset.rotate}deg`, offset: 0.45 },
+            { translate: "0 0", rotate: "0deg" },
+          ],
+          {
+            duration: timing.durationMs,
+            delay: timing.delaysMs[index] ?? 0,
+            easing: MOMENT_EASE_OUT,
+            fill: "none",
+          },
+        );
+      });
     },
 
     spawnMeldForge: (forge: MeldForgeRequest) => {
