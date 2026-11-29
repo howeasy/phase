@@ -115,6 +115,10 @@ function recordingClassic(
     spawnRippleReveal: () => calls.push("rippleReveal"),
     spawnFizzle: (fizzle) =>
       calls.push(`fizzle:${fizzle.objectId}:${fizzle.snapshot ? "face" : "back"}`),
+    spawnAllTargetsFizzle: (fizzle) =>
+      calls.push(
+        `allTargetsFizzle:${fizzle.objectId}:${fizzle.destination ? "drop" : "fade"}:${fizzle.pace}`,
+      ),
     spawnCardTurn: (turn) =>
       calls.push(
         `cardTurn:${turn.objectId}:${turn.mode}:${turn.timeScale}`

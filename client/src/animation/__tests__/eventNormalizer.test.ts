@@ -6,6 +6,7 @@ import { buildGameObject, buildObjectMap } from "../../test/factories/gameObject
 import type { AnimationStep } from "../types";
 import { normalizeEvents } from "../eventNormalizer";
 import { TOKEN_FADE_MS, tokenEntryDelayMs } from "../boardMotion";
+import { ALL_TARGETS_FIZZLE_TOTAL_MS } from "../allTargetsFizzle";
 import { COUNTER_FIZZLE_MS } from "../counterFizzle";
 import {
   QUIET_REMOVAL_BOX_MS,
@@ -455,6 +456,39 @@ describe("normalizeEvents", () => {
 
     expect(steps).toHaveLength(1);
     expect(steps[0].duration).toBe(COUNTER_FIZZLE_MS);
+  });
+
+  it("pre-scans an all-targets fizzle and takes the move's destination", () => {
+    const steps = normalizeEvents([
+      { type: "ZoneChanged", data: { object_id: 7, from: "Stack", to: "Graveyard" } },
+      { type: "StackResolved", data: { object_id: 7, outcome: "AllTargetsIllegal" } },
+    ]);
+
+    // The move stands down; the fizzle owns the card and the beat.
+    expect(steps).toHaveLength(1);
+    expect(steps[0].duration).toBe(ALL_TARGETS_FIZZLE_TOTAL_MS);
+    expect(steps[0].effects).toHaveLength(1);
+    expect(steps[0].effects[0]?.event.type).toBe("StackResolved");
+    expect(steps[0].effects[0]?.fizzleDestination).toBe("Graveyard");
+  });
+
+  it("keeps a fizzled ability's destination empty: it shakes and fades in place", () => {
+    const steps = normalizeEvents([
+      { type: "StackResolved", data: { object_id: 8, outcome: "AllTargetsIllegal" } },
+    ]);
+
+    expect(steps).toHaveLength(1);
+    expect(steps[0].effects[0]?.fizzleDestination).toBeNull();
+  });
+
+  it("leaves a normal resolution's move and its StackResolved alone", () => {
+    const steps = normalizeEvents([
+      { type: "ZoneChanged", data: { object_id: 7, from: "Stack", to: "Graveyard" } },
+      { type: "StackResolved", data: { object_id: 7, outcome: "Resolved" } },
+    ]);
+
+    expect(steps).toHaveLength(1);
+    expect(steps[0].effects[0]?.event.type).toBe("ZoneChanged");
   });
 
   it("keeps small token creation runs uncollapsed", () => {

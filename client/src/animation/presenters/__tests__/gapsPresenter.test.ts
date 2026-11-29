@@ -3,11 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { createClassicPresenter } from "../classic.ts";
-import type { ActiveAbilityCopy, ActiveCardTurn } from "../types.ts";
+import type { ActiveAbilityCopy, ActiveAllTargetsFizzle, ActiveCardTurn } from "../types.ts";
 
 function presenterFactory(getPosition: (objectId: number) => DOMRect | undefined = () => undefined) {
   const setCardTurns = vi.fn();
   const setAbilityCopies = vi.fn();
+  const setAllTargetsFizzles = vi.fn();
   const presenter = createClassicPresenter({
     containerRef: { current: null },
     particleRef: { current: null },
@@ -23,6 +24,7 @@ function presenterFactory(getPosition: (objectId: number) => DOMRect | undefined
     setHandDraws: vi.fn(),
     setRippleReveals: vi.fn(),
     setFizzles: vi.fn(),
+    setAllTargetsFizzles,
     setCardTurns,
     setAbilityCopies,
     setMeldForges: vi.fn(),
@@ -30,7 +32,7 @@ function presenterFactory(getPosition: (objectId: number) => DOMRect | undefined
     addPendingDeath: vi.fn(),
     scheduleStepTimeout: vi.fn(),
   });
-  return { presenter, setCardTurns, setAbilityCopies };
+  return { presenter, setCardTurns, setAbilityCopies, setAllTargetsFizzles };
 }
 
 interface MockAnimation {
@@ -147,6 +149,25 @@ describe("the missing moments in the Classic presenter", () => {
 
     expect(setAbilityCopies).not.toHaveBeenCalled();
     expect(useAnimationStore.getState().flightVeiledObjectIds.size).toBe(0);
+  });
+
+  it("publishes an all-targets fizzle for the overlay to render", () => {
+    const { presenter, setAllTargetsFizzles } = presenterFactory();
+
+    presenter.spawnAllTargetsFizzle({
+      objectId: 8,
+      position: { x: 10, y: 20, width: 63, height: 88 },
+      snapshot: null,
+      destination: { x: 300, y: 400 },
+      pace: 1,
+    });
+
+    expect(setAllTargetsFizzles).toHaveBeenCalledTimes(1);
+    const update = setAllTargetsFizzles.mock.calls[0]?.[0] as
+      (previous: ActiveAllTargetsFizzle[]) => ActiveAllTargetsFizzle[];
+    expect(update([])).toEqual([
+      expect.objectContaining({ objectId: 8, destination: { x: 300, y: 400 }, pace: 1 }),
+    ]);
   });
 
   it("tucks an attachment under its host and keeps the host above it", () => {

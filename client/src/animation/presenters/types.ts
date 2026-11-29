@@ -156,6 +156,26 @@ export interface ActiveFizzle {
 export type FizzleRequest = Omit<ActiveFizzle, "id">;
 
 /**
+ * CR 608.2b: every target was illegal, so the spell or ability did not
+ * resolve. The rose shake plays where the stack entry sits; a spell's card then
+ * drops to the destination its paired move reported, while an ability (no card)
+ * fades in place.
+ */
+export interface ActiveAllTargetsFizzle {
+  id: number;
+  objectId: ObjectId;
+  position: CardRect;
+  /** The face the viewer saw on the stack; `null` shows the card back. */
+  snapshot: AnimationImageSnapshot | null;
+  /** The centre of the destination surface, or `null` for an ability. */
+  destination: Point | null;
+  /** Fixed when the fizzle spawns: the 100/170/200 ms clock scales by it. */
+  pace: number;
+}
+
+export type AllTargetsFizzleRequest = Omit<ActiveAllTargetsFizzle, "id">;
+
+/**
  * A permanent turning over where it lies (a transform, or a face-down card
  * turning face up or down): the old face turns edge-on, the face changes and
  * the new face turns back, with one thin light edge at the halfway point.
@@ -309,6 +329,8 @@ export interface ClassicPresenter {
   spawnRippleReveal(cards: MillCard[], from: Point, timeScale: number): void;
   /** A countered spell's fizzle where it sits on the stack. */
   spawnFizzle(fizzle: FizzleRequest): void;
+  /** CR 608.2b: a spell or ability whose every target was illegal. */
+  spawnAllTargetsFizzle(fizzle: AllTargetsFizzleRequest): void;
   /** A permanent turning over in place (transform / face up / face down). */
   spawnCardTurn(turn: CardTurnRequest): void;
   /** An Equipment or Aura sliding under its host. */
