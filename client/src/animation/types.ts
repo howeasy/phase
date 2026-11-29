@@ -143,6 +143,17 @@ export const EVENT_DURATIONS: Record<string, number> = {
   // The boundary pump glow. Longer than a tap so one highlight reads as a
   // resolution, not a status flick.
   PowerToughnessChanged: 600,
+  // A permanent turns over in place: 130 ms to edge-on, 130 ms back.
+  Transformed: 260,
+  TurnedFaceUp: 260,
+  TurnedFaceDown: 260,
+  // The equipment/Aura tucks under its host.
+  Attached: 220,
+  // The creature slides to its new controller's board (240 ms), and that
+  // board's rose edge starts at 180 ms and runs 420 ms.
+  ControllerChanged: 600,
+  // Board dims, cards lift, the seat narrows and the others reflow.
+  PlayerLost: 380,
 };
 
 export const DEFAULT_DURATION = 200;

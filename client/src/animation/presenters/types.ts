@@ -4,7 +4,7 @@
 // card VFX offer goes through here, so the same body runs above the Classic
 // DOM presentation and above the card VFX layer.
 
-import type { ObjectId, TargetRef } from "../../adapter/types.ts";
+import type { ObjectId, PlayerId, TargetRef } from "../../adapter/types.ts";
 import type { MeldForgePiece } from "../../components/animation/MeldForgeAnimation.tsx";
 import type { MillCard } from "../../components/animation/MillRevealAnimation.tsx";
 import type { BatchTiming } from "../batchTiming.ts";
@@ -123,6 +123,27 @@ export interface ActiveFizzle {
 }
 
 export type FizzleRequest = Omit<ActiveFizzle, "id">;
+
+/**
+ * A permanent turning over where it lies (a transform, or a face-down card
+ * turning face up or down): the old face turns edge-on, the face changes and
+ * the new face turns back, with one thin light edge at the halfway point.
+ * `mode` is `fade` for the Classic style, whose faces cross-fade instead.
+ */
+export interface ActiveCardTurn {
+  id: number;
+  objectId: ObjectId;
+  position: CardRect;
+  /** The face the viewer sees before the event; `null` shows a card back. */
+  before: AnimationImageSnapshot | null;
+  /** The face shown after the event; `null` shows a card back. */
+  after: AnimationImageSnapshot | null;
+  /** Fixed when the turn spawns, so a later pace change cannot retime it. */
+  timeScale: number;
+  mode: "turn" | "fade";
+}
+
+export type CardTurnRequest = Omit<ActiveCardTurn, "id">;
 
 /** One drawn card's Classic flight: from the library pile to the hand slot it
  *  will occupy once the step commits. */
@@ -254,6 +275,24 @@ export interface ClassicPresenter {
   spawnRippleReveal(cards: MillCard[], from: Point, timeScale: number): void;
   /** A countered spell's fizzle where it sits on the stack. */
   spawnFizzle(fizzle: FizzleRequest): void;
+  /** A permanent turning over in place (transform / face up / face down). */
+  spawnCardTurn(turn: CardTurnRequest): void;
+  /** An Equipment or Aura sliding under its host. */
+  spawnAttachmentTuck(attachmentId: ObjectId, target: TargetRef, timeScale: number): void;
+  /** A creature sliding to its new controller's board, which shows one rose
+   *  edge when `showEdge` is set (the first such move into that board). */
+  spawnControlSlide(
+    objectId: ObjectId,
+    newController: PlayerId,
+    timeScale: number,
+    showEdge: boolean,
+  ): void;
+  /** A leaving player's board dimming and cards lifting, then the seat
+   *  narrowing to its Out marker and the neighbours reflowing. */
+  spawnSeatClose(playerId: PlayerId, timeScale: number, snapshotSeq: number): void;
+  /** A library pile's split-and-rejoin, never revealing its order. `mode` is
+   *  `fade` for the Classic style's simple opacity dip. */
+  spawnLibraryRiffle(playerId: PlayerId, timeScale: number, mode: "riffle" | "fade"): void;
   spawnMeldForge(forge: MeldForgeRequest): void;
   queuePendingDeath(request: PendingDeathRequest): void;
 

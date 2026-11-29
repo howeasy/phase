@@ -4145,6 +4145,17 @@ export type GameEvent =
   | { type: "BlockersDeclared"; data: { assignments: [ObjectId, ObjectId][] } }
   | { type: "BecomesTarget"; data: { target: TargetRef; source_id: ObjectId } }
   | { type: "ReplacementApplied"; data: { source_id: ObjectId; event_type: string } }
+  // CR 613.1b: a continuous effect changed an object's controller in layer 2.
+  // The engine's trigger-authority `evidence` field is never read here.
+  | {
+      type: "ControllerChanged";
+      data: { object_id: ObjectId; old_controller: PlayerId; new_controller: PlayerId };
+    }
+  // CR 701.3a: an Aura, Equipment or Fortification became attached.
+  | { type: "Attached"; data: { attachment_id: ObjectId; target: TargetRef } }
+  // CR 701.3d: an Aura, Equipment or Fortification became unattached. The
+  // card does not move, so the client has nothing to present (non-visual).
+  | { type: "Unattached"; data: { attachment_id: ObjectId; old_target: TargetRef } }
   | { type: "Transformed"; data: { object_id: ObjectId } }
   // CR 710.4: a Kamigawa flip permanent flipped to its alternative face.
   | { type: "Flipped"; data: { object_id: ObjectId } }

@@ -9,8 +9,13 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { eventCategory } from "../types.ts";
 import type { AnimationEvent, StepEffect } from "../types.ts";
 import type { Choreography, ChoreographyContext } from "../presenters/types.ts";
+import { presentAttached } from "./attached.ts";
 import { presentCardsRevealed } from "./cardsRevealed.ts";
+import { presentControllerChanged } from "./controllerChanged.ts";
 import { presentDamageDealt } from "./damageDealt.ts";
+import { presentLibraryShuffle } from "./libraryShuffle.ts";
+import { presentPlayerLost } from "./playerLost.ts";
+import { presentTransformed } from "./transformed.ts";
 import { presentDestruction } from "./destruction.ts";
 import { presentGroupedDamageFlurry } from "./groupedDamageFlurry.ts";
 import { presentLifeChanged } from "./lifeChanged.ts";
@@ -36,6 +41,13 @@ const CHOREOGRAPHIES: Partial<Record<AnimationEvent["type"], Choreography>> = {
   TokenCreated: presentTokenCreated,
   CardsRevealed: presentCardsRevealed,
   PowerToughnessChanged: presentPowerToughnessChanged,
+  Transformed: presentTransformed,
+  TurnedFaceUp: presentTransformed,
+  TurnedFaceDown: presentTransformed,
+  Attached: presentAttached,
+  ControllerChanged: presentControllerChanged,
+  PlayerLost: presentPlayerLost,
+  PlayerPerformedAction: presentLibraryShuffle,
 };
 
 function presentClassicEffect(effect: StepEffect, context: ChoreographyContext): void {

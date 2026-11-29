@@ -1,0 +1,334 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import type { GameObject, GameState } from "../../../adapter/types.ts";
+import { useAnimationStore } from "../../../stores/animationStore.ts";
+import { useGameStore } from "../../../stores/gameStore.ts";
+import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
+import { buildGameState } from "../../../test/factories/gameStateFactory.ts";
+import type { AnimationEvent, StepEffect } from "../../types.ts";
+import type { ChoreographyContext, ClassicPresenter } from "../../presenters/types.ts";
+import { presentEffect } from "../index.ts";
+
+const X = 11;
+const Y = 12;
+const Z = 13;
+
+function boardObject(id: number, overrides: Partial<GameObject> = {}): GameObject {
+  return buildGameObject({
+    id,
+    name: `Card ${id}`,
+    zone: "Battlefield",
+    display_visible_to_viewer: true,
+    ...overrides,
+  });
+}
+
+function state(...objects: GameObject[]): GameState {
+  return buildGameState({ objects: buildObjectMap(...objects) });
+}
+
+function seed(pre: GameState | null, post: GameState | null): void {
+  useGameStore.setState({ gameState: pre, lastCommittedSeq: 0 });
+  useAnimationStore.getState().setAnimationNewState(post);
+}
+
+function rect(x = 10, y = 20): DOMRect {
+  return new DOMRect(x, y, 63, 88);
+}
+
+interface Calls {
+  values: string[];
+  slideEdges: boolean[];
+}
+
+function recordingClassic(
+  calls: Calls,
+  options: { objectRect?: (objectId: number) => DOMRect | null } = {},
+): ClassicPresenter {
+  return {
+    spawnFloat: () => {},
+    spawnDeathClone: () => {},
+    spawnQuietRemoval: () => {},
+    spawnReveal: () => {},
+    spawnCastArc: () => {},
+    spawnMillReveal: () => {},
+    spawnHandDraw: () => {},
+    handSlotRect: () => ({ x: 0, y: 0, width: 80, height: 112 }),
+    spawnRippleReveal: () => {},
+    spawnFizzle: () => {},
+    spawnCardTurn: (turn) => {
+      calls.values.push(
+        `cardTurn:${turn.objectId}:${turn.mode}:${turn.timeScale}`
+        + `:${turn.before ? "face" : "back"}:${turn.after ? "face" : "back"}`,
+      );
+    },
+    spawnAttachmentTuck: (attachmentId, target, timeScale) => {
+      calls.values.push(
+        `attachmentTuck:${attachmentId}:${"Object" in target ? `object:${target.Object}` : `player:${target.Player}`}:${timeScale}`,
+      );
+    },
+    spawnControlSlide: (objectId, controller, timeScale, showEdge) => {
+      calls.values.push(`controlSlide:${objectId}:${controller}:${timeScale}`);
+      calls.slideEdges.push(showEdge);
+    },
+    spawnSeatClose: (playerId, timeScale) => {
+      calls.values.push(`seatClose:${playerId}:${timeScale}`);
+    },
+    spawnLibraryRiffle: (playerId, timeScale, mode) => {
+      calls.values.push(`libraryRiffle:${playerId}:${timeScale}:${mode}`);
+    },
+    spawnMeldForge: () => {},
+    queuePendingDeath: () => {},
+    showVignette: () => {},
+    clearVignette: () => {},
+    landDamageHit: () => {},
+    particles: {
+      explosion: () => {},
+      spellImpact: () => {},
+      playerDamage: () => {},
+      healEffect: () => {},
+      summonBurst: () => {},
+      slamImpact: () => {},
+      forgeStrike: () => {},
+      forgeHeat: () => {},
+      damageFlurry: () => {},
+    },
+    screenShake: () => {},
+    objectRect: options.objectRect ?? (() => rect()),
+    snapshotRect: () => rect(),
+    registryRect: () => rect(),
+    objectPosition: () => ({ x: 50, y: 60 }),
+    playerHudPosition: () => ({ x: 100, y: 120 }),
+    damageTargetPosition: () => ({ x: 200, y: 220 }),
+    center: (value) => ({ x: value.x + value.width / 2, y: value.y + value.height / 2 }),
+    cardElement: () => null,
+    pileRect: () => null,
+    exilePileRect: () => null,
+    playerHudRect: () => rect(),
+    scheduleStepTimeout: () => {},
+  };
+}
+
+function effectFor(event: AnimationEvent, duration: number): StepEffect {
+  return { event, duration };
+}
+
+function contextFor(
+  effect: StepEffect,
+  calls: Calls,
+  options: {
+    stepEffects?: StepEffect[];
+    owningStepMs?: number;
+    speed?: number;
+    reduceMotion?: boolean;
+    newStyle?: boolean;
+    objectRect?: (objectId: number) => DOMRect | null;
+  } = {},
+): ChoreographyContext {
+  const owningStepMs = options.owningStepMs ?? effect.duration;
+  return {
+    stepEffects: options.stepEffects ?? [effect],
+    owningStepMs,
+    remainingStepMs: owningStepMs,
+    snapshotSeq: 5,
+    pace: options.speed ?? 1,
+    vfxQuality: "full",
+    reduceMotion: options.reduceMotion ?? false,
+    classic: recordingClassic(calls, { objectRect: options.objectRect }),
+    cardVfx: {
+      available: options.newStyle ?? true,
+      present: (_spec, classic) => classic(),
+      presentBlow: (_spec, classic) => classic,
+    },
+  };
+}
+
+beforeEach(() => {
+  useGameStore.setState({ gameState: null, lastCommittedSeq: 0 });
+  useAnimationStore.getState().setAnimationNewState(null);
+  useAnimationStore.setState({ abandonedSnapshotSeq: 0 });
+});
+
+afterEach(() => {
+  useGameStore.setState({ gameState: null, lastCommittedSeq: 0 });
+  useAnimationStore.getState().setAnimationNewState(null);
+  useAnimationStore.setState({ abandonedSnapshotSeq: 0 });
+});
+
+describe("a permanent turning over", () => {
+  it("turns in place with both faces and the 260 ms clock", () => {
+    seed(state(boardObject(X)), state(boardObject(X, { transformed: true, back_face: { name: "Aberration" } as GameObject["back_face"] })));
+    const calls: Calls = { values: [], slideEdges: [] };
+    const effect = effectFor({ type: "Transformed", data: { object_id: X } }, 260);
+
+    presentEffect(effect, contextFor(effect, calls));
+
+    expect(calls.values).toEqual([`cardTurn:${X}:turn:1:face:face`]);
+  });
+
+  it("uses a plain cross-fade in the Classic style", () => {
+    seed(state(boardObject(X)), state(boardObject(X, { transformed: true })));
+    const calls: Calls = { values: [], slideEdges: [] };
+    const effect = effectFor({ type: "TurnedFaceUp", data: { object_id: X } }, 260);
+    const context = contextFor(effect, calls, { newStyle: false });
+
+    presentEffect(effect, context);
+
+    expect(calls.values).toEqual([`cardTurn:${X}:fade:1:face:face`]);
+  });
+
+  it("shows a card back for a face the viewer may not see", () => {
+    seed(
+      state(boardObject(X, { display_visible_to_viewer: false, face_down: true })),
+      state(boardObject(X)),
+    );
+    const calls: Calls = { values: [], slideEdges: [] };
+    const effect = effectFor({ type: "TurnedFaceUp", data: { object_id: X } }, 260);
+
+    presentEffect(effect, contextFor(effect, calls));
+
+    expect(calls.values).toEqual([`cardTurn:${X}:turn:1:back:face`]);
+  });
+
+  it("shows nothing under reduced motion or without a board surface", () => {
+    seed(state(boardObject(X)), state(boardObject(X, { transformed: true })));
+    const reduced: Calls = { values: [], slideEdges: [] };
+    const reducedEffect = effectFor({ type: "Transformed", data: { object_id: X } }, 260);
+
+    presentEffect(reducedEffect, contextFor(reducedEffect, reduced, { reduceMotion: true }));
+
+    const absent: Calls = { values: [], slideEdges: [] };
+    presentEffect(
+      reducedEffect,
+      contextFor(reducedEffect, absent, { objectRect: () => null }),
+    );
+
+    expect(reduced.values).toEqual([]);
+    expect(absent.values).toEqual([]);
+  });
+});
+
+describe("an attachment tucking under its host", () => {
+  it("slides to an object host", () => {
+    seed(state(boardObject(X), boardObject(Y)), state(boardObject(X, { attached_to: { type: "Object", data: Y } })));
+    const calls: Calls = { values: [], slideEdges: [] };
+    const effect = effectFor(
+      { type: "Attached", data: { attachment_id: X, target: { Object: Y } } },
+      220,
+    );
+
+    presentEffect(effect, contextFor(effect, calls));
+
+    expect(calls.values).toEqual([`attachmentTuck:${X}:object:${Y}:1`]);
+  });
+
+  it("slides to a player host", () => {
+    seed(state(boardObject(X)), state(boardObject(X)));
+    const calls: Calls = { values: [], slideEdges: [] };
+    const effect = effectFor(
+      { type: "Attached", data: { attachment_id: X, target: { Player: 1 } } },
+      220,
+    );
+
+    presentEffect(effect, contextFor(effect, calls));
+
+    expect(calls.values).toEqual([`attachmentTuck:${X}:player:1:1`]);
+  });
+
+  it("does not double an entry flight: no board surface, no tuck", () => {
+    seed(state(boardObject(X)), state(boardObject(X)));
+    const calls: Calls = { values: [], slideEdges: [] };
+    const effect = effectFor(
+      { type: "Attached", data: { attachment_id: X, target: { Object: Y } } },
+      220,
+    );
+
+    presentEffect(effect, contextFor(effect, calls, { objectRect: () => null }));
+
+    expect(calls.values).toEqual([]);
+  });
+});
+
+describe("a creature changing controller", () => {
+  it("slides every card and lights each new board once", () => {
+    seed(state(boardObject(X), boardObject(Y), boardObject(Z)), state(boardObject(X)));
+    const effects = [
+      effectFor({ type: "ControllerChanged", data: { object_id: X, old_controller: 0, new_controller: 1 } }, 240),
+      effectFor({ type: "ControllerChanged", data: { object_id: Y, old_controller: 0, new_controller: 1 } }, 240),
+      effectFor({ type: "ControllerChanged", data: { object_id: Z, old_controller: 0, new_controller: 2 } }, 240),
+    ];
+    const calls: Calls = { values: [], slideEdges: [] };
+    for (const effect of effects) {
+      presentEffect(effect, contextFor(effect, calls, { stepEffects: effects, owningStepMs: 600 }));
+    }
+
+    expect(calls.values).toEqual([
+      `controlSlide:${X}:1:1`,
+      `controlSlide:${Y}:1:1`,
+      `controlSlide:${Z}:2:1`,
+    ]);
+    expect(calls.slideEdges).toEqual([true, false, true]);
+  });
+});
+
+describe("a player leaving", () => {
+  it("closes each leaving seat, so a team closes together", () => {
+    const effects = [
+      effectFor({ type: "PlayerLost", data: { player_id: 1, reasons: ["LifeTotal"] } }, 380),
+      effectFor({ type: "PlayerLost", data: { player_id: 2, reasons: ["Poison"] } }, 380),
+    ];
+    const calls: Calls = { values: [], slideEdges: [] };
+    for (const effect of effects) {
+      presentEffect(effect, contextFor(effect, calls, { stepEffects: effects, owningStepMs: 380 }));
+    }
+
+    expect(calls.values).toEqual(["seatClose:1:1", "seatClose:2:1"]);
+  });
+
+  it("shows the committed board at once under reduced motion", () => {
+    const calls: Calls = { values: [], slideEdges: [] };
+    const effect = effectFor({ type: "PlayerLost", data: { player_id: 1, reasons: ["Conceded"] } }, 380);
+
+    presentEffect(effect, contextFor(effect, calls, { reduceMotion: true }));
+
+    expect(calls.values).toEqual([]);
+  });
+});
+
+describe("a search and shuffle", () => {
+  it("riffles the shuffling player's library in the New style", () => {
+    const calls: Calls = { values: [], slideEdges: [] };
+    const effect = effectFor(
+      { type: "PlayerPerformedAction", data: { player_id: 1, action: "ShuffledLibrary" } },
+      308,
+    );
+
+    presentEffect(effect, contextFor(effect, calls));
+
+    expect(calls.values).toEqual(["libraryRiffle:1:1:riffle"]);
+  });
+
+  it("uses a simple fade in the Classic style", () => {
+    const calls: Calls = { values: [], slideEdges: [] };
+    const effect = effectFor(
+      { type: "PlayerPerformedAction", data: { player_id: 1, action: "ShuffledLibrary" } },
+      308,
+    );
+
+    presentEffect(effect, contextFor(effect, calls, { newStyle: false }));
+
+    expect(calls.values).toEqual(["libraryRiffle:1:1:fade"]);
+  });
+
+  it("leaves every other performed action alone", () => {
+    const calls: Calls = { values: [], slideEdges: [] };
+    const effect = effectFor(
+      { type: "PlayerPerformedAction", data: { player_id: 1, action: "Proliferate" } },
+      200,
+    );
+
+    presentEffect(effect, contextFor(effect, calls));
+
+    expect(calls.values).toEqual([]);
+  });
+});
