@@ -139,7 +139,7 @@ describe("GamePage corner column", () => {
       useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false });
       setRailScale(1);
       setPilesScale(1);
-      useUiStore.setState({ fullControl: false });
+      useUiStore.setState({ fullControl: false, isDragging: false });
     });
   });
 
@@ -207,6 +207,32 @@ describe("GamePage corner column", () => {
     expect(band?.style.getPropertyValue("z-index")).toBe("");
     expect(band?.style.getPropertyValue("bottom")).toBe("var(--player-bar-clearance, 0px)");
     act(() => useUiStore.setState({ isDragging: false }));
+  });
+
+  it("stops the board column clipping only while a card is carried", () => {
+    renderGamePage();
+    const column = document.querySelector<HTMLElement>("[data-corner-column]");
+    expect(column).not.toBeNull();
+    // At rest the column paints-contains its board chrome, out of the log's way.
+    expect(column?.className).toContain("overflow-hidden");
+    expect(column?.className).toContain("contain-paint");
+    expect(column?.getAttribute("data-card-carried")).toBeNull();
+
+    // A carried card, its tilt and its shadow may leave the column (the log is
+    // outside it), so the column neither clips nor hides behind the log.
+    act(() => useUiStore.setState({ isDragging: true }));
+    expect(column?.className).not.toContain("overflow-hidden");
+    expect(column?.className).not.toContain("contain-paint");
+    // It keeps a containing block for its fixed children, and rises over the
+    // docked log, whose layer is the slim bar's sibling at 40.
+    expect(column?.className).toContain("contain-layout");
+    expect(column?.getAttribute("data-card-carried")).toBe("true");
+    expect(column?.style.getPropertyValue("z-index")).toBe(String(GAME_Z.handDrag));
+
+    act(() => useUiStore.setState({ isDragging: false }));
+    expect(column?.className).toContain("overflow-hidden");
+    expect(column?.className).toContain("contain-paint");
+    expect(column?.style.getPropertyValue("z-index")).toBe("");
   });
 
   it("lifts the hand by exactly the bar's height and bottom gap, not a pixel more", () => {

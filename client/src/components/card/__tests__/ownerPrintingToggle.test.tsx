@@ -406,7 +406,8 @@ describe("owner printing carrier surfaces (group 1)", () => {
       const { MobileHeldHandCard } = await import("../../hand/MobileHeldHandCard.tsx");
       const { OpponentHand } = await import("../../hand/OpponentHand.tsx");
       const held = (value: GameObject) => <MobileHeldHandCard object={value} gesture={{
-        objectId: value.id, phase: "drag", offsetX: 0, offsetY: 0, playable: false, castReady: false,
+        objectId: value.id, phase: "drag", offsetX: 0, offsetY: 0, grabX: 0, grabY: 0,
+        playable: false, castReady: false,
         sourceOrigin: { bottom: 748, centerX: 280, height: 168, rotation: 0, top: 580, width: 120 },
       }} />;
       const surface = render(kind === "drawer" ? <MobileHandDrawer />

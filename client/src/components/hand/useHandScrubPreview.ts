@@ -3,7 +3,7 @@ import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 
 import { HAND_PLAY_THRESHOLD_PX } from "../../game/cardGesture/release.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
-import { newCardGestureHoldOwner, useUiStore } from "../../stores/uiStore.ts";
+import { newCardGestureHoldOwner, useUiStore, type MobileHandGesture } from "../../stores/uiStore.ts";
 
 const HOLD_DELAY_MS = 400;
 const PRE_HOLD_MOVE_THRESHOLD_PX = 12;
@@ -12,6 +12,15 @@ const PRE_HOLD_MOVE_THRESHOLD_PX = 12;
 const HELD_CARD_DRAG_START_PX = 16;
 const VERTICAL_SCRUB_TOLERANCE_PX = 28;
 const RELEASE_CLICK_SUPPRESSION_MS = 750;
+
+/** A submission that never played (the engine refused it, or a newer session
+ *  superseded it) gets the card's spring home instead of vanishing. */
+function didNotPlay(outcome: unknown): boolean {
+  if (typeof outcome !== "object" || outcome === null) return false;
+  if (!("status" in outcome)) return false;
+  const status: unknown = outcome.status;
+  return status === "refused" || status === "superseded";
+}
 
 function cardAtPoint(container: HTMLElement, x: number, y: number): HTMLElement | null {
   const candidates = Array.from(
@@ -179,12 +188,35 @@ export function useHandScrubPreview(
         sourceOrigin: sourceOriginRef.current,
         offsetX: x - sourceOriginRef.current.centerX - cardGrabOffsetXRef.current,
         offsetY,
+        // The grip: the finger's place on the card when it took hold, not the
+        // trailing card. The carry hangs and swings from it.
+        grabX: cardGrabOffsetXRef.current,
+        grabY: startRef.current.y
+          - (sourceOriginRef.current.top + sourceOriginRef.current.height / 2),
         playable,
         castReady,
       });
     },
     [canReleaseToCast, containerRef, isPlayable, setMobileHandGesture],
   );
+
+  /** A released gesture that did not play keeps its overlay for the spring
+   *  home. Only a gesture that had actually lifted off the hand has a pose to
+   *  return; a mere held preview still closes at once. */
+  const keepReturnPose = useCallback((held: MobileHandGesture | null) => {
+    if (held == null || held.phase !== "drag") {
+      setMobileHandGesture(null);
+      return;
+    }
+    setMobileHandGesture({
+      ...held,
+      phase: "return",
+      // Presentation only: the submission is over, nothing is armed, and the
+      // overlay neither holds auto-pass nor accepts a pointer.
+      playable: false,
+      castReady: false,
+    });
+  }, [setMobileHandGesture]);
 
   const finishScrub = useCallback((allowCast = false, suppressClick = true) => {
     const wasScrubbing = scrubbingRef.current;
@@ -214,7 +246,7 @@ export function useHandScrubPreview(
     }
     if (castObjectId == null) {
       releaseHold(owner);
-      setMobileHandGesture(null);
+      keepReturnPose(heldGesture);
       return;
     }
     // The submission owns the held pose and the auto-pass hold until it
@@ -224,15 +256,26 @@ export function useHandScrubPreview(
     const pending = onReleaseToCast?.(castObjectId);
     if (!(pending instanceof Promise)) {
       releaseHold(owner);
-      setMobileHandGesture(null);
+      keepReturnPose(heldGesture);
       return;
     }
     setMobileHandGesture(heldGesture);
-    void pending.finally(() => {
-      releaseHold(owner);
-      if (gestureGenerationRef.current === generation) setMobileHandGesture(null);
-    });
-  }, [clearActiveCard, clearClickSuppression, clearHoldTimer, dismissPreview, onReleaseToCast, releaseHold, setMobileHandGesture]);
+    // The auto-pass hold ends when the submission settles, whatever its answer.
+    // A refusal (or a superseded dispatch) then springs the card home; a played
+    // card's landing is the next slice's flight, so its overlay still closes.
+    void pending.then(
+      (outcome) => {
+        releaseHold(owner);
+        if (gestureGenerationRef.current !== generation) return;
+        if (didNotPlay(outcome)) keepReturnPose(heldGesture);
+        else setMobileHandGesture(null);
+      },
+      () => {
+        releaseHold(owner);
+        if (gestureGenerationRef.current === generation) keepReturnPose(heldGesture);
+      },
+    );
+  }, [clearActiveCard, clearClickSuppression, clearHoldTimer, dismissPreview, keepReturnPose, onReleaseToCast, releaseHold, setMobileHandGesture]);
 
   /** Cancel without a cast: a hidden tab, undo, session or prompt change must
    *  not send an action, and must not swallow the player's next real tap. */

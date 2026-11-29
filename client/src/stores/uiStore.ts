@@ -84,7 +84,9 @@ export interface ScryOutcomePayload {
  * ever become true; offsets and the release threshold are presentation only. */
 export interface MobileHandGesture {
   objectId: ObjectId;
-  phase: "preview" | "drag";
+  /** `return` is a released gesture that did not play: its overlay stays until
+   *  the card has sprung home, and it holds nothing and accepts no input. */
+  phase: "preview" | "drag" | "return";
   sourceOrigin: {
     bottom: number;
     centerX: number;
@@ -95,6 +97,10 @@ export interface MobileHandGesture {
   };
   offsetX: number;
   offsetY: number;
+  /** Where the finger took the card, from its centre: the carry hangs and
+   *  swings from this grip. */
+  grabX: number;
+  grabY: number;
   playable: boolean;
   castReady: boolean;
 }

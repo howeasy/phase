@@ -35,7 +35,7 @@ import {
 } from "./handInsertionSlot.ts";
 import { useCastableZoneObjects } from "../../hooks/useCastableZoneObjects.ts";
 import { useFlightVeil, useHandCardAtRest } from "../../hooks/useFlightVeil.ts";
-import { CARD_CARRY_PERSPECTIVE_PX, useCardCarry } from "../../animation/cardCarry.ts";
+import { useCardCarry } from "../../animation/cardCarry.ts";
 import { ZONE_THEME, type ZoneTheme } from "../../viewmodel/zoneAffordance.ts";
 import { useCardOrganizer } from "../modal/cardChoice/useCardOrganizer.ts";
 import { CardOrganizerToolbar } from "../modal/cardChoice/CardOrganizerToolbar.tsx";
@@ -1010,11 +1010,16 @@ const HandCard = memo(function HandCard({
   onMouseLeave,
 }: HandCardProps) {
   const inspectObject = useUiStore((s) => s.inspectObject);
-  const isMobileDragged = useUiStore(
-    (s) =>
-      s.mobileHandGesture?.phase === "drag"
-      && s.mobileHandGesture.objectId === objectId,
-  );
+  const mobileGesturePhase = useUiStore((s) => {
+    const gesture = s.mobileHandGesture;
+    return gesture != null && gesture.objectId === objectId ? gesture.phase : null;
+  });
+  // The overlay owns the card from the lift until its return settles. While it
+  // is dragged the fan closes the empty lane; on the way back the lane is kept
+  // (invisible, not collapsed) so the card lands in the space the hand makes
+  // for it.
+  const isMobileDragged = mobileGesturePhase === "drag" || mobileGesturePhase === "return";
+  const isMobileReturning = mobileGesturePhase === "return";
   const flightHidden = useFlightVeil(objectId);
   // Speed 0 queues no presentation and effects pacing 0 drops the draw before
   // its choreography takes a veil, so no flight will veil this card; it must
@@ -1094,8 +1099,8 @@ const HandCard = memo(function HandCard({
     decide: ({ offset, point }) => onDecideRelease(objectId, offset, point),
     commitPlay: () => commitPlay(objectId),
     commitReorder: () => commitReorder(objectId),
-    onLift: (event) => {
-      carry.begin(event.currentTarget instanceof Element ? event.currentTarget : null);
+    onLift: (_event, element) => {
+      carry.begin(element);
       inspectObject(null);
       onDragStartProp(objectId);
     },
@@ -1112,6 +1117,10 @@ const HandCard = memo(function HandCard({
       onDrag(objectId, info);
     },
   });
+  // While the gesture owns the pose the carry's lift spring is the card's only
+  // size: the hover growth must not multiply it, and its index delay and 250 ms
+  // duration must not fight the first frames of the lift.
+  const carrying = carry.enabled && gesture.phase !== "Idle";
 
   // `rotation`, `arcOffset` and `marginLeft` come from the parent's whole-row
   // `fanGeometry` (sized by hand + wing count) so the hand stays continuous with
@@ -1136,24 +1145,29 @@ const HandCard = memo(function HandCard({
       animate={{
         opacity: 1,
         y: isSelected && slimBar ? -arcOffset - 28 : restingY + arcOffset,
-        rotate: rotation,
+        // The fan angle lives in the carry's composed transform while the
+        // carry runs (see `cardCarry`); only the reduced-motion / speed-0
+        // surface still rotates through Framer.
+        ...(carry.enabled ? {} : { rotate: rotation }),
       }}
       exit={{ opacity: 0, scale: 0.8 }}
       whileHover={{
         y: slimBar ? -arcOffset - 36 : hoverY + arcOffset,
-        scale: 1.08,
         zIndex: slimBar ? GAME_Z.handActive : 30,
+        ...(carrying ? {} : { scale: 1.08 }),
       }}
       whileDrag={
         carry.enabled
-          ? { scale: 1, zIndex: GAME_Z.handDrag }
+          ? { scale: 1, zIndex: GAME_Z.handDrag, transition: { duration: 0, delay: 0 } }
           : { scale: 1.05, zIndex: GAME_Z.handDrag }
       }
-      transition={{
-        delay: index * 0.03,
-        duration: 0.25,
-        layout: { duration: 0.15, delay: 0 },
-      }}
+      transition={carrying
+        ? { duration: 0, layout: { duration: 0.15, delay: 0 } }
+        : {
+            delay: index * 0.03,
+            duration: 0.25,
+            layout: { duration: 0.15, delay: 0 },
+          }}
       {...gesture.surface}
       onClick={(e) => {
         e.stopPropagation();
@@ -1170,12 +1184,14 @@ const HandCard = memo(function HandCard({
       data-hand-held-source={isMobileDragged || undefined}
       aria-hidden={isMobileDragged || undefined}
       className={`relative cursor-pointer leading-[0] select-none ${
-        isMobileDragged ? "w-0 overflow-hidden opacity-0" : ""
+        isMobileDragged
+          ? (isMobileReturning ? "invisible" : "w-0 overflow-hidden opacity-0")
+          : ""
       } ${
         isMobile ? "pointer-events-none" : ""
       }`}
       style={{
-        marginLeft: isMobileDragged ? 0 : marginLeft,
+        marginLeft: isMobileDragged && !isMobileReturning ? 0 : marginLeft,
         // Selected card sits above every non-selected hand card. Offset by
         // handSize (not a fixed 20) so it still wins in a Commander-sized hand
         // whose plain indices can exceed 20. Under the slim bar the ordering is
@@ -1211,16 +1227,11 @@ const HandCard = memo(function HandCard({
           />
         )}
         <motion.div
+          data-card-carry
           className="relative"
           style={carry.enabled
             ? {
-                x: carry.trailX,
-                y: carry.trailY,
-                rotateX: carry.rotateX,
-                rotateY: carry.rotateY,
-                rotate: carry.roll,
-                scale: carry.scale,
-                transformPerspective: CARD_CARRY_PERSPECTIVE_PX,
+                transform: carry.transform,
                 willChange: "transform",
               }
             : undefined}
@@ -1378,8 +1389,8 @@ const ZoneFanCard = memo(function ZoneFanCard({
       livePrompt: false,
     }),
     commitPlay: () => commitPlay(objectId),
-    onLift: (event) => {
-      carry.begin(event.currentTarget instanceof Element ? event.currentTarget : null);
+    onLift: (_event, element) => {
+      carry.begin(element);
       inspectObject(null);
       onDragStart(objectId);
     },
@@ -1393,6 +1404,9 @@ const ZoneFanCard = memo(function ZoneFanCard({
     },
     onSample: (info) => carry.sample(info.offset, info.point),
   });
+  // The lift spring is the wing's only size while the gesture owns the pose;
+  // the hover growth would otherwise multiply it through its 250 ms transition.
+  const carrying = carry.enabled && gesture.phase !== "Idle";
 
   return (
     <motion.div
@@ -1412,20 +1426,22 @@ const ZoneFanCard = memo(function ZoneFanCard({
       animate={{
         opacity: 1,
         y: isSelected && slimBar ? -arcOffset - 28 : restingY + arcOffset,
-        rotate: rotation,
+        ...(carry.enabled ? {} : { rotate: rotation }),
       }}
       exit={{ opacity: 0, scale: 0.8 }}
       whileHover={{
         y: slimBar ? -arcOffset - 36 : hoverY + arcOffset,
-        scale: 1.08,
         zIndex: slimBar ? GAME_Z.handActive : 30,
+        ...(carrying ? {} : { scale: 1.08 }),
       }}
       whileDrag={
         carry.enabled
-          ? { scale: 1, zIndex: GAME_Z.handDrag }
+          ? { scale: 1, zIndex: GAME_Z.handDrag, transition: { duration: 0, delay: 0 } }
           : { scale: 1.05, zIndex: GAME_Z.handDrag }
       }
-      transition={{ duration: 0.25, layout: { duration: 0.15, delay: 0 } }}
+      transition={carrying
+        ? { duration: 0, layout: { duration: 0.15, delay: 0 } }
+        : { duration: 0.25, layout: { duration: 0.15, delay: 0 } }}
       {...gesture.surface}
       onClick={(e) => {
         e.stopPropagation();
@@ -1463,16 +1479,11 @@ const ZoneFanCard = memo(function ZoneFanCard({
         />
       )}
       <motion.div
+        data-card-carry
         className="relative"
         style={carry.enabled
           ? {
-              x: carry.trailX,
-              y: carry.trailY,
-              rotateX: carry.rotateX,
-              rotateY: carry.rotateY,
-              rotate: carry.roll,
-              scale: carry.scale,
-              transformPerspective: CARD_CARRY_PERSPECTIVE_PX,
+              transform: carry.transform,
               willChange: "transform",
             }
           : undefined}

@@ -1,13 +1,14 @@
-import { useLayoutEffect } from "react";
+import { useCallback, useEffect, useLayoutEffect } from "react";
 import { createPortal } from "react-dom";
 import { motion, useReducedMotion } from "framer-motion";
 
-import { CARD_CARRY_PERSPECTIVE_PX, useCardCarry } from "../../animation/cardCarry.ts";
+import { useCardCarry } from "../../animation/cardCarry.ts";
+import { CARD_RETURN_TRANSITION } from "../../hooks/useCardGesture.ts";
 
 import type { GameObject } from "../../adapter/types.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
-import type { MobileHandGesture } from "../../stores/uiStore.ts";
+import { useUiStore, type MobileHandGesture } from "../../stores/uiStore.ts";
 import { spellCostDisplay } from "../../viewmodel/costLabel.ts";
 import { useBackFaceSpellCost } from "../../hooks/useBackFaceSpellCost.ts";
 import { CardImage } from "../card/CardImage.tsx";
@@ -39,6 +40,35 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
   // and the short inner trail.
   const carry = useCardCarry();
   const dynamicMotionEnabled = carry.enabled;
+  // A cancelled, refused or superseded gesture becomes "return": the overlay
+  // stays mounted, springs home and only then clears itself. It never owns the
+  // auto-pass hold and stays pointer-events-none, so nothing waits on it.
+  const returning = gesture?.phase === "return";
+  const gestureObjectId = gesture?.objectId ?? null;
+  const returnTransition = shouldReduceMotion || animationSpeedMultiplier <= 0
+    ? { duration: 0 }
+    : CARD_RETURN_TRANSITION;
+
+  const clearReturn = useCallback(() => {
+    const current = useUiStore.getState().mobileHandGesture;
+    if (current?.phase !== "return" || current.objectId !== gestureObjectId) return;
+    useUiStore.getState().setMobileHandGesture(null);
+  }, [gestureObjectId]);
+
+  // Purely a safety net: a surface with no frame clock (reduced motion, an
+  // unavailable rAF) must not leave the overlay on screen forever.
+  useEffect(() => {
+    if (!returning) return undefined;
+    const timer = setTimeout(clearReturn, 700);
+    return () => clearTimeout(timer);
+  }, [clearReturn, returning]);
+
+  // Reduced motion or speed 0 keeps today's drag exactly: the released overlay
+  // closes at once instead of flying home.
+  useLayoutEffect(() => {
+    if (!returning) return;
+    if (shouldReduceMotion || animationSpeedMultiplier <= 0) clearReturn();
+  }, [animationSpeedMultiplier, clearReturn, returning, shouldReduceMotion]);
 
   useLayoutEffect(() => {
     if (gesture?.phase !== "drag") return undefined;
@@ -52,13 +82,24 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
 
   useLayoutEffect(() => {
     if (gesture?.phase !== "drag") return;
-    carry.sample({ x: gesture.offsetX, y: gesture.offsetY });
-  }, [carry.sample, gesture?.offsetX, gesture?.offsetY, gesture?.phase]);
+    // The card's centre and the pointer, both in viewport coordinates; the
+    // carry derives the grab from the first sample once (the grip side and the
+    // hang depend on where the finger actually took the card).
+    carry.sample(
+      { x: gesture.offsetX, y: gesture.offsetY },
+      {
+        x: gesture.sourceOrigin.centerX + gesture.offsetX + gesture.grabX,
+        y: gesture.sourceOrigin.top + gesture.sourceOrigin.height / 2
+          + gesture.offsetY + gesture.grabY,
+      },
+    );
+  }, [carry.sample, gesture?.offsetX, gesture?.offsetY, gesture?.phase, gesture?.grabX, gesture?.grabY, gesture?.sourceOrigin]);
 
   if (
     typeof document === "undefined"
-    || gesture?.phase !== "drag"
     || object == null
+    || gesture == null
+    || (gesture.phase !== "drag" && gesture.phase !== "return")
     || gesture.objectId !== object.id
   ) {
     return null;
@@ -66,11 +107,11 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
 
   const { displayCost, isReduced } = spellCostDisplay(effectiveCost, object.mana_cost);
   const { sourceOrigin } = gesture;
-  const highlightClass = gesture.castReady
-    ? "ring-2 ring-amber-300 shadow-[0_0_22px_6px_rgba(251,191,36,0.72)]"
-    : gesture.playable
-      ? "ring-2 ring-cyan-400 shadow-[0_0_16px_4px_rgba(34,211,238,0.6)]"
-      : "";
+  const highlightClass = gesture.playable
+    ? gesture.castReady
+      ? "ring-2 ring-amber-300 shadow-[0_0_22px_6px_rgba(251,191,36,0.72)]"
+      : "ring-2 ring-cyan-400 shadow-[0_0_16px_4px_rgba(34,211,238,0.6)]"
+    : "";
 
   return createPortal(
     <motion.div
@@ -88,14 +129,30 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
             }
           : false
       }
-      animate={{ opacity: 1 }}
-      transition={{
-        duration: (shouldReduceMotion ? 0.06 : 0.12) * animationSpeedMultiplier,
-        ease: [0.22, 1, 0.36, 1],
+      animate={{
+        opacity: 1,
+        // The mock-up's return springs the card's position home (340/31) and
+        // its fan angle back with it; the inner carry unwinds the pose at the
+        // same time. Nothing here reacts to a new pointer: it stays
+        // pointer-events-none.
+        x: returning ? -gesture.offsetX : 0,
+        y: returning ? -gesture.offsetY : 0,
+        rotate: returning ? sourceOrigin.rotation : 0,
       }}
+      transition={{
+        opacity: {
+          duration: (shouldReduceMotion ? 0.06 : 0.12) * animationSpeedMultiplier,
+          ease: [0.22, 1, 0.36, 1],
+        },
+        x: returnTransition,
+        y: returnTransition,
+        rotate: returnTransition,
+      }}
+      onAnimationComplete={clearReturn}
       data-mobile-held-card
       data-mobile-held-card-motion={dynamicMotionEnabled ? "velocity" : undefined}
       data-mobile-held-card-state={gesture.castReady ? "cast-ready" : gesture.playable ? "playable" : "held"}
+      data-mobile-held-card-phase={gesture.phase}
     >
       {carry.enabled && (
         <motion.div
@@ -115,19 +172,9 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
         data-mobile-held-card-carry
         style={carry.enabled
           ? {
-              scale: carry.scale,
-              rotateX: carry.rotateX,
-              rotateY: carry.rotateY,
-              rotate: carry.roll,
-              transformPerspective: CARD_CARRY_PERSPECTIVE_PX,
+              transform: carry.transform,
               willChange: "transform",
             }
-          : undefined}
-      >
-      <motion.div
-        className="relative h-full w-full"
-        style={carry.enabled
-          ? { x: carry.trailX, y: carry.trailY }
           : undefined}
       >
       <CardImage
@@ -158,7 +205,6 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
           }}
         />
       )}
-      </motion.div>
       </motion.div>
     </motion.div>,
     document.body,

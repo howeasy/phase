@@ -367,9 +367,40 @@ describe("slim bar stacking", () => {
     const hand = slimHand(3);
     const carried = cardIn(hand, 500);
     const resting = cardIn(hand, 501);
+    const containerLayer = hand.style.zIndex;
+    const restingLayer = resting.style.zIndex;
     act(() => handlersFor(carried).onDragStart(pointer("pointerdown"), pan({ x: 0, y: 0 })));
     expect(Number(carried.style.zIndex)).toBe(GAME_Z.handDrag);
     expect(Number(resting.style.zIndex)).toBe(1);
+    // A drag changes the carried card's own layer and nothing else: the hand
+    // container and every resting neighbour keep the layer they had.
+    expect(hand.style.zIndex).toBe(containerLayer);
+    expect(resting.style.zIndex).toBe(restingLayer);
+  });
+
+  it("publishes one composed transform in the mock-up's order, fan angle included", () => {
+    const hand = slimHand(3);
+    const carried = cardIn(hand, 500);
+    // The left card of a three-card wide fan tilts -4deg; the carry must put
+    // that fan angle into the same rotate() term as its own swing, inside one
+    // transform string, in the mock-up's order (translate before every
+    // rotation, scale last).
+    expect(carried.dataset.handRotation).toBe("-4");
+    const transform = carried.querySelector<HTMLElement>("[data-card-carry]")!.style.transform;
+    let from = -1;
+    for (const part of [
+      "perspective(520px)",
+      "translate3d(",
+      "rotateX(",
+      "rotateY(",
+      "rotate(",
+      "scale(",
+    ]) {
+      const at = transform.indexOf(part, from + 1);
+      expect(at, `${part} appears in order in ${transform}`).toBeGreaterThan(from);
+      from = at;
+    }
+    expect(transform).toContain("rotate(-4deg)");
   });
 });
 

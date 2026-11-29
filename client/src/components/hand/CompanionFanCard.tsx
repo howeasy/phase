@@ -9,7 +9,7 @@ import { useCardGesture } from "../../hooks/useCardGesture.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { dispatchAction, dispatchActionWithOutcome } from "../../game/dispatch.ts";
 import { decideCardRelease } from "../../game/cardGesture/release.ts";
-import { CARD_CARRY_PERSPECTIVE_PX, useCardCarry } from "../../animation/cardCarry.ts";
+import { useCardCarry } from "../../animation/cardCarry.ts";
 import { GAME_Z } from "../../constants/ui.ts";
 import type { ZoneTheme } from "../../viewmodel/zoneAffordance.ts";
 
@@ -85,32 +85,40 @@ const CompanionFanCard = memo(function CompanionFanCard({
       livePrompt: false,
     }),
     commitPlay: () => dispatchActionWithOutcome({ type: "CompanionToHand" }),
-    onLift: (event) => {
-      carry.begin(event.currentTarget instanceof Element ? event.currentTarget : null);
+    onLift: (_event, element) => {
+      carry.begin(element);
     },
     onSample: (info) => carry.sample(info.offset, info.point),
     onRelease: () => carry.release(),
     onCancel: () => carry.release(),
   });
+  // While the lift owns the pose its spring is the card's only size.
+  const carrying = carry.enabled && gesture.phase !== "Idle";
 
   return (
     <motion.div
       ref={gesture.scope}
       layout
       initial={{ opacity: 0, y: restingY + 10 }}
-      animate={{ opacity: 1, y: restingY + arcOffset, rotate: rotation }}
+      animate={{
+        opacity: 1,
+        y: restingY + arcOffset,
+        ...(carry.enabled ? {} : { rotate: rotation }),
+      }}
       exit={{ opacity: 0, scale: 0.8 }}
       whileHover={{
         y: slimBar ? -arcOffset - 36 : hoverY + arcOffset,
-        scale: 1.08,
         zIndex: slimBar ? GAME_Z.handActive : 30,
+        ...(carrying ? {} : { scale: 1.08 }),
       }}
       whileDrag={
         carry.enabled
-          ? { scale: 1, zIndex: GAME_Z.handDrag }
+          ? { scale: 1, zIndex: GAME_Z.handDrag, transition: { duration: 0, delay: 0 } }
           : { scale: 1.05, zIndex: GAME_Z.handDrag }
       }
-      transition={{ duration: 0.25, layout: { duration: 0.15, delay: 0 } }}
+      transition={carrying
+        ? { duration: 0, layout: { duration: 0.15, delay: 0 } }
+        : { duration: 0.25, layout: { duration: 0.15, delay: 0 } }}
       {...gesture.surface}
       onClick={(e) => {
         e.stopPropagation();
@@ -145,16 +153,11 @@ const CompanionFanCard = memo(function CompanionFanCard({
         />
       )}
       <motion.div
+        data-card-carry
         className="relative"
         style={carry.enabled
           ? {
-              x: carry.trailX,
-              y: carry.trailY,
-              rotateX: carry.rotateX,
-              rotateY: carry.rotateY,
-              rotate: carry.roll,
-              scale: carry.scale,
-              transformPerspective: CARD_CARRY_PERSPECTIVE_PX,
+              transform: carry.transform,
               willChange: "transform",
             }
           : undefined}

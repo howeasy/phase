@@ -18,6 +18,7 @@ import {
   carryShadow,
   carryStyle,
   carryTiltFromVelocity,
+  carryTransform,
   createCarrySimulation,
   releaseCarry,
   sampleCarry,
@@ -53,6 +54,14 @@ describe("carry math (ported from the mock-up at 70 / 20 / 15)", () => {
     expect(shadow.scale).toBeCloseTo(1.21, 6);
   });
 
+  it("casts no shadow at all until the lift passes 3%", () => {
+    // The mock-up draws the shadow only when `h > .03` (`:429`); below that
+    // the card is still on the table and must not smear.
+    expect(carryShadow(0.01).opacity).toBe(0);
+    expect(carryShadow(0.03).opacity).toBe(0);
+    expect(carryShadow(0.031).opacity).toBeCloseTo(0.0248, 6);
+  });
+
   it("clamps tilt at 15 degrees, saturating at 300 px/s", () => {
     const small = carryTiltFromVelocity(100, -200);
     expect(small.rotateX).toBeCloseTo(10, 6);
@@ -84,6 +93,49 @@ describe("carry math (ported from the mock-up at 70 / 20 / 15)", () => {
     const pose = carryPoseOf(sim);
     expect(pose.trailX).toBeLessThan(0);
     expect(pose.trailX).toBeGreaterThan(-100);
+  });
+
+  it("derives the grip from the first sample's pointer, not the centre", () => {
+    const sim = createCarrySimulation();
+    beginCarry(sim, { centerX: 100, centerY: 50 });
+    sampleCarry(sim, { x: 0, y: 0 }, { x: 130, y: 30 });
+    expect(sim.grab).toEqual({ x: 30, y: -20 });
+    // Caught above its centre, so the swing hangs the other way.
+    expect(carryRollFromVelocity(100, sim.grab)).toBeCloseTo(-1.8 - 2.4, 6);
+  });
+
+  it("re-grabbing a returning card keeps the pose springs where they are", () => {
+    const sim = createCarrySimulation({ restRotation: 6 });
+    beginCarry(sim, { centerX: 0, centerY: 0 });
+    sampleCarry(sim, { x: 0, y: 0 }, { x: 0, y: 0 });
+    sampleCarry(sim, { x: 120, y: -40 }, { x: 120, y: -40 });
+    settle(sim, 6);
+    expect(carryPoseOf(sim).rotateY).toBeGreaterThan(0.5);
+
+    releaseCarry(sim);
+    settle(sim, 6);
+    const held = {
+      lift: sim.lift.value,
+      liftVelocity: sim.lift.velocity,
+      roll: sim.roll.value,
+      rollVelocity: sim.roll.velocity,
+      rotateY: sim.rotateY.value,
+      rotateYVelocity: sim.rotateY.velocity,
+    };
+    expect(held.lift).toBeGreaterThan(0.2);
+
+    // As the mock-up's `down()` does: the springs continue from where the
+    // return had reached, and only the movement velocity filter starts over.
+    beginCarry(sim, { centerX: 0, centerY: 0 });
+    expect(sim.lift.value).toBe(held.lift);
+    expect(sim.lift.velocity).toBe(held.liftVelocity);
+    expect(sim.roll.value).toBe(held.roll);
+    expect(sim.roll.velocity).toBe(held.rollVelocity);
+    expect(sim.rotateY.value).toBe(held.rotateY);
+    expect(sim.rotateY.velocity).toBe(held.rotateYVelocity);
+    expect(sim.velocity).toEqual({ x: 0, y: 0 });
+    expect(sim.target).toEqual({ x: 0, y: 0 });
+    expect(sim.smooth).toEqual({ x: 0, y: 0 });
   });
 
   it("eases the resting fan angle upright while held and restores it", () => {
@@ -133,6 +185,17 @@ describe("carry math (ported from the mock-up at 70 / 20 / 15)", () => {
 });
 
 describe("carry style", () => {
+  it("composes one transform in the mock-up's order with the fan angle inside it", () => {
+    expect(
+      carryTransform(
+        { trailX: 1, trailY: -2, lift: 0.5, rotateX: 3, rotateY: -6, roll: 2 },
+        6,
+      ),
+    ).toBe(
+      "perspective(520px) translate3d(1px, -2px, 0) rotateX(3deg) rotateY(-6deg) rotate(8deg) scale(1.15)",
+    );
+  });
+
   it("matches the approved 70 / 20 / 15 look", () => {
     expect(
       carryStyle({

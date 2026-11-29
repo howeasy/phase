@@ -64,7 +64,7 @@ export interface CardGestureReleaseContext {
   readonly point: { readonly x: number; readonly y: number };
 }
 
-export interface CardGestureOptions {
+export interface CardGestureOptions<T extends HTMLElement = HTMLElement> {
   readonly source: CardGestureSource;
   /** Framer's `drag` gate: whether this surface can start a gesture at all. */
   readonly draggable: boolean;
@@ -84,8 +84,10 @@ export interface CardGestureOptions {
   readonly onSample?: (info: PanInfo) => void;
   /** A gesture has lifted: arm the surface's preview/measurement work. The
    *  initiating pointer event lets a surface measure the card before it moves
-   *  (the carry reads the grabbed card's untranslated centre from it). */
-  readonly onLift?: (event: MouseEvent | TouchEvent | PointerEvent) => void;
+   *  (the carry reads the grabbed card's untranslated centre from it), and the
+   *  hook passes the drag target itself because Framer's native event has a
+   *  null `currentTarget`. */
+  readonly onLift?: (event: MouseEvent | TouchEvent | PointerEvent, element: T | null) => void;
   /** The pointer was released, before the release decision commits anything. */
   readonly onRelease?: () => void;
   /** The gesture was taken away before its release: clear whatever the lift
@@ -144,7 +146,7 @@ function pointerIdOf(event: MouseEvent | TouchEvent | PointerEvent): number | nu
 }
 
 export function useCardGesture<T extends HTMLElement = HTMLElement>(
-  options: CardGestureOptions,
+  options: CardGestureOptions<T>,
 ): CardGestureBindings<T> {
   const [scope, animate] = useAnimate<T>();
   const [state, setState] = useState<CardGestureState>(CARD_GESTURE_IDLE);
@@ -292,9 +294,9 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
         endHold(previous.owner);
       }
       apply({ type: "lift" });
-      optionsRef.current.onLift?.(event);
+      optionsRef.current.onLift?.(event, scope.current);
     },
-    [acquireHold, apply, endHold],
+    [acquireHold, apply, endHold, scope],
   );
 
   const onDrag = useCallback(

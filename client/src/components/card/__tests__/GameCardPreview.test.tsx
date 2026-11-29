@@ -283,6 +283,8 @@ describe("GameCardPreview", () => {
         sourceOrigin,
         offsetX: 0,
         offsetY: 0,
+        grabX: 0,
+        grabY: 0,
         playable: true,
         castReady: false,
       });
@@ -298,6 +300,8 @@ describe("GameCardPreview", () => {
         sourceOrigin,
         offsetX: 0,
         offsetY: -24,
+        grabX: 0,
+        grabY: -24,
         playable: true,
         castReady: false,
       });

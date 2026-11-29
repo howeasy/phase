@@ -89,6 +89,8 @@ describe("clearPromptOverlayState", () => {
         },
         offsetX: 12,
         offsetY: -80,
+        grabX: 12,
+        grabY: -80,
         playable: true,
         castReady: true,
       },

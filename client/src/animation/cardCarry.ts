@@ -14,10 +14,12 @@
  * - lift, tilt and swing are separate springs (`:410`, `:413-414`);
  * - scale is `1 + .3 * lift` (`:424`);
  * - the shadow is a sibling at `+24h/+40h`, blur `5 + 7h`, opacity `.8h`
- *   capped at `.65`, same scale (`:429-431`);
+ *   capped at `.65`, same scale (`:431`, `:434-436`), and it is not drawn at
+ *   all until the lift passes 3%;
  * - the sheen is `(|tx| + |ty|) / 18` capped at `.8` and tracks the tilt
  *   (`:431-433`);
- * - the return uses the mock-up's 180 ms lift/tilt/swing springs (`:416-419`).
+ * - the return uses the mock-up's 180 ms lift/tilt/swing springs (`:416-419`),
+ *   and a re-grab keeps those springs where the return left them (`down()`).
  *
  * The landing squash and the play flight are later slices and are not here.
  * Reduced motion or animation speed 0 disables the whole carry (no trail, tilt,
@@ -50,6 +52,9 @@ export const CARD_CARRY_PERSPECTIVE_PX = 520;
 /** Sheen normalization and cap. */
 export const CARD_CARRY_SHEEN_DIVISOR = 18;
 export const CARD_CARRY_SHEEN_MAX = 0.8;
+/** The mock-up only draws the shadow once the card is off the table
+ *  (`if (rich && h > .03 …)`), so a barely lifted card casts none. */
+export const CARD_CARRY_SHADOW_MIN_LIFT = 0.03;
 /** Shadow geometry: `24h`, `40h`, `5 + 7h` blur, `.8h` opacity capped at `.65`. */
 export const CARD_CARRY_SHADOW_X = 24;
 export const CARD_CARRY_SHADOW_Y = 40;
@@ -156,7 +161,10 @@ export function carryShadow(lift: number): {
     x: CARD_CARRY_SHADOW_X * h,
     y: CARD_CARRY_SHADOW_Y * h,
     blur: CARD_CARRY_SHADOW_BLUR_BASE + CARD_CARRY_SHADOW_BLUR_GAIN * h,
-    opacity: clamp(CARD_CARRY_SHADOW_OPACITY_GAIN * h, 0, CARD_CARRY_SHADOW_OPACITY_MAX),
+    // The mock-up draws no shadow at all below 3% lift (`:431`).
+    opacity: h > CARD_CARRY_SHADOW_MIN_LIFT
+      ? clamp(CARD_CARRY_SHADOW_OPACITY_GAIN * h, 0, CARD_CARRY_SHADOW_OPACITY_MAX)
+      : 0,
     scale: carryScale(lift),
   };
 }
@@ -279,7 +287,12 @@ export function createCarrySimulation(options: {
   };
 }
 
-/** Start a carry at a card whose centre is `anchor` (viewport coordinates). */
+/** Start a carry at a card whose centre is `anchor` (viewport coordinates).
+ *
+ *  The mock-up's `down()` (`:348`) does not reset the pose springs: grabbing a
+ *  card that is still springing home keeps its lift, tilt and swing values and
+ *  velocities, so the new drag continues the motion. Only the movement velocity
+ *  filter starts again at zero. */
 export function beginCarry(sim: CarrySimulation, anchor: CarryAnchor | null): void {
   sim.held = true;
   sim.seeded = false;
@@ -292,16 +305,6 @@ export function beginCarry(sim: CarrySimulation, anchor: CarryAnchor | null): vo
   sim.smooth.y = 0;
   sim.velocity.x = 0;
   sim.velocity.y = 0;
-  sim.lift.value = 0;
-  sim.lift.velocity = 0;
-  sim.rotateX.value = 0;
-  sim.rotateX.velocity = 0;
-  sim.rotateY.value = 0;
-  sim.rotateY.velocity = 0;
-  sim.roll.value = 0;
-  sim.roll.velocity = 0;
-  sim.base.value = 0;
-  sim.base.velocity = 0;
 }
 
 /**
@@ -486,13 +489,30 @@ export function carryLook(pose: CarryPose): CarryLook {
 }
 
 /**
+ * The composed transform the mock-up's own `transform` string produces
+ * (`:426`): perspective, then the trail translate, then rotateX, rotateY, the
+ * combined z rotation and the lift scale — in that CSS order, so the translate
+ * is applied in screen axes and is never turned by the card's rotation.
+ *
+ * Framer composes independent props as translate, scale, rotateZ, rotateX,
+ * rotateY, which puts the lift scale before every rotation; publishing this one
+ * string instead keeps the mock-up's order exactly. `restRotation` is the card's
+ * resting fan angle, which the mock-up carries in the same `rotate()` term
+ * (`c.r + c.roll`); while held it springs out of that term.
+ */
+export function carryTransform(pose: CarryPose, restRotation = 0): string {
+  const look = carryLook(pose);
+  return `perspective(${CARD_CARRY_PERSPECTIVE_PX}px) translate3d(${round3(look.trailX)}px, ${round3(look.trailY)}px, 0) rotateX(${round3(look.rotateX)}deg) rotateY(${round3(look.rotateY)}deg) rotate(${round3(look.roll + restRotation)}deg) scale(${round3(look.scale)})`;
+}
+
+/**
  * The style the mock-up's own `transform` string produces, for tests and for
  * any surface that prefers one string over Framer's component props.
  */
-export function carryStyle(pose: CarryPose): CarryStyle {
+export function carryStyle(pose: CarryPose, restRotation = 0): CarryStyle {
   const look = carryLook(pose);
   return {
-    transform: `perspective(${CARD_CARRY_PERSPECTIVE_PX}px) translate3d(${round3(look.trailX)}px, ${round3(look.trailY)}px, 0) rotateX(${round3(look.rotateX)}deg) rotateY(${round3(look.rotateY)}deg) rotate(${round3(look.roll)}deg) scale(${round3(look.scale)})`,
+    transform: carryTransform(pose, restRotation),
     shadowTransform: `translate3d(${round3(look.shadowX)}px, ${round3(look.shadowY)}px, 0) scale(${round3(look.shadowScale)})`,
     shadowFilter: `blur(${round3(look.shadowBlur)}px)`,
     shadowOpacity: round3(look.shadowOpacity),
@@ -516,16 +536,18 @@ export interface CardCarry {
   readonly enabled: boolean;
   /** Start at the lifted card: an element (measured now) or an explicit centre. */
   readonly begin: (target: Element | CarryAnchor | null) => void;
-  /** Feed Framer's `info.offset` and `info.point`. */
+  /** Feed Framer's `info.offset` and `info.point`; the latter fixes the grab. */
   readonly sample: (offset: CarryPoint, point?: CarryPoint) => void;
   /** The pointer released (play, reorder or a return): wind the inner pose back. */
   readonly release: () => void;
-  readonly trailX: MotionValue<number>;
-  readonly trailY: MotionValue<number>;
-  readonly scale: MotionValue<number>;
-  readonly rotateX: MotionValue<number>;
-  readonly rotateY: MotionValue<number>;
-  readonly roll: MotionValue<number>;
+  /**
+   * The one composed transform for the carried card, in the mock-up's order
+   * (perspective, translate, rotateX, rotateY, rotateZ, scale) and including
+   * the card's resting fan angle. Bind it as `style.transform` on an element
+   * whose ancestors do not rotate, so the trail and the shadow are never turned
+   * by the fan.
+   */
+  readonly transform: MotionValue<string>;
   readonly shadowX: MotionValue<number>;
   readonly shadowY: MotionValue<number>;
   readonly shadowScale: MotionValue<number>;
@@ -553,12 +575,6 @@ export function useCardCarry(restRotation = 0): CardCarry {
   const restRotationRef = useRef(restRotation);
   restRotationRef.current = restRotation;
 
-  const trailX = useMotionValue(CARRY_REST_POSE.trailX);
-  const trailY = useMotionValue(CARRY_REST_POSE.trailY);
-  const scale = useMotionValue(carryScale(CARRY_REST_POSE.lift));
-  const rotateX = useMotionValue(CARRY_REST_POSE.rotateX);
-  const rotateY = useMotionValue(CARRY_REST_POSE.rotateY);
-  const roll = useMotionValue(CARRY_REST_POSE.roll);
   const shadowX = useMotionValue(0);
   const shadowY = useMotionValue(0);
   const shadowScale = useMotionValue(carryScale(CARRY_REST_POSE.lift));
@@ -566,6 +582,10 @@ export function useCardCarry(restRotation = 0): CardCarry {
   const shadowFilter = useMotionValue(CARRY_REST_STYLE.shadowFilter);
   const sheenOpacity = useMotionValue(0);
   const sheenPosition = useMotionValue(CARRY_REST_STYLE.sheenPosition);
+  // The one composed transform (mock-up order, fan angle included). Read it
+  // rather than Framer's independent props: their order is translate, scale,
+  // rotateZ, rotateX, rotateY, and the scale must follow every rotation.
+  const transform = useMotionValue(carryTransform(CARRY_REST_POSE, restRotation));
 
   const simulationRef = useRef<CarrySimulation | null>(null);
   if (simulationRef.current === null) simulationRef.current = createCarrySimulation();
@@ -578,12 +598,6 @@ export function useCardCarry(restRotation = 0): CardCarry {
     (sim: CarrySimulation) => {
       const pose = carryPoseOf(sim);
       const look = carryLook(pose);
-      trailX.set(pose.trailX);
-      trailY.set(pose.trailY);
-      scale.set(look.scale);
-      rotateX.set(pose.rotateX);
-      rotateY.set(pose.rotateY);
-      roll.set(pose.roll);
       shadowX.set(look.shadowX);
       shadowY.set(look.shadowY);
       shadowScale.set(look.shadowScale);
@@ -591,12 +605,9 @@ export function useCardCarry(restRotation = 0): CardCarry {
       shadowFilter.set(`blur(${round3(look.shadowBlur)}px)`);
       sheenOpacity.set(look.sheenOpacity);
       sheenPosition.set(look.sheenPosition);
+      transform.set(carryTransform(pose, restRotationRef.current));
     },
     [
-      roll,
-      rotateX,
-      rotateY,
-      scale,
       shadowFilter,
       shadowOpacity,
       shadowScale,
@@ -604,18 +615,11 @@ export function useCardCarry(restRotation = 0): CardCarry {
       shadowY,
       sheenOpacity,
       sheenPosition,
-      trailX,
-      trailY,
+      transform,
     ],
   );
 
   const publishRest = useCallback(() => {
-    trailX.set(0);
-    trailY.set(0);
-    scale.set(1);
-    rotateX.set(0);
-    rotateY.set(0);
-    roll.set(0);
     shadowX.set(0);
     shadowY.set(0);
     shadowScale.set(1);
@@ -623,11 +627,8 @@ export function useCardCarry(restRotation = 0): CardCarry {
     shadowFilter.set(CARRY_REST_STYLE.shadowFilter);
     sheenOpacity.set(0);
     sheenPosition.set(CARRY_REST_STYLE.sheenPosition);
+    transform.set(carryTransform(CARRY_REST_POSE, restRotationRef.current));
   }, [
-    roll,
-    rotateX,
-    rotateY,
-    scale,
     shadowFilter,
     shadowOpacity,
     shadowScale,
@@ -635,8 +636,7 @@ export function useCardCarry(restRotation = 0): CardCarry {
     shadowY,
     sheenOpacity,
     sheenPosition,
-    trailX,
-    trailY,
+    transform,
   ]);
 
   const tick = useCallback(
@@ -723,6 +723,16 @@ export function useCardCarry(restRotation = 0): CardCarry {
     }
   }, [enabled, publishRest, stopFrames]);
 
+  // The fan angle is part of the composed transform now, so a resting card
+  // follows a hand that re-fans (a card played, drawn or reordered) even though
+  // no frames are running: keep the rest transform in step with the angle.
+  useEffect(() => {
+    if (!enabled) return;
+    const sim = simulationRef.current;
+    if (sim === null || sim.held || !carryIsAtRest(sim)) return;
+    transform.set(carryTransform(CARRY_REST_POSE, restRotation));
+  }, [enabled, restRotation, transform]);
+
   useEffect(
     () => () => {
       stopFrames();
@@ -735,12 +745,7 @@ export function useCardCarry(restRotation = 0): CardCarry {
     begin,
     sample,
     release,
-    trailX,
-    trailY,
-    scale,
-    rotateX,
-    rotateY,
-    roll,
+    transform,
     shadowX,
     shadowY,
     shadowScale,

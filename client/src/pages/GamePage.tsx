@@ -1036,6 +1036,13 @@ function GamePageContent({
   // The docked slim bar is the normal-height desktop HUD. Below `lg`, and on
   // compact-height desktops, the old stacked HUD stays in the board.
   const slimBar = !isMobile && !isCompactHeight;
+  // A carried card, its tilt and its separate shadow must never be cut. This
+  // column clips and paint-contains the board (which is what keeps board
+  // chrome out of the docked log and off the rails), so while a card gesture
+  // is live the column stops clipping, keeps its containing block for fixed
+  // children, and rises over the log so the card is drawn whole. Nothing about
+  // the resting hand's geometry, layer or the bar changes.
+  const cardCarried = useUiStore((s) => s.isDragging);
   useGameViewportLock();
   const focusedGridTemplateRows = useResolvedGridRows();
   const splitGridTemplateRows = useResolvedSplitGridRows();
@@ -1652,9 +1659,14 @@ function GamePageContent({
     >
       <div
         ref={containerRef}
-        className="relative min-h-0 min-w-0 flex-1 overflow-hidden contain-paint"
+        className={`relative min-h-0 min-w-0 flex-1 ${
+          cardCarried ? "contain-layout" : "overflow-hidden contain-paint"
+        }`}
         data-corner-column=""
-        style={gamePageStyle}
+        data-card-carried={cardCarried ? "true" : undefined}
+        style={cardCarried
+          ? { ...gamePageStyle, zIndex: GAME_Z.handDrag }
+          : gamePageStyle}
       onContextMenu={(e) => {
         e.preventDefault();
         const target = e.target as HTMLElement | null;

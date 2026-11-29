@@ -364,7 +364,17 @@ describe("useHandScrubPreview", () => {
     });
 
     expect(onReleaseToCast).not.toHaveBeenCalled();
-    expect(useUiStore.getState().mobileHandGesture).toBeNull();
+    // The release did not play: the overlay stays for its spring home instead
+    // of vanishing, and it holds nothing.
+    expect(useUiStore.getState().mobileHandGesture).toMatchObject({
+      objectId: 11,
+      phase: "return",
+      offsetX: 12,
+      offsetY: -10,
+      playable: false,
+      castReady: false,
+    });
+    expect(isCardGestureHeld(useUiStore.getState())).toBe(false);
   });
 
   it("holds auto-pass while the mobile gesture is live and releases it after", () => {
@@ -448,7 +458,11 @@ describe("useHandScrubPreview", () => {
     });
 
     expect(onReleaseToCast).not.toHaveBeenCalled();
-    expect(useUiStore.getState().mobileHandGesture).toBeNull();
+    // Cancelled mid-drag: the card keeps the return pose, and nothing holds.
+    expect(useUiStore.getState().mobileHandGesture).toMatchObject({
+      objectId: 11,
+      phase: "return",
+    });
     expect(isCardGestureHeld(useUiStore.getState())).toBe(false);
     // The cancelled gesture's synthetic click is swallowed, not treated as a tap.
     fireEvent.click(hand);
@@ -591,6 +605,51 @@ describe("useHandScrubPreview", () => {
       await Promise.resolve();
     });
     expect(useUiStore.getState().mobileHandGesture).toBeNull();
+    expect(isCardGestureHeld(useUiStore.getState())).toBe(false);
+  });
+
+  it("springs a refused cast home instead of dropping the held pose", async () => {
+    vi.useFakeTimers();
+    const onReleaseToCast = vi.fn(
+      () => Promise.resolve({ status: "refused", error: new Error("nope") }),
+    );
+    render(
+      <ScrubHarness
+        onOpen={vi.fn()}
+        isPlayable={() => true}
+        canReleaseToCast={() => true}
+        onReleaseToCast={onReleaseToCast}
+      />,
+    );
+    const hand = screen.getByTestId("hand");
+    hand.getBoundingClientRect = () => rect(0, 200);
+    screen.getByTestId("card-11").getBoundingClientRect = () => rect(0, 100);
+
+    fireEvent.pointerDown(hand, {
+      button: 0,
+      clientX: 40,
+      clientY: 100,
+      isPrimary: true,
+      pointerId: 36,
+      pointerType: "touch",
+    });
+    act(() => vi.advanceTimersByTime(400));
+    fireEvent.pointerMove(hand, { clientX: 52, clientY: 10, isPrimary: true, pointerId: 36, pointerType: "touch" });
+    fireEvent.pointerUp(hand, { button: 0, clientX: 52, clientY: 10, isPrimary: true, pointerId: 36, pointerType: "touch" });
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(onReleaseToCast).toHaveBeenCalledWith(11);
+    // The engine refused it, so the card comes home instead of disappearing.
+    expect(useUiStore.getState().mobileHandGesture).toMatchObject({
+      objectId: 11,
+      phase: "return",
+      playable: false,
+      castReady: false,
+    });
     expect(isCardGestureHeld(useUiStore.getState())).toBe(false);
   });
 

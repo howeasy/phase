@@ -6,7 +6,7 @@ import type { GameObject, PlayerId } from "../../adapter/types.ts";
 import { dispatchAction, dispatchActionWithOutcome } from "../../game/dispatch.ts";
 import { decideCardRelease } from "../../game/cardGesture/release.ts";
 import { previewAutomaticManaPayment } from "../../game/manaPaymentPreview.ts";
-import { CARD_CARRY_PERSPECTIVE_PX, useCardCarry } from "../../animation/cardCarry.ts";
+import { useCardCarry } from "../../animation/cardCarry.ts";
 import { useCardGesture } from "../../hooks/useCardGesture.ts";
 import { useCardHover } from "../../hooks/useCardHover.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
@@ -215,8 +215,8 @@ function CommanderCard({
     commitPlay: () => castAction
       ? dispatchActionWithOutcome(castAction)
       : Promise.resolve({ status: "superseded", cause: "abandoned" } as const),
-    onLift: (event) => {
-      carry.begin(event.currentTarget instanceof Element ? event.currentTarget : null);
+    onLift: (_event, element) => {
+      carry.begin(element);
       startManaPaymentPreview();
     },
     onSample: (info) => carry.sample(info.offset, info.point),
@@ -299,16 +299,11 @@ function CommanderCard({
         />
       )}
       <motion.div
+        data-card-carry
         className="relative h-full w-full"
         style={carry.enabled
           ? {
-              x: carry.trailX,
-              y: carry.trailY,
-              rotateX: carry.rotateX,
-              rotateY: carry.rotateY,
-              rotate: carry.roll,
-              scale: carry.scale,
-              transformPerspective: CARD_CARRY_PERSPECTIVE_PX,
+              transform: carry.transform,
               willChange: "transform",
             }
           : undefined}

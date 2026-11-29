@@ -30,6 +30,8 @@ describe("MobileHeldHandCard", () => {
     },
     offsetX: 12,
     offsetY: -90,
+    grabX: 12,
+    grabY: -90,
     playable: true,
     castReady: true,
   };
@@ -61,6 +63,23 @@ describe("MobileHeldHandCard", () => {
     );
 
     expect(document.querySelector("[data-mobile-held-card]")).toBeNull();
+  });
+
+  it("keeps the overlay mounted while the released card springs home", () => {
+    render(
+      <MobileHeldHandCard
+        gesture={{ ...gesture, phase: "return", playable: false, castReady: false }}
+        object={object}
+      />,
+    );
+
+    const heldCard = document.querySelector<HTMLElement>("[data-mobile-held-card]");
+    expect(heldCard).not.toBeNull();
+    expect(heldCard).toHaveAttribute("data-mobile-held-card-phase", "return");
+    // Its position is still the release position; the return flies it to the
+    // fan slot and this component clears the gesture once that settles.
+    expect(heldCard?.style.left).toBe("232px");
+    expect(heldCard?.style.top).toBe("490px");
   });
 
   it("disables velocity tilt when animations are disabled", () => {
