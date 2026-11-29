@@ -3359,6 +3359,7 @@ describe("PermanentCard", () => {
       return action;
     }
 
+    // Synthetic ability, not a printed card: "Test Pinger" only labels this fixture.
     const pingAbility: GameObject["abilities"] = [
       {
         kind: "Activated",

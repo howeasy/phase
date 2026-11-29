@@ -128,7 +128,17 @@ function makeState(options: { attachments?: number[]; freedName?: string; freedA
   });
 
   return buildGameState({
-    players: buildPlayers([0, 1]),
+    // Player 0 holds one colorless mana so the synthetic {1} activation in the
+    // 441 confirmation rows is payable from this fixture's own pool.
+    players: buildPlayers([
+      {
+        id: 0,
+        mana_pool: {
+          mana: [{ color: "Colorless", source_id: 1, pip_id: 1, snow: false, restrictions: [] }],
+        },
+      },
+      1,
+    ]),
     objects: buildObjectMap(host, freed, boots),
     battlefield: [HOST_ID, FREED_ID, BOOTS_ID],
     exile: [],
@@ -666,11 +676,18 @@ describe("AttachmentFan activation confirm setting (441)", () => {
   // test instead of borrowing a real card's identity.
   const HOST_NAME = "Test Fan Host";
   const BOOTS_NAME = "Test Fan Attachment";
-  // The engine published this ability entry (index 0). The preference gates on
-  // the entry's existence, not on it carrying a description, so no display
-  // string is needed here; a runtime-granted ability past the list has no entry
-  // at all and keeps auto-dispatching (F2).
-  const AURA_ABILITIES = [{ effect: { type: "Tap" } }];
+  // Synthetic and complete: an activated ability with a payable {1} cost and a
+  // description, so nothing in this row resembles a printed card. The engine
+  // published this entry (index 0); a runtime-granted ability past the list has
+  // no entry at all and keeps auto-dispatching (F2).
+  const AURA_ABILITIES = [
+    {
+      kind: "Activated",
+      cost: { type: "Mana", cost: { type: "Cost", shards: [], generic: 1 } },
+      description: "{1}: Tap enchanted creature.",
+      effect: { type: "Tap" },
+    },
+  ];
 
   it("on: a lone non-mana ability opens the chooser instead of dispatching", () => {
     usePreferencesStore.setState({ confirmActivations: true });
