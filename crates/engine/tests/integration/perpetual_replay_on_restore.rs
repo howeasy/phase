@@ -425,6 +425,9 @@ fn snapshot(state: &GameState, id: ObjectId) -> Snapshot {
     }
 }
 
+/// A restore strategy taking a live state and a card database to the restored one.
+type RestoreShape = fn(&GameState, &CardDatabase) -> GameState;
+
 /// The production trusted restore: capture -> JSON -> prepare -> rehydrate.
 fn restore(state: &GameState, db: &CardDatabase) -> GameState {
     restore_wire(PersistedGameState::capture(state.clone()), db)
@@ -523,8 +526,7 @@ fn baffling_defenses_restore_both_wire_shapes() {
     );
 
     let state = runner.state().clone();
-    let shapes: [(&str, fn(&GameState, &CardDatabase) -> GameState); 2] =
-        [("trusted", restore), ("raw", restore_raw)];
+    let shapes: [(&str, RestoreShape); 2] = [("trusted", restore), ("raw", restore_raw)];
     for (shape, restore_once) in shapes {
         let first = restore_once(&state, &db);
         assert_eq!(
@@ -944,7 +946,7 @@ fn prototype_set_reasserted_on_incremental_entry() {
     scenario.with_mana_pool(P1, mana(ManaType::Blue, 1));
 
     let mut runner = scenario.build();
-    // CR 118.9 + CR 702.160a: the eight-mana pool pays both the printed {7}
+    // CR 718.3 + CR 702.160a: the eight-mana pool pays both the printed {7}
     // and the prototype {2}{B}, so the engine asks which cost to pay; electing
     // the alternative (prototype) cost is this test's premise.
     runner
