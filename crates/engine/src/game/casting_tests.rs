@@ -3419,6 +3419,7 @@ fn foretell_cast_does_not_inherit_sibling_alt_cost_or_spend_rider() {
                 enters_with_counter: None,
                 enters_with_modifications: Default::default(),
                 cast_cost_modifier: None,
+                single_use_group: None,
             });
     }
 
@@ -4706,6 +4707,7 @@ fn exile_with_alt_cost_zero_uses_no_cost_path() {
             enters_with_counter: None,
             enters_with_modifications: Default::default(),
             cast_cost_modifier: None,
+            single_use_group: None,
         });
     let prepared = prepare_spell_cast(&state, PlayerId(0), exiled).unwrap();
     assert!(matches!(prepared.mana_cost, ManaCost::NoCost));
@@ -20712,7 +20714,7 @@ fn cast_from_zone_exile_rider_exiles_graveyard_cast_on_resolution() {
             duration: None,
             mana_spend_permission: None,
             additional_cost: None,
-            driver: CastFromZoneDriver::LingeringPermission,
+            driver: CastFromZoneDriver::PER_OBJECT_LINGERING,
             cast_cost_modifier: None,
         },
         vec![TargetRef::Object(instant)],
@@ -20858,7 +20860,7 @@ fn cast_from_exile_library_bottom_rider_bottoms_resolved_spell() {
             duration: None,
             mana_spend_permission: None,
             additional_cost: None,
-            driver: CastFromZoneDriver::LingeringPermission,
+            driver: CastFromZoneDriver::PER_OBJECT_LINGERING,
             cast_cost_modifier: None,
         },
         vec![TargetRef::Object(spell)],
@@ -20973,7 +20975,7 @@ fn graveyard_timed_alt_cost_grant_is_castable_in_place() {
             duration: Some(Duration::UntilEndOfTurn),
             mana_spend_permission: None,
             additional_cost: None,
-            driver: crate::types::ability::CastFromZoneDriver::LingeringPermission,
+            driver: crate::types::ability::CastFromZoneDriver::PER_OBJECT_LINGERING,
             cast_cost_modifier: None,
         },
         vec![TargetRef::Object(bauble)],
@@ -21068,7 +21070,7 @@ fn graveyard_timed_alt_cost_grant_omits_an_artifact_land_but_keeps_its_land_play
                 duration: Some(Duration::UntilEndOfTurn),
                 mana_spend_permission: None,
                 additional_cost: None,
-                driver: crate::types::ability::CastFromZoneDriver::LingeringPermission,
+                driver: crate::types::ability::CastFromZoneDriver::PER_OBJECT_LINGERING,
                 cast_cost_modifier: None,
             },
             vec![TargetRef::Object(target)],
@@ -21175,6 +21177,7 @@ fn graveyard_in_place_alt_cost_grant_is_consumed_after_one_cast() {
                 enters_with_counter: None,
                 enters_with_modifications: Default::default(),
                 cast_cost_modifier: None,
+                single_use_group: None,
             });
     }
 
@@ -21281,7 +21284,7 @@ fn graveyard_cast_this_way_enters_with_finality_counter() {
             duration: Some(Duration::UntilEndOfTurn),
             mana_spend_permission: None,
             additional_cost: None,
-            driver: crate::types::ability::CastFromZoneDriver::LingeringPermission,
+            driver: crate::types::ability::CastFromZoneDriver::PER_OBJECT_LINGERING,
             cast_cost_modifier: None,
         },
         vec![TargetRef::Object(creature)],
@@ -21384,7 +21387,7 @@ fn graveyard_cast_without_rider_has_no_finality_counter() {
             duration: Some(Duration::UntilEndOfTurn),
             mana_spend_permission: None,
             additional_cost: None,
-            driver: crate::types::ability::CastFromZoneDriver::LingeringPermission,
+            driver: crate::types::ability::CastFromZoneDriver::PER_OBJECT_LINGERING,
             cast_cost_modifier: None,
         },
         vec![TargetRef::Object(creature)],
@@ -21492,7 +21495,7 @@ fn graveyard_cast_this_way_enters_with_type_grant_rider() {
             duration: Some(Duration::UntilEndOfTurn),
             mana_spend_permission: None,
             additional_cost: None,
-            driver: crate::types::ability::CastFromZoneDriver::LingeringPermission,
+            driver: crate::types::ability::CastFromZoneDriver::PER_OBJECT_LINGERING,
             cast_cost_modifier: None,
         },
         vec![TargetRef::Object(creature)],
@@ -21611,7 +21614,7 @@ fn graveyard_cast_without_type_rider_is_not_a_vampire() {
             duration: Some(Duration::UntilEndOfTurn),
             mana_spend_permission: None,
             additional_cost: None,
-            driver: crate::types::ability::CastFromZoneDriver::LingeringPermission,
+            driver: crate::types::ability::CastFromZoneDriver::PER_OBJECT_LINGERING,
             cast_cost_modifier: None,
         },
         vec![TargetRef::Object(creature)],
@@ -21702,6 +21705,7 @@ fn enters_with_counter_does_not_leak_from_non_consumed_permission() {
                     enters_with_counter: rider_on_consumed.clone(),
                     enters_with_modifications: Default::default(),
                     cast_cost_modifier: None,
+                    single_use_group: None,
                 });
             // P2: foreign-granted (to the opponent) so it never supports
             // PlayerId(0)'s cast — it is the non-consumed sibling carrying the
@@ -21721,6 +21725,7 @@ fn enters_with_counter_does_not_leak_from_non_consumed_permission() {
                     enters_with_counter: Some(CounterType::Finality),
                     enters_with_modifications: Default::default(),
                     cast_cost_modifier: None,
+                    single_use_group: None,
                 });
         }
 
@@ -21821,6 +21826,7 @@ fn exact_permission_does_not_inherit_sibling_etb_counter() {
                     enters_with_modifications: Default::default(),
                     mana_spend_permission: None,
                     cast_cost_modifier: None,
+                    single_use_group: None,
                 });
         }
     }
@@ -21920,6 +21926,7 @@ fn exact_permission_does_not_inherit_sibling_permanent_modification() {
                     },
                     mana_spend_permission: None,
                     cast_cost_modifier: None,
+                    single_use_group: None,
                 });
         }
     }
@@ -22151,6 +22158,7 @@ fn resolution_request_mods_do_not_leak_from_sibling_permission() {
                     },
                     mana_spend_permission: None,
                     cast_cost_modifier: None,
+                    single_use_group: None,
                 });
         }
     }
@@ -22224,6 +22232,7 @@ fn hand_alt_cost_permission_overrides_printed_mana_cost() {
                 enters_with_counter: None,
                 enters_with_modifications: Default::default(),
                 cast_cost_modifier: None,
+                single_use_group: None,
             });
     }
 
@@ -22276,6 +22285,7 @@ fn beseech_style_permission() -> CastingPermission {
         enters_with_counter: None,
         enters_with_modifications: Default::default(),
         cast_cost_modifier: None,
+        single_use_group: None,
     }
 }
 
@@ -22319,6 +22329,7 @@ fn failing_mana_value_permission_does_not_override_unconstrained_permission() {
                 enters_with_counter: None,
                 enters_with_modifications: Default::default(),
                 cast_cost_modifier: None,
+                single_use_group: None,
             });
     }
 
@@ -29470,6 +29481,7 @@ fn prototype_from_exile_uses_play_permission_any_color_not_alt_cost_sibling() {
             enters_with_counter: None,
             enters_with_modifications: Default::default(),
             cast_cost_modifier: None,
+            single_use_group: None,
         },
         CastingPermission::PlayFromExile {
             provenance: crate::types::ability::PlayFromExileProvenance::Impulse,
@@ -31411,6 +31423,7 @@ fn cast_only_from_zones_blocks_affected_opponent_from_exile() {
             enters_with_counter: None,
             enters_with_modifications: Default::default(),
             cast_cost_modifier: None,
+            single_use_group: None,
         });
 
     assert!(is_blocked_by_cast_only_from_zones(
@@ -34731,6 +34744,7 @@ fn cast_with_keyword_convoke_uses_caster_not_stored_controller() {
                 enters_with_counter: None,
                 enters_with_modifications: Default::default(),
                 cast_cost_modifier: None,
+                single_use_group: None,
             });
     }
 
@@ -47696,6 +47710,33 @@ fn add_exiled_card(state: &mut GameState, player: PlayerId, name: &str) -> Objec
     object_id
 }
 
+/// Variant of [`add_exiled_card`] for a card with a real printed identity: the
+/// same scaffolding, plus the printed Creature subtypes, P/T and mana cost.
+/// The callers pass the real card's characteristics so a fixture that names a
+/// printed card never carries invented stats.
+fn add_exiled_printed_creature(
+    state: &mut GameState,
+    player: PlayerId,
+    name: &str,
+    cost: ManaCost,
+    subtypes: &[&str],
+    power: i32,
+    toughness: i32,
+) -> ObjectId {
+    let object_id = add_exiled_card(state, player, name);
+    let subtypes: Vec<String> = subtypes.iter().map(|s| s.to_string()).collect();
+    let obj = state.objects.get_mut(&object_id).unwrap();
+    obj.card_types.subtypes = subtypes;
+    obj.base_card_types = obj.card_types.clone();
+    obj.power = Some(power);
+    obj.toughness = Some(toughness);
+    obj.base_power = Some(power);
+    obj.base_toughness = Some(toughness);
+    obj.mana_cost = cost;
+    obj.base_mana_cost = obj.mana_cost.clone();
+    object_id
+}
+
 /// CR 113.6b + CR 406.6 + CR 406.2 (V-fast-exit): `exile_permission_pools_empty`
 /// preserves the short-circuit for every pool scope. A live `CounterLinked`
 /// source (Tinybones shape) is present for every leg, so an empty offer proves
@@ -47807,7 +47848,7 @@ fn exile_permission_pools_cannot_offer_card_scoped_exit() {
         .unwrap()
         .counters
         .insert(CounterType::Generic("stash".to_string()), 1);
-    let snapshot = exiled_card_snapshot(&state, candidate).expect("candidate live in exile");
+    let snapshot = exiled_card_snapshot(&state, candidate, None).expect("candidate live in exile");
     state
         .linked_exile_lki
         .entry(source)
@@ -47909,7 +47950,7 @@ fn persistent_permission_c1_elsewhere_admission_refuses_while_discovery_offers()
         .insert(CounterType::Generic("stash".to_string()), 1);
     // Successor-LKI pile, mirroring `record_linked_exile_departure`'s
     // successor entry: admits the live incarnation; snapshot live in exile.
-    let snapshot = exiled_card_snapshot(&state, candidate).expect("candidate live in exile");
+    let snapshot = exiled_card_snapshot(&state, candidate, None).expect("candidate live in exile");
     state
         .linked_exile_lki
         .entry(source_id)
@@ -48129,6 +48170,7 @@ fn normal_cost_grant(player: PlayerId, cost: ManaCost) -> crate::types::ability:
         enters_with_modifications: Default::default(),
         mana_spend_permission: None,
         cast_cost_modifier: None,
+        single_use_group: None,
     }
 }
 
@@ -48454,6 +48496,7 @@ fn free_cast_grant(player: PlayerId) -> crate::types::ability::CastingPermission
         enters_with_modifications: Default::default(),
         mana_spend_permission: None,
         cast_cost_modifier: None,
+        single_use_group: None,
     }
 }
 
@@ -49096,6 +49139,7 @@ fn resolution_offer_grant(
         enters_with_modifications: Default::default(),
         mana_spend_permission: None,
         cast_cost_modifier: None,
+        single_use_group: None,
     }
 }
 
@@ -50067,6 +50111,7 @@ fn link_exiled_to_source(state: &mut GameState, exiled_id: ObjectId, source_id: 
         exiled_id,
         source_id,
         kind: ExileLinkKind::TrackedBySource,
+        supplier: None,
     });
 }
 
@@ -55644,7 +55689,7 @@ fn quistis_class_grant_forwards_any_type_mana_and_pays_off_color_full_cost() {
             alt_ability_cost: None,
             constraint: None,
             duration: Some(Duration::UntilEndOfTurn),
-            driver: crate::types::ability::CastFromZoneDriver::LingeringPermission,
+            driver: crate::types::ability::CastFromZoneDriver::PER_OBJECT_LINGERING,
             mana_spend_permission: Some(ManaSpendPermission::AnyTypeOrColor),
             additional_cost: None,
             cast_cost_modifier: None,
@@ -57154,6 +57199,7 @@ fn graveyard_paid_offer_uses_exact_appended_permission_over_conflicting_sibling(
             enters_with_modifications: Default::default(),
             mana_spend_permission: None,
             cast_cost_modifier: None,
+            single_use_group: None,
         });
     add_mana(&mut state, PlayerId(0), ManaType::Red, 1);
     resolve_graveyard_paid_grant_with_exile_rider(&mut state, spell);
@@ -58675,6 +58721,7 @@ fn exact_resolution_offer_does_not_inherit_sibling_cast_transformed() {
                 enters_with_modifications: Default::default(),
                 mana_spend_permission: None,
                 cast_cost_modifier: None,
+                single_use_group: None,
             });
     }
     let face_policy = crate::types::ability::ResolutionCastFacePolicy::new(
@@ -58851,6 +58898,7 @@ fn exact_resolution_offer_without_concession_does_not_inherit_later_any_color_si
                 enters_with_modifications: Default::default(),
                 mana_spend_permission: None,
                 cast_cost_modifier: None,
+                single_use_group: None,
             });
         obj.casting_permissions
             .push(CastingPermission::ExileWithAltCost {
@@ -58867,6 +58915,7 @@ fn exact_resolution_offer_without_concession_does_not_inherit_later_any_color_si
                 enters_with_modifications: Default::default(),
                 mana_spend_permission: Some(ManaSpendPermission::AnyColor),
                 cast_cost_modifier: None,
+                single_use_group: None,
             });
     }
     add_mana(&mut state, PlayerId(0), ManaType::Red, 1);
@@ -58915,7 +58964,7 @@ fn without_paying_graveyard_free_cast_bypasses_paid_offer() {
             alt_ability_cost: None,
             constraint: None,
             duration: None,
-            driver: crate::types::ability::CastFromZoneDriver::LingeringPermission,
+            driver: crate::types::ability::CastFromZoneDriver::PER_OBJECT_LINGERING,
             mana_spend_permission: None,
             additional_cost: None,
             cast_cost_modifier: None,
@@ -63626,5 +63675,289 @@ fn grant_digest_covers_the_enters_tapped_rider() {
     assert_ne!(
         grant_digest(&grant(EtbTapState::Tapped)),
         grant_digest(&grant(EtbTapState::Unspecified))
+    );
+}
+
+/// CR 608.2c + CR 611.2a: a cast carrying no elected object-permission index
+/// (a static `CastingVariant::ExilePermission` cast, which deliberately elects
+/// none) spends no shared `ExileWithAltCost` budget (Serpent's Soul-Jar),
+/// because the legacy first-compatible scan could otherwise charge an unrelated
+/// grant the cast did not use.
+#[test]
+fn shared_exile_alt_cost_budget_is_spent_only_by_the_elected_permission() {
+    let mut state = setup_game_at_main_phase();
+    let exiled = add_exiled_printed_creature(
+        &mut state,
+        PlayerId(0),
+        "Grizzly Bears",
+        ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        },
+        &["Bear"],
+        2,
+        2,
+    );
+    state
+        .objects
+        .get_mut(&exiled)
+        .unwrap()
+        .casting_permissions
+        .push(CastingPermission::ExileWithAltCost {
+            source_id: None,
+            cost_provenance: crate::types::ability::ExileGrantCostProvenance::Alternative,
+            cost: ManaCost::zero(),
+            cast_transformed: false,
+            constraint: None,
+            granted_to: Some(PlayerId(0)),
+            resolution_cleanup: None,
+            duration: None,
+            graveyard_replacement: None,
+            mana_spend_permission: None,
+            enters_with_counter: None,
+            enters_with_modifications: Default::default(),
+            cast_cost_modifier: None,
+            single_use_group: Some(TrackedSetId(7)),
+        });
+
+    assert_eq!(
+        selected_exile_alt_cost_permission_single_use_group(&state, exiled, PlayerId(0), None),
+        None,
+        "a cast that elected no object permission must not spend the grant's budget"
+    );
+    assert_eq!(
+        selected_exile_alt_cost_permission_single_use_group(
+            &state,
+            exiled,
+            PlayerId(0),
+            Some(CastingPermissionIndex(0)),
+        ),
+        Some(TrackedSetId(7)),
+        "the elected permission spends its own budget"
+    );
+}
+
+/// CR 604.6 + CR 113.6f + CR 608.2c: a pile card whose own text permits casting
+/// it from exile (Eternal Scourge) is exempt from the shared budget. The engine
+/// auto-elects the pile grant and cannot distinguish that route from the card's
+/// own permission, so charging the grant would spend the pile's one cast on a
+/// cast the own permission also authorized. The cast spends nothing and the
+/// grant stays available for the rest of the pile — main's observable
+/// behaviour, not a rules-ideal reading: the engine offers no election between
+/// the pile grant and the card's own cast-from-exile permission. A synthetic,
+/// unprinted vanilla creature is the control: absent the own permission the
+/// elected grant is charged.
+#[test]
+fn shared_exile_alt_cost_budget_is_not_spent_by_an_own_exile_permission_card() {
+    use crate::types::ability::ExileGrantCostProvenance::NormalCost;
+
+    let mut state = setup_game_at_main_phase();
+    let player = PlayerId(0);
+    let scourge_text = "You may cast this card from exile.\n\
+         When this creature becomes the target of a spell or ability an opponent controls, exile \
+         this creature.";
+    // Synthetic control: no printed card is a vanilla {3} 3/3 Eldrazi Horror
+    let control = add_exiled_printed_creature(
+        &mut state,
+        player,
+        "Synthetic Vanilla Horror",
+        ManaCost::Cost {
+            shards: vec![],
+            generic: 3,
+        },
+        &["Eldrazi", "Horror"],
+        3,
+        3,
+    );
+    state
+        .objects
+        .get_mut(&control)
+        .unwrap()
+        .casting_permissions
+        .push(CastingPermission::ExileWithAltCost {
+            source_id: None,
+            cost_provenance: NormalCost,
+            cost: ManaCost::Cost {
+                shards: vec![],
+                generic: 3,
+            },
+            cast_transformed: false,
+            constraint: None,
+            granted_to: Some(player),
+            resolution_cleanup: None,
+            duration: None,
+            graveyard_replacement: None,
+            mana_spend_permission: None,
+            enters_with_counter: None,
+            enters_with_modifications: Default::default(),
+            cast_cost_modifier: None,
+            single_use_group: Some(TrackedSetId(7)),
+        });
+
+    assert_eq!(
+        selected_exile_alt_cost_permission_single_use_group(
+            &state,
+            control,
+            player,
+            Some(CastingPermissionIndex(0)),
+        ),
+        Some(TrackedSetId(7)),
+        "reach guard: without the own permission the elected grant is charged"
+    );
+    assert!(
+        !own_exile_cast_permission(&state, &state.objects[&control], player),
+        "control: a vanilla creature has no printed cast-from-exile permission"
+    );
+
+    let exiled = add_exiled_printed_creature(
+        &mut state,
+        player,
+        "Eternal Scourge",
+        ManaCost::Cost {
+            shards: vec![],
+            generic: 3,
+        },
+        &["Eldrazi", "Horror"],
+        3,
+        3,
+    );
+    // The own permission comes from the card's printed text through the same
+    // parser a card-data export uses, not a hand-built StaticDefinition.
+    let parsed = parse_oracle_text(
+        scourge_text,
+        "Eternal Scourge",
+        &[],
+        &["Creature".to_string()],
+        &["Eldrazi".to_string(), "Horror".to_string()],
+    );
+    {
+        let obj = state.objects.get_mut(&exiled).unwrap();
+        obj.base_trigger_definitions = Arc::new(parsed.triggers.clone());
+        obj.trigger_definitions = parsed.triggers.clone().into();
+        obj.base_static_definitions = Arc::new(parsed.statics.clone());
+        obj.static_definitions = parsed.statics.clone().into();
+    }
+    state
+        .objects
+        .get_mut(&exiled)
+        .unwrap()
+        .casting_permissions
+        .push(CastingPermission::ExileWithAltCost {
+            source_id: None,
+            cost_provenance: NormalCost,
+            cost: ManaCost::Cost {
+                shards: vec![],
+                generic: 3,
+            },
+            cast_transformed: false,
+            constraint: None,
+            granted_to: Some(player),
+            resolution_cleanup: None,
+            duration: None,
+            graveyard_replacement: None,
+            mana_spend_permission: None,
+            enters_with_counter: None,
+            enters_with_modifications: Default::default(),
+            cast_cost_modifier: None,
+            single_use_group: Some(TrackedSetId(7)),
+        });
+    assert!(
+        parsed
+            .statics
+            .iter()
+            .any(|def| matches!(&def.mode, StaticMode::GraveyardCastPermission { .. })),
+        "reach guard: the printed text parses to the cast-from-exile permission"
+    );
+    assert!(
+        own_exile_cast_permission(&state, &state.objects[&exiled], player),
+        "reach guard: the fixture carries a functioning own exile permission"
+    );
+    assert_eq!(
+        selected_exile_alt_cost_permission_single_use_group(
+            &state,
+            exiled,
+            player,
+            Some(CastingPermissionIndex(0)),
+        ),
+        None,
+        "the own-permission card's cast spends no shared budget, leaving the grant for the pile"
+    );
+}
+
+/// CR 118.9a + CR 601.2a: the rider zone-authority read charges only a
+/// normal-cost grant that carries a budget. An `Alternative`-provenance grant
+/// (a free or substitute cost) is not admitted under a face-down rider, a
+/// groupless slot never shadows a later budget-bearing one, and a non-rider
+/// variant elects through `selected_object_cast_permission_index` instead.
+#[test]
+fn rider_zone_authority_index_reads_only_budgeted_normal_cost_grants() {
+    use crate::types::ability::ExileGrantCostProvenance::{Alternative, NormalCost};
+
+    let grant = |cost_provenance, single_use_group| CastingPermission::ExileWithAltCost {
+        source_id: None,
+        cost_provenance,
+        cost: ManaCost::zero(),
+        cast_transformed: false,
+        constraint: None,
+        granted_to: None,
+        resolution_cleanup: None,
+        duration: None,
+        graveyard_replacement: None,
+        mana_spend_permission: None,
+        enters_with_counter: None,
+        enters_with_modifications: Default::default(),
+        cast_cost_modifier: None,
+        single_use_group,
+    };
+    let mut state = setup_game_at_main_phase();
+    let exiled = create_object(
+        &mut state,
+        CardId(91),
+        PlayerId(0),
+        "Exiled Creature".to_string(),
+        Zone::Exile,
+    );
+    let read = |state: &GameState, variant| {
+        selected_rider_zone_authority_permission_index(
+            state,
+            &state.objects[&exiled],
+            PlayerId(0),
+            variant,
+        )
+    };
+
+    state.objects.get_mut(&exiled).unwrap().casting_permissions = vec![
+        grant(Alternative, Some(TrackedSetId(5))),
+        grant(NormalCost, None),
+        grant(NormalCost, Some(TrackedSetId(7))),
+        grant(NormalCost, Some(TrackedSetId(8))),
+    ];
+    assert_eq!(
+        read(&state, Some(CastingVariant::FaceDown)),
+        Some(CastingPermissionIndex(2)),
+        "the first normal-cost slot with a budget is charged: not the Alternative grant, not the groupless slot"
+    );
+    assert_eq!(
+        read(&state, Some(CastingVariant::Normal)),
+        None,
+        "a non-rider variant elects through selected_object_cast_permission_index"
+    );
+    assert_eq!(read(&state, None), None);
+
+    state.objects.get_mut(&exiled).unwrap().casting_permissions =
+        vec![grant(Alternative, Some(TrackedSetId(5)))];
+    assert_eq!(
+        read(&state, Some(CastingVariant::FaceDown)),
+        None,
+        "an Alternative-provenance grant lends no zone authority to a face-down rider"
+    );
+
+    state.objects.get_mut(&exiled).unwrap().casting_permissions =
+        vec![grant(NormalCost, Some(TrackedSetId(7)))];
+    state.exile_play_single_use_consumed.insert(TrackedSetId(7));
+    assert_eq!(
+        read(&state, Some(CastingVariant::FaceDown)),
+        None,
+        "a spent budget no longer authorizes a cast"
     );
 }
