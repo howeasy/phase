@@ -8852,18 +8852,23 @@ enum AbilityNodeGap<'a> {
     UnobservableFanOutControl,
     /// CR 601.2c / CR 608.2d: the declared-shape GiveControl gap
     /// (`give_control_recipient_is_unbound`): the announcement gate declines
-    /// the recipient, or a direct counter rider would be performed by the
-    /// ability controller instead of the new controller.
+    /// the recipient, a direct counter rider would be performed by the
+    /// ability controller instead of the new controller, or a direct draw rider
+    /// reads the transferred object's controller after the transfer
+    /// (`rider_reads_post_transfer_controller`).
     UnboundControlRecipient,
 }
 
-/// The coverage label for a declared-recipient GiveControl the engine cannot claim. Two reasons
+/// The coverage label for a control-transfer node the engine cannot claim. Three reasons
 /// share it: the announcement gate (`give_control_recipient_slot_filter`) deliberately does not
 /// announce the multi-target run, random selection, or Resolution-timed declared shape (so
 /// `resolve_give` binds the recipient only when exactly one player qualifies); or the node's
 /// direct `sub_ability` chain holds a subjectless `PutCounter` on the transferred object, which
 /// the printed text has the new controller perform but the engine would resolve as the ability
-/// controller's action. Both shapes stay unsupported.
+/// controller's action; or a `GainControl`/`GiveControl` node's direct `sub_ability` chain holds a
+/// `Draw` whose player is the transferred object's controller (`ParentTargetController`), which
+/// resolves after the transfer and so reads the new controller instead of the printed prior one
+/// (Rules of Acquisition's first mode). All three shapes stay unsupported.
 pub const GIVE_CONTROL_UNBOUND_RECIPIENT_GAP: &str = "Effect:give_control_unbound_recipient";
 
 /// CR 601.2c / CR 608.2d: the declared recipient this ticket deliberately does
@@ -8873,9 +8878,15 @@ pub const GIVE_CONTROL_UNBOUND_RECIPIENT_GAP: &str = "Effect:give_control_unboun
 /// counter on the object being handed over
 /// (`rider_acts_on_transferred_object`): the printed rider is performed by the
 /// new controller, but a subjectless `PutCounter` resolves as the ability
-/// controller's action. Only `PutCounter` is gated here; other subjectless
-/// riders after "gains control of this X and …" are not covered.
+/// controller's action. Also true, for a `GainControl` or `GiveControl` node,
+/// when its direct chain holds a `Draw` of the transferred object's controller
+/// (`rider_reads_post_transfer_controller`). Only `PutCounter` and that `Draw`
+/// are gated; other subjectless riders after "gains control of this X and …"
+/// are not covered.
 fn give_control_recipient_is_unbound(def: &AbilityDefinition) -> bool {
+    if rider_reads_post_transfer_controller(def) {
+        return true;
+    }
     if give_control_declared_recipient_filter(&def.effect).is_none() {
         return false;
     }
@@ -8886,6 +8897,32 @@ fn give_control_recipient_is_unbound(def: &AbilityDefinition) -> bool {
         def.target_selection_mode,
     );
     slot_filter.is_none() || rider_acts_on_transferred_object(def)
+}
+
+/// Whether `def` is a `GainControl` or `GiveControl` node whose direct
+/// `sub_ability` chain holds a `Draw` of `ParentTargetController`: the printed
+/// text ("That opponent draws three cards") names the player who controlled the
+/// object BEFORE the transfer, but the reference resolves after the transfer
+/// has applied and reads the object's NEW controller, so the engine would have
+/// the wrong player draw (Rules of Acquisition's first mode: the caster draws).
+/// Only a chain under a control transfer is flagged: the same `Draw` under any
+/// other parent (Swords to Plowshares-style riders) is untouched.
+fn rider_reads_post_transfer_controller(def: &AbilityDefinition) -> bool {
+    if !matches!(
+        &*def.effect,
+        Effect::GainControl { .. } | Effect::GiveControl { .. }
+    ) {
+        return false;
+    }
+    direct_sub_ability_chain(def).any(|node| {
+        matches!(
+            &*node.effect,
+            Effect::Draw {
+                target: TargetFilter::ParentTargetController,
+                ..
+            }
+        )
+    })
 }
 
 /// The direct `sub_ability` chain of `def`, outermost rider first.
@@ -30078,7 +30115,7 @@ mod unpublished_event_source_tests {
             )
         }
 
-        // Announced (18): each claimed card announces one Stack-timed, singular,
+        // Announced (17): each claimed card announces one Stack-timed, singular,
         // controller-chosen declared recipient, so its unbound gap is lost.
         // Verbatim printed Oracle, copied from the card-data snapshot.
         for (name, type_line, types, oracle) in [
@@ -30153,12 +30190,6 @@ mod unpublished_event_source_tests {
                 "Artifact",
                 &["Artifact"][..],
                 "{T}: Target opponent gains control of Mindslaver Toolkit.\n{X}, {T}: Choose any number —\n• You lose X life.\n• You discard X cards.\n• You sacrifice X permanents.",
-            ),
-            (
-                "Rules of Acquisition",
-                "Sorcery",
-                &["Sorcery"][..],
-                "Choose one —\n• Follow the 3rd Rule — Gain control of target nonland permanent an opponent controls. That opponent draws three cards.\n• Follow the 98th Rule — Target opponent gains control of target nonland permanent you control. If they do, you draw three cards.",
             ),
             (
                 "Sleeper Agent",
@@ -30272,6 +30303,44 @@ mod unpublished_event_source_tests {
         assert!(
             !is_card_supported(&choker, &build_trigger_registry(), &build_static_registry()),
             "Jinxed Choker is not claimed while its counter placer is unbound"
+        );
+
+        // Fenced (2): Rules of Acquisition's second mode announces its
+        // recipient, but its first mode ("Gain control of target nonland
+        // permanent an opponent controls. That opponent draws three cards.")
+        // parses as `GainControl` with a direct `Draw { target:
+        // ParentTargetController }` rider; the rider resolves after the
+        // transfer and reads the object's new controller, so the caster would
+        // draw. The card keeps the gap and is not supported.
+        let rules = parsed_face(
+            "Rules of Acquisition",
+            "Sorcery",
+            &["Sorcery"],
+            "Choose one —\n• Follow the 3rd Rule — Gain control of target nonland permanent an opponent controls. That opponent draws three cards.\n• Follow the 98th Rule — Target opponent gains control of target nonland permanent you control. If they do, you draw three cards.",
+        );
+        let mut rules_gain_control = 0;
+        for_each_matching_effect(&rules, is_gain_control, |node| {
+            rules_gain_control += 1;
+            assert!(
+                rider_reads_post_transfer_controller(node),
+                "Rules of Acquisition mode 1: its draw rider reads the post-transfer controller: {:#?}",
+                node.sub_ability
+            );
+        });
+        assert_eq!(
+            rules_gain_control, 1,
+            "Rules of Acquisition: reach guard — exactly one GainControl node (mode 1)"
+        );
+        assert!(
+            card_face_gaps(&rules)
+                .iter()
+                .any(|gap| gap == GIVE_CONTROL_UNBOUND_RECIPIENT_GAP),
+            "Rules of Acquisition keeps the post-transfer-controller gap: {:?}",
+            card_face_gaps(&rules)
+        );
+        assert!(
+            !is_card_supported(&rules, &build_trigger_registry(), &build_static_registry()),
+            "Rules of Acquisition is not claimed while mode 1's drawer is wrong"
         );
 
         // The rider clause stays narrow: an announced recipient with no rider

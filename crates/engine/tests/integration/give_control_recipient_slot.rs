@@ -744,6 +744,9 @@ fn wrong_turn_hands_to_the_declared_second_opponent() {
 /// Row 4: Rules of Acquisition, second mode ("Target opponent gains control of
 /// target nonland permanent you control. If they do, you draw three cards.").
 /// Mode 2 is index 1; the rider resolves after the handoff.
+/// This proves only the mode-2 handoff; the card is NOT supported, because mode
+/// 1's "That opponent draws three cards" reads the new controller and stays
+/// gapped in the coverage census.
 #[test]
 fn rules_of_acquisition_hands_to_the_declared_second_opponent() {
     let mut scenario = three_player_scenario();
@@ -2054,7 +2057,7 @@ fn bill_ferny_blocked_mode_two_hands_off_the_horse() {
 /// Row 20: Mindslaver Toolkit's second ability is
 /// `{X}, {T}: Choose any number — • You lose X life. • You discard X cards.
 /// • You sacrifice X permanents.` Row 10 witnesses only the first (GiveControl)
-/// ability of the 18 cards this change flips to supported, so this row drives the
+/// ability of the 17 cards this change flips to supported, so this row drives the
 /// whole card: X=1, all three modes chosen in one activation, and each mode's
 /// outcome asserted separately. CR 700.2 (modal choice) + CR 107.3a (X).
 #[test]
