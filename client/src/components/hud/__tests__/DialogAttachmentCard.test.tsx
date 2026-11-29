@@ -75,19 +75,28 @@ function makeCurse(abilities: unknown[], name = "Cruel Reality"): GameObject {
   });
 }
 
-function makeState(curse: GameObject, waitingFor: WaitingFor): GameState {
+function makeState(
+  curse: GameObject,
+  waitingFor: WaitingFor,
+  withMana = false,
+): GameState {
   return buildGameState({
-    // Player 0 holds one colorless mana so the synthetic {1} activation in the
-    // 441 confirmation rows is payable from this fixture's own pool.
-    players: buildPlayers([
-      {
-        id: 0,
-        mana_pool: {
-          mana: [{ color: "Colorless", source_id: 1, pip_id: 1, snow: false, restrictions: [] }],
-        },
-      },
-      1,
-    ]),
+    // Only the 441 confirmation rows seed one colorless mana, so their synthetic
+    // {1} activation is payable from this fixture's own pool. The default
+    // fixture keeps origin main's empty pools.
+    players: withMana
+      ? buildPlayers([
+          {
+            id: 0,
+            mana_pool: {
+              mana: [
+                { color: "Colorless", source_id: 1, pip_id: 1, snow: false, restrictions: [] },
+              ],
+            },
+          },
+          1,
+        ])
+      : buildPlayers([0, 1]),
     objects: buildObjectMap(curse),
     battlefield: [CURSE_ID],
     exile: [],
@@ -102,9 +111,11 @@ const DECLARE_BLOCKERS: WaitingFor = {
 };
 
 // Synthetic and complete: an activated ability with a payable {1} cost and a
-// description, so nothing in these fixtures resembles a printed card. `seed`
-// uses it as the published entry behind the confirm setting; a runtime-granted
-// ability with no entry keeps auto-dispatching.
+// description, so nothing in these fixtures resembles a printed card. Only the
+// 441 confirmation rows pass it explicitly (as the published entry behind the
+// confirm setting); the file-level default fixture stays origin main's bare
+// `{ effect: { type: "Tap" } }`. A runtime-granted ability with no entry keeps
+// auto-dispatching.
 const SYNTHETIC_TAP_ABILITY = {
   kind: "Activated",
   cost: { type: "Mana", cost: { type: "Cost", shards: [], generic: 1 } },
@@ -115,20 +126,22 @@ const SYNTHETIC_TAP_ABILITY = {
 function seed(options: {
   abilities?: unknown[];
   name?: string;
+  mana?: boolean;
   legalActionsByObject?: Record<string, GameAction[]>;
   waitingFor?: WaitingFor;
   counters?: GameObject["counters"];
   derived?: GameState["derived"];
 }) {
-  // The default fixture is a published ability entry (the synthetic ability
-  // above). The confirm setting gates any entry the engine published
-  // (runtime-granted abilities with no entry keep auto-dispatching).
-  const base = makeCurse(options.abilities ?? [SYNTHETIC_TAP_ABILITY], options.name);
+  // The default fixture is origin main's bare `{ effect: { type: "Tap" } }` on
+  // the real-named "Cruel Reality". The confirm setting gates any entry the
+  // engine published (runtime-granted abilities with no entry keep
+  // auto-dispatching).
+  const base = makeCurse(options.abilities ?? [{ effect: { type: "Tap" } }], options.name);
   const curse = options.counters ? { ...base, counters: options.counters } : base;
   const waitingFor = options.waitingFor ?? buildPriorityWaitingFor();
   useGameStore.setState({
     gameMode: "local",
-    gameState: { ...makeState(curse, waitingFor), derived: options.derived },
+    gameState: { ...makeState(curse, waitingFor, options.mana), derived: options.derived },
     waitingFor,
     legalActions: [],
     legalActionsByObject: options.legalActionsByObject ?? {},
@@ -313,10 +326,13 @@ describe("DialogAttachmentCard activation confirm setting (441)", () => {
 
   // Synthetic fixture: "Test Aura of Tapping" is fictional, so the invented
   // activated ability (a payable {1} cost and a description) misstates no
-  // printed card.
+  // printed card. Both rows pass the complete ability and its mana explicitly;
+  // no real-named card carries it.
   it("on: a lone non-mana ability opens the chooser instead of dispatching", () => {
     usePreferencesStore.setState({ confirmActivations: true });
     seed({
+      abilities: [SYNTHETIC_TAP_ABILITY],
+      mana: true,
       name: "Test Aura of Tapping",
       legalActionsByObject: { [String(CURSE_ID)]: [CURSE_TAP] },
     });
@@ -332,6 +348,8 @@ describe("DialogAttachmentCard activation confirm setting (441)", () => {
 
   it("off: the same lone ability dispatches", () => {
     seed({
+      abilities: [SYNTHETIC_TAP_ABILITY],
+      mana: true,
       name: "Test Aura of Tapping",
       legalActionsByObject: { [String(CURSE_ID)]: [CURSE_TAP] },
     });
