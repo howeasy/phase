@@ -34294,6 +34294,9 @@ fn preceding_damage_effect(clauses: &[ClauseIr]) -> Option<&Effect> {
 ///
 /// CR 608.2c + CR 614.9 (redirection): ‘dealt damage this way’ reads the actual
 /// deliveries of one preceding damage instruction, independent of declared slots.
+/// A creature source is out of scope for that binding (a scope boundary, not a
+/// rule): it keeps the declared-slot lowering below, so The War Doctor's rider
+/// stays on `Any` exactly as on main.
 ///
 /// Unchanged (`Any`) when the preceding clause announces no target, its last
 /// declared slot is the antecedent, or it holds the chain's only declared slot
@@ -34311,7 +34314,7 @@ fn bind_die_exile_rider_antecedent(
     let subject = tag::<_, _, OracleError<'_>>("if ")
         .parse(rider_lower)
         .map_or(rider_lower, |(rest, _)| rest);
-    if parse_dealt_damage_this_way_subject(subject).is_ok() {
+    if parse_dealt_damage_this_way_subject(subject).is_ok() && !ctx.source_is_creature() {
         if let Some(producer) = exact_die_exile_damage_producer(clauses) {
             if producer.parsed.sub_ability.is_none() {
                 if let Effect::AddTargetReplacement { target, .. } = &mut *rider.effect {

@@ -1367,6 +1367,18 @@ impl ParseContext {
             .any(|t| matches!(t, CoreType::Instant | CoreType::Sorcery))
     }
 
+    /// Is the object whose text is being parsed a creature card? The damage
+    /// die-exile rider binds to exact delivered recipients for every other source,
+    /// but a creature source (The War Doctor) keeps the declared-target lowering.
+    /// That is a scope boundary — which behavior the engine claims — not a rule
+    /// that creatures are exempt. The single authority for the source-type
+    /// question still answers it here.
+    pub fn source_is_creature(&self) -> bool {
+        self.source_core_types
+            .iter()
+            .any(|t| matches!(t, CoreType::Creature))
+    }
+
     /// The antecedents `bind_controller_phrase` reads for an anaphoric
     /// controller phrase. `actor` is not one: an "any opponent may" actor is the
     /// accepting player only in that player's own frame.

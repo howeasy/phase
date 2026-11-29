@@ -109775,6 +109775,66 @@ fn die_exile_rider_after_single_target_damage_reads_exact_receipts() {
     assert!(extract_target_filter_from_effect(&rider.effect).is_none());
 }
 
+/// SCOPE: a creature source keeps main's declared-target lowering. The War
+/// Doctor's die-exile rider is the committed `dropped_qualifier` row: the engine
+/// does not claim exact-recipient delivery for a creature source, so the rider
+/// lowers to `Filter(Any)` with no Prior reader and stays creature-valid.
+#[test]
+fn the_war_doctor_rider_keeps_mains_any_lowering() {
+    const ORACLE: &str = "Whenever one or more other permanents phase out and whenever one or more other cards are put into exile from anywhere, put a time counter on The War Doctor.\nWhenever The War Doctor attacks, it deals damage equal to the number of time counters on it to any target. If a creature dealt damage this way would die this turn, exile it instead.";
+    let parsed = parse_oracle_text(
+        ORACLE,
+        "The War Doctor",
+        &[],
+        &["Creature".to_string()],
+        &[],
+    );
+    let nodes = all_card_defs(&parsed);
+    let rider = nodes
+        .iter()
+        .find(|node| matches!(&*node.effect, Effect::AddTargetReplacement { .. }))
+        .expect("The War Doctor carries a die-exile rider");
+    let Effect::AddTargetReplacement {
+        replacement,
+        target,
+    } = &*rider.effect
+    else {
+        unreachable!("found above")
+    };
+    assert_eq!(*target, ReplacementRecipient::Filter(TargetFilter::Any));
+    assert!(!rider.effect.reads_prior_damage_recipients());
+    assert_eq!(
+        replacement.valid_card,
+        Some(TargetFilter::And {
+            filters: vec![
+                TargetFilter::SelfRef,
+                TargetFilter::Typed(TypedFilter::new(TypeFilter::Creature)),
+            ],
+        })
+    );
+    assert!(!nodes.iter().any(|node| matches!(
+        &*node.effect,
+        Effect::Unimplemented { name, .. } if name == "die_exile_damage_antecedent"
+    )));
+}
+
+/// The claimed non-creature route is unchanged: Pillar of Flame still binds its
+/// die-exile rider to the exact delivered recipients.
+#[test]
+fn pillar_of_flame_rider_still_reads_prior_damage_recipients() {
+    const ORACLE: &str = "Pillar of Flame deals 2 damage to any target. If a creature dealt damage this way would die this turn, exile it instead.";
+    let def = parse_effect_chain(ORACLE, AbilityKind::Spell);
+    let rider = def.sub_ability.as_deref().expect("die-exile rider");
+    assert!(matches!(
+        &*rider.effect,
+        Effect::AddTargetReplacement {
+            target: ReplacementRecipient::PriorDamageRecipients,
+            ..
+        }
+    ));
+    assert!(rider.effect.reads_prior_damage_recipients());
+}
+
 // SHAPE: all spell routes select the exact immediate reader; Demonfire's
 // independent Hellbent clause is not a support claim.
 #[test]
@@ -109967,6 +110027,11 @@ enum DieExileCensusClass {
     Carveout,
     /// The rider falls to `die_exile_damage_antecedent`.
     Gap,
+    /// A creature source keeps main's declared-target lowering:
+    /// `AddTargetReplacement { target: ReplacementRecipient::Filter(TargetFilter::Any) }`
+    /// with no Prior reader. That is a scope boundary, not a CR claim; The War
+    /// Doctor is the only switching face.
+    MainLowering,
 }
 
 /// (face name, MTGJSON face count, types, subtypes, keywords, oracle text, class).
@@ -109984,11 +110049,11 @@ type DieExileCensusRow = (
 // (`jq --arg re 'dealt damage this way would die'` over MTGJSON AtomicCards
 // 5.3.0+20261102, canonical SHA-256
 // 32ab286aa098ab5f168b07cd5d43bdc53b28a5c9ae4b5ebd3f35d2d0cc7cfcc6). Each row
-// carries the face's verbatim Oracle text; `Carveout`/`Gap` rows are the only
-// faces that do not read the exact recipients.
+// carries the face's verbatim Oracle text; `Carveout`/`Gap`/`MainLowering` rows
+// are the only faces that do not read the exact recipients.
 #[test]
 fn die_exile_census_faces_lower_to_their_declared_class() {
-    use DieExileCensusClass::{Carveout, Gap, Prior};
+    use DieExileCensusClass::{Carveout, Gap, MainLowering, Prior};
     let faces: [DieExileCensusRow; 18] = [
         ("Anger of the Gods", 1, &["Sorcery"], &[], &[], "Anger of the Gods deals 3 damage to each creature. If a creature dealt damage this way would die this turn, exile it instead.", Prior),
         ("Annihilating Fire", 1, &["Instant"], &[], &[], "Annihilating Fire deals 3 damage to any target. If a creature dealt damage this way would die this turn, exile it instead.", Prior),
@@ -110003,7 +110068,7 @@ fn die_exile_census_faces_lower_to_their_declared_class() {
         ("Red Sun's Zenith", 1, &["Sorcery"], &[], &[], "Red Sun's Zenith deals X damage to any target. If a creature dealt damage this way would die this turn, exile it instead. Shuffle Red Sun's Zenith into its owner's library.", Prior),
         ("Serpentine Spike", 1, &["Sorcery"], &[], &["Devoid"], "Devoid (This card has no color.)\nSerpentine Spike deals 2 damage to target creature, 3 damage to another target creature, and 4 damage to a third target creature. If a creature dealt damage this way would die this turn, exile it instead.", Carveout),
         ("Spikefield Hazard", 2, &["Instant"], &[], &[], "Spikefield Hazard deals 1 damage to any target. If a permanent dealt damage this way would die this turn, exile it instead.", Prior),
-        ("The War Doctor", 1, &["Creature"], &["Time Lord", "Doctor"], &[], "Whenever one or more other permanents phase out and whenever one or more other cards are put into exile from anywhere, put a time counter on The War Doctor.\nWhenever The War Doctor attacks, it deals damage equal to the number of time counters on it to any target. If a creature dealt damage this way would die this turn, exile it instead.", Prior),
+        ("The War Doctor", 1, &["Creature"], &["Time Lord", "Doctor"], &[], "Whenever one or more other permanents phase out and whenever one or more other cards are put into exile from anywhere, put a time counter on The War Doctor.\nWhenever The War Doctor attacks, it deals damage equal to the number of time counters on it to any target. If a creature dealt damage this way would die this turn, exile it instead.", MainLowering),
         ("Touch of the Void", 1, &["Sorcery"], &[], &["Devoid"], "Devoid (This card has no color.)\nTouch of the Void deals 3 damage to any target. If a creature dealt damage this way would die this turn, exile it instead.", Prior),
         ("Underworld Fires", 1, &["Sorcery"], &[], &[], "Underworld Fires deals 1 damage to each creature and each planeswalker. If a permanent dealt damage this way would die this turn, exile it instead.", Prior),
         ("Yamabushi's Flame", 1, &["Instant"], &[], &[], "Yamabushi's Flame deals 3 damage to any target. If a creature dealt damage this way would die this turn, exile it instead.", Prior),
@@ -110012,9 +110077,9 @@ fn die_exile_census_faces_lower_to_their_declared_class() {
     assert_eq!(faces.len(), 18);
     let count = |class| faces.iter().filter(|face| face.6 == class).count();
     assert_eq!(
-        count(Prior) + count(Carveout) + count(Gap),
+        count(Prior) + count(Carveout) + count(Gap) + count(MainLowering),
         18,
-        "Prior, Carveout and Gap partition the census"
+        "Prior, Carveout, Gap and MainLowering partition the census"
     );
     for (name, face_count, types, subtypes, keywords, oracle, class) in faces {
         // The parser crate cannot call engine code, so this replicates the inputs of
@@ -110071,6 +110136,20 @@ fn die_exile_census_faces_lower_to_their_declared_class() {
             Gap => {
                 assert_eq!(prior_riders, 0, "{name}");
                 assert_eq!(gaps, 1, "{name}: exactly one die_exile_damage_antecedent");
+            }
+            MainLowering => {
+                assert_eq!(prior_riders, 0, "{name}");
+                assert_eq!(gaps, 0, "{name}");
+                assert!(
+                    nodes.iter().any(|node| matches!(
+                        &*node.effect,
+                        Effect::AddTargetReplacement {
+                            target: ReplacementRecipient::Filter(TargetFilter::Any),
+                            ..
+                        }
+                    )),
+                    "{name}: the rider keeps main's Any lowering"
+                );
             }
         }
         assert_eq!(other_unimplemented, 0, "{name}: nothing else unimplemented");

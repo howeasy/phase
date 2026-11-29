@@ -3629,12 +3629,10 @@ fn redirect_damage_event(
                     kept.sort_unstable();
                     ledger.split_portions.push(SplitDamagePortion {
                         source: source_id,
-                        source_incarnation,
                         target: new_target,
                         amount: redirected_amount,
                         is_combat,
                         applied: kept,
-                        lifelink_bonus: 0,
                     });
                     return if remaining_amount == 0 {
                         ApplyResult::Prevented
@@ -3697,32 +3695,26 @@ fn redirect_damage_event(
                                     target,
                                     amount,
                                     applied,
-                                    source_incarnation,
                                     ..
                                 } => Some((
                                     target.clone(),
                                     *amount,
                                     applied.iter().copied().collect::<Vec<_>>(),
-                                    *source_incarnation,
                                 )),
                                 _ => None,
                             }
                         });
                         state.pending_replacement = None;
-                        if let (
-                            Some(ledger),
-                            Some((target, amount, mut applied, source_incarnation)),
-                        ) = (state.damage_batch_ledger.as_mut(), parked)
+                        if let (Some(ledger), Some((target, amount, mut applied))) =
+                            (state.damage_batch_ledger.as_mut(), parked)
                         {
                             applied.sort_unstable();
                             ledger.split_portions.push(SplitDamagePortion {
                                 source: source_id,
-                                source_incarnation,
                                 target,
                                 amount,
                                 is_combat,
                                 applied,
-                                lifelink_bonus: 0,
                             });
                         }
                     }

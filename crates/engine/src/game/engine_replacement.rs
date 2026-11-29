@@ -2009,23 +2009,6 @@ fn handle_replacement_choice_inner(
         .as_ref()
         .map(|pending| pending.lifelink_bonus)
         .unwrap_or(0);
-    // CR 120.4a + CR 702.15b: the damage portion itself, when it carries a deferred lifelink
-    // bonus, captured before `continue_replacement` consumes the record. A fully prevented
-    // answer must still hand the parked batch a carrier for that gain.
-    let parked_bonus_damage = state.pending_replacement.as_ref().and_then(|pending| {
-        if pending.lifelink_bonus == 0 {
-            return None;
-        }
-        match &pending.proposed {
-            ProposedEvent::Damage {
-                source_id,
-                target,
-                is_combat,
-                ..
-            } => Some((*source_id, target.clone(), *is_combat)),
-            _ => None,
-        }
-    });
     // CR 400.7: the damage source's incarnation captured when it dealt the
     // parked damage, read before `continue_replacement` consumes the record.
     let parked_source_incarnation = state
@@ -2164,19 +2147,6 @@ fn handle_replacement_choice_inner(
             )
         })
         .and_then(|pending| pending.damage_delivery_owner);
-    // CR 702.15b + CR 120.4c: the awaiting batch's split portions before this answer. A
-    // redirect answer can split the parked portion again, and the newest split is then the
-    // event's last-dealt portion: it must carry the event's whole deferred lifelink.
-    let parked_split_len = state
-        .pending_replacement
-        .as_ref()
-        .and_then(|pending| match &pending.proposed {
-            ProposedEvent::Damage { source_id, .. } => Some(*source_id),
-            _ => None,
-        })
-        .map_or(0, |source_id| {
-            effects::deal_damage::awaiting_batch_split_len(state, source_id, parked_damage_owner)
-        });
     // CR 616.1 + CR 615.5: an answer a parked damage batch awaits is one of its original
     // choices, so the chosen replacement's action or rider waits with the batch's held work.
     let (result, viewed_choice) = if impossible_parked_draw {
@@ -2546,21 +2516,6 @@ fn handle_replacement_choice_inner(
                     // leg still gains the combined lifelink total.
                     ctx.excess_recipient = parked_excess_recipient;
                     ctx.lifelink_bonus = parked_lifelink_bonus;
-                    // CR 702.15b + CR 120.4c: when this answer splits the parked portion again
-                    // and leaves a surviving leg, the newer split is the event's last-dealt
-                    // portion and settles the event's one life-gain event. Fold the survivor's
-                    // own share and the carried bonus onto it now, clearing the leg, so it deals
-                    // its damage without gaining a second time.
-                    if let ProposedEvent::Damage { amount, .. } = &damage {
-                        super::effects::deal_damage::hand_leg_lifelink_to_answered_split(
-                            state,
-                            source_id,
-                            parked_damage_owner,
-                            parked_split_len,
-                            &mut ctx,
-                            *amount,
-                        );
-                    }
                     // CR 120.4b + CR 120.4c: a portion of a parked two-phase batch rejoins the
                     // batch, which finishes its other portions' replacement before delivering.
                     if !super::effects::deal_damage::return_answered_portion_to_batch(
@@ -3357,53 +3312,6 @@ fn handle_replacement_choice_inner(
             Ok(state.waiting_for.clone())
         }
         super::replacement::ReplacementResult::Prevented => {
-            // CR 702.15b + CR 120.4c: a split portion answered with full prevention still owes
-            // the deferred lifelink another leg of its damage event already dealt. Hand the
-            // parked batch a zero-damage carrier (CR 120.8) so it settles that gain once, with
-            // the event's other results, instead of dropping it with the prevented portion.
-            if let (Some((source_id, target, is_combat)), Some(owner)) =
-                (parked_bonus_damage, parked_damage_owner)
-            {
-                // CR 702.15b + CR 120.4c: when the answer itself split the portion again (a
-                // second redirect), the newer split is the portion dealt last and settles the
-                // event's one gain. Hand it the carried share and release the batch, instead of
-                // leaving a zero-damage carrier that would gain a second time beside it.
-                if !super::effects::deal_damage::hand_lifelink_to_answered_split(
-                    state,
-                    source_id,
-                    Some(owner),
-                    parked_split_len,
-                    parked_lifelink_bonus,
-                ) {
-                    let fallback_controller = state
-                        .objects
-                        .get(&source_id)
-                        .map(|obj| obj.controller)
-                        .unwrap_or(state.active_player);
-                    let mut ctx = damage_context_for_pinned_incarnation(
-                        state,
-                        source_id,
-                        fallback_controller,
-                        parked_source_incarnation,
-                    );
-                    ctx.lifelink_bonus = parked_lifelink_bonus;
-                    let carrier = ProposedEvent::Damage {
-                        source_id,
-                        target,
-                        amount: 0,
-                        is_combat,
-                        source_name: None,
-                        source_incarnation: parked_source_incarnation,
-                        applied: HashSet::new(),
-                    };
-                    super::effects::deal_damage::return_answered_portion_to_batch(
-                        state,
-                        &ctx,
-                        &carrier,
-                        Some(owner),
-                    );
-                }
-            }
             if let Some(entry_ref) = parked_outside_game_entry {
                 super::zone_pipeline::prevent_outside_game_card_entry(state, entry_ref, events);
             }

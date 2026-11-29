@@ -319,6 +319,25 @@ fn confirmed_misparse_fixture_population_and_unlisted_invariance() {
     );
 }
 
+/// The War Doctor's die-exile rider is a committed `dropped_qualifier`: the
+/// engine deliberately keeps main's declared-target lowering because its
+/// split-lifelink settlement is not claimed here. Pins the restored row so the
+/// claim cannot return without this test moving with it.
+#[test]
+fn confirmed_misparse_the_war_doctor_rider_stays_a_dropped_qualifier() {
+    let row = ConfirmedMisparses::committed()
+        .get("the war doctor")
+        .expect("The War Doctor's confirmed-misparse row is restored");
+    assert_eq!(row.class, MisparseClass::DroppedQualifier);
+    assert_eq!(
+        row.clauses,
+        vec![
+            "If a creature dealt damage this way would die this turn, exile it instead."
+                .to_string()
+        ]
+    );
+}
+
 #[test]
 fn confirmed_misparse_full_export_population_and_unlisted_invariance() {
     let Some(raw) = super::support::shared_card_export_json() else {

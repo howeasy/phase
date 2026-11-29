@@ -1893,12 +1893,6 @@ pub enum DamageGuardReading {
 pub struct DeferredDamageChoice {
     pub chooser: PlayerId,
     pub source: ObjectId,
-    /// CR 400.7 + CR 608.2h + CR 702.15c: the source incarnation the deferred event captured,
-    /// so its resumed read is the pinned one — the live object while it is still that
-    /// incarnation, else that incarnation's exit last-known information. `None` = not captured
-    /// (a save written before this field), read live exactly as before.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_incarnation: Option<u64>,
     pub target: TargetRef,
     pub amount: u32,
     #[serde(default)]
@@ -1958,29 +1952,16 @@ pub struct EventOutcomes {
 /// CR 614.9 + CR 614.5: the part of a portion a capped redirect ("The next 1 damage that would be
 /// dealt to this creature this turn is dealt to target creature you control instead.") sends to
 /// its new recipient. It is a portion of the same simultaneous batch, keeping the replacements
-/// already applied to it and the source incarnation that dealt it.
+/// already applied to it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SplitDamagePortion {
     pub source: ObjectId,
-    /// CR 400.7 + CR 608.2h + CR 702.15c: the source incarnation observed when the redirect split
-    /// this portion off. The resumed split is dealt by that incarnation: the live object while it
-    /// is still that incarnation, else its exit last-known information — never a later object at
-    /// the same id (the unequipped card a bounce returned to hand). `None` = not captured (a save
-    /// written before this field), read live exactly as before.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_incarnation: Option<u64>,
     pub target: TargetRef,
     pub amount: u32,
     #[serde(default)]
     pub is_combat: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub applied: Vec<AppliedReplacementKey>,
-    /// CR 702.15b + CR 120.4c: lifelink another leg of this same damage event already dealt
-    /// and deferred onto this portion, so the source's controller gains the event's total life
-    /// once, when this portion is dealt (combined with `amount` after replacement). `0` on an
-    /// ordinary split and on any split that took no such deferral.
-    #[serde(default, skip_serializing_if = "is_zero_u32")]
-    pub lifelink_bonus: u32,
 }
 
 fn is_zero_i32(value: &i32) -> bool {
