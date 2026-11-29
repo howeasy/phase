@@ -2599,7 +2599,7 @@ fn guard_unsupported_mode_qualifiers_ir(
 /// - "choose two —" → (2, 2)
 /// - "choose one or both —" → (1, 2)
 /// - "choose one or more —" → (1, usize::MAX) (capped to mode_count at construction)
-/// - "choose any number of —" → (1, usize::MAX)
+/// - "choose any number of —" → (0, usize::MAX) (a bare "any number" header allows none)
 // `ModalCountSpec` is module-private; this helper is only ever called from
 // within `oracle_modal.rs` (header parsing + its own tests), so it is module-
 // private to keep the return type's visibility consistent (CR-neutral — no
@@ -3271,7 +3271,21 @@ fn scan_modal_count_override(text: &str) -> Option<ModalCountSpec> {
                     min: 1,
                     max: usize::MAX,
                 },
-                alt((tag("one or more"), tag("any number"))),
+                tag("one or more"),
+            ),
+            // CR 700.2: a bare "choose any number" header permits choosing no
+            // modes at all (Rankle and Torbran, 2023-04-14 ruling: "You may
+            // choose none of the modes, some of them, or all of them"), unlike
+            // its "choose one or more" sibling above. Only the BARE header is
+            // min 0: the "choose any number instead" override above keeps
+            // min 1 because its base sentence is "Choose one"; its kicked-case
+            // minimum remains the pre-existing gap.
+            value(
+                ModalCountSpec::Fixed {
+                    min: 0,
+                    max: usize::MAX,
+                },
+                tag("any number"),
             ),
             // CR 700.2 + CR 700.2d + CR 601.2b: "choose up to X, where X is <expr>"
             // REDEFINES the modal maximum to a dynamic quantity other than the cast
@@ -3725,8 +3739,100 @@ mod tests {
         );
         assert_eq!(
             parse_modal_choose_count("choose any number of —"),
+            fixed(0, usize::MAX)
+        );
+        // CR 700.2: the bare "any number" header allows none of the modes;
+        // its "instead" override keeps the base sentence's minimum of one.
+        assert_eq!(
+            parse_modal_choose_count("choose any number instead —"),
             fixed(1, usize::MAX)
         );
+    }
+
+    // Printed Oracle text verified against MTGJSON/scryfall card data.
+    const MINSLAVER_TOOLKIT_ORACLE: &str =
+        "{T}: Target opponent gains control of Mindslaver Toolkit.\n\
+{X}, {T}: Choose any number —\n\
+• You lose X life.\n\
+• You discard X cards.\n\
+• You sacrifice X permanents.";
+
+    /// CR 700.2: a bare "Choose any number —" header on an activated ability
+    /// permits choosing none of the modes (Rankle and Torbran, 2023-04-14
+    /// ruling). The mode cap stays the printed mode count.
+    #[test]
+    fn mindslaver_toolkit_header_allows_zero_modes() {
+        let parsed = parse_oracle_text(
+            MINSLAVER_TOOLKIT_ORACLE,
+            "Mindslaver Toolkit",
+            &[],
+            &["Artifact".to_string()],
+            &[],
+        );
+        let modal = parsed
+            .abilities
+            .iter()
+            .find_map(|ability| ability.modal.as_ref())
+            .expect("the {X}, {T} ability is modal");
+        assert_eq!(modal.min_choices, 0, "\"choose any number\" allows none");
+        assert_eq!(modal.max_choices, 3, "all three printed modes");
+        assert_eq!(modal.mode_count, 3);
+    }
+
+    const RANKLE_AND_TORBRAN_ORACLE: &str = "Flying, first strike, haste\n\
+Whenever Rankle and Torbran deals combat damage to a player or battle, choose any number —\n\
+• Each player creates a Treasure token.\n\
+• Each player sacrifices a creature of their choice.\n\
+• If a source would deal damage to a player or battle this turn, it deals that much damage plus 2 instead.";
+
+    /// CR 700.2: the triggered modal header "choose any number" allows no
+    /// modes; the ruling on the printed card says "You may choose none of the
+    /// modes, some of them, or all of them."
+    #[test]
+    fn rankle_and_torbran_header_allows_zero_modes() {
+        let parsed = parse_oracle_text(
+            RANKLE_AND_TORBRAN_ORACLE,
+            "Rankle and Torbran",
+            &[],
+            &["Creature".to_string()],
+            &["Faerie".to_string(), "Dwarf".to_string()],
+        );
+        let modal = parsed
+            .triggers
+            .iter()
+            .find_map(|trigger| trigger.execute.as_deref().and_then(|e| e.modal.as_ref()))
+            .expect("the combat-damage trigger is modal");
+        assert_eq!(modal.min_choices, 0, "\"choose any number\" allows none");
+        assert_eq!(modal.max_choices, 3);
+        assert_eq!(modal.mode_count, 3);
+    }
+
+    // NOTE: "Rankle, Master of Pranks" — distinct from the Pranksters card.
+    const RANKLE_MASTER_OF_PRANKS_ORACLE: &str = "Flying, haste\n\
+Whenever Rankle deals combat damage to a player, choose any number —\n\
+• Each player discards a card.\n\
+• Each player loses 1 life and draws a card.\n\
+• Each player sacrifices a creature of their choice.";
+
+    /// CR 700.2: Rankle, Master of Pranks prints the same bare "choose any
+    /// number" header on a triggered ability; zero modes is a legal selection.
+    #[test]
+    fn rankle_master_of_pranks_header_allows_zero_modes() {
+        let parsed = parse_oracle_text(
+            RANKLE_MASTER_OF_PRANKS_ORACLE,
+            "Rankle, Master of Pranks",
+            &[],
+            &["Creature".to_string()],
+            &["Faerie".to_string(), "Rogue".to_string()],
+        );
+        let modal = parsed
+            .triggers
+            .iter()
+            .find_map(|trigger| trigger.execute.as_deref().and_then(|e| e.modal.as_ref()))
+            .expect("the combat-damage trigger is modal");
+        assert_eq!(modal.min_choices, 0, "\"choose any number\" allows none");
+        assert_eq!(modal.max_choices, 3);
+        assert_eq!(modal.mode_count, 3);
     }
 
     #[test]

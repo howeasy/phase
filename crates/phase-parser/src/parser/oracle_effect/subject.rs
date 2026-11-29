@@ -3667,6 +3667,41 @@ fn parse_subject_application_for(
                 player_anaphor: None,
             });
         }
+        // CR 108.3 + CR 115.1: "target player other than this artifact's
+        // owner" scopes the announced player target by the *owner* of a
+        // referenced object. `TargetFilter` has no player-scoped counterpart
+        // to `FilterProp::Another` (an object-only exclusion), so this shape
+        // cannot be expressed. Fail closed rather than reporting a bare
+        // player target as fully supported (Crown of Doom). The
+        // "other than its controller" shape (Lucy MacLean, Positively Armed)
+        // ends in a controller reference and does not match here; its
+        // controller exclusion is threadable through the player filter.
+        if super::target_filter_can_target_player(&filter) {
+            let rest_lower = rest.to_lowercase();
+            // `value((), …)` discards the borrowed `take_until` text: the
+            // closure handed to `nom_on_lower` must not return a borrow of its
+            // `lower` argument (same idiom as the "the owner of " arm above).
+            // Only success and the remainder matter: the exclusion must be the
+            // whole tail, modulo punctuation.
+            let owner_exclusion = nom_on_lower(rest, &rest_lower, |input| {
+                value(
+                    (),
+                    preceded(
+                        (multispace0, tag::<_, _, OracleError<'_>>("other than ")),
+                        alt((
+                            terminated(take_until("'s owner"), tag("'s owner")),
+                            terminated(take_until("\u{2019}s owner"), tag("\u{2019}s owner")),
+                        )),
+                    ),
+                )
+                .parse(input)
+            });
+            if owner_exclusion
+                .is_some_and(|(_, after)| after.trim_matches(['.', ',', ' ']).is_empty())
+            {
+                return None;
+            }
+        }
         return subject_filter_application(filter, true);
     }
     if tag::<_, _, OracleError<'_>>("up to ")
@@ -13652,6 +13687,24 @@ mod tests {
         assert!(result.is_some());
         let app = result.unwrap();
         assert_eq!(app.multi_target, Some(MultiTargetSpec::unlimited(0)),);
+    }
+
+    /// CR 108.3 + CR 115.1: a player target scoped "other than <object>'s
+    /// owner" has no expressible filter (`FilterProp::Another` is object-only),
+    /// so the subject must fail closed (Crown of Doom) while the plain player
+    /// target keeps parsing.
+    #[test]
+    fn player_target_other_than_owner_is_refused() {
+        assert_eq!(
+            parse_subject_application(
+                "Target player other than this artifact's owner",
+                &mut ParseContext::default()
+            ),
+            None
+        );
+        let app = parse_subject_application("Target player", &mut ParseContext::default())
+            .expect("bare player target");
+        assert_eq!(app.affected, TargetFilter::Player);
     }
 
     #[test]

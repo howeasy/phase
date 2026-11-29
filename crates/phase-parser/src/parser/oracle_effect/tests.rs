@@ -48238,6 +48238,86 @@ fn that_player_gains_control_keeps_its_context_recipient() {
     }
 }
 
+/// CR 108.3 + CR 115.1: "target player other than this artifact's owner" scopes
+/// the player target by the owner of the source object. `TargetFilter` has no
+/// player-scoped counterpart to `FilterProp::Another`, so the subject must fail
+/// closed (an `unbound_subject` gap) instead of offering a bare player
+/// recipient — the Crown of Doom misparse.
+#[test]
+fn crown_of_doom_other_than_owner_is_an_honest_gap() {
+    const CROWN_OF_DOOM: &str = "Whenever a creature attacks you or a planeswalker you control, it gets +2/+0 until end of turn.\n{2}: Target player other than this artifact's owner gains control of it. Activate only during your turn.";
+    let parsed = parse_card(CROWN_OF_DOOM, "Crown of Doom", &[], &["Artifact"]);
+    let mut nodes = Vec::new();
+    collect_parsed_roots(&parsed, true, &mut nodes);
+    assert!(
+        nodes.iter().all(|def| !matches!(
+            &*def.effect,
+            Effect::GiveControl {
+                recipient: TargetFilter::Player,
+                ..
+            }
+        )),
+        "Crown of Doom must not offer a bare player recipient: {nodes:#?}"
+    );
+    let gaps = outer_gap_names(&parsed);
+    assert!(
+        gaps.iter()
+            .any(|name| name.as_str() == subject::UNBOUND_SUBJECT_GAP),
+        "the excluded player subject must lower to {}: {gaps:?}",
+        subject::UNBOUND_SUBJECT_GAP,
+    );
+}
+
+/// CONTROL for the Crown guard: Lucy MacLean, Positively Armed prints
+/// "target player other than its controller", a *controller* exclusion that
+/// ends in "its controller" rather than an owner reference. It must keep
+/// parsing, so the copy-token instruction is not replaced by a whole-clause
+/// gap.
+#[test]
+fn lucy_maclean_player_exclusion_still_parses() {
+    const LUCY: &str = "Golden Rule — Whenever a token enters, you may have target player other than its controller create a token that's a copy of it, then you draw a card if an opponent created a token this way. Do this only once each turn.";
+    let parsed = parse_card(LUCY, "Lucy MacLean, Positively Armed", &[], &["Creature"]);
+    let mut nodes = Vec::new();
+    collect_parsed_roots(&parsed, true, &mut nodes);
+    assert!(
+        nodes.iter().any(|def| matches!(
+            &*def.effect,
+            Effect::Token { .. } | Effect::CopyTokenOf { .. }
+        )),
+        "the copy-token instruction must survive: {nodes:#?}"
+    );
+    assert!(
+        outer_gap_names(&parsed)
+            .iter()
+            .all(|name| name.as_str() != subject::UNBOUND_SUBJECT_GAP),
+        "the controller exclusion must not hit the owner-exclusion guard"
+    );
+}
+
+/// CONTROL for the Crown guard: Donate's "target player" recipient is a plain
+/// player target and keeps the declared recipient shape (CR 115.1).
+#[test]
+fn donate_player_recipient_still_parses() {
+    const DONATE: &str = "Target player gains control of target permanent you control.";
+    let parsed = parse_card(DONATE, "Donate", &[], &["Sorcery"]);
+    let root = &parsed.abilities[0];
+    match &*root.effect {
+        Effect::GiveControl { target, recipient } => {
+            assert_eq!(
+                *recipient,
+                TargetFilter::Player,
+                "the printed player target"
+            );
+            assert_eq!(
+                *target,
+                TargetFilter::Typed(TypedFilter::permanent().controller(ControllerRef::You)),
+                "the printed object target"
+            );
+        }
+        other => panic!("expected GiveControl, got {other:?}"),
+    }
+}
+
 /// CR 115.1 + CR 608.2c + CR 608.2d, SYNTHETIC subjects (no printed card reaches the rewrite arm with
 /// a bare player population: Khârn the Betrayer and Vislor Turlough take the chosen-recipient chain
 /// first, so the arm itself is exercised directly). The arm binds the recipient by the typed
