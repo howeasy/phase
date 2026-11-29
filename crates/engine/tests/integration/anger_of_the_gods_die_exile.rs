@@ -446,6 +446,28 @@ fn settle_stack(runner: &mut GameRunner) -> Vec<GameEvent> {
     events
 }
 
+/// CR 614.9 + CR 615.1: drain priority while refusing any damage replacement-order prompt.
+/// A damage replacement with a single applicable shield (`Next(n)` redirects such as Nomads
+/// en-Kor's) applies automatically; a prompt here means the batch split the leg instead of
+/// settling it.
+fn drain_without_replacement_choice(runner: &mut GameRunner) -> Vec<GameEvent> {
+    let mut events = Vec::new();
+    for _ in 0..64 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ReplacementChoice { .. } => panic!(
+                "an automatic damage redirect must not ask a replacement order: {:?}",
+                runner.state().waiting_for
+            ),
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                events.extend(runner.act(GameAction::PassPriority).unwrap().events);
+            }
+            WaitingFor::Priority { .. } => return events,
+            other => panic!("unexpected prompt while draining: {other:?}"),
+        }
+    }
+    panic!("drain did not settle");
+}
+
 /// CR 606.4: −X removes the announced loyalty as a cost, before the damage.
 #[test]
 fn chandra_minus_x_pays_loyalty_and_exiles_only_the_damaged_walker() {
@@ -3625,12 +3647,26 @@ fn flame_rift_split_redirect_drains_on_the_each_player_loop() {
         2,
         "the two resolved Salves must compete: {candidates:?}"
     );
+    // CR 608.2h: both players' amounts were fixed when Flame Rift resolved. CR 120.4b +
+    // CR 120.4c: P1's whole leg finishes replacement before any of it is processed into
+    // its life loss, so only P0's settled leg has changed life at this prompt.
+    assert_eq!(runner.life(P0), 16);
+    assert_eq!(
+        runner.life(P1),
+        20,
+        "P1's leg must not lose life while the redirected split's order is pending"
+    );
 
     // (3) Either shield absorbs the redirected 2; the other keeps its full 3.
     let events = runner
         .act(GameAction::ChooseReplacement { index: 0 })
         .unwrap()
         .events;
+    assert_eq!(
+        runner.life(P1),
+        18,
+        "the answered split releases P1's remaining 2"
+    );
     assert_eq!(runner.state().objects[&b].damage_marked, 0);
     assert_eq!(prevented(&events, b), 2);
     // CR 615 + CR 611.2a: a creature-targeted "prevent the next N" is RECIPIENT-scoped, so each
@@ -4918,4 +4954,295 @@ fn war_doctor_second_redirect_hands_deferred_lifelink_to_new_split() {
     for torbran_first in [true, false] {
         war_doctor_second_redirect_hands_deferred_lifelink(torbran_first);
     }
+}
+
+/// CR 702.15b + CR 120.4c + CR 614.9 + CR 615.1: F5. A split portion can be redirected
+/// again automatically — Nomads en-Kor's `{0}` shield asks no order — so the newest
+/// portion is the event's last-dealt portion and must settle the source's one life-gain
+/// event. The survivor of the earlier divide must not gain beside it.
+///
+/// The War Doctor (three time counters, so its attack trigger deals 3) is equipped with
+/// Shadowspear (lifelink) and attacks. Its trigger targets P0's first Grizzly Bears. P0's
+/// Harm's Way names the Doctor and sends the next 2 of that damage to P1's Colossal
+/// Dreadmaw; P1's Harm's Way names the Doctor again and sends the next 2 of the Dreadmaw
+/// hit to Nomads en-Kor, whose resolved shield feeds its next 1 damage to P0's second
+/// Grizzly Bears. On the middle hit P1 orders P0's Torbran first, so the Dreadmaw hit grows
+/// to 4 and 2 of it follows P1's Harm's Way to Nomads, 1 of which follows Nomads' shield to
+/// the second Bears.
+///
+/// The Doctor deals 5 (first Bears 1, Dreadmaw 2, Nomads 1, second Bears 1) and P0 gains 5
+/// in ONE gain event. Ajani's Pridemate sees exactly one gain.
+#[test]
+fn nomads_en_kor_automatic_resplit_hands_deferred_lifelink() {
+    use engine::game::combat::AttackTarget;
+
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let doctor = scenario.add_real_card(P0, "The War Doctor", Zone::Battlefield, db);
+    scenario.with_counter(doctor, CounterType::Time, 3);
+    let shadowspear = scenario.add_real_card(P0, "Shadowspear", Zone::Battlefield, db);
+    let bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
+    let shield_bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
+    let nomads = scenario.add_real_card(P0, "Nomads en-Kor", Zone::Battlefield, db);
+    // Nomads en-Kor is 1/1; the counter keeps it on the battlefield so its marked damage is
+    // observable after the settle (CR 400.7 clears marked damage on a battlefield exit).
+    scenario.with_counter(nomads, CounterType::Plus1Plus1, 1);
+    // CR 119.9: one life-gain event is one "whenever you gain life" trigger.
+    let pridemate = scenario.add_real_card(P0, "Ajani's Pridemate", Zone::Battlefield, db);
+    // Torbran is P0's: it grows P0's red source's damage to P1's permanent.
+    let torbran = scenario.add_real_card(P0, "Torbran, Thane of Red Fell", Zone::Battlefield, db);
+    let harms_p0 = scenario.add_real_card(P0, "Harm's Way", Zone::Hand, db);
+    let dreadmaw = scenario.add_real_card(P1, "Colossal Dreadmaw", Zone::Battlefield, db);
+    let harms_p1 = scenario.add_real_card(P1, "Harm's Way", Zone::Hand, db);
+    let mut runner = scenario.build();
+    rehydrate_game_from_card_db(runner.state_mut(), db);
+
+    // Shadowspear's fixture order is index 0 = {1} hexproof/indestructible, index 1 = Equip {2}.
+    add_mana(&mut runner, &[ManaType::Colorless, ManaType::Colorless]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: shadowspear,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Shadowspear's Equip {2} begins");
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(doctor)],
+        })
+        .expect("The War Doctor is a legal equip target");
+    runner.advance_until_stack_empty();
+    assert!(
+        runner.state().objects[&doctor].has_keyword(&Keyword::Lifelink),
+        "Shadowspear grants The War Doctor lifelink"
+    );
+
+    // Nomads en-Kor's one activated ability is {0}: its shield sends the next 1 damage it
+    // would be dealt to the second Grizzly Bears.
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: nomads,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Nomads en-Kor's {0} ability begins");
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(shield_bears)],
+        })
+        .expect("the second Grizzly Bears is a legal redirect target");
+    runner.advance_until_stack_empty();
+
+    runner.advance_to_phase(Phase::BeginCombat);
+    runner
+        .declare_attackers(&[(doctor, AttackTarget::Player(P1))])
+        .unwrap();
+    choose_damage_trigger_target(&mut runner, doctor, bears);
+
+    // P0's Harm's Way names the Doctor and sends the next 2 to P1's Dreadmaw.
+    add_mana_for(&mut runner, P0, &[ManaType::White]);
+    let response = runner.cast(harms_p0).target_object(dreadmaw).resolve();
+    assert!(
+        matches!(
+            response.final_waiting_for(),
+            WaitingFor::DamageSourceChoice { player, options, .. }
+                if *player == P0 && options.contains(&doctor)
+        ),
+        "P0's Harm's Way must name The War Doctor, got {:?}",
+        response.final_waiting_for()
+    );
+    runner
+        .act(GameAction::ChooseDamageSource { source: doctor })
+        .unwrap();
+
+    // P1's Harm's Way names the Doctor again and sends the next 2 of the Dreadmaw hit to
+    // P0's Nomads en-Kor.
+    if matches!(runner.state().waiting_for, WaitingFor::Priority { player, .. } if player == P0) {
+        runner.act(GameAction::PassPriority).unwrap();
+    }
+    add_mana_for(&mut runner, P1, &[ManaType::White]);
+    let response = runner.cast(harms_p1).target_object(nomads).resolve();
+    assert!(
+        matches!(
+            response.final_waiting_for(),
+            WaitingFor::DamageSourceChoice { player, options, .. }
+                if *player == P1 && options.contains(&doctor)
+        ),
+        "P1's Harm's Way must name The War Doctor, got {:?}",
+        response.final_waiting_for()
+    );
+    runner
+        .act(GameAction::ChooseDamageSource { source: doctor })
+        .unwrap();
+
+    // CR 120.4b + CR 120.4c: the middle hit's own order (Torbran + P1's Harm's Way) is asked
+    // before the remainder is processed into its results.
+    let mut events = settle_stack(&mut runner);
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected the Dreadmaw hit's order prompt, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(
+        player, P1,
+        "the Dreadmaw's controller orders its replacements"
+    );
+    assert_eq!(
+        candidates.len(),
+        2,
+        "Torbran + P1's Harm's Way: {candidates:?}"
+    );
+    let torbran_index = candidates
+        .iter()
+        .position(|entry| entry.source_id == torbran)
+        .expect("Torbran is a candidate");
+    events.extend(
+        runner
+            .act(GameAction::ChooseReplacement {
+                index: torbran_index,
+            })
+            .unwrap()
+            .events,
+    );
+    // The Nomads en-Kor shield is a single automatic `Next(1)` redirect: it must settle the
+    // event's lifelink with no order prompt of its own.
+    events.extend(drain_without_replacement_choice(&mut runner));
+    rest(&runner);
+
+    // CR 702.15b + CR 120.4c: the source's one damage event causes one life gain of its
+    // total dealt.
+    let gains: Vec<i32> = events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::LifeChanged {
+                player_id, amount, ..
+            } if *player_id == P0 && *amount > 0 => Some(*amount),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        gains,
+        vec![5],
+        "one event, one gain of the event's total dealt"
+    );
+    assert_eq!(runner.life(P0), 25);
+    assert_eq!(runner.state().objects[&nomads].damage_marked, 1);
+    assert_eq!(runner.state().objects[&bears].damage_marked, 1);
+    assert_eq!(
+        runner.state().objects[&shield_bears].damage_marked,
+        1,
+        "Nomads' shield sends its next 1 here"
+    );
+    assert_eq!(runner.state().objects[&dreadmaw].damage_marked, 2);
+    // CR 119.9: that one gain event is one "whenever you gain life" trigger.
+    assert_eq!(
+        counters(&runner, pridemate, CounterType::Plus1Plus1),
+        1,
+        "Ajani's Pridemate must see exactly one life-gain event"
+    );
+}
+
+/// CR 702.15b + CR 120.4c + CR 614.9: F5's bonus-0 widening. A fight is one batch, so the
+/// lifelink source's damage is replaced inside Phase B: P1's Harm's Way splits 2 of the 3
+/// damage off to a second Hill Giant and 1 survives on the fighter. The surviving leg has
+/// no deferred bonus (`lifelink_bonus == 0`) yet must still hand its own share to the newer
+/// split, or the source's one damage event settles two life-gain events.
+///
+/// Vampire Nighthawk (printed lifelink and deathtouch) is equipped with Shadowspear, so it
+/// deals 3 and survives Hill Giant's 3. P0 casts Prey Upon; P1's Harm's Way names the
+/// Nighthawk and sends the next 2 to P1's second Hill Giant. P0 gains 3 in ONE gain event;
+/// Ajani's Pridemate sees exactly one gain.
+#[test]
+fn prey_upon_fight_hands_lifelink_to_an_automatic_resplit() {
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let nighthawk = scenario.add_real_card(P0, "Vampire Nighthawk", Zone::Battlefield, db);
+    let spear = scenario.add_real_card(P0, "Shadowspear", Zone::Battlefield, db);
+    let pridemate = scenario.add_real_card(P0, "Ajani's Pridemate", Zone::Battlefield, db);
+    let prey = scenario.add_real_card(P0, "Prey Upon", Zone::Hand, db);
+    let giant = scenario.add_real_card(P1, "Hill Giant", Zone::Battlefield, db);
+    let other_giant = scenario.add_real_card(P1, "Hill Giant", Zone::Battlefield, db);
+    let harms = scenario.add_real_card(P1, "Harm's Way", Zone::Hand, db);
+    let mut runner = scenario.build();
+    rehydrate_game_from_card_db(runner.state_mut(), db);
+
+    // Shadowspear's Equip {2} is the second activated ability.
+    add_mana(&mut runner, &[ManaType::Colorless, ManaType::Colorless]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: spear,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Shadowspear's Equip {2} begins");
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(nighthawk)],
+        })
+        .expect("Vampire Nighthawk is a legal equip target");
+    runner.advance_until_stack_empty();
+    assert!(
+        runner.state().objects[&nighthawk].has_keyword(&Keyword::Lifelink),
+        "Vampire Nighthawk has printed lifelink"
+    );
+
+    // P0 casts Prey Upon; P1 answers with Harm's Way naming the Nighthawk.
+    add_mana(&mut runner, &[ManaType::Green]);
+    let mut prey_cast = runner
+        .cast(prey)
+        .target_objects(&[nighthawk, giant])
+        .commit();
+    add_mana_to_state_for(prey_cast.state_mut(), P1, &[ManaType::White]);
+    prey_cast
+        .act(GameAction::PassPriority)
+        .expect("P0 passes to P1");
+    let response = prey_cast.cast(harms).target_object(other_giant).resolve();
+    assert!(
+        matches!(
+            response.final_waiting_for(),
+            WaitingFor::DamageSourceChoice { player, options, .. }
+                if *player == P1 && options.contains(&nighthawk)
+        ),
+        "P1's Harm's Way must name Vampire Nighthawk, got {:?}",
+        response.final_waiting_for()
+    );
+    prey_cast
+        .act(GameAction::ChooseDamageSource { source: nighthawk })
+        .unwrap();
+    let outcome = prey_cast.resolve();
+    let events = outcome.events().to_vec();
+    runner.advance_until_stack_empty();
+    rest(&runner);
+
+    // CR 702.15b + CR 120.4c: the source's one damage event causes one life gain of its
+    // total dealt (1 to the fighter plus 2 redirected).
+    let gains: Vec<i32> = events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::LifeChanged {
+                player_id, amount, ..
+            } if *player_id == P0 && *amount > 0 => Some(*amount),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        gains,
+        vec![3],
+        "one event, one gain of the event's total dealt"
+    );
+    assert_eq!(runner.life(P0), 23);
+    hit(&events, nighthawk, giant, 1);
+    hit(&events, nighthawk, other_giant, 2);
+    // CR 119.9: that one gain event is one "whenever you gain life" trigger.
+    assert_eq!(
+        counters(&runner, pridemate, CounterType::Plus1Plus1),
+        1,
+        "Ajani's Pridemate must see exactly one life-gain event"
+    );
 }

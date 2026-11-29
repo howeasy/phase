@@ -3096,23 +3096,22 @@ fn run_damage_batch_phases(
             return Ok(DamageTail::Caller);
         }
         // CR 702.15b + CR 120.4c: when a redirect split this portion again, the newer portion is
-        // the event's last-dealt portion and settles the event's one gain. A fully redirected
-        // portion dealt nothing, so all that moves is the share other legs deferred onto it;
-        // hand that to the new split instead of letting a zero-damage carrier gain beside it.
+        // the event's last-dealt portion and settles the event's one gain. Hand the leg's own
+        // dealt amount and any share other legs deferred onto it to that split and clear the
+        // leg, so neither a surviving remainder nor a zero-damage carrier gains beside it. An
+        // answered leg settles through `hand_leg_lifelink_to_answered_split` instead, and a
+        // non-damage `Execute` has no dealt amount to hand over, so neither parks anything here.
         let mut ctx = ctx;
-        if ctx.has_lifelink
-            && ctx.lifelink_bonus > 0
-            && matches!(&result, ReplacementResult::Prevented)
-            && split.len() > split_count_before
-        {
-            let (_, new_splits) = split.make_contiguous().split_at_mut(split_count_before);
-            if let Some(portion) = new_splits
-                .iter_mut()
-                .rev()
-                .find(|portion| portion.source == ctx.source_id)
-            {
-                portion.lifelink_bonus = portion.lifelink_bonus.saturating_add(ctx.lifelink_bonus);
-                ctx.lifelink_bonus = 0;
+        let next_dealt = match &result {
+            ReplacementResult::Execute(ProposedEvent::Damage { amount, .. }) => Some(*amount),
+            ReplacementResult::Execute(_) => None,
+            ReplacementResult::Prevented => Some(0),
+            ReplacementResult::NeedsChoice(_) => None,
+        };
+        if split.len() > split_count_before {
+            if let Some(dealt) = next_dealt {
+                let (_, new_splits) = split.make_contiguous().split_at_mut(split_count_before);
+                hand_leg_lifelink_to_split(new_splits, &mut ctx, dealt);
             }
         }
         match result {
@@ -6339,100 +6338,51 @@ fn resolve_each_player_portions(
         .map(|p| p.id)
         .collect();
 
+    // CR 608.2h: every player's amount is determined once, when this instruction is
+    // applied, before the first leg is dealt. The fixed amounts travel to a pause path as
+    // `remaining`, matching `DamageAll` (`resolve_all_portions`).
     let boundary = state.resolution_stack.capture_child_boundary();
     let dealing_from = damage_delivery_mark();
-    for (i, pid) in player_ids.iter().enumerate() {
-        // CR 120.3: Resolve quantity scoped to this player. Thread the ability's
-        // object targets so an `ObjectManaValue { scope: Target }` leaf (Lady
-        // Loki's "that nonland card's mana value" — the injected exile-until hit)
-        // resolves against the hit rather than to 0.
-        let dmg = crate::game::quantity::resolve_quantity_scoped_for_ability(
+    let recipient_amounts: Vec<(TargetRef, u32)> = player_ids
+        .iter()
+        .filter_map(|&pid| {
+            // CR 120.3: Resolve quantity scoped to this player. Thread the ability's
+            // object targets so an `ObjectManaValue { scope: Target }` leaf (Lady
+            // Loki's "that nonland card's mana value" — the injected exile-until hit)
+            // resolves against the hit rather than to 0.
+            let dmg = crate::game::quantity::resolve_quantity_scoped_for_ability(
+                state,
+                amount_expr,
+                ability,
+                pid,
+            )
+            .max(0) as u32;
+            (dmg > 0).then_some((TargetRef::Player(pid), dmg))
+        })
+        .collect();
+    for (i, (target, num_dmg)) in recipient_amounts.iter().enumerate() {
+        // CR 120.4b + CR 120.4c + CR 614.9: one player's damage can be split off by a
+        // capped redirect, and every part of the batch's event finishes replacement before
+        // any part is processed into results. The same two-phase handoff the single-target
+        // path uses holds the already-replaced leg (and this player's remainder) beside the
+        // split until the split's own replacement choices are answered, instead of delivering
+        // the remainder inline and losing life while a choice is pending.
+        if let Some(tail) = apply_damage_leg_with_split(
             state,
-            amount_expr,
             ability,
-            *pid,
-        )
-        .max(0) as u32;
-        if dmg > 0 {
-            let result =
-                apply_damage_to_target(state, &ctx, TargetRef::Player(*pid), dmg, false, events)?;
-            match result {
-                DamageResult::Applied(_) => {
-                    // Keep the remaining amounts lazy: only a paused rider or a split
-                    // needs them.
-                    if replacement::damage_batch_has_paused_rider(state)
-                        || replacement::damage_batch_has_split_portions(state)
-                    {
-                        // CR 120.3 + CR 616.1e: Remaining players must resume after the
-                        // replacement choice resolves. Pre-resolve per-player amounts now
-                        // so each continuation node carries a Fixed quantity.
-                        let remaining: Vec<(TargetRef, u32)> = player_ids[i + 1..]
-                            .iter()
-                            .filter_map(|&next_pid| {
-                                // Thread `ability.targets` here too — otherwise every
-                                // opponent AFTER the first (once a replacement pause
-                                // occurs) would pre-resolve an `ObjectManaValue
-                                // { scope: Target }` leaf to 0.
-                                let next_dmg =
-                                    crate::game::quantity::resolve_quantity_scoped_for_ability(
-                                        state,
-                                        amount_expr,
-                                        ability,
-                                        next_pid,
-                                    )
-                                    .max(0) as u32;
-                                (next_dmg > 0).then_some((TargetRef::Player(next_pid), next_dmg))
-                            })
-                            .collect();
-                        // CR 608.2c + CR 616.1: this player's rider left its prompt
-                        // standing; the remaining players wait behind it. With none left,
-                        // the chain already parks the spell's later instructions behind
-                        // the paused rider.
-                        if let Some(tail) = resolve_applied_damage_portion(
-                            state, ability, &ctx, remaining, boundary, events,
-                        )? {
-                            return Ok(tail);
-                        }
-                    }
-                }
-                DamageResult::NeedsChoice => {
-                    // CR 120.3 + CR 616.1e: Remaining players must resume after the
-                    // replacement choice resolves. Pre-resolve per-player amounts now
-                    // so each continuation node carries a Fixed quantity.
-                    let remaining: Vec<(TargetRef, u32)> = player_ids[i + 1..]
-                        .iter()
-                        .filter_map(|&next_pid| {
-                            let next_dmg =
-                                crate::game::quantity::resolve_quantity_scoped_for_ability(
-                                    state,
-                                    amount_expr,
-                                    ability,
-                                    next_pid,
-                                )
-                                .max(0) as u32;
-                            (next_dmg > 0).then_some((TargetRef::Player(next_pid), next_dmg))
-                        })
-                        .collect();
-                    stash_remaining_damage_chain(
-                        state,
-                        ability,
-                        ctx.source_id,
-                        remaining,
-                        &damage_deliveries_since(dealing_from),
-                    );
-                    // Tag the stashed chain with the parent `EffectKind::DamageEachPlayer`
-                    // so the drain re-emits the parent event the non-pause tail fires.
-                    mark_pending_continuation_parent(state, EffectKind::DamageEachPlayer);
-                    // CR 614.9 + 614.5: a portion this delivery split off resumes after the
-                    // pending choice.
-                    if let Some(tail) =
-                        park_split_redirect_portions_after_continuation(state, ability, boundary)?
-                    {
-                        return Ok(tail);
-                    }
-                    return Ok(DamageTail::Stashed);
-                }
-            }
+            &ctx,
+            target.clone(),
+            *num_dmg,
+            &recipient_amounts[i + 1..],
+            None,
+            // Tag the stashed chain with the parent `EffectKind::DamageEachPlayer` so the
+            // drain re-emits the parent event the non-pause tail fires.
+            Some(EffectKind::DamageEachPlayer),
+            boundary,
+            dealing_from,
+            events,
+        )? {
+            return Ok(tail);
         }
     }
 
