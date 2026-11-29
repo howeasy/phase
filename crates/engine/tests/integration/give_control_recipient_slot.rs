@@ -934,6 +934,11 @@ fn stiltzkin_hands_to_the_declared_second_opponent() {
         .target_player(P2)
         .target_object(bears)
         .resolve();
+    // Printed: "If they do, you draw a card." The caster (P0) draws exactly one; the
+    // opponents draw nothing.
+    assert_eq!(outcome.hand_drawn(P0), 1, "Stiltzkin's caster draws one");
+    assert_eq!(outcome.hand_drawn(P1), 0, "P1 draws nothing");
+    assert_eq!(outcome.hand_drawn(P2), 0, "P2 draws nothing");
     assert_handed_to_second_opponent(&outcome, &mut runner, bears, "Stiltzkin, Moogle Merchant");
 }
 
