@@ -63,12 +63,15 @@ fn set_base_power_values(runner: &GameRunner, id: ObjectId) -> Vec<i32> {
     runner.state().objects[&id]
         .perpetual_mods
         .iter()
-        .filter_map(|modification| match modification {
-            PerpetualModification::SetBaseStats {
+        .filter_map(|modification| {
+            let PerpetualModification::SetBaseStats {
                 power: Some(QuantityExpr::Fixed { value }),
                 toughness: None,
-            } => Some(*value),
-            _ => None,
+            } = modification
+            else {
+                return None;
+            };
+            Some(*value)
         })
         .collect()
 }

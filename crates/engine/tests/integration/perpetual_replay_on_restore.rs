@@ -471,12 +471,15 @@ fn recorded_set_base_power(state: &GameState, id: ObjectId) -> Option<i32> {
         .perpetual_mods
         .iter()
         .rev()
-        .find_map(|modification| match modification {
-            PerpetualModification::SetBaseStats {
+        .find_map(|modification| {
+            let PerpetualModification::SetBaseStats {
                 power: Some(QuantityExpr::Fixed { value }),
                 toughness: None,
-            } => Some(*value),
-            _ => None,
+            } = modification
+            else {
+                return None;
+            };
+            Some(*value)
         })
 }
 
