@@ -2965,7 +2965,8 @@ fn evaluate_condition_inner(
         //
         // CR 113.1b + CR 109.5: when the ability belongs to a PLAYER (a
         // resolution-granted permission), "your turn" is that holder's turn.
-        // Preserve the individual-seat identity check; it is not team-aware.
+        // Individual-seat identity check (not team-aware under shared team turns);
+        // see `StaticCondition::PhaseOnActiveTurn` for the team-aware main-phase form.
         StaticCondition::DuringYourTurn => {
             let source_controller = context.ability_holder.unwrap_or_else(|| {
                 state

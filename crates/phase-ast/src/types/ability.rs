@@ -18669,8 +18669,9 @@ pub enum StaticCondition {
     Unrecognized {
         text: String,
     },
-    /// CR 102.1: Pre-existing individual-seat identity check: the active
-    /// player is the ability's holder. This check is not team-aware.
+    /// CR 102.1: Compares `active_player` to the source controller (or bound
+    /// ability holder) by individual seat, even on shared team turns.
+    /// See [`Self::PhaseOnActiveTurn`] for the team-aware main-phase form.
     DuringYourTurn,
     /// CR 500.8 + CR 506.1 + CR 608.2c: this is the first combat phase of the
     /// turn — the per-turn phase-occurrence gate ("it's the first combat phase

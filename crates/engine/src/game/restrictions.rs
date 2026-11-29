@@ -133,7 +133,8 @@ pub fn check_spell_timing(
         // active team under shared team turns may cast at sorcery speed.
         if !acts_on_active_turn(state, player) {
             return Err(EngineError::ActionNotAllowed(
-                "Sorcery-speed spells can only be cast by the active player".to_string(),
+                "Sorcery-speed spells can only be cast by the active player or a teammate on a shared team turn"
+                    .to_string(),
             ));
         }
     }
@@ -5571,11 +5572,12 @@ mod tests {
         state.active_player = PlayerId(0);
         state.phase = Phase::PreCombatMain;
         let teammate = PlayerId(1);
+        // Only Divination's card type matters for this timing check.
         let mut sorcery = GameObject::new(
             ObjectId(10),
             CardId(10),
             teammate,
-            "Sorcery".to_string(),
+            "Divination".to_string(),
             Zone::Hand,
         );
         sorcery.card_types.core_types.push(CoreType::Sorcery);
