@@ -540,7 +540,7 @@ select.select-dark option {
   [data-corner-column] {
     --corner-column-width: 300px;
     --corner-hand-reserve: calc(var(--corner-column-width) + 1rem);
-    --hand-fan-width-budget: calc(100vw - var(--corner-hand-reserve) - 1rem);
+    --hand-fan-width-budget: calc(100vw - var(--game-log-width, 0px) - var(--corner-hand-reserve) - 1rem);
   }
 }
 

@@ -172,6 +172,22 @@ describe("GamePage corner column", () => {
     const body = rule?.[1] ?? "";
     expect(body).toContain("--corner-column-width: 300px");
     expect(body).toContain("--corner-hand-reserve: calc(var(--corner-column-width) + 1rem)");
-    expect(body).toContain("--hand-fan-width-budget: calc(100vw - var(--corner-hand-reserve) - 1rem)");
+    expect(body).toContain(
+      "--hand-fan-width-budget: calc(100vw - var(--game-log-width, 0px) - var(--corner-hand-reserve) - 1rem)",
+    );
+  });
+
+  it("takes the docked game log's width out of the fan budget while it is open", () => {
+    renderGamePage();
+    // The page restores the saved panel choice on mount, so close it after.
+    act(() => useUiStore.setState({ logPanelOpen: false }));
+
+    const container = document.querySelector<HTMLElement>("[data-corner-column]");
+    expect(container?.style.getPropertyValue("--game-log-width")).toBe("0px");
+
+    act(() => useUiStore.getState().toggleLogPanel());
+    expect(container?.style.getPropertyValue("--game-log-width")).toBe("20rem");
+
+    act(() => useUiStore.setState({ logPanelOpen: false }));
   });
 });

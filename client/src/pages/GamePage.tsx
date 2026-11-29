@@ -1533,7 +1533,12 @@ function GamePageContent({
         }
       : isMobile
         ? {}
-        : { "--corner-column-width": `calc(300px * ${actionRailScale})` }),
+        : {
+            "--corner-column-width": `calc(300px * ${actionRailScale})`,
+            // The desktop game log docks beside the board (`lg:w-80`), so the
+            // fan's budget gives up its width too.
+            "--game-log-width": logPanelOpen ? "20rem" : "0px",
+          }),
   } as CSSProperties & Record<`--${string}`, string>;
   const playerZoneRailStyle: ZoneRailStyle = isMobile
     ? { "--card-w": "28px", "--card-h": "39px" }
