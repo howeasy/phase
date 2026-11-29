@@ -113,7 +113,132 @@ function makeSolRing(overrides: Partial<GameObject> = {}): GameObject {
   });
 }
 
-function makeState(object: GameObject) {
+/**
+ * Fblthp, Lost on the Range printed statics (jsonl): look at the top card, the
+ * top card has plot (cost = its mana cost), and nonland cards may be plotted
+ * from the top of the library (CR 702.170f).
+ */
+const FBLTHP_LOTR_STATICS: GameObject["static_definitions"] = [
+  {
+    mode: "MayLookAtTopOfLibrary",
+    affected: {
+      type: "Typed",
+      type_filters: [],
+      controller: "You",
+      properties: []
+    },
+    modifications: [],
+    condition: null,
+    affected_zone: null,
+    effect_zone: null,
+    active_zones: [],
+    characteristic_defining: false,
+    description: "You may look at the top card of your library any time."
+  },
+  {
+    mode: "TopOfLibraryHasPlot",
+    affected: {
+      type: "Any"
+    },
+    modifications: [],
+    condition: null,
+    affected_zone: null,
+    effect_zone: null,
+    active_zones: [],
+    characteristic_defining: false,
+    description: "The top card of your library has plot. The plot cost is equal to its mana cost."
+  },
+  {
+    mode: "TopOfLibraryPlotPermission",
+    affected: {
+      type: "Typed",
+      type_filters: [
+        {
+          Non: "Land"
+        }
+      ],
+      controller: null,
+      properties: []
+    },
+    modifications: [],
+    condition: null,
+    affected_zone: null,
+    effect_zone: null,
+    active_zones: [],
+    characteristic_defining: false,
+    description: "You may plot nonland cards from the top of your library."
+  }
+];
+
+/** Plains printed mana ability (jsonl). */
+const PLAINS_ABILITIES: GameObject["abilities"] = [
+  {
+    kind: "Activated",
+    effect: {
+      type: "Mana",
+      produced: {
+        type: "Fixed",
+        colors: [
+          "White"
+        ]
+      }
+    },
+    cost: {
+      type: "Tap"
+    },
+    sub_ability: null,
+    duration: null,
+    target_prompt: null,
+    condition: null,
+    optional_targeting: false,
+    optional: false,
+    forward_result: false,
+    is_mana_ability: true
+  }
+];
+
+/** The local player's Fblthp, Lost on the Range with its printed type, cost, Ward and statics. */
+function makeFblthpLotr(id: number): GameObject {
+  return buildGameObjectWithCoreTypes(["Creature"], {
+    id,
+    card_id: id,
+    zone: "Battlefield",
+    name: "Fblthp, Lost on the Range",
+    mana_cost: { type: "Cost", shards: ["Blue", "Blue"], generic: 1 },
+    card_types: { supertypes: ["Legendary"], core_types: ["Creature"], subtypes: ["Homunculus"] },
+    power: 1,
+    toughness: 1,
+    base_power: 1,
+    base_toughness: 1,
+    color: ["Blue"],
+    base_color: ["Blue"],
+    keywords: [{ Ward: { type: "Mana", data: { type: "Cost", shards: [], generic: 2 } } }],
+    base_keywords: [{ Ward: { type: "Mana", data: { type: "Cost", shards: [], generic: 2 } } }],
+    static_definitions: FBLTHP_LOTR_STATICS,
+    entered_battlefield_turn: 0,
+  });
+}
+
+/** An untapped Plains with its printed mana ability: pays the {1} plot cost. */
+function makePlains(id: number): GameObject {
+  return buildGameObjectWithCoreTypes(["Land"], {
+    id,
+    card_id: id,
+    zone: "Battlefield",
+    name: "Plains",
+    mana_cost: { type: "NoCost" },
+    card_types: { supertypes: ["Basic"], core_types: ["Land"], subtypes: ["Plains"] },
+    color: [],
+    base_color: [],
+    abilities: PLAINS_ABILITIES,
+    entered_battlefield_turn: 0,
+  });
+}
+
+/** Legal CR 702.170f plot scene for Sol Ring: Fblthp, Lost on the Range plus an untapped Plains for {1}. */
+const plotEnablers = () => [makeFblthpLotr(80), makePlains(81)];
+
+function makeState(object: GameObject, battlefieldObjects: GameObject[] = []) {
   return buildGameState({
     active_player: 0,
     priority_player: 0,
@@ -121,8 +246,8 @@ function makeState(object: GameObject) {
       { id: 0, graveyard: [object.id] },
       { id: 1 },
     ]),
-    objects: buildObjectMap(object),
-    battlefield: [],
+    objects: buildObjectMap(object, ...battlefieldObjects),
+    battlefield: battlefieldObjects.map((o) => o.id),
     exile: [],
     stack: [],
     waiting_for: buildPriorityWaitingFor(),
@@ -426,7 +551,7 @@ describe("ZoneViewer", () => {
     );
   });
 
-  it("dispatches the engine-surfaced plot activation for a revealed library top (Fblthp)", () => {
+  it("dispatches the engine-surfaced plot activation for a revealed library top (Fblthp, Lost on the Range)", () => {
     // CR 702.170f: Fblthp, Lost on the Range lets its controller plot the top
     // card. The engine surfaces it as an ActivateAbility appended after the
     // card's printed abilities — Sol Ring keeps "{T}: Add {C}{C}" at index 0, so
@@ -436,7 +561,7 @@ describe("ZoneViewer", () => {
       type: "ActivateAbility",
       data: { source_id: top.id, ability_index: 1 },
     };
-    const base = makeState(top);
+    const base = makeState(top, plotEnablers());
     const gameState = {
       ...base,
       players: [{ ...base.players[0], graveyard: [], library: [top.id] }, base.players[1]],
@@ -481,7 +606,7 @@ describe("ZoneViewer", () => {
         type: "ActivateAbility",
         data: { source_id: top.id, ability_index: abilityIndex },
       };
-      const base = makeState(top);
+      const base = makeState(top, plotEnablers());
       const gameState = {
         ...base,
         players: [{ ...base.players[0], graveyard: [], library: [top.id] }, base.players[1]],

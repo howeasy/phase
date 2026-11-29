@@ -22,7 +22,7 @@ const BACKGROUND_LABEL = "Pass Priority";
 const OPTION_ONE = "Activate Test Focus Row One";
 const OPTION_TWO = "Activate Test Focus Row Two";
 
-function chooser(onClose: () => void = vi.fn()) {
+function chooser(onClose: () => void = vi.fn(), onChoose: (id: string) => void = vi.fn()) {
   return (
     <ChoiceModal
       title="Test Focus Chooser"
@@ -30,7 +30,7 @@ function chooser(onClose: () => void = vi.fn()) {
         { id: "one", label: OPTION_ONE },
         { id: "two", label: OPTION_TWO },
       ]}
-      onChoose={vi.fn()}
+      onChoose={onChoose}
       onClose={onClose}
       autoFocusFirstOption
       trapFocus
@@ -134,11 +134,11 @@ describe("ChoiceModal focus trap", () => {
     const restore = screen.getByRole("button", { name: "Restore dialog" });
     expect(restore).toBeInTheDocument();
 
-    // The chooser is slid off-screen with pointer events off. Tab must no
-    // longer be intercepted inside it (an active trap would prevent the
-    // default), so focus is not cycled over hidden rows.
+    // The chooser is slid off-screen: its card is inert, so its controls are
+    // out of the tab order and cannot be activated; Tab is no longer trapped.
     const hiddenRow = screen.getByRole("button", { name: OPTION_ONE });
-    hiddenRow.focus();
+    expect(hiddenRow.closest("[inert]")).not.toBeNull();
+    expect(restore.closest("[inert]")).toBeNull();
     expect(fireEvent.keyDown(hiddenRow, { key: "Tab" })).toBe(true);
 
     // The restore control remains usable and brings the chooser back, whose
@@ -150,5 +150,41 @@ describe("ChoiceModal focus trap", () => {
       screen.queryByRole("button", { name: "Restore dialog" }),
     ).not.toBeInTheDocument();
     await waitFor(() => expect(hiddenRow).toHaveFocus());
+  });
+
+  it("cannot commit a hidden row by keyboard while peeked, and can after Restore", async () => {
+    const onChoose = vi.fn();
+    useGameStore.setState({
+      waitingFor: { type: "ModeChoice", data: { player: 0 } } as never,
+    });
+    render(<DialogHost>{chooser(vi.fn(), onChoose)}</DialogHost>);
+    await waitFor(() => expect(screen.getByRole("button", { name: OPTION_ONE })).toHaveFocus());
+
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Move dialog out of the way" }),
+    );
+    const restore = screen.getByRole("button", { name: "Restore dialog" });
+
+    const hiddenRow = screen.getByRole("button", { name: OPTION_ONE });
+    expect(hiddenRow.closest("[inert]")).not.toBeNull();
+    hiddenRow.focus();
+    fireEvent.keyDown(hiddenRow, { key: "Enter" });
+    fireEvent.keyUp(hiddenRow, { key: "Enter" });
+    // A keyboard click (detail 0) is what Enter on a focused button produces.
+    fireEvent.click(hiddenRow, { detail: 0 });
+    expect(onChoose).not.toHaveBeenCalled();
+
+    // The restore control stays reachable and works.
+    expect(restore.closest("[inert]")).toBeNull();
+    restore.focus();
+    expect(restore).toHaveFocus();
+    fireEvent.click(restore);
+
+    await waitFor(() => expect(hiddenRow).toHaveFocus());
+    expect(hiddenRow.closest("[inert]")).toBeNull();
+    fireEvent.click(hiddenRow, { detail: 0 });
+    expect(onChoose).toHaveBeenCalledTimes(1);
+    expect(onChoose).toHaveBeenCalledWith("one");
   });
 });

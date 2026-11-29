@@ -256,157 +256,60 @@ const DUST_ANIMUS_REPLACEMENTS: GameObject["replacement_definitions"] = [
   }
 ];
 
-/** Fblthp, the Lost printed triggers (jsonl). */
-const FBLTHP_TRIGGERS: GameObject["trigger_definitions"] = [
+/**
+ * Fblthp, Lost on the Range printed statics (jsonl): look at the top card, the
+ * top card has plot (cost = its mana cost), and nonland cards may be plotted
+ * from the top of the library (CR 702.170f).
+ */
+const FBLTHP_LOTR_STATICS: GameObject["static_definitions"] = [
   {
-    mode: "ChangesZone",
-    execute: {
-      kind: "Spell",
-      effect: {
-        type: "Draw",
-        count: {
-          type: "Fixed",
-          value: 1
-        },
-        target: {
-          type: "Controller"
-        }
-      },
-      cost: null,
-      sub_ability: {
-        kind: "Spell",
-        effect: {
-          type: "Draw",
-          count: {
-            type: "Fixed",
-            value: 2
-          },
-          target: {
-            type: "Controller"
-          }
-        },
-        cost: null,
-        sub_ability: null,
-        duration: null,
-        description: null,
-        target_prompt: null,
-        condition: {
-          type: "ConditionInstead",
-          inner: {
-            type: "Or",
-            conditions: [
-              {
-                type: "ZoneChangeObjectMatchesFilter",
-                origin: "Library",
-                destination: "Battlefield",
-                filter: {
-                  type: "Any"
-                }
-              },
-              {
-                type: "WasCast",
-                zone: "Library"
-              }
-            ]
-          }
-        },
-        optional_targeting: false,
-        optional: false,
-        forward_result: false
-      },
-      duration: null,
-      description: null,
-      target_prompt: null,
-      condition: null,
-      optional_targeting: false,
-      optional: false,
-      forward_result: false
+    mode: "MayLookAtTopOfLibrary",
+    affected: {
+      type: "Typed",
+      type_filters: [],
+      controller: "You",
+      properties: []
     },
-    valid_card: {
-      type: "SelfRef"
-    },
-    origin: null,
-    destination: "Battlefield",
-    trigger_zones: [
-      "Battlefield"
-    ],
-    phase: null,
-    optional: false,
-    damage_kind: "Any",
-    secondary: false,
-    valid_target: null,
-    valid_source: null,
-    description: "When ~ enters, draw a card. If it entered from your library or was cast from your library, draw two cards instead.",
-    constraint: null,
+    modifications: [],
     condition: null,
-    batched: false
+    affected_zone: null,
+    effect_zone: null,
+    active_zones: [],
+    characteristic_defining: false,
+    description: "You may look at the top card of your library any time."
   },
   {
-    mode: "BecomesTarget",
-    execute: {
-      kind: "Spell",
-      effect: {
-        type: "ChangeZone",
-        origin: null,
-        destination: "Library",
-        target: {
-          type: "SelfRef"
-        },
-        owner_library: true,
-        library_shuffle: {
-          type: "TerminalShuffle"
-        },
-        enter_transformed: false,
-        enter_tapped: false,
-        enters_attacking: false
-      },
-      cost: null,
-      sub_ability: {
-        kind: "Spell",
-        effect: {
-          type: "Shuffle",
-          target: {
-            type: "Owner"
-          }
-        },
-        cost: null,
-        sub_ability: null,
-        duration: null,
-        description: null,
-        target_prompt: null,
-        condition: null,
-        optional_targeting: false,
-        optional: false,
-        forward_result: false
-      },
-      duration: null,
-      description: null,
-      target_prompt: null,
-      condition: null,
-      optional_targeting: false,
-      optional: false,
-      forward_result: false
+    mode: "TopOfLibraryHasPlot",
+    affected: {
+      type: "Any"
     },
-    valid_card: {
-      type: "SelfRef"
-    },
-    origin: null,
-    destination: null,
-    trigger_zones: [
-      "Battlefield"
-    ],
-    phase: null,
-    optional: false,
-    damage_kind: "Any",
-    secondary: false,
-    valid_target: null,
-    valid_source: {
-      type: "StackSpell"
-    },
-    description: "When ~ becomes the target of a spell, shuffle ~ into its owner's library.",
-    constraint: null,
+    modifications: [],
     condition: null,
-    batched: false
+    affected_zone: null,
+    effect_zone: null,
+    active_zones: [],
+    characteristic_defining: false,
+    description: "The top card of your library has plot. The plot cost is equal to its mana cost."
+  },
+  {
+    mode: "TopOfLibraryPlotPermission",
+    affected: {
+      type: "Typed",
+      type_filters: [
+        {
+          Non: "Land"
+        }
+      ],
+      controller: null,
+      properties: []
+    },
+    modifications: [],
+    condition: null,
+    affected_zone: null,
+    effect_zone: null,
+    active_zones: [],
+    characteristic_defining: false,
+    description: "You may plot nonland cards from the top of your library."
   }
 ];
 
@@ -476,6 +379,55 @@ const PLAINS_ABILITIES: GameObject["abilities"] = [
     is_mana_ability: true
   }
 ];
+
+/** The local player's Fblthp, Lost on the Range with its printed type, cost, Ward and statics. */
+function makeFblthpLotr(id: number): GameObject {
+  return makeObject(
+    id,
+    "Fblthp, Lost on the Range",
+    {
+      zone: "Battlefield",
+      mana_cost: { type: "Cost", shards: ["Blue", "Blue"], generic: 1 },
+      card_types: { supertypes: ["Legendary"], core_types: ["Creature"], subtypes: ["Homunculus"] },
+      power: 1,
+      toughness: 1,
+      base_power: 1,
+      base_toughness: 1,
+      color: ["Blue"],
+      base_color: ["Blue"],
+      keywords: [{ Ward: { type: "Mana", data: { type: "Cost", shards: [], generic: 2 } } }],
+      base_keywords: [{ Ward: { type: "Mana", data: { type: "Cost", shards: [], generic: 2 } } }],
+      static_definitions: FBLTHP_LOTR_STATICS,
+    },
+    ["Creature"],
+  );
+}
+
+/** An untapped Plains with its printed mana ability. */
+function makePlains(id: number): GameObject {
+  return makeObject(
+    id,
+    "Plains",
+    {
+      zone: "Battlefield",
+      mana_cost: { type: "NoCost" },
+      card_types: { supertypes: ["Basic"], core_types: ["Land"], subtypes: ["Plains"] },
+      color: [],
+      base_color: [],
+      abilities: PLAINS_ABILITIES,
+    },
+    ["Land"],
+  );
+}
+
+/**
+ * Legal CR 702.170f plot scene for a {1} top card (Sol Ring): the local player
+ * controls Fblthp, Lost on the Range, and an untapped Plains pays the {1} plot
+ * cost (equal to the mana cost).
+ */
+function plotEnablers(): GameObject[] {
+  return [makeFblthpLotr(60), makePlains(62)];
+}
 
 // One activated ability on `objectId`. The CR 702.170f plot special action has
 // no entry in `abilities`, so plot fixtures append it past the printed list.
@@ -630,13 +582,14 @@ describe("LibraryPile play/cast surfacing (#297)", () => {
     );
   });
 
-  it("dispatches an engine-surfaced plot activation on the top card (Fblthp)", () => {
+  it("dispatches an engine-surfaced plot activation on the top card (Fblthp, Lost on the Range)", () => {
     // Sol Ring's printed ability keeps index 0; plot is appended at index 1.
     const action = activateAction(42, 1);
     setStore({
       canPeek: true,
       topOverrides: { abilities: SOL_RING_ABILITIES },
       actions: [action],
+      battlefieldObjects: plotEnablers(),
     });
     render(<LibraryPile playerId={0} />);
     const button = screen.getByRole("button", { name: /activate sol ring from top of library/i });
@@ -921,6 +874,7 @@ describe("LibraryPile activation confirm setting (441)", () => {
       canPeek: true,
       topOverrides: { abilities: SOL_RING_ABILITIES },
       actions: [action],
+      battlefieldObjects: plotEnablers(),
     });
 
     render(<LibraryPile playerId={0} />);
@@ -937,6 +891,7 @@ describe("LibraryPile activation confirm setting (441)", () => {
       canPeek: true,
       topOverrides: { abilities: SOL_RING_ABILITIES },
       actions: [action],
+      battlefieldObjects: plotEnablers(),
     });
 
     render(<LibraryPile playerId={0} />);
@@ -960,27 +915,11 @@ describe("LibraryPile activation confirm setting (441)", () => {
     const plot = activateAction(42, 1);
     const actions = [cast, plot];
     // The scene legally offers both rows: the local player controls Fblthp
-    // (plot the top card) and Future Sight (play lands and cast spells from the
+    // (Lost on the Range: plot the top card) and Future Sight (play lands and cast spells from the
     // top of the library), plus four untapped Plains, which pay the printed
     // {1}{W} for either the cast or the plot.
     const battlefieldObjects = [
-      makeObject(
-        60,
-        "Fblthp, the Lost",
-        {
-          zone: "Battlefield",
-          mana_cost: { type: "Cost", shards: ["Blue"], generic: 1 },
-          card_types: { supertypes: ["Legendary"], core_types: ["Creature"], subtypes: ["Homunculus"] },
-          power: 1,
-          toughness: 1,
-          base_power: 1,
-          base_toughness: 1,
-          color: ["Blue"],
-          base_color: ["Blue"],
-          trigger_definitions: FBLTHP_TRIGGERS,
-        },
-        ["Creature"],
-      ),
+      makeFblthpLotr(60),
       makeObject(
         61,
         "Future Sight",

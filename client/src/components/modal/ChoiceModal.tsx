@@ -5,6 +5,7 @@ import type { CardType, ObjectId } from "../../adapter/types.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { RichLabel } from "../mana/RichLabel.tsx";
 import { CardTextboxPreview } from "./CardTextboxPreview.tsx";
+import { useOptionalDialogPeek } from "./dialogPeekContext.ts";
 import { DialogShell } from "./DialogShell.tsx";
 
 export interface ChoiceOption {
@@ -166,6 +167,9 @@ export function ChoiceModal({
   // This is not the pointer guard window: that window comes only from
   // `pointerGuardMs`.
   const suppressHeldKeyRepeat = autoFocusFirstOption || pointerGuardMs > 0;
+  // A trapped chooser that is peeked away is hidden and inert; a stray
+  // activation (assistive tech, a host that ignores `inert`) must not commit.
+  const hiddenByPeek = useOptionalDialogPeek()?.peeked === true && trapFocus;
 
   useEffect(() => {
     if (!autoFocusFirstOption || autoFocused.current) return;
@@ -230,7 +234,7 @@ export function ChoiceModal({
         }
       }}
       onClick={(event) => {
-        if (opt.disabled) return;
+        if (opt.disabled || hiddenByPeek) return;
         // A keyboard click that still arrives while Enter/Space is held is the
         // repeat's activation; drop it. A pointer click (`detail > 0`) cannot
         // be that repeat, so it is judged only by the pointer guard window — a
