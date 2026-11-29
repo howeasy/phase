@@ -16,7 +16,7 @@ use crate::types::ability::{
 };
 use crate::types::card_type::CoreType;
 use crate::types::casting_costs::{CostReductionElection, CostReductionEntry, ReductionProvenance};
-use crate::types::events::{GameEvent, ManaTapState, StackResolutionOutcome};
+use crate::types::events::{GameEvent, ManaTapState};
 use crate::types::game_state::{
     ActivationResidual, ActivationTargetSelection, AssistState, CastOccurrence,
     CastOpponentChoicePurpose, CastPaymentMode, CastTimingRoute, CastingPermissionIndex,
@@ -23537,6 +23537,7 @@ mod tests {
     use super::*;
     use crate::game::scenario::P0;
     use crate::types::ability::ContinuousModification;
+    use crate::types::events::StackResolutionOutcome;
 
     fn payment_root(object_id: u64, held: &[u64]) -> PendingCast {
         let ability = ResolvedAbility::new(
