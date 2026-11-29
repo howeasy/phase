@@ -1498,10 +1498,7 @@ fn together_forever_merged_death(with_scarblades_malice: bool) {
         Some(watched),
         "the firing must see the watched departure"
     );
-    if matches!(
-        runner.state().waiting_for,
-        WaitingFor::OrderTriggers { .. }
-    ) {
+    if matches!(runner.state().waiting_for, WaitingFor::OrderTriggers { .. }) {
         drain_order_triggers_with_identity(runner.state_mut());
     }
     if let Some(spell) = scarblades_malice {

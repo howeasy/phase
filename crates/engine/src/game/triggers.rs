@@ -7227,7 +7227,7 @@ pub(crate) fn restamp_collected_occurrence_copies(state: &mut GameState, events:
         if let Some(stamped) = departures
             .iter()
             .copied()
-            .find(|stamped| same_zone_change_occurrence(*stamped, &claim.event))
+            .find(|stamped| same_zone_change_occurrence(stamped, &claim.event))
         {
             claim.event = stamped.clone();
         }
@@ -7289,7 +7289,7 @@ fn restamp_occurrence_copy(event: &mut GameEvent, departures: &[&GameEvent]) {
     let restamped = departures
         .iter()
         .copied()
-        .find(|stamped| same_zone_change_occurrence(*stamped, &*event))
+        .find(|stamped| same_zone_change_occurrence(stamped, &*event))
         .cloned();
     if let Some(restamped) = restamped {
         *event = restamped;

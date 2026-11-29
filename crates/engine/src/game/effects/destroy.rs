@@ -335,10 +335,7 @@ pub fn resolve(
     // slot of a list restamps the whole list, so every slot's departure is in
     // one group.
     crate::game::zones::stamp_simultaneous_from_slice(state, &mut events[instruction_start..]);
-    crate::game::triggers::restamp_collected_occurrence_copies(
-        state,
-        &events[instruction_start..],
-    );
+    crate::game::triggers::restamp_collected_occurrence_copies(state, &events[instruction_start..]);
 
     events.push(GameEvent::EffectResolved {
         kind: EffectKind::from(&ability.effect),
@@ -575,10 +572,7 @@ pub fn resolve_all(
     // other Prevented destruction) stays on the battlefield and emits no
     // departure, so it is in no survivor's co-departed group.
     crate::game::zones::stamp_simultaneous_from_slice(state, &mut events[instruction_start..]);
-    crate::game::triggers::restamp_collected_occurrence_copies(
-        state,
-        &events[instruction_start..],
-    );
+    crate::game::triggers::restamp_collected_occurrence_copies(state, &events[instruction_start..]);
 
     events.push(GameEvent::EffectResolved {
         kind: EffectKind::from(&ability.effect),

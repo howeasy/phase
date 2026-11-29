@@ -1598,7 +1598,11 @@ fn decimate_synchronous_slot_restamp_does_not_double_soulherder() {
     let mut runner = scenario.build();
     add_mana(&mut runner, P0, &[ManaType::Red, ManaType::Green], 2);
 
-    let counters = cast_and_settle(&mut runner, decimate, &[ornithopter, bears, propaganda, forest]);
+    let counters = cast_and_settle(
+        &mut runner,
+        decimate,
+        &[ornithopter, bears, propaganda, forest],
+    );
 
     assert_eq!(
         runner.state().objects[&ornithopter].zone,
