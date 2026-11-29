@@ -14,11 +14,12 @@ use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::parser::oracle::parse_oracle_text;
 use engine::types::ability::{
-    AbilityKind, ControllerRef, DamageRedirectTarget, Effect, QuantityExpr, ResolvedAbility,
-    TargetFilter, TargetRef,
+    AbilityKind, ControllerRef, DamageRedirectTarget, Effect, EffectKind, QuantityExpr,
+    ResolvedAbility, TargetFilter, TargetRef,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
+use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
 use engine::types::game_state::{CastPaymentMode, StackEntryKind, WaitingFor};
 use engine::types::identifiers::ObjectId;
@@ -215,10 +216,10 @@ fn any_target_slot(name: &str, text: &str) -> (Vec<TargetRef>, [ObjectId; 4]) {
 }
 
 /// T1b — CR 115.4 + CR 601.2c: the redirect recipient's legal targets are the
-/// "any target" domain — players, creatures and planeswalkers, never a land or a
-/// noncreature artifact. Lightning Strike is the sibling guard for the existing
-/// `DealDamage` domain. Reverting the role-aware predicate to `DealDamage`-only
-/// offers the land and artifact for Harm's Way.
+/// "any target" domain — players, creatures, planeswalkers, and battles, never a
+/// land or a noncreature artifact. Lightning Strike is the sibling guard for the
+/// existing `DealDamage` domain. Reverting the role-aware predicate to
+/// `DealDamage`-only offers the land and artifact for Harm's Way.
 #[test]
 fn harms_way_offers_only_the_any_target_domain() {
     for (name, text) in [
@@ -889,10 +890,24 @@ fn electrolyze_split_redirect_keeps_remaining_target_and_tail() {
             .expect("Torbran is a candidate");
         let harms_index = 1 - torbran_index;
 
+        // The draw is the spell's last instruction: nothing else changes P0's hand or library
+        // between this snapshot and the resolution's completion.
+        let p0_hand_before = runner
+            .state()
+            .players
+            .iter()
+            .find(|player| player.id == P0)
+            .expect("P0 exists")
+            .hand
+            .len();
+        let p0_library_before = runner.state().library_of(P0).len();
+
+        let events;
+
         if torbran_first {
             // A's 1 + 2 = 3, Harm's Way takes 2 to B, where the applied Torbran leaves only
             // Salve: silent prevention, no second prompt.
-            let events = runner
+            events = runner
                 .act(GameAction::ChooseReplacement {
                     index: torbran_index,
                 })
@@ -921,7 +936,7 @@ fn electrolyze_split_redirect_keeps_remaining_target_and_tail() {
                 .iter()
                 .position(|entry| entry.source_id == torbran)
                 .expect("Torbran is a candidate");
-            let events = runner
+            events = runner
                 .act(GameAction::ChooseReplacement {
                     index: torbran_index,
                 })
@@ -932,7 +947,7 @@ fn electrolyze_split_redirect_keeps_remaining_target_and_tail() {
             assert_eq!(prevented(&events, b), 3, "1 + Torbran's 2, all prevented");
         }
 
-        // The stashed P0 half and the draw followed the split.
+        // The stashed P0 half and the draw followed the split — exactly once each.
         assert_eq!(runner.life(P0), 19);
         let p0_hand: Vec<ObjectId> = runner
             .state()
@@ -944,12 +959,261 @@ fn electrolyze_split_redirect_keeps_remaining_target_and_tail() {
             .iter()
             .copied()
             .collect();
-        assert!(
-            p0_hand
-                .iter()
-                .any(|id| runner.state().objects[id].name == "P0 draw"),
-            "the drawn card must be in P0's hand: {p0_hand:?}"
+        assert_eq!(
+            p0_hand.len(),
+            p0_hand_before + 1,
+            "exactly one card drawn: {p0_hand:?}"
+        );
+        assert_eq!(
+            runner.state().library_of(P0).len(),
+            p0_library_before - 1,
+            "exactly one card left the library"
+        );
+        let drawn: Vec<ObjectId> = p0_hand
+            .iter()
+            .copied()
+            .filter(|id| runner.state().objects[id].name == "P0 draw")
+            .collect();
+        assert_eq!(
+            drawn.len(),
+            1,
+            "the drawn card is in hand exactly once: {p0_hand:?}"
+        );
+        let card_draws = events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    GameEvent::CardDrawn { player_id, object_id, .. }
+                        if *player_id == P0 && *object_id == drawn[0]
+                )
+            })
+            .count();
+        assert_eq!(card_draws, 1, "one CardDrawn event: {events:#?}");
+        let draw_completions = events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    GameEvent::EffectResolved {
+                        kind: EffectKind::Draw,
+                        source_id,
+                        ..
+                    } if *source_id == electrolyze
+                )
+            })
+            .count();
+        assert_eq!(draw_completions, 1, "one Draw completion: {events:#?}");
+        let damage_completions = events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    GameEvent::EffectResolved {
+                        kind: EffectKind::DealDamage,
+                        source_id,
+                        ..
+                    } if *source_id == electrolyze
+                )
+            })
+            .count();
+        assert_eq!(
+            damage_completions, 1,
+            "one DealDamage completion for Electrolyze: {events:#?}"
+        );
+        let stack_resolutions = events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    GameEvent::StackResolved { object_id } if *object_id == electrolyze
+                )
+            })
+            .count();
+        assert_eq!(
+            stack_resolutions, 1,
+            "one StackResolved for Electrolyze: {events:#?}"
         );
         rest(&runner);
     }
+}
+
+/// Attach an Equipment through the public announce / choose-target / payment
+/// pipeline and resolve the equip ability.
+fn equip(runner: &mut GameRunner, equipment: ObjectId, target: ObjectId) {
+    let action = GameAction::Equip {
+        equipment_id: equipment,
+        target_id: target,
+    };
+    runner.act(action.clone()).expect("announce equip");
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::EquipTarget { .. }),
+        "equip must ask for its target, got {:?}",
+        runner.state().waiting_for
+    );
+    runner.act(action).expect("choose equip target");
+    runner.pass_both_players();
+    assert!(
+        runner.state().objects[&target]
+            .attachments
+            .contains(&equipment),
+        "reach-guard: the equip ability attached the Equipment"
+    );
+}
+
+/// Reach-guard for the gate under test: the equipped source really does carry
+/// the granted lifelink the split rule reads.
+fn assert_lifelink_source(runner: &mut GameRunner, source: ObjectId) {
+    engine::game::layers::flush_layers(runner.state_mut());
+    assert!(
+        engine::game::keywords::object_has_effective_keyword_kind(
+            runner.state(),
+            source,
+            engine::types::keywords::KeywordKind::Lifelink,
+        ),
+        "reach-guard: the source has lifelink"
+    );
+}
+
+/// CR 608.2h + CR 702.15b: a live lifelink source's parked redirect portion is
+/// dropped, not carried as a split leg. Soul's Fire (printed: "Target creature
+/// you control deals damage equal to its power to any target.") has P0's
+/// Shadowspear-equipped Leyline Tyrant (printed 4/4 red Dragon; Shadowspear:
+/// "Equipped creature gets +1/+1 and has trample and lifelink.") deal 5 to P0.
+/// Harm's Way redirects 2 of that to P1's creature, where Torbran ("... it deals
+/// that much damage plus 2 instead.") and Twinflame Tyrant ("... it deals double
+/// that damage instead.") both apply, so the redirected portion parks a CR 616.1
+/// replacement order. That portion is dropped: the new recipient takes nothing
+/// and the source's only lifelink settlement is the remaining leg, so Ajani's
+/// Pridemate ("Whenever you gain life, put a +1/+1 counter on this creature.")
+/// receives exactly one counter.
+#[test]
+fn harms_way_drops_a_lifelink_sources_parked_redirect_portion() {
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let source = scenario.add_real_card(P0, "Leyline Tyrant", Zone::Battlefield, db);
+    let spear = scenario.add_real_card(P0, "Shadowspear", Zone::Battlefield, db);
+    let _torbran = scenario.add_real_card(P0, "Torbran, Thane of Red Fell", Zone::Battlefield, db);
+    let _twinflame = scenario.add_real_card(P0, "Twinflame Tyrant", Zone::Battlefield, db);
+    let pridemate = scenario.add_real_card(P0, "Ajani's Pridemate", Zone::Battlefield, db);
+    // Synthetic recipient: the test only needs a creature P1 controls.
+    let dummy = scenario.add_creature(P1, "Redirect Dummy", 0, 10).id();
+    let souls_fire = scenario.add_real_card(P0, "Soul's Fire", Zone::Hand, db);
+    let harms = scenario.add_real_card(P0, "Harm's Way", Zone::Hand, db);
+    // {W} Harm's Way + {2}{R} Soul's Fire + {2} Shadowspear's equip.
+    scenario.with_mana_pool(
+        P0,
+        pool(&[
+            ManaType::White,
+            ManaType::Red,
+            ManaType::Red,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ]),
+    );
+    let mut runner = scenario.build();
+
+    equip(&mut runner, spear, source);
+    assert_lifelink_source(&mut runner, source);
+    install_harms_way(&mut runner, harms, TargetRef::Object(dummy), source);
+
+    let cast = runner
+        .cast(souls_fire)
+        .target_object(source)
+        .target_player(P0)
+        .resolve();
+    assert!(
+        matches!(cast.final_waiting_for(), WaitingFor::Priority { .. }),
+        "a lifelink source's parked redirect must be dropped without a prompt, got {:?}",
+        cast.final_waiting_for()
+    );
+    assert_eq!(
+        damage_marked(&runner, dummy),
+        0,
+        "the redirected portion is not delivered to the new recipient"
+    );
+
+    runner.advance_until_stack_empty();
+    let counters = runner.state().objects[&pridemate]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    assert_eq!(
+        counters, 1,
+        "one lifelink settlement for the source's remaining leg means one Pridemate trigger"
+    );
+    assert_eq!(
+        runner.life(P0),
+        20,
+        "3 of the 5 damage stays on P0 and its lifelink gains 3 back"
+    );
+}
+
+/// CR 608.2h + CR 702.15b + CR 702.15c: a source that left the battlefield
+/// before its parked redirect portion would be delivered may not carry that
+/// portion as a split leg either. Fanatical Firebrand (printed: "Haste\n{T},
+/// Sacrifice this creature: It deals 1 damage to any target.") sacrifices itself
+/// to pay its own damage ability, so the live object at its id is already the
+/// graveyard incarnation when Harm's Way's redirect parks: the portion is
+/// dropped, the new recipient takes nothing, and the departing source's last
+/// known lifelink is never re-read from the card in the graveyard.
+#[test]
+fn harms_way_drops_a_departed_sources_parked_redirect_portion() {
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let source = scenario.add_real_card(P0, "Fanatical Firebrand", Zone::Battlefield, db);
+    let spear = scenario.add_real_card(P0, "Shadowspear", Zone::Battlefield, db);
+    let _torbran = scenario.add_real_card(P0, "Torbran, Thane of Red Fell", Zone::Battlefield, db);
+    let _twinflame = scenario.add_real_card(P0, "Twinflame Tyrant", Zone::Battlefield, db);
+    let pridemate = scenario.add_real_card(P0, "Ajani's Pridemate", Zone::Battlefield, db);
+    // Synthetic recipient: the test only needs a creature P1 controls.
+    let dummy = scenario.add_creature(P1, "Redirect Dummy", 0, 10).id();
+    let harms = scenario.add_real_card(P0, "Harm's Way", Zone::Hand, db);
+    // {W} Harm's Way + {2} Shadowspear's equip; the damage ability costs no mana.
+    scenario.with_mana_pool(
+        P0,
+        pool(&[ManaType::White, ManaType::Colorless, ManaType::Colorless]),
+    );
+    let mut runner = scenario.build();
+
+    equip(&mut runner, spear, source);
+    assert_lifelink_source(&mut runner, source);
+    install_harms_way(&mut runner, harms, TargetRef::Object(dummy), source);
+
+    let outcome = runner.activate(source, 0).target_player(P0).resolve();
+    assert!(
+        matches!(outcome.final_waiting_for(), WaitingFor::Priority { .. }),
+        "a departed source's parked redirect must be dropped without a prompt, got {:?}",
+        outcome.final_waiting_for()
+    );
+    assert_eq!(
+        runner.state().objects[&source].zone,
+        Zone::Graveyard,
+        "reach-guard: the sacrifice cost moved the source off the battlefield"
+    );
+    assert_eq!(
+        damage_marked(&runner, dummy),
+        0,
+        "the redirected portion is not delivered from the graveyard card"
+    );
+    assert_eq!(
+        runner.life(P0),
+        20,
+        "no remaining leg and no graveyard re-read of the last known lifelink"
+    );
+
+    runner.advance_until_stack_empty();
+    let counters = runner.state().objects[&pridemate]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    assert_eq!(
+        counters, 0,
+        "the dropped redirect produces no life-gain event for the Pridemate"
+    );
 }

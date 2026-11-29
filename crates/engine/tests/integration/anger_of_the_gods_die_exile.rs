@@ -3394,7 +3394,7 @@ fn annihilating_fire_split_redirect_rider_exiles_both_recipients(round_trip: boo
     let [doom_a, doom_b] =
         std::array::from_fn(|_| scenario.add_real_card(P0, "Doom Blade", Zone::Hand, db));
     scenario.with_mana_pool(P1, pool(&[ManaType::White]));
-    // Annihilating Fire is {1}{R}{R}, Harm's Way {1}{W}, and two Doom Blades are {1}{B} each.
+    // Annihilating Fire is {1}{R}{R}, Harm's Way {W}, and two Doom Blades are {1}{B} each.
     scenario.with_mana_pool(
         P0,
         pool(&[
