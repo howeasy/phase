@@ -5187,3 +5187,235 @@ fn d29_delayed_dies_watcher_fires_once_across_pause_save_and_resume() {
     ));
     assert!(runner.state().resolution_stack.is_empty());
 }
+
+/// D23: a fresh real Murder cast per iteration avoids measuring ever-growing
+/// turn history. Fixture copies are outside both the counter and timer window.
+#[test]
+fn d23_staging_cost_is_bounded() {
+    use engine::game::perf_counters;
+    use std::time::{Duration, Instant};
+
+    const KILLS: u64 = 1_000;
+    for with_redirect in [false, true] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let victim = scenario.add_creature(P1, "Grizzly Bears", 2, 2).id();
+        let murder = zero_cost_spell(&mut scenario, "Murder", MURDER);
+        if with_redirect {
+            scenario.add_enchantment_from_oracle(P0, "Rest in Peace", REST_IN_PEACE);
+        }
+        let base = scenario.build();
+        let mut stagings = 0;
+        let mut projections = 0;
+        let mut elapsed = Duration::ZERO;
+        for _ in 0..KILLS {
+            let mut runner = GameRunner::from_state(base.state().clone());
+            perf_counters::reset_destroy_work_counters();
+            let start = Instant::now();
+            let outcome = runner.cast(murder).target_object(victim).resolve();
+            elapsed += start.elapsed();
+            let work = perf_counters::destroy_work_snapshot();
+            stagings += work.destroy_stagings;
+            projections += work.latch_projection_clones;
+            assert_eq!(
+                zone_of(&outcome, victim),
+                if with_redirect {
+                    Zone::Exile
+                } else {
+                    Zone::Graveyard
+                }
+            );
+            assert_eq!(creature_destroyed_of(outcome.events(), victim), 1);
+            assert!(matches!(
+                outcome.final_waiting_for(),
+                WaitingFor::Priority { .. }
+            ));
+            assert!(outcome.state().stack.is_empty());
+            assert!(outcome.state().resolution_stack.is_empty());
+        }
+        assert_eq!(stagings, if with_redirect { KILLS } else { 0 });
+        if with_redirect {
+            assert!(
+                projections >= KILLS,
+                "the staged path reaches the real clone seam"
+            );
+        } else {
+            assert_eq!(
+                projections, 0,
+                "the scalar kill never clones a latch projection"
+            );
+            if !cfg!(debug_assertions) {
+                assert!(
+                    elapsed < Duration::from_secs(2),
+                    "1,000 no-replacement casts took {elapsed:?}"
+                );
+            }
+        }
+    }
+}
+
+// Infrastructure: a generic Evoke ETB destruction isolates the replacement
+// classifier, including an instruction that forbids regeneration. The ordinary
+// prompt and target projection still come from the production casting pipeline.
+fn destroy_preview_fixture(cant_regenerate: bool) -> (GameScenario, ObjectId, ObjectId) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let victim = scenario.add_creature(P1, "Preview target", 2, 2).id();
+    let source = scenario
+        .add_creature_to_hand(P0, "Evoke preview source", 2, 2)
+        .with_mana_cost(ManaCost::zero())
+        .with_keyword(Keyword::Evoke(engine::types::keywords::EvokeCost::Mana(
+            ManaCost::zero(),
+        )))
+        .with_trigger_definition(
+            TriggerDefinition::new(TriggerMode::ChangesZone)
+                .valid_card(TargetFilter::SelfRef)
+                .destination(Zone::Battlefield)
+                .execute(AbilityDefinition::new(
+                    AbilityKind::Spell,
+                    Effect::Destroy {
+                        target: TypedFilter::creature()
+                            .controller(ControllerRef::Opponent)
+                            .into(),
+                        cant_regenerate,
+                    },
+                )),
+        )
+        .id();
+    (scenario, source, victim)
+}
+
+fn install_preview_regeneration(runner: &mut GameRunner, victim: ObjectId, mode: ReplacementMode) {
+    let definition = regeneration_shield().mode(mode);
+    let object = runner.state_mut().objects.get_mut(&victim).expect("victim");
+    object.replacement_definitions.push(definition.clone());
+    std::sync::Arc::make_mut(&mut object.base_replacement_definitions).push(definition);
+}
+
+fn assert_destroy_preview(runner: &mut GameRunner, source: ObjectId, expected: bool) {
+    use engine::ai_support::{evoke_prompt_facts, EvokeImmediateOutcome};
+    use engine::game::perf_counters;
+
+    let card_id = runner.state().objects[&source].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: source,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+        })
+        .expect("the generic source reaches its real Evoke prompt");
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::AlternativeCastChoice { .. } | WaitingFor::CastingVariantChoice { .. }
+    ));
+    perf_counters::reset();
+    let facts = evoke_prompt_facts(runner.state()).expect("authenticated Evoke facts");
+    assert_eq!(
+        facts.outcome,
+        if expected {
+            EvokeImmediateOutcome::ProvenUseful
+        } else {
+            EvokeImmediateOutcome::NoBeneficialTarget
+        }
+    );
+    let work = perf_counters::destroy_work_snapshot();
+    assert_eq!(work.destroy_stagings, 0, "preview never stages a destroy");
+    assert_eq!(
+        work.latch_projection_clones, 0,
+        "preview never allocates a destroy group"
+    );
+}
+
+#[test]
+fn d23_destroy_preview_accepts_two_graveyard_redirects_without_staging() {
+    let (mut scenario, source, victim) = destroy_preview_fixture(false);
+    scenario.add_enchantment_from_oracle(P0, "Rest in Peace", REST_IN_PEACE);
+    scenario.add_enchantment_from_oracle(P0, "Leyline of the Void", LEYLINE_OF_THE_VOID);
+    let mut runner = scenario.build();
+    let inner = ProposedEvent::zone_change(victim, Zone::Battlefield, Zone::Graveyard, Some(source));
+    assert_eq!(
+        engine::game::replacement::find_applicable_replacements(
+            runner.state(),
+            &inner,
+            engine::game::replacement::replacement_registry(),
+        )
+        .len(),
+        2,
+        "the real inner move would ask for redirect ordering"
+    );
+    assert_destroy_preview(&mut runner, source, true);
+}
+
+#[test]
+fn destroy_preview_lone_shield_counter_is_mandatory_prevention() {
+    let (mut scenario, source, victim) = destroy_preview_fixture(false);
+    scenario.with_counter(victim, CounterType::Shield, 1);
+    assert_destroy_preview(&mut scenario.build(), source, false);
+}
+
+#[test]
+fn destroy_preview_forbidden_regeneration_does_not_escape_a_shield_counter() {
+    let (mut scenario, source, victim) = destroy_preview_fixture(true);
+    scenario.with_counter(victim, CounterType::Shield, 1);
+    let mut runner = scenario.build();
+    install_preview_regeneration(&mut runner, victim, ReplacementMode::Mandatory);
+    assert_destroy_preview(&mut runner, source, false);
+}
+
+#[test]
+fn destroy_preview_lone_forbidden_regeneration_is_inert() {
+    let (scenario, source, victim) = destroy_preview_fixture(true);
+    let mut runner = scenario.build();
+    install_preview_regeneration(&mut runner, victim, ReplacementMode::Mandatory);
+    assert_destroy_preview(&mut runner, source, true);
+}
+
+#[test]
+fn destroy_preview_shield_counter_and_allowed_regeneration_both_prevent() {
+    let (mut scenario, source, victim) = destroy_preview_fixture(false);
+    scenario.with_counter(victim, CounterType::Shield, 1);
+    let mut runner = scenario.build();
+    install_preview_regeneration(&mut runner, victim, ReplacementMode::Mandatory);
+    assert_destroy_preview(&mut runner, source, false);
+}
+
+#[test]
+fn destroy_preview_optional_prevention_can_be_declined() {
+    let (scenario, source, victim) = destroy_preview_fixture(false);
+    let mut runner = scenario.build();
+    // Infrastructure: a declineable prevention, independent of card parsing.
+    install_preview_regeneration(
+        &mut runner,
+        victim,
+        ReplacementMode::Optional { decline: None },
+    );
+    assert_destroy_preview(&mut runner, source, true);
+}
+
+#[test]
+fn destroy_preview_static_regeneration_prohibition_is_inert() {
+    let (scenario, source, victim) = destroy_preview_fixture(false);
+    let mut runner = scenario.build();
+    install_preview_regeneration(&mut runner, victim, ReplacementMode::Mandatory);
+    let object = runner.state_mut().objects.get_mut(&victim).expect("victim");
+    let definition = engine::types::ability::StaticDefinition::new(
+        engine::types::statics::StaticMode::CantBeRegenerated,
+    );
+    object.static_definitions.push(definition.clone());
+    std::sync::Arc::make_mut(&mut object.base_static_definitions).push(definition);
+    assert_destroy_preview(&mut runner, source, true);
+}
+
+#[test]
+fn destroy_preview_umbra_armor_virtual_candidate_prevents() {
+    let (mut scenario, source, victim) = destroy_preview_fixture(false);
+    let aura = scenario
+        .add_enchantment_from_oracle(P1, "Hyena Umbra", HYENA_UMBRA)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let mut runner = scenario.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), aura, victim);
+    engine::game::layers::flush_layers(runner.state_mut());
+    assert_destroy_preview(&mut runner, source, false);
+}

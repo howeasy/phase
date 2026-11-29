@@ -11457,6 +11457,74 @@ pub(crate) fn destruction_may_pause(
     zone_move_may_pause(state, object_id, Zone::Graveyard)
 }
 
+/// The outcome an applicable candidate can have at this consultation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CandidateDisposition {
+    MandatoryPrevention,
+    OptionalPrevention,
+    Redirect,
+    Inert,
+    Other,
+}
+
+/// Classify an already-applicable candidate without applying it or copying state.
+///
+/// CR 614.6 + CR 616.1f: prevention ends the event; a redirect or substitution
+/// can instead leave a modified event for the next consultation. Unknown
+/// outcomes remain `Other`, never proof that the event must be prevented.
+pub(crate) fn classify_replacement_candidate(
+    state: &GameState,
+    rid: ReplacementId,
+    event: &ProposedEvent,
+) -> CandidateDisposition {
+    // CR 702.89a + CR 122.1c: these mandatory destruction replacements have
+    // virtual ids, not stored definitions. Neither offers a decline branch.
+    if matches!(event, ProposedEvent::Destroy { .. })
+        && (is_umbra_armor_replacement(rid)
+            || shield_counter_replacement_kind(rid) == Some(ShieldCounterReplacementKind::Destroy))
+    {
+        return CandidateDisposition::MandatoryPrevention;
+    }
+
+    let Some(definition) = stored_replacement_definition(state, rid) else {
+        return CandidateDisposition::Other;
+    };
+    if definition.shield_kind == ShieldKind::Regeneration {
+        let ProposedEvent::Destroy {
+            object_id,
+            cant_regenerate,
+            ..
+        } = event
+        else {
+            return CandidateDisposition::Other;
+        };
+        // CR 701.19c: a forbidden regeneration shield leaves this event
+        // unchanged and is not consumed, exactly as in `destroy_applier`.
+        if *cant_regenerate || object_has_active_cant_be_regenerated(state, *object_id) {
+            return CandidateDisposition::Inert;
+        }
+        return match definition.mode {
+            ReplacementMode::Mandatory => CandidateDisposition::MandatoryPrevention,
+            ReplacementMode::Optional { .. } | ReplacementMode::MayCost { .. } => {
+                CandidateDisposition::OptionalPrevention
+            }
+        };
+    }
+
+    match definition.mode {
+        ReplacementMode::Optional { .. } | ReplacementMode::MayCost { .. } => {
+            CandidateDisposition::OptionalPrevention
+        }
+        ReplacementMode::Mandatory => {
+            if definition.execute.is_some() {
+                CandidateDisposition::Redirect
+            } else {
+                CandidateDisposition::Other
+            }
+        }
+    }
+}
+
 /// CR 614.1 + CR 616.1: every replacement that could apply to `event` now.
 ///
 /// [`produced_mana_may_be_replaced`] and [`draw_instruction_may_be_replaced`]

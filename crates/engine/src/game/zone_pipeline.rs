@@ -5687,6 +5687,8 @@ pub(crate) fn deliver_staged_destroy_batch(
     events: &mut Vec<GameEvent>,
 ) -> StagedFamilyOutcome {
     crate::game::replacement::count_replacement_work(|work| work.destroy_stagings += 1);
+    #[cfg(feature = "test-support")]
+    crate::game::perf_counters::record_destroy_staging();
     let event_start = events.len();
     let mut staged = new_staged_batch(state, &reqs, Vec::new());
     for member in &mut staged.members {
@@ -5751,6 +5753,8 @@ pub(crate) fn admit_staged_single_destroy_events_only(
     events: &mut Vec<GameEvent>,
 ) -> StagedFamilyOutcome {
     crate::game::replacement::count_replacement_work(|work| work.destroy_stagings += 1);
+    #[cfg(feature = "test-support")]
+    crate::game::perf_counters::record_destroy_staging();
     let event_start = events.len();
     let requests = vec![ZoneMoveRequest::state_based_action(
         object_id,
@@ -5824,6 +5828,8 @@ pub(crate) fn admit_staged_state_based_deaths(
         "an empty SBA death check allocates no staged owner"
     );
     crate::game::replacement::count_replacement_work(|work| work.destroy_stagings += 1);
+    #[cfg(feature = "test-support")]
+    crate::game::perf_counters::record_destroy_staging();
     let event_start = events.len();
     let requests: Vec<ZoneMoveRequest> = deaths
         .iter()

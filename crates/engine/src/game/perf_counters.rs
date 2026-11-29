@@ -110,6 +110,50 @@ pub(crate) fn record_copy_entrant_membership_probe() {
     });
 }
 
+/// Test-only destruction admission and trigger-latch projection work. Separate
+/// from `PerfCounterSnapshot`, whose field set powers the AI baseline.
+#[cfg(feature = "test-support")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DestroyWorkCounters {
+    pub destroy_stagings: u64,
+    pub latch_projection_clones: u64,
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static DESTROY_WORK_COUNTERS: Cell<DestroyWorkCounters> = const {
+        Cell::new(DestroyWorkCounters { destroy_stagings: 0, latch_projection_clones: 0 })
+    };
+}
+
+#[cfg(feature = "test-support")]
+pub fn destroy_work_snapshot() -> DestroyWorkCounters {
+    DESTROY_WORK_COUNTERS.with(Cell::get)
+}
+
+#[cfg(feature = "test-support")]
+pub fn reset_destroy_work_counters() {
+    DESTROY_WORK_COUNTERS.with(|cell| cell.set(DestroyWorkCounters::default()));
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn record_destroy_staging() {
+    DESTROY_WORK_COUNTERS.with(|cell| {
+        let mut value = cell.get();
+        value.destroy_stagings += 1;
+        cell.set(value);
+    });
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn record_latch_projection_clone() {
+    DESTROY_WORK_COUNTERS.with(|cell| {
+        let mut value = cell.get();
+        value.latch_projection_clones += 1;
+        cell.set(value);
+    });
+}
+
 /// Test-only cache-use counters for the homogeneous target-selection walk.
 ///
 /// Kept separate from [`PerfCounterSnapshot`], whose serialized field set powers
@@ -1573,6 +1617,8 @@ impl TakeCostRecorder {
 
 pub fn reset() {
     COUNTERS.with(|c| c.set(PerfCounterSnapshot::default()));
+    #[cfg(feature = "test-support")]
+    reset_destroy_work_counters();
     #[cfg(feature = "test-support")]
     HOMOGENEOUS_TARGET_WALK_CACHE_COUNTERS
         .with(|counters| counters.set(HomogeneousTargetWalkCacheCounters::default()));

@@ -6,6 +6,7 @@
 
 use crate::game::ability_utils::build_resolved_from_def;
 use crate::game::game_object::GameObject;
+use crate::game::replacement::{self, CandidateDisposition};
 use crate::game::targeting::find_legal_targets_for_ability;
 use crate::types::ability::{
     AbilityDefinition, CastVariantPaid, Effect, QuantityExpr, ReplacementDefinition, TargetFilter,
@@ -13,6 +14,7 @@ use crate::types::ability::{
 };
 use crate::types::actions::{AlternativeCastDecision, GameAction};
 use crate::types::game_state::{AlternativeCastKeyword, CastingVariant, GameState, WaitingFor};
+use crate::types::proposed_event::ProposedEvent;
 use crate::types::replacements::ReplacementEvent;
 use crate::types::triggers::TriggerMode;
 use crate::types::zones::Zone;
@@ -263,25 +265,55 @@ fn classify_immediate_ability(ability: &AbilityDefinition) -> Option<ImmediateEf
     }
 }
 
-/// Ask the real destroy resolver whether this candidate is destroyable. This
-/// inherits its indestructible and replacement-event handling rather than
-/// attempting to infer a result from target legality alone.
+/// Read the real destroy guards and replacement candidates without resolving a
+/// speculative effect. CR 616.1: an ordering prompt is not failed destruction.
 fn destroy_would_succeed(
     state: &GameState,
     ability: &crate::types::ability::ResolvedAbility,
     candidate: TargetRef,
 ) -> bool {
-    let mut preview = state.clone();
-    let mut effect = ability.clone();
-    effect.set_unpinned_targets(vec![candidate]);
-    let mut events = Vec::new();
-    crate::game::effects::destroy::resolve(&mut preview, &effect, &mut events).is_ok()
-        && events.iter().any(|event| {
-            matches!(
-                event,
-                crate::types::events::GameEvent::CreatureDestroyed { .. }
-            )
-        })
+    let TargetRef::Object(object_id) = candidate else {
+        return false;
+    };
+    let Some(object) = state.objects.get(&object_id) else {
+        return false;
+    };
+    // CR 114.5 + CR 701.8a + CR 702.12b: only a non-emblem battlefield
+    // permanent without indestructible can be destroyed.
+    if object.is_emblem
+        || object.zone != Zone::Battlefield
+        || object.has_keyword(&crate::types::keywords::Keyword::Indestructible)
+    {
+        return false;
+    }
+    let event = ProposedEvent::Destroy {
+        object_id,
+        source: Some(ability.source_id),
+        cant_regenerate: matches!(
+            &ability.effect,
+            Effect::Destroy {
+                cant_regenerate: true,
+                ..
+            }
+        ),
+        applied: std::collections::HashSet::new(),
+    };
+    let mut saw_prevention = false;
+    for rid in
+        replacement::find_applicable_replacements(state, &event, replacement::replacement_registry())
+    {
+        match replacement::classify_replacement_candidate(state, rid, &event) {
+            CandidateDisposition::Inert => {}
+            CandidateDisposition::MandatoryPrevention => saw_prevention = true,
+            CandidateDisposition::OptionalPrevention
+            | CandidateDisposition::Redirect
+            | CandidateDisposition::Other => return true,
+        }
+    }
+    // CR 614.5 + CR 614.6 + CR 616.1f: an inert candidate takes its one
+    // opportunity without changing the event; every order of a nonempty
+    // all-mandatory-prevention set ends prevented, including after inert ones.
+    !saw_prevention
 }
 
 /// Ask the real counter resolver whether this candidate can actually be

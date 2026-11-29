@@ -12750,6 +12750,8 @@ pub(crate) fn retire_departed_controller_contexts(
 /// look-back triggers read their sources from. Shared by the logical
 /// zone-change owner and the player-leaves-game procedure.
 fn immediately_before_projection(state: &GameState) -> GameState {
+    #[cfg(feature = "test-support")]
+    super::perf_counters::record_latch_projection_clone();
     let mut immediately_before_state = state.clone();
     super::layers::flush_layers(&mut immediately_before_state);
     reconcile_off_zone_keyword_triggers(&mut immediately_before_state);
