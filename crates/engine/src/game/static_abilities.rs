@@ -4691,6 +4691,14 @@ mod tests {
             Zone::Graveyard,
         );
         let announced = state.objects[&discarded].incarnation;
+        // CR 108.4a: the fallback must read the card's OWNER. A stolen card can
+        // carry a controller that differs from its owner; make the difference
+        // observable so a controller read cannot pass this test.
+        state.objects.get_mut(&discarded).unwrap().controller = PlayerId(0);
+        assert_ne!(
+            state.objects[&discarded].controller, state.objects[&discarded].owner,
+            "the fixture must distinguish owner from controller"
+        );
         let qualities = |state: &GameState, source_name: Option<&str>| {
             all_preventing_player_protection_qualities(
                 state,

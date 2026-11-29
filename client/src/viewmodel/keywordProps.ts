@@ -570,7 +570,9 @@ function formatProtectionProperty(prop: unknown): string | null {
       }
       const words = prop.props.map(formatProtectionProperty);
       if (words.some((word) => word === null)) return null;
-      return words.join(" or ");
+      return words.join(
+        i18n.t("game:keywordDetail.protectionOrSeparator"),
+      );
     }
     case "ColorCount": {
       if (!("comparator" in prop) || !("count" in prop)) return null;
@@ -644,13 +646,17 @@ function formatProtectionFilter(filter: unknown): string {
     words.push(typeLine.endsWith("y") ? `${typeLine.slice(0, -1)}ies` : `${typeLine}s`);
   }
   if (typed.controller === "You") {
-    words.push("you control");
+    words.push(i18n.t("game:keywordDetail.protectionYouControl"));
   } else if (typed.controller === "Opponent") {
-    words.push("your opponents control");
+    words.push(i18n.t("game:keywordDetail.protectionOpponentsControl"));
   } else if (typed.controller != null) {
     return "";
   }
-  return words.length > 0 ? `from ${words.join(" ")}` : "";
+  return words.length > 0
+    ? i18n.t("game:keywordDetail.protectionFrom", {
+        quality: words.join(" "),
+      })
+    : "";
 }
 
 function formatWard(val: unknown): string {

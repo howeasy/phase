@@ -41,6 +41,7 @@ use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::ability::{ContinuousModification, TargetFilter, TargetRef};
 use engine::types::actions::GameAction;
+use engine::types::card_type::Supertype;
 use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
@@ -310,6 +311,118 @@ fn ronom_hulk_is_not_a_legal_target_for_a_snow_sources_ability() {
     );
 }
 
+/// CR 702.16b + CR 608.2b: a dies trigger's source has left the battlefield,
+/// so its target legality reads the pre-exit source snapshot. Footlight Fiend
+/// is made snow by Rimefeather Owl's ice counter, then dies to Ronom Hulk's
+/// combat damage. The live graveyard card is not snow, so a live-object read
+/// would wrongly offer Ronom Hulk ("Protection from snow") as a target.
+#[test]
+fn a_departed_snow_sources_dies_trigger_still_protects_the_hulk() {
+    let db = shared_card_db().expect("the committed integration card fixture is required");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let owl = scenario.add_real_card(P0, "Rimefeather Owl", Zone::Battlefield, db);
+    let fiend = scenario.add_real_card(P0, "Footlight Fiend", Zone::Battlefield, db);
+    let hulk = scenario.add_real_card(P1, "Ronom Hulk", Zone::Battlefield, db);
+    let bears = scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
+    let mut runner = scenario.build();
+    assert_settled(&runner);
+
+    // {1}{S}: one colorless unit and one snow unit pay Rimefeather Owl's activation.
+    runner.state_mut().players[P0.0 as usize]
+        .mana_pool
+        .add(ManaUnit::new(
+            ManaType::Colorless,
+            ObjectId(0),
+            false,
+            vec![],
+        ));
+    runner.state_mut().players[P0.0 as usize]
+        .mana_pool
+        .add(ManaUnit::new(
+            ManaType::Colorless,
+            ObjectId(0),
+            true,
+            vec![],
+        ));
+    runner.activate(owl, 0).target_object(fiend).resolve();
+    runner.state_mut().layers_dirty.mark_full();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    assert!(
+        runner.state().objects[&fiend]
+            .card_types
+            .supertypes
+            .contains(&Supertype::Snow),
+        "reach guard: Rimefeather Owl's ice counter makes Footlight Fiend snow"
+    );
+
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(fiend, AttackTarget::Player(P1))])
+        .expect("P0 attacks with the snow Fiend");
+    for _ in 0..4 {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareBlockers { .. }
+        ) {
+            break;
+        }
+        runner
+            .act(GameAction::PassPriority)
+            .expect("a player passes priority in the declare-attackers step");
+    }
+    runner
+        .declare_blockers(&[(hulk, fiend)])
+        .expect("the protected Hulk may still block");
+    runner.combat_damage();
+    runner.advance_until_stack_empty();
+
+    let WaitingFor::TriggerTargetSelection {
+        target_slots,
+        selection,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected the dies trigger's target prompt, got {}",
+            runner.waiting_for_kind()
+        );
+    };
+    let departed = &runner.state().objects[&fiend];
+    assert_eq!(
+        departed.zone,
+        Zone::Graveyard,
+        "the trigger source has left the battlefield"
+    );
+    assert!(
+        !departed.card_types.supertypes.contains(&Supertype::Snow),
+        "the live graveyard card is not snow; only the latched pre-exit snapshot is"
+    );
+
+    let legal = &target_slots[selection.current_slot].legal_targets;
+    assert!(
+        legal.contains(&TargetRef::Object(bears)),
+        "reach guard: the trigger may target an ordinary creature, got {legal:?}"
+    );
+    assert!(
+        !legal.contains(&TargetRef::Object(hulk)),
+        "CR 702.16b + CR 608.2b: the departed snow source cannot target Ronom Hulk, got {legal:?}"
+    );
+
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(bears)),
+        })
+        .expect("Grizzly Bears is a legal target");
+    runner.advance_until_stack_empty();
+    assert_settled(&runner);
+    assert_eq!(
+        runner.state().objects[&bears].damage_marked,
+        1,
+        "the dies trigger resolved on the ordinary creature"
+    );
+}
+
 /// The Black Market Connections "Hire a Mercenary" token (3/2 colorless
 /// Shapeshifter with changeling) created through the printed phase trigger's
 /// real mode choice (CR 603.1 + CR 603.3c). Returns the settled runner (P0
@@ -467,6 +580,7 @@ fn changeling_token_stays_a_bear_after_unnatural_selection() {
         .target_object(token)
         .choose_option("Bear")
         .resolve();
+    assert_settled(&runner);
     engine::game::layers::evaluate_layers(runner.state_mut());
 
     let object = &runner.state().objects[&token];

@@ -4789,6 +4789,51 @@ mod typed_protection_quality_tests {
             matches(&counters, &bearer, ProtectionSourceRef::Live(&source)).is_none(),
             "a counter quality needs last-known counters and is not evaluated"
         );
+        // CR 702.16a: an unreadable part under Not would otherwise invert to a
+        // match for every source; the source-read gate must fail the whole
+        // quality closed.
+        let negated_counters = quality(TypedFilter {
+            type_filters: vec![TypeFilter::Creature],
+            controller: None,
+            properties: vec![FilterProp::Not {
+                prop: Box::new(FilterProp::Counters {
+                    counters: crate::types::counter::CounterMatch::OfType(
+                        crate::types::counter::CounterType::Plus1Plus1,
+                    ),
+                    comparator: Comparator::GE,
+                    count: QuantityExpr::Fixed { value: 1 },
+                }),
+            }],
+        });
+        assert!(
+            matches(
+                &negated_counters,
+                &bearer,
+                ProtectionSourceRef::Live(&source)
+            )
+            .is_none(),
+            "the unsupported counter part fails the whole quality closed even under Not"
+        );
+        // Reach guard: the same Not wrapper over a readable property is
+        // evaluated, so the assertion above is the gate's doing.
+        let negated_legendary = quality(TypedFilter {
+            type_filters: vec![TypeFilter::Creature],
+            controller: None,
+            properties: vec![FilterProp::Not {
+                prop: Box::new(FilterProp::HasSupertype {
+                    value: Supertype::Legendary,
+                }),
+            }],
+        });
+        assert!(
+            matches(
+                &negated_legendary,
+                &bearer,
+                ProtectionSourceRef::Live(&source)
+            )
+            .is_some(),
+            "reach guard: a negated readable supertype is evaluated"
+        );
         let any = ProtectionTarget::Filter(TargetFilter::Any);
         assert!(matches(&any, &bearer, ProtectionSourceRef::Live(&source)).is_none());
         let card_head = quality(TypedFilter {

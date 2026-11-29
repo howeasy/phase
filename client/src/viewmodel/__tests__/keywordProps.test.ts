@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Keyword } from "../../adapter/types";
+import i18n from "../../i18n";
 import payloadWire from "../../test/fixtures/keyword-payload-wire.json";
 import { SHARD_ABBREVIATION } from "../costLabel";
 import {
@@ -262,6 +263,60 @@ describe("getKeywordDetail", () => {
     expect(
       getKeywordDetail(typed([{ type: "ColorCount", comparator: "NE", count: 0 }], ["Creature"])),
     ).toBe("");
+  });
+
+  it("routes typed protection phrases through the active locale", async () => {
+    const overrides: Record<string, string> = {
+      "keywordDetail.protectionFrom": "FROM {{quality}}",
+      "keywordDetail.protectionOrSeparator": " OR ",
+      "keywordDetail.protectionYouControl": "YOU-CONTROL",
+      "keywordDetail.protectionOpponentsControl": "THEIR-CONTROL",
+    };
+    const previousLanguage = i18n.language;
+    const previous = new Map<string, string>(
+      Object.keys(overrides).map((key): [string, string] => [
+        key,
+        String(i18n.getResource("de", "game", key) ?? ""),
+      ]),
+    );
+    for (const [key, value] of Object.entries(overrides)) {
+      i18n.addResource("de", "game", key, value);
+    }
+    await i18n.changeLanguage("de");
+    try {
+      const typed = (
+        properties: unknown[],
+        type_filters: unknown[],
+        controller: unknown = null,
+      ) => ({
+        Protection: { Filter: { type: "Typed", type_filters, controller, properties } },
+      });
+      expect(
+        getKeywordDetail(
+          typed(
+            [
+              {
+                type: "AnyOf",
+                props: [
+                  { type: "HasColor", color: "White" },
+                  { type: "HasColor", color: "Blue" },
+                ],
+              },
+            ],
+            ["Creature"],
+            "You",
+          ),
+        ),
+      ).toBe("FROM white OR blue creatures YOU-CONTROL");
+      expect(getKeywordDetail(typed([], ["Creature"], "Opponent"))).toBe(
+        "FROM creatures THEIR-CONTROL",
+      );
+    } finally {
+      for (const [key, value] of previous) {
+        i18n.addResource("de", "game", key, value);
+      }
+      await i18n.changeLanguage(previousLanguage);
+    }
   });
 
   it("formats Ward variants (adjacently-tagged serde)", () => {
