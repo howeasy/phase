@@ -157,6 +157,28 @@ describe("the shared priority pause", () => {
     expect(seatAttentionTone(result.current, 1)).toBe("rose");
   });
 
+  it("keeps your short pause when priority leaves and returns between renders", () => {
+    setWait(buildPriorityWaitingFor({ data: { player: 0 } }));
+    const { result } = renderHook(() => useStateDisplay());
+    act(() => {
+      vi.advanceTimersByTime(OWN_PRIORITY_PAUSE_MS);
+    });
+    expect(seatAttentionTone(result.current, 0)).toBe("emerald");
+
+    act(() => {
+      setWait(buildPriorityWaitingFor({ data: { player: 1 } }));
+      setWait(buildPriorityWaitingFor({ data: { player: 0 } }));
+    });
+    act(() => {
+      vi.advanceTimersByTime(OWN_PRIORITY_PAUSE_MS - 1);
+    });
+    expect(seatAttentionTone(result.current, 0)).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(seatAttentionTone(result.current, 0)).toBe("emerald");
+  });
+
   it("keeps the pause through arming and cancelling auto-pass", () => {
     const priority = buildPriorityWaitingFor({ data: { player: 1 } });
     setWait(priority);

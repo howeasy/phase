@@ -45,6 +45,11 @@ const clock: PriorityPauseClock = {
   lit: false,
   timer: null,
 };
+/** The threshold the display last asked for, per wait key. A batch that moves
+ *  priority away and back between two renders restarts the clock from the store
+ *  observer while the display's own inputs look unchanged, so the observer must
+ *  already know that wait's threshold. */
+const requestedThresholds = new Map<string, number>();
 const listeners = new Set<() => void>();
 let subscribers = 0;
 
@@ -101,6 +106,7 @@ function attendPriorityPause(
   thresholdMs?: number,
   nowMs = Date.now(),
 ): void {
+  if (key !== null && thresholdMs !== undefined) requestedThresholds.set(key, thresholdMs);
   if (key === clock.key) {
     if (thresholdMs === undefined || thresholdMs === clock.thresholdMs) {
       lightIfElapsed(nowMs);
@@ -127,7 +133,9 @@ function attendPriorityPause(
   clearTimer();
   clock.key = key;
   clock.sinceMs = nowMs;
-  clock.thresholdMs = thresholdMs ?? PRIORITY_PAUSE_MS;
+  clock.thresholdMs = thresholdMs
+    ?? (key === null ? undefined : requestedThresholds.get(key))
+    ?? PRIORITY_PAUSE_MS;
   clock.lit = false;
   if (key !== null) arm(nowMs);
 }
@@ -249,4 +257,5 @@ export function resetPriorityPauseClock(): void {
   clock.sinceMs = 0;
   clock.thresholdMs = PRIORITY_PAUSE_MS;
   clock.lit = false;
+  requestedThresholds.clear();
 }
