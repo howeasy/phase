@@ -8,6 +8,10 @@ import type {
 } from "./types";
 import { planCardDrawFlights } from "./cardDrawFlights";
 import { TOKEN_FADE_MS, TOKEN_SOURCE_GLOW_MS, tokenEntryDelayMs } from "./boardMotion";
+import {
+  ALL_TARGETS_FIZZLE_TOTAL_MS,
+  allTargetsIllegalFizzles,
+} from "./allTargetsFizzle";
 import { COUNTER_FIZZLE_MS } from "./counterFizzle";
 import {
   QUIET_REMOVAL_BOX_MS,
@@ -98,6 +102,12 @@ const NON_VISUAL_EVENTS = new Set([
  *  so tapping a land plays no ability-activation step or sound. The `kind`
  *  field is supplied by the engine. */
 function isNonVisualEvent(event: GameEvent): boolean {
+  // CR 608.2b: the fizzle is the only StackResolved the player sees; every
+  // other outcome stays bookkeeping, and an absent outcome is a normal
+  // resolution from a peer older than the protocol bump.
+  if (event.type === "StackResolved") {
+    return event.data.outcome !== "AllTargetsIllegal";
+  }
   if (event.type === "PowerToughnessChanged") {
     // Only the action boundary's presentation diff glows. The SBA layer
     // report (and every legacy event without a `kind`) keeps its log-only
@@ -336,7 +346,9 @@ function toEffect(
     ? drawTiming.durationMs
     : shuffleTiming
       ? shuffleTiming.totalMs
-      : EVENT_DURATIONS[event.type] ?? DEFAULT_DURATION;
+      : event.type === "StackResolved" && event.data.outcome === "AllTargetsIllegal"
+        ? ALL_TARGETS_FIZZLE_TOTAL_MS
+        : EVENT_DURATIONS[event.type] ?? DEFAULT_DURATION;
   const multiplier = pacingMultipliers[eventCategory(event.type)];
   const pacedMs = Math.round(baseDuration * multiplier);
   const effect: StepEffect = {
@@ -1093,6 +1105,20 @@ export function normalizeEvents(
     aggregateReplacements.map((replacement) => [replacement.aggregateIndex, replacement]),
   );
   const skipIndices = meldPresentedZoneChanges(events);
+  // CR 608.2b: the spell's stack exit is reported before the outcome that says
+  // why. Pre-scan the batch so the move stands down (the fizzle owns the card)
+  // and the fizzle inherits the move's destination, which is not always the
+  // graveyard (flashback and its kin exile).
+  const fizzleDestinations = allTargetsIllegalFizzles(events);
+  const fizzleMoveIndices = new Set<number>();
+  if (fizzleDestinations.size > 0) {
+    events.forEach((event, eventIndex) => {
+      if (event.type === "ZoneChanged" && event.data.from === "Stack"
+        && fizzleDestinations.has(event.data.object_id)) {
+        fizzleMoveIndices.add(eventIndex);
+      }
+    });
+  }
   const announcements = pausedSpellAnnouncements(events, options?.announcementState);
   for (const replacement of aggregateReplacements) {
     for (const index of replacement.skipIndices) skipIndices.add(index);
@@ -1104,6 +1130,7 @@ export function normalizeEvents(
       if (replacement) steps.push(...replacement.steps);
       continue;
     }
+    if (fizzleMoveIndices.has(index)) continue;
 
     const collapsedRun = findCollapsedEventRunByRule(
       events,
@@ -1131,6 +1158,9 @@ export function normalizeEvents(
     if (isNonVisualEvent(event) && !isAnnouncement) continue;
 
     const effect = toEffect(event, pacingMultipliers, cardDrawPresentation, strikeBands.get(event));
+    if (event.type === "StackResolved" && event.data.outcome === "AllTargetsIllegal") {
+      effect.fizzleDestination = fizzleDestinations.get(event.data.object_id) ?? null;
+    }
 
     if (destructionTail && index <= destructionTail.until) {
       destructionTail.step.effects.push(effect);

@@ -23,6 +23,7 @@ import { presentMelded } from "./melded.ts";
 import { presentPowerToughnessChanged } from "./powerToughnessChanged.ts";
 import { presentSpellCast } from "./spellCast.ts";
 import { presentSpellCountered } from "./spellCountered.ts";
+import { presentStackResolved } from "./stackResolved.ts";
 import { presentTokenCreated } from "./tokenCreated.ts";
 import { presentTurnStarted } from "./turnStarted.ts";
 import { presentZoneChanged } from "./zoneChanged.ts";
@@ -35,6 +36,7 @@ const CHOREOGRAPHIES: Partial<Record<AnimationEvent["type"], Choreography>> = {
   PermanentSacrificed: presentDestruction,
   SpellCast: presentSpellCast,
   SpellCountered: presentSpellCountered,
+  StackResolved: presentStackResolved,
   TurnStarted: presentTurnStarted,
   ZoneChanged: presentZoneChanged,
   Melded: presentMelded,

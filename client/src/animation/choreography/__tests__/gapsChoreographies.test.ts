@@ -56,6 +56,11 @@ function recordingClassic(
     handSlotRect: () => ({ x: 0, y: 0, width: 80, height: 112 }),
     spawnRippleReveal: () => {},
     spawnFizzle: () => {},
+    spawnAllTargetsFizzle: (fizzle) => {
+      calls.values.push(
+        `allTargetsFizzle:${fizzle.objectId}:${fizzle.destination ? "drop" : "fade"}:${fizzle.pace}`,
+      );
+    },
     spawnCardTurn: (turn) => {
       calls.values.push(
         `cardTurn:${turn.objectId}:${turn.mode}:${turn.timeScale}`
@@ -292,6 +297,62 @@ describe("a player leaving", () => {
     presentEffect(effect, contextFor(effect, calls, { reduceMotion: true }));
 
     expect(calls.values).toEqual([]);
+  });
+});
+
+describe("a spell whose every target is illegal", () => {
+  const illegalFizzle: AnimationEvent = {
+    type: "StackResolved",
+    data: { object_id: X, outcome: "AllTargetsIllegal" },
+  };
+
+  it("shakes the stack entry and drops it to the move's zone", () => {
+    seed(
+      state(boardObject(X, { zone: "Stack" })),
+      state(boardObject(X, { zone: "Graveyard" })),
+    );
+    const calls: Calls = { values: [], slideEdges: [] };
+    const effect = effectFor(illegalFizzle, 380);
+    effect.fizzleDestination = "Graveyard";
+
+    presentEffect(effect, contextFor(effect, calls));
+
+    expect(calls.values).toEqual([`allTargetsFizzle:${X}:drop:1`]);
+  });
+
+  it("shakes and fades an ability, which has no card to drop", () => {
+    const calls: Calls = { values: [], slideEdges: [] };
+    const effect = effectFor(illegalFizzle, 380);
+    effect.fizzleDestination = null;
+
+    presentEffect(effect, contextFor(effect, calls));
+
+    expect(calls.values).toEqual([`allTargetsFizzle:${X}:fade:1`]);
+  });
+
+  it("presents nothing for a normal resolution", () => {
+    const calls: Calls = { values: [], slideEdges: [] };
+    const effect = effectFor(
+      { type: "StackResolved", data: { object_id: X, outcome: "Resolved" } },
+      380,
+    );
+
+    presentEffect(effect, contextFor(effect, calls));
+
+    expect(calls.values).toEqual([]);
+  });
+
+  it("shows the committed result at once under reduced motion or speed 0", () => {
+    const reduced: Calls = { values: [], slideEdges: [] };
+    const effect = effectFor(illegalFizzle, 380);
+    effect.fizzleDestination = "Graveyard";
+    presentEffect(effect, contextFor(effect, reduced, { reduceMotion: true }));
+
+    const instant: Calls = { values: [], slideEdges: [] };
+    presentEffect(effect, contextFor(effect, instant, { speed: 0 }));
+
+    expect(reduced.values).toEqual([]);
+    expect(instant.values).toEqual([]);
   });
 });
 

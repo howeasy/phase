@@ -1,4 +1,4 @@
-import type { GameEvent, GameState, PlayerId } from "../adapter/types";
+import type { GameEvent, GameState, PlayerId, Zone } from "../adapter/types";
 import type { CombatStrikeBand } from "./combatStrike";
 import { damageCauseOf } from "./damageCause";
 
@@ -91,6 +91,10 @@ export interface StepEffect {
   /** For a drawn card: the player whose hand it joins, so the draw sound can be
    *  limited to this client's own draws. Absent when neither state lists it. */
   drawOwner?: PlayerId;
+  /** On an `AllTargetsIllegal` `StackResolved`: where the spell's paired
+   *  `ZoneChanged` moved it, or `null` for an ability (no card, no drop). Read
+   *  by the fizzle presentation; absent on every other effect. */
+  fizzleDestination?: Zone | null;
 }
 
 export interface AnimationStep {

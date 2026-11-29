@@ -42,6 +42,7 @@ import {
 } from "../gapsMotion.ts";
 import type { VfxQuality } from "../types.ts";
 import type {
+  ActiveAllTargetsFizzle,
   ActiveCastArc,
   ActiveCardTurn,
   ActiveFizzle,
@@ -52,6 +53,7 @@ import type {
   ActiveReveal,
   ActiveRippleReveal,
   CardRect,
+  AllTargetsFizzleRequest,
   CardTurnRequest,
   ClassicPresenter,
   DeathClone,
@@ -77,6 +79,7 @@ let rippleRevealIdCounter = 0;
 let meldForgeIdCounter = 0;
 let quietRemovalIdCounter = 0;
 let fizzleIdCounter = 0;
+let allTargetsFizzleIdCounter = 0;
 let cardTurnIdCounter = 0;
 
 /** The next id for a death effect: a struck card's clone and a ready image's
@@ -459,6 +462,9 @@ export interface ClassicPresenterDeps {
   setHandDraws: (update: (previous: ActiveHandDraw[]) => ActiveHandDraw[]) => void;
   setRippleReveals: (update: (previous: ActiveRippleReveal[]) => ActiveRippleReveal[]) => void;
   setFizzles: (update: (previous: ActiveFizzle[]) => ActiveFizzle[]) => void;
+  setAllTargetsFizzles: (
+    update: (previous: ActiveAllTargetsFizzle[]) => ActiveAllTargetsFizzle[],
+  ) => void;
   setCardTurns: (update: (previous: ActiveCardTurn[]) => ActiveCardTurn[]) => void;
   setMeldForges: (update: (previous: ActiveMeldForge[]) => ActiveMeldForge[]) => void;
   setVignette: (vignette: { damageAmount: number } | null) => void;
@@ -645,6 +651,11 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
     spawnFizzle: (fizzle: FizzleRequest) => {
       const id = ++fizzleIdCounter;
       deps.setFizzles((previous) => [...previous, { id, ...fizzle }]);
+    },
+
+    spawnAllTargetsFizzle: (fizzle: AllTargetsFizzleRequest) => {
+      const id = ++allTargetsFizzleIdCounter;
+      deps.setAllTargetsFizzles((previous) => [...previous, { id, ...fizzle }]);
     },
 
     spawnCardTurn: (turn: CardTurnRequest) => {

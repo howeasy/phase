@@ -12,6 +12,7 @@ import {
   veilQuietRemoval,
 } from "../../animation/presenters/quietRemovalVeil.ts";
 import type {
+  ActiveAllTargetsFizzle,
   ActiveCardTurn,
   ActiveCastArc,
   ActiveFizzle,
@@ -32,6 +33,7 @@ import { usePresentationPace } from "../../hooks/usePresentationPace.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
+import { AllTargetsFizzleAnimation } from "./AllTargetsFizzleAnimation.tsx";
 import { CardRevealBurst } from "./CardRevealBurst.tsx";
 import { CardTurnAnimation } from "./CardTurnAnimation.tsx";
 import { CastArcAnimation } from "./CastArcAnimation.tsx";
@@ -125,6 +127,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   const [activeHandDraws, setActiveHandDraws] = useState<ActiveHandDraw[]>([]);
   const [activeRippleReveals, setActiveRippleReveals] = useState<ActiveRippleReveal[]>([]);
   const [activeFizzles, setActiveFizzles] = useState<ActiveFizzle[]>([]);
+  const [activeAllTargetsFizzles, setActiveAllTargetsFizzles] = useState<ActiveAllTargetsFizzle[]>([]);
   const [activeCardTurns, setActiveCardTurns] = useState<ActiveCardTurn[]>([]);
   const [activeMeldForges, setActiveMeldForges] = useState<ActiveMeldForge[]>([]);
   // The flights this overlay owns: the list as the teardown paths read it, and
@@ -162,6 +165,18 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       useAnimationStore.getState().unveilFlight(fizzle.objectId);
     }
     fizzlesRef.current = [];
+  }, []);
+  // CR 608.2b: the all-targets fizzle carries the card itself, so its veil is
+  // the overlay's to release on every teardown path.
+  const allTargetsFizzlesRef = useRef<ActiveAllTargetsFizzle[]>([]);
+  useEffect(() => {
+    allTargetsFizzlesRef.current = activeAllTargetsFizzles;
+  }, [activeAllTargetsFizzles]);
+  useEffect(() => () => {
+    for (const fizzle of allTargetsFizzlesRef.current) {
+      useAnimationStore.getState().unveilFlight(fizzle.objectId);
+    }
+    allTargetsFizzlesRef.current = [];
   }, []);
 
   const vfxQuality = usePreferencesStore((s) => s.vfxQuality);
@@ -269,6 +284,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
         setHandDraws: setActiveHandDraws,
         setRippleReveals: setActiveRippleReveals,
         setFizzles: setActiveFizzles,
+        setAllTargetsFizzles: setActiveAllTargetsFizzles,
         setCardTurns: setActiveCardTurns,
         setMeldForges: setActiveMeldForges,
         setVignette: setActiveVignette,
@@ -422,6 +438,11 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   const handleFizzleComplete = useCallback((id: number, objectId: number) => {
     useAnimationStore.getState().unveilFlight(objectId);
     setActiveFizzles((prev) => prev.filter((fizzle) => fizzle.id !== id));
+  }, []);
+
+  const handleAllTargetsFizzleComplete = useCallback((id: number, objectId: number) => {
+    useAnimationStore.getState().unveilFlight(objectId);
+    setActiveAllTargetsFizzles((prev) => prev.filter((fizzle) => fizzle.id !== id));
   }, []);
 
   /**
@@ -686,6 +707,16 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
           fizzle={fizzle}
           onStart={() => handleFizzleStart(fizzle.objectId)}
           onComplete={() => handleFizzleComplete(fizzle.id, fizzle.objectId)}
+        />
+      ))}
+
+      {/* CR 608.2b: every target illegal — rose shake, then the drop (z-46) */}
+      {activeAllTargetsFizzles.map((fizzle) => (
+        <AllTargetsFizzleAnimation
+          key={`all-targets-fizzle-${fizzle.id}`}
+          fizzle={fizzle}
+          onStart={() => handleFizzleStart(fizzle.objectId)}
+          onComplete={() => handleAllTargetsFizzleComplete(fizzle.id, fizzle.objectId)}
         />
       ))}
 
