@@ -14,6 +14,7 @@ import { useUnplayableNudge } from "../../hooks/useUnplayableNudge.ts";
 import { UNPLAYABLE_ROSE_EDGE } from "../../animation/unplayableCard.ts";
 import { getCardImageSrcSetProps } from "../card/cardImageSrcSet.ts";
 import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
+import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
 import type { CardPrinting, GameObject, ManaCost, ObjectId } from "../../adapter/types.ts";
 import {
@@ -52,6 +53,10 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
   const hasPriority = useGameStore((s) =>
     canActForWaitingState && s.waitingFor?.type === "Priority",
   );
+  // Decoration only: a quick automatic pass must not flash the playable ring.
+  // The tap/click path below still reads `isPlayable` and acts at once.
+  const { priorityPauseLit } = useStateDisplay();
+  const playableGlow = hasPriority && priorityPauseLit;
 
   const waitingForType = useGameStore((s) => s.waitingFor?.type);
 
@@ -226,7 +231,7 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
                     manaCost={obj.mana_cost}
                     backFaceManaCost={obj.back_face?.mana_cost}
                     isPlayable={isPlayable}
-                    hasPriority={hasPriority}
+                    showPlayableGlow={playableGlow}
                     stormCopyCount={prospectiveStormCounts[String(obj.id)]}
                     onPlay={playCard}
                     onDebugOpen={handleDebugOpen}
@@ -252,7 +257,7 @@ interface DrawerCardProps {
   manaCost: ManaCost;
   backFaceManaCost?: ManaCost;
   isPlayable: boolean;
-  hasPriority: boolean;
+  showPlayableGlow: boolean;
   stormCopyCount?: number;
   onPlay: (objectId: number) => void;
   onDebugOpen: (objectId: number, x: number, y: number) => void;
@@ -269,7 +274,7 @@ const DrawerCard = memo(function DrawerCard({
   manaCost,
   backFaceManaCost,
   isPlayable,
-  hasPriority,
+  showPlayableGlow,
   stormCopyCount,
   onPlay,
   onDebugOpen,
@@ -325,7 +330,7 @@ const DrawerCard = memo(function DrawerCard({
     [objectId, isPlayable, onPlay, onDebugOpen, inspectObject, setPreviewSticky, firedRef, nudge],
   );
 
-  const glowClass = hasPriority && isPlayable
+  const glowClass = showPlayableGlow && isPlayable
     ? "ring-2 ring-cyan-400 shadow-[0_0_12px_3px_rgba(34,211,238,0.5)]"
     : "ring-1 ring-white/10";
   const refusalClass =

@@ -12,6 +12,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useLongPress } from "../../hooks/useLongPress.ts";
+import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { getPlayerId, useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
@@ -138,6 +139,11 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
   const hasPriority = useGameStore((s) =>
     canActForWaitingState && s.waitingFor?.type === "Priority",
   );
+  // A quick automatic pass must not flash the playable glow. The engine fact
+  // (`hasPriority`, `isPlayable`) still grants the click at once; only the
+  // decoration waits for the shared ordinary-priority pause.
+  const priorityPauseLit = useStateDisplay().priorityPauseLit;
+  const playableGlow = hasPriority && priorityPauseLit;
 
   const playableObjectIds = useMemo(() => {
     return new Set(Object.keys(legalActionsByObject ?? {}).map(Number));
@@ -788,8 +794,8 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
               expanded={expanded}
               dragZIndex={dragZIndex}
               isPlayable={isPlayable}
+              showPlayableGlow={playableGlow}
               isSelected={selectedCardId === obj.id}
-              hasPriority={hasPriority}
               isMobile={isMobile}
               stormCopyCount={prospectiveStormCounts[String(obj.id)]}
               onDecideRelease={decideHandRelease}
@@ -966,9 +972,11 @@ interface HandCardProps {
   dragZIndex: number;
   marginLeft: string | number;
   isPlayable: boolean;
+  /** Whether the playable glow is shown. The engine fact (`isPlayable`) is
+   *  immediate; this decoration waits for the ordinary-priority pause. */
+  showPlayableGlow: boolean;
   isSelected: boolean;
   isDragging: boolean;
-  hasPriority: boolean;
   isMobile: boolean;
   stormCopyCount?: number;
   onDragStart: (id: number) => void;
@@ -1015,9 +1023,9 @@ const HandCard = memo(function HandCard({
   dragZIndex,
   marginLeft,
   isPlayable,
+  showPlayableGlow,
   isSelected,
   isDragging,
-  hasPriority,
   isMobile,
   stormCopyCount,
   onDragStart: onDragStartProp,
@@ -1111,7 +1119,7 @@ const HandCard = memo(function HandCard({
   const { rose: refusalRose, nudge } = useUnplayableNudge();
   const nudgeRef = useRef<HTMLDivElement>(null);
 
-  const glowClass = hasPriority
+  const glowClass = showPlayableGlow
     ? isPlayable
       ? "shadow-[0_0_16px_4px_rgba(34,211,238,0.6)] ring-2 ring-cyan-400"
       : ""

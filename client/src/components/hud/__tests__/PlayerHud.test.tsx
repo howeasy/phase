@@ -21,6 +21,11 @@ import {
 } from "../../../test/factories/gameStateFactory.ts";
 import { OpponentHud } from "../OpponentHud.tsx";
 import { PlayerHud } from "../PlayerHud.tsx";
+import {
+  OWN_PRIORITY_PAUSE_MS,
+  PRIORITY_PAUSE_MS,
+} from "../../../viewmodel/stateDisplay.ts";
+import { resetPriorityPauseClock } from "../../../hooks/useRosePriorityLight.ts";
 
 describe("PlayerHud", () => {
   beforeEach(() => {
@@ -30,10 +35,13 @@ describe("PlayerHud", () => {
     // `afterEach`, so one spectator row cannot make every later seated row inert.
     useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false });
     useGameStore.setState({ gameState: buildGameState(), gameMode: null, waitingFor: null });
+    resetPriorityPauseClock();
   });
 
   afterEach(() => {
     cleanup();
+    resetPriorityPauseClock();
+    vi.useRealTimers();
   });
 
   it("renders local poison and speed as compact accessible badges", () => {
@@ -161,7 +169,7 @@ describe("PlayerHud", () => {
     ).toHaveLength(10);
   });
 
-  it("sizes the turn owner to its content and keeps a long name's full text", () => {
+  it("gives the life block one fixed width and keeps a long name's full text", () => {
     act(() =>
       useGameStore.setState({
         gameState: gameStateFactory.withPlayers(0, 1, 2).activePlayer(1).onTurn(3).build(),
@@ -183,8 +191,8 @@ describe("PlayerHud", () => {
     // The visible word is CSS-truncated; the text (hence the accessible name)
     // keeps the whole line.
     expect(turn.textContent).toContain("Anje Falkenrath, the Long-Named");
-    expect(turn.parentElement?.className).toContain("min-w-[76px]");
-    expect(turn.parentElement?.className).toContain("max-w-[120px]");
+    expect(turn.parentElement?.className).toContain("w-[104px]");
+    expect(turn.parentElement?.className).toContain("min-w-[104px]");
 
     act(() => useMultiplayerStore.setState({ playerNames: new Map() }));
   });
@@ -482,6 +490,8 @@ describe("PlayerHud", () => {
     }
 
     it("pulses only the piloted plate while a client controls another player's turn", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(0);
       act(() => {
         useGameStore.setState({
           gameMode: "online",
@@ -503,13 +513,20 @@ describe("PlayerHud", () => {
         </>,
       );
 
-      // The piloted seat is rendered at the bottom and is the one that acts.
+      // The piloted seat is rendered at the bottom and is the one that acts,
+      // but an ordinary priority window waits for the short shared pause.
+      expect(plate(1)).not.toHaveClass("state-plate-pulse");
+      act(() => {
+        vi.advanceTimersByTime(OWN_PRIORITY_PAUSE_MS);
+      });
       expect(plate(1)).toHaveClass("state-plate-pulse-emerald");
       // The controller's own plate must not pulse as well (CR 723.1).
       expect(plate(0)).not.toHaveClass("state-plate-pulse");
     });
 
     it("keeps the auto-pass pulse on the bottom plate, not the opponent holding priority", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(0);
       act(() => {
         useGameStore.setState({
           gameMode: "online",
@@ -530,6 +547,10 @@ describe("PlayerHud", () => {
         </>,
       );
 
+      expect(plate(0)).not.toHaveClass("state-plate-pulse");
+      act(() => {
+        vi.advanceTimersByTime(PRIORITY_PAUSE_MS);
+      });
       expect(plate(0)).toHaveClass("state-plate-pulse-amber");
       expect(plate(1)).not.toHaveClass("state-plate-pulse");
     });

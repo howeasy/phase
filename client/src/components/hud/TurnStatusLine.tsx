@@ -51,6 +51,15 @@ export function TurnStatusLine({
   // the first. A shared prompt keeps its amber treatment regardless of whether
   // the local seat is one of them.
   const shared = display.actors.length > 1;
+  // The pill's own chrome follows the shared ordinary-priority pause: a quick
+  // automatic pass must not flash a green (or shared amber) pill, and an armed
+  // auto-pass's pill waits with its amber light. The sentence below still names
+  // the live decision at once. Real decisions are lit now.
+  const pauseGated = display.status.kind === "priority"
+    || display.status.kind === "autoPass";
+  const priorityChromeLit = !pauseGated || display.priorityPauseLit;
+  const chromeMine = mine && priorityChromeLit;
+  const chromeShared = shared && priorityChromeLit;
   const actorNames = display.actors.map(getOpponentDisplayName);
   const remoteNames = display.actors
     .filter((seat) => seat !== localPlayerId)
@@ -77,19 +86,20 @@ export function TurnStatusLine({
   const namedWaiters = shared ? actorList : playerName;
 
   // Your decision reads as a positive prompt and carries a border for the whole
-  // time the decision is yours, independent of the timed attention cue; the
-  // border pulses while the Glow preference is on and is static with it off or
-  // under reduced motion. Waiting on someone else reads as a muted, patient
-  // state. The controller's pending alert adds a CSS-only
+  // time the decision is yours — an ordinary priority window only after the
+  // shared pause, a real decision at once — independent of the timed attention
+  // cue; the border pulses while the Glow preference is on and is static with it
+  // off or under reduced motion. Waiting on someone else reads as a muted,
+  // patient state. The controller's pending alert adds a CSS-only
   // ring/glow, stronger after escalation, when visual alerts are enabled.
   // Reduced motion keeps the ring static. Other seats retain their identity
   // color in the name, inside <Trans> so localization can reorder the sentence.
-  const tone = shared
+  const tone = chromeShared
     ? "border-amber-300/45 bg-amber-950/60 text-amber-50"
-    : mine
+    : chromeMine
       ? "border-emerald-400/40 bg-emerald-950/70 text-emerald-50"
       : "border-white/12 bg-slate-950/75 text-slate-200";
-  const turnBorderClass = mine && !shared
+  const turnBorderClass = chromeMine && !shared
     ? `priority-turn-border${pulseBorder ? " priority-turn-border-pulse" : ""}`
     : "";
 
@@ -103,9 +113,9 @@ export function TurnStatusLine({
   // required for GameplayTooltip's CSS `group-hover` + the badge's absolute anchor,
   // so the pill can no longer be `pointer-events-none` — fine, it lives in the
   // interactive action rail, not over the board.
-  const badgeTone = shared
+  const badgeTone = chromeShared
     ? "border-amber-300/60 bg-amber-400 text-amber-950"
-    : mine
+    : chromeMine
       ? "border-emerald-300/50 bg-emerald-400 text-emerald-950"
       : "border-white/20 bg-slate-900/95";
 
@@ -207,8 +217,8 @@ export function TurnStatusLine({
         <>
           <span
             aria-hidden
-            className={`h-1.5 w-1.5 shrink-0 rounded-full ${mine ? "bg-emerald-400" : shared ? "bg-amber-300" : ""}`}
-            style={mine || shared ? undefined : { backgroundColor: waitingSeatColor }}
+            className={`h-1.5 w-1.5 shrink-0 rounded-full ${chromeMine ? "bg-emerald-400" : chromeShared ? "bg-amber-300" : ""}`}
+            style={chromeMine || chromeShared ? undefined : { backgroundColor: waitingSeatColor }}
           />
           <span aria-hidden className="truncate">
             {status.kind === "contest"

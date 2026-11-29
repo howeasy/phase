@@ -116,6 +116,7 @@ function boardValue(committed: number[]) {
     manaTappableObjectIds: new Set<number>(),
     selectableSacrificeObjectIds: new Set<number>(),
     selectableManaCostCreatureIds: new Set<number>(),
+    showActivationRings: true,
     undoableTapObjectIds: new Set<number>(),
     validAttackerIds: new Set<number>(),
     validTargetObjectIds: new Set<number>(),

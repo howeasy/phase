@@ -5,7 +5,7 @@
  * priority" shown to a spectator) are caught at the rendered-text level.
  */
 import { act, cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Phase, StackEntry, WaitingFor } from "../../../adapter/types.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
@@ -18,6 +18,8 @@ import {
   targetSelectionWaitingForFactory,
 } from "../../../test/factories/gameStateFactory.ts";
 import { TurnStatusLine } from "../TurnStatusLine.tsx";
+import { OWN_PRIORITY_PAUSE_MS } from "../../../viewmodel/stateDisplay.ts";
+import { resetPriorityPauseClock } from "../../../hooks/useRosePriorityLight.ts";
 
 function createGameState(o: { active_player?: number; phase?: Phase; stack?: StackEntry[] } = {}) {
   return buildGameState({
@@ -76,6 +78,7 @@ const BOTTOM_FOR_REMOTE_PAIR: WaitingFor = {
 
 describe("TurnStatusLine", () => {
   beforeEach(() => {
+    resetPriorityPauseClock();
     useGameStore.getState().reset();
     useMultiplayerStore.setState({ activePlayerId: null, isSpectator: false, playerNames: new Map() });
     usePriorityAttentionStore.getState().publish({ cue: "none", chimeCount: 0 });
@@ -83,6 +86,8 @@ describe("TurnStatusLine", () => {
   });
   afterEach(() => {
     cleanup();
+    resetPriorityPauseClock();
+    vi.useRealTimers();
     useGameStore.getState().reset();
     useMultiplayerStore.setState({ activePlayerId: null, isSpectator: false, playerNames: new Map() });
     usePriorityAttentionStore.getState().publish({ cue: "none", chimeCount: 0 });
@@ -259,11 +264,19 @@ describe("TurnStatusLine", () => {
   });
 
   it("outlines the local player's own decision, pulsing only while the Glow preference is on", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
     setup({ seat: 0, waitingFor: { type: "Priority", data: { player: 0 } } });
     render(<TurnStatusLine />);
     const region = screen.getByRole("status");
     expect(region).toHaveTextContent("Your priority");
-    // The border holds for the whole decision, independent of the attention cue.
+    // An ordinary priority window is not a decision yet: its chrome waits for
+    // the short pause, then holds for as long as the window lasts.
+    expect(region).not.toHaveClass("priority-turn-border");
+
+    act(() => {
+      vi.advanceTimersByTime(OWN_PRIORITY_PAUSE_MS);
+    });
     expect(region).toHaveClass("priority-turn-border", "priority-turn-border-pulse");
 
     act(() => usePreferencesStore.getState().setPriorityAlertVisual(false));

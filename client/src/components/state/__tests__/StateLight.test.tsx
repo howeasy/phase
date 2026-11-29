@@ -54,19 +54,23 @@ describe("StateLight", () => {
     expect(wash).toHaveAttribute("data-state-side", "top");
   });
 
-  it("fades the rose wash in over 0.9s and out over 0.35s at the subtle strength", () => {
-    expect(declarations(".state-light").get("opacity")).toBe("0");
-    expect(declarations('.state-light[data-state-lit="true"]').get("opacity")).toBe("1");
-
-    const rose = declarations('.state-light[data-state-tone="rose"]');
-    expect(rose.get("--state-wash")).toBe("12%");
-    expect(rose.get("transition")).toBe(
+  it("fades every tone in over 0.9s and out over 0.35s at the subtle strength", () => {
+    const base = declarations(".state-light");
+    expect(base.get("opacity")).toBe("0");
+    expect(base.get("--state-wash")).toBeUndefined();
+    expect(base.get("background")).toContain("var(--state-wash, 12%)");
+    expect(base.get("transition")).toBe(
       "opacity 0.35s ease, transform 0.55s cubic-bezier(0.3, 0.8, 0.3, 1), background 0.4s",
     );
-    expect(
-      declarations('.state-light[data-state-tone="rose"][data-state-lit="true"]')
-        .get("transition-duration"),
-    ).toBe("0.9s, 0.55s, 0.4s");
+
+    const lit = declarations('.state-light[data-state-lit="true"]');
+    expect(lit.get("opacity")).toBe("1");
+    expect(lit.get("transition-duration")).toBe("0.9s, 0.55s, 0.4s");
+
+    // The wash weight is shared: no tone overrides the subtle strength.
+    expect(declarationsOf('.state-light[data-state-tone="rose"]')).toHaveLength(0);
+    expect(declarationsOf('.state-light[data-state-tone="emerald"]')).toHaveLength(0);
+    expect(declarationsOf('.state-light[data-state-tone="amber"]')).toHaveLength(0);
   });
 
   it("gives rose a still border and glow instead of the plate pulse", () => {

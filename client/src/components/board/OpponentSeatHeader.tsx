@@ -168,6 +168,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
             <div className={`flex min-w-0 items-center justify-center ${compact ? "gap-1" : "gap-1.5"}`}>
               <span
                 className={`min-w-0 truncate text-center text-[10px] font-bold uppercase tracking-[0.16em] ${labelWidth}`}
+                title={label}
                 style={{ color: seatColor }}
               >
                 {label}
@@ -180,7 +181,10 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
               )}
               <LifeTotal playerId={playerId} size="sm" hideLabel />
             </div>
-            <LifeBar playerId={playerId} className="w-full" />
+            <LifeBar
+              playerId={playerId}
+              className={compact ? "w-[6.5rem] max-w-full" : "w-[8.75rem] max-w-full"}
+            />
           </div>
           <PlayerLatency playerId={playerId} />
           {/* The enclosing identity block is pointer-events-none (so the

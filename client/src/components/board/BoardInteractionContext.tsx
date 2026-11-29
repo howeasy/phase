@@ -22,6 +22,10 @@ interface BoardInteractionState {
   incomingAttackerCounts: ReadonlyMap<number, number>;
   manaTappableObjectIds: Set<number>;
   selectableSacrificeObjectIds: Set<number>;
+  /** False while an ordinary priority window is still inside the shared pause,
+   *  so activation rings do not flash during automatic passes. Decoration
+   *  only: the activatable and mana sets still gate every click. */
+  showActivationRings: boolean;
   selectableManaCostCreatureIds: Set<number>;
   undoableTapObjectIds: Set<number>;
   validAttackerIds: Set<number>;
@@ -40,6 +44,7 @@ const EMPTY_STATE: BoardInteractionState = {
   incomingAttackerCounts: EMPTY_MAP,
   manaTappableObjectIds: EMPTY_SET,
   selectableSacrificeObjectIds: EMPTY_SET,
+  showActivationRings: true,
   selectableManaCostCreatureIds: EMPTY_SET,
   undoableTapObjectIds: EMPTY_SET,
   validAttackerIds: EMPTY_SET,

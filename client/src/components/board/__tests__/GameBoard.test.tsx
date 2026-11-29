@@ -437,6 +437,25 @@ describe("GameBoard state light", () => {
     expect(wash).toHaveAttribute("data-state-lit", "false");
   });
 
+  it("paints the table wash into the page background host when one is given", () => {
+    useGameStore.setState({
+      waitingFor: waitingForFactory.targetSelection({ player: 0 }).build(),
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
+
+    const { container } = render(
+      <GameBoard effectiveMultiplayerBoardLayout="focused" tableWashHost={host} />,
+    );
+
+    const wash = host.querySelector<HTMLElement>('[data-state-act][data-state-lit="true"]');
+    expect(wash).not.toBeNull();
+    expect(wash).toHaveAttribute("data-state-tone", "emerald");
+    // The board itself no longer holds the wash: it is a page background layer.
+    expect(container.querySelector("[data-state-act]")).toBeNull();
+    host.remove();
+  });
+
   it("renders a Physical Contest's shared light from the model, not from actors", () => {
     useGameStore.setState({ waitingFor: contest });
 

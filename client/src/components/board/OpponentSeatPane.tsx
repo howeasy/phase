@@ -85,7 +85,7 @@ export function OpponentSeatPane({
         className="pointer-events-none absolute inset-0 opacity-65 transition-opacity duration-200 group-hover/opponent-seat:opacity-100 group-focus-within/opponent-seat:opacity-100"
         style={laneTintStyle}
       />
-      {/* Always mounted: clearing the light fades the rose wash out rather
+      {/* Always mounted: clearing the light fades the wash out rather
           than removing it. `tone` alone decides whether it is lit. */}
       <StateLight tone={lightTone} side="bottom" className="!bottom-0 !left-0 !right-0 !top-auto !h-1/2" />
       <div

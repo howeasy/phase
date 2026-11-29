@@ -7,9 +7,15 @@ import {
 } from "../hooks/usePlayerId.ts";
 import { useGameStore } from "../stores/gameStore.ts";
 import { useMultiplayerStore } from "../stores/multiplayerStore.ts";
-import { stateDisplayFor } from "../viewmodel/stateDisplay.ts";
+import {
+  priorityPauseThreshold,
+  stateDisplayFor,
+} from "../viewmodel/stateDisplay.ts";
 import type { StateDisplay } from "../viewmodel/stateDisplay.ts";
-import { rosePriorityClockKey, useRosePriorityLight } from "./useRosePriorityLight.ts";
+import {
+  priorityPauseClockKey,
+  usePriorityPause,
+} from "./useRosePriorityLight.ts";
 
 /**
  * Store adapter for the pure `stateDisplayFor()` projection. Every surface
@@ -54,19 +60,21 @@ export function useStateDisplay(): StateDisplay {
       gameMode,
     ],
   );
-  // The rose seat light on an ordinary priority window waits for the one
-  // shared clock. The clock is observed from the stores outside rendering, so
-  // this component only reads the answer; a late mount reads the same elapsed
-  // pause as the surfaces that were already showing it.
-  const clockKey = rosePriorityClockKey(base.prioritySeat, sessionGeneration);
-  const roseLit = useRosePriorityLight(clockKey);
-  // The pause gates only the rose priority presentation. An armed auto-pass
-  // and the local seat's emerald light stay immediate, and the clock keeps
-  // running underneath them.
-  const pausingRose =
-    base.status.kind === "priority" && base.light.tone === "rose";
+  // An ordinary priority window waits for the one shared clock, whatever tone
+  // it presents — rose, emerald or amber. The clock is observed from the
+  // stores outside rendering, so this component only reads the answer; a late
+  // mount reads the same elapsed pause as the surfaces already showing it.
+  const pauseThreshold = priorityPauseThreshold(base);
+  const clockKey = pauseThreshold === null
+    ? null
+    : priorityPauseClockKey(base.prioritySeat, sessionGeneration);
+  const pauseElapsed = usePriorityPause(clockKey, pauseThreshold);
+  // No key means nothing to pause on: never strand the chrome unlit.
+  const pauseLit = clockKey === null || pauseElapsed;
   return useMemo(
-    () => (pausingRose && !roseLit ? { ...base, priorityRoseLit: false } : base),
-    [base, pausingRose, roseLit],
+    () => (pauseThreshold !== null && !pauseLit
+      ? { ...base, priorityPauseLit: false }
+      : base),
+    [base, pauseThreshold, pauseLit],
   );
 }

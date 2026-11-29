@@ -1208,29 +1208,21 @@ select.select-dark option {
   height: 58%;
   background: radial-gradient(
     55% 100% at 50% 100%,
-    color-mix(in srgb, var(--state-who) var(--state-wash, 30%), transparent),
+    color-mix(in srgb, var(--state-who) var(--state-wash, 12%), transparent),
     transparent 72%
   );
-  /* Unlit is invisible but mounted, so the rose wash can fade between the two
+  /* Unlit is invisible but mounted, so the wash can fade between the two
      instead of mounting and unmounting at full strength. */
   opacity: 0;
-  transition: transform 0.55s cubic-bezier(0.3, 0.8, 0.3, 1), background 0.4s;
-}
-
-.state-light[data-state-lit="true"] {
-  opacity: 1;
-}
-
-/* Rose only: the mock-up's "Subtle" strength, scaled to today's 30% baseline
-   (18% of the mock-up's 45% → 12% here), easing in over 0.9s and out over
-   0.35s. Emerald and amber keep their immediate appearance. */
-.state-light[data-state-tone="rose"] {
-  --state-wash: 12%;
   transition: opacity 0.35s ease,
     transform 0.55s cubic-bezier(0.3, 0.8, 0.3, 1), background 0.4s;
 }
 
-.state-light[data-state-tone="rose"][data-state-lit="true"] {
+.state-light[data-state-lit="true"] {
+  opacity: 1;
+  /* The mock-up's "Subtle" strength, for every tone: 18% of the mock-up's 45%
+     scaled to today's 30% baseline is 12%, easing in over 0.9s and out over
+     0.35s. Rose, emerald and amber therefore read identically in weight. */
   transition-duration: 0.9s, 0.55s, 0.4s;
 }
 
@@ -1301,9 +1293,7 @@ select.select-dark option {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .state-light,
-  .state-light[data-state-tone="rose"],
-  .state-light[data-state-tone="rose"][data-state-lit="true"] {
+  .state-light {
     transition: none;
   }
 

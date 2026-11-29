@@ -17,7 +17,10 @@ import {
 } from "../../test/factories/gameStateFactory.ts";
 import {
   DECISION_BY_VARIANT,
+  OWN_PRIORITY_PAUSE_MS,
+  PRIORITY_PAUSE_MS,
   autoPassKind,
+  priorityPauseThreshold,
   priorityWaitSeat,
   publishedPriorityActors,
   seatAttentionTone,
@@ -504,5 +507,61 @@ describe("stateDisplay", () => {
     expect(contest.act).toBe("both");
     expect(seatAttentionTone(contest, 0)).toBe("amber");
     expect(seatAttentionTone(contest, 1)).toBe("amber");
+  });
+});
+
+describe("priorityPauseThreshold", () => {
+  it("gives the bottom actor 800ms and an opponent 2000ms", () => {
+    expect(priorityPauseThreshold(display(PRIORITY_MINE))).toBe(OWN_PRIORITY_PAUSE_MS);
+    expect(
+      priorityPauseThreshold(display(PRIORITY_THEIRS, { canActLocal: false })),
+    ).toBe(PRIORITY_PAUSE_MS);
+  });
+
+  it("waits 2000ms for an auto-pass however the presentation is coloured", () => {
+    const armed = display(PRIORITY_THEIRS, {
+      canActLocal: false,
+      autoPass: { type: "UntilTurnBoundary", until: "MyNextTurnStart" },
+    });
+    expect(armed.status).toEqual({ kind: "autoPass", autoPass: "myNextTurn" });
+    expect(priorityPauseThreshold(armed)).toBe(PRIORITY_PAUSE_MS);
+  });
+
+  it("has no pause for a real decision", () => {
+    expect(
+      priorityPauseThreshold(
+        display(waitingForFactory.targetSelection({ player: 1 }).build(), {
+          canActLocal: false,
+        }),
+      ),
+    ).toBeNull();
+    expect(priorityPauseThreshold(display(MULLIGAN_BOTH))).toBeNull();
+  });
+
+  it("uses the actor's short pause on a shared ordinary window", () => {
+    const gameState = buildGameState({
+      turn_number: 4,
+      active_player: 0,
+      players: buildPlayers([0, 1, 2, 3]),
+      derived: {
+        priority_decision_bindings: [
+          { semantic_owner: 0, authorized_actor: 0 },
+          { semantic_owner: 1, authorized_actor: 1 },
+        ],
+      },
+    });
+    const shared = display(PRIORITY_MINE, { gameState });
+    expect(shared.act).toBe("both");
+    expect(priorityPauseThreshold(shared)).toBe(OWN_PRIORITY_PAUSE_MS);
+
+    const bystander = stateDisplayFor({
+      gameState,
+      waitingFor: PRIORITY_MINE,
+      perspective: 2,
+      canActLocal: false,
+      autoPass: null,
+      spectating: false,
+    });
+    expect(priorityPauseThreshold(bystander)).toBe(PRIORITY_PAUSE_MS);
   });
 });

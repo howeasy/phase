@@ -4,13 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { WaitingFor } from "../../adapter/types.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import {
-  ROSE_PRIORITY_PAUSE_MS,
-  resetRosePriorityClock,
-  rosePriorityTimerArmed,
-} from "../useRosePriorityLight.ts";
+  OWN_PRIORITY_PAUSE_MS,
+  PRIORITY_PAUSE_MS,
+  seatAttentionTone,
+} from "../../viewmodel/stateDisplay.ts";
 import { useStateDisplay } from "../useStateDisplay.ts";
-import { seatAttentionTone } from "../../viewmodel/stateDisplay.ts";
+import {
+  priorityPauseTimerArmed,
+  resetPriorityPauseClock,
+} from "../useRosePriorityLight.ts";
 import {
   buildGameState,
   buildPlayers,
@@ -38,17 +42,18 @@ function setWait(
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(0);
-  resetRosePriorityClock();
+  resetPriorityPauseClock();
+  useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false });
 });
 
 afterEach(() => {
   cleanup();
-  resetRosePriorityClock();
+  resetPriorityPauseClock();
   vi.useRealTimers();
   useGameStore.setState({ gameState: null, waitingFor: null, gameMode: null });
 });
 
-describe("the rose priority pause", () => {
+describe("the shared priority pause", () => {
   it("never lights for quick passes between seats", () => {
     const { result, rerender } = renderHook(() => useStateDisplay());
 
@@ -69,7 +74,7 @@ describe("the rose priority pause", () => {
     const { result } = renderHook(() => useStateDisplay());
 
     act(() => {
-      vi.advanceTimersByTime(ROSE_PRIORITY_PAUSE_MS - 1);
+      vi.advanceTimersByTime(PRIORITY_PAUSE_MS - 1);
     });
     expect(seatAttentionTone(result.current, 1)).toBeNull();
 
@@ -142,7 +147,7 @@ describe("the rose priority pause", () => {
     });
 
     act(() => {
-      vi.advanceTimersByTime(ROSE_PRIORITY_PAUSE_MS - 1);
+      vi.advanceTimersByTime(PRIORITY_PAUSE_MS - 1);
     });
     expect(seatAttentionTone(result.current, 1)).toBeNull();
 
@@ -178,7 +183,7 @@ describe("the rose priority pause", () => {
 
     // The original wait began at 0 and has run for 1600 ms: 400 remaining.
     act(() => {
-      vi.advanceTimersByTime(ROSE_PRIORITY_PAUSE_MS - 1_601);
+      vi.advanceTimersByTime(PRIORITY_PAUSE_MS - 1_601);
     });
     expect(seatAttentionTone(result.current, 1)).toBeNull();
 
@@ -194,7 +199,7 @@ describe("the rose priority pause", () => {
 
     // Time passes with no timer callback, as in a background tab.
     act(() => {
-      vi.setSystemTime(ROSE_PRIORITY_PAUSE_MS + 500);
+      vi.setSystemTime(PRIORITY_PAUSE_MS + 500);
     });
     expect(seatAttentionTone(result.current, 1)).toBeNull();
 
@@ -233,10 +238,46 @@ describe("the rose priority pause", () => {
     expect(seatAttentionTone(result.current, 1)).toBe("rose");
   });
 
-  it("keeps the local seat's emerald and a shared decision's amber immediate", () => {
+  it("keeps the local seat's own priority emerald behind the short pause", () => {
     setWait(buildPriorityWaitingFor({ data: { player: 0 } }));
     const mine = renderHook(() => useStateDisplay());
+    expect(seatAttentionTone(mine.result.current, 0)).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(OWN_PRIORITY_PAUSE_MS - 1);
+    });
+    expect(seatAttentionTone(mine.result.current, 0)).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
     expect(seatAttentionTone(mine.result.current, 0)).toBe("emerald");
+  });
+
+  it("never flashes emerald through a short own-seat pass", () => {
+    const { result } = renderHook(() => useStateDisplay());
+
+    act(() => {
+      setWait(buildPriorityWaitingFor({ data: { player: 0 } }));
+    });
+    act(() => {
+      vi.advanceTimersByTime(OWN_PRIORITY_PAUSE_MS - 100);
+    });
+    expect(seatAttentionTone(result.current, 0)).toBeNull();
+
+    // The automatic pass moves on before the short pause elapses.
+    act(() => {
+      setWait(buildPriorityWaitingFor({ data: { player: 1 } }));
+    });
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(seatAttentionTone(result.current, 1)).toBeNull();
+  });
+
+  it("keeps a shared real decision's amber immediate", () => {
+    setWait(buildPriorityWaitingFor({ data: { player: 0 } }));
+    const mine = renderHook(() => useStateDisplay());
 
     const shared: WaitingFor = {
       type: "MulliganDecision",
@@ -255,12 +296,106 @@ describe("the rose priority pause", () => {
     expect(seatAttentionTone(mine.result.current, 2)).toBe("amber");
   });
 
+  it("keeps an auto-pass's amber behind the long pause, and its stop control immediate", () => {
+    setWait(buildPriorityWaitingFor({ data: { player: 1 } }), {
+      auto_pass: { 0: { type: "UntilTurnBoundary", until: "MyNextTurnStart" } },
+    });
+    const { result } = renderHook(() => useStateDisplay());
+
+    expect(result.current.dock).toEqual({ kind: "autoPass", autoPass: "myNextTurn" });
+    expect(seatAttentionTone(result.current, 0)).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(PRIORITY_PAUSE_MS - 1);
+    });
+    expect(seatAttentionTone(result.current, 0)).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(seatAttentionTone(result.current, 0)).toBe("amber");
+  });
+
+  it("uses one clock when rose turns amber mid-window instead of restarting", () => {
+    setWait(buildPriorityWaitingFor({ data: { player: 1 } }));
+    const { result } = renderHook(() => useStateDisplay());
+
+    act(() => {
+      vi.advanceTimersByTime(1_200);
+    });
+    // Arming the auto-pass recolours the bottom plate; the wait is the same.
+    act(() => {
+      setWait(buildPriorityWaitingFor({ data: { player: 1 } }), {
+        auto_pass: { 0: { type: "UntilTurnBoundary", until: "MyNextTurnStart" } },
+      });
+    });
+    expect(seatAttentionTone(result.current, 0)).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(PRIORITY_PAUSE_MS - 1_201);
+    });
+    expect(seatAttentionTone(result.current, 0)).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(seatAttentionTone(result.current, 0)).toBe("amber");
+  });
+
+  it("gives a shared ordinary priority window 800ms only to its bottom actor", () => {
+    const sharedGameState = (perspective: number) => buildGameState({
+      turn_number: 4,
+      active_player: perspective,
+      players: buildPlayers([0, 1, 2, 3]),
+      waiting_for: buildPriorityWaitingFor({ data: { player: 0 } }),
+      derived: {
+        priority_decision_bindings: [
+          { semantic_owner: 0, authorized_actor: 0 },
+          { semantic_owner: 1, authorized_actor: 1 },
+        ],
+      },
+    });
+
+    useGameStore.setState({
+      gameMode: "local",
+      gameState: sharedGameState(0),
+      waitingFor: buildPriorityWaitingFor({ data: { player: 0 } }),
+    });
+    const actor = renderHook(() => useStateDisplay());
+    expect(seatAttentionTone(actor.result.current, 0)).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(OWN_PRIORITY_PAUSE_MS);
+    });
+    expect(seatAttentionTone(actor.result.current, 0)).toBe("amber");
+    actor.unmount();
+
+    resetPriorityPauseClock();
+    useMultiplayerStore.setState({ activePlayerId: 2, isSpectator: false });
+    useGameStore.setState({
+      gameMode: "online",
+      gameState: sharedGameState(2),
+      waitingFor: buildPriorityWaitingFor({ data: { player: 0 } }),
+    });
+    const bystander = renderHook(() => useStateDisplay());
+    expect(seatAttentionTone(bystander.result.current, 0)).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(OWN_PRIORITY_PAUSE_MS);
+    });
+    expect(seatAttentionTone(bystander.result.current, 0)).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(PRIORITY_PAUSE_MS - OWN_PRIORITY_PAUSE_MS);
+    });
+    expect(seatAttentionTone(bystander.result.current, 0)).toBe("amber");
+    bystander.unmount();
+    useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false });
+  });
+
   it("keeps one pause through StrictMode's setup-cleanup-setup", () => {
     setWait(buildPriorityWaitingFor({ data: { player: 1 } }));
     const { result } = renderHook(() => useStateDisplay(), { wrapper: StrictMode });
 
     act(() => {
-      vi.advanceTimersByTime(ROSE_PRIORITY_PAUSE_MS - 1);
+      vi.advanceTimersByTime(PRIORITY_PAUSE_MS - 1);
     });
     expect(seatAttentionTone(result.current, 1)).toBeNull();
 
@@ -294,10 +429,10 @@ describe("the rose priority pause", () => {
     act(() => {
       vi.advanceTimersByTime(1_500);
     });
-    expect(rosePriorityTimerArmed()).toBe(true);
+    expect(priorityPauseTimerArmed()).toBe(true);
 
     first.unmount();
-    expect(rosePriorityTimerArmed()).toBe(false);
+    expect(priorityPauseTimerArmed()).toBe(false);
   });
 
   it("never carries a pause across a replaced game", () => {
@@ -313,7 +448,7 @@ describe("the rose priority pause", () => {
     expect(seatAttentionTone(result.current, 1)).toBeNull();
 
     act(() => {
-      vi.advanceTimersByTime(ROSE_PRIORITY_PAUSE_MS);
+      vi.advanceTimersByTime(PRIORITY_PAUSE_MS);
     });
     expect(seatAttentionTone(result.current, 1)).toBe("rose");
   });
@@ -325,7 +460,7 @@ describe("the rose priority pause", () => {
 
     expect(seatAttentionTone(result.current, 1)).toBeNull();
     act(() => {
-      vi.advanceTimersByTime(ROSE_PRIORITY_PAUSE_MS);
+      vi.advanceTimersByTime(PRIORITY_PAUSE_MS);
     });
     expect(seatAttentionTone(result.current, 1)).toBe("rose");
   });

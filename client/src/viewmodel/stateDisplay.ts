@@ -345,20 +345,22 @@ export interface StateDisplay {
   autoPass: AutoPassKind;
   spectating: boolean;
   /**
-   * The seat whose ordinary priority window the rose pause measures, or `null`
-   * when the pending prompt is not such a window. Independent of how that
-   * window is presented: arming a local auto-pass recolours the light to amber
-   * but does not replace the wait the table is still on, so cancelling it must
-   * not restart the pause.
+   * The seat whose ordinary priority window the shared pause measures, or
+   * `null` when the pending prompt is not such a window. Independent of how
+   * that window is presented: arming a local auto-pass recolours the light to
+   * amber but does not replace the wait the table is still on, so cancelling
+   * it must not restart the pause.
    */
   prioritySeat: PlayerId | null;
   /**
-   * Whether a rose seat light on an ordinary priority window has been held
-   * past the shared pause. Always true for emerald and amber, and for every
-   * real decision; false until the game has waited on the same seat for
-   * `ROSE_PRIORITY_PAUSE_MS`. `useStateDisplay` fills it from the one clock.
+   * Whether an ordinary priority window has been held past the shared pause,
+   * so its chrome (wash, plate pulse, light, status pill, playable glow) may
+   * appear. Always true for every real decision; false until the game has
+   * waited on the same seat for {@link PRIORITY_PAUSE_MS} (or
+   * {@link OWN_PRIORITY_PAUSE_MS} when the bottom seat is the one acting).
+   * `useStateDisplay` fills it from the one clock.
    */
-  priorityRoseLit: boolean;
+  priorityPauseLit: boolean;
   /** True when this client may answer the prompt (or shares a mulligan). */
   mine: boolean;
 }
@@ -601,7 +603,7 @@ export function stateDisplayFor({
     // `status` and `light` but leaves the seat the table is waiting on.
     prioritySeat: priorityWaitSeat(waitingFor),
     // `useStateDisplay` replaces this with the shared clock's answer.
-    priorityRoseLit: true,
+    priorityPauseLit: true,
     mine,
   };
 }
@@ -617,6 +619,29 @@ export function priorityWaitSeat(waitingFor: WaitingFor | null): PlayerId | null
   return waitingFor?.type === "Priority" ? waitingFor.data.player : null;
 }
 
+/** How long an ordinary priority window must last before opponent and
+ *  auto-pass chrome may appear. A quick automatic pass never lights. */
+export const PRIORITY_PAUSE_MS = 2000;
+
+/** The pause for the bottom seat's own ordinary priority window. Shorter
+ *  because that seat is the one acting: it should read as "your priority",
+ *  not as a warning. */
+export const OWN_PRIORITY_PAUSE_MS = 800;
+
+/**
+ * The pause an ordinary priority presentation needs, or `null` when the
+ * pending prompt is a real decision (which is shown at once). Auto-pass uses
+ * the long pause even though the bottom seat owns the presentation; a shared
+ * ordinary window uses the short pause only when the bottom seat is an actor.
+ */
+export function priorityPauseThreshold(
+  display: Pick<StateDisplay, "status" | "mine">,
+): number | null {
+  if (display.status.kind === "autoPass") return PRIORITY_PAUSE_MS;
+  if (display.status.kind !== "priority") return null;
+  return display.mine ? OWN_PRIORITY_PAUSE_MS : PRIORITY_PAUSE_MS;
+}
+
 /**
  * Pulse tone for one rendered seat: emerald when the bottom seat is the actor,
  * rose when an opponent acts, amber when the decision is shared or the bottom
@@ -625,31 +650,34 @@ export function priorityWaitSeat(waitingFor: WaitingFor | null): PlayerId | null
  * Resolved entirely against the display's rendered perspective, so exactly one
  * plate pulses under CR 723 turn control, and the amber auto-pass pulse stays
  * on the bottom plate instead of following the opponent who holds priority.
+ *
+ * An ordinary priority window (and the auto-pass presentation on it) is gated
+ * by the one shared pause: a quick automatic pass lights nothing, in any tone.
+ * Real decisions, including a shared one and a Physical Contest, light at once.
  */
 export function seatAttentionTone(
   display: StateDisplay,
   playerId: PlayerId,
 ): LightTone | null {
   if (display.act === "none") return null;
+  const pauseGated = display.status.kind === "priority"
+    || display.status.kind === "autoPass";
+  const lit = !pauseGated || display.priorityPauseLit;
   if (display.act === "both") {
     // A shared decision lights the seats that share it. A Physical Contest has
     // no submitting seat at all, so its shared light belongs to every area.
-    return display.actors.length === 0 || display.actors.includes(playerId)
+    return lit && (display.actors.length === 0 || display.actors.includes(playerId))
       ? "amber"
       : null;
   }
   if (display.act === "auto") {
-    return playerId === display.perspective ? "amber" : null;
+    return lit && playerId === display.perspective ? "amber" : null;
   }
-  // A rose light on an ordinary priority window is a pause, not a decision:
-  // it waits for the shared clock. Every other rose answer (a real decision,
-  // and spectating a seat) is lit at once.
-  const roseLit = display.status.kind !== "priority" || display.priorityRoseLit;
   if (display.spectating) {
-    return roseLit && display.actors.includes(playerId) ? "rose" : null;
+    return lit && display.actors.includes(playerId) ? "rose" : null;
   }
   if (playerId === display.perspective) {
-    return display.mine ? "emerald" : null;
+    return display.mine && lit ? "emerald" : null;
   }
-  return roseLit && display.actors.includes(playerId) ? "rose" : null;
+  return lit && display.actors.includes(playerId) ? "rose" : null;
 }

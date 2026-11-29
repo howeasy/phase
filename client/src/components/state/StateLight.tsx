@@ -5,7 +5,7 @@ import type { Act, LightSide, LightTone } from "../../viewmodel/stateDisplay.ts"
 
 interface StateLightProps {
   /** The wash to show, or `null` when nothing is lit. The element stays
-   *  mounted so the rose wash can fade its opacity out instead of vanishing. */
+   *  mounted so the wash can fade its opacity out instead of vanishing. */
   tone: LightTone | null;
   /** Which half of the table is lit. Derived from `act` unless a split pane
    *  needs a fixed bottom glow inside its own box. */
@@ -25,9 +25,10 @@ const TONE_COLOR: Record<LightTone, string> = {
  * `pointer-events-none`, `aria-hidden`, and no state.
  *
  * The element is never conditionally mounted: clearing the light sets
- * `data-state-lit="false"`, which the stylesheet fades (rose out over 0.35s)
- * while the last tone and geometry stay for the transition. Emerald and amber
- * keep their immediate appearance.
+ * `data-state-lit="false"`, which fades out over 0.35s while the last tone and
+ * geometry stay for the transition. Every tone fades in with the mock-up's
+ * subtle strength; which tone appears at all, and when, is the display's
+ * business (`seatAttentionTone` and the shared priority pause).
  */
 export function StateLight({ tone, side, act = "me", className = "" }: StateLightProps) {
   const lit = tone !== null;

@@ -155,13 +155,17 @@ export function HudPlate({
           )}
           <span
             className={labelClass}
+            title={label}
             style={seatColor ? { color: seatColor } : { color: "rgba(255,255,255,0.68)" }}
           >
             {label}
           </span>
           {life ? <div className="shrink-0">{life}</div> : null}
         </div>
-        {lifeBar ? <div className="w-full min-w-0">{lifeBar}</div> : null}
+        {/* One fixed bar length per density, independent of the name above. */}
+        {lifeBar ? (
+          <div className={compact ? "w-[5.5rem]" : "w-[7rem]"}>{lifeBar}</div>
+        ) : null}
         <div className={`flex min-w-0 items-center justify-center ${childGap}`}>
           {children}
         </div>

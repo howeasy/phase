@@ -1,36 +1,50 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 
 import { useGameStore } from "../stores/gameStore.ts";
-import { priorityWaitSeat } from "../viewmodel/stateDisplay.ts";
+import {
+  PRIORITY_PAUSE_MS,
+  priorityWaitSeat,
+} from "../viewmodel/stateDisplay.ts";
 
 /**
- * The one clock behind the rose seat light on an ordinary priority window.
+ * The one clock behind an ordinary priority window's chrome, in every tone.
  *
- * A quick priority pass is not a decision, so the table wash and the plate and
- * header treatments must not flash for it. The clock is keyed on the seat the
- * game is waiting on: a new seat restarts the pause, while any number of state
- * updates that leave the same seat holding the same priority window keep it
- * running. The key comes from the authoritative store, observed outside React
- * rendering, so two commits batched into one render still reach it: priority
- * passing to seat 2 and back to seat 1 in one batch is an interruption and
- * restarts the pause, even though no surface ever rendered seat 2. Components
- * only read the result, so a surface that mounts late (a tab switch, a layout
- * change) sees the elapsed pause instead of starting its own. When the last
- * reader unmounts, the timer is dropped: no clock survives leaving the game.
+ * A quick priority pass is not a decision, so the table wash, the plate pulse
+ * and the seat light must not flash for it — rose on an opponent's window,
+ * emerald on the bottom seat's own, amber while an auto-pass is armed. The
+ * clock is keyed on the seat the game is waiting on: a new seat restarts the
+ * pause, while any number of state updates that leave the same seat holding
+ * the same priority window keep it running — including a presentation that
+ * switches between rose, emerald and amber. The key comes from the
+ * authoritative store, observed outside React rendering, so two commits
+ * batched into one render still reach it: priority passing to seat 2 and back
+ * to seat 1 in one batch is an interruption and restarts the pause, even
+ * though no surface ever rendered seat 2. Components only read the result, so
+ * a surface that mounts late (a tab switch, a layout change) sees the elapsed
+ * pause instead of starting its own. When the last reader unmounts, the timer
+ * is dropped: no clock survives leaving the game.
+ *
+ * The clock measures one start time; the threshold is the display's answer
+ * (`priorityPauseThreshold`), so the same pause can present rose at 2000 ms,
+ * emerald at 800 ms, or amber at 2000 ms without a second clock.
  */
 
-/** How long the game must wait on the same seat before a rose priority light
- *  fades in. */
-export const ROSE_PRIORITY_PAUSE_MS = 2000;
-
-interface RosePriorityClock {
+interface PriorityPauseClock {
   key: string | null;
   sinceMs: number;
+  /** The threshold the current presentation is waiting for. */
+  thresholdMs: number;
   lit: boolean;
   timer: ReturnType<typeof setTimeout> | null;
 }
 
-const clock: RosePriorityClock = { key: null, sinceMs: 0, lit: false, timer: null };
+const clock: PriorityPauseClock = {
+  key: null,
+  sinceMs: 0,
+  thresholdMs: PRIORITY_PAUSE_MS,
+  lit: false,
+  timer: null,
+};
 const listeners = new Set<() => void>();
 let subscribers = 0;
 
@@ -50,7 +64,7 @@ function arm(nowMs: number): void {
   // With no reader nothing can be notified, and no timer may survive leaving
   // the game; the start time is kept and the first reader resumes the pause.
   if (subscribers === 0) return;
-  const remaining = Math.max(0, clock.sinceMs + ROSE_PRIORITY_PAUSE_MS - nowMs);
+  const remaining = Math.max(0, clock.sinceMs + clock.thresholdMs - nowMs);
   clock.timer = setTimeout(() => {
     clock.timer = null;
     if (clock.key !== null) {
@@ -64,7 +78,7 @@ function arm(nowMs: number): void {
  *  a blocked main thread) must not hold a wait that has already run out. */
 function lightIfElapsed(nowMs: number): void {
   if (clock.key === null || clock.lit) return;
-  if (clock.sinceMs + ROSE_PRIORITY_PAUSE_MS <= nowMs) {
+  if (clock.sinceMs + clock.thresholdMs <= nowMs) {
     clearTimer();
     clock.lit = true;
     notify();
@@ -74,17 +88,46 @@ function lightIfElapsed(nowMs: number): void {
 /**
  * Point the clock at the seat whose ordinary priority window the table is
  * waiting on, or clear it with `null`. The same key is a no-op except for a
- * catch-up when the pause has already elapsed, so every observation of every
- * reader agrees on one start time.
+ * threshold correction and a catch-up when the pause has already elapsed, so
+ * every observation of every reader agrees on one start time.
+ *
+ * `thresholdMs` is supplied by the display before its first read; a key
+ * change observed from the store starts at the long pause until that read
+ * arrives. A threshold change never moves `sinceMs`: switching presentation
+ * during the same wait cannot restart the pause into a flash.
  */
-function attendRosePriority(key: string | null, nowMs = Date.now()): void {
+function attendPriorityPause(
+  key: string | null,
+  thresholdMs?: number,
+  nowMs = Date.now(),
+): void {
   if (key === clock.key) {
-    lightIfElapsed(nowMs);
+    if (thresholdMs === undefined || thresholdMs === clock.thresholdMs) {
+      lightIfElapsed(nowMs);
+      return;
+    }
+    clock.thresholdMs = thresholdMs;
+    if (clock.sinceMs + clock.thresholdMs <= nowMs) {
+      if (!clock.lit) {
+        clearTimer();
+        clock.lit = true;
+        notify();
+      }
+      return;
+    }
+    // The wait now needs longer than the elapsed time. Fade the light back out
+    // rather than showing the new tone ahead of its own pause.
+    if (clock.lit) {
+      clock.lit = false;
+      notify();
+    }
+    arm(nowMs);
     return;
   }
   clearTimer();
   clock.key = key;
   clock.sinceMs = nowMs;
+  clock.thresholdMs = thresholdMs ?? PRIORITY_PAUSE_MS;
   clock.lit = false;
   if (key !== null) arm(nowMs);
 }
@@ -99,7 +142,7 @@ function suspend(): void {
 
 function resume(nowMs: number): void {
   if (clock.key === null || clock.lit) return;
-  if (clock.sinceMs + ROSE_PRIORITY_PAUSE_MS <= nowMs) {
+  if (clock.sinceMs + clock.thresholdMs <= nowMs) {
     clock.lit = true;
     return;
   }
@@ -125,14 +168,25 @@ function litForKey(key: string | null): boolean {
 }
 
 /**
- * Whether the shared rose pause has elapsed for the key the display names.
- * The snapshot is false for any other key, so a change of seat cannot show the
+ * Whether the shared pause has elapsed for the key the display names. The
+ * snapshot is false for any other key, so a change of seat cannot show the
  * old seat's lit state for a frame; the store observer starts the new pause
  * outside rendering and this hook only reads it.
  */
-export function useRosePriorityLight(key: string | null): boolean {
+export function usePriorityPause(
+  key: string | null,
+  thresholdMs: number | null,
+): boolean {
   const snapshot = useCallback(() => litForKey(key), [key]);
-  return useSyncExternalStore(subscribe, snapshot, () => false);
+  const lit = useSyncExternalStore(subscribe, snapshot, () => false);
+  // The display names the threshold; this corrects the long pause the store
+  // observer started with, without moving the pause's start time.
+  useEffect(() => {
+    if (key !== null && thresholdMs !== null) {
+      attendPriorityPause(key, thresholdMs);
+    }
+  }, [key, thresholdMs]);
+  return lit;
 }
 
 /**
@@ -140,7 +194,7 @@ export function useRosePriorityLight(key: string | null): boolean {
  * Shared by the rendered display and the store observer so the two cannot name
  * the pause differently.
  */
-export function rosePriorityClockKey(
+export function priorityPauseClockKey(
   prioritySeat: number | null,
   sessionGeneration: number,
 ): string | null {
@@ -148,9 +202,9 @@ export function rosePriorityClockKey(
 }
 
 /** The pause the authoritative store names right now. */
-function currentRoseClockKey(): string | null {
+function currentPauseKey(): string | null {
   const { waitingFor, gameSessionGeneration } = useGameStore.getState();
-  return rosePriorityClockKey(priorityWaitSeat(waitingFor), gameSessionGeneration);
+  return priorityPauseClockKey(priorityWaitSeat(waitingFor), gameSessionGeneration);
 }
 
 /**
@@ -165,7 +219,7 @@ let observingStores = false;
 function installStoreObserver(): void {
   if (observingStores) return;
   observingStores = true;
-  const sync = (): void => attendRosePriority(currentRoseClockKey());
+  const sync = (): void => attendPriorityPause(currentPauseKey());
   useGameStore.subscribe(sync);
   sync();
 }
@@ -177,21 +231,22 @@ function installStoreObserver(): void {
  */
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
-    attendRosePriority(currentRoseClockKey());
+    attendPriorityPause(currentPauseKey());
   });
 }
 
 /** Whether a pause timer is armed. A surface that leaves the game drops it;
  *  tests read this to prove no timer survives. */
-export function rosePriorityTimerArmed(): boolean {
+export function priorityPauseTimerArmed(): boolean {
   return clock.timer !== null;
 }
 
 /** Drop the clock and its timer. A surface that leaves the game drops the
  *  timer through `suspend`; tests use this to start from a clean pause. */
-export function resetRosePriorityClock(): void {
+export function resetPriorityPauseClock(): void {
   clearTimer();
   clock.key = null;
   clock.sinceMs = 0;
+  clock.thresholdMs = PRIORITY_PAUSE_MS;
   clock.lit = false;
 }

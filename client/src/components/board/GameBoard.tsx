@@ -1,4 +1,5 @@
 import { memo, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import type { PlayerId } from "../../adapter/types.ts";
@@ -45,6 +46,11 @@ interface GameBoardProps {
   /** Layout B: the local command dock renders in the desktop corner column
    *  instead of this board's middle row. */
   commandZoneInCorner?: boolean;
+  /** The page's background layer that the table wash is painted into, so the
+   *  wash sits behind the hand, the slim bar and every control (the board row
+   *  itself stacks above the hand row). Absent — a bare board in a test or a
+   *  replay — keeps the wash inline in the board. */
+  tableWashHost?: HTMLElement | null;
 }
 
 export const GameBoard = memo(function GameBoard({
@@ -54,6 +60,7 @@ export const GameBoard = memo(function GameBoard({
   onKickPlayer,
   onViewZone = () => {},
   commandZoneInCorner = false,
+  tableWashHost = null,
 }: GameBoardProps) {
   const { t } = useTranslation("game");
   const gameState = useGameStore((s) => s.gameState);
@@ -283,25 +290,32 @@ export const GameBoard = memo(function GameBoard({
           ? { side: "top", tone: opponentLightTone }
           : null;
 
+  // The wash is a background layer: when the page hands over its backdrop it
+  // is painted there, behind the hand row and the docked bar. A bare board
+  // (tests, replay) keeps it inline.
+  const tableWash = (
+    <StateLight
+      act={
+        tableLight?.side === "both"
+          ? "both"
+          : tableLight?.side === "top"
+            ? "them"
+            : tableLight
+              ? "me"
+              : undefined
+      }
+      side={tableLight?.side}
+      tone={tableLight?.tone ?? null}
+      className="z-0"
+    />
+  );
+
   return (
-    <BoardInteractionContext.Provider value={boardInteractionState}>
+    <BoardInteractionContext.Provider
+      value={{ ...boardInteractionState, showActivationRings: stateDisplay.priorityPauseLit }}
+    >
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        {/* Always mounted: clearing the light fades the rose wash out rather
-            than removing it. `tone` alone decides whether it is lit. */}
-        <StateLight
-          act={
-            tableLight?.side === "both"
-              ? "both"
-              : tableLight?.side === "top"
-                ? "them"
-                : tableLight
-                  ? "me"
-                  : undefined
-          }
-          side={tableLight?.side}
-          tone={tableLight?.tone ?? null}
-          className="z-0"
-        />
+        {tableWashHost === null ? tableWash : createPortal(tableWash, tableWashHost)}
         <PlanechasePanel />
         <ArchenemyPanel />
         {/* Opponent area */}

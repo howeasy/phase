@@ -386,18 +386,12 @@ export function PlayerBar({
               />
             ) : null}
           </span>
-          {/* Sized to the turn owner between the mock-up's 76px floor and a
-              cap that long opponent names and team labels cannot exceed. The
-              full line stays the accessible name and the tooltip, so nothing
-              is lost when the visible text truncates. `collapsed` pins the
-              floor: that arrangement only exists because there is no room. */}
-          <div
-            className={
-              tight
-                ? "flex w-[76px] min-w-[76px] flex-col items-start"
-                : "flex min-w-[76px] max-w-[120px] flex-col items-start"
-            }
-          >
+          {/* One fixed width for the life block at every name length, so the
+              bar inside it is always the same length. The turn owner sits above
+              it, truncating within that width; its full line stays the
+              accessible name and the tooltip. `collapsed` keeps the same width
+              (it is entered only when this row's content cannot fit). */}
+          <div className="flex w-[104px] min-w-[104px] flex-col items-start">
             <span
               data-testid="bar-turn-owner"
               title={step.turn}

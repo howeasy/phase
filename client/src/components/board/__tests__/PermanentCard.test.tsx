@@ -166,6 +166,7 @@ function renderPermanent(
     incomingAttackerCounts?: Map<number, number>;
     validAttackerIds?: Set<number>;
     selectableManaCostCreatureIds?: Set<number>;
+    showActivationRings?: boolean;
   } = {},
 ) {
   return render(
@@ -180,6 +181,7 @@ function renderPermanent(
         manaTappableObjectIds,
         selectableSacrificeObjectIds,
         selectableManaCostCreatureIds: combat.selectableManaCostCreatureIds ?? new Set(),
+        showActivationRings: combat.showActivationRings ?? true,
         undoableTapObjectIds,
         validAttackerIds: combat.validAttackerIds ?? new Set(),
         validTargetObjectIds,
@@ -2838,6 +2840,7 @@ describe("PermanentCard", () => {
           manaTappableObjectIds: new Set([39]),
           selectableSacrificeObjectIds: new Set(),
           selectableManaCostCreatureIds: new Set(),
+          showActivationRings: true,
           undoableTapObjectIds: new Set(),
           validAttackerIds: new Set(),
           validTargetObjectIds: new Set(),
@@ -2949,6 +2952,7 @@ describe("PermanentCard", () => {
           manaTappableObjectIds: new Set([40]),
           selectableSacrificeObjectIds: new Set(),
           selectableManaCostCreatureIds: new Set(),
+          showActivationRings: true,
           undoableTapObjectIds: new Set(),
           validAttackerIds: new Set(),
           validTargetObjectIds: new Set(),
@@ -3012,6 +3016,7 @@ describe("PermanentCard", () => {
           manaTappableObjectIds: new Set([41]),
           selectableSacrificeObjectIds: new Set(),
           selectableManaCostCreatureIds: new Set(),
+          showActivationRings: true,
           undoableTapObjectIds: new Set(),
           validAttackerIds: new Set(),
           validTargetObjectIds: new Set(),
@@ -3065,6 +3070,7 @@ describe("PermanentCard", () => {
           manaTappableObjectIds: new Set(),
           selectableSacrificeObjectIds: new Set(),
           selectableManaCostCreatureIds: new Set(),
+          showActivationRings: true,
           undoableTapObjectIds: new Set(),
           validAttackerIds: new Set(),
           validTargetObjectIds: new Set(),
@@ -3088,6 +3094,20 @@ describe("PermanentCard", () => {
     renderPermanent();
 
     expect(screen.getByLabelText("Face-down card")).toHaveAttribute("data-face-down", "true");
+  });
+
+  it("holds the activation ring during the priority pause and shows it after", () => {
+    const ring = (showActivationRings: boolean) => {
+      const view = renderPermanent(
+        new Set(), new Set(), new Set(), new Set([1]), new Set(), new Set(), { showActivationRings },
+      );
+      const found = view.container.querySelectorAll('[class*="ring-cyan-400"]').length > 0;
+      view.unmount();
+      return found;
+    };
+
+    expect(ring(true)).toBe(true);
+    expect(ring(false)).toBe(false);
   });
 
   it("dispatches the engine-provided turn-face-up action", () => {
@@ -3153,6 +3173,7 @@ describe("PermanentCard", () => {
           manaTappableObjectIds: new Set(),
           selectableSacrificeObjectIds: new Set(),
           selectableManaCostCreatureIds: new Set(),
+          showActivationRings: true,
           undoableTapObjectIds: new Set(),
           validAttackerIds: new Set(),
           validTargetObjectIds: new Set(),
@@ -3216,6 +3237,7 @@ describe("PermanentCard", () => {
           manaTappableObjectIds: new Set(),
           selectableSacrificeObjectIds: new Set(),
           selectableManaCostCreatureIds: new Set(),
+          showActivationRings: true,
           undoableTapObjectIds: new Set(),
           validAttackerIds: new Set(),
           validTargetObjectIds: new Set(),
@@ -3281,6 +3303,7 @@ describe("PermanentCard", () => {
           manaTappableObjectIds: new Set(),
           selectableSacrificeObjectIds: new Set(),
           selectableManaCostCreatureIds: new Set(),
+          showActivationRings: true,
           undoableTapObjectIds: new Set(),
           validAttackerIds: new Set(),
           validTargetObjectIds: new Set(),

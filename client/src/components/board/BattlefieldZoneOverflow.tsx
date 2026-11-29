@@ -381,6 +381,7 @@ function ZoneSummaryTile({
     incomingAttackerCounts,
     manaTappableObjectIds,
     selectableSacrificeObjectIds,
+    showActivationRings,
     validAttackerIds,
     validTargetObjectIds,
   } = useBoardInteractionState();
@@ -404,10 +405,10 @@ function ZoneSummaryTile({
     let validTargets = 0;
 
     for (const id of objectIds) {
-      if (activatableObjectIds.has(id)) activatable++;
+      if (showActivationRings && activatableObjectIds.has(id)) activatable++;
       if (committedAttackerIds.has(id)) attacking++;
       incoming += incomingAttackerCounts.get(id) ?? 0;
-      if (manaTappableObjectIds.has(id)) mana++;
+      if (showActivationRings && manaTappableObjectIds.has(id)) mana++;
       if (boardChoiceObjectIds.has(id)) boardChoice++;
       if (selectableSacrificeObjectIds.has(id)) sacrifice++;
       if (validAttackerIds.has(id)) validAttackers++;
@@ -444,6 +445,7 @@ function ZoneSummaryTile({
     selectableSacrificeObjectIds,
     selectedAttackers,
     selectedCardIds,
+    showActivationRings,
     validAttackerIds,
     validTargetObjectIds,
   ]);
