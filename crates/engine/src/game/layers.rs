@@ -1514,8 +1514,9 @@ pub(crate) struct ConditionContext {
     /// resolved effect granted to a player ("target player gains \"During your
     /// turn, …\""), or the would-be caster of a graveyard-resident permission.
     /// "You"/"your" in that ability mean this player, so the whose-turn leaves
-    /// (`DuringYourTurn`, `DuringOpponentsTurn`) and `IsPresent` read it in
-    /// preference to the source object's controller. `None` everywhere else.
+    /// (`DuringYourTurn`, `DuringOpponentsTurn`, `PhaseOnActiveTurn`) and
+    /// `IsPresent` read it in preference to the source object's controller.
+    /// `None` everywhere else.
     /// The CR 614.12 entry pin (`pin_entry_population_conditions`) binds it to
     /// the carrier's "you": the source's scratch controller for a printed or
     /// copied static, each recipient's scratch controller for a granted static's
@@ -2412,6 +2413,7 @@ fn static_condition_uses_object_population(condition: &StaticCondition) -> bool 
             | StaticCondition::PlayerAttackedPlayer { .. }
         | StaticCondition::FirstCombatPhaseOfTurn
         | StaticCondition::CurrentPhaseIs { .. }
+        | StaticCondition::PhaseOnActiveTurn { .. }
         | StaticCondition::None => false,
     }
 }
@@ -2578,6 +2580,7 @@ fn static_condition_characteristic_reads_at(
         | StaticCondition::CastingAsVariant { .. }
         | StaticCondition::FirstCombatPhaseOfTurn
         | StaticCondition::CurrentPhaseIs { .. }
+        | StaticCondition::PhaseOnActiveTurn { .. }
         | StaticCondition::None => CharacteristicKinds::EMPTY,
     }
 }
@@ -2732,6 +2735,7 @@ fn entered_object_perturbs_static_condition(
         | StaticCondition::CastingAsVariant { .. }
         | StaticCondition::FirstCombatPhaseOfTurn
         | StaticCondition::CurrentPhaseIs { .. }
+        | StaticCondition::PhaseOnActiveTurn { .. }
         | StaticCondition::None => false,
     }
 }
@@ -2961,6 +2965,7 @@ fn evaluate_condition_inner(
         //
         // CR 113.1b + CR 109.5: when the ability belongs to a PLAYER (a
         // resolution-granted permission), "your turn" is that holder's turn.
+        // Preserve the individual-seat identity check; it is not team-aware.
         StaticCondition::DuringYourTurn => {
             let source_controller = context.ability_holder.unwrap_or_else(|| {
                 state
@@ -2994,6 +2999,20 @@ fn evaluate_condition_inner(
         StaticCondition::CurrentPhaseIs { phases } => {
             STEP_READ.set(true);
             phases.contains(&state.phase)
+        }
+        // CR 102.1 + CR 805.4a + CR 805.5a: the holder can act on this turn
+        // as the active player or as a living member of the active team.
+        // CR 113.1b + CR 109.5: resolve "your" as for `DuringYourTurn`.
+        StaticCondition::PhaseOnActiveTurn { phases } => {
+            STEP_READ.set(true);
+            let holder = context.ability_holder.unwrap_or_else(|| {
+                state
+                    .objects
+                    .get(&source_id)
+                    .map(|obj| obj.controller)
+                    .unwrap_or(controller)
+            });
+            phases.contains(&state.phase) && super::restrictions::acts_on_active_turn(state, holder)
         }
         // CR 103.1: True when the scoped player took the first turn of the
         // game (fixed at game start). The parser emits `ControllerRef::You`.
@@ -5900,6 +5919,7 @@ fn static_condition_reads_life(condition: &StaticCondition) -> bool {
         | StaticCondition::CastingAsVariant { .. }
         | StaticCondition::FirstCombatPhaseOfTurn
         | StaticCondition::CurrentPhaseIs { .. }
+        | StaticCondition::PhaseOnActiveTurn { .. }
         | StaticCondition::None => false,
     }
 }
@@ -6011,6 +6031,7 @@ fn static_condition_reads_monarch(condition: &StaticCondition) -> bool {
         | StaticCondition::Unrecognized { .. }
         | StaticCondition::DuringYourTurn
         | StaticCondition::CurrentPhaseIs { .. }
+        | StaticCondition::PhaseOnActiveTurn { .. }
         | StaticCondition::DuringOpponentsTurn
         | StaticCondition::SharesColorWithMostCommonColorAmongPermanents
         | StaticCondition::SourceEnteredThisTurn
@@ -15009,6 +15030,44 @@ mod tests {
         state.active_player = PlayerId(1);
         assert!(eval(&state, &StaticCondition::DuringYourTurn, holder));
         assert!(!eval(&state, &StaticCondition::DuringOpponentsTurn, holder));
+    }
+
+    #[test]
+    fn phase_on_active_turn_is_team_aware_and_holder_bound() {
+        let p2 = PlayerId(2);
+        let mut state = GameState::new(FormatConfig::two_headed_giant(), 4, 42);
+        let source = create_object(
+            &mut state,
+            CardId(900),
+            P1,
+            "Grant Source".to_string(),
+            Zone::Battlefield,
+        );
+        let condition = StaticCondition::PhaseOnActiveTurn {
+            phases: vec![Phase::PreCombatMain, Phase::PostCombatMain],
+        };
+        let eval = |state: &GameState, context| {
+            evaluate_condition_with_context(state, &condition, p2, source, context)
+        };
+        let holder = ConditionContext::ability_holder(P1);
+        state.active_player = P0;
+        state.phase = Phase::PreCombatMain;
+        assert!(eval(&state, ConditionContext::NONE));
+        assert!(eval(&state, holder));
+        assert!(!eval(&state, ConditionContext::ability_holder(p2)));
+
+        state.active_player = p2;
+        assert!(!eval(&state, holder));
+        state.active_player = P0;
+        state.phase = Phase::End;
+        assert!(!eval(&state, holder));
+
+        let mut duel = setup();
+        duel.phase = Phase::PreCombatMain;
+        duel.active_player = P0;
+        assert!(!eval(&duel, holder));
+        duel.active_player = P1;
+        assert!(eval(&duel, holder));
     }
 
     /// CR 614.12 + CR 700.5 + CR 109.5 + CR 613.1a + CR 707.2: the entry pin

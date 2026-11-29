@@ -200,13 +200,11 @@ pub(crate) fn try_parse_graveyard_keyword_grant_static(line: &str) -> Option<Sta
 }
 
 /// CR 102.1 + CR 500.1 + CR 505.1 + CR 109.5: the leading timing window of a
-/// graveyard keyword grant — "during your turn, " (Lurrus-style turn scope) or
-/// "during your <phase/step>, " (Scotty, Miracle Worker: "During your main
-/// phase, …"). The possessive "your" is the static's controller's turn
-/// (`DuringYourTurn`), composed with the live phase gate for the phase form.
-/// The phase name is the shared `parse_phase_name_set` authority, so every named
-/// phase or step is covered, not just the main phase. Shared by the inline and
-/// continuation-sentence grant parsers.
+/// graveyard keyword grant — "during your turn, " still uses the individual-seat
+/// `DuringYourTurn`, while "during your <phase/step>, " uses the team-aware
+/// `PhaseOnActiveTurn`. The shared `parse_phase_name_set` covers named phases
+/// and steps, not just the main phase. Both the inline and continuation-sentence
+/// grant parsers use this prefix.
 pub(crate) fn parse_graveyard_grant_timing_prefix(
     input: &str,
 ) -> OracleResult<'_, StaticCondition> {
@@ -217,12 +215,7 @@ pub(crate) fn parse_graveyard_grant_timing_prefix(
                 value(StaticCondition::DuringYourTurn, tag("turn")),
                 map(
                     crate::parser::oracle_effect::conditions::parse_phase_name_set,
-                    |phases| StaticCondition::And {
-                        conditions: vec![
-                            StaticCondition::DuringYourTurn,
-                            StaticCondition::CurrentPhaseIs { phases },
-                        ],
-                    },
+                    |phases| StaticCondition::PhaseOnActiveTurn { phases },
                 ),
             )),
         ),

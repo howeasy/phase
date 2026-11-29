@@ -7908,6 +7908,8 @@ pub fn static_condition_to_trigger_condition(sc: &StaticCondition) -> Option<Tri
         StaticCondition::CurrentPhaseIs { phases } => Some(TriggerCondition::CurrentPhaseIs {
             phases: phases.clone(),
         }),
+        // No trigger-condition twin preserves both the phase and team gates.
+        StaticCondition::PhaseOnActiveTurn { .. } => None,
         StaticCondition::DayNightIs { .. } => None,
         StaticCondition::SharesColorWithMostCommonColorAmongPermanents => None,
 

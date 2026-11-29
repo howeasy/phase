@@ -18669,7 +18669,8 @@ pub enum StaticCondition {
     Unrecognized {
         text: String,
     },
-    /// CR 102.1: The active player is the controller of this static ability.
+    /// CR 102.1: Pre-existing individual-seat identity check: the active
+    /// player is the ability's holder. This check is not team-aware.
     DuringYourTurn,
     /// CR 500.8 + CR 506.1 + CR 608.2c: this is the first combat phase of the
     /// turn — the per-turn phase-occurrence gate ("it's the first combat phase
@@ -18678,12 +18679,20 @@ pub enum StaticCondition {
     /// (CR 109.5: "your" = the ability's controller).
     FirstCombatPhaseOfTurn,
     /// CR 500.1 + CR 505.1: the current phase/step is one of `phases` — the
-    /// live turn-structure gate a static reads while it applies ("during your
-    /// main phase" composes `And([DuringYourTurn, CurrentPhaseIs { phases:
-    /// [PreCombatMain, PostCombatMain] }])`, CR 109.5: "your" = the static's
-    /// controller). The static-layer twin of `AbilityCondition::CurrentPhaseIs`
-    /// and `TriggerCondition::CurrentPhaseIs`.
+    /// live turn-structure gate, independent of whose turn it is. The phase
+    /// form of a graveyard grant lowers to [`Self::PhaseOnActiveTurn`]; other
+    /// possessive compositions use `And`. This is the static-layer twin of
+    /// `AbilityCondition::CurrentPhaseIs` and `TriggerCondition::CurrentPhaseIs`.
     CurrentPhaseIs {
+        phases: Vec<Phase>,
+    },
+    /// CR 102.1 + CR 500.1 + CR 505.1 + CR 805.4a + CR 805.5a: the current
+    /// phase or step is one of `phases`, and the holder acts on the active
+    /// turn: the active player, or a living teammate on a shared team turn.
+    /// "Your" means the bound ability holder (CR 113.1b), otherwise the
+    /// source's controller (CR 109.5). Uses the same active-turn membership
+    /// check as casting (`restrictions::acts_on_active_turn`).
+    PhaseOnActiveTurn {
         phases: Vec<Phase>,
     },
     /// CR 102.3 + CR 805.4a: The active player is an opponent of this static
@@ -18978,6 +18987,7 @@ impl StaticCondition {
             | StaticCondition::PlayerAttackedPlayer { .. }
             | StaticCondition::FirstCombatPhaseOfTurn
             | StaticCondition::CurrentPhaseIs { .. }
+            | StaticCondition::PhaseOnActiveTurn { .. }
             | StaticCondition::None => None,
         }
     }
@@ -19132,6 +19142,7 @@ impl StaticCondition {
             | StaticCondition::PlayerAttackedPlayer { .. }
             | StaticCondition::FirstCombatPhaseOfTurn
             | StaticCondition::CurrentPhaseIs { .. }
+            | StaticCondition::PhaseOnActiveTurn { .. }
             | StaticCondition::None => None,
         }
     }
@@ -19384,6 +19395,7 @@ impl StaticCondition {
             | StaticCondition::PlayerAttackedPlayer { .. }
             | StaticCondition::FirstCombatPhaseOfTurn
             | StaticCondition::CurrentPhaseIs { .. }
+            | StaticCondition::PhaseOnActiveTurn { .. }
             | StaticCondition::None => None,
         }
     }
@@ -19510,6 +19522,7 @@ impl StaticCondition {
             | StaticCondition::PlayerAttackedPlayer { .. }
             | StaticCondition::FirstCombatPhaseOfTurn
             | StaticCondition::CurrentPhaseIs { .. }
+            | StaticCondition::PhaseOnActiveTurn { .. }
             | StaticCondition::None => visit(self),
         }
     }

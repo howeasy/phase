@@ -7686,6 +7686,7 @@ pub(crate) fn static_condition_to_ability_condition(
         StaticCondition::CurrentPhaseIs { phases } => Some(AbilityCondition::CurrentPhaseIs {
             phases: phases.clone(),
         }),
+        StaticCondition::PhaseOnActiveTurn { .. } => None,
         StaticCondition::QuantityComparison {
             lhs,
             comparator,
@@ -8205,6 +8206,7 @@ fn static_condition_to_delayed_ability_condition(
         | StaticCondition::DuringYourTurn
         | StaticCondition::FirstCombatPhaseOfTurn
         | StaticCondition::CurrentPhaseIs { .. }
+        | StaticCondition::PhaseOnActiveTurn { .. }
         | StaticCondition::DuringOpponentsTurn
         | StaticCondition::SharesColorWithMostCommonColorAmongPermanents
         | StaticCondition::SourceEnteredThisTurn

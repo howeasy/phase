@@ -12638,6 +12638,7 @@ fn static_condition_reads_filter_population(
         | StaticCondition::CastingAsVariant { .. }
         | StaticCondition::FirstCombatPhaseOfTurn
         | StaticCondition::CurrentPhaseIs { .. }
+        | StaticCondition::PhaseOnActiveTurn { .. }
         | StaticCondition::None => false,
     }
 }

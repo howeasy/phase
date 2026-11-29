@@ -2820,6 +2820,7 @@ pub(crate) fn static_condition_uses_unspent_mana(condition: &StaticCondition) ->
         | StaticCondition::PlayerAttackedPlayer { .. }
         | StaticCondition::FirstCombatPhaseOfTurn
         | StaticCondition::CurrentPhaseIs { .. }
+        | StaticCondition::PhaseOnActiveTurn { .. }
         | StaticCondition::None => false,
     }
 }

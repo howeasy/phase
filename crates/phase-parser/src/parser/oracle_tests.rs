@@ -22806,13 +22806,8 @@ fn scotty_grants_main_phase_beam_me_up_and_scopes_its_own_prohibition() {
     );
     assert_eq!(
         grant.condition,
-        Some(StaticCondition::And {
-            conditions: vec![
-                StaticCondition::DuringYourTurn,
-                StaticCondition::CurrentPhaseIs {
-                    phases: vec![Phase::PreCombatMain, Phase::PostCombatMain],
-                },
-            ],
+        Some(StaticCondition::PhaseOnActiveTurn {
+            phases: vec![Phase::PreCombatMain, Phase::PostCombatMain],
         })
     );
     assert!(
@@ -22832,8 +22827,8 @@ fn scotty_grants_main_phase_beam_me_up_and_scopes_its_own_prohibition() {
 }
 
 /// The grant's timing prefix is the shared phase-name authority, not a
-/// main-phase literal: "during your turn" stays `DuringYourTurn`, and any named
-/// phase composes the live phase gate.
+/// main-phase literal: "during your turn" stays `DuringYourTurn`, while a
+/// named phase or step uses `PhaseOnActiveTurn`.
 #[test]
 fn graveyard_grant_timing_prefix_covers_turn_and_named_phases() {
     use crate::parser::oracle_static::parse_graveyard_grant_timing_prefix;
@@ -22841,12 +22836,7 @@ fn graveyard_grant_timing_prefix_covers_turn_and_named_phases() {
         parse_graveyard_grant_timing_prefix("during your turn, each"),
         Ok(("each", StaticCondition::DuringYourTurn))
     );
-    let your_phase = |phases: Vec<Phase>| StaticCondition::And {
-        conditions: vec![
-            StaticCondition::DuringYourTurn,
-            StaticCondition::CurrentPhaseIs { phases },
-        ],
-    };
+    let your_phase = |phases| StaticCondition::PhaseOnActiveTurn { phases };
     assert_eq!(
         parse_graveyard_grant_timing_prefix("during your main phase, each"),
         Ok((

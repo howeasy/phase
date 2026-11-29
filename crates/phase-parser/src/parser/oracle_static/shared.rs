@@ -1284,6 +1284,7 @@ impl<'a> ZoneConditionNode<'a> {
             | StaticCondition::DuringYourTurn
             | StaticCondition::FirstCombatPhaseOfTurn
             | StaticCondition::CurrentPhaseIs { .. }
+            | StaticCondition::PhaseOnActiveTurn { .. }
             | StaticCondition::DuringOpponentsTurn
             | StaticCondition::SharesColorWithMostCommonColorAmongPermanents
             | StaticCondition::SourceEnteredThisTurn

@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 
 use engine::ai_support::{candidate_actions, legal_actions};
 use engine::game::casting::{can_cast_modal_face_now, current_casting_variant_choice_options};
-use engine::game::engine::EngineError;
+use engine::game::engine::{apply, EngineError};
 use engine::game::filter::{matches_target_filter, FilterContext};
 use engine::game::game_object::{AttachTarget, ObjectIncarnationRefExt};
 use engine::game::keywords::{
@@ -28,12 +28,13 @@ use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::ability::{
     AbilityCost, CastingPermission, ContinuousModification, DigRestOrder, Duration, Effect,
-    ExileGrantCostProvenance, FilterProp, TargetFilter, TargetRef, TypedFilter,
+    ExileGrantCostProvenance, FilterProp, StaticCondition, TargetFilter, TargetRef, TypedFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::{CoreType, Supertype};
 use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
+use engine::types::format::FormatConfig;
 use engine::types::game_state::{
     CastOfferKind, CastPaymentMode, CastingVariant, CastingVariantChoiceOption, ConvokeMode,
     ManaChoice, PayCostKind, PersistedGameState, PersistedRestoreFinalization, StackEntryKind,
@@ -432,6 +433,7 @@ fn cast_with(runner: &mut GameRunner, card: ObjectId, intent: CastIntent<'_>) ->
 /// `apply()`, until the spell is on the stack (CR 601.2b-i).
 fn drive_cast(runner: &mut GameRunner, card: ObjectId, intent: CastIntent<'_>) -> CastRecord {
     let mut record = CastRecord::default();
+    let caster = runner.state().waiting_for.acting_player();
     let mut remaining_targets: Vec<TargetRef> = intent.targets.to_vec();
     let mut targeted = false;
     for _ in 0..32 {
@@ -493,7 +495,7 @@ fn drive_cast(runner: &mut GameRunner, card: ObjectId, intent: CastIntent<'_>) -
                 min_count,
                 ..
             } => {
-                assert_eq!(player, P0, "the caster pays the return");
+                assert_eq!(Some(player), caster, "the caster pays the return");
                 assert_eq!((count, min_count), (1, 1), "exactly one creature");
                 assert!(
                     record.return_choices.is_none(),
@@ -522,7 +524,7 @@ fn drive_cast(runner: &mut GameRunner, card: ObjectId, intent: CastIntent<'_>) -
                 count,
                 ..
             } => {
-                assert_eq!(player, P0, "the caster pays the escape exile");
+                assert_eq!(Some(player), caster, "the caster pays the escape exile");
                 let cards: Vec<ObjectId> = choices.iter().copied().take(count).collect();
                 assert_eq!(
                     cards.len(),
@@ -3073,6 +3075,134 @@ fn scotty_casts_a_graveyard_sorcery_for_its_mana_cost_returning_another_creature
     assert_settled(&runner);
     assert_eq!(hand(&runner, P0).len(), 3, "Bears plus two drawn cards");
     assert_eq!(zone(&runner, sorcery), Zone::Exile, "then exile that spell");
+}
+
+fn scotty_divination_board(
+    mut scenario: GameScenario,
+    holder: PlayerId,
+) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    scenario.at_phase(Phase::PreCombatMain);
+    let db = shared_card_db().expect("the integration card database");
+    let scotty = scenario.add_real_card(holder, SCOTTY, Zone::Battlefield, db);
+    let bears = scenario.add_real_card(holder, "Grizzly Bears", Zone::Battlefield, db);
+    let divination = sorcery_in_graveyard(&mut scenario, holder, "Divination", db);
+    scenario.add_card_to_library_top(holder, "Library Card A");
+    scenario.add_card_to_library_top(holder, "Library Card B");
+    scenario.with_mana_pool(holder, mana(ManaType::Blue, 3));
+    let mut runner = scenario.build();
+    set_main_phase_window(&mut runner, P0);
+    let state = runner.state_mut();
+    state.layers_dirty.mark_full();
+    evaluate_layers(state);
+    (runner, scotty, bears, divination)
+}
+
+/// CR 505.1 + CR 805.4a + CR 805.5a: P1 can use the main-phase graveyard
+/// grant and cast on the team's turn even when P0 represents the active team.
+#[test]
+fn scotty_teammate_grants_beam_me_up_on_the_shared_team_turn() {
+    let scenario = GameScenario::new_with_format(FormatConfig::two_headed_giant(), 4, 42);
+    let (mut runner, scotty, bears, divination) = scotty_divination_board(scenario, P1);
+    let state = runner.state();
+    assert_eq!(state.active_player, P0);
+    assert!(matches!(
+        state.waiting_for,
+        WaitingFor::Priority { player: P0 }
+    ));
+    let grant = state.objects[&scotty]
+        .base_static_definitions
+        .iter()
+        .find(|def| {
+            def.modifications.iter().any(|modification| {
+                matches!(
+                    modification,
+                    ContinuousModification::AddKeyword {
+                        keyword: Keyword::BeamMeUp(_)
+                    }
+                )
+            })
+        })
+        .expect("Scotty's beam me up grant definition");
+    assert_eq!(
+        grant.condition,
+        Some(StaticCondition::PhaseOnActiveTurn {
+            phases: vec![Phase::PreCombatMain, Phase::PostCombatMain],
+        }),
+        "REACH: the committed fixture carries the phase-form team-aware lowering"
+    );
+    let scotty_ref = ObjectIncarnationRef::of(scotty, state.objects[&scotty].incarnation);
+    assert_eq!(
+        effective_beam_me_up_cost(state, divination),
+        Some(cost(2, &[ManaCostShard::Blue]))
+    );
+    assert_eq!(beam_me_up_granted_by(state, divination), Some(scotty_ref));
+
+    let card_id = state.objects[&divination].card_id;
+    apply(
+        runner.state_mut(),
+        P1,
+        GameAction::CastSpell {
+            object_id: divination,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    )
+    .expect("P1 can cast Divination on the shared team turn");
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::PayCost {
+            player: P1,
+            kind: PayCostKind::ReturnToHand,
+            ..
+        }
+    ));
+    let record = drive_cast(&mut runner, divination, CastIntent::returning(bears));
+    assert_eq!(record.return_choices, Some(vec![bears]));
+    assert!(hand(&runner, P1).contains(&bears));
+    runner.resolve_top();
+    assert_settled(&runner);
+    assert_eq!(hand(&runner, P1).len(), 3, "Bears plus two drawn cards");
+    assert_eq!(zone(&runner, divination), Zone::Exile);
+    assert_eq!(zone(&runner, scotty), Zone::Battlefield);
+}
+
+#[test]
+fn scotty_grant_is_off_on_the_opposing_team_turn() {
+    let scenario = GameScenario::new_with_format(FormatConfig::two_headed_giant(), 4, 42);
+    let (mut runner, _, _, divination) = scotty_divination_board(scenario, P1);
+    assert!(effective_beam_me_up_cost(runner.state(), divination).is_some());
+
+    set_main_phase_window(&mut runner, PlayerId(2));
+    let state = runner.state_mut();
+    state.layers_dirty.mark_full();
+    evaluate_layers(state);
+    assert_eq!(effective_beam_me_up_cost(state, divination), None);
+    assert_eq!(beam_me_up_granted_by(state, divination), None);
+
+    set_main_phase_window(&mut runner, P0);
+    let state = runner.state_mut();
+    state.phase = Phase::End;
+    state.layers_dirty.mark_full();
+    evaluate_layers(state);
+    assert_eq!(effective_beam_me_up_cost(state, divination), None);
+}
+
+#[test]
+fn scotty_grant_stays_player_scoped_in_two_player_and_free_for_all() {
+    for (scenario, opponent) in [
+        (GameScenario::new(), P1),
+        (GameScenario::new_n_player(4, 42), PlayerId(2)),
+    ] {
+        let (mut runner, _, _, divination) = scotty_divination_board(scenario, P0);
+        assert!(offers_cast_of(&runner, divination));
+
+        set_main_phase_window(&mut runner, opponent);
+        let state = runner.state_mut();
+        state.layers_dirty.mark_full();
+        evaluate_layers(state);
+        assert_eq!(effective_beam_me_up_cost(state, divination), None);
+    }
 }
 
 /// S2 (CR 505.1 + CR 109.5): the grant applies only during your main phase —

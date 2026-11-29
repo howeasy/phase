@@ -2270,6 +2270,7 @@ fn legacy_static_condition(x: &StaticCondition) -> bool {
         | StaticCondition::CastingAsVariant { .. }
         | StaticCondition::FirstCombatPhaseOfTurn
         | StaticCondition::CurrentPhaseIs { .. }
+        | StaticCondition::PhaseOnActiveTurn { .. }
         | StaticCondition::None => false,
     }
 }
@@ -7990,7 +7991,10 @@ fn rw_static_condition(x: &StaticCondition) -> RwProfile {
         // kind rather than staying empty.
         StaticCondition::FirstCombatPhaseOfTurn => reads_player_of(StateKind::TurnStructure),
         // CR 500.1: the current-phase gate reads the same turn-structure channel.
-        StaticCondition::CurrentPhaseIs { phases: _ } => reads_player_of(StateKind::TurnStructure),
+        StaticCondition::CurrentPhaseIs { phases: _ }
+        | StaticCondition::PhaseOnActiveTurn { phases: _ } => {
+            reads_player_of(StateKind::TurnStructure)
+        }
         StaticCondition::SourceMatchesFilter { filter: _ } => {
             let mut p = reads_src_of(StateKind::ObjectPt);
             p.current_pt_reads.add(PtReadScope::Source);

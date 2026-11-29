@@ -129,7 +129,9 @@ pub fn check_spell_timing(
                 "Sorcery-speed spells can only be cast when the stack is empty".to_string(),
             ));
         }
-        if state.active_player != player {
+        // CR 307.1 + CR 805.5a: The active player or a living teammate on the
+        // active team under shared team turns may cast at sorcery speed.
+        if !acts_on_active_turn(state, player) {
             return Err(EngineError::ActionNotAllowed(
                 "Sorcery-speed spells can only be cast by the active player".to_string(),
             ));
@@ -5555,6 +5557,50 @@ mod tests {
         // the active team's main phase.
         assert!(!is_sorcery_speed_window(&state, PlayerId(2)));
         assert!(!is_sorcery_speed_window(&state, PlayerId(3)));
+    }
+
+    #[test]
+    fn spell_timing_two_headed_giant_allows_nonactive_teammate() {
+        use crate::types::game_state::{GameState, StackEntry, StackEntryKind};
+
+        let mut state = GameState::new(
+            crate::types::format::FormatConfig::two_headed_giant(),
+            4,
+            42,
+        );
+        state.active_player = PlayerId(0);
+        state.phase = Phase::PreCombatMain;
+        let teammate = PlayerId(1);
+        let mut sorcery = GameObject::new(
+            ObjectId(10),
+            CardId(10),
+            teammate,
+            "Sorcery".to_string(),
+            Zone::Hand,
+        );
+        sorcery.card_types.core_types.push(CoreType::Sorcery);
+        let check_timing = |state: &GameState, player| {
+            check_spell_timing(state, player, &sorcery, None, false, CastingVariant::Normal)
+        };
+
+        assert!(check_timing(&state, teammate).is_ok());
+        assert!(check_timing(&state, PlayerId(2)).is_err());
+
+        state.phase = Phase::PostCombatMain;
+        assert!(check_timing(&state, teammate).is_ok());
+
+        state.stack.push_back(StackEntry {
+            id: ObjectId(11),
+            source_id: ObjectId(11),
+            controller: PlayerId(0),
+            kind: StackEntryKind::Spell {
+                card_id: CardId(11),
+                ability: None,
+                casting_variant: CastingVariant::Normal,
+                actual_mana_spent: 0,
+            },
+        });
+        assert!(check_timing(&state, teammate).is_err());
     }
 
     /// Outside team-based formats, only the literal active player has a

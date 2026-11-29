@@ -8246,6 +8246,7 @@ fn replacement_condition_from_static(
         // not a replacement condition; fail closed.
         | StaticCondition::FirstCombatPhaseOfTurn
         | StaticCondition::CurrentPhaseIs { .. }
+        | StaticCondition::PhaseOnActiveTurn { .. }
         | StaticCondition::None => None,
     }
 }

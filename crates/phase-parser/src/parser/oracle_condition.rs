@@ -394,6 +394,7 @@ fn static_condition_to_restriction_condition(
         StaticCondition::CurrentPhaseIs { phases } => Some(ParsedCondition::CurrentPhaseIs {
             phases: phases.clone(),
         }),
+        StaticCondition::PhaseOnActiveTurn { .. } => None,
         StaticCondition::None => None,
         // CR 118.12a + CR 508.1d + CR 509.1c: an optional-cost combat tax, resolved via a
         // `WaitingFor::CombatTaxPayment` round-trip at declaration time. It is not a

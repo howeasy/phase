@@ -6497,7 +6497,8 @@ fn scan_static_condition(x: &StaticCondition, mode: ScanMode) -> Axes<'_> {
             that_player: false,
         },
         // CR 500.1: a live phase read, like the first-combat gate above.
-        StaticCondition::CurrentPhaseIs { phases: _ } => Axes {
+        StaticCondition::CurrentPhaseIs { phases: _ }
+        | StaticCondition::PhaseOnActiveTurn { phases: _ } => Axes {
             event: false,
             sibling: SiblingReads::None,
             projected: true,

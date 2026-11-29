@@ -5851,6 +5851,17 @@ fn fmt_static_condition(cond: &StaticCondition) -> String {
             let parts: Vec<&str> = phases.iter().map(fmt_phase).collect();
             format!("during {}", parts.join(" or "))
         }
+        SC::PhaseOnActiveTurn { phases } => {
+            let mut label = String::from("during your ");
+            for (i, phase) in phases.iter().enumerate() {
+                if i != 0 {
+                    label.push_str(" or ");
+                }
+                label.push_str(fmt_phase(phase));
+            }
+            label.push_str(" (on your team's turn)");
+            label
+        }
         SC::None => "none".into(),
     }
 }
@@ -12884,6 +12895,7 @@ fn static_condition_feature(cond: &StaticCondition) -> (&'static str, FeatureSup
         StaticCondition::DuringYourTurn => ("DuringYourTurn", Handled),
         StaticCondition::FirstCombatPhaseOfTurn => ("FirstCombatPhaseOfTurn", Handled),
         StaticCondition::CurrentPhaseIs { .. } => ("CurrentPhaseIs", Handled),
+        StaticCondition::PhaseOnActiveTurn { .. } => ("PhaseOnActiveTurn", Handled),
         StaticCondition::DuringOpponentsTurn => ("DuringOpponentsTurn", Handled),
         StaticCondition::DayNightIs { .. } => ("DayNightIs", Handled),
         StaticCondition::SharesColorWithMostCommonColorAmongPermanents => {
