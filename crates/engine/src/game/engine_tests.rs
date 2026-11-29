@@ -15,7 +15,7 @@ use crate::types::ability::{
 use crate::types::card_type::CardType;
 use crate::types::card_type::{CoreType, Supertype};
 use crate::types::counter::CounterType;
-use crate::types::events::{GameEvent, PlayerActionKind};
+use crate::types::events::{GameEvent, PlayerActionKind, StackResolutionOutcome};
 use crate::types::format::FormatConfig;
 use crate::types::game_state::PostReplacementDrainStack;
 use crate::types::game_state::{
@@ -106,6 +106,7 @@ fn restored_stack_automation_presentation_bounds_transport_but_retains_full_engi
     let mut events: Vec<_> = (0..event_count - 1)
         .map(|id| GameEvent::StackResolved {
             object_id: ObjectId(id),
+            outcome: StackResolutionOutcome::Resolved,
         })
         .collect();
     events.push(GameEvent::GameOver { winner: Some(P0) });
@@ -185,6 +186,7 @@ fn restored_stack_automation_presentation_distinguishes_noop_progress_and_repair
                 GameEvent::PriorityPassed { player_id: P0 },
                 GameEvent::StackResolved {
                     object_id: ObjectId(1),
+                    outcome: StackResolutionOutcome::Resolved,
                 },
             ],
             vec![restored_automation_log_entry(1)],

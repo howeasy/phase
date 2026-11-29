@@ -1095,6 +1095,31 @@ pub enum PowerToughnessChangeKind {
     BoundaryPresentation,
 }
 
+/// Why a stack object left resolution (CR 608.2b, CR 603.3d, CR 603.4).
+///
+/// Each producer sets its variant inside its own rule-specific branch; the
+/// variants are one axis, not alternatives a resolver chooses between. This is
+/// the public, serializable projection of the stack-object subset of the
+/// engine's private terminal disposition (`lifecycle::DelayedTerminalDisposition`),
+/// which cannot be reused here because it is `pub(super)` and non-serializable.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StackResolutionOutcome {
+    /// The object resolved: its instructions were followed. This is also what
+    /// an event written before the field existed decodes as.
+    #[default]
+    Resolved,
+    /// CR 608.2b: every target was illegal as the spell or ability tried to
+    /// resolve, so it doesn't resolve (a spell is put into its owner's
+    /// graveyard, or its static replacement destination).
+    AllTargetsIllegal,
+    /// CR 603.3d: a required choice when the triggered ability was put on the
+    /// stack could not be made, so the ability was removed from the stack.
+    NoLegalTarget,
+    /// CR 603.4: the intervening "if" condition was false as the ability
+    /// resolved, so it was removed from the stack and did nothing.
+    InterveningIfFalse,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data")]
 pub enum GameEvent {
@@ -1521,6 +1546,11 @@ pub enum GameEvent {
     },
     StackResolved {
         object_id: ObjectId,
+        /// Why the object left resolution. Defaults to `Resolved` for events
+        /// written before this field existed (and for peers older than the
+        /// protocol bump that added it).
+        #[serde(default)]
+        outcome: StackResolutionOutcome,
     },
     Discarded {
         player_id: PlayerId,
@@ -2918,6 +2948,43 @@ mod tests {
                 toughness_delta: 2,
                 kind: crate::types::events::PowerToughnessChangeKind::LayerReevaluation,
             }
+        );
+    }
+
+    /// CR 608.2b: an event written before the `outcome` field existed decodes as
+    /// a normal resolution; a fizzle round-trips with its explicit outcome; an
+    /// unknown future variant is a decode error rather than a silent fallback.
+    #[test]
+    fn stack_resolved_outcome_defaults_roundtrips_and_fails_loud() {
+        let legacy: GameEvent =
+            serde_json::from_str(r#"{"type":"StackResolved","data":{"object_id":7}}"#)
+                .expect("a pre-field event decodes");
+        assert_eq!(
+            legacy,
+            GameEvent::StackResolved {
+                object_id: ObjectId(7),
+                outcome: StackResolutionOutcome::Resolved,
+            }
+        );
+
+        let fizzle = GameEvent::StackResolved {
+            object_id: ObjectId(9),
+            outcome: StackResolutionOutcome::AllTargetsIllegal,
+        };
+        let json = serde_json::to_value(&fizzle).expect("event serializes");
+        assert_eq!(json["data"]["outcome"], "AllTargetsIllegal");
+        assert_eq!(
+            serde_json::from_value::<GameEvent>(json).expect("the event round-trips"),
+            fizzle
+        );
+
+        let unknown = serde_json::json!({
+            "type": "StackResolved",
+            "data": { "object_id": 9, "outcome": "Countered" }
+        });
+        assert!(
+            serde_json::from_value::<GameEvent>(unknown).is_err(),
+            "an unknown outcome must fail loud, not decode as Resolved"
         );
     }
 

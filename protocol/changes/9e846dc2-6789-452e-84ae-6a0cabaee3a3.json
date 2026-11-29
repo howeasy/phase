@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "StackResolved gains a defaulted outcome (Resolved | AllTargetsIllegal | NoLegalTarget | InterveningIfFalse). A CR 608.2b fizzle was previously indistinguishable from a normal resolution; older full-game/P2P peers decode the extra JSON field but never receive the outcome, so they cannot animate a fizzle. Missing field decodes as Resolved."
+}

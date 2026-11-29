@@ -41,7 +41,8 @@ use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::ability::{AbilityTag, Effect, TargetRef};
 use engine::types::actions::GameAction;
-use engine::types::game_state::WaitingFor;
+use engine::types::events::{GameEvent, StackResolutionOutcome};
+use engine::types::game_state::{StackEntryKind, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaColor, ManaType, ManaUnit};
 use engine::types::phase::Phase;
@@ -414,7 +415,34 @@ fn krond_loses_its_aura_in_response_and_exiles_nothing() {
             .any(|entry| entry.source_id == krond),
         "reach: the waiting trigger is Krond's"
     );
-    committed.resolve();
+    let trigger_entry = committed
+        .state()
+        .stack
+        .iter()
+        .find(|entry| {
+            entry.source_id == krond
+                && matches!(&entry.kind, StackEntryKind::TriggeredAbility { .. })
+        })
+        .expect("reach: Krond's trigger is on the stack")
+        .id;
+    let resolution = committed.resolve();
+
+    let outcomes: Vec<_> = resolution
+        .events()
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::StackResolved {
+                object_id,
+                outcome,
+            } if *object_id == trigger_entry => Some(*outcome),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        outcomes,
+        vec![StackResolutionOutcome::InterveningIfFalse],
+        "CR 603.4: a false intervening-if is reported separately from CR 608.2b"
+    );
 
     // Rancor's own printed ability returns it to hand when it is put into a
     // graveyard from the battlefield, so the reach evidence that Disenchant

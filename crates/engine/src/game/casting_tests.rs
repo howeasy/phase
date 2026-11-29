@@ -25,7 +25,7 @@ use crate::types::ability::{
 use crate::types::actions::GameAction;
 use crate::types::card_type::{CoreType, Supertype};
 use crate::types::counter::CounterType;
-use crate::types::events::GameEvent;
+use crate::types::events::{GameEvent, StackResolutionOutcome};
 use crate::types::game_state::{ManaChoice, ManaChoicePrompt, SpellCastRecord};
 use crate::types::keywords::{
     BlitzCost, EmergeCost, EscapeCost, FlashbackCost, Keyword, KeywordKind,
@@ -44676,6 +44676,22 @@ fn bestow_illegal_target_at_resolution_reverts_to_creature() {
 
     let mut events = Vec::new();
     super::super::stack::resolve_top(&mut state, &mut events);
+
+    let outcomes: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::StackResolved {
+                object_id,
+                outcome,
+            } if *object_id == bestow_id => Some(*outcome),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        outcomes,
+        vec![StackResolutionOutcome::Resolved],
+        "CR 702.103e: a reverted bestow spell resolves as a creature, not a CR 608.2b fizzle"
+    );
 
     // CR 702.103e: spell resolves as a creature spell.
     let result = state.objects.get(&bestow_id).unwrap();
