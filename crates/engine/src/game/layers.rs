@@ -7966,17 +7966,13 @@ fn apply_layers_incremental(
             continue;
         }
         // CR 613.4a + CR 613.4b: mirror the full-pass perpetual base-P/T step
-        // for the freshly-entered recipients, plus the persisted remote
-        // recipients that this incremental pass does not reset itself.
+        // for the freshly-entered recipients only. This pass resets nothing
+        // else: the full pass already reset-and-re-asserted the persisted
+        // remote recipients before running their later layers, and this pass
+        // does not re-run those layers over them, so re-asserting here would
+        // overwrite the finished value (the step's own 7b contract broken).
         if *layer == Layer::SetPT {
-            let mut ids: Vec<ObjectId> = recipient_ids
-                .iter()
-                .copied()
-                .chain(state.remote_type_layer_recipients.iter().copied())
-                .collect();
-            ids.sort_unstable();
-            ids.dedup();
-            apply_perpetual_base_pt_overrides(state, ids);
+            apply_perpetual_base_pt_overrides(state, recipient_ids.iter().copied());
         }
         if !layer_bucket.is_empty() {
             let layer_effects: Vec<&ActiveContinuousEffect> = layer_bucket.iter().collect();

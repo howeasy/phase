@@ -1167,7 +1167,7 @@ fn brutal_cathar_transform_restore_and_second_edit() {
 /// Journal replay: the transform is recorded as an exact resolved command and
 /// re-applying it with `apply_resolved_transform` rebuilds the same face, live
 /// and base P/T, and the recorded edit exactly once (CR 701.27a; the journal is
-/// CR 733's resolved-command record).
+/// the engine's resolved rules journal, with no CR entry).
 ///
 /// Discriminating: removing the printed-incoming replay in
 /// `swap_object_faces_replaying_printed_incoming` makes the journal-built state

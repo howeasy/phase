@@ -2054,10 +2054,13 @@ fn collect_meld_effects_from_ability<'a>(
 ///
 /// Digital-only (no CR entry for "perpetually"). Face attribution: the edit
 /// belongs to the card, but a displayed alternative face — Adventure/Omen spell
-/// half, modal back face chosen at cast/play, flipped, face-down, specialize,
-/// prepare copy, melded/merged — is not a face the edit was made to, and a
-/// replay there would grant it characteristics it never had in play. The list
-/// stays recorded either way; only application is gated.
+/// half, flipped, face-down, specialize, prepare copy, melded/merged — is not a
+/// face the edit was made to, and a replay there would grant it characteristics
+/// it never had in play. The list stays recorded either way; only application is
+/// gated. (A modal back face with printed P/T is treated as the card's own face
+/// once it is the battlefield permanent: the predicate admits it, the live layer
+/// step applies the recorded P/T override, and the restore replay applies the
+/// whole recorded list; see the MDFC limitation below.)
 ///
 /// The `Single` marker is written while an Adventure/Omen spell is on the stack
 /// (`casting::swap_to_alternative_spell_face`); legacy saves keep the
@@ -2069,13 +2072,28 @@ fn collect_meld_effects_from_ability<'a>(
 /// Documented limitations (digital-only, no rules authority):
 /// - An edit applied while an Adventure/Omen spell face is displayed is not
 ///   applied to a restore of that spell face (the `Single` marker branch).
-/// - An edit made before an MDFC was played as its back face is not applied to
-///   the live back face (the election installs the printed face without a
-///   replay) but is applied after a restore; a Modal back stash refreshed from
-///   the database is likewise not scratch-replayed (layout `Modal`), so such an
-///   edit reappears on the next battlefield restore rather than immediately.
+/// - An edit made before an MDFC was played as its back face is not replayed by
+///   the election (it installs the printed face). The live layer step still
+///   applies the P/T override `perpetual_base_pt_override` yields (a set, or a
+///   delta on an already-set axis) to that played back face — live and
+///   layer-base P/T, while its `base_power`/`base_toughness` stay printed — and a
+///   restore replays the full recorded list. For that set shape live P/T agrees
+///   before and after the restore while base P/T is set only after it; a
+///   delta-only edit yields no live-layer write and keeps that step's documented
+///   residual. Every non-P/T part of a recorded edit (keywords, `Become`'s
+///   creature subtypes, granted abilities, cost) is not applied to the live back
+///   face at all, so it appears there only after a restore. The other face's
+///   stash is refreshed from the database and, its layout being `Modal` rather
+///   than a transform swap snapshot, is not scratch-replayed; the recorded edit
+///   is likewise not carried back into that stashed face.
 /// - An edit applied while a specialized face is displayed is lost on restore
 ///   (`specialize.rs` has no replay); pre-existing gap.
+/// - This gate covers only the DISPLAYED face. A face-down object's stash and
+///   the creature face stashed while an Adventure/Omen spell is on the stack are
+///   the object's own faces, but the stash refresh in
+///   `reapply_printed_faces_from_card_db` installs the printed face without a
+///   replay, so a live session that later turns that face up carries the edit
+///   while a restore drops it.
 pub(crate) fn perpetual_replay_target_is_own_face(obj: &GameObject) -> bool {
     use crate::types::proposed_event::CopiedFaceUp;
     if obj.face_down
@@ -2274,9 +2292,17 @@ fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) 
             // Digital-only (no CR entry for "perpetually"): the database refresh
             // above rewrote the stashed face from printed data. When that stash
             // is the same object's transform-pair other face, replay the full
-            // list onto it — exactly once, because the DB write reset it. Every
-            // other stash shape (modal, Adventure/Omen, flip, face-down) is
-            // skipped; its edits belong to the displayed face, not to this one.
+            // list onto it — exactly once, because the DB write reset it.
+            //
+            // Every other stash shape (modal, Adventure/Omen, flip, face-down)
+            // is deliberately not replayed: the refresh discards its recording,
+            // so the edit is gone from that stash after a restore. This is a
+            // known limitation, not a face-attribution fact — a face-down
+            // object's stash is the card's own real face, and the face stashed
+            // while an Adventure/Omen spell is on the stack is the object's own
+            // creature face. Live, both still carry the edit in the snapshot;
+            // this gate intentionally does not re-install it, so a restore drops
+            // the edit from that face.
             if stash_base_refreshed && !obj.is_token && !obj.perpetual_mods.is_empty() {
                 match obj.back_face.take() {
                     Some(stashed)
