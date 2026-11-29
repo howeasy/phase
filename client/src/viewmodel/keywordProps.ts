@@ -546,7 +546,9 @@ function formatProtectionProperty(prop: unknown): string | null {
     }
     case "NotSupertype": {
       if (!("value" in prop) || typeof prop.value !== "string") return null;
-      return `non${prop.value.toLowerCase()}`;
+      return i18n.t("game:keywordDetail.protectionNonWord", {
+        word: prop.value.toLowerCase(),
+      });
     }
     case "HasColor": {
       if (!("color" in prop) || typeof prop.color !== "string") return null;
@@ -554,7 +556,9 @@ function formatProtectionProperty(prop: unknown): string | null {
     }
     case "NotColor": {
       if (!("color" in prop) || typeof prop.color !== "string") return null;
-      return `non${prop.color.toLowerCase()}`;
+      return i18n.t("game:keywordDetail.protectionNonWord", {
+        word: prop.color.toLowerCase(),
+      });
     }
     case "Not": {
       if (!("prop" in prop) || !prop.prop || typeof prop.prop !== "object") return null;
@@ -562,7 +566,9 @@ function formatProtectionProperty(prop: unknown): string | null {
       if (!("type" in inner)) return null;
       if (inner.type !== "HasSupertype" && inner.type !== "HasColor") return null;
       const word = formatProtectionProperty(inner);
-      return word === null ? null : `non${word}`;
+      return word === null
+        ? null
+        : i18n.t("game:keywordDetail.protectionNonWord", { word });
     }
     case "AnyOf": {
       if (!("props" in prop) || !Array.isArray(prop.props) || prop.props.length === 0) {
@@ -579,14 +585,16 @@ function formatProtectionProperty(prop: unknown): string | null {
       const { comparator, count } = prop;
       if (typeof count !== "number") return null;
       if (comparator === "GE") {
-        if (count === 1) return "colored";
-        if (count === 2) return "multicolored";
+        if (count === 1) return i18n.t("game:keywordDetail.protectionColored");
+        if (count === 2) return i18n.t("game:keywordDetail.protectionMulticolored");
         return null;
       }
       if (comparator === "EQ") {
-        if (count === 0) return "colorless";
-        if (count === 1) return "monocolored";
-        if (count >= 2) return `${count}-colored`;
+        if (count === 0) return i18n.t("game:keywordDetail.protectionColorless");
+        if (count === 1) return i18n.t("game:keywordDetail.protectionMonocolored");
+        if (count >= 2) {
+          return i18n.t("game:keywordDetail.protectionNColored", { count });
+        }
         return null;
       }
       return null;
@@ -634,16 +642,37 @@ function formatProtectionFilter(filter: unknown): string {
     if (typeof subtype === "string") {
       subtypes.push(subtype);
     } else if (typeof negated === "string") {
-      negations.push(`non${negated.toLowerCase()}`);
-    } else if (negated && typeof (negated as { Subtype?: unknown }).Subtype === "string") {
-      negations.push(`non-${(negated as { Subtype: string }).Subtype}`);
+      negations.push(
+        i18n.t("game:keywordDetail.protectionNonWord", {
+          word: negated.toLowerCase(),
+        }),
+      );
+    } else if (
+      negated &&
+      typeof negated === "object" &&
+      "Subtype" in negated
+    ) {
+      const { Subtype } = negated;
+      if (typeof Subtype !== "string") return "";
+      negations.push(
+        i18n.t("game:keywordDetail.protectionNonSubtype", {
+          word: Subtype,
+        }),
+      );
     } else {
       return "";
     }
   }
   const typeLine = [...negations, ...subtypes, ...cardTypes].join(" ");
   if (typeLine) {
-    words.push(typeLine.endsWith("y") ? `${typeLine.slice(0, -1)}ies` : `${typeLine}s`);
+    words.push(
+      i18n.t(
+        typeLine.endsWith("y")
+          ? "game:keywordDetail.protectionPluralY"
+          : "game:keywordDetail.protectionPluralS",
+        { noun: typeLine, stem: typeLine.slice(0, -1) },
+      ),
+    );
   }
   if (typed.controller === "You") {
     words.push(i18n.t("game:keywordDetail.protectionYouControl"));

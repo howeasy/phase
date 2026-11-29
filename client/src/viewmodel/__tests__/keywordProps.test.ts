@@ -190,6 +190,8 @@ describe("getKeywordDetail", () => {
     expect(
       getKeywordDetail(typed([{ type: "ColorCount", comparator: "EQ", count: 3 }], ["Creature"])),
     ).toBe("from 3-colored creatures");
+    // A y-ending type line keeps the English y→ies plural (byte-identical).
+    expect(getKeywordDetail(typed([], ["Sorcery"]))).toBe("from sorceries");
     expect(getKeywordDetail(typed([], ["Creature"], "Opponent"))).toBe(
       "from creatures your opponents control",
     );
@@ -271,6 +273,15 @@ describe("getKeywordDetail", () => {
       "keywordDetail.protectionOrSeparator": " OR ",
       "keywordDetail.protectionYouControl": "YOU-CONTROL",
       "keywordDetail.protectionOpponentsControl": "THEIR-CONTROL",
+      "keywordDetail.protectionNonWord": "NW<{{word}}>",
+      "keywordDetail.protectionNonSubtype": "NS<{{word}}>",
+      "keywordDetail.protectionColored": "COLORED-C",
+      "keywordDetail.protectionMulticolored": "MULTI-C",
+      "keywordDetail.protectionColorless": "LESS-C",
+      "keywordDetail.protectionMonocolored": "MONO-C",
+      "keywordDetail.protectionNColored": "NC<{{count}}>",
+      "keywordDetail.protectionPluralS": "PS<{{noun}}>",
+      "keywordDetail.protectionPluralY": "PY<{{stem}}>",
     };
     const previousLanguage = i18n.language;
     const previous = new Map<string, string>(
@@ -307,10 +318,44 @@ describe("getKeywordDetail", () => {
             "You",
           ),
         ),
-      ).toBe("FROM white OR blue creatures YOU-CONTROL");
+      ).toBe("FROM white OR blue PS<creature> YOU-CONTROL");
       expect(getKeywordDetail(typed([], ["Creature"], "Opponent"))).toBe(
-        "FROM creatures THEIR-CONTROL",
+        "FROM PS<creature> THEIR-CONTROL",
       );
+      // CR 702.16a: every typed-property word comes from the active locale.
+      expect(
+        getKeywordDetail(typed([{ type: "NotSupertype", value: "Legendary" }], ["Creature"])),
+      ).toBe("FROM NW<legendary> PS<creature>");
+      expect(
+        getKeywordDetail(typed([{ type: "NotColor", color: "White" }], ["Creature"])),
+      ).toBe("FROM NW<white> PS<creature>");
+      expect(
+        getKeywordDetail(
+          typed([{ type: "Not", prop: { type: "HasSupertype", value: "Legendary" } }], ["Creature"]),
+        ),
+      ).toBe("FROM NW<legendary> PS<creature>");
+      // A negated subtype uses the hyphenated template.
+      expect(getKeywordDetail(typed([], [{ Non: { Subtype: "Spirit" } }]))).toBe(
+        "FROM PS<NS<Spirit>>",
+      );
+      // CR 105: color-count shapes.
+      expect(
+        getKeywordDetail(typed([{ type: "ColorCount", comparator: "GE", count: 1 }], ["Creature"])),
+      ).toBe("FROM COLORED-C PS<creature>");
+      expect(
+        getKeywordDetail(typed([{ type: "ColorCount", comparator: "GE", count: 2 }], ["Creature"])),
+      ).toBe("FROM MULTI-C PS<creature>");
+      expect(
+        getKeywordDetail(typed([{ type: "ColorCount", comparator: "EQ", count: 0 }], ["Creature"])),
+      ).toBe("FROM LESS-C PS<creature>");
+      expect(
+        getKeywordDetail(typed([{ type: "ColorCount", comparator: "EQ", count: 1 }], ["Creature"])),
+      ).toBe("FROM MONO-C PS<creature>");
+      expect(
+        getKeywordDetail(typed([{ type: "ColorCount", comparator: "EQ", count: 3 }], ["Creature"])),
+      ).toBe("FROM NC<3> PS<creature>");
+      // A y-ending type line pluralizes from the stem template.
+      expect(getKeywordDetail(typed([], ["Sorcery"]))).toBe("FROM PY<sorcer>");
     } finally {
       for (const [key, value] of previous) {
         i18n.addResource("de", "game", key, value);
