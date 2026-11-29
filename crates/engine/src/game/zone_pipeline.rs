@@ -5853,6 +5853,7 @@ pub(crate) fn deliver_staged_change_zone_batch(
                 &events[event_start..],
                 crate::game::triggers::EntryOccurrenceCollector::AfterSimultaneousEntryEffects,
                 crate::game::triggers::ConsumedTriggerEventScope::OrdinaryCollectorsOnly,
+                crate::game::triggers::DelayedDepartureHandoff::PinnedOnly,
             );
             StagedChangeZoneOutcome::Settled { group, members }
         }
@@ -6966,12 +6967,22 @@ fn settle_batch_owner(
         ) => crate::game::triggers::ConsumedTriggerEventScope::AllCollectors,
     };
     if component_delivery_parent.is_none() {
+        // CR 603.7b: the single merged destruction is the one batch family whose
+        // owner is the only collector that will ever see its departure. Every
+        // other family keeps the shared seam's pinned-only handoff and leaves
+        // unpinned watchers to their own delayed scan.
+        let delayed_handoff = if single_merged_destroy {
+            crate::game::triggers::DelayedDepartureHandoff::AllWatchers
+        } else {
+            crate::game::triggers::DelayedDepartureHandoff::PinnedOnly
+        };
         crate::game::triggers::mark_logical_zone_events_consumed_before_priority_for(
             state,
             &pending.logical_zone_change_group,
             events,
             collector,
             consumed_scope,
+            delayed_handoff,
         );
     }
     if let Some(link) = component_delivery_parent.as_ref() {

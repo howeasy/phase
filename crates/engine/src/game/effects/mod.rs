@@ -3368,6 +3368,7 @@ fn drain_pending_change_zone_iteration(state: &mut GameState, events: &mut Vec<G
             events,
             collector,
             crate::game::triggers::ConsumedTriggerEventScope::AllCollectors,
+            crate::game::triggers::DelayedDepartureHandoff::PinnedOnly,
         );
         // CR 614.13a: the resumed mass/targeted co-entry finished without pausing —
         // the whole ChangeZone entry event is complete, so clear the pre-entry
