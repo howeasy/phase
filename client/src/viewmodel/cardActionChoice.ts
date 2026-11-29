@@ -5,6 +5,7 @@ import type {
   ObjectId,
   WaitingFor,
 } from "../adapter/types.ts";
+import { usePreferencesStore } from "../stores/preferencesStore.ts";
 
 /**
  * Look up the legal actions whose `source_object()` is `objectId`.
@@ -54,7 +55,16 @@ export function isManaObjectAction(action: GameAction, object: GameObject | unde
  * needs an explicit "Cast <spell>" affordance instead of a silent click.
  *
  * Benign repeatable abilities ({T}: Scry 1, pingers, mana dorks) have
- * `consumes_source === false` and continue to auto-dispatch on a single tap.
+ * `consumes_source === false` and, with `confirmActivations` off, continue to
+ * auto-dispatch on a single tap.
+ *
+ * The `confirmActivations` gameplay preference additionally gates every lone
+ * non-mana `ActivateAbility` (loyalty abilities included) behind the same
+ * chooser: the player opts in to a second tap. CR 605.1a mana abilities are
+ * exempt — a land tap or mana dork stays one tap — and keyword activations
+ * (Equip / Crew / Station / Saddle) are not `ActivateAbility`, so they keep
+ * their existing gesture. Read at decision time via `getState()`, since every
+ * caller dispatches from a click handler rather than rendering this verdict.
  */
 export function requiresConfirmation(
   action: GameAction,
@@ -62,7 +72,11 @@ export function requiresConfirmation(
 ): boolean {
   if (action.type === "CastPreparedCopy") return true;
   if (action.type !== "ActivateAbility") return false;
-  return object?.abilities?.[action.data.ability_index]?.consumes_source === true;
+  if (object?.abilities?.[action.data.ability_index]?.consumes_source === true) return true;
+  return (
+    usePreferencesStore.getState().confirmActivations
+    && !isManaObjectAction(action, object)
+  );
 }
 
 /**
