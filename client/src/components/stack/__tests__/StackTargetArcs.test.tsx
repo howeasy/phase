@@ -63,6 +63,22 @@ describe("StackTargetArcs", () => {
       rafCallbacks.push(callback);
       return rafCallbacks.length;
     });
+    // happy-dom lays nothing out: every node reports a 0x0 box, which the live
+    // measurement loop reads as a hidden surface. Give each stack/target anchor
+    // a real box so these tests exercise the arc, not that skip.
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const stackEntry = this.getAttribute("data-stack-entry");
+      if (stackEntry != null) {
+        return new DOMRect(80 + (Number(stackEntry) % 10) * 90, 200, 80, 120);
+      }
+      const objectId = this.dataset.objectId;
+      if (objectId != null) {
+        return new DOMRect(80 + (Number(objectId) % 10) * 90, 420, 80, 120);
+      }
+      if (this.hasAttribute("data-player-hud")) return new DOMRect(700, 620, 120, 48);
+      return originalRect.call(this);
+    });
     usePreferencesStore.setState({ vfxQuality: "full" });
     useGameStore.setState((state) => ({
       gameSessionGeneration: state.gameSessionGeneration + 1,
@@ -78,7 +94,7 @@ describe("StackTargetArcs", () => {
     vi.restoreAllMocks();
   });
 
-  it("draws the active stack entry's target arc at 5px lime with glow and flow", () => {
+  it("draws the active stack entry's target arc at 3.5px lime with glow and flow", () => {
     buildAnchors();
     renderArcs(50);
     act(() => {
@@ -87,7 +103,7 @@ describe("StackTargetArcs", () => {
 
     const line = document.querySelector("[data-arrow-line]");
     expect(line).toHaveAttribute("stroke", "#a3e635");
-    expect(line).toHaveAttribute("stroke-width", "5");
+    expect(line).toHaveAttribute("stroke-width", "3.5");
     expect(line?.getAttribute("style")).toContain("drop-shadow");
     expect(document.querySelector("[data-arrow-flow]")).not.toBeNull();
   });
@@ -100,7 +116,7 @@ describe("StackTargetArcs", () => {
     });
 
     const line = document.querySelector("[data-arrow-line]");
-    expect(line).toHaveAttribute("stroke-width", "3.5");
+    expect(line).toHaveAttribute("stroke-width", "2.5");
     expect(line).toHaveAttribute("opacity", "0.25");
     expect(line?.getAttribute("style")).toBeNull();
     expect(document.querySelector("[data-arrow-flow]")).toBeNull();

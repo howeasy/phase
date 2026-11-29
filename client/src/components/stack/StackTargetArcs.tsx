@@ -1,12 +1,21 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useReducedMotion } from "framer-motion";
 
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
-import { objectAnchorSelector } from "../../utils/objectAnchorSelector.ts";
+import { useGameStore } from "../../stores/gameStore.ts";
+import {
+  objectAnchorSelectors,
+  playerAnchorSelectors,
+} from "../../utils/objectAnchorSelector.ts";
 import { useArrowFocusTarget } from "../../hooks/useArrowFocusTarget.ts";
 import { useArrowGrowth } from "../../hooks/useArrowGrowth.ts";
-import { getArcPath } from "../targeting/arcPath.ts";
+import {
+  useLiveElementRects,
+  type AnchorSelectors,
+  type LiveRect,
+} from "../../hooks/useLiveElementRects.ts";
+import { getArcPath, trimArrowEndpoints, type Point } from "../targeting/arcPath.ts";
 import { ArrowHeadMarker, CombatArrow } from "../targeting/CombatArrow.tsx";
 import { ARROW_TONE_COLORS, arrowIsDimmed } from "../targeting/arrowVisuals.ts";
 import type { ObjectId, PlayerId, StackEntry, StackEntryDisplay } from "../../adapter/types.ts";
@@ -33,16 +42,29 @@ function arcKey(entryId: ObjectId, targetIndex: number): string {
 interface ArcDatum {
   key: string;
   stackEntryId: ObjectId;
-  sourceSelector: string;
-  targetSelector: string;
+  sourceSelectors: AnchorSelectors;
+  targetSelectors: AnchorSelectors;
   /** The object an arc points at, after representative resolution. */
   targetObjectId: ObjectId | null;
   targetPlayerId: PlayerId | null;
 }
 
-interface ArcPosition {
-  from: { x: number; y: number };
-  to: { x: number; y: number };
+type ArcPosition = { from: Point; to: Point };
+
+/**
+ * The rect an arc uses for an element: its own, except that a stack entry the
+ * panel's pile has scrolled partly or wholly out of view (#11119) is cut to the
+ * pile's visible band, so an arc starts or ends at what shows of it, or at the
+ * band's nearest edge, rather than behind the header or over the board.
+ */
+function visibleRect(element: Element): LiveRect {
+  const rect = element.getBoundingClientRect();
+  const pile = element.closest("[data-stack-pile-scroller]");
+  if (!pile) return rect;
+  const band = pile.getBoundingClientRect();
+  const top = Math.min(Math.max(rect.top, band.top), band.bottom);
+  const bottom = Math.max(Math.min(rect.bottom, band.bottom), band.top);
+  return { left: rect.left, top, width: rect.width, height: bottom - top };
 }
 
 export function StackTargetArcs({
@@ -54,6 +76,7 @@ export function StackTargetArcs({
   stackEntryRepresentatives,
 }: StackTargetArcsProps) {
   const vfxQuality = usePreferencesStore((s) => s.vfxQuality);
+  const objects = useGameStore((s) => s.gameState?.objects);
   const isMinimal = vfxQuality === "minimal";
   const reducedMotion = useReducedMotion() === true;
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -70,33 +93,70 @@ export function StackTargetArcs({
       const targets = detailsByEntry[String(entry.id)]?.targets ?? [];
       for (let i = 0; i < targets.length; i++) {
         const target = targets[i].target;
-        let targetSelector: string;
+        let targetSelectors: AnchorSelectors;
         let targetObjectId: ObjectId | null = null;
         let targetPlayerId: PlayerId | null = null;
         if ("Object" in target) {
           const representative = stackEntryRepresentatives.get(target.Object);
-          targetObjectId = representative ?? target.Object;
-          targetSelector = representative != null
-            ? `[data-stack-entry="${representative}"]`
-            : objectAnchorSelector(target.Object);
+          const resolvedId = representative ?? target.Object;
+          targetObjectId = resolvedId;
+          const controller = objects?.[resolvedId]?.controller;
+          targetSelectors = representative != null
+            ? [`[data-stack-entry="${representative}"]`]
+            // A target whose card is not on this board — an off-screen seat's
+            // permanent — still gets an arc, ending on its controller's plate.
+            : [
+                ...objectAnchorSelectors(target.Object),
+                ...(controller != null ? playerAnchorSelectors(controller) : []),
+              ];
         } else {
           targetPlayerId = target.Player;
-          targetSelector = `[data-player-hud="${target.Player}"]`;
+          targetSelectors = playerAnchorSelectors(target.Player);
         }
         result.push({
           key: arcKey(entry.id, i),
           stackEntryId: entry.id,
-          sourceSelector: `[data-stack-entry="${entry.id}"]`,
-          targetSelector,
+          sourceSelectors: [`[data-stack-entry="${entry.id}"]`],
+          targetSelectors,
           targetObjectId,
           targetPlayerId,
         });
       }
     }
     return result;
-  }, [detailsByEntry, stack, stackEntryRepresentatives]);
+  }, [detailsByEntry, stack, stackEntryRepresentatives, objects]);
 
-  const positions = useStackArcPositions(arcData);
+  const anchors = useMemo(() => {
+    const map = new Map<string, AnchorSelectors>();
+    for (const arc of arcData) {
+      map.set(`${arc.key}:source`, arc.sourceSelectors);
+      map.set(`${arc.key}:target`, arc.targetSelectors);
+    }
+    return map;
+  }, [arcData]);
+
+  const rects = useLiveElementRects(anchors, visibleRect);
+  const positions = useMemo(() => {
+    const map = new Map<string, ArcPosition>();
+    for (const arc of arcData) {
+      const source = rects.get(`${arc.key}:source`);
+      const target = rects.get(`${arc.key}:target`);
+      if (!source || !target) continue;
+      // The tail is the centre of the part the pile shows, so an entry scrolled
+      // partly out of view starts from exactly its visible middle. The head is
+      // pulled back to the target's near edge — otherwise the target's own
+      // surface paints over the notched head.
+      map.set(arc.key, {
+        from: {
+          x: source.left + source.width / 2,
+          y: source.top + source.height / 2,
+        },
+        to: trimArrowEndpoints(source, target).to,
+      });
+    }
+    return map;
+  }, [arcData, rects]);
+
   // Growth follows the stack's declarations, never the anchors: a target arc
   // stays declared while the panel is collapsed or its position has not been
   // measured yet, so neither is a new arrow and neither retires one. While
@@ -120,6 +180,7 @@ export function StackTargetArcs({
   return createPortal(
     <svg
       ref={svgRef}
+      data-arrow-overlay=""
       className="pointer-events-none fixed inset-0"
       style={{ zIndex: 35 }}
       width="100%"
@@ -160,119 +221,4 @@ export function StackTargetArcs({
     </svg>,
     document.body,
   );
-}
-
-// ── RAF position polling (specialized for heterogeneous selectors) ───────
-
-/**
- * The rect an arc uses for an element: its own, except that a stack entry the
- * panel's pile has scrolled partly or wholly out of view (#11119) is cut to
- * the pile's visible band, so an arc starts or ends at what shows of it, or at
- * the band's nearest edge, rather than behind the header or over the board.
- */
-function visibleRect(element: Element): DOMRect {
-  const rect = element.getBoundingClientRect();
-  const pile = element.closest("[data-stack-pile-scroller]");
-  if (!pile) return rect;
-  const band = pile.getBoundingClientRect();
-  const top = Math.min(Math.max(rect.top, band.top), band.bottom);
-  const bottom = Math.max(Math.min(rect.bottom, band.bottom), band.top);
-  return new DOMRect(rect.left, top, rect.width, bottom - top);
-}
-
-function useStackArcPositions(arcs: ArcDatum[]): Map<string, ArcPosition> {
-  const [positions, setPositions] = useState<Map<string, ArcPosition>>(new Map());
-  const prevRectsRef = useRef<Map<string, DOMRect>>(new Map());
-  const stableCountRef = useRef(0);
-
-  useEffect(() => {
-    if (arcs.length === 0) {
-      setPositions(new Map());
-      return;
-    }
-
-    stableCountRef.current = 0;
-    prevRectsRef.current = new Map();
-    let rafId = 0;
-
-    function poll() {
-      const currentRects = new Map<string, DOMRect>();
-      let changed = false;
-
-      // Collect all unique selectors and their rects
-      for (const arc of arcs) {
-        for (const selector of [arc.sourceSelector, arc.targetSelector]) {
-          if (currentRects.has(selector)) continue;
-          const el = document.querySelector(selector);
-          if (!el) continue;
-          const rect = visibleRect(el);
-          currentRects.set(selector, rect);
-          const prev = prevRectsRef.current.get(selector);
-          if (
-            !prev ||
-            Math.abs(prev.left - rect.left) > 0.5 ||
-            Math.abs(prev.top - rect.top) > 0.5 ||
-            Math.abs(prev.width - rect.width) > 0.5 ||
-            Math.abs(prev.height - rect.height) > 0.5
-          ) {
-            changed = true;
-          }
-        }
-      }
-
-      if (changed) {
-        stableCountRef.current = 0;
-      } else {
-        stableCountRef.current++;
-      }
-
-      prevRectsRef.current = currentRects;
-
-      if (changed) {
-        const next = new Map<string, ArcPosition>();
-        for (const arc of arcs) {
-          const sourceRect = currentRects.get(arc.sourceSelector);
-          const targetRect = currentRects.get(arc.targetSelector);
-          if (!sourceRect || !targetRect) continue;
-          next.set(arc.key, {
-            from: {
-              x: sourceRect.left + sourceRect.width / 2,
-              y: sourceRect.top + sourceRect.height / 2,
-            },
-            to: {
-              x: targetRect.left + targetRect.width / 2,
-              y: targetRect.top + targetRect.height / 2,
-            },
-          });
-        }
-        setPositions(next);
-      }
-
-      // Stop polling after 10 stable frames
-      if (stableCountRef.current < 10) {
-        rafId = requestAnimationFrame(poll);
-      } else {
-        rafId = 0;
-      }
-    }
-
-    const restartPolling = () => {
-      if (rafId !== 0) cancelAnimationFrame(rafId);
-      stableCountRef.current = 0;
-      rafId = requestAnimationFrame(poll);
-    };
-
-    rafId = requestAnimationFrame(poll);
-    // A scroll moves an arc's ends without changing the arcs: the stack panel
-    // scrolls its pile when it is too short for all of it (#11119). As in
-    // `useRafPositions`, a capture-phase `scroll` listener sees scrolls inside
-    // inner containers, and restarts the polling that had settled.
-    window.addEventListener("scroll", restartPolling, true);
-    return () => {
-      if (rafId !== 0) cancelAnimationFrame(rafId);
-      window.removeEventListener("scroll", restartPolling, true);
-    };
-  }, [arcs]);
-
-  return positions;
 }

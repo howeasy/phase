@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 
 import type { CardPrinting, GameState, StackEntryDisplay } from "../../../adapter/types.ts";
 import { StackDisplay } from "../StackDisplay.tsx";
+import { trimArrowEndpoints } from "../../targeting/arcPath.ts";
 import { dispatchAction } from "../../../game/dispatch.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
@@ -444,7 +445,14 @@ describe("StackDisplay real grouped surfaces", () => {
         expect(renderedIds()).toEqual(enabled ? [10, 11, 20] : [10, 20]);
         const targetArc = Array.from(document.querySelectorAll<SVGPathElement>("[data-arrow-line]"))
           .find((path) => path.getAttribute("d")?.startsWith("M 840 460 "))!;
-        expect(targetArc).toHaveAttribute("d", expect.stringMatching(enabled ? / 440 160$/ : / 140 160$/));
+        // The tail stays at the stack entry's centre; the head stops at the
+        // target's near edge (the surface it points at would otherwise paint
+        // over it), with the target's own row changing when the group splits.
+        const targetRect = enabled ? new DOMRect(400, 100, 80, 120) : new DOMRect(100, 100, 80, 120);
+        const expectedEnd = trimArrowEndpoints(new DOMRect(800, 400, 80, 120), targetRect).to;
+        const arcNumbers = (targetArc.getAttribute("d") ?? "").split(" ");
+        expect(Number(arcNumbers[arcNumbers.length - 2])).toBeCloseTo(expectedEnd.x, 5);
+        expect(Number(arcNumbers[arcNumbers.length - 1])).toBeCloseTo(expectedEnd.y, 5);
         for (const id of renderedIds()) {
           fireEvent.mouseEnter(row(id));
           frame();
@@ -454,7 +462,7 @@ describe("StackDisplay real grouped surfaces", () => {
             .find((path) => path.getAttribute("d")?.startsWith(`M ${rectX} `))!;
           expect(active).toHaveAttribute("stroke", "#a3e635");
           expect(active).not.toHaveAttribute("opacity");
-          expect(document.querySelectorAll('[data-arrow-line][stroke-width="5"]')).toHaveLength(1);
+          expect(document.querySelectorAll('[data-arrow-line][stroke-width="3.5"]')).toHaveLength(1);
           fireEvent.mouseLeave(row(id));
         }
       }

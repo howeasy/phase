@@ -1,0 +1,303 @@
+import { useEffect, useRef, useState } from "react";
+
+/** The part of a `DOMRect` an arrow needs. */
+export interface LiveRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Selectors for one anchor, most specific first. An object arrow lists its card
+ * and then the HUD plate of the seat that controls it; a player arrow lists the
+ * seat plate before the rail tab that also carries `data-player-hud`.
+ */
+export type AnchorSelectors = readonly string[];
+
+const EMPTY: ReadonlyMap<string, LiveRect> = new Map();
+/** Frames of stillness after which the loop parks. Long enough that a CSS
+ *  transition's first frame and a late layout pass are both still followed. */
+const SETTLE_FRAMES = 3;
+/** Frames to keep measuring after a CSS transition or keyed animation starts.
+ *  A card flight runs for hundreds of milliseconds; parking after three frames
+ *  would freeze the arrow mid-flight. The bound is what keeps an infinite
+ *  decorative animation from holding a per-frame cost forever — its
+ *  `animationend` never comes, so only this ceiling stops the loop. */
+const ANIMATED_SETTLE_FRAMES = 48;
+const RECT_EPSILON = 0.5;
+/** Every arrow overlay marks itself with this so its own rendering cannot wake
+ *  the measurement loop that produced it. */
+const OVERLAY_SELECTOR = "[data-arrow-overlay]";
+
+function rectsDiffer(previous: LiveRect | undefined, next: LiveRect): boolean {
+  return previous == null
+    || Math.abs(previous.left - next.left) > RECT_EPSILON
+    || Math.abs(previous.top - next.top) > RECT_EPSILON
+    || Math.abs(previous.width - next.width) > RECT_EPSILON
+    || Math.abs(previous.height - next.height) > RECT_EPSILON;
+}
+
+function signatureOf(anchors: ReadonlyMap<string, AnchorSelectors>): string {
+  let signature = "";
+  for (const [key, selectors] of anchors) {
+    signature += `${key}\u0001${selectors.join("\u0002")}\u0003`;
+  }
+  return signature;
+}
+
+function liveRectOf(element: Element, measure?: (element: Element) => LiveRect): LiveRect {
+  const rect = measure ? measure(element) : element.getBoundingClientRect();
+  return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+}
+
+/** The part of `rect` that shows inside the window and every scrolling
+ *  ancestor, or `null` when none does (a creature scrolled out of its crowded
+ *  grid is laid out but not seen, so an arrow must use the next anchor). */
+function visiblePart(element: Element, rect: LiveRect): LiveRect | null {
+  let left = rect.left;
+  let top = rect.top;
+  let right = rect.left + rect.width;
+  let bottom = rect.top + rect.height;
+  if (right <= 0 || bottom <= 0 || left >= window.innerWidth || top >= window.innerHeight) {
+    return null;
+  }
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    if (parent === document.body || parent === document.documentElement) break;
+    const { overflowX, overflowY } = getComputedStyle(parent);
+    const scrollsX = overflowX === "auto" || overflowX === "scroll";
+    const scrollsY = overflowY === "auto" || overflowY === "scroll";
+    if (!scrollsX && !scrollsY) continue;
+    const frame = parent.getBoundingClientRect();
+    if (scrollsX) {
+      left = Math.max(left, frame.left);
+      right = Math.min(right, frame.right);
+      if (right <= left) return null;
+    }
+    if (scrollsY) {
+      top = Math.max(top, frame.top);
+      bottom = Math.min(bottom, frame.bottom);
+      if (bottom <= top) return null;
+    }
+  }
+  return { left, top, width: right - left, height: bottom - top };
+}
+
+/** True for a mutation that is only an arrow overlay drawing itself. */
+function isOverlayMutation(record: MutationRecord): boolean {
+  if (record.target instanceof Element && record.target.closest(OVERLAY_SELECTOR)) {
+    return true;
+  }
+  if (record.type !== "childList") return false;
+  const nodes = [...record.addedNodes, ...record.removedNodes];
+  return nodes.length > 0
+    && nodes.every((node) => node instanceof Element && node.matches(OVERLAY_SELECTOR));
+}
+
+/** True for a CSS transition/animation event raised by an arrow overlay. The
+ *  concerning arrows' flowing dash runs forever; its `animationstart` must not
+ *  wake the measurement loop, or every new arrow would hold a 48-frame sweep. */
+function isOverlayEvent(event: Event): boolean {
+  return event.target instanceof Element && event.target.closest(OVERLAY_SELECTOR) !== null;
+}
+
+/**
+ * Live bounding rects for a set of DOM anchors.
+ *
+ * Measurement is event-driven, not a permanent loop: a requestAnimationFrame
+ * pass runs only after something that can move a box — scroll, resize, a CSS
+ * transition or animation, a mutation in the document (a card appearing or
+ * leaving, the log docking, a layout switch), or a resize reported for an
+ * anchor or the page — and parks after {@link SETTLE_FRAMES} still frames (or
+ * the longer {@link ANIMATED_SETTLE_FRAMES} ceiling after a CSS transition).
+ * That is what makes every arrow layer follow the board instead of freezing at
+ * the end of its one initial sweep.
+ *
+ * `measure` lets an overlay substitute its own rect (the stack pile clips its
+ * entries to the visible band).
+ */
+export function useLiveElementRects(
+  anchors: ReadonlyMap<string, AnchorSelectors>,
+  measure?: (element: Element) => LiveRect,
+): ReadonlyMap<string, LiveRect> {
+  const [rects, setRects] = useState<ReadonlyMap<string, LiveRect>>(EMPTY);
+  const anchorsRef = useRef(anchors);
+  anchorsRef.current = anchors;
+  const measureRef = useRef(measure);
+  measureRef.current = measure;
+  const signature = signatureOf(anchors);
+
+  useEffect(() => {
+    if (anchorsRef.current.size === 0) {
+      setRects((previous) => (previous.size === 0 ? previous : EMPTY));
+      return;
+    }
+
+    let rafId = 0;
+    let settledFrames = 0;
+    let settleFrames = SETTLE_FRAMES;
+    let disposed = false;
+    // Kept across wakes so re-measuring a settled board does not push an
+    // identical map (and an identical render) back into React.
+    let previous = new Map<string, LiveRect>();
+
+    // Cards change size without moving the page or the window.
+    let resizeObserver: ResizeObserver | null = null;
+    const observed = new Set<Element>();
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(() => wake());
+      resizeObserver.observe(document.documentElement);
+      resizeObserver.observe(document.body);
+    }
+
+    function observe(element: Element): void {
+      if (resizeObserver == null || observed.has(element)) return;
+      observed.add(element);
+      resizeObserver.observe(element);
+    }
+
+    function schedule(): void {
+      if (disposed || rafId !== 0) return;
+      rafId = requestAnimationFrame(poll);
+    }
+
+    function poll(): void {
+      rafId = 0;
+      if (disposed) return;
+
+      const next = new Map<string, LiveRect>();
+      const seen = new Set<Element>();
+      let changed = false;
+
+      // Walk every match of every selector instead of taking the first: a
+      // surface that is in the document but `display:none` (a tab panel an
+      // opponent's board is parked in) measures 0x0, and one scrolled out of
+      // its grid is not seen; the next match or anchor is the real one. A custom
+      // `measure` owns its own clipping and may legitimately report zero height
+      // (a stack entry scrolled out of the pile's visible band); its width
+      // remains non-zero, so the size test covers both.
+      function firstVisible(selectors: AnchorSelectors): LiveRect | null {
+        for (const selector of selectors) {
+          for (const element of document.querySelectorAll(selector)) {
+            seen.add(element);
+            observe(element);
+            const rect = liveRectOf(element, measureRef.current);
+            if (rect.width <= 0 && rect.height <= 0) continue;
+            const clipsItself = measureRef.current != null
+              && element.closest("[data-stack-pile-scroller]") !== null;
+            if (clipsItself) return rect;
+            const shown = visiblePart(element, rect);
+            if (shown) return shown;
+          }
+        }
+        return null;
+      }
+
+      for (const [key, selectors] of anchorsRef.current) {
+        const measured = firstVisible(selectors);
+        if (!measured) continue;
+        next.set(key, measured);
+        if (rectsDiffer(previous.get(key), measured)) changed = true;
+      }
+      if (next.size !== previous.size) changed = true;
+      // Replaced cards (a focus or layout switch) must not stay retained.
+      for (const element of observed) {
+        if (seen.has(element)) continue;
+        observed.delete(element);
+        resizeObserver?.unobserve(element);
+      }
+
+      if (changed) {
+        // Compare the next poll against the rects actually rendered, not the
+        // previous poll: a slow move of less than `RECT_EPSILON` per frame must
+        // still reach the arrows once it has accumulated.
+        previous = next;
+        settledFrames = 0;
+        setRects(next);
+      } else {
+        settledFrames += 1;
+      }
+      if (settledFrames < settleFrames) schedule();
+    }
+
+    function wake(): void {
+      settledFrames = 0;
+      schedule();
+    }
+
+    function wakeAnimated(): void {
+      settleFrames = ANIMATED_SETTLE_FRAMES;
+      settledFrames = 0;
+      schedule();
+    }
+
+    function wakeSettled(): void {
+      settleFrames = SETTLE_FRAMES;
+      settledFrames = 0;
+      schedule();
+    }
+
+    function onTransitionStart(event: Event): void {
+      if (!isOverlayEvent(event)) wakeAnimated();
+    }
+
+    function onTransitionSettled(event: Event): void {
+      if (!isOverlayEvent(event)) wakeSettled();
+    }
+
+    wake();
+
+    window.addEventListener("resize", wake);
+    window.visualViewport?.addEventListener("resize", wake);
+    // Capture-phase `scroll` catches scrolling inside inner containers (the
+    // crowded-creature overflow grid, the stack pile) where no window resize
+    // ever fires.
+    window.addEventListener("scroll", wake, true);
+    // A hover scale, plate growth or card flight moves its box over many
+    // frames; follow those, then settle again.
+    document.addEventListener("transitionrun", onTransitionStart, true);
+    document.addEventListener("animationstart", onTransitionStart, true);
+    document.addEventListener("transitionend", onTransitionSettled, true);
+    document.addEventListener("transitioncancel", onTransitionSettled, true);
+    document.addEventListener("animationend", onTransitionSettled, true);
+    document.addEventListener("animationcancel", onTransitionSettled, true);
+    document.addEventListener("visibilitychange", wake);
+
+    // The one signal that covers "the layout changed without a resize": a card
+    // mounts or leaves, the log docks, the board switches between focused and
+    // split, or an inline style/class moves a plate.
+    const mutations = typeof MutationObserver === "undefined" ? null : new MutationObserver((records) => {
+      if (records.every(isOverlayMutation)) return;
+      wake();
+    });
+    mutations?.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      // `data-grouped-ids` decides which representative stands for a covered
+      // card: regrouping can retarget an arrow without moving or resizing the
+      // representative's box.
+      attributeFilter: ["class", "style", "hidden", "inert", "aria-hidden", "data-grouped-ids"],
+    });
+
+    return () => {
+      disposed = true;
+      if (rafId !== 0) cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", wake);
+      window.visualViewport?.removeEventListener("resize", wake);
+      window.removeEventListener("scroll", wake, true);
+      document.removeEventListener("transitionrun", onTransitionStart, true);
+      document.removeEventListener("animationstart", onTransitionStart, true);
+      document.removeEventListener("transitionend", onTransitionSettled, true);
+      document.removeEventListener("transitioncancel", onTransitionSettled, true);
+      document.removeEventListener("animationend", onTransitionSettled, true);
+      document.removeEventListener("animationcancel", onTransitionSettled, true);
+      document.removeEventListener("visibilitychange", wake);
+      mutations?.disconnect();
+      resizeObserver?.disconnect();
+    };
+  }, [signature]);
+
+  return rects;
+}

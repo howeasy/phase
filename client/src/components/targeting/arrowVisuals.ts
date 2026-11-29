@@ -20,21 +20,31 @@ export const ARROW_HEAD_MARKER_HEIGHT = 3.6;
 export const ARROW_HEAD_REF_X = 2.2;
 export const ARROW_HEAD_REF_Y = 1.8;
 
-/** Arrows that concern the viewer draw at 5px, everything else at 3.5px. */
-export const ARROW_CONCERNING_WIDTH = 5;
-export const ARROW_QUIET_WIDTH = 3.5;
-export const ARROW_UNDER_STROKE_EXTRA = 4;
-export const ARROW_UNDER_STROKE_OPACITY = 0.75;
+/** Arrows that concern the viewer draw at 3.5px, everything else at 2.5px.
+ *  The owner asked for ~30% less weight than the approved mock-up's 5/3.5px;
+ *  shapes, palette and the notched head are unchanged. */
+export const ARROW_CONCERNING_WIDTH = 3.5;
+export const ARROW_QUIET_WIDTH = 2.5;
+/** The dark edge under the line. Thinner and fainter in step with the line, so
+ *  the treatment softens instead of turning every arrow into an outline. */
+export const ARROW_UNDER_STROKE_EXTRA = 2.5;
+export const ARROW_UNDER_STROKE_OPACITY = 0.55;
 
 export const ARROW_BLOCKED_DASH = "9 7";
 export const ARROW_BLOCKED_OPACITY = 0.6;
 export const ARROW_DIMMED_OPACITY = 0.15;
 
 export const ARROW_FLOW_DASH = "2 22";
-export const ARROW_FLOW_WIDTH = 1.6;
+export const ARROW_FLOW_WIDTH = 1.1;
 export const ARROW_FLOW_OPACITY = 0.75;
 
-export const ARROW_GLOW_FILTER = (color: string) => `drop-shadow(0 0 6px ${color})`;
+/** Softer than the mock-up's 6px halo, to match the lighter line. */
+export const ARROW_GLOW_FILTER = (color: string) => `drop-shadow(0 0 4px ${color})`;
+
+/** How far the head stops short of the surface it points at. The head is drawn
+ *  backwards from this point, so a small gap keeps it in front of the card, HUD
+ *  plate or stack row instead of letting the surface paint over it. */
+export const ARROW_ENDPOINT_GAP = 6;
 
 /** What the pointer or keyboard focus currently rests on. A stack entry carries
  *  both `data-stack-entry` and `data-object-id`, and both resolve to the object

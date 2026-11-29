@@ -1,6 +1,15 @@
+import { ARROW_ENDPOINT_GAP } from "./arrowVisuals.ts";
+
 export interface Point {
   x: number;
   y: number;
+}
+
+export interface RectLike {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
 }
 
 export function getArcPath(from: Point, to: Point): string {
@@ -23,4 +32,59 @@ export function getArcPath(from: Point, to: Point): string {
   const cx = mx + nx * offset;
   const cy = my + ny * offset;
   return `M ${from.x} ${from.y} Q ${cx} ${cy} ${to.x} ${to.y}`;
+}
+
+/** How far `center` travels along the unit direction `(ux, uy)` before it hits
+ *  the rect's edge. */
+function edgeDistance(rect: RectLike, ux: number, uy: number): number {
+  const halfWidth = rect.width / 2;
+  const halfHeight = rect.height / 2;
+  const tx = ux === 0 ? Number.POSITIVE_INFINITY : halfWidth / Math.abs(ux);
+  const ty = uy === 0 ? Number.POSITIVE_INFINITY : halfHeight / Math.abs(uy);
+  const distance = Math.min(tx, ty);
+  return Number.isFinite(distance) ? distance : 0;
+}
+
+/**
+ * The two points an arrow between two boxed anchors should actually connect:
+ * where the centre-to-centre line leaves the source box and where it reaches
+ * the target box, each pulled back by `ARROW_ENDPOINT_GAP`.
+ *
+ * The mock-up draws arcs edge to edge — its head sits on the target's near
+ * edge, never under it. Connecting centres instead buries the notched head
+ * behind the card or HUD plate, which is why an attack on the local player
+ * appeared to stop at the slim bar with no head: the bar (z-40) paints over the
+ * combat layer (z-30).
+ */
+export function trimArrowEndpoints(
+  from: RectLike,
+  to: RectLike,
+  gap: number = ARROW_ENDPOINT_GAP,
+): { from: Point; to: Point } {
+  const fromCenter = { x: from.left + from.width / 2, y: from.top + from.height / 2 };
+  const toCenter = { x: to.left + to.width / 2, y: to.top + to.height / 2 };
+  const dx = toCenter.x - fromCenter.x;
+  const dy = toCenter.y - fromCenter.y;
+  const distance = Math.sqrt(dx * dx + dy * dy);
+  if (!Number.isFinite(distance) || distance <= 1) {
+    return { from: fromCenter, to: toCenter };
+  }
+  const ux = dx / distance;
+  const uy = dy / distance;
+  const startDistance = edgeDistance(from, ux, uy);
+  const endDistance = edgeDistance(to, -ux, -uy);
+  // Overlapping boxes (a card on top of its own stack row) leave no segment
+  // between their facing edges; keep the centres rather than emit a path whose
+  // ends have swapped.
+  const span = distance - startDistance - endDistance;
+  if (span <= 2) {
+    return { from: fromCenter, to: toCenter };
+  }
+  // Adjacent boxes can leave less room than two gaps; shrink the gap so the
+  // endpoints never cross (which would flip the path and the head).
+  const inset = Math.min(gap, (span - 2) / 2);
+  return {
+    from: { x: fromCenter.x + ux * (startDistance + inset), y: fromCenter.y + uy * (startDistance + inset) },
+    to: { x: toCenter.x - ux * (endDistance + inset), y: toCenter.y - uy * (endDistance + inset) },
+  };
 }

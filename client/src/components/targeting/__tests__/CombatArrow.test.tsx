@@ -33,21 +33,21 @@ function renderArrow(overrides: Partial<CombatArrowProps> = {}): HTMLElement {
 afterEach(cleanup);
 
 describe("CombatArrow", () => {
-  it("draws a concerning attack in orange at 5px over a wider dark under-stroke", () => {
+  it("draws a concerning attack in orange at 3.5px over a softer dark under-stroke", () => {
     const container = renderArrow();
     const line = container.querySelector("[data-arrow-line]");
     const under = container.querySelector("[data-arrow-under]");
 
     expect(line).toHaveAttribute("stroke", "#fb923c");
-    expect(line).toHaveAttribute("stroke-width", "5");
+    expect(line).toHaveAttribute("stroke-width", "3.5");
     expect(line).toHaveAttribute("marker-end", "url(#attack-head)");
     expect(line?.getAttribute("style")).toContain("drop-shadow");
 
     expect(under).toHaveAttribute("stroke", "#000");
-    expect(under).toHaveAttribute("stroke-width", "9");
-    expect(under).toHaveAttribute("opacity", "0.75");
-    // Only the foreground line carries the head: on the 9px under-stroke the
-    // same marker would draw a head 1.8x too large.
+    expect(under).toHaveAttribute("stroke-width", "6");
+    expect(under).toHaveAttribute("opacity", "0.55");
+    // Only the foreground line carries the head: on the 6px under-stroke the
+    // same marker would draw a head too large.
     expect(under).not.toHaveAttribute("marker-end");
 
     expect(container.querySelector("marker path")).toHaveAttribute("d", ARROW_HEAD_PATH);
@@ -57,14 +57,14 @@ describe("CombatArrow", () => {
     );
   });
 
-  it("keeps an arrow that does not concern the viewer quiet: 3.5px, no glow, no flow", () => {
+  it("keeps an arrow that does not concern the viewer quiet: 2.5px, no glow, no flow", () => {
     const container = renderArrow({ concerning: false, tone: "block" });
     const line = container.querySelector("[data-arrow-line]");
     const under = container.querySelector("[data-arrow-under]");
 
     expect(line).toHaveAttribute("stroke", "#38bdf8");
-    expect(line).toHaveAttribute("stroke-width", "3.5");
-    expect(under).toHaveAttribute("stroke-width", "7.5");
+    expect(line).toHaveAttribute("stroke-width", "2.5");
+    expect(under).toHaveAttribute("stroke-width", "5");
     expect(line?.getAttribute("style")).toBeNull();
     expect(container.querySelector("[data-arrow-flow]")).toBeNull();
   });

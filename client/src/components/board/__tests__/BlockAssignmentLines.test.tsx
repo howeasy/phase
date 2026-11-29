@@ -25,6 +25,21 @@ describe("BlockAssignmentLines", () => {
       rafCallbacks.push(callback);
       return rafCallbacks.length;
     });
+    // happy-dom lays nothing out: every node reports a 0x0 box, which the live
+    // measurement loop reads as a hidden surface and skips. Give each arrow
+    // anchor a real box so these tests exercise placement, not that skip.
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const objectId = this.dataset.objectId;
+      if (objectId != null) {
+        return new DOMRect(120 + (Number(objectId) % 10) * 70, 220, 60, 84);
+      }
+      const playerId = this.dataset.playerHud;
+      if (playerId != null) {
+        return new DOMRect(180 + (Number(playerId) % 4) * 110, 640, 120, 48);
+      }
+      return originalRect.call(this);
+    });
     useGameStore.setState({ gameMode: "local" });
     useGameStore.setState((state) => ({
       gameSessionGeneration: state.gameSessionGeneration + 1,
@@ -76,7 +91,7 @@ describe("BlockAssignmentLines", () => {
       document.body.append(anchor);
     }
 
-    render(<BlockAssignmentLines effectiveMultiplayerBoardLayout="focused" />);
+    render(<BlockAssignmentLines />);
     act(() => {
       rafCallbacks.shift()?.(0);
     });
@@ -89,7 +104,7 @@ describe("BlockAssignmentLines", () => {
     expect(document.querySelectorAll('path[marker-end="url(#block-arrow-head)"]')).toHaveLength(2);
   });
 
-  it("keeps the raw-combat HUD indicator branch for an offscreen blocker", () => {
+  it("draws an off-screen blocker's block from its seat plate", () => {
     const blocker = buildGameObject({ id: 20, controller: 2 });
     const attacker = buildGameObject({ id: 100, controller: 0 });
     const gameState = buildGameState({
@@ -117,7 +132,7 @@ describe("BlockAssignmentLines", () => {
     attackerAnchor.dataset.objectId = "100";
     document.body.append(hud, attackerAnchor);
 
-    render(<BlockAssignmentLines effectiveMultiplayerBoardLayout="focused" />);
+    render(<BlockAssignmentLines />);
     act(() => {
       rafCallbacks.shift()?.(0);
     });
@@ -131,7 +146,36 @@ describe("BlockAssignmentLines", () => {
     );
   });
 
-  it("draws a block that concerns the viewer in sky at 5px with the glow and flow", () => {
+  it("draws a block on an off-screen attacker from the blocker to that seat's plate", () => {
+    const blocker = buildGameObject({ id: 20, controller: 0 });
+    const attacker = buildGameObject({ id: 100, controller: 2 });
+    const gameState = buildGameState({
+      players: buildPlayers([0, 1, 2, 3]),
+      seat_order: [0, 1, 2, 3],
+      objects: buildObjectMap(blocker, attacker),
+      derived: { blocker_assignment_pairs: [[20, 100]] },
+    });
+    useGameStore.setState({ gameState, waitingFor: gameState.waiting_for });
+
+    // The blocker is the viewer's (on screen); the attacker's seat 2 board is
+    // not rendered, so only that seat's plate stands for the head anchor.
+    const blockerAnchor = document.createElement("div");
+    blockerAnchor.dataset.objectId = "20";
+    const attackerSeatPlate = document.createElement("div");
+    attackerSeatPlate.dataset.playerHud = "2";
+    document.body.append(blockerAnchor, attackerSeatPlate);
+
+    render(<BlockAssignmentLines />);
+    act(() => {
+      rafCallbacks.shift()?.(0);
+    });
+
+    const arrow = document.querySelector('[data-arrow-key="20:100"]');
+    expect(arrow).not.toBeNull();
+    expect(arrow?.querySelector("[data-arrow-line]")).toHaveAttribute("stroke-width", "3.5");
+  });
+
+  it("draws a block that concerns the viewer in sky at 3.5px with the glow and flow", () => {
     usePreferencesStore.setState({ vfxQuality: "full" });
     const blocker = buildGameObject({ id: 20, controller: 0 });
     const attacker = buildGameObject({ id: 100, controller: 1 });
@@ -149,14 +193,14 @@ describe("BlockAssignmentLines", () => {
       document.body.append(anchor);
     }
 
-    render(<BlockAssignmentLines effectiveMultiplayerBoardLayout="focused" />);
+    render(<BlockAssignmentLines />);
     act(() => {
       rafCallbacks.shift()?.(0);
     });
 
     const line = document.querySelector("[data-arrow-line]");
     expect(line).toHaveAttribute("stroke", "#38bdf8");
-    expect(line).toHaveAttribute("stroke-width", "5");
+    expect(line).toHaveAttribute("stroke-width", "3.5");
     expect(line?.getAttribute("style")).toContain("drop-shadow");
     expect(document.querySelector("[data-arrow-flow]")).not.toBeNull();
   });
@@ -189,13 +233,13 @@ describe("BlockAssignmentLines", () => {
         document.body.append(anchor);
       }
 
-      render(<BlockAssignmentLines effectiveMultiplayerBoardLayout="focused" />);
+      render(<BlockAssignmentLines />);
       act(() => {
         rafCallbacks.shift()?.(0);
       });
 
       const line = document.querySelector("[data-arrow-line]");
-      expect(line).toHaveAttribute("stroke-width", "5");
+      expect(line).toHaveAttribute("stroke-width", "3.5");
       expect(line?.getAttribute("style")).toContain("drop-shadow");
     });
 
@@ -228,7 +272,7 @@ describe("BlockAssignmentLines", () => {
       attackerAnchor.dataset.objectId = "100";
       document.body.append(blockerHud, attackerAnchor);
 
-      render(<BlockAssignmentLines effectiveMultiplayerBoardLayout="focused" />);
+      render(<BlockAssignmentLines />);
       act(() => {
         rafCallbacks.shift()?.(0);
       });
@@ -270,7 +314,7 @@ describe("BlockAssignmentLines", () => {
       attackerAnchor.dataset.objectId = "100";
       document.body.append(firstHud, secondHud, attackerAnchor);
 
-      render(<BlockAssignmentLines effectiveMultiplayerBoardLayout="focused" />);
+      render(<BlockAssignmentLines />);
       act(() => {
         rafCallbacks.shift()?.(0);
       });
@@ -301,13 +345,13 @@ describe("BlockAssignmentLines", () => {
       document.body.append(anchor);
     }
 
-    render(<BlockAssignmentLines effectiveMultiplayerBoardLayout="focused" />);
+    render(<BlockAssignmentLines />);
     act(() => {
       rafCallbacks.shift()?.(0);
     });
 
     const line = document.querySelector("[data-arrow-line]");
-    expect(line).toHaveAttribute("stroke-width", "3.5");
+    expect(line).toHaveAttribute("stroke-width", "2.5");
     expect(line?.getAttribute("style")).toBeNull();
     expect(document.querySelector("[data-arrow-flow]")).toBeNull();
   });
