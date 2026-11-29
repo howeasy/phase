@@ -20,7 +20,7 @@ import { abandonPendingDispatches, processRemoteUpdate } from "../dispatch";
 
 const PASS = { type: "PassPriority" } as unknown as GameAction;
 
-/** A snapshot whose 12-entry stack is Elevated pressure (pace x0.5). */
+/** A snapshot whose 12-entry stack is Elevated pressure (full pace all the same). */
 function pressuredSnapshot(): EngineSnapshot {
   return {
     state: buildGameState({
@@ -58,7 +58,7 @@ describe("commit waits for the presented steps under stack pressure", () => {
     vi.useRealTimers();
   });
 
-  it("commits at the paced end of the last step, with the overlay mounted", async () => {
+  it("commits at the full end of the last step, with the overlay mounted", async () => {
     const steps = normalizeEvents(EVENTS);
     expect(steps.length).toBeGreaterThan(1);
     render(<AnimationOverlay containerRef={createRef<HTMLDivElement>()} />);
@@ -71,11 +71,11 @@ describe("commit waits for the presented steps under stack pressure", () => {
     // Advance step by step so each one is presented before its clock runs out.
     for (const step of steps.slice(0, -1)) {
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(step.duration * 0.5);
+        await vi.advanceTimersByTimeAsync(step.duration);
       });
       expect(useGameStore.getState().gameState?.turn_number).toBe(1);
     }
-    const last = steps[steps.length - 1].duration * 0.5;
+    const last = steps[steps.length - 1].duration;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(last - 1);
     });

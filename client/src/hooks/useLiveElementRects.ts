@@ -48,7 +48,27 @@ function signatureOf(anchors: ReadonlyMap<string, AnchorSelectors>): string {
 
 function liveRectOf(element: Element, measure?: (element: Element) => LiveRect): LiveRect {
   const rect = measure ? measure(element) : element.getBoundingClientRect();
-  return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+  const box = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+  return measure ? box : untilted(element, box);
+}
+
+/** A tilted card's bounding box reaches well past the card, so an arrow ending
+ *  on that box floats beside it. For a rotated element, answer with the card's
+ *  own size about the same centre. */
+function untilted(element: Element, box: LiveRect): LiveRect {
+  if (!(element instanceof HTMLElement) || element.offsetWidth <= 0) return box;
+  const matrix = /^matrix\(([^)]*)\)$/.exec(getComputedStyle(element).transform);
+  if (!matrix) return box;
+  const [a, b, c, d] = matrix[1].split(",").map(Number);
+  if (!(Math.abs(b) > 0.01)) return box;
+  const width = element.offsetWidth * Math.hypot(a, b);
+  const height = element.offsetHeight * Math.hypot(c, d);
+  return {
+    left: box.left + (box.width - width) / 2,
+    top: box.top + (box.height - height) / 2,
+    width,
+    height,
+  };
 }
 
 /** The part of `rect` that shows inside the window and every scrolling

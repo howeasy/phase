@@ -290,7 +290,7 @@ export function ActionButton() {
       className={gameButtonClass({
         tone: "amber",
         size: "md",
-        disabled: actionBlocked,
+        solid: true, disabled: actionBlocked,
         className: secondaryButtonClass,
       })}
     >
@@ -319,7 +319,7 @@ export function ActionButton() {
               <button
                 disabled={actionBlocked}
                 onClick={handleClearAttackers}
-                className={gameButtonClass({ tone: "neutral", size: "md", disabled: actionBlocked, className: secondaryButtonClass })}
+                className={gameButtonClass({ tone: "neutral", size: "md", solid: true, disabled: actionBlocked, className: secondaryButtonClass })}
               >
                 {t("actionButton.clearAttackers")}
               </button>
@@ -328,7 +328,7 @@ export function ActionButton() {
               <button
                 disabled={actionBlocked}
                 onClick={() => handleSkipConfirm("attackers")}
-                className={gameButtonClass({ tone: "slate", size: "md", disabled: actionBlocked, className: secondaryButtonClass })}
+                className={gameButtonClass({ tone: "slate", size: "md", solid: true, disabled: actionBlocked, className: secondaryButtonClass })}
               >
                 {skipArmed === "attackers"
                   ? t("actionButton.attackWithNoneConfirm")
@@ -343,7 +343,7 @@ export function ActionButton() {
               <button
                 disabled={actionBlocked}
                 onClick={handleConfirmAttackers}
-                className={gameButtonClass({ tone: "emerald", size: "lg", disabled: actionBlocked, className: primaryButtonClass })}
+                className={gameButtonClass({ tone: "emerald", size: "lg", solid: true, disabled: actionBlocked, className: primaryButtonClass })}
               >
                 {t("actionButton.confirmAttackers", { count: selectedAttackers.length })}
               </button>
@@ -351,7 +351,7 @@ export function ActionButton() {
               <button
                 disabled={actionBlocked}
                 onClick={() => selectAllAttackers(validAttackerIds)}
-                className={gameButtonClass({ tone: "emerald", size: "lg", disabled: actionBlocked, className: primaryButtonClass })}
+                className={gameButtonClass({ tone: "emerald", size: "lg", solid: true, disabled: actionBlocked, className: primaryButtonClass })}
               >
                 {t("actionButton.attackWithAll")}
               </button>
@@ -379,7 +379,7 @@ export function ActionButton() {
               <button
                 disabled={actionBlocked}
                 onClick={handleClearBlockers}
-                className={gameButtonClass({ tone: "neutral", size: "md", disabled: actionBlocked, className: secondaryButtonClass })}
+                className={gameButtonClass({ tone: "neutral", size: "md", solid: true, disabled: actionBlocked, className: secondaryButtonClass })}
               >
                 {t("actionButton.resetBlocks")}
               </button>
@@ -389,7 +389,7 @@ export function ActionButton() {
               <button
                 disabled={actionBlocked}
                 onClick={handleConfirmBlockers}
-                className={gameButtonClass({ tone: "emerald", size: "lg", disabled: actionBlocked, className: primaryButtonClass })}
+                className={gameButtonClass({ tone: "emerald", size: "lg", solid: true, disabled: actionBlocked, className: primaryButtonClass })}
               >
                 {t("actionButton.confirmBlockers", { count: blockerPairs.length })}
               </button>
@@ -397,7 +397,7 @@ export function ActionButton() {
               <button
                 disabled={actionBlocked}
                 onClick={() => handleSkipConfirm("blockers")}
-                className={gameButtonClass({ tone: "slate", size: "lg", disabled: actionBlocked, className: primaryButtonClass })}
+                className={gameButtonClass({ tone: "slate", size: "lg", solid: true, disabled: actionBlocked, className: primaryButtonClass })}
               >
                 {skipArmed === "blockers"
                   ? t("actionButton.blockWithNoneConfirm")
@@ -432,7 +432,7 @@ export function ActionButton() {
               <button
                 disabled={actionBlocked}
                 onClick={() => dispatchAction({ type: "CompanionToHand" })}
-                className={gameButtonClass({ tone: "amber", size: "md", disabled: actionBlocked, className: secondaryButtonClass })}
+                className={gameButtonClass({ tone: "amber", size: "md", solid: true, disabled: actionBlocked, className: secondaryButtonClass })}
               >
                 {t("actionButton.companionToHand")}
               </button>
@@ -448,7 +448,7 @@ export function ActionButton() {
                 className={gameButtonClass({
                   tone: "amber",
                   size: "md",
-                  disabled: actionBlocked,
+                  solid: true, disabled: actionBlocked,
                   className: secondaryButtonClass,
                 })}
               >
@@ -468,7 +468,7 @@ export function ActionButton() {
                   })
                 }
                 aria-describedby={passToEndTooltipId}
-                className={`group relative ${gameButtonClass({ tone: "slate", size: "md", disabled: actionBlocked, className: secondaryButtonClass })}`}
+                className={`group relative ${gameButtonClass({ tone: "slate", size: "md", solid: true, disabled: actionBlocked, className: secondaryButtonClass })}`}
               >
                 <span className="flex items-center gap-1">
                   {t("actionButton.passTurn")}
@@ -488,7 +488,7 @@ export function ActionButton() {
                   void dispatchResolveAll(playerId);
                 }}
                 aria-describedby={resolveAllTooltipId}
-                className={gameButtonClass({ tone: "slate", size: "md", disabled: actionBlocked, className: `${secondaryButtonClass} group relative` })}
+                className={gameButtonClass({ tone: "slate", size: "md", solid: true, disabled: actionBlocked, className: `${secondaryButtonClass} group relative` })}
               >
                 {t("actionButton.resolveAll")}
                 <GameplayTooltip id={resolveAllTooltipId}>
@@ -501,7 +501,7 @@ export function ActionButton() {
                 disabled={actionBlocked}
                 onClick={() => dispatchAction({ type: "PassPriority" })}
                 aria-describedby={resolveTooltipId}
-                className={gameButtonClass({ tone: "blue", size: "lg", disabled: actionBlocked, className: `${primaryButtonClass} group relative ${attentionClass}` })}
+                className={gameButtonClass({ tone: "blue", size: "lg", solid: true, disabled: actionBlocked, className: `${primaryButtonClass} group relative ${attentionClass}` })}
               >
                 {t("actionButton.resolve")}
                 <GameplayTooltip id={resolveTooltipId}>
@@ -513,7 +513,7 @@ export function ActionButton() {
                 disabled={actionBlocked}
                 onClick={() => dispatchAction({ type: "PassPriority" })}
                 aria-describedby={priorityTooltipId}
-                className={gameButtonClass({ tone: "emerald", size: "lg", disabled: actionBlocked, className: `${primaryButtonClass} group relative ${attentionClass}` })}
+                className={gameButtonClass({ tone: "emerald", size: "lg", solid: true, disabled: actionBlocked, className: `${primaryButtonClass} group relative ${attentionClass}` })}
               >
                 <span className="flex flex-col items-center">
                   <span>{t("actionButton.passPriority")}</span>
@@ -563,7 +563,7 @@ export function ActionButton() {
           <button
             disabled={actionBlocked}
             onClick={() => dispatchAction({ type: "CancelAutoPass" })}
-            className={gameButtonClass({ tone: "amber", size: "lg", disabled: actionBlocked, className: primaryButtonClass })}
+            className={gameButtonClass({ tone: "amber", size: "lg", solid: true, disabled: actionBlocked, className: primaryButtonClass })}
           >
             {t("actionButton.stopPassing")}
           </button>

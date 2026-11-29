@@ -68,15 +68,15 @@ describe("director", () => {
     expect(useAnimationStore.getState().activeStep).toBeNull();
   });
 
-  it("applies pace once: speed × stack pressure", async () => {
+  it("applies the speed once and does not hurry a busy stack", async () => {
     usePreferencesStore.setState({ animationSpeedMultiplier: 0.5 });
-    // 12 entries is Elevated stack pressure (×0.5), so the applied pace is 0.25.
+    // 12 entries is Elevated stack pressure, which no longer shortens anything.
     const run = director.play({ steps: [step(200), step(300)], snapshotSeq: 1, state: stateWithStack(12) });
-    expect(useAnimationStore.getState().pace).toBe(0.25);
+    expect(useAnimationStore.getState().pace).toBe(0.5);
     const settlement = track(run);
 
-    // 500 ms × 0.25 = 125 ms. A double application would have finished at 31.25 ms.
-    await vi.advanceTimersByTimeAsync(124);
+    // 500 ms × 0.5 = 250 ms. A double application would have finished at 125 ms.
+    await vi.advanceTimersByTimeAsync(249);
     expect(settlement.done()).toBe(false);
 
     await vi.advanceTimersByTimeAsync(1);

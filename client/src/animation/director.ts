@@ -27,7 +27,7 @@ export interface Director {
   /** End the current beat now, or settle the whole queue at once. Skipped beats play no SFX. */
   skip(scope: "block" | "all"): void;
   /**
-   * Apply the one pace presentation runs at: speed preference × stack pressure.
+   * Apply the one pace presentation runs at (see `directorPace`).
    * The clock keeps the active beat's timer and uses this from the next arm.
    * Calling it mid-step also makes a mounted overlay re-present that step, so
    * `play()` calls it only before its first beat.
@@ -45,18 +45,16 @@ export interface Director {
   abandon(): void;
 }
 
-/** The fastest stack pressure may make presentation short of skipping it. */
-const PRESENTATION_PRESSURE_FLOOR = 0.5;
-
-/** The one pace presentation runs at, applied once: speed preference × stack pressure. */
+/** The one pace presentation runs at, applied once: the speed preference. A
+ *  busy stack never speeds a shown animation up (a ping on every arrival must
+ *  stay readable); only a true storm (Instant pressure) skips presentation. */
 export function directorPace(
   speedMultiplier: number,
   stackLength: number,
   now: number = performance.now(),
 ): number {
   const pressure = pressureMultiplier(effectiveStackPressure(stackLength, now));
-  const shown = pressure > 0 ? Math.max(PRESENTATION_PRESSURE_FLOOR, pressure) : 0;
-  return Math.max(0, speedMultiplier * shown);
+  return pressure > 0 ? Math.max(0, speedMultiplier) : 0;
 }
 
 /**
