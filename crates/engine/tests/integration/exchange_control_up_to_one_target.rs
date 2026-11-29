@@ -255,10 +255,9 @@ fn stack_outcomes(outcome: &CastOutcome, entry: ObjectId) -> Vec<StackResolution
         .events()
         .iter()
         .filter_map(|event| match event {
-            GameEvent::StackResolved {
-                object_id,
-                outcome,
-            } if *object_id == entry => Some(*outcome),
+            GameEvent::StackResolved { object_id, outcome } if *object_id == entry => {
+                Some(*outcome)
+            }
             _ => None,
         })
         .collect()
@@ -521,8 +520,8 @@ fn gilded_drake_still_resolves_when_its_target_is_bounced_and_is_sacrificed() {
         IllegalTargetsDisposition::StillResolves,
         "REACH GUARD: the parsed override reached the stack entry"
     );
-    let trigger_entry = trigger_entry_id(state, drake)
-        .expect("the Drake's trigger entry is still on the stack");
+    let trigger_entry =
+        trigger_entry_id(state, drake).expect("the Drake's trigger entry is still on the stack");
 
     let outcome = settled.resolve();
 
