@@ -1,4 +1,5 @@
 import type { GameState, ManaColor, ObjectId, PlayerId, Zone } from "../../../adapter/types.ts";
+import { batchDelayMs } from "../../../animation/batchTiming.ts";
 import { resolvingEntry } from "../../../animation/damageCause.ts";
 import {
   isQuietGraveyardMove,
@@ -281,12 +282,11 @@ function batchIndex(event: AnimationEvent, stepEvents: readonly AnimationEvent[]
 
 /** When a flight leaves after its step starts. Flights of one batch in a step
  *  (a multi-card draw) leave one after another: the nth leaves n gaps in, and
- *  the gaps shrink so the last still leaves within the step's first half. */
+ *  the gaps shrink so the last still leaves within the step's first half. The
+ *  whole batch counts, including any past `FLIGHT_BATCH_MAX` that present
+ *  Classic, so both presenters place their cards in the same order. */
 function delayFor({ index, size }: { index: number; size: number }, pace: number, owningStepMs: number) {
-  if (index === 0) return 0;
-  const flights = Math.min(size, FLIGHT_BATCH_MAX);
-  const gap = Math.min(FLIGHT_STAGGER_MS * pace, owningStepMs / 2 / (flights - 1));
-  return index * gap;
+  return batchDelayMs(FLIGHT_STAGGER_MS, { index, size, stepMs: owningStepMs }, pace);
 }
 
 /** CR 704.5f/j/i/m: a quiet removal flies to its owner's graveyard: colour

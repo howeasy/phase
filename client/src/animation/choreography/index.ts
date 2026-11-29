@@ -54,19 +54,19 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
   const effectPacing = effect.pacing ?? 1;
   if (!(effectPacing > 0) && eventCategory(event.type) === "effects") return;
   // The Classic fallback can run later (the card VFX layer gives up on a face),
-  // so its context carries what is left of the step at that moment, not the
-  // step's original duration. Step durations are whole milliseconds, so a
-  // same-beat presentation rounds up to the whole one it was given and Classic
-  // keeps its own exact timing.
-  const presentedAtMs = performance.now();
-  const classic = () =>
-    presentClassicEffect(effect, {
+  // so its context carries how long ago the effect was offered and what is left
+  // of the step at that moment, not the step's original duration. Step durations
+  // are whole milliseconds, so a same-beat presentation rounds up to the whole
+  // one it was given and Classic keeps its own exact timing.
+  const offeredAtMs = performance.now();
+  const classic = () => {
+    const elapsedMs = performance.now() - offeredAtMs;
+    return presentClassicEffect(effect, {
       ...context,
-      remainingStepMs: Math.max(
-        0,
-        Math.ceil(context.owningStepMs - (performance.now() - presentedAtMs)),
-      ),
+      elapsedMs,
+      remainingStepMs: Math.max(0, Math.ceil(context.owningStepMs - elapsedMs)),
     });
+  };
   const spec = context.cardVfx.available
     ? cardVfxSpecFor(event, {
         pre: useGameStore.getState().gameState,

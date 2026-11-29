@@ -7,6 +7,7 @@
 import type { ObjectId, TargetRef } from "../../adapter/types.ts";
 import type { MeldForgePiece } from "../../components/animation/MeldForgeAnimation.tsx";
 import type { MillCard } from "../../components/animation/MillRevealAnimation.tsx";
+import type { BatchTiming } from "../batchTiming.ts";
 import type { RGB } from "../../components/animation/particleSystem.ts";
 import type { AnimationImageSnapshot } from "../../components/animation/ResolvedAnimationImage.tsx";
 import type {
@@ -101,7 +102,7 @@ export interface ActiveCastArc {
 export interface ActiveMillReveal {
   id: number;
   cards: MillCard[];
-  startIndex: number;
+  timing: BatchTiming;
   from: Point;
   to: Point;
   timeScale: number;
@@ -215,7 +216,7 @@ export interface ClassicPresenter {
   ): void;
   spawnMillReveal(
     cards: MillCard[],
-    startIndex: number,
+    timing: BatchTiming,
     from: Point,
     to: Point,
     timeScale: number,
@@ -287,6 +288,9 @@ export interface ChoreographyContext {
    *  hands an effect back to Classic later passes only the remainder, so the
    *  Classic fallback still lands before its step ends. */
   readonly remainingStepMs: number;
+  /** Time since the effect was offered, when a presenter declined it late and
+   *  Classic presents it afterwards. */
+  readonly elapsedMs?: number;
   readonly snapshotSeq: number;
   readonly pace: number;
   readonly vfxQuality: VfxQuality;
