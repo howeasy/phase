@@ -16099,7 +16099,7 @@ mod tests {
                 &mut state,
                 crate::types::identifiers::CardId(1),
                 PlayerId(0),
-                "Harmless Offering".to_string(),
+                "Give Control Test Source".to_string(),
                 Zone::Stack,
             );
             let permanent = create_object(

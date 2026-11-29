@@ -22355,6 +22355,15 @@ pub enum PersistedRestoreError {
     /// rebuilt on a guessed announcement.
     #[error("RESTORE_INCOMPATIBLE_PENDING_TARGET_SELECTION: This saved game was paused while targets were being chosen for an ability that puts a permanent under another player's control, and it was made by an earlier version of the game that did not record the recipient as a separate target. The prompt cannot be rebuilt as the rules require, so it cannot be continued.")]
     PendingTargetSelectionNotRestorable { object_id: ObjectId },
+    /// CR 601.2c + CR 608.2b: a save written before the declared
+    /// `Effect::GiveControl` recipient slot existed already holds the spell or
+    /// ability on the stack with only its object target. The recipient was
+    /// announced by the old game but never recorded, and the CR 608.2b
+    /// validator would judge the stored object against the player filter and
+    /// fizzle the spell instead of handing the permanent over. The recipient is
+    /// never inferred, so the save is refused.
+    #[error("RESTORE_INCOMPATIBLE_STACK_GIVE_CONTROL_RECIPIENT: This saved game holds a spell or ability on the stack that puts a permanent under another player's control, and it was made by an earlier version of the game that did not record the recipient as a separate target. The recipient cannot be rebuilt as the rules require, so it cannot be continued.")]
+    StackGiveControlRecipientNotRestorable { object_id: ObjectId },
     #[error("RESTORE_INCOMPATIBLE_ESCAPE_ENTRY: This saved game was paused while a permanent cast with Escape was entering. The earlier version could apply both counter amounts. Load a save from before the cast or start a new game.")]
     LegacyEscapeEntryNotRestorable,
 }
