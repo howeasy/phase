@@ -23586,7 +23586,7 @@ impl TryFrom<ContinuousModification> for PerpetualGrantModification {
 /// permanently edits a card and follows it across all zones (CR has no entry —
 /// matches the engine's existing `Intensify`/`Conjure` digital-only treatment).
 ///
-/// On the recipient of a layer-1 copy, the engine preserves the `SetBase*`
+/// On the recipient of a layer-1 copy, the engine preserves the `SetBaseStats`
 /// edits and the static-mode and cost grants. Other edits are not guaranteed
 /// to survive the copy.
 ///
@@ -23594,22 +23594,11 @@ impl TryFrom<ContinuousModification> for PerpetualGrantModification {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]
 #[serde(tag = "kind")]
 pub enum PerpetualModification {
-    /// "[object] perpetually become(s)/has base power and toughness P/T" — sets
-    /// the card's persistent base power and toughness (High Fae Prankster,
-    /// Three Tree Battalion, Blood Age Muster).
-    SetBasePowerToughness { power: i32, toughness: i32 },
-    /// Digital-only Alchemy (no CR entry for "perpetually"; base-stat set is
-    /// CR 208.4a + CR 613.4b): "[object]'s base power perpetually becomes <value>"
-    /// sets only persistent base power; base toughness is untouched
-    /// (Baffling Defenses, Teyo, Aegis Adept, Forgefire Automaton). `power` is live
-    /// only until `effects/perpetual.rs` freezes it; only `Fixed` persists.
-    ///
-    /// `SetBaseStats` is the per-axis form; this variant remains for existing producers.
-    SetBasePower { power: QuantityExpr },
     /// Digital-only Alchemy (no CR entry for "perpetually"; CR 208.4a +
     /// CR 613.4b describe base-stat sets). Each axis is independent: `None`
     /// leaves it unchanged, including when both are absent. `Some` is frozen
     /// to `Fixed` at application time before the modification is recorded.
+    #[serde(alias = "SetBasePowerToughness")]
     SetBaseStats {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         power: Option<QuantityExpr>,
@@ -35818,15 +35807,8 @@ macro_rules! define_effect_quantity_walk {
                 f(power);
                 f(toughness);
             }
-            // Digital-only Alchemy (no CR entry): a single-axis perpetual
-            // base-power set's value is a live quantity pre-freeze — visit it
-            // so fixed-ness audits see through the modification.
-            Effect::ApplyPerpetual {
-                modification: PerpetualModification::SetBasePower { power },
-                ..
-            } => {
-                f(power);
-            }
+            // Visit both axes of a perpetual base-stat set while their
+            // quantities may still be live, before the resolver freezes them.
             Effect::ApplyPerpetual {
                 modification: PerpetualModification::SetBaseStats { power, toughness },
                 ..

@@ -2656,9 +2656,7 @@ impl GameObject {
                         }
                     }
                 }
-                PerpetualModification::SetBasePowerToughness { .. }
-                | PerpetualModification::SetBasePower { .. }
-                | PerpetualModification::SetBaseStats { .. }
+                PerpetualModification::SetBaseStats { .. }
                 | PerpetualModification::ModifyPowerToughness { .. }
                 | PerpetualModification::GrantKeywords { .. }
                 | PerpetualModification::Become { .. } => {}
@@ -2716,31 +2714,6 @@ impl GameObject {
         // or a land face records the edit without materializing a P/T.
         let face_has_pt = self.base_power.is_some() || self.base_toughness.is_some();
         match modification {
-            PerpetualModification::SetBasePowerToughness { power, toughness } => {
-                // The base_* fields are the persistent baseline the layer pass
-                // copies into live P/T each recalc, so editing them here makes the
-                // change permanent and zone-independent.
-                if face_has_pt {
-                    self.base_power = Some(*power);
-                    self.base_toughness = Some(*toughness);
-                    self.layer_base_power = Some(*power);
-                    self.layer_base_toughness = Some(*toughness);
-                }
-            }
-            PerpetualModification::SetBasePower { power } => {
-                let QuantityExpr::Fixed { value } = power else {
-                    debug_assert!(
-                        false,
-                        "live base-power expr must be frozen by effects/perpetual.rs"
-                    );
-                    return false;
-                };
-                if face_has_pt {
-                    self.base_power = Some(*value);
-                    // base_toughness / layer_base_toughness untouched
-                    self.layer_base_power = Some(*value);
-                }
-            }
             PerpetualModification::SetBaseStats { power, toughness } => {
                 let Some((power, toughness)) =
                     Self::frozen_perpetual_base_stats(power.as_ref(), toughness.as_ref())
@@ -3117,23 +3090,6 @@ impl GameObject {
         let (mut power, mut toughness) = (None, None);
         for modification in &self.perpetual_mods {
             match modification {
-                PerpetualModification::SetBasePowerToughness {
-                    power: set_power,
-                    toughness: set_toughness,
-                } => {
-                    power = Some(*set_power);
-                    toughness = Some(*set_toughness);
-                }
-                PerpetualModification::SetBasePower { power: set_power } => {
-                    let QuantityExpr::Fixed { value } = set_power else {
-                        debug_assert!(
-                            false,
-                            "live base-power expr must have been frozen before recording"
-                        );
-                        continue;
-                    };
-                    power = Some(*value);
-                }
                 PerpetualModification::SetBaseStats {
                     power: set_power,
                     toughness: set_toughness,

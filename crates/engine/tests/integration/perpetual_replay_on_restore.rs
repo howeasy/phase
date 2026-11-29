@@ -432,12 +432,12 @@ fn printed_power(db: &CardDatabase, name: &str) -> i32 {
     }
 }
 
-/// The frozen value of the object's sole `SetBasePower` edit, or `None` when
-/// its recorded list is not exactly that one edit.
+/// The object's sole recorded edit, if it sets only base power to a frozen value.
 fn set_base_power(state: &GameState, id: ObjectId) -> Option<i32> {
     let modifications = state.objects[&id].perpetual_mods.as_slice();
-    if let [PerpetualModification::SetBasePower {
-        power: QuantityExpr::Fixed { value },
+    if let [PerpetualModification::SetBaseStats {
+        power: Some(QuantityExpr::Fixed { value }),
+        toughness: None,
     }] = modifications
     {
         Some(*value)
@@ -464,23 +464,19 @@ fn goyf_toughness_from_graveyards(state: &GameState) -> i32 {
     1 + seen.len() as i32
 }
 
-/// The last frozen `SetBasePower` value recorded on the object, ignoring any
-/// sibling edits (Teyo's attack-permission grant). `None` when no base-power set
-/// is recorded.
+/// The last frozen power-only set recorded on the object, ignoring sibling
+/// edits such as Teyo's attack-permission grant.
 fn recorded_set_base_power(state: &GameState, id: ObjectId) -> Option<i32> {
     state.objects[&id]
         .perpetual_mods
         .iter()
         .rev()
-        .find_map(|modification| {
-            if let PerpetualModification::SetBasePower {
-                power: QuantityExpr::Fixed { value },
-            } = modification
-            {
-                Some(*value)
-            } else {
-                None
-            }
+        .find_map(|modification| match modification {
+            PerpetualModification::SetBaseStats {
+                power: Some(QuantityExpr::Fixed { value }),
+                toughness: None,
+            } => Some(*value),
+            _ => None,
         })
 }
 
@@ -646,9 +642,9 @@ fn wait_for_automaton_trigger(runner: &mut GameRunner, automaton: ObjectId) {
     panic!("the Automaton's upkeep trigger did not settle within the window budget");
 }
 
-/// Baffling Defenses: a real cast on a real Grizzly Bears survives both wire
-/// shapes. The card-database reset restores printed 2/2 and the recorded
-/// `SetBasePower(0)` must be replayed exactly once on top of it.
+/// Baffling Defenses: a real cast on a real Grizzly Bears survives trusted and
+/// raw snapshots. The card-database reset restores printed 2/2 and the
+/// recorded power-only set to 0 must be replayed exactly once on top of it.
 ///
 /// Discriminating: without the rehydrate replay, the post-restore base/live
 /// power is the printed 2/2; an additive replay would still read 0 here (a set
@@ -672,7 +668,7 @@ fn baffling_defenses_restore_both_wire_shapes() {
     let pre = snapshot(runner.state(), bear);
     assert_eq!((pre.base_power, pre.power), (Some(0), Some(0)));
     assert_eq!(pre.base_toughness, Some(2));
-    assert_eq!(pre.mods, 1, "one recorded SetBasePower, got {:?}", pre.mods);
+    assert_eq!(pre.mods, 1, "one recorded base-power set");
     assert_ne!(
         pre.power,
         Some(printed),
@@ -681,7 +677,7 @@ fn baffling_defenses_restore_both_wire_shapes() {
     assert_eq!(
         set_base_power(runner.state(), bear),
         Some(0),
-        "the sole recorded edit must be the frozen SetBasePower(0)"
+        "the sole recorded edit sets only base power to 0"
     );
 
     let state = runner.state().clone();
@@ -698,6 +694,63 @@ fn baffling_defenses_restore_both_wire_shapes() {
             snapshot(&second, bear),
             snapshot(&first, bear),
             "{shape}: a second restore must equal the first"
+        );
+    }
+}
+
+#[test]
+fn saved_game_decodes_legacy_perpetual_base_stats() {
+    use serde_json::json;
+
+    let db = card_db(&[]);
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bear = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, &db);
+    let runner = scenario.build();
+    let bear_key = bear.0.to_string();
+
+    for (power, toughness, incoming, canonical) in [
+        (
+            2,
+            Some(3),
+            json!({"kind": "SetBasePowerToughness", "power": 2, "toughness": 3}),
+            json!({
+                "kind": "SetBaseStats",
+                "power": {"type": "Fixed", "value": 2},
+                "toughness": {"type": "Fixed", "value": 3}
+            }),
+        ),
+        (
+            0,
+            None,
+            json!({"kind": "SetBaseStats", "power": 0}),
+            json!({"kind": "SetBaseStats", "power": {"type": "Fixed", "value": 0}}),
+        ),
+    ] {
+        let modification = PerpetualModification::SetBaseStats {
+            power: Some(QuantityExpr::Fixed { value: power }),
+            toughness: toughness.map(|value| QuantityExpr::Fixed { value }),
+        };
+        let mut state = runner.state().clone();
+        state
+            .objects
+            .get_mut(&bear)
+            .expect("the Grizzly Bears object exists")
+            .apply_perpetual_modification(&modification, &[]);
+        let mut wire = serde_json::to_value(PersistedGameState::Raw(Box::new(state)))
+            .expect("a raw save serializes");
+        let entry = &mut wire["objects"][bear_key.as_str()]["perpetual_mods"][0];
+        assert_eq!(*entry, canonical);
+        *entry = incoming;
+
+        let persisted = serde_json::from_value::<PersistedGameState>(wire)
+            .expect("raw saves accept bare-integer perpetual base stats");
+        let restored = restore_wire(persisted, &db);
+        let object = &restored.objects[&bear];
+        assert_eq!(object.perpetual_mods, [modification]);
+        assert_eq!(
+            (object.power, object.toughness),
+            (Some(power), toughness.or(Some(2)))
         );
     }
 }
@@ -735,7 +788,7 @@ fn teyo_base_and_defender_static_survive_two_restores() {
     let pre = snapshot(runner.state(), wall);
     assert_eq!((pre.base_power, pre.power), (Some(8), Some(8)));
     assert_eq!(pre.base_toughness, Some(8));
-    assert_eq!(pre.mods, 2, "SetBasePower plus the sibling grant");
+    assert_eq!(pre.mods, 2, "base-power set plus the sibling grant");
     assert_ne!(pre.base_power, Some(printed));
 
     let state = runner.state().clone();
@@ -757,7 +810,7 @@ fn teyo_base_and_defender_static_survive_two_restores() {
 
 /// Forgefire Automaton: the returned Runeclaw Bear keeps the Automaton's power
 /// as its base power across a restore. The returned card's printed 2/2 is reset
-/// by the card database and the recorded `SetBasePower(8)` is replayed once.
+/// by the card database and the recorded base-power set to 8 is replayed once.
 ///
 /// Discriminating: without the replay the Bear returns to 2/2; applying the
 /// list twice would still be 8 (a set), so the mod count and the second-restore
@@ -805,7 +858,7 @@ fn forgefire_returned_card_keeps_base_power_after_restore() {
     assert_eq!(
         set_base_power(runner.state(), bear),
         Some(8),
-        "the sole recorded edit must be the frozen SetBasePower(8)"
+        "the sole recorded edit sets only base power to 8"
     );
 
     let state = runner.state().clone();
@@ -992,7 +1045,7 @@ fn prepared_copy_id(state: &GameState, donor: ObjectId) -> ObjectId {
 }
 
 /// Prototype: a prototyped Forgefire Automaton is the {2}{B} 3/2 alternative
-/// set (CR 702.160a + CR 718.3b). Baffling Defenses' perpetual `SetBasePower(0)`
+/// set (CR 702.160a + CR 718.3b). Baffling Defenses' perpetual base-power set
 /// wins layer 7b over the prototype's alternative characteristics under
 /// CR 718.3b (CR 208.4a + CR 613.4b), leaving live 0/2 and base 0; a card-database reset must re-install
 /// the prototype form and replay the recorded set once.
@@ -1056,7 +1109,7 @@ fn prototype_set_survives_restore() {
         "the 7b set overwrites the prototype's live power; the prototype form \
          still supplies the live toughness while the printed base toughness is 5"
     );
-    assert_eq!(pre.mods, 1, "one recorded SetBasePower, got {:?}", pre.mods);
+    assert_eq!(pre.mods, 1, "one recorded base-power set");
     assert_ne!(pre.power, Some(printed));
     assert_eq!(set_base_power(runner.state(), forgefire), Some(0));
 
@@ -1074,7 +1127,7 @@ fn prototype_set_survives_restore() {
 
 /// Prototype + perpetual set entered through the INCREMENTAL flush: a
 /// prototyped Forgefire Automaton carrying Baffling Defenses' frozen
-/// `SetBasePower(0)` is bounced by Unsummon, then recast prototyped. The
+/// base-power set to 0 is bounced by Unsummon, then recast prototyped. The
 /// Stack -> Battlefield entry marks `EnteredObjects` (no CDA, no counters, no
 /// attachments, no zone-membership static on the empty board), so
 /// `apply_layers_incremental` reseeds the entrant from its base, the
@@ -1129,7 +1182,7 @@ fn prototype_set_reasserted_on_incremental_entry() {
     assert_eq!(
         set_base_power(runner.state(), forgefire),
         Some(0),
-        "reach guard: the real Baffling Defenses cast recorded SetBasePower(0)"
+        "reach guard: the real Baffling Defenses cast recorded a base-power set to 0"
     );
 
     pass_to_p1(&mut runner);
@@ -1331,7 +1384,7 @@ fn tarmogoyf_cda_set_pre_and_post_restore() {
         Some(3),
         "toughness is still the CDA value (two card types + 1)"
     );
-    assert_eq!(pre.mods, 1, "one recorded SetBasePower, got {:?}", pre.mods);
+    assert_eq!(pre.mods, 1, "one recorded base-power set");
     assert_eq!(set_base_power(runner.state(), goyf), Some(0));
 
     let state = runner.state().clone();
@@ -1348,7 +1401,7 @@ fn tarmogoyf_cda_set_pre_and_post_restore() {
 /// the card and has no CR entry, modelled on CR 208.4a + CR 613.4b). The edit is Teyo's real `[+1]`, which freezes the
 /// target's toughness as its base power: a Tarmogoyf with a creature and an
 /// instant among the graveyards has CDA toughness 3 (CR 604.3), so the recorded
-/// set is `SetBasePower(3)`. The card then really dies to Lightning Bolt
+/// set is to 3. The card then really dies to Lightning Bolt
 /// (CR 704.5g).
 ///
 /// Discriminating: the printed `*` parses to `base_power = Some(0)` (`parse_pt`
@@ -1404,7 +1457,7 @@ fn graveyard_cda_base_set_survives_restore() {
         "Teyo freezes the target's toughness (3) as the target's base power"
     );
     assert_eq!(edited.toughness, Some(3), "the set touches only power");
-    assert_eq!(edited.mods, 2, "SetBasePower(3) plus the sibling grant");
+    assert_eq!(edited.mods, 2, "base-power set to 3 plus the sibling grant");
     assert_eq!(recorded_set_base_power(runner.state(), goyf), Some(3));
 
     runner.cast(bolt).target_object(goyf).resolve();
@@ -1529,7 +1582,7 @@ fn hand_plain_card_replay_sync_sets_live_power() {
     assert_eq!(card.perpetual_mods.len(), 1);
 }
 
-/// Graveyard return: a Tarmogoyf carrying Teyo's frozen `SetBasePower(3)` dies
+/// Graveyard return: a Tarmogoyf carrying Teyo's frozen base-power set to 3 dies
 /// and is returned by Zombify, a real printed reanimation spell. The base power
 /// after entry must be the recorded set (3), and a card-database restore must
 /// reproduce it. Resolving Zombify puts its own sorcery card into a graveyard,
@@ -1816,7 +1869,7 @@ fn brutal_cathar_transform_restore_and_second_edit() {
 /// Discriminating: removing the printed-incoming replay in
 /// `swap_object_faces_replaying_printed_incoming` makes the journal-built state
 /// the printed 3/3 with no set applied; a list replay that appends instead of
-/// installing once leaves two `SetBasePower` entries.
+/// installing once leaves two base-power sets.
 ///
 /// The comparison is also anchored absolutely, not only by `original` vs
 /// `replayed`: both the live transform and the journal replay must read base
@@ -1880,16 +1933,19 @@ fn transform_journal_replay_is_deterministic() {
             .iter()
             .filter(|modification| matches!(
                 modification,
-                PerpetualModification::SetBasePower { .. }
+                PerpetualModification::SetBaseStats {
+                    power: Some(_),
+                    toughness: None,
+                }
             ))
             .count(),
         1,
-        "the original carries exactly one recorded SetBasePower"
+        "the original carries exactly one power-only set"
     );
     assert_eq!(
         set_base_power(runner.state(), cathar),
         Some(0),
-        "the original's sole recorded edit is the frozen SetBasePower(0)"
+        "the original's sole recorded edit sets only base power to 0"
     );
 
     let command = runner
@@ -1950,16 +2006,19 @@ fn transform_journal_replay_is_deterministic() {
             .iter()
             .filter(|modification| matches!(
                 modification,
-                PerpetualModification::SetBasePower { .. }
+                PerpetualModification::SetBaseStats {
+                    power: Some(_),
+                    toughness: None,
+                }
             ))
             .count(),
         1,
-        "exactly one replayed SetBasePower"
+        "exactly one replayed power-only set"
     );
     assert_eq!(set_base_power(&replay, cathar), Some(0));
 }
 
-/// Disturb cast: a card carrying Baffling Defenses' `SetBasePower(0)` while it
+/// Disturb cast: a card carrying Baffling Defenses' base-power set to 0 while it
 /// was a creature on the battlefield is cast from the graveyard transformed
 /// (CR 702.146a + CR 712.8c). The cast-time face swap installs the printed
 /// Luminous Phantom 1/1 (CR 712.8c), so the recorded set must be replayed onto
@@ -1993,7 +2052,7 @@ fn disturb_cast_replays_recorded_set_base_power() {
     assert_eq!(
         snapshot(runner.state(), veteran).base_power,
         Some(0),
-        "reach guard: Baffling Defenses recorded SetBasePower(0)"
+        "reach guard: Baffling Defenses recorded a base-power set to 0"
     );
 
     runner.cast(bolt).target_object(veteran).resolve();
@@ -2068,7 +2127,7 @@ fn disturb_cast_replays_recorded_set_base_power() {
     assert_eq!(
         snapshot(&second, veteran),
         snapshot(&restored, veteran),
-        "a second restore must not append a second SetBasePower"
+        "a second restore must not append a second base-power set"
     );
 }
 
@@ -2393,7 +2452,7 @@ fn remanded_death_recast_keeps_one_cost_reduction_live_and_restored() {
 /// P/T); the copy is created through the production `prepare_object` authority.
 ///
 /// Discriminating: reverting the `strip_non_copiable_state` clear leaves the
-/// donor's `SetBasePower(0)` on the copy (`perpetual_mods` non-empty).
+/// donor's base-power set to 0 on the copy (`perpetual_mods` non-empty).
 #[test]
 fn prepare_copy_does_not_inherit_mods() {
     let db = card_db_with_layouts(
@@ -2454,7 +2513,7 @@ fn prepare_copy_does_not_inherit_mods() {
 
 /// Adventure face gate: an edit recorded on the creature card is not applied to
 /// its Adventure spell half. Bonecrusher Giant really takes Baffling Defenses'
-/// `SetBasePower(0)` on the battlefield, is really bounced by Unsummon, and is
+/// base-power set to 0 on the battlefield, is really bounced by Unsummon, and is
 /// then really cast as Stomp (CR 715.3a). The Stomp object on the stack has no
 /// printed P/T and no Creature type (CR 715.3b), so the spell face must keep
 /// `None` base P/T while the recorded edit stays in `perpetual_mods`.
@@ -2485,7 +2544,7 @@ fn adventure_stomp_restore_does_not_modify_spell_face() {
     assert_eq!(
         set_base_power(runner.state(), giant),
         Some(0),
-        "reach guard: the real cast recorded SetBasePower(0)"
+        "reach guard: the real cast recorded a base-power set to 0"
     );
 
     pass_to_p1(&mut runner);
@@ -2612,7 +2671,7 @@ fn adventure_stomp_restore_does_not_modify_spell_face() {
 /// Discriminating: the gate is the printed-P/T clause (`base_power.is_some() ||
 /// base_toughness.is_some()`) in `install_perpetual_modification` (and its twin
 /// in `apply_perpetual_base_pt_overrides`). Removing it lets the rehydrate
-/// replay install `SetBasePower(0)`; the layer-7b step then writes live 0 power,
+/// replay install a base-power set to 0; the layer-7b step then writes live 0 power,
 /// so `base_power`/`power` become `Some(0)` and this test fails.
 #[test]
 fn mdfc_land_face_restore_has_no_pt() {
@@ -2687,7 +2746,7 @@ fn mdfc_land_face_restore_has_no_pt() {
 /// perpetual base-power set. Grizzly Bears really takes Baffling Defenses, is
 /// really bounced by Unsummon, and is then really manifested face down by Scroll
 /// of Fate's `{T}` ability. The live 2/2 must survive the next layer pass even
-/// though `SetBasePower(0)` is still recorded on the card.
+/// though the base-power set to 0 is still recorded on the card.
 ///
 /// Discriminating: the face-down exclusion is duplicated — `obj.face_down` in
 /// `apply_perpetual_base_pt_overrides` and the first term of
@@ -2865,7 +2924,7 @@ fn layer1_copy_receives_recorded_set_without_touching_donor() {
     assert_eq!(
         set_base_power(runner.state(), clone),
         Some(0),
-        "the Clone received its own recorded SetBasePower(0)"
+        "the Clone received its own base-power set to 0"
     );
     assert_eq!(copied.base_power, Some(0));
     assert_eq!(

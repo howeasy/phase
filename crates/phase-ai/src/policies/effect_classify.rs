@@ -2154,10 +2154,9 @@ fn perpetual_modification_direction(modification: &PerpetualModification) -> Eff
             }
         }
         PerpetualModification::GrantKeywords { keywords } => perpetual_keyword_sign(keywords),
-        PerpetualModification::Become { .. }
-        | PerpetualModification::SetBasePowerToughness { .. }
-        | PerpetualModification::SetBasePower { power: _ }
-        | PerpetualModification::SetBaseStats { .. } => EffectPolarity::Contextual,
+        PerpetualModification::Become { .. } | PerpetualModification::SetBaseStats { .. } => {
+            EffectPolarity::Contextual
+        }
         PerpetualModification::ModifyCost { mode, .. } => match mode {
             engine::types::statics::CostModifyMode::Reduce => EffectPolarity::Beneficial,
             // A raise — or a floor, which can only ever raise what is paid —
@@ -4414,9 +4413,9 @@ mod create_boon_polarity_tests {
             TargetFilter::Player,
             Some(perpetual(
                 TargetFilter::ParentTarget,
-                PerpetualModification::SetBasePowerToughness {
-                    power: 4,
-                    toughness: 4,
+                PerpetualModification::SetBaseStats {
+                    power: Some(QuantityExpr::Fixed { value: 4 }),
+                    toughness: Some(QuantityExpr::Fixed { value: 4 }),
                 },
             )),
         );

@@ -268,12 +268,7 @@ pub fn resolve(
             keywords: keywords.clone(),
         },
         // No CR entry for "perpetually"; CR 613.4b is the layer-7b base-stat
-        // set the frozen value feeds.
-        PerpetualModification::SetBasePower { power } => PerpetualModification::SetBasePower {
-            power: QuantityExpr::Fixed {
-                value: resolve_quantity_with_targets(state, power, ability),
-            },
-        },
+        // set the frozen values feed.
         PerpetualModification::SetBaseStats { power, toughness } => {
             let freeze = |expr: &QuantityExpr| QuantityExpr::Fixed {
                 value: resolve_quantity_with_targets(state, expr, ability),
@@ -399,9 +394,9 @@ mod tests {
         state.objects.get_mut(&id).unwrap().base_power = Some(5);
         state.objects.get_mut(&id).unwrap().base_toughness = Some(5);
 
-        let modification = PerpetualModification::SetBasePowerToughness {
-            power: 1,
-            toughness: 1,
+        let modification = PerpetualModification::SetBaseStats {
+            power: Some(QuantityExpr::Fixed { value: 1 }),
+            toughness: Some(QuantityExpr::Fixed { value: 1 }),
         };
         let ability = ResolvedAbility::new(
             Effect::ApplyPerpetual {
@@ -448,9 +443,9 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::ApplyPerpetual {
                 target: crate::types::ability::TargetFilter::Any,
-                modification: PerpetualModification::SetBasePowerToughness {
-                    power: 4,
-                    toughness: 1,
+                modification: PerpetualModification::SetBaseStats {
+                    power: Some(QuantityExpr::Fixed { value: 4 }),
+                    toughness: Some(QuantityExpr::Fixed { value: 1 }),
                 },
             },
             vec![TargetRef::Object(id)],
@@ -536,12 +531,13 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::ApplyPerpetual {
                 target: TargetFilter::Any,
-                modification: PerpetualModification::SetBasePower {
-                    power: QuantityExpr::Ref {
+                modification: PerpetualModification::SetBaseStats {
+                    power: Some(QuantityExpr::Ref {
                         qty: crate::types::ability::QuantityRef::Toughness {
                             scope: crate::types::ability::ObjectScope::Target,
                         },
-                    },
+                    }),
+                    toughness: None,
                 },
             },
             vec![TargetRef::Object(id)],
@@ -551,8 +547,9 @@ mod tests {
         let mut events = Vec::new();
         super::resolve(&mut state, &ability, &mut events).unwrap();
 
-        let frozen = PerpetualModification::SetBasePower {
-            power: QuantityExpr::Fixed { value: 8 },
+        let frozen = PerpetualModification::SetBaseStats {
+            power: Some(QuantityExpr::Fixed { value: 8 }),
+            toughness: None,
         };
         let obj = state.objects.get(&id).unwrap();
         assert_eq!(obj.base_power, Some(8));
@@ -594,8 +591,9 @@ mod tests {
                     type_filters: vec![crate::types::ability::TypeFilter::Creature],
                     ..Default::default()
                 }),
-                modification: PerpetualModification::SetBasePower {
-                    power: QuantityExpr::Fixed { value: 0 },
+                modification: PerpetualModification::SetBaseStats {
+                    power: Some(QuantityExpr::Fixed { value: 0 }),
+                    toughness: None,
                 },
             },
             Vec::new(),
@@ -1521,9 +1519,9 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::ApplyPerpetual {
                 target: TargetFilter::ParentTarget,
-                modification: PerpetualModification::SetBasePowerToughness {
-                    power: 2,
-                    toughness: 2,
+                modification: PerpetualModification::SetBaseStats {
+                    power: Some(QuantityExpr::Fixed { value: 2 }),
+                    toughness: Some(QuantityExpr::Fixed { value: 2 }),
                 },
             },
             vec![TargetRef::Object(duplicate)],
@@ -1629,9 +1627,9 @@ mod tests {
                 );
                 assert!(matches!(
                     modification,
-                    PerpetualModification::SetBasePowerToughness {
-                        power: 2,
-                        toughness: 2,
+                    PerpetualModification::SetBaseStats {
+                        power: Some(QuantityExpr::Fixed { value: 2 }),
+                        toughness: Some(QuantityExpr::Fixed { value: 2 }),
                     }
                 ));
             }
@@ -1809,9 +1807,9 @@ mod tests {
         assert_eq!(duplicate.toughness, Some(1));
         assert!(duplicate.perpetual_mods.iter().any(|m| matches!(
             m,
-            PerpetualModification::SetBasePowerToughness {
-                power: 1,
-                toughness: 1,
+            PerpetualModification::SetBaseStats {
+                power: Some(QuantityExpr::Fixed { value: 1 }),
+                toughness: Some(QuantityExpr::Fixed { value: 1 }),
             }
         )));
 

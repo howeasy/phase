@@ -1,6 +1,6 @@
-//! Runtime witnesses for the single-axis perpetual base-power class
-//! (`PerpetualModification::SetBasePower`): Baffling Defenses (fixed 0), Teyo,
-//! Aegis Adept (dynamic `equal to its toughness` + a Defender-attack grant
+//! Runtime witnesses for single-axis perpetual base-power sets:
+//! Baffling Defenses (fixed 0), Teyo, Aegis Adept (dynamic
+//! `equal to its toughness` + a Defender-attack grant
 //! sibling), Forgefire Automaton (its rider binds the returned card, not the
 //! ability source), and the hostile Argivian Welcome non-regression (a chosen
 //! hand card, not the declined destroy slot's nonexistent referent).
@@ -63,14 +63,12 @@ fn set_base_power_values(runner: &GameRunner, id: ObjectId) -> Vec<i32> {
     runner.state().objects[&id]
         .perpetual_mods
         .iter()
-        .filter_map(|modification| {
-            let PerpetualModification::SetBasePower { power } = modification else {
-                return None;
-            };
-            let QuantityExpr::Fixed { value } = power else {
-                return None;
-            };
-            Some(*value)
+        .filter_map(|modification| match modification {
+            PerpetualModification::SetBaseStats {
+                power: Some(QuantityExpr::Fixed { value }),
+                toughness: None,
+            } => Some(*value),
+            _ => None,
         })
         .collect()
 }
@@ -339,9 +337,8 @@ fn teyo_plus_one_sets_target_base_power_to_its_toughness_and_grants_defender_att
 ///
 /// Discriminating: the Wall's toughness is 8 when the `[+1]` resolves and 11
 /// after Giant Growth. A base-power edit left as the live "equal to its
-/// toughness" expression would re-evaluate to 11; the frozen
-/// `SetBasePower { Fixed(8) }` keeps base power 8, live power 8 + 3 = 11, and
-/// one recorded edit.
+/// toughness" expression would re-evaluate to 11; the frozen edit keeps base
+/// power 8, live power 8 + 3 = 11, and one recorded edit.
 #[test]
 fn teyo_set_base_power_is_frozen_when_toughness_changes_later() {
     let mut scenario = GameScenario::new();

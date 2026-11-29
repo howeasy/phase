@@ -13016,15 +13016,11 @@ fn perpetual_modification_reads_filter_population(
                 PerpetualGrantModification::GrantAbility { definition: _ } => false,
             })
         }
-        PerpetualModification::SetBasePower { power } => {
-            quantity_expr_counts_population_matching(power, leaf)
-        }
         PerpetualModification::SetBaseStats { power, toughness } => power
             .iter()
             .chain(toughness)
             .any(|expr| quantity_expr_counts_population_matching(expr, leaf)),
-        PerpetualModification::SetBasePowerToughness { .. }
-        | PerpetualModification::ModifyCost { .. } => false,
+        PerpetualModification::ModifyCost { .. } => false,
     }
 }
 
@@ -62750,9 +62746,9 @@ mod tests {
             }),
             ("ApplyPerpetual.target", |target| Effect::ApplyPerpetual {
                 target,
-                modification: PerpetualModification::SetBasePowerToughness {
-                    power: 1,
-                    toughness: 1,
+                modification: PerpetualModification::SetBaseStats {
+                    power: Some(QuantityExpr::Fixed { value: 1 }),
+                    toughness: Some(QuantityExpr::Fixed { value: 1 }),
                 },
             }),
             ("Destroy.target", |target| Effect::Destroy {
@@ -75753,9 +75749,9 @@ mod entry_observation_settlement_tests {
     fn apply_perpetual() -> Effect {
         Effect::ApplyPerpetual {
             target: TargetFilter::Any,
-            modification: PerpetualModification::SetBasePowerToughness {
-                power: 1,
-                toughness: 1,
+            modification: PerpetualModification::SetBaseStats {
+                power: Some(QuantityExpr::Fixed { value: 1 }),
+                toughness: Some(QuantityExpr::Fixed { value: 1 }),
             },
         }
     }
