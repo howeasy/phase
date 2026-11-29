@@ -5,7 +5,9 @@ import { PlayerLatency } from "./PlayerLatency.tsx";
 
 import type { PlayerId } from "../../adapter/types.ts";
 import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
+import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { useTurnStatus } from "../../hooks/useTurnStatus.ts";
+import { seatAttentionTone } from "../../viewmodel/stateDisplay.ts";
 import { usePlayerDesignations } from "../../hooks/usePlayerDesignations.ts";
 import { getSeatColor } from "../../hooks/useSeatColor.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
@@ -27,6 +29,8 @@ import {
   isOneOnOne,
   resolveFocusedOpponent,
 } from "../../viewmodel/gameStateView.ts";
+import { lifeBarModel, startingLifeForSeat } from "../../viewmodel/lifeBar.ts";
+import { LifeBar, LifeBarTrack } from "../controls/LifeBar.tsx";
 import { LifeTotal } from "../controls/LifeTotal.tsx";
 import { ManaPoolSummary } from "./ManaPoolSummary.tsx";
 import { ScoreBadge } from "../draft/ScoreBadge.tsx";
@@ -64,6 +68,7 @@ export function OpponentHud({
   const { t } = useTranslation("game");
   const [kickTarget, setKickTarget] = useState<PlayerId | null>(null);
   const playerId = usePerspectivePlayerId();
+  const stateDisplay = useStateDisplay();
   const focusedOpponent = useUiStore((s) => s.focusedOpponent) as PlayerId | null;
   const setFocusedOpponent = useUiStore((s) => s.setFocusedOpponent);
   const followActiveOpponent = usePreferencesStore((s) => s.followActiveOpponent);
@@ -289,6 +294,7 @@ export function OpponentHud({
           label={label}
           tone={hudTone}
           active={isOpponentTurn}
+          attentionTone={seatAttentionTone(stateDisplay, opponentId) ?? undefined}
           seatColor={opponentSeatColor}
           underAttack={isOpponentUnderAttack}
           avatarIdentity={opponentAvatarIdentity}
@@ -296,6 +302,8 @@ export function OpponentHud({
           density={compact ? "compact" : "default"}
           onClick={isValidTarget ? () => handlePlayerTarget(opponentId) : undefined}
           cornerBadge={<NextUpBadge playerId={opponentId} compact={compact} />}
+          life={<LifeTotal playerId={opponentId} size={compact ? "sm" : "lg"} hideLabel />}
+          lifeBar={isCompactHeight ? undefined : <LifeBar playerId={opponentId} />}
           trailing={
             <>
               {isOpponentHorde && hordeMeta ? (
@@ -342,7 +350,6 @@ export function OpponentHud({
           }
         >
           <div className={`flex min-w-0 items-center ${compact ? "gap-1" : "gap-2"}`}>
-            <LifeTotal playerId={opponentId} size={compact ? "sm" : "lg"} hideLabel />
             <ManaPoolSummary playerId={opponentId} size={compact ? "sm" : "default"} />
           </div>
         </HudPlate>
@@ -584,6 +591,8 @@ function OpponentTab({
   const hordeMeta = useHordeDeckMeta();
   const isTheirTurn = gameState?.active_player === playerId;
   const { waitingSeatId, reason } = useTurnStatus();
+  const stateDisplay = useStateDisplay();
+  const pulseTone = seatAttentionTone(stateDisplay, playerId);
   const isWaitingOnThem = waitingSeatId === playerId;
   const seatColor = getSeatColor(playerId, gameState?.seat_order);
   const isUnderAttack = gameState?.combat?.attackers.some(
@@ -639,6 +648,18 @@ function OpponentTab({
   // the seat's `LifeTotal` above it.
   const displayedLife = useDisplayedLife(playerId);
   const lifeTitle = lifeReadoutTitle(t, displayedLife);
+  // The tab's single compact row cannot fit a bar; the comfortable two-row tab
+  // gets one under the name. Either way the number takes the top layer colour
+  // and its accessible name states the surplus.
+  const barModel = lifeBarModel(displayedLife, startingLifeForSeat(gameState, playerId));
+  const numberColor = barModel?.numberColorHex ?? null;
+  const lifeAriaLabel =
+    barModel && barModel.surplus > 0
+      ? t("lifeTotal.surplus", {
+          life: formatLifeReadout(displayedLife),
+          surplus: barModel.surplus,
+        })
+      : lifeTitle;
   const isDisconnected = useMultiplayerStore((s) => s.disconnectedPlayers.has(playerId));
   const isOnline = useMultiplayerStore((s) => s.connectionStatus) !== "disconnected";
   const avatarIdentity = useMultiplayerStore((s) => s.playerAvatars.get(playerId) ?? null);
@@ -777,7 +798,13 @@ function OpponentTab({
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden className="h-2.5 w-2.5 text-rose-400/90">
           <path d="M11.645 20.91l-.007-.003-.022-.012a15.247 15.247 0 01-.383-.218 25.18 25.18 0 01-4.244-3.17C4.688 15.36 2.25 12.174 2.25 8.25 2.25 5.322 4.714 3 7.688 3A5.5 5.5 0 0112 5.052 5.5 5.5 0 0116.313 3c2.973 0 5.437 2.322 5.437 5.25 0 3.925-2.438 7.111-4.739 9.256a25.175 25.175 0 01-4.244 3.17 15.247 15.247 0 01-.383.219l-.022.012-.007.004-.003.001a.752.752 0 01-.704 0l-.003-.001z" />
         </svg>
-        <span title={lifeTitle} aria-label={lifeTitle}>{formatLifeReadout(displayedLife)}</span>
+        <span
+          title={lifeAriaLabel}
+          aria-label={lifeAriaLabel}
+          style={numberColor ? { color: numberColor } : undefined}
+        >
+          {formatLifeReadout(displayedLife)}
+        </span>
       </span>
       {player.has_no_life_total && hordeMeta ? (
         <HordeRulesBadge deckLabel={hordeMeta.label} rules={hordeMeta.rules} />
@@ -867,7 +894,7 @@ function OpponentTab({
       // ~14rem (~227px at the default 16px root, verified in-browser). Cap at
       // 16rem gives headroom; the reveal is gated at 15rem so a tab too narrow
       // to fit the breakdown collapses to the HAND-only tier (tap to focus).
-      className={`@container relative flex min-w-0 items-center rounded-[8px] border transition-[border-color,background-color,box-shadow] duration-150 ${splitOverview ? "gap-1 px-1 py-0" : "gap-1.5 px-1.5"} ${compact && !splitOverview ? "py-0.5" : !splitOverview ? "py-1" : ""} ${isEliminated ? "max-w-[3.25rem] flex-none shrink-0" : liveSizeClass} ${borderClass} ${isEliminated || isPhasedOut ? "opacity-40 grayscale" : ""}`}
+      className={`@container relative flex min-w-0 items-center rounded-[8px] border transition-[border-color,background-color,box-shadow] duration-150 ${splitOverview ? "gap-1 px-1 py-0" : "gap-1.5 px-1.5"} ${compact && !splitOverview ? "py-0.5" : !splitOverview ? "py-1" : ""} ${isEliminated ? "max-w-[3.25rem] flex-none shrink-0" : liveSizeClass} ${borderClass} ${pulseTone ? `state-plate-pulse state-plate-pulse-${pulseTone}` : ""} ${isEliminated || isPhasedOut ? "opacity-40 grayscale" : ""}`}
     >
       {isUnderAttack && (
         <>
@@ -905,6 +932,8 @@ function OpponentTab({
             {nameSpan}
             {statusCluster}
           </div>
+
+          {barModel ? <LifeBarTrack model={barModel} className="w-full" /> : null}
 
           {/* Row 2: board composition + resources, or eliminated/phased status.
               Progressive disclosure (keyed off this tab's container width): HAND

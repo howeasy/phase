@@ -1,6 +1,6 @@
 import type { ParseKeys, TFunction } from "i18next";
 import type { Phase, PhaseStop, PhaseStopScope } from "../../adapter/types";
-import { useId } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useGameStore } from "../../stores/gameStore";
@@ -140,6 +140,7 @@ function PhaseDot({ phase }: { phase: Phase }) {
       aria-label={tooltip}
       aria-describedby={tooltipId}
       aria-pressed={hasStop}
+      data-phase-current={isActive ? "true" : undefined}
       className={`group relative flex h-6 w-6 items-center justify-center rounded-[7px] border transition-colors duration-150 lg:h-8 lg:w-8 lg:p-1 ${
         isActive
           ? "border-cyan-300/45 bg-cyan-950/82 text-white"
@@ -148,9 +149,6 @@ function PhaseDot({ phase }: { phase: Phase }) {
             : "border-transparent bg-transparent text-slate-500 hover:border-white/10 hover:bg-white/5 hover:text-slate-200"
       }`}
     >
-      {isActive && (
-        <span className="absolute -top-1 left-1/2 h-1 w-3 -translate-x-1/2 rounded-[2px] bg-amber-300" />
-      )}
       <PhaseIconFor phase={phase} className="h-3 w-3 lg:h-4 lg:w-4" />
       {stop && (
         <span
@@ -206,13 +204,61 @@ export function CombatPhaseIndicator() {
   );
 }
 
-/** @deprecated Use PhaseIndicatorLeft, PhaseIndicatorRight, CombatPhaseIndicator instead */
-export function PhaseStopBar() {
+/**
+ * One amber tick that glides between the three phase groups. The groups live
+ * in different widgets (left of the plate, beside the action dock, right of
+ * the plate), so the mark is measured from whichever tile carries
+ * `data-phase-current`. Polling is deliberately coarse: the tick's CSS
+ * transition carries the slide, and this only picks up layout moves the HUD's
+ * drag/resize observers cannot see.
+ */
+export function PhaseTick() {
+  const phase = useGameStore((s) => s.gameState?.phase);
+  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+
+  useEffect(() => {
+    if (!phase) {
+      setPosition(null);
+      return;
+    }
+    const measure = () => {
+      const tile = document.querySelector<HTMLElement>('[data-phase-current="true"]');
+      if (!tile) {
+        setPosition(null);
+        return;
+      }
+      const rect = tile.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) {
+        setPosition(null);
+        return;
+      }
+      const next = { left: rect.left + rect.width / 2, top: rect.top - 5 };
+      setPosition((previous) =>
+        previous
+        && Math.abs(previous.left - next.left) < 0.5
+        && Math.abs(previous.top - next.top) < 0.5
+          ? previous
+          : next,
+      );
+    };
+
+    measure();
+    const frame = requestAnimationFrame(measure);
+    const interval = window.setInterval(measure, 500);
+    window.addEventListener("resize", measure);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearInterval(interval);
+      window.removeEventListener("resize", measure);
+    };
+  }, [phase]);
+
+  if (!position) return null;
   return (
-    <div className="flex items-center gap-1">
-      <PhaseIndicatorLeft />
-      <CombatPhaseIndicator />
-      <PhaseIndicatorRight />
-    </div>
+    <div
+      aria-hidden
+      className="phase-tick"
+      style={{ left: `${position.left}px`, top: `${position.top}px` }}
+    />
   );
 }

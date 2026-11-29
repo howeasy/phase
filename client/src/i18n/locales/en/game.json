@@ -233,8 +233,12 @@
     "resolveAllTooltip": "Keep passing priority while the stack resolves. A required choice or stop can interrupt it.",
     "priorityTooltip": "Pass priority. If the stack is empty, this advances through the current priority window. Shortcut: Space.",
     "pass": "Pass",
-    "passToEndTooltip": "Auto-pass until the end step unless a choice, stop, or Full Control interrupts. Shortcut: Enter.",
-    "autoPassing": "Auto-Passing to End Step...",
+    "passToEndTooltip": "Keep passing priority until your next turn unless a choice, stop, or Full Control interrupts. Shortcut: Enter.",
+    "passPriority": "Pass priority",
+    "passTurn": "Pass turn",
+    "stopPassing": "Stop passing",
+    "waiting": "Waiting",
+    "shortcutSpace": "Space",
     "resolvingStack": "Resolving Stack..."
   },
   "cardReport": {
@@ -499,7 +503,8 @@
   "lifeTotal": {
     "playerLabel": "P{{seat}}",
     "libraryLabel": "CARDS",
-    "libraryTooltip": "The Horde has no life total. Damage and life loss mill it instead — it's defeated when its library runs out, so this count is its real clock."
+    "libraryTooltip": "The Horde has no life total. Damage and life loss mill it instead — it's defeated when its library runs out, so this count is its real clock.",
+    "surplus": "{{life}} life, {{surplus}} above the starting total"
   },
   "phaseStop": {
     "untapLabel": "Untap step",
@@ -2752,10 +2757,53 @@
     "subtitleVoteRemaining": "Cast a vote ({{count}} remaining)",
     "subtitleVote": "Cast your vote"
   },
-  "advance": {
-    "resolve": "Resolve",
-    "passPriority": "Pass Priority",
-    "toPhase": "To {{phase}}"
+  "stateDisplay": {
+    "stepAndTurn": "{{step}} · {{turn}}",
+    "turn": {
+      "beforeGame": "Before turn 1",
+      "yours": "Your turn",
+      "theirs": "Opponent's turn",
+      "named": "{{player}}'s turn"
+    },
+    "status": {
+      "playerPriority": "{{player}}'s priority",
+      "playerPriorityReason": "{{player}}'s priority — {{reason}}",
+      "openingHands": "Opening hands",
+      "bottomCards": "Bottom cards: {{count}}",
+      "passingUntilNextTurn": "Passing until next turn",
+      "passingUntilYourNextTurn": "Passing until your next turn",
+      "passingWhileStackResolves": "Passing while the stack resolves",
+      "resolveAllQuestion": "Resolve All?",
+      "sideboard": "Sideboard",
+      "choosePlayDraw": "Choose play or draw",
+      "chooseStartingPlayer": "Choose who starts",
+      "contest": "Contest",
+      "waiting": "Waiting",
+      "inDialog": "in the dialog",
+      "playerDecision": "{{player}} — {{decision}}",
+      "yourDecisionReason": "{{decision}} — {{reason}}",
+      "playerDecisionReason": "{{player}} — {{decision}} — {{reason}}"
+    },
+    "decision": {
+      "priority": { "you": "Priority", "seat": "Priority" },
+      "attackers": { "you": "Choose attackers", "seat": "Choosing attackers" },
+      "blockers": { "you": "Choose blockers", "seat": "Choosing blockers" },
+      "assignDamage": { "you": "Assign damage", "seat": "Assigning damage" },
+      "targets": { "you": "Choose targets", "seat": "Choosing targets" },
+      "payCost": { "you": "Pay a cost", "seat": "Paying a cost" },
+      "mulligan": { "you": "Opening hands", "seat": "Mulligan" },
+      "bottomCards": { "you": "Bottom cards", "seat": "Bottoming cards" },
+      "discard": { "you": "Discard a card", "seat": "Discarding" },
+      "chooseCards": { "you": "Choose cards", "seat": "Choosing cards" },
+      "choosePermanents": { "you": "Choose permanents", "seat": "Choosing permanents" },
+      "choosePlayers": { "you": "Choose a player", "seat": "Choosing a player" },
+      "order": { "you": "Order", "seat": "Ordering" },
+      "castOrEnter": { "you": "Choose a casting option", "seat": "Choosing a casting option" },
+      "voteOrPiles": { "you": "Choose a vote or pile", "seat": "Choosing a vote or pile" },
+      "matchSetup": { "you": "Set up the match", "seat": "Setting up the match" },
+      "contest": { "you": "Contest", "seat": "Contesting" },
+      "decide": { "you": "Make a choice", "seat": "Deciding" }
+    }
   },
   "outsideGame": {
     "fromExile": "From exile",

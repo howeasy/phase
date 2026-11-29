@@ -233,8 +233,12 @@
     "resolveAllTooltip": "Przekazuj priorytet, dopóki stos się rozpatruje. Wymagany wybór lub zatrzymanie może to przerwać.",
     "priorityTooltip": "Przekaż priorytet. Jeśli stos jest pusty, spowoduje to przejście przez bieżące okno priorytetu. Skrót: Spacja.",
     "pass": "Przekaż",
-    "passToEndTooltip": "Automatycznie przekazuj priorytet aż do kroku końcowego, chyba że przerwie to wybór, zatrzymanie lub Pełna kontrola. Skrót: Enter.",
-    "autoPassing": "Automatyczne przekazywanie do kroku końcowego...",
+    "passToEndTooltip": "Przekazuj priorytet aż do swojej następnej tury, chyba że przerwie to wybór, zatrzymanie lub Pełna kontrola. Skrót: Enter.",
+    "passPriority": "Przekaż priorytet",
+    "passTurn": "Przekaż turę",
+    "stopPassing": "Zatrzymaj przekazywanie",
+    "waiting": "Oczekiwanie",
+    "shortcutSpace": "Spacja",
     "resolvingStack": "Rozpatrywanie stosu..."
   },
   "cardReport": {
@@ -463,7 +467,8 @@
   "lifeTotal": {
     "playerLabel": "G{{seat}}",
     "libraryLabel": "KARTY",
-    "libraryTooltip": "Horda nie ma punktów życia. Obrażenia i utrata życia zamiast tego mielą jej bibliotekę — zostaje pokonana, gdy skończą się jej karty, więc ta liczba to jej prawdziwy zegar."
+    "libraryTooltip": "Horda nie ma punktów życia. Obrażenia i utrata życia zamiast tego mielą jej bibliotekę — zostaje pokonana, gdy skończą się jej karty, więc ta liczba to jej prawdziwy zegar.",
+    "surplus": "{{life}} punktów życia, {{surplus}} powyżej wartości początkowej"
   },
   "phaseStop": {
     "untapLabel": "Krok odwracania",
@@ -2711,10 +2716,53 @@
     "subtitleVoteRemaining": "Oddaj głos (pozostało {{count}})",
     "subtitleVote": "Oddaj swój głos"
   },
-  "advance": {
-    "resolve": "Rozpatrz",
-    "passPriority": "Przekaż priorytet",
-    "toPhase": "Do {{phase}}"
+  "stateDisplay": {
+    "stepAndTurn": "{{step}} · {{turn}}",
+    "turn": {
+      "beforeGame": "Przed turą 1",
+      "yours": "Twoja tura",
+      "theirs": "Tura przeciwnika",
+      "named": "Tura: {{player}}"
+    },
+    "status": {
+      "playerPriority": "Priorytet: {{player}}",
+      "playerPriorityReason": "Priorytet: {{player}} — {{reason}}",
+      "openingHands": "Początkowe ręce",
+      "bottomCards": "Karty na spód: {{count}}",
+      "passingUntilNextTurn": "Przekazywanie do następnej tury",
+      "passingUntilYourNextTurn": "Przekazywanie do twojej następnej tury",
+      "passingWhileStackResolves": "Przekazywanie podczas rozpatrywania stosu",
+      "resolveAllQuestion": "Rozpatrzyć wszystko?",
+      "sideboard": "Zaplecze",
+      "choosePlayDraw": "Wybierz grę lub dobranie",
+      "chooseStartingPlayer": "Wybierz, kto zaczyna",
+      "contest": "Rywalizacja",
+      "waiting": "Oczekiwanie",
+      "inDialog": "w oknie",
+      "playerDecision": "{{player}} — {{decision}}",
+      "yourDecisionReason": "{{decision}} — {{reason}}",
+      "playerDecisionReason": "{{player}} — {{decision}} — {{reason}}"
+    },
+    "decision": {
+      "priority": { "you": "Priorytet", "seat": "Priorytet" },
+      "attackers": { "you": "Wybierz atakujących", "seat": "Wybór atakujących" },
+      "blockers": { "you": "Wybierz blokujących", "seat": "Wybór blokujących" },
+      "assignDamage": { "you": "Przydziel obrażenia", "seat": "Przydzielanie obrażeń" },
+      "targets": { "you": "Wybierz cele", "seat": "Wybór celów" },
+      "payCost": { "you": "Zapłać koszt", "seat": "Płacenie kosztu" },
+      "mulligan": { "you": "Początkowe ręce", "seat": "Mulligan" },
+      "bottomCards": { "you": "Karty na spód", "seat": "Odkładanie kart" },
+      "discard": { "you": "Odrzuć kartę", "seat": "Odrzucanie" },
+      "chooseCards": { "you": "Wybierz karty", "seat": "Wybór kart" },
+      "choosePermanents": { "you": "Wybierz permanenty", "seat": "Wybór permanentów" },
+      "choosePlayers": { "you": "Wybierz gracza", "seat": "Wybór gracza" },
+      "order": { "you": "Ustal kolejność", "seat": "Ustalanie kolejności" },
+      "castOrEnter": { "you": "Wybierz sposób zagrania", "seat": "Wybór sposobu zagrania" },
+      "voteOrPiles": { "you": "Wybierz głos lub stos", "seat": "Wybór głosu lub stosu" },
+      "matchSetup": { "you": "Przygotuj mecz", "seat": "Przygotowanie meczu" },
+      "contest": { "you": "Rywalizacja", "seat": "Rywalizacja w toku" },
+      "decide": { "you": "Dokonaj wyboru", "seat": "Dokonywanie wyboru" }
+    }
   },
   "outsideGame": {
     "fromExile": "Z wygnania",

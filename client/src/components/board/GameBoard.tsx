@@ -6,6 +6,9 @@ import { type MultiplayerBoardLayout, usePreferencesStore } from "../../stores/p
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { useCanActForWaitingState, usePerspectivePlayerId, usePlayerId } from "../../hooks/usePlayerId.ts";
+import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
+import { seatAttentionTone } from "../../viewmodel/stateDisplay.ts";
+import type { LightSide, LightTone } from "../../viewmodel/stateDisplay.ts";
 import { sortCreaturesForBlockers } from "../../viewmodel/blockerSorting.ts";
 import { deriveActivationAffordances } from "../../viewmodel/cardActionChoice.ts";
 import {
@@ -23,6 +26,7 @@ import { BoardInteractionContext } from "./BoardInteractionContext.tsx";
 import { ArchenemyPanel } from "./ArchenemyPanel.tsx";
 import { CombatLine } from "./CombatLine.tsx";
 import { OpponentSeatPane } from "./OpponentSeatPane.tsx";
+import { StateLight } from "../state/StateLight.tsx";
 import { PlayerArea } from "./PlayerArea.tsx";
 import { PlanechasePanel } from "./PlanechasePanel.tsx";
 import { DraggableWidget } from "../flexlayout/DraggableWidget.tsx";
@@ -55,6 +59,7 @@ export const GameBoard = memo(function GameBoard({
   const localPlayerId = usePlayerId();
   const myId = usePerspectivePlayerId();
   const canActForWaitingState = useCanActForWaitingState();
+  const stateDisplay = useStateDisplay();
 
   // Track which opponent is focused (expanded) in multiplayer
   const focusedOpponent = useUiStore((s) => s.focusedOpponent) as PlayerId | null;
@@ -235,10 +240,44 @@ export const GameBoard = memo(function GameBoard({
   // 3+ player game into the 1v1 inline-pill layout and cram the multi-tab
   // OpponentHud rail into PlayerArea's small `hud` slot.
   const is1v1 = isOneOnOne(gameState);
+  // The table wash comes straight from the model, resolved per rendered area.
+  // The bottom seat is the perspective; the top seat is whichever opponent the
+  // board is actually showing (the focused tab, or the sole rival in 1v1).
+  // Split panes draw their own light in OpponentSeatPane, so only the bottom
+  // area is drawn here. A Physical Contest has no submitting seat, so `actors`
+  // is empty; its shared amber light still comes from `act`.
+  const bottomLightTone = seatAttentionTone(stateDisplay, myId);
+  const shownOpponentId = splitBoardActive
+    ? null
+    : is1v1
+      ? opponents[0] ?? null
+      : focusedId;
+  const opponentLightTone = shownOpponentId == null
+    ? null
+    : seatAttentionTone(stateDisplay, shownOpponentId);
+  const tableLight: { side: LightSide; tone: LightTone } | null =
+    opponentLightTone != null && bottomLightTone != null
+      ? {
+          side: "both",
+          tone: bottomLightTone === opponentLightTone ? bottomLightTone : "amber",
+        }
+      : bottomLightTone != null
+        ? { side: "bottom", tone: bottomLightTone }
+        : opponentLightTone != null
+          ? { side: "top", tone: opponentLightTone }
+          : null;
 
   return (
     <BoardInteractionContext.Provider value={boardInteractionState}>
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        {tableLight && (
+          <StateLight
+            act={tableLight.side === "both" ? "both" : tableLight.side === "top" ? "them" : "me"}
+            side={tableLight.side}
+            tone={tableLight.tone}
+            className="z-0"
+          />
+        )}
         <PlanechasePanel />
         <ArchenemyPanel />
         {/* Opponent area */}

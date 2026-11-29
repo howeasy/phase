@@ -1128,6 +1128,84 @@ select.select-dark option {
   }
 }
 
+/* State display: one table wash from the mock-up's `.light`, a gentle plate
+   pulse for the seat that must act, and the amber tick that glides between the
+   three phase groups. Display-only; reduced motion removes every animation and
+   transition. */
+.state-light {
+  position: absolute;
+  left: -10%;
+  right: -10%;
+  bottom: -8%;
+  height: 58%;
+  background: radial-gradient(
+    55% 100% at 50% 100%,
+    color-mix(in srgb, var(--state-who) 30%, transparent),
+    transparent 72%
+  );
+  transition: transform 0.55s cubic-bezier(0.3, 0.8, 0.3, 1), background 0.4s;
+}
+
+.state-light[data-state-side="top"] {
+  transform: translateY(-110%) scaleY(-1);
+}
+
+.state-light[data-state-side="both"] {
+  transform: translateY(-55%) scaleY(1.7);
+}
+
+.state-plate-pulse {
+  animation: state-plate-pulse 1.6s ease-in-out infinite;
+}
+
+.state-plate-pulse-emerald {
+  --state-plate-color: #34d399;
+}
+
+.state-plate-pulse-rose {
+  --state-plate-color: #fb7185;
+}
+
+.state-plate-pulse-amber {
+  --state-plate-color: #fbbf24;
+}
+
+@keyframes state-plate-pulse {
+  50% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--state-plate-color) 85%, transparent),
+      0 0 20px color-mix(in srgb, var(--state-plate-color) 40%, transparent);
+  }
+}
+
+.phase-tick {
+  position: fixed;
+  z-index: 40;
+  width: 12px;
+  height: 4px;
+  margin-left: -6px;
+  border-radius: 2px;
+  background: #fcd34d;
+  pointer-events: none;
+  transition: left 0.5s cubic-bezier(0.3, 0.8, 0.3, 1),
+    top 0.5s cubic-bezier(0.3, 0.8, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .state-light {
+    transition: none;
+  }
+
+  .state-plate-pulse {
+    animation: none;
+    outline: 1px solid var(--state-plate-color);
+    outline-offset: 1px;
+  }
+
+  .phase-tick {
+    transition: none;
+  }
+}
+
 /* Debug layout bounds — toggled via Ctrl+Shift+D */
 .debug-bounds [data-debug-label] {
   outline: 2px solid color-mix(in srgb, currentColor 60%, transparent);
@@ -1577,5 +1655,49 @@ select.select-dark option {
     animation: none;
     opacity: 0.85;
     transform: none;
+  }
+}
+
+/* Life bar (the owner's chosen plate design). A 5px bar under the name: the
+   current fill, a pale slice of what was just lost that drains after a delay,
+   and one colour layer per further multiple of the starting total. Display
+   only; reduced motion removes every transition. */
+.life-bar {
+  position: relative;
+  align-self: stretch;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.life-bar > i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 3px;
+}
+
+.life-bar-ghost {
+  background: rgba(255, 255, 255, 0.55);
+  transition: width 0.6s 0.35s ease;
+}
+
+.life-bar-now {
+  transition: width 0.25s ease, background-color 0.3s;
+}
+
+/* The completed layer below is placed, never animated: a new layer must appear
+   over an already-full one, not grow in beside it. */
+.life-bar-under {
+  transition: none;
+}
+
+.life-bar-over {
+  transition: width 0.35s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .life-bar > i {
+    transition: none;
   }
 }

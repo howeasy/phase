@@ -4796,6 +4796,16 @@ export interface DerivedViews {
    */
   poison_loss?: Record<string, PoisonLossView>;
   /**
+   * The life each seat was seeded with at game construction, keyed by
+   * PlayerId-as-string. Published by the engine from the same rule that seeds
+   * `Player.life` (`FormatConfig::starting_life_seeds`), so a life bar is drawn
+   * against the number the engine actually dealt the seat. A seat with no life
+   * total (classic Horde) is absent: draw no bar rather than infer one. Absent
+   * on wire paths without derived views. Mirrors
+   * `engine::game::derived_views::DerivedViews::starting_life`.
+   */
+  starting_life?: Record<string, number>;
+  /**
    * Engine-authored coalesced view of the stack. Empty (and omitted from
    * the wire payload) when the stack is empty. StackDisplay consumes this
    * directly — never re-compute the grouping client-side. Mirrors

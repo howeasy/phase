@@ -1591,6 +1591,19 @@ impl DeckSizeOrigin {
     }
 }
 
+/// The life one seat was seeded with at game construction, from
+/// [`FormatConfig::starting_life_seeds`].
+///
+/// `NoLifeTotal` is the classic Horde seat: its library is its clock, its life
+/// is never consulted, and a display must draw no life bar for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeatStartingLife {
+    /// The seat has a life total and starts the game at this value.
+    Life(i32),
+    /// The seat has no life total (classic Horde).
+    NoLifeTotal,
+}
+
 /// Configuration for a game format, describing player counts, starting life, deck rules, etc.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(remote = "Self")]
@@ -4164,8 +4177,9 @@ impl FormatConfig {
 
     /// Per-seat starting life for a session being built with `player_count`
     /// seats. The count only matters for Archenemy Commander heroes (see
-    /// below); every other format ignores it, and `GameState::new` — the
-    /// sole production caller — always passes the session's seat count.
+    /// below); every other format ignores it, and [`Self::starting_life_seeds`]
+    /// — the sole production caller, through `GameState::new` — always passes
+    /// the session's seat count.
     pub fn starting_life_for_player(&self, player: PlayerId, player_count: usize) -> i32 {
         match self.topology() {
             FormatTopology::IndividualSeats => self.starting_life,
@@ -4210,6 +4224,99 @@ impl FormatConfig {
                 }
             }
         }
+    }
+
+    /// The starting life each seat is seeded with when a session of
+    /// `player_count` seats is created, in seat order.
+    ///
+    /// SINGLE AUTHORITY: `GameState::new` seeds every `Player::life` from this,
+    /// and `DerivedViews::starting_life` publishes it to clients, so the number
+    /// a display draws a life bar against is the same number the engine dealt
+    /// the seat — never a second copy of the seeding rules.
+    ///
+    /// [`Self::starting_life_for_player`] supplies the per-format totals (its
+    /// own doc carries the rule citations). This function adds only what cannot
+    /// be decided per seat there, because it needs the whole roster: the Horde
+    /// survivors' split of their combined team total (the remainder lands on
+    /// the first survivor), a Boss Horde seat's per-stage life, and the classic
+    /// Horde seat's lack of a life total.
+    ///
+    /// Setup-time variations that change a starting total belong HERE, as an
+    /// input to the seed, so the seeded `Player::life` and the published value
+    /// change together. The engine currently runs none: the whole Vanguard
+    /// variant (CR 902) is unimplemented, not merely its ±5 life adjustment
+    /// (`coverage::VANGUARD_RUNTIME_GAP`), and no card or format hook edits a
+    /// starting total during setup. Publication is recomputed from this
+    /// function, never from `Player::life`, so a future rule that bypassed it
+    /// would leave a display drawing the stale bar.
+    pub fn starting_life_seeds(&self, player_count: usize) -> Vec<SeatStartingLife> {
+        // `GameState::new` takes the seat count as `u8`, so this is the whole
+        // representable range; a longer roster cannot be addressed by `PlayerId`.
+        debug_assert!(player_count <= usize::from(u8::MAX));
+        let mut seeds: Vec<SeatStartingLife> = (0..player_count)
+            .map(|seat| {
+                SeatStartingLife::Life(
+                    self.starting_life_for_player(PlayerId(seat as u8), player_count),
+                )
+            })
+            .collect();
+        if self.format != GameFormat::Horde {
+            return seeds;
+        }
+
+        // The Horde designates the primary archenemy seat plus one seat per
+        // co-Horde deck. Filter to seats that exist in this roster, exactly as
+        // `GameState::new` does for the published `horde_seats`.
+        let horde_seats: Vec<usize> = self
+            .horde_designated_seats()
+            .into_iter()
+            .map(|id| usize::from(id.0))
+            .filter(|seat| *seat < player_count)
+            .collect();
+        let survivors: Vec<usize> = (0..player_count)
+            .filter(|seat| !horde_seats.contains(seat))
+            .collect();
+
+        if !survivors.is_empty() {
+            // The survivors share ONE combined total (CR 810.8/810.9a, pooled
+            // via `topology::has_shared_life`): base plus a delta per survivor
+            // beyond the first. The ruleset owns both halves (community 100,
+            // −15; Theros 20, 0); the format-wide `starting_life` is the
+            // fallback for a config built without a ruleset.
+            let (base_life, delta) =
+                self.horde_ruleset
+                    .as_ref()
+                    .map_or((self.starting_life, 0), |ruleset| {
+                        (
+                            ruleset.combined_base_life,
+                            ruleset.per_extra_survivor_life_delta,
+                        )
+                    });
+            let survivor_count = survivors.len() as i32;
+            let combined_total = base_life + delta * (survivor_count - 1);
+            let base = combined_total / survivor_count;
+            let remainder = combined_total - base * survivor_count;
+            for (idx, &seat) in survivors.iter().enumerate() {
+                // Any remainder from an uneven split lands on the first survivor.
+                let extra = if idx == 0 { remainder } else { 0 };
+                seeds[seat] = SeatStartingLife::Life(base + extra);
+            }
+        }
+
+        // Boss-deck games (Turtle Team-Up) are the exception to the Horde's
+        // no-life-total rule: the Boss seat keeps a real per-stage life total.
+        let boss_life = self
+            .horde_ruleset
+            .as_ref()
+            .and_then(|ruleset| ruleset.boss_stages.as_ref())
+            .map(|stages| stages.life_for_survivor_count(survivors.len()));
+        for seat in horde_seats {
+            seeds[seat] = match boss_life {
+                Some(life) => SeatStartingLife::Life(life),
+                None => SeatStartingLife::NoLifeTotal,
+            };
+        }
+        seeds
     }
 
     /// CR 103.4 + CR 810.4 + CR 904.5 + CR 904.13b: Starting-life quantities

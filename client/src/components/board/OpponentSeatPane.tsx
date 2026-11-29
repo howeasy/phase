@@ -3,7 +3,10 @@ import { useTranslation } from "react-i18next";
 
 import type { PlayerId } from "../../adapter/types.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
+import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { useTurnStatus } from "../../hooks/useTurnStatus.ts";
+import { seatAttentionTone } from "../../viewmodel/stateDisplay.ts";
+import { StateLight } from "../state/StateLight.tsx";
 import type { PlayerBattlefieldView } from "../../viewmodel/gameStateView.ts";
 import { OpponentHand } from "../hand/OpponentHand.tsx";
 import { ExilePile } from "../zone/ExilePile.tsx";
@@ -40,6 +43,8 @@ export function OpponentSeatPane({
 }: OpponentSeatPaneProps) {
   const { t } = useTranslation("game");
   const seatColor = useSeatColor(playerId);
+  const stateDisplay = useStateDisplay();
+  const lightTone = seatAttentionTone(stateDisplay, playerId);
   const { activePlayerId, waitingSeatId, reason } = useTurnStatus();
   const isActiveTurn = activePlayerId === playerId;
   const isWaitingOnThisPlayer = waitingSeatId === playerId;
@@ -75,6 +80,7 @@ export function OpponentSeatPane({
         className="pointer-events-none absolute inset-0 opacity-65 transition-opacity duration-200 group-hover/opponent-seat:opacity-100 group-focus-within/opponent-seat:opacity-100"
         style={laneTintStyle}
       />
+      {lightTone ? <StateLight tone={lightTone} side="bottom" className="!bottom-0 !left-0 !right-0 !top-auto !h-1/2" /> : null}
       <div
         aria-hidden
         className="pointer-events-none absolute inset-x-0 top-0 h-0.5 opacity-80 transition-opacity duration-200 group-hover/opponent-seat:opacity-100 group-focus-within/opponent-seat:opacity-100"

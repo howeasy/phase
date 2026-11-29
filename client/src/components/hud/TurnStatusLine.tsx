@@ -4,7 +4,9 @@ import { Trans, useTranslation } from "react-i18next";
 import type { WaitingReasonId } from "../../game/waitingForRegistry.ts";
 import { usePriorityAttentionClass } from "../../hooks/usePriorityAttention.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
+import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { useTurnStatus } from "../../hooks/useTurnStatus.ts";
+import type { DecisionId } from "../../viewmodel/stateDisplay.ts";
 import { getOpponentDisplayName } from "../../stores/multiplayerStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { GameplayTooltip } from "../ui/GameplayTooltip.tsx";
@@ -24,17 +26,26 @@ import { GameplayTooltip } from "../ui/GameplayTooltip.tsx";
  */
 export function TurnStatusLine({ compact = false }: { compact?: boolean } = {}) {
   const { t } = useTranslation("game");
-  const { waitingSeatId, canIActNow, reason } = useTurnStatus();
+  const { canIActNow, reason } = useTurnStatus();
+  const display = useStateDisplay();
+  const waitingSeatId = display.actors[0] ?? null;
   // Hook must run unconditionally (before the early return). Resolves NEUTRAL
   // for a null seat, which is never rendered thanks to the guard below.
   const waitingSeatColor = useSeatColor(waitingSeatId);
   const attentionClass = usePriorityAttentionClass(canIActNow);
   const pulseBorder = usePreferencesStore((s) => s.priorityAlertVisual);
+  const mine = display.mine;
 
   // Nothing pending to narrate (between turns, mid-animation, game over).
-  if (waitingSeatId == null) return null;
+  // A Physical Contest has no submitting seat but does have a status; every
+  // other status needs an actor to name.
+  if (display.status.kind === "none") return null;
+  if (display.status.kind !== "contest" && waitingSeatId == null) return null;
 
   const reasonText = reason ? t(`status.reason.${reason.id}`, reason.params) : "";
+  const decisionText = (decision: DecisionId, form: "you" | "seat") =>
+    t(`stateDisplay.decision.${decision}.${form}`);
+  const playerName = waitingSeatId == null ? "" : getOpponentDisplayName(waitingSeatId);
 
   // Your decision reads as a positive prompt and carries a border for the whole
   // time the decision is yours, independent of the timed attention cue; the
@@ -44,10 +55,10 @@ export function TurnStatusLine({ compact = false }: { compact?: boolean } = {}) 
   // ring/glow, stronger after escalation, when visual alerts are enabled.
   // Reduced motion keeps the ring static. Other seats retain their identity
   // color in the name, inside <Trans> so localization can reorder the sentence.
-  const tone = canIActNow
+  const tone = mine
     ? "border-emerald-400/40 bg-emerald-950/70 text-emerald-50"
     : "border-white/12 bg-slate-950/75 text-slate-200";
-  const turnBorderClass = canIActNow
+  const turnBorderClass = mine
     ? `priority-turn-border${pulseBorder ? " priority-turn-border-pulse" : ""}`
     : "";
 
@@ -61,20 +72,81 @@ export function TurnStatusLine({ compact = false }: { compact?: boolean } = {}) 
   // required for GameplayTooltip's CSS `group-hover` + the badge's absolute anchor,
   // so the pill can no longer be `pointer-events-none` — fine, it lives in the
   // interactive action rail, not over the board.
-  const badgeTone = canIActNow
+  const badgeTone = mine
     ? "border-emerald-300/50 bg-emerald-400 text-emerald-950"
     : "border-white/20 bg-slate-900/95";
 
-  const statusSentence = canIActNow ? (
-    t("status.yourPriority")
-  ) : (
-    <Trans
-      t={t}
-      i18nKey="status.waitingFor"
-      values={{ player: getOpponentDisplayName(waitingSeatId) }}
-      components={{ player: <span style={{ color: waitingSeatColor }} /> }}
-    />
-  );
+  const status = display.status;
+  let statusSentence: ReactNode = null;
+  if (status.kind === "priority") {
+    statusSentence = mine ? t("status.yourPriority") : (
+      <Trans
+        t={t}
+        i18nKey="stateDisplay.status.playerPriority"
+        values={{ player: playerName }}
+        components={{ player: <span style={{ color: waitingSeatColor }} /> }}
+      />
+    );
+  } else if (status.kind === "decision") {
+    statusSentence = mine ? decisionText(status.decision, "you") : (
+      <Trans
+        t={t}
+        i18nKey="stateDisplay.status.playerDecision"
+        values={{ player: playerName, decision: decisionText(status.decision, "seat") }}
+        components={{ player: <span style={{ color: waitingSeatColor }} /> }}
+      />
+    );
+  } else if (status.kind === "mulligan") {
+    statusSentence = mine ? t("stateDisplay.status.openingHands") : (
+      <Trans
+        t={t}
+        i18nKey="stateDisplay.status.playerDecision"
+        values={{ player: playerName, decision: decisionText("mulligan", "seat") }}
+        components={{ player: <span style={{ color: waitingSeatColor }} /> }}
+      />
+    );
+  } else if (status.kind === "bottomCards") {
+    statusSentence = mine
+      ? t("stateDisplay.status.bottomCards", { count: status.count })
+      : (
+        <Trans
+          t={t}
+          i18nKey="stateDisplay.status.playerDecision"
+          values={{ player: playerName, decision: decisionText("bottomCards", "seat") }}
+          components={{ player: <span style={{ color: waitingSeatColor }} /> }}
+        />
+      );
+  } else if (status.kind === "autoPass") {
+    const autoKey = status.autoPass === "myNextTurn"
+      ? "passingUntilYourNextTurn"
+      : status.autoPass === "stackResolving"
+        ? "passingWhileStackResolves"
+        : "passingUntilNextTurn";
+    statusSentence = t(`stateDisplay.status.${autoKey}`);
+  } else if (status.kind === "matchSetup") {
+    statusSentence = t(`stateDisplay.status.${status.setup}`);
+  } else if (status.kind === "contest") {
+    statusSentence = t("stateDisplay.status.contest");
+  } else if (status.kind === "resolveAllConsent") {
+    statusSentence = t("stateDisplay.status.resolveAllQuestion");
+  }
+
+  const decisionTooltip = status.kind === "priority"
+    ? reasonText && (mine
+      ? t("status.yourPriorityReason", { reason: reasonText })
+      : t("stateDisplay.status.playerPriorityReason", { player: playerName, reason: reasonText }))
+    : status.kind === "decision" && reasonText
+      ? mine
+        ? t("stateDisplay.status.yourDecisionReason", {
+            decision: decisionText(status.decision, "you"),
+            reason: reasonText,
+          })
+        : t("stateDisplay.status.playerDecisionReason", {
+            player: playerName,
+            decision: decisionText(status.decision, "seat"),
+            reason: reasonText,
+          })
+      : null;
 
   return (
     <div
@@ -89,11 +161,13 @@ export function TurnStatusLine({ compact = false }: { compact?: boolean } = {}) 
         <>
           <span
             aria-hidden
-            className={`h-1.5 w-1.5 shrink-0 rounded-full ${canIActNow ? "bg-emerald-400" : ""}`}
-            style={canIActNow ? undefined : { backgroundColor: waitingSeatColor }}
+            className={`h-1.5 w-1.5 shrink-0 rounded-full ${mine ? "bg-emerald-400" : ""}`}
+            style={mine ? undefined : { backgroundColor: waitingSeatColor }}
           />
           <span aria-hidden className="truncate">
-            {canIActNow ? t("player.you") : getOpponentDisplayName(waitingSeatId)}
+            {status.kind === "contest"
+              ? t("stateDisplay.status.contest")
+              : mine ? t("player.you") : playerName}
           </span>
           <span className="sr-only">{statusSentence}</span>
         </>
@@ -102,25 +176,16 @@ export function TurnStatusLine({ compact = false }: { compact?: boolean } = {}) 
           <span
             aria-hidden
             className={`pointer-events-none absolute -left-1 -top-1 z-10 flex h-4 w-4 items-center justify-center rounded-[5px] border shadow-[0_2px_6px_rgba(0,0,0,0.45)] ${badgeTone}`}
-            style={canIActNow ? undefined : { color: waitingSeatColor, borderColor: `${waitingSeatColor}99` }}
+            style={mine ? undefined : { color: waitingSeatColor, borderColor: `${waitingSeatColor}99` }}
           >
             <ReasonIcon reasonId={reason?.id} />
           </span>
           <span className="truncate">{statusSentence}</span>
         </>
       )}
-      {reasonText && (
+      {decisionTooltip && (
         <GameplayTooltip className="w-56" touch="toggle">
-          {canIActNow ? (
-            t("status.yourPriorityReason", { reason: reasonText })
-          ) : (
-            <Trans
-              t={t}
-              i18nKey="status.waitingForReason"
-              values={{ player: getOpponentDisplayName(waitingSeatId), reason: reasonText }}
-              components={{ player: <span style={{ color: waitingSeatColor }} /> }}
-            />
-          )}
+          {decisionTooltip}
         </GameplayTooltip>
       )}
     </div>

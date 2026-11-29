@@ -75,16 +75,16 @@ describe("TurnStatusLine", () => {
     expect(region).toHaveAttribute("aria-live", "polite");
   });
 
-  it("names the opponent we are waiting on, with the stack reason", () => {
+  it("names the opponent's priority without calling it the viewer's", () => {
     setup({
       seat: 0,
       waitingFor: { type: "Priority", data: { player: 1 } },
       state: { active_player: 0, stack: ONE_STACK_ENTRY },
     });
     render(<TurnStatusLine />);
-    expect(screen.getByRole("status")).toHaveTextContent("Waiting for Sorin");
+    expect(screen.getByRole("status")).toHaveTextContent("Sorin's priority");
     expect(screen.getByRole("tooltip", { hidden: true })).toHaveTextContent(
-      "Waiting for Sorin — responding to the stack",
+      "Sorin's priority — responding to the stack",
     );
   });
 
@@ -95,7 +95,7 @@ describe("TurnStatusLine", () => {
     // assistive tech so the live region does not read the name twice. (The
     // reason tooltip portals to document.body, outside the region.)
     const region = screen.getByRole("status");
-    expect(region).toHaveTextContent("Waiting for Sorin");
+    expect(region).toHaveTextContent("Sorin's priority");
     expect(within(region).getByText("Sorin", { ignore: ".sr-only *" })).toHaveAttribute(
       "aria-hidden",
       "true",
@@ -115,13 +115,25 @@ describe("TurnStatusLine", () => {
     render(<TurnStatusLine />);
     const region = screen.getByRole("status");
     expect(region).not.toHaveTextContent("Your priority");
-    expect(region).toHaveTextContent(/Waiting for/);
+    expect(region).toHaveTextContent(/priority/);
   });
 
   it("renders nothing when no decision is pending", () => {
     setup({ seat: 0, waitingFor: { type: "GameOver", data: { winner: 0 } } });
     render(<TurnStatusLine />);
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("narrates a Physical Contest, which has no submitting seat", () => {
+    setup({
+      seat: 0,
+      waitingFor: {
+        type: "PhysicalContest",
+        data: { contest: {}, source_id: 1 },
+      } as unknown as WaitingFor,
+    });
+    render(<TurnStatusLine />);
+    expect(screen.getByRole("status")).toHaveTextContent("Contest");
   });
 
   it("tracks pending attention, escalation, dismissal, and the visual preference", () => {
@@ -170,11 +182,12 @@ describe("TurnStatusLine", () => {
     );
   });
 
-  it("outlines a non-priority decision of the local player too", () => {
+  it("names a non-priority decision instead of calling it priority", () => {
     setup({ seat: 0, waitingFor: targetSelectionWaitingForFactory.forPlayer(0).build() });
     render(<TurnStatusLine />);
     const region = screen.getByRole("status");
-    expect(region).toHaveTextContent("Your priority");
+    expect(region).toHaveTextContent("Choose targets");
+    expect(region).not.toHaveTextContent("Your priority");
     expect(region).toHaveClass("priority-turn-border");
   });
 
@@ -186,7 +199,7 @@ describe("TurnStatusLine", () => {
     usePriorityAttentionStore.getState().publish({ cue: "reminded", chimeCount: 1 });
     render(<TurnStatusLine />);
     const region = screen.getByRole("status");
-    expect(region).toHaveTextContent(/Waiting for/);
+    expect(region).not.toHaveTextContent("Your priority");
     expect(region).not.toHaveClass("priority-attention-glow");
     expect(region).not.toHaveClass("priority-attention-glow-escalated");
     expect(region).not.toHaveClass("priority-turn-border");

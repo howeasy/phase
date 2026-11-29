@@ -4,6 +4,8 @@ import { useTranslation } from "react-i18next";
 
 import type { PlayerId } from "../../adapter/types.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
+import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
+import { seatAttentionTone } from "../../viewmodel/stateDisplay.ts";
 import { usePlayerAvatarImage } from "../../hooks/usePlayerAvatarImage.ts";
 import { usePlayerDesignations } from "../../hooks/usePlayerDesignations.ts";
 import { getSeatColor } from "../../hooks/useSeatColor.ts";
@@ -11,6 +13,7 @@ import { useHordeDeckMeta } from "../../hooks/useHordeDeckMeta.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { getOpponentDisplayName, useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { getWaitingForPlayerChoiceIds } from "../../viewmodel/gameStateView.ts";
+import { LifeBar } from "../controls/LifeBar.tsx";
 import { LifeTotal } from "../controls/LifeTotal.tsx";
 import {
   CityBlessingBadge,
@@ -57,6 +60,8 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
   const activeAvatarSrc = avatar.src;
 
   const canActForWaitingState = useCanActForWaitingState();
+  const stateDisplay = useStateDisplay();
+  const pulseTone = seatAttentionTone(stateDisplay, playerId);
   // Same authority + actor gate as PlayerHud / OpponentHud — this header is the
   // split-board seat surface, so it must offer exactly the same seats.
   const isValidPlayerTarget =
@@ -94,7 +99,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
 
   return (
     <div
-      className={`relative z-10 flex min-w-0 items-center justify-end rounded-sm border border-white/8 bg-slate-950/64 shadow-[0_8px_18px_rgba(0,0,0,0.24)] backdrop-blur-md transition-[background-color,border-color,box-shadow] duration-150 ${rootChrome} ${activeTurnChrome} ${rootTargetChrome} ${
+      className={`relative z-10 flex min-w-0 items-center justify-end rounded-sm border border-white/8 bg-slate-950/64 shadow-[0_8px_18px_rgba(0,0,0,0.24)] backdrop-blur-md transition-[background-color,border-color,box-shadow] duration-150 ${rootChrome} ${activeTurnChrome} ${rootTargetChrome} ${pulseTone ? `state-plate-pulse state-plate-pulse-${pulseTone}` : ""} ${
         isValidPlayerTarget ? "ring-1 ring-cyan-300/55" : ""
       }`}
       data-testid={`opponent-seat-header-${playerId}`}
@@ -154,19 +159,24 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
         )}
 
         <div className={`flex min-w-0 shrink items-center justify-center ${compact ? "gap-1" : "gap-1.5"}`}>
-          <span
-            className={`min-w-0 truncate text-center text-[10px] font-bold uppercase tracking-[0.16em] ${labelWidth}`}
-            style={{ color: seatColor }}
-          >
-            {label}
-          </span>
-          {isOnline && (
-            <span
-              className={`h-1.5 w-1.5 shrink-0 rounded-full ${disconnected ? "bg-red-500" : "bg-emerald-400"}`}
-              title={disconnected ? t("opponentHud.disconnected") : t("opponentHud.connected")}
-            />
-          )}
-          <LifeTotal playerId={playerId} size="sm" hideLabel />
+          <div className="flex min-w-0 flex-col items-center">
+            <div className={`flex min-w-0 items-center justify-center ${compact ? "gap-1" : "gap-1.5"}`}>
+              <span
+                className={`min-w-0 truncate text-center text-[10px] font-bold uppercase tracking-[0.16em] ${labelWidth}`}
+                style={{ color: seatColor }}
+              >
+                {label}
+              </span>
+              {isOnline && (
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${disconnected ? "bg-red-500" : "bg-emerald-400"}`}
+                  title={disconnected ? t("opponentHud.disconnected") : t("opponentHud.connected")}
+                />
+              )}
+              <LifeTotal playerId={playerId} size="sm" hideLabel />
+            </div>
+            <LifeBar playerId={playerId} className="w-full" />
+          </div>
           <PlayerLatency playerId={playerId} />
           {/* The enclosing identity block is pointer-events-none (so the
               header's full-area target button owns clicks while this seat is a

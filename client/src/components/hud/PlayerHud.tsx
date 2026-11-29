@@ -2,6 +2,8 @@ import { useCallback, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
+import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
+import { seatAttentionTone } from "../../viewmodel/stateDisplay.ts";
 import { usePlayerDesignations } from "../../hooks/usePlayerDesignations.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
@@ -13,6 +15,7 @@ import { ScoreBadge } from "../draft/ScoreBadge.tsx";
 import { ManualManaToggle } from "../board/ManualManaToggle.tsx";
 import { SandboxLifeCorrection } from "../board/SandboxLifeCorrection.tsx";
 import { UndoButton } from "../board/UndoButton.tsx";
+import { LifeBar } from "../controls/LifeBar.tsx";
 import { LifeTotal } from "../controls/LifeTotal.tsx";
 import { ManaPoolSummary } from "./ManaPoolSummary.tsx";
 import { PhaseIndicatorLeft, PhaseIndicatorRight } from "../controls/PhaseStopBar.tsx";
@@ -22,6 +25,7 @@ import { HudPlate } from "./HudPlate.tsx";
 import { NextUpBadge } from "./NextUpBadge.tsx";
 import { StormCounter } from "./StormCounter.tsx";
 import { PlayerLatency } from "./PlayerLatency.tsx";
+import { TurnStepLabel } from "./TurnStepLabel.tsx";
 
 interface PlayerHudProps {
   /** The HUD's root node. The action rail measures it, together with the
@@ -80,6 +84,8 @@ export function PlayerHud({ ref }: PlayerHudProps) {
   const badgeTouch = isValidTarget ? "ignore" : "toggle";
   const seatColor = useSeatColor(playerId);
   const avatarIdentity = useMultiplayerStore((s) => s.playerAvatars.get(playerId) ?? null);
+  const stateDisplay = useStateDisplay();
+  const attentionTone = seatAttentionTone(stateDisplay, playerId);
 
   return (
     <div
@@ -90,11 +96,13 @@ export function PlayerHud({ ref }: PlayerHudProps) {
         isPhasedOut ? "opacity-40 grayscale" : ""
       }`}
     >
+      <TurnStepLabel />
       <PhaseIndicatorLeft />
       <HudPlate
         label={getPlayerDisplayName(playerId, playerId)}
         tone={hudTone}
         active={isMyTurn}
+        attentionTone={attentionTone ?? undefined}
         seatColor={seatColor}
         underAttack={isUnderAttack}
         avatarIdentity={avatarIdentity}
@@ -102,6 +110,8 @@ export function PlayerHud({ ref }: PlayerHudProps) {
         density={compact ? "compact" : "default"}
         onClick={isValidTarget ? handleTargetClick : undefined}
         cornerBadge={<NextUpBadge playerId={playerId} compact={compact} />}
+        life={<LifeTotal playerId={playerId} size={compact ? "sm" : "lg"} hideLabel />}
+        lifeBar={isCompactHeight ? undefined : <LifeBar playerId={playerId} />}
         trailing={
           <>
             <EnchantmentsBadge playerId={playerId} />
@@ -156,7 +166,6 @@ export function PlayerHud({ ref }: PlayerHudProps) {
         }
       >
         <div className={`flex min-w-0 items-center ${compact ? "gap-1" : "gap-2"}`}>
-          <LifeTotal playerId={playerId} size={compact ? "sm" : "lg"} hideLabel />
           <PlayerLatency playerId={playerId} />
           <ManaPoolSummary playerId={playerId} size={compact ? "sm" : "default"} />
         </div>

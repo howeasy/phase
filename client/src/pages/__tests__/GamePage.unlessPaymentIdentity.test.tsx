@@ -205,7 +205,9 @@ describe("GamePage unless-payment card identity", () => {
     expect(await screen.findByText("Revealed Beta")).toBeInTheDocument();
     expect(screen.queryByText("Revealed Alpha")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /^Pay/ }));
+    // The dock also shows a disabled "Pay a cost" decision label while the
+    // panel owns submission; target the panel's own cost button by full name.
+    fireEvent.click(screen.getByRole("button", { name: /^Pay 3 life$/ }));
     expect(dispatchMock).toHaveBeenCalledWith({
       type: "PayUnlessCost",
       data: { pay: true },

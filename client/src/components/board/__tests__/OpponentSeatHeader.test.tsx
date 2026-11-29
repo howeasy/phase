@@ -38,6 +38,7 @@ function createGameState(waitingFor: WaitingFor) {
     waiting_for: waitingFor,
     seat_order: [0, 1, 2, 3],
     eliminated_players: [],
+    derived: { starting_life: { "0": 20, "1": 20, "2": 20, "3": 20 } },
   });
 }
 
@@ -99,6 +100,22 @@ describe("OpponentSeatHeader", () => {
       type: "ChooseTarget",
       data: { target: { Player: 1 } },
     });
+  });
+
+  it("shows the life bar and states the surplus above the starting total", () => {
+    const waitingFor = targetSelectionWaitingFor([1]);
+    useGameStore.setState({
+      gameState: createGameState(waitingFor),
+      waitingFor,
+    });
+
+    const { container } = render(<OpponentSeatHeader playerId={1} />);
+
+    expect(container.querySelector("[data-life-bar]")).not.toBeNull();
+    expect(screen.getByText("40")).toHaveAttribute(
+      "aria-label",
+      "40 life, 20 above the starting total",
+    );
   });
 
   it("does not target when the opponent player is not legal", () => {

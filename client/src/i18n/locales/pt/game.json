@@ -233,8 +233,12 @@
     "resolveAllTooltip": "Continue passando a prioridade enquanto a pilha resolve. Uma escolha obrigatória ou parada pode interrompê-la.",
     "priorityTooltip": "Passe a prioridade. Se a pilha estiver vazia, isso avança pela janela de prioridade atual. Atalho: Espaço.",
     "pass": "Passar",
-    "passToEndTooltip": "Passe automaticamente até a etapa final, a menos que uma escolha, parada ou o Controle Total interrompa. Atalho: Enter.",
-    "autoPassing": "Passando Automaticamente até a Etapa Final...",
+    "passToEndTooltip": "Continue passando a prioridade até seu próximo turno, a menos que uma escolha, parada ou o Controle Total interrompa. Atalho: Enter.",
+    "passPriority": "Passar prioridade",
+    "passTurn": "Passar turno",
+    "stopPassing": "Parar de passar",
+    "waiting": "Aguardando",
+    "shortcutSpace": "Espaço",
     "resolvingStack": "Resolvendo a Pilha..."
   },
   "cardReport": {
@@ -463,7 +467,8 @@
   "lifeTotal": {
     "playerLabel": "J{{seat}}",
     "libraryLabel": "CARTAS",
-    "libraryTooltip": "A Horda não tem total de vidas. Dano e perda de vida fazem com que ela moa o próprio grimório — ela é derrotada quando seu grimório acaba, então este número é seu verdadeiro relógio."
+    "libraryTooltip": "A Horda não tem total de vidas. Dano e perda de vida fazem com que ela moa o próprio grimório — ela é derrotada quando seu grimório acaba, então este número é seu verdadeiro relógio.",
+    "surplus": "{{life}} de vida, {{surplus}} acima do total inicial"
   },
   "phaseStop": {
     "untapLabel": "Etapa de desvirar",
@@ -2711,10 +2716,53 @@
     "subtitleVoteRemaining": "Dê um voto ({{count}} restantes)",
     "subtitleVote": "Dê seu voto"
   },
-  "advance": {
-    "resolve": "Resolver",
-    "passPriority": "Passar prioridade",
-    "toPhase": "Para {{phase}}"
+  "stateDisplay": {
+    "stepAndTurn": "{{step}} · {{turn}}",
+    "turn": {
+      "beforeGame": "Antes do turno 1",
+      "yours": "Seu turno",
+      "theirs": "Turno do oponente",
+      "named": "Turno de {{player}}"
+    },
+    "status": {
+      "playerPriority": "Prioridade de {{player}}",
+      "playerPriorityReason": "Prioridade de {{player}} — {{reason}}",
+      "openingHands": "Mãos iniciais",
+      "bottomCards": "Cartas para o fundo: {{count}}",
+      "passingUntilNextTurn": "Passando até o próximo turno",
+      "passingUntilYourNextTurn": "Passando até seu próximo turno",
+      "passingWhileStackResolves": "Passando enquanto a pilha resolve",
+      "resolveAllQuestion": "Resolver tudo?",
+      "sideboard": "Sideboard",
+      "choosePlayDraw": "Escolha jogar ou comprar",
+      "chooseStartingPlayer": "Escolha quem começa",
+      "contest": "Disputa",
+      "waiting": "Aguardando",
+      "inDialog": "na janela",
+      "playerDecision": "{{player}} — {{decision}}",
+      "yourDecisionReason": "{{decision}} — {{reason}}",
+      "playerDecisionReason": "{{player}} — {{decision}} — {{reason}}"
+    },
+    "decision": {
+      "priority": { "you": "Prioridade", "seat": "Prioridade" },
+      "attackers": { "you": "Escolha atacantes", "seat": "Escolhendo atacantes" },
+      "blockers": { "you": "Escolha bloqueadores", "seat": "Escolhendo bloqueadores" },
+      "assignDamage": { "you": "Atribuir dano", "seat": "Atribuindo dano" },
+      "targets": { "you": "Escolha alvos", "seat": "Escolhendo alvos" },
+      "payCost": { "you": "Pague um custo", "seat": "Pagando um custo" },
+      "mulligan": { "you": "Mãos iniciais", "seat": "Mulligan" },
+      "bottomCards": { "you": "Cartas para o fundo", "seat": "Colocando cartas no fundo" },
+      "discard": { "you": "Descarte uma carta", "seat": "Descartando" },
+      "chooseCards": { "you": "Escolha cartas", "seat": "Escolhendo cartas" },
+      "choosePermanents": { "you": "Escolha permanentes", "seat": "Escolhendo permanentes" },
+      "choosePlayers": { "you": "Escolha um jogador", "seat": "Escolhendo um jogador" },
+      "order": { "you": "Ordenar", "seat": "Ordenando" },
+      "castOrEnter": { "you": "Escolha a opção de conjuração", "seat": "Escolhendo a conjuração" },
+      "voteOrPiles": { "you": "Escolha voto ou pilha", "seat": "Escolhendo voto ou pilha" },
+      "matchSetup": { "you": "Preparar a partida", "seat": "Preparando a partida" },
+      "contest": { "you": "Disputa", "seat": "Disputando" },
+      "decide": { "you": "Faça uma escolha", "seat": "Escolhendo" }
+    }
   },
   "outsideGame": {
     "fromExile": "Do exílio",

@@ -44,7 +44,7 @@ use crate::types::card_type::CoreType;
 use crate::types::counter::{positive_counter_entries, CounterType};
 use crate::types::display_only::{CanonicalDigest, DisplayOnly};
 use crate::types::events::GameEvent;
-use crate::types::format::{GameFormat, TurnStructure};
+use crate::types::format::{GameFormat, SeatStartingLife, TurnStructure};
 use crate::types::game_state::{
     CastingVariant, CombatDamageSplit, CombatDamageSubStep, GameState, PendingManaAbility,
     StackEntry, StackEntryKind, StackPaidSnapshot, SyntheticTriggerProvenance, TriggerSourceRead,
@@ -1160,6 +1160,20 @@ pub struct DerivedViews {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub life_magnitude: BTreeMap<PlayerId, DisplayMagnitude>,
 
+    /// The life each seat was seeded with at game construction, from
+    /// `FormatConfig::starting_life_seeds` — the SAME authority `GameState::new`
+    /// seeds `Player::life` from, so a display can never draw a bar against a
+    /// number the engine did not use. A seat with no life total (classic Horde)
+    /// is absent: consumers draw no bar rather than infer one. Per-format rule
+    /// citations live on `FormatConfig::starting_life_for_player`; the Horde
+    /// split and Boss stage life are the seeding authority's own additions.
+    ///
+    /// Recomputed per snapshot from the persisted `format_config` and roster,
+    /// so a save written before this channel existed still publishes it and no
+    /// migration is needed. A mid-game life change never moves it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub starting_life: BTreeMap<PlayerId, i32>,
+
     /// CR 508.1a + CR 510.1a + CR 120.3a/b: per-candidate-attacker projection of unblocked
     /// damage, published only while the attack declaration prompt is open; keyed by attacker
     /// id. Display-only; before replacement and prevention effects (CR 614.1 / CR 615.1).
@@ -1585,6 +1599,22 @@ fn poison_loss(state: &GameState) -> BTreeMap<PlayerId, PoisonLossView> {
         .collect()
 }
 
+/// The starting life every seat was seeded with, projected from the single
+/// seeding authority (`FormatConfig::starting_life_seeds`) — the same call
+/// `GameState::new` seeds `Player::life` from. Classic-Horde seats have no life
+/// total and are omitted, which is the wire contract for "draw no bar".
+fn starting_life(state: &GameState) -> BTreeMap<PlayerId, i32> {
+    state
+        .players
+        .iter()
+        .zip(state.format_config.starting_life_seeds(state.players.len()))
+        .filter_map(|(player, seed)| match seed {
+            SeatStartingLife::Life(life) => Some((player.id, life)),
+            SeatStartingLife::NoLifeTotal => None,
+        })
+        .collect()
+}
+
 /// CR 115.1 + CR 601.2c: classify what the LIVE target announcement is offering
 /// the announcing player, so the client can name the choice instead of
 /// re-deriving it from raw object fields.
@@ -1850,6 +1880,7 @@ pub fn derive_views(state: &GameState, viewer: Option<PlayerId>) -> DerivedViews
         current_target_kind: current_target_kind(state),
         dungeon_rooms: dungeon_rooms(state),
         poison_loss: poison_loss(state),
+        starting_life: starting_life(state),
         storm_count: storm_count(state),
         unblocked_attack_previews: unblocked_attack_previews(state),
         attack_targets: attack_targets(state),

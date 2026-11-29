@@ -32,6 +32,12 @@ interface HudPlateProps {
    *  participates in debug highlighting. */
   playerId?: PlayerId;
   density?: "default" | "compact";
+  /** Gentle 1.6 s "this seat must act" pulse, in the light's colour. */
+  attentionTone?: "emerald" | "rose" | "amber";
+  /** The seat's life readout, rendered on the name's row. */
+  life?: ReactNode;
+  /** The life bar, rendered directly under the name row. */
+  lifeBar?: ReactNode;
 }
 
 const TONE_CLASSES: Record<HudTone, string> = {
@@ -63,6 +69,9 @@ export function HudPlate({
   avatarIdentity,
   playerId,
   density = "default",
+  attentionTone,
+  life,
+  lifeBar,
 }: HudPlateProps) {
   const { t } = useTranslation("game");
   const avatar = usePlayerAvatarImage(avatarIdentity ?? null);
@@ -77,8 +86,8 @@ export function HudPlate({
     ? "gap-1 rounded-lg px-1 py-0.5"
     : "gap-2 rounded-[10px] px-1.5 py-1 lg:gap-2.5 lg:px-2.5 lg:py-1.5";
   const labelClass = compact
-    ? "truncate text-[8px] font-semibold uppercase tracking-[0.12em]"
-    : "truncate text-[9px] font-semibold uppercase tracking-[0.18em]";
+    ? "min-w-0 truncate text-[8px] font-semibold uppercase tracking-[0.12em]"
+    : "min-w-0 truncate text-[9px] font-semibold uppercase tracking-[0.18em]";
   const contentGap = compact ? "gap-0.5" : "gap-1";
   const childGap = compact ? "gap-1" : "gap-2";
   const trailingClass = compact
@@ -91,6 +100,8 @@ export function HudPlate({
       onClick={onClick}
       data-hud-plate=""
       className={`group relative inline-flex max-w-full items-center border transition-[border-color,background-color,box-shadow] duration-150 ${plateChrome} ${TONE_CLASSES[tone]}${activeChrome} ${
+        attentionTone ? ` state-plate-pulse state-plate-pulse-${attentionTone}` : ""
+      } ${
         onClick ? "cursor-pointer hover:border-white/30 hover:bg-slate-900/92" : ""
       }`}
     >
@@ -141,7 +152,9 @@ export function HudPlate({
           >
             {label}
           </span>
+          {life ? <div className="shrink-0">{life}</div> : null}
         </div>
+        {lifeBar ? <div className="w-full min-w-0">{lifeBar}</div> : null}
         <div className={`flex min-w-0 items-center justify-center ${childGap}`}>
           {children}
         </div>

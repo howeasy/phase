@@ -233,8 +233,12 @@
     "resolveAllTooltip": "Continua a passare la priorità mentre la pila si risolve. Una scelta richiesta o uno stop possono interromperla.",
     "priorityTooltip": "Passa la priorità. Se la pila è vuota, questo avanza attraverso la finestra di priorità corrente. Scorciatoia: Spazio.",
     "pass": "Passa",
-    "passToEndTooltip": "Passa automaticamente fino al passo finale a meno che una scelta, uno stop o il Controllo totale non interrompa. Scorciatoia: Invio.",
-    "autoPassing": "Passaggio automatico fino al passo finale...",
+    "passToEndTooltip": "Continua a passare la priorità fino al tuo prossimo turno, a meno che una scelta, uno stop o il Controllo totale non interrompa. Scorciatoia: Invio.",
+    "passPriority": "Passa priorità",
+    "passTurn": "Passa turno",
+    "stopPassing": "Interrompi passaggio",
+    "waiting": "In attesa",
+    "shortcutSpace": "Spazio",
     "resolvingStack": "Risoluzione della pila..."
   },
   "cardReport": {
@@ -463,7 +467,8 @@
   "lifeTotal": {
     "playerLabel": "G{{seat}}",
     "libraryLabel": "CARTE",
-    "libraryTooltip": "L'Orda non ha punti vita. I danni e la perdita di punti vita le fanno invece macinare carte dal grimorio: è sconfitta quando il suo grimorio finisce, quindi questo numero è il suo vero orologio."
+    "libraryTooltip": "L'Orda non ha punti vita. I danni e la perdita di punti vita le fanno invece macinare carte dal grimorio: è sconfitta quando il suo grimorio finisce, quindi questo numero è il suo vero orologio.",
+    "surplus": "{{life}} punti vita, {{surplus}} sopra il totale iniziale"
   },
   "phaseStop": {
     "untapLabel": "Passo di STAP",
@@ -2711,10 +2716,53 @@
     "subtitleVoteRemaining": "Esprimi un voto ({{count}} rimanenti)",
     "subtitleVote": "Esprimi il tuo voto"
   },
-  "advance": {
-    "resolve": "Risolvi",
-    "passPriority": "Passa priorità",
-    "toPhase": "A {{phase}}"
+  "stateDisplay": {
+    "stepAndTurn": "{{step}} · {{turn}}",
+    "turn": {
+      "beforeGame": "Prima del turno 1",
+      "yours": "Il tuo turno",
+      "theirs": "Turno dell'avversario",
+      "named": "Turno di {{player}}"
+    },
+    "status": {
+      "playerPriority": "Priorità di {{player}}",
+      "playerPriorityReason": "Priorità di {{player}} — {{reason}}",
+      "openingHands": "Mani iniziali",
+      "bottomCards": "Carte in fondo: {{count}}",
+      "passingUntilNextTurn": "Passaggio fino al prossimo turno",
+      "passingUntilYourNextTurn": "Passaggio fino al tuo prossimo turno",
+      "passingWhileStackResolves": "Passaggio mentre la pila si risolve",
+      "resolveAllQuestion": "Risolvi tutto?",
+      "sideboard": "Sideboard",
+      "choosePlayDraw": "Scegli giocare o pescare",
+      "chooseStartingPlayer": "Scegli chi inizia",
+      "contest": "Sfida",
+      "waiting": "In attesa",
+      "inDialog": "nella finestra",
+      "playerDecision": "{{player}} — {{decision}}",
+      "yourDecisionReason": "{{decision}} — {{reason}}",
+      "playerDecisionReason": "{{player}} — {{decision}} — {{reason}}"
+    },
+    "decision": {
+      "priority": { "you": "Priorità", "seat": "Priorità" },
+      "attackers": { "you": "Scegli attaccanti", "seat": "Scelta attaccanti" },
+      "blockers": { "you": "Scegli bloccanti", "seat": "Scelta bloccanti" },
+      "assignDamage": { "you": "Assegna danno", "seat": "Assegnazione danno" },
+      "targets": { "you": "Scegli bersagli", "seat": "Scelta bersagli" },
+      "payCost": { "you": "Paga un costo", "seat": "Pagamento di un costo" },
+      "mulligan": { "you": "Mani iniziali", "seat": "Mulligan" },
+      "bottomCards": { "you": "Carte in fondo", "seat": "Messa in fondo" },
+      "discard": { "you": "Scarta una carta", "seat": "Scarto" },
+      "chooseCards": { "you": "Scegli carte", "seat": "Scelta carte" },
+      "choosePermanents": { "you": "Scegli permanenti", "seat": "Scelta permanenti" },
+      "choosePlayers": { "you": "Scegli un giocatore", "seat": "Scelta di un giocatore" },
+      "order": { "you": "Ordina", "seat": "Ordinamento" },
+      "castOrEnter": { "you": "Scegli l'opzione di lancio", "seat": "Scelta del lancio" },
+      "voteOrPiles": { "you": "Scegli voto o pila", "seat": "Scelta voto o pila" },
+      "matchSetup": { "you": "Prepara la partita", "seat": "Preparazione della partita" },
+      "contest": { "you": "Sfida", "seat": "Sfida in corso" },
+      "decide": { "you": "Fai una scelta", "seat": "Scelta in corso" }
+    }
   },
   "outsideGame": {
     "fromExile": "Dall'esilio",

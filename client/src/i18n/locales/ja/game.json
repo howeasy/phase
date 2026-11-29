@@ -233,8 +233,12 @@
     "resolveAllTooltip": "スタックが解決される間、優先権をパスし続けます。必須の選択や停止で中断されることがあります。",
     "priorityTooltip": "優先権をパスします。スタックが空なら、現在の優先権ウィンドウを進めます。ショートカット: Space。",
     "pass": "パス",
-    "passToEndTooltip": "選択、停止、フルコントロールで中断されない限り、終了ステップまで自動的にパスします。ショートカット: Enter。",
-    "autoPassing": "終了ステップまで自動パス中…",
+    "passToEndTooltip": "選択、停止、フルコントロールで中断されない限り、次の自分のターンまで優先権をパスし続けます。ショートカット: Enter。",
+    "passPriority": "優先権をパス",
+    "passTurn": "ターンをパス",
+    "stopPassing": "自動パスを停止",
+    "waiting": "待機中",
+    "shortcutSpace": "スペース",
     "resolvingStack": "スタック解決中…"
   },
   "cardReport": {
@@ -499,7 +503,8 @@
   "lifeTotal": {
     "playerLabel": "P{{seat}}",
     "libraryLabel": "CARDS",
-    "libraryTooltip": "The Horde has no life total. Damage and life loss mill it instead — it's defeated when its library runs out, so this count is its real clock."
+    "libraryTooltip": "The Horde has no life total. Damage and life loss mill it instead — it's defeated when its library runs out, so this count is its real clock.",
+    "surplus": "ライフ{{life}}、開始値より{{surplus}}多い"
   },
   "phaseStop": {
     "untapLabel": "アンタップ・ステップ",
@@ -2732,10 +2737,53 @@
     "subtitleVoteRemaining": "投票する（残り{{count}}）",
     "subtitleVote": "投票する"
   },
-  "advance": {
-    "resolve": "解決",
-    "passPriority": "優先権をパス",
-    "toPhase": "{{phase}}へ"
+  "stateDisplay": {
+    "stepAndTurn": "{{step}} · {{turn}}",
+    "turn": {
+      "beforeGame": "ターン1前",
+      "yours": "あなたのターン",
+      "theirs": "相手のターン",
+      "named": "{{player}}のターン"
+    },
+    "status": {
+      "playerPriority": "{{player}}の優先権",
+      "playerPriorityReason": "{{player}}の優先権 — {{reason}}",
+      "openingHands": "初手",
+      "bottomCards": "下に置くカード: {{count}}",
+      "passingUntilNextTurn": "次のターンまでパス中",
+      "passingUntilYourNextTurn": "自分の次のターンまでパス中",
+      "passingWhileStackResolves": "スタック解決中はパス",
+      "resolveAllQuestion": "すべて解決しますか？",
+      "sideboard": "サイドボード",
+      "choosePlayDraw": "先手か後手かを選択",
+      "chooseStartingPlayer": "開始プレイヤーを選択",
+      "contest": "競技",
+      "waiting": "待機中",
+      "inDialog": "ダイアログ内",
+      "playerDecision": "{{player}} — {{decision}}",
+      "yourDecisionReason": "{{decision}} — {{reason}}",
+      "playerDecisionReason": "{{player}} — {{decision}} — {{reason}}"
+    },
+    "decision": {
+      "priority": { "you": "優先権", "seat": "優先権" },
+      "attackers": { "you": "攻撃クリーチャーを選択", "seat": "攻撃クリーチャーを選択中" },
+      "blockers": { "you": "ブロッククリーチャーを選択", "seat": "ブロッククリーチャーを選択中" },
+      "assignDamage": { "you": "ダメージを割り振る", "seat": "ダメージを割り振り中" },
+      "targets": { "you": "対象を選択", "seat": "対象を選択中" },
+      "payCost": { "you": "コストを支払う", "seat": "コストを支払い中" },
+      "mulligan": { "you": "初手", "seat": "マリガン" },
+      "bottomCards": { "you": "カードを下に置く", "seat": "カードを下に置き中" },
+      "discard": { "you": "カードを捨てる", "seat": "カードを捨て中" },
+      "chooseCards": { "you": "カードを選択", "seat": "カードを選択中" },
+      "choosePermanents": { "you": "パーマネントを選択", "seat": "パーマネントを選択中" },
+      "choosePlayers": { "you": "プレイヤーを選択", "seat": "プレイヤーを選択中" },
+      "order": { "you": "順番を決める", "seat": "順番を決定中" },
+      "castOrEnter": { "you": "唱え方を選択", "seat": "唱え方を選択中" },
+      "voteOrPiles": { "you": "投票または山を選択", "seat": "投票または山を選択中" },
+      "matchSetup": { "you": "マッチを準備", "seat": "マッチを準備中" },
+      "contest": { "you": "競技", "seat": "競技中" },
+      "decide": { "you": "選択する", "seat": "選択中" }
+    }
   },
   "outsideGame": {
     "fromExile": "追放領域から",

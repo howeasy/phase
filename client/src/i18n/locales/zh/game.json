@@ -10,7 +10,6 @@
     "attackWithAll": "全体攻击",
     "attackWithNone": "不攻击",
     "attackWithNoneConfirm": "再次点击：不攻击",
-    "autoPassing": "正在自动让过至结束步骤…",
     "blockWithNone": "不阻挡",
     "blockWithNoneConfirm": "再次点击：不阻挡",
     "clearAttackers": "清除攻击者",
@@ -19,7 +18,12 @@
     "confirmBlockers": "确认阻挡者（{{count}}）",
     "endContinuousEffect": "结束{{source}}的效应 ——",
     "pass": "让过",
-    "passToEndTooltip": "自动让过直到结束步骤，除非被选择、停止点或完全操控中断。快捷键：Enter。",
+    "passToEndTooltip": "持续让过优先权直到你的下一个回合，除非被选择、停止点或完全操控中断。快捷键：Enter。",
+    "passPriority": "让过优先权",
+    "passTurn": "让过回合",
+    "stopPassing": "停止自动让过",
+    "waiting": "等待中",
+    "shortcutSpace": "空格",
     "priorityTooltip": "让过优先权。若堆叠为空，则推进至当前优先权窗口之后。快捷键：空格。",
     "resetBlocks": "重置阻挡",
     "resolve": "结算",
@@ -29,10 +33,53 @@
     "resolvingStack": "正在结算堆叠…",
     "selectAttackerForBlocker": "选择该阻挡者要防御的攻击者"
   },
-  "advance": {
-    "passPriority": "让过优先权",
-    "resolve": "结算",
-    "toPhase": "前往{{phase}}"
+  "stateDisplay": {
+    "stepAndTurn": "{{step}} · {{turn}}",
+    "turn": {
+      "beforeGame": "第1回合前",
+      "yours": "你的回合",
+      "theirs": "对手的回合",
+      "named": "{{player}}的回合"
+    },
+    "status": {
+      "playerPriority": "{{player}}的优先权",
+      "playerPriorityReason": "{{player}}的优先权 — {{reason}}",
+      "openingHands": "起手牌",
+      "bottomCards": "置于牌库底的牌：{{count}}",
+      "passingUntilNextTurn": "让过至下个回合",
+      "passingUntilYourNextTurn": "让过至你的下个回合",
+      "passingWhileStackResolves": "堆叠结算期间让过",
+      "resolveAllQuestion": "全部结算？",
+      "sideboard": "备牌",
+      "choosePlayDraw": "选择先手或后手",
+      "chooseStartingPlayer": "选择起始玩家",
+      "contest": "竞赛",
+      "waiting": "等待中",
+      "inDialog": "在对话框中",
+      "playerDecision": "{{player}} — {{decision}}",
+      "yourDecisionReason": "{{decision}} — {{reason}}",
+      "playerDecisionReason": "{{player}} — {{decision}} — {{reason}}"
+    },
+    "decision": {
+      "priority": { "you": "优先权", "seat": "优先权" },
+      "attackers": { "you": "选择攻击者", "seat": "正在选择攻击者" },
+      "blockers": { "you": "选择阻挡者", "seat": "正在选择阻挡者" },
+      "assignDamage": { "you": "分配伤害", "seat": "正在分配伤害" },
+      "targets": { "you": "选择目标", "seat": "正在选择目标" },
+      "payCost": { "you": "支付费用", "seat": "正在支付费用" },
+      "mulligan": { "you": "起手牌", "seat": "重调" },
+      "bottomCards": { "you": "置于牌库底", "seat": "正在置于牌库底" },
+      "discard": { "you": "弃一张牌", "seat": "正在弃牌" },
+      "chooseCards": { "you": "选择牌", "seat": "正在选择牌" },
+      "choosePermanents": { "you": "选择永久物", "seat": "正在选择永久物" },
+      "choosePlayers": { "you": "选择玩家", "seat": "正在选择玩家" },
+      "order": { "you": "排序", "seat": "正在排序" },
+      "castOrEnter": { "you": "选择施放方式", "seat": "正在选择施放方式" },
+      "voteOrPiles": { "you": "选择投票或牌堆", "seat": "正在选择投票或牌堆" },
+      "matchSetup": { "you": "准备比赛", "seat": "正在准备比赛" },
+      "contest": { "you": "竞赛", "seat": "竞赛中" },
+      "decide": { "you": "做出选择", "seat": "正在选择" }
+    }
   },
   "adventureCast": {
     "adventureFallback": "历险",
@@ -1867,7 +1914,8 @@
   "lifeTotal": {
     "playerLabel": "P{{seat}}",
     "libraryLabel": "CARDS",
-    "libraryTooltip": "The Horde has no life total. Damage and life loss mill it instead — it's defeated when its library runs out, so this count is its real clock."
+    "libraryTooltip": "The Horde has no life total. Damage and life loss mill it instead — it's defeated when its library runs out, so this count is its real clock.",
+    "surplus": "{{life}} 点生命，比初始总值多 {{surplus}}"
   },
   "log": {
     "abilityActivated": "异能已起动（来源 {{sourceId}}）",

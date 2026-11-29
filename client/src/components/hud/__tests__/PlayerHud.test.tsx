@@ -8,6 +8,8 @@ import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import {
   buildCopyTargetSlot,
   buildGameState,
+  buildPlayers,
+  buildPriorityWaitingFor,
   buildTargetSelectionProgress,
   buildTargetSelectionSlot,
   chooseTokenHostWaitingForFactory,
@@ -16,6 +18,7 @@ import {
   returnAsAuraTargetWaitingForFactory,
   targetSelectionWaitingForFactory,
 } from "../../../test/factories/gameStateFactory.ts";
+import { OpponentHud } from "../OpponentHud.tsx";
 import { PlayerHud } from "../PlayerHud.tsx";
 
 describe("PlayerHud", () => {
@@ -317,6 +320,67 @@ describe("PlayerHud", () => {
         fireEvent.click(document.querySelector("[data-hud-plate]")!);
         expect(dispatch).not.toHaveBeenCalled();
       });
+    });
+  });
+
+  describe("seat attention", () => {
+    function plate(playerId: number): HTMLElement {
+      return document.querySelector<HTMLElement>(
+        `[data-player-hud="${playerId}"] [data-hud-plate]`,
+      )!;
+    }
+
+    it("pulses only the piloted plate while a client controls another player's turn", () => {
+      act(() => {
+        useGameStore.setState({
+          gameMode: "online",
+          gameState: buildGameState({
+            turn_number: 4,
+            active_player: 1,
+            turn_decision_controller: 0,
+            priority_player: 1,
+            players: buildPlayers([{ id: 0 }, { id: 1 }]),
+          }),
+          waitingFor: buildPriorityWaitingFor({ data: { player: 1 } }),
+        });
+      });
+
+      render(
+        <>
+          <PlayerHud />
+          <OpponentHud />
+        </>,
+      );
+
+      // The piloted seat is rendered at the bottom and is the one that acts.
+      expect(plate(1)).toHaveClass("state-plate-pulse-emerald");
+      // The controller's own plate must not pulse as well (CR 723.1).
+      expect(plate(0)).not.toHaveClass("state-plate-pulse");
+    });
+
+    it("keeps the auto-pass pulse on the bottom plate, not the opponent holding priority", () => {
+      act(() => {
+        useGameStore.setState({
+          gameMode: "online",
+          gameState: buildGameState({
+            turn_number: 4,
+            active_player: 0,
+            players: buildPlayers([{ id: 0 }, { id: 1 }]),
+            auto_pass: { 0: { type: "UntilTurnBoundary", until: "EndOfCurrentTurn" } },
+          }),
+          waitingFor: buildPriorityWaitingFor({ data: { player: 1 } }),
+        });
+      });
+
+      render(
+        <>
+          <PlayerHud />
+          <OpponentHud />
+        </>,
+      );
+
+      expect(plate(0)).toHaveClass("state-plate-pulse-amber");
+      expect(plate(1)).not.toHaveClass("state-plate-pulse");
     });
   });
 });

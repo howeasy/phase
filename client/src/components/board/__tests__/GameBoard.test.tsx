@@ -2,6 +2,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import type { ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { WaitingFor } from "../../../adapter/types.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
@@ -212,5 +213,105 @@ describe("GameBoard multiplayer layout", () => {
     expect(container.querySelectorAll("[data-grouped-ids]")).toHaveLength(seats.length * 4);
     expect(useGameStore.getState().gameState).toBe(state);
     expect(useUiStore.getState().selectedAttackers).toEqual([2]);
+  });
+});
+
+describe("GameBoard state light", () => {
+  const contest = {
+    type: "PhysicalContest",
+    data: { contest: {}, source_id: 1 },
+  } as unknown as WaitingFor;
+
+  beforeEach(() => {
+    useGameStore.setState({
+      gameMode: "local",
+      gameState: createFourPlayerState(),
+      waitingFor: { type: "Priority", data: { player: 0 } },
+      legalActionsByObject: {},
+    });
+    useUiStore.setState({ focusedOpponent: 2, blockerAssignments: new Map() });
+    useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false });
+    usePreferencesStore.setState({
+      ...usePreferencesStore.getInitialState(),
+      multiplayerBoardLayout: "focused",
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    usePreferencesStore.setState(usePreferencesStore.getInitialState());
+    useGameStore.setState({ gameState: null });
+    useUiStore.setState(useUiStore.getInitialState());
+    useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false });
+  });
+
+  /** Lights drawn by the board itself (not by a split pane). */
+  function tableLights(container: HTMLElement): HTMLElement[] {
+    return Array.from(container.querySelectorAll<HTMLElement>("[data-state-act]"))
+      .filter((el) => el.closest('[data-testid^="opponent-seat-pane-"]') === null);
+  }
+
+  it("lights only the shown area for a spectator in the focused layout", () => {
+    useGameStore.setState({
+      gameMode: "spectate",
+      waitingFor: { type: "Priority", data: { player: 3 } },
+    });
+    useMultiplayerStore.setState({ isSpectator: true });
+
+    const { container } = render(<GameBoard effectiveMultiplayerBoardLayout="focused" />);
+
+    // Seat 3 acts, but the board shows focused opponent 2 and the bottom seat:
+    // nothing is on screen for the actor, so no wash may light.
+    expect(tableLights(container)).toHaveLength(0);
+
+    act(() => useUiStore.setState({ focusedOpponent: 3 }));
+    const lights = tableLights(container);
+    expect(lights).toHaveLength(1);
+    expect(lights[0]).toHaveAttribute("data-state-side", "top");
+    expect(lights[0]).toHaveAttribute("data-state-tone", "rose");
+  });
+
+  it("lights the bottom seat's own area in the split layout", () => {
+    useGameStore.setState({
+      gameMode: "spectate",
+      waitingFor: { type: "Priority", data: { player: 0 } },
+    });
+    useMultiplayerStore.setState({ isSpectator: true });
+
+    const { container } = render(<GameBoard effectiveMultiplayerBoardLayout="split" />);
+
+    const lights = tableLights(container);
+    expect(lights).toHaveLength(1);
+    expect(lights[0]).toHaveAttribute("data-state-side", "bottom");
+    expect(lights[0]).toHaveAttribute("data-state-tone", "rose");
+  });
+
+  it("lights a split pane for the opponent acting in that pane", () => {
+    useGameStore.setState({
+      gameMode: "spectate",
+      waitingFor: { type: "Priority", data: { player: 3 } },
+    });
+    useMultiplayerStore.setState({ isSpectator: true });
+
+    const { container } = render(<GameBoard effectiveMultiplayerBoardLayout="split" />);
+
+    expect(tableLights(container)).toHaveLength(0);
+    const paneLight = container.querySelector(
+      '[data-testid="opponent-seat-pane-3"] [data-state-act]',
+    );
+    expect(paneLight).toHaveAttribute("data-state-tone", "rose");
+  });
+
+  it("renders a Physical Contest's shared light from the model, not from actors", () => {
+    useGameStore.setState({ waitingFor: contest });
+
+    const { container } = render(<GameBoard effectiveMultiplayerBoardLayout="split" />);
+
+    const lights = tableLights(container);
+    expect(lights).toHaveLength(1);
+    expect(lights[0]).toHaveAttribute("data-state-side", "bottom");
+    expect(lights[0]).toHaveAttribute("data-state-tone", "amber");
+    expect(container.querySelector('[data-testid="opponent-seat-pane-1"] [data-state-act]'))
+      .not.toBeNull();
   });
 });
