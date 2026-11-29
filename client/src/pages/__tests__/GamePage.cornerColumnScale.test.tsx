@@ -240,9 +240,9 @@ describe("GamePage corner column", () => {
     expect(body).toMatch(
       /--hand-piles-reserve: calc\( \(3 \* clamp\(45px, 4\.5vw, 70px\) \+ 2\.5rem\) \* var\(--player-piles-widget-scale, 1\) \)/,
     );
-    // The piles and the log come out of the budget, with an 18rem floor.
+    // The piles and the log come out of the budget, with a 12rem floor.
     expect(body).toMatch(
-      /--hand-fan-width-budget: max\( 18rem, calc\( 100vw - var\(--game-log-width, 0px\) - var\(--corner-hand-reserve\) - var\(--hand-piles-reserve\) - 1rem \) \)/,
+      /--hand-fan-width-budget: max\( 12rem, calc\( 100vw - var\(--game-log-width, 0px\) - var\(--corner-hand-reserve\) - var\(--hand-piles-reserve\) - 1rem \) \)/,
     );
   });
 

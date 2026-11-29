@@ -47,16 +47,23 @@ export const QUIET_REMOVAL_LIFT_PX = 10;
 /** How much the card grows at the top of the lift. */
 export const QUIET_REMOVAL_GROW = 0.05;
 
+/** Every object the step destroys or sacrifices. */
+function destroyedInStep(stepEvents: readonly AnimationEvent[]): ReadonlySet<ObjectId> {
+  const destroyed = new Set<ObjectId>();
+  for (const event of stepEvents) {
+    if (event.type === "CreatureDestroyed" || event.type === "PermanentSacrificed") {
+      destroyed.add(event.data.object_id);
+    }
+  }
+  return destroyed;
+}
+
 /** Where `objectId` is destroyed or sacrificed in this step. */
 export function destructionInStep(
   objectId: ObjectId,
   stepEvents: readonly AnimationEvent[],
 ): boolean {
-  return stepEvents.some(
-    (event) =>
-      (event.type === "CreatureDestroyed" || event.type === "PermanentSacrificed")
-      && event.data.object_id === objectId,
-  );
+  return destroyedInStep(stepEvents).has(objectId);
 }
 
 type ZoneChangedEvent = Extract<AnimationEvent, { type: "ZoneChanged" }>;
@@ -67,10 +74,17 @@ export function isQuietGraveyardMove(
   event: AnimationEvent,
   stepEvents: readonly AnimationEvent[],
 ): event is ZoneChangedEvent {
+  return isQuietGraveyardMoveOf(event, destroyedInStep(stepEvents));
+}
+
+function isQuietGraveyardMoveOf(
+  event: AnimationEvent,
+  destroyed: ReadonlySet<ObjectId>,
+): event is ZoneChangedEvent {
   return event.type === "ZoneChanged"
     && event.data.from === "Battlefield"
     && event.data.to === "Graveyard"
-    && !destructionInStep(event.data.object_id, stepEvents);
+    && !destroyed.has(event.data.object_id);
 }
 
 /** The origins whose exile move the Classic box presents. */
@@ -90,26 +104,48 @@ export function isUncoveredExileMove(
   event: AnimationEvent,
   stepEvents: readonly AnimationEvent[],
 ): event is ZoneChangedEvent {
+  return isUncoveredExileMoveOf(event, destroyedInStep(stepEvents));
+}
+
+function isUncoveredExileMoveOf(
+  event: AnimationEvent,
+  destroyed: ReadonlySet<ObjectId>,
+): event is ZoneChangedEvent {
   return event.type === "ZoneChanged"
     && event.data.from !== null
     && EXILE_ORIGINS[event.data.from] === true
     && event.data.to === "Exile"
-    && !destructionInStep(event.data.object_id, stepEvents);
+    && !destroyed.has(event.data.object_id);
 }
 
-/** The quiet removals of one kind in `stepEvents`, in step order: the cards
- *  that leave together and stagger together. */
-function quietFamily(
-  event: AnimationEvent,
+/**
+ * One step's quiet removals, classified in a single pass. The place of each
+ * removal among the ones that leave together orders its stagger. This is the
+ * one authority for membership and place: `quietRemovalPlace`,
+ * `quietRemovalDelayMs` and the step's duration all read it, so a step with a
+ * large board wipe costs one linear scan rather than a rescan per effect.
+ */
+export interface QuietRemovalClassification {
+  /** Quiet graveyard removals in step order, mapped to their stagger place. */
+  readonly graveyard: ReadonlyMap<AnimationEvent, number>;
+  /** Quiet exile removals in step order, mapped to their stagger place. */
+  readonly exile: ReadonlyMap<AnimationEvent, number>;
+}
+
+export function classifyQuietRemovals(
   stepEvents: readonly AnimationEvent[],
-): readonly AnimationEvent[] {
-  if (isQuietGraveyardMove(event, stepEvents)) {
-    return stepEvents.filter((other) => isQuietGraveyardMove(other, stepEvents));
+): QuietRemovalClassification {
+  const destroyed = destroyedInStep(stepEvents);
+  const graveyard = new Map<AnimationEvent, number>();
+  const exile = new Map<AnimationEvent, number>();
+  for (const event of stepEvents) {
+    if (isQuietGraveyardMoveOf(event, destroyed)) {
+      graveyard.set(event, graveyard.size);
+    } else if (isUncoveredExileMoveOf(event, destroyed)) {
+      exile.set(event, exile.size);
+    }
   }
-  if (isUncoveredExileMove(event, stepEvents)) {
-    return stepEvents.filter((other) => isUncoveredExileMove(other, stepEvents));
-  }
-  return [];
+  return { graveyard, exile };
 }
 
 /** `event`'s place among its step's quiet removals of the same kind, 0 when it
@@ -118,7 +154,8 @@ export function quietRemovalPlace(
   event: AnimationEvent,
   stepEvents: readonly AnimationEvent[],
 ): number {
-  return Math.max(quietFamily(event, stepEvents).indexOf(event), 0);
+  const quiet = classifyQuietRemovals(stepEvents);
+  return quiet.graveyard.get(event) ?? quiet.exile.get(event) ?? 0;
 }
 
 /** How long after its step starts `event`'s effect waits, already paced: its

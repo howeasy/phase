@@ -20,6 +20,10 @@ import { FLIGHT_BATCH_MAX } from "../../../components/animation/cardVfx/cardFlig
 import { createCardVfxPresenter } from "../../presenters/cardVfx.ts";
 import type { ChoreographyContext, ClassicPresenter } from "../../presenters/types.ts";
 import { presentEffect } from "../index.ts";
+import {
+  QUIET_REMOVAL_BOX_MS,
+  QUIET_REMOVAL_STAGGER_MS,
+} from "../../quietRemoval.ts";
 
 const slams = vi.hoisted(() => ({
   impact: null as (() => void) | null,
@@ -837,7 +841,13 @@ describe("a quiet removal's Classic box", () => {
     seed(gameState(boardObject(X)), gameState(boardObject(X, "Graveyard")));
     const move = quietMove("Battlefield", "Graveyard");
 
-    const { calls } = run(move, "none", { stepEffects: [move], pace: 2, reduceMotion: true });
+    // The single box's step at pace 2 is 800 ms, so fitting it changes nothing.
+    const { calls } = run(move, "none", {
+      stepEffects: [move],
+      owningStepMs: 800,
+      pace: 2,
+      reduceMotion: true,
+    });
 
     expect(calls).toEqual(["quietRemoval:graveyard:Card 7:2:true:10:20:63:88:0"]);
   });
@@ -904,6 +914,54 @@ describe("a quiet removal's Classic box", () => {
     expect(two.calls).toEqual(["quietRemoval:graveyard:Card 8:1:false:10:20:63:88:90"]);
   });
 
+  it("fits a box the layer hands back late into what is left of the step", () => {
+    seed(
+      gameState(boardObject(X), boardObject(Y)),
+      gameState(boardObject(X, "Graveyard"), boardObject(Y, "Graveyard")),
+    );
+    const first = effectFor({
+      type: "ZoneChanged",
+      data: { object_id: X, from: "Battlefield", to: "Graveyard" },
+    });
+    const second = effectFor({
+      type: "ZoneChanged",
+      data: { object_id: Y, from: "Battlefield", to: "Graveyard" },
+    });
+    const calls: string[] = [];
+    const handedBack: (() => void)[] = [];
+    const now = vi.spyOn(performance, "now").mockReturnValue(1_000);
+    const stepMs = QUIET_REMOVAL_BOX_MS + QUIET_REMOVAL_STAGGER_MS;
+    const context: ChoreographyContext = {
+      stepEffects: [first, second],
+      owningStepMs: stepMs,
+      remainingStepMs: stepMs,
+      snapshotSeq: 1,
+      pace: 1,
+      vfxQuality: "full",
+      reduceMotion: false,
+      classic: recordingClassic(calls),
+      cardVfx: {
+        available: true,
+        present: (_spec, classic) => {
+          handedBack.push(classic);
+        },
+        presentBlow: (_spec, classic) => classic,
+      },
+    };
+    try {
+      presentEffect(second, context);
+      // The layer gives up 120 ms in: the second box's 90 ms stagger is spent,
+      // and only 370 ms of the step remains.
+      now.mockReturnValue(1_120);
+      handedBack[0]!();
+    } finally {
+      now.mockRestore();
+    }
+
+    // 370 ms left of the 400 ms box, starting at once.
+    expect(calls).toEqual(["quietRemoval:graveyard:Card 8:0.925:false:10:20:63:88:0"]);
+  });
+
   it("V18-30: the box's clock follows the effect's pacing, and zero pacing shows nothing", () => {
     seed(
       gameState(boardObject(X), boardObject(Y)),
@@ -928,7 +986,7 @@ describe("a quiet removal's Classic box", () => {
     ]);
 
     const fast = { ...effectFor({ type: "ZoneChanged", data: { object_id: X, from: "Battlefield", to: "Graveyard" } }), pacing: 2 };
-    expect(run(fast, "none", { stepEffects: [fast] }).calls).toEqual([
+    expect(run(fast, "none", { stepEffects: [fast], owningStepMs: 800 }).calls).toEqual([
       "quietRemoval:graveyard:Card 7:2:false:10:20:63:88:0",
     ]);
 

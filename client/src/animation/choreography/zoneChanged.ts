@@ -5,11 +5,12 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { resolvePileSeat } from "../../viewmodel/gameStateView.ts";
 import { planCardDrawFlights } from "../cardDrawFlights.ts";
 import {
+  QUIET_REMOVAL_BOX_MS,
   isQuietGraveyardMove,
   isUncoveredExileMove,
   quietRemovalDelayMs,
 } from "../quietRemoval.ts";
-import { CARD_DRAW_FADE_MS, CARD_DRAW_FLIGHT_MS } from "../types.ts";
+import { CARD_DRAW_FADE_MS, CARD_DRAW_FLIGHT_MS, type AnimationEvent } from "../types.ts";
 import { getCardColors } from "../wubrgColors.ts";
 import type { CardRect, Choreography, Point } from "../presenters/types.ts";
 import { visiblePostEventSnapshot, visiblePreEventSnapshot } from "./snapshots.ts";
@@ -17,6 +18,29 @@ import { visiblePostEventSnapshot, visiblePreEventSnapshot } from "./snapshots.t
 /** A card-sized box standing in for a card at `point`. */
 function cardBoxAt(point: Point): CardRect {
   return { x: point.x - 40, y: point.y - 56, width: 80, height: 112 };
+}
+
+/** The Classic box's clock at presentation time. A card VFX layer may hand the
+ *  effect back later, after part of the box's pause was already spent; that
+ *  elapsed time still counts, and the rest of the box is squeezed into what is
+ *  left of the step, the way the draw branch fits its flight. Without the
+ *  squeeze a deferred fallback adds its whole stagger again and ends after its
+ *  step. */
+function quietRemovalClock(
+  event: AnimationEvent,
+  stepEvents: readonly AnimationEvent[],
+  quietPace: number,
+  elapsedMs: number | undefined,
+  remainingStepMs: number,
+): { delayMs: number; timeScale: number } {
+  const nominalDelayMs = quietRemovalDelayMs(event, stepEvents, quietPace);
+  const elapsed = Math.max(0, elapsedMs ?? 0);
+  const delayMs = Math.min(
+    Math.max(0, nominalDelayMs - elapsed),
+    Math.max(0, remainingStepMs),
+  );
+  const fitted = Math.max(0, remainingStepMs - delayMs) / QUIET_REMOVAL_BOX_MS;
+  return { delayMs, timeScale: Math.max(0, Math.min(quietPace, fitted)) };
 }
 
 export const presentZoneChanged: Choreography = (effect, context) => {
@@ -181,15 +205,16 @@ export const presentZoneChanged: Choreography = (effect, context) => {
           ? cardBoxAt(classic.center(hud))
           : null;
     if (box) {
+      const clock = quietRemovalClock(event, stepEvents, quietPace, elapsedMs, remainingStepMs);
       classic.spawnQuietRemoval({
         objectId: object_id,
         look: "graveyard",
         position: box,
         // A card the engine has not shown to this viewer keeps its name out.
         cardName: visiblePreEventSnapshot(object_id)?.cardName ?? null,
-        timeScale: quietPace,
+        timeScale: clock.timeScale,
         reduceMotion: reduceMotion === true,
-        delayMs: quietRemovalDelayMs(event, stepEvents, quietPace),
+        delayMs: clock.delayMs,
         snapshotSeq: context.snapshotSeq,
       });
     }
@@ -219,14 +244,15 @@ export const presentZoneChanged: Choreography = (effect, context) => {
               ? cardBoxAt(classic.center(hud))
               : null;
     if (box) {
+      const clock = quietRemovalClock(event, stepEvents, quietPace, elapsedMs, remainingStepMs);
       classic.spawnQuietRemoval({
         objectId: object_id,
         look: "exile",
         position: box,
         cardName: visiblePreEventSnapshot(object_id)?.cardName ?? null,
-        timeScale: quietPace,
+        timeScale: clock.timeScale,
         reduceMotion: reduceMotion === true,
-        delayMs: quietRemovalDelayMs(event, stepEvents, quietPace),
+        delayMs: clock.delayMs,
         snapshotSeq: context.snapshotSeq,
       });
     }

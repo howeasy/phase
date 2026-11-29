@@ -8,12 +8,11 @@ import type {
 } from "./types";
 import { planCardDrawFlights } from "./cardDrawFlights";
 import {
-  isQuietGraveyardMove,
-  isUncoveredExileMove,
   QUIET_REMOVAL_BOX_MS,
   QUIET_REMOVAL_FLIGHT_MS,
   QUIET_REMOVAL_STAGGER_MS,
-  quietRemovalPlace,
+  classifyQuietRemovals,
+  type QuietRemovalClassification,
 } from "./quietRemoval";
 import {
   type CombatStrikeBand,
@@ -331,25 +330,26 @@ function groupedCombatDamageDuration(
  *  quiet removal, or when its pacing leaves nothing to present. */
 function quietRemovalDurationMs(
   effect: StepEffect,
-  stepEvents: readonly AnimationEvent[],
+  quiet: QuietRemovalClassification,
   presentation: CardDrawPresentation,
 ): number {
   const pacing = effect.pacing ?? 1;
   if (!(pacing > 0)) return 0;
   if (effect.event.type !== "ZoneChanged") return 0;
-  const place = quietRemovalPlace(effect.event, stepEvents);
-  if (isQuietGraveyardMove(effect.event, stepEvents)) {
+  const graveyardPlace = quiet.graveyard.get(effect.event);
+  if (graveyardPlace !== undefined) {
     // The New style flies the card for 560ms; the Classic box lives 400ms.
     const length = presentation === "new" ? QUIET_REMOVAL_FLIGHT_MS : QUIET_REMOVAL_BOX_MS;
-    return Math.round((length + place * QUIET_REMOVAL_STAGGER_MS) * pacing);
+    return Math.round((length + graveyardPlace * QUIET_REMOVAL_STAGGER_MS) * pacing);
   }
-  if (!isUncoveredExileMove(effect.event, stepEvents)) return 0;
+  const exilePlace = quiet.exile.get(effect.event);
+  if (exilePlace === undefined) return 0;
   if (presentation === "new") {
     // The New style keeps the exile's existing effect; only its stagger runs
     // past today's beat.
-    return Math.round(effect.duration + place * QUIET_REMOVAL_STAGGER_MS * pacing);
+    return Math.round(effect.duration + exilePlace * QUIET_REMOVAL_STAGGER_MS * pacing);
   }
-  return Math.round((QUIET_REMOVAL_BOX_MS + place * QUIET_REMOVAL_STAGGER_MS) * pacing);
+  return Math.round((QUIET_REMOVAL_BOX_MS + exilePlace * QUIET_REMOVAL_STAGGER_MS) * pacing);
 }
 
 function stepDuration(
@@ -370,10 +370,13 @@ function stepDuration(
   }
   // A quiet removal's box or flight outlives the ZoneChanged beat, so the step
   // lasts until the last one in it ends — on the same paced clock the
-  // presentation runs it at.
+  // presentation runs it at. Classify the step once here: the places are a
+  // property of the whole batch, and rescanning per effect makes a large board
+  // wipe quadratic.
   const stepEvents = effects.map((effect) => effect.event);
+  const quiet = classifyQuietRemovals(stepEvents);
   for (const effect of effects) {
-    duration = Math.max(duration, quietRemovalDurationMs(effect, stepEvents, presentation));
+    duration = Math.max(duration, quietRemovalDurationMs(effect, quiet, presentation));
   }
   return duration;
 }

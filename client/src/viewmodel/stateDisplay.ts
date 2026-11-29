@@ -344,6 +344,13 @@ export interface StateDisplay {
   dock: DockDisplay;
   autoPass: AutoPassKind;
   spectating: boolean;
+  /**
+   * Whether a rose seat light on an ordinary priority window has been held
+   * past the shared pause. Always true for emerald and amber, and for every
+   * real decision; false until the game has waited on the same seat for
+   * `ROSE_PRIORITY_PAUSE_MS`. `useStateDisplay` fills it from the one clock.
+   */
+  priorityRoseLit: boolean;
   /** True when this client may answer the prompt (or shares a mulligan). */
   mine: boolean;
 }
@@ -582,8 +589,23 @@ export function stateDisplayFor({
     dock,
     autoPass: autoKind,
     spectating,
+    // `useStateDisplay` replaces this with the shared clock's answer.
+    priorityRoseLit: true,
     mine,
   };
+}
+
+/**
+ * The seat whose ordinary priority window owns the shared rose pause, or
+ * `null` when the light is not a rose priority one. A real decision, the
+ * local seat's emerald light, a shared prompt, and an armed auto-pass all
+ * return `null` and light at once.
+ */
+export function rosePriorityKey(display: StateDisplay): string | null {
+  if (display.status.kind !== "priority") return null;
+  if (display.light.tone !== "rose") return null;
+  const seat = display.actors[0];
+  return seat === undefined ? null : `priority:${seat}`;
 }
 
 /**
@@ -610,11 +632,15 @@ export function seatAttentionTone(
   if (display.act === "auto") {
     return playerId === display.perspective ? "amber" : null;
   }
+  // A rose light on an ordinary priority window is a pause, not a decision:
+  // it waits for the shared clock. Every other rose answer (a real decision,
+  // and spectating a seat) is lit at once.
+  const roseLit = display.status.kind !== "priority" || display.priorityRoseLit;
   if (display.spectating) {
-    return display.actors.includes(playerId) ? "rose" : null;
+    return roseLit && display.actors.includes(playerId) ? "rose" : null;
   }
   if (playerId === display.perspective) {
     return display.mine ? "emerald" : null;
   }
-  return display.actors.includes(playerId) ? "rose" : null;
+  return roseLit && display.actors.includes(playerId) ? "rose" : null;
 }

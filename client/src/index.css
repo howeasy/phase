@@ -561,9 +561,11 @@ select.select-dark option {
     --hand-piles-reserve: calc(
       (3 * clamp(45px, 4.5vw, 70px) + 2.5rem) * var(--player-piles-widget-scale, 1)
     );
-    /* The 18rem floor keeps the fan usable at 1024px with the 20rem log docked. */
+    /* The 12rem floor keeps the fan usable at 1024px with the 20rem log docked:
+       that viewport leaves about 194px after the corner column and the piles,
+       so a larger floor would push the fan under them. */
     --hand-fan-width-budget: max(
-      18rem,
+      12rem,
       calc(
         100vw - var(--game-log-width, 0px) - var(--corner-hand-reserve)
           - var(--hand-piles-reserve) - 1rem

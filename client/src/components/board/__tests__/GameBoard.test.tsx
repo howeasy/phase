@@ -17,6 +17,7 @@ import {
   buildGameState,
   buildPlayers,
   buildPriorityWaitingFor,
+  waitingForFactory,
 } from "../../../test/factories/gameStateFactory.ts";
 import { GameBoard } from "../GameBoard.tsx";
 
@@ -361,7 +362,9 @@ describe("GameBoard state light", () => {
   it("lights only the shown area for a spectator in the focused layout", () => {
     useGameStore.setState({
       gameMode: "spectate",
-      waitingFor: { type: "Priority", data: { player: 3 } },
+      // A real decision lights at once; an ordinary priority window now waits
+      // for the shared pause, which this layout test does not exercise.
+      waitingFor: waitingForFactory.targetSelection({ player: 3 }).build(),
     });
     useMultiplayerStore.setState({ isSpectator: true });
 
@@ -381,7 +384,7 @@ describe("GameBoard state light", () => {
   it("lights the bottom seat's own area in the split layout", () => {
     useGameStore.setState({
       gameMode: "spectate",
-      waitingFor: { type: "Priority", data: { player: 0 } },
+      waitingFor: waitingForFactory.targetSelection({ player: 0 }).build(),
     });
     useMultiplayerStore.setState({ isSpectator: true });
 
@@ -396,7 +399,7 @@ describe("GameBoard state light", () => {
   it("lights a split pane for the opponent acting in that pane", () => {
     useGameStore.setState({
       gameMode: "spectate",
-      waitingFor: { type: "Priority", data: { player: 3 } },
+      waitingFor: waitingForFactory.targetSelection({ player: 3 }).build(),
     });
     useMultiplayerStore.setState({ isSpectator: true });
 

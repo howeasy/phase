@@ -7,8 +7,9 @@ import {
 } from "../hooks/usePlayerId.ts";
 import { useGameStore } from "../stores/gameStore.ts";
 import { useMultiplayerStore } from "../stores/multiplayerStore.ts";
-import { stateDisplayFor } from "../viewmodel/stateDisplay.ts";
+import { rosePriorityKey, stateDisplayFor } from "../viewmodel/stateDisplay.ts";
 import type { StateDisplay } from "../viewmodel/stateDisplay.ts";
+import { useRosePriorityLight } from "./useRosePriorityLight.ts";
 
 /**
  * Store adapter for the pure `stateDisplayFor()` projection. Every surface
@@ -30,8 +31,11 @@ export function useStateDisplay(): StateDisplay {
   const localPlayerId = usePlayerId();
   const canActLocal = useCanActForWaitingState();
   const autoPass = gameState?.auto_pass?.[localPlayerId];
+  // A replaced game is a new pause: the clock never carries a wait across
+  // sessions, even when the same seat holds priority in both.
+  const sessionGeneration = useGameStore((s) => s.gameSessionGeneration);
 
-  return useMemo(
+  const base = useMemo(
     () => stateDisplayFor({
       gameState,
       waitingFor,
@@ -49,5 +53,15 @@ export function useStateDisplay(): StateDisplay {
       isSpectator,
       gameMode,
     ],
+  );
+  // The rose seat light on an ordinary priority window waits for the one
+  // shared clock. A late mount reads the same elapsed pause as the surfaces
+  // that were already showing it; a change of seat restarts it there.
+  const key = rosePriorityKey(base);
+  const clockKey = key === null ? null : `${sessionGeneration}:${key}`;
+  const roseLit = useRosePriorityLight(clockKey);
+  return useMemo(
+    () => (clockKey === null || roseLit ? base : { ...base, priorityRoseLit: false }),
+    [base, clockKey, roseLit],
   );
 }

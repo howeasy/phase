@@ -1199,6 +1199,17 @@ describe("normalizeEvents", () => {
       expect(steps[0].duration).toBe(0);
     });
 
+    it("covers several hundred removals with one stagger place per card", () => {
+      const count = 400;
+      const batch = Array.from({ length: count }, (_, index) => quietMove(index + 1));
+      const steps = normalizeEvents(batch, { cardDrawPresentation: "flight" });
+
+      expect(steps).toHaveLength(1);
+      expect(steps[0].duration).toBe(
+        QUIET_REMOVAL_BOX_MS + (count - 1) * QUIET_REMOVAL_STAGGER_MS,
+      );
+    });
+
     it("covers a New-style exile's stagger on top of today's duration", () => {
       const steps = normalizeEvents([exileMove(1), exileMove(2), exileMove(3)], {
         cardDrawPresentation: "new",
