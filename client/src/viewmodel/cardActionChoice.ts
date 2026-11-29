@@ -60,15 +60,20 @@ export function isManaObjectAction(action: GameAction, object: GameObject | unde
  * auto-dispatch on a single tap.
  *
  * The `confirmActivations` gameplay preference additionally gates a lone
- * non-mana `ActivateAbility` (loyalty abilities included) behind the same
- * chooser: the player opts in to a second tap. CR 605.1a mana abilities are
- * exempt — a land tap or mana dork stays one tap — and keyword activations
- * (Equip / Crew / Station / Saddle) are not `ActivateAbility`, so they keep
- * their existing gesture. Read at decision time via `getState()`, since every
- * caller dispatches from a click handler rather than rendering this verdict.
+ * non-mana `ActivateAbility` (including loyalty) or `ActivateNinjutsu` behind
+ * the same chooser. Ninjutsu and commander ninjutsu each name an attacker
+ * to return; the chooser lets the player confirm before paying that cost.
+ * CR 605.1a mana abilities are exempt. Read the preference at decision time
+ * via `getState()`, since callers dispatch from click handlers.
  *
- * The preference clause is keyed on the engine having published an ability
- * entry at `ability_index` (`ability != null`), not on that entry carrying a
+ * Crew, Station and Saddle open `CrewVehicle`, `StationTarget` or `SaddleMount`
+ * engine prompts with `CancelCast`. The dedicated Equip action opens
+ * `EquipTarget` unless only one target is legal, in which case the engine
+ * announces it without a prompt. The action does not publish that distinction,
+ * so Equip keeps its existing gesture.
+ *
+ * For `ActivateAbility`, the preference requires a published ability entry
+ * at `ability_index` (`ability != null`), not that the entry carry a
  * `description` string — some published abilities serialize without one, and
  * the entry's existence is the contract. An `ActivateAbility` whose
  * `ability_index` is past `object.abilities` is runtime-granted (e.g. the plot
@@ -82,6 +87,7 @@ export function requiresConfirmation(
   object: GameObject | undefined,
 ): boolean {
   if (action.type === "CastPreparedCopy") return true;
+  if (action.type === "ActivateNinjutsu") return usePreferencesStore.getState().confirmActivations;
   if (action.type !== "ActivateAbility") return false;
   const ability = object?.abilities?.[action.data.ability_index];
   if (ability?.consumes_source === true) return true;
@@ -96,10 +102,9 @@ export function requiresConfirmation(
  * The pointer guard window for a chooser showing `actions`, or 0 when the
  * chooser must accept the first pointer click immediately.
  *
- * Only the lone `ActivateAbility` confirm step is guarded: that is the case the
- * `confirmActivations` preference creates, where the click that opened the
- * chooser would otherwise also accept it. Every other lone row — a prepared
- * copy, a keyword activation, a play — keeps its instant click.
+ * Only a lone `ActivateAbility` or `ActivateNinjutsu` confirmation is guarded:
+ * the click that opened the chooser must not also accept it. Multi-action
+ * choosers and other rows, including prepared copies, accept clicks immediately.
  */
 export function pointerGuardMsFor(
   confirmActivations: boolean,
@@ -107,7 +112,7 @@ export function pointerGuardMsFor(
 ): number {
   return confirmActivations
     && actions.length === 1
-    && actions[0].type === "ActivateAbility"
+    && (actions[0].type === "ActivateAbility" || actions[0].type === "ActivateNinjutsu")
     ? CONFIRM_ACTIVATION_GUARD_MS
     : 0;
 }

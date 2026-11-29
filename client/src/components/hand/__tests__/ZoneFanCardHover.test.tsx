@@ -623,4 +623,99 @@ describe("hand pending ability choice (441)", () => {
     expect(dispatchAction).toHaveBeenCalledWith(action);
     expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
   });
+
+  it("opens the chooser instead of dispatching a lone ninjutsu action from hand", () => {
+    const cost = { type: "Cost", shards: ["Blue"], generic: 1 } as const;
+    const ninja = gameObjectFactory
+      .creature(2, 2)
+      .withId(302)
+      .inHand()
+      .named("Ninja of the Deep Hours")
+      .withCost(["Blue"], 3)
+      .build({
+        card_types: { supertypes: [], core_types: ["Creature"], subtypes: ["Human", "Ninja"] },
+        color: ["Blue"],
+        base_color: ["Blue"],
+        keywords: [{ Ninjutsu: cost }],
+        base_keywords: [{ Ninjutsu: cost }],
+        abilities: [{
+          kind: "Activated",
+          effect: { type: "RuntimeHandled", handler: "NinjutsuFamily" },
+          cost: { type: "NinjutsuFamily", variant: "Ninjutsu", mana_cost: cost },
+        }],
+        trigger_definitions: [{
+          mode: "DamageDone",
+          valid_source: { type: "SelfRef" },
+          valid_target: { type: "Player" },
+          damage_kind: "CombatOnly",
+          trigger_zones: ["Battlefield"],
+          optional: true,
+          execute: {
+            kind: "Spell",
+            effect: { type: "Draw", count: { type: "Fixed", value: 1 }, target: { type: "Controller" } },
+            optional: true,
+          },
+          description: "Whenever ~ deals combat damage to a player, you may draw a card.",
+        }],
+      });
+    const attacker = gameObjectFactory.creature(1, 1).withId(303).tapped()
+      .named("Merfolk of the Pearl Trident")
+      .withCost(["Blue"])
+      .build({
+        card_types: { supertypes: [], core_types: ["Creature"], subtypes: ["Merfolk"] },
+        color: ["Blue"],
+        base_color: ["Blue"],
+      });
+    const action: GameAction = {
+      type: "ActivateNinjutsu",
+      data: { ninjutsu_object_id: ninja.id, creature_to_return: attacker.id },
+    };
+    const gameState = gameStateFactory
+      .withPlayers({
+        id: 0,
+        hand: [ninja.id],
+        mana_pool: {
+          mana: [
+            { color: "Blue", source_id: 304, pip_id: 1, snow: false, restrictions: [] },
+            { color: "Blue", source_id: 305, pip_id: 2, snow: false, restrictions: [] },
+          ],
+        },
+      }, 1)
+      .withObjects(ninja, attacker)
+      .onTurn(5)
+      .inPhase("DeclareBlockers")
+      .priority(0)
+      .build({
+        combat: {
+          attackers: [{ object_id: attacker.id, defending_player: 1, attack_target: { type: "Player", data: 1 } }],
+          blocker_assignments: {},
+          blocker_to_attacker: {},
+          blockers_declared_by: [1],
+          pending_blocker_declaration_events: [],
+          damage_assignments: {},
+          first_strike_done: false,
+          damage_step_index: null,
+          pending_damage: [],
+          regular_damage_done: false,
+        },
+      });
+    useGameStore.setState({
+      gameMode: "local",
+      gameState,
+      waitingFor: gameState.waiting_for,
+      legalActions: [action],
+      legalActionsByObject: { [ninja.id]: [action] },
+      spellCosts: {},
+    });
+    usePreferencesStore.setState({ confirmActivations: true });
+
+    const { container } = render(<PlayerHand />);
+    fireEvent.dblClick(container.querySelector("[data-hand-card]") as HTMLElement);
+
+    expect(dispatchAction).not.toHaveBeenCalled();
+    expect(useUiStore.getState().pendingAbilityChoice).toEqual({
+      objectId: ninja.id,
+      actions: [action],
+    });
+  });
 });

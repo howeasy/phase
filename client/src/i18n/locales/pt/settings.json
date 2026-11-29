@@ -43,7 +43,7 @@
     "unCardActionsDescription": "Join in the silly parts of Unglued, Unhinged, Unstable and Unfinity cards: say-it prompts (Rod of Spanking), the Gotcha! button, and a menu of gestures. Off by default. Prompts and menu entries only appear when a card in the game uses them.",
     "confirmActivations": "Confirmar habilidades",
     "confirmActivationsToggle": "Perguntar antes de ativar habilidades",
-    "confirmActivationsDescription": "Ativar uma habilidade de um permanente ou de uma carta na sua mão, cemitério, biblioteca ou zona de comando, incluindo habilidades de lealdade, abre primeiro uma confirmação. Habilidades de mana e o virar de terrenos continuam exigindo um único virar. Desativado por padrão.",
+    "confirmActivationsDescription": "Ativar uma habilidade de um permanente ou de uma carta na sua mão, cemitério, biblioteca ou zona de comando, incluindo habilidades de lealdade, abre primeiro uma confirmação. Habilidades de mana e o virar de terrenos continuam exigindo um único virar. Desativado por padrão. Equipar seleciona automaticamente a criatura se houver só um alvo válido; tripular, estação e selar pedem que você escolha primeiro as criaturas.",
     "priorityAlertsDescription": "Receba um aviso quando a prioridade voltar a você após uma espera. O som toca quando você está em outra aba ou janela, ou quando uma janela no turno de um oponente fica sem resposta por {{seconds}} segundos; nesse momento o brilho dela também fica mais forte. Brilho também faz pulsar a borda da caixa “Sua prioridade” enquanto a decisão for sua; com Brilho desligado, a borda fica fixa.",
     "logDockSide": "Posição do registro do jogo",
     "spellPayment": "Pagamento de Mágicas",

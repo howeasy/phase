@@ -13,6 +13,7 @@ import {
   gameObjectFactory,
 } from "../../../test/factories/gameObjectFactory.ts";
 import {
+  buildCommanderFormatConfig,
   buildGameState,
   buildPlayers,
   buildPriorityWaitingFor,
@@ -492,11 +493,8 @@ describe("ConspiracyCardZone", () => {
 });
 
 /**
- * 441 — the command-zone tile of the source ring. There is deliberately NO
- * `confirmActivations` row here: this surface dispatches only `CastSpell`
- * (double-click / drag) and `ActivateNinjutsu`, and the preference gates a lone
- * non-mana `ActivateAbility` (CR 702.49d keyword activations keep their existing
- * gesture — see `requiresConfirmation` in `viewmodel/cardActionChoice.ts`).
+ * 441 — the command-zone tile of the source ring, including a lone commander
+ * ninjutsu action when `confirmActivations` is on.
  *
  * The commander is Yuriko, the Tiger's Shadow with her real printed card data.
  * Her "Commander ninjutsu {U}{B}" (CR 702.49d) is offered once per unblocked
@@ -621,44 +619,43 @@ function yurikoCommander(): GameObject {
   });
 }
 
-// Real vanilla creatures from card-data (no Oracle text, no abilities): Grizzly
-// Bears {1}{G} 2/2 Bear and Savannah Lions {W} 2/1 Cat.
-const GRIZZLY_BEARS_ID = 9;
-const SAVANNAH_LIONS_ID = 12;
+// Printed vanilla creatures in Yuriko's color identity.
+const MERFOLK_ID = 9;
+const WALKING_CORPSE_ID = 12;
 const ISLAND_ID = 21;
 const SWAMP_ID = 22;
 const SWAMP_TWO_ID = 23;
 
-function grizzlyBears(): GameObject {
+function merfolkOfThePearlTrident(): GameObject {
   return buildGameObject({
-    id: GRIZZLY_BEARS_ID,
-    card_id: GRIZZLY_BEARS_ID,
-    name: "Grizzly Bears",
-    card_types: { supertypes: [], core_types: ["Creature"], subtypes: ["Bear"] },
-    mana_cost: { type: "Cost", shards: ["Green"], generic: 1 },
-    color: ["Green"],
-    base_color: ["Green"],
-    power: 2,
-    toughness: 2,
-    base_power: 2,
-    base_toughness: 2,
+    id: MERFOLK_ID,
+    card_id: MERFOLK_ID,
+    name: "Merfolk of the Pearl Trident",
+    card_types: { supertypes: [], core_types: ["Creature"], subtypes: ["Merfolk"] },
+    mana_cost: { type: "Cost", shards: ["Blue"], generic: 0 },
+    color: ["Blue"],
+    base_color: ["Blue"],
+    power: 1,
+    toughness: 1,
+    base_power: 1,
+    base_toughness: 1,
     tapped: true,
   });
 }
 
-function savannahLions(): GameObject {
+function walkingCorpse(): GameObject {
   return buildGameObject({
-    id: SAVANNAH_LIONS_ID,
-    card_id: SAVANNAH_LIONS_ID,
-    name: "Savannah Lions",
-    card_types: { supertypes: [], core_types: ["Creature"], subtypes: ["Cat"] },
-    mana_cost: { type: "Cost", shards: ["White"], generic: 0 },
-    color: ["White"],
-    base_color: ["White"],
+    id: WALKING_CORPSE_ID,
+    card_id: WALKING_CORPSE_ID,
+    name: "Walking Corpse",
+    card_types: { supertypes: [], core_types: ["Creature"], subtypes: ["Zombie"] },
+    mana_cost: { type: "Cost", shards: ["Black"], generic: 1 },
+    color: ["Black"],
+    base_color: ["Black"],
     power: 2,
-    toughness: 1,
+    toughness: 2,
     base_power: 2,
-    base_toughness: 1,
+    base_toughness: 2,
     tapped: true,
   });
 }
@@ -711,11 +708,13 @@ function seedYuriko(
   ];
   const permanents = [...attackers, ...lands];
   const gameState = buildGameState({
+    format_config: buildCommanderFormatConfig(),
+    turn_number: 5,
     active_player: 0,
     priority_player: 0,
     phase: scene === "combat" ? "DeclareBlockers" : "PreCombatMain",
     turn_decision_controller: null,
-    players: buildPlayers([0, 1]),
+    players: buildPlayers([{ id: 0, life: 40 }, { id: 1, life: 40 }]),
     objects: buildObjectMap(commander, ...permanents),
     command_zone: [commander.id],
     battlefield: permanents.map((object) => object.id),
@@ -771,9 +770,10 @@ describe("CommanderCardZone pending ability choice ring (441)", () => {
 
   it("rings exactly one tile when Yuriko's commander ninjutsu offers two returnable attackers", () => {
     // CR 702.49d: one ActivateNinjutsu per unblocked attacker the player
-    // controls (Grizzly Bears, Savannah Lions), so the click is a real choice.
-    const actions = [ninjutsuAction(GRIZZLY_BEARS_ID), ninjutsuAction(SAVANNAH_LIONS_ID)];
-    seedYuriko(actions, { attackers: [grizzlyBears(), savannahLions()] });
+    // controls, so the click is a real choice.
+    const actions = [ninjutsuAction(MERFOLK_ID), ninjutsuAction(WALKING_CORPSE_ID)];
+    usePreferencesStore.setState({ confirmActivations: true });
+    seedYuriko(actions, { attackers: [merfolkOfThePearlTrident(), walkingCorpse()] });
 
     const { container } = render(<CommanderCardZone playerId={0} />);
     const tile = screen.getByRole("button");
@@ -799,8 +799,8 @@ describe("CommanderCardZone pending ability choice ring (441)", () => {
     // Commander ninjutsu makes the tile actionable (amber) until the click
     // opens the chooser; the cyan ring must then replace the amber one. Casting
     // Yuriko is a sorcery-speed play, so it is not offered in the same step.
-    const actions = [ninjutsuAction(GRIZZLY_BEARS_ID), ninjutsuAction(SAVANNAH_LIONS_ID)];
-    seedYuriko(actions, { attackers: [grizzlyBears(), savannahLions()] });
+    const actions = [ninjutsuAction(MERFOLK_ID), ninjutsuAction(WALKING_CORPSE_ID)];
+    seedYuriko(actions, { attackers: [merfolkOfThePearlTrident(), walkingCorpse()] });
 
     const { container } = render(<CommanderCardZone playerId={0} />);
     const tile = screen.getByRole("button");
@@ -834,15 +834,31 @@ describe("CommanderCardZone pending ability choice ring (441)", () => {
     expect(screen.getByRole("button").className).not.toContain("ring-cyan-300");
   });
 
-  it("does not gate commander ninjutsu on confirmActivations (keyword activation)", () => {
-    // One unblocked attacker, one legal ActivateNinjutsu.
-    const action = ninjutsuAction(GRIZZLY_BEARS_ID);
+  it("opens the chooser without dispatching lone commander ninjutsu when confirmation is on", () => {
+    const action = ninjutsuAction(MERFOLK_ID);
     usePreferencesStore.setState({ confirmActivations: true });
-    seedYuriko([action], { attackers: [grizzlyBears()] });
+    seedYuriko([action], { attackers: [merfolkOfThePearlTrident()] });
+
+    render(<CommanderCardZone playerId={0} />);
+    const tile = screen.getByRole("button");
+    fireEvent.click(tile);
+
+    expect(dispatchAction).not.toHaveBeenCalled();
+    expect(useUiStore.getState().pendingAbilityChoice).toEqual({
+      objectId: COMMANDER_ID,
+      actions: [action],
+    });
+    expect(tile.className).toContain("ring-cyan-300");
+  });
+
+  it("dispatches the same lone commander ninjutsu when confirmation is off", () => {
+    const action = ninjutsuAction(MERFOLK_ID);
+    seedYuriko([action], { attackers: [merfolkOfThePearlTrident()] });
 
     render(<CommanderCardZone playerId={0} />);
     fireEvent.click(screen.getByRole("button"));
 
+    expect(dispatchAction).toHaveBeenCalledTimes(1);
     expect(dispatchAction).toHaveBeenCalledWith(action);
     expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
   });

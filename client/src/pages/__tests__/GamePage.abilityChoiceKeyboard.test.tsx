@@ -330,6 +330,48 @@ afterEach(() => {
 });
 
 describe("GamePage — ability chooser keyboard handoff", () => {
+  it("guards the named commander ninjutsu row and dispatches it on a fresh Enter", async () => {
+    const commander = gameObjectFactory
+      .commander()
+      .withId(ENGINE_ID)
+      .named("Test Ninja Commander")
+      .build({ keywords: [{ CommanderNinjutsu: { type: "Cost", shards: ["Blue", "Black"], generic: 0 } }] });
+    const attacker = gameObjectFactory.creature().withId(ENGINE_ID + 1)
+      .named("Test Unblocked Attacker")
+      .build();
+    const action: ObjectAction = {
+      type: "ActivateNinjutsu",
+      data: { ninjutsu_object_id: commander.id, creature_to_return: attacker.id },
+    };
+    const gameState = gameStateFactory.commander()
+      .withPlayers(0, 1)
+      .withObjects(commander, attacker)
+      .priority(0)
+      .build({ command_zone: [commander.id] });
+    storeOverrides.gameState = gameState;
+    storeOverrides.waitingFor = gameState.waiting_for;
+    useUiStore.getState().setPendingAbilityChoice({ objectId: commander.id, actions: [action] });
+    usePreferencesStore.setState({ confirmActivations: true });
+
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    try {
+      const user = userEvent.setup();
+      render(gamePageElement());
+      const option = screen.getByRole("button", { name: /Ninjutsu — return Test Unblocked Attacker/ });
+      await waitFor(() => expect(option).toHaveFocus());
+
+      fireEvent.click(option, { detail: 1 });
+      expect(dispatchMock).not.toHaveBeenCalled();
+
+      await user.keyboard("{Enter}");
+      expect(dispatchMock).toHaveBeenCalledTimes(1);
+      expect(dispatchMock).toHaveBeenCalledWith(action);
+      expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("focuses the first option and confirms it with a fresh Enter without passing priority or arming auto-pass", async () => {
     // The confirm guard is armed: keyboard activation must not be delayed by it.
     usePreferencesStore.setState({ confirmActivations: true });

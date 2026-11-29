@@ -18,7 +18,7 @@ import { usePreferencesStore } from "../../stores/preferencesStore.ts";
  * gate — it may carry no description. Runtime-granted abilities with no entry
  * at that index (plot from the library top) keep auto-dispatching: the client
  * has no entry, kind, or cost to present. Mana abilities (CR 605.1a) and land
- * taps stay one tap; keyword actions are not ActivateAbility and are untouched.
+ * taps stay one tap. Ninjutsu has its own confirmable action type.
  *
  * Fictional names only — never attach a made-up ability to a real card.
  */
@@ -94,6 +94,11 @@ const crewAction: GameAction = {
   data: { vehicle_id: 1, creature_ids: [2] },
 };
 
+const ninjutsuAction: GameAction = {
+  type: "ActivateNinjutsu",
+  data: { ninjutsu_object_id: 1, creature_to_return: 2 },
+};
+
 function affordancesFor(objectId: number): ActivationAffordances {
   return {
     activatableObjectIds: new Set([objectId]),
@@ -105,23 +110,23 @@ describe("pointerGuardMsFor", () => {
   const preparedCopy: GameAction = { type: "CastPreparedCopy", data: { source: 1 } };
   const playLand: GameAction = { type: "PlayLand", data: { object_id: 1, card_id: 1 } };
 
-  it("guards only the lone ActivateAbility confirm step", () => {
-    expect(pointerGuardMsFor(true, [pingAbility])).toBe(CONFIRM_ACTIVATION_GUARD_MS);
+  it.each([pingAbility, ninjutsuAction])("guards a lone $type confirmation", (action) => {
+    expect(pointerGuardMsFor(true, [action])).toBe(CONFIRM_ACTIVATION_GUARD_MS);
   });
 
-  it("returns 0 when the preference is off", () => {
-    expect(pointerGuardMsFor(false, [pingAbility])).toBe(0);
+  it.each([pingAbility, ninjutsuAction])("does not guard $type when the preference is off", (action) => {
+    expect(pointerGuardMsFor(false, [action])).toBe(0);
   });
 
   it("returns 0 for a multi-action chooser", () => {
-    expect(pointerGuardMsFor(true, [pingAbility, pingAbility])).toBe(0);
+    expect(pointerGuardMsFor(true, [pingAbility, ninjutsuAction])).toBe(0);
   });
 
   it("returns 0 for a lone prepared copy", () => {
     expect(pointerGuardMsFor(true, [preparedCopy])).toBe(0);
   });
 
-  it("returns 0 for keyword and play actions", () => {
+  it("returns 0 for Crew and play actions", () => {
     expect(pointerGuardMsFor(true, [crewAction])).toBe(0);
     expect(pointerGuardMsFor(true, [playLand])).toBe(0);
   });
@@ -151,6 +156,15 @@ describe("confirmActivations preference", () => {
     const object = makeTestPinger();
     expect(requiresConfirmation(pingAbility, object)).toBe(true);
     expect(resolveSingleActionDispatch([pingAbility], object)).toBeNull();
+  });
+
+  it("gates a lone ninjutsu action only when the preference is on", () => {
+    expect(requiresConfirmation(ninjutsuAction, undefined)).toBe(false);
+    expect(resolveSingleActionDispatch([ninjutsuAction], undefined)).toBe(ninjutsuAction);
+
+    usePreferencesStore.setState({ confirmActivations: true });
+    expect(requiresConfirmation(ninjutsuAction, undefined)).toBe(true);
+    expect(resolveSingleActionDispatch([ninjutsuAction], undefined)).toBeNull();
   });
 
   it("on: a published entry without a description still requires the chooser", () => {

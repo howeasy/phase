@@ -3645,10 +3645,8 @@ function AbilityChoiceModal() {
       // window starts over rather than inheriting the previous prompt's.
       key={pending.objectId}
       title={localized?.name || obj.name}
-      // Only the lone-ActivateAbility confirm step is guarded: the double-click
-      // that opened it must not also accept it. Multi-action choosers, prepared
-      // copies, keyword activations and the preference being off keep today's
-      // instant click.
+      // Keep the opening click from also accepting a lone activation
+      // confirmation. Multi-action choosers and other rows stay immediate.
       pointerGuardMs={pointerGuardMsFor(confirmActivations, pending.actions)}
       // The chooser is the prompt the player is already answering: land
       // keyboard focus on its first offered row so Enter/Space confirms

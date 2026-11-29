@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CONFIRM_ACTIVATION_GUARD_MS } from "../../../constants/game.ts";
+import { pointerGuardMsFor } from "../../../viewmodel/cardActionChoice.ts";
 import { ChoiceModal } from "../ChoiceModal.tsx";
 
 /**
@@ -90,6 +91,32 @@ describe("ChoiceModal pointer guard for the confirm step", () => {
     fireEvent.pointerDown(option);
     fireEvent.click(option, { detail: 1 });
 
+    expect(onChoose).toHaveBeenCalledTimes(1);
+    expect(onChoose).toHaveBeenCalledWith("0");
+  });
+
+  it("guards a lone ninjutsu row for the confirmation window", () => {
+    const onChoose = vi.fn();
+    const label = "Ninjutsu — return Test Attacker";
+    render(
+      <ChoiceModal
+        title="Test Ninja"
+        options={[{ id: "0", label }]}
+        pointerGuardMs={pointerGuardMsFor(true, [{
+          type: "ActivateNinjutsu",
+          data: { ninjutsu_object_id: 1, creature_to_return: 2 },
+        }])}
+        onChoose={onChoose}
+      />,
+    );
+    const option = screen.getByRole("button", { name: label });
+
+    nowMs = GUARD_MS - 1;
+    fireEvent.click(option, { detail: 1 });
+    expect(onChoose).not.toHaveBeenCalled();
+
+    nowMs = GUARD_MS;
+    fireEvent.click(option, { detail: 1 });
     expect(onChoose).toHaveBeenCalledTimes(1);
     expect(onChoose).toHaveBeenCalledWith("0");
   });
