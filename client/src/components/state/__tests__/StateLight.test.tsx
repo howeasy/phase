@@ -58,7 +58,7 @@ describe("StateLight", () => {
     const base = declarations(".state-light");
     expect(base.get("opacity")).toBe("0");
     expect(base.get("--state-wash")).toBeUndefined();
-    expect(base.get("background")).toContain("var(--state-wash, 12%)");
+    expect(base.get("background")).toContain("var(--state-wash, 34%)");
     expect(base.get("transition")).toBe(
       "opacity 0.35s ease, transform 0.55s cubic-bezier(0.3, 0.8, 0.3, 1), background 0.4s",
     );

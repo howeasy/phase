@@ -83,6 +83,19 @@ function visiblePart(element: Element, rect: LiveRect): LiveRect | null {
   return { left, top, width: right - left, height: bottom - top };
 }
 
+/** Whether any finite animation is still running on the page. A native
+ *  (Web Animations) move changes no attribute and raises no start or end event,
+ *  so this is the only signal that a card is still travelling. Endless
+ *  decorative loops do not count. */
+function cardsInMotion(): boolean {
+  if (typeof document.getAnimations !== "function") return false;
+  return document.getAnimations().some((animation) => {
+    if (animation.playState !== "running") return false;
+    const end = animation.effect?.getComputedTiming().endTime;
+    return typeof end === "number" && Number.isFinite(end);
+  });
+}
+
 /** True for a mutation that is only an arrow overlay drawing itself. */
 function isOverlayMutation(record: MutationRecord): boolean {
   if (record.target instanceof Element && record.target.closest(OVERLAY_SELECTOR)) {
@@ -217,7 +230,7 @@ export function useLiveElementRects(
       } else {
         settledFrames += 1;
       }
-      if (settledFrames < settleFrames) schedule();
+      if (settledFrames < settleFrames || cardsInMotion()) schedule();
     }
 
     function wake(): void {

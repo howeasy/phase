@@ -12,7 +12,8 @@ import { useTranslation } from "react-i18next";
 
 import type { AttackerInfo, GameObject, ObjectId, WaitingFor } from "../../adapter/types.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
-import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
+import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
+import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import type { GroupedPermanent as GroupedPermanentType } from "../../viewmodel/battlefieldProps";
 import {
@@ -86,6 +87,8 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   const setGroupSelectedCards = useUiStore((s) => s.setGroupSelectedCards);
   const waitingFor = useGameStore((s) => s.waitingFor);
   const gameObjects = useGameStore((s) => s.gameState?.objects);
+  const perspectivePlayerId = usePerspectivePlayerId();
+  const isCompactHeight = useIsCompactHeight();
   const combatAttackers = useGameStore((s) => s.gameState?.combat?.attackers);
   const manaPaymentPreviewSourceIds = useGameStore((s) => s.manaPaymentPreviewSourceIds);
   const {
@@ -235,7 +238,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
       return (
         <div className="relative">
           <PermanentCard objectId={group.ids[0]} />
-          <span className="absolute left-1 top-1 z-30 flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-[10px] font-bold text-white ring-1 ring-gray-500">
+          <span className="absolute left-1 top-1 z-[60] flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-[10px] font-bold text-white ring-1 ring-gray-500">
             ∞
           </span>
         </div>
@@ -263,7 +266,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
         <button
           type="button"
           onClick={onExpand}
-          className="absolute left-1 top-1 z-30 flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-[10px] font-bold text-white ring-1 ring-gray-500 transition-colors hover:bg-black"
+          className="absolute left-1 top-1 z-[60] flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-[10px] font-bold text-white ring-1 ring-gray-500 transition-colors hover:bg-black"
           aria-label={t("permanent.collapseGroup", { name: group.name })}
           title={t("permanent.collapseGroup", { name: group.name })}
         >
@@ -274,12 +277,20 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   }
 
   if (renderMode === "collapsed") {
+    const attacking = selectedAttackerCount > 0 || committedAttackerCount > 0;
+    const stepPx = isCompactHeight ? 12 : 30;
+    const upward = gameObjects?.[group.ids[0]]?.controller === perspectivePlayerId;
     return (
-      <div ref={collapsedAnchorRef} className={`relative ${canOpenPicker ? "z-40" : ""}`}>
+      <div
+        ref={collapsedAnchorRef}
+        className={`relative transition-transform duration-200 ease-out motion-reduce:transition-none ${canOpenPicker || attacking ? "z-40" : ""}`}
+        style={attacking ? { transform: `translateY(${upward ? -stepPx : stepPx}px)` } : undefined}
+      >
         <div className={`relative rounded-lg ${aggregateRingClass}`}>
           <PermanentCard
             objectId={group.ids[0]}
             coveredIds={group.ids}
+            movesWithPile
             onPrimaryClickOverride={canOpenPicker ? () => setPickerOpen(true) : undefined}
           />
           {aggregateRingClass && (
@@ -384,7 +395,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
       <button
         type="button"
         onClick={onExpand}
-        className={`absolute left-1 top-1 z-30 flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-[10px] font-bold text-white transition-colors hover:bg-black ${
+        className={`absolute left-1 top-1 z-[60] flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-[10px] font-bold text-white transition-colors hover:bg-black ${
           combatMode === "blockers"
             ? "ring-2 ring-sky-400 shadow-[0_0_8px_2px_rgba(56,189,248,0.6)]"
             : "ring-1 ring-gray-500"
@@ -417,7 +428,7 @@ function CollapsedGroupBadges({
   const { t } = useTranslation("game");
   const actionCount = selectedAttackerCount || assignedBlockerCount || selectedTapCount;
   return (
-    <div className="pointer-events-none absolute -right-2 top-1 z-40 flex flex-col items-end gap-1">
+    <div className="pointer-events-none absolute -right-2 top-1 z-[60] flex flex-col items-end gap-1">
       {eligibleCount > 0 && (
         <span className="rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-black shadow">
           {t("permanent.eligibleCount", { count: eligibleCount })}

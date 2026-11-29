@@ -45,13 +45,18 @@ export interface Director {
   abandon(): void;
 }
 
+/** The fastest stack pressure may make presentation short of skipping it. */
+const PRESENTATION_PRESSURE_FLOOR = 0.5;
+
 /** The one pace presentation runs at, applied once: speed preference × stack pressure. */
 export function directorPace(
   speedMultiplier: number,
   stackLength: number,
   now: number = performance.now(),
 ): number {
-  return Math.max(0, speedMultiplier * pressureMultiplier(effectiveStackPressure(stackLength, now)));
+  const pressure = pressureMultiplier(effectiveStackPressure(stackLength, now));
+  const shown = pressure > 0 ? Math.max(PRESENTATION_PRESSURE_FLOOR, pressure) : 0;
+  return Math.max(0, speedMultiplier * shown);
 }
 
 /**

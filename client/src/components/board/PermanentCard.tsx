@@ -86,6 +86,9 @@ interface PermanentCardProps {
    *  (card slam, position lookup) can resolve a non-rendered swarm member to this
    *  visible card instead of silently no-op'ing. */
   coveredIds?: number[];
+  /** The pile around this card steps forward for an attack, so the card
+   *  itself stays put. */
+  movesWithPile?: boolean;
 }
 
 const EXILE_GHOST_OFFSET_PX = 20;
@@ -329,6 +332,7 @@ export const PermanentCard = memo(function PermanentCard({
   attachmentRenderPath = [],
   onPrimaryClickOverride,
   coveredIds,
+  movesWithPile = false,
 }: PermanentCardProps) {
   const { t } = useTranslation("game");
   const isMobile = useIsMobile();
@@ -598,6 +602,23 @@ export const PermanentCard = memo(function PermanentCard({
     );
     return () => clearTimeout(timer);
   }, [tokenArrival]);
+  // The entrance itself runs natively from the mount: the card carries a
+  // shared layout id, under which a mount scale handed to the animation
+  // library never played.
+  const entranceRef = useRef(tokenArrival);
+  useLayoutEffect(() => {
+    const arrival = entranceRef.current;
+    const card = cardRef.current;
+    if (!arrival || !card || typeof card.animate !== "function") return undefined;
+    const entrance = card.animate(
+      [
+        { opacity: 0, scale: String(TOKEN_ENTER_SCALE) },
+        { opacity: 1, scale: "1" },
+      ],
+      { duration: arrival.fadeMs, delay: arrival.delayMs, easing: "ease-out", fill: "backwards" },
+    );
+    return () => entrance.cancel();
+  }, []);
   // The source glows once per batch as the tokens land. Tokens mount only at
   // the commit, so the glow starts with the first card that mounts (a
   // collapsed group's representative covers every id it stands in for).
@@ -620,6 +641,31 @@ export const PermanentCard = memo(function PermanentCard({
       { duration: glow.durationMs, easing: "ease-in-out" },
     );
   }, [coveredIds, objectId, obj, reduceMotion]);
+  // A token joining a stack that is already on the board mounts no card of its
+  // own, so the stack's card plays the entrance for it.
+  const joinedRef = useRef<Set<ObjectId> | null>(null);
+  useLayoutEffect(() => {
+    const covered = coveredIds ?? [];
+    const seen = joinedRef.current;
+    joinedRef.current = new Set(covered);
+    if (seen === null || reduceMotion) return;
+    const arrivals = covered
+      .filter((id) => id !== objectId && !seen.has(id))
+      .map((id) => peekTokenArrival(id))
+      .filter((arrival): arrival is TokenArrival => arrival !== null);
+    if (arrivals.length === 0) return;
+    const card = document.querySelector<HTMLElement>(`[data-object-id="${objectId}"]`);
+    if (!card || typeof card.animate !== "function") return;
+    for (const arrival of arrivals) {
+      card.animate(
+        [
+          { opacity: 0.35, scale: String(TOKEN_ENTER_SCALE) },
+          { opacity: 1, scale: "1" },
+        ],
+        { duration: arrival.fadeMs, delay: arrival.delayMs, easing: "ease-out" },
+      );
+    }
+  }, [coveredIds, objectId, reduceMotion]);
   const attackingNow =
     committedAttackerIds.has(objectId)
     || (combatMode === "attackers" && selectedAttackers.includes(objectId));
@@ -1091,28 +1137,13 @@ export const PermanentCard = memo(function PermanentCard({
             ? `${visibleExileLinks.length * EXILE_GHOST_OFFSET_PX}px`
             : undefined,
       }}
-      initial={tokenArrival ? { opacity: 0, scale: TOKEN_ENTER_SCALE } : undefined}
       animate={{
         rotate: isRotatedFull ? tapAngle : 0,
-        opacity: tokenArrival ? 1 : tapOpacity,
-        y: lungeY ?? attackSlide,
-        ...(tokenArrival ? { scale: 1 } : lungeScale ? { scale: lungeScale } : {}),
+        opacity: tapOpacity,
+        y: movesWithPile ? 0 : lungeY ?? attackSlide,
+        ...(lungeScale && !movesWithPile ? { scale: lungeScale } : {}),
       }}
-      transition={tokenArrival
-        ? {
-            ...cardTransition,
-            opacity: {
-              duration: tokenArrival.fadeMs / 1000,
-              delay: tokenArrival.delayMs / 1000,
-              ease: "easeOut" as const,
-            },
-            scale: {
-              duration: tokenArrival.fadeMs / 1000,
-              delay: tokenArrival.delayMs / 1000,
-              ease: "easeOut" as const,
-            },
-          }
-        : cardTransition}
+      transition={cardTransition}
       onClick={handleClick}
       {...longPressHandlers}
       onPointerEnter={handlePointerEnter}

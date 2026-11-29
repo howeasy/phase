@@ -52,7 +52,7 @@ function tokenCreated(objectId: number): GameEvent {
 
 function tokenEtbPair(objectId: number): GameEvent[] {
   return [
-    { type: "ZoneChanged", data: { object_id: objectId, from: "Exile", to: "Battlefield" } },
+    { type: "ZoneChanged", data: { object_id: objectId, from: null, to: "Battlefield" } },
     tokenCreated(objectId),
   ];
 }

@@ -107,8 +107,8 @@ export type PositionSnapshot = Map<number, DOMRect>;
 /** Combat pacing defaults (normal speed). */
 export const COMBAT_ENGAGEMENT_DURATION_MS = 900;
 export const GROUPED_COMBAT_DAMAGE_THRESHOLD = 12;
-export const GROUPED_COMBAT_DAMAGE_DURATION_MS = 900;
-export const GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS = 260;
+export const GROUPED_COMBAT_DAMAGE_DURATION_MS = 1800;
+export const GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS = 520;
 export const DAMAGE_FLURRY_SOURCE_SAMPLE_LIMIT = 16;
 export const DAMAGE_FLURRY_PROJECTILE_MIN = 8;
 export const DAMAGE_FLURRY_PROJECTILE_MAX = 32;
@@ -132,21 +132,28 @@ export const MELD_FORGE_PHASES = {
   flipped: 0.8,
 } as const;
 
+/** The step a token's creation takes: one frame, so the commit is immediate. */
+export const TOKEN_MOUNT_STEP_MS = 16;
+/** The buff glow's full length, and how long it holds the commit back. */
+export const PT_GLOW_MS = 700;
+export const PT_GLOW_STEP_MS = 150;
+
 export const EVENT_DURATIONS: Record<string, number> = {
   ZoneChanged: 400,
   DamageDealt: COMBAT_ENGAGEMENT_DURATION_MS,
   LifeChanged: 300,
   SpellCast: 500,
   CreatureDestroyed: 400,
-  TokenCreated: 400,
+  // The entrance plays on the card's mount, after the commit: no beat before it.
+  TokenCreated: TOKEN_MOUNT_STEP_MS,
   CounterAdded: 200,
   CounterRemoved: 200,
   PermanentTapped: 200,
   PermanentUntapped: 200,
   Melded: MELD_FORGE_DURATION_MS,
-  // The boundary pump glow. Longer than a tap so one highlight reads as a
-  // resolution, not a status flick.
-  PowerToughnessChanged: 600,
+  // The boundary pump glow starts here and runs on (PT_GLOW_MS) while the new
+  // numbers commit.
+  PowerToughnessChanged: PT_GLOW_STEP_MS,
   // A permanent turns over in place: 130 ms to edge-on, 130 ms back.
   Transformed: 260,
   TurnedFaceUp: 260,

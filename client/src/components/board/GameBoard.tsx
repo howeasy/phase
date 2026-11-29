@@ -18,6 +18,7 @@ import {
   getBoardChoiceView,
   getBattlefieldSacrificeChoice,
   getWaitingForObjectChoiceIds,
+  getAllOpponentIds,
   getOpponentIds,
   getSeatCount,
   isSplitBoardActive,
@@ -28,6 +29,7 @@ import { BoardInteractionContext } from "./BoardInteractionContext.tsx";
 import { ArchenemyPanel } from "./ArchenemyPanel.tsx";
 import { CombatLine } from "./CombatLine.tsx";
 import { OpponentSeatPane } from "./OpponentSeatPane.tsx";
+import { SEAT_OUT_MARKER_WIDTH } from "../../animation/gapsMotion.ts";
 import { StateLight } from "../state/StateLight.tsx";
 import { PlayerArea } from "./PlayerArea.tsx";
 import { PlanechasePanel } from "./PlanechasePanel.tsx";
@@ -81,6 +83,10 @@ export const GameBoard = memo(function GameBoard({
   }, [gameState, myId]);
 
   const focusedId = resolveFocusedOpponent(focusedOpponent, opponents);
+  const splitSeats = useMemo(
+    () => getAllOpponentIds(gameState, myId),
+    [gameState, myId],
+  );
   const playerBattlefieldView = useMemo(
     () => buildPlayerBattlefieldView(gameState, myId, showOwnerPrintings),
     [gameState, myId, showOwnerPrintings],
@@ -344,9 +350,24 @@ export const GameBoard = memo(function GameBoard({
             {opponents.length > 0 ? (
               <div
                 className="grid min-h-0 min-w-0 flex-1 items-stretch gap-1 overflow-visible px-1"
-                style={{ gridTemplateColumns: `repeat(${opponents.length}, minmax(0, 1fr))` }}
+                data-split-seats
+                style={{
+                  gridTemplateColumns: splitSeats
+                    .map((id) => (opponents.includes(id) ? "minmax(0, 1fr)" : SEAT_OUT_MARKER_WIDTH))
+                    .join(" "),
+                }}
               >
-                {opponents.map((opponentId) => (
+                {splitSeats.map((opponentId) => (!opponents.includes(opponentId) ? (
+                  <div
+                    key={opponentId}
+                    data-seat-out={opponentId}
+                    className="flex min-w-0 items-start justify-center rounded-lg border border-white/10 bg-slate-950/60 pt-2"
+                  >
+                    <span className="rounded-full bg-red-900/60 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-red-300">
+                      {t("opponentHud.out")}
+                    </span>
+                  </div>
+                ) : (
                   <OpponentSeatPane
                     key={opponentId}
                     playerId={opponentId}
@@ -357,7 +378,7 @@ export const GameBoard = memo(function GameBoard({
                     onKickPlayer={onKickPlayer}
                     onViewZone={onViewZone}
                   />
-                ))}
+                )))}
               </div>
             ) : (
               <div className="flex flex-1 items-center justify-center">

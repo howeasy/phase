@@ -170,7 +170,9 @@ describe("GamePage corner column", () => {
     // covers them. No drag changes the band any more.
     const handRow = document.querySelector<HTMLElement>('[data-flex-zone="playerHandRow"]');
     const band = handRow?.parentElement;
-    expect(band?.style.getPropertyValue("bottom")).toBe("var(--player-bar-clearance, 0px)");
+    expect(band?.style.getPropertyValue("bottom")).toBe(
+      "calc(var(--player-bar-clearance, 0px) + var(--hand-card-h, 0px) * 0.25)",
+    );
     expect(band?.style.getPropertyValue("height")).toBe("var(--game-player-row-height)");
     expect(band?.style.getPropertyValue("clip-path")).toBe("");
     expect(band?.style.getPropertyValue("z-index")).toBe("");
@@ -205,7 +207,9 @@ describe("GamePage corner column", () => {
     act(() => useUiStore.setState({ isDragging: true }));
     expect(band?.style.getPropertyValue("clip-path")).toBe("");
     expect(band?.style.getPropertyValue("z-index")).toBe("");
-    expect(band?.style.getPropertyValue("bottom")).toBe("var(--player-bar-clearance, 0px)");
+    expect(band?.style.getPropertyValue("bottom")).toBe(
+      "calc(var(--player-bar-clearance, 0px) + var(--hand-card-h, 0px) * 0.25)",
+    );
     act(() => useUiStore.setState({ isDragging: false }));
   });
 

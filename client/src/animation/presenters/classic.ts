@@ -152,6 +152,7 @@ const CARD_SIZE_VARIABLES = [
   "--card-h",
   "--hand-card-scale",
   "--hand-fan-width-budget",
+  "--hand-card-width-budget",
 ] as const;
 
 /** Castable wing cards currently rendered in one player's fan. */
@@ -869,27 +870,39 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
         );
       });
 
-      // A split pane is its own seat: it folds toward its left edge while the
-      // committed grid drops it. The tabbed layout's tab narrows instead.
-      if (
-        board
-        && board.dataset.testid?.startsWith("opponent-seat-pane")
-        && typeof board.animate === "function"
-      ) {
-        animations.push(
-          board.animate(
-            [
-              { transform: "scaleX(1)", transformOrigin: "left center" },
-              { transform: "scaleX(.12)", opacity: "0" },
-            ],
-            {
-              duration: timing.reflowMs,
-              delay: timing.reflowDelayMs,
-              easing: MOMENT_EASE_OUT,
-              fill: "forwards",
-            },
-          ),
-        );
+      // A split pane is its own seat: its column narrows to the Out marker's
+      // width while the other columns widen into the room, as the commit will
+      // lay them out.
+      const grid = pane?.parentElement;
+      if (pane && grid && typeof grid.animate === "function") {
+        const columns = window
+          .getComputedStyle(grid)
+          .gridTemplateColumns.split(" ")
+          .map((value) => parseFloat(value));
+        const seat = Array.from(grid.children).indexOf(pane);
+        const marker = 3.25 * parseFloat(window.getComputedStyle(document.documentElement).fontSize || "16");
+        const open = columns.filter((width, index) => index !== seat && width > marker + 1);
+        if (columns.every(Number.isFinite) && seat >= 0 && open.length > 0) {
+          const share = (columns[seat]! - marker) / open.length;
+          const next = columns.map((width, index) =>
+            index === seat ? marker : width > marker + 1 ? width + share : width,
+          );
+          const template = (widths: number[]) => widths.map((width) => `${width}px`).join(" ");
+          animations.push(
+            grid.animate(
+              [
+                { gridTemplateColumns: template(columns) },
+                { gridTemplateColumns: template(next) },
+              ],
+              {
+                duration: timing.reflowMs,
+                delay: timing.reflowDelayMs,
+                easing: MOMENT_EASE_OUT,
+                fill: "forwards",
+              },
+            ),
+          );
+        }
       }
 
       // The multiplayer opponent tab is the seat that narrows to its Out

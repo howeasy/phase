@@ -36,6 +36,7 @@ import {
   GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS,
   GROUPED_EVENT_RUN_THRESHOLD,
   GROUPED_TOKEN_CREATION_THRESHOLD,
+  TOKEN_MOUNT_STEP_MS,
   defaultPacingMultipliers,
   eventCategory,
 } from "./types";
@@ -344,7 +345,11 @@ function toEffect(
   // CR 701.24: the riffle's last card starts 12 ms after the one before, so
   // its step covers the full stagger rather than a single card's 260 ms.
   const shuffleTiming = libraryShuffle(event) ? shuffleRiffleTiming(1) : null;
-  const baseDuration = drawTiming
+  // A token arrives from no zone: there is nothing to show before its mount.
+  const tokenEntry = event.type === "ZoneChanged" && !event.data.from;
+  const baseDuration = tokenEntry
+    ? TOKEN_MOUNT_STEP_MS
+    : drawTiming
     ? drawTiming.durationMs
     : shuffleTiming
       ? shuffleTiming.totalMs

@@ -104,10 +104,10 @@ describe("PowerToughnessChanged presentation", () => {
     const [keyframes, timing] = card.animate.mock.calls[0];
     expect(keyframes).toEqual([
       { boxShadow: "0 0 0 0 rgba(0,0,0,0)" },
-      { boxShadow: "0 0 18px 4px rgba(251,191,36,.55)" },
+      { boxShadow: "0 0 0 3px rgba(251,191,36,.95), 0 0 24px 10px rgba(251,191,36,.8)" },
       { boxShadow: "0 0 0 0 rgba(0,0,0,0)" },
     ]);
-    expect(timing).toEqual({ duration: 600, easing: "ease-out" });
+    expect(timing).toEqual({ duration: 700, easing: "ease-out" });
   });
 
   it("does not glow when the pre-snapshot incarnation is stale", () => {
@@ -172,7 +172,7 @@ describe("PowerToughnessChanged presentation", () => {
     );
 
     const [keyframes] = card.animate.mock.calls[0];
-    expect(keyframes[1]).toEqual({ boxShadow: "0 0 18px 4px rgba(100,116,139,.5)" });
+    expect(keyframes[1]).toEqual({ boxShadow: "0 0 0 3px rgba(100,116,139,.95), 0 0 24px 10px rgba(71,85,105,.8)" });
   });
 
   it("shows a still outline under reduced motion and under minimal VFX", () => {

@@ -274,7 +274,7 @@ export function ActionButton() {
   const actionBlocked = actionPending;
   const hasAutoPass = stateDisplay.autoPass !== "none";
   const panelClassName =
-    "flex max-w-[min(32rem,calc(100vw-1.25rem))] flex-row flex-wrap items-center justify-end gap-1.5 rounded-[10px] border border-white/10 bg-slate-950/92 p-2 shadow-[0_12px_32px_rgba(15,23,42,0.45)] max-lg:portrait:w-full max-lg:portrait:max-w-none max-lg:portrait:flex-col max-lg:portrait:flex-nowrap max-lg:portrait:gap-1 max-lg:portrait:p-1.5 lg:w-full lg:max-w-none lg:border-transparent lg:bg-transparent lg:p-0 lg:shadow-none lg:gap-2 [@media(max-height:500px)]:gap-1 [@media(max-height:500px)]:p-1 [@media(max-height:500px)]:rounded-[8px] [@media(max-height:500px)]:border-transparent [@media(max-height:500px)]:bg-transparent [@media(max-height:500px)]:shadow-none";
+    "flex max-w-[min(32rem,calc(100vw-1.25rem))] flex-row flex-wrap items-center justify-end gap-1.5 rounded-[10px] border border-white/10 bg-slate-950/92 p-2 shadow-[0_12px_32px_rgba(15,23,42,0.45)] max-lg:portrait:w-full max-lg:portrait:max-w-none max-lg:portrait:flex-col max-lg:portrait:flex-nowrap max-lg:portrait:gap-1 max-lg:portrait:p-1.5 lg:w-full lg:max-w-none lg:gap-2 [@media(max-height:500px)]:gap-1 [@media(max-height:500px)]:p-1 [@media(max-height:500px)]:rounded-[8px] [@media(max-height:500px)]:border-transparent [@media(max-height:500px)]:bg-transparent [@media(max-height:500px)]:shadow-none";
   // Layout B: the primary button is the column's last row (56px, full width);
   // every other button shares one equal-width row (32px, wrapping only when
   // there are more than the two the mock-up shows). `order-last` keeps the

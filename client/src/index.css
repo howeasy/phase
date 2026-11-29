@@ -1208,7 +1208,7 @@ select.select-dark option {
   height: 58%;
   background: radial-gradient(
     55% 100% at 50% 100%,
-    color-mix(in srgb, var(--state-who) var(--state-wash, 12%), transparent),
+    color-mix(in srgb, var(--state-who) var(--state-wash, 34%), transparent),
     transparent 72%
   );
   /* Unlit is invisible but mounted, so the wash can fade between the two

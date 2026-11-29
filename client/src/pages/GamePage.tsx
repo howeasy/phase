@@ -1877,7 +1877,9 @@ function GamePageContent({
             className={slimBar ? "absolute inset-x-0" : undefined}
             style={slimBar
               ? {
-                  bottom: "var(--player-bar-clearance, 0px)",
+                  // A quarter of a card more than the bar's own height, so
+                  // most of each resting card shows above it.
+                  bottom: "calc(var(--player-bar-clearance, 0px) + var(--hand-card-h, 0px) * 0.25)",
                   height: "var(--game-player-row-height)",
                 }
               : undefined}

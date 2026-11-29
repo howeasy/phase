@@ -583,14 +583,14 @@ describe("a draw's whole-row geometry at the committed count", () => {
     expect(predicted!.width).toBeCloseTo((0.92 * 400) / spreadFactor(3, "wide"), 1);
   });
 
-  it("carries a hand scope's narrower fan width budget into the measurement", async () => {
+  it("carries a hand scope's narrower card width budget into the measurement", async () => {
     // The desktop corner column narrows the budget on an ancestor of the hand,
     // which the measurement clone does not sit inside. happy-dom does not
     // inherit custom properties into computed style, so declare it on the hand.
     const narrow = (container: HTMLElement) => {
       const hand = container.querySelector<HTMLElement>("[data-player-hand]");
       if (!hand) throw new Error("hand missing");
-      hand.style.setProperty("--hand-fan-width-budget", "60vw");
+      hand.style.setProperty("--hand-card-width-budget", "60vw");
     };
     setViewportSizing(400, 120, DEFAULT_HAND_SCALE);
     useGameStore.setState({ gameState: handOnlyState([...CAP_HAND]) });
