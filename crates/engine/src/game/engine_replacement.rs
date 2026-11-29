@@ -37,7 +37,7 @@ use super::effects;
 use super::effects::deal_damage::{
     apply_damage_after_replacement, damage_context_for_pinned_incarnation, DamageResult,
 };
-use super::effects::destroy::apply_destroy_after_replacement;
+use super::effects::destroy::destroy_approved_outer;
 use super::effects::draw::{apply_draw_after_replacement, settle_draw_instruction};
 use super::effects::life::{
     drain_pending_life_total_assignment, settle_life_gain_after_choice,
@@ -3011,7 +3011,12 @@ fn handle_replacement_choice_inner(
                 // triggers all compose naturally through the inner event. If the
                 // inner ZoneChange itself needs a choice, the helper sets
                 // `state.waiting_for` and we propagate it back below.
-                destroy @ ProposedEvent::Destroy { .. } => {
+                destroy @ ProposedEvent::Destroy {
+                    object_id,
+                    source,
+                    cant_regenerate,
+                    ..
+                } => {
                     if let Some((group, fresh)) = staged_destroy_approval_owner {
                         if !fresh {
                             return Ok(state.waiting_for.clone());
@@ -3044,7 +3049,31 @@ fn handle_replacement_choice_inner(
                             }
                         };
                     }
-                    if !apply_destroy_after_replacement(state, destroy, events) {
+                    // CR 614.1 + CR 616.1: the outer `Destroy` is already
+                    // approved, so it is never re-consulted. If its inner move
+                    // can pause, admit the approved event into a one-member
+                    // event-only owner so the later answer cannot lose
+                    // `CreatureDestroyed`; otherwise the synchronous inner
+                    // delivery is exact.
+                    if super::replacement::zone_move_may_pause(
+                        state,
+                        object_id,
+                        Zone::Graveyard,
+                    ) {
+                        match crate::game::zone_pipeline::admit_staged_single_destroy_events_only(
+                            state,
+                            object_id,
+                            source,
+                            cant_regenerate,
+                            Some(destroy),
+                            events,
+                        ) {
+                            crate::game::zone_pipeline::StagedFamilyOutcome::Settled => {}
+                            crate::game::zone_pipeline::StagedFamilyOutcome::Paused => {
+                                return Ok(state.waiting_for.clone());
+                            }
+                        }
+                    } else if !destroy_approved_outer(state, destroy, events) {
                         return Ok(state.waiting_for.clone());
                     }
                 }

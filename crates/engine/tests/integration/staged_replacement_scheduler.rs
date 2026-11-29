@@ -84,6 +84,40 @@ fn round_trip(runner: &mut GameRunner) {
     *runner.state_mut() = restored;
 }
 
+/// CR 614.5 + CR 701.8a: `approved_outer` exists only on the member's own
+/// consulted, approved destruction. In the Akroma's Vengeance board below the
+/// host's outer destruction is replaced by Umbra armor and a withdrawn member
+/// is reset to `Unconsulted`; neither may keep a retained outer event, and an
+/// `Abandoned` member never may.
+fn assert_no_outer_destroy_approval(state: &engine::types::game_state::GameState, case: &str) {
+    use engine::types::game_state::{StagedBatchMemberState, StagedDestroyOuterApproval, StagedMemberOperation};
+    for frame in state.resolution_stack.iter() {
+        if let engine::types::resolution::ResolutionFrame::BatchDelivery(batch) = frame {
+            if let Some(staged) = batch.staged.as_ref() {
+                for member in &staged.members {
+                    let approved_operation = matches!(
+                        member.operation,
+                        StagedMemberOperation::Destroy(op)
+                            if op.outer == StagedDestroyOuterApproval::Approved
+                    );
+                    let unconsulted = matches!(
+                        member.state,
+                        StagedBatchMemberState::Unconsulted
+                            | StagedBatchMemberState::Abandoned
+                            | StagedBatchMemberState::OuterConsulting
+                    );
+                    if !approved_operation || unconsulted {
+                        assert!(
+                            member.approved_outer.is_none(),
+                            "{case}: a withdrawn, unapproved or abandoned member kept an outer destroy approval"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Cast `spell` and pass priority until the population's first decision.
 fn cast_until_decision(runner: &mut GameRunner, spell: ObjectId) {
     runner.cast(spell).commit();
@@ -1174,6 +1208,10 @@ fn akromas_vengeance_lets_one_player_order_the_armor_and_both_auras_moves() {
                             .expect("an offered decision");
                         shown.push(Shown::Order(objects));
                         round_trip(&mut runner);
+                        assert_no_outer_destroy_approval(
+                            runner.state(),
+                            &format!("{case}: decision order"),
+                        );
                         select_decision(&mut runner, pick);
                     }
                     WaitingFor::ReplacementChoice { .. } => {
@@ -1181,6 +1219,10 @@ fn akromas_vengeance_lets_one_player_order_the_armor_and_both_auras_moves() {
                         assert_eq!(player, P1, "{case}");
                         shown.push(Shown::Choice(subject));
                         round_trip(&mut runner);
+                        assert_no_outer_destroy_approval(
+                            runner.state(),
+                            &format!("{case}: replacement choice"),
+                        );
                         let source = if subject == host {
                             armor_applied = true;
                             hyena

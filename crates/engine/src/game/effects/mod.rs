@@ -7126,7 +7126,8 @@ fn batch_completion_matches(
         | BatchCompletion::ForEachCategoryExileComplete { ability, .. } => {
             resolved_chain_matches(ability, query)
         }
-        BatchCompletion::ChangeZonePopulationSettled { .. } => false,
+        BatchCompletion::ChangeZonePopulationSettled { .. }
+        | BatchCompletion::DestroyEventsOnlySettled => false,
         BatchCompletion::LibrarySearchDeliverySettled { resume }
         | BatchCompletion::SearchPartitionPrimaryDelivered { resume, .. } => {
             library_search_resume_matches(resume, query)

@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "CR 701.8a + CR 614.5 + CR 616.1: a staged destruction member can no longer drop the event of a paused move. StagedDestroyOperation.source becomes Option<ObjectId> (a bare id decodes as Some; None is a state-based destruction), StagedBatchMember gains approved_outer (the approved outer Destroy event whose applied set the inner move inherits), and BatchCompletion gains DestroyEventsOnlySettled. An older full-game or P2P peer drops the source, cannot decode the new completion, and would lose or duplicate the destruction event; its numeric source still decodes as Some."
+}

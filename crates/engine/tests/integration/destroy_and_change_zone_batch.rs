@@ -42,7 +42,7 @@ use engine::types::card_type::CoreType;
 use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
 use engine::types::game_state::{
-    GameState, PersistedGameState, PersistedRestoreFinalization, WaitingFor,
+    GameState, PersistedGameState, PersistedRestoreFinalization, ReplacementChoiceKind, WaitingFor,
 };
 use engine::types::identifiers::{CardId, ObjectId, ObjectIncarnationRef};
 use engine::types::keywords::Keyword;
@@ -947,56 +947,10 @@ fn d9_singleton_and_indestructible_negatives() {
                 frame,
                 engine::types::resolution::ResolutionFrame::BatchDelivery(_)
             )),
-        "a one-member destroy population is never admitted to the staged owner"
+        "a no-pause one-member destroy population is never admitted to the staged owner"
     );
-
-    // LIVE discriminator: the same singleton destroy parked on its own
-    // replacement choice must still own no staged BatchDelivery. Asserting
-    // only after completion cannot see a carrier that settled and popped.
-    let mut scenario = GameScenario::new();
-    scenario.at_phase(Phase::PreCombatMain);
-    let victim = {
-        let mut builder = scenario.add_creature(P0, "Pausing Bear", 2, 2);
-        let id = builder.id();
-        // Infrastructure exception: Drudge Skeletons' regeneration shield is
-        // the nearest printed destroy replacement. This optional NoOp only
-        // opens the singleton replacement boundary; it models no printed card.
-        builder.with_replacement_definition(
-            ReplacementDefinition::new(ReplacementEvent::Destroy)
-                .mode(ReplacementMode::Optional { decline: None })
-                .valid_card(TargetFilter::SelfRef)
-                .description("pause the destroy".to_string())
-                .execute(AbilityDefinition::new(AbilityKind::Spell, Effect::NoOp)),
-        );
-        id
-    };
-    let murder = zero_cost_spell(&mut scenario, "Murder", MURDER);
-    let mut runner = scenario.build();
-    let pending = runner
-        .cast(murder)
-        .target_object(victim)
-        .commit()
-        .try_resolve()
-        .expect("a singleton destroy pause is not an error");
-    assert!(
-        matches!(
-            pending.final_waiting_for(),
-            WaitingFor::ReplacementChoice { .. }
-        ),
-        "premise: the singleton destroy is parked on its own replacement, got {:?}",
-        pending.final_waiting_for()
-    );
-    assert!(
-        !pending
-            .state()
-            .resolution_stack
-            .iter()
-            .any(|frame| matches!(
-                frame,
-                engine::types::resolution::ResolutionFrame::BatchDelivery(_)
-            )),
-        "a one-member destroy population parks no staged owner while it is live"
-    );
+    // A one-member destroy that CAN pause is admitted instead: see
+    // `d18_pausable_singleton_is_staged_and_no_pause_singleton_is_not`.
 }
 
 /// C2 (mass battlefield entry): Rise of the Dark Realms returns every creature
@@ -3899,5 +3853,570 @@ fn vengeance_orders_a_choice_inside_umbra_armor_apnap() {
     );
     assert_eq!(state.objects[&umbra].zone, Zone::Exile);
     assert_eq!(state.objects[&p1_creature].zone, Zone::Exile);
+    assert!(state.resolution_stack.is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// Unit 1: the destruction a pause would previously lose
+// (`.destroy-plan.md` §8 unit 1, tests D10–D26).
+// ---------------------------------------------------------------------------
+
+const DOOM_BLADE: &str = "Destroy target nonblack creature.";
+const LEYLINE_OF_THE_VOID: &str = "If this card is in your opening hand, you may begin the game with it on the battlefield.\nIf a card would be put into an opponent's graveyard from anywhere, exile it instead.";
+const MYCOLOTH: &str = "Devour 2 (As this creature enters, you may sacrifice any number of creatures. It enters with twice that many +1/+1 counters on it.)\nAt the beginning of your upkeep, create a 1/1 green Saproling creature token for each +1/+1 counter on this creature.";
+
+/// The staged owner parked at the current pause, if any.
+fn staged_owner_at_pause(
+    state: &GameState,
+) -> Option<&engine::types::game_state::StagedBatchDelivery> {
+    state.resolution_stack.iter().find_map(|frame| match frame {
+        engine::types::resolution::ResolutionFrame::BatchDelivery(batch) => {
+            batch.staged.as_ref()
+        }
+        _ => None,
+    })
+}
+
+fn creature_destroyed_of(events: &[GameEvent], id: ObjectId) -> usize {
+    events
+        .iter()
+        .filter(|event| {
+            matches!(event, GameEvent::CreatureDestroyed { object_id, .. } if *object_id == id)
+        })
+        .count()
+}
+
+/// CR 614.6: "If this creature would die, return it to the battlefield
+/// instead." The repository's established synthetic redirect (no printed card
+/// performs this exact substitution); the canonical fixture is
+/// `destroy_redirect_to_battlefield_delivery_tail.rs:26-29`.
+fn self_redirect_to_battlefield() -> ReplacementDefinition {
+    ReplacementDefinition::new(ReplacementEvent::Moved)
+        .destination_zone(Zone::Graveyard)
+        .valid_card(TargetFilter::SelfRef)
+        .execute(AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::ChangeZone {
+                actor: engine::types::ability::LibraryInstructionActor::Controller,
+                library_shuffle: Default::default(),
+                destination: Zone::Battlefield,
+                origin: None,
+                target: TargetFilter::SelfRef,
+                owner_library: false,
+                enter_transformed: false,
+                enters_under: None,
+                enter_tapped: EtbTapState::Unspecified,
+                enters_attacking: false,
+                up_to: false,
+                enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
+                face_down_profile: None,
+                enters_modified_if: None,
+            },
+        ))
+        .description("Return to the battlefield instead of dying".to_string())
+}
+
+/// Answer whatever prompt the paused resolution raises until priority returns.
+/// Used only by tests whose reach is already asserted at the first prompt.
+fn drive_to_priority(runner: &mut GameRunner, mut events: Vec<GameEvent>) -> Vec<GameEvent> {
+    for _ in 0..24 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::EffectZoneChoice { .. } => {
+                let answered = runner
+                    .act(GameAction::SelectCards { cards: vec![] })
+                    .expect("declining the optional sacrifice is legal");
+                events.extend(answered.events);
+            }
+            WaitingFor::ReplacementChoice { .. } => {
+                let answered = runner
+                    .act(GameAction::ChooseReplacement { index: 0 })
+                    .expect("the offered replacement is answerable");
+                events.extend(answered.events);
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                let answered = runner
+                    .act(GameAction::PassPriority)
+                    .expect("priority passes");
+                events.extend(answered.events);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    events
+}
+
+/// D10 (CR 614.1 + CR 616.1 + CR 701.8a): the inner graveyard move of a
+/// single-target destruction pauses on the Rest in Peace / Leyline of the Void
+/// ordering. The destruction is already approved, so the pause must not lose
+/// `CreatureDestroyed`, and the redirected arrival precedes it.
+#[test]
+fn d10_singleton_inner_pause_emits_one_creature_destroyed() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let victim = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    scenario.add_enchantment_from_oracle(P1, "Rest in Peace", REST_IN_PEACE);
+    scenario.add_enchantment_from_oracle(P1, "Leyline of the Void", LEYLINE_OF_THE_VOID);
+    let doom = zero_cost_spell(&mut scenario, "Doom Blade", DOOM_BLADE);
+
+    let mut runner = scenario.build();
+    let paused = runner.cast(doom).target_object(victim).resolve();
+    let WaitingFor::ReplacementChoice { candidates, .. } = paused.final_waiting_for() else {
+        panic!(
+            "premise: the inner move asks for its redirect order, got {:?}",
+            paused.final_waiting_for()
+        );
+    };
+    assert_eq!(candidates.len(), 2, "Rest in Peace and Leyline both apply");
+    let staged = staged_owner_at_pause(paused.state())
+        .expect("the pausable singleton is admitted to a staged owner");
+    assert!(
+        staged.members.iter().any(|member| matches!(
+            member.operation,
+            engine::types::game_state::StagedMemberOperation::Destroy(_)
+        )),
+        "the parked owner holds the destruction, not a bare zone move"
+    );
+
+    let answered = runner
+        .act(GameAction::ChooseReplacement { index: 0 })
+        .expect("the ordering answer is legal");
+    let state = runner.state();
+    assert_eq!(state.objects[&victim].zone, Zone::Exile);
+    assert_eq!(creature_destroyed_of(&answered.events, victim), 1);
+    let zone_at = answered.events.iter().position(|event| {
+        matches!(event, GameEvent::ZoneChanged { object_id, .. } if *object_id == victim)
+    });
+    let destroyed_at = answered.events.iter().position(|event| {
+        matches!(event, GameEvent::CreatureDestroyed { object_id, .. } if *object_id == victim)
+    });
+    assert!(
+        matches!((zone_at, destroyed_at), (Some(zone), Some(destroyed)) if zone < destroyed),
+        "the moved arrival precedes the destroyed report"
+    );
+    assert!(matches!(state.waiting_for, WaitingFor::Priority { .. }));
+    assert!(state.stack.is_empty());
+    assert!(state.resolution_stack.is_empty());
+}
+
+/// D11 (CR 616.1f + CR 701.8a): an optional redirect that is declined leaves
+/// the event a graveyard move, so the second redirect is still applicable and
+/// the consultation repeats. One event still results.
+///
+/// Infrastructure exception: no printed card has two independent optional
+/// "exile instead of dying" redirects. Rest in Peace is the nearest printed
+/// analogue (a mandatory redirect); the two optional definitions are watching
+/// permanents built by `add_source_authority_optional_replacement`.
+#[test]
+fn d11_repeated_ordering_emits_once() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let victim = scenario.add_creature(P0, "Doomed Bear", 2, 2).id();
+    let watcher_a = scenario.add_creature(P0, "Watcher A", 1, 1).id();
+    let watcher_b = scenario.add_creature(P0, "Watcher B", 1, 1).id();
+    let murder = zero_cost_spell(&mut scenario, "Murder", MURDER);
+
+    let mut runner = scenario.build();
+    add_source_authority_optional_replacement(runner.state_mut(), watcher_a, "Doomed Bear");
+    add_source_authority_optional_replacement(runner.state_mut(), watcher_b, "Doomed Bear");
+
+    let mut events = runner
+        .cast(murder)
+        .target_object(victim)
+        .resolve()
+        .events()
+        .to_vec();
+    let mut prompts = 0usize;
+    // Decline exactly one optional so the event stays a graveyard move; accept
+    // the remaining one so the destination is Exile.
+    let mut declined = false;
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ReplacementChoice {
+                kind, candidates, ..
+            } => {
+                prompts += 1;
+                let index = match kind {
+                    ReplacementChoiceKind::Order => {
+                        let preferred = if declined { watcher_b } else { watcher_a };
+                        candidates
+                            .iter()
+                            .position(|candidate| candidate.source_id == preferred)
+                            .unwrap_or(0)
+                    }
+                    // Accept / decline: index 1 declines.
+                    _ if !declined => {
+                        declined = true;
+                        1
+                    }
+                    _ => 0,
+                };
+                let answered = runner
+                    .act(GameAction::ChooseReplacement { index })
+                    .expect("the offered decision is answerable");
+                events.extend(answered.events);
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                let answered = runner
+                    .act(GameAction::PassPriority)
+                    .expect("priority passes");
+                events.extend(answered.events);
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    assert!(
+        prompts >= 2,
+        "the declined redirect leaves the second one applicable (CR 616.1f)"
+    );
+    assert_eq!(runner.state().objects[&victim].zone, Zone::Exile);
+    assert_eq!(creature_destroyed_of(&events, victim), 1);
+}
+
+/// D14 (CR 614.6 + CR 701.8a): a destruction redirected to the battlefield
+/// runs the delivery tail; Mycoloth's real Devour 2 parks the member *after*
+/// the move, so the destroyed report must still be emitted exactly once and no
+/// `ZoneChanged` exists for a Battlefield→Battlefield move.
+#[test]
+fn d14_post_delivery_tail_pause_emits_once() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let snack = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let victim = {
+        let mut builder = scenario.add_creature(P0, "Mycoloth", 4, 4);
+        let id = builder.id();
+        builder.from_oracle_text_with_keywords(&["Devour"], MYCOLOTH);
+        builder.with_replacement_definition(self_redirect_to_battlefield());
+        id
+    };
+    let doom = zero_cost_spell(&mut scenario, "Doom Blade", DOOM_BLADE);
+
+    let mut runner = scenario.build();
+    let paused = runner.cast(doom).target_object(victim).resolve();
+    assert!(
+        matches!(
+            paused.final_waiting_for(),
+            WaitingFor::EffectZoneChoice { .. }
+        ),
+        "premise: the redirected entry's Devour parks the delivery tail, got {:?}",
+        paused.final_waiting_for()
+    );
+    assert_eq!(
+        paused.state().objects[&victim].zone,
+        Zone::Battlefield,
+        "the victim never left the battlefield"
+    );
+    assert_eq!(
+        paused
+            .events()
+            .iter()
+            .filter(|event| {
+                matches!(event, GameEvent::ZoneChanged { object_id, .. } if *object_id == victim)
+            })
+            .count(),
+        0,
+        "a Battlefield->Battlefield delivery emits no ZoneChanged"
+    );
+    assert_eq!(
+        creature_destroyed_of(paused.events(), victim),
+        0,
+        "the destroyed report waits for the member terminal"
+    );
+    assert!(
+        staged_owner_at_pause(paused.state()).is_some(),
+        "the pausable singleton is still owned"
+    );
+
+    let events = drive_to_priority(&mut runner, paused.events().to_vec());
+    let state = runner.state();
+    assert_eq!(state.objects[&victim].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&snack].zone, Zone::Battlefield);
+    assert_eq!(creature_destroyed_of(&events, victim), 1);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| {
+                matches!(event, GameEvent::ZoneChanged { object_id, .. } if *object_id == victim)
+            })
+            .count(),
+        0
+    );
+}
+
+/// D16 (CR 702.89a + CR 701.8a): two mandatory Umbra armor replacements order
+/// on the outer destruction. Whichever is applied prevents the host's
+/// destruction and destroys its own Aura; the host emits nothing, exactly one
+/// Aura emits one `CreatureDestroyed`, and the instruction publishes one
+/// `EffectResolved`.
+#[test]
+fn d16_outer_prevention_stays_silent() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let host = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let hyena = scenario
+        .add_enchantment_from_oracle(P0, "Hyena Umbra", HYENA_UMBRA)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let spider = scenario
+        .add_enchantment_from_oracle(P0, "Spider Umbra", SPIDER_UMBRA)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let doom = zero_cost_spell(&mut scenario, "Doom Blade", DOOM_BLADE);
+
+    let mut runner = scenario.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), hyena, host);
+    engine::game::effects::attach::attach_to(runner.state_mut(), spider, host);
+    engine::game::layers::flush_layers(runner.state_mut());
+
+    let paused = runner.cast(doom).target_object(host).resolve();
+    let WaitingFor::ReplacementChoice { candidates, .. } = paused.final_waiting_for() else {
+        panic!(
+            "premise: the two Umbras order on the outer destruction, got {:?}",
+            paused.final_waiting_for()
+        );
+    };
+    assert_eq!(candidates.len(), 2);
+    assert!(
+        staged_owner_at_pause(paused.state()).is_some(),
+        "the outer pause belongs to a staged member"
+    );
+
+    let answered = runner
+        .act(GameAction::ChooseReplacement { index: 0 })
+        .expect("the armor order is answerable");
+    let state = runner.state();
+    assert_eq!(
+        state.objects[&host].zone,
+        Zone::Battlefield,
+        "outer prevention leaves the host alive"
+    );
+    assert_eq!(
+        creature_destroyed_of(&answered.events, host),
+        0,
+        "an outer-replaced destruction is not a destruction (CR 701.8b)"
+    );
+    let destroyed_auras = [hyena, spider]
+        .iter()
+        .copied()
+        .filter(|aura| state.objects[aura].zone == Zone::Graveyard)
+        .count();
+    assert_eq!(destroyed_auras, 1, "the applied armor destroys its own Aura");
+    assert_eq!(
+        [hyena, spider]
+            .iter()
+            .map(|aura| creature_destroyed_of(&answered.events, *aura))
+            .sum::<usize>(),
+        1,
+        "the destroyed Aura is reported exactly once"
+    );
+    assert_eq!(
+        answered
+            .events
+            .iter()
+            .filter(|event| matches!(event, GameEvent::EffectResolved { .. }))
+            .count(),
+        1,
+        "the destruction instruction still publishes one resolution"
+    );
+}
+
+/// D17 (CR 701.8a + CR 701.8b): a non-destruction graveyard move redirected by
+/// Rest in Peace is not a destruction. Nothing is staged and no
+/// `CreatureDestroyed` exists.
+#[test]
+fn d17_non_destroy_graveyard_move_emits_no_destroyed() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_enchantment_from_oracle(P0, "Rest in Peace", REST_IN_PEACE);
+    let a = scenario.add_card_to_library_top(P0, "Bear A");
+    let b = scenario.add_card_to_library_top(P0, "Bear B");
+    let c = scenario.add_card_to_library_top(P0, "Bear C");
+    let mill = zero_cost_spell(&mut scenario, "Mill", "Mill three cards.");
+
+    let mut runner = scenario.build();
+    let outcome = runner.cast(mill).resolve();
+    for id in [a, b, c] {
+        assert_eq!(
+            zone_of(&outcome, id),
+            Zone::Exile,
+            "Rest in Peace redirected the milled card"
+        );
+    }
+    assert_eq!(destroyed_events(&outcome), 0);
+    assert_eq!(
+        outcome
+            .events()
+            .iter()
+            .filter(|event| matches!(event, GameEvent::Milled { .. }))
+            .count(),
+        3,
+        "each milled card still reports its mill (CR 701.17a)"
+    );
+    assert!(
+        !outcome.state().resolution_stack.iter().any(|frame| matches!(
+            frame,
+            engine::types::resolution::ResolutionFrame::BatchDelivery(_)
+        )),
+        "a mill never admits a staged destruction owner"
+    );
+}
+
+/// D18 (CR 614.1 + CR 616.1): the admission predicate stages exactly the
+/// destructions that can pause. (a) A plain kill stages nothing. (b) A lone
+/// shield counter is a mandatory prevention: it stages, settles synchronously
+/// with no prompt, and emits nothing. (c) Rest in Peace + Leyline is a real
+/// pause and settles to exactly one event.
+#[test]
+fn d18_pausable_singleton_is_staged_and_no_pause_singleton_is_not() {
+    // (a) predicate false: the scalar path, no staged owner, no counter.
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let plain = scenario.add_creature(P0, "Plain Bear", 2, 2).id();
+    let murder = zero_cost_spell(&mut scenario, "Murder", MURDER);
+    let mut runner = scenario.build();
+    let (plain_outcome, plain_work) =
+        engine::game::replacement::measure_replacement_work(|| {
+            runner.cast(murder).target_object(plain).resolve()
+        });
+    assert_eq!(
+        plain_work.destroy_stagings, 0,
+        "a no-replacement kill never allocates a staged owner"
+    );
+    assert_eq!(zone_of(&plain_outcome, plain), Zone::Graveyard);
+    assert_eq!(destroyed_events(&plain_outcome), 1);
+    assert!(!plain_outcome.state().resolution_stack.iter().any(|frame| matches!(
+        frame,
+        engine::types::resolution::ResolutionFrame::BatchDelivery(_)
+    )));
+
+    // (b) predicate true, mandatory shield: one staging, no prompt, no event.
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let shielded = scenario.add_creature(P0, "Shielded Bear", 2, 2).id();
+    scenario.with_counter(shielded, CounterType::Shield, 1);
+    let murder = zero_cost_spell(&mut scenario, "Murder", MURDER);
+    let mut runner = scenario.build();
+    let (shielded_outcome, shielded_work) =
+        engine::game::replacement::measure_replacement_work(|| {
+            runner.cast(murder).target_object(shielded).resolve()
+        });
+    assert_eq!(
+        shielded_work.destroy_stagings, 1,
+        "a pausable singleton is admitted exactly once"
+    );
+    assert!(matches!(
+        shielded_outcome.final_waiting_for(),
+        WaitingFor::Priority { .. }
+    ));
+    assert_eq!(
+        zone_of(&shielded_outcome, shielded),
+        Zone::Battlefield,
+        "the shield counter replaces the destruction"
+    );
+    assert_eq!(
+        shielded_outcome.state().objects[&shielded]
+            .counters
+            .get(&CounterType::Shield)
+            .copied()
+            .unwrap_or_default(),
+        0,
+        "the shield counter is consumed"
+    );
+    assert_eq!(destroyed_events(&shielded_outcome), 0);
+
+    // (c) predicate true, real two-redirect prompt: one staging, one event.
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let redirected = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    scenario.add_enchantment_from_oracle(P1, "Rest in Peace", REST_IN_PEACE);
+    scenario.add_enchantment_from_oracle(P1, "Leyline of the Void", LEYLINE_OF_THE_VOID);
+    let murder = zero_cost_spell(&mut scenario, "Murder", MURDER);
+    let mut runner = scenario.build();
+    let (redirected_outcome, redirected_work) =
+        engine::game::replacement::measure_replacement_work(|| {
+            runner.cast(murder).target_object(redirected).resolve()
+        });
+    assert_eq!(redirected_work.destroy_stagings, 1);
+    assert!(matches!(
+        redirected_outcome.final_waiting_for(),
+        WaitingFor::ReplacementChoice { .. }
+    ));
+    let answered = runner
+        .act(GameAction::ChooseReplacement { index: 0 })
+        .expect("the redirect order is answerable");
+    assert_eq!(runner.state().objects[&redirected].zone, Zone::Exile);
+    assert_eq!(creature_destroyed_of(&answered.events, redirected), 1);
+}
+
+/// D22 (CR 702.89a + CR 701.8a): the armor's own destruction of its Aura keeps
+/// today's behaviour. (a) Without a graveyard redirect the Aura's move settles
+/// synchronously and reports once; the host reports nothing. (b) With Rest in
+/// Peace + Leyline the Aura's move pauses and reports nothing — the documented
+/// remaining gap, pinned here so a later change cannot move it silently.
+#[test]
+fn d22_nested_umbra_destruction_keeps_todays_behaviour() {
+    // (a) synchronous Aura move.
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let host = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let hyena = scenario
+        .add_enchantment_from_oracle(P0, "Hyena Umbra", HYENA_UMBRA)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let doom = zero_cost_spell(&mut scenario, "Doom Blade", DOOM_BLADE);
+    let mut runner = scenario.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), hyena, host);
+    engine::game::layers::flush_layers(runner.state_mut());
+    let synchronous = runner.cast(doom).target_object(host).resolve();
+    assert_eq!(zone_of(&synchronous, host), Zone::Battlefield);
+    assert_eq!(zone_of(&synchronous, hyena), Zone::Graveyard);
+    assert_eq!(creature_destroyed_of(synchronous.events(), host), 0);
+    assert_eq!(creature_destroyed_of(synchronous.events(), hyena), 1);
+    assert_eq!(destroyed_events(&synchronous), 1);
+
+    // (b) the Aura's own move pauses on the two redirects.
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let host = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let hyena = scenario
+        .add_enchantment_from_oracle(P0, "Hyena Umbra", HYENA_UMBRA)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    scenario.add_enchantment_from_oracle(P1, "Rest in Peace", REST_IN_PEACE);
+    scenario.add_enchantment_from_oracle(P1, "Leyline of the Void", LEYLINE_OF_THE_VOID);
+    let doom = zero_cost_spell(&mut scenario, "Doom Blade", DOOM_BLADE);
+    let mut runner = scenario.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), hyena, host);
+    engine::game::layers::flush_layers(runner.state_mut());
+    let paused = runner.cast(doom).target_object(host).resolve();
+    assert!(
+        matches!(
+            paused.final_waiting_for(),
+            WaitingFor::ReplacementChoice { .. }
+        ),
+        "premise: the Aura's exile move is the CR 616.1e ordering, got {:?}",
+        paused.final_waiting_for()
+    );
+    assert_eq!(
+        paused.state().objects[&hyena].zone,
+        Zone::Battlefield,
+        "the Aura has not moved yet"
+    );
+    assert_eq!(creature_destroyed_of(paused.events(), host), 0);
+    assert_eq!(creature_destroyed_of(paused.events(), hyena), 0);
+    let answered = runner
+        .act(GameAction::ChooseReplacement { index: 0 })
+        .expect("the Aura's redirect order is answerable");
+    let state = runner.state();
+    assert_eq!(state.objects[&host].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&hyena].zone, Zone::Exile);
+    assert_eq!(
+        creature_destroyed_of(&answered.events, hyena),
+        0,
+        "the documented gap: the Aura's paused destruction is not reported"
+    );
+    assert_eq!(creature_destroyed_of(&answered.events, host), 0);
     assert!(state.resolution_stack.is_empty());
 }

@@ -12578,6 +12578,14 @@ pub(crate) fn run_batch_completion(
             });
             crate::game::zone_pipeline::BatchMoveResult::Done
         }
+        BatchCompletion::DestroyEventsOnlySettled => {
+            // CR 701.8a + CR 608.2c: the event-only owner settles a single
+            // destruction outside an effect population. Its member terminals
+            // already emitted `CreatureDestroyed`; the owner publishes no
+            // tracked set and no `EffectResolved`, because the caller's own
+            // effect/event continuation owns the result.
+            crate::game::zone_pipeline::BatchMoveResult::Done
+        }
         BatchCompletion::ChangeZonePopulationSettled { tail, settled } => {
             let settled = settled.expect("ChangeZone population completion must be settled");
             // CR 608.2c + CR 400.7j: retire the structural parent first so the

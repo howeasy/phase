@@ -6209,7 +6209,12 @@ impl ResolutionStack {
 /// payloads migrate the event shared set into key-less appended batches.
 /// Version 17 lets a draw frame hold `this_way_antecedent_ledger`, omitted when
 /// absent; earlier versions decode it as absent.
-pub const RESOLUTION_STATE_WIRE_VERSION: u64 = 17;
+/// Version 18 makes a staged destruction member's `source` optional (absent
+/// means a state-based destruction), retains the approved outer `Destroy` event
+/// as `approved_outer`, and adds the `DestroyEventsOnlySettled` batch
+/// completion. A v17 numeric `source` decodes as `Some`, and an absent
+/// `approved_outer` means the legacy member carries no outer applied set.
+pub const RESOLUTION_STATE_WIRE_VERSION: u64 = 18;
 
 /// Historical full-state resolution wire version accepted only for migration.
 ///
@@ -7513,6 +7518,7 @@ impl ResolutionStateWire {
             | 14
             | LEGACY_SHARED_TOKEN_BATCH_APPLIED_RESOLUTION_STATE_WIRE_VERSION
             | 16
+            | 17
             | RESOLUTION_STATE_WIRE_VERSION
                 if version <= latest_supported_version =>
             {

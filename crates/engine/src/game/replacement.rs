@@ -11394,6 +11394,69 @@ fn protection_quality_label_tail(quality: MatchedProtectionQuality) -> String {
     }
 }
 
+/// CR 614.1 + CR 616.1: can the move `object_id` is about to make surface a
+/// replacement choice before it is fully delivered?
+///
+/// Superset, deliberately conservative: a false positive only costs one staged
+/// admission on a board that already has replacement effects. A false negative
+/// would let a pause bypass the owner that owes the destroyed event, so every
+/// source of a pause is included:
+///
+/// - an applicable `Moved` replacement on the proposed move (Rest in Peace,
+///   Leyline of the Void, a printed "instead" redirect);
+/// - CR 730.3: a merged permanent's component batch, which can consult a
+///   component-specific replacement even when the parent event has none;
+/// - the delivery tail (`apply_zone_delivery_tail`) can park a queued
+///   post-move effect.
+pub(crate) fn zone_move_may_pause(state: &GameState, object_id: ObjectId, to: Zone) -> bool {
+    let Some(object) = state.objects.get(&object_id) else {
+        return false;
+    };
+    if !object.merged_components.is_empty() || state.has_post_replacement_drain() {
+        return true;
+    }
+    let proposed = ProposedEvent::zone_change(object_id, object.zone, to, None);
+    !find_applicable_replacements(state, &proposed, replacement_registry()).is_empty()
+}
+
+/// CR 614.1 + CR 616.1 + CR 701.8a: can destroying `object_id` surface a
+/// replacement choice before its `CreatureDestroyed` terminal is settled?
+///
+/// The pre-proposal guards answer `false` directly: with no event to propose no
+/// replacement can be consulted, so the scalar path is exact. Otherwise the
+/// inner graveyard move's own pause sources ([`zone_move_may_pause`]) and the
+/// outer `Destroy` consult (regeneration, Umbra armor, shield counter, and every
+/// printed "destroy instead" replacement) are both scanned.
+pub(crate) fn destruction_may_pause(
+    state: &GameState,
+    object_id: ObjectId,
+    source: Option<ObjectId>,
+    cant_regenerate: bool,
+) -> bool {
+    let Some(object) = state.objects.get(&object_id) else {
+        return false;
+    };
+    // CR 114.5: emblems are not permanents; CR 701.8a: only a battlefield
+    // permanent can be destroyed; CR 702.12b: an indestructible permanent
+    // cannot be destroyed.
+    if object.is_emblem
+        || object.zone != Zone::Battlefield
+        || object.has_keyword(&crate::types::keywords::Keyword::Indestructible)
+    {
+        return false;
+    }
+    let proposed = ProposedEvent::Destroy {
+        object_id,
+        source,
+        cant_regenerate,
+        applied: HashSet::new(),
+    };
+    if !find_applicable_replacements(state, &proposed, replacement_registry()).is_empty() {
+        return true;
+    }
+    zone_move_may_pause(state, object_id, Zone::Graveyard)
+}
+
 /// CR 614.1 + CR 616.1: every replacement that could apply to `event` now.
 ///
 /// [`produced_mana_may_be_replaced`] and [`draw_instruction_may_be_replaced`]
@@ -12625,14 +12688,17 @@ pub(crate) fn event_is_accounted(event: &ProposedEvent) -> bool {
 /// Replacement-pipeline work counted by [`measure_replacement_work`]: one
 /// `pipeline_entries` per entry into the replacement loop (a fresh event or an
 /// answered decision continuing it), one `index_rebuilds` per full rebuild
-/// of the active replacement index, which scans every object, and one
+/// of the active replacement index, which scans every object, one
 /// `blocking_refreshes` per pass of a staged population over its members to
-/// recompute which of them wait on an outstanding decision.
+/// recompute which of them wait on an outstanding decision, and one
+/// `destroy_stagings` per admitted staged destruction owner (the population
+/// entry or the single event-only entry).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ReplacementWork {
     pub pipeline_entries: u64,
     pub index_rebuilds: u64,
     pub blocking_refreshes: u64,
+    pub destroy_stagings: u64,
 }
 
 thread_local! {
