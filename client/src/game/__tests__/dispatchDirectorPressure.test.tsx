@@ -15,12 +15,11 @@ import {
   buildPriorityWaitingFor,
   buildStackEntry,
 } from "../../test/factories/gameStateFactory";
-import { resetStackThroughput } from "../../utils/stackThroughput";
 import { abandonPendingDispatches, processRemoteUpdate } from "../dispatch";
 
 const PASS = { type: "PassPriority" } as unknown as GameAction;
 
-/** A snapshot whose 12-entry stack is Elevated pressure (full pace all the same). */
+/** A snapshot whose 12-entry stack is deep (full pace all the same). */
 function pressuredSnapshot(): EngineSnapshot {
   return {
     state: buildGameState({
@@ -39,10 +38,9 @@ const EVENTS: GameEvent[] = [
   { type: "LifeChanged", data: { player_id: 1, amount: -2 } },
 ];
 
-describe("commit waits for the presented steps under stack pressure", () => {
+describe("commit waits for the presented steps on a deep stack", () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    resetStackThroughput();
     usePreferencesStore.setState({
       animationSpeedMultiplier: 1,
       cardAnimationStyle: "classic",

@@ -76,7 +76,7 @@ interface AnimationStoreState {
    *  steps as GL effects (the New style); Classic presents them otherwise. */
   cardVfxReady: boolean;
   /**
-   * The pace the Director last applied (speed preference × stack pressure), or
+   * The pace the Director last applied (the speed preference), or
    * null when no run has been paced. Presentation reads this through
    * `usePresentationPace()`; the Director's clock reads it too.
    */

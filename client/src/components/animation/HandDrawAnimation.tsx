@@ -22,7 +22,7 @@ interface HandDrawAnimationProps {
   snapshot: AnimationImageSnapshot | null;
   /** A card the engine has not revealed to this viewer stays face down. */
   showBack: boolean;
-  /** The one paced clock: the presentation's pace (speed × stack pressure)
+  /** The one paced clock: the presentation's pace (the speed preference)
    *  times the effect's category pacing multiplier. */
   timeScale: number;
   /** Delay after the step starts, before pace. */

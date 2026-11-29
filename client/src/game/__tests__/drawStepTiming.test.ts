@@ -12,7 +12,6 @@ import { useAnimationStore } from "../../stores/animationStore";
 import { useGameStore } from "../../stores/gameStore";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { buildGameState, buildLegalActionsResult } from "../../test/factories/gameStateFactory";
-import { resetStackThroughput } from "../../utils/stackThroughput";
 import {
   CARD_DRAW_FADE_MS,
   CARD_DRAW_FLIGHT_MS,
@@ -68,7 +67,6 @@ async function presentedDraw(): Promise<number | undefined> {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  resetStackThroughput();
   usePreferencesStore.setState({ animationSpeedMultiplier: 1 });
   useGameStore.setState({ gameState: buildGameState() });
   useAnimationStore.getState().clearQueue();

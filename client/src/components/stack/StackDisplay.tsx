@@ -4,8 +4,6 @@ import { useTranslation } from "react-i18next";
 
 import { StackEntry } from "./StackEntry.tsx";
 import { stackFanStepPx } from "./stackLayout.ts";
-import { pressureMultiplier } from "../../utils/stackPressure.ts";
-import { effectiveStackPressure } from "../../utils/stackThroughput.ts";
 import { StackTargetArcs } from "./StackTargetArcs.tsx";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
@@ -657,15 +655,7 @@ export function StackDisplay({
                 }}
               >
                 <AnimatePresence mode="popLayout">
-                  {(() => {
-                    // Mass-trigger pacing: collapse per-entry animation under stack
-                    // pressure — depth (engine thresholds 10/30/100) OR recent
-                    // resolution churn (rate axis, for low-depth-high-throughput
-                    // loops depth can't see). See utils/stackThroughput.ts.
-                    const pacing = pressureMultiplier(
-                      effectiveStackPressure(displayStack.length),
-                    );
-                    return groupedStack.map(({ entry, choiceObjectId, groupedObjectIds, groupCount }, index) => (
+                  {groupedStack.map(({ entry, choiceObjectId, groupedObjectIds, groupCount }, index) => (
                       <StackEntry
                         key={entry.id}
                         entry={entry}
@@ -678,12 +668,10 @@ export function StackDisplay({
                         onHoverChange={(hovered) => handleStackEntryHover(entry.id, hovered)}
                         onTap={() => handleStackEntryTap(entry.id)}
                         style={entryStyles[index]}
-                        pacingMultiplier={pacing}
                         groupCount={groupCount}
                         details={stackEntryDetails[String(entry.id)]}
                       />
-                    ));
-                  })()}
+                  ))}
                 </AnimatePresence>
               </div>
             </StackPileScroller>

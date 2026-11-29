@@ -2,8 +2,6 @@ import { getPlayerId } from "../../hooks/usePlayerId";
 import { useGameStore } from "../../stores/gameStore";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { isCardGestureHeld, useUiStore } from "../../stores/uiStore";
-import { pressureMultiplier } from "../../utils/stackPressure";
-import { effectiveStackPressure } from "../../utils/stackThroughput";
 import { shouldAutoPass } from "../autoPass";
 import { dispatchAction } from "../dispatch";
 import { createAIController, type AISeatBinding } from "./aiController";
@@ -87,20 +85,12 @@ export function createGameLoopController(config: GameLoopConfig): GameLoopContro
     clearAutoPassTimeout();
     // Never arm a pass under a held card: the player is still choosing.
     if (isCardGestureHeld(useUiStore.getState())) return;
-    // Scale the auto-pass beat by stack pressure. A low-depth-high-churn loop
-    // (Exquisite Blood + Sanguine Bond) keeps depth < Elevated forever, so the
-    // batch path never engages and the human seat pays a full 200ms beat per
-    // cycle — the dominant artificial wait in that case. Rate-driven pressure
-    // collapses the beat (Rapid → ~30ms) once the loop is churning.
-    // The user's animation-speed preference composes multiplicatively on top of
-    // the pressure scaling (re-read here, like scheduleDiceAdvance, so a live
-    // slider change applies to the next beat); 0 = immediate pass (0ms beat) but
-    // the pass still dispatches — we never skip it, only its wait.
-    const stackLen = useGameStore.getState().gameState?.stack?.length ?? 0;
+    // The beat follows the animation-speed preference alone (re-read here, like
+    // scheduleDiceAdvance, so a live slider change applies to the next beat);
+    // 0 = immediate pass (0ms beat) but the pass still dispatches — we never
+    // skip it, only its wait. A busy stack does not shorten it.
     const speed = usePreferencesStore.getState().animationSpeedMultiplier;
-    const beat = Math.round(
-      AUTO_PASS_BEAT_MS * pressureMultiplier(effectiveStackPressure(stackLen)) * speed,
-    );
+    const beat = Math.round(AUTO_PASS_BEAT_MS * speed);
     autoPassTimeout = setTimeout(() => {
       autoPassTimeout = null;
       if (!active) return;

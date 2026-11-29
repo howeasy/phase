@@ -160,7 +160,7 @@ export function pacedMs(baseMs: number, scale: number): number {
 
 /** The slice of a presentation context a moment's clock needs. */
 export interface MomentClock {
-  /** The Director's presentation pace (speed × stack pressure). */
+  /** The Director's presentation pace (the speed preference). */
   pace: number;
   /** The whole step, already multiplied by this effect's category pacing. */
   owningStepMs: number;

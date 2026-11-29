@@ -4,7 +4,6 @@ import { audioManager } from "../../audio/AudioManager";
 import { useAnimationStore } from "../../stores/animationStore";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { buildGameState, buildStackEntry } from "../../test/factories/gameStateFactory";
-import { resetStackThroughput } from "../../utils/stackThroughput";
 import { abandonPendingDispatches } from "../../game/dispatch";
 import { director, PRESENT_GRACE_MS } from "../director";
 import type { AnimationStep } from "../types";
@@ -41,7 +40,6 @@ function track(settled: Promise<void>): { done: () => boolean } {
 describe("director", () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    resetStackThroughput();
     usePreferencesStore.setState({ animationSpeedMultiplier: 1 });
     useAnimationStore.getState().clearQueue();
   });
@@ -70,7 +68,7 @@ describe("director", () => {
 
   it("applies the speed once and does not hurry a busy stack", async () => {
     usePreferencesStore.setState({ animationSpeedMultiplier: 0.5 });
-    // 12 entries is Elevated stack pressure, which no longer shortens anything.
+    // 12 entries is a deep stack, which shortens nothing.
     const run = director.play({ steps: [step(200), step(300)], snapshotSeq: 1, state: stateWithStack(12) });
     expect(useAnimationStore.getState().pace).toBe(0.5);
     const settlement = track(run);

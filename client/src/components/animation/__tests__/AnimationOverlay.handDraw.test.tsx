@@ -23,7 +23,6 @@ import {
   buildLegalActionsResult,
   buildPlayers,
 } from "../../../test/factories/gameStateFactory.ts";
-import { resetStackThroughput } from "../../../utils/stackThroughput.ts";
 import { AnimationOverlay } from "../AnimationOverlay.tsx";
 
 interface RecordedDraw {
@@ -278,7 +277,6 @@ async function presentDrawsVia(
 ) {
   vi.useFakeTimers();
   try {
-    resetStackThroughput();
     const setup = multiOwnerDraws(drawsPerOwner);
     const snapshot: EngineSnapshot = {
       state: setup.post,

@@ -32,7 +32,6 @@ import {
 import { getOpponentDisplayName } from "../stores/multiplayerStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
 import { isCardGestureHeld, useUiStore } from "../stores/uiStore";
-import { recordStackResolutions } from "../utils/stackThroughput";
 import { applySpellPaymentPreference } from "./castPaymentMode";
 
 /** Localized, upper-cased turn-banner headline. The whole template goes
@@ -702,20 +701,6 @@ async function processAction(
   const { gameId } = useGameStore.getState();
   if (gameId) void saveAuthoritativeGame(gameId, adapter, newState);
 
-  // 3c. Feed the throughput tracker: count stack entries that left the stack
-  //     this action (resolved, countered, or otherwise removed), id-diffed so a
-  //     resolution that spawns replacement triggers still counts even when net
-  //     stack length is unchanged. Drives rate-based pacing for the
-  //     low-depth-high-churn loops the depth signal can't see (Exquisite Blood +
-  //     Sanguine Bond and friends). Single-dispatch resolves one item per pass;
-  //     the batch path feeds its own gross count below.
-  const nextStackIds = new Set(newState.stack.map((e) => e.id));
-  const resolvedCount = gameState.stack.reduce(
-    (n, e) => (nextStackIds.has(e.id) ? n : n + 1),
-    0,
-  );
-  if (resolvedCount > 0) recordStackResolutions(resolvedCount);
-
   // 4. Checkpoint: save trusted post-action state on turn boundaries for
   // debug restore. Rendered screen states are viewer projections the restore
   // ingress rejects, so turn checkpoints capture the engine-authored envelope
@@ -777,7 +762,7 @@ async function processAction(
       });
 
   // 7. Play animations through the Director, which owns the one clock. It
-  //    applies speed × stack pressure once (so the snapshot cannot commit
+  //    applies the speed preference once (so the snapshot cannot commit
   //    before the last beat of this action), plays each beat's SFX when that
   //    beat starts, and handles speed 0 and a hidden tab by queueing nothing.
   if (steps.length > 0) {
@@ -1258,7 +1243,7 @@ async function processRemoteUpdateInner(
       });
 
   // 4. Play animations through the Director (the one clock, paced by speed ×
-  //    stack pressure on this remote path too).
+  //    on this remote path too).
   if (steps.length > 0) {
     await director.play({
       steps,

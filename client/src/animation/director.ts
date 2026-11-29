@@ -3,8 +3,6 @@ import { audioManager } from "../audio/AudioManager";
 import { getPlayerId } from "../hooks/usePlayerId";
 import { useAnimationStore, type AnimationStore } from "../stores/animationStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
-import { pressureMultiplier } from "../utils/stackPressure";
-import { effectiveStackPressure } from "../utils/stackThroughput";
 import { compileBeat } from "./compileStepsToBeats";
 import type { AnimationStep } from "./types";
 
@@ -45,16 +43,10 @@ export interface Director {
   abandon(): void;
 }
 
-/** The one pace presentation runs at, applied once: the speed preference. A
- *  busy stack never speeds a shown animation up (a ping on every arrival must
- *  stay readable); only a true storm (Instant pressure) skips presentation. */
-export function directorPace(
-  speedMultiplier: number,
-  stackLength: number,
-  now: number = performance.now(),
-): number {
-  const pressure = pressureMultiplier(effectiveStackPressure(stackLength, now));
-  return pressure > 0 ? Math.max(0, speedMultiplier) : 0;
+/** The one pace presentation runs at: the player's speed preference and
+ *  nothing else. A busy game never speeds itself up. */
+export function directorPace(speedMultiplier: number): number {
+  return Math.max(0, speedMultiplier);
 }
 
 /**
@@ -65,7 +57,7 @@ export function directorPace(
  *
  * Consequence: `play()` resolves only when its own steps (tagged with a
  * `runId`) have left the store, so a dispatch commit can never outrun the
- * presentation under stack pressure. Direct `enqueueSteps` callers (tests, the
+ * presentation on a busy board. Direct `enqueueSteps` callers (tests, the
  * VFX gallery) still advance, but without SFX: only a `play()` run plays SFX.
  */
 /**
@@ -199,10 +191,7 @@ async function play(input: DirectorInput): Promise<void> {
   // A hidden tab queues nothing: no steps, no SFX, no timers.
   if (isDocumentHidden()) return;
 
-  const pace = directorPace(
-    usePreferencesStore.getState().animationSpeedMultiplier,
-    state.stack.length,
-  );
+  const pace = directorPace(usePreferencesStore.getState().animationSpeedMultiplier);
 
   if (pace <= 0) {
     // Instant speed: no queue, every SFX at once (the legacy behavior). Pace is

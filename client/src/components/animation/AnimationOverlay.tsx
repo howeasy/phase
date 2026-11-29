@@ -250,7 +250,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   }, [activeCardTurns]);
 
   const vfxQuality = usePreferencesStore((s) => s.vfxQuality);
-  // One clock, one pace: the Director's speed × stack pressure while its run
+  // One clock, one pace: the Director's the speed preference while its run
   // plays, else the speed preference. The overlay schedules no step timer.
   const speedMultiplier = usePresentationPace();
   const reduceMotion = useReducedMotion();

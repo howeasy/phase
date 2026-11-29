@@ -55,13 +55,6 @@ interface StackEntryProps {
   style?: CSSProperties;
   onHoverChange?: (hovered: boolean) => void;
   /**
-   * Pacing multiplier for the stagger delay, sourced from the engine's
-   * StackPressure (see utils/stackPressure.ts). 1.0 = Normal, 0 = Instant
-   * (mount animation skipped). Defaults to 1.0 so callers that haven't
-   * plumbed pressure keep the prior behavior.
-   */
-  pacingMultiplier?: number;
-  /**
    * Engine-authored coalesce count (from `stack_display_groups`). When > 1,
    * renders a ×N badge on the representative card. Defaults to 1 so callers
    * that don't proxy group data keep the prior per-entry rendering.
@@ -80,7 +73,7 @@ interface StackEntryProps {
   onTap?: () => void;
 }
 
-export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds, index, isTop, isPending, cardSize, style, onHoverChange, pacingMultiplier = 1, groupCount = 1, details, onTap }: StackEntryProps) {
+export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds, index, isTop, isPending, cardSize, style, onHoverChange, groupCount = 1, details, onTap }: StackEntryProps) {
   const { t } = useTranslation(["game", "common"]);
   const isMobile = useIsMobile();
   // Which pointer started the press, so a mouse click keeps hover semantics
@@ -176,9 +169,9 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   const reduceMotion = useReducedMotion();
   // Cards already on the stack slide down to make room in the board motion's
   // 180 ms, scaled by the same pace as the entry's own beat.
-  const stackSlideMs = reduceMotion || !(animationSpeed > 0) || pacingMultiplier === 0
+  const stackSlideMs = reduceMotion || !(animationSpeed > 0)
     ? 0
-    : (BOARD_STACK_SLIDE_MS / 1000) * pacingMultiplier * animationSpeed;
+    : (BOARD_STACK_SLIDE_MS / 1000) * animationSpeed;
   // CR 400.7 + CR 704.5d: the card identity an `AllCopies` yield matches on.
   // Prefer the engine-stamped `source_card_id` (set on triggered abilities so it
   // survives the source ceasing — a token that left the battlefield is gone from
@@ -322,12 +315,11 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
         // A triggered ability arrives a beat after the tag on its card.
         isTriggered
           ? {
-              ...triggerArrival(index, pacingMultiplier, animationSpeed),
+              ...triggerArrival(index, animationSpeed),
               layout: { duration: stackSlideMs, ease: "easeOut" as const },
             }
           : {
-              delay: index * 0.03 * pacingMultiplier,
-              duration: pacingMultiplier === 0 ? 0 : undefined,
+              delay: index * 0.03,
               layout: { duration: stackSlideMs, ease: "easeOut" as const },
             }
       }

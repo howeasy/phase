@@ -7,9 +7,9 @@ const DURATION_S = 0.26;
  * on its card. The animation speed shortens it, never lengthens it, and at 0
  * the entry is simply there.
  */
-export function triggerArrival(index: number, pacing: number, speed: number) {
-  if (pacing === 0 || !(speed > 0)) return { delay: 0, duration: 0 };
-  const scale = pacing * Math.min(speed, 1);
+export function triggerArrival(index: number, speed: number) {
+  if (!(speed > 0)) return { delay: 0, duration: 0 };
+  const scale = Math.min(speed, 1);
   return {
     delay: (index * 0.03 + DELAY_S) * scale,
     duration: DURATION_S * Math.min(speed, 1),
