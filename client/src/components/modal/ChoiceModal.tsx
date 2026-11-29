@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { CardType, ObjectId } from "../../adapter/types.ts";
@@ -95,6 +95,13 @@ interface ChoiceModalProps {
   footer?: ReactNode;
   /** Defaults to `stacked`. */
   layout?: ChoiceModalLayout;
+  /**
+   * When > 0, a pointer click/tap on an option is ignored for this many ms
+   * after the modal mounts. Keyboard (non-repeat) and programmatic activation,
+   * close/Escape/backdrop dismissal are never delayed. 0 (default) leaves
+   * every interaction exactly as before.
+   */
+  pointerGuardMs?: number;
 }
 
 export function ChoiceModal({
@@ -108,8 +115,14 @@ export function ChoiceModal({
   previewObjectId,
   footer,
   layout = "stacked",
+  pointerGuardMs = 0,
 }: ChoiceModalProps) {
   const { t } = useTranslation("game");
+  // Guard state for the confirm step. `mountedAt` is per mount, so the caller
+  // keying the modal on the pending object resets the window for a new prompt.
+  const mountedAt = useRef(performance.now());
+  const viaPointer = useRef(false);
+  const repeatSeen = useRef(false);
   const ownerPrinting = useGameStore((s) =>
     previewObjectId == null ? undefined : s.gameState?.objects[previewObjectId]?.printing,
   );
@@ -129,8 +142,43 @@ export function ChoiceModal({
     <button
       key={opt.id}
       aria-disabled={opt.disabled || undefined}
+      onPointerDown={() => {
+        viaPointer.current = true;
+      }}
+      // Auto-repeated keydowns are prevented so a held Enter/Space cannot
+      // activate the option again; `repeatSeen` also drops a click that still
+      // arrives while the key is held.
+      onKeyDown={(event) => {
+        if (pointerGuardMs > 0) {
+          if (event.repeat) {
+            event.preventDefault();
+            repeatSeen.current = true;
+          } else {
+            // A fresh press ends any stale held-key state (e.g. a keyup that
+            // landed outside the button).
+            repeatSeen.current = false;
+          }
+        }
+      }}
+      onKeyUp={(event) => {
+        // A held Space activates on keyup; preventing it cancels that click.
+        if (pointerGuardMs > 0 && repeatSeen.current) {
+          event.preventDefault();
+          repeatSeen.current = false;
+        }
+      }}
       onClick={() => {
-        if (!opt.disabled) onChoose(opt.id);
+        const wasPointer = viaPointer.current;
+        viaPointer.current = false;
+        if (opt.disabled) return;
+        if (
+          pointerGuardMs > 0
+          && (repeatSeen.current
+            || (wasPointer && performance.now() - mountedAt.current < pointerGuardMs))
+        ) {
+          return;
+        }
+        onChoose(opt.id);
       }}
       className={
         opt.disabled

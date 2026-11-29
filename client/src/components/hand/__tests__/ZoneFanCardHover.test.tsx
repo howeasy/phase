@@ -1,14 +1,21 @@
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameAction } from "../../../adapter/types.ts";
+import { dispatchAction } from "../../../game/dispatch.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
+import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import { gameObjectFactory } from "../../../test/factories/gameObjectFactory.ts";
 import { gameStateFactory } from "../../../test/factories/gameStateFactory.ts";
 import { GameCardPreview } from "../../card/GameCardPreview.tsx";
 import { HAND_REORDER_SELECTOR } from "../handInsertionSlot.ts";
 import { PlayerHand } from "../PlayerHand.tsx";
+
+vi.mock("../../../game/dispatch.ts", () => ({
+  dispatchAction: vi.fn(),
+  dispatchInteraction: vi.fn(),
+}));
 
 vi.mock("../../../hooks/useCardImage.ts", () => ({
   useCardImage: () => ({
@@ -185,5 +192,117 @@ describe("castable graveyard/exile wing hover", () => {
       .closest<HTMLElement>(".cursor-grab");
     expect(exileWing).not.toBeNull();
     expect(exileWing).toHaveStyle({ zIndex: "0" });
+  });
+});
+
+/**
+ * 441 — the hand surface of the activation confirm: the source ring while the
+ * chooser is open, and the `confirmActivations` route for a lone non-mana
+ * `ActivateAbility`. Fictional fixture name only.
+ */
+describe("hand pending ability choice (441)", () => {
+  function seedHandPinger() {
+    const card = gameObjectFactory
+      .withId(302)
+      .inHand()
+      .named("Test Hand Pinger")
+      .build();
+    card.abilities = [
+      {
+        kind: "Activated",
+        cost: { type: "Tap" },
+        description: "{T}: Test Hand Pinger deals 1 damage.",
+        effect: { type: "DealDamage" },
+      },
+    ];
+    const action: GameAction = {
+      type: "ActivateAbility",
+      data: { source_id: card.id, ability_index: 0 },
+    };
+    const gameState = gameStateFactory
+      .withPlayers({ id: 0, hand: [card.id] }, 1)
+      .withObjects(card)
+      .build();
+    useGameStore.setState({
+      gameMode: "local",
+      gameState,
+      waitingFor: gameState.waiting_for,
+      legalActions: [action],
+      legalActionsByObject: { [String(card.id)]: [action] },
+      spellCosts: {},
+    });
+    useUiStore.setState({ pendingAbilityChoice: null });
+    return { card, action };
+  }
+
+  function handFace(container: HTMLElement): HTMLElement {
+    const face = container.querySelector("[data-hand-card] .rounded-lg");
+    expect(face).not.toBeNull();
+    return face as HTMLElement;
+  }
+
+  beforeEach(() => {
+    vi.mocked(dispatchAction).mockClear();
+    usePreferencesStore.setState({ confirmActivations: false });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.mocked(dispatchAction).mockClear();
+    usePreferencesStore.setState({ confirmActivations: false });
+    act(() => useUiStore.setState({ pendingAbilityChoice: null }));
+  });
+
+  it("rings the hand card face while the chooser is open and clears it after", () => {
+    const { card } = seedHandPinger();
+    act(() =>
+      useUiStore.setState({ pendingAbilityChoice: { objectId: card.id, actions: [] } }),
+    );
+
+    const { container } = render(<PlayerHand />);
+    expect(handFace(container).className).toContain("ring-cyan-300");
+    expect(handFace(container).className).toContain("transition-shadow");
+
+    act(() => useUiStore.setState({ pendingAbilityChoice: null }));
+    expect(handFace(container).className).not.toContain("ring-cyan-300");
+  });
+
+  it("rings a castable wing card that opened the chooser (the fan stays up)", () => {
+    const { gyCard } = graveyardWingState();
+    act(() =>
+      useUiStore.setState({ pendingAbilityChoice: { objectId: gyCard.id, actions: [] } }),
+    );
+
+    const { container } = render(<PlayerHand />);
+    const wingFace = container.querySelector(
+      `[data-zone-fan-card][data-object-id="${gyCard.id}"] .rounded-lg`,
+    ) as HTMLElement;
+
+    expect(wingFace.className).toContain("ring-cyan-300");
+    expect(wingFace.className).toContain("transition-shadow");
+  });
+
+  it("confirm setting sends a lone non-mana hand ability to the chooser instead of dispatching", () => {
+    const { card, action } = seedHandPinger();
+    usePreferencesStore.setState({ confirmActivations: true });
+
+    const { container } = render(<PlayerHand />);
+    fireEvent.dblClick(container.querySelector("[data-hand-card]") as HTMLElement);
+
+    expect(dispatchAction).not.toHaveBeenCalled();
+    expect(useUiStore.getState().pendingAbilityChoice).toEqual({
+      objectId: card.id,
+      actions: [action],
+    });
+  });
+
+  it("dispatches the same lone hand ability when the confirm setting is off", () => {
+    const { action } = seedHandPinger();
+
+    const { container } = render(<PlayerHand />);
+    fireEvent.dblClick(container.querySelector("[data-hand-card]") as HTMLElement);
+
+    expect(dispatchAction).toHaveBeenCalledWith(action);
+    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
   });
 });

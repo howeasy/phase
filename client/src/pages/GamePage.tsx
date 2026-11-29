@@ -194,7 +194,7 @@ import {
   seatSource,
   useGameStore,
 } from "../stores/gameStore.ts";
-import { PLAYER_ID } from "../constants/game";
+import { CONFIRM_ACTIVATION_GUARD_MS, PLAYER_ID } from "../constants/game";
 import { useUiStore } from "../stores/uiStore.ts";
 import { usePreferencesStore } from "../stores/preferencesStore.ts";
 import {
@@ -3564,6 +3564,9 @@ function AbilityChoiceModal() {
   const dispatch = useGameDispatch();
   const pending = useUiStore((s) => s.pendingAbilityChoice);
   const setPending = useUiStore((s) => s.setPendingAbilityChoice);
+  // Read above the `pending` early return: the guard is part of the preference
+  // decision, and hooks must stay unconditional.
+  const confirmActivations = usePreferencesStore((s) => s.confirmActivations);
   const obj = useGameStore((s) =>
     pending ? s.gameState?.objects[pending.objectId] : undefined,
   );
@@ -3623,7 +3626,18 @@ function AbilityChoiceModal() {
 
   return (
     <ChoiceModal
+      // A prompt for a different object remounts the chooser, so its guard
+      // window starts over rather than inheriting the previous prompt's.
+      key={pending.objectId}
       title={localized?.name || obj.name}
+      // Only the lone-action confirm step is guarded: the double-click that
+      // opened it must not also accept it. Multi-action choosers and the
+      // preference being off keep today's instant click.
+      pointerGuardMs={
+        confirmActivations && pending.actions.length === 1
+          ? CONFIRM_ACTIVATION_GUARD_MS
+          : 0
+      }
       footer={<CardTextReference text={localized?.oracle_text} />}
       subtitle={subtitle}
       previewCardName={obj.name}

@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GameAction, GameObject } from "../../../adapter/types.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
+import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import {
   buildGameObjectWithCoreTypes,
@@ -425,6 +426,73 @@ describe("ZoneViewer", () => {
 
     expect(dispatch).toHaveBeenCalledTimes(1);
     expect(dispatch).toHaveBeenCalledWith(plot);
+  });
+
+  /**
+   * 441 — graveyard/exile viewer: the confirm setting routes a lone non-mana
+   * `ActivateAbility` (plot / Unearth / Encore) to the chooser instead of
+   * dispatching it.
+   */
+  describe("activation confirm setting (441)", () => {
+    afterEach(() => {
+      usePreferencesStore.setState({ confirmActivations: false });
+      useUiStore.setState({ pendingAbilityChoice: null });
+    });
+
+    function seedLibraryPlot(confirm: boolean) {
+      const top = makeObject({
+        id: 30,
+        zone: "Library",
+        name: "Mystic Sanctuary",
+        display_visible_to_viewer: true,
+        keywords: [],
+        base_keywords: [],
+        abilities: [],
+      });
+      const plot: GameAction = {
+        type: "ActivateAbility",
+        data: { source_id: top.id, ability_index: 0 },
+      };
+      const base = makeState(top);
+      const gameState = {
+        ...base,
+        players: [{ ...base.players[0], graveyard: [], library: [top.id] }, base.players[1]],
+      };
+      useGameStore.setState({
+        gameState,
+        waitingFor: gameState.waiting_for,
+        legalActions: [plot],
+        legalActionsByObject: { [String(top.id)]: [plot] },
+        spellCosts: {},
+        dispatch,
+        gameMode: "ai",
+      });
+      usePreferencesStore.setState({ confirmActivations: confirm });
+      return plot;
+    }
+
+    it("on: a lone plot activation opens the chooser instead of dispatching", () => {
+      const plot = seedLibraryPlot(true);
+
+      render(<ZoneViewer zone="library" playerId={0} onClose={vi.fn()} />);
+      fireEvent.click(screen.getByTitle("Activate from Library: Mystic Sanctuary"));
+
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(useUiStore.getState().pendingAbilityChoice).toEqual({
+        objectId: 30,
+        actions: [plot],
+      });
+    });
+
+    it("off: the same plot activation dispatches", () => {
+      const plot = seedLibraryPlot(false);
+
+      render(<ZoneViewer zone="library" playerId={0} onClose={vi.fn()} />);
+      fireEvent.click(screen.getByTitle("Activate from Library: Mystic Sanctuary"));
+
+      expect(dispatch).toHaveBeenCalledWith(plot);
+      expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
+    });
   });
 
   it("offers a graveyard activated ability (Unearth) alongside casts", () => {

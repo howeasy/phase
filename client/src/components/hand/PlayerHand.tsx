@@ -11,6 +11,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useLongPress } from "../../hooks/useLongPress.ts";
+import { usePendingChoiceRingClass } from "../../hooks/useIsPendingChoiceSource.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { getPlayerId, useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
@@ -984,6 +985,11 @@ const HandCard = memo(function HandCard({
       ? "shadow-[0_0_16px_4px_rgba(34,211,238,0.6)] ring-2 ring-cyan-400"
       : ""
     : "";
+  // 441: the ability chooser marks its source. No carry/play motion — the ring
+  // is the whole treatment.
+  const pendingChoiceRingClass = usePendingChoiceRingClass(objectId);
+  const faceRingClass = pendingChoiceRingClass
+    || `${glowClass} ${isSelected ? "ring-2 ring-cyan-400" : ""}`;
 
   // `rotation`, `arcOffset` and `marginLeft` come from the parent's whole-row
   // `fanGeometry` (sized by hand + wing count) so the hand stays continuous with
@@ -1058,7 +1064,7 @@ const HandCard = memo(function HandCard({
       {...longPressHandlers}
     >
       <motion.div
-        className={`relative rounded-lg ${glowClass} ${isSelected ? "ring-2 ring-cyan-400" : ""}`}
+        className={`relative rounded-lg ${faceRingClass}`}
         style={{ x: displaceX }}
       >
         <CardImage
@@ -1168,6 +1174,9 @@ const ZoneFanCard = memo(function ZoneFanCard({
     setPreviewSticky(true);
   });
   const flightHidden = useFlightVeil(objectId);
+  // 441: a castable wing can open the chooser too (Unearth / Encore); the hand
+  // fan stays visible, so the source ring belongs on this face as well.
+  const pendingChoiceRingClass = usePendingChoiceRingClass(objectId);
 
   const effectiveCost = useGameStore((s) => s.spellCosts[String(objectId)]);
   const { displayCost, isReduced } = spellCostDisplay(effectiveCost, manaCost);
@@ -1232,7 +1241,7 @@ const ZoneFanCard = memo(function ZoneFanCard({
     >
       <div
         className={`relative overflow-hidden rounded-lg border ${theme.cardBorder} ${
-          isSelected ? "ring-2 ring-cyan-400" : ""
+          pendingChoiceRingClass || (isSelected ? "ring-2 ring-cyan-400" : "")
         }`}
       >
         <CardImage
@@ -1246,8 +1255,12 @@ const ZoneFanCard = memo(function ZoneFanCard({
         {/* Per-zone translucent wash marking "castable from elsewhere". */}
         <div className={`pointer-events-none absolute inset-0 transition-colors ${theme.overlayCard}`} />
       </div>
-      {/* Per-zone castable glow ring (sibling of the clipped image so it isn't cropped). */}
-      <div className={`pointer-events-none absolute inset-0 rounded-lg ${theme.ring}`} />
+      {/* Per-zone castable glow ring (sibling of the clipped image so it isn't
+          cropped). Suppressed while the chooser marks this card: the pending
+          ring wins over the zone affordance. */}
+      {!pendingChoiceRingClass && (
+        <div className={`pointer-events-none absolute inset-0 rounded-lg ${theme.ring}`} />
+      )}
       {/* @container overlay sized to the card so the pips scale in cqi with
           --hand-card-w (see the hand-card render above). */}
       <div className="pointer-events-none absolute inset-0 @container">

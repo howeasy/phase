@@ -1,17 +1,28 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { GameObject } from "../../../adapter/types.ts";
+import type { GameAction, GameObject } from "../../../adapter/types.ts";
+import { dispatchAction } from "../../../game/dispatch.ts";
 import { useCardBackImage, useCardImage } from "../../../hooks/useCardImage.ts";
 import { useCardHover } from "../../../hooks/useCardHover.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
+import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
-import { buildGameState, buildPlayers } from "../../../test/factories/gameStateFactory.ts";
+import {
+  buildGameState,
+  buildPlayers,
+  buildPriorityWaitingFor,
+} from "../../../test/factories/gameStateFactory.ts";
 import { ZONE_THEME } from "../../../viewmodel/zoneAffordance.ts";
 import { CompanionFanCard } from "../CompanionFanCard.tsx";
 import { MobileHandDrawer } from "../MobileHandDrawer.tsx";
 import { OpponentHand } from "../OpponentHand.tsx";
+
+vi.mock("../../../game/dispatch.ts", () => ({
+  dispatchAction: vi.fn(),
+  dispatchInteraction: vi.fn(),
+}));
 
 vi.mock("../../../hooks/useCardImage.ts", () => ({
   useCardBackImage: vi.fn(() => ({ src: "installed-back.png", isLoading: false })),
@@ -283,5 +294,93 @@ describe("visual-pack owned hand surfaces", () => {
     expect(screen.queryByRole("img", { name: "Mobile Hand Card" })).not.toBeInTheDocument();
     expect(useUiStore.getState().mobileHandOpen).toBe(false);
     expect(useUiStore.getState().inspectedObjectId).toBeNull();
+  });
+});
+
+/**
+ * 441 — the mobile drawer routes a lone non-mana `ActivateAbility` to the
+ * chooser while `confirmActivations` is on, and dispatches it while off.
+ * The drawer itself gets no ring (spec §2: it closes when the chooser opens).
+ * Fictional fixture name only.
+ */
+describe("mobile hand drawer activation confirm setting (441)", () => {
+  function seedDrawerPinger(confirm: boolean) {
+    const card = buildGameObject({
+      id: 33,
+      owner: 0,
+      controller: 0,
+      zone: "Hand",
+      name: "Test Drawer Pinger",
+      abilities: [
+        {
+          kind: "Activated",
+          cost: { type: "Tap" },
+          description: "{T}: Test Drawer Pinger deals 1 damage.",
+          effect: { type: "DealDamage" },
+        },
+      ] as GameObject["abilities"],
+    });
+    const action: GameAction = {
+      type: "ActivateAbility",
+      data: { source_id: card.id, ability_index: 0 },
+    };
+    const waitingFor = buildPriorityWaitingFor();
+    useGameStore.setState({
+      gameMode: "local",
+      gameState: buildGameState({
+        players: buildPlayers([{ id: 0, hand: [card.id] }, 1]),
+        objects: buildObjectMap(card),
+        seat_order: [0, 1],
+        waiting_for: waitingFor,
+      }),
+      waitingFor,
+      legalActions: [action],
+      legalActionsByObject: { [String(card.id)]: [action] },
+      spellCosts: {},
+    });
+    useUiStore.setState({ mobileHandOpen: true, pendingAbilityChoice: null });
+    usePreferencesStore.setState({ confirmActivations: confirm });
+    mockUseCardImage.mockReturnValue({
+      src: "drawer-card.png",
+      isLoading: false,
+      isRotated: false,
+      isFlip: false,
+    });
+    return { card, action };
+  }
+
+  beforeEach(() => {
+    vi.mocked(dispatchAction).mockClear();
+    usePreferencesStore.setState({ confirmActivations: false });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    usePreferencesStore.setState({ confirmActivations: false });
+    useUiStore.setState({ mobileHandOpen: false, pendingAbilityChoice: null });
+  });
+
+  it("on: a lone non-mana ability opens the chooser instead of dispatching", () => {
+    const { card, action } = seedDrawerPinger(true);
+
+    const { container } = render(<MobileHandDrawer />);
+    fireEvent.click(container.querySelector(`[data-object-id="${card.id}"]`) as HTMLElement);
+
+    expect(dispatchAction).not.toHaveBeenCalled();
+    expect(useUiStore.getState().pendingAbilityChoice).toEqual({
+      objectId: card.id,
+      actions: [action],
+    });
+  });
+
+  it("off: the same lone ability dispatches", () => {
+    const { card, action } = seedDrawerPinger(false);
+
+    const { container } = render(<MobileHandDrawer />);
+    fireEvent.click(container.querySelector(`[data-object-id="${card.id}"]`) as HTMLElement);
+
+    expect(dispatchAction).toHaveBeenCalledWith(action);
+    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
   });
 });

@@ -3298,4 +3298,157 @@ describe("PermanentCard", () => {
       expect(permanentNode()!.style.visibility).toBe("hidden");
     });
   });
+
+  describe("pending ability choice ring (441)", () => {
+    const PENDING_SHADOW = "shadow-[0_0_14px_4px_rgba(103,232,249,0.55)]";
+
+    afterEach(() => {
+      usePreferencesStore.setState({ confirmActivations: false });
+      act(() => useUiStore.setState({ pendingAbilityChoice: null }));
+    });
+
+    function setChoice(objectId: number | null) {
+      act(() =>
+        useUiStore.setState({
+          pendingAbilityChoice:
+            objectId == null ? null : { objectId, actions: [] },
+        }),
+      );
+    }
+
+    function seedPinger(abilities: GameObject["abilities"]): GameAction {
+      const gameState = makeState();
+      gameState.objects[1] = {
+        ...gameState.objects[1],
+        attachments: [],
+        abilities,
+      };
+      const action: GameAction = {
+        type: "ActivateAbility",
+        data: { source_id: 1, ability_index: 0 },
+      };
+      useGameStore.setState({
+        gameState,
+        waitingFor: gameState.waiting_for,
+        legalActions: [action],
+        legalActionsByObject: { "1": [action] },
+        spellCosts: {},
+      });
+      return action;
+    }
+
+    const pingAbility: GameObject["abilities"] = [
+      {
+        kind: "Activated",
+        cost: { type: "Tap" },
+        description: "{T}: Test Pinger deals 1 damage to each opponent.",
+        effect: { type: "DealDamage" },
+      },
+    ];
+
+    const manaAbility: GameObject["abilities"] = [
+      {
+        kind: "Activated",
+        is_mana_ability: true,
+        cost: { type: "Tap" },
+        description: "{T}: Add {C}.",
+        effect: { type: "Mana", produced: { type: "Colorless" } },
+      },
+    ];
+
+    function renderGroupRepresentative() {
+      return render(
+        <BoardInteractionContext.Provider
+          value={{
+            activatableObjectIds: new Set(),
+            blockableAttackerIds: new Set(),
+            boardChoiceObjectIds: new Set(),
+            committedAttackerIds: new Set(),
+            incomingAttackerCounts: new Map(),
+            manaTappableObjectIds: new Set(),
+            selectableSacrificeObjectIds: new Set(),
+            selectableManaCostCreatureIds: new Set(),
+            undoableTapObjectIds: new Set(),
+            validAttackerIds: new Set(),
+            validTargetObjectIds: new Set(),
+          }}
+        >
+          <PermanentCard objectId={1} coveredIds={[1, 99]} />
+        </BoardInteractionContext.Provider>,
+      );
+    }
+
+    it("rings the source while the chooser is open and clears it after", () => {
+      setChoice(1);
+
+      const { container } = renderPermanent();
+      expect(affordanceHighlightClass(container)).toContain("ring-cyan-300");
+      expect(affordanceHighlightClass(container)).toContain(PENDING_SHADOW);
+      expect(affordanceHighlightClass(container)).toContain("transition-shadow");
+
+      setChoice(null);
+      expect(affordanceHighlightClass(container)).toBeUndefined();
+    });
+
+    it("does not ring any other card", () => {
+      setChoice(99);
+
+      const { container } = renderPermanent();
+
+      expect(affordanceHighlightClass(container)).toBeUndefined();
+    });
+
+    it("marks the representative when the source is a covered group member", () => {
+      setChoice(99);
+
+      const { container } = renderGroupRepresentative();
+
+      expect(affordanceHighlightClass(container)).toContain("ring-cyan-300");
+      expect(affordanceHighlightClass(container)).toContain(PENDING_SHADOW);
+    });
+
+    it("confirm setting sends a lone non-mana ability to the chooser instead of dispatching", () => {
+      const action = seedPinger(pingAbility);
+      usePreferencesStore.setState({ confirmActivations: true });
+
+      renderPermanent(new Set(), new Set(), new Set(), new Set([1]));
+      fireEvent.click(screen.getByLabelText("Test Creature"));
+
+      expect(dispatchAction).not.toHaveBeenCalled();
+      expect(useUiStore.getState().pendingAbilityChoice).toEqual({
+        objectId: 1,
+        actions: [action],
+      });
+    });
+
+    it("dispatches the same lone ability when the confirm setting is off", () => {
+      const action = seedPinger(pingAbility);
+      usePreferencesStore.setState({ confirmActivations: false });
+
+      renderPermanent(new Set(), new Set(), new Set(), new Set([1]));
+      fireEvent.click(screen.getByLabelText("Test Creature"));
+
+      expect(dispatchAction).toHaveBeenCalledWith(action);
+      expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
+    });
+
+    it("never rings for a mana tap: no chooser, no pending ring", () => {
+      const action = seedPinger(manaAbility);
+      usePreferencesStore.setState({ confirmActivations: true });
+
+      const { container } = renderPermanent(
+        new Set(),
+        new Set(),
+        new Set(),
+        new Set(),
+        new Set(),
+        new Set([1]),
+      );
+      fireEvent.click(screen.getByLabelText("Test Creature"));
+
+      expect(dispatchAction).toHaveBeenCalledWith(action);
+      expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
+      expect(affordanceHighlightClass(container) ?? "").not.toContain(PENDING_SHADOW);
+    });
+  });
 });

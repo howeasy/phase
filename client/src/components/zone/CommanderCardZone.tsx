@@ -8,6 +8,7 @@ import { dispatchAction } from "../../game/dispatch.ts";
 import { previewAutomaticManaPayment } from "../../game/manaPaymentPreview.ts";
 import { useCardHover } from "../../hooks/useCardHover.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
+import { usePendingChoiceRingClass } from "../../hooks/useIsPendingChoiceSource.ts";
 import { useLocalizedCardName } from "../../hooks/useEngineCardData.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { getPlayerId, useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
@@ -81,6 +82,8 @@ function CommanderCard({
   );
   const inspectObject = useUiStore((s) => s.inspectObject);
   const setPendingAbilityChoice = useUiStore((s) => s.setPendingAbilityChoice);
+  // 441: the ability chooser marks its source with a steady cyan ring.
+  const pendingChoiceRingClass = usePendingChoiceRingClass(commander.id);
   // Canonical art path (services/cardImageLookup): resolve by the engine's
   // `printed_ref.oracle_id` + face name, exactly as every other object surface
   // (PermanentCard, StackEntry, GraveyardPile, CardPreview) does. The bare
@@ -239,7 +242,7 @@ function CommanderCard({
       data-object-id={commander.id}
       className={`group relative ${
         canCast ? "cursor-grab" : canNinjutsu ? "cursor-pointer" : "cursor-default"
-      }`}
+      } ${pendingChoiceRingClass ? `rounded-lg ${pendingChoiceRingClass}` : ""}`}
       title={
         canCast
           ? isSignatureSpell

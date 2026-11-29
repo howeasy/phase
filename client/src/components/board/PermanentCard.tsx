@@ -36,6 +36,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { renderDescription } from "../../utils/description.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
+import { usePendingChoiceRingClass } from "../../hooks/useIsPendingChoiceSource.ts";
 import { ABILITY_BLOCK_REASON_KEY } from "../../viewmodel/abilityBlockReason.ts";
 import { buildGrantedKeywordSources, buildPTSources } from "../../viewmodel/attribution.ts";
 import { COUNTER_COLORS, computePTDisplay, counterIconClass, formatCounterType, toRoman } from "../../viewmodel/cardProps.ts";
@@ -429,6 +430,9 @@ export const PermanentCard = memo(function PermanentCard({
   const hasActivatableAbility = activatableObjectIds.has(objectId);
   const canTapForMana = manaTappableObjectIds.has(objectId);
   const isActivatable = hasActivatableAbility || canTapForMana;
+  // 441: the ability chooser marks its source with a steady cyan ring; a
+  // collapsed group's representative answers for every id it stands in for.
+  const pendingChoiceRingClass = usePendingChoiceRingClass(objectId, coveredIds);
   const tapCreatureCostChoice = useGameStore((s) =>
     s.waitingFor?.type === "PayCost"
     && s.waitingFor.data.kind.type === "TapCreatures"
@@ -775,6 +779,9 @@ export const PermanentCard = memo(function PermanentCard({
     glowClass =
       "ring-2 ring-white shadow-[0_0_8px_2px_rgba(255,255,255,0.6)]";
   }
+  // 441: while the popup is open the source ring wins over every competing
+  // ring, since the chooser is what the player must answer.
+  if (pendingChoiceRingClass) glowClass = pendingChoiceRingClass;
 
   // CR 702.26: Per-permanent phasing — phased-out permanents stay on the
   // battlefield but are treated as though they don't exist (CR 702.26d). We

@@ -10,6 +10,7 @@ import type {
 } from "../../../adapter/generated/interaction";
 import { dispatchAction, dispatchInteraction } from "../../../game/dispatch.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
+import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildEngineAdapterMock } from "../../../test/factories/engineAdapterFactory.ts";
 import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
@@ -629,5 +630,46 @@ describe("AttachmentFan mode 2 — the permanent's own legal actions", () => {
     seed({ attachments: [FREED_ID, BOOTS_ID], viewerInteraction: null });
 
     expect(document.querySelector("[data-attachment-fan]")).toBeNull();
+  });
+});
+
+/**
+ * 441 — the fan routes a lone non-mana `ActivateAbility` to the chooser while
+ * `confirmActivations` is on, and dispatches it while off. The fan itself gets
+ * no ring: opening the chooser closes it (spec §2).
+ */
+describe("AttachmentFan activation confirm setting (441)", () => {
+  beforeEach(() => {
+    vi.mocked(dispatchAction).mockReset();
+    vi.mocked(dispatchAction).mockResolvedValue(undefined);
+    usePreferencesStore.setState({ confirmActivations: false });
+  });
+
+  afterEach(() => {
+    cleanup();
+    usePreferencesStore.setState({ confirmActivations: false });
+    useUiStore.setState({ attachmentFanHostId: null, pendingAbilityChoice: null });
+  });
+
+  it("on: a lone non-mana ability opens the chooser instead of dispatching", () => {
+    usePreferencesStore.setState({ confirmActivations: true });
+    seed({ legalActionsByObject: { [String(FREED_ID)]: [FREED_TAP] } });
+
+    fireEvent.click(fanCard("Freed from the Real"));
+
+    expect(dispatchAction).not.toHaveBeenCalled();
+    expect(useUiStore.getState().pendingAbilityChoice).toEqual({
+      objectId: FREED_ID,
+      actions: [FREED_TAP],
+    });
+  });
+
+  it("off: the same lone ability dispatches", () => {
+    seed({ legalActionsByObject: { [String(FREED_ID)]: [FREED_TAP] } });
+
+    fireEvent.click(fanCard("Freed from the Real"));
+
+    expect(dispatchAction).toHaveBeenCalledWith(FREED_TAP);
+    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
   });
 });

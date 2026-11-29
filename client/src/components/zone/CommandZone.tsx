@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { GameObject, PlayerId } from "../../adapter/types.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
+import { usePendingChoiceRingClass } from "../../hooks/useIsPendingChoiceSource.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -190,6 +191,12 @@ function EmblemCard({ group, label }: { group: GroupedEmblem; label: string }) {
         || affordances.manaTappableObjectIds.has(member.id),
     ) ?? null;
   const isActivatable = activeMember !== null;
+  // 441: the chooser marks its source; any member of an emblem group can be the
+  // one the engine published an action for, so the chip answers for all of them.
+  const pendingChoiceRingClass = usePendingChoiceRingClass(
+    emblem.id,
+    group.members.map((member) => member.id),
+  );
 
   const handleActivate = useCallback(() => {
     // Re-checked rather than assumed: the DOM only wires this when a member is
@@ -229,9 +236,11 @@ function EmblemCard({ group, label }: { group: GroupedEmblem; label: string }) {
       // `hover:z-50` lifts the chip above later DOM siblings (the commander
       // column) within the support column so its tooltip paints on top.
       className={`group relative select-none drop-shadow-[0_3px_5px_rgba(0,0,0,0.6)] hover:z-50 ${
-        isActivatable
-          ? "cursor-pointer rounded-[6px] ring-1 ring-amber-300/70 hover:ring-2 hover:ring-amber-200"
-          : ""
+        pendingChoiceRingClass
+          ? `rounded-[6px] ${pendingChoiceRingClass} ${isActivatable ? "cursor-pointer" : ""}`
+          : isActivatable
+            ? "cursor-pointer rounded-[6px] ring-1 ring-amber-300/70 hover:ring-2 hover:ring-amber-200"
+            : ""
       }`}
       style={{
         width: `calc(var(--art-crop-w) * ${EMBLEM_CHIP_SCALE})`,

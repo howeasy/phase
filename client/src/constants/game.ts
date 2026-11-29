@@ -42,6 +42,14 @@ export const SPECTATOR_PLAYER_ID = 255;
 /** Brief visual beat between auto-passed phases in ms. */
 export const AUTO_PASS_BEAT_MS = 200;
 
+/**
+ * Window in ms after the confirm chooser opens during which a pointer click or
+ * tap on an option is ignored. A fast double-click/double-tap that opened the
+ * chooser must not also accept it; keyboard activation and dismissal stay
+ * immediate.
+ */
+export const CONFIRM_ACTIVATION_GUARD_MS = 500;
+
 /** Base delay in ms before the AI acts (humanizing pause). */
 export const AI_BASE_DELAY_MS = 500;
 

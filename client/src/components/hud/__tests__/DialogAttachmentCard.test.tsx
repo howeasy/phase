@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GameAction, GameObject, GameState, WaitingFor } from "../../../adapter/types.ts";
 import { dispatchAction } from "../../../game/dispatch.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
+import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
 import {
@@ -254,5 +255,56 @@ describe("DialogAttachmentCard activation gate", () => {
 
     expect(screen.getByText("charge ∞")).toBeTruthy();
     expect(screen.queryByText("charge x0")).toBeNull();
+  });
+});
+
+/**
+ * 441 — the HUD attachment dialog routes a lone non-mana `ActivateAbility` to
+ * the chooser while `confirmActivations` is on, and dispatches it while off.
+ * The dialog itself gets no ring: it dismisses as the chooser opens (spec §2).
+ */
+describe("DialogAttachmentCard activation confirm setting (441)", () => {
+  beforeEach(() => {
+    window.matchMedia = ((query: string) => ({
+      matches: query === "(hover: hover)" || query === "(any-hover: hover)",
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+    vi.mocked(dispatchAction).mockReset();
+    vi.mocked(dispatchAction).mockResolvedValue(undefined);
+    usePreferencesStore.setState({ confirmActivations: false });
+  });
+
+  afterEach(() => {
+    cleanup();
+    usePreferencesStore.setState({ confirmActivations: false });
+    useUiStore.setState({ pendingAbilityChoice: null });
+  });
+
+  it("on: a lone non-mana ability opens the chooser instead of dispatching", () => {
+    usePreferencesStore.setState({ confirmActivations: true });
+    seed({ legalActionsByObject: { [String(CURSE_ID)]: [CURSE_TAP] } });
+
+    fireEvent.click(interactiveCard() as HTMLElement);
+
+    expect(dispatchAction).not.toHaveBeenCalled();
+    expect(useUiStore.getState().pendingAbilityChoice).toEqual({
+      objectId: CURSE_ID,
+      actions: [CURSE_TAP],
+    });
+  });
+
+  it("off: the same lone ability dispatches", () => {
+    seed({ legalActionsByObject: { [String(CURSE_ID)]: [CURSE_TAP] } });
+
+    fireEvent.click(interactiveCard() as HTMLElement);
+
+    expect(dispatchAction).toHaveBeenCalledWith(CURSE_TAP);
+    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
   });
 });

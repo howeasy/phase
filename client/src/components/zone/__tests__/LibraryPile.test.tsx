@@ -9,6 +9,7 @@ import {
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
+import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildGameObjectWithCoreTypes, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
 import { buildGameState, buildPlayers, buildPriorityWaitingFor } from "../../../test/factories/gameStateFactory.ts";
@@ -503,5 +504,50 @@ describe("LibraryPile flight veil", () => {
 
     expect(screen.getByText("2")).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Sol Ring" })).toBeInTheDocument();
+  });
+});
+
+/**
+ * 441 — library top: the confirm setting routes a lone non-mana
+ * `ActivateAbility` (the CR 702.170f plot special action) to the chooser instead
+ * of dispatching it. Play/cast actions are untouched.
+ */
+describe("LibraryPile activation confirm setting (441)", () => {
+  beforeEach(() => {
+    dispatchMock.mockClear();
+    usePreferencesStore.setState({ confirmActivations: false });
+    useUiStore.setState({ pendingAbilityChoice: null });
+  });
+
+  afterEach(() => {
+    cleanup();
+    usePreferencesStore.setState({ confirmActivations: false });
+    useUiStore.setState({ pendingAbilityChoice: null });
+  });
+
+  it("on: a lone plot activation opens the chooser instead of dispatching", () => {
+    const action = plotAction(42);
+    usePreferencesStore.setState({ confirmActivations: true });
+    setStore({ canPeek: true, actions: [action] });
+
+    render(<LibraryPile playerId={0} />);
+    fireEvent.click(screen.getByRole("button", { name: /activate sol ring from top of library/i }));
+
+    expect(dispatchMock).not.toHaveBeenCalled();
+    expect(useUiStore.getState().pendingAbilityChoice).toEqual({
+      objectId: 42,
+      actions: [action],
+    });
+  });
+
+  it("off: the same plot activation dispatches", () => {
+    const action = plotAction(42);
+    setStore({ canPeek: true, actions: [action] });
+
+    render(<LibraryPile playerId={0} />);
+    fireEvent.click(screen.getByRole("button", { name: /activate sol ring from top of library/i }));
+
+    expect(dispatchMock).toHaveBeenCalledWith(action);
+    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
   });
 });

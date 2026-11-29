@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameAction, GameObject, PlayerId, WaitingFor } from "../../../adapter/types.ts";
 import { dispatchAction } from "../../../game/dispatch.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
+import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import {
   buildCommanderGameObject,
@@ -488,4 +489,53 @@ describe("ConspiracyCardZone", () => {
       expect(screen.getByRole("img", { name: "Hidden Card" })).toBeInTheDocument();
     },
   );
+});
+
+/**
+ * 441 — the command-zone tile of the source ring. There is deliberately NO
+ * `confirmActivations` row here: this surface dispatches only `CastSpell`
+ * (double-click / drag) and `ActivateNinjutsu`, and the preference gates a lone
+ * non-mana `ActivateAbility` (CR 702.49d keyword activations keep their existing
+ * gesture — see `requiresConfirmation` in `viewmodel/cardActionChoice.ts`).
+ */
+describe("CommanderCardZone pending ability choice ring (441)", () => {
+  beforeEach(() => {
+    vi.mocked(dispatchAction).mockClear();
+    usePreferencesStore.setState({ confirmActivations: false });
+  });
+
+  afterEach(() => {
+    cleanup();
+    usePreferencesStore.setState({ confirmActivations: false });
+    useUiStore.setState({ pendingAbilityChoice: null });
+  });
+
+  it("rings the tile while the choice is pending and clears it after", () => {
+    seedStores([]);
+    act(() =>
+      useUiStore.setState({
+        pendingAbilityChoice: { objectId: COMMANDER_ID, actions: [] },
+      }),
+    );
+
+    render(<CommanderCardZone playerId={0} />);
+    const tile = screen.getByRole("button");
+    expect(tile.className).toContain("ring-cyan-300");
+    expect(tile.className).toContain("transition-shadow");
+
+    act(() => useUiStore.setState({ pendingAbilityChoice: null }));
+    expect(tile.className).not.toContain("ring-cyan-300");
+  });
+
+  it("does not gate commander ninjutsu on confirmActivations (keyword activation)", () => {
+    const action = ninjutsuAction(9);
+    usePreferencesStore.setState({ confirmActivations: true });
+    seedStores([action]);
+
+    render(<CommanderCardZone playerId={0} />);
+    fireEvent.click(screen.getByRole("button"));
+
+    expect(dispatchAction).toHaveBeenCalledWith(action);
+    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
+  });
 });

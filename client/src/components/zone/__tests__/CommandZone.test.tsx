@@ -194,6 +194,43 @@ function chipIsActivatable(): boolean {
   return chip.getAttribute("data-activatable") === "true";
 }
 
+function abilityAction(sourceId: number, abilityIndex = 0): GameAction {
+  return { type: "ActivateAbility", data: { source_id: sourceId, ability_index: abilityIndex } };
+}
+
+/**
+ * Two emblems that GROUP: no `emblem_source`, identical granted text, so the
+ * key `source | description` collides and `CommandZone` renders exactly one
+ * chip. `command_zone` order fixes EMBLEM_ID as the representative and
+ * SIBLING_EMBLEM_ID as the non-representative member.
+ *
+ * Module scope (not a describe-local helper): the `441 pending ability choice`
+ * rows live in a sibling describe and seed the same grouped-pair fixture.
+ */
+function seedGroupedPair(legalActionsByObject: Record<string, GameAction[]>) {
+  const representative = makeEmblem({ id: EMBLEM_ID });
+  const sibling = makeEmblem({ id: SIBLING_EMBLEM_ID });
+  const waitingFor = buildPriorityWaitingFor();
+  useGameStore.setState({
+    gameMode: "local",
+    gameState: buildGameState({
+      players: buildPlayers([0, 1]),
+      objects: buildObjectMap(representative, sibling),
+      battlefield: [],
+      exile: [],
+      stack: [],
+      command_zone: [EMBLEM_ID, SIBLING_EMBLEM_ID],
+      waiting_for: waitingFor,
+    }),
+    waitingFor,
+    legalActions: [],
+    legalActionsByObject,
+    viewerInteraction: null,
+  });
+  useUiStore.setState({ pendingAbilityChoice: null });
+  return render(<CommandZone playerId={0} />);
+}
+
 describe("CommandZone emblem chip activation gate", () => {
   beforeEach(() => {
     vi.mocked(dispatchAction).mockReset();
@@ -306,40 +343,6 @@ describe("CommandZone grouped-emblem activation identity", () => {
     cleanup();
     useUiStore.setState({ pendingAbilityChoice: null });
   });
-
-  function abilityAction(sourceId: number, abilityIndex = 0): GameAction {
-    return { type: "ActivateAbility", data: { source_id: sourceId, ability_index: abilityIndex } };
-  }
-
-  /**
-   * Two emblems that GROUP: no `emblem_source`, identical granted text, so the
-   * key `source | description` collides and `CommandZone` renders exactly one
-   * chip. `command_zone` order fixes EMBLEM_ID as the representative and
-   * SIBLING_EMBLEM_ID as the non-representative member.
-   */
-  function seedGroupedPair(legalActionsByObject: Record<string, GameAction[]>) {
-    const representative = makeEmblem({ id: EMBLEM_ID });
-    const sibling = makeEmblem({ id: SIBLING_EMBLEM_ID });
-    const waitingFor = buildPriorityWaitingFor();
-    useGameStore.setState({
-      gameMode: "local",
-      gameState: buildGameState({
-        players: buildPlayers([0, 1]),
-        objects: buildObjectMap(representative, sibling),
-        battlefield: [],
-        exile: [],
-        stack: [],
-        command_zone: [EMBLEM_ID, SIBLING_EMBLEM_ID],
-        waiting_for: waitingFor,
-      }),
-      waitingFor,
-      legalActions: [],
-      legalActionsByObject,
-      viewerInteraction: null,
-    });
-    useUiStore.setState({ pendingAbilityChoice: null });
-    return render(<CommandZone playerId={0} />);
-  }
 
   /** Structural precondition every row below depends on: the two emblems really
    *  did collapse into ONE chip carrying a ×2 badge. Without this, a row could
@@ -630,6 +633,56 @@ describe("CommandZone owner-printing groups", () => {
     fireEvent.click(screen.getByTestId("emblem-card"));
     expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({
       type: "ActivateAbility", data: { source_id: 701, ability_index: 0 },
+    });
+  });
+
+  describe("441 pending ability choice", () => {
+    afterEach(() => {
+      usePreferencesStore.setState({ confirmActivations: false });
+      useUiStore.setState({ pendingAbilityChoice: null });
+    });
+
+    it("rings the chip while the choice is pending, including a covered group member", () => {
+      seedGroupedPair({});
+
+      const chip = screen.getByTestId("emblem-card");
+      expect(chip.className).not.toContain("ring-cyan-300");
+
+      act(() =>
+        useUiStore.setState({
+          pendingAbilityChoice: { objectId: SIBLING_EMBLEM_ID, actions: [] },
+        }),
+      );
+      expect(chip.className).toContain("ring-cyan-300");
+      expect(chip.className).toContain("transition-shadow");
+
+      act(() => useUiStore.setState({ pendingAbilityChoice: null }));
+      expect(chip.className).not.toContain("ring-cyan-300");
+    });
+
+    it("confirm setting sends a lone non-mana emblem ability to the chooser instead of dispatching", () => {
+      const action = abilityAction(EMBLEM_ID);
+      usePreferencesStore.setState({ confirmActivations: true });
+      seedGroupedPair({ [String(EMBLEM_ID)]: [action] });
+
+      fireEvent.click(screen.getByTestId("emblem-card"));
+
+      expect(dispatchAction).not.toHaveBeenCalled();
+      expect(useUiStore.getState().pendingAbilityChoice).toEqual({
+        objectId: EMBLEM_ID,
+        actions: [action],
+      });
+    });
+
+    it("dispatches the same lone emblem ability when the confirm setting is off", () => {
+      const action = abilityAction(EMBLEM_ID);
+      usePreferencesStore.setState({ confirmActivations: false });
+      seedGroupedPair({ [String(EMBLEM_ID)]: [action] });
+
+      fireEvent.click(screen.getByTestId("emblem-card"));
+
+      expect(dispatchAction).toHaveBeenCalledWith(action);
+      expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
     });
   });
 });
