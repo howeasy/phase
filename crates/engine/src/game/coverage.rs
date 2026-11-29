@@ -6253,65 +6253,38 @@ fn keyword_label(kw: &Keyword) -> String {
 
 /// CR 702.16i: a PRINTED (face) color-set protection keyword is never expanded
 /// (only a continuous grant is, by the layer applier), so it protects from
-/// nothing. The single predicate `keyword_gap` and the structural tag
-/// `extract_card_features` emits for the same face keyword read;
+/// nothing. The single authority for `keyword_supported`, `keyword_gap_label` and
+/// the structural tag `extract_card_features` emits for the same face keyword;
 /// deliberately separate from `keyword_is_inert_protection_grant`, which must stay
 /// false for an `EachColor` inside a static's modifications.
 fn printed_color_set_protection_is_unexpanded(kw: &Keyword) -> bool {
     matches!(kw, Keyword::Protection(ProtectionTarget::EachColor(_)))
 }
 
-/// One keyword the engine can't run. `keyword_gap` is the single keyword
-/// authority every coverage support consumer reads: the gap walk
-/// (`check_keywords` -> `card_face_gaps`), the parse tree's `supported` flag
-/// (`keyword_supported`), precon playability (`card_face_has_unimplemented_parts`)
-/// and the in-game warning (`unimplemented_mechanics`). The keyword analogue
-/// of `AbilityNodeGap`; each consumer renders it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum KeywordGap<'a> {
-    /// The parser didn't recognize the keyword (`Keyword::Unknown`).
-    Unrecognized(&'a str),
-    /// CR 702.24a: the cumulative upkeep cost has no per-age-counter payment path.
-    CumulativeUpkeepUnsupportedCost,
-    /// CR 702.37a: the morph cost isn't payable.
-    MorphUnsupportedCost,
-    /// CR 702.16i: "protection from each [set]" is one protection per member; the engine never expands a face (or copied) keyword's set, so it protects from nothing.
-    ProtectionColorSetUnexpanded,
-}
-
-impl<'a> KeywordGap<'a> {
-    /// The gap's name, rendered by each consumer in its own form.
-    fn name(self) -> &'a str {
-        match self {
-            KeywordGap::Unrecognized(name) => name,
-            KeywordGap::CumulativeUpkeepUnsupportedCost => "CumulativeUpkeepUnsupportedCost",
-            KeywordGap::MorphUnsupportedCost => "MorphUnsupportedCost",
-            KeywordGap::ProtectionColorSetUnexpanded => "ProtectionColorSetUnexpanded",
-        }
-    }
-}
-
-/// The single keyword-support authority (see `KeywordGap`).
-fn keyword_gap(kw: &Keyword) -> Option<KeywordGap<'_>> {
-    match kw {
-        Keyword::Unknown(s) => Some(KeywordGap::Unrecognized(s)),
-        Keyword::CumulativeUpkeep(cost) if !cost.supports_cumulative_upkeep_payment() => {
-            Some(KeywordGap::CumulativeUpkeepUnsupportedCost)
-        }
-        Keyword::Morph(cost) if !cost.is_supported() => Some(KeywordGap::MorphUnsupportedCost),
-        kw if printed_color_set_protection_is_unexpanded(kw) => {
-            Some(KeywordGap::ProtectionColorSetUnexpanded)
-        }
-        _ => None,
-    }
-}
-
 fn keyword_supported(kw: &Keyword) -> bool {
-    keyword_gap(kw).is_none()
+    match kw {
+        Keyword::Unknown(_) => false,
+        Keyword::CumulativeUpkeep(cost) => cost.supports_cumulative_upkeep_payment(),
+        Keyword::Morph(cost) => cost.is_supported(),
+        kw if printed_color_set_protection_is_unexpanded(kw) => false,
+        _ => true,
+    }
 }
 
 fn keyword_gap_label(kw: &Keyword) -> Option<String> {
-    keyword_gap(kw).map(|gap| format!("Keyword:{}", gap.name()))
+    match kw {
+        Keyword::Unknown(s) => Some(format!("Keyword:{s}")),
+        Keyword::CumulativeUpkeep(cost) if !cost.supports_cumulative_upkeep_payment() => {
+            Some("Keyword:CumulativeUpkeepUnsupportedCost".to_string())
+        }
+        Keyword::Morph(cost) if !cost.is_supported() => {
+            Some("Keyword:MorphUnsupportedCost".to_string())
+        }
+        kw if printed_color_set_protection_is_unexpanded(kw) => {
+            Some("Keyword:ProtectionColorSetUnexpanded".to_string())
+        }
+        _ => None,
+    }
 }
 
 /// Build a hierarchical parse tree from a `CardFace`, checking each item against
@@ -7516,23 +7489,16 @@ pub const STATIC_CARRIER_WARNING: &str = "Static: unimplemented part in a grante
 
 /// Check whether a game object has any mechanics the engine cannot handle.
 ///
-/// Checks keywords (every `keyword_gap` class), abilities (api_type
+/// Checks keywords (Unknown variant = unrecognized), abilities (api_type
 /// not in effect registry), triggers (mode not in trigger registry), and
 /// static abilities (mode not in static registry).
 pub fn unimplemented_mechanics(obj: &GameObject) -> Vec<String> {
     let mut missing = Vec::new();
 
-    // 1. Every keyword gap (`keyword_gap`, the shared keyword authority), over the
-    // object's live keywords.
+    // 1. Any Unknown keyword means the parser didn't recognize it
     for kw in &obj.keywords {
-        let Some(gap) = keyword_gap(kw) else { continue };
-        // Every class is judged on the live keywords: a granted color set is
-        // expanded before it reaches `obj.keywords`
-        // (`keywords::resolve_granted_protection`), so any `EachColor` there
-        // (printed, or copied by a CR 707.2 Layer-1 copy) is unexpanded.
-        let label = format!("Keyword: {}", gap.name());
-        if !missing.contains(&label) {
-            missing.push(label);
+        if let Keyword::Unknown(s) = kw {
+            missing.push(format!("Keyword: {s}"));
         }
     }
 
@@ -8336,11 +8302,7 @@ pub fn analyze_coverage(card_db: &CardDatabase) -> CoverageSummary {
 }
 
 pub fn card_face_has_unimplemented_parts(face: &CardFace) -> bool {
-    // A face's keywords are its printed keywords, so every keyword gap class
-    // applies here, exactly as `check_keywords` judges them for `card_face_gaps`.
-    // allow-raw-authority: reads a CardFace's printed keyword list for coverage, not a game object's effective keywords
-    face.keywords.iter().any(|kw| keyword_gap(kw).is_some())
-        || ability_definitions_have_unimplemented_parts(&face.abilities)
+    ability_definitions_have_unimplemented_parts(&face.abilities)
         || face
             .additional_cost
             .as_ref()
@@ -8885,8 +8847,7 @@ fn fan_out_control_boundary_is_unobservable(def: &AbilityDefinition) -> bool {
 /// tree's `supported` flag, precon playability
 /// (`card_face_has_unimplemented_parts`) and the in-game warning
 /// (`unimplemented_mechanics`). A new strict-failure class added here reaches
-/// all of them. `keyword_gap` is the keyword-level counterpart those same
-/// consumers read.
+/// all of them.
 #[derive(Debug, Clone, Copy)]
 enum AbilityNodeGap<'a> {
     /// The parser couldn't express the node's effect.
@@ -17255,9 +17216,6 @@ mod tests {
                 .all(|item| item.supported),
             "every Plate parse item is supported"
         );
-        // Precon playability agrees: the printed set is held, the Plate is not.
-        assert!(super::card_face_has_unimplemented_parts(&printed));
-        assert!(!super::card_face_has_unimplemented_parts(&plate));
     }
 
     const TRANSCENDENT_DRAGON_ORACLE: &str = "Flash\nFlying\nWhen this creature enters, if you cast it, counter target spell. If that spell is countered this way, exile it instead of putting it into its owner's graveyard, then you may cast it without paying its mana cost.";
@@ -27379,8 +27337,6 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             .find(|item| item.category == ParseCategory::Keyword)
             .expect("keyword parse item");
         assert!(!keyword.supported);
-        // Precon playability reads the same keyword authority.
-        assert!(card_face_has_unimplemented_parts(&face));
     }
 
     #[test]
@@ -27401,13 +27357,6 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             .find(|item| item.category == ParseCategory::Keyword)
             .expect("keyword parse item");
         assert!(keyword.supported);
-        assert!(!card_face_has_unimplemented_parts(&face));
-        let (playable, warnings) = playability_and_object_warnings(&face);
-        assert!(
-            playable,
-            "a supported cumulative upkeep cost stays playable"
-        );
-        assert!(warnings.is_empty(), "no warning: {warnings:?}");
     }
 
     #[test]
@@ -27426,13 +27375,6 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             .find(|item| item.category == ParseCategory::Keyword)
             .expect("keyword parse item");
         assert!(keyword.supported);
-        assert!(!card_face_has_unimplemented_parts(&face));
-        let (playable, warnings) = playability_and_object_warnings(&face);
-        assert!(
-            playable,
-            "a supported cumulative upkeep cost stays playable"
-        );
-        assert!(warnings.is_empty(), "no warning: {warnings:?}");
     }
 
     /// An `AtomicCard` for a printed card with its real MTGJSON keyword array,
@@ -27501,8 +27443,6 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
     ];
 
     const WILD_RIDE: &str = "Target creature gets +3/+0 and gains haste until end of turn.\nHarmonize {4}{R} (You may cast this card from your graveyard for its harmonize cost. You may tap a creature you control to reduce that cost by {X}, where X is its power. Then exile this spell.)";
-
-    const SHELTERING_ANCIENT: &str = "Trample\nCumulative upkeep\u{2014}Put a +1/+1 counter on a creature an opponent controls. (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)";
 
     fn beam_me_up_face(name: &str, oracle: &str, mana_cost: &str, color: &str) -> CardFace {
         build_oracle_face(
@@ -27623,71 +27563,6 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 .iter()
                 .any(|f| matches!(f, SemanticFinding::SilentDrop { .. })),
             "the audit must scan the stripped control's lines"
-        );
-    }
-
-    /// CR 702.24a: a held keyword (here Sheltering Ancient's cumulative upkeep
-    /// cost, which has no per-age-counter payment path) makes the card
-    /// precon-unplayable and warned, as its coverage status already says.
-    #[test]
-    fn held_keyword_cards_are_unplayable_and_warned() {
-        let mut atomic = printed_atomic_card(
-            "Sheltering Ancient",
-            SHELTERING_ANCIENT,
-            "{1}{G}",
-            "G",
-            &["Creature"],
-            &["Treefolk"],
-            &["Trample", "Cumulative upkeep"],
-        );
-        atomic.power = Some("5".to_string());
-        atomic.toughness = Some("5".to_string());
-        let face = build_oracle_face(&atomic, None);
-        assert!(
-            // allow-raw-authority: asserts the parsed CardFace's printed keyword list, not a game object's effective keywords
-            face.keywords.iter().any(|kw| matches!(
-                kw,
-                Keyword::CumulativeUpkeep(AbilityCost::EffectCost { .. })
-            )),
-            "reach guard: the typed effect cost: {:?}",
-            face.keywords
-        );
-        assert!(
-            card_face_gaps(&face)
-                .iter()
-                .any(|gap| gap == "Keyword:CumulativeUpkeepUnsupportedCost"),
-            "reach guard: coverage already holds it"
-        );
-        assert!(card_face_has_unimplemented_parts(&face));
-        let (playable, warnings) = playability_and_object_warnings(&face);
-        assert!(!playable, "Sheltering Ancient must not be precon-playable");
-        assert!(
-            warnings
-                .iter()
-                .any(|w| w == "Keyword: CumulativeUpkeepUnsupportedCost"),
-            "warnings: {warnings:?}"
-        );
-    }
-
-    /// CR 702.16i + CR 707.2: the warning judges every keyword gap class on the
-    /// live keywords, so a color-set protection present there without a printed
-    /// instance (the Layer-1 copy shape) warns.
-    #[test]
-    fn keyword_warning_reads_color_set_protection_on_live_keywords() {
-        use crate::types::keywords::{ProtectionColorSet, ProtectionTarget};
-
-        let mut obj = make_obj();
-        obj.keywords
-            .push(Keyword::Protection(ProtectionTarget::EachColor(
-                ProtectionColorSet::OutsideCommanderColorIdentity,
-            )));
-        assert!(obj.base_keywords.is_empty());
-        let warnings = unimplemented_mechanics(&obj);
-        assert!(
-            warnings
-                .iter()
-                .any(|w| w == "Keyword: ProtectionColorSetUnexpanded"),
-            "warnings: {warnings:?}"
         );
     }
 
