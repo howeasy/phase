@@ -353,9 +353,12 @@ describe("GameBoard state light", () => {
     useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false });
   });
 
-  /** Lights drawn by the board itself (not by a split pane). */
+  /** Lights drawn by the board itself (not by a split pane). The wash stays
+   *  mounted to fade out, so only the lit ones count. */
   function tableLights(container: HTMLElement): HTMLElement[] {
-    return Array.from(container.querySelectorAll<HTMLElement>("[data-state-act]"))
+    return Array.from(container.querySelectorAll<HTMLElement>(
+      '[data-state-act][data-state-lit="true"]',
+    ))
       .filter((el) => el.closest('[data-testid^="opponent-seat-pane-"]') === null);
   }
 
@@ -407,9 +410,31 @@ describe("GameBoard state light", () => {
 
     expect(tableLights(container)).toHaveLength(0);
     const paneLight = container.querySelector(
-      '[data-testid="opponent-seat-pane-3"] [data-state-act]',
+      '[data-testid="opponent-seat-pane-3"] [data-state-act][data-state-lit="true"]',
     );
     expect(paneLight).toHaveAttribute("data-state-tone", "rose");
+  });
+
+  it("keeps the wash mounted after a rose light clears so it can fade out", () => {
+    useGameStore.setState({
+      gameMode: "spectate",
+      waitingFor: waitingForFactory.targetSelection({ player: 2 }).build(),
+    });
+    useMultiplayerStore.setState({ isSpectator: true });
+
+    const { container } = render(<GameBoard effectiveMultiplayerBoardLayout="focused" />);
+    expect(tableLights(container)).toHaveLength(1);
+
+    act(() => {
+      useGameStore.setState({ waitingFor: null });
+    });
+
+    expect(tableLights(container)).toHaveLength(0);
+    // Still in the DOM with its last tone: opacity, not mounting, is what
+    // animates the fade.
+    const wash = container.querySelector<HTMLElement>('[data-state-act][data-state-tone="rose"]');
+    expect(wash).not.toBeNull();
+    expect(wash).toHaveAttribute("data-state-lit", "false");
   });
 
   it("renders a Physical Contest's shared light from the model, not from actors", () => {
@@ -421,7 +446,7 @@ describe("GameBoard state light", () => {
     expect(lights).toHaveLength(1);
     expect(lights[0]).toHaveAttribute("data-state-side", "bottom");
     expect(lights[0]).toHaveAttribute("data-state-tone", "amber");
-    expect(container.querySelector('[data-testid="opponent-seat-pane-1"] [data-state-act]'))
+    expect(container.querySelector('[data-testid="opponent-seat-pane-1"] [data-state-act][data-state-lit="true"]'))
       .not.toBeNull();
   });
 });

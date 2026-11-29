@@ -444,6 +444,10 @@
     "you": "あなた",
     "commanderDamageFrom": "{{source}}からの統率者ダメージ: {{damage}}/{{threshold}}"
   },
+  "playerBar": {
+    "moreAria": "バーの詳細を表示",
+    "detailsTitle": "バーの詳細"
+  },
   "attackTargetPicker": {
     "heading": "攻撃対象を選択",
     "attackAll": "すべてに攻撃",

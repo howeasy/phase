@@ -345,6 +345,14 @@ export interface StateDisplay {
   autoPass: AutoPassKind;
   spectating: boolean;
   /**
+   * The seat whose ordinary priority window the rose pause measures, or `null`
+   * when the pending prompt is not such a window. Independent of how that
+   * window is presented: arming a local auto-pass recolours the light to amber
+   * but does not replace the wait the table is still on, so cancelling it must
+   * not restart the pause.
+   */
+  prioritySeat: PlayerId | null;
+  /**
    * Whether a rose seat light on an ordinary priority window has been held
    * past the shared pause. Always true for emerald and amber, and for every
    * real decision; false until the game has waited on the same seat for
@@ -589,6 +597,9 @@ export function stateDisplayFor({
     dock,
     autoPass: autoKind,
     spectating,
+    // The underlying wait, not the presentation: an armed auto-pass changes
+    // `status` and `light` but leaves the seat the table is waiting on.
+    prioritySeat: priorityWaitSeat(waitingFor),
     // `useStateDisplay` replaces this with the shared clock's answer.
     priorityRoseLit: true,
     mine,
@@ -596,16 +607,14 @@ export function stateDisplayFor({
 }
 
 /**
- * The seat whose ordinary priority window owns the shared rose pause, or
- * `null` when the light is not a rose priority one. A real decision, the
- * local seat's emerald light, a shared prompt, and an armed auto-pass all
- * return `null` and light at once.
+ * The engine seat whose ordinary priority window a prompt is waiting on, or
+ * `null` for any other prompt. This is the wait itself, not its presentation:
+ * arming or cancelling an auto-pass recolours the table without replacing the
+ * seat, so a pause keyed on it survives that and only a change of seat (or of
+ * session) restarts it.
  */
-export function rosePriorityKey(display: StateDisplay): string | null {
-  if (display.status.kind !== "priority") return null;
-  if (display.light.tone !== "rose") return null;
-  const seat = display.actors[0];
-  return seat === undefined ? null : `priority:${seat}`;
+export function priorityWaitSeat(waitingFor: WaitingFor | null): PlayerId | null {
+  return waitingFor?.type === "Priority" ? waitingFor.data.player : null;
 }
 
 /**

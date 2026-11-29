@@ -408,6 +408,10 @@
     "you": "Ty",
     "commanderDamageFrom": "Obrażenia od dowódcy od {{source}}: {{damage}}/{{threshold}}"
   },
+  "playerBar": {
+    "moreAria": "Pokaż więcej szczegółów paska",
+    "detailsTitle": "Szczegóły paska"
+  },
   "attackTargetPicker": {
     "heading": "Wybierz cel ataku",
     "attackAll": "Atakuj wszystkich",

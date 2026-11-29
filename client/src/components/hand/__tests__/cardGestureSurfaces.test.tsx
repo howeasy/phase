@@ -124,6 +124,7 @@ vi.mock("../../../hooks/useEngineCardData.ts", async (importOriginal) => ({
 import type { CompanionInfo, GameAction, GameState } from "../../../adapter/types.ts";
 import { abandonPendingDispatches } from "../../../game/dispatch.ts";
 import { useGameStore, nextGameSessionGeneration } from "../../../stores/gameStore.ts";
+import { GAME_Z } from "../../../constants/ui.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildEngineAdapterMock } from "../../../test/factories/engineAdapterFactory.ts";
@@ -295,6 +296,80 @@ describe("hand card surface", () => {
     fireEvent.click(plain);
     await settle();
     expect(useUiStore.getState().inspectedObjectId).toBe(HAND_CARD);
+  });
+});
+
+describe("slim bar stacking", () => {
+  /** A hand of `count` plain cards; ids start at 500. */
+  function slimHand(count: number): HTMLElement {
+    const ids = Array.from({ length: count }, (_, i) => 500 + i);
+    const cards = ids.map((id) =>
+      gameObjectFactory.withId(id).inHand().named(`Card ${id}`).build(),
+    );
+    const state = gameStateFactory
+      .withPlayers({ id: 0, hand: ids, graveyard: [] }, 1)
+      .withObjects(...cards)
+      .build();
+    seed({ state });
+    const { container } = render(<PlayerHand slimBar />);
+    return container.querySelector<HTMLElement>("[data-player-hand]")!;
+  }
+
+  function cardIn(hand: HTMLElement, objectId: number): HTMLElement {
+    return hand.querySelector<HTMLElement>(`[data-hand-card][data-object-id="${objectId}"]`)!;
+  }
+
+  it("keeps the hand container from trapping the cards' layers", () => {
+    const hand = slimHand(3);
+    // A `perspective` or a z-index here would make the container a stacking
+    // context, and no card could ever paint above the docked bar.
+    expect(hand.style.perspective).toBe("");
+    expect(hand.style.zIndex).toBe("");
+  });
+
+  it("keeps every resting card under the bar, however large the hand", () => {
+    const hand = slimHand(45);
+    expect(Number(cardIn(hand, 500).style.zIndex)).toBe(0);
+    expect(Number(cardIn(hand, 544).style.zIndex)).toBe(GAME_Z.slimBar - 1);
+  });
+
+  it("keeps a resting wing under the bar however many cards the hand shows", () => {
+    const ids = Array.from({ length: 41 }, (_, i) => 500 + i);
+    const cards = ids.map((id) =>
+      gameObjectFactory.withId(id).inHand().named(`Card ${id}`).build(),
+    );
+    const wing = gameObjectFactory.withId(900).inGraveyard().named("Wing Card").build();
+    const state = gameStateFactory
+      .withPlayers({ id: 0, hand: ids, graveyard: [900] }, 1)
+      .withObjects(...cards, wing)
+      .build();
+    seed({
+      state,
+      legalActions: [castSpell(900)],
+      legalActionsByObject: { "900": [castSpell(900)] },
+    });
+    const { container } = render(<PlayerHand slimBar />);
+    const wingElement = container.querySelector<HTMLElement>(
+      '[data-zone-fan-card][data-object-id="900"]',
+    );
+    expect(wingElement).not.toBeNull();
+    expect(Number(wingElement!.style.zIndex)).toBe(GAME_Z.slimBar - 1);
+  });
+
+  it("raises a selected card above the bar", () => {
+    const hand = slimHand(3);
+    const card = cardIn(hand, 500);
+    fireEvent.click(card);
+    expect(Number(card.style.zIndex)).toBe(GAME_Z.handActive);
+  });
+
+  it("raises only the carried card, leaving its resting neighbours behind the bar", () => {
+    const hand = slimHand(3);
+    const carried = cardIn(hand, 500);
+    const resting = cardIn(hand, 501);
+    act(() => handlersFor(carried).onDragStart(pointer("pointerdown"), pan({ x: 0, y: 0 })));
+    expect(Number(carried.style.zIndex)).toBe(GAME_Z.handDrag);
+    expect(Number(resting.style.zIndex)).toBe(1);
   });
 });
 

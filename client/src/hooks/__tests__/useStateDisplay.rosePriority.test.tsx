@@ -18,7 +18,10 @@ import {
   waitingForFactory,
 } from "../../test/factories/gameStateFactory.ts";
 
-function setWait(waitingFor: WaitingFor): void {
+function setWait(
+  waitingFor: WaitingFor,
+  overrides: Parameters<typeof buildGameState>[0] = {},
+): void {
   useGameStore.setState({
     gameMode: "local",
     gameState: buildGameState({
@@ -26,6 +29,7 @@ function setWait(waitingFor: WaitingFor): void {
       active_player: 0,
       players: buildPlayers([0, 1, 2, 3]),
       waiting_for: waitingFor,
+      ...overrides,
     }),
     waitingFor,
   });
@@ -98,6 +102,106 @@ describe("the rose priority pause", () => {
     });
     expect(seatAttentionTone(result.current, 2)).toBe("rose");
     expect(seatAttentionTone(result.current, 1)).toBeNull();
+  });
+
+  it("never lights across a chain of automatic passes and step boundaries", () => {
+    const { result } = renderHook(() => useStateDisplay());
+
+    for (const seat of [1, 2, 3, 1, 2, 3]) {
+      act(() => {
+        setWait(buildPriorityWaitingFor({ data: { player: seat } }));
+      });
+      act(() => {
+        vi.advanceTimersByTime(400);
+      });
+      expect(seatAttentionTone(result.current, seat)).toBeNull();
+
+      // The phase passes through automatically: nothing is waited on.
+      act(() => {
+        useGameStore.setState({ waitingFor: null });
+      });
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+    }
+  });
+
+  it("restarts when a wait is interrupted between React renders", () => {
+    setWait(buildPriorityWaitingFor({ data: { player: 1 } }));
+    const { result } = renderHook(() => useStateDisplay());
+
+    act(() => {
+      vi.advanceTimersByTime(1_500);
+    });
+
+    // One batch: priority moves to seat 2 and back to seat 1 before React
+    // renders the intermediate window. The store observer still sees it.
+    act(() => {
+      setWait(buildPriorityWaitingFor({ data: { player: 2 } }));
+      setWait(buildPriorityWaitingFor({ data: { player: 1 } }));
+    });
+
+    act(() => {
+      vi.advanceTimersByTime(ROSE_PRIORITY_PAUSE_MS - 1);
+    });
+    expect(seatAttentionTone(result.current, 1)).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(seatAttentionTone(result.current, 1)).toBe("rose");
+  });
+
+  it("keeps the pause through arming and cancelling auto-pass", () => {
+    const priority = buildPriorityWaitingFor({ data: { player: 1 } });
+    setWait(priority);
+    const { result } = renderHook(() => useStateDisplay());
+
+    act(() => {
+      vi.advanceTimersByTime(1_500);
+    });
+    // The same seat still holds the same priority window; only the local
+    // presentation turns amber.
+    act(() => {
+      setWait(priority, {
+        auto_pass: { 0: { type: "UntilTurnBoundary", until: "MyNextTurnStart" } },
+      });
+    });
+    expect(seatAttentionTone(result.current, 1)).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    act(() => {
+      setWait(priority);
+    });
+
+    // The original wait began at 0 and has run for 1600 ms: 400 remaining.
+    act(() => {
+      vi.advanceTimersByTime(ROSE_PRIORITY_PAUSE_MS - 1_601);
+    });
+    expect(seatAttentionTone(result.current, 1)).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(seatAttentionTone(result.current, 1)).toBe("rose");
+  });
+
+  it("catches up when a hidden tab's timer is late", () => {
+    setWait(buildPriorityWaitingFor({ data: { player: 1 } }));
+    const { result } = renderHook(() => useStateDisplay());
+
+    // Time passes with no timer callback, as in a background tab.
+    act(() => {
+      vi.setSystemTime(ROSE_PRIORITY_PAUSE_MS + 500);
+    });
+    expect(seatAttentionTone(result.current, 1)).toBeNull();
+
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(seatAttentionTone(result.current, 1)).toBe("rose");
   });
 
   it("does not restart on a state update that keeps the same seat on priority", () => {

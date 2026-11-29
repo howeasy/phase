@@ -1,9 +1,12 @@
+import { useRef } from "react";
 import type { CSSProperties } from "react";
 
 import type { Act, LightSide, LightTone } from "../../viewmodel/stateDisplay.ts";
 
 interface StateLightProps {
-  tone: LightTone;
+  /** The wash to show, or `null` when nothing is lit. The element stays
+   *  mounted so the rose wash can fade its opacity out instead of vanishing. */
+  tone: LightTone | null;
   /** Which half of the table is lit. Derived from `act` unless a split pane
    *  needs a fixed bottom glow inside its own box. */
   side?: LightSide;
@@ -20,19 +23,35 @@ const TONE_COLOR: Record<LightTone, string> = {
 /**
  * One radial table wash from the mock-up's `.light` rule. Purely decorative:
  * `pointer-events-none`, `aria-hidden`, and no state.
+ *
+ * The element is never conditionally mounted: clearing the light sets
+ * `data-state-lit="false"`, which the stylesheet fades (rose out over 0.35s)
+ * while the last tone and geometry stay for the transition. Emerald and amber
+ * keep their immediate appearance.
  */
 export function StateLight({ tone, side, act = "me", className = "" }: StateLightProps) {
+  const lit = tone !== null;
   const resolvedSide = side ?? (act === "them" ? "top" : act === "both" ? "both" : "bottom");
-  if (resolvedSide === "none") return null;
+  // The last lit presentation survives the frame the light clears, so the
+  // opacity transition runs on the wash that was actually on screen.
+  const lastShown = useRef<{ tone: LightTone; side: LightSide; act: Act }>({
+    tone: "rose",
+    side: resolvedSide,
+    act,
+  });
+  if (tone !== null) lastShown.current = { tone, side: resolvedSide, act };
+  const shown = tone !== null ? { tone, side: resolvedSide, act } : lastShown.current;
+  if (shown.side === "none") return null;
 
   return (
     <div
       aria-hidden
       className={`state-light pointer-events-none ${className}`}
-      data-state-act={act}
-      data-state-tone={tone}
-      data-state-side={resolvedSide}
-      style={{ "--state-who": TONE_COLOR[tone] } as CSSProperties}
+      data-state-act={shown.act}
+      data-state-lit={lit ? "true" : "false"}
+      data-state-tone={shown.tone}
+      data-state-side={shown.side}
+      style={{ "--state-who": TONE_COLOR[shown.tone] } as CSSProperties}
     />
   );
 }

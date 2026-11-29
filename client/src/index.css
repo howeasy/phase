@@ -150,8 +150,10 @@
      it, so a full fan never starts under the piles. */
   --hand-piles-reserve: 0px;
   --hand-fan-width-budget: 92vw;
-  /* Desktop slim bar: 50px docked 6px above the viewport edge, with the hand
-     cut 6px above it. Zero below `lg` (the stacked HUD keeps today's layout). */
+  /* Desktop slim bar: 50px docked 6px above the viewport edge. Resting hand
+     cards run on behind it; the hand band is lifted by exactly the bar's
+     height plus its bottom gap (see `--player-bar-clearance`). Zero below
+     `lg` (the stacked HUD keeps today's layout). */
   --player-bar-height: 0px;
   --player-bar-bottom: 0px;
   --player-bar-clearance: 0px;
@@ -539,9 +541,12 @@ select.select-dark option {
     --hand-fan-width-budget: calc(100vw - var(--corner-hand-reserve) - 1rem);
     --player-bar-height: 50px;
     --player-bar-bottom: 6px;
-    /* Bar + the 6px gap above it + the 6px gap to the bottom edge, matching
-       the mock-up's hand at 62px. The hand band is lifted by this much. */
-    --player-bar-clearance: calc(var(--player-bar-height) + var(--player-bar-bottom) + 6px);
+    /* Bar height + the gap to the bottom edge: the band's bottom edge lands on
+       the bar's top edge, so the hand is lifted exactly as far as the bar
+       covers and no card is clipped. The visible part of each resting card
+       above the bar is therefore the part that was on screen before the bar,
+       and the board gets back every pixel the old 6px gap above the bar took. */
+    --player-bar-clearance: calc(var(--player-bar-height) + var(--player-bar-bottom));
   }
 
   /* `GamePage` declares the column's width on the game container as
@@ -1203,10 +1208,30 @@ select.select-dark option {
   height: 58%;
   background: radial-gradient(
     55% 100% at 50% 100%,
-    color-mix(in srgb, var(--state-who) 30%, transparent),
+    color-mix(in srgb, var(--state-who) var(--state-wash, 30%), transparent),
     transparent 72%
   );
+  /* Unlit is invisible but mounted, so the rose wash can fade between the two
+     instead of mounting and unmounting at full strength. */
+  opacity: 0;
   transition: transform 0.55s cubic-bezier(0.3, 0.8, 0.3, 1), background 0.4s;
+}
+
+.state-light[data-state-lit="true"] {
+  opacity: 1;
+}
+
+/* Rose only: the mock-up's "Subtle" strength, scaled to today's 30% baseline
+   (18% of the mock-up's 45% → 12% here), easing in over 0.9s and out over
+   0.35s. Emerald and amber keep their immediate appearance. */
+.state-light[data-state-tone="rose"] {
+  --state-wash: 12%;
+  transition: opacity 0.35s ease,
+    transform 0.55s cubic-bezier(0.3, 0.8, 0.3, 1), background 0.4s;
+}
+
+.state-light[data-state-tone="rose"][data-state-lit="true"] {
+  transition-duration: 0.9s, 0.55s, 0.4s;
 }
 
 .state-light[data-state-side="top"] {
@@ -1225,8 +1250,14 @@ select.select-dark option {
   --state-plate-color: #34d399;
 }
 
+/* Rose is a decision, not an alarm: the mock-up's "Subtle" header keeps a
+   still, faint border and glow instead of pulsing. Emerald and amber keep the
+   pulse. */
 .state-plate-pulse-rose {
   --state-plate-color: #fb7185;
+  animation: none;
+  border-color: color-mix(in srgb, var(--state-plate-color) 55%, transparent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--state-plate-color) 18%, transparent);
 }
 
 .state-plate-pulse-amber {
@@ -1270,7 +1301,9 @@ select.select-dark option {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .state-light {
+  .state-light,
+  .state-light[data-state-tone="rose"],
+  .state-light[data-state-tone="rose"][data-state-lit="true"] {
     transition: none;
   }
 
@@ -1278,6 +1311,13 @@ select.select-dark option {
     animation: none;
     outline: 1px solid var(--state-plate-color);
     outline-offset: 1px;
+  }
+
+  /* A rose light under reduced motion is a still border only. */
+  .state-plate-pulse-rose {
+    outline: none;
+    border-color: var(--state-plate-color);
+    box-shadow: none;
   }
 
   .phase-tick {

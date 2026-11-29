@@ -1036,10 +1036,6 @@ function GamePageContent({
   // The docked slim bar is the normal-height desktop HUD. Below `lg`, and on
   // compact-height desktops, the old stacked HUD stays in the board.
   const slimBar = !isMobile && !isCompactHeight;
-  // Any card gesture (hand, wing, companion, commander) lifts this band out of
-  // the slim bar's clip for its duration, so the carried card, its tilt and its
-  // separate shadow are never cut by the resting-hand clip line.
-  const cardGestureHeld = useUiStore((s) => s.isDragging);
   useGameViewportLock();
   const focusedGridTemplateRows = useResolvedGridRows();
   const splitGridTemplateRows = useResolvedSplitGridRows();
@@ -1828,23 +1824,23 @@ function GamePageContent({
               either. Both tokens are zero below `lg`, so mobile geometry is
               unchanged.
 
-              With the slim bar the hand band is lifted by the bar's clearance
-              and clipped at exactly 6px above the bar. That keeps the visible
-              part of every resting card equal to today's — the same geometry,
-              moved up — while no card ever paints under the bar. The negative
-              top inset lets a hovered or selected card that lifts clear of the
-              line paint above the band instead of being cut. While a card is
-              actually being carried the clip is removed entirely and the band
-              sits above the bar, so the dragged card, its tilt and its shadow
-              are never cut anywhere on screen. */}
+              With the slim bar the hand band is lifted so its bottom edge is the
+              bar's top edge; cards keep their resting geometry and simply run
+              on behind the bar, so the part of every resting card visible above
+              the bar is exactly what was visible on screen before the bar. The
+              band is NOT clipped: a card the bar does not cover horizontally
+              stays whole down to the screen edge, and the bar (drawn above the
+              band) covers only the lower part of the cards under it. A hovered,
+              selected or carried card draws itself above the bar through its
+              own stacking layer (see PlayerHand); resting cards stay below it.
+              Nothing here reacts to a drag, so a commander drag leaves the hand
+              untouched. */}
           <div
             className={slimBar ? "absolute inset-x-0" : undefined}
             style={slimBar
               ? {
                   bottom: "var(--player-bar-clearance, 0px)",
                   height: "var(--game-player-row-height)",
-                  clipPath: cardGestureHeld ? "none" : "inset(-2000px 0 0 0)",
-                  zIndex: cardGestureHeld ? GAME_Z.handDrag : undefined,
                 }
               : undefined}
           >
@@ -1904,14 +1900,17 @@ function GamePageContent({
               as the hand: the layer pads by the same two reserves the hand row
               uses, so the bar's centre and the fan's centre coincide at every
               width (including the docked game log, whose width the board
-              column already excludes). It stays a Flex Layout widget. */}
+              column already excludes). It stays a Flex Layout widget. It sits
+              at `GAME_Z.slimBar`, above every resting hand card and below a
+              hovered, selected or carried one. */}
           {slimBar && (
             <div
-              className="@container pointer-events-none absolute inset-x-0 z-40 flex justify-center"
+              className="@container pointer-events-none absolute inset-x-0 flex justify-center"
               style={{
                 bottom: "var(--player-bar-bottom, 0px)",
                 paddingLeft: "var(--hand-piles-reserve, 0px)",
                 paddingRight: "var(--corner-hand-reserve, 0px)",
+                zIndex: GAME_Z.slimBar,
               }}
             >
               <DraggableWidget

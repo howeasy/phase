@@ -9,6 +9,7 @@ import {
   buildCopyTargetSlot,
   buildGameState,
   buildPlayers,
+  gameStateFactory,
   buildPriorityWaitingFor,
   buildTargetSelectionProgress,
   buildTargetSelectionSlot,
@@ -99,6 +100,93 @@ describe("PlayerHud", () => {
 
     const stops = screen.getByTestId("bar-phase-stops");
     expect(within(stops).getAllByRole("button", { name: /^Phase stop:/ })).toHaveLength(10);
+  });
+
+  it("gives the phase tiles' room back first, then moves the badges into the bar popover", () => {
+    const gameState = buildGameState();
+    gameState.players[0].speed = 3;
+    act(() => useGameStore.setState({ gameState }));
+    render(<PlayerHud />);
+    expect(screen.getByLabelText("Speed 3")).toBeInTheDocument();
+
+    // happy-dom lays nothing out, so stand in for a slot narrower than the
+    // row the bar can render. A resize is the input that resets the measured
+    // ladder, exactly as a window resize or a log toggle would. The row's
+    // overflow depends on the chosen arrangement, like the real one: the ten
+    // tiles do not fit, the current step alone does.
+    const content = document.querySelector<HTMLElement>("[data-hud-bar-content]");
+    expect(content).not.toBeNull();
+    Object.defineProperty(content!, "clientWidth", { configurable: true, value: 206 });
+    Object.defineProperty(content!, "scrollWidth", {
+      configurable: true,
+      get: () =>
+        document.querySelector('[data-player-bar-layout="full"]') ? 300 : 180,
+    });
+
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+
+    // All ten tiles cannot fit, but the row still can: the current step alone
+    // stays, and the badges stay inline.
+    expect(document.querySelector("[data-player-bar-layout]")).toHaveAttribute(
+      "data-player-bar-layout",
+      "compact",
+    );
+    expect(screen.getByLabelText("Speed 3")).toBeInTheDocument();
+
+    // Now the trailing row itself cannot fit either: it moves into the popover
+    // rather than being clipped away.
+    const trailing = document.querySelector<HTMLElement>("[data-hud-bar-trailing]");
+    expect(trailing).not.toBeNull();
+    Object.defineProperty(trailing!, "clientWidth", { configurable: true, value: 40 });
+    Object.defineProperty(trailing!, "scrollWidth", { configurable: true, value: 160 });
+    // A badge appearing is what moves this line in the real bar: any render
+    // re-measures. A new state object forces that render here.
+    act(() => useGameStore.setState({ gameState: { ...gameState } }));
+
+    expect(document.querySelector("[data-player-bar-layout]")).toHaveAttribute(
+      "data-player-bar-layout",
+      "collapsed",
+    );
+    expect(screen.queryByLabelText("Speed 3")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show more bar details" }));
+    expect(screen.getByLabelText("Speed 3")).toBeInTheDocument();
+    // The phase stops travel with it, so no stop became unreachable.
+    expect(
+      within(screen.getByTestId("bar-phase-stops")).getAllByRole("button", {
+        name: /^Phase stop:/,
+      }),
+    ).toHaveLength(10);
+  });
+
+  it("sizes the turn owner to its content and keeps a long name's full text", () => {
+    act(() =>
+      useGameStore.setState({
+        gameState: gameStateFactory.withPlayers(0, 1, 2).activePlayer(1).onTurn(3).build(),
+        gameMode: null,
+        waitingFor: null,
+      }),
+    );
+    act(() =>
+      useMultiplayerStore.setState({
+        playerNames: new Map([[1, "Anje Falkenrath, the Long-Named"]]),
+      }),
+    );
+
+    render(<PlayerHud />);
+
+    const turn = screen.getByTestId("bar-turn-owner");
+    expect(turn).toHaveClass("truncate");
+    expect(turn).toHaveAttribute("title", expect.stringContaining("Anje Falkenrath"));
+    // The visible word is CSS-truncated; the text (hence the accessible name)
+    // keeps the whole line.
+    expect(turn.textContent).toContain("Anje Falkenrath, the Long-Named");
+    expect(turn.parentElement?.className).toContain("min-w-[76px]");
+    expect(turn.parentElement?.className).toContain("max-w-[120px]");
+
+    act(() => useMultiplayerStore.setState({ playerNames: new Map() }));
   });
 
   it("names steps without a tile (Untap) in the bar", () => {

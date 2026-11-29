@@ -239,6 +239,10 @@
     "target": "目标",
     "unknownHost": "未知"
   },
+  "playerBar": {
+    "moreAria": "显示更多栏详情",
+    "detailsTitle": "栏详情"
+  },
   "attackTargetPicker": {
     "allAssigned": "所有攻击者均已分配",
     "allHere": "全部派往此处",

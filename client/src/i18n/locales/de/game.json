@@ -408,6 +408,10 @@
     "you": "Du",
     "commanderDamageFrom": "Kommandeurschaden von {{source}}: {{damage}}/{{threshold}}"
   },
+  "playerBar": {
+    "moreAria": "Weitere Details zur Leiste anzeigen",
+    "detailsTitle": "Details zur Leiste"
+  },
   "attackTargetPicker": {
     "heading": "Angriffsziel wählen",
     "attackAll": "Alle angreifen",

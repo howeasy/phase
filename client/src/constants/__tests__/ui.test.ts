@@ -7,6 +7,11 @@ describe("GAME_Z", () => {
     expect(GAME_Z.combatArrow).toBeLessThan(GAME_Z.dialogHost);
   });
 
+  it("keeps an active hand card above the slim bar and below a carried one", () => {
+    expect(GAME_Z.handActive).toBeGreaterThan(GAME_Z.slimBar);
+    expect(GAME_Z.handActive).toBeLessThan(GAME_Z.handDrag);
+  });
+
   it("keeps board-choice controls below prompt overlays but above HUD rails", () => {
     expect(GAME_Z.boardChoiceGrid).toBeGreaterThan(GAME_Z.hudRail);
     expect(GAME_Z.boardChoiceGrid).toBeLessThan(GAME_Z.dialogHost);

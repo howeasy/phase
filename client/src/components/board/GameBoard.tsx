@@ -286,14 +286,22 @@ export const GameBoard = memo(function GameBoard({
   return (
     <BoardInteractionContext.Provider value={boardInteractionState}>
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        {tableLight && (
-          <StateLight
-            act={tableLight.side === "both" ? "both" : tableLight.side === "top" ? "them" : "me"}
-            side={tableLight.side}
-            tone={tableLight.tone}
-            className="z-0"
-          />
-        )}
+        {/* Always mounted: clearing the light fades the rose wash out rather
+            than removing it. `tone` alone decides whether it is lit. */}
+        <StateLight
+          act={
+            tableLight?.side === "both"
+              ? "both"
+              : tableLight?.side === "top"
+                ? "them"
+                : tableLight
+                  ? "me"
+                  : undefined
+          }
+          side={tableLight?.side}
+          tone={tableLight?.tone ?? null}
+          className="z-0"
+        />
         <PlanechasePanel />
         <ArchenemyPanel />
         {/* Opponent area */}

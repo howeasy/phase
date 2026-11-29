@@ -18,7 +18,11 @@ export const GAME_Z = {
   hudRail: 30,
   boardChoiceGrid: 35,
   dialogHost: 40,
-  /** A carried hand card, above the docked slim bar (z-40) and below modals. */
+  /** The docked desktop slim bar. Resting hand cards run on behind it. */
+  slimBar: 40,
+  /** A hovered or selected hand card: above the bar, below a carried one. */
+  handActive: 41,
+  /** A carried hand card, above the docked slim bar and below modals. */
   handDrag: 45,
   modal: 50,
   floatingOverlay: 60,

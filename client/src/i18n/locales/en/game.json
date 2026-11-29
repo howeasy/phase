@@ -444,6 +444,10 @@
     "you": "You",
     "commanderDamageFrom": "Commander damage from {{source}}: {{damage}}/{{threshold}}"
   },
+  "playerBar": {
+    "moreAria": "Show more bar details",
+    "detailsTitle": "Bar details"
+  },
   "attackTargetPicker": {
     "heading": "Choose Attack Target",
     "attackAll": "Attack All",

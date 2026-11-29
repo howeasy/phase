@@ -10,6 +10,7 @@ import { useUiStore } from "../../stores/uiStore.ts";
 import { dispatchAction, dispatchActionWithOutcome } from "../../game/dispatch.ts";
 import { decideCardRelease } from "../../game/cardGesture/release.ts";
 import { CARD_CARRY_PERSPECTIVE_PX, useCardCarry } from "../../animation/cardCarry.ts";
+import { GAME_Z } from "../../constants/ui.ts";
 import type { ZoneTheme } from "../../viewmodel/zoneAffordance.ts";
 
 interface CompanionFanCardProps {
@@ -22,7 +23,7 @@ interface CompanionFanCardProps {
   arcOffset: number;
   restingY: number;
   hoverY: number;
-  /** Desktop slim bar: lift clear of the hand's clip line on hover. */
+  /** Desktop slim bar: lift clear of the bar on hover and paint above it. */
   slimBar?: boolean;
   marginLeft: string | number;
   zIndex: number;
@@ -99,8 +100,16 @@ const CompanionFanCard = memo(function CompanionFanCard({
       initial={{ opacity: 0, y: restingY + 10 }}
       animate={{ opacity: 1, y: restingY + arcOffset, rotate: rotation }}
       exit={{ opacity: 0, scale: 0.8 }}
-      whileHover={{ y: slimBar ? -arcOffset - 36 : hoverY + arcOffset, scale: 1.08, zIndex: 30 }}
-      whileDrag={carry.enabled ? { scale: 1, zIndex: 9999 } : { scale: 1.05, zIndex: 9999 }}
+      whileHover={{
+        y: slimBar ? -arcOffset - 36 : hoverY + arcOffset,
+        scale: 1.08,
+        zIndex: slimBar ? GAME_Z.handActive : 30,
+      }}
+      whileDrag={
+        carry.enabled
+          ? { scale: 1, zIndex: GAME_Z.handDrag }
+          : { scale: 1.05, zIndex: GAME_Z.handDrag }
+      }
       transition={{ duration: 0.25, layout: { duration: 0.15, delay: 0 } }}
       {...gesture.surface}
       onClick={(e) => {
@@ -111,7 +120,11 @@ const CompanionFanCard = memo(function CompanionFanCard({
       className={`relative cursor-pointer leading-[0] select-none ${
         canActivate ? "" : "cursor-default"
       }`}
-      style={{ marginLeft, zIndex }}
+      style={{
+        marginLeft,
+        // Resting under the slim bar; a hover or carry raises its own layer.
+        zIndex: slimBar ? Math.min(zIndex, GAME_Z.slimBar - 1) : zIndex,
+      }}
       title={
         canActivate
           ? t("zone.companionActivate", { name: cardName })

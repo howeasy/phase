@@ -25,6 +25,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
+import { GAME_Z } from "../../constants/ui.ts";
 import {
   buildPriorityWaitingFor,
   gameStateFactory,
@@ -164,20 +165,26 @@ describe("GamePage corner column", () => {
     const row = document.querySelector<HTMLElement>('[data-flex-zone="player-row"]');
     expect(row?.style.getPropertyValue("height")).toBe("var(--game-player-row-height)");
 
-    // The hand band is lifted by the bar's clearance and clipped at its bottom.
+    // The hand band is lifted so its bottom edge is the bar's top edge. It is
+    // not clipped: resting cards run on behind the bar, and the bar's layer
+    // covers them. No drag changes the band any more.
     const handRow = document.querySelector<HTMLElement>('[data-flex-zone="playerHandRow"]');
     const band = handRow?.parentElement;
     expect(band?.style.getPropertyValue("bottom")).toBe("var(--player-bar-clearance, 0px)");
     expect(band?.style.getPropertyValue("height")).toBe("var(--game-player-row-height)");
-    expect(band?.style.getPropertyValue("clip-path")).toBe("inset(-2000px 0 0 0)");
+    expect(band?.style.getPropertyValue("clip-path")).toBe("");
+    expect(band?.style.getPropertyValue("z-index")).toBe("");
 
-    // The HUD is one content-sized Flex Layout widget in the bar layer.
+    // The HUD is one content-sized Flex Layout widget in the bar layer, which
+    // sits above resting hand cards and below a hovered/selected/carried one.
     const hud = document.querySelector<HTMLElement>('[data-flex-zone="playerHud"]');
     expect(hud).not.toBeNull();
     expect(hud?.querySelector("[data-player-hud]")).not.toBeNull();
     expect(hud?.parentElement?.style.getPropertyValue("bottom")).toBe(
       "var(--player-bar-bottom, 0px)",
     );
+    expect(hud?.parentElement?.style.getPropertyValue("z-index")).toBe(String(GAME_Z.slimBar));
+    expect(hud?.parentElement?.className ?? "").not.toContain("z-40");
     expect(hud?.parentElement?.style.getPropertyValue("padding-left")).toBe(
       "var(--hand-piles-reserve, 0px)",
     );
@@ -186,15 +193,41 @@ describe("GamePage corner column", () => {
     );
   });
 
-  it("declares the 50px bar and its 6px gaps for the desktop only", () => {
-    const root = STYLESHEET.match(/:root\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
+  it("leaves the hand band untouched while a card gesture is held", () => {
+    renderGamePage();
+    const band = document
+      .querySelector<HTMLElement>('[data-flex-zone="playerHandRow"]')
+      ?.parentElement;
+    expect(band).not.toBeNull();
+
+    // A hand, wing or commander drag must not move the resting hand over or
+    // under the bar: its own card carries the lift, the band does not.
+    act(() => useUiStore.setState({ isDragging: true }));
+    expect(band?.style.getPropertyValue("clip-path")).toBe("");
+    expect(band?.style.getPropertyValue("z-index")).toBe("");
+    expect(band?.style.getPropertyValue("bottom")).toBe("var(--player-bar-clearance, 0px)");
+    act(() => useUiStore.setState({ isDragging: false }));
+  });
+
+  it("lifts the hand by exactly the bar's height and bottom gap, not a pixel more", () => {
+    // index.css has several `:root` blocks (the game tokens are not the first),
+    // so the assertions must pick the one that declares the bar tokens rather
+    // than the file's first `:root`.
+    const rootBlocks = [...STYLESHEET.matchAll(/:root\s*\{([\s\S]*?)\n\}/g)].map(
+      (match) => match[1],
+    );
+    const root = rootBlocks.find((block) => block.includes("--player-bar-height"));
+    expect(root, "a :root block declares the bar tokens").toBeDefined();
     expect(root).toContain("--player-bar-height: 0px;");
     const desktop = STYLESHEET.match(/@media \(min-width: 64rem\) \{([\s\S]*?)\n\}/)?.[1] ?? "";
     expect(desktop).toContain("--player-bar-height: 50px;");
     expect(desktop).toContain("--player-bar-bottom: 6px;");
+    // The band's bottom edge is the bar's top edge: the clearance is exactly
+    // the bar plus its bottom gap, with no extra cut gap above it.
     expect(desktop).toContain(
-      "--player-bar-clearance: calc(var(--player-bar-height) + var(--player-bar-bottom) + 6px)",
+      "--player-bar-clearance: calc(var(--player-bar-height) + var(--player-bar-bottom))",
     );
+    expect(desktop).not.toContain("--player-bar-clearance: calc(var(--player-bar-height) + var(--player-bar-bottom) + 6px)");
   });
 
   it("publishes the rail's stored box scale as the hand reserve's base width", () => {

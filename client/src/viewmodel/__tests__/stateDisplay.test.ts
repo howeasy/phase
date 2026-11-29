@@ -13,10 +13,12 @@ import {
   buildPlayers,
   buildPriorityWaitingFor,
   buildStackEntry,
+  waitingForFactory,
 } from "../../test/factories/gameStateFactory.ts";
 import {
   DECISION_BY_VARIANT,
   autoPassKind,
+  priorityWaitSeat,
   publishedPriorityActors,
   seatAttentionTone,
   stateDisplayFor,
@@ -142,6 +144,29 @@ describe("stateDisplay", () => {
     expect(state.light).toEqual({ side: "top", tone: "rose" });
     expect(state.status).toEqual({ kind: "priority", mine: false });
     expect(state.dock).toEqual({ kind: "priority", mine: false, stack: false });
+    expect(state.prioritySeat).toBe(1);
+    expect(priorityWaitSeat(PRIORITY_THEIRS)).toBe(1);
+  });
+
+  it("keeps the underlying priority wait while an auto-pass recolours the light", () => {
+    const state = display(PRIORITY_THEIRS, {
+      canActLocal: false,
+      autoPass: { type: "UntilTurnBoundary", until: "MyNextTurnStart" },
+    });
+
+    expect(state.status).toEqual({ kind: "autoPass", autoPass: "myNextTurn" });
+    expect(state.light).toEqual({ side: "bottom", tone: "amber" });
+    // The presentation changed, the wait did not: cancelling the auto-pass
+    // must keep this pause running rather than restart it.
+    expect(state.prioritySeat).toBe(1);
+    expect(priorityWaitSeat(PRIORITY_THEIRS)).toBe(1);
+  });
+
+  it("has no priority wait for a real decision", () => {
+    const decision = waitingForFactory.targetSelection({ player: 1 }).build();
+    const state = display(decision, { canActLocal: false });
+    expect(state.prioritySeat).toBeNull();
+    expect(priorityWaitSeat(decision)).toBeNull();
   });
 
   it("adds Resolve All to the dock only when the stack is non-empty", () => {
