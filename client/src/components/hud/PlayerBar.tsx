@@ -316,7 +316,10 @@ export function PlayerBar({
       <div
         data-hud-plate=""
         data-player-bar-layout={layout}
-        className={`relative flex h-[50px] min-w-0 max-w-full items-center rounded-[10px] border py-0 pl-[6px] pr-[8px] transition-[border-color,background-color,box-shadow] duration-150 ${HUD_TONE_CLASSES[tone]}${activeChrome} ${
+        // The tone colours the border and text; the fill stays the mock-up's
+        // dark glass on every turn, because hand cards run behind the bar and a
+        // translucent tinted fill lets them show through it.
+        className={`relative flex h-[50px] min-w-0 max-w-full items-center rounded-[10px] border py-0 pl-[6px] pr-[8px] transition-[border-color,background-color,box-shadow] duration-150 ${HUD_TONE_CLASSES[tone]}${activeChrome} !bg-slate-950/90 ${
           attentionTone ? ` state-plate-pulse state-plate-pulse-${attentionTone}` : ""
         }`}
       >
