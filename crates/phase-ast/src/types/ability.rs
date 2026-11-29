@@ -25,7 +25,8 @@ use super::identifiers::{
 };
 use super::keywords::{Keyword, KeywordKind};
 use super::mana::{
-    AbilityActivationScope, ManaColor, ManaCost, ManaType, SpellCostCriterion, ZoneSpend,
+    AbilityActivationScope, ManaColor, ManaCost, ManaType, SpellCostCriterion, SpellProperty,
+    ZoneSpend,
 };
 use super::phase::{Phase, PhaseGroup, TurnSegment};
 use super::player::{PlayerCounterKind, PlayerId};
@@ -4507,6 +4508,14 @@ pub enum ManaSpendRestriction {
     /// colors" (also "N or more / N or fewer"; colorless = 0). Parameterized over
     /// [`Comparator`] — one variant per color-count reading. `count` is N.
     SpellWithColorCount { comparator: Comparator, count: u32 },
+    /// CR 106.6 + CR 903.3d / CR 108.3 / CR 113.1 + CR 113.3 / CR 202.1 + CR 107.3:
+    /// "Spend this mana only to cast your commander" / "spells you don't own" /
+    /// "creature spells with no abilities" / "a spell that's one or more colors
+    /// without {X} in its mana cost". Lowered to
+    /// [`ManaRestriction::OnlyForSpellProperty`](super::mana::ManaRestriction::OnlyForSpellProperty)
+    /// and evaluated against the payment-time
+    /// [`SpellMeta`](super::mana::SpellMeta) snapshot.
+    SpellProperty(SpellProperty),
     /// CR 105.2 + CR 106.6: "Spend this mana only to cast spells of the
     /// source's chosen color." Resolved when the mana is produced; a missing
     /// choice lowers to `ManaRestriction::Impossible`, never to no restriction.
@@ -4620,6 +4629,9 @@ impl ManaSpendRestriction {
             | ManaSpendRestriction::SpellWithManaValue { .. }
             | ManaSpendRestriction::SpellMatchingCostCriteria { .. }
             | ManaSpendRestriction::SpellWithColorCount { .. }
+            // LIVE — the four leaves read facts `build_spell_meta` populates at
+            // every `PaymentContext::Spell` site.
+            | ManaSpendRestriction::SpellProperty(_)
             | ManaSpendRestriction::SpellOfSourceChosenColor
             | ManaSpendRestriction::SpellFromZone(_)
             | ManaSpendRestriction::CannotCastSpellFromZone(_)
@@ -7017,8 +7029,38 @@ where
     }
 }
 
+/// Which attack relation a player reference after an attack reads — the one
+/// parameter of the `DefendingPlayer` leaf on [`ControllerRef`],
+/// [`PlayerScope`] and [`TargetFilter`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AttackRelationReading {
+    /// CR 508.5: the defending player the creature IS attacking (live; a CR 508.7
+    /// reselection changes it), or had when it was removed from combat. The
+    /// printed "defending player".
+    #[default]
+    Current,
+    /// CR 508.7a: the player the creature was declared as attacking. A
+    /// reselection never changes it ("it's still considered to have attacked the
+    /// player or permanent chosen as it was declared as an attacker").
+    AsDeclared,
+}
+
+impl AttackRelationReading {
+    /// `skip_serializing_if` predicate — the default reading needs no JSON byte.
+    pub fn is_current(&self) -> bool {
+        matches!(self, Self::Current)
+    }
+}
+
 /// Controller reference for filter matching.
+///
+/// Serde goes through the derived implementation (`remote = "Self"`) except for
+/// `DefendingPlayer` with the default [`AttackRelationReading::Current`], which
+/// keeps its bare unit form `"DefendingPlayer"` both ways, so card data and
+/// saved states written before the leaf carried a reading still load and the
+/// default encodes byte-identically.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub enum ControllerRef {
     You,
     Opponent,
@@ -7061,11 +7103,20 @@ pub enum ControllerRef {
     /// CR 608.2c + CR 108.3: Filter owner is the owner of the parent object
     /// target inherited by this chained effect ("its owner's graveyard").
     ParentTargetOwner,
-    /// CR 508.5 / CR 508.5a: Filter controller is the defending player for
-    /// the source attacking creature, resolved per attacker through
-    /// `combat::defending_player_for_attacker`. Used by intervening-if
-    /// quantity checks such as "defending player controls more lands than you."
-    DefendingPlayer,
+    /// CR 508.5 / CR 508.5a + CR 508.7a: Filter controller is the player the
+    /// source attacking creature's attack relates to, resolved per attacker
+    /// through `combat::attack_defender_cr508`. `reading` selects which
+    /// relation: [`AttackRelationReading::Current`] is the printed "defending
+    /// player" ("defending player controls more lands than you");
+    /// [`AttackRelationReading::AsDeclared`] is "that player"/"that opponent"
+    /// after an attack-declaration head (Gornog, the Red Reaper's "target
+    /// creature that player controls"; Soaring Lightbringer's token "attacking
+    /// that player"). Not `AttackedYouScope::AttackedPlayer`, a different enum
+    /// (turn-history scope).
+    DefendingPlayer {
+        #[serde(default)]
+        reading: AttackRelationReading,
+    },
     /// CR 608.2c + CR 109.4: Filter controller is the player chosen by the
     /// Nth `Effect::Choose { choice_type: ChoiceType::Player }` in this
     /// resolving ability chain (`index` is 0-based: 0 = the first choose).
@@ -7145,10 +7196,121 @@ pub enum ControllerRef {
     },
 }
 
+/// Unit-variant name of the default-reading `ControllerRef::DefendingPlayer`.
+const BARE_DEFENDING_PLAYER: &str = "DefendingPlayer";
+
+impl Serialize for ControllerRef {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::DefendingPlayer {
+                reading: AttackRelationReading::Current,
+            } => serializer.serialize_unit_variant("ControllerRef", 8, BARE_DEFENDING_PLAYER),
+            _ => ControllerRef::serialize(self, serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ControllerRef {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = serde_json::Value::deserialize(deserializer)?;
+        if raw.as_str() == Some(BARE_DEFENDING_PLAYER) {
+            return Ok(Self::DefendingPlayer {
+                reading: AttackRelationReading::Current,
+            });
+        }
+        ControllerRef::deserialize(raw).map_err(de::Error::custom)
+    }
+}
+
 impl ControllerRef {
     /// `skip_serializing_if` predicate — the controller default needs no JSON byte.
     pub fn is_you(&self) -> bool {
         matches!(self, Self::You)
+    }
+}
+
+#[cfg(test)]
+mod attack_relation_reading_wire_tests {
+    use super::*;
+
+    const CURRENT: AttackRelationReading = AttackRelationReading::Current;
+    const AS_DECLARED: AttackRelationReading = AttackRelationReading::AsDeclared;
+
+    /// The default reading keeps the pre-parameterization encoding on all three
+    /// leaves, both ways: the bare `ControllerRef` unit name and the bare
+    /// internally tagged `{"type":"DefendingPlayer"}`.
+    #[test]
+    fn current_reading_keeps_the_bare_encoding() {
+        let controller = ControllerRef::DefendingPlayer { reading: CURRENT };
+        assert_eq!(
+            serde_json::to_string(&controller).unwrap(),
+            r#""DefendingPlayer""#
+        );
+        assert_eq!(
+            serde_json::from_str::<ControllerRef>(r#""DefendingPlayer""#).unwrap(),
+            controller
+        );
+
+        let scope = PlayerScope::DefendingPlayer { reading: CURRENT };
+        assert_eq!(
+            serde_json::to_string(&scope).unwrap(),
+            r#"{"type":"DefendingPlayer"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<PlayerScope>(r#"{"type":"DefendingPlayer"}"#).unwrap(),
+            scope
+        );
+
+        let filter = TargetFilter::DefendingPlayer { reading: CURRENT };
+        assert_eq!(
+            serde_json::to_string(&filter).unwrap(),
+            r#"{"type":"DefendingPlayer"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<TargetFilter>(r#"{"type":"DefendingPlayer"}"#).unwrap(),
+            filter
+        );
+    }
+
+    /// The as-declared reading carries its parameter and round-trips; the other
+    /// `ControllerRef` variants still go through the derived encoding.
+    #[test]
+    fn as_declared_reading_round_trips_with_its_parameter() {
+        let controller = ControllerRef::DefendingPlayer {
+            reading: AS_DECLARED,
+        };
+        let json = serde_json::to_string(&controller).unwrap();
+        assert_eq!(json, r#"{"DefendingPlayer":{"reading":"AsDeclared"}}"#);
+        assert_eq!(
+            serde_json::from_str::<ControllerRef>(&json).unwrap(),
+            controller
+        );
+
+        let scope = PlayerScope::DefendingPlayer {
+            reading: AS_DECLARED,
+        };
+        let json = serde_json::to_string(&scope).unwrap();
+        assert_eq!(json, r#"{"type":"DefendingPlayer","reading":"AsDeclared"}"#);
+        assert_eq!(serde_json::from_str::<PlayerScope>(&json).unwrap(), scope);
+
+        let filter = TargetFilter::DefendingPlayer {
+            reading: AS_DECLARED,
+        };
+        let json = serde_json::to_string(&filter).unwrap();
+        assert_eq!(json, r#"{"type":"DefendingPlayer","reading":"AsDeclared"}"#);
+        assert_eq!(serde_json::from_str::<TargetFilter>(&json).unwrap(), filter);
+
+        for other in [
+            ControllerRef::You,
+            ControllerRef::SpecificPlayer { id: PlayerId(1) },
+        ] {
+            let json = serde_json::to_string(&other).unwrap();
+            assert_eq!(serde_json::from_str::<ControllerRef>(&json).unwrap(), other);
+        }
+        assert_eq!(
+            serde_json::to_string(&ControllerRef::You).unwrap(),
+            r#""You""#
+        );
     }
 }
 
@@ -9319,10 +9481,19 @@ pub enum TargetFilter {
     /// is the rule this variant is deliberately DISTINCT from; the same
     /// owner-vs-controller split the sibling `ParentTargetOwner` cites.
     PostReplacementDamageTargetOwner,
-    /// CR 508.5 / CR 508.5a: Resolves to the defending player for the source
-    /// attacking creature, looked up per attacker through
-    /// `combat::defending_player_for_attacker`.
-    DefendingPlayer,
+    /// CR 508.5 / CR 508.5a + CR 508.7a: Resolves to the player the source
+    /// attacking creature's attack relates to, looked up per attacker through
+    /// `combat::attack_defender_cr508`; a context reference, never a declared
+    /// target. `reading` selects which relation:
+    /// [`AttackRelationReading::Current`] is the printed "defending player";
+    /// [`AttackRelationReading::AsDeclared`] is "that player" after an
+    /// attack-declaration head (Archnemesis's "Whenever you attack enchanted
+    /// player, that player loses 2 life"). Not `AttackedYouScope::AttackedPlayer`,
+    /// a different enum (turn-history scope).
+    DefendingPlayer {
+        #[serde(default, skip_serializing_if = "AttackRelationReading::is_current")]
+        reading: AttackRelationReading,
+    },
     /// Matches objects whose name equals the source's ChosenAttribute::CardName.
     /// Used for "card with the chosen name" patterns.
     HasChosenName,
@@ -9633,7 +9804,7 @@ pub fn filter_contains(filter: &TargetFilter, leaf: &dyn Fn(&TargetFilter) -> bo
         | TargetFilter::PostReplacementDamageSource
         | TargetFilter::PostReplacementDamageTarget
         | TargetFilter::PostReplacementDamageTargetOwner
-        | TargetFilter::DefendingPlayer
+        | TargetFilter::DefendingPlayer { .. }
         | TargetFilter::AttackedPlayerOrPlaneswalker
         | TargetFilter::HasChosenName
         | TargetFilter::Named { .. }
@@ -9941,7 +10112,7 @@ pub fn filter_grammar_any(
         | TargetFilter::PostReplacementDamageSource
         | TargetFilter::PostReplacementDamageTarget
         | TargetFilter::PostReplacementDamageTargetOwner
-        | TargetFilter::DefendingPlayer
+        | TargetFilter::DefendingPlayer { .. }
         | TargetFilter::AttackedPlayerOrPlaneswalker
         | TargetFilter::HasChosenName
         | TargetFilter::Named { .. }
@@ -10510,7 +10681,7 @@ pub fn rewrite_filter_props<C>(
         | TargetFilter::PostReplacementDamageSource
         | TargetFilter::PostReplacementDamageTarget
         | TargetFilter::PostReplacementDamageTargetOwner
-        | TargetFilter::DefendingPlayer
+        | TargetFilter::DefendingPlayer { .. }
         | TargetFilter::AttackedPlayerOrPlaneswalker
         | TargetFilter::HasChosenName
         | TargetFilter::Named { .. }
@@ -11409,7 +11580,7 @@ pub(crate) fn filter_binds_player(
         | TargetFilter::PostReplacementDamageSource
         | TargetFilter::PostReplacementDamageTarget
         | TargetFilter::PostReplacementDamageTargetOwner
-        | TargetFilter::DefendingPlayer
+        | TargetFilter::DefendingPlayer { .. }
         | TargetFilter::AttackedPlayerOrPlaneswalker
         | TargetFilter::HasChosenName
         | TargetFilter::ChosenDamageSource { .. }
@@ -12042,6 +12213,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::GiveControl { .. }
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
+        | Effect::ReselectAttackTarget { .. }
         | Effect::Conjure { .. }
         | Effect::CreateCardCopyByName { .. }
         | Effect::ApplyPerpetual { .. }
@@ -12530,12 +12702,21 @@ pub enum PlayerScope {
     /// "enchanted creature gets +1/+1 for each card in its controller's
     /// hand", where "its" refers to the enchanted creature, not the Aura.
     RecipientController,
-    /// CR 508.5 / CR 508.5a: The defending player for the source attacking
-    /// creature, resolved per attacker through
-    /// `combat::defending_player_for_attacker`. Used by attack-trigger
-    /// intervening-if quantities such as "no opponent has more life than that
-    /// player."
-    DefendingPlayer,
+    /// CR 508.5 / CR 508.5a + CR 508.7a: The player the source attacking
+    /// creature's attack relates to, resolved per attacker through
+    /// `combat::attack_defender_cr508`. `reading` selects which relation:
+    /// [`AttackRelationReading::Current`] (live: a CR 508.7 reselection changes
+    /// it) is the printed literal "defending player": Septic Rats ("if defending
+    /// player is poisoned") and Scourge of the Throne ("if it's attacking the
+    /// player with the most life or tied for most life").
+    /// [`AttackRelationReading::AsDeclared`] is "that player"/"that opponent"
+    /// after an attack-declaration head: M'Baku, Jabari Chieftain's "if that
+    /// player is the monarch"; Dethrone. Not `AttackedYouScope::AttackedPlayer`,
+    /// a different enum (turn-history scope).
+    DefendingPlayer {
+        #[serde(default, skip_serializing_if = "AttackRelationReading::is_current")]
+        reading: AttackRelationReading,
+    },
     /// CR 109.4 + CR 108.3 + CR 608.2c: The controller or owner (per
     /// `possession`) of the first object target of the resolving ability —
     /// "that opponent" anaphoring the controller of a bounced creature, or
@@ -13105,7 +13286,7 @@ fn target_filter_has_unsupported_selected_ref(filter: &TargetFilter, nested: boo
         | TargetFilter::PostReplacementDamageSource
         | TargetFilter::PostReplacementDamageTarget
         | TargetFilter::PostReplacementDamageTargetOwner
-        | TargetFilter::DefendingPlayer
+        | TargetFilter::DefendingPlayer { .. }
         | TargetFilter::AttackedPlayerOrPlaneswalker
         | TargetFilter::HasChosenName
         | TargetFilter::Named { .. }
@@ -13356,7 +13537,7 @@ fn controller_ref_is_selected_dependent(reference: &ControllerRef, direct_member
         ControllerRef::You
         | ControllerRef::Opponent
         | ControllerRef::ScopedPlayer
-        | ControllerRef::DefendingPlayer
+        | ControllerRef::DefendingPlayer { .. }
         | ControllerRef::SourceChosenPlayer
         | ControllerRef::TriggeringPlayer
         | ControllerRef::EnchantedPlayer
@@ -13377,7 +13558,7 @@ fn player_scope_is_selected_dependent(scope: &PlayerScope) -> bool {
         | PlayerScope::ScopedPlayer
         | PlayerScope::Opponent { .. }
         | PlayerScope::AllPlayers { .. }
-        | PlayerScope::DefendingPlayer
+        | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => false,
@@ -17063,6 +17244,7 @@ impl Effect {
             | Effect::GiveControl { .. }
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
+            | Effect::ReselectAttackTarget { .. }
             | Effect::Conjure { .. }
             | Effect::CreateCardCopyByName { .. }
             | Effect::ApplyPerpetual { .. }
@@ -17374,6 +17556,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::GiveControl { .. }
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
+        | Effect::ReselectAttackTarget { .. }
         | Effect::Conjure { .. }
         | Effect::CreateCardCopyByName { .. }
         | Effect::ApplyPerpetual { .. }
@@ -18051,7 +18234,7 @@ impl StaticMode {
         match scope {
             PlayerScope::Controller => true,
             PlayerScope::RecipientController => matches!(self, StaticMode::CantUntap),
-            PlayerScope::DefendingPlayer => false,
+            PlayerScope::DefendingPlayer { .. } => false,
             // Engine limitation, not CR-mandated: these scopes have no binding
             // authority in this static enforcement context.
             PlayerScope::ScopedPlayer
@@ -18258,9 +18441,10 @@ pub enum StaticCondition {
     ///   anaphor to the player named by the triggering event)
     /// - [`PlayerScope::RecipientController`] ← the enchanted creature's
     ///   controller in an untap-step clause (CR 303.4m + CR 502.3)
-    /// - [`PlayerScope::DefendingPlayer`] ← the same anaphor once an attack
-    ///   trigger's clause has bound it (CR 508.5; see
-    ///   `parser::oracle_trigger::rebind_attack_anaphor_to_defending_player`)
+    /// - [`PlayerScope::DefendingPlayer`] (`AsDeclared` reading) ← the same anaphor once an attack
+    ///   trigger's clause has bound it to the player the attack declared
+    ///   (CR 508.7a; see
+    ///   `parser::oracle_trigger::rebind_attack_anaphor_to_attacked_player`)
     ///
     /// A scope the evaluation context cannot bind, or a designation no player
     /// currently holds (CR 725.5), makes the static condition UNANSWERABLE.
@@ -20059,9 +20243,17 @@ impl TapCreaturesAggregate {
 pub enum TapCreaturesRequirement {
     #[serde(rename = "count")]
     Count {
-        #[serde(default = "default_one")]
+        #[serde(
+            default = "default_one",
+            serialize_with = "serialize_fixed_tap_count",
+            deserialize_with = "deserialize_fixed_tap_count"
+        )]
         count: u32,
     },
+    /// CR 107.3a: bind to the X announced before choosing targets.
+    AnnouncedX,
+    /// CR 107.3f: bind to the number selected during resolution.
+    ResolutionX,
     Aggregate {
         stat: TapCreaturesAggregateStat,
         comparator: Comparator,
@@ -20098,10 +20290,10 @@ impl Default for TapCreaturesRequirement {
 /// exists to make unrepresentable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TapCreaturesSelectionMode {
-    /// A fixed, non-X requirement (`count != u32::MAX`). The chosen count must
+    /// A concrete requirement. The chosen count must
     /// equal `count` exactly (`min_count == count`).
     Fixed,
-    /// CR 107.3a's `u32::MAX` X-sentinel ("Tap X untapped … you control"). The
+    /// CR 107.3f: "Tap X untapped … you control" during resolution. The
     /// chosen count ranges freely over `[0, eligible]` and — if and only if the
     /// mode is `VariableX` — the completion handler binds the resolving
     /// ability's X to the chosen count.
@@ -20133,7 +20325,15 @@ impl TapCreaturesRequirement {
     pub fn fixed_count(&self) -> Option<u32> {
         match self {
             Self::Count { count } => Some(*count),
-            Self::Aggregate { .. } => None,
+            Self::AnnouncedX | Self::ResolutionX | Self::Aggregate { .. } => None,
+        }
+    }
+
+    /// Substitute the X of this activation before surfacing payment.
+    pub fn bind_announced_x(&self, count: u32) -> Self {
+        match self {
+            Self::AnnouncedX => Self::count(count),
+            Self::Count { .. } | Self::ResolutionX | Self::Aggregate { .. } => *self,
         }
     }
 
@@ -20146,13 +20346,11 @@ impl TapCreaturesRequirement {
     /// carries the result through `PayCostKind::TapCreatures`, so downstream
     /// seams never re-derive "is this an X cost" from `min_count == 0` (which an
     /// aggregate selection also has).
-    pub fn selection_mode(&self) -> TapCreaturesSelectionMode {
+    pub fn selection_mode(&self) -> Option<TapCreaturesSelectionMode> {
         match self {
-            // CR 107.3a: `u32::MAX` is the X-sentinel for "Tap X untapped … you
-            // control", whose value the controller announces as the chosen
-            // count rather than reading it off the requirement.
-            Self::Count { count } if *count == u32::MAX => TapCreaturesSelectionMode::VariableX,
-            Self::Count { .. } => TapCreaturesSelectionMode::Fixed,
+            Self::AnnouncedX => None,
+            Self::ResolutionX => Some(TapCreaturesSelectionMode::VariableX),
+            Self::Count { .. } => Some(TapCreaturesSelectionMode::Fixed),
             Self::Aggregate {
                 stat,
                 comparator,
@@ -20163,11 +20361,13 @@ impl TapCreaturesRequirement {
                 // prompt, and a multi-seat team's per-hero prompts are built
                 // directly as VariableX by the payment authority.
                 ..
-            } => TapCreaturesSelectionMode::Aggregate(TapCreaturesAggregate {
-                stat: *stat,
-                comparator: *comparator,
-                value: *value,
-            }),
+            } => Some(TapCreaturesSelectionMode::Aggregate(
+                TapCreaturesAggregate {
+                    stat: *stat,
+                    comparator: *comparator,
+                    value: *value,
+                },
+            )),
         }
     }
 }
@@ -22115,7 +22315,14 @@ where
     D: serde::Deserializer<'de>,
 {
     use serde::Deserialize as _;
-    let raw: serde_json::Value = serde_json::Value::deserialize(d)?;
+    let mut raw = serde_json::Value::deserialize(d)?;
+    let cost = if raw["type"] == "AbilityCost" {
+        &mut raw["cost"]
+    } else {
+        &mut raw
+    };
+    normalize_legacy_tap_count(cost, Some(LegacyTapCountOwner::Resolution), "PayCost.cost")
+        .map_err(serde::de::Error::custom)?;
     // Try the modern AbilityCost shape first.
     if let Ok(cost) = serde_json::from_value::<AbilityCost>(raw.clone()) {
         return Ok(cost);
@@ -22124,6 +22331,71 @@ where
     let legacy: LegacyPaymentCost =
         serde_json::from_value(raw).map_err(serde::de::Error::custom)?;
     Ok(legacy.into_ability_cost())
+}
+
+// LEGACY_TAP_COUNT_X_2026Q4: the count was shared by two distinct timings.
+const _LEGACY_TAP_COUNT_X_2026Q4: () = {
+    let major = parse_version_component(env!("CARGO_PKG_VERSION_MAJOR"));
+    let minor = parse_version_component(env!("CARGO_PKG_VERSION_MINOR"));
+    assert!(
+        major == 0 && minor <= 149,
+        "LEGACY_TAP_COUNT_X_2026Q4: remove contextual tap-count decoding; see docs/LEGACY-COMPAT.md"
+    );
+};
+
+/// Recognize only the two historical encodings on a TapCreatures cost leaf.
+pub fn is_legacy_tap_count_x(value: &serde_json::Value) -> bool {
+    let max = Some(u64::from(u32::MAX));
+    value["type"] == "TapCreatures"
+        && (value["count"].as_u64() == max
+            || value["requirement"].as_u64() == max
+            || (value["requirement"]["requirement"] == "count"
+                && value["requirement"]["count"].as_u64() == max))
+}
+
+#[derive(Clone, Copy)]
+enum LegacyTapCountOwner {
+    Activation,
+    Resolution,
+}
+
+fn normalize_legacy_tap_count(
+    value: &mut serde_json::Value,
+    owner: Option<LegacyTapCountOwner>,
+    path: &str,
+) -> Result<(), String> {
+    if is_legacy_tap_count_x(value) {
+        let tag = match owner {
+            Some(LegacyTapCountOwner::Activation) => "announced_x",
+            Some(LegacyTapCountOwner::Resolution) => "resolution_x",
+            None => {
+                return Err(format!(
+                    "{path}: legacy tap X has no supported payment owner"
+                ))
+            }
+        };
+        let Some(fields) = value.as_object_mut() else {
+            return Err(format!("{path}: legacy tap X must be an object"));
+        };
+        if fields.contains_key("count") && fields.contains_key("requirement") {
+            return Err(format!("{path}: duplicate legacy tap X requirement"));
+        }
+        fields.remove("count");
+        fields.insert(
+            "requirement".into(),
+            serde_json::json!({ "requirement": tag }),
+        );
+    } else if matches!(value["type"].as_str(), Some("Composite" | "OneOf")) {
+        if let Some(legs) = value
+            .get_mut("costs")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            for (index, leg) in legs.iter_mut().enumerate() {
+                normalize_legacy_tap_count(leg, owner, &format!("{path}.costs[{index}]"))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// CR 118.1: Legacy shadow type used ONLY by `deserialize_pay_cost_compat` to
@@ -24533,6 +24805,12 @@ pub enum Effect {
         /// graveyard to the battlefield. They enter with a finality counter."
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         enter_with_counters: Vec<(CounterType, QuantityExpr)>,
+        /// CR 122.1 + CR 614.1c: Entry-time counters gated on each entering
+        /// object's characteristics during a mass zone move. Each entry is
+        /// `(filter, counter_type, count)` and is resolved independently per
+        /// member, before that member enters the destination zone.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        conditional_enter_with_counters: Vec<(TargetFilter, CounterType, QuantityExpr)>,
         /// CR 708.2a + CR 708.3: when `Some`, each object that enters the
         /// battlefield via this move is turned face down (before entry, CR
         /// 708.3) with these characteristics. `None` = normal face-up entry.
@@ -27881,6 +28159,13 @@ pub enum Effect {
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
     },
+    /// CR 508.7 + CR 508.7a: reselect which player, planeswalker, or battle the
+    /// target attacking creature is attacking. It stays attacking and is still
+    /// considered to have attacked what it was declared attacking.
+    ReselectAttackTarget {
+        #[serde(default = "default_target_filter_any")]
+        target: TargetFilter,
+    },
     /// Digital-only keyword action (no CR entry): Conjure creates a card from outside
     /// the game and places it into a specified zone. Unlike tokens, conjured cards are
     /// "real" cards with full characteristics (mana value, types, abilities, etc.).
@@ -28412,7 +28697,7 @@ pub fn phase_out_filter_is_context_union(filter: &TargetFilter) -> bool {
         | TargetFilter::PostReplacementDamageSource
         | TargetFilter::PostReplacementDamageTarget
         | TargetFilter::PostReplacementDamageTargetOwner
-        | TargetFilter::DefendingPlayer
+        | TargetFilter::DefendingPlayer { .. }
         | TargetFilter::HasChosenName
         | TargetFilter::ChosenDamageSource { .. }
         | TargetFilter::Named { .. }
@@ -30107,7 +30392,7 @@ fn player_scope_recipient_read(scope: &PlayerScope) -> RecipientRead {
         | PlayerScope::ScopedPlayer
         | PlayerScope::Target
         | PlayerScope::Opponent { .. }
-        | PlayerScope::DefendingPlayer
+        | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
@@ -30124,7 +30409,7 @@ fn single_player_scope_recipient_read(scope: &PlayerScope) -> RecipientRead {
         | PlayerScope::Controller
         | PlayerScope::ScopedPlayer
         | PlayerScope::Target
-        | PlayerScope::DefendingPlayer
+        | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
@@ -30199,7 +30484,7 @@ pub fn filter_recipient_read(filter: &TargetFilter) -> RecipientRead {
         | TargetFilter::PostReplacementDamageSource
         | TargetFilter::PostReplacementDamageTarget
         | TargetFilter::PostReplacementDamageTargetOwner
-        | TargetFilter::DefendingPlayer
+        | TargetFilter::DefendingPlayer { .. }
         | TargetFilter::AttackedPlayerOrPlaneswalker
         | TargetFilter::HasChosenName
         | TargetFilter::Named { .. }
@@ -30461,9 +30746,39 @@ where
         Tagged(TapCreaturesRequirement),
     }
     Ok(match Repr::deserialize(deserializer)? {
-        Repr::Legacy(count) => TapCreaturesRequirement::Count { count },
+        Repr::Legacy(count) => {
+            TapCreaturesRequirement::count(validate_fixed_tap_count::<D::Error>(count)?)
+        }
         Repr::Tagged(req) => req,
     })
+}
+
+fn deserialize_fixed_tap_count<'de, D>(deserializer: D) -> Result<u32, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    validate_fixed_tap_count(u32::deserialize(deserializer)?)
+}
+
+fn serialize_fixed_tap_count<S>(count: &u32, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    if *count == u32::MAX {
+        return Err(serde::ser::Error::custom(
+            "legacy tap X cannot be serialized as a fixed count",
+        ));
+    }
+    serializer.serialize_u32(*count)
+}
+
+fn validate_fixed_tap_count<E: serde::de::Error>(count: u32) -> Result<u32, E> {
+    if count == u32::MAX {
+        return Err(E::custom(
+            "legacy tap-X count requires a verified cost owner",
+        ));
+    }
+    Ok(count)
 }
 
 fn default_player_filter_controller() -> PlayerFilter {
@@ -31183,7 +31498,7 @@ impl TargetFilter {
             | TargetFilter::PostReplacementDamageSource
             | TargetFilter::PostReplacementDamageTarget
             | TargetFilter::PostReplacementDamageTargetOwner
-            | TargetFilter::DefendingPlayer
+            | TargetFilter::DefendingPlayer { .. }
             | TargetFilter::HasChosenName
             | TargetFilter::ChosenDamageSource { .. }
             | TargetFilter::Named { .. }
@@ -31317,7 +31632,7 @@ impl TargetFilter {
             | TargetFilter::PostReplacementDamageSource
             | TargetFilter::PostReplacementDamageTarget
             | TargetFilter::PostReplacementDamageTargetOwner
-            | TargetFilter::DefendingPlayer
+            | TargetFilter::DefendingPlayer { .. }
             | TargetFilter::HasChosenName
             | TargetFilter::Named { .. }
             | TargetFilter::Owner
@@ -31399,7 +31714,7 @@ impl TargetFilter {
             | TargetFilter::PostReplacementDamageSource
             | TargetFilter::PostReplacementDamageTarget
             | TargetFilter::PostReplacementDamageTargetOwner
-            | TargetFilter::DefendingPlayer
+            | TargetFilter::DefendingPlayer { .. }
             | TargetFilter::HasChosenName
             | TargetFilter::Named { .. }
             | TargetFilter::Owner
@@ -31465,7 +31780,7 @@ impl TargetFilter {
     /// a player attacks you") or an attacking OBJECT (`valid_source_matches`).
     ///
     /// Single authority: the parser's intervening-if anaphor gate
-    /// (`oracle_trigger::attack_intervening_if_anaphor_is_defending_player`)
+    /// (`oracle_trigger::attack_intervening_if_anaphor_is_attacked_player`)
     /// asks the same question and MUST ask it with this method, not with a
     /// `valid_source.is_none()` proxy — that proxy silently excludes every
     /// attack trigger whose attacker filter is an OBJECT filter in
@@ -31834,7 +32149,7 @@ impl TargetFilter {
             | TargetFilter::PostReplacementDamageSource
             | TargetFilter::PostReplacementDamageTarget
             | TargetFilter::PostReplacementDamageTargetOwner
-            | TargetFilter::DefendingPlayer
+            | TargetFilter::DefendingPlayer { .. }
             | TargetFilter::AttackedPlayerOrPlaneswalker
             | TargetFilter::HasChosenName
             | TargetFilter::Named { .. }
@@ -32002,7 +32317,7 @@ impl TargetFilter {
                 | TargetFilter::TriggeringPlayer
                 | TargetFilter::TriggeringSource
                 | TargetFilter::EventTarget
-                | TargetFilter::DefendingPlayer
+                | TargetFilter::DefendingPlayer { .. }
                 // CR 506.3 + CR 115.10a: read from combat at resolution, never declared.
                 | TargetFilter::AttackedPlayerOrPlaneswalker
                 // CR 608.2c + CR 115.1: "that token" / "those tokens"
@@ -32919,6 +33234,7 @@ impl Effect {
             | Effect::GiveControl { .. }
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
+            | Effect::ReselectAttackTarget { .. }
             | Effect::Conjure { .. }
             | Effect::CreateCardCopyByName { .. }
             | Effect::ApplyPerpetual { .. }
@@ -33174,6 +33490,7 @@ impl Effect {
             | Effect::GiveControl { .. }
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
+            | Effect::ReselectAttackTarget { .. }
             | Effect::Conjure { .. }
             | Effect::CreateCardCopyByName { .. }
             | Effect::ApplyPerpetual { .. }
@@ -33294,6 +33611,7 @@ impl Effect {
             | Effect::GiveControl { target, .. }
             | Effect::RemoveFromCombat { target, .. }
             | Effect::BecomeBlocked { target, .. }
+            | Effect::ReselectAttackTarget { target, .. }
             | Effect::PutSticker { target, .. }
             | Effect::ApplySticker { target, .. }
             | Effect::ProliferateTarget { target, .. }
@@ -33955,6 +34273,7 @@ impl Effect {
             | Effect::GiveControl { target, .. }
             | Effect::RemoveFromCombat { target, .. }
             | Effect::BecomeBlocked { target, .. }
+            | Effect::ReselectAttackTarget { target, .. }
             | Effect::PutSticker { target, .. }
             | Effect::ApplySticker { target, .. }
             | Effect::ProliferateTarget { target, .. }
@@ -34855,6 +35174,7 @@ impl Effect {
             | Effect::AssembleContraptionOnSprocket { .. }
             | Effect::Attach { .. }
             | Effect::BecomeBlocked { .. }
+            | Effect::ReselectAttackTarget { .. }
             | Effect::BecomeCopy { .. }
             | Effect::BecomeMonarch { .. }
             | Effect::BecomePrepared { .. }
@@ -35085,6 +35405,7 @@ impl Effect {
             | Effect::AssembleContraptionsFromRollDifference
             | Effect::Attach { .. }
             | Effect::BecomeBlocked { .. }
+            | Effect::ReselectAttackTarget { .. }
             | Effect::BecomeCopy { .. }
             | Effect::BecomeMonarch { .. }
             | Effect::BecomePrepared { .. }
@@ -35506,10 +35827,14 @@ macro_rules! define_effect_quantity_walk {
             }
             Effect::ChangeZoneAll {
                 enter_with_counters,
+                conditional_enter_with_counters,
                 library_position,
                 ..
             } => {
                 for (_, q) in enter_with_counters {
+                    f(q);
+                }
+                for (_, _, q) in conditional_enter_with_counters {
                     f(q);
                 }
                 if let Some(position) = library_position {
@@ -36000,6 +36325,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::GiveControl { .. }
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
+            | Effect::ReselectAttackTarget { .. }
             | Effect::ApplyPerpetual { .. }
             | Effect::DraftFromSpellbook { .. }
             | Effect::ChooseOneOf { .. }
@@ -36370,6 +36696,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::GiveControl { .. }
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
+            | Effect::ReselectAttackTarget { .. }
             | Effect::Conjure { .. }
             | Effect::CreateCardCopyByName { .. }
             | Effect::ApplyPerpetual { .. }
@@ -36574,6 +36901,7 @@ impl Effect {
             | Effect::GiveControl { .. }
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
+            | Effect::ReselectAttackTarget { .. }
             | Effect::ChangeTargets { .. }
             | Effect::AddRestriction { .. }
             | Effect::AddTargetReplacement { .. }
@@ -36850,6 +37178,7 @@ impl Effect {
             | Effect::GiveControl { .. }
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
+            | Effect::ReselectAttackTarget { .. }
             | Effect::ChangeTargets { .. }
             | Effect::AddRestriction { .. }
             | Effect::AddTargetReplacement { .. }
@@ -37206,6 +37535,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::GiveControl { .. } => "GiveControl",
         Effect::RemoveFromCombat { .. } => "RemoveFromCombat",
         Effect::BecomeBlocked { .. } => "BecomeBlocked",
+        Effect::ReselectAttackTarget { .. } => "ReselectAttackTarget",
         Effect::Conjure { .. } => "Conjure",
         Effect::CreateCardCopyByName { .. } => "CreateCardCopyByName",
         Effect::Intensify { .. } => "Intensify",
@@ -37467,6 +37797,7 @@ pub enum EffectKind {
     GiveControl,
     RemoveFromCombat,
     BecomeBlocked,
+    ReselectAttackTarget,
     Conjure,
     CreateCardCopyByName,
     Intensify,
@@ -37766,6 +38097,7 @@ impl From<&Effect> for EffectKind {
             Effect::GiveControl { .. } => EffectKind::GiveControl,
             Effect::RemoveFromCombat { .. } => EffectKind::RemoveFromCombat,
             Effect::BecomeBlocked { .. } => EffectKind::BecomeBlocked,
+            Effect::ReselectAttackTarget { .. } => EffectKind::ReselectAttackTarget,
             Effect::Conjure { .. } => EffectKind::Conjure,
             Effect::CreateCardCopyByName { .. } => EffectKind::CreateCardCopyByName,
             Effect::Intensify { .. } => EffectKind::Intensify,
@@ -39008,7 +39340,7 @@ struct AbilityDefinitionDe {
     #[serde(default)]
     reads_return_result: Option<(ReturnResultId, ReturnResultReadSpec)>,
     #[serde(default)]
-    cost: Option<AbilityCost>,
+    cost: Option<serde_json::Value>,
     #[serde(default)]
     sub_ability: Option<Box<AbilityDefinition>>,
     #[serde(default)]
@@ -39110,6 +39442,17 @@ struct AbilityDefinitionDe {
 impl<'de> Deserialize<'de> for AbilityDefinition {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let de = AbilityDefinitionDe::deserialize(deserializer)?;
+        let cost = de
+            .cost
+            .map(|mut raw| {
+                let owner =
+                    (de.kind == AbilityKind::Activated).then_some(LegacyTapCountOwner::Activation);
+                normalize_legacy_tap_count(&mut raw, owner, "AbilityDefinition.cost")?;
+                serde_json::from_value(raw)
+                    .map_err(|error| format!("AbilityDefinition.cost: {error}"))
+            })
+            .transpose()
+            .map_err(serde::de::Error::custom)?;
         let mut activation_restrictions = de.activation_restrictions;
         // CR 602.5d: migrate the legacy `sorcery_speed: bool` into the single
         // authority `activation_restrictions` (dedup if already present).
@@ -39124,7 +39467,7 @@ impl<'de> Deserialize<'de> for AbilityDefinition {
             reads_chosen_group: de.reads_chosen_group,
             declares_return_result: de.declares_return_result,
             reads_return_result: de.reads_return_result,
-            cost: de.cost,
+            cost,
             sub_ability: de.sub_ability,
             else_ability: de.else_ability,
             duration: de.duration,
@@ -39334,12 +39677,15 @@ impl SiblingCondition {
 }
 
 /// CR 608.2c: whether a chained node is its own instruction or one slot of the
-/// target list its previous sibling opened. "Destroy target artifact, target
+/// list its previous sibling opened. "Destroy target artifact, target
 /// creature, target enchantment, and target land" (Decimate) is one instruction
 /// lowered as four chained `Destroy` nodes; every node after the first is a
-/// `ListSlot`. Minted only by the parser's list splitters
-/// (`multi_target_list::try_split_multi_target_list` and the verbless conjunct
-/// of `try_split_targeted_compound`), never by a "then" chain, which is a
+/// `ListSlot`. So is every later kind of a counter list ("Put a +1/+1 counter
+/// and a lifelink counter on target creature", Unexpected Fangs). Minted only
+/// by the parser's list splitters (`multi_target_list::try_split_multi_target_list`,
+/// the verbless conjunct of `try_split_targeted_compound`, the counter-kind list
+/// `imperative::lower_put_counter_list`, and the fixed conjunct of
+/// `try_parse_put_counter_choice`), never by a "then" chain, which is a
 /// sequence of separate instructions. Orthogonal to `SubAbilityLink`, whose
 /// `ContinuationStep` covers both "," and "then" joins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -39347,8 +39693,9 @@ pub enum InstructionJoin {
     /// The node is an instruction of its own.
     #[default]
     Own,
-    /// The node is a further target slot of the instruction its immediately
-    /// preceding sibling began (same verb, same sentence).
+    /// The node is a further slot of the instruction its immediately
+    /// preceding sibling began (same verb, same sentence): a further target of
+    /// a target list, or a further kind of a counter list.
     ListSlot,
 }
 
@@ -41745,8 +42092,9 @@ pub enum TriggerCondition {
     /// `player` is the CR 109.5 subject axis; see
     /// [`StaticCondition::IsMonarch`] for the full axis rationale. "if you're
     /// the monarch" is [`PlayerScope::Controller`]; "if that player is the
-    /// monarch" on an attack trigger is [`PlayerScope::DefendingPlayer`]
-    /// (CR 508.5 — the player the triggering creature is attacking).
+    /// monarch" on an attack trigger is [`PlayerScope::DefendingPlayer`] (`AsDeclared` reading)
+    /// (CR 508.7a — the player the triggering creature was declared as
+    /// attacking; a reselection does not change it).
     ///
     /// An unresolvable scope makes the condition UNANSWERABLE, not false:
     /// `triggers::check_trigger_condition_with_source` rejects the whole
@@ -42104,7 +42452,9 @@ pub enum TriggerCondition {
 /// (`TriggerCondition::IsDefendingPlayer`) compares its subject scope
 /// against. A `const` so `evaluation_anchor` can borrow it for the anchor's
 /// lifetime without a field.
-pub const DEFENDING_PLAYER_SCOPE: PlayerScope = PlayerScope::DefendingPlayer;
+pub const DEFENDING_PLAYER_SCOPE: PlayerScope = PlayerScope::DefendingPlayer {
+    reading: AttackRelationReading::Current,
+};
 
 /// CR 603.4: what must resolve before a leaf is answerable at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42124,6 +42474,139 @@ pub enum TriggerConditionAnchor<'a> {
 }
 
 impl TriggerCondition {
+    /// THE `TriggerCondition` tree traversal: visits every LEAF in Oracle order,
+    /// descending through the combinators (`And`, `Or`, `Not`, `EventTime`), and
+    /// stops early when `visit` returns `ControlFlow::Break`. Mirrors
+    /// `StaticCondition::walk_leaves`.
+    ///
+    /// Exhaustive by design — no wildcard arm. A future variant that nests a
+    /// `TriggerCondition` is a COMPILE ERROR here, forcing an explicit
+    /// descend-or-leaf decision instead of a silent "no such leaf".
+    ///
+    /// `EventTime` is structure, not a leaf: it changes WHEN the wrapped
+    /// condition is read (CR 603.4), not what it reads.
+    ///
+    /// Unmigrated ad-hoc recursions remain (`trigger_condition_reads_filter_population`,
+    /// `extract_trigger_condition_features`, `ability_visit::trigger_condition`);
+    /// they are candidate future consumers.
+    ///
+    /// Takes `&mut dyn FnMut`: the recursive call would otherwise monomorphize
+    /// infinitely.
+    fn walk_leaves<'a>(
+        &'a self,
+        visit: &mut dyn FnMut(&'a TriggerCondition) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
+        match self {
+            // Boolean combinators and the evaluation-time wrapper are STRUCTURE,
+            // not leaves: descend, never visit.
+            TriggerCondition::And { conditions } | TriggerCondition::Or { conditions } => {
+                for condition in conditions {
+                    condition.walk_leaves(visit)?;
+                }
+                ControlFlow::Continue(())
+            }
+            TriggerCondition::Not { condition } | TriggerCondition::EventTime { condition } => {
+                condition.walk_leaves(visit)
+            }
+            // Every non-combinator variant is a leaf, listed one by one.
+            TriggerCondition::GainedLife { .. }
+            | TriggerCondition::LostLife
+            | TriggerCondition::Descended
+            | TriggerCondition::ControlsType { .. }
+            | TriggerCondition::NoSpellsCastLastTurn
+            | TriggerCondition::TwoOrMoreSpellsCastLastTurn
+            | TriggerCondition::DuringPlayersTurn { .. }
+            | TriggerCondition::SourceEnteredThisTurn
+            | TriggerCondition::SourceAttackedThisCombat
+            | TriggerCondition::ChoseOtherRingBearer
+            | TriggerCondition::ChoseRingBearer
+            | TriggerCondition::EchoDue
+            | TriggerCondition::MinCoAttackers { .. }
+            | TriggerCondition::SolveConditionMet
+            | TriggerCondition::ClassLevelGE { .. }
+            | TriggerCondition::SourceIsHarnessed
+            | TriggerCondition::AttractionVisitRoll { .. }
+            | TriggerCondition::WasCast { .. }
+            | TriggerCondition::WasPlayed
+            | TriggerCondition::AdditionalCostPaid { .. }
+            | TriggerCondition::SourceIsAttacking { .. }
+            | TriggerCondition::CastVariantPaid { .. }
+            | TriggerCondition::CastVariantPaidPersistent { .. }
+            | TriggerCondition::ActivatedAbilityIsNonMana
+            | TriggerCondition::LoyaltyCountersRemovedAtLeast { .. }
+            | TriggerCondition::DealtDamageBySourceThisTurn
+            | TriggerCondition::DealtDamageThisTurnBySource { .. }
+            | TriggerCondition::FirstTimeObjectTappedThisTurn
+            | TriggerCondition::FirstTimeObjectCountersAddedThisTurn
+            | TriggerCondition::WasType { .. }
+            | TriggerCondition::LifeTotalGE { .. }
+            | TriggerCondition::ControlCount { .. }
+            | TriggerCondition::ControlsNone { .. }
+            | TriggerCondition::AttackedThisTurn
+            | TriggerCondition::FirstCombatPhaseOfTurn
+            | TriggerCondition::CastSpellThisTurn { .. }
+            | TriggerCondition::QuantityComparison { .. }
+            | TriggerCondition::QuantityQuality { .. }
+            | TriggerCondition::HasMaxSpeed
+            | TriggerCondition::IsMonarch { .. }
+            | TriggerCondition::IsPoisoned { .. }
+            | TriggerCondition::IsDefendingPlayer { .. }
+            | TriggerCondition::HasBoon { .. }
+            | TriggerCondition::IsInitiative
+            | TriggerCondition::NoMonarch
+            | TriggerCondition::WasStartingPlayer { .. }
+            | TriggerCondition::SpellCastWithVariantThisTurn { .. }
+            | TriggerCondition::HasCityBlessing
+            | TriggerCondition::HasEnduringStory
+            | TriggerCondition::CompletedDungeon { .. }
+            | TriggerCondition::SourceIsTapped
+            | TriggerCondition::SourceIsTransformed
+            | TriggerCondition::SourceIsFaceUp
+            | TriggerCondition::SourceIsFaceDown
+            | TriggerCondition::SourceInZone { .. }
+            | TriggerCondition::CounterAddedThisTurn
+            | TriggerCondition::LostLifeLastTurn
+            | TriggerCondition::DefendingPlayerControlsNone { .. }
+            | TriggerCondition::TributeNotPaid
+            | TriggerCondition::CastDuringPhase { .. }
+            | TriggerCondition::CurrentPhaseIs { .. }
+            | TriggerCondition::CastTimingPermission { .. }
+            | TriggerCondition::ManaColorSpent { .. }
+            | TriggerCondition::ManaSpentCondition { .. }
+            | TriggerCondition::HadCounters { .. }
+            | TriggerCondition::ControlsCommander { .. }
+            | TriggerCondition::IsRenowned { .. }
+            | TriggerCondition::HasCounters { .. }
+            | TriggerCondition::ZoneChangeObjectMatchesFilter { .. }
+            | TriggerCondition::ZoneChangeObjectIsTapped
+            | TriggerCondition::SourceMatchesFilter { .. }
+            | TriggerCondition::EventDamageSourceMatchesFilter { .. }
+            | TriggerCondition::EventObjectMatchesFilter { .. }
+            | TriggerCondition::DamagedPlayerIsEventSourceOwner
+            | TriggerCondition::ChosenLabelIs { .. }
+            | TriggerCondition::AttackersDeclaredCount { .. }
+            | TriggerCondition::ExceptFirstDrawInDrawStep
+            | TriggerCondition::PlacedByAbilitySource
+            | TriggerCondition::AddedManaWithThisAbilityThisTurn
+            | TriggerCondition::TriggeringSpellTargetsFilter { .. }
+            | TriggerCondition::TriggeringSpellMatchesFilter { .. } => visit(self),
+        }
+    }
+
+    /// True when some LEAF of this condition satisfies `predicate`.
+    /// Short-circuiting projection of `walk_leaves`; combinator nodes are never
+    /// passed to `predicate`.
+    pub fn any_leaf(&self, mut predicate: impl FnMut(&TriggerCondition) -> bool) -> bool {
+        self.walk_leaves(&mut |leaf| {
+            if predicate(leaf) {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        })
+        .is_break()
+    }
+
     /// CR 603.4: the anchor this leaf needs resolved before it is answerable,
     /// when it needs one at all.
     ///
@@ -42272,6 +42755,10 @@ pub enum ReplacementCondition {
     /// Every child condition must match for the replacement to apply.
     And {
         conditions: Vec<ReplacementCondition>,
+    },
+    /// Invert a recognized replacement applicability check before ordering (CR 616.1).
+    Not {
+        condition: Box<ReplacementCondition>,
     },
     /// "unless you control a [subtype] or a [subtype]"
     /// Replacement is suppressed if the controller controls any permanent with a listed subtype.
@@ -42564,6 +43051,51 @@ pub enum ReplacementCondition {
     /// Using this variant lets the replacement be recognized for coverage while deferring
     /// the condition evaluation.
     Unrecognized { text: String },
+}
+
+impl ReplacementCondition {
+    /// Find the first unsupported predicate for eligibility and coverage checks.
+    pub fn first_unrecognized(&self) -> Option<&str> {
+        match self {
+            Self::Unrecognized { text } => Some(text),
+            Self::And { conditions } => conditions.iter().find_map(Self::first_unrecognized),
+            Self::Not { condition } => condition.first_unrecognized(),
+            Self::OnlyIfStatic { condition } => condition.unrecognized_texts().into_iter().next(),
+            Self::UnlessControlsSubtype { .. }
+            | Self::UnlessControlsOtherLeq { .. }
+            | Self::UnlessControlsMatching { .. }
+            | Self::UnlessControlsCountMatching { .. }
+            | Self::UnlessPlayerLifeAtMost { .. }
+            | Self::UnlessMultipleOpponents
+            | Self::UnlessYourTurn
+            | Self::UnlessQuantity { .. }
+            | Self::OnlyIfQuantity { .. }
+            | Self::HasMaxSpeed
+            | Self::CastViaEscape
+            | Self::CastVariantPaid { .. }
+            | Self::TurnUpCostSourcePaid { .. }
+            | Self::CastFromZone { .. }
+            | Self::EnteredFromZone { .. }
+            | Self::YouAttackedThisTurn
+            | Self::OpponentDamagedThisTurn
+            | Self::CastViaKicker { .. }
+            | Self::SourceTappedState { .. }
+            | Self::DealtDamageThisTurnBySource { .. }
+            | Self::EventSourceControlledBy { .. }
+            | Self::EffectCausedDiscard
+            | Self::EffectCausedPlacement
+            | Self::OnlyExtraTurn
+            | Self::TokenSubtypeMatches { .. }
+            | Self::TokenCoreTypeMatches { .. }
+            | Self::FirstTokenCreationEachTurn { .. }
+            | Self::ExceptFirstDrawInDrawStep
+            | Self::IfControlsMatching { .. }
+            | Self::ClassLevelGE { .. }
+            | Self::DuringUntapStep
+            | Self::DuringDrawStep { .. }
+            | Self::ControllerControlsSource { .. } => None,
+        }
+    }
 }
 
 /// The historical wire shape of `NthSpellThisTurn` (and `NthDrawThisTurn`) represented an
@@ -46856,7 +47388,9 @@ mod tests {
     #[test]
     fn token_attack_destination_wire_shape_is_additive() {
         let named = TokenAttackDestination::Player {
-            player: ControllerRef::DefendingPlayer,
+            player: ControllerRef::DefendingPlayer {
+                reading: AttackRelationReading::Current,
+            },
             scope: NamedDefenderScope::PlayerOrPlaneswalker,
         };
         for build in [goblin_token, copy_token] {
@@ -49746,6 +50280,11 @@ mod tests {
             count: 2,
         }
         .is_coverage_supported());
+        // CR 106.6: the four spell-property leaves are all production-live —
+        // `build_spell_meta` populates the facts at every spell payment site.
+        assert!(
+            ManaSpendRestriction::SpellProperty(SpellProperty::NoAbilities).is_coverage_supported()
+        );
         assert!(ManaSpendRestriction::SpellFromZone(ZoneSpend {
             zone: Zone::Graveyard,
             polarity: ZoneSpendPolarity::From,
@@ -51551,6 +52090,68 @@ mod tests {
         let json = serde_json::to_string(&costs).unwrap();
         let deserialized: Vec<AbilityCost> = serde_json::from_str(&json).unwrap();
         assert_eq!(costs, deserialized);
+    }
+
+    #[test]
+    fn tap_x_requirement_roundtrip_preserves_binding_time() {
+        for (requirement, tag, mode) in [
+            (TapCreaturesRequirement::AnnouncedX, "announced_x", None),
+            (
+                TapCreaturesRequirement::ResolutionX,
+                "resolution_x",
+                Some(TapCreaturesSelectionMode::VariableX),
+            ),
+        ] {
+            let cost = AbilityCost::TapCreatures {
+                requirement,
+                filter: TypedFilter::new(TypeFilter::Artifact)
+                    .controller(ControllerRef::You)
+                    .into(),
+            };
+            let encoded = serde_json::to_value(&cost).unwrap();
+            assert_eq!(
+                encoded["requirement"],
+                serde_json::json!({"requirement": tag})
+            );
+            assert_eq!(
+                serde_json::from_value::<AbilityCost>(encoded).unwrap(),
+                cost
+            );
+            assert_eq!(requirement.selection_mode(), mode);
+        }
+        assert_eq!(
+            TapCreaturesRequirement::AnnouncedX
+                .bind_announced_x(0)
+                .selection_mode(),
+            Some(TapCreaturesSelectionMode::Fixed)
+        );
+        assert_eq!(
+            TapCreaturesRequirement::ResolutionX.bind_announced_x(2),
+            TapCreaturesRequirement::ResolutionX
+        );
+    }
+
+    #[test]
+    fn standalone_tap_cost_rejects_legacy_symbolic_count() {
+        for legacy in [
+            r#"{"type":"TapCreatures","count":4294967295,"filter":{"type":"Any"}}"#,
+            r#"{"type":"TapCreatures","requirement":{"requirement":"count","count":4294967295},"filter":{"type":"Any"}}"#,
+        ] {
+            assert!(serde_json::from_str::<AbilityCost>(legacy).is_err());
+        }
+        let invalid = AbilityCost::TapCreatures {
+            requirement: TapCreaturesRequirement::count(u32::MAX),
+            filter: TargetFilter::Any,
+        };
+        assert!(serde_json::to_value(invalid).is_err());
+        let fixed = r#"{"type":"TapCreatures","count":2,"filter":{"type":"Any"}}"#;
+        assert_eq!(
+            serde_json::from_str::<AbilityCost>(fixed).unwrap(),
+            AbilityCost::TapCreatures {
+                requirement: TapCreaturesRequirement::count(2),
+                filter: TargetFilter::Any,
+            }
+        );
     }
 
     #[test]
@@ -54486,7 +55087,9 @@ mod monarch_subject_axis_tests {
     #[test]
     fn is_monarch_serializes_a_non_default_subject() {
         let trigger = TriggerCondition::IsMonarch {
-            player: PlayerScope::DefendingPlayer,
+            player: PlayerScope::DefendingPlayer {
+                reading: AttackRelationReading::Current,
+            },
         };
         let json = serde_json::to_string(&trigger).unwrap();
         assert_eq!(
@@ -54517,7 +55120,12 @@ mod monarch_subject_axis_tests {
         for ok in [
             PlayerScope::Controller,
             PlayerScope::ScopedPlayer,
-            PlayerScope::DefendingPlayer,
+            PlayerScope::DefendingPlayer {
+                reading: AttackRelationReading::Current,
+            },
+            PlayerScope::DefendingPlayer {
+                reading: AttackRelationReading::AsDeclared,
+            },
         ] {
             assert!(!ok.duration_timing_only(), "{ok:?} must resolve normally");
         }
@@ -54529,11 +55137,15 @@ mod monarch_subject_axis_tests {
     fn evaluation_anchor_reports_each_anchor_kind_and_nothing_else() {
         assert_eq!(
             TriggerCondition::IsMonarch {
-                player: PlayerScope::DefendingPlayer
+                player: PlayerScope::DefendingPlayer {
+                    reading: AttackRelationReading::Current
+                }
             }
             .evaluation_anchor(),
             Some(TriggerConditionAnchor::Player(
-                &PlayerScope::DefendingPlayer
+                &PlayerScope::DefendingPlayer {
+                    reading: AttackRelationReading::Current
+                }
             ))
         );
         // CR 607.1c + CR 113.2c: the self-linked leaf needs its own trigger
@@ -54564,7 +55176,9 @@ mod monarch_subject_axis_tests {
             TriggerCondition::QuantityComparison {
                 lhs: QuantityExpr::Ref {
                     qty: QuantityRef::LifeTotal {
-                        player: PlayerScope::DefendingPlayer
+                        player: PlayerScope::DefendingPlayer {
+                            reading: AttackRelationReading::Current
+                        }
                     }
                 },
                 comparator: Comparator::GT,
@@ -54660,11 +55274,15 @@ mod monarch_subject_axis_tests {
         let mut life = QuantityRef::LifeTotal {
             player: PlayerScope::ScopedPlayer,
         };
-        *life.player_scope_mut().unwrap() = PlayerScope::DefendingPlayer;
+        *life.player_scope_mut().unwrap() = PlayerScope::DefendingPlayer {
+            reading: AttackRelationReading::Current,
+        };
         assert_eq!(
             life,
             QuantityRef::LifeTotal {
-                player: PlayerScope::DefendingPlayer
+                player: PlayerScope::DefendingPlayer {
+                    reading: AttackRelationReading::Current
+                }
             }
         );
 
@@ -54997,6 +55615,7 @@ mod static_condition_traversal_tests {
             enter_tapped: EtbTapState::Unspecified,
             enters_attacking: false,
             enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
             face_down_profile: None,
             library_position: None,
             library_shuffle: LibraryShuffleMode::PerObject,
@@ -55017,6 +55636,7 @@ mod static_condition_traversal_tests {
             enter_tapped: EtbTapState::Unspecified,
             enters_attacking: false,
             enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
             face_down_profile: None,
             library_position: None,
             library_shuffle: LibraryShuffleMode::TerminalShuffle,
@@ -55804,6 +56424,110 @@ mod cycling_quantity_serde_tests {
                 scope: CountScope::Controller,
                 filter: None
             },
+        );
+    }
+}
+
+/// CR 603.4: `TriggerCondition::walk_leaves` / `any_leaf` find a leaf under
+/// every combinator (`And`, `Or`, `Not`, `EventTime`), visit siblings in
+/// Oracle order, and stop early.
+#[cfg(test)]
+mod trigger_condition_traversal_tests {
+    use super::*;
+
+    /// `And[ Or[ Not(EventTime(probe)), <filler> ], <filler> ]`: the probe sits
+    /// under all four structural variants, with sibling leaves on both sides.
+    fn nested_under_every_combinator(probe: TriggerCondition) -> TriggerCondition {
+        TriggerCondition::And {
+            conditions: vec![
+                TriggerCondition::Or {
+                    conditions: vec![
+                        TriggerCondition::Not {
+                            condition: Box::new(TriggerCondition::EventTime {
+                                condition: Box::new(probe),
+                            }),
+                        },
+                        TriggerCondition::LostLife,
+                    ],
+                },
+                TriggerCondition::Descended,
+            ],
+        }
+    }
+
+    fn is_first_time_counters(leaf: &TriggerCondition) -> bool {
+        matches!(leaf, TriggerCondition::FirstTimeObjectCountersAddedThisTurn)
+    }
+
+    #[test]
+    fn any_leaf_finds_a_leaf_under_every_combinator() {
+        let tree =
+            nested_under_every_combinator(TriggerCondition::FirstTimeObjectCountersAddedThisTurn);
+        assert!(
+            tree.any_leaf(is_first_time_counters),
+            "the leaf under And(Or(Not(EventTime(..)))) must be found, got {tree:?}"
+        );
+    }
+
+    #[test]
+    fn any_leaf_is_false_when_no_leaf_matches() {
+        let tree = nested_under_every_combinator(TriggerCondition::SourceIsTapped);
+        assert!(
+            !tree.any_leaf(is_first_time_counters),
+            "no leaf of {tree:?} is the probe"
+        );
+    }
+
+    #[test]
+    fn any_leaf_visits_a_root_leaf() {
+        assert!(
+            TriggerCondition::FirstTimeObjectCountersAddedThisTurn.any_leaf(is_first_time_counters)
+        );
+    }
+
+    #[test]
+    fn walk_leaves_visits_in_oracle_order_and_stops_early() {
+        let tree = TriggerCondition::And {
+            conditions: vec![
+                TriggerCondition::LostLife,
+                TriggerCondition::Not {
+                    condition: Box::new(TriggerCondition::Or {
+                        conditions: vec![TriggerCondition::Descended, TriggerCondition::EchoDue],
+                    }),
+                },
+            ],
+        };
+
+        let mut seen = Vec::new();
+        let flow = tree.walk_leaves(&mut |leaf| {
+            seen.push(leaf.clone());
+            ControlFlow::Continue(())
+        });
+        assert!(flow.is_continue());
+        assert_eq!(
+            seen,
+            vec![
+                TriggerCondition::LostLife,
+                TriggerCondition::Descended,
+                TriggerCondition::EchoDue,
+            ],
+            "every leaf, in Oracle order, and no combinator"
+        );
+
+        let mut seen = Vec::new();
+        let flow = tree.walk_leaves(&mut |leaf| {
+            seen.push(leaf.clone());
+            if *leaf == TriggerCondition::Descended {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        });
+        assert!(flow.is_break());
+        assert_eq!(
+            seen,
+            vec![TriggerCondition::LostLife, TriggerCondition::Descended],
+            "the walk stops at the breaking leaf and never visits the later sibling"
         );
     }
 }

@@ -63,6 +63,10 @@ export function TurnStatusLine({
   // other status needs an actor to name.
   if (display.status.kind === "none") return null;
   if (display.status.kind !== "contest" && waitingSeatId == null) return null;
+  // The consent dialog is the prompt; it is not a priority window, and its
+  // representative need not be the seat that answers (CR 723.5), which the
+  // client is not told. Narrating a seat here would name the wrong player.
+  if (display.status.kind === "resolveAllConsent") return null;
 
   const reasonText = reason ? t(`status.reason.${reason.id}`, reason.params) : "";
   const decisionText = (decision: DecisionId, form: "you" | "seat") =>
@@ -165,8 +169,6 @@ export function TurnStatusLine({
     statusSentence = t(`stateDisplay.status.${status.setup}`);
   } else if (status.kind === "contest") {
     statusSentence = t("stateDisplay.status.contest");
-  } else if (status.kind === "resolveAllConsent") {
-    statusSentence = t("stateDisplay.status.resolveAllQuestion");
   }
 
   const decisionTooltip = status.kind === "priority"
