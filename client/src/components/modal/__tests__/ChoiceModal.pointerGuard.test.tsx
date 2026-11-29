@@ -127,4 +127,48 @@ describe("ChoiceModal pointer guard for the confirm step", () => {
     expect(onChoose).toHaveBeenCalledTimes(1);
     expect(onChoose).toHaveBeenCalledWith("0");
   });
+
+  it.each(["pointerLeave", "pointerCancel"] as const)(
+    "does not treat a cancelled pointer gesture (%s) as the click's origin",
+    (eventName) => {
+      const { onChoose, option } = renderModal({ pointerGuardMs: GUARD_MS });
+
+      // The gesture starts on the option but is cancelled before any click.
+      fireEvent.pointerDown(option);
+      if (eventName === "pointerLeave") fireEvent.pointerLeave(option);
+      else fireEvent.pointerCancel(option);
+
+      // A later keyboard/programmatic click inside the window is not the
+      // cancelled pointer's click and must be accepted.
+      fireEvent.click(option);
+
+      expect(onChoose).toHaveBeenCalledTimes(1);
+      expect(onChoose).toHaveBeenCalledWith("0");
+    },
+  );
+
+  it("forgets a held-key repeat on blur, even for a direct click", () => {
+    const { onChoose, option } = renderModal({ pointerGuardMs: GUARD_MS });
+
+    fireEvent.keyDown(option, { key: "Enter", repeat: true });
+    fireEvent.blur(option);
+    nowMs = GUARD_MS + 1;
+    fireEvent.click(option);
+
+    expect(onChoose).toHaveBeenCalledTimes(1);
+    expect(onChoose).toHaveBeenCalledWith("0");
+  });
+
+  it("forgets a held-key repeat once the option loses focus", () => {
+    const { onChoose, option } = renderModal({ pointerGuardMs: GUARD_MS });
+
+    fireEvent.keyDown(option, { key: "Enter", repeat: true });
+    fireEvent.blur(option);
+    nowMs = GUARD_MS + 1;
+    fireEvent.pointerDown(option);
+    fireEvent.click(option);
+
+    expect(onChoose).toHaveBeenCalledTimes(1);
+    expect(onChoose).toHaveBeenCalledWith("0");
+  });
 });

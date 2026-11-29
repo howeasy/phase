@@ -6,6 +6,7 @@ import type {
   WaitingFor,
 } from "../adapter/types.ts";
 import { usePreferencesStore } from "../stores/preferencesStore.ts";
+import { CONFIRM_ACTIVATION_GUARD_MS } from "../constants/game.ts";
 
 /**
  * Look up the legal actions whose `source_object()` is `objectId`.
@@ -77,6 +78,26 @@ export function requiresConfirmation(
     usePreferencesStore.getState().confirmActivations
     && !isManaObjectAction(action, object)
   );
+}
+
+/**
+ * The pointer guard window for a chooser showing `actions`, or 0 when the
+ * chooser must accept the first pointer click immediately.
+ *
+ * Only the lone `ActivateAbility` confirm step is guarded: that is the case the
+ * `confirmActivations` preference creates, where the click that opened the
+ * chooser would otherwise also accept it. Every other lone row — a prepared
+ * copy, a keyword activation, a play — keeps its instant click.
+ */
+export function pointerGuardMsFor(
+  confirmActivations: boolean,
+  actions: GameAction[],
+): number {
+  return confirmActivations
+    && actions.length === 1
+    && actions[0].type === "ActivateAbility"
+    ? CONFIRM_ACTIVATION_GUARD_MS
+    : 0;
 }
 
 /**

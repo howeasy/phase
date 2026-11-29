@@ -36,7 +36,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { renderDescription } from "../../utils/description.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
-import { usePendingChoiceRingClass } from "../../hooks/useIsPendingChoiceSource.ts";
+import { usePendingChoiceRing } from "../../hooks/useIsPendingChoiceSource.ts";
 import { ABILITY_BLOCK_REASON_KEY } from "../../viewmodel/abilityBlockReason.ts";
 import { buildGrantedKeywordSources, buildPTSources } from "../../viewmodel/attribution.ts";
 import { COUNTER_COLORS, computePTDisplay, counterIconClass, formatCounterType, toRoman } from "../../viewmodel/cardProps.ts";
@@ -432,7 +432,7 @@ export const PermanentCard = memo(function PermanentCard({
   const isActivatable = hasActivatableAbility || canTapForMana;
   // 441: the ability chooser marks its source with a steady cyan ring; a
   // collapsed group's representative answers for every id it stands in for.
-  const pendingChoiceRingClass = usePendingChoiceRingClass(objectId, coveredIds);
+  const pendingChoiceRing = usePendingChoiceRing(objectId, coveredIds);
   const tapCreatureCostChoice = useGameStore((s) =>
     s.waitingFor?.type === "PayCost"
     && s.waitingFor.data.kind.type === "TapCreatures"
@@ -779,10 +779,6 @@ export const PermanentCard = memo(function PermanentCard({
     glowClass =
       "ring-2 ring-white shadow-[0_0_8px_2px_rgba(255,255,255,0.6)]";
   }
-  // 441: while the popup is open the source ring wins over every competing
-  // ring, since the chooser is what the player must answer.
-  if (pendingChoiceRingClass) glowClass = pendingChoiceRingClass;
-
   // CR 702.26: Per-permanent phasing — phased-out permanents stay on the
   // battlefield but are treated as though they don't exist (CR 702.26d). We
   // surface this with the same sky-blue "ethereal plane" tint used for
@@ -1302,6 +1298,17 @@ export const PermanentCard = memo(function PermanentCard({
           className={`pointer-events-none absolute inset-0 z-30 ${highlightRadiusClass} ${glowClass}`}
         />
       )}
+
+      {/* 441: the source ring is its own always-mounted overlay, so it can fade
+          in/out instead of popping with a conditionally mounted node. It wins
+          over the affordance ring above while the chooser is open. */}
+      <div
+        aria-hidden
+        data-pending-choice-ring="true"
+        className={`pointer-events-none absolute inset-0 z-30 ${highlightRadiusClass} ${pendingChoiceRing.ringClass} ${
+          pendingChoiceRing.transition ? "transition-opacity duration-150" : ""
+        } ${pendingChoiceRing.isSource ? "opacity-100" : "opacity-0"}`}
+      />
 
       {isSelectableForBoardChoice && boardChoice && (
         // Selected cards get a checkmark + solid, white-ringed badge; eligible-

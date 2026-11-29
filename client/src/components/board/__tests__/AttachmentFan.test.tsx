@@ -99,7 +99,7 @@ function makeObject(overrides: Partial<GameObject>): GameObject {
   });
 }
 
-function makeState(options: { attachments?: number[]; freedAbilities?: unknown[] } = {}): GameState {
+function makeState(options: { attachments?: number[]; freedName?: string; freedAbilities?: unknown[] } = {}): GameState {
   const attachments = options.attachments ?? [FREED_ID];
   const host = makeObject({
     id: HOST_ID,
@@ -111,7 +111,7 @@ function makeState(options: { attachments?: number[]; freedAbilities?: unknown[]
   const freed = makeObject({
     id: FREED_ID,
     card_id: 4080,
-    name: "Freed from the Real",
+    name: options.freedName ?? "Freed from the Real",
     attached_to: { type: "Object", data: HOST_ID },
     card_types: { supertypes: [], core_types: ["Enchantment"], subtypes: ["Aura"] },
     abilities: (options.freedAbilities ?? [
@@ -141,12 +141,14 @@ function seed(options: {
   legalActionsByObject?: Record<string, GameAction[]>;
   waitingFor?: WaitingFor;
   attachments?: number[];
+  freedName?: string;
   freedAbilities?: unknown[];
   viewerInteraction?: ViewerInteraction | null;
 } = {}) {
   const attachments = options.attachments ?? [FREED_ID];
   const gameState = makeState({
     attachments,
+    freedName: options.freedName,
     freedAbilities: options.freedAbilities,
   });
   const waitingFor = options.waitingFor ?? gameState.waiting_for;
@@ -651,11 +653,20 @@ describe("AttachmentFan activation confirm setting (441)", () => {
     useUiStore.setState({ attachmentFanHostId: null, pendingAbilityChoice: null });
   });
 
+  // Synthetic aura: exactly one activated ability, so the single published
+  // action is the card's whole ability list — no real card is trimmed to fit.
+  const AURA_NAME = "Test Aura";
+  const AURA_ABILITIES = [{ effect: { type: "Tap" } }];
+
   it("on: a lone non-mana ability opens the chooser instead of dispatching", () => {
     usePreferencesStore.setState({ confirmActivations: true });
-    seed({ legalActionsByObject: { [String(FREED_ID)]: [FREED_TAP] } });
+    seed({
+      freedName: AURA_NAME,
+      freedAbilities: AURA_ABILITIES,
+      legalActionsByObject: { [String(FREED_ID)]: [FREED_TAP] },
+    });
 
-    fireEvent.click(fanCard("Freed from the Real"));
+    fireEvent.click(fanCard(AURA_NAME));
 
     expect(dispatchAction).not.toHaveBeenCalled();
     expect(useUiStore.getState().pendingAbilityChoice).toEqual({
@@ -665,9 +676,13 @@ describe("AttachmentFan activation confirm setting (441)", () => {
   });
 
   it("off: the same lone ability dispatches", () => {
-    seed({ legalActionsByObject: { [String(FREED_ID)]: [FREED_TAP] } });
+    seed({
+      freedName: AURA_NAME,
+      freedAbilities: AURA_ABILITIES,
+      legalActionsByObject: { [String(FREED_ID)]: [FREED_TAP] },
+    });
 
-    fireEvent.click(fanCard("Freed from the Real"));
+    fireEvent.click(fanCard(AURA_NAME));
 
     expect(dispatchAction).toHaveBeenCalledWith(FREED_TAP);
     expect(useUiStore.getState().pendingAbilityChoice).toBeNull();

@@ -60,14 +60,14 @@ const CURSE_TAP: GameAction = {
   data: { source_id: CURSE_ID, ability_index: 0 },
 };
 
-function makeCurse(abilities: unknown[]): GameObject {
+function makeCurse(abilities: unknown[], name = "Cruel Reality"): GameObject {
   return buildGameObject({
     id: CURSE_ID,
     card_id: 4080,
     zone: "Battlefield",
     owner: 0,
     controller: 0,
-    name: "Cruel Reality",
+    name,
     attached_to: { type: "Player", data: 1 },
     entered_battlefield_turn: null,
     card_types: { supertypes: [], core_types: ["Enchantment"], subtypes: ["Aura", "Curse"] },
@@ -93,12 +93,13 @@ const DECLARE_BLOCKERS: WaitingFor = {
 
 function seed(options: {
   abilities?: unknown[];
+  name?: string;
   legalActionsByObject?: Record<string, GameAction[]>;
   waitingFor?: WaitingFor;
   counters?: GameObject["counters"];
   derived?: GameState["derived"];
 }) {
-  const base = makeCurse(options.abilities ?? [{ effect: { type: "Tap" } }]);
+  const base = makeCurse(options.abilities ?? [{ effect: { type: "Tap" } }], options.name);
   const curse = options.counters ? { ...base, counters: options.counters } : base;
   const waitingFor = options.waitingFor ?? buildPriorityWaitingFor();
   useGameStore.setState({
@@ -286,9 +287,14 @@ describe("DialogAttachmentCard activation confirm setting (441)", () => {
     useUiStore.setState({ pendingAbilityChoice: null });
   });
 
+  // Synthetic fixture: "Test Aura of Tapping" is fictional, so the invented
+  // activated ability below (a bare Tap effect) misstates no printed card.
   it("on: a lone non-mana ability opens the chooser instead of dispatching", () => {
     usePreferencesStore.setState({ confirmActivations: true });
-    seed({ legalActionsByObject: { [String(CURSE_ID)]: [CURSE_TAP] } });
+    seed({
+      name: "Test Aura of Tapping",
+      legalActionsByObject: { [String(CURSE_ID)]: [CURSE_TAP] },
+    });
 
     fireEvent.click(interactiveCard() as HTMLElement);
 
@@ -300,7 +306,10 @@ describe("DialogAttachmentCard activation confirm setting (441)", () => {
   });
 
   it("off: the same lone ability dispatches", () => {
-    seed({ legalActionsByObject: { [String(CURSE_ID)]: [CURSE_TAP] } });
+    seed({
+      name: "Test Aura of Tapping",
+      legalActionsByObject: { [String(CURSE_ID)]: [CURSE_TAP] },
+    });
 
     fireEvent.click(interactiveCard() as HTMLElement);
 

@@ -3,10 +3,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { GameAction, GameObject } from "../../adapter/types.ts";
 import type { ActivationAffordances } from "../cardActionChoice.ts";
 import {
+  pointerGuardMsFor,
   requiresConfirmation,
   resolveObjectActivation,
   resolveSingleActionDispatch,
 } from "../cardActionChoice.ts";
+import { CONFIRM_ACTIVATION_GUARD_MS } from "../../constants/game.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 
 /**
@@ -90,6 +92,36 @@ function affordancesFor(objectId: number): ActivationAffordances {
     manaTappableObjectIds: new Set(),
   };
 }
+
+describe("pointerGuardMsFor", () => {
+  const preparedCopy: GameAction = { type: "CastPreparedCopy", data: { source: 1 } };
+  const playLand: GameAction = { type: "PlayLand", data: { object_id: 1, card_id: 1 } };
+
+  it("guards only the lone ActivateAbility confirm step", () => {
+    expect(pointerGuardMsFor(true, [pingAbility])).toBe(CONFIRM_ACTIVATION_GUARD_MS);
+  });
+
+  it("returns 0 when the preference is off", () => {
+    expect(pointerGuardMsFor(false, [pingAbility])).toBe(0);
+  });
+
+  it("returns 0 for a multi-action chooser", () => {
+    expect(pointerGuardMsFor(true, [pingAbility, pingAbility])).toBe(0);
+  });
+
+  it("returns 0 for a lone prepared copy", () => {
+    expect(pointerGuardMsFor(true, [preparedCopy])).toBe(0);
+  });
+
+  it("returns 0 for keyword and play actions", () => {
+    expect(pointerGuardMsFor(true, [crewAction])).toBe(0);
+    expect(pointerGuardMsFor(true, [playLand])).toBe(0);
+  });
+
+  it("returns 0 for an empty chooser", () => {
+    expect(pointerGuardMsFor(true, [])).toBe(0);
+  });
+});
 
 describe("confirmActivations preference", () => {
   beforeEach(() => {

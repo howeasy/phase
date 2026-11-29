@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { GameAction } from "../../../adapter/types.ts";
+import type { GameAction, GameObject } from "../../../adapter/types.ts";
 import { dispatchAction } from "../../../game/dispatch.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
@@ -49,17 +49,32 @@ function castSpell(objectId: number): GameAction {
   return { type: "CastSpell", data: { object_id: objectId, card_id: 1, targets: [] } };
 }
 
-function graveyardWingState() {
-  const gyCard = gameObjectFactory.withId(301).inGraveyard().named("Encore Card").build();
+function graveyardWingState(
+  options: {
+    name?: string;
+    abilities?: GameObject["abilities"];
+    actions?: GameAction[];
+  } = {},
+) {
+  const gyCard = gameObjectFactory
+    .withId(301)
+    .inGraveyard()
+    .named(options.name ?? "Encore Card")
+    .build();
+  gyCard.abilities = options.abilities ?? [];
   const handCard = gameObjectFactory.withId(302).inHand().named("Hand Card").build();
   const gameState = gameStateFactory
     .withPlayers({ id: 0, hand: [handCard.id], graveyard: [gyCard.id] }, 1)
     .withObjects(gyCard, handCard)
     .build();
   useGameStore.setState({
+    gameMode: "local",
     gameState,
+    waitingFor: gameState.waiting_for,
     spellCosts: {},
-    legalActionsByObject: { [String(gyCard.id)]: [castSpell(gyCard.id)] },
+    legalActionsByObject: {
+      [String(gyCard.id)]: options.actions ?? [castSpell(gyCard.id)],
+    },
   });
   return { gyCard, handCard };
 }
@@ -210,8 +225,8 @@ describe("hand pending ability choice (441)", () => {
     card.abilities = [
       {
         kind: "Activated",
-        cost: { type: "Tap" },
-        description: "{T}: Test Hand Pinger deals 1 damage.",
+        cost: { type: "Mana", cost: { type: "Cost", shards: [], generic: 2 } },
+        description: "{2}: Test Hand Pinger deals 1 damage.",
         effect: { type: "DealDamage" },
       },
     ];
@@ -267,13 +282,40 @@ describe("hand pending ability choice (441)", () => {
     expect(handFace(container).className).not.toContain("ring-cyan-300");
   });
 
-  it("rings a castable wing card that opened the chooser (the fan stays up)", () => {
-    const { gyCard } = graveyardWingState();
-    act(() =>
-      useUiStore.setState({ pendingAbilityChoice: { objectId: gyCard.id, actions: [] } }),
-    );
+  it("rings a graveyard wing card that opened the chooser (the fan stays up)", () => {
+    // Synthetic fixture: "Test Graveyard Ability" is fictional, so the mana-cost
+    // graveyard activation below misstates no printed card.
+    const ability = {
+      kind: "Activated",
+      cost: { type: "Mana", cost: { type: "Cost", shards: [], generic: 2 } },
+      description: "{2}: Test Graveyard Ability deals 1 damage.",
+      effect: { type: "DealDamage" },
+    };
+    const action: GameAction = {
+      type: "ActivateAbility",
+      data: { source_id: 301, ability_index: 0 },
+    };
+    const { gyCard } = graveyardWingState({
+      name: "Test Graveyard Ability",
+      abilities: [ability] as GameObject["abilities"],
+      actions: [action],
+    });
+    usePreferencesStore.setState({ confirmActivations: true });
 
     const { container } = render(<PlayerHand />);
+    // Open the chooser through the wing's real gesture (ZoneFanCard
+    // onDoubleClick -> playCard -> resolveSingleActionDispatch), never by
+    // writing pendingAbilityChoice directly.
+    fireEvent.dblClick(
+      container.querySelector(
+        `[data-zone-fan-card][data-object-id="${gyCard.id}"]`,
+      ) as HTMLElement,
+    );
+
+    expect(useUiStore.getState().pendingAbilityChoice).toEqual({
+      objectId: gyCard.id,
+      actions: [action],
+    });
     const wingFace = container.querySelector(
       `[data-zone-fan-card][data-object-id="${gyCard.id}"] .rounded-lg`,
     ) as HTMLElement;

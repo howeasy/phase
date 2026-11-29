@@ -144,11 +144,28 @@ export function ChoiceModal({
       aria-disabled={opt.disabled || undefined}
       onPointerDown={() => {
         viaPointer.current = true;
+        // A new pointer gesture ends any stale held-key state.
+        repeatSeen.current = false;
+      }}
+      // A cancelled gesture (pointerdown then leave/cancel with no click) must
+      // not make a later keyboard click look like a pointer click.
+      onPointerLeave={() => {
+        viaPointer.current = false;
+      }}
+      onPointerCancel={() => {
+        viaPointer.current = false;
+      }}
+      // Losing focus means a held key's keyup will not land here; forget the
+      // repeat so a later click is not misclassified.
+      onBlur={() => {
+        repeatSeen.current = false;
       }}
       // Auto-repeated keydowns are prevented so a held Enter/Space cannot
       // activate the option again; `repeatSeen` also drops a click that still
       // arrives while the key is held.
       onKeyDown={(event) => {
+        // Any fresh keyboard press supersedes the pointer origin of a click.
+        viaPointer.current = false;
         if (pointerGuardMs > 0) {
           if (event.repeat) {
             event.preventDefault();

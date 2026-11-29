@@ -108,6 +108,14 @@ export function useKeyboardShortcuts({
         return;
       }
 
+      // An open ability chooser owns Space / Enter: the focused option button
+      // must activate natively (a fresh press confirms the choice), so these
+      // keys must neither pass priority nor toggle auto-pass behind it.
+      // Escape still falls through to its own handling below.
+      if (uiState.pendingAbilityChoice != null && (e.key === " " || e.key === "Enter")) {
+        return;
+      }
+
       switch (e.key) {
         case "?":
           e.preventDefault();

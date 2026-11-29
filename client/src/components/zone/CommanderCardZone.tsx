@@ -308,8 +308,10 @@ function CommanderCard({
         </div>
       )}
 
-      {/* Actionable glow ring — castable or commander-ninjutsu available */}
-      {(canCast || canNinjutsu) && (
+      {/* Actionable glow ring — castable or commander-ninjutsu available. The
+          pending-choice ring takes precedence: while the chooser is open it is
+          what the player must answer, so the amber ring yields. */}
+      {(canCast || canNinjutsu) && !pendingChoiceRingClass && (
         <div className={`absolute inset-0 rounded-lg ${CASTABLE_AFFORDANCE_ACTIVE}`} />
       )}
 

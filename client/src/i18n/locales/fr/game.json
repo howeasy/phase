@@ -1261,6 +1261,7 @@
       "rematch": "Revanche"
     },
     "abilityChoice": {
+      "grantedAbility": "Activate ability",
       "subtitleSneak": "Choisissez quel attaquant renvoyer (coût de Sneak)",
       "subtitlePreparedCopy": "Lancer le sort préparé ?",
       "subtitleActivate": "Activer cette capacité ?",

@@ -301,7 +301,8 @@ describe("visual-pack owned hand surfaces", () => {
  * 441 — the mobile drawer routes a lone non-mana `ActivateAbility` to the
  * chooser while `confirmActivations` is on, and dispatches it while off.
  * The drawer itself gets no ring (spec §2: it closes when the chooser opens).
- * Fictional fixture name only.
+ * Synthetic fixture only: the hand card's activation costs mana, not {T} —
+ * a tap cost cannot be paid from hand (the permanent is not on the battlefield).
  */
 describe("mobile hand drawer activation confirm setting (441)", () => {
   function seedDrawerPinger(confirm: boolean) {
@@ -314,8 +315,8 @@ describe("mobile hand drawer activation confirm setting (441)", () => {
       abilities: [
         {
           kind: "Activated",
-          cost: { type: "Tap" },
-          description: "{T}: Test Drawer Pinger deals 1 damage.",
+          cost: { type: "Mana", cost: { type: "Cost", shards: [], generic: 2 } },
+          description: "{2}: Test Drawer Pinger deals 1 damage.",
           effect: { type: "DealDamage" },
         },
       ] as GameObject["abilities"],

@@ -194,7 +194,7 @@ import {
   seatSource,
   useGameStore,
 } from "../stores/gameStore.ts";
-import { CONFIRM_ACTIVATION_GUARD_MS, PLAYER_ID } from "../constants/game";
+import { PLAYER_ID } from "../constants/game";
 import { useUiStore } from "../stores/uiStore.ts";
 import { usePreferencesStore } from "../stores/preferencesStore.ts";
 import {
@@ -213,6 +213,7 @@ import { useSpectatorMode } from "../hooks/useSpectatorMode.ts";
 import { GameProvider } from "../providers/GameProvider.tsx";
 import { useCanActForWaitingState, usePerspectivePlayerId, usePlayerId } from "../hooks/usePlayerId.ts";
 import { ABILITY_BLOCK_REASON_KEY } from "../viewmodel/abilityBlockReason.ts";
+import { pointerGuardMsFor } from "../viewmodel/cardActionChoice.ts";
 import {
   abilityChoiceLabel,
   abilityLabel,
@@ -3630,14 +3631,11 @@ function AbilityChoiceModal() {
       // window starts over rather than inheriting the previous prompt's.
       key={pending.objectId}
       title={localized?.name || obj.name}
-      // Only the lone-action confirm step is guarded: the double-click that
-      // opened it must not also accept it. Multi-action choosers and the
-      // preference being off keep today's instant click.
-      pointerGuardMs={
-        confirmActivations && pending.actions.length === 1
-          ? CONFIRM_ACTIVATION_GUARD_MS
-          : 0
-      }
+      // Only the lone-ActivateAbility confirm step is guarded: the double-click
+      // that opened it must not also accept it. Multi-action choosers, prepared
+      // copies, keyword activations and the preference being off keep today's
+      // instant click.
+      pointerGuardMs={pointerGuardMsFor(confirmActivations, pending.actions)}
       footer={<CardTextReference text={localized?.oracle_text} />}
       subtitle={subtitle}
       previewCardName={obj.name}
@@ -3664,6 +3662,15 @@ function AbilityChoiceModal() {
           action.type === "ActivateAbility"
             ? obj.abilities[action.data.ability_index]
             : undefined;
+        // A runtime-granted ability (e.g. plot from the top of the library) has
+        // no serialized definition, so `abilityChoiceLabel` falls back to the
+        // bare index ("0"). Name what the row does instead of showing a number.
+        if (action.type === "ActivateAbility" && ability == null) {
+          return {
+            id: String(i),
+            label: t("gamePage.abilityChoice.grantedAbility"),
+          };
+        }
         const badge = loyaltyBadge(ability?.cost);
         if (badge) {
           return {

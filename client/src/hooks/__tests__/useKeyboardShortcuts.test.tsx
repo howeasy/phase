@@ -4,6 +4,7 @@ import { cleanup, render } from "@testing-library/react";
 
 import { useKeyboardShortcuts } from "../useKeyboardShortcuts";
 import { useGameStore } from "../../stores/gameStore";
+import { useMultiplayerStore } from "../../stores/multiplayerStore";
 import { useUiStore } from "../../stores/uiStore";
 import {
   buildGameState,
@@ -12,7 +13,14 @@ import {
   buildTargetSelectionSlot,
   buildTriggerTargetSelectionWaitingFor,
 } from "../../test/factories/gameStateFactory";
-import type { GameAction, GameEvent } from "../../adapter/types";
+import type { GameAction, GameEvent, ObjectAction } from "../../adapter/types";
+
+const dispatchActionMock = vi.hoisted(() => vi.fn<(action: GameAction) => Promise<void>>());
+
+vi.mock("../../game/dispatch", () => ({
+  dispatchAction: dispatchActionMock,
+  undoLastAction: vi.fn(),
+}));
 
 function KeyboardHarness() {
   useKeyboardShortcuts();
@@ -44,6 +52,29 @@ function seedClickModeCase() {
 function pressKey(init: KeyboardEventInit) {
   act(() => {
     window.dispatchEvent(new KeyboardEvent("keydown", init));
+  });
+}
+
+function pressKeyEvent(init: KeyboardEventInit): KeyboardEvent {
+  const event = new KeyboardEvent("keydown", init);
+  act(() => {
+    window.dispatchEvent(event);
+  });
+  return event;
+}
+
+function seedPriority(pendingAbilityChoice: { objectId: number; actions: ObjectAction[] } | null) {
+  const gameState = buildGameState();
+  act(() => {
+    useMultiplayerStore.setState({ activePlayerId: null, isSpectator: false });
+    useGameStore.setState({
+      gameMode: "ai",
+      gameState,
+      waitingFor: gameState.waiting_for,
+      dispatch: vi.fn().mockResolvedValue([]),
+      stateHistory: [],
+    });
+    useUiStore.setState({ pendingAbilityChoice, helpSheetOpen: false });
   });
 }
 
@@ -244,5 +275,50 @@ describe("useKeyboardShortcuts", () => {
     // Reach guard: plain K in the same harness toggles the mode.
     pressKey({ key: "k" });
     expect(useUiStore.getState().debugInteractionMode).toBe(true);
+  });
+});
+
+describe("useKeyboardShortcuts while an ability chooser is open", () => {
+  beforeEach(() => {
+    dispatchActionMock.mockReset();
+    dispatchActionMock.mockResolvedValue(undefined);
+    seedPriority(null);
+  });
+
+  afterEach(() => {
+    cleanup();
+    act(() => useUiStore.setState({ pendingAbilityChoice: null }));
+  });
+
+  it("leaves Space and Enter to the focused option instead of the game shortcuts", () => {
+    seedPriority({ objectId: 42, actions: [] });
+    render(<KeyboardHarness />);
+
+    const space = pressKeyEvent({ key: " ", cancelable: true });
+    const enter = pressKeyEvent({ key: "Enter", cancelable: true });
+
+    expect(dispatchActionMock).not.toHaveBeenCalled();
+    expect(space.defaultPrevented).toBe(false);
+    expect(enter.defaultPrevented).toBe(false);
+  });
+
+  it("keeps Space passing priority when no chooser is open", () => {
+    render(<KeyboardHarness />);
+
+    const space = pressKeyEvent({ key: " ", cancelable: true });
+
+    expect(space.defaultPrevented).toBe(true);
+    expect(dispatchActionMock).toHaveBeenCalledWith({ type: "PassPriority" });
+  });
+
+  it("keeps Enter toggling auto-pass when no chooser is open", () => {
+    render(<KeyboardHarness />);
+
+    const enter = pressKeyEvent({ key: "Enter", cancelable: true });
+
+    expect(enter.defaultPrevented).toBe(true);
+    expect(dispatchActionMock).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "SetAutoPass" }),
+    );
   });
 });

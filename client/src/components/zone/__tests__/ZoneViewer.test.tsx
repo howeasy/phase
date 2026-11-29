@@ -440,10 +440,13 @@ describe("ZoneViewer", () => {
     });
 
     function seedLibraryPlot(confirm: boolean) {
+      // Synthetic fixture: "Test Library Spell" is fictional. Plot is a
+      // runtime-granted ability appended after the serialized list, so the
+      // action's index 0 is outside this object's (empty) printed abilities.
       const top = makeObject({
         id: 30,
         zone: "Library",
-        name: "Mystic Sanctuary",
+        name: "Test Library Spell",
         display_visible_to_viewer: true,
         keywords: [],
         base_keywords: [],
@@ -475,7 +478,7 @@ describe("ZoneViewer", () => {
       const plot = seedLibraryPlot(true);
 
       render(<ZoneViewer zone="library" playerId={0} onClose={vi.fn()} />);
-      fireEvent.click(screen.getByTitle("Activate from Library: Mystic Sanctuary"));
+      fireEvent.click(screen.getByTitle("Activate from Library: Test Library Spell"));
 
       expect(dispatch).not.toHaveBeenCalled();
       expect(useUiStore.getState().pendingAbilityChoice).toEqual({
@@ -488,7 +491,7 @@ describe("ZoneViewer", () => {
       const plot = seedLibraryPlot(false);
 
       render(<ZoneViewer zone="library" playerId={0} onClose={vi.fn()} />);
-      fireEvent.click(screen.getByTitle("Activate from Library: Mystic Sanctuary"));
+      fireEvent.click(screen.getByTitle("Activate from Library: Test Library Spell"));
 
       expect(dispatch).toHaveBeenCalledWith(plot);
       expect(useUiStore.getState().pendingAbilityChoice).toBeNull();

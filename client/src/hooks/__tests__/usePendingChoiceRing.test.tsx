@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   useIsPendingChoiceSource,
+  usePendingChoiceRing,
   usePendingChoiceRingClass,
 } from "../useIsPendingChoiceSource.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
@@ -65,6 +66,55 @@ describe("useIsPendingChoiceSource", () => {
     expect(
       renderHook(() => useIsPendingChoiceSource(1, [1, 7])).result.current,
     ).toBe(true);
+  });
+});
+
+describe("usePendingChoiceRing", () => {
+  it("reports a non-source surface with an empty ring and the transition decision", () => {
+    const { result } = renderHook(() => usePendingChoiceRing(7));
+
+    expect(result.current).toEqual({
+      isSource: false,
+      ringClass: "",
+      transition: true,
+    });
+  });
+
+  it("returns the ring for the source and a separate transition decision", () => {
+    chooseFor(7);
+
+    const { result } = renderHook(() => usePendingChoiceRing(7));
+
+    expect(result.current.isSource).toBe(true);
+    expect(result.current.ringClass).toContain("ring-cyan-300");
+    expect(result.current.ringClass).toContain(RING_SHADOW);
+    expect(result.current.transition).toBe(true);
+    // The class string no longer carries the transition: the caller owns it so
+    // an always-mounted overlay can animate opacity instead.
+    expect(result.current.ringClass).not.toContain("transition-");
+  });
+
+  it("drops the transition decision under reduced motion or at speed 0", () => {
+    chooseFor(7);
+    motionState.reduced = true;
+    expect(
+      renderHook(() => usePendingChoiceRing(7)).result.current.transition,
+    ).toBe(false);
+
+    motionState.reduced = false;
+    usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
+    expect(
+      renderHook(() => usePendingChoiceRing(7)).result.current.transition,
+    ).toBe(false);
+  });
+
+  it("keeps the ring but omits the glow under minimal vfx", () => {
+    usePreferencesStore.setState({ vfxQuality: "minimal" });
+    chooseFor(7);
+
+    const { result } = renderHook(() => usePendingChoiceRing(7));
+
+    expect(result.current.ringClass).toBe("ring-2 ring-cyan-300");
   });
 });
 

@@ -15,6 +15,15 @@ const RING_MINIMAL = "ring-2 ring-cyan-300";
 /** 150 ms fade in/out (framer reduced-motion / zero animation speed drop it). */
 const TRANSITION = "transition-shadow duration-150";
 
+export interface PendingChoiceRing {
+  /** Whether this surface is the source of the pending choice. */
+  isSource: boolean;
+  /** Ring + glow classes, or `""` when this surface is not the source. */
+  ringClass: string;
+  /** Whether the surface should animate the ring in/out. */
+  transition: boolean;
+}
+
 /**
  * Whether this card is the source of the pending ability choice.
  *
@@ -34,6 +43,28 @@ export function useIsPendingChoiceSource(
 }
 
 /**
+ * The pending-choice ring for one surface.
+ *
+ * Surfaces that can keep a persistent node (the ring is always mounted and
+ * only its opacity changes) should use `ringClass` + `transition` directly.
+ * `usePendingChoiceRingClass` composes them for surfaces whose node is
+ * conditionally mounted.
+ */
+export function usePendingChoiceRing(
+  objectId: ObjectId | null | undefined,
+  coveredIds?: readonly ObjectId[],
+): PendingChoiceRing {
+  const isSource = useIsPendingChoiceSource(objectId, coveredIds);
+  const reduceMotion = useReducedMotion();
+  const animationSpeedMultiplier = usePreferencesStore((s) => s.animationSpeedMultiplier);
+  const vfxQuality = usePreferencesStore((s) => s.vfxQuality);
+  const transition = !(reduceMotion === true || animationSpeedMultiplier === 0);
+  if (!isSource) return { isSource, ringClass: "", transition };
+  const ring = vfxQuality === "minimal" ? RING_MINIMAL : RING;
+  return { isSource, ringClass: ring, transition };
+}
+
+/**
  * The pending-choice ring class for one surface, or `""` when this card is not
  * the source.
  *
@@ -45,12 +76,7 @@ export function usePendingChoiceRingClass(
   objectId: ObjectId | null | undefined,
   coveredIds?: readonly ObjectId[],
 ): string {
-  const isSource = useIsPendingChoiceSource(objectId, coveredIds);
-  const reduceMotion = useReducedMotion();
-  const animationSpeedMultiplier = usePreferencesStore((s) => s.animationSpeedMultiplier);
-  const vfxQuality = usePreferencesStore((s) => s.vfxQuality);
-  if (!isSource) return "";
-  const ring = vfxQuality === "minimal" ? RING_MINIMAL : RING;
-  const still = reduceMotion === true || animationSpeedMultiplier === 0;
-  return still ? ring : `${ring} ${TRANSITION}`;
+  const { ringClass, transition } = usePendingChoiceRing(objectId, coveredIds);
+  if (!ringClass) return "";
+  return transition ? `${ringClass} ${TRANSITION}` : ringClass;
 }

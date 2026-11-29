@@ -527,6 +527,36 @@ describe("CommanderCardZone pending ability choice ring (441)", () => {
     expect(tile.className).not.toContain("ring-cyan-300");
   });
 
+  it("gives the pending ring precedence over the amber actionable ring", () => {
+    seedStores([castAction()]);
+    act(() =>
+      useUiStore.setState({
+        pendingAbilityChoice: { objectId: COMMANDER_ID, actions: [] },
+      }),
+    );
+
+    const { container } = render(<CommanderCardZone playerId={0} />);
+    const tile = screen.getByRole("button");
+
+    expect(tile.className).toContain("ring-cyan-300");
+    // The amber castable ring is gone, not layered under the cyan one.
+    expect(
+      container.querySelector('[class*="ring-amber-400/60"]'),
+    ).toBeNull();
+    expect(tile.getAttribute("title")).toContain("Cast Mock Commander");
+  });
+
+  it("keeps the amber ring when no chooser is pending", () => {
+    seedStores([castAction()]);
+
+    const { container } = render(<CommanderCardZone playerId={0} />);
+
+    expect(
+      container.querySelector('[class*="ring-amber-400/60"]'),
+    ).not.toBeNull();
+    expect(screen.getByRole("button").className).not.toContain("ring-cyan-300");
+  });
+
   it("does not gate commander ninjutsu on confirmActivations (keyword activation)", () => {
     const action = ninjutsuAction(9);
     usePreferencesStore.setState({ confirmActivations: true });

@@ -1261,6 +1261,7 @@
       "rematch": "Revanche"
     },
     "abilityChoice": {
+      "grantedAbility": "Activate ability",
       "subtitleSneak": "Escolha qual atacante retornar (custo de Sneak)",
       "subtitlePreparedCopy": "Conjurar a mágica preparada?",
       "subtitleActivate": "Ativar esta habilidade?",

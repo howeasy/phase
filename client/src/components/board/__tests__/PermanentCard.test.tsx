@@ -142,6 +142,21 @@ function affordanceHighlightClass(container: HTMLElement): string | undefined {
   return container.querySelector('[data-card-affordance-highlight="true"]')?.className;
 }
 
+/**
+ * The host card's own ring overlay. A permanent with attachments recursively
+ * renders each attachment as a full `PermanentCard` — including its own
+ * always-mounted ring node — before the host's overlays in DOM order, so a bare
+ * `querySelector` returns the attachment peek's ring instead of the host's.
+ * Scope to the host's direct children: the host ring is a child of the
+ * `[data-object-id="1"]` motion node, while an attachment's ring sits under the
+ * nested card two levels deeper.
+ */
+function pendingChoiceRingClass(container: HTMLElement): string | undefined {
+  return container.querySelector(
+    '[data-object-id="1"] > [data-pending-choice-ring="true"]',
+  )?.className;
+}
+
 function renderPermanent(
   validTargetObjectIds = new Set<number>(),
   selectableSacrificeObjectIds = new Set<number>(),
@@ -3302,6 +3317,13 @@ describe("PermanentCard", () => {
   describe("pending ability choice ring (441)", () => {
     const PENDING_SHADOW = "shadow-[0_0_14px_4px_rgba(103,232,249,0.55)]";
 
+    beforeEach(() => {
+      usePreferencesStore.setState({
+        animationSpeedMultiplier: 1,
+        vfxQuality: "full",
+      });
+    });
+
     afterEach(() => {
       usePreferencesStore.setState({ confirmActivations: false });
       act(() => useUiStore.setState({ pendingAbilityChoice: null }));
@@ -3378,16 +3400,20 @@ describe("PermanentCard", () => {
       );
     }
 
-    it("rings the source while the chooser is open and clears it after", () => {
+    it("keeps an always-mounted ring overlay that fades in and out", () => {
       setChoice(1);
 
       const { container } = renderPermanent();
-      expect(affordanceHighlightClass(container)).toContain("ring-cyan-300");
-      expect(affordanceHighlightClass(container)).toContain(PENDING_SHADOW);
-      expect(affordanceHighlightClass(container)).toContain("transition-shadow");
+      expect(pendingChoiceRingClass(container)).toContain("ring-cyan-300");
+      expect(pendingChoiceRingClass(container)).toContain(PENDING_SHADOW);
+      expect(pendingChoiceRingClass(container)).toContain("opacity-100");
+      expect(pendingChoiceRingClass(container)).toContain("transition-opacity");
+      expect(pendingChoiceRingClass(container)).toContain("duration-150");
 
       setChoice(null);
-      expect(affordanceHighlightClass(container)).toBeUndefined();
+      // Still mounted, now faded out — a conditionally mounted node would pop.
+      expect(pendingChoiceRingClass(container)).toContain("opacity-0");
+      expect(pendingChoiceRingClass(container)).not.toContain("ring-cyan-300");
     });
 
     it("does not ring any other card", () => {
@@ -3395,7 +3421,8 @@ describe("PermanentCard", () => {
 
       const { container } = renderPermanent();
 
-      expect(affordanceHighlightClass(container)).toBeUndefined();
+      expect(pendingChoiceRingClass(container)).toContain("opacity-0");
+      expect(pendingChoiceRingClass(container)).not.toContain("ring-cyan-300");
     });
 
     it("marks the representative when the source is a covered group member", () => {
@@ -3403,8 +3430,9 @@ describe("PermanentCard", () => {
 
       const { container } = renderGroupRepresentative();
 
-      expect(affordanceHighlightClass(container)).toContain("ring-cyan-300");
-      expect(affordanceHighlightClass(container)).toContain(PENDING_SHADOW);
+      expect(pendingChoiceRingClass(container)).toContain("ring-cyan-300");
+      expect(pendingChoiceRingClass(container)).toContain(PENDING_SHADOW);
+      expect(pendingChoiceRingClass(container)).toContain("opacity-100");
     });
 
     it("confirm setting sends a lone non-mana ability to the chooser instead of dispatching", () => {
@@ -3448,7 +3476,8 @@ describe("PermanentCard", () => {
 
       expect(dispatchAction).toHaveBeenCalledWith(action);
       expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
-      expect(affordanceHighlightClass(container) ?? "").not.toContain(PENDING_SHADOW);
+      expect(pendingChoiceRingClass(container)).toContain("opacity-0");
+      expect(pendingChoiceRingClass(container) ?? "").not.toContain(PENDING_SHADOW);
     });
   });
 });

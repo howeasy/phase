@@ -511,6 +511,10 @@ describe("LibraryPile flight veil", () => {
  * 441 — library top: the confirm setting routes a lone non-mana
  * `ActivateAbility` (the CR 702.170f plot special action) to the chooser instead
  * of dispatching it. Play/cast actions are untouched.
+ *
+ * Synthetic top cards: "Test Library Spell" is fictional, so the runtime-granted
+ * plot action below (index 0, past its empty serialized `abilities`) is not
+ * attributed to a printed card.
  */
 describe("LibraryPile activation confirm setting (441)", () => {
   beforeEach(() => {
@@ -528,10 +532,10 @@ describe("LibraryPile activation confirm setting (441)", () => {
   it("on: a lone plot activation opens the chooser instead of dispatching", () => {
     const action = plotAction(42);
     usePreferencesStore.setState({ confirmActivations: true });
-    setStore({ canPeek: true, actions: [action] });
+    setStore({ topCardName: "Test Library Spell", canPeek: true, actions: [action] });
 
     render(<LibraryPile playerId={0} />);
-    fireEvent.click(screen.getByRole("button", { name: /activate sol ring from top of library/i }));
+    fireEvent.click(screen.getByRole("button", { name: /activate test library spell from top of library/i }));
 
     expect(dispatchMock).not.toHaveBeenCalled();
     expect(useUiStore.getState().pendingAbilityChoice).toEqual({
@@ -542,12 +546,31 @@ describe("LibraryPile activation confirm setting (441)", () => {
 
   it("off: the same plot activation dispatches", () => {
     const action = plotAction(42);
-    setStore({ canPeek: true, actions: [action] });
+    setStore({ topCardName: "Test Library Spell", canPeek: true, actions: [action] });
 
     render(<LibraryPile playerId={0} />);
-    fireEvent.click(screen.getByRole("button", { name: /activate sol ring from top of library/i }));
+    fireEvent.click(screen.getByRole("button", { name: /activate test library spell from top of library/i }));
 
     expect(dispatchMock).toHaveBeenCalledWith(action);
     expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
+  });
+
+  it("rings the visible top card while its chooser is open", () => {
+    setStore({ topCardName: "Test Library Spell", canPeek: true, actions: [plotAction(42)] });
+    act(() =>
+      useUiStore.setState({
+        pendingAbilityChoice: { objectId: 42, actions: [] },
+      }),
+    );
+
+    render(<LibraryPile playerId={0} />);
+    const button = screen.getByRole("button", {
+      name: /activate test library spell from top of library/i,
+    });
+
+    expect(button.className).toContain("ring-cyan-300");
+    expect(button.className).toContain("transition-shadow");
+    // The amber playable ring yields to the pending one.
+    expect(button.className).not.toContain("ring-amber-500/60");
   });
 });
