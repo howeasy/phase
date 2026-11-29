@@ -10,7 +10,7 @@
  * module-private `AbilityChoiceModal` and the real `ChoiceModal`, but keeps the
  * real shortcut hook.
  */
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router";
@@ -416,5 +416,29 @@ describe("GamePage — ability chooser keyboard handoff", () => {
 
     expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
     expect(dispatchMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps Tab and Shift+Tab inside the chooser instead of reaching the real Pass Priority button", async () => {
+    seedChooser();
+    // The priority button only reads "Pass Priority" when the local seat is
+    // not the active player; the chooser itself is unaffected.
+    const state = storeOverrides.gameState as GameState;
+    storeOverrides.gameState = { ...state, active_player: 1 };
+    render(gamePageElement());
+    await focusedChooserOption();
+
+    const passPriority = screen.getByRole("button", { name: /Pass Priority/ });
+    const dialog = screen.getByRole("dialog");
+
+    // One more pass than there are tab stops proves the cycle wraps both ways
+    // without stepping onto the board control behind the dialog.
+    const stops = within(dialog).getAllByRole("button").length;
+    for (const shiftKey of [false, true]) {
+      for (let press = 0; press < stops + 1; press += 1) {
+        fireEvent.keyDown(document.activeElement ?? document.body, { key: "Tab", shiftKey });
+        expect(dialog.contains(document.activeElement as Node)).toBe(true);
+        expect(passPriority).not.toHaveFocus();
+      }
+    }
   });
 });

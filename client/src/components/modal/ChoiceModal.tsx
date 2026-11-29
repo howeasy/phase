@@ -116,6 +116,16 @@ interface ChoiceModalProps {
    * Every ability chooser autofocuses; this is independent of `pointerGuardMs`.
    */
   autoFocusFirstOption?: boolean;
+  /**
+   * Contain Tab/Shift+Tab inside the dialog (shared `FocusScope`) and restore
+   * focus to the opener on close. Opt-in: the ability chooser is the prompt
+   * that owns the keyboard, so only it traps focus; every other `ChoiceModal`
+   * keeps its existing behaviour.
+   *
+   * The trap releases while the dialog is peeked away and re-lands on the
+   * first offered row when it is restored.
+   */
+  trapFocus?: boolean;
 }
 
 export function ChoiceModal({
@@ -131,6 +141,7 @@ export function ChoiceModal({
   layout = "stacked",
   pointerGuardMs = 0,
   autoFocusFirstOption = false,
+  trapFocus = false,
 }: ChoiceModalProps) {
   const { t } = useTranslation("game");
   // Guard state for the confirm step. `mountedAt` is per mount, so the caller
@@ -141,6 +152,11 @@ export function ChoiceModal({
   // handoff as well as the pointer guard.
   const repeatKey = useRef<string | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  // Focus trap landing target: the first offered row, matching the handoff
+  // below. Read by `FocusScope` when the trap activates (mount, and again when
+  // a peeked dialog is restored).
+  const firstEnabledOptionIndex = options.findIndex((option) => !option.disabled);
+  const firstOptionRef = useRef<HTMLButtonElement | null>(null);
   // The focus handoff runs once per mount, so a later re-render (a store
   // update, say) never steals focus back from where the player moved it.
   const autoFocused = useRef(false);
@@ -182,6 +198,7 @@ export function ChoiceModal({
       aria-disabled={opt.disabled || undefined}
       ref={(element) => {
         optionRefs.current[index] = element;
+        if (index === firstEnabledOptionIndex) firstOptionRef.current = element;
       }}
       // Losing focus means a held key's keyup will not land here; forget the
       // repeat so a later click is not misclassified.
@@ -266,6 +283,8 @@ export function ChoiceModal({
       size={styles.dialogSize}
       onClose={onClose}
       previewObjectId={previewObjectId}
+      trapFocus={trapFocus}
+      initialFocusRef={firstOptionRef}
     >
       <div className={styles.body}>
         {preview && (

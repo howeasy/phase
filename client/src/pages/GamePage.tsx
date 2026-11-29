@@ -3657,6 +3657,11 @@ function AbilityChoiceModal() {
       // independent of `confirmActivations` above, which arms only the pointer
       // guard for the lone-confirm case.
       autoFocusFirstOption
+      // While the chooser is up it owns the keyboard: Tab/Shift+Tab cycle its
+      // rows, close and peek controls instead of reaching the board's Pass
+      // Priority button behind it. Closing restores focus to the opener; a
+      // peek releases the trap so it never cycles over hidden content.
+      trapFocus
       footer={<CardTextReference text={localized?.oracle_text} />}
       subtitle={subtitle}
       previewCardName={obj.name}

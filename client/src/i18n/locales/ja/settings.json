@@ -43,7 +43,7 @@
     "unCardActionsDescription": "Join in the silly parts of Unglued, Unhinged, Unstable and Unfinity cards: say-it prompts (Rod of Spanking), the Gotcha! button, and a menu of gestures. Off by default. Prompts and menu entries only appear when a card in the game uses them.",
     "confirmActivations": "能力の確認",
     "confirmActivationsToggle": "能力を起動する前に確認する",
-    "confirmActivationsDescription": "パーマネントをタップして起動型能力（忠誠度能力を含む）を起動するとき、まず確認が開きます。マナ能力や土地のタップは1回のタップのままです。デフォルトではオフです。",
+    "confirmActivationsDescription": "パーマネントや手札・墓地・ライブラリー・統率者領域のカードの能力（忠誠度能力を含む）を起動するとき、まず確認が開きます。マナ能力や土地のタップは1回のタップのままです。デフォルトではオフです。",
     "priorityAlertsDescription": "待機のあとで優先権が戻ってきたときに通知します。通知音は、別のタブやウィンドウを見ているとき、または対戦相手のターン中のウィンドウが{{seconds}}秒間対応されないままのときに鳴り、そのとき光も強くなります。「発光」がオンの間は、あなたが判断する番のあいだ「あなたの優先権」の枠が明滅します。オフにすると枠は点灯したままになります。",
     "logDockSide": "ゲームログの位置",
     "spellPayment": "呪文の支払い",

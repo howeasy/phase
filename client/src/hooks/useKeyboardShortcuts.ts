@@ -264,6 +264,16 @@ export function useKeyboardShortcuts({
       }
     };
 
+    // The ability chooser traps focus with a `FocusScope`, which stops keydown
+    // propagation at the modal boundary. The bubble handler above therefore
+    // never sees the press that confirms a choice. Record the held key in the
+    // capture phase, before that boundary: its auto-repeats must stay inert
+    // after the chooser closes (see `suppressedKeys`).
+    const captureHeldKeyHandler = (e: KeyboardEvent) => {
+      if (useUiStore.getState().pendingAbilityChoice == null) return;
+      if (e.key === " " || e.key === "Enter") suppressedKeys.add(e.code);
+    };
+
     // Releasing the held key re-arms it; losing focus means its keyup will
     // never arrive, so forget every held key on blur.
     const keyupHandler = (e: KeyboardEvent) => {
@@ -271,10 +281,12 @@ export function useKeyboardShortcuts({
     };
     const blurHandler = () => suppressedKeys.clear();
 
+    window.addEventListener("keydown", captureHeldKeyHandler, true);
     window.addEventListener("keydown", handler);
     window.addEventListener("keyup", keyupHandler);
     window.addEventListener("blur", blurHandler);
     return () => {
+      window.removeEventListener("keydown", captureHeldKeyHandler, true);
       window.removeEventListener("keydown", handler);
       window.removeEventListener("keyup", keyupHandler);
       window.removeEventListener("blur", blurHandler);
