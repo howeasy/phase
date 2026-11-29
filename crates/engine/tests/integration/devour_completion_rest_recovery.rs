@@ -507,7 +507,7 @@ fn a_stale_pass_does_not_recover_a_devour_rest_owing_a_final_part() {
             .iter()
             .filter(|event| matches!(
                 event,
-                GameEvent::StackResolved { object_id } if *object_id == spell
+                GameEvent::StackResolved { object_id, .. } if *object_id == spell
             ))
             .count(),
         0,

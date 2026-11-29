@@ -4049,6 +4049,16 @@ export type LossReason =
   | "EffectStatedLoss"
   | "OpponentWon";
 
+/**
+ * CR 608.2b / CR 603.3d / CR 603.4: why a stack object left resolution.
+ * Mirrors the engine's `StackResolutionOutcome`.
+ */
+export type StackResolutionOutcome =
+  | "Resolved"
+  | "AllTargetsIllegal"
+  | "NoLegalTarget"
+  | "InterveningIfFalse";
+
 export type GameEvent =
   | { type: "GameStarted" }
   | {
@@ -4101,7 +4111,9 @@ export type GameEvent =
         causes: GameEvent[];
       };
     }
-  | { type: "StackResolved"; data: { object_id: ObjectId } }
+  // `outcome` is absent from a peer older than the protocol bump; absence means
+  // a normal resolution and must not animate as a fizzle.
+  | { type: "StackResolved"; data: { object_id: ObjectId; outcome?: StackResolutionOutcome } }
   // CR 714.2: a Saga's chapter ability finished resolving. Bookkeeping the
   // engine publishes for meta-triggers (Narci, Fable Singer); non-visual, since
   // the chapter ability's own effects already animate.

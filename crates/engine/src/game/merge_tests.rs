@@ -12,7 +12,7 @@ use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::game::merge::*;
 use crate::game::scenario::{GameScenario, P0};
 use crate::types::ability::{ForwardedResultContext, TargetFilter};
-use crate::types::events::GameEvent;
+use crate::types::events::{GameEvent, StackResolutionOutcome};
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use crate::types::player::PlayerId;
 use crate::types::zones::Zone;
@@ -1566,6 +1566,22 @@ mod cast_pipeline {
 
         let mut events = Vec::new();
         crate::game::stack::resolve_top(&mut state, &mut events);
+
+        let outcomes: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                GameEvent::StackResolved {
+                    object_id,
+                    outcome,
+                } if *object_id == spell => Some(*outcome),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            outcomes,
+            vec![StackResolutionOutcome::Resolved],
+            "CR 702.140b: a reverted mutating spell resolves as a creature, not a CR 608.2b fizzle"
+        );
 
         let result = state.objects.get(&spell).unwrap();
         assert_eq!(

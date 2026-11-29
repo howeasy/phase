@@ -16,7 +16,7 @@ use crate::types::ability::{
 };
 use crate::types::card_type::CoreType;
 use crate::types::casting_costs::{CostReductionElection, CostReductionEntry, ReductionProvenance};
-use crate::types::events::{GameEvent, ManaTapState};
+use crate::types::events::{GameEvent, ManaTapState, StackResolutionOutcome};
 use crate::types::game_state::{
     ActivationResidual, ActivationTargetSelection, AssistState, CastOccurrence,
     CastOpponentChoicePurpose, CastPaymentMode, CastTimingRoute, CastingPermissionIndex,
@@ -25654,7 +25654,7 @@ mod tests {
                 .iter()
                 .filter(|event| matches!(
                     event,
-                    GameEvent::StackResolved { object_id } if *object_id == spell
+                    GameEvent::StackResolved { object_id, .. } if *object_id == spell
                 ))
                 .count(),
             1
@@ -26122,12 +26122,20 @@ mod tests {
             state.waiting_for
         );
         // Review fix: the fizzle epilogue runs before the pause-bail.
-        assert!(
-            events.iter().any(|e| matches!(
-                e,
-                GameEvent::StackResolved { object_id } if *object_id == spell
-            )),
-            "paused fizzle must still emit StackResolved"
+        let outcomes: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                GameEvent::StackResolved {
+                    object_id,
+                    outcome,
+                } if *object_id == spell => Some(*outcome),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            outcomes,
+            vec![StackResolutionOutcome::AllTargetsIllegal],
+            "paused fizzle must still report the CR 608.2b outcome"
         );
         assert!(
             state.current_trigger_event.is_none(),
@@ -26160,6 +26168,145 @@ mod tests {
         assert!(
             !state.players[0].graveyard.contains(&spell),
             "the redirected spell must not also reach the graveyard"
+        );
+    }
+
+    /// CR 608.2b + CR 608.2n: the positive sibling of the parked fizzle. With a
+    /// legal target the spell resolves normally; only its graveyard move parks
+    /// on the rider + Rest in Peace ordering choice, and that normal resolution
+    /// reports `Resolved` — never `AllTargetsIllegal`.
+    #[test]
+    fn invoke_calamity_rider_normal_resolution_under_rip_parks_choice_and_reports_resolved() {
+        let mut state = GameState::new_two_player(42);
+
+        // Board-wide RIP-class redirect: any card's graveyard move → exile.
+        let rip = create_object(
+            &mut state,
+            CardId(900),
+            PlayerId(1),
+            "Rest in Peace".to_string(),
+            Zone::Battlefield,
+        );
+        state
+            .objects
+            .get_mut(&rip)
+            .unwrap()
+            .replacement_definitions
+            .push(
+                ReplacementDefinition::new(ReplacementEvent::Moved)
+                    .destination_zone(Zone::Graveyard)
+                    .execute(AbilityDefinition::new(
+                        AbilityKind::Spell,
+                        Effect::ChangeZone {
+                            actor: crate::types::ability::LibraryInstructionActor::Controller,
+                            library_shuffle: Default::default(),
+                            destination: Zone::Exile,
+                            origin: None,
+                            target: TargetFilter::Any,
+                            owner_library: false,
+                            enter_transformed: false,
+                            enters_under: None,
+                            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+                            enters_attacking: false,
+                            up_to: false,
+                            enter_with_counters: vec![],
+                            conditional_enter_with_counters: vec![],
+                            face_down_profile: None,
+                            enters_modified_if: None,
+                        },
+                    ))
+                    .description("Rest in Peace".to_string()),
+            );
+
+        // A legal target that stays legal through resolution.
+        let target = create_object(
+            &mut state,
+            CardId(901),
+            PlayerId(1),
+            "Target Bear".to_string(),
+            Zone::Battlefield,
+        );
+        {
+            let obj = state.objects.get_mut(&target).unwrap();
+            obj.card_types.core_types.push(CoreType::Creature);
+            obj.power = Some(2);
+            obj.toughness = Some(2);
+        }
+
+        let card_id = CardId(state.next_object_id);
+        let spell = create_object(
+            &mut state,
+            card_id,
+            PlayerId(0),
+            "Free-Cast Bolt".to_string(),
+            Zone::Stack,
+        );
+        state
+            .objects
+            .get_mut(&spell)
+            .unwrap()
+            .card_types
+            .core_types
+            .push(CoreType::Instant);
+        super::apply_spell_graveyard_replacement_rider(
+            &mut state,
+            spell,
+            crate::types::ability::SpellStackToGraveyardReplacement::Exile,
+        );
+        let resolved = ResolvedAbility::new(
+            Effect::DealDamage {
+                amount: QuantityExpr::Fixed { value: 3 },
+                target: TargetFilter::Any,
+                damage_source: None,
+                excess: None,
+            },
+            vec![TargetRef::Object(target)],
+            spell,
+            PlayerId(0),
+        );
+        state.stack.push_back(StackEntry {
+            id: spell,
+            source_id: spell,
+            controller: PlayerId(0),
+            kind: StackEntryKind::Spell {
+                card_id,
+                ability: Some(Box::new(resolved)),
+                casting_variant: CastingVariant::Normal,
+                actual_mana_spent: 0,
+            },
+        });
+
+        let mut events = Vec::new();
+        super::stack::resolve_top(&mut state, &mut events);
+
+        // CR 616.1: rider + RIP are two applicable redirects → ordering prompt.
+        assert!(
+            matches!(state.waiting_for, WaitingFor::ReplacementChoice { .. }),
+            "the normal resolution completes and only its move parks a CR 616.1 choice, got {:?}",
+            state.waiting_for
+        );
+        let outcomes: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                GameEvent::StackResolved {
+                    object_id,
+                    outcome,
+                } if *object_id == spell => Some(*outcome),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            outcomes,
+            vec![StackResolutionOutcome::Resolved],
+            "a parked normal resolution reports Resolved, never a fizzle"
+        );
+
+        apply_as_current(&mut state, GameAction::ChooseReplacement { index: 0 })
+            .expect("replacement-ordering choice must be acceptable");
+        assert_eq!(
+            state.objects[&spell].zone,
+            Zone::Exile,
+            "the rider + RIP redirect the spell to exile after the choice"
         );
     }
 
