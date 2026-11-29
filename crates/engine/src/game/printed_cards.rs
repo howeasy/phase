@@ -1255,10 +1255,9 @@ pub fn snapshot_object_base_face(obj: &GameObject) -> BackFaceData {
 ///
 /// Digital-only (no CR entry for "perpetually"): this is how a perpetual edit
 /// reaches the object's hidden own face without mutating the displayed face.
-/// Face attribution is the caller's gate — the two callers pass only a
-/// `Transform`-layout swap snapshot (the object's other own face) — and the
-/// snapshot deliberately keeps `is_swap_snapshot = true` while re-stamping the
-/// stashed face's `layout_kind`, which `snapshot_object_base_face` erases.
+/// The caller checks face attribution with [`perpetual_stash_is_own_face`].
+/// The result stays a swap snapshot and preserves the stashed layout, which
+/// `snapshot_object_base_face` clears.
 pub(crate) fn edit_stashed_face_with_scratch(
     obj: &GameObject,
     stashed: BackFaceData,
@@ -2052,19 +2051,17 @@ fn collect_meld_effects_from_ability<'a>(
 /// Whether a stashed face carries the recorded perpetual edits as one of this
 /// object's own faces.
 ///
-/// Digital-only (no CR entry for "perpetually"). Face attribution for the
-/// `back_face` slot:
-/// - a `Transform` swap snapshot is the hidden other face (patched on apply,
-///   replayed after a printed reset);
-/// - `Single` is the Adventure/Omen in-use marker: while the spell face is
-///   displayed, the stash is the normal creature face (CR 715.3b);
-/// - `Modal` is an own face only when the modal back is displayed (the front
-///   face is then stashed);
-/// - a face-down object's stash is the real face the face-down profile hides.
+/// Digital-only (no CR entry for "perpetually"). A printed, unswapped back is
+/// not a swap snapshot and does not qualify. An Adventure/Omen-labelled stash
+/// is the alternative spell face and is excluded even when the object is face
+/// down. For the remaining swap snapshots:
+/// - a face-down object's stash is the real face the profile hides;
+/// - `Transform` is the hidden other face;
+/// - `Single` marks the Adventure/Omen in-use stash: the normal face is hidden
+///   while the alternative spell is displayed (CR 715.3b for Adventure);
+/// - `Modal` and `Split` are the card's other half, whichever half is displayed.
 ///
-/// An Adventure/Omen-labelled stash is the spell face itself, never a face the
-/// creature edit was made to; flip/specialize/prepare stashes are likewise not
-/// own faces.
+/// Other face-up stash layouts do not qualify.
 pub(crate) fn perpetual_stash_is_own_face(obj: &GameObject, stashed: &BackFaceData) -> bool {
     if !stashed.is_swap_snapshot {
         return false;
@@ -2079,9 +2076,17 @@ pub(crate) fn perpetual_stash_is_own_face(obj: &GameObject, stashed: &BackFaceDa
         return true;
     }
     match stashed.layout_kind {
-        Some(LayoutKind::Transform | LayoutKind::Single) => true,
-        Some(LayoutKind::Modal) => obj.modal_back_face,
-        _ => false,
+        Some(
+            LayoutKind::Transform | LayoutKind::Single | LayoutKind::Modal | LayoutKind::Split,
+        ) => true,
+        Some(
+            LayoutKind::Adventure
+            | LayoutKind::Omen
+            | LayoutKind::Flip
+            | LayoutKind::Meld
+            | LayoutKind::Prepare,
+        )
+        | None => false,
     }
 }
 
@@ -2107,10 +2112,10 @@ pub(crate) fn perpetual_stash_is_own_face(obj: &GameObject, stashed: &BackFaceDa
 /// Documented limitations (digital-only, no rules authority):
 /// - An edit applied while a specialized face is displayed is lost on restore
 ///   (`specialize.rs` has no replay); pre-existing gap.
-/// - This gate covers only the DISPLAYED face. The hidden own faces (a
-///   face-down object's stash, an Adventure/Omen in-use creature stash, and a
-///   displayed modal back's stashed front) are covered by
-///   `perpetual_stash_is_own_face` on the apply and restore paths.
+/// - This gate covers only the displayed face. Hidden own faces (a face-down
+///   object's real face, an Adventure/Omen in-use normal face, or a transform,
+///   modal, or split card's other half) are covered by
+///   [`perpetual_stash_is_own_face`] on the apply and restore paths.
 pub(crate) fn perpetual_replay_target_is_own_face(obj: &GameObject) -> bool {
     use crate::types::proposed_event::CopiedFaceUp;
     if obj.face_down
@@ -2307,12 +2312,7 @@ fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) 
             // Digital-only (no CR entry for "perpetually"): the database refresh
             // above rewrote the stashed face from printed data. When that stash
             // is one of the same object's own faces, replay the full list onto
-            // it — exactly once, because the DB write reset it. The map gate
-            // (`perpetual_stash_is_own_face`) attributes each stash shape; a
-            // transform other face, an Adventure/Omen in-use creature face, a
-            // displayed modal back's front face, and a face-down object's real
-            // face all qualify, while an Adventure/Omen spell face and any
-            // non-snapshot printed back face do not.
+            // it exactly once, because the DB write reset it.
             if stash_base_refreshed && !obj.is_token && !obj.perpetual_mods.is_empty() {
                 let stash_is_own_face = obj
                     .back_face
@@ -3441,6 +3441,52 @@ mod tests {
         assert_eq!(stored.name, "Unseeded Front");
         assert_eq!((stored.power, stored.toughness), (Some(2), Some(2)));
         assert_eq!(stored.card_types.core_types, vec![CoreType::Creature]);
+    }
+
+    #[test]
+    fn perpetual_stash_attribution_covers_every_layout() {
+        // Fictional face fixture: only the stash metadata determines attribution.
+        let mut state = GameState::new_two_player(42);
+        let id = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(0),
+            "Stash Fixture Front".to_string(),
+            Zone::Hand,
+        );
+        let obj = state.objects.get_mut(&id).unwrap();
+        let mut stashed = snapshot_object_base_face(obj);
+
+        // Expected attribution of a swap snapshot when face up / face down.
+        for (layout, face_up, face_down) in [
+            (Some(LayoutKind::Single), true, true),
+            (Some(LayoutKind::Split), true, true),
+            (Some(LayoutKind::Flip), false, true),
+            (Some(LayoutKind::Transform), true, true),
+            (Some(LayoutKind::Meld), false, true),
+            (Some(LayoutKind::Adventure), false, false),
+            (Some(LayoutKind::Modal), true, true),
+            (Some(LayoutKind::Omen), false, false),
+            (Some(LayoutKind::Prepare), false, true),
+            (None, false, true),
+        ] {
+            stashed.layout_kind = layout;
+            for modal_back_face in [false, true] {
+                obj.modal_back_face = modal_back_face;
+                for (is_face_down, snapshot_is_own) in [(false, face_up), (true, face_down)] {
+                    obj.face_down = is_face_down;
+                    for (is_swap_snapshot, expected) in [(false, false), (true, snapshot_is_own)] {
+                        stashed.is_swap_snapshot = is_swap_snapshot;
+                        assert_eq!(
+                            perpetual_stash_is_own_face(obj, &stashed),
+                            expected,
+                            "layout={layout:?}, modal_back_face={modal_back_face}, \
+                             face_down={is_face_down}, is_swap_snapshot={is_swap_snapshot}",
+                        );
+                    }
+                }
+            }
+        }
     }
 
     use crate::database::CardDatabase;

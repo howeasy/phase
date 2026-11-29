@@ -2958,19 +2958,16 @@ impl GameObject {
     /// Digital-only (no CR entry for "perpetually"). Face attribution: the
     /// install writes the face currently displayed. The stash is patched only
     /// when it is one of this object's own faces
-    /// (`printed_cards::perpetual_stash_is_own_face`): a transform swap
-    /// snapshot, the Adventure/Omen in-use creature face, a displayed modal
-    /// back's front face, or a face-down object's real face. An Adventure/Omen
-    /// spell-face stash, a printed back face, and flip/specialize/prepare
-    /// stashes are deliberately left alone.
+    /// (`printed_cards::perpetual_stash_is_own_face`): the other half of a
+    /// transform, modal, or split card, the Adventure/Omen in-use normal face,
+    /// or a face-down object's real face. Adventure/Omen spell faces and
+    /// unswapped printed backs are deliberately left alone.
     ///
     /// Ordering: install on the displayed face, record, then patch the stash —
-    /// and patch **only** this new edit, never the whole list. The stash already
-    /// carries every earlier edit exactly once (it is created from the displayed
-    /// base at each swap and updated by this function per apply), so replaying
-    /// the list here would double a delta. Replaying the list is reserved for
-    /// the card-database face reset, which rewrites the stash from printed data
-    /// first.
+    /// and patch **only** this new edit, never the whole list. The stash is
+    /// created from the displayed base at each swap, so replaying the list
+    /// here could apply earlier edits twice. Replay the whole list only after
+    /// installing the face's printed base.
     pub fn apply_perpetual_modification(
         &mut self,
         modification: &crate::types::ability::PerpetualModification,
@@ -2990,13 +2987,10 @@ impl GameObject {
 
     /// Replay every recorded perpetual edit onto this object's current face.
     ///
-    /// Digital-only (no CR entry for "perpetually"). The caller is an authority
-    /// that just reset the face from printed data (card-database rehydration, a
-    /// first transform onto the printed back face, or the Disturb / More Than
-    /// Meets the Eye cast swap); replaying the same ordered list onto a freshly
-    /// installed printed base reproduces the installed characteristics exactly.
-    /// Never records: the list is the source of truth and replay is idempotent
-    /// only because every caller resets the base first.
+    /// Digital-only (no CR entry for "perpetually"). The caller must have just
+    /// installed the face's printed base, whether by a card-database reset or
+    /// by swapping to a printed own face. Never records: the ordered list is the
+    /// source of truth. Replaying onto a swap snapshot can double earlier edits.
     ///
     /// Limitation: a live (non-`Fixed`) expression can never be in the list
     /// (the installer refuses it, so nothing records it); the debug assertion
@@ -3047,11 +3041,10 @@ impl GameObject {
     ///
     /// Face attribution lives in
     /// [`crate::game::printed_cards::perpetual_stash_is_own_face`]: a
-    /// `Transform` swap snapshot, the Adventure/Omen in-use creature face
-    /// (`Single`), a displayed modal back's stashed front, and a face-down
-    /// object's real face qualify; an Adventure/Omen spell-face stash, a
-    /// printed (non-snapshot) back, a flip/specialize/prepare stash, and a
-    /// front face displayed in front of a modal back do not.
+    /// transform, modal, or split card's other half, the Adventure/Omen in-use
+    /// normal face (`Single`), or the real face hidden by a face-down profile.
+    /// A printed (non-snapshot) back or an Adventure/Omen spell face never
+    /// qualifies.
     fn refresh_stashed_face_with_new_edit(
         &mut self,
         modification: &crate::types::ability::PerpetualModification,
