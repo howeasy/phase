@@ -23586,10 +23586,9 @@ impl TryFrom<ContinuousModification> for PerpetualGrantModification {
 /// permanently edits a card and follows it across all zones (CR has no entry —
 /// matches the engine's existing `Intensify`/`Conjure` digital-only treatment).
 ///
-/// Increment 1 covers base power/toughness setting; the enum is extensible to the
-/// other perpetual forms (`ModifyPowerToughness` for "perpetually gets +N/+N",
-/// `GrantAbility` for "perpetually gains ...", `Become` for type changes,
-/// `ModifyCost` for "perpetually gains \"This spell costs {N} less/more to cast\"").
+/// On the recipient of a layer-1 copy, the engine preserves the `SetBase*`
+/// edits and the static-mode and cost grants. Other edits are not guaranteed
+/// to survive the copy.
 ///
 /// Base power/toughness also carries the single-axis `SetBasePower` form for
 /// phrases that set only one characteristic ("base power perpetually becomes

@@ -30,6 +30,7 @@ use crate::types::keywords::{Keyword, KeywordKind, PartnerType};
 use crate::types::mana::{ColoredManaCount, ManaColor, ManaCost, ManaPip, ManaType};
 use crate::types::player::PlayerId;
 use crate::types::proposed_event::CopiedFaceUp;
+use crate::types::statics::{CostModifyMode, StaticMode};
 use crate::types::stickers::AppliedSticker;
 use crate::types::zones::Zone;
 
@@ -2601,6 +2602,70 @@ impl GameObject {
         self.validate_trigger_definitions()
     }
 
+    fn perpetual_cost_static_definition(
+        mode: CostModifyMode,
+        amount: &ManaCost,
+    ) -> StaticDefinition {
+        Self::perpetual_static_definition(StaticMode::ModifyCost {
+            mode,
+            amount: amount.clone(),
+            spell_filter: None,
+            dynamic_count: None,
+            // CR 118.7b: without a colored-only rider, excess reduction applies to generic mana.
+            reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
+        })
+    }
+
+    fn perpetual_static_definition(mode: StaticMode) -> StaticDefinition {
+        use crate::types::ability::TargetFilter;
+
+        let definition = StaticDefinition::new(mode).affected(TargetFilter::SelfRef);
+        // CR 113.6e + CR 601.2f: self-spell cost changes and alternative costs
+        // function wherever this object may be cast and on the stack. Other
+        // granted statics keep the default active zones.
+        if matches!(
+            definition.mode,
+            StaticMode::ModifyCost { .. } | StaticMode::CastWithAlternativeCost { .. }
+        ) {
+            definition.active_zones(crate::types::zones::self_spell_cost_mod_active_zones())
+        } else {
+            definition
+        }
+    }
+
+    /// Rebuild the recipient's recorded perpetual statics in grant order.
+    /// Used after a copy replaces the live static list; does not replay other edits.
+    pub(crate) fn perpetual_granted_static_definitions(&self) -> Vec<StaticDefinition> {
+        use crate::types::ability::{PerpetualGrantModification, PerpetualModification};
+
+        let mut definitions = Vec::new();
+        for modification in &self.perpetual_mods {
+            match modification {
+                PerpetualModification::ModifyCost { mode, amount } => {
+                    definitions.push(Self::perpetual_cost_static_definition(*mode, amount));
+                }
+                PerpetualModification::GrantAbility { modifications } => {
+                    for grant in modifications {
+                        match grant {
+                            PerpetualGrantModification::AddStaticMode { mode } => {
+                                definitions.push(Self::perpetual_static_definition(mode.clone()));
+                            }
+                            PerpetualGrantModification::AddKeyword { .. }
+                            | PerpetualGrantModification::GrantAbility { .. }
+                            | PerpetualGrantModification::GrantTrigger { .. } => {}
+                        }
+                    }
+                }
+                PerpetualModification::SetBasePowerToughness { .. }
+                | PerpetualModification::SetBasePower { .. }
+                | PerpetualModification::ModifyPowerToughness { .. }
+                | PerpetualModification::GrantKeywords { .. }
+                | PerpetualModification::Become { .. } => {}
+            }
+        }
+        definitions
+    }
+
     /// Install one Alchemy "perpetually" modification's characteristic changes
     /// onto this object's persistent base.
     ///
@@ -2765,40 +2830,18 @@ impl GameObject {
                 }
             }
             PerpetualModification::ModifyCost { mode, amount } => {
-                // CR 601.2f: realize the perpetual self-cost modifier as a
-                // synthetic self-spell `ModifyCost` static. The self-spell cost collector
-                // reads LIVE `static_definitions` (casting.rs `collect_self_spell_cost_modifiers`)
-                // and the hand-zone layer pass re-syncs only `keywords` from base
-                // (layers.rs) — so push to BOTH live and base, mirroring the GrantKeywords
-                // arm (keywords + base_keywords): the live copy makes it visible to a
-                // from-hand cast immediately; the base copy survives the battlefield layer
-                // reset (`static_definitions = base.clone()`). `apply_perpetual_modification`
-                // runs once per `ApplyPerpetual` resolution (single caller, effects/perpetual.rs)
-                // so there is no double-injection; multiple distinct grants intentionally stack.
-                use crate::types::ability::TargetFilter;
-                use crate::types::statics::StaticMode;
+                // CR 601.2f: install in live for the self-spell cost collector
+                // and in base for ordinary layer reseeds.
                 self.sync_missing_base_characteristics();
-                let synthetic =
-                    crate::types::ability::StaticDefinition::new(StaticMode::ModifyCost {
-                        mode: *mode,
-                        amount: amount.clone(),
-                        spell_filter: None,
-                        dynamic_count: None,
-                        // CR 118.7b: no printed perpetual modifier carries the
-                        // colored-only rider, so the rules default applies.
-                        reach: crate::types::statics::CostReductionReach::SpillsToGeneric,
-                    })
-                    .affected(TargetFilter::SelfRef)
-                    .active_zones(crate::types::zones::self_spell_cost_mod_active_zones());
+                let synthetic = Self::perpetual_cost_static_definition(*mode, amount);
                 self.static_definitions.push(synthetic.clone());
                 Arc::make_mut(&mut self.base_static_definitions).push(synthetic);
             }
             PerpetualModification::GrantAbility { modifications } => {
                 // Digital-only Alchemy (no CR entry for "perpetually"): install
-                // each classified quoted-ability grant onto the persistent
-                // baseline so it survives every layer/zone reset, mirroring the
-                // `GrantKeywords` (base_keywords) and `ModifyCost`
-                // (base_static_definitions) arms above.
+                // each classified grant on the persistent baseline for ordinary
+                // layer and zone resets. A layer-1 copy preserves only the
+                // static-mode grants in this arm.
                 //
                 // Architectural note (no CR citation -- this describes the
                 // Rust match's exhaustiveness, not a rule): the match below is
@@ -2812,8 +2855,6 @@ impl GameObject {
                 // and widening that gate is a compile error here until the new
                 // kind is installed. A wildcard would let a widened gate record
                 // the modification in `perpetual_mods` while installing nothing.
-                use crate::types::ability::TargetFilter;
-                use crate::types::statics::StaticMode;
                 self.sync_missing_base_characteristics();
                 for granted in modifications {
                     match granted {
@@ -2826,56 +2867,7 @@ impl GameObject {
                             }
                         }
                         PerpetualGrantModification::AddStaticMode { mode } => {
-                            let mut synthetic =
-                                crate::types::ability::StaticDefinition::new(mode.clone())
-                                    .affected(TargetFilter::SelfRef);
-                            // CR 113.6 + CR 601.2f: a granted self-spell cost
-                            // modifier (a quoted "This spell costs {N}
-                            // less/more to cast." body, classified here via
-                            // `classify_quoted_inner`'s static-line path --
-                            // Chronicler of Worship's own granted text is this
-                            // exact shape, though Chronicler's OWN card fails
-                            // closed upstream in `parse_perpetual_self_subject`
-                            // for lack of a legitimate "it" antecedent and so
-                            // never actually reaches this arm; see the runtime
-                            // test `perpetual_grant_modify_cost_after_conjure_installs_on_conjured_object_and_reduces_cast_cost`
-                            // in `effects/perpetual.rs` for a card shape that
-                            // DOES reach it) must function from every zone the
-                            // recipient card could be CAST from -- hand, and
-                            // the other alternative-cast zones -- not just the
-                            // battlefield-only default (CR 113.6b): the
-                            // recipient is a card sitting in a non-battlefield
-                            // zone, and `self_spell_cost_modifier_applies_before_targets`
-                            // (casting.rs) gates on `active_zones` containing
-                            // the spell's current zone before it ever reads
-                            // the static's `StaticMode::ModifyCost` payload.
-                            // Without this opt-in the installed static is a
-                            // silent no-op -- Blocker 1 (review round on PR
-                            // #8494). Mirrors the sibling
-                            // `PerpetualModification::ModifyCost` arm above
-                            // verbatim. Scoped to the self-spell cost shapes only
-                            // (`ModifyCost`, plus the quoted self alternative-cost
-                            // grant "You may pay {N} rather than pay this spell's
-                            // mana cost" — CR 118.9 + CR 113.6e: an ability that
-                            // modifies how that particular object can be played
-                            // or cast functions in any zone from which it could
-                            // be played or cast and also on the stack, so the
-                            // recipient card carries the offer from hand): other
-                            // `StaticMode` kinds this arm installs (a granted
-                            // "can't block" restriction, CR 509.1b) are
-                            // legitimately battlefield-only and must keep the
-                            // empty (battlefield-default) `active_zones`.
-                            // `affected` is forced to `SelfRef` above, so the
-                            // mode match alone identifies the self-cost shape.
-                            if matches!(
-                                mode,
-                                StaticMode::ModifyCost { .. }
-                                    | StaticMode::CastWithAlternativeCost { .. }
-                            ) {
-                                synthetic = synthetic.active_zones(
-                                    crate::types::zones::self_spell_cost_mod_active_zones(),
-                                );
-                            }
+                            let synthetic = Self::perpetual_static_definition(mode.clone());
                             self.static_definitions.push(synthetic.clone());
                             Arc::make_mut(&mut self.base_static_definitions).push(synthetic);
                         }

@@ -22,6 +22,7 @@ use std::collections::HashSet;
 use engine::database::mtgjson::{AtomicCard, AtomicIdentifiers, SetRelatedCards};
 use engine::database::synthesis::build_oracle_face;
 use engine::database::CardDatabase;
+use engine::game::combat::{has_summoning_sickness, AttackTarget};
 use engine::game::effects::prepare::prepare_object;
 use engine::game::layers::evaluate_layers;
 use engine::game::perf_counters;
@@ -45,6 +46,7 @@ use engine::types::game_state::{
     PersistedRestoreFinalization, StackEntryKind, WaitingFor,
 };
 use engine::types::identifiers::ObjectId;
+use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaType, ManaUnit};
 use engine::types::object_data::BackFaceData;
 use engine::types::phase::Phase;
@@ -2886,4 +2888,149 @@ fn layer1_copy_receives_recorded_set_without_touching_donor() {
         donor.perpetual_mods.is_empty(),
         "the recorded edit belongs to the Clone, not the donor"
     );
+}
+
+/// CR 707.2: the copied characteristics replace Clone's baseline, not the
+/// attack permission Teyo granted to Clone itself. The donor stays unchanged.
+#[test]
+fn layer1_copy_keeps_teyo_static_live_and_after_restore() {
+    let db = card_db(&[teyo_agis_adept_face(), extra_fixture_face("Clone")]);
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let wall = scenario.add_real_card(P0, "Wall of Stone", Zone::Battlefield, &db);
+    let clone = scenario.add_real_card(P0, "Clone", Zone::Hand, &db);
+    let teyo = scenario.add_real_card(P0, "Teyo, Aegis Adept", Zone::Battlefield, &db);
+    for player in [P0, P1] {
+        scenario.add_real_card(player, "Grizzly Bears", Zone::Library, &db);
+    }
+    let mut pool = mana(ManaType::Colorless, 3);
+    pool.extend(mana(ManaType::Blue, 1));
+    scenario.with_mana_pool(P0, pool);
+
+    let mut runner = scenario.build();
+    runner
+        .cast(clone)
+        .replacement_choice(0)
+        .copy_target(wall)
+        .resolve();
+    flush_layers(&mut runner);
+    assert!(has_summoning_sickness(&runner.state().objects[&clone]));
+
+    // CR 508.1a: Clone needs to start its controller's turn on the battlefield.
+    let cast_turn = runner.state().turn_number;
+    for next_player in [P1, P0] {
+        // With no legal attackers, the engine auto-declares none and leaves
+        // DeclareAttackers before advance_to_combat can observe that step.
+        let turn = runner.state().turn_number;
+        runner.advance_to_end_step();
+        assert_eq!(
+            (runner.state().turn_number, runner.state().phase),
+            (turn, Phase::End),
+            "must reach the end step without advancing to another turn"
+        );
+        for _ in 0..16 {
+            let state = runner.state();
+            if state.phase == Phase::PreCombatMain {
+                break;
+            }
+            assert!(
+                matches!(state.waiting_for, WaitingFor::Priority { .. }),
+                "expected priority on the way to {next_player:?}'s precombat main, got {:?} in {:?}",
+                state.waiting_for,
+                state.phase,
+            );
+            runner
+                .act(GameAction::PassPriority)
+                .expect("pass priority on the way to the next precombat main");
+        }
+        assert_eq!(
+            runner.state().phase,
+            Phase::PreCombatMain,
+            "did not reach {next_player:?}'s precombat main within 16 passes",
+        );
+        assert_eq!(runner.state().active_player, next_player);
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { player } if player == next_player
+        ));
+        assert!(
+            runner.state().stack.is_empty(),
+            "main phase stack must be empty"
+        );
+    }
+    assert_eq!(runner.state().turn_number, cast_turn + 2);
+    let copied = &runner.state().objects[&clone];
+    assert_eq!(copied.zone, Zone::Battlefield);
+    assert_eq!(copied.controller, P0);
+    assert!(!has_summoning_sickness(copied));
+
+    let plus_one = loyalty_ability_index(&runner, teyo, 1);
+    runner
+        .activate(teyo, plus_one)
+        .target_object(clone)
+        .resolve();
+    flush_layers(&mut runner);
+    let restored = restore(runner.state(), &db);
+
+    assert_layer1_copy_defender_attack(&mut runner, clone, wall);
+    assert_layer1_copy_defender_attack(&mut GameRunner::from_state(restored), clone, wall);
+}
+
+fn assert_layer1_copy_defender_attack(runner: &mut GameRunner, clone: ObjectId, wall: ObjectId) {
+    let copied = &runner.state().objects[&clone];
+    assert_eq!(copied.name, "Wall of Stone");
+    assert!(copied.layer1_copy_effect.is_some());
+    assert_eq!(attack_static_counts(runner.state(), clone), (1, 1));
+    assert_eq!(attack_static_counts(runner.state(), wall), (0, 0));
+
+    drive_to_declare_attackers(runner);
+    // CR 508.1a + CR 702.3b: both are attack-ready except for defender.
+    // CR 609.4: only the copy can attack as though it didn't have defender.
+    for id in [clone, wall] {
+        let creature = &runner.state().objects[&id];
+        assert_eq!(creature.zone, Zone::Battlefield);
+        assert_eq!(creature.controller, P0);
+        assert!(creature.has_keyword(&Keyword::Defender));
+        assert!(!creature.tapped);
+        assert!(!has_summoning_sickness(creature));
+    }
+    let valid = valid_attackers(runner);
+    assert!(valid.contains(&clone), "Clone must be offered: {valid:?}");
+    assert!(
+        !valid.contains(&wall),
+        "Wall must not be offered: {valid:?}"
+    );
+    assert!(runner
+        .declare_attackers(&[(wall, AttackTarget::Player(P1))])
+        .is_err());
+    runner
+        .declare_attackers(&[(clone, AttackTarget::Player(P1))])
+        .expect("Clone can attack despite defender");
+}
+
+/// Drive the precombat main into the declare-attackers step (CR 508).
+fn drive_to_declare_attackers(runner: &mut GameRunner) {
+    runner.advance_to_combat();
+    for _ in 0..32 {
+        match &runner.state().waiting_for {
+            WaitingFor::DeclareAttackers { .. } => return,
+            WaitingFor::Priority { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("passing priority should reach declare attackers");
+            }
+            other => panic!("expected priority or declare attackers, got {other:?}"),
+        }
+    }
+    panic!("did not reach the declare-attackers prompt");
+}
+
+/// `WaitingFor::DeclareAttackers::valid_attacker_ids`.
+fn valid_attackers(runner: &GameRunner) -> Vec<ObjectId> {
+    match &runner.state().waiting_for {
+        WaitingFor::DeclareAttackers {
+            valid_attacker_ids, ..
+        } => valid_attacker_ids.clone(),
+        other => panic!("expected the declare-attackers prompt, got {other:?}"),
+    }
 }

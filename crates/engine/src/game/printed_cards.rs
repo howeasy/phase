@@ -980,6 +980,13 @@ pub fn apply_copiable_values(
             &values.replacement_definitions,
         );
     obj.static_definitions = Arc::clone(&values.static_definitions).into();
+    // CR 707.2: a copy replaces the copiable baseline, not grants already
+    // attached to the recipient. Rebuild its recorded perpetual statics once
+    // after each assignment; independent grants of the same mode still stack.
+    let grants = obj.perpetual_granted_static_definitions();
+    if !grants.is_empty() {
+        Arc::make_mut(&mut obj.static_definitions.0).extend(grants);
+    }
     // CR 709.5b + CR 707.2: carry the copied Room half data. Layer-derived —
     // the Step-1 seed clears it, so it expires with this copy effect.
     obj.copied_room_halves = values.room_halves.clone();
