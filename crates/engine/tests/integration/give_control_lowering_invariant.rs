@@ -36,7 +36,7 @@ use engine::parser::parse_oracle_text;
 use engine::types::actions::GameAction;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
-use engine::types::mana::{ManaColor, ManaCost};
+use engine::types::mana::{ManaColor, ManaCost, ManaCostShard};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
@@ -185,7 +185,16 @@ fn vislor_turlough_accepted_etb_hands_it_to_the_chosen_opponent() {
     let mut scenario = three_player_scenario();
     let vislor = scenario
         .add_creature_to_hand_from_oracle(P0, "Vislor Turlough", 2, 5, VISLOR_TURLOUGH)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 3,
+            shards: vec![ManaCostShard::Black],
+        })
         .id();
+    // Printed {3}{B}: four real untapped lands pay through the production
+    // auto-tap path.
+    for _ in 0..4 {
+        scenario.add_basic_land(P0, ManaColor::Black);
+    }
     let mut runner = scenario.build();
 
     let outcome = runner.cast(vislor).commit().stop_at_optional().resolve();
@@ -230,7 +239,16 @@ fn vislor_turlough_declined_etb_keeps_control_and_asks_no_choice() {
     let mut scenario = three_player_scenario();
     let vislor = scenario
         .add_creature_to_hand_from_oracle(P0, "Vislor Turlough", 2, 5, VISLOR_TURLOUGH)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 3,
+            shards: vec![ManaCostShard::Black],
+        })
         .id();
+    // Printed {3}{B}: four real untapped lands pay through the production
+    // auto-tap path.
+    for _ in 0..4 {
+        scenario.add_basic_land(P0, ManaColor::Black);
+    }
     let mut runner = scenario.build();
 
     let outcome = runner.cast(vislor).commit().stop_at_optional().resolve();
@@ -270,7 +288,14 @@ fn kharn_the_betrayer_replacement_hands_it_to_the_chosen_opponent() {
         .id();
     let bolt = scenario
         .add_spell_to_hand_from_oracle(P0, "Lightning Bolt", true, LIGHTNING_BOLT)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![ManaCostShard::Red],
+        })
         .id();
+    // Printed {R}: one real untapped land pays through the production auto-tap
+    // path.
+    scenario.add_basic_land(P0, ManaColor::Red);
     let mut runner = scenario.build();
 
     let outcome = runner.cast(bolt).target_object(kharn).commit().resolve();
@@ -312,7 +337,16 @@ fn harmless_offering_three_players_hands_it_to_the_chosen_opponent() {
     let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
     let offering = scenario
         .add_spell_to_hand_from_oracle(P0, "Harmless Offering", false, HARMLESS_OFFERING)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Red],
+        })
         .id();
+    // Printed {2}{R}: three real untapped lands pay through the production
+    // auto-tap path.
+    for _ in 0..3 {
+        scenario.add_basic_land(P0, ManaColor::Red);
+    }
     let mut runner = scenario.build();
 
     let outcome = runner

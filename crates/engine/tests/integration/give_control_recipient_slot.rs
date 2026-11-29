@@ -40,14 +40,14 @@
 //! The `[Object, Player]` row is the push-order witness for row 1: slot 0
 //! offers players and rejects an object, slot 1 offers the object.
 //!
-//! Rows 12-19 drive the same announced recipient through printed
-//! triggered abilities: end step (Jinxed Choker), equipped-creature death
-//! (Avarice Amulet), ETB (Sleeper Agent), entering from a graveyard
-//! (Treacherous Pit-Dweller), begin combat (Iroh, Tea Master), another card to
-//! the graveyard (Measure of Wickedness), an Aura-granted upkeep trigger
-//! (Custody Battle), and a modal becomes-blocked trigger (Bill Ferny, Bree
-//! Swindler). Each row chooses the second opponent P2, so the unique-opponent
-//! fallback cannot satisfy it, and reads control back through layers.
+//! Rows 13-19 drive the same announced recipient through printed
+//! triggered abilities: equipped-creature death (Avarice Amulet), ETB
+//! (Sleeper Agent), entering from a graveyard (Treacherous Pit-Dweller),
+//! begin combat (Iroh, Tea Master), another card to the graveyard (Measure
+//! of Wickedness), an Aura-granted upkeep trigger (Custody Battle), and a
+//! modal becomes-blocked trigger (Bill Ferny, Bree Swindler). Each row chooses
+//! the second opponent P2, so the unique-opponent fallback cannot satisfy it,
+//! and reads control back through layers.
 //!
 //! Row 20 is the whole-card witness for Mindslaver Toolkit's second ability
 //! (`{X}, {T}: Choose any number — …`): X=1 with all three modes chosen in one
@@ -106,7 +106,6 @@ const STILTZKIN: &str = "Lifelink\n{2}, {T}: Target opponent gains control of an
 const TEFERIS_PROTECTION: &str = "Until your next turn, your life total can't change and you gain protection from everything. All permanents you control phase out. (While they're phased out, they're treated as though they don't exist. They phase in before you untap during your untap step.)\nExile Teferi's Protection.";
 const DEFLECTING_SWAT: &str = "If you control a commander, you may cast this spell without paying its mana cost.\nYou may choose new targets for target spell or ability.";
 
-const JINXED_CHOKER: &str = "At the beginning of your end step, target opponent gains control of this artifact and puts a charge counter on it.\nAt the beginning of your upkeep, this artifact deals damage to you equal to the number of charge counters on it.\n{3}: Put a charge counter on this artifact or remove one from it.";
 const AVARICE_AMULET: &str = "Equipped creature gets +2/+0 and has vigilance and \"At the beginning of your upkeep, draw a card.\"\nWhenever equipped creature dies, target opponent gains control of this Equipment.\nEquip {2} ({2}: Attach to target creature you control. Equip only as a sorcery.)";
 const SLEEPER_AGENT: &str = "When this creature enters, target opponent gains control of it.\nAt the beginning of your upkeep, this creature deals 2 damage to you.";
 const TREACHEROUS_PIT_DWELLER: &str = "When this creature enters from a graveyard, target opponent gains control of it.\nUndying (When this creature dies, if it had no +1/+1 counters on it, return it to the battlefield under its owner's control with a +1/+1 counter on it.)";
@@ -1542,121 +1541,7 @@ fn deflecting_swat_retargets_the_recipient_slot_to_the_second_opponent() {
     );
 }
 
-// --- Rows 12-19: printed triggered abilities ------------------------------
-
-/// Row 12: Jinxed Choker. P0's end step hands it off exactly once; another
-/// player's end step while the same controller still holds it produces none;
-/// the new controller's own end step is a fresh legitimate trigger.
-#[test]
-fn jinxed_choker_end_step_hands_off_once_then_the_new_controller_triggers_again() {
-    let mut scenario = three_player_scenario();
-    let choker = scenario
-        .add_artifact_from_oracle(P0, "Jinxed Choker", JINXED_CHOKER)
-        .with_mana_cost(ManaCost::generic(3))
-        .id();
-    fund_p0(&mut scenario);
-    let mut runner = scenario.build();
-
-    let events = advance_turns_to(&mut runner, P0, Phase::End);
-    assert_eq!(
-        handoffs(&events),
-        0,
-        "no handoff before the end-step trigger resolves"
-    );
-    let events = drive_prompts(&mut runner, &[TargetRef::Player(P2)], &[], false, 1);
-    assert_second_opponent_controls(
-        &mut runner,
-        &events,
-        choker,
-        "Jinxed Choker (P0's end step)",
-    );
-    assert_eq!(
-        counters(&runner, choker, CounterType::Generic("charge".to_string())),
-        1,
-        "the trigger's sub-ability puts a charge counter on the Choker"
-    );
-
-    // P1's end step while P2 still controls it: "your end step" is false.
-    let events = advance_turns_to(&mut runner, P1, Phase::End);
-    assert_eq!(
-        handoffs(&events),
-        0,
-        "an opponent's end step produces no handoff: {events:?}"
-    );
-    assert!(
-        runner.state().stack.is_empty()
-            && runner.state().deferred_triggers.is_empty()
-            && runner.state().pending_trigger.is_none(),
-        "no trigger waits at P1's end step: {:?}",
-        runner.state().waiting_for
-    );
-    assert_eq!(
-        controller_of(&mut runner, choker),
-        P2,
-        "the Choker stays with P2"
-    );
-
-    // P2's own end step is a new legitimate trigger.
-    let events = advance_turns_to(&mut runner, P2, Phase::End);
-    assert_eq!(handoffs(&events), 0);
-    let events = drive_prompts(&mut runner, &[TargetRef::Player(P0)], &[], false, 1);
-    assert_eq!(
-        handoffs(&events),
-        1,
-        "the new controller's end step hands it on exactly once, events = {events:?}"
-    );
-    assert_eq!(
-        controller_of(&mut runner, choker),
-        P0,
-        "P2 names P0, its other opponent"
-    );
-    assert!(runner.state().stack.is_empty());
-}
-
-/// Row 12's discriminating negative: P1 is active while P0 still controls the
-/// Choker, so P1's end step raises no trigger. A choker that ignored
-/// `OnlyDuringYourTurn` would hand off here.
-#[test]
-fn jinxed_choker_does_not_trigger_on_an_opponents_end_step() {
-    let mut scenario = three_player_scenario();
-    let choker = scenario
-        .add_artifact_from_oracle(P0, "Jinxed Choker", JINXED_CHOKER)
-        .with_mana_cost(ManaCost::generic(3))
-        .id();
-    fund_p0(&mut scenario);
-    let mut runner = scenario.build();
-    {
-        let state = runner.state_mut();
-        state.active_player = P1;
-        state.priority_player = P1;
-        state.waiting_for = WaitingFor::Priority { player: P1 };
-    }
-
-    let events = advance_turns_to(&mut runner, P1, Phase::End);
-    assert_eq!(runner.state().active_player, P1);
-    assert_eq!(runner.state().phase, Phase::End);
-    assert_eq!(
-        handoffs(&events),
-        0,
-        "an opponent's end step produces no handoff: {events:?}"
-    );
-    assert!(
-        runner.state().stack.is_empty()
-            && runner.state().deferred_triggers.is_empty()
-            && runner.state().pending_trigger.is_none(),
-        "no trigger waits: {:?}",
-        runner.state().waiting_for
-    );
-    assert!(matches!(
-        runner.state().waiting_for,
-        WaitingFor::Priority { .. }
-    ));
-    assert_eq!(
-        controller_of(&mut runner, choker),
-        P0,
-        "P0 still controls the Choker"
-    );
-}
+// --- Rows 13-19: printed triggered abilities ------------------------------
 
 /// Row 13: Avarice Amulet. Attach first, then the equipped creature dies; the
 /// dies trigger hands the Equipment to the declared second opponent.
@@ -2169,7 +2054,7 @@ fn bill_ferny_blocked_mode_two_hands_off_the_horse() {
 /// Row 20: Mindslaver Toolkit's second ability is
 /// `{X}, {T}: Choose any number — • You lose X life. • You discard X cards.
 /// • You sacrifice X permanents.` Row 10 witnesses only the first (GiveControl)
-/// ability of the 19 cards this change flips to supported, so this row drives the
+/// ability of the 18 cards this change flips to supported, so this row drives the
 /// whole card: X=1, all three modes chosen in one activation, and each mode's
 /// outcome asserted separately. CR 700.2 (modal choice) + CR 107.3a (X).
 #[test]
@@ -2534,67 +2419,6 @@ fn iroh_trigger_at_target_prompt() -> (GameRunner, ObjectId) {
         }
     }
     panic!("Iroh's trigger never opened its target prompt");
-}
-
-/// Jinxed Choker's end-step trigger parked at its production recipient prompt.
-fn jinxed_choker_at_end_step_trigger_prompt() -> (GameRunner, ObjectId) {
-    let mut scenario = three_player_scenario();
-    let choker = scenario
-        .add_artifact_from_oracle(P0, "Jinxed Choker", JINXED_CHOKER)
-        .with_mana_cost(ManaCost::generic(3))
-        .id();
-    fund_p0(&mut scenario);
-    let mut runner = scenario.build();
-
-    advance_turns_to(&mut runner, P0, Phase::End);
-    for _ in 0..128 {
-        match runner.state().waiting_for.clone() {
-            WaitingFor::TriggerTargetSelection { .. } => return (runner, choker),
-            WaitingFor::Priority { .. } => {
-                runner
-                    .act(GameAction::PassPriority)
-                    .expect("pass priority to the Choker end-step trigger");
-            }
-            WaitingFor::OrderTriggers { .. } => {
-                drain_order_triggers_with_identity(runner.state_mut());
-            }
-            WaitingFor::ManaPayment { .. } => {
-                runner
-                    .act(GameAction::PassPriority)
-                    .expect("finalize a pending mana payment");
-            }
-            other => panic!("unexpected wait before the Choker prompt: {other:?}"),
-        }
-    }
-    panic!("Jinxed Choker never opened its end-step trigger prompt");
-}
-
-/// Answer the Choker trigger's recipient (P2) so its ability is on the stack at
-/// the post-announcement priority window.
-fn jinxed_choker_trigger_at_priority() -> (GameRunner, ObjectId) {
-    let (mut runner, choker) = jinxed_choker_at_end_step_trigger_prompt();
-    runner
-        .act(GameAction::ChooseTarget {
-            target: Some(TargetRef::Player(P2)),
-        })
-        .expect("the Choker trigger accepts the second opponent");
-    for _ in 0..16 {
-        match runner.state().waiting_for.clone() {
-            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
-                return (runner, choker);
-            }
-            WaitingFor::OrderTriggers { .. } => {
-                drain_order_triggers_with_identity(runner.state_mut());
-            }
-            WaitingFor::Priority { .. } => {
-                runner
-                    .act(GameAction::PassPriority)
-                    .expect("priority pass after the Choker recipient");
-            }
-            other => panic!("unexpected wait after the Choker recipient: {other:?}"),
-        }
-    }
-    panic!("the Choker trigger never reached the stack");
 }
 
 /// Activate Jinxed Idol's "Sacrifice a creature: Target opponent gains control
@@ -3169,68 +2993,6 @@ fn restored_current_format_iroh_trigger_prompt_is_untouched() {
     assert_second_opponent_controls(&mut runner, &events, given, "Iroh, Tea Master restore");
 }
 
-/// CR 603.3d + CR 608.2b: a current-format save at Jinxed Choker's trigger
-/// prompt already stores the announced recipient and the trigger itself is not
-/// on the stack yet, so its stack shape is empty. Restore must leave the
-/// prompt alone, accept the second opponent, and resolve both the handoff and
-/// the charge counter.
-#[test]
-fn restored_current_format_jinxed_choker_prompt_accepts_the_second_opponent() {
-    let mut scenario = three_player_scenario();
-    let choker = scenario
-        .add_artifact_from_oracle(P0, "Jinxed Choker", JINXED_CHOKER)
-        .with_mana_cost(ManaCost::generic(3))
-        .id();
-    fund_p0(&mut scenario);
-    let mut runner = scenario.build();
-
-    advance_turns_to(&mut runner, P0, Phase::End);
-    let mut prompted = false;
-    for _ in 0..128 {
-        match runner.state().waiting_for.clone() {
-            WaitingFor::TriggerTargetSelection { target_slots, .. } => {
-                assert_eq!(
-                    target_slots.len(),
-                    1,
-                    "the current format announces the recipient slot only: {target_slots:?}"
-                );
-                prompted = true;
-                break;
-            }
-            WaitingFor::Priority { .. } => {
-                runner
-                    .act(GameAction::PassPriority)
-                    .expect("pass priority to the Choker end-step trigger");
-            }
-            WaitingFor::OrderTriggers { .. } => {
-                drain_order_triggers_with_identity(runner.state_mut());
-            }
-            WaitingFor::ManaPayment { .. } => {
-                runner
-                    .act(GameAction::PassPriority)
-                    .expect("finalize a pending mana payment");
-            }
-            other => panic!("unexpected wait before the Choker prompt: {other:?}"),
-        }
-    }
-    assert!(
-        prompted,
-        "Jinxed Choker must park at its target prompt, got {:?}",
-        runner.state().waiting_for
-    );
-
-    let restored = restore_state(runner.state().clone())
-        .expect("a current-format Choker prompt restores untouched");
-    let mut runner = GameRunner::from_state(restored);
-    let events = drive_prompts(&mut runner, &[TargetRef::Player(P2)], &[], false, 1);
-    assert_second_opponent_controls(&mut runner, &events, choker, "Jinxed Choker restore");
-    assert_eq!(
-        counters(&runner, choker, CounterType::Generic("charge".to_string())),
-        1,
-        "the restored trigger still puts its charge counter on the Choker"
-    );
-}
-
 // --- Restore: a pre-recipient save's stack entry / retarget prompt --------
 
 /// Cast Harmless Offering with P2 as its recipient and stop at the priority
@@ -3381,69 +3143,6 @@ fn restored_current_format_jinxed_idol_stack_is_untouched() {
         runner.state().objects[&fodder].zone,
         Zone::Graveyard,
         "the sacrifice cost stays paid"
-    );
-}
-
-/// CR 115.1a + CR 603.3d: Jinxed Choker's trigger is recipient-only, so its
-/// base stack shape has no targets. Restore refuses it.
-///
-/// The base shape is made by mutating the production trigger stack entry:
-/// empty targets, no pin, no declared player stamp.
-#[test]
-fn restored_base_shaped_trigger_stack_entry_is_refused() {
-    let (runner, _choker) = jinxed_choker_trigger_at_priority();
-    let mut stale = runner.state().clone();
-    let index = give_control_stack_entry_index(&stale);
-    strip_recipient_from_stack_entry(&mut stale, index);
-    assert!(
-        stale.stack[index]
-            .ability()
-            .expect("the trigger carries its resolved ability")
-            .targets
-            .is_empty(),
-        "the base recipient-only trigger entry has no targets"
-    );
-
-    let error = restore_state(stale).expect_err("the pre-recipient Choker entry is refused");
-    assert_legacy_give_control_refusal(error);
-}
-
-/// CR 115.1a + CR 603.3d: the current-format Choker trigger records the
-/// announced recipient, so restore leaves it alone, P2 gains the artifact, and
-/// the trigger still adds its charge counter.
-#[test]
-fn restored_current_format_trigger_stack_entry_is_untouched() {
-    let (runner, choker) = jinxed_choker_trigger_at_priority();
-    let state = runner.state().clone();
-    let index = give_control_stack_entry_index(&state);
-    {
-        let ability = state.stack[index]
-            .ability()
-            .expect("the trigger carries its resolved ability");
-        assert_give_control_recipient_node(ability);
-        assert!(
-            ability
-                .targets
-                .iter()
-                .any(|target| matches!(target, TargetRef::Player(P2))),
-            "the production trigger records the announced P2: {ability:?}"
-        );
-    }
-
-    let mut runner = GameRunner::from_state(
-        restore_state(state).expect("the current-format trigger stack entry restores"),
-    );
-    let events = settle(&mut runner);
-    assert_eq!(handoffs(&events), 1, "events = {events:?}");
-    assert_eq!(
-        controller_of(&mut runner, choker),
-        P2,
-        "the recorded recipient receives the Choker"
-    );
-    assert_eq!(
-        counters(&runner, choker, CounterType::Generic("charge".to_string())),
-        1,
-        "the restored trigger still adds its charge counter"
     );
 }
 

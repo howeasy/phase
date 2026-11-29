@@ -348,7 +348,10 @@ pub enum ItemGap {
     /// CR 608.2e + CR 603.10d: the node's effect is handled, but its fan-out
     /// control boundary is unobservable (`PLAYER_SCOPE_CONTROL_BOUNDARY_GAP`).
     FanOutControlBoundary,
-    /// CR 601.2c / CR 608.2d: the GiveControl player recipient is never bound (`GIVE_CONTROL_UNBOUND_RECIPIENT_GAP`).
+    /// CR 601.2c / CR 608.2d: a declared-recipient GiveControl the engine cannot
+    /// claim — the announcement gate declines the recipient, or a direct counter
+    /// rider acts on the transferred object but resolves as the ability
+    /// controller's action (`GIVE_CONTROL_UNBOUND_RECIPIENT_GAP`).
     UnboundControlRecipient,
 }
 
@@ -8847,30 +8850,64 @@ enum AbilityNodeGap<'a> {
     /// CR 608.2e + CR 603.10d: a fan-out control boundary the runtime can't
     /// observe (`fan_out_control_boundary_is_unobservable`).
     UnobservableFanOutControl,
-    /// CR 601.2c / CR 608.2d: a declared-shape GiveControl recipient the
-    /// announcement gate declines (`give_control_recipient_is_unbound`).
+    /// CR 601.2c / CR 608.2d: the declared-shape GiveControl gap
+    /// (`give_control_recipient_is_unbound`): the announcement gate declines
+    /// the recipient, or a direct counter rider would be performed by the
+    /// ability controller instead of the new controller.
     UnboundControlRecipient,
 }
 
-/// The coverage label for a declared-recipient GiveControl the announcement gate
-/// (`give_control_recipient_slot_filter`) deliberately does not announce: the multi-target run,
-/// random selection, or Resolution-timed declared shape. `resolve_give` binds the recipient only
-/// when exactly one player qualifies, so these shapes stay unsupported.
+/// The coverage label for a declared-recipient GiveControl the engine cannot claim. Two reasons
+/// share it: the announcement gate (`give_control_recipient_slot_filter`) deliberately does not
+/// announce the multi-target run, random selection, or Resolution-timed declared shape (so
+/// `resolve_give` binds the recipient only when exactly one player qualifies); or the node's
+/// direct `sub_ability` chain holds a subjectless `PutCounter` on the transferred object, which
+/// the printed text has the new controller perform but the engine would resolve as the ability
+/// controller's action. Both shapes stay unsupported.
 pub const GIVE_CONTROL_UNBOUND_RECIPIENT_GAP: &str = "Effect:give_control_unbound_recipient";
 
 /// CR 601.2c / CR 608.2d: the declared recipient this ticket deliberately does
 /// not announce (multi-target run, random selection, or Resolution-timed
 /// declared shape); the resolver fallback binds it only when exactly one player
-/// qualifies.
+/// qualifies. Also true when the node's direct `sub_ability` chain puts a
+/// counter on the object being handed over
+/// (`rider_acts_on_transferred_object`): the printed rider is performed by the
+/// new controller, but a subjectless `PutCounter` resolves as the ability
+/// controller's action. Only `PutCounter` is gated here; other subjectless
+/// riders after "gains control of this X and …" are not covered.
 fn give_control_recipient_is_unbound(def: &AbilityDefinition) -> bool {
-    give_control_declared_recipient_filter(&def.effect).is_some()
-        && give_control_recipient_slot_filter(
-            &def.effect,
-            def.target_choice_timing,
-            def.multi_target.as_ref(),
-            def.target_selection_mode,
+    if give_control_declared_recipient_filter(&def.effect).is_none() {
+        return false;
+    }
+    let slot_filter = give_control_recipient_slot_filter(
+        &def.effect,
+        def.target_choice_timing,
+        def.multi_target.as_ref(),
+        def.target_selection_mode,
+    );
+    slot_filter.is_none() || rider_acts_on_transferred_object(def)
+}
+
+/// The direct `sub_ability` chain of `def`, outermost rider first.
+fn direct_sub_ability_chain(def: &AbilityDefinition) -> impl Iterator<Item = &AbilityDefinition> {
+    std::iter::successors(def.sub_ability.as_deref(), |node| {
+        node.sub_ability.as_deref()
+    })
+}
+
+/// Whether a `PutCounter` in `def`'s direct `sub_ability` chain targets the
+/// object `def`'s `GiveControl` transfers: the rider's subject ("… and puts a
+/// charge counter on it") is the handed-over object, not a different permanent.
+fn rider_acts_on_transferred_object(def: &AbilityDefinition) -> bool {
+    let Effect::GiveControl { target, .. } = &*def.effect else {
+        return false;
+    };
+    direct_sub_ability_chain(def).any(|node| {
+        matches!(
+            &*node.effect,
+            Effect::PutCounter { target: rider_target, .. } if rider_target == target
         )
-        .is_none()
+    })
 }
 
 /// The strict failures on `def` itself (not its children).
@@ -30041,7 +30078,7 @@ mod unpublished_event_source_tests {
             )
         }
 
-        // Announced (19): each claimed card announces one Stack-timed, singular,
+        // Announced (18): each claimed card announces one Stack-timed, singular,
         // controller-chosen declared recipient, so its unbound gap is lost.
         // Verbatim printed Oracle, copied from the card-data snapshot.
         for (name, type_line, types, oracle) in [
@@ -30092,12 +30129,6 @@ mod unpublished_event_source_tests {
                 "Legendary Creature — Human Citizen Ally",
                 &["Creature"][..],
                 "When Iroh enters, create a Food token.\nAt the beginning of combat on your turn, you may have target opponent gain control of target permanent you control. When you do, create a 1/1 white Ally creature token. Put a +1/+1 counter on that token for each permanent you own that your opponents control.",
-            ),
-            (
-                "Jinxed Choker",
-                "Artifact",
-                &["Artifact"][..],
-                "At the beginning of your end step, target opponent gains control of this artifact and puts a charge counter on it.\nAt the beginning of your upkeep, this artifact deals damage to you equal to the number of charge counters on it.\n{3}: Put a charge counter on this artifact or remove one from it.",
             ),
             (
                 "Jinxed Idol",
@@ -30185,6 +30216,114 @@ mod unpublished_event_source_tests {
                 assert!(
                     announced_slot(node).is_some(),
                     "{name}: the announcement gate must accept this row"
+                );
+            });
+            assert!(
+                declared > 0,
+                "{name}: reach guard — a declared GiveControl node must parse"
+            );
+            assert!(
+                !card_face_gaps(&face)
+                    .iter()
+                    .any(|gap| gap == GIVE_CONTROL_UNBOUND_RECIPIENT_GAP),
+                "{name}: an announced recipient loses the gap: {:?}",
+                card_face_gaps(&face)
+            );
+        }
+
+        // Fenced (1): Jinxed Choker announces its printed recipient, but the
+        // subjectless "and puts a charge counter on it" rider is performed by
+        // the new controller in the printed text while a subjectless
+        // `PutCounter` resolves as the ability controller's action, so the gap
+        // is retained. The rider's target is the object being handed over.
+        let choker = parsed_face(
+            "Jinxed Choker",
+            "Artifact",
+            &["Artifact"],
+            "At the beginning of your end step, target opponent gains control of this artifact and puts a charge counter on it.\nAt the beginning of your upkeep, this artifact deals damage to you equal to the number of charge counters on it.\n{3}: Put a charge counter on this artifact or remove one from it.",
+        );
+        let mut choker_declared = 0;
+        for_each_matching_effect(&choker, is_give_control, |node| {
+            choker_declared += 1;
+            assert!(
+                give_control_declared_recipient_filter(&node.effect).is_some(),
+                "Jinxed Choker: the census row is a declared shape"
+            );
+            assert!(
+                announced_slot(node).is_some(),
+                "Jinxed Choker: the recipient itself is announced"
+            );
+            assert!(
+                rider_acts_on_transferred_object(node),
+                "Jinxed Choker: its counter rider acts on the transferred object"
+            );
+        });
+        assert_eq!(
+            choker_declared, 1,
+            "Jinxed Choker: reach guard — exactly one GiveControl node"
+        );
+        assert!(
+            card_face_gaps(&choker)
+                .iter()
+                .any(|gap| gap == GIVE_CONTROL_UNBOUND_RECIPIENT_GAP),
+            "Jinxed Choker keeps the rider-actor gap: {:?}",
+            card_face_gaps(&choker)
+        );
+        assert!(
+            !is_card_supported(&choker, &build_trigger_registry(), &build_static_registry()),
+            "Jinxed Choker is not claimed while its counter placer is unbound"
+        );
+
+        // The rider clause stays narrow: an announced recipient with no rider
+        // (Harmless Offering), a draw rider that parses ahead of the handoff
+        // (Humble Defector), and a counter on a different object (Iroh's
+        // created Ally token) are not gated. Iroh is the revert-failing sibling
+        // of the target equality: it does carry a `PutCounter` in the chain, so
+        // deleting the equality clause flips it.
+        for (name, type_line, types, oracle, counter_rider) in [
+            (
+                "Harmless Offering",
+                "Sorcery",
+                &["Sorcery"][..],
+                "Target opponent gains control of target permanent you control.",
+                false,
+            ),
+            (
+                "Humble Defector",
+                "Creature — Human Rogue",
+                &["Creature"][..],
+                "{T}: Draw two cards. Target opponent gains control of this creature. Activate only during your turn.",
+                false,
+            ),
+            (
+                "Iroh, Tea Master",
+                "Legendary Creature — Human Citizen Ally",
+                &["Creature"][..],
+                "When Iroh enters, create a Food token.\nAt the beginning of combat on your turn, you may have target opponent gain control of target permanent you control. When you do, create a 1/1 white Ally creature token. Put a +1/+1 counter on that token for each permanent you own that your opponents control.",
+                true,
+            ),
+        ] {
+            let face = parsed_face(name, type_line, types, oracle);
+            let mut declared = 0;
+            for_each_matching_effect(&face, is_give_control, |node| {
+                declared += 1;
+                assert!(
+                    give_control_declared_recipient_filter(&node.effect).is_some(),
+                    "{name}: the negative sibling is a declared shape"
+                );
+                assert!(
+                    announced_slot(node).is_some(),
+                    "{name}: the negative sibling announces its recipient"
+                );
+                let has_counter_rider = direct_sub_ability_chain(node)
+                    .any(|rider| matches!(&*rider.effect, Effect::PutCounter { .. }));
+                assert_eq!(
+                    has_counter_rider, counter_rider,
+                    "{name}: the rider shape is the reach guard for the negative"
+                );
+                assert!(
+                    !rider_acts_on_transferred_object(node),
+                    "{name}: no direct counter rider acts on the transferred object"
                 );
             });
             assert!(
