@@ -12,6 +12,7 @@ import {
   veilQuietRemoval,
 } from "../../animation/presenters/quietRemovalVeil.ts";
 import { releaseFlightVeilOnCommit } from "../../animation/presenters/flightVeilHold.ts";
+import { clearTokenArrivals } from "../../animation/tokenArrival.ts";
 import type {
   ActiveAbilityCopy,
   ActiveAllTargetsFizzle,
@@ -149,8 +150,13 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     quietRemovalsRef.current = activeQuietRemovals;
   }, [activeQuietRemovals]);
   // Cast arcs veil the card they carry; an overlay that goes away mid-arc must
-  // return those cards to view.
+  // return those cards to view. A finished arc can outlive its own 260 ms while
+  // its step's snapshot is still uncommitted, so those held veils are tracked
+  // separately and released by the commit (or by teardown).
   const castArcsRef = useRef<ActiveCastArc[]>([]);
+  const castArcHoldsRef = useRef(
+    new Map<number, { objectId: number; snapshotSeq: number; cancel: () => void }>(),
+  );
   useEffect(() => {
     castArcsRef.current = activeCastArcs;
   }, [activeCastArcs]);
@@ -159,6 +165,11 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       useAnimationStore.getState().unveilFlight(arc.objectId);
     }
     castArcsRef.current = [];
+    for (const hold of castArcHoldsRef.current.values()) {
+      hold.cancel();
+      useAnimationStore.getState().unveilFlight(hold.objectId);
+    }
+    castArcHoldsRef.current.clear();
   }, []);
   const fizzlesRef = useRef<ActiveFizzle[]>([]);
   useEffect(() => {
@@ -503,10 +514,70 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     setActiveShatters((prev) => prev.filter((s) => s.id !== id));
   }, []);
 
-  const handleCastArcComplete = useCallback((id: number, objectId: number) => {
-    useAnimationStore.getState().unveilFlight(objectId);
-    setActiveCastArcs((prev) => prev.filter((a) => a.id !== id));
+  /**
+   * A cast arc lands in 260 ms, but its step may last longer and the engine
+   * commits only after its last beat. Releasing the veil at landing would show
+   * the card back in its origin zone, then again on the stack. Keep the veil
+   * until the snapshot commits; an abandoned snapshot settles on landing.
+   */
+  const holdCastArcVeil = useCallback((
+    arcId: number,
+    objectId: number,
+    snapshotSeq: number,
+  ) => {
+    let settled = false;
+    let stopGame: (() => void) | null = null;
+    let stopAnimation: (() => void) | null = null;
+    const stopWatching = () => {
+      stopGame?.();
+      stopAnimation?.();
+      stopGame = null;
+      stopAnimation = null;
+    };
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      stopWatching();
+      castArcHoldsRef.current.delete(arcId);
+      useAnimationStore.getState().unveilFlight(objectId);
+    };
+    const settle = () => {
+      if (settled) return;
+      if (useGameStore.getState().lastCommittedSeq >= snapshotSeq) {
+        finish();
+        return;
+      }
+      const abandoned = useAnimationStore.getState().abandonedSnapshotSeq;
+      if (abandoned > 0 && snapshotSeq <= abandoned) finish();
+    };
+    stopGame = useGameStore.subscribe(settle);
+    stopAnimation = useAnimationStore.subscribe(settle);
+    castArcHoldsRef.current.set(arcId, {
+      objectId,
+      snapshotSeq,
+      // Owner teardown retires the wait without unveiling here; the teardown
+      // paths release the veil themselves.
+      cancel: () => {
+        if (settled) return;
+        settled = true;
+        stopWatching();
+      },
+    });
+    settle();
   }, []);
+
+  const handleCastArcComplete = useCallback((
+    id: number,
+    objectId: number,
+    snapshotSeq: number,
+  ) => {
+    setActiveCastArcs((prev) => prev.filter((a) => a.id !== id));
+    if (useGameStore.getState().lastCommittedSeq >= snapshotSeq) {
+      useAnimationStore.getState().unveilFlight(objectId);
+      return;
+    }
+    holdCastArcVeil(id, objectId, snapshotSeq);
+  }, [holdCastArcVeil]);
 
   const handleFizzleStart = useCallback((objectId: number) => {
     useAnimationStore.getState().veilFlight(objectId);
@@ -637,6 +708,20 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     setActiveHandDraws(kept);
   }, []);
 
+  /** Retire cast-arc veils whose commit can no longer arrive. */
+  const discardCastArcHolds = useCallback(
+    (match: (held: { snapshotSeq: number }) => boolean) => {
+      const { unveilFlight } = useAnimationStore.getState();
+      for (const [arcId, held] of castArcHoldsRef.current) {
+        if (!match(held)) continue;
+        held.cancel();
+        castArcHoldsRef.current.delete(arcId);
+        unveilFlight(held.objectId);
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     const stopAnimation = useAnimationStore.subscribe((state, previous) => {
       if (state.abandonedSnapshotSeq === previous.abandonedSnapshotSeq) return;
@@ -646,6 +731,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       discardHandDraws((draw) => draw.snapshotSeq <= state.abandonedSnapshotSeq);
       discardQuietRemovals((box) => box.snapshotSeq <= state.abandonedSnapshotSeq);
       discardAbilityCopies((copy) => copy.snapshotSeq <= state.abandonedSnapshotSeq);
+      discardCastArcHolds((held) => held.snapshotSeq <= state.abandonedSnapshotSeq);
     });
     const stopGame = useGameStore.subscribe((state, previous) => {
       if (state.gameSessionGeneration === previous.gameSessionGeneration) return;
@@ -660,12 +746,16 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
         unveilFlight(wait.stackEntryId);
       }
       abilityCopyHoldsRef.current.clear();
+      discardCastArcHolds(() => true);
+      // A new session's tokens are new objects; never let an old registration
+      // (or a half-claimed batch glow) leak into it.
+      clearTokenArrivals();
     });
     return () => {
       stopAnimation();
       stopGame();
     };
-  }, [discardHandDraws, discardQuietRemovals, discardAbilityCopies]);
+  }, [discardHandDraws, discardQuietRemovals, discardAbilityCopies, discardCastArcHolds]);
 
   // The overlay is the only thing that lands a flight: an unmount must not
   // leave a veil behind for the card's next mount to inherit.
@@ -834,7 +924,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
           snapshot={arc.snapshot}
           mode={arc.mode}
           timeScale={arc.timeScale}
-          onComplete={() => handleCastArcComplete(arc.id, arc.objectId)}
+          onComplete={() => handleCastArcComplete(arc.id, arc.objectId, arc.snapshotSeq)}
         />
       ))}
 

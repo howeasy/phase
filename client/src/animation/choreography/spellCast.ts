@@ -29,7 +29,15 @@ export const presentSpellCast: Choreography = (effect, context) => {
       // whole effect.
       if (!flown) {
         const stackPos = { x: window.innerWidth * 0.75, y: window.innerHeight * 0.4 };
-        classic.spawnCastArc(pos, stackPos, snapshot, "cast", Math.min(1, pace), object_id);
+        classic.spawnCastArc(
+          pos,
+          stackPos,
+          snapshot,
+          "cast",
+          Math.min(1, pace),
+          object_id,
+          context.snapshotSeq,
+        );
       }
     }
   }

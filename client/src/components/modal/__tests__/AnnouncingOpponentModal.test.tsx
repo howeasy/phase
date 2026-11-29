@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GameAction, WaitingFor } from "../../../adapter/types.ts";
 import { isWaitingForHandled } from "../../../game/waitingForRegistry.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
+import { buildPendingCast } from "../../../test/factories/gameStateFactory.ts";
 import { isClickThroughWaitingFor } from "../DialogHost.tsx";
 import { AnnouncingOpponentModalContent } from "../AnnouncingOpponentModal.tsx";
 import { announcerElectionOf } from "../announcerElection.ts";
@@ -22,7 +23,7 @@ function announcingOpponentWaitingFor(): AnnouncingOpponentWaitingFor {
       choice_index: 1,
       choice_count: 2,
       target_type: "Land",
-      pending_cast: {},
+      pending_cast: buildPendingCast(),
     },
   };
 }

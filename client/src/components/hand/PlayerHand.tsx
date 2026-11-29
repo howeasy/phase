@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { CardImage } from "../card/CardImage.tsx";
 import { ManaCostPips } from "../mana/ManaCostPips.tsx";
 import { spellCostDisplay } from "../../viewmodel/costLabel.ts";
+import { pendingCastObjectId } from "../../viewmodel/pendingCast.ts";
 import { useBackFaceSpellCost } from "../../hooks/useBackFaceSpellCost.ts";
 import { useCardGesture } from "../../hooks/useCardGesture.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -130,11 +131,9 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
 
   // Hide the card being cast while its choice or payment is open; the board's
   // pending-cast hold shows it at a clear spot until the cast commits.
-  const pendingObjectId = useGameStore((s) => {
-    const wf = s.waitingFor;
-    if (wf?.type === "TargetSelection") return wf.data.pending_cast.object_id;
-    return s.gameState?.pending_cast?.object_id ?? null;
-  });
+  const pendingObjectId = useGameStore((s) =>
+    pendingCastObjectId(s.waitingFor, s.gameState?.pending_cast),
+  );
 
   const canActForWaitingState = useCanActForWaitingState();
   const hasPriority = useGameStore((s) =>

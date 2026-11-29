@@ -7,7 +7,6 @@ import type {
   StepEffect,
 } from "./types";
 import { planCardDrawFlights } from "./cardDrawFlights";
-import { TOKEN_FADE_MS, TOKEN_SOURCE_GLOW_MS, tokenEntryDelayMs } from "./boardMotion";
 import {
   ALL_TARGETS_FIZZLE_TOTAL_MS,
   allTargetsIllegalFizzles,
@@ -426,20 +425,13 @@ function stepDuration(
   for (const effect of effects) {
     duration = Math.max(duration, quietRemovalDurationMs(effect, quiet, presentation));
   }
-  // A token batch's last fade-in and the source's glow must finish inside its
-  // step, so the next events never animate over a token still arriving.
-  const tokens = effects.filter((effect) => effect.event.type === "TokenCreated");
-  if (tokens.length > 0) {
-    duration = Math.max(
-      duration,
-      tokenEntryDelayMs(tokens.length - 1, tokens.length) + TOKEN_FADE_MS,
-      TOKEN_SOURCE_GLOW_MS,
-    );
-  }
   // A countered spell's fizzle outlives its own event's beat.
   if (effects.some((effect) => effect.event.type === "SpellCountered")) {
     duration = Math.max(duration, COUNTER_FIZZLE_MS);
   }
+  // A token batch's entrance is timed from the card mount, which is after this
+  // action commits; stretching the step for its stagger would only make the
+  // player wait through the step and then through the fade again.
   return duration;
 }
 

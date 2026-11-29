@@ -89,10 +89,13 @@ export function LibraryPile({ playerId, size, onView }: LibraryPileProps) {
     // library[0] = top of library (engine convention from zones.rs)
     return lib[0];
   });
-  // A card flight is presenting the top card itself, so the pile shows a back
-  // in its place.
+  // A card flight or the pending-cast hold is presenting the top card itself,
+  // so the pile shows a back in its place.
   const topInFlight = useAnimationStore(
-    (s) => topObjectId != null && s.flightVeiledObjectIds.has(topObjectId),
+    (s) => topObjectId != null && (
+      s.flightVeiledObjectIds.has(topObjectId)
+      || s.holdVeiledObjectIds.has(topObjectId)
+    ),
   );
   const isRevealed = useGameStore((s) => {
     if (topObjectId == null) return false;

@@ -29,8 +29,12 @@ import { useSpectatorMode } from "../../hooks/useSpectatorMode.ts";
 import { isUnbounded, pillsOf, useCounterDisplay } from "../../hooks/useCounterDisplay.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { attackLungeBand, sampleLunge } from "../../animation/attackLunge.ts";
-import { TOKEN_ENTER_SCALE } from "../../animation/boardMotion.ts";
-import { peekTokenArrival, type TokenArrival } from "../../animation/tokenArrival.ts";
+import { TOKEN_ENTER_SCALE, TOKEN_SOURCE_GLOW_BRIGHTNESS } from "../../animation/boardMotion.ts";
+import {
+  claimTokenArrivalGlow,
+  peekTokenArrival,
+  type TokenArrival,
+} from "../../animation/tokenArrival.ts";
 import {
   forgetEndedAttacks,
   lungeRecord,
@@ -579,13 +583,43 @@ export const PermanentCard = memo(function PermanentCard({
   // redrawn card carry on where it was. A restored session is never a new attack.
   const reduceMotion = useReducedMotion() === true;
   // A token's first mount fades in from 92% (the board-motion mock-up); the
-  // arrival is registered when the engine's TokenCreated presents. Read once
-  // per mount so later re-renders never replay it.
-  const tokenArrivalRef = useRef<TokenArrival | null | undefined>(undefined);
-  if (tokenArrivalRef.current === undefined) {
-    tokenArrivalRef.current = reduceMotion ? null : peekTokenArrival(objectId);
-  }
-  const tokenArrival = tokenArrivalRef.current ?? null;
+  // arrival's schedule was registered when the engine's TokenCreated
+  // presented, but its clock starts here, at the mount the commit produces.
+  const [tokenArrival, setTokenArrival] = useState<TokenArrival | null>(() =>
+    reduceMotion ? null : peekTokenArrival(objectId),
+  );
+  // The entrance is an entrance, not a state: after its delay and fade the
+  // card must obey its ordinary opacity and scale (tap/phasing, attack lunge).
+  useEffect(() => {
+    if (!tokenArrival) return undefined;
+    const timer = setTimeout(
+      () => setTokenArrival(null),
+      tokenArrival.delayMs + tokenArrival.fadeMs,
+    );
+    return () => clearTimeout(timer);
+  }, [tokenArrival]);
+  // The source glows once per batch as the tokens land. Tokens mount only at
+  // the commit, so the glow starts with the first card that mounts (a
+  // collapsed group's representative covers every id it stands in for).
+  useLayoutEffect(() => {
+    if (obj === undefined || reduceMotion) return;
+    const glow = claimTokenArrivalGlow(
+      coveredIds && coveredIds.length > 0 ? coveredIds : [objectId],
+    );
+    if (!glow) return;
+    const source =
+      document.querySelector<HTMLElement>(`[data-object-id="${glow.sourceId}"]`)
+      ?? document.querySelector<HTMLElement>(`[data-grouped-ids~="${glow.sourceId}"]`);
+    if (!source || typeof source.animate !== "function") return;
+    source.animate(
+      [
+        { filter: "brightness(1)" },
+        { filter: `brightness(${TOKEN_SOURCE_GLOW_BRIGHTNESS})`, offset: 0.5 },
+        { filter: "brightness(1)" },
+      ],
+      { duration: glow.durationMs, easing: "ease-in-out" },
+    );
+  }, [coveredIds, objectId, obj, reduceMotion]);
   const attackingNow =
     committedAttackerIds.has(objectId)
     || (combatMode === "attackers" && selectedAttackers.includes(objectId));

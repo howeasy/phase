@@ -5,7 +5,6 @@ import { buildGameState, buildPlayers, buildStackEntry } from "../../test/factor
 import { buildGameObject, buildObjectMap } from "../../test/factories/gameObjectFactory";
 import type { AnimationStep } from "../types";
 import { normalizeEvents } from "../eventNormalizer";
-import { TOKEN_FADE_MS, tokenEntryDelayMs } from "../boardMotion";
 import { ALL_TARGETS_FIZZLE_TOTAL_MS } from "../allTargetsFizzle";
 import { COUNTER_FIZZLE_MS } from "../counterFizzle";
 import {
@@ -439,11 +438,10 @@ describe("normalizeEvents", () => {
     const steps = normalizeEvents(tokenIds.flatMap(tokenEtbPair));
 
     expect(steps).toHaveLength(1);
-    // The batch's last fade-in ends inside its step.
-    expect(steps[0].duration).toBe(
-      tokenEntryDelayMs(GROUPED_TOKEN_CREATION_THRESHOLD - 1, GROUPED_TOKEN_CREATION_THRESHOLD)
-      + TOKEN_FADE_MS,
-    );
+    // The cards mount only when the action commits, and their fade-in starts
+    // then. Stretching the step by the staggered fade would make the player
+    // wait through the step and then through the fade again.
+    expect(steps[0].duration).toBe(EVENT_DURATIONS.TokenCreated);
     expect(steps[0].effects.filter((effect) => effect.event.type === "TokenCreated")).toHaveLength(
       GROUPED_TOKEN_CREATION_THRESHOLD,
     );

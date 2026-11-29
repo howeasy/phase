@@ -531,7 +531,7 @@ describe("event choreographies under both presenters", () => {
 });
 
 describe("a token's arrival", () => {
-  it("registers the 200 ms fade-in 70 ms apart and glows the source once per batch", () => {
+  it("registers the 200 ms fade-in 70 ms apart and one batch glow for the mount", () => {
     const source = document.createElement("div");
     const animate = vi.fn();
     source.animate = animate as unknown as Element["animate"];
@@ -555,13 +555,19 @@ describe("a token's arrival", () => {
     presentEffect(first, context);
     presentEffect(second, context);
 
-    expect(peekTokenArrival(TOKEN)).toMatchObject({ delayMs: 0, fadeMs: TOKEN_FADE_MS });
+    expect(peekTokenArrival(TOKEN)).toMatchObject({
+      delayMs: 0,
+      fadeMs: TOKEN_FADE_MS,
+      glow: { sourceId: X, durationMs: expect.any(Number) },
+    });
     expect(peekTokenArrival(TOKEN + 1)).toMatchObject({
       delayMs: TOKEN_STAGGER_MS,
       fadeMs: TOKEN_FADE_MS,
+      glow: { sourceId: X, durationMs: expect.any(Number) },
     });
-    // One soft glow per batch, and no reveal or burst.
-    expect(animate).toHaveBeenCalledTimes(1);
+    // The glow belongs to the card mount, which is when the tokens exist; the
+    // presentation must not animate the source before them.
+    expect(animate).not.toHaveBeenCalled();
     expect(calls).toEqual([]);
   });
 });
@@ -678,6 +684,24 @@ describe("a drawn card's Classic fallback inside the New style's beat", () => {
     const timeScale = Number(drawCall.split(":")[4]);
     expect(CARD_DRAW_FLIGHT_MS * timeScale).toBeLessThanOrEqual(280 + 1e-9);
     expect(timeScale).toBeCloseTo(280 / CARD_DRAW_FLIGHT_MS, 10);
+  });
+});
+
+describe("reduced motion skips the new Classic card flights", () => {
+  it.each([
+    ["Hand", "Battlefield"],
+    ["Stack", "Exile"],
+    ["Stack", "Hand"],
+  ] as const)("shows %s to %s without an arc", (from, to) => {
+    const effect = effectFor({
+      type: "ZoneChanged",
+      data: { object_id: X, from, to },
+    });
+    seed(gameState(boardObject(X, from)), gameState(boardObject(X, to)));
+
+    const { calls } = run(effect, "none", { reduceMotion: true });
+
+    expect(calls.filter((call) => call.startsWith("castArc"))).toEqual([]);
   });
 });
 
