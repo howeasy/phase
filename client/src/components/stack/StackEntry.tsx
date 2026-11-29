@@ -19,6 +19,7 @@ import { objectImageProps } from "../../services/cardImageLookup.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { getWaitingForObjectChoiceIds } from "../../viewmodel/gameStateView.ts";
+import { TARGET_MARK } from "../../viewmodel/boardAffordance.ts";
 import { renderDescription } from "../../utils/description.ts";
 import { stackEntryDescription } from "../../utils/stackEntryDescription.ts";
 import { ManaCostPips } from "../mana/ManaCostPips.tsx";
@@ -223,10 +224,9 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   const isValidTarget =
     canActForWaitingState && getWaitingForObjectChoiceIds(waitingFor).includes(choiceObjectId);
 
-  // Ring style: targeting glow overrides default ring
-  const ringClass = isValidTarget
-    ? "ring-4 ring-cyan-300 shadow-[0_0_18px_5px_rgba(103,232,249,0.85)]"
-    : "ring-1 ring-white/10";
+  // Ring style: the prompt's targeting mark overrides the default ring. A
+  // dashed lime outline matches the battlefield and zone target mark.
+  const ringClass = isValidTarget ? TARGET_MARK : "ring-1 ring-white/10";
 
   const handleClick = () => {
     if (longPressFired.current) { longPressFired.current = false; return; }
@@ -272,7 +272,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
       {/* Card image with explicit inline dimensions (Tailwind can't handle dynamic values) */}
       <div
         style={{ width: cardSize.width, height: cardSize.height }}
-        className={`overflow-hidden rounded-lg shadow-lg ${ringClass}`}
+        className={`overflow-hidden rounded-lg ${isValidTarget ? "" : "shadow-lg"} ${ringClass}`}
       >
         {isLoading ? (
           <div

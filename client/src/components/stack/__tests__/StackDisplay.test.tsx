@@ -442,7 +442,7 @@ describe("StackDisplay real grouped surfaces", () => {
         act(() => usePreferencesStore.getState().setShowOwnerPrintings(enabled));
         frame();
         expect(renderedIds()).toEqual(enabled ? [10, 11, 20] : [10, 20]);
-        const targetArc = Array.from(document.querySelectorAll<SVGPathElement>('path[fill="none"]'))
+        const targetArc = Array.from(document.querySelectorAll<SVGPathElement>("[data-arrow-line]"))
           .find((path) => path.getAttribute("d")?.startsWith("M 840 460 "))!;
         expect(targetArc).toHaveAttribute("d", expect.stringMatching(enabled ? / 440 160$/ : / 140 160$/));
         for (const id of renderedIds()) {
@@ -450,11 +450,11 @@ describe("StackDisplay real grouped surfaces", () => {
           frame();
           expect(row(id)).toHaveStyle({ zIndex: renderedIds().length + 1 });
           const rectX = id === 10 ? 140 : id === 11 ? 440 : 840;
-          const active = Array.from(document.querySelectorAll<SVGPathElement>('path[fill="none"]'))
+          const active = Array.from(document.querySelectorAll<SVGPathElement>("[data-arrow-line]"))
             .find((path) => path.getAttribute("d")?.startsWith(`M ${rectX} `))!;
-          expect(active).toHaveAttribute("stroke", "#C9B037");
-          expect(active).toHaveAttribute("opacity", "1");
-          expect(document.querySelectorAll('path[fill="none"][stroke="#C9B037"]')).toHaveLength(1);
+          expect(active).toHaveAttribute("stroke", "#a3e635");
+          expect(active).not.toHaveAttribute("opacity");
+          expect(document.querySelectorAll('[data-arrow-line][stroke-width="5"]')).toHaveLength(1);
           fireEvent.mouseLeave(row(id));
         }
       }

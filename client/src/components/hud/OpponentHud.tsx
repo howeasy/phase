@@ -273,7 +273,7 @@ export function OpponentHud({
     const opponentAvatarIdentity = primaryOpponentAvatarIdentity;
     const compact = forceCompactHud;
 
-    const hudTone = isValidTarget ? "cyan" : isOpponentTurn ? "rose" : "neutral";
+    const hudTone = isValidTarget ? "lime" : isOpponentTurn ? "rose" : "neutral";
     // As in PlayerHud: the plate is a target button only while this opponent
     // is a valid target; otherwise a tap on a badge shows its explanation.
     const badgeTouch = isValidTarget ? "ignore" : "toggle";
@@ -732,15 +732,16 @@ function OpponentTab({
   //   - Focused + targetable click → commit target on the player (commit).
   //   - Focused + not targetable click → no-op (already viewing).
   // The visual affordance reflects which step the next click will perform:
-  // cyan accent on any targetable opponent, but the prominent commit-ready
-  // treatment (pointer cursor, stronger border) appears only when
-  // also focused — so the user gets clear "the next click commits" feedback
-  // before they pull the trigger.
+  // dashed lime on any targetable opponent (the same "you could pick this"
+  // mark the board and zones use), but the prominent commit-ready treatment
+  // (pointer cursor, stronger border) appears only when also focused — so the
+  // user gets clear "the next click commits" feedback before they pull the
+  // trigger.
   const commitReady = isValidTarget && isFocused;
   const borderClass = commitReady
-    ? "border-cyan-300/70 bg-cyan-950/72 ring-1 ring-cyan-300/70 cursor-pointer"
+    ? "border-lime-300/80 border-dashed bg-lime-950/50 ring-1 ring-lime-300/70 cursor-pointer"
     : isValidTarget
-      ? "border-cyan-400/45 bg-cyan-950/30 ring-1 ring-cyan-300/35"
+      ? "border-lime-400/50 border-dashed bg-lime-950/30 ring-1 ring-lime-300/35"
       : isTheirTurn
         ? "border-rose-300/70 bg-rose-950/72 ring-1 ring-rose-300/55 shadow-[0_0_0_1px_rgba(253,164,175,0.16),0_0_24px_rgba(244,63,94,0.30)]"
         : ally

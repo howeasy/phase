@@ -8,7 +8,7 @@ import { useUiStore } from "../../stores/uiStore.ts";
 import { AvatarHoverPreview } from "./AvatarHoverPreview.tsx";
 import { UnderAttackOverlay } from "./UnderAttackOverlay.tsx";
 
-type HudTone = "neutral" | "emerald" | "rose" | "cyan" | "amber";
+type HudTone = "neutral" | "emerald" | "rose" | "amber" | "lime";
 
 interface HudPlateProps {
   label: string;
@@ -44,16 +44,18 @@ const TONE_CLASSES: Record<HudTone, string> = {
   neutral: "border-white/12 bg-slate-950/90 text-slate-100 shadow-[0_1px_0_rgba(255,255,255,0.05)]",
   emerald: "border-emerald-400/28 bg-emerald-950/72 text-emerald-50 shadow-[0_1px_0_rgba(255,255,255,0.05)]",
   rose: "border-rose-400/28 bg-rose-950/72 text-rose-50 shadow-[0_1px_0_rgba(255,255,255,0.05)]",
-  cyan: "border-cyan-400/32 bg-cyan-950/72 text-cyan-50 shadow-[0_1px_0_rgba(255,255,255,0.05)]",
   amber: "border-amber-400/28 bg-amber-950/72 text-amber-50 shadow-[0_1px_0_rgba(255,255,255,0.05)]",
+  // Valid target: dashed lime, the same "you could pick this" mark the board
+  // and zones use. The plates of whoever must act keep emerald/rose/amber.
+  lime: "border-lime-300/70 border-dashed bg-lime-950/60 text-lime-50 shadow-[0_1px_0_rgba(255,255,255,0.05)]",
 };
 
 const ACTIVE_TURN_CLASSES: Record<HudTone, string> = {
   neutral: "border-white/35 ring-1 ring-white/40 shadow-[0_0_0_1px_rgba(255,255,255,0.16),0_0_24px_rgba(226,232,240,0.22)]",
   emerald: "border-emerald-300/60 ring-1 ring-emerald-300/60 shadow-[0_0_0_1px_rgba(110,231,183,0.18),0_0_26px_rgba(16,185,129,0.34)]",
   rose: "border-rose-300/62 ring-1 ring-rose-300/60 shadow-[0_0_0_1px_rgba(253,164,175,0.18),0_0_26px_rgba(244,63,94,0.34)]",
-  cyan: "border-cyan-300/62 ring-1 ring-cyan-300/60 shadow-[0_0_0_1px_rgba(103,232,249,0.18),0_0_26px_rgba(34,211,238,0.34)]",
   amber: "border-amber-300/62 ring-1 ring-amber-300/60 shadow-[0_0_0_1px_rgba(252,211,77,0.18),0_0_26px_rgba(245,158,11,0.34)]",
+  lime: "border-lime-300/80 border-dashed ring-1 ring-lime-300/60 shadow-[0_0_0_1px_rgba(190,242,100,0.18),0_0_24px_rgba(163,230,53,0.32)]",
 };
 
 export function HudPlate({

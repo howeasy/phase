@@ -25,6 +25,9 @@ describe("BlockAssignmentLines", () => {
       return rafCallbacks.length;
     });
     useGameStore.setState({ gameMode: "local" });
+    useGameStore.setState((state) => ({
+      gameSessionGeneration: state.gameSessionGeneration + 1,
+    }));
     usePreferencesStore.setState({ multiplayerBoardLayout: "focused", vfxQuality: "minimal" });
     useUiStore.setState({
       blockerAssignments: new Map(),
@@ -80,7 +83,9 @@ describe("BlockAssignmentLines", () => {
     const portal = document.querySelector("svg");
     expect(portal).toHaveClass(GAME_Z_LAYER.combatArrow);
     expect(portal).not.toHaveClass(GAME_Z_LAYER.dialogHost);
-    expect(document.querySelectorAll('path[marker-end="url(#block-arrow-head)"]')).toHaveLength(4);
+    // One head per arrow, on its foreground line only (the under-stroke is
+    // wider, so a marker there would draw a larger duplicate head).
+    expect(document.querySelectorAll('path[marker-end="url(#block-arrow-head)"]')).toHaveLength(2);
   });
 
   it("keeps the raw-combat HUD indicator branch for an offscreen blocker", () => {
@@ -116,6 +121,71 @@ describe("BlockAssignmentLines", () => {
       rafCallbacks.shift()?.(0);
     });
 
-    expect(document.querySelectorAll('path[marker-end="url(#block-arrow-head)"]')).toHaveLength(2);
+    expect(document.querySelectorAll('path[marker-end="url(#block-arrow-head)"]')).toHaveLength(1);
+    // The HUD arrow carries the block declaration's key, so it shares
+    // identity with the creature-form arrow when the blocker becomes visible.
+    expect(document.querySelector("[data-arrow-key]")).toHaveAttribute(
+      "data-arrow-key",
+      "20:100",
+    );
+  });
+
+  it("draws a block that concerns the viewer in sky at 5px with the glow and flow", () => {
+    usePreferencesStore.setState({ vfxQuality: "full" });
+    const blocker = buildGameObject({ id: 20, controller: 0 });
+    const attacker = buildGameObject({ id: 100, controller: 1 });
+    const gameState = buildGameState({
+      players: buildPlayers([0, 1, 2, 3]),
+      seat_order: [0, 1, 2, 3],
+      objects: buildObjectMap(blocker, attacker),
+      derived: { blocker_assignment_pairs: [[20, 100]] },
+    });
+    useGameStore.setState({ gameState, waitingFor: gameState.waiting_for });
+
+    for (const id of [20, 100]) {
+      const anchor = document.createElement("div");
+      anchor.dataset.objectId = String(id);
+      document.body.append(anchor);
+    }
+
+    render(<BlockAssignmentLines effectiveMultiplayerBoardLayout="focused" />);
+    act(() => {
+      rafCallbacks.shift()?.(0);
+    });
+
+    const line = document.querySelector("[data-arrow-line]");
+    expect(line).toHaveAttribute("stroke", "#38bdf8");
+    expect(line).toHaveAttribute("stroke-width", "5");
+    expect(line?.getAttribute("style")).toContain("drop-shadow");
+    expect(document.querySelector("[data-arrow-flow]")).not.toBeNull();
+  });
+
+  it("keeps another pair's block at the quiet weight with no glow or flow", () => {
+    usePreferencesStore.setState({ vfxQuality: "full" });
+    const blocker = buildGameObject({ id: 20, controller: 2 });
+    const attacker = buildGameObject({ id: 100, controller: 3 });
+    const gameState = buildGameState({
+      players: buildPlayers([0, 1, 2, 3]),
+      seat_order: [0, 1, 2, 3],
+      objects: buildObjectMap(blocker, attacker),
+      derived: { blocker_assignment_pairs: [[20, 100]] },
+    });
+    useGameStore.setState({ gameState, waitingFor: gameState.waiting_for });
+
+    for (const id of [20, 100]) {
+      const anchor = document.createElement("div");
+      anchor.dataset.objectId = String(id);
+      document.body.append(anchor);
+    }
+
+    render(<BlockAssignmentLines effectiveMultiplayerBoardLayout="focused" />);
+    act(() => {
+      rafCallbacks.shift()?.(0);
+    });
+
+    const line = document.querySelector("[data-arrow-line]");
+    expect(line).toHaveAttribute("stroke-width", "3.5");
+    expect(line?.getAttribute("style")).toBeNull();
+    expect(document.querySelector("[data-arrow-flow]")).toBeNull();
   });
 });

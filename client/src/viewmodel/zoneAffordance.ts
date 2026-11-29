@@ -3,9 +3,12 @@
  *
  * Exile keeps the violet "magical banish" identity; graveyard uses emerald to
  * match MTG's recursion color (escape/disturb/regrowth are green-black) and to
- * read instantly distinct from exile's purple over card art. Both deliberately
- * avoid cyan (the in-hand castable ring) and amber (the commander / pile
- * affordance) so every glow color means exactly one thing.
+ * read instantly distinct from exile's purple over card art. Those identity
+ * fields (layer, wash, badge, label) deliberately avoid cyan (the in-hand
+ * castable ring) and amber (the commander / pile affordance). The `ring` field
+ * is different: it means "you may play or activate" for a card that happens to
+ * sit in a zone, so it uses the same cyan as the hand's playable ring — one
+ * colour for one meaning, independent of where the card is.
  *
  * Tailwind requires complete literal class strings for JIT extraction, so each
  * field is a full class list rather than an interpolated color token.
@@ -46,7 +49,7 @@ export const ZONE_THEME: Record<"exile" | "graveyard" | "companion", ZoneTheme> 
     expandPill: "bg-purple-800/80 text-purple-100",
     expandedBorder: "border-purple-500/40",
     label: "bg-purple-700 text-purple-100",
-    ring: "ring-2 ring-purple-400/70 shadow-[0_0_12px_3px_rgba(147,51,234,0.5)]",
+    ring: "ring-2 ring-cyan-400/70 shadow-[0_0_12px_3px_rgba(34,211,238,0.5)]",
   },
   graveyard: {
     stackLayer: "border-emerald-500/30 bg-emerald-950/40",
@@ -57,7 +60,7 @@ export const ZONE_THEME: Record<"exile" | "graveyard" | "companion", ZoneTheme> 
     expandPill: "bg-emerald-800/80 text-emerald-100",
     expandedBorder: "border-emerald-500/40",
     label: "bg-emerald-700 text-emerald-100",
-    ring: "ring-2 ring-emerald-400/70 shadow-[0_0_12px_3px_rgba(16,185,129,0.5)]",
+    ring: "ring-2 ring-cyan-400/70 shadow-[0_0_12px_3px_rgba(34,211,238,0.5)]",
   },
   companion: {
     stackLayer: "border-purple-500/30 bg-purple-950/40",
@@ -68,6 +71,6 @@ export const ZONE_THEME: Record<"exile" | "graveyard" | "companion", ZoneTheme> 
     expandPill: "bg-purple-800/80 text-purple-100",
     expandedBorder: "border-purple-500/40",
     label: "bg-purple-700 text-purple-100",
-    ring: "ring-2 ring-purple-400/70 shadow-[0_0_12px_3px_rgba(147,51,234,0.5)]",
+    ring: "ring-2 ring-cyan-400/70 shadow-[0_0_12px_3px_rgba(34,211,238,0.5)]",
   },
 };

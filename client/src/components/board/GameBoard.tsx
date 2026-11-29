@@ -115,6 +115,7 @@ export const GameBoard = memo(function GameBoard({
     const selectableManaCostCreatureIds = new Set<number>();
     const undoableTapObjectIds = new Set<number>();
     const committedAttackerIds = new Set<number>();
+    const committedBlockerIds = new Set<number>();
     const incomingAttackerCounts = new Map<number, number>();
 
     if (gameState?.combat?.attackers) {
@@ -126,6 +127,14 @@ export const GameBoard = memo(function GameBoard({
         if (t.type === "Planeswalker" || t.type === "Battle") {
           incomingAttackerCounts.set(t.data, (incomingAttackerCounts.get(t.data) ?? 0) + 1);
         }
+      }
+    }
+
+    // CR 509.1a: blockers the engine recorded for this combat. Their assignment
+    // pairs live keyed by attacker; the union is the set of blocking creatures.
+    if (gameState?.combat) {
+      for (const blockers of Object.values(gameState.combat.blocker_assignments)) {
+        for (const blockerId of blockers) committedBlockerIds.add(blockerId);
       }
     }
 
@@ -204,6 +213,7 @@ export const GameBoard = memo(function GameBoard({
         blockableAttackerIds,
         boardChoiceObjectIds,
         committedAttackerIds,
+        committedBlockerIds,
         incomingAttackerCounts,
         selectableSacrificeObjectIds,
         selectableManaCostCreatureIds,
@@ -218,6 +228,7 @@ export const GameBoard = memo(function GameBoard({
       blockableAttackerIds,
       boardChoiceObjectIds,
       committedAttackerIds,
+      committedBlockerIds,
       incomingAttackerCounts,
       selectableSacrificeObjectIds,
       selectableManaCostCreatureIds,

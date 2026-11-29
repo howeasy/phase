@@ -581,6 +581,7 @@ export function StackDisplay({
         </motion.div>
         <StackTargetArcs
           stack={displayStack}
+          declaredStack={stack}
           activeEntryId={activeStackEntryId}
           isCollapsed={isCollapsed}
           detailsByEntry={stackEntryDetails}

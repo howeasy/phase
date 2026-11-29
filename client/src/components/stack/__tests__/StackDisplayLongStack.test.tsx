@@ -270,7 +270,7 @@ function expectScrolledToEnd() {
 
 /** Where the drawn target arc starts. */
 function arcStart() {
-  const [, x, y] = (document.querySelector("path[marker-end]")?.getAttribute("d") ?? "").split(" ");
+  const [, x, y] = (document.querySelector("[data-arrow-line]")?.getAttribute("d") ?? "").split(" ");
   return { x: Number(x), y: Number(y) };
 }
 

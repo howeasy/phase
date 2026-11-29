@@ -10,6 +10,12 @@ interface BoardInteractionState {
   blockableAttackerIds: Set<number>;
   boardChoiceObjectIds: Set<number>;
   committedAttackerIds: Set<number>;
+  /** Blockers the engine recorded for the current combat
+   *  (`combat.blocker_assignments` values). The UI's own staged map is cleared
+   *  when a declaration is submitted, so this is the only lasting "this
+   *  creature is blocking" fact. Computed once in GameBoard; each card reads
+   *  O(1). */
+  committedBlockerIds: Set<number>;
   /** Per-permanent count of attackers targeting it (Planeswalker / Battle
    *  attack targets). Computed once in GameBoard; each card reads O(1). */
   incomingAttackerCounts: ReadonlyMap<number, number>;
@@ -29,6 +35,7 @@ const EMPTY_STATE: BoardInteractionState = {
   blockableAttackerIds: EMPTY_SET,
   boardChoiceObjectIds: EMPTY_SET,
   committedAttackerIds: EMPTY_SET,
+  committedBlockerIds: EMPTY_SET,
   incomingAttackerCounts: EMPTY_MAP,
   manaTappableObjectIds: EMPTY_SET,
   selectableSacrificeObjectIds: EMPTY_SET,

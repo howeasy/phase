@@ -15,6 +15,7 @@ import {
   resolveObjectActivation,
 } from "../../viewmodel/cardActionChoice.ts";
 import { COUNTER_COLORS, formatCounterType } from "../../viewmodel/cardProps.ts";
+import { TARGET_MARK } from "../../viewmodel/boardAffordance.ts";
 import { getWaitingForObjectChoiceIds } from "../../viewmodel/gameStateView.ts";
 import { CardImage } from "../card/CardImage.tsx";
 import { CounterTooltip } from "../ui/CounterTooltip.tsx";
@@ -169,11 +170,11 @@ export function DialogAttachmentCard({ objectId, widthPx, onDismiss }: Props) {
     }
   };
 
-  // Glow ring conveys actionability — same color vocabulary PermanentCard
-  // uses (lime for valid target, cyan for activatable) so the dialog reads
-  // visually consistent with the battlefield.
+  // Glow ring conveys actionability — same colour vocabulary PermanentCard
+  // uses (dashed lime for a valid target, cyan for activatable) so the dialog
+  // reads visually consistent with the battlefield.
   const glowClass = isValidTarget
-    ? "outline outline-2 outline-black/80 ring-4 ring-lime-300 shadow-[0_0_18px_6px_rgba(190,242,100,0.72),inset_0_0_18px_4px_rgba(190,242,100,0.22)]"
+    ? TARGET_MARK
     : isActivatable
       ? "ring-2 ring-cyan-400 shadow-[0_0_14px_4px_rgba(34,211,238,0.55)]"
       : "";

@@ -37,6 +37,13 @@ import { renderDescription } from "../../utils/description.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { ABILITY_BLOCK_REASON_KEY } from "../../viewmodel/abilityBlockReason.ts";
+import {
+  ATTACK_MARK,
+  ATTACK_RING,
+  BLOCK_MARK,
+  BLOCK_RING,
+  TARGET_MARK,
+} from "../../viewmodel/boardAffordance.ts";
 import { buildGrantedKeywordSources, buildPTSources } from "../../viewmodel/attribution.ts";
 import { COUNTER_COLORS, computePTDisplay, counterIconClass, formatCounterType, toRoman } from "../../viewmodel/cardProps.ts";
 import { getCardDisplayColors } from "../card/cardFrame.ts";
@@ -386,6 +393,7 @@ export const PermanentCard = memo(function PermanentCard({
     activatableObjectIds,
     boardChoiceObjectIds,
     committedAttackerIds,
+    committedBlockerIds,
     incomingAttackerCounts,
     manaTappableObjectIds,
     selectableManaCostCreatureIds,
@@ -403,6 +411,7 @@ export const PermanentCard = memo(function PermanentCard({
   const selectedAttackers = useUiStore((s) => s.selectedAttackers);
   const toggleAttacker = useUiStore((s) => s.toggleAttacker);
   const blockerAssignments = useUiStore((s) => s.blockerAssignments);
+  const pendingBlocker = useUiStore((s) => s.pendingBlocker);
   const combatClickHandler = useUiStore((s) => s.combatClickHandler);
   const selectedCardIds = useUiStore((s) => s.selectedCardIds);
   const toggleSelectedCard = useUiStore((s) => s.toggleSelectedCard);
@@ -727,8 +736,21 @@ export const PermanentCard = memo(function PermanentCard({
     combatMode === "attackers" && selectedAttackers.includes(objectId);
   const isCommittedAttacker = committedAttackerIds.has(objectId);
   const isAttacking = isSelectingAttacker || isCommittedAttacker;
+  // A dashed mark means "you could pick this". `combatMode` is the declaration
+  // step this client is answering; the engine's legal set is the authority for
+  // the individual creature (as it already is for the click).
+  const canAttackNow = combatMode === "attackers" && isValidAttacker;
+  const canBlockNow =
+    combatMode === "blockers"
+    && waitingFor?.type === "DeclareBlockers"
+    && (waitingFor.data.valid_blocker_ids ?? []).includes(objectId)
+    && (waitingFor.data.valid_block_targets?.[objectId]?.length ?? 0) > 0;
+  // A solid sky ring means "picked or committed": the blocker awaiting its
+  // assignment, the UI's staged assignment, or the engine's committed block.
   const isBlocking =
-    combatMode === "blockers" && blockerAssignments.has(objectId);
+    (combatMode === "blockers"
+      && (pendingBlocker === objectId || blockerAssignments.has(objectId)))
+    || committedBlockerIds.has(objectId);
   // Passive imposed state: how many creatures are attacking this permanent?
   // Nonzero means a Planeswalker / Battle target declaration points here.
   const incomingAttackerCount = incomingAttackerCounts.get(objectId) ?? 0;
@@ -736,21 +758,23 @@ export const PermanentCard = memo(function PermanentCard({
 
   // Glow ring styles.
   // Priority tiers: (0) a candidate of the current target/choice prompt — the
-  // lime outline is the only target signal (no label), so it outranks combat
-  // rings; combat keeps its arrow/slide and ⚔ badge, (1) action I'm taking —
-  // attacking / blocking, (2) passive imposed state — under attack,
-  // (3) affordances offered — mana cost selection, activatable, tap undo,
-  // (4) idle selection.
+  // dashed lime outline is the only target signal (no label), so it outranks
+  // combat marks; combat keeps its arrow/slide and ⚔ badge, (1) action I'm
+  // taking — attacking / blocking in solid, then the same declaration step's
+  // "you could pick this" candidates in dashed, (2) passive imposed state —
+  // under attack, (3) affordances offered — mana cost selection, activatable,
+  // tap undo, (4) idle selection.
   let glowClass = "";
   if (isValidTarget) {
-    glowClass =
-      "outline outline-2 outline-black/80 ring-4 ring-lime-300 shadow-[0_0_18px_6px_rgba(190,242,100,0.72),inset_0_0_18px_4px_rgba(190,242,100,0.22)]";
+    glowClass = TARGET_MARK;
   } else if (isAttacking) {
-    glowClass =
-      "ring-2 ring-teal-300 shadow-[0_0_12px_3px_rgba(94,234,212,0.6)]";
+    glowClass = ATTACK_RING;
+  } else if (canAttackNow) {
+    glowClass = ATTACK_MARK;
   } else if (isBlocking) {
-    glowClass =
-      "ring-2 ring-orange-500 shadow-[0_0_12px_3px_rgba(249,115,22,0.7)]";
+    glowClass = BLOCK_RING;
+  } else if (canBlockNow) {
+    glowClass = BLOCK_MARK;
   } else if (isUnderAttack) {
     glowClass =
       "ring-2 ring-red-500 shadow-[0_0_14px_4px_rgba(220,38,38,0.55)]";
@@ -1500,9 +1524,9 @@ function AttackArrow({ upward }: { upward: boolean }) {
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="block h-full w-full overflow-visible">
         <defs>
           <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor="#d9fbff" stopOpacity="0.9" />
-            <stop offset="0.35" stopColor="#67dcf2" stopOpacity="0.55" />
-            <stop offset="1" stopColor="#1495c0" stopOpacity="0" />
+            <stop offset="0" stopColor="#ffe7d1" stopOpacity="0.9" />
+            <stop offset="0.35" stopColor="#fb923c" stopOpacity="0.55" />
+            <stop offset="1" stopColor="#c2410c" stopOpacity="0" />
           </linearGradient>
         </defs>
         <path d="M4 62 L50 4 L96 62 L96 81 L50 28 L4 81 Z" fill={`url(#${gradientId})`} />
@@ -1510,7 +1534,7 @@ function AttackArrow({ upward }: { upward: boolean }) {
         <path
           d="M4 62 L50 4 L96 62"
           fill="none"
-          stroke="#8cdeee"
+          stroke="#fdba74"
           strokeWidth="1.5"
           strokeLinejoin="miter"
           vectorEffect="non-scaling-stroke"
@@ -1519,7 +1543,7 @@ function AttackArrow({ upward }: { upward: boolean }) {
           <motion.path
             d="M4 62 L50 4 L96 62"
             fill="none"
-            stroke="#effeff"
+            stroke="#fff7ed"
             strokeWidth="2"
             vectorEffect="non-scaling-stroke"
             pathLength={1}

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { GameAction, GameObject, GameState } from "../../../adapter/types.ts";
+import type { GameAction, GameObject, GameState, WaitingFor } from "../../../adapter/types.ts";
 import type {
   InteractionChoiceId,
   InteractionId,
@@ -138,6 +138,17 @@ function makeState(): GameState {
   });
 }
 
+function declareBlockersWaitingFor(): WaitingFor {
+  return {
+    type: "DeclareBlockers",
+    data: {
+      player: 0,
+      valid_blocker_ids: [1],
+      valid_block_targets: { "1": [99] },
+    },
+  };
+}
+
 function affordanceHighlightClass(container: HTMLElement): string | undefined {
   return container.querySelector('[data-card-affordance-highlight="true"]')?.className;
 }
@@ -149,7 +160,12 @@ function renderPermanent(
   activatableObjectIds = new Set<number>(),
   undoableTapObjectIds = new Set<number>(),
   manaTappableObjectIds = new Set<number>(),
-  combat: { committedAttackerIds?: Set<number>; incomingAttackerCounts?: Map<number, number> } = {},
+  combat: {
+    committedAttackerIds?: Set<number>;
+    committedBlockerIds?: Set<number>;
+    incomingAttackerCounts?: Map<number, number>;
+    validAttackerIds?: Set<number>;
+  } = {},
 ) {
   return render(
     <BoardInteractionContext.Provider
@@ -158,12 +174,13 @@ function renderPermanent(
         blockableAttackerIds: new Set(),
         boardChoiceObjectIds,
         committedAttackerIds: combat.committedAttackerIds ?? new Set(),
+        committedBlockerIds: combat.committedBlockerIds ?? new Set(),
         incomingAttackerCounts: combat.incomingAttackerCounts ?? new Map(),
         manaTappableObjectIds,
         selectableSacrificeObjectIds,
         selectableManaCostCreatureIds: new Set(),
         undoableTapObjectIds,
-        validAttackerIds: new Set(),
+        validAttackerIds: combat.validAttackerIds ?? new Set(),
         validTargetObjectIds,
       }}
     >
@@ -316,6 +333,7 @@ describe("PermanentCard", () => {
       combatMode: null,
       selectedAttackers: [],
       blockerAssignments: new Map(),
+      pendingBlocker: null,
       combatClickHandler: null,
       selectedCardIds: [],
       pendingAbilityChoice: null,
@@ -476,7 +494,7 @@ describe("PermanentCard", () => {
   it("identifies a valid target by its outline alone, without a Target label", () => {
     const { container } = renderPermanent(new Set([1]));
 
-    expect(affordanceHighlightClass(container)).toContain("ring-lime-300");
+    expect(affordanceHighlightClass(container)).toContain("outline-lime-300");
     expect(screen.queryByText("Target")).not.toBeInTheDocument();
   });
 
@@ -495,7 +513,7 @@ describe("PermanentCard", () => {
 
     const { container } = renderPermanent(new Set([1]));
 
-    expect(affordanceHighlightClass(container)).toContain("ring-lime-300");
+    expect(affordanceHighlightClass(container)).toContain("outline-lime-300");
     expect(screen.getByTitle("Token copy of a real card")).toHaveTextContent("Token");
   });
 
@@ -506,7 +524,7 @@ describe("PermanentCard", () => {
 
     const { container } = renderPermanent(new Set([1]));
 
-    expect(affordanceHighlightClass(container)).toContain("ring-lime-300");
+    expect(affordanceHighlightClass(container)).toContain("outline-lime-300");
     expect(screen.getByTitle("Nontoken permanent copying another card")).toHaveTextContent("Copy");
   });
 
@@ -518,7 +536,7 @@ describe("PermanentCard", () => {
 
     const { container } = renderPermanent(new Set([1]));
 
-    expect(affordanceHighlightClass(container)).toContain("ring-lime-300");
+    expect(affordanceHighlightClass(container)).toContain("outline-lime-300");
     expect(screen.queryByText("Copy")).not.toBeInTheDocument();
     expect(screen.queryByText("Token")).not.toBeInTheDocument();
   });
@@ -531,7 +549,7 @@ describe("PermanentCard", () => {
 
     const { container } = renderPermanent(new Set([1]));
 
-    expect(affordanceHighlightClass(container)).toContain("ring-lime-300");
+    expect(affordanceHighlightClass(container)).toContain("outline-lime-300");
     expect(screen.queryByText("Token")).not.toBeInTheDocument();
     expect(screen.queryByText("Copy")).not.toBeInTheDocument();
   });
@@ -552,7 +570,7 @@ describe("PermanentCard", () => {
       { incomingAttackerCounts: new Map([[1, 1]]) },
     );
 
-    expect(affordanceHighlightClass(container)).toContain("ring-lime-300");
+    expect(affordanceHighlightClass(container)).toContain("outline-lime-300");
     expect(screen.getByTitle("Attacked by 1 creature")).toBeInTheDocument();
     expect(screen.getByTitle("Token copy of a real card")).toHaveTextContent("Token");
   });
@@ -569,8 +587,8 @@ describe("PermanentCard", () => {
     );
 
     const highlight = affordanceHighlightClass(container);
-    expect(highlight).toContain("ring-lime-300");
-    expect(highlight).not.toContain("ring-teal-300");
+    expect(highlight).toContain("outline-lime-300");
+    expect(highlight).not.toContain("ring-orange-400");
   });
 
   it("keeps the attack ring on a committed attacker that is not a valid target", () => {
@@ -585,8 +603,97 @@ describe("PermanentCard", () => {
     );
 
     const highlight = affordanceHighlightClass(container);
-    expect(highlight).toContain("ring-teal-300");
-    expect(highlight).not.toContain("ring-lime-300");
+    expect(highlight).toContain("ring-orange-400");
+    expect(highlight).not.toContain("outline-lime-300");
+  });
+
+  it("marks a creature that may attack with a dashed orange outline", () => {
+    useUiStore.setState({ combatMode: "attackers" });
+
+    const { container } = renderPermanent(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { validAttackerIds: new Set([1]) },
+    );
+
+    const highlight = affordanceHighlightClass(container);
+    expect(highlight).toContain("outline-dashed");
+    expect(highlight).toContain("outline-orange-400");
+    // Dashed is the "you could pick this" form; only a committed/selected
+    // attacker earns the solid ring.
+    expect(highlight).not.toContain("ring-orange-400");
+  });
+
+  it("leaves an eligible attacker unmarked outside the declare-attackers step", () => {
+    useUiStore.setState({ combatMode: null });
+
+    const { container } = renderPermanent(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { validAttackerIds: new Set([1]) },
+    );
+
+    expect(affordanceHighlightClass(container)).toBeUndefined();
+  });
+
+  it("marks a creature that may block with a dashed sky outline", () => {
+    const waitingFor = declareBlockersWaitingFor();
+    const gameState = { ...makeState(), waiting_for: waitingFor };
+    useGameStore.setState({ gameState, waitingFor });
+    useUiStore.setState({ combatMode: "blockers" });
+
+    const { container } = renderPermanent();
+
+    const highlight = affordanceHighlightClass(container);
+    expect(highlight).toContain("outline-dashed");
+    expect(highlight).toContain("outline-sky-400");
+    expect(highlight).not.toContain("ring-sky-400");
+  });
+
+  it("keeps a solid sky ring on the blocker awaiting its assignment", () => {
+    const waitingFor = declareBlockersWaitingFor();
+    const gameState = { ...makeState(), waiting_for: waitingFor };
+    useGameStore.setState({ gameState, waitingFor });
+    useUiStore.setState({ combatMode: "blockers", pendingBlocker: 1 });
+
+    const { container } = renderPermanent();
+
+    const highlight = affordanceHighlightClass(container);
+    expect(highlight).toContain("ring-sky-400");
+    expect(highlight).not.toContain("outline-sky-400");
+  });
+
+  it("keeps a solid sky ring on a committed blocker after the selection is cleared", () => {
+    // GameBoard derives committed blockers from the engine's combat, which
+    // outlives the UI's own assignment map (cleared when blockers are
+    // submitted), so a submitted blocker keeps its mark.
+    useUiStore.setState({
+      combatMode: null,
+      pendingBlocker: null,
+      blockerAssignments: new Map(),
+    });
+
+    const { container } = renderPermanent(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { committedBlockerIds: new Set([1]) },
+    );
+
+    const highlight = affordanceHighlightClass(container);
+    expect(highlight).toContain("ring-sky-400");
+    expect(highlight).not.toContain("outline-sky-400");
   });
 
   it("outlines an attacked planeswalker that is a valid target in lime", () => {
@@ -612,7 +719,7 @@ describe("PermanentCard", () => {
     );
 
     const highlight = affordanceHighlightClass(container);
-    expect(highlight).toContain("ring-lime-300");
+    expect(highlight).toContain("outline-lime-300");
     expect(highlight).not.toContain("ring-red-500");
     expect(screen.getByTitle("Attacked by 1 creature")).toBeInTheDocument();
   });
@@ -630,7 +737,7 @@ describe("PermanentCard", () => {
 
     const highlight = affordanceHighlightClass(container);
     expect(highlight).toContain("ring-red-500");
-    expect(highlight).not.toContain("ring-lime-300");
+    expect(highlight).not.toContain("outline-lime-300");
   });
 
   it("renders only the engine-classified battlefield keyword badges", () => {
@@ -2382,8 +2489,8 @@ describe("PermanentCard", () => {
     const { container } = renderPermanent(new Set([1]));
 
     const highlight = affordanceHighlightClass(container);
-    expect(highlight).toContain("ring-lime-300");
-    expect(highlight).not.toContain("ring-orange-500");
+    expect(highlight).toContain("outline-lime-300");
+    expect(highlight).not.toContain("ring-sky-400");
 
     fireEvent.click(container.querySelector('[data-object-id="1"]') as HTMLElement);
 
@@ -2671,6 +2778,7 @@ describe("PermanentCard", () => {
           blockableAttackerIds: new Set(),
           boardChoiceObjectIds: new Set(),
           committedAttackerIds: new Set(),
+          committedBlockerIds: new Set(),
           incomingAttackerCounts: new Map(),
           manaTappableObjectIds: new Set([39]),
           selectableSacrificeObjectIds: new Set(),
@@ -2781,6 +2889,7 @@ describe("PermanentCard", () => {
           blockableAttackerIds: new Set(),
           boardChoiceObjectIds: new Set(),
           committedAttackerIds: new Set(),
+          committedBlockerIds: new Set(),
           incomingAttackerCounts: new Map(),
           manaTappableObjectIds: new Set([40]),
           selectableSacrificeObjectIds: new Set(),
@@ -2843,6 +2952,7 @@ describe("PermanentCard", () => {
           blockableAttackerIds: new Set(),
           boardChoiceObjectIds: new Set(),
           committedAttackerIds: new Set(),
+          committedBlockerIds: new Set(),
           incomingAttackerCounts: new Map(),
           manaTappableObjectIds: new Set([41]),
           selectableSacrificeObjectIds: new Set(),
@@ -2895,6 +3005,7 @@ describe("PermanentCard", () => {
           blockableAttackerIds: new Set(),
           boardChoiceObjectIds: new Set(),
           committedAttackerIds: new Set(),
+          committedBlockerIds: new Set(),
           incomingAttackerCounts: new Map(),
           manaTappableObjectIds: new Set(),
           selectableSacrificeObjectIds: new Set(),
@@ -2982,6 +3093,7 @@ describe("PermanentCard", () => {
           blockableAttackerIds: new Set(),
           boardChoiceObjectIds: new Set(),
           committedAttackerIds: new Set(),
+          committedBlockerIds: new Set(),
           incomingAttackerCounts: new Map(),
           manaTappableObjectIds: new Set(),
           selectableSacrificeObjectIds: new Set(),
@@ -3044,6 +3156,7 @@ describe("PermanentCard", () => {
           blockableAttackerIds: new Set(),
           boardChoiceObjectIds: new Set(),
           committedAttackerIds: new Set(),
+          committedBlockerIds: new Set(),
           incomingAttackerCounts: new Map(),
           manaTappableObjectIds: new Set(),
           selectableSacrificeObjectIds: new Set(),
@@ -3108,6 +3221,7 @@ describe("PermanentCard", () => {
           blockableAttackerIds: new Set(),
           boardChoiceObjectIds: new Set(),
           committedAttackerIds: new Set(),
+          committedBlockerIds: new Set(),
           incomingAttackerCounts: new Map(),
           manaTappableObjectIds: new Set(),
           selectableSacrificeObjectIds: new Set(),
