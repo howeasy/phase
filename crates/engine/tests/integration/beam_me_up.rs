@@ -2170,8 +2170,8 @@ fn beam_me_up_spree_mode_is_offered_when_another_creature_or_land_pays() {
 /// {W}+{3}{W}{W} = six mana, payable only by sacrificing the mana creature for
 /// {R}{R} — which the return leg would hold.
 ///
-/// SYNTHETIC: no printed card needed beyond a returnable creature (the Tinder
-/// Wall fixture is trimmed).
+/// SYNTHETIC: the mana creature is a 0/3 stand-in for Tinder Wall's printed
+/// sacrifice ability, not the printed card.
 fn scotty_showdown_board(
     extra_creature: bool,
 ) -> (GameRunner, ObjectId, ObjectId, Option<ObjectId>) {
@@ -3383,13 +3383,18 @@ fn scotty_leaving_with_the_spell_on_the_stack_still_exiles_it() {
 /// and the cast raises no variant choice; each Scotty is barred from being
 /// returned only through its own grant, so the return prompt offers both and
 /// either may be chosen, latching the other Scotty's grant; and when one
-/// leaves, the other's grant keeps the card castable.
+/// leaves, the other's grant keeps the card castable. Mirror Gallery ("The
+/// \"legend rule\" doesn't apply.") is the printed permanent that keeps both
+/// legendary Scottys on the battlefield (CR 704.5j).
 #[test]
 fn two_scottys_grant_once_and_one_leaving_keeps_the_other_grant() {
     fn stage() -> (GameRunner, ObjectId, ObjectId, ObjectId) {
         let mut sc = GameScenario::new();
         sc.at_phase(Phase::PreCombatMain);
         let db = shared_card_db().expect("the integration card database");
+        // Mirror Gallery switches the legend rule off (CR 704.5j), so the two
+        // legendary Scottys coexist as two real granters.
+        sc.add_real_card(P0, "Mirror Gallery", Zone::Battlefield, db);
         let first = sc.add_real_card(P0, "Scotty, Miracle Worker", Zone::Battlefield, db);
         let second = sc.add_real_card(P0, "Scotty, Miracle Worker", Zone::Battlefield, db);
         let sorcery = sorcery_in_graveyard(&mut sc, P0, "Divination", db);
@@ -3397,23 +3402,6 @@ fn two_scottys_grant_once_and_one_leaving_keeps_the_other_grant() {
         sc.add_card_to_library_top(P0, "Library Card B");
         sc.with_mana_pool(P0, mana(ManaType::Blue, 6));
         let mut runner = sc.build();
-        // No printed card puts two Scottys on one board under the legend rule
-        // (CR 704.5j) except via a rule-bypass permanent such as Mirror
-        // Gallery, so the second copy is a synthetic de-legendaried stand-in
-        // (kept). It is the printed Scotty's abilities with its legendary
-        // supertype removed and its name changed, so the legend rule does not
-        // remove one of the two granters this test compares; its parsed
-        // abilities are the card database's.
-        retype(
-            &mut runner,
-            second,
-            &[CoreType::Creature],
-            &[],
-            &["Human", "Artificer"],
-        );
-        let second_copy = runner.state_mut().objects.get_mut(&second).unwrap();
-        second_copy.name = "Synthetic Scotty copy".to_string();
-        second_copy.base_name = "Synthetic Scotty copy".to_string();
         runner.state_mut().layers_dirty.mark_full();
         evaluate_layers(runner.state_mut());
         (runner, first, second, sorcery)
@@ -3654,9 +3642,8 @@ fn printed_and_scotty_beam_me_up_costs_are_both_offered() {
 
 /// P0 controls Scotty (full Oracle text) and Grizzly Bears, has `pool` in its
 /// mana pool, and it is P0's precombat main phase. `graveyard` stages P0's
-/// graveyard; `rehydrate` rehydrates real cards (CR 712.8a back faces, CR
-/// 2026-09-25 numbering) before
-/// layers are evaluated.
+/// graveyard; `rehydrate` rehydrates real cards (CR 712.8a back faces,
+/// 2026-09-25 edition numbering) before layers are evaluated.
 fn scotty_board_with(
     pool: Vec<ManaUnit>,
     rehydrate: Option<&CardDatabase>,
@@ -3680,7 +3667,7 @@ fn scotty_board_with(
     (runner, scotty, bears, cards)
 }
 
-/// S11 (CR 712.8a + CR 712.11b + CR 712.11c, all CR 2026-09-25 numbering):
+/// S11 (CR 712.8a + CR 712.11b + CR 712.11c, all 2026-09-25 edition numbering):
 /// Blex, Vexing Pest is a creature card in the graveyard, but its modal back
 /// face, Search for Blex, is a sorcery. Scotty's beam me up casts only instant
 /// and sorcery spells and "the beam me up cost is equal to that spell's mana
@@ -3804,7 +3791,7 @@ fn scotty_casts_a_modal_dfc_sorcery_back_face_for_that_faces_mana_cost() {
     assert_eq!(zone(&runner, blex), Zone::Exile, "then exile that spell");
 }
 
-/// S14 (CR 712.11c (CR 2026-09-25 numbering) + CR 601.2a): choosing Blex's
+/// S14 (CR 712.11c (2026-09-25 edition numbering) + CR 601.2a): choosing Blex's
 /// creature front face at the
 /// face prompt of a beam me up cast is refused by `apply()` itself, not only
 /// left out of the legal actions, and the refusal changes nothing: the card
@@ -4140,14 +4127,7 @@ fn scotty_grant_survives_or_is_removed_by_yixlid_jailer_by_timestamp() {
     assert_settled(&runner);
     assert_eq!(zone(&runner, sorcery), Zone::Exile);
     assert_eq!(zone(&runner, bears), Zone::Hand);
-    // The draw is deliberately not asserted. On main, Yixlid Jailer's layer-6
-    // RemoveAllAbilities clears a graveyard card's printed spell ability too:
-    // the layers.rs RemoveAllAbilities arm applies to graveyard objects (the
-    // affected filter's InZone Graveyard puts them in the scan population) and
-    // nothing restores that ability list on the move to the stack, whose Step-1
-    // reset only covers keywords. Divination therefore resolves without
-    // drawing. That is a pre-existing defect independent of beam me up; this
-    // test asserts only the grant, the offer, the return and the exile.
+    assert_eq!(hand(&runner, P0).len(), 3, "Bears plus two drawn cards");
     assert_eq!(zone(&runner, scotty), Zone::Battlefield);
 }
 
@@ -4481,7 +4461,7 @@ fn ark_milled_beam_me_up_card_offers_the_printed_cost_and_beam_me_up_side_by_sid
 
 /// F3: electing the beam me up option under the same grant still returns the
 /// creature, pays {2}{U} and exiles the spell (CR 118.9; exile-on-leave:
-/// CR 614.1a + CR 614.6 + CR 702.34a).
+/// CR 614.1a + CR 614.6, analogous to CR 702.34a (flashback)).
 #[test]
 fn ark_milled_beam_me_up_card_elected_through_beam_me_up_returns_and_exiles() {
     let (mut runner, ark, card, bears) = ark_board(true, 3);
@@ -5648,9 +5628,6 @@ fn graveyard_stomp_offer_needs_a_payable_beam_route() {
     assert_settled(&board.runner);
     assert!(has_adventure_permission(&board.runner, board.card));
 
-    // Lier alone (no beam me up source) cannot offer the inset face from the
-    // graveyard on this change either; main offers no graveyard Adventure
-    // route at all; not asserted either way.
     for (supports, with_return) in [(&[SCOTTY][..], false), (&[][..], true)] {
         let InsetBoard {
             mut runner, card, ..
@@ -5765,10 +5742,6 @@ fn scotty_and_lier_offer_flashback_beside_beam_for_stomp() {
             matches!(order, InsetExitOrder::Inset)
         );
     }
-
-    // Lier alone (no beam me up source) cannot offer the inset face from the
-    // graveyard on this change either; main offers no graveyard Adventure
-    // route at all; not asserted either way.
 }
 
 /// S1k (CR 715.3d + CR 616.1e): Kess's exile rider is a STATIC destination
@@ -6399,28 +6372,57 @@ fn countered_ordinary_beam_cast_sorcery_exiles_without_a_rod_link() {
 // turn a real grant into a missed offer.
 // ---------------------------------------------------------------------------
 
+/// Positive control for [`beam_discovery_board`]: the pool shared by both
+/// boards pays every graveyard card's printed cost, so each negative in the
+/// F6 test fails for the missing grant, not for an unpayable cost.
+fn assert_discovery_costs_payable(runner: &GameRunner) {
+    let pool = &runner.state().players[P0.0 as usize].mana_pool;
+    let total = pool_total(runner, P0);
+    for (label, printed) in [
+        (
+            "Halvar, God of Battle {2}{W}{W}",
+            cost(2, &[ManaCostShard::White, ManaCostShard::White]),
+        ),
+        (
+            "Sword of the Realms {1}{W}",
+            cost(1, &[ManaCostShard::White]),
+        ),
+        ("Bonecrusher Giant {2}{R}", cost(2, &[ManaCostShard::Red])),
+        ("Stomp {1}{R}", cost(1, &[ManaCostShard::Red])),
+        (
+            "Search for Blex {2}{B}{B}",
+            cost(2, &[ManaCostShard::Black, ManaCostShard::Black]),
+        ),
+        ("Blex, Vexing Pest {2}{G}", cost(2, &[ManaCostShard::Green])),
+    ] {
+        assert!(
+            engine::game::mana_payment::can_pay(pool, &printed),
+            "{label} is payable from the shared pool ({total} mana)"
+        );
+    }
+}
+
 /// P0's graveyard holds Bonecrusher Giant (a creature whose inset spell face
 /// is Stomp), Blex, Vexing Pest (a creature whose modal back face, Search for
 /// Blex, is a sorcery) and Halvar, God of Battle (a modal DFC whose back face,
 /// Sword of the Realms, carries a static that cannot grant beam me up), with
-/// Grizzly Bears on the battlefield. `with_scotty` adds Scotty, Miracle Worker
-/// and enough red, green, and black mana for Stomp's {1}{R} and Search for
-/// Blex's {2}{B}{B}; without it there is no beam me up source on the board.
+/// Grizzly Bears on the battlefield. Both boards carry the same pool, enough to
+/// pay every one of those printed costs; `with_scotty`'s only difference is
+/// Scotty, Miracle Worker, the beam me up source.
 fn beam_discovery_board(with_scotty: bool) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
     let db = shared_card_db().expect("the integration card database");
     if with_scotty {
         sc.add_real_card(P0, SCOTTY, Zone::Battlefield, db);
-        let mut pool = mana(ManaType::Red, 3);
-        pool.extend(mana(ManaType::Green, 5));
-        pool.extend(mana(ManaType::Black, 4));
-        sc.with_mana_pool(P0, pool);
-    } else {
-        let mut pool = mana(ManaType::Black, 4);
-        pool.extend(mana(ManaType::Green, 4));
-        sc.with_mana_pool(P0, pool);
     }
+    // White pays Halvar // Sword of the Realms, red Bonecrusher Giant // Stomp,
+    // black Search for Blex, green Blex, Vexing Pest.
+    let mut pool = mana(ManaType::White, 4);
+    pool.extend(mana(ManaType::Red, 4));
+    pool.extend(mana(ManaType::Green, 5));
+    pool.extend(mana(ManaType::Black, 4));
+    sc.with_mana_pool(P0, pool);
     sc.add_creature(P0, "Grizzly Bears", 2, 2);
     let giant = sc.add_real_card(P0, GIANT, Zone::Graveyard, db);
     let blex = sc.add_real_card(P0, "Blex, Vexing Pest", Zone::Graveyard, db);
@@ -6444,6 +6446,7 @@ fn beam_discovery_board(with_scotty: bool) -> (GameRunner, ObjectId, ObjectId, O
 #[test]
 fn no_beam_source_offers_no_graveyard_face_and_scotty_still_offers_stomp() {
     let (runner, giant, blex, halvar) = beam_discovery_board(false);
+    assert_discovery_costs_payable(&runner);
     assert!(
         !offers_cast_of(&runner, giant),
         "no beam me up source: Bonecrusher Giant's Stomp face is not castable"
@@ -6463,6 +6466,7 @@ fn no_beam_source_offers_no_graveyard_face_and_scotty_still_offers_stomp() {
     );
 
     let (runner, giant, blex, halvar) = beam_discovery_board(true);
+    assert_discovery_costs_payable(&runner);
     assert!(
         offers_cast_of(&runner, giant),
         "Scotty's grant still offers Stomp from the graveyard"

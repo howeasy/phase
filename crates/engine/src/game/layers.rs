@@ -13631,9 +13631,31 @@ fn apply_continuous_effect_filtered(
                 }
             }
             ContinuousModification::RemoveAllAbilities => {
-                Arc::make_mut(&mut obj.abilities).clear();
-                // CR 613.1f: every ability added after this removal is granted.
-                obj.granted_abilities_from = Some(0);
+                // CR 613.1f + CR 400.7: Layer 6 removes the object's ABILITY LIST. For a
+                // zone this pass does not own (Library/Graveyard/Exile/Command) Step 1
+                // never reclaims that write, so it is permanent rather than a
+                // characteristic (the pass owns Battlefield/Hand/Stack: battlefield
+                // re-seeds the full set, hand/stack re-seed keywords). It is also what the
+                // cast path reads: a card cast out of the graveyard keeps this ObjectId
+                // onto the stack (CR 400.7 makes a new object, but the materialized field
+                // rides the id), and `combined_spell_ability_def` then finds no spell
+                // ability, so the spell resolves as a no-op (Yixlid Jailer + a beam me up
+                // grant that survives by timestamp). Off-zone KEYWORD removal is still
+                // applied on demand by `off_zone_characteristics`, so this skip does not
+                // weaken flashback-class suppression.
+                //
+                // Scoped to the ability list, not the whole arm: trigger and static
+                // definitions are read from the live lists off-zone (trigger collection
+                // walks `obj.trigger_definitions`; `zones::counters_persist_on_move`
+                // walks `static_definitions`), so clearing them here is the mechanism
+                // that suppresses e.g. Genesis's graveyard upkeep trigger under Jailer.
+                // Their off-zone restore is the pre-existing leak class this fix does not
+                // widen.
+                if layer_pass_materializes_keywords(obj.zone) {
+                    Arc::make_mut(&mut obj.abilities).clear();
+                    // CR 613.1f: every ability added after this removal is granted.
+                    obj.granted_abilities_from = Some(0);
+                }
                 obj.trigger_definitions.clear();
                 // CR 613.1f + CR 611.2c: Layer 6 removes the object's ABILITIES.
                 // A rule effect that a resolved spell or ability stored here as a
