@@ -1246,8 +1246,6 @@ face = [
   { key = "labyrinth raptor", class = "dropped_qualifier", clauses = ["Whenever a creature you control with menace becomes blocked, defending player sacrifices a creature of their choice that's blocking it."] },
   { key = "ladies' knight", class = "condition_wrong", clauses = ["Spells cast by players wearing at least one item of women's clothing cost {1} less to cast."] },
   { key = "lae'zel, vlaakith's champion", class = "dropped_qualifier", clauses = ["If you would put one or more counters on a creature or planeswalker you control or on yourself, put that many plus one of each of those kinds of counters on that permanent or player instead."] },
-  { key = "lae'zel, wrathful warrior", class = "trigger_wrong", clauses = ["When this creature enters or specializes, create two 1/1 white Soldier creature tokens."] },
-  { key = "lake silencio", class = "wrong_object", clauses = ["If a creature dealt damage this way would die this turn, exile it instead."] },
   { key = "lancers en-kor", class = "wrong_duration", clauses = ["{0}: The next 1 damage that would be dealt to this creature this turn is dealt to target creature you control instead."] },
   { key = "laquatus's champion", class = "wrong_player", clauses = ["When this creature leaves the battlefield, that player gains 6 life."] },
   { key = "laquatus's disdain", class = "dropped_qualifier", clauses = ["Counter target spell cast from a graveyard."] },
