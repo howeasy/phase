@@ -2750,127 +2750,118 @@ fn restore_pending_target_selection(state: &mut GameState) -> Result<(), Persist
     ) {
         return Ok(());
     }
-    match state.waiting_for.clone() {
-        WaitingFor::TargetSelection {
-            pending_cast,
-            target_slots,
-            mode_labels,
-            selection,
-            ..
-        } => {
-            let ability = (*pending_cast.ability).clone();
-            if !chain_declares_give_control_recipient(&ability) {
-                return Ok(());
-            }
-            let Some(restored) = restored_announcement_target_slots(
-                state,
-                &ability,
-                pending_cast.distribute.as_ref(),
-                &target_slots,
-            )?
-            else {
-                return Ok(());
-            };
-            // CR 700.2: per-slot mode labels are built from the card's
-            // `AbilityDefinition`s and cannot be rebuilt from a `PendingCast`.
-            let modal = !mode_labels.is_empty()
-                || !pending_cast.chosen_modes.is_empty()
-                || !ability.selected_mode_labels.is_empty();
-            if !selection_is_pristine(&selection) || modal {
-                return Err(PersistedRestoreError::PendingTargetSelectionNotRestorable {
-                    object_id: pending_cast.object_id,
-                });
-            }
-            let rebuilt = begin_target_selection_for_ability(
-                state,
-                &ability,
-                &restored,
-                &pending_cast.target_constraints,
-            )
-            .map_err(|error| PersistedRestoreError::PrioritySettlementFailed(error.to_string()))?;
-            let player = restored
-                .first()
-                .and_then(|slot| slot.chooser)
-                .unwrap_or(ability.controller);
-            state.waiting_for = WaitingFor::TargetSelection {
-                player,
-                pending_cast,
-                target_slots: restored,
-                mode_labels: Vec::new(),
-                selection: rebuilt,
-            };
-            Ok(())
+    if let WaitingFor::TargetSelection {
+        pending_cast,
+        target_slots,
+        mode_labels,
+        selection,
+        ..
+    } = state.waiting_for.clone()
+    {
+        let ability = (*pending_cast.ability).clone();
+        if !chain_declares_give_control_recipient(&ability) {
+            return Ok(());
         }
-        WaitingFor::TriggerTargetSelection {
+        let Some(restored) = restored_announcement_target_slots(
+            state,
+            &ability,
+            pending_cast.distribute.as_ref(),
+            &target_slots,
+        )?
+        else {
+            return Ok(());
+        };
+        // CR 700.2: per-slot mode labels are built from the card's
+        // `AbilityDefinition`s and cannot be rebuilt from a `PendingCast`.
+        let modal = !mode_labels.is_empty()
+            || !pending_cast.chosen_modes.is_empty()
+            || !ability.selected_mode_labels.is_empty();
+        if !selection_is_pristine(&selection) || modal {
+            return Err(PersistedRestoreError::PendingTargetSelectionNotRestorable {
+                object_id: pending_cast.object_id,
+            });
+        }
+        let rebuilt = begin_target_selection_for_ability(
+            state,
+            &ability,
+            &restored,
+            &pending_cast.target_constraints,
+        )
+        .map_err(|error| PersistedRestoreError::PrioritySettlementFailed(error.to_string()))?;
+        let player = restored
+            .first()
+            .and_then(|slot| slot.chooser)
+            .unwrap_or(ability.controller);
+        state.waiting_for = WaitingFor::TargetSelection {
             player,
-            trigger_controller,
-            trigger_event,
-            trigger_events,
-            target_slots,
-            mode_labels,
-            target_constraints,
-            selection,
-            source_id,
-            description,
-        } => {
-            // A trigger's targets are chosen while it is put on the stack, so
-            // the trigger itself must still be the parked authority. A save
-            // whose trigger was already consumed has no prompt to repair and
-            // is skipped. The trigger event context is not re-pushed here: a
-            // chain slot whose legality depends on it fails the structural
-            // check and stays untouched.
-            let Some(pending_trigger) = state.pending_trigger.as_ref() else {
-                return Ok(());
-            };
-            let ability = (*pending_trigger.ability).clone();
-            let distribute = pending_trigger.distribute.clone();
-            let modal =
-                pending_trigger.modal.is_some() || !pending_trigger.mode_abilities.is_empty();
-            let object_id = pending_trigger.source_id;
-            if !chain_declares_give_control_recipient(&ability) {
-                return Ok(());
-            }
-            let Some(restored) = restored_announcement_target_slots(
-                state,
-                &ability,
-                distribute.as_ref(),
-                &target_slots,
-            )?
-            else {
-                return Ok(());
-            };
-            if !selection_is_pristine(&selection)
-                || modal
-                || !mode_labels.is_empty()
-                || !ability.selected_mode_labels.is_empty()
-            {
-                return Err(PersistedRestoreError::PendingTargetSelectionNotRestorable {
-                    object_id,
-                });
-            }
-            let rebuilt =
-                begin_target_selection_for_ability(state, &ability, &restored, &target_constraints)
-                    .map_err(|error| {
-                        PersistedRestoreError::PrioritySettlementFailed(error.to_string())
-                    })?;
-            // The trigger's `player` is kept: it was derived from the same
-            // ability and trigger context.
-            state.waiting_for = WaitingFor::TriggerTargetSelection {
-                player,
-                trigger_controller,
-                trigger_event,
-                trigger_events,
-                target_slots: restored,
-                mode_labels,
-                target_constraints,
-                selection: rebuilt,
-                source_id,
-                description,
-            };
-            Ok(())
-        }
-        _ => Ok(()),
+            pending_cast,
+            target_slots: restored,
+            mode_labels: Vec::new(),
+            selection: rebuilt,
+        };
+        return Ok(());
     }
+    let WaitingFor::TriggerTargetSelection {
+        player,
+        trigger_controller,
+        trigger_event,
+        trigger_events,
+        target_slots,
+        mode_labels,
+        target_constraints,
+        selection,
+        source_id,
+        description,
+    } = state.waiting_for.clone()
+    else {
+        return Ok(());
+    };
+    // A trigger's targets are chosen while it is put on the stack, so
+    // the trigger itself must still be the parked authority. A save
+    // whose trigger was already consumed has no prompt to repair and
+    // is skipped. The trigger event context is not re-pushed here: a
+    // chain slot whose legality depends on it fails the structural
+    // check and stays untouched.
+    let Some(pending_trigger) = state.pending_trigger.as_ref() else {
+        return Ok(());
+    };
+    let ability = (*pending_trigger.ability).clone();
+    let distribute = pending_trigger.distribute.clone();
+    let modal = pending_trigger.modal.is_some() || !pending_trigger.mode_abilities.is_empty();
+    let object_id = pending_trigger.source_id;
+    if !chain_declares_give_control_recipient(&ability) {
+        return Ok(());
+    }
+    let Some(restored) =
+        restored_announcement_target_slots(state, &ability, distribute.as_ref(), &target_slots)?
+    else {
+        return Ok(());
+    };
+    if !selection_is_pristine(&selection)
+        || modal
+        || !mode_labels.is_empty()
+        || !ability.selected_mode_labels.is_empty()
+    {
+        return Err(PersistedRestoreError::PendingTargetSelectionNotRestorable { object_id });
+    }
+    let rebuilt =
+        begin_target_selection_for_ability(state, &ability, &restored, &target_constraints)
+            .map_err(|error| PersistedRestoreError::PrioritySettlementFailed(error.to_string()))?;
+    // The trigger's `player` is kept: it was derived from the same
+    // ability and trigger context.
+    state.waiting_for = WaitingFor::TriggerTargetSelection {
+        player,
+        trigger_controller,
+        trigger_event,
+        trigger_events,
+        target_slots: restored,
+        mode_labels,
+        target_constraints,
+        selection: rebuilt,
+        source_id,
+        description,
+    };
+    Ok(())
 }
 
 /// CR 115.1a/c/d + CR 601.2c: does any node of this resolved chain declare a

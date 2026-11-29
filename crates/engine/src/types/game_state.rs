@@ -22353,7 +22353,7 @@ pub enum PersistedRestoreError {
     /// the ability's printed announcement, and the save has already announced
     /// past the missing slot (or the ability is modal). The prompt is never
     /// rebuilt on a guessed announcement.
-    #[error("the restored target prompt for {object_id:?} no longer matches the ability's printed announcement")]
+    #[error("RESTORE_INCOMPATIBLE_PENDING_TARGET_SELECTION: This saved game was paused while targets were being chosen for an ability that puts a permanent under another player's control, and it was made by an earlier version of the game that did not record the recipient as a separate target. The prompt cannot be rebuilt as the rules require, so it cannot be continued.")]
     PendingTargetSelectionNotRestorable { object_id: ObjectId },
     #[error("RESTORE_INCOMPATIBLE_ESCAPE_ENTRY: This saved game was paused while a permanent cast with Escape was entering. The earlier version could apply both counter amounts. Load a save from before the cast or start a new game.")]
     LegacyEscapeEntryNotRestorable,
