@@ -289,6 +289,8 @@ const nativeWebSocketMocks = vi.hoisted(() => {
   });
   return {
     real: false,
+    /** Revision the mocked seat client reports as its last command settlement. */
+    settledCommandRevision: null as number | null,
     initializePregame: vi.fn(),
     waitForPlayerSlots: vi.fn(),
     waitForGameStarted: vi.fn(async () => undefined),
@@ -342,6 +344,9 @@ vi.mock("../ws-adapter", async (original) => {
     return {
       get playerId() {
         return playerId;
+      },
+      get lastSettledRevision() {
+        return nativeWebSocketMocks.settledCommandRevision;
       },
       async initializePregame() {
         const attachment = await nativeWebSocketMocks.initializePregame.call(this);
@@ -608,6 +613,7 @@ beforeEach(() => {
   nativeWebSocketMocks.waitForPlayerSlots.mockReset();
   nativeWebSocketMocks.waitForGameStarted.mockReset();
   nativeWebSocketMocks.submitAction.mockReset();
+  nativeWebSocketMocks.settledCommandRevision = null;
   nativeWebSocketMocks.openSockets.clear();
   nativeWebSocketMocks.sentActions.length = 0;
   nativeWebSocketMocks.preSendRejections.length = 0;
@@ -632,6 +638,40 @@ afterEach(() => {
   // hoisted `vi.mock("../wasm-adapter")` and break subsequent tests.
   vi.clearAllMocks();
 });
+
+/**
+ * The id the guest stamped on its most recent action/interaction frame. The
+ * host echoes it only on that seat's settlement frame, so a test replying to a
+ * submission must echo it too; an id-less reply leaves the submission parked
+ * (by design, `SubmissionSlot.unmatched`).
+ *
+ * The frame reaches the fake connection a few microtasks after `submitAction`
+ * (the peer session's encode queue), so poll instead of assuming it is already
+ * decoded. Timers are not used: several callers run under fake timers. A caller
+ * that has already submitted once passes that id as `after`, so the poll cannot
+ * answer with the earlier frame while the new one is still queued.
+ */
+async function lastRequestId(
+  conn: FakeDataConnection,
+  type: "action" | "interaction",
+  after = 0,
+): Promise<number | undefined> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const messages = await conn.getSentMessages();
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index];
+      if (typeof message !== "object" || message === null || !("type" in message)) continue;
+      if (message.type !== type) continue;
+      if (!("requestId" in message)) return undefined;
+      const id = message.requestId;
+      if (typeof id !== "number") return undefined;
+      if (id > after) return id;
+      break;
+    }
+    await flushPromises();
+  }
+  return undefined;
+}
 
 interface FakePeer {
   on(event: string, handler: (conn: DataConnection) => void): void;
@@ -4684,6 +4724,49 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
     expect(mockGetState).not.toHaveBeenCalled();
   });
 
+  it("echoes a guest's request id on that seat's own publication only", async () => {
+    const { adapter, emitConnection } = makeHost(3);
+    await adapter.initialize();
+    const acting = await joinGuest(emitConnection, {
+      type: "guest_deck",
+      deckData: { player: { main_deck: [], sideboard: [] } },
+    });
+    const other = await joinGuest(emitConnection, {
+      type: "guest_deck",
+      deckData: { player: { main_deck: [], sideboard: [] } },
+    });
+    await adapter.initializeGame();
+    acting.sent.length = 0;
+    other.sent.length = 0;
+
+    await acting.simulateData({
+      type: "action",
+      senderPlayerId: 1,
+      action: { type: "PassPriority" },
+      requestId: 41,
+    });
+    await flushPromises();
+
+    const updatesFor = async (conn: FakeOpenableConnection) =>
+      (await conn.getSentMessages()).filter(
+        (message) => typeof message === "object"
+          && message !== null
+          && (message as { type?: string }).type === "state_update",
+      );
+    const actingUpdates = await updatesFor(acting);
+    const otherUpdates = await updatesFor(other);
+    const echoed = actingUpdates.filter(
+      (message) => typeof message === "object" && message !== null && "requestId" in message,
+    );
+    expect(echoed).toHaveLength(1);
+    expect(echoed[0]).toMatchObject({ requestId: 41 });
+    // A non-acting seat's copy never sees another seat's id.
+    expect(otherUpdates.some(
+      (message) => typeof message === "object" && message !== null && "requestId" in message,
+    )).toBe(false);
+    adapter.dispose();
+  });
+
   it("acknowledges a guest zero-count debug create without broadcasting a transition", async () => {
     const { adapter, emitConnection } = makeHost(2);
     await adapter.initialize();
@@ -4717,6 +4800,137 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
       .toBe(revisionBefore);
     expect(mockGetViewerSnapshot).not.toHaveBeenCalled();
     expect(mockGetState).not.toHaveBeenCalled();
+  });
+
+  it("answers a deferred refusal on the submitting session, not the reloaded seat's", async () => {
+    const { adapter, emitConnection } = makeHost(2);
+    await adapter.initialize();
+    const guest = await joinGuest(emitConnection, {
+      type: "guest_deck",
+      deckData: { player: { main_deck: [], sideboard: [] } },
+    });
+    await adapter.initializeGame();
+    const setup = (await guest.getSentMessages()).find(
+      (message): message is { type: "game_setup"; playerToken: string } =>
+        (message as { type?: string }).type === "game_setup",
+    );
+    guest.sent.length = 0;
+
+    const engine = deferred<void>();
+    mockSubmitAction.mockImplementationOnce(async () => {
+      await engine.promise;
+      throw new Error("refused");
+    });
+    const sending = guest.simulateData({
+      type: "action",
+      senderPlayerId: 1,
+      action: { type: "PassPriority" },
+      requestId: 1,
+    });
+    await flushPromises();
+    expect(mockSubmitAction).toHaveBeenCalledOnce();
+
+    // The guest page reloads. Its new adapter starts its own request ids at 1,
+    // so the old refusal must not answer the new page's first command.
+    guest.simulateClose();
+    const rejoin = await joinGuest(emitConnection, {
+      type: "reconnect",
+      playerToken: setup!.playerToken,
+    });
+    await vi.waitFor(async () => {
+      expect(await rejoin.getSentMessages()).toContainEqual(
+        expect.objectContaining({ type: "reconnect_ack" }),
+      );
+    }, { interval: 10, timeout: 2_000 });
+    // The ACK leaves before the seat is installed and the paused game resumes;
+    // wait for that so the settlement below sees the reloaded seat as current.
+    const host = adapter as unknown as { gameRunState: string };
+    await vi.waitFor(
+      () => expect(host.gameRunState).toBe("running"),
+      { interval: 10, timeout: 2_000 },
+    );
+
+    engine.resolve();
+    await sending;
+    await flushPromises();
+
+    const reloaded = await rejoin.getSentMessages() as P2PMessage[];
+    expect(reloaded.some((message) => message.type === "action_failed")).toBe(false);
+
+    // The reloaded page's own first command carries the same id 1; it must be
+    // answered by its own submission, never by the old refusal.
+    await rejoin.simulateData({
+      type: "action",
+      senderPlayerId: 1,
+      action: { type: "PassPriority" },
+      requestId: 1,
+    });
+    const ownAnswer = await rejoin.getSentMessages() as P2PMessage[];
+    expect(ownAnswer.some((message) => message.type === "action_failed")).toBe(false);
+    expect(ownAnswer).toContainEqual(expect.objectContaining({
+      type: "state_update",
+      requestId: 1,
+    }));
+    adapter.dispose();
+  });
+
+  it("answers a deferred no-op on the submitting session, not the reloaded seat's", async () => {
+    const { adapter, emitConnection } = makeHost(2);
+    await adapter.initialize();
+    const guest = await joinGuest(emitConnection, {
+      type: "guest_deck",
+      deckData: { player: { main_deck: [], sideboard: [] } },
+    });
+    await adapter.initializeGame();
+    const setup = (await guest.getSentMessages()).find(
+      (message): message is { type: "game_setup"; playerToken: string } =>
+        (message as { type?: string }).type === "game_setup",
+    );
+    guest.sent.length = 0;
+
+    const engine = deferred<void>();
+    mockSubmitAction.mockImplementationOnce(async () => {
+      await engine.promise;
+      return { events: [] };
+    });
+    const sending = guest.simulateData({
+      type: "action",
+      senderPlayerId: 1,
+      action: {
+        type: "Debug",
+        data: {
+          type: "CreateTokenCopy",
+          data: { source_id: 1, owner: 1, nonlegendary: false, count: 0 },
+        },
+      },
+      requestId: 1,
+    });
+    await flushPromises();
+    expect(mockSubmitAction).toHaveBeenCalledOnce();
+
+    guest.simulateClose();
+    const rejoin = await joinGuest(emitConnection, {
+      type: "reconnect",
+      playerToken: setup!.playerToken,
+    });
+    await vi.waitFor(async () => {
+      expect(await rejoin.getSentMessages()).toContainEqual(
+        expect.objectContaining({ type: "reconnect_ack" }),
+      );
+    }, { interval: 10, timeout: 2_000 });
+    const host = adapter as unknown as { gameRunState: string };
+    await vi.waitFor(
+      () => expect(host.gameRunState).toBe("running"),
+      { interval: 10, timeout: 2_000 },
+    );
+
+    engine.resolve();
+    await sending;
+    await flushPromises();
+
+    const reloaded = await rejoin.getSentMessages() as P2PMessage[];
+    expect(reloaded.some((message) => message.type === "action_noop")).toBe(false);
+    adapter.dispose();
   });
 
   it.each(["Card", "Token"] as const)(
@@ -6096,8 +6310,11 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
       { type: "ChoiceMade", data: { player: 1 } } as unknown as GameEvent,
     ];
     const pendingSubmit = adapter.submitAction({ type: "PassPriority" }, 1);
+    const requestId = await lastRequestId(conn, "action");
+    expect(requestId).toBeTypeOf("number");
     await conn.simulateData({
       type: "state_update",
+      requestId,
       state: remoteState("pending"),
       events: pendingEvents,
       logEntries: pendingLogs,
@@ -6223,6 +6440,7 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
     emitted.length = 0;
     let settled: unknown = null;
     void adapter.submitAction({ type: "PassPriority" }, 1).then((result) => { settled = result; });
+    const requestId = await lastRequestId(conn, "action");
 
     await conn.simulateData({ type: "state_withheld", revision: 4 });
     await flushPromises();
@@ -6230,7 +6448,7 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
     expect(emitted.filter((e) => e.type === "stateDelivery")).toEqual([]);
     expect(settled).toBeNull();
 
-    await conn.simulateData({ type: "state_withheld", revision: 6 });
+    await conn.simulateData({ type: "state_withheld", revision: 6, requestId });
     await flushPromises();
     expect((await acks()).slice(-1)[0]).toBe(6);
     expect(emitted.filter((e) => e.type === "stateDelivery")).toEqual([
@@ -6444,7 +6662,8 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
         },
       },
     }, 1);
-    await conn.simulateData({ type: "action_noop" });
+    const requestId = await lastRequestId(conn, "action");
+    await conn.simulateData({ type: "action_noop", requestId });
 
     await expect(pending).resolves.toEqual({ events: [], log_entries: [] });
     expect(await adapter.getSnapshot()).toBe(cachedSnapshot);
@@ -6767,10 +6986,12 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
       recoverable: true,
     });
 
-    // The displacing submission still settles normally off the next reply. The
-    // slot remains single and unkeyed: this does NOT make reply routing correct
-    // after a displacement, it only stops the displaced caller from parking.
-    await conn.simulateData({ type: "action_noop" });
+    // The displacing submission still settles off its OWN echoed reply. Reply
+    // routing is now keyed: the id on the wire decides which request a frame
+    // answers, so the late reply to the displaced request cannot settle this
+    // one.
+    const requestId = await lastRequestId(conn, "interaction");
+    await conn.simulateData({ type: "action_noop", requestId });
     await expect(displacing).resolves.toEqual({ events: [], log_entries: [] });
   });
 
@@ -6778,21 +6999,98 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
     const { adapter, conn } = await joinedGuest();
 
     const first = adapter.submitAction({ type: "PassPriority" }, 1);
-    await conn.simulateData({ type: "action_noop" });
+    const firstId = await lastRequestId(conn, "action");
+    await conn.simulateData({ type: "action_noop", requestId: firstId });
     await expect(first).resolves.toEqual({ events: [], log_entries: [] });
 
     // Sit just short of the FIRST submission's original 30s deadline, then park
     // a second submission. A timeout armed on park but cleared only in the
     // teardown helper survives the successful settle and fires below — against
-    // a submission the host has had barely a second to answer. The slot is
-    // unkeyed, so that rejection would hit whatever is parked, breaking normal
-    // play rather than fixing the freeze.
+    // a submission the host has had barely a second to answer.
     await vi.advanceTimersByTimeAsync(29_000);
     const second = adapter.submitInteraction({} as never, 1);
+    const secondId = await lastRequestId(conn, "interaction");
     await vi.advanceTimersByTimeAsync(2_000);
 
-    await conn.simulateData({ type: "action_noop" });
+    await conn.simulateData({ type: "action_noop", requestId: secondId });
     await expect(second).resolves.toEqual({ events: [], log_entries: [] });
+  });
+
+  it("settles a submission only on the publication echoing its request id", async () => {
+    const { adapter, conn } = await joinedGuest();
+    const settled = vi.fn();
+    const pending = adapter.submitAction({ type: "PassPriority" }, 1);
+    void pending.then(settled);
+    const requestId = await lastRequestId(conn, "action");
+    expect(typeof requestId).toBe("number");
+
+    // An unrelated publication (the opponent's action) updates the cache but is
+    // not this submission's answer. Before the wire id it settled whatever was
+    // parked and reported a refused cast as applied.
+    await conn.simulateData({
+      type: "state_update",
+      revision: 5,
+      state: remoteState("opponent"),
+      events: [],
+      legalActions: [],
+      autoPassRecommended: false,
+      manaPaymentShortcutActions: [],
+    });
+    await flushPromises();
+    expect(settled).not.toHaveBeenCalled();
+    expect(((await adapter.getState()) as unknown as { label: string }).label).toBe("opponent");
+
+    await conn.simulateData({
+      type: "state_update",
+      revision: 6,
+      state: remoteState("mine"),
+      events: [],
+      legalActions: [],
+      autoPassRecommended: false,
+      manaPaymentShortcutActions: [],
+      requestId,
+    });
+    await expect(pending).resolves.toEqual({ events: [], log_entries: undefined });
+  });
+
+  it("does not settle on a withheld notice with another request's id", async () => {
+    const { adapter, conn } = await joinedGuest();
+    const pending = adapter.submitAction({ type: "PassPriority" }, 1);
+    let settled = false;
+    void pending.then(() => { settled = true; }, () => { settled = true; });
+    const requestId = await lastRequestId(conn, "action");
+    expect(typeof requestId).toBe("number");
+
+    await conn.simulateData({ type: "state_withheld", revision: 5 });
+    await conn.simulateData({ type: "state_withheld", revision: 6, requestId: (requestId as number) + 100 });
+    await flushPromises();
+    expect(settled).toBe(false);
+
+    await conn.simulateData({ type: "state_withheld", revision: 7, requestId });
+    await expect(pending).resolves.toEqual({ events: [], log_entries: [] });
+  });
+
+  it("does not settle a retry with the timed-out request's late echo", async () => {
+    const { adapter, conn } = await joinedGuest();
+    const first = adapter.submitAction({ type: "PassPriority" }, 1);
+    let firstRejected = false;
+    void first.catch(() => { firstRejected = true; });
+    const firstId = await lastRequestId(conn, "action");
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(firstRejected).toBe(true);
+
+    const retry = adapter.submitAction({ type: "PassPriority" }, 1);
+    let retrySettled = false;
+    void retry.then(() => { retrySettled = true; });
+    const retryId = await lastRequestId(conn, "action");
+    expect(retryId).not.toBe(firstId);
+
+    await conn.simulateData({ type: "action_noop", requestId: firstId });
+    await flushPromises();
+    expect(retrySettled).toBe(false);
+
+    await conn.simulateData({ type: "action_noop", requestId: retryId });
+    await expect(retry).resolves.toEqual({ events: [], log_entries: [] });
   });
 
   it("guest preserves a structured stale engine rejection from the host", async () => {
@@ -6824,8 +7122,10 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
       { type: "ReorderHand", data: { order: [1, 2, 3] } } as unknown as GameAction,
       1,
     );
+    const staleId = await lastRequestId(conn, "action");
     await conn.simulateData({
       type: "action_rejected",
+      requestId: staleId,
       rejection: {
         code: "stale_action",
         disposition: "stale",
@@ -6841,8 +7141,11 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
 
     // A genuine rejection must still surface as a recoverable ACTION_REJECTED.
     const real = adapter.submitAction({ type: "PassPriority" }, 1);
+    const realId = await lastRequestId(conn, "action", staleId);
+    expect(realId).toBeGreaterThan(staleId!);
     await conn.simulateData({
       type: "action_rejected",
+      requestId: realId,
       rejection: {
         code: "invalid_action",
         disposition: "invalid",
@@ -6866,7 +7169,8 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
     expect(events).toHaveBeenCalledWith(expect.objectContaining({ type: "operationFailed" }));
     expect(events).not.toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
     const next = adapter.submitAction({ type: "PassPriority" }, 1);
-    await conn.simulateData({ type: "action_noop" });
+    const nextId = await lastRequestId(conn, "action");
+    await conn.simulateData({ type: "action_noop", requestId: nextId });
     await expect(next).resolves.toEqual({ events: [], log_entries: [] });
     adapter.dispose();
   });
@@ -6897,8 +7201,10 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
     await adapter.initializeGame();
 
     const pending = adapter.submitAction({ type: "PassPriority" }, 1);
+    const pendingId = await lastRequestId(conn, "action");
     await conn.simulateData({
       type: "action_rejected",
+      requestId: pendingId,
       rejection: { message: "untrusted host payload" },
     } as never);
     await expect(pending).rejects.toMatchObject({
@@ -7085,7 +7391,7 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
       (message) => (message as { type?: string; senderPlayerId?: number }).type === "action"
         && (message as { senderPlayerId?: number }).senderPlayerId === 3,
     )).toBe(true);
-    await secondConn.simulateData({ type: "action_noop" });
+    await secondConn.simulateData({ type: "action_noop", requestId: await lastRequestId(secondConn, "action") });
     await expect(action).resolves.toEqual({ events: [], log_entries: [] });
 
     const interaction = adapter.submitInteraction({} as never, 3);
@@ -7094,7 +7400,7 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
       (message) => (message as { type?: string; senderPlayerId?: number }).type === "interaction"
         && (message as { senderPlayerId?: number }).senderPlayerId === 3,
     )).toBe(true);
-    await secondConn.simulateData({ type: "action_noop" });
+    await secondConn.simulateData({ type: "action_noop", requestId: await lastRequestId(secondConn, "interaction") });
     await expect(interaction).resolves.toEqual({ events: [], log_entries: [] });
 
     const preview = adapter.previewManaPayment({ type: "PassPriority" }, 3);
@@ -8657,9 +8963,21 @@ describe("P2PHostAdapter — native withheld delivery", () => {
       await real.guest.initializeGame();
       real.events.length = 0;
 
+      let previousId = 0;
       for (const revision of [2, 3]) {
         const parked = track(real.guest.submitAction({ type: "PassPriority" }, 1));
-        await conn.simulateData({ type: "action", senderPlayerId: 1, action: { type: "PassPriority" } });
+        // Forward the frame the real guest actually sent, request id included:
+        // the host can only echo an id it received.
+        const requestId = await lastRequestId(real.conn, "action", previousId);
+        expect(requestId).toBeTypeOf("number");
+        previousId = requestId!;
+        nativeWebSocketMocks.settledCommandRevision = revision;
+        await conn.simulateData({
+          type: "action",
+          senderPlayerId: 1,
+          action: { type: "PassPriority" },
+          requestId,
+        });
         for (const seat of seats) seat(withheldReport(revision));
         await vi.waitFor(async () => expect(await gameFrames(conn)).toHaveLength(revision));
         const frame = (await gameFrames(conn))[revision - 1];
@@ -8696,6 +9014,112 @@ describe("P2PHostAdapter — native withheld delivery", () => {
         .toEqual(["stateDelivery:null", "stateChanged"]);
     } finally {
       real.guest.dispose();
+      adapter.dispose();
+    }
+  });
+
+  it("keys a guest's settlement to its own revision when another seat publishes first", async () => {
+    const { adapter, guests: [conn], seats } = await startMockedNativeGame(3);
+    try {
+      // The server answered this guest's command at revision 6.
+      nativeWebSocketMocks.settledCommandRevision = 6;
+      await conn.simulateData({
+        type: "action",
+        senderPlayerId: 1,
+        action: { type: "PassPriority" },
+        requestId: 41,
+      });
+
+      // Another seat's revision is fanned out first. It must not answer the
+      // guest's parked submission: the old per-seat queue would hand it the id.
+      for (const seat of seats) seat(viewReport(5, "other seat"));
+      await vi.waitFor(async () => expect(await gameFrames(conn)).toHaveLength(2));
+      const otherFrame = (await gameFrames(conn))[1];
+      expect(otherFrame).toMatchObject({ type: "state_update", revision: 5 });
+      expect(otherFrame).not.toHaveProperty("requestId");
+
+      // The revision that settled the command carries its id.
+      for (const seat of seats) seat(viewReport(6, "acting seat"));
+      await vi.waitFor(async () => expect(await gameFrames(conn)).toHaveLength(3));
+      expect((await gameFrames(conn))[2]).toMatchObject({
+        type: "state_update",
+        revision: 6,
+        requestId: 41,
+      });
+    } finally {
+      adapter.dispose();
+    }
+  });
+
+  it("echoes a command whose seat report lands before the submission promise settles", async () => {
+    const { adapter, guests: [conn], seats } = await startMockedNativeGame(2);
+    try {
+      nativeWebSocketMocks.settledCommandRevision = 7;
+      nativeWebSocketMocks.submitAction.mockImplementationOnce(async () => {
+        // A real seat's loopback report reaches the bridge while the acting
+        // seat's own submission promise is still pending. Wait for the host's
+        // publication of that revision, which follows the fan-out.
+        const publication = deferred<void>();
+        const unsubscribe = adapter.onEvent((event) => {
+          if (event.type === "stateChanged") publication.resolve(undefined);
+        });
+        for (const seat of seats) seat(viewReport(7, "answered"));
+        await publication.promise;
+        unsubscribe();
+        return { events: [] };
+      });
+
+      await conn.simulateData({
+        type: "action",
+        senderPlayerId: 1,
+        action: { type: "PassPriority" },
+        requestId: 41,
+      });
+
+      const update = (await gameFrames(conn)).find(
+        (message) => message.type === "state_update" && message.revision === 7,
+      );
+      // Registering only after the await would fan the answering revision out
+      // without its id, leaving the guest to time out on an applied action.
+      expect(update).toMatchObject({ type: "state_update", revision: 7, requestId: 41 });
+    } finally {
+      adapter.dispose();
+    }
+  });
+
+  it("repeats a lost settlement echo on the heal until the guest acknowledges it", async () => {
+    const { adapter, guests: [conn], seats } = await startMockedNativeGame(2);
+    try {
+      nativeWebSocketMocks.settledCommandRevision = 8;
+      await conn.simulateData({
+        type: "action",
+        senderPlayerId: 1,
+        action: { type: "PassPriority" },
+        requestId: 41,
+      });
+
+      // The answering frame never reaches the seat: it applies nothing and
+      // acknowledges nothing.
+      conn.stopAcking();
+      for (const seat of seats) seat(viewReport(8, "answered"));
+      await vi.waitFor(async () => expect(await gameFrames(conn)).toHaveLength(2));
+      expect((await gameFrames(conn))[1]).toMatchObject({ type: "state_update", revision: 8, requestId: 41 });
+
+      // The redelivery sweep must still answer the parked command.
+      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.waitFor(async () => expect(await gameFrames(conn)).toHaveLength(3));
+      expect((await gameFrames(conn))[2]).toMatchObject({ type: "state_update", requestId: 41 });
+
+      // Once the seat acknowledges, the completion is spent: a later
+      // publication to it no longer carries a stale id.
+      conn.resumeAcking();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.waitFor(async () => expect(await gameFrames(conn)).toHaveLength(4));
+      for (const seat of seats) seat(viewReport(9, "later"));
+      await vi.waitFor(async () =>
+        expect((await gameFrames(conn)).slice(-1)[0]).toMatchObject({ type: "state_update", revision: 9 }));
+      expect((await gameFrames(conn)).slice(-1)[0]).not.toHaveProperty("requestId");
+    } finally {
       adapter.dispose();
     }
   });

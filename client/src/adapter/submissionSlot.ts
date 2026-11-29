@@ -34,12 +34,21 @@ export interface UnmatchedCompletion {
  *
  * Correlation is decided from the pending submission, never from the current
  * server info, so a command always follows the rules it was sent under.
- * Command ids are monotonic per slot and never reused, so a late echo from a
- * previous socket cannot match a later command.
+ * Command ids are monotonic process-wide and never reused, so a late echo from a
+ * previous connection cannot match a later command and a fresh session does not
+ * restart at an id an old one is still owed.
+ *
+ * The P2P guest uses the same mechanism with the id carried as the frame's
+ * `requestId`: `claim(..., true)` allocates it, the host echoes it on the
+ * submitting seat's settlement frame, and `take(requestId)` settles only that
+ * request. Nothing here is WebSocket-specific; `stamp` is the only
+ * `command_id`-shaped helper and the P2P path builds its own frame field.
  */
 export class SubmissionSlot {
   private pending: PendingSubmission | null = null;
-  private nextCommandId = 1;
+  /** Process-wide: a new slot (a new connection, a new session) must not hand
+   *  out an id an old connection's late echo could still carry. */
+  private static nextCommandId = 1;
 
   get occupied(): boolean {
     return this.pending !== null;
@@ -59,7 +68,7 @@ export class SubmissionSlot {
     const submission: PendingSubmission = {
       resolve,
       reject,
-      commandId: correlate ? this.nextCommandId++ : null,
+      commandId: correlate ? SubmissionSlot.nextCommandId++ : null,
     };
     this.pending = submission;
     return submission;

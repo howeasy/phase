@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 
-import { HAND_DRAG_PLAY_THRESHOLD } from "../../hooks/useDragToCast.ts";
-import { useUiStore } from "../../stores/uiStore.ts";
+import { HAND_PLAY_THRESHOLD_PX } from "../../game/cardGesture/release.ts";
+import { useGameStore } from "../../stores/gameStore.ts";
+import { newCardGestureHoldOwner, useUiStore } from "../../stores/uiStore.ts";
 
 const HOLD_DELAY_MS = 400;
 const PRE_HOLD_MOVE_THRESHOLD_PX = 12;
@@ -52,7 +53,9 @@ export function useHandScrubPreview(
   options: {
     isPlayable?: (objectId: number) => boolean;
     canReleaseToCast?: (objectId: number) => boolean;
-    onReleaseToCast?: (objectId: number) => void;
+    /** Returns the submission's settlement when one is sent: the held pose and
+     *  the auto-pass hold stay live until it resolves. */
+    onReleaseToCast?: (objectId: number) => Promise<unknown> | void;
   } = {},
 ) {
   const { isPlayable, canReleaseToCast, onReleaseToCast } = options;
@@ -79,6 +82,23 @@ export function useHandScrubPreview(
   const castReadyRef = useRef(false);
   const suppressClickRef = useRef(false);
   const suppressResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Identifies the gesture that opened the held pose, so a superseded
+   *  submission cannot clear a newer gesture's hold when it settles. */
+  const gestureGenerationRef = useRef(0);
+  /** The owner id of the gesture currently on the hand, if any. */
+  const holdOwnerRef = useRef<string | null>(null);
+  /** Every owner id this hook acquired and has not released yet. */
+  const heldOwnersRef = useRef<Set<string>>(new Set());
+
+  const acquireHold = useCallback((owner: string) => {
+    heldOwnersRef.current.add(owner);
+    useUiStore.getState().acquireCardGestureHold(owner);
+  }, []);
+
+  const releaseHold = useCallback((owner: string | null) => {
+    if (owner === null || !heldOwnersRef.current.delete(owner)) return;
+    useUiStore.getState().releaseCardGestureHold(owner);
+  }, []);
 
   const clearClickSuppression = useCallback(() => {
     suppressClickRef.current = false;
@@ -149,7 +169,7 @@ export function useHandScrubPreview(
         phase === "drag"
         && playable
         && canReleaseToCast?.(objectId)
-        && offsetY < HAND_DRAG_PLAY_THRESHOLD
+        && offsetY < HAND_PLAY_THRESHOLD_PX
         && y < bounds.top,
       );
       castReadyRef.current = castReady;
@@ -166,39 +186,120 @@ export function useHandScrubPreview(
     [canReleaseToCast, containerRef, isPlayable, setMobileHandGesture],
   );
 
-  const finishScrub = useCallback((allowCast = false) => {
+  const finishScrub = useCallback((allowCast = false, suppressClick = true) => {
     const wasScrubbing = scrubbingRef.current;
     const castObjectId =
       allowCast && castReadyRef.current ? activeObjectIdRef.current : null;
+    const generation = ++gestureGenerationRef.current;
+    const owner = holdOwnerRef.current;
+    // Read before the preview is dismissed: dismissal also drops the gesture.
+    const heldGesture = useUiStore.getState().mobileHandGesture;
     clearHoldTimer();
     scrubbingRef.current = false;
     pointerIdRef.current = null;
     clearActiveCard();
-    setMobileHandGesture(null);
     if (wasScrubbing) {
       dismissPreview();
-      suppressClickRef.current = true;
-      if (suppressResetRef.current != null) clearTimeout(suppressResetRef.current);
-      // WKWebView can dispatch the compatibility click well after pointerup.
-      // Keep the guard alive long enough to consume it; a new pointer gesture
-      // clears the guard immediately so a deliberate follow-up tap still works.
-      suppressResetRef.current = setTimeout(
-        clearClickSuppression,
-        RELEASE_CLICK_SUPPRESSION_MS,
-      );
+      if (suppressClick) {
+        suppressClickRef.current = true;
+        clearTimeout(suppressResetRef.current ?? undefined);
+        // WKWebView can dispatch the compatibility click well after pointerup.
+        // Keep the guard alive long enough to consume it; a new pointer gesture
+        // clears the guard immediately so a deliberate follow-up tap still works.
+        suppressResetRef.current = setTimeout(
+          clearClickSuppression,
+          RELEASE_CLICK_SUPPRESSION_MS,
+        );
+      }
     }
-    if (castObjectId != null) onReleaseToCast?.(castObjectId);
-  }, [clearActiveCard, clearClickSuppression, clearHoldTimer, dismissPreview, onReleaseToCast, setMobileHandGesture]);
+    if (castObjectId == null) {
+      releaseHold(owner);
+      setMobileHandGesture(null);
+      return;
+    }
+    // The submission owns the held pose and the auto-pass hold until it
+    // settles: a card whose dispatch is still in flight is still held, and a
+    // gesture that starts meanwhile claims a newer owner that this settlement
+    // must not release.
+    const pending = onReleaseToCast?.(castObjectId);
+    if (!(pending instanceof Promise)) {
+      releaseHold(owner);
+      setMobileHandGesture(null);
+      return;
+    }
+    setMobileHandGesture(heldGesture);
+    void pending.finally(() => {
+      releaseHold(owner);
+      if (gestureGenerationRef.current === generation) setMobileHandGesture(null);
+    });
+  }, [clearActiveCard, clearClickSuppression, clearHoldTimer, dismissPreview, onReleaseToCast, releaseHold, setMobileHandGesture]);
+
+  /** Cancel without a cast: a hidden tab, undo, session or prompt change must
+   *  not send an action, and must not swallow the player's next real tap. */
+  const cancelScrub = useCallback(() => {
+    const live = pointerIdRef.current !== null
+      || scrubbingRef.current
+      || timerRef.current !== null;
+    if (!live) return;
+    finishScrub(false, false);
+  }, [finishScrub]);
 
   useEffect(() => {
     return () => {
       clearHoldTimer();
       clearActiveCard();
       clearClickSuppression();
+      for (const owner of heldOwnersRef.current) {
+        useUiStore.getState().releaseCardGestureHold(owner);
+      }
+      heldOwnersRef.current.clear();
       setMobileHandGesture(null);
       if (scrubbingRef.current) dismissPreview();
     };
   }, [clearActiveCard, clearClickSuppression, clearHoldTimer, dismissPreview, setMobileHandGesture]);
+
+  // A second finger that lands anywhere else never reaches the hand's React
+  // pointer stream. Observe contacts at the window while a gesture is live so
+  // a touch on the battlefield still takes the hand's gesture away.
+  useEffect(() => {
+    if (!enabled || typeof window === "undefined") return;
+    const onWindowPointerDown = (event: PointerEvent) => {
+      if (pointerIdRef.current === null) return;
+      if (event.pointerId === pointerIdRef.current) return;
+      finishScrub(false);
+    };
+    window.addEventListener("pointerdown", onWindowPointerDown, true);
+    return () => window.removeEventListener("pointerdown", onWindowPointerDown, true);
+  }, [enabled, finishScrub]);
+
+  // The cancellations the hand's pointer stream cannot see. The same sources
+  // cancel a desktop gesture: undo, a session change, a prompt change and a
+  // hidden tab. A submitted cast is not cancelled (its dispatch owns it): by
+  // then no pointer, timer or preview is live here.
+  useEffect(() => {
+    if (!enabled) return;
+    const unsubscribe = useGameStore.subscribe((next, prev) => {
+      if (next.pendingUndoId !== prev.pendingUndoId && next.pendingUndoId !== null) {
+        cancelScrub();
+      }
+      if (next.gameSessionGeneration !== prev.gameSessionGeneration) cancelScrub();
+      // A prompt change cancels a card drag that has left the hand; a mere
+      // held preview (not yet a lift) is not answering the prompt and stays.
+      if (next.waitingFor !== prev.waitingFor && draggingCardRef.current) cancelScrub();
+    });
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && document.hidden) cancelScrub();
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
+    return () => {
+      unsubscribe();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
+    };
+  }, [cancelScrub, enabled]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -219,7 +320,14 @@ export function useHandScrubPreview(
 
   const onPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLElement>) => {
-      if (!enabled || event.pointerType === "mouse" || !event.isPrimary || event.button !== 0) {
+      if (!enabled) return;
+      // A second contact is never the held pointer's own stream: the gesture
+      // was taken away, so it is cancelled without sending anything.
+      if (pointerIdRef.current !== null && event.pointerId !== pointerIdRef.current) {
+        finishScrub(false);
+        return;
+      }
+      if (event.pointerType === "mouse" || !event.isPrimary || event.button !== 0) {
         return;
       }
 
@@ -236,6 +344,11 @@ export function useHandScrubPreview(
       clearClickSuppression();
       clearHoldTimer();
       setMobileHandGesture(null);
+      // A new gesture owns a new generation: an older in-flight submission
+      // settling later must not clear this gesture's pose or hold.
+      gestureGenerationRef.current += 1;
+      const owner = newCardGestureHoldOwner();
+      holdOwnerRef.current = owner;
       pointerIdRef.current = event.pointerId;
       startRef.current = { x: event.clientX, y: event.clientY };
       try {
@@ -249,10 +362,13 @@ export function useHandScrubPreview(
         timerRef.current = null;
         const objectId = inspectAtPoint(x, y);
         scrubbingRef.current = objectId != null;
-        if (objectId != null) updateGesture(objectId, x, y, "preview");
+        if (objectId != null) {
+          acquireHold(owner);
+          updateGesture(objectId, x, y, "preview");
+        }
       }, HOLD_DELAY_MS);
     },
-    [clearClickSuppression, clearHoldTimer, enabled, inspectAtPoint, setMobileHandGesture, updateGesture],
+    [acquireHold, clearClickSuppression, clearHoldTimer, enabled, finishScrub, inspectAtPoint, setMobileHandGesture, updateGesture],
   );
 
   const onPointerMove = useCallback(

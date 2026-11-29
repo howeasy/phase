@@ -2008,6 +2008,13 @@ export class WebSocketAdapter implements EngineAdapter {
   private _gameCode: string | null = null;
   private fullSessionKey: FullSessionKey | null = null;
   private readonly submission = new SubmissionSlot();
+  /**
+   * Server revision that settled the command in `submission`, when the settling
+   * frame carried one. The P2P host correlates a guest's submission with the
+   * exact revision that answers it instead of hoping the next publication to
+   * that seat is its own. Reset when a command claims the slot.
+   */
+  private settledCommandRevision: number | null = null;
   private nextManaPaymentPreviewRequestId = 1;
   private pendingManaPaymentPreviews = new Map<
     number,
@@ -2177,6 +2184,11 @@ export class WebSocketAdapter implements EngineAdapter {
 
   get playerId(): PlayerId | null {
     return this._playerId;
+  }
+
+  /** Revision that answered the most recently settled command, if it carried one. */
+  get lastSettledRevision(): number | null {
+    return this.settledCommandRevision;
   }
 
   /** Reconnect credentials for this session, or null until the server has
@@ -3176,6 +3188,7 @@ export class WebSocketAdapter implements EngineAdapter {
       // Claim before emitting: event listeners run synchronously and may submit
       // again while handling actionPendingChanged.
       const submission = this.submission.claim(resolve, reject, this.commandCorrelationNegotiated());
+      this.settledCommandRevision = null;
       try {
         this.emit({ type: "actionPendingChanged", pending: true });
       } catch (error) {
@@ -4475,6 +4488,7 @@ export class WebSocketAdapter implements EngineAdapter {
           if (msg.command_id !== undefined) {
             const stalePending = this.submission.take(msg.command_id);
             if (stalePending) {
+              this.settledCommandRevision = data.state_revision;
               stalePending.resolve({ events: data.events, log_entries: data.log_entries });
               this.emit({ type: "actionPendingChanged", pending: false });
             }
@@ -4503,6 +4517,7 @@ export class WebSocketAdapter implements EngineAdapter {
         const pending = this.submission.take(msg.command_id);
         const resolvedAction = pending !== null;
         if (pending) {
+          this.settledCommandRevision = data.state_revision;
           pending.resolve({ events: data.events, log_entries: data.log_entries });
           this.emit({ type: "actionPendingChanged", pending: false });
         }
@@ -4598,6 +4613,7 @@ export class WebSocketAdapter implements EngineAdapter {
         } else {
           const pending = this.submission.take(msg.command_id);
           if (pending) {
+            this.settledCommandRevision = data.state_revision;
             pending.resolve({ events: [], log_entries: [] });
             this.emit({ type: "actionPendingChanged", pending: false });
           }

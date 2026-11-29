@@ -1,14 +1,14 @@
-import { memo, useRef } from "react";
+import { memo } from "react";
 import { motion } from "framer-motion";
-import type { PanInfo } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
 import type { CompanionInfo } from "../../adapter/types.ts";
 import { getCardImageSrcSetProps } from "../card/cardImageSrcSet.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
+import { useCardGesture } from "../../hooks/useCardGesture.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
-import { dispatchAction } from "../../game/dispatch.ts";
-import { DRAG_PLAY_THRESHOLD } from "../../hooks/useDragToCast.ts";
+import { dispatchAction, dispatchActionWithOutcome } from "../../game/dispatch.ts";
+import { decideCardRelease } from "../../game/cardGesture/release.ts";
 import type { ZoneTheme } from "../../viewmodel/zoneAffordance.ts";
 
 interface CompanionFanCardProps {
@@ -48,7 +48,6 @@ const CompanionFanCard = memo(function CompanionFanCard({
   zIndex,
 }: CompanionFanCardProps) {
   const { t } = useTranslation("game");
-  const setDragging = useUiStore((s) => s.setDragging);
   const cardName = companion.card.card.name;
   const { src, rungs, advanceFailedSource } = useCardImage(cardName, {
     size: "normal",
@@ -57,14 +56,33 @@ const CompanionFanCard = memo(function CompanionFanCard({
     oracleId: companion.card.card.scryfall_oracle_id ?? undefined,
     ownerPrinting: companion.printing,
   });
-  // Suppress dragSnapToOrigin only when the flick actually activated, so a
-  // short/sideways drag springs back into the fan instead of flying off.
-  const playedRef = useRef(false);
-
-  const activate = () => dispatchAction({ type: "CompanionToHand" });
+  // Both the click and the flick dispatch the GLOBAL `CompanionToHand`; one
+  // gesture now covers both, so a successful drag cannot activate twice (the
+  // synthetic click is swallowed) and a short/sideways drag sends nothing.
+  const activate = () => {
+    void dispatchAction({ type: "CompanionToHand" });
+  };
+  const interactionDisabled = useUiStore((s) => s.boardChoiceLayerActive);
+  const gesture = useCardGesture<HTMLDivElement>({
+    source: "companion",
+    draggable: canActivate,
+    disabled: interactionDisabled,
+    restY: () => restingY + arcOffset,
+    decide: ({ offset }) => decideCardRelease({
+      source: "companion",
+      offset,
+      insideHand: false,
+      reorderAllowed: false,
+      eligible: canActivate,
+      disabled: interactionDisabled,
+      livePrompt: false,
+    }),
+    commitPlay: () => dispatchActionWithOutcome({ type: "CompanionToHand" }),
+  });
 
   return (
     <motion.div
+      ref={gesture.scope}
       layout
       initial={{ opacity: 0, y: restingY + 10 }}
       animate={{ opacity: 1, y: restingY + arcOffset, rotate: rotation }}
@@ -72,25 +90,10 @@ const CompanionFanCard = memo(function CompanionFanCard({
       whileHover={{ y: hoverY + arcOffset, scale: 1.08, zIndex: 30 }}
       whileDrag={{ scale: 1.05, zIndex: 9999 }}
       transition={{ duration: 0.25, layout: { duration: 0.15, delay: 0 } }}
-      drag={canActivate}
-      dragConstraints={false}
-      dragElastic={0}
-      dragSnapToOrigin={!playedRef.current}
-      onDragStart={() => {
-        playedRef.current = false;
-        setDragging(true);
-      }}
-      onDragEnd={(_event, info: PanInfo) => {
-        setDragging(false);
-        // Cast-only: flick up past the threshold. Legality is already gated by
-        // `canActivate` (drag is disabled otherwise), so no extra check here.
-        if (info.offset.y < DRAG_PLAY_THRESHOLD) {
-          playedRef.current = true;
-          activate();
-        }
-      }}
+      {...gesture.surface}
       onClick={(e) => {
         e.stopPropagation();
+        if (gesture.consumeClick()) return;
         if (canActivate) activate();
       }}
       className={`relative cursor-pointer leading-[0] select-none ${

@@ -49,6 +49,7 @@ export function ReorderableTopChoice({
   keepTone: "emerald" | "blue";
   exactKeepCount?: number;
 }) {
+  const { t } = useTranslation("game");
   const dispatch = useGameDispatch();
   const objects = useGameStore((s) => s.gameState?.objects);
   const hoverProps = useInspectHoverProps();
@@ -61,6 +62,20 @@ export function ReorderableTopChoice({
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
+      return next;
+    });
+  }, []);
+
+  // Same permutation the drag handler produces; the click path exists because
+  // a drag cannot be reached from the keyboard (and is not usable at all when
+  // the pointer is unavailable).
+  const move = useCallback((from: number, to: number) => {
+    setOrder((current) => {
+      if (from < 0 || from >= current.length) return current;
+      if (to < 0 || to >= current.length) return current;
+      const next = [...current];
+      const [card] = next.splice(from, 1);
+      next.splice(to, 0, card);
       return next;
     });
   }, []);
@@ -106,7 +121,7 @@ export function ReorderableTopChoice({
           layoutScroll
           className="mx-auto flex w-max items-center gap-2 px-1 py-2 lg:gap-3"
         >
-          {order.map((id) => {
+          {order.map((id, index) => {
           const obj = objects[id];
           if (!obj) return null;
           const isRest = restSet.has(id);
@@ -118,6 +133,17 @@ export function ReorderableTopChoice({
               value={id}
               className="relative flex shrink-0 cursor-grab flex-col items-center gap-2 active:cursor-grabbing"
               whileDrag={{ scale: 1.05, zIndex: 20 }}
+              // Keyboard parity with drag: arrow keys move the focused card
+              // one slot earlier/later, same as the buttons below.
+              onKeyDown={(event: ReactKeyboardEvent) => {
+                if (event.key === "ArrowLeft") {
+                  event.preventDefault();
+                  move(index, index - 1);
+                } else if (event.key === "ArrowRight") {
+                  event.preventDefault();
+                  move(index, index + 1);
+                }
+              }}
             >
               <div
                 className={`relative rounded-lg ring-2 transition ${
@@ -146,6 +172,26 @@ export function ReorderableTopChoice({
               >
                 {isRest ? restLabel : keepLabel}
               </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  aria-label={t("cardChoice.moveCardEarlier", { card: obj.name })}
+                  disabled={index === 0}
+                  onClick={() => move(index, index - 1)}
+                  className="flex h-11 min-w-11 items-center justify-center rounded bg-slate-700/80 px-2 text-sm font-bold text-white transition hover:bg-slate-600 disabled:cursor-not-allowed disabled:opacity-30"
+                >
+                  {"←"}
+                </button>
+                <button
+                  type="button"
+                  aria-label={t("cardChoice.moveCardLater", { card: obj.name })}
+                  disabled={index === order.length - 1}
+                  onClick={() => move(index, index + 1)}
+                  className="flex h-11 min-w-11 items-center justify-center rounded bg-slate-700/80 px-2 text-sm font-bold text-white transition hover:bg-slate-600 disabled:cursor-not-allowed disabled:opacity-30"
+                >
+                  {"→"}
+                </button>
+              </div>
             </Reorder.Item>
           );
         })}
@@ -227,6 +273,20 @@ export function RippleBottomOrderModal({
   const scrollRef = useHorizontalScroll<HTMLDivElement>({ drag: false });
   const [order, setOrder] = useState<ObjectId[]>(data.cards);
 
+  // Same permutation the drag handler produces; the click path exists because
+  // a drag cannot be reached from the keyboard (and is not usable at all when
+  // the pointer is unavailable).
+  const move = useCallback((from: number, to: number) => {
+    setOrder((current) => {
+      if (from < 0 || from >= current.length) return current;
+      if (to < 0 || to >= current.length) return current;
+      const next = [...current];
+      const [card] = next.splice(from, 1);
+      next.splice(to, 0, card);
+      return next;
+    });
+  }, []);
+
   if (!objects) return null;
 
   return (
@@ -261,6 +321,17 @@ export function RippleBottomOrderModal({
                 value={id}
                 className="relative flex shrink-0 cursor-grab flex-col items-center gap-2 active:cursor-grabbing"
                 whileDrag={{ scale: 1.05, zIndex: 20 }}
+                // Keyboard parity with drag: arrow keys move the focused card
+                // one slot earlier/later, same as the buttons below.
+                onKeyDown={(event: ReactKeyboardEvent) => {
+                  if (event.key === "ArrowLeft") {
+                    event.preventDefault();
+                    move(index, index - 1);
+                  } else if (event.key === "ArrowRight") {
+                    event.preventDefault();
+                    move(index, index + 1);
+                  }
+                }}
               >
                 <div
                   className="relative rounded-lg ring-2 ring-amber-400/70 transition hover:shadow-[0_0_16px_rgba(245,180,80,0.3)]"
@@ -274,6 +345,26 @@ export function RippleBottomOrderModal({
                   <div className="pointer-events-none absolute left-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-amber-500/90 text-xs font-bold text-white">
                     {index + 1}
                   </div>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label={t("cardChoice.moveCardEarlier", { card: obj.name })}
+                    disabled={index === 0}
+                    onClick={() => move(index, index - 1)}
+                    className="flex h-11 min-w-11 items-center justify-center rounded bg-slate-700/80 px-2 text-sm font-bold text-white transition hover:bg-slate-600 disabled:cursor-not-allowed disabled:opacity-30"
+                  >
+                    {"←"}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("cardChoice.moveCardLater", { card: obj.name })}
+                    disabled={index === order.length - 1}
+                    onClick={() => move(index, index + 1)}
+                    className="flex h-11 min-w-11 items-center justify-center rounded bg-slate-700/80 px-2 text-sm font-bold text-white transition hover:bg-slate-600 disabled:cursor-not-allowed disabled:opacity-30"
+                  >
+                    {"→"}
+                  </button>
                 </div>
               </Reorder.Item>
             );

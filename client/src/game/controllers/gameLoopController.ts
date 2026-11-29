@@ -1,7 +1,7 @@
 import { getPlayerId } from "../../hooks/usePlayerId";
 import { useGameStore } from "../../stores/gameStore";
 import { usePreferencesStore } from "../../stores/preferencesStore";
-import { useUiStore } from "../../stores/uiStore";
+import { isCardGestureHeld, useUiStore } from "../../stores/uiStore";
 import { pressureMultiplier } from "../../utils/stackPressure";
 import { effectiveStackPressure } from "../../utils/stackThroughput";
 import { shouldAutoPass } from "../autoPass";
@@ -51,6 +51,7 @@ export function createGameLoopController(config: GameLoopConfig): GameLoopContro
   // always the newest state this client holds, so the check is uniform).
   const staleStateWatchdog = createStaleStateWatchdog();
   let unsubscribe: (() => void) | null = null;
+  let unsubscribeDrag: (() => void) | null = null;
   let autoPassTimeout: ReturnType<typeof setTimeout> | null = null;
 
   function clearAutoPassTimeout(): void {
@@ -63,6 +64,9 @@ export function createGameLoopController(config: GameLoopConfig): GameLoopContro
   function onWaitingForChanged(): void {
     if (!active) return;
     clearAutoPassTimeout();
+    // A held card gesture owns the priority decision until it settles. On
+    // release the flag drops and this function runs again, so nothing is lost.
+    if (isCardGestureHeld(useUiStore.getState())) return;
 
     const { waitingFor, gameState } = useGameStore.getState();
     if (!waitingFor || waitingFor.type === "GameOver") return;
@@ -81,6 +85,8 @@ export function createGameLoopController(config: GameLoopConfig): GameLoopContro
 
   function scheduleAutoPass(): void {
     clearAutoPassTimeout();
+    // Never arm a pass under a held card: the player is still choosing.
+    if (isCardGestureHeld(useUiStore.getState())) return;
     // Scale the auto-pass beat by stack pressure. A low-depth-high-churn loop
     // (Exquisite Blood + Sanguine Bond) keeps depth < Elevated forever, so the
     // batch path never engages and the human seat pays a full 200ms beat per
@@ -98,6 +104,8 @@ export function createGameLoopController(config: GameLoopConfig): GameLoopContro
     autoPassTimeout = setTimeout(() => {
       autoPassTimeout = null;
       if (!active) return;
+      // The gesture may have begun after this timer was armed.
+      if (isCardGestureHeld(useUiStore.getState())) return;
       const { waitingFor, gameState, autoPassRecommended } = useGameStore.getState();
       const { fullControl } = useUiStore.getState();
       if (
@@ -146,6 +154,16 @@ export function createGameLoopController(config: GameLoopConfig): GameLoopContro
       () => onWaitingForChanged(),
     );
 
+    // The auto-pass hold. A gesture clears any armed timer the moment it lifts,
+    // and its release re-runs the waiting-for check, which no prompt change
+    // will do (the prompt legitimately did not change).
+    unsubscribeDrag = useUiStore.subscribe((next, prev) => {
+      const heldNow = isCardGestureHeld(next);
+      if (heldNow === isCardGestureHeld(prev)) return;
+      if (heldNow) clearAutoPassTimeout();
+      else onWaitingForChanged();
+    });
+
     // Process current state immediately
     onWaitingForChanged();
 
@@ -169,6 +187,11 @@ export function createGameLoopController(config: GameLoopConfig): GameLoopContro
     if (unsubscribe) {
       unsubscribe();
       unsubscribe = null;
+    }
+
+    if (unsubscribeDrag) {
+      unsubscribeDrag();
+      unsubscribeDrag = null;
     }
 
     if (opponentController) {

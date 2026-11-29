@@ -18,6 +18,18 @@ describe("SubmissionSlot", () => {
     expect(slot.stamp({ type: "Action" }, legacy)).toEqual({ type: "Action" });
   });
 
+  it("never reuses an id in a new slot, so a late echo cannot answer a new session", () => {
+    const previous = new SubmissionSlot();
+    const first = claim(previous, true);
+    previous.drop();
+    // A new connection owns a new slot: its first request must not carry an id
+    // an old connection's in-flight echo could still repeat.
+    const next = new SubmissionSlot();
+    const second = claim(next, true);
+    expect(second.commandId).not.toBe(first.commandId);
+    expect(second.commandId as number).toBeGreaterThan(first.commandId as number);
+  });
+
   it("settles a stamped submission only on its own id", () => {
     const slot = new SubmissionSlot();
     const sub = claim(slot, true);

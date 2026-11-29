@@ -1574,6 +1574,8 @@
       "labelSkip": "スキップ"
     },
     "reorderHint": "ドラッグして並べ替え · 一番上のカードから引く",
+    "moveCardEarlier": "{{card}}を前に移動",
+    "moveCardLater": "{{card}}を後ろに移動",
     "scry": {
       "title": "占術",
       "subtitle_one": "あなたのライブラリーの一番上から{{count}}枚を見る",

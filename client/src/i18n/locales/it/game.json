@@ -1533,6 +1533,8 @@
       "labelSkip": "Skip"
     },
     "reorderHint": "Trascina per riordinare · la prima carta è pescata per prima",
+    "moveCardEarlier": "Sposta {{card}} prima",
+    "moveCardLater": "Sposta {{card}} dopo",
     "scry": {
       "title": "Profetizzare",
       "subtitle_one": "Guarda la prima {{count}} carta del tuo grimorio",

@@ -1533,6 +1533,8 @@
       "labelSkip": "Skip"
     },
     "reorderHint": "Arrastra para reordenar · la primera carta se roba antes",
+    "moveCardEarlier": "Mover {{card}} antes",
+    "moveCardLater": "Mover {{card}} después",
     "scry": {
       "title": "Adivinar",
       "subtitle_one": "Mira la {{count}} carta superior de tu biblioteca",

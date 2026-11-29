@@ -1,17 +1,17 @@
 import { useCallback, useMemo, useRef } from "react";
 import { motion } from "framer-motion";
-import type { PanInfo } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
 import type { GameObject, PlayerId } from "../../adapter/types.ts";
-import { dispatchAction } from "../../game/dispatch.ts";
+import { dispatchAction, dispatchActionWithOutcome } from "../../game/dispatch.ts";
+import { decideCardRelease } from "../../game/cardGesture/release.ts";
 import { previewAutomaticManaPayment } from "../../game/manaPaymentPreview.ts";
+import { useCardGesture } from "../../hooks/useCardGesture.ts";
 import { useCardHover } from "../../hooks/useCardHover.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
 import { useLocalizedCardName } from "../../hooks/useEngineCardData.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { getPlayerId, useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
-import { useDragToCast } from "../../hooks/useDragToCast.ts";
 import { objectImageProps } from "../../services/cardImageLookup.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
@@ -162,7 +162,6 @@ function CommanderCard({
   // canCast is engine-authoritative: the action is in legalActions only when
   // priority + mana + timing all permit the cast. Reuse it as the drag gate
   // rather than threading a separate hasPriority check through.
-  const dragCast = useDragToCast({ castAction, hasPriority: canCast, useDistanceThreshold: true });
   const manaPaymentPreviewRequestId = useRef(0);
   const startManaPaymentPreview = useCallback(() => {
     const requestId = ++manaPaymentPreviewRequestId.current;
@@ -191,26 +190,38 @@ function CommanderCard({
     manaPaymentPreviewRequestId.current += 1;
     useGameStore.getState().clearManaPaymentPreview();
   }, []);
-  // Framer Motion does not suppress the synthetic click that follows a
-  // drag gesture on a <motion.button>. Without this guard, a successful
-  // drag-cast would immediately trigger the click handler and open the
-  // inspector on top of the newly-cast spell. Set the flag when drag-cast
-  // fires and read-reset it on the next click.
-  const dragCastedRef = useRef(false);
-  const onDragEnd = (event: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
-    stopManaPaymentPreview();
-    const fired = dragCast(event, info);
-    if (fired) dragCastedRef.current = true;
-  };
+  const interactionDisabled = useUiStore((s) => s.boardChoiceLayerActive);
+  // One gesture: upward and vertically dominant only (80 px), re-read at
+  // release, so a drag that returns below the band casts nothing. The click
+  // path (inspect / ninjutsu) and double-click cast are untouched.
+  const gesture = useCardGesture<HTMLButtonElement>({
+    source: "commander",
+    draggable: canCast,
+    disabled: interactionDisabled,
+    restY: () => 0,
+    decide: ({ offset }) => decideCardRelease({
+      source: "commander",
+      offset,
+      insideHand: false,
+      reorderAllowed: false,
+      eligible: canCast,
+      disabled: interactionDisabled,
+      livePrompt: false,
+    }),
+    commitPlay: () => castAction
+      ? dispatchActionWithOutcome(castAction)
+      : Promise.resolve({ status: "superseded", cause: "abandoned" } as const),
+    onLift: startManaPaymentPreview,
+    onRelease: stopManaPaymentPreview,
+    onCancel: stopManaPaymentPreview,
+  });
 
   return (
     <motion.button
+      ref={gesture.scope}
       {...hoverHandlers}
       onClick={(e: React.MouseEvent) => {
-        if (dragCastedRef.current) {
-          dragCastedRef.current = false;
-          return;
-        }
+        if (gesture.consumeClick()) return;
         if (firedRef.current) return;
         if (useUiStore.getState().debugInteractionMode) {
           e.stopPropagation();
@@ -231,10 +242,7 @@ function CommanderCard({
         inspectObject(commander.id);
       }}
       onDoubleClick={canCast ? () => dispatchAction(castAction) : undefined}
-      drag={canCast || false}
-      dragSnapToOrigin
-      onDragStart={startManaPaymentPreview}
-      onDragEnd={onDragEnd}
+      {...gesture.surface}
       whileDrag={{ cursor: "grabbing", scale: 1.04 }}
       data-object-id={commander.id}
       className={`group relative ${
