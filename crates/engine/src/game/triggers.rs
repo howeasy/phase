@@ -38445,12 +38445,7 @@ pub mod tests {
             &ZoneChangeAnnouncement::all(&[claimed_victim, fresh_victim], Zone::Graveyard),
         );
         let mut events = Vec::new();
-        crate::game::zones::move_to_zone(
-            &mut state,
-            claimed_victim,
-            Zone::Graveyard,
-            &mut events,
-        );
+        crate::game::zones::move_to_zone(&mut state, claimed_victim, Zone::Graveyard, &mut events);
         crate::game::zones::move_to_zone(&mut state, fresh_victim, Zone::Graveyard, &mut events);
         group
             .append_delivery_events(&events)
