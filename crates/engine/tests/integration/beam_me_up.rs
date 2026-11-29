@@ -532,6 +532,80 @@ fn drive_cast(runner: &mut GameRunner, card: ObjectId, intent: CastIntent<'_>) -
     panic!("the cast of {card:?} never reached priority");
 }
 
+/// Drive a started cast of `card` until the X announcement and return its
+/// range, answering the target and beam me up return prompts that precede it
+/// (CR 601.2b–h). Panics when the cast reaches payment or priority without
+/// asking for X, so "the alternative cost still announces X" is a REACH
+/// assertion rather than an assumption.
+fn probe_x_prompt(runner: &GameRunner, card: ObjectId, returned: ObjectId) -> (u32, u32) {
+    let mut probe = GameRunner::from_state(runner.state().clone());
+    let card_id = probe.state().objects[&card].card_id;
+    probe
+        .act(GameAction::CastSpell {
+            object_id: card,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the reach cast is accepted");
+    for _ in 0..8 {
+        match probe.state().waiting_for.clone() {
+            WaitingFor::ChooseXValue {
+                player, min, max, ..
+            } => {
+                assert_eq!(player, P0);
+                return (min, max);
+            }
+            WaitingFor::CastingVariantChoice { options, .. } => {
+                let index = options
+                    .iter()
+                    .position(|option| matches!(option.variant, CastingVariant::BeamMeUp { .. }))
+                    .expect("the beam me up option is offered");
+                probe
+                    .act(GameAction::ChooseCastingVariant { index })
+                    .expect("elect beam me up");
+            }
+            WaitingFor::TargetSelection {
+                target_slots,
+                selection,
+                ..
+            } => {
+                let slot = &target_slots[selection.current_slot];
+                assert!(
+                    slot.legal_targets.contains(&TargetRef::Player(P1)),
+                    "P1 is a legal target: {:?}",
+                    slot.legal_targets
+                );
+                probe
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Player(P1)),
+                    })
+                    .expect("declare P1");
+            }
+            WaitingFor::PayCost {
+                kind: PayCostKind::ReturnToHand,
+                choices,
+                count,
+                min_count,
+                ..
+            } => {
+                assert_eq!((count, min_count), (1, 1), "exactly one creature");
+                assert!(
+                    choices.contains(&returned),
+                    "{returned:?} is a return choice"
+                );
+                probe
+                    .act(GameAction::SelectCards {
+                        cards: vec![returned],
+                    })
+                    .expect("return the creature");
+            }
+            other => panic!("the X announcement must precede payment, got {other:?}"),
+        }
+    }
+    panic!("the cast never asked for X");
+}
+
 /// Pass priority until the stack is empty or a non-priority prompt is up.
 fn pass_until_prompt(runner: &mut GameRunner) {
     for _ in 0..16 {
@@ -3851,6 +3925,392 @@ fn unpayable_scotty_grant_leaves_a_printed_beam_me_up() {
     assert_settled(&runner);
     assert_eq!(hand(&runner, P0).len(), 2, "Bears plus the drawn card");
     assert_eq!(zone(&runner, card), Zone::Exile);
+}
+
+/// S15 (CR 107.3a + CR 118.9c + CR 202.3e + CR 107.3g): Scotty's grant is the
+/// card's own printed mana cost, so Blaze's {X}{R} reaches the cast still
+/// carrying {X}: the cast announces X, pays the announced {3}{R}, and the
+/// spell on the stack counts the announced X (mana value 4). The same card off
+/// the stack treats {X} as 0, so its printed mana value stays 1.
+#[test]
+fn scotty_beam_me_up_of_blaze_prompts_for_x_and_keeps_printed_mana_value() {
+    let db = shared_card_db().expect("the integration card database");
+    let stage = || {
+        let (runner, scotty, bears, cards) =
+            scotty_board_with(mana(ManaType::Red, 4), None, |sc| {
+                vec![sorcery_in_graveyard(sc, P0, "Blaze", db)]
+            });
+        (runner, scotty, bears, cards[0])
+    };
+
+    // REACH: the grant is Blaze's printed {{X}}{{R}}, still carrying X, and
+    // CR 107.3g + CR 202.3e make X 0 off the stack.
+    let (runner, _scotty, _bears, blaze) = stage();
+    assert_eq!(
+        effective_beam_me_up_cost(runner.state(), blaze),
+        Some(cost(0, &[ManaCostShard::X, ManaCostShard::Red])),
+        "Scotty's cost is Blaze's printed {{X}}{{R}}"
+    );
+    assert_eq!(
+        runner.state().objects[&blaze].effective_mana_value(),
+        1,
+        "CR 202.3e + CR 107.3g: X is 0 in the graveyard, so {{X}}{{R}} is mana value 1"
+    );
+
+    // CR 601.2b + CR 107.3a: the cast demands X before any payment. Four red
+    // mana buy the announced {3}{R}.
+    let (mut runner, scotty, bears, blaze) = stage();
+    let (_min, max) = probe_x_prompt(&runner, blaze, bears);
+    assert!(max >= 3, "four red mana can pay for X=3, got max {max}");
+
+    // The real cast: X=3, Blaze's one target, and Bears returned for the
+    // beam me up additional cost.
+    let life = runner.life(P1);
+    let scotty_ref = ObjectIncarnationRef::of(scotty, runner.state().objects[&scotty].incarnation);
+    let commit = runner
+        .cast(blaze)
+        .x(3)
+        .target_player(P1)
+        .pay_cost_with(&[bears])
+        .casting_variant(CastingVariant::BeamMeUp {
+            granted_by: Some(scotty_ref),
+            inset: None,
+        })
+        .commit();
+    assert_eq!(
+        commit.state().objects[&bears].zone,
+        Zone::Hand,
+        "the beam me up return cost was paid with Bears"
+    );
+    assert_eq!(
+        commit.state().players[P0.0 as usize].mana_pool.total(),
+        0,
+        "the announced {{3}}{{R}} was paid"
+    );
+    assert_eq!(
+        commit.state().objects[&blaze].effective_mana_value(),
+        4,
+        "CR 202.3e: {{3}}{{R}} on the stack is mana value 4"
+    );
+    let stack_variant = commit
+        .state()
+        .stack
+        .iter()
+        .find_map(|entry| match &entry.kind {
+            StackEntryKind::Spell {
+                casting_variant, ..
+            } if entry.id == blaze => Some(*casting_variant),
+            _ => None,
+        });
+    assert_eq!(
+        stack_variant,
+        Some(CastingVariant::BeamMeUp {
+            granted_by: Some(scotty_ref),
+            inset: None,
+        }),
+        "the cast was announced through Scotty's grant"
+    );
+
+    commit.resolve();
+    assert_eq!(runner.life(P1), life - 3, "X=3 dealt 3 damage");
+    assert_eq!(zone(&runner, blaze), Zone::Exile, "then exile that spell");
+    assert_eq!(
+        runner.state().objects[&blaze].effective_mana_value(),
+        1,
+        "off the stack X is 0 again, so the printed mana value is 1"
+    );
+}
+
+/// S16 (CR 613.1f + CR 613.7 + CR 613.7a): Scotty's beam me up grant and
+/// Yixlid Jailer's "Cards in graveyards lose all abilities" are both layer-6
+/// continuous effects, applied in timestamp order. The same board therefore
+/// offers the graveyard sorcery or loses the grant depending only on which
+/// permanent entered last.
+#[test]
+fn scotty_grant_survives_or_is_removed_by_yixlid_jailer_by_timestamp() {
+    fn stage(jailer_enters_last: bool) -> (GameRunner, ObjectId, ObjectId, ObjectId, ObjectId) {
+        let mut sc = GameScenario::new();
+        sc.at_phase(Phase::PreCombatMain);
+        let db = shared_card_db().expect("the integration card database");
+        let (scotty, jailer) = if jailer_enters_last {
+            let scotty = sc.add_real_card(P0, "Scotty, Miracle Worker", Zone::Battlefield, db);
+            let jailer = sc.add_real_card(P0, "Yixlid Jailer", Zone::Battlefield, db);
+            (scotty, jailer)
+        } else {
+            let jailer = sc.add_real_card(P0, "Yixlid Jailer", Zone::Battlefield, db);
+            let scotty = sc.add_real_card(P0, "Scotty, Miracle Worker", Zone::Battlefield, db);
+            (scotty, jailer)
+        };
+        let bears = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
+        let sorcery = sorcery_in_graveyard(&mut sc, P0, "Divination", db);
+        sc.add_card_to_library_top(P0, "Library Card A");
+        sc.add_card_to_library_top(P0, "Library Card B");
+        sc.with_mana_pool(P0, mana(ManaType::Blue, 4));
+        let mut runner = sc.build();
+        runner.state_mut().layers_dirty.mark_full();
+        evaluate_layers(runner.state_mut());
+        (runner, scotty, jailer, sorcery, bears)
+    }
+
+    // Jailer entered last: its layer-6 removal is applied after Scotty's
+    // grant, so the sorcery has no beam me up.
+    let (mut runner, scotty, jailer, sorcery, bears) = stage(true);
+    assert!(
+        runner.state().objects[&jailer].timestamp > runner.state().objects[&scotty].timestamp,
+        "REACH: Jailer has the later timestamp"
+    );
+    assert_eq!(
+        effective_beam_me_up_cost(runner.state(), sorcery),
+        None,
+        "CR 613.1f + CR 613.7: the later removal strips Scotty's grant"
+    );
+    assert!(
+        !offers_cast_of(&runner, sorcery),
+        "the stripped card is not offered"
+    );
+    // The board otherwise satisfies every beam me up condition, so the
+    // negative is not vacuous; removing the only difference restores the
+    // grant.
+    assert_eq!(zone(&runner, scotty), Zone::Battlefield);
+    assert_eq!(
+        zone(&runner, bears),
+        Zone::Battlefield,
+        "a returnable creature"
+    );
+    assert!(pool_total(&runner, P0) >= 3, "enough mana for {{2}}{{U}}");
+    assert_eq!(runner.state().phase, Phase::PreCombatMain);
+    send_to_graveyard(&mut runner, jailer);
+    assert_eq!(
+        effective_beam_me_up_cost(runner.state(), sorcery),
+        Some(cost(2, &[ManaCostShard::Blue])),
+        "with Jailer gone Scotty's grant functions"
+    );
+    assert!(offers_cast_of(&runner, sorcery), "and the cast is offered");
+
+    // Scotty entered last: its layer-6 grant is applied after the removal, so
+    // the sorcery keeps beam me up and the cast runs end to end.
+    let (mut runner, scotty, jailer, sorcery, bears) = stage(false);
+    assert!(
+        runner.state().objects[&scotty].timestamp > runner.state().objects[&jailer].timestamp,
+        "REACH: Scotty has the later timestamp"
+    );
+    assert_eq!(zone(&runner, jailer), Zone::Battlefield);
+    assert_eq!(
+        effective_beam_me_up_cost(runner.state(), sorcery),
+        Some(cost(2, &[ManaCostShard::Blue])),
+        "CR 613.7: Scotty's later grant survives the earlier removal"
+    );
+    assert!(offers_cast_of(&runner, sorcery), "the cast is offered");
+    let record = cast_with(&mut runner, sorcery, CastIntent::returning(bears));
+    // CR 601.2h: Yixlid Jailer is a creature P0 controls and is a legal return.
+    // Scotty is not — its grant returns "another creature", so the granter
+    // can't be beamed up to cast this spell.
+    let return_choices = set(&record.return_choices.expect("a return prompt"));
+    assert_eq!(return_choices, set(&[jailer, bears]));
+    assert!(
+        !return_choices.contains(&scotty),
+        "Scotty is not a return choice for the cast it grants"
+    );
+    assert_eq!(pool_total(&runner, P0), 1, "{{2}}{{U}} paid out of four");
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert_eq!(zone(&runner, sorcery), Zone::Exile);
+    assert_eq!(zone(&runner, bears), Zone::Hand);
+    // The draw is deliberately not asserted. On main, Yixlid Jailer's layer-6
+    // RemoveAllAbilities clears a graveyard card's printed spell ability too:
+    // the layers.rs RemoveAllAbilities arm applies to graveyard objects (the
+    // affected filter's InZone Graveyard puts them in the scan population) and
+    // nothing restores that ability list on the move to the stack, whose Step-1
+    // reset only covers keywords. Divination therefore resolves without
+    // drawing. That is a pre-existing defect independent of beam me up; this
+    // test asserts only the grant, the offer, the return and the exile.
+    assert_eq!(zone(&runner, scotty), Zone::Battlefield);
+}
+
+/// S17 (CR 709.3a + CR 709.3b + CR 709.4b + CR 202.3d + CR 118.9c): Scotty's
+/// grant on split card Fire // Ice is the chosen half's own mana cost. Only
+/// the half the staged pool can pay is offered — Fire's {1}{R} from a
+/// mono-red pool, Ice's {1}{U} from a mono-blue one — and each run chooses
+/// one half, so the spell on the stack has only that half's mana value (2),
+/// while the card off the stack has the combined 4.
+#[test]
+fn scotty_beam_me_up_of_fire_ice_costs_the_chosen_face() {
+    fn stage(pool: Vec<ManaUnit>) -> (GameRunner, ObjectId, ObjectId, ObjectId, ObjectId) {
+        let db = shared_card_db().expect("the integration card database");
+        let (runner, scotty, bears, cards) = scotty_board_with(pool, Some(db), |sc| {
+            let split = sc.add_real_card(P0, "Fire", Zone::Graveyard, db);
+            let target = sc.add_creature(P1, "Grizzly Bears", 2, 2).id();
+            vec![split, target]
+        });
+        (runner, scotty, bears, cards[0], cards[1])
+    }
+
+    fn cast_half(
+        back_face: bool,
+        pool: Vec<ManaUnit>,
+    ) -> (
+        GameRunner,
+        ObjectId,
+        ObjectId,
+        ObjectId,
+        ObjectId,
+        CastRecord,
+    ) {
+        let (mut runner, scotty, bears, split, target) = stage(pool);
+        // CR 709.4b + CR 202.3d: off the stack the split card has the combined
+        // characteristics of both halves.
+        assert_eq!(
+            runner.state().objects[&split].effective_mana_value(),
+            4,
+            "Fire {{1}}{{R}} + Ice {{1}}{{U}} combine to mana value 4 in the graveyard"
+        );
+        let card_id = runner.state().objects[&split].card_id;
+        runner
+            .act(GameAction::CastSpell {
+                object_id: split,
+                card_id,
+                targets: vec![],
+                payment_mode: CastPaymentMode::Auto,
+            })
+            .expect("cast Fire // Ice");
+        assert!(
+            matches!(
+                runner.state().waiting_for,
+                WaitingFor::ModalFaceChoice { .. }
+            ),
+            "the caster chooses the half: {:?}",
+            runner.state().waiting_for
+        );
+        // CR 709.3a + CR 601.2h: only the chosen half is evaluated for
+        // castability and unpayable costs can't be paid, so the half whose
+        // colored pip the staged pool can't pay is not offered. Fire's {R} is
+        // unpayable from a mono-blue pool and Ice's {U} from a mono-red one,
+        // leaving exactly the chosen half as a legal action.
+        let actions = legal_actions(runner.state());
+        assert!(
+            actions.contains(&GameAction::ChooseModalFace { back_face }),
+            "the chosen half is offered: {actions:?}"
+        );
+        assert!(
+            !actions.contains(&GameAction::ChooseModalFace {
+                back_face: !back_face
+            }),
+            "the other half's colored pip is unpayable, so it is not offered: {actions:?}"
+        );
+        runner
+            .act(GameAction::ChooseModalFace { back_face })
+            .expect("choose the half");
+        let targets = [TargetRef::Object(target)];
+        let distribution = (!back_face).then(|| vec![(TargetRef::Object(target), 2)]);
+        let record = drive_cast(
+            &mut runner,
+            split,
+            CastIntent {
+                targets: &targets,
+                returned: Some(bears),
+                distribution,
+                variant: Some(|variant| matches!(variant, CastingVariant::BeamMeUp { .. })),
+            },
+        );
+        (runner, scotty, bears, split, target, record)
+    }
+
+    // Fire: {1}{R}, paid from a mono-red pool, so the Ice face's {U} cannot
+    // have been charged instead.
+    let (mut runner, scotty, bears, split, target, record) =
+        cast_half(false, mana(ManaType::Red, 3));
+    assert_eq!(record.return_choices, Some(vec![bears]));
+    assert_eq!(
+        pool_total(&runner, P0),
+        1,
+        "three red minus the two paid for Fire's {{1}}{{R}}"
+    );
+    assert_eq!(runner.state().objects[&split].name, "Fire");
+    assert_eq!(
+        runner.state().objects[&split].effective_mana_value(),
+        2,
+        "CR 709.3b: only the chosen Fire half's {{1}}{{R}} exists on the stack"
+    );
+    let scotty_ref = ObjectIncarnationRef::of(scotty, runner.state().objects[&scotty].incarnation);
+    let stack_variant = runner
+        .state()
+        .stack
+        .iter()
+        .find_map(|entry| match &entry.kind {
+            StackEntryKind::Spell {
+                casting_variant, ..
+            } if entry.id == split => Some(*casting_variant),
+            _ => None,
+        });
+    assert_eq!(
+        stack_variant,
+        Some(CastingVariant::BeamMeUp {
+            granted_by: Some(scotty_ref),
+            inset: None,
+        }),
+        "the cast was announced through Scotty's grant"
+    );
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert_eq!(
+        zone(&runner, target),
+        Zone::Graveyard,
+        "2 damage kills the 2/2"
+    );
+    assert_eq!(zone(&runner, split), Zone::Exile);
+    assert_eq!(zone(&runner, scotty), Zone::Battlefield);
+    assert_eq!(
+        hand(&runner, P0),
+        vec![bears],
+        "Bears returned; Fire draws nothing"
+    );
+
+    // Ice: {1}{U}, paid from a mono-blue pool, so the Fire face's {R} cannot
+    // have been charged instead.
+    let (mut runner, scotty, bears, split, target, record) =
+        cast_half(true, mana(ManaType::Blue, 3));
+    assert_eq!(record.return_choices, Some(vec![bears]));
+    assert_eq!(
+        pool_total(&runner, P0),
+        1,
+        "three blue minus the two paid for Ice's {{1}}{{U}}"
+    );
+    assert_eq!(runner.state().objects[&split].name, "Ice");
+    assert_eq!(
+        runner.state().objects[&split].effective_mana_value(),
+        2,
+        "CR 709.3b: only the chosen Ice half's {{1}}{{U}} exists on the stack"
+    );
+    let scotty_ref = ObjectIncarnationRef::of(scotty, runner.state().objects[&scotty].incarnation);
+    let stack_variant = runner
+        .state()
+        .stack
+        .iter()
+        .find_map(|entry| match &entry.kind {
+            StackEntryKind::Spell {
+                casting_variant, ..
+            } if entry.id == split => Some(*casting_variant),
+            _ => None,
+        });
+    assert_eq!(
+        stack_variant,
+        Some(CastingVariant::BeamMeUp {
+            granted_by: Some(scotty_ref),
+            inset: None,
+        }),
+        "the cast was announced through Scotty's grant"
+    );
+    pass_until_prompt(&mut runner);
+    assert_settled(&runner);
+    assert!(
+        runner.state().objects[&target].tapped,
+        "Ice tapped the target permanent"
+    );
+    assert_eq!(zone(&runner, target), Zone::Battlefield);
+    assert_eq!(zone(&runner, split), Zone::Exile);
+    assert_eq!(zone(&runner, scotty), Zone::Battlefield);
+    assert_eq!(hand(&runner, P0).len(), 2, "Bears plus the drawn card");
+    assert!(hand(&runner, P0).contains(&bears));
 }
 
 // ---------------------------------------------------------------------------
