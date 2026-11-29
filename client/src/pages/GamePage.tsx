@@ -78,9 +78,10 @@ import { GameCardPreview } from "../components/card/GameCardPreview.tsx";
 import { CardReportDialog } from "../components/card/CardReportDialog.tsx";
 import { isFocusTargetAvailable } from "../components/ui/focusTarget.ts";
 import { ActionButton } from "../components/board/ActionButton.tsx";
+import { ActionRailColumn } from "../components/board/ActionRailColumn.tsx";
 import { ActionRailStatusRow } from "../components/board/ActionRailStatusRow.tsx";
 import { FullControlToggle } from "../components/controls/FullControlToggle.tsx";
-import { CombatPhaseIndicator } from "../components/controls/PhaseStopBar.tsx";
+import { CombatPhaseIndicator, PhaseTick } from "../components/controls/PhaseStopBar.tsx";
 import { MobilePhaseChip } from "../components/controls/MobilePhaseChip.tsx";
 import { MayTriggerAutoChoiceList } from "../components/board/MayTriggerAutoChoiceList.tsx";
 import { PriorityYieldList } from "../components/board/PriorityYieldList.tsx";
@@ -1487,6 +1488,12 @@ function GamePageContent({
 
 
 
+  // The action rail's Flex Layout box scale. The rail is a fixed 300px column
+  // scaled inward from its docked corner, so its on-screen width is
+  // 300 × scale; the hand reserve (and the plate shift and fan budget derived
+  // from it, see index.css) must follow it or a scaled-up rail covers the fan.
+  const actionRailScale = usePreferencesStore((s) => s.flexLayout.scales?.actionRail ?? 1);
+
   const isReconnecting = reconnectState.status !== "idle";
   const topOverlayOffsetPx = reconnectState.status === "idle" ? 0 : 56;
   const gamePageStyle = {
@@ -1500,7 +1507,26 @@ function GamePageContent({
     "--game-targeting-prompt-top": splitBoardActive
       ? isMobile ? "4.25rem" : "4.75rem"
       : "0.25rem",
-  } as CSSProperties;
+    // The desktop corner column: its width follows the rail's stored box scale.
+    // Only the width is set here; index.css's `[data-corner-column]` desktop
+    // rule re-derives the reserve and the fan budget from it on this same
+    // element. Below `lg` the `:root` zeroes stand (the rail is not a column
+    // there), so a portrait phone keeps today's geometry. A rail the user
+    // dragged elsewhere keeps this reserve: the dock stays reserved, and the
+    // moved rail is their own placement.
+    //
+    // A spectator has no corner column (no action buttons), so the hand does
+    // not reserve its width and stays centred exactly as before layout B.
+    ...(isSpectatorMode
+      ? {
+          "--corner-column-width": "0px",
+          "--corner-hand-reserve": "0px",
+          "--hand-fan-width-budget": "92vw",
+        }
+      : isMobile
+        ? {}
+        : { "--corner-column-width": `calc(300px * ${actionRailScale})` }),
+  } as CSSProperties & Record<`--${string}`, string>;
   const playerZoneRailStyle: ZoneRailStyle = isMobile
     ? { "--card-w": "28px", "--card-h": "39px" }
     : { "--card-w": "clamp(45px, 4.5vw, 70px)", "--card-h": "clamp(63px, 6.3vw, 98px)" };
@@ -1592,6 +1618,7 @@ function GamePageContent({
       <div
         ref={containerRef}
         className="relative min-h-0 min-w-0 flex-1 overflow-hidden contain-paint"
+        data-corner-column=""
         style={gamePageStyle}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -1661,6 +1688,7 @@ function GamePageContent({
       )}
 
       <DebugModeBanner />
+      <PhaseTick />
 
       {/* Full-screen board layout — CSS Grid with 3 rows: opp hand, battlefield, player hand.
           Board choices lift the grid above normal HUD rails, but must stay below
@@ -1733,6 +1761,7 @@ function GamePageContent({
             effectiveMultiplayerBoardLayout={effectiveMultiplayerBoardLayout}
             oppHud={oppHud}
             playerHud={playerHud}
+            commandZoneInCorner={!isSpectatorMode && !isMobile}
             onKickPlayer={isP2PHost ? handleKickPlayer : undefined}
             onViewZone={handleViewZone}
           />
@@ -1755,7 +1784,14 @@ function GamePageContent({
           style={{ height: "var(--game-player-row-height)" }}
           data-flex-zone="player-row"
         >
-          <div className="flex items-end justify-center" data-flex-zone="playerHandRow">
+          {/* The fan reserves the desktop corner column, so it ends at the
+              column's left edge instead of running under it. Zero below `lg`
+              (`--corner-column-width`), so mobile geometry is unchanged. */}
+          <div
+            className="flex items-end justify-center"
+            data-flex-zone="playerHandRow"
+            style={{ paddingRight: "var(--corner-hand-reserve, 0px)" }}
+          >
             {/* Castable graveyard/exile cards now render as colored wings inside
                 PlayerHand's own fan (see ZoneFanCard), so the row is just the hand.
                 The `playerHandRow` flex-zone hook drives the mobile hand-lift
@@ -1840,7 +1876,10 @@ function GamePageContent({
           {showFlowHelpNudge && <FlowHelpNudge />}
           {showSandboxToolsNudge && <SandboxToolsNudge />}
           {showReportCardNudge && <ReportCardNudge />}
-          <div className="hidden max-lg:landscape:block lg:block">
+          {/* Combat steps moved beside the plate on desktop (PlayerHud's phase
+              row, which spectators get too). Landscape phones keep today's copy
+              in the rail. */}
+          <div className="hidden max-lg:landscape:block">
             <CombatPhaseIndicator />
           </div>
           {isSpectatorMode ? (
@@ -1848,7 +1887,7 @@ function GamePageContent({
               <TurnStatusLine />
               <DayNightBadge />
             </div>
-          ) : (
+          ) : isMobile ? (
             <>
               <div className="hidden max-lg:portrait:block max-lg:portrait:w-full">
                 <TurnStatusLine />
@@ -1856,6 +1895,14 @@ function GamePageContent({
               <ActionRailStatusRow playerHud={playerHudElement} />
               <ActionButton />
             </>
+          ) : (
+            /* Layout B: one 300px column, tips above it, and nothing else in
+               the bottom-right corner. */
+            <ActionRailColumn
+              playerHud={playerHudElement}
+              playerId={perspectivePlayerId}
+              splitOverview={splitBoardActive}
+            />
           )}
         </div>
       </DraggableWidget>

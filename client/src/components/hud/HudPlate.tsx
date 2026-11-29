@@ -32,12 +32,20 @@ interface HudPlateProps {
    *  participates in debug highlighting. */
   playerId?: PlayerId;
   density?: "default" | "compact";
+  /** Gentle 1.6 s "this seat must act" pulse, in the light's colour. */
+  attentionTone?: "emerald" | "rose" | "amber";
+  /** The seat's life readout, rendered on the name's row. */
+  life?: ReactNode;
+  /** The life bar, rendered directly under the name row. */
+  lifeBar?: ReactNode;
 }
 
 const TONE_CLASSES: Record<HudTone, string> = {
   neutral: "border-white/12 bg-slate-950/90 text-slate-100 shadow-[0_1px_0_rgba(255,255,255,0.05)]",
   emerald: "border-emerald-400/28 bg-emerald-950/72 text-emerald-50 shadow-[0_1px_0_rgba(255,255,255,0.05)]",
-  rose: "border-rose-400/28 bg-rose-950/72 text-rose-50 shadow-[0_1px_0_rgba(255,255,255,0.05)]",
+  // Turn mark (mock-up `tm-outline`, two-player layout): rose border only, on
+  // the neutral plate fill. `rose` is used solely for an opponent's turn.
+  rose: "border-rose-400/28 bg-slate-950/90 text-rose-50 shadow-[0_1px_0_rgba(255,255,255,0.05)]",
   cyan: "border-cyan-400/32 bg-cyan-950/72 text-cyan-50 shadow-[0_1px_0_rgba(255,255,255,0.05)]",
   amber: "border-amber-400/28 bg-amber-950/72 text-amber-50 shadow-[0_1px_0_rgba(255,255,255,0.05)]",
 };
@@ -45,7 +53,9 @@ const TONE_CLASSES: Record<HudTone, string> = {
 const ACTIVE_TURN_CLASSES: Record<HudTone, string> = {
   neutral: "border-white/35 ring-1 ring-white/40 shadow-[0_0_0_1px_rgba(255,255,255,0.16),0_0_24px_rgba(226,232,240,0.22)]",
   emerald: "border-emerald-300/60 ring-1 ring-emerald-300/60 shadow-[0_0_0_1px_rgba(110,231,183,0.18),0_0_26px_rgba(16,185,129,0.34)]",
-  rose: "border-rose-300/62 ring-1 ring-rose-300/60 shadow-[0_0_0_1px_rgba(253,164,175,0.18),0_0_26px_rgba(244,63,94,0.34)]",
+  // Active turn keeps only the rose border; the rose glow is the separate
+  // "this opponent is deciding" pulse (`attentionTone`).
+  rose: "border-rose-300/62",
   cyan: "border-cyan-300/62 ring-1 ring-cyan-300/60 shadow-[0_0_0_1px_rgba(103,232,249,0.18),0_0_26px_rgba(34,211,238,0.34)]",
   amber: "border-amber-300/62 ring-1 ring-amber-300/60 shadow-[0_0_0_1px_rgba(252,211,77,0.18),0_0_26px_rgba(245,158,11,0.34)]",
 };
@@ -63,6 +73,9 @@ export function HudPlate({
   avatarIdentity,
   playerId,
   density = "default",
+  attentionTone,
+  life,
+  lifeBar,
 }: HudPlateProps) {
   const { t } = useTranslation("game");
   const avatar = usePlayerAvatarImage(avatarIdentity ?? null);
@@ -77,8 +90,8 @@ export function HudPlate({
     ? "gap-1 rounded-lg px-1 py-0.5"
     : "gap-2 rounded-[10px] px-1.5 py-1 lg:gap-2.5 lg:px-2.5 lg:py-1.5";
   const labelClass = compact
-    ? "truncate text-[8px] font-semibold uppercase tracking-[0.12em]"
-    : "truncate text-[9px] font-semibold uppercase tracking-[0.18em]";
+    ? "min-w-0 truncate text-[8px] font-semibold uppercase tracking-[0.12em]"
+    : "min-w-0 truncate text-[9px] font-semibold uppercase tracking-[0.18em]";
   const contentGap = compact ? "gap-0.5" : "gap-1";
   const childGap = compact ? "gap-1" : "gap-2";
   const trailingClass = compact
@@ -91,6 +104,8 @@ export function HudPlate({
       onClick={onClick}
       data-hud-plate=""
       className={`group relative inline-flex max-w-full items-center border transition-[border-color,background-color,box-shadow] duration-150 ${plateChrome} ${TONE_CLASSES[tone]}${activeChrome} ${
+        attentionTone ? ` state-plate-pulse state-plate-pulse-${attentionTone}` : ""
+      } ${
         onClick ? "cursor-pointer hover:border-white/30 hover:bg-slate-900/92" : ""
       }`}
     >
@@ -141,7 +156,9 @@ export function HudPlate({
           >
             {label}
           </span>
+          {life ? <div className="shrink-0">{life}</div> : null}
         </div>
+        {lifeBar ? <div className="w-full min-w-0">{lifeBar}</div> : null}
         <div className={`flex min-w-0 items-center justify-center ${childGap}`}>
           {children}
         </div>

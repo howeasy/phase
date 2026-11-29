@@ -33,7 +33,13 @@ function createGameState(o: { active_player?: number; phase?: Phase; stack?: Sta
 const ONE_STACK_ENTRY = [buildStackEntry({ id: 50 })];
 const initialVisualPreference = usePreferencesStore.getState().priorityAlertVisual;
 
-function setup(opts: { seat: number; waitingFor: WaitingFor; state?: Parameters<typeof createGameState>[0]; spectate?: boolean }) {
+function setup(opts: {
+  seat: number;
+  waitingFor: WaitingFor;
+  state?: Parameters<typeof createGameState>[0];
+  spectate?: boolean;
+  names?: Map<number, string>;
+}) {
   useGameStore.setState({
     gameMode: opts.spectate ? "spectate" : "online",
     gameState: createGameState(opts.state),
@@ -42,9 +48,31 @@ function setup(opts: { seat: number; waitingFor: WaitingFor; state?: Parameters<
   useMultiplayerStore.setState({
     activePlayerId: opts.seat,
     isSpectator: opts.spectate ?? false,
-    playerNames: new Map([[1, "Sorin"]]),
+    playerNames: opts.names ?? new Map([[1, "Sorin"]]),
   });
 }
+
+const MULLIGAN_FOR_REMOTE_PAIR: WaitingFor = {
+  type: "MulliganDecision",
+  data: {
+    pending: [
+      { player: 1, mulligan_count: 0, phase: { type: "Declare" } },
+      { player: 2, mulligan_count: 0, phase: { type: "Declare" } },
+    ],
+    free_first_mulligan: false,
+  },
+};
+
+const BOTTOM_FOR_REMOTE_PAIR: WaitingFor = {
+  type: "OpeningHandBottomCards",
+  data: {
+    pending: [
+      { player: 1, count: 2 },
+      { player: 2, count: 1 },
+    ],
+    reason: { type: "TinyLeadersMultiCommander" },
+  },
+};
 
 describe("TurnStatusLine", () => {
   beforeEach(() => {
@@ -75,17 +103,65 @@ describe("TurnStatusLine", () => {
     expect(region).toHaveAttribute("aria-live", "polite");
   });
 
-  it("names the opponent we are waiting on, with the stack reason", () => {
+  it("names the opponent's priority without calling it the viewer's", () => {
     setup({
       seat: 0,
       waitingFor: { type: "Priority", data: { player: 1 } },
       state: { active_player: 0, stack: ONE_STACK_ENTRY },
     });
     render(<TurnStatusLine />);
-    expect(screen.getByRole("status")).toHaveTextContent("Waiting for Sorin");
+    expect(screen.getByRole("status")).toHaveTextContent("Sorin's priority");
     expect(screen.getByRole("tooltip", { hidden: true })).toHaveTextContent(
-      "Waiting for Sorin — responding to the stack",
+      "Sorin's priority — responding to the stack",
     );
+  });
+
+  it("names every remote seat in a shared mulligan and keeps the amber pill", () => {
+    setup({
+      seat: 0,
+      waitingFor: MULLIGAN_FOR_REMOTE_PAIR,
+      state: { active_player: 0 },
+      names: new Map([[1, "Sorin"], [2, "Karn"]]),
+    });
+    render(<TurnStatusLine />);
+    const region = screen.getByRole("status");
+    expect(region).toHaveTextContent("Sorin and Karn — Mulligan");
+    expect(region).toHaveClass("border-amber-300/45");
+    expect(region).not.toHaveTextContent("Your priority");
+  });
+
+  it("names every remote seat in a shared bottoming prompt", () => {
+    setup({
+      seat: 0,
+      waitingFor: BOTTOM_FOR_REMOTE_PAIR,
+      state: { active_player: 0 },
+      names: new Map([[1, "Sorin"], [2, "Karn"]]),
+    });
+    render(<TurnStatusLine />);
+    const region = screen.getByRole("status");
+    expect(region).toHaveTextContent("Sorin and Karn — Bottoming cards");
+    expect(region).toHaveClass("border-amber-300/45");
+  });
+
+  it("names the other pending seats when the local player is also deciding", () => {
+    setup({
+      seat: 0,
+      waitingFor: {
+        type: "MulliganDecision",
+        data: {
+          pending: [
+            { player: 0, mulligan_count: 0, phase: { type: "Declare" } },
+            { player: 1, mulligan_count: 0, phase: { type: "Declare" } },
+          ],
+          free_first_mulligan: false,
+        },
+      },
+      state: { active_player: 0 },
+    });
+    render(<TurnStatusLine />);
+    const region = screen.getByRole("status");
+    expect(region).toHaveTextContent("Opening hands · also deciding: Sorin");
+    expect(region).toHaveClass("border-amber-300/45");
   });
 
   it("compact: shows only a dot and the waited-on name, and still announces the sentence", () => {
@@ -95,7 +171,7 @@ describe("TurnStatusLine", () => {
     // assistive tech so the live region does not read the name twice. (The
     // reason tooltip portals to document.body, outside the region.)
     const region = screen.getByRole("status");
-    expect(region).toHaveTextContent("Waiting for Sorin");
+    expect(region).toHaveTextContent("Sorin's priority");
     expect(within(region).getByText("Sorin", { ignore: ".sr-only *" })).toHaveAttribute(
       "aria-hidden",
       "true",
@@ -115,13 +191,25 @@ describe("TurnStatusLine", () => {
     render(<TurnStatusLine />);
     const region = screen.getByRole("status");
     expect(region).not.toHaveTextContent("Your priority");
-    expect(region).toHaveTextContent(/Waiting for/);
+    expect(region).toHaveTextContent(/priority/);
   });
 
   it("renders nothing when no decision is pending", () => {
     setup({ seat: 0, waitingFor: { type: "GameOver", data: { winner: 0 } } });
     render(<TurnStatusLine />);
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("narrates a Physical Contest, which has no submitting seat", () => {
+    setup({
+      seat: 0,
+      waitingFor: {
+        type: "PhysicalContest",
+        data: { contest: {}, source_id: 1 },
+      } as unknown as WaitingFor,
+    });
+    render(<TurnStatusLine />);
+    expect(screen.getByRole("status")).toHaveTextContent("Contest");
   });
 
   it("tracks pending attention, escalation, dismissal, and the visual preference", () => {
@@ -170,11 +258,12 @@ describe("TurnStatusLine", () => {
     );
   });
 
-  it("outlines a non-priority decision of the local player too", () => {
+  it("names a non-priority decision instead of calling it priority", () => {
     setup({ seat: 0, waitingFor: targetSelectionWaitingForFactory.forPlayer(0).build() });
     render(<TurnStatusLine />);
     const region = screen.getByRole("status");
-    expect(region).toHaveTextContent("Your priority");
+    expect(region).toHaveTextContent("Choose targets");
+    expect(region).not.toHaveTextContent("Your priority");
     expect(region).toHaveClass("priority-turn-border");
   });
 
@@ -186,7 +275,7 @@ describe("TurnStatusLine", () => {
     usePriorityAttentionStore.getState().publish({ cue: "reminded", chimeCount: 1 });
     render(<TurnStatusLine />);
     const region = screen.getByRole("status");
-    expect(region).toHaveTextContent(/Waiting for/);
+    expect(region).not.toHaveTextContent("Your priority");
     expect(region).not.toHaveClass("priority-attention-glow");
     expect(region).not.toHaveClass("priority-attention-glow-escalated");
     expect(region).not.toHaveClass("priority-turn-border");

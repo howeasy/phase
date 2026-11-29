@@ -98,7 +98,7 @@ vi.mock("../../adapter/p2p-adapter", () => ({
       },
       startPregameGame: probe.start,
       getSnapshot: async () => ({
-        seq: 1, state: { waiting_for: { type: "Priority", data: {} } },
+        seq: 1, state: { phase: "Upkeep", waiting_for: { type: "Priority", data: {} } },
         legalResult: { actions: [], autoPassRecommended: false, endContinuousEffectOffers: [],
           manaPaymentShortcutActions: [], spellCosts: {}, legalActionsByObject: {} },
       }),

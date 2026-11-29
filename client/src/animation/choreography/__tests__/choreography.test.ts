@@ -7,7 +7,11 @@ import type { CardVfxSpec } from "../../../components/animation/cardVfx/cardVfxS
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
-import { buildGameState, buildStackEntry } from "../../../test/factories/gameStateFactory.ts";
+import {
+  buildGameState,
+  buildPlayers,
+  buildStackEntry,
+} from "../../../test/factories/gameStateFactory.ts";
 import type { StepEffect } from "../../types.ts";
 import { createCardVfxPresenter } from "../../presenters/cardVfx.ts";
 import type { ChoreographyContext, ClassicPresenter } from "../../presenters/types.ts";
@@ -480,5 +484,52 @@ describe("a combat pair's returning hit", () => {
 
     expect(scheduled).toEqual([]);
     expect(calls.filter((call) => call.startsWith("float"))).toHaveLength(2);
+  });
+});
+
+describe("a shared-life side's landed total", () => {
+  it("ticks every member's plate from the engine's shared reading", () => {
+    // CR 810.9a: the engine reports the side's total on one seat's event and
+    // publishes the members that read it; the client ticks them all together.
+    useGameStore.setState({
+      gameState: buildGameState({
+        players: buildPlayers([
+          { id: 0, life: 15 },
+          { id: 1, life: 15 },
+        ]),
+        derived: {
+          shared_life: [{ current: 27, starting: 30, members: [0, 1] }],
+        },
+      }),
+      engineCommitEpoch: 3,
+    });
+
+    const effect = effectFor({
+      type: "LifeChanged",
+      data: { player_id: 0, amount: -3, new_total: 27 },
+    });
+    const scheduled: (() => void)[] = [];
+    const context: ChoreographyContext = {
+      stepEffects: [effect],
+      owningStepMs: 300,
+      snapshotSeq: 1,
+      pace: 1,
+      vfxQuality: "minimal",
+      reduceMotion: false,
+      classic: {
+        ...recordingClassic([]),
+        scheduleStepTimeout: (callback) => {
+          scheduled.push(callback);
+        },
+      },
+      cardVfx: createCardVfxPresenter(() => null),
+    };
+
+    presentEffect(effect, context);
+    for (const callback of scheduled) callback();
+
+    const totals = useAnimationStore.getState().displayedLife?.totals;
+    expect(totals?.get(0)).toBe(27);
+    expect(totals?.get(1)).toBe(27);
   });
 });

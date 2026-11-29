@@ -233,8 +233,12 @@
     "resolveAllTooltip": "Gib die Priorität weiter ab, während sich der Stapel auflöst. Eine erforderliche Wahl oder ein Stopp kann es unterbrechen.",
     "priorityTooltip": "Priorität abgeben. Wenn der Stapel leer ist, rückt dies durch das aktuelle Prioritätsfenster vor. Tastenkürzel: Leertaste.",
     "pass": "Abgeben",
-    "passToEndTooltip": "Bis zum Endschritt automatisch abgeben, sofern keine Wahl, kein Stopp oder die volle Kontrolle unterbricht. Tastenkürzel: Eingabe.",
-    "autoPassing": "Automatisch bis zum Endschritt abgeben...",
+    "passToEndTooltip": "Priorität bis zu deinem nächsten Zug weiter abgeben, sofern keine Wahl, kein Stopp oder die volle Kontrolle unterbricht. Tastenkürzel: Eingabe.",
+    "passPriority": "Priorität abgeben",
+    "passTurn": "Zug abgeben",
+    "stopPassing": "Abgeben stoppen",
+    "waiting": "Warte",
+    "shortcutSpace": "Leertaste",
     "resolvingStack": "Stapel wird aufgelöst..."
   },
   "cardReport": {
@@ -463,7 +467,8 @@
   "lifeTotal": {
     "playerLabel": "S{{seat}}",
     "libraryLabel": "KARTEN",
-    "libraryTooltip": "Die Horde hat keine Lebenspunkte. Schaden und Lebensverlust lassen sie stattdessen Karten von ihrer Bibliothek auf den Friedhof legen – sie ist besiegt, wenn ihre Bibliothek leer ist. Diese Zahl ist ihre echte Uhr."
+    "libraryTooltip": "Die Horde hat keine Lebenspunkte. Schaden und Lebensverlust lassen sie stattdessen Karten von ihrer Bibliothek auf den Friedhof legen – sie ist besiegt, wenn ihre Bibliothek leer ist. Diese Zahl ist ihre echte Uhr.",
+    "surplus": "{{life}} Lebenspunkte, {{surplus}} über dem Startwert"
   },
   "phaseStop": {
     "untapLabel": "Enttappschritt",
@@ -2711,10 +2716,58 @@
     "subtitleVoteRemaining": "Gib eine Stimme ab ({{count}} verbleibend)",
     "subtitleVote": "Gib deine Stimme ab"
   },
-  "advance": {
-    "resolve": "Auflösen",
-    "passPriority": "Priorität abgeben",
-    "toPhase": "Zu {{phase}}"
+  "stateDisplay": {
+    "stepAndTurn": "{{step}} · {{turn}}",
+    "turn": {
+      "beforeGame": "Vor Zug 1",
+      "noOwner": "Zug läuft weiter (kein aktiver Spieler)",
+      "yours": "Du bist am Zug",
+      "theirs": "Gegner ist am Zug",
+      "named": "{{player}} ist am Zug",
+      "yourTeam": "Zug deines Teams",
+      "teamNamed": "Zug von {{team}}"
+    },
+    "status": {
+      "playerPriority": "Priorität von {{player}}",
+      "playerPriorityReason": "Priorität von {{player}} — {{reason}}",
+      "openingHands": "Starthände",
+      "openingHandsOthers": "Starthände · entscheiden ebenfalls: {{players}}",
+      "bottomCards": "Karten nach unten: {{count}}",
+      "bottomCardsOthers": "Karten nach unten: {{count}} · legen ebenfalls ab: {{players}}",
+      "passingUntilNextTurn": "Abgeben bis zum nächsten Zug",
+      "passingUntilYourNextTurn": "Abgeben bis zu deinem nächsten Zug",
+      "passingWhileStackResolves": "Abgeben, während der Stapel abgearbeitet wird",
+      "resolveAllQuestion": "Alles auflösen?",
+      "sideboard": "Sideboard",
+      "choosePlayDraw": "Ziehen oder beginnen wählen",
+      "chooseStartingPlayer": "Startspieler wählen",
+      "contest": "Wettstreit",
+      "waiting": "Warte",
+      "inDialog": "im Dialog",
+      "playerDecision": "{{player}} — {{decision}}",
+      "yourDecisionReason": "{{decision}} — {{reason}}",
+      "playerDecisionReason": "{{player}} — {{decision}} — {{reason}}"
+    },
+    "decision": {
+      "priority": { "you": "Priorität", "seat": "Priorität" },
+      "attackers": { "you": "Angreifer wählen", "seat": "Wählt Angreifer" },
+      "blockers": { "you": "Blocker wählen", "seat": "Wählt Blocker" },
+      "assignDamage": { "you": "Schaden zuweisen", "seat": "Weist Schaden zu" },
+      "targets": { "you": "Ziele wählen", "seat": "Wählt Ziele" },
+      "payCost": { "you": "Kosten zahlen", "seat": "Zahlt Kosten" },
+      "mulligan": { "you": "Starthände", "seat": "Mulligan" },
+      "bottomCards": { "you": "Karten nach unten", "seat": "Legt Karten nach unten" },
+      "discard": { "you": "Karte abwerfen", "seat": "Wirft ab" },
+      "chooseCards": { "you": "Karten wählen", "seat": "Wählt Karten" },
+      "choosePermanents": { "you": "Permanents wählen", "seat": "Wählt Permanents" },
+      "choosePlayers": { "you": "Spieler wählen", "seat": "Wählt Spieler" },
+      "order": { "you": "Sortieren", "seat": "Sortiert" },
+      "castOrEnter": { "you": "Zauberoption wählen", "seat": "Wählt Zauberoption" },
+      "voteOrPiles": { "you": "Stimme oder Stapel wählen", "seat": "Wählt Stimme oder Stapel" },
+      "matchSetup": { "you": "Match einrichten", "seat": "Richtet Match ein" },
+      "contest": { "you": "Wettstreit", "seat": "Wettstreitet" },
+      "decide": { "you": "Wahl treffen", "seat": "Wählt" }
+    }
   },
   "outsideGame": {
     "fromExile": "Aus dem Exil",

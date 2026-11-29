@@ -4038,10 +4038,12 @@ export type GameEvent =
   | { type: "ExhaustAbilityActivated"; data: { player_id: PlayerId; source_id: ObjectId; is_mana_ability: boolean } }
   // `from` is null for an object that enters from no zone (a created token).
   | { type: "ZoneChanged"; data: { object_id: ObjectId; from: Zone | null; to: Zone } }
-  // `new_total` is the player's life total once this change is applied, supplied
-  // by the engine (`LifeTotalReading`, serialized transparently) so a mid-animation
-  // display can show intermediate totals. Absent on an event from a peer older than
-  // the field; fall back to the state snapshot.
+  // `new_total` is the life total the player's plate shows once this change is
+  // applied — the player's own life, or the shared side total when that seat
+  // pools life with teammates (CR 810.9a). Supplied by the engine
+  // (`LifeTotalReading`, serialized transparently) so a mid-animation display
+  // can show intermediate totals. Absent on an event from a peer older than the
+  // field; fall back to the state snapshot.
   | { type: "LifeChanged"; data: { player_id: PlayerId; amount: number; new_total?: number } }
   | { type: "ManaAdded"; data: { player_id: PlayerId; mana_type: ManaType; source_id: ObjectId; tapped_for_mana?: boolean } }
   | { type: "PermanentTapped"; data: { object_id: ObjectId } }
@@ -4689,6 +4691,42 @@ export interface DecisionBinding {
   authorized_actor: PlayerId;
 }
 
+/**
+ * CR 810.9a: one shared-life side's totals, published ONCE per side. Mirrors
+ * `engine::game::derived_views::SharedLifeView`. A seat whose life is its own
+ * appears in no entry's `members` and reads `Player.life` against
+ * `starting_life` instead.
+ */
+export interface SharedLifeView {
+  /** The side's life total now — every member's plate number and bar numerator. */
+  current: number;
+  /** The side's total at game construction; the bar's fixed denominator. */
+  starting: number;
+  /** The living seats whose plates read this total, in seat order. */
+  members: PlayerId[];
+}
+
+/** CR 805.4a: who owns the live turn. Mirrors `TurnOwner`. */
+export type TurnOwner =
+  | { type: "Individual"; data: PlayerId }
+  | { type: "Team"; data: PlayerId[] };
+
+/**
+ * CR 805.4a + CR 800.4j: the live turn's owner, published by the engine so a
+ * label can name a player or a team without rebuilding team membership.
+ * Mirrors `TurnView`. The seat is `GameState.active_player`, never repeated
+ * here.
+ */
+export interface TurnView {
+  /**
+   * That seat, the whole side on a shared team turn, or `null` while the turn
+   * continues without an active player (CR 800.4j). An explicit `null` (on a
+   * present view) is the engine's no-owner signal; an absent `turn` view is a
+   * legacy wire path.
+   */
+  owner: TurnOwner | null;
+}
+
 export interface DerivedViews {
   /** Chooser-private printed creature types, ranked by deck frequency. */
   named_choice_suggestions?: string[];
@@ -4795,6 +4833,33 @@ export interface DerivedViews {
    * `engine::game::derived_views::DerivedViews::poison_loss`.
    */
   poison_loss?: Record<string, PoisonLossView>;
+  /**
+   * The life each INDIVIDUAL seat was seeded with at game construction, keyed
+   * by PlayerId-as-string. Published by the engine from the same rule that
+   * seeds `Player.life` (`FormatConfig::starting_life_seeds`), so a life bar is
+   * drawn against the number the engine actually dealt the seat. A
+   * shared-life seat is absent (its plate and bar read `shared_life`), and so
+   * is a seat with no life total (classic Horde): draw no bar rather than
+   * infer one. Absent on wire paths without derived views. Mirrors
+   * `engine::game::derived_views::DerivedViews::starting_life`.
+   */
+  starting_life?: Record<string, number>;
+  /**
+   * CR 810.9a: for every side that pools life, ONE entry with the side's
+   * current and starting totals and the seats that read them. A shared plate
+   * finds its side through `members` and shows those totals instead of a
+   * per-seat share, keeping its number and life bar in agreement. Absent for
+   * individual seats and on wire paths without derived views. Mirrors
+   * `engine::game::derived_views::DerivedViews::shared_life`.
+   */
+  shared_life?: SharedLifeView[];
+  /**
+   * CR 805.4a: the live turn's owner — an individual seat, a shared team, or
+   * `null` when the turn continues without an active player (CR 800.4j).
+   * Absent on legacy wire paths, where a label falls back to `active_player`.
+   * Mirrors `engine::game::derived_views::DerivedViews::turn`.
+   */
+  turn?: TurnView;
   /**
    * Engine-authored coalesced view of the stack. Empty (and omitted from
    * the wire payload) when the stack is empty. StackDisplay consumes this
@@ -4973,8 +5038,10 @@ export interface DerivedViews {
    */
   counter_display?: Record<string, ObjectCounterDisplay>;
   /**
-   * Per-player life-readout magnitude, keyed by player id; an absent seat is `"Finite"`. Read
-   * it through `lifeReadout`. Mirrors `engine::game::derived_views::DerivedViews::life_magnitude`.
+   * Per-player life-readout magnitude, keyed by player id; an absent seat is `"Finite"`.
+   * CR 810.9a: every living member of a shared-life side carries the same magnitude, because
+   * every one of their plates reads the side's total. Read it through `lifeReadout`. Mirrors
+   * `engine::game::derived_views::DerivedViews::life_magnitude`.
    */
   life_magnitude?: Record<string, DisplayMagnitude>;
   /**

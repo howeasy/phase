@@ -111,7 +111,17 @@ function canActForWaitingState(
   const semanticPlayer = waitingPlayer(waitingFor);
   if (!gameState || semanticPlayer == null) return false;
   if (playerId === SPECTATOR_PLAYER_ID) return false;
-  if (semanticPlayer === playerId) return true;
+  // CR 805.5a + CR 723.5: on a shared-team priority window `waitingFor` names
+  // only the parked representative. The engine publishes every unpassed owner
+  // with its authorized submitter, and that submitter may act too; an owner
+  // under another player's control may not. This only adds: the holder keeps
+  // the controls it had, which the engine still accepts. Who the display says
+  // is deciding is the published list alone (`stateDisplay`).
+  const owesDecision = waitingFor?.type === "Priority"
+    && (gameState.derived?.priority_decision_bindings ?? []).some(
+      (candidate) => candidate.authorized_actor === playerId,
+    );
+  if (owesDecision || semanticPlayer === playerId) return true;
   return gameState.turn_decision_controller === playerId && semanticPlayer === gameState.active_player;
 }
 

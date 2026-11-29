@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "DerivedViews publishes the live turn's owner as an explicit individual-or-team value, or explicit null while a turn continues without an active player after its active seat left (CR 800.4j); the owner view no longer repeats active_player. It also publishes each shared-life side's current and starting totals with its living member seats ONCE per side (CR 810.9a), and per-seat starting life only for individual seats, since a shared plate and its bar read the side total. Each seat's life readout expands an unbounded rising shared side to every living member. The client's life bar, plate number and turn label read these instead of re-deriving team facts."
+}

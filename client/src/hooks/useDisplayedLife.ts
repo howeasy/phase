@@ -3,6 +3,7 @@ import type { TFunction } from "i18next";
 import type { GameState, PlayerId } from "../adapter/types.ts";
 import { useAnimationStore } from "../stores/animationStore.ts";
 import { useGameStore } from "../stores/gameStore.ts";
+import { LIFE_TIER_TEXT_CLASS, lifeTier } from "../viewmodel/lifeBar.ts";
 
 /** What a life readout shows: the engine-marked `∞`, or a finite total. */
 export type LifeReadout =
@@ -12,6 +13,11 @@ export type LifeReadout =
 /**
  * CR 119.3 + CR 732.2a: the committed snapshot's readout for a seat — the single client authority
  * for whether a life total is `∞`, read from the engine's `derived.life_magnitude`.
+ *
+ * CR 810.9a: on a shared-life side the engine also publishes the side's total
+ * (`derived.shared_life`, one entry per side). That total is what the plate
+ * shows, so the number and the bar under it read the same value; an individual
+ * seat keeps its own `Player.life`.
  */
 export function lifeReadout(
   gameState: GameState | null | undefined,
@@ -20,6 +26,9 @@ export function lifeReadout(
   if (gameState?.derived?.life_magnitude?.[String(playerId)] === "Unbounded") {
     return { magnitude: "Unbounded" };
   }
+  const shared = gameState?.derived?.shared_life
+    ?.find((side) => side.members.includes(playerId));
+  if (shared) return { magnitude: "Finite", life: shared.current };
   return {
     magnitude: "Finite",
     life: gameState?.players.find((player) => player.id === playerId)?.life ?? 0,
@@ -45,8 +54,7 @@ export function lifeReadoutTitle(
 }
 
 export function lifeTierClass(readout: LifeReadout): string {
-  if (readout.magnitude === "Unbounded" || readout.life >= 10) return "text-green-400";
-  return readout.life >= 5 ? "text-yellow-400" : "text-red-400";
+  return LIFE_TIER_TEXT_CLASS[lifeTier(readout)];
 }
 
 /**

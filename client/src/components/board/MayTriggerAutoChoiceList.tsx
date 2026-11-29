@@ -5,6 +5,148 @@ import { dispatchAction } from "../../game/dispatch.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { PopoverMenu } from "../menu/PopoverMenu.tsx";
 
+/** How many standing auto-choices the viewer holds. Shared by the chip, the
+ *  one-row tool bar's "more" badge, and the panel that early-returns empty. */
+export function useMayTriggerAutoChoiceCount(): number {
+  const choices = useGameStore((s) => s.gameState?.may_trigger_auto_choices);
+  const replacementChoices = useGameStore((s) => s.gameState?.replacement_auto_choices);
+  return (choices?.length ?? 0) + (replacementChoices?.length ?? 0);
+}
+
+/**
+ * The removable list itself: header (clear-all + close), the optional-trigger
+ * rows, and the replacement-choice rows. One body serves both surfaces — the
+ * chip's own popover and the one-row tool bar's "more" popover — so removing or
+ * clearing a choice behaves identically wherever it is opened. `onClose` closes
+ * whichever popover hosts it.
+ */
+export function MayTriggerAutoChoicePanel({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation(["game", "common"]);
+  const choices = useGameStore((s) => s.gameState?.may_trigger_auto_choices) ?? [];
+  const replacementChoices = useGameStore((s) => s.gameState?.replacement_auto_choices) ?? [];
+  const objects = useGameStore((s) => s.gameState?.objects);
+
+  if (choices.length + replacementChoices.length === 0) return null;
+
+  const rowKey = (selector: MayTriggerAutoChoiceSelector) => JSON.stringify(selector);
+
+  return (
+    <>
+      <div className="sticky top-0 z-10 flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#0a0f1b] px-3 pb-1.5 pt-1">
+        <span className="text-sm font-bold text-white">
+          {t("mayTriggerAutoChoice.listHeader")}
+        </span>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            className="rounded px-1.5 py-0.5 text-xs font-semibold text-sky-200 transition-colors hover:bg-white/10"
+            onClick={() => {
+              dispatchAction({
+                type: "SetMayTriggerAutoChoice",
+                data: { op: { type: "ClearAll" } },
+              });
+              dispatchAction({ type: "SetReplacementAutoChoice", data: { selector: null } });
+              onClose();
+            }}
+          >
+            {t("mayTriggerAutoChoice.clearAll")}
+          </button>
+          <button
+            type="button"
+            aria-label={t("common:actions.close")}
+            className="rounded px-1.5 py-0.5 text-sm text-gray-200 transition-colors hover:bg-white/10"
+            onClick={onClose}
+          >
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true" className="h-4 w-4">
+              <path d="m4 4 8 8M12 4l-8 8" />
+            </svg>
+          </button>
+        </div>
+      </div>
+      {choices.length > 0 && (
+        <section className="shrink-0">
+          <h3 className="px-3 pb-1 pt-2 text-xs font-semibold text-sky-200">
+            {t("mayTriggerAutoChoice.optionalTriggers", { count: choices.length })}
+          </h3>
+          <ul className="flex flex-col">
+            {choices.map((record) => {
+              const sourceName =
+                (record.selector.type === "ExactInstance"
+                  ? objects?.[record.selector.data.source_id]?.name
+                  : record.selector.data.printed_ref.face_name) ??
+                t("mayTriggerAutoChoice.sourceFallback");
+              const decision =
+                record.choice.type === "Accept"
+                  ? t("mayTriggerAutoChoice.accept")
+                  : t("mayTriggerAutoChoice.decline");
+              return (
+                <li
+                  key={rowKey(record.selector)}
+                  className="flex items-center justify-between gap-2 px-3 py-1.5"
+                >
+                  <span className="truncate text-sm text-gray-200">
+                    {t("mayTriggerAutoChoice.entryLabel", {
+                      source: sourceName,
+                      decision,
+                    })}
+                  </span>
+                  <button
+                    type="button"
+                    className="shrink-0 rounded px-1.5 py-0.5 text-xs font-semibold text-sky-200 transition-colors hover:bg-white/10"
+                    onClick={() =>
+                      dispatchAction({
+                        type: "SetMayTriggerAutoChoice",
+                        data: { op: { type: "Remove", data: { selector: record.selector } } },
+                      })
+                    }
+                  >
+                    {t("mayTriggerAutoChoice.remove")}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+      {replacementChoices.length > 0 && (
+        <section className="shrink-0">
+          <h3 className="px-3 pb-1 pt-2 text-xs font-semibold text-sky-200">
+            {t("mayTriggerAutoChoice.replacementChoices", { count: replacementChoices.length })}
+          </h3>
+          <ul className="flex flex-col">
+            {replacementChoices.map((record) => (
+              <li key={record.id} className="flex items-start gap-2 px-3 py-1.5">
+                <details className="group min-w-0 flex-1">
+                  <summary className="flex cursor-pointer list-none items-start gap-1.5 text-sm text-gray-200">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 group-open:rotate-90">
+                      <path d="m6 3 5 5-5 5" />
+                    </svg>
+                    <span className="line-clamp-2 min-w-0 break-words">
+                      {t("replacement.savedChoice", { choice: record.descriptions.join(" → ") })}
+                    </span>
+                  </summary>
+                  <ol className="ml-5 list-decimal space-y-1 break-words py-2 text-sm text-gray-200">
+                    {record.descriptions.map((description, index) => (
+                      <li key={index}>{description}</li>
+                    ))}
+                  </ol>
+                </details>
+                <button
+                  type="button"
+                  className="shrink-0 rounded px-1.5 py-0.5 text-xs font-semibold text-sky-200 transition-colors hover:bg-white/10"
+                  onClick={() => dispatchAction({ type: "SetReplacementAutoChoice", data: { selector: record.id } })}
+                >
+                  {t("mayTriggerAutoChoice.remove")}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  );
+}
+
 /**
  * CR 603.5: the viewer's stored "don't ask again" auto-choices for optional
  * ("may") triggered abilities. Presented as a single fixed-footprint summary
@@ -14,16 +156,14 @@ import { PopoverMenu } from "../menu/PopoverMenu.tsx";
  * many auto-choices accumulate. Purely a display + dispatch surface: the engine
  * owns the state (redacted per-viewer in `may_trigger_auto_choices`), enforces
  * actor scoping on the write, and each remove echoes the stored selector verbatim.
+ *
+ * Layout B's one-row tool bar renders the same panel through `RailToolsMore`
+ * instead of this chip, because the chip does not fit beside the other tools.
  */
 export function MayTriggerAutoChoiceList() {
   const { t } = useTranslation(["game", "common"]);
-  const choices = useGameStore((s) => s.gameState?.may_trigger_auto_choices) ?? [];
-  const replacementChoices = useGameStore((s) => s.gameState?.replacement_auto_choices) ?? [];
-  const objects = useGameStore((s) => s.gameState?.objects);
-
-  if (choices.length + replacementChoices.length === 0) return null;
-
-  const rowKey = (selector: MayTriggerAutoChoiceSelector) => JSON.stringify(selector);
+  const count = useMayTriggerAutoChoiceCount();
+  if (count === 0) return null;
 
   return (
     <PopoverMenu
@@ -44,125 +184,11 @@ export function MayTriggerAutoChoiceList() {
           }`}
         >
           <span>{t("mayTriggerAutoChoice.menuButtonShortActive")}</span>
-          <span className="rounded-full bg-black/25 px-1.5 leading-tight">{choices.length + replacementChoices.length}</span>
+          <span className="rounded-full bg-black/25 px-1.5 leading-tight">{count}</span>
         </button>
       )}
     >
-      {(close) => (
-        <>
-          <div className="sticky top-0 z-10 flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#0a0f1b] px-3 pb-1.5 pt-1">
-            <span className="text-sm font-bold text-white">
-              {t("mayTriggerAutoChoice.listHeader")}
-            </span>
-            <div className="flex shrink-0 items-center gap-2">
-              <button
-                type="button"
-                className="rounded px-1.5 py-0.5 text-xs font-semibold text-sky-200 transition-colors hover:bg-white/10"
-                onClick={() => {
-                  dispatchAction({
-                    type: "SetMayTriggerAutoChoice",
-                    data: { op: { type: "ClearAll" } },
-                  });
-                  dispatchAction({ type: "SetReplacementAutoChoice", data: { selector: null } });
-                  close();
-                }}
-              >
-                {t("mayTriggerAutoChoice.clearAll")}
-              </button>
-              <button
-                type="button"
-                aria-label={t("common:actions.close")}
-                className="rounded px-1.5 py-0.5 text-sm text-gray-200 transition-colors hover:bg-white/10"
-                onClick={close}
-              >
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true" className="h-4 w-4">
-                  <path d="m4 4 8 8M12 4l-8 8" />
-                </svg>
-              </button>
-            </div>
-          </div>
-          {choices.length > 0 && (
-            <section className="shrink-0">
-              <h3 className="px-3 pb-1 pt-2 text-xs font-semibold text-sky-200">
-                {t("mayTriggerAutoChoice.optionalTriggers", { count: choices.length })}
-              </h3>
-              <ul className="flex flex-col">
-                {choices.map((record) => {
-                  const sourceName =
-                    (record.selector.type === "ExactInstance"
-                      ? objects?.[record.selector.data.source_id]?.name
-                      : record.selector.data.printed_ref.face_name) ??
-                    t("mayTriggerAutoChoice.sourceFallback");
-                  const decision =
-                    record.choice.type === "Accept"
-                      ? t("mayTriggerAutoChoice.accept")
-                      : t("mayTriggerAutoChoice.decline");
-                  return (
-                    <li
-                      key={rowKey(record.selector)}
-                      className="flex items-center justify-between gap-2 px-3 py-1.5"
-                    >
-                      <span className="truncate text-sm text-gray-200">
-                        {t("mayTriggerAutoChoice.entryLabel", {
-                          source: sourceName,
-                          decision,
-                        })}
-                      </span>
-                      <button
-                        type="button"
-                        className="shrink-0 rounded px-1.5 py-0.5 text-xs font-semibold text-sky-200 transition-colors hover:bg-white/10"
-                        onClick={() =>
-                          dispatchAction({
-                            type: "SetMayTriggerAutoChoice",
-                            data: { op: { type: "Remove", data: { selector: record.selector } } },
-                          })
-                        }
-                      >
-                        {t("mayTriggerAutoChoice.remove")}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          )}
-          {replacementChoices.length > 0 && (
-            <section className="shrink-0">
-              <h3 className="px-3 pb-1 pt-2 text-xs font-semibold text-sky-200">
-                {t("mayTriggerAutoChoice.replacementChoices", { count: replacementChoices.length })}
-              </h3>
-              <ul className="flex flex-col">
-                {replacementChoices.map((record) => (
-                  <li key={record.id} className="flex items-start gap-2 px-3 py-1.5">
-                    <details className="group min-w-0 flex-1">
-                      <summary className="flex cursor-pointer list-none items-start gap-1.5 text-sm text-gray-200">
-                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 group-open:rotate-90">
-                          <path d="m6 3 5 5-5 5" />
-                        </svg>
-                        <span className="line-clamp-2 min-w-0 break-words">
-                          {t("replacement.savedChoice", { choice: record.descriptions.join(" → ") })}
-                        </span>
-                      </summary>
-                      <ol className="ml-5 list-decimal space-y-1 break-words py-2 text-sm text-gray-200">
-                        {record.descriptions.map((description, index) => (
-                          <li key={index}>{description}</li>
-                        ))}
-                      </ol>
-                    </details>
-                    <button
-                      type="button"
-                      className="shrink-0 rounded px-1.5 py-0.5 text-xs font-semibold text-sky-200 transition-colors hover:bg-white/10"
-                      onClick={() => dispatchAction({ type: "SetReplacementAutoChoice", data: { selector: record.id } })}
-                    >
-                      {t("mayTriggerAutoChoice.remove")}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-        </>
-      )}
+      {(close) => <MayTriggerAutoChoicePanel onClose={close} />}
     </PopoverMenu>
   );
 }

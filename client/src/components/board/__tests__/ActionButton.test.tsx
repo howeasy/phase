@@ -131,8 +131,51 @@ describe("ActionButton", () => {
     render(<ActionButton />);
 
     expect(screen.getByRole("button", { name: "Attack with All" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Attack with None" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop passing" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Attack with None" })).not.toBeInTheDocument();
     expect(screen.queryByText("Auto-Passing to End Step...")).not.toBeInTheDocument();
+  });
+
+  it("keeps Stop passing while attackers are selected during an armed auto-pass", () => {
+    const waitingFor = attackerPrompt();
+    useGameStore.setState({
+      gameMode: "local",
+      gameState: {
+        ...createGameState(waitingFor),
+        phase: "DeclareAttackers",
+        active_player: 0,
+      },
+      waitingFor,
+      legalActions: [],
+    });
+    useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false, actionPending: false });
+    useUiStore.setState({ selectedAttackers: [100], blockerAssignments: new Map() });
+
+    render(<ActionButton />);
+
+    expect(screen.getByRole("button", { name: "Confirm Attackers (1)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Clear Attackers" })).toBeInTheDocument();
+    // Choosing attackers must not remove the only way out of the session.
+    expect(screen.getByRole("button", { name: "Stop passing" })).toBeEnabled();
+  });
+
+  it("shows a forced local decision instead of the auto-pass dock, with Stop passing still available", () => {
+    const waitingFor: WaitingFor = {
+      type: "DiscardChoice",
+      data: { player: 0, count: 1, cards: [], source_id: 1, effect_kind: "Discard" },
+    };
+    useGameStore.setState({
+      gameMode: "local",
+      gameState: createGameState(waitingFor),
+      waitingFor,
+      legalActions: [],
+    });
+    useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false, actionPending: false });
+
+    render(<ActionButton />);
+
+    expect(screen.getByText("Discard a card")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop passing" })).toBeEnabled();
   });
 
   it("shows resolve when turn decision controller differs from priority player (issue #1218)", () => {
@@ -172,7 +215,7 @@ describe("ActionButton", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
     expect(vi.mocked(dispatchAction)).toHaveBeenCalledWith({ type: "PassPriority" });
-    expect(screen.getByRole("button", { name: "Auto-Passing to End Step..." })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop passing" })).toBeInTheDocument();
   });
 
   it("does not block Resolve All behind client-side drain state", () => {
@@ -308,7 +351,7 @@ describe("ActionButton", () => {
 
     render(<ActionButton />);
 
-    const cancel = screen.getByRole("button", { name: "Resolving Stack..." });
+    const cancel = screen.getByRole("button", { name: "Stop passing" });
     expect(cancel).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Resolve" })).not.toBeInTheDocument();
     fireEvent.click(cancel);
@@ -332,7 +375,7 @@ describe("ActionButton", () => {
 
     render(<ActionButton />);
 
-    expect(screen.getByRole("button", { name: "Resolving Stack..." })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Stop passing" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Resolve" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Resolve All" })).not.toBeInTheDocument();
   });
@@ -529,6 +572,121 @@ describe("ActionButton", () => {
     expect(screen.getByRole("button", { name: "Block with None" })).toBeInTheDocument();
   });
 
+  // An armed auto-pass survives every prompt the engine pauses on, so every
+  // dock that renders during one must keep the single stop control. These
+  // cases pin the docks that lost it. The engine accepts CancelAutoPass during
+  // any prompt, so the client is the only thing that can strand the session.
+  describe("armed auto-pass stop control", () => {
+    beforeEach(() => {
+      useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false, actionPending: false });
+      useMultiplayerDraftStore.setState({ matchPairing: null });
+      vi.mocked(dispatchAction).mockClear();
+    });
+
+    function showDock(waitingFor: WaitingFor, overrides: Partial<GameState> = {}) {
+      useGameStore.setState({
+        gameMode: "online",
+        gameState: { ...createGameState(waitingFor), ...overrides },
+        waitingFor,
+        legalActions: [],
+      });
+      render(<ActionButton />);
+    }
+
+    function expectStopPassingDispatches() {
+      const stop = screen.getByRole("button", { name: "Stop passing" });
+      expect(stop).toBeEnabled();
+      fireEvent.click(stop);
+      expect(vi.mocked(dispatchAction)).toHaveBeenCalledWith({ type: "CancelAutoPass" });
+    }
+
+    it("keeps Stop passing while an opponent declares attackers", () => {
+      const target = { type: "Player", data: 1 } as const;
+      showDock(
+        {
+          type: "DeclareAttackers",
+          data: {
+            player: 1,
+            valid_attacker_ids: [100],
+            valid_attack_targets: [target],
+            valid_attack_targets_by_attacker: { "100": [target] },
+          },
+        },
+        { phase: "DeclareAttackers", active_player: 1, priority_player: 1 },
+      );
+
+      expect(screen.getByRole("button", { name: "Waiting" })).toBeDisabled();
+      expectStopPassingDispatches();
+    });
+
+    it("keeps Stop passing while an opponent declares blockers", () => {
+      const waitingFor: WaitingFor = {
+        type: "DeclareBlockers",
+        data: {
+          player: 1,
+          valid_blocker_ids: [100],
+          valid_block_targets: { "100": [200] },
+        },
+      };
+      showDock(waitingFor, { active_player: 1, priority_player: 1 });
+
+      expect(screen.getByRole("button", { name: "Waiting" })).toBeDisabled();
+      expectStopPassingDispatches();
+    });
+
+    it("keeps Stop passing while the local seat assigns combat damage", () => {
+      showDock(
+        {
+          type: "AssignCombatDamage",
+          data: {
+            player: 0,
+            attacker_id: 200,
+            total_damage: 3,
+            blockers: [{ blocker_id: 100, lethal_minimum: 1 }],
+            trample: null,
+            defending_player: 1,
+            attack_target: { type: "Player", data: 1 },
+          },
+        },
+        { phase: "CombatDamage", active_player: 0, priority_player: 0 },
+      );
+
+      expectStopPassingDispatches();
+    });
+
+    it("keeps Stop passing while an opponent assigns combat damage", () => {
+      showDock(
+        {
+          type: "AssignCombatDamage",
+          data: {
+            player: 1,
+            attacker_id: 200,
+            total_damage: 3,
+            blockers: [{ blocker_id: 100, lethal_minimum: 1 }],
+            trample: null,
+            defending_player: 0,
+            attack_target: { type: "Player", data: 0 },
+          },
+        },
+        { phase: "CombatDamage", active_player: 1, priority_player: 1 },
+      );
+
+      expect(screen.getByRole("button", { name: "Waiting" })).toBeDisabled();
+      expectStopPassingDispatches();
+    });
+
+    it("keeps Stop passing while the local seat answers Resolve All consent", () => {
+      showDock(
+        { type: "ResolveAllConsent", data: { epoch: 1, representative: 0 } },
+        { phase: "PostCombatMain", active_player: 0, priority_player: 0, stack: [spellStackEntry()] },
+      );
+
+      // Discriminating: this is the consent dock, not the auto-pass dock.
+      expect(screen.getByRole("button", { name: /^Resolve All/ })).toBeDisabled();
+      expectStopPassingDispatches();
+    });
+  });
+
   describe("priority attention", () => {
     beforeEach(() => {
       usePriorityAttentionStore.getState().publish({ cue: "none", chimeCount: 0 });
@@ -559,8 +717,8 @@ describe("ActionButton", () => {
         }));
       }
       render(<ActionButton />);
-      const primary = screen.getByRole("button", { name: stackMode === "stack" ? "Resolve" : "To Begin Combat" });
-      const secondary = screen.getByRole("button", { name: stackMode === "stack" ? "Resolve All" : "Pass" });
+      const primary = screen.getByRole("button", { name: stackMode === "stack" ? "Resolve" : "Pass priority" });
+      const secondary = screen.getByRole("button", { name: stackMode === "stack" ? "Resolve All" : "Pass turn" });
       expect(primary).not.toHaveClass("priority-attention-glow");
 
       act(() => usePriorityAttentionStore.getState().publish({ cue: "announced", chimeCount: 1 }));

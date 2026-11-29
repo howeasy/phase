@@ -159,6 +159,9 @@ vi.mock("../../stores/gameStore", async () => ({
 vi.mock("../../stores/multiplayerStore", () => ({
   useMultiplayerStore: mockUseMultiplayerStore,
   FORMAT_DEFAULTS: new Proxy({}, { get: (_target, key) => ({ format: String(key) }) }),
+  // <TurnStatusLine/> names the seats holding a pending decision through this
+  // helper; the whole module is mocked, so re-declare it.
+  getOpponentDisplayName: () => "Opponent",
 }));
 
 vi.mock("../../hooks/usePlayerId", () => ({

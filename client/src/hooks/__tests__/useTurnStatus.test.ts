@@ -12,7 +12,7 @@
 import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import type { Phase, StackEntry, WaitingFor } from "../../adapter/types";
+import type { DerivedViews, Phase, StackEntry, WaitingFor } from "../../adapter/types";
 import { useGameStore } from "../../stores/gameStore";
 import { useMultiplayerStore } from "../../stores/multiplayerStore";
 import {
@@ -26,6 +26,7 @@ interface Overrides {
   turn_decision_controller?: number;
   phase?: Phase;
   stack?: StackEntry[];
+  derived?: DerivedViews;
 }
 
 function createGameState(o: Overrides = {}) {
@@ -36,6 +37,7 @@ function createGameState(o: Overrides = {}) {
     next_object_id: 100,
     stack: o.stack ?? [],
     turn_decision_controller: o.turn_decision_controller ?? (o.active_player ?? 0),
+    derived: o.derived,
   });
 }
 
@@ -122,6 +124,27 @@ describe("useTurnStatus", () => {
     const { result } = renderHook(() => useTurnStatus());
     expect(result.current.waitingSeatId).toBeNull();
     expect(result.current.reason).toBeNull();
+  });
+
+  it("names the teammate still owing a shared-team window after the representative passed", () => {
+    // CR 805.5a: `waitingFor.player` is still seat 0 (the parked
+    // representative), but only seat 1 remains in the engine's owner list.
+    setup({
+      seat: 0,
+      waitingFor: { type: "Priority", data: { player: 0 } },
+      state: {
+        active_player: 0,
+        derived: {
+          priority_decision_bindings: [
+            { semantic_owner: 1, authorized_actor: 1 },
+          ],
+        },
+      },
+    });
+    const { result } = renderHook(() => useTurnStatus());
+    expect(result.current.waitingSeatId).toBe(1);
+    expect(result.current.canIActNow).toBe(false);
+    expect(result.current.waitingOnOpponent).toBe(true);
   });
 
   it("resolves the semantic actor for delegated decisions (Assist helper, not caster)", () => {

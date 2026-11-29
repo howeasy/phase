@@ -2,7 +2,6 @@ import { useTranslation } from "react-i18next";
 
 import type { Phase } from "../adapter/types.ts";
 import { useGameStore } from "../stores/gameStore.ts";
-import { usePlayerId } from "./usePlayerId.ts";
 
 export type PhaseDisplayKey = "draw" | "main1" | "combat" | "main2" | "end";
 
@@ -17,9 +16,7 @@ export interface PhaseInfo {
   currentOrder: number;
   phaseLabel: string;
   phases: readonly PhaseStripEntry[];
-  advanceLabel: string;
   isCombatPhase: boolean;
-  nextPhaseLabel: string | null;
 }
 
 const PHASE_STRIP: readonly PhaseStripEntry[] = [
@@ -45,21 +42,6 @@ const PHASE_TO_DISPLAY: Record<Phase, PhaseDisplayKey> = {
   Cleanup: "end",
 };
 
-const PHASE_LABELS: Record<Phase, string> = {
-  Untap: "Untap",
-  Upkeep: "Upkeep",
-  Draw: "Draw",
-  PreCombatMain: "Main Phase 1",
-  BeginCombat: "Begin Combat",
-  DeclareAttackers: "Declare Attackers",
-  DeclareBlockers: "Declare Blockers",
-  CombatDamage: "Combat Damage",
-  EndCombat: "End Combat",
-  PostCombatMain: "Main Phase 2",
-  End: "End Step",
-  Cleanup: "Cleanup",
-};
-
 const DISPLAY_ORDER: Record<PhaseDisplayKey, number> = {
   draw: 0,
   main1: 1,
@@ -68,62 +50,29 @@ const DISPLAY_ORDER: Record<PhaseDisplayKey, number> = {
   end: 4,
 };
 
-const COMBAT_PHASES = new Set<Phase>([
-  "BeginCombat",
-  "DeclareAttackers",
-  "DeclareBlockers",
-  "CombatDamage",
-  "EndCombat",
-]);
-
-// Maps the current phase to the next one the "advance" button moves to. The
-// display name is translated via `phaseName.<Phase>`; this stays an enum map so
-// the label routes through i18n rather than carrying hardcoded English.
-const NEXT_PHASE: Partial<Record<Phase, Phase>> = {
-  Untap: "Upkeep",
-  Upkeep: "Draw",
-  Draw: "PreCombatMain",
-  PreCombatMain: "BeginCombat",
-  BeginCombat: "DeclareAttackers",
-  DeclareAttackers: "DeclareBlockers",
-  DeclareBlockers: "CombatDamage",
-  CombatDamage: "EndCombat",
-  EndCombat: "PostCombatMain",
-  PostCombatMain: "End",
-  End: "Cleanup",
+const COMBAT_PHASES: Partial<Record<Phase, true>> = {
+  BeginCombat: true,
+  DeclareAttackers: true,
+  DeclareBlockers: true,
+  CombatDamage: true,
+  EndCombat: true,
 };
 
+/**
+ * Phase label/order for the existing phase chrome. Deliberately no client-side
+ * "next phase" inference: the engine's pass/priority rules decide where a pass
+ * lands, and the old `advanceLabel` was a hardcoded guess.
+ */
 export function usePhaseInfo(): PhaseInfo {
   const { t } = useTranslation("game");
   const phase = useGameStore((s) => s.gameState?.phase ?? "Untap");
-  const stackLength = useGameStore((s) => s.gameState?.stack.length ?? 0);
-  const activePlayer = useGameStore((s) => s.gameState?.active_player ?? 0);
-  const playerId = usePlayerId();
-  const isMyTurn = activePlayer === playerId;
-
   const displayKey = PHASE_TO_DISPLAY[phase];
-  const currentOrder = DISPLAY_ORDER[displayKey];
-  const isCombatPhase = COMBAT_PHASES.has(phase);
-
-  const nextPhase = NEXT_PHASE[phase];
-  const nextPhaseLabel = nextPhase ? t(`phaseName.${nextPhase}`) : null;
-
-  let advanceLabel: string;
-  if (stackLength > 0) {
-    advanceLabel = t("advance.resolve");
-  } else if (!isMyTurn || !nextPhaseLabel) {
-    advanceLabel = t("advance.passPriority");
-  } else {
-    advanceLabel = t("advance.toPhase", { phase: nextPhaseLabel });
-  }
 
   return {
     displayKey,
-    currentOrder,
-    phaseLabel: PHASE_LABELS[phase],
+    currentOrder: DISPLAY_ORDER[displayKey],
+    phaseLabel: t(`phaseName.${phase}`),
     phases: PHASE_STRIP,
-    advanceLabel,
-    isCombatPhase,
-    nextPhaseLabel,
+    isCombatPhase: COMBAT_PHASES[phase] === true,
   };
 }

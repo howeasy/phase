@@ -232,6 +232,11 @@ vi.mock("../../stores/gameStore", async () => {
 vi.mock("../../stores/multiplayerStore", () => ({
   useMultiplayerStore: mockUseMultiplayerStore,
   FORMAT_DEFAULTS: new Proxy({}, { get: (_target, key) => ({ format: String(key) }) }),
+  // <TurnStatusLine/> names the seat holding the pending decision through
+  // this helper; the whole module is mocked, so re-declare it. It reads the
+  // same mocked state the components already see.
+  getOpponentDisplayName: (playerId: number) =>
+    mockMultiplayerState.playerNames.get(String(playerId)) ?? "Opponent",
 }));
 
 vi.mock("../../hooks/usePlayerId", () => ({

@@ -6,6 +6,9 @@ import { type MultiplayerBoardLayout, usePreferencesStore } from "../../stores/p
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { useCanActForWaitingState, usePerspectivePlayerId, usePlayerId } from "../../hooks/usePlayerId.ts";
+import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
+import { seatAttentionTone } from "../../viewmodel/stateDisplay.ts";
+import type { LightSide, LightTone } from "../../viewmodel/stateDisplay.ts";
 import { sortCreaturesForBlockers } from "../../viewmodel/blockerSorting.ts";
 import { deriveActivationAffordances } from "../../viewmodel/cardActionChoice.ts";
 import {
@@ -22,7 +25,9 @@ import {
 import { BoardInteractionContext } from "./BoardInteractionContext.tsx";
 import { ArchenemyPanel } from "./ArchenemyPanel.tsx";
 import { CombatLine } from "./CombatLine.tsx";
+import { OpponentPhaseStrip } from "../controls/PhaseStopBar.tsx";
 import { OpponentSeatPane } from "./OpponentSeatPane.tsx";
+import { StateLight } from "../state/StateLight.tsx";
 import { PlayerArea } from "./PlayerArea.tsx";
 import { PlanechasePanel } from "./PlanechasePanel.tsx";
 import { DraggableWidget } from "../flexlayout/DraggableWidget.tsx";
@@ -37,6 +42,9 @@ interface GameBoardProps {
     playerId: PlayerId,
     launcher: HTMLButtonElement,
   ) => void;
+  /** Layout B: the local command dock renders in the desktop corner column
+   *  instead of this board's middle row. */
+  commandZoneInCorner?: boolean;
 }
 
 export const GameBoard = memo(function GameBoard({
@@ -45,6 +53,7 @@ export const GameBoard = memo(function GameBoard({
   playerHud,
   onKickPlayer,
   onViewZone = () => {},
+  commandZoneInCorner = false,
 }: GameBoardProps) {
   const { t } = useTranslation("game");
   const gameState = useGameStore((s) => s.gameState);
@@ -55,6 +64,7 @@ export const GameBoard = memo(function GameBoard({
   const localPlayerId = usePlayerId();
   const myId = usePerspectivePlayerId();
   const canActForWaitingState = useCanActForWaitingState();
+  const stateDisplay = useStateDisplay();
 
   // Track which opponent is focused (expanded) in multiplayer
   const focusedOpponent = useUiStore((s) => s.focusedOpponent) as PlayerId | null;
@@ -235,21 +245,71 @@ export const GameBoard = memo(function GameBoard({
   // 3+ player game into the 1v1 inline-pill layout and cram the multi-tab
   // OpponentHud rail into PlayerArea's small `hud` slot.
   const is1v1 = isOneOnOne(gameState);
+  // The table wash comes straight from the model, resolved per rendered area.
+  // The bottom seat is the perspective; the top seat is whichever opponent the
+  // board is actually showing (the focused tab, or the sole rival in 1v1).
+  // Split panes draw their own light in OpponentSeatPane, so only the bottom
+  // area is drawn here. A Physical Contest has no submitting seat, so `actors`
+  // is empty; its shared amber light still comes from `act`.
+  const bottomLightTone = seatAttentionTone(stateDisplay, myId);
+  const shownOpponentId = splitBoardActive
+    ? null
+    : is1v1
+      ? opponents[0] ?? null
+      : focusedId;
+  // Version 2 "Icons only": the shown board carries the step strip when the
+  // player whose turn it is is that opponent. A teammate's shared turn is the
+  // team's, not an opponent's, so it keeps the ally chrome and no rose strip.
+  const shownOpponentIsActive = shownOpponentId != null
+    && gameState.active_player === shownOpponentId
+    && !(stateDisplay.turnIsTeammate
+      && stateDisplay.turnSeats.includes(shownOpponentId));
+  const opponentLightTone = shownOpponentId == null
+    ? null
+    : seatAttentionTone(stateDisplay, shownOpponentId);
+  const tableLight: { side: LightSide; tone: LightTone } | null =
+    opponentLightTone != null && bottomLightTone != null
+      ? {
+          side: "both",
+          tone: bottomLightTone === opponentLightTone ? bottomLightTone : "amber",
+        }
+      : bottomLightTone != null
+        ? { side: "bottom", tone: bottomLightTone }
+        : opponentLightTone != null
+          ? { side: "top", tone: opponentLightTone }
+          : null;
 
   return (
     <BoardInteractionContext.Provider value={boardInteractionState}>
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        {tableLight && (
+          <StateLight
+            act={tableLight.side === "both" ? "both" : tableLight.side === "top" ? "them" : "me"}
+            side={tableLight.side}
+            tone={tableLight.tone}
+            className="z-0"
+          />
+        )}
         <PlanechasePanel />
         <ArchenemyPanel />
         {/* Opponent area */}
         {is1v1 ? (
           opponents[0] != null ? (
-            <PlayerArea
-              battlefieldView={focusedBattlefieldView ?? undefined}
-              playerId={opponents[0]}
-              mode="focused"
-              hud={oppHud}
-            />
+            <>
+              {/* On the opponent's board, under the hand row: the strip takes
+                  its own band instead of overlaying permanents. */}
+              {shownOpponentIsActive && (
+                <div className="@container flex w-full shrink-0 justify-center py-0.5">
+                  <OpponentPhaseStrip />
+                </div>
+              )}
+              <PlayerArea
+                battlefieldView={focusedBattlefieldView ?? undefined}
+                playerId={opponents[0]}
+                mode="focused"
+                hud={oppHud}
+              />
+            </>
           ) : (
             // 1v1 game where the sole opponent has been eliminated. The
             // GameOver modal mounts on the same state, but renders one
@@ -284,7 +344,7 @@ export const GameBoard = memo(function GameBoard({
             )}
           </div>
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col">
+          <div className="relative flex min-h-0 flex-1 flex-col">
             {/* Keep opponent controls above overflowing command-zone cards.
                 The multiplayer opponent HUD is the table-size-keyed widget —
                 repositioning it stores under the "multiplayer" slot, distinct
@@ -296,6 +356,15 @@ export const GameBoard = memo(function GameBoard({
             >
               {oppHud}
             </DraggableWidget>
+            {/* Version 2 "Icons only": the shown opponent's board carries the
+                phase strip in the tabbed layout; split panes render their own
+                copy inside `OpponentSeatPane`. It sits under the tab rail so
+                neither covers the other. */}
+            {shownOpponentIsActive && (
+              <div className="@container flex w-full shrink-0 justify-center py-0.5">
+                <OpponentPhaseStrip />
+              </div>
+            )}
             {focusedId != null ? (
               <PlayerArea
                 battlefieldView={focusedBattlefieldView ?? undefined}
@@ -318,6 +387,7 @@ export const GameBoard = memo(function GameBoard({
           mode="full"
           creatureOverride={sortedPlayerCreatures}
           hud={playerHud}
+          commandZoneInCorner={commandZoneInCorner}
         />
       </div>
     </BoardInteractionContext.Provider>

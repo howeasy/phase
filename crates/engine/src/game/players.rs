@@ -558,6 +558,22 @@ pub fn team_life_total(state: &GameState, player: PlayerId) -> i32 {
         .sum()
 }
 
+/// CR 810.9a: the life reading a seat's plate shows once a life change has
+/// been applied — the shared side total when the seat's side pools life, else
+/// the seat's own `Player::life`. This is the one seam a presentation layer
+/// reads for `GameEvent::LifeChanged::new_total`, so a teammate's plate and bar
+/// tick on the same shared number instead of the seat's own share.
+pub fn displayed_life_total(state: &GameState, player: PlayerId) -> Option<i32> {
+    if super::topology::has_shared_life(state, player) {
+        return Some(team_life_total(state, player));
+    }
+    state
+        .players
+        .iter()
+        .find(|candidate| candidate.id == player)
+        .map(|candidate| candidate.life)
+}
+
 /// CR 810.10 + CR 810.10a: A player's team's shared poison-counter total.
 /// Mirrors `team_life_total` — a pure derived sum over `Player::poison_counters`
 /// for the player and their (living) teammates. Non-team formats degenerate

@@ -780,15 +780,11 @@ fn settle_life_gain(
     events.push(GameEvent::LifeChanged {
         player_id: pid,
         amount: gain_amount as i32,
-        // CR 119.3: read back after the edit, so a run of life changes carries
-        // each intermediate total rather than only the final snapshot's.
-        new_total: LifeTotalReading(
-            state
-                .players
-                .iter()
-                .find(|player| player.id == pid)
-                .map(|player| player.life),
-        ),
+        // CR 119.3 + CR 810.9a: read back after the edit, so a run of life
+        // changes carries each intermediate total rather than only the final
+        // snapshot's. On a shared-life side this is the side's total — the
+        // number the plate shows (players::displayed_life_total).
+        new_total: LifeTotalReading(crate::game::players::displayed_life_total(state, pid)),
     });
     Ok(gain_amount)
 }
@@ -1127,15 +1123,11 @@ fn settle_life_loss(
     events.push(GameEvent::LifeChanged {
         player_id: pid,
         amount: -(loss_amount as i32),
-        // CR 119.3: read back after the edit, so a run of combat-damage life
-        // losses carries each intermediate total rather than only the final one.
-        new_total: LifeTotalReading(
-            state
-                .players
-                .iter()
-                .find(|player| player.id == pid)
-                .map(|player| player.life),
-        ),
+        // CR 119.3 + CR 810.9a: read back after the edit, so a run of
+        // combat-damage life losses carries each intermediate total rather than
+        // only the final one. On a shared-life side this is the side's total —
+        // the number the plate shows (players::displayed_life_total).
+        new_total: LifeTotalReading(crate::game::players::displayed_life_total(state, pid)),
     });
     Ok(loss_amount)
 }

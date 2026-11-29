@@ -10,7 +10,8 @@ import type { AnimationStep, PositionSnapshot } from "../animation/types";
  * combat and then jumps. Each entry here is an engine-reported
  * `LifeChanged.new_total` whose hit has already landed on screen, which lets the
  * readout tick per hit while staying engine-authoritative — no amount is ever
- * accumulated client-side.
+ * accumulated client-side. On a shared-life side the value is the side's total
+ * (CR 810.9a) and every member's entry receives it together.
  */
 interface DisplayedLifeTotals {
   /**

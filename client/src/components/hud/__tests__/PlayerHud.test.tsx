@@ -1,5 +1,5 @@
 import { act, createRef } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameState, TargetRef, WaitingFor } from "../../../adapter/types.ts";
@@ -8,6 +8,8 @@ import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import {
   buildCopyTargetSlot,
   buildGameState,
+  buildPlayers,
+  buildPriorityWaitingFor,
   buildTargetSelectionProgress,
   buildTargetSelectionSlot,
   chooseTokenHostWaitingForFactory,
@@ -16,6 +18,7 @@ import {
   returnAsAuraTargetWaitingForFactory,
   targetSelectionWaitingForFactory,
 } from "../../../test/factories/gameStateFactory.ts";
+import { OpponentHud } from "../OpponentHud.tsx";
 import { PlayerHud } from "../PlayerHud.tsx";
 
 describe("PlayerHud", () => {
@@ -60,6 +63,33 @@ describe("PlayerHud", () => {
 
     expect(ref.current).toHaveAttribute("data-player-hud", "0");
     expect(ref.current?.querySelector("[data-player-hud-side-controls]")).not.toBeNull();
+  });
+
+  it("puts every phase group in one row above the plate, centred on the hand", () => {
+    // Layout B: combat steps no longer sit in the action rail; all ten tiles
+    // share one row, shifted left by half the hand's corner-column reserve so
+    // the row is centred between the hand's edges rather than on the board.
+    render(<PlayerHud />);
+
+    const row = screen.getByTestId("hud-phase-row");
+    expect(row).toHaveClass(
+      "hidden",
+      "lg:flex",
+      "absolute",
+      "bottom-full",
+      "left-1/2",
+      "-translate-x-1/2",
+    );
+
+    const groups = screen.getByTestId("hud-phase-groups");
+    expect(within(groups).getAllByRole("button", { name: /^Phase stop:/ })).toHaveLength(10);
+    // No phase tile is left behind in the plate row.
+    expect(within(row).getAllByRole("button", { name: /^Phase stop:/ })).toHaveLength(10);
+
+    const current = within(groups).getByRole("button", { name: /First main phase/ });
+    expect(current).toHaveAttribute("data-phase-current", "true");
+    expect(current).toHaveTextContent("Main 1");
+    expect(current).toHaveClass("lg:w-auto");
   });
 
   it("hides local zero poison counters", () => {
@@ -317,6 +347,67 @@ describe("PlayerHud", () => {
         fireEvent.click(document.querySelector("[data-hud-plate]")!);
         expect(dispatch).not.toHaveBeenCalled();
       });
+    });
+  });
+
+  describe("seat attention", () => {
+    function plate(playerId: number): HTMLElement {
+      return document.querySelector<HTMLElement>(
+        `[data-player-hud="${playerId}"] [data-hud-plate]`,
+      )!;
+    }
+
+    it("pulses only the piloted plate while a client controls another player's turn", () => {
+      act(() => {
+        useGameStore.setState({
+          gameMode: "online",
+          gameState: buildGameState({
+            turn_number: 4,
+            active_player: 1,
+            turn_decision_controller: 0,
+            priority_player: 1,
+            players: buildPlayers([{ id: 0 }, { id: 1 }]),
+          }),
+          waitingFor: buildPriorityWaitingFor({ data: { player: 1 } }),
+        });
+      });
+
+      render(
+        <>
+          <PlayerHud />
+          <OpponentHud />
+        </>,
+      );
+
+      // The piloted seat is rendered at the bottom and is the one that acts.
+      expect(plate(1)).toHaveClass("state-plate-pulse-emerald");
+      // The controller's own plate must not pulse as well (CR 723.1).
+      expect(plate(0)).not.toHaveClass("state-plate-pulse");
+    });
+
+    it("keeps the auto-pass pulse on the bottom plate, not the opponent holding priority", () => {
+      act(() => {
+        useGameStore.setState({
+          gameMode: "online",
+          gameState: buildGameState({
+            turn_number: 4,
+            active_player: 0,
+            players: buildPlayers([{ id: 0 }, { id: 1 }]),
+            auto_pass: { 0: { type: "UntilTurnBoundary", until: "EndOfCurrentTurn" } },
+          }),
+          waitingFor: buildPriorityWaitingFor({ data: { player: 1 } }),
+        });
+      });
+
+      render(
+        <>
+          <PlayerHud />
+          <OpponentHud />
+        </>,
+      );
+
+      expect(plate(0)).toHaveClass("state-plate-pulse-amber");
+      expect(plate(1)).not.toHaveClass("state-plate-pulse");
     });
   });
 });

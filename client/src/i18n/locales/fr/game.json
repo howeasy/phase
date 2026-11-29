@@ -233,8 +233,12 @@
     "resolveAllTooltip": "Continuez de passer la priorité pendant que la pile se résout. Un choix requis ou un arrêt peut l'interrompre.",
     "priorityTooltip": "Passez la priorité. Si la pile est vide, cela avance dans la fenêtre de priorité actuelle. Raccourci : Espace.",
     "pass": "Passer",
-    "passToEndTooltip": "Passage automatique jusqu'à l'étape de fin sauf si un choix, un arrêt ou le Contrôle total interrompt. Raccourci : Entrée.",
-    "autoPassing": "Passage automatique jusqu'à l'étape de fin...",
+    "passToEndTooltip": "Continuez de passer la priorité jusqu'à votre prochain tour, sauf si un choix, un arrêt ou le Contrôle total interrompt. Raccourci : Entrée.",
+    "passPriority": "Passer la priorité",
+    "passTurn": "Passer le tour",
+    "stopPassing": "Arrêter de passer",
+    "waiting": "En attente",
+    "shortcutSpace": "Espace",
     "resolvingStack": "Résolution de la pile..."
   },
   "cardReport": {
@@ -463,7 +467,8 @@
   "lifeTotal": {
     "playerLabel": "J{{seat}}",
     "libraryLabel": "CARTES",
-    "libraryTooltip": "La Horde n'a pas de total de points de vie. Les blessures et les pertes de points de vie la font meuler à la place — elle est vaincue lorsque sa bibliothèque est épuisée, donc ce nombre est son véritable compte à rebours."
+    "libraryTooltip": "La Horde n'a pas de total de points de vie. Les blessures et les pertes de points de vie la font meuler à la place — elle est vaincue lorsque sa bibliothèque est épuisée, donc ce nombre est son véritable compte à rebours.",
+    "surplus": "{{life}} points de vie, {{surplus}} au-dessus du total de départ"
   },
   "phaseStop": {
     "untapLabel": "Étape de dégagement",
@@ -2711,10 +2716,58 @@
     "subtitleVoteRemaining": "Votez ({{count}} restant(s))",
     "subtitleVote": "Exprimez votre vote"
   },
-  "advance": {
-    "resolve": "Résoudre",
-    "passPriority": "Passer la priorité",
-    "toPhase": "Vers {{phase}}"
+  "stateDisplay": {
+    "stepAndTurn": "{{step}} · {{turn}}",
+    "turn": {
+      "beforeGame": "Avant le tour 1",
+      "noOwner": "Le tour continue (aucun joueur actif)",
+      "yours": "Votre tour",
+      "theirs": "Tour de l'adversaire",
+      "named": "Tour de {{player}}",
+      "yourTeam": "Tour de votre équipe",
+      "teamNamed": "Tour de {{team}}"
+    },
+    "status": {
+      "playerPriority": "Priorité de {{player}}",
+      "playerPriorityReason": "Priorité de {{player}} — {{reason}}",
+      "openingHands": "Mains de départ",
+      "openingHandsOthers": "Mains de départ · décident aussi : {{players}}",
+      "bottomCards": "Cartes au fond : {{count}}",
+      "bottomCardsOthers": "Cartes au fond : {{count}} · défaussent aussi : {{players}}",
+      "passingUntilNextTurn": "Passage jusqu'au prochain tour",
+      "passingUntilYourNextTurn": "Passage jusqu'à votre prochain tour",
+      "passingWhileStackResolves": "Passage pendant la résolution de la pile",
+      "resolveAllQuestion": "Tout résoudre ?",
+      "sideboard": "Réserve",
+      "choosePlayDraw": "Choisir de jouer ou de piocher",
+      "chooseStartingPlayer": "Choisir qui commence",
+      "contest": "Concours",
+      "waiting": "En attente",
+      "inDialog": "dans la boîte de dialogue",
+      "playerDecision": "{{player}} — {{decision}}",
+      "yourDecisionReason": "{{decision}} — {{reason}}",
+      "playerDecisionReason": "{{player}} — {{decision}} — {{reason}}"
+    },
+    "decision": {
+      "priority": { "you": "Priorité", "seat": "Priorité" },
+      "attackers": { "you": "Choisir les attaquants", "seat": "Choix des attaquants" },
+      "blockers": { "you": "Choisir les bloqueurs", "seat": "Choix des bloqueurs" },
+      "assignDamage": { "you": "Assigner les dégâts", "seat": "Assignation des dégâts" },
+      "targets": { "you": "Choisir les cibles", "seat": "Choix des cibles" },
+      "payCost": { "you": "Payer un coût", "seat": "Paiement d'un coût" },
+      "mulligan": { "you": "Mains de départ", "seat": "Mulligan" },
+      "bottomCards": { "you": "Cartes au fond", "seat": "Mise au fond" },
+      "discard": { "you": "Défausser une carte", "seat": "Défausse" },
+      "chooseCards": { "you": "Choisir des cartes", "seat": "Choix de cartes" },
+      "choosePermanents": { "you": "Choisir des permanents", "seat": "Choix de permanents" },
+      "choosePlayers": { "you": "Choisir un joueur", "seat": "Choix d'un joueur" },
+      "order": { "you": "Ordonner", "seat": "Classement" },
+      "castOrEnter": { "you": "Choisir l'option de lancement", "seat": "Choix de lancement" },
+      "voteOrPiles": { "you": "Choisir un vote ou un tas", "seat": "Choix de vote ou de tas" },
+      "matchSetup": { "you": "Préparer la partie", "seat": "Préparation de la partie" },
+      "contest": { "you": "Concours", "seat": "Compétition" },
+      "decide": { "you": "Faire un choix", "seat": "Choix en cours" }
+    }
   },
   "outsideGame": {
     "fromExile": "Depuis l'exil",

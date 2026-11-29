@@ -156,6 +156,10 @@ interface PlayerAreaProps {
   hud?: React.ReactNode;
   /** Split multiplayer overview uses the focused layout, but top-anchors it. */
   splitOverview?: boolean;
+  /** Layout B: the command zone dock moved into the desktop corner column, so
+   *  this area's command cell renders empty. The Flex Layout middle row keeps
+   *  all three cells and its stored order; only the content moves. */
+  commandZoneInCorner?: boolean;
 }
 
 export function PlayerArea({
@@ -167,6 +171,7 @@ export function PlayerArea({
   battlefieldView,
   hud,
   splitOverview = false,
+  commandZoneInCorner = false,
 }: PlayerAreaProps) {
   const { t } = useTranslation("game");
   const gameState = useGameStore((s) => s.gameState);
@@ -317,7 +322,7 @@ export function PlayerArea({
       labelKey: "zone.commandZone",
       editClass: "ring-2 ring-amber-400/70 bg-amber-400/10",
       badgeClass: "bg-amber-400",
-      content: (
+      content: commandZoneInCorner ? null : (
         <CommandDock
           playerId={playerId}
           isMirrored={isMirrored}
@@ -413,6 +418,12 @@ export function PlayerArea({
       className={`absolute left-1/2 z-20 -translate-x-1/2 ${isMirrored ? "bottom-[130%] translate-y-full" : "top-[165%] -translate-y-full"}`}
       data-debug-label="HUD"
       {...(mode === "full" ? { "data-player-hud-anchor": "" } : {})}
+      // Layout B centres the local plate on the hand, which reserves the
+      // desktop corner column on its right, so the plate moves left by half
+      // that reserve. Opponent HUDs keep the board centre.
+      style={mode === "full"
+        ? { marginLeft: "calc(var(--corner-hand-reserve, 0px) / -2)" }
+        : undefined}
     >
       {/* Inner node owns the drag offset so the outer `-translate-x-1/2`
           centering transform is never clobbered. */}

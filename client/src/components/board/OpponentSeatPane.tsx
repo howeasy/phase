@@ -3,12 +3,16 @@ import { useTranslation } from "react-i18next";
 
 import type { PlayerId } from "../../adapter/types.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
+import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { useTurnStatus } from "../../hooks/useTurnStatus.ts";
+import { seatAttentionTone } from "../../viewmodel/stateDisplay.ts";
+import { StateLight } from "../state/StateLight.tsx";
 import type { PlayerBattlefieldView } from "../../viewmodel/gameStateView.ts";
 import { OpponentHand } from "../hand/OpponentHand.tsx";
 import { ExilePile } from "../zone/ExilePile.tsx";
 import { GraveyardPile } from "../zone/GraveyardPile.tsx";
 import { LibraryPile } from "../zone/LibraryPile.tsx";
+import { OpponentPhaseStrip } from "../controls/PhaseStopBar.tsx";
 import { OpponentSeatHeader } from "./OpponentSeatHeader.tsx";
 import { PlayerArea } from "./PlayerArea.tsx";
 
@@ -40,8 +44,14 @@ export function OpponentSeatPane({
 }: OpponentSeatPaneProps) {
   const { t } = useTranslation("game");
   const seatColor = useSeatColor(playerId);
+  const stateDisplay = useStateDisplay();
+  const lightTone = seatAttentionTone(stateDisplay, playerId);
   const { activePlayerId, waitingSeatId, reason } = useTurnStatus();
-  const isActiveTurn = activePlayerId === playerId;
+  // CR 805.4a: a teammate's shared turn is the team's, so their pane keeps the
+  // ally tint instead of the rose opponent turn treatment.
+  const isTeammateTurn = stateDisplay.turnIsTeammate
+    && stateDisplay.turnSeats.includes(playerId);
+  const isActiveTurn = activePlayerId === playerId && !isTeammateTurn;
   const isWaitingOnThisPlayer = waitingSeatId === playerId;
   const waitingReasonText = isWaitingOnThisPlayer
     ? t(`status.seat.${reason?.id ?? "thinking"}`, reason?.params)
@@ -52,10 +62,11 @@ export function OpponentSeatPane({
     "--card-h": "clamp(42px, 3.8vw, 81px)",
     "--game-seat-header-height": "3.5rem",
     "--game-seat-hand-peek": "calc(var(--card-h) * 0.56)",
+    // Turn mark (mock-up `tm-outline`): the rose border only. The rose
+    // background tint and inset/outer glow are gone, so rose no longer means
+    // both "their turn" and "they are deciding".
     borderColor: isActiveTurn ? "rgba(253,164,175,0.7)" : `${seatColor}55`,
-    boxShadow: isActiveTurn
-      ? `inset 0 0 0 1px rgba(253,164,175,0.45), inset 0 -24px 34px rgba(127,29,29,0.34), 0 0 26px rgba(244,63,94,0.24), 0 0 18px ${seatColor}14`
-      : `inset 0 0 0 1px ${seatColor}22, inset 0 -18px 28px rgba(0,0,0,0.35), 0 0 18px ${seatColor}12`,
+    boxShadow: `inset 0 0 0 1px ${seatColor}22, inset 0 -18px 28px rgba(0,0,0,0.35), 0 0 18px ${seatColor}12`,
   } as CSSProperties;
   const laneTintStyle = {
     background: `linear-gradient(180deg, ${seatColor}24 0%, ${seatColor}0f 38%, transparent 100%)`,
@@ -64,9 +75,9 @@ export function OpponentSeatPane({
 
   return (
     <section
-      className={`group/opponent-seat relative flex min-h-0 min-w-0 flex-1 flex-col overflow-visible border-x border-t transition-[background-color,border-color,box-shadow] duration-200 hover:bg-slate-900/58 focus-within:bg-slate-900/58 ${
-        isActiveTurn ? "bg-rose-950/30" : "bg-slate-950/42"
-      } ${isWaitingOnThisPlayer ? "ring-1 ring-amber-300/40" : ""}`}
+      className={`@container group/opponent-seat relative flex min-h-0 min-w-0 flex-1 flex-col overflow-visible border-x border-t bg-slate-950/42 transition-[background-color,border-color,box-shadow] duration-200 hover:bg-slate-900/58 focus-within:bg-slate-900/58 ${
+        isWaitingOnThisPlayer ? "ring-1 ring-amber-300/40" : ""
+      }`}
       data-testid={`opponent-seat-pane-${playerId}`}
       style={seatStyle}
     >
@@ -75,6 +86,7 @@ export function OpponentSeatPane({
         className="pointer-events-none absolute inset-0 opacity-65 transition-opacity duration-200 group-hover/opponent-seat:opacity-100 group-focus-within/opponent-seat:opacity-100"
         style={laneTintStyle}
       />
+      {lightTone ? <StateLight tone={lightTone} side="bottom" className="!bottom-0 !left-0 !right-0 !top-auto !h-1/2" /> : null}
       <div
         aria-hidden
         className="pointer-events-none absolute inset-x-0 top-0 h-0.5 opacity-80 transition-opacity duration-200 group-hover/opponent-seat:opacity-100 group-focus-within/opponent-seat:opacity-100"
@@ -142,6 +154,17 @@ export function OpponentSeatPane({
             />
           </div>
         </div>
+        {/* Version 2 "Icons only": the player whose turn it is gets the phase
+            strip on their board. `@container` on the pane switches it to the
+            single icon + name below 250px. */}
+        {isActiveTurn && (
+          <div
+            data-testid={`opponent-step-strip-${playerId}`}
+            className="mt-1 flex min-w-0 justify-center"
+          >
+            <OpponentPhaseStrip />
+          </div>
+        )}
       </div>
       <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-visible pb-3 pt-0.5">
         <PlayerArea

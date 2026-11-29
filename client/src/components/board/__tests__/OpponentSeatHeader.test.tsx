@@ -38,6 +38,7 @@ function createGameState(waitingFor: WaitingFor) {
     waiting_for: waitingFor,
     seat_order: [0, 1, 2, 3],
     eliminated_players: [],
+    derived: { starting_life: { "0": 20, "1": 20, "2": 20, "3": 20 } },
   });
 }
 
@@ -101,6 +102,22 @@ describe("OpponentSeatHeader", () => {
     });
   });
 
+  it("shows the life bar and states the surplus above the starting total", () => {
+    const waitingFor = targetSelectionWaitingFor([1]);
+    useGameStore.setState({
+      gameState: createGameState(waitingFor),
+      waitingFor,
+    });
+
+    const { container } = render(<OpponentSeatHeader playerId={1} />);
+
+    expect(container.querySelector("[data-life-bar]")).not.toBeNull();
+    expect(screen.getByText("40")).toHaveAttribute(
+      "aria-label",
+      "40 life, 20 above the starting total",
+    );
+  });
+
   it("does not target when the opponent player is not legal", () => {
     const dispatch = vi.fn();
     const waitingFor = targetSelectionWaitingFor([2]);
@@ -135,6 +152,23 @@ describe("OpponentSeatHeader", () => {
     expect(
       screen.getByRole("button", { name: "2 enchantments on this player" }),
     ).toBeInTheDocument();
+  });
+
+  it("keeps only the rose border for the active opponent's turn", () => {
+    const waitingFor = targetSelectionWaitingFor([]);
+    const state = createGameState(waitingFor);
+    state.active_player = 1;
+    useGameStore.setState({ gameState: state, waitingFor });
+
+    render(<OpponentSeatHeader playerId={1} />);
+
+    const header = screen.getByTestId("opponent-seat-header-1");
+    expect(header).toHaveClass("border-rose-300/70");
+    // The mock-up's `tm-outline`: the rose tint and both glows are reserved for
+    // the separate "this opponent is deciding" pulse.
+    expect(header).not.toHaveClass("bg-rose-950/58");
+    expect(header.className).not.toContain("shadow-[0_10px_26px");
+    expect(header.className).not.toContain("after:bg-rose-300");
   });
 
   it("renders Next Up badge with tooltip text", () => {

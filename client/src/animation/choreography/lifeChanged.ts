@@ -21,12 +21,18 @@ export const presentLifeChanged: Choreography = (effect, context) => {
   // and those readouts keep their snapshot value as before.
   if (new_total !== undefined) {
     const impactEpoch = useGameStore.getState().engineCommitEpoch;
+    // CR 810.9a: the engine reports one shared-side total for a pooled seat.
+    // Every member's plate reads that same number, so tick them all together;
+    // `members` is engine-published, never derived here.
+    const members = useGameStore.getState().gameState?.derived?.shared_life
+      ?.find((side) => side.members.includes(player_id))?.members;
+    const seats = members && members.length > 0 ? members : [player_id];
     classic.scheduleStepTimeout(
-      () => useAnimationStore.getState().recordDisplayedLife(
-        player_id,
-        new_total,
-        impactEpoch,
-      ),
+      () => {
+        for (const seat of seats) {
+          useAnimationStore.getState().recordDisplayedLife(seat, new_total, impactEpoch);
+        }
+      },
       lifeChangeImpactDelayMs(effect, stepEffects, player_id, damageCauseState()) * pace,
     );
   }

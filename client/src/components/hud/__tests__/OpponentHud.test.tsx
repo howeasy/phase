@@ -88,6 +88,49 @@ describe("OpponentHud", () => {
     expect(screen.getByTitle("This player's turn is next.")).toHaveTextContent("Next Up");
   });
 
+  it("keeps only the rose border on the active tab and names its step", () => {
+    useGameStore.setState({
+      gameState: createGameState({
+        active_player: 1,
+        phase: "DeclareBlockers",
+      }),
+    });
+
+    render(<OpponentHud />);
+
+    const tab = document.querySelector('button[data-player-hud="1"]');
+    expect(tab).not.toBeNull();
+    expect(tab).toHaveClass("border-rose-300/70");
+    // The rose tint and both glows are reserved for the deciding pulse.
+    expect((tab as HTMLElement).className).not.toContain("bg-rose-950");
+    expect((tab as HTMLElement).className).not.toContain("shadow-[0_0_0_1px_rgba(253,164,175");
+
+    expect(screen.getByTestId("opponent-tab-step-1")).toHaveTextContent("Blockers");
+    expect(screen.queryByTestId("opponent-tab-step-2")).toBeNull();
+  });
+
+  it("keeps only the rose border on the two-player opponent plate", () => {
+    const waitingFor = buildPriorityWaitingFor({ data: { player: 1 } });
+    useGameStore.setState({
+      gameState: buildGameState({
+        players: buildPlayers([{ id: 0 }, { id: 1 }]),
+        active_player: 1,
+        phase: "Draw",
+        waiting_for: waitingFor,
+      }),
+      waitingFor,
+    });
+
+    render(<OpponentHud />);
+
+    const plate = document.querySelector("[data-hud-plate]");
+    expect(plate).not.toBeNull();
+    expect(plate).toHaveClass("border-rose-300/62");
+    expect((plate as HTMLElement).className).not.toContain("bg-rose-950");
+    expect((plate as HTMLElement).className).not.toContain("ring-rose-300");
+    expect((plate as HTMLElement).className).not.toContain("244,63,94");
+  });
+
   it("renders opponent tabs clockwise from a non-zero viewer, including eliminated seats", () => {
     useMultiplayerStore.setState({ activePlayerId: 1 });
     useUiStore.setState({ focusedOpponent: 2 });

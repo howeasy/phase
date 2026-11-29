@@ -31,7 +31,7 @@ use crate::game::stack::{
     effective_stack_ability, stack_display_groups, stack_display_groups_revealing,
     stack_revealed_card_names, StackDisplayGroup,
 };
-use crate::game::topology::Side;
+use crate::game::topology::{self, Side};
 use crate::game::turn_control::DecisionBinding;
 use crate::types::ability::{
     AbilityCost, ContinuousModification, Duration, Effect, GameRestriction, KeywordAction,
@@ -44,7 +44,7 @@ use crate::types::card_type::CoreType;
 use crate::types::counter::{positive_counter_entries, CounterType};
 use crate::types::display_only::{CanonicalDigest, DisplayOnly};
 use crate::types::events::GameEvent;
-use crate::types::format::{GameFormat, TurnStructure};
+use crate::types::format::{GameFormat, SeatStartingLife, TurnStructure};
 use crate::types::game_state::{
     CastingVariant, CombatDamageSplit, CombatDamageSubStep, GameState, PendingManaAbility,
     StackEntry, StackEntryKind, StackPaidSnapshot, SyntheticTriggerProvenance, TriggerSourceRead,
@@ -713,6 +713,52 @@ pub struct UnblockedAttackPreview {
     pub life_loss: u32,
 }
 
+/// CR 810.9a: one shared-life side's totals, published ONCE per side.
+///
+/// Life loss and gain still happen to each player individually (CR 810.9), so
+/// the engine's `Player::life` fields remain the stored authority and this is a
+/// pure derived sum over them — never a second pool. A plate finds its side
+/// through `members`; a seat whose life is its own is absent and reads
+/// `Player::life` against `DerivedViews::starting_life` instead.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedLifeView {
+    /// CR 810.9a: the side's life total right now — the number every member's
+    /// plate shows, and the numerator of every member's life bar.
+    pub current: i32,
+    /// The side's total at game construction: the per-seat seeds summed over
+    /// the side. Fixed for the game, so a teammate leaving cannot silently
+    /// rescale the bar.
+    pub starting: i32,
+    /// The living seats whose plates read this total, in seat order. The client
+    /// ticks them together from one `LifeChanged` report; it never works out
+    /// team membership itself.
+    pub members: Vec<PlayerId>,
+}
+
+/// CR 805.4a: who owns the live turn, as the engine groups seats for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data")]
+pub enum TurnOwner {
+    /// The format gives each seat its own turn; a label names one player.
+    Individual(PlayerId),
+    /// CR 805.4a: the side takes one shared turn; a label names the team.
+    Team(Vec<PlayerId>),
+}
+
+/// CR 805.4a + CR 800.4j: the live turn's owner, published so a display can read
+/// "my team's turn" from engine facts instead of rebuilding team membership
+/// from the format. Recomputed per snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnView {
+    /// Who owns the live turn, as the engine groups seats for it; `None` while
+    /// the turn continues without an active player because the seat
+    /// `GameState::active_player` names left the game (CR 800.4j). This is an
+    /// explicit null, not an omitted view, so a display can tell "no owner"
+    /// apart from a wire path that predates this channel. The seat itself is
+    /// not repeated here: it is `GameState::active_player`.
+    pub owner: Option<TurnOwner>,
+}
+
 /// Engine-authored projections used by the display layer. Keep this struct
 /// small — every field becomes mandatory payload on every state snapshot
 /// the client receives. Add a new field only when the frontend would
@@ -1156,9 +1202,50 @@ pub struct DerivedViews {
     pub counter_display: HashMap<ObjectId, ObjectCounterDisplay>,
 
     /// CR 119.3 + CR 732.2a: per-player life-readout magnitude — `Unbounded` while some marked
-    /// `Life` axis for that seat is rising; only non-`Finite` entries are emitted.
+    /// `Life` axis for that seat is rising. CR 810.9a: a rising shared-life side marks every
+    /// living member, because every member's plate reads the side's total. Only non-`Finite`
+    /// entries are emitted.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub life_magnitude: BTreeMap<PlayerId, DisplayMagnitude>,
+
+    /// The life each INDIVIDUAL seat was seeded with at game construction, from
+    /// `FormatConfig::starting_life_seeds` — the SAME authority `GameState::new`
+    /// seeds `Player::life` from, so a display can never draw a bar against a
+    /// number the engine did not use. A shared-life seat is absent: its plate
+    /// reads the side's total, including the bar denominator, from
+    /// `shared_life` (CR 810.9a), so publishing the per-seat share here would
+    /// repeat a number no plate reads. A seat with no life total (classic
+    /// Horde) is absent too: consumers draw no bar rather than infer one.
+    /// Per-format rule citations live on
+    /// `FormatConfig::starting_life_for_player`; the Horde split and Boss stage
+    /// life are the seeding authority's own additions.
+    ///
+    /// Recomputed per snapshot from the persisted `format_config` and roster,
+    /// so a save written before this channel existed still publishes it and no
+    /// migration is needed. A mid-game life change never moves it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub starting_life: BTreeMap<PlayerId, i32>,
+
+    /// CR 810.9a: for every side that pools life (2HG, Archenemy Commander
+    /// heroes, Horde survivors), the side's current and starting totals and the
+    /// seats that read them — ONE entry per side, in seat order of its first
+    /// member. A plate finds its side through `members` and shows that side's
+    /// totals instead of the seat's own share, so the number and the bar agree
+    /// on a shared team. Absent for every individual seat — including a
+    /// Horde/Boss seat, whose `Player::life` is its own or absent.
+    ///
+    /// Single authority: `current` is `players::team_life_total`, the same sum
+    /// the rules use; `starting` sums `starting_life_seeds`, the same call that
+    /// seeds `Player::life`. No format arithmetic is repeated here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared_life: Vec<SharedLifeView>,
+
+    /// CR 805.4a + CR 800.4j: the live turn's owner, individual or team, or an
+    /// explicit `owner: null` while the turn continues without an active
+    /// player. Absent only when `active_player` names no existing seat (a
+    /// pre-game placeholder) or on a legacy wire path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<TurnView>,
 
     /// CR 508.1a + CR 510.1a + CR 120.3a/b: per-candidate-attacker projection of unblocked
     /// damage, published only while the attack declaration prompt is open; keyed by attacker
@@ -1585,6 +1672,108 @@ fn poison_loss(state: &GameState) -> BTreeMap<PlayerId, PoisonLossView> {
         .collect()
 }
 
+/// Every seat's seed, projected from the single seeding authority
+/// (`FormatConfig::starting_life_seeds`) — the same call `GameState::new` seeds
+/// `Player::life` from. Internal: this keeps a shared-life side's seats so the
+/// side denominator can be summed; the wire publication filters them out.
+fn starting_life_seeds(state: &GameState) -> BTreeMap<PlayerId, i32> {
+    state
+        .players
+        .iter()
+        .zip(state.format_config.starting_life_seeds(state.players.len()))
+        .filter_map(|(player, seed)| match seed {
+            SeatStartingLife::Life(life) => Some((player.id, life)),
+            SeatStartingLife::NoLifeTotal => None,
+        })
+        .collect()
+}
+
+/// The per-seat starting life a plate draws a bar against: individual seats
+/// only. A shared-life seat's number and bar read the side's
+/// `shared_life.starting` (CR 810.9a), so its own share is not published — no
+/// consumer reads it and it is not what the plate shows. Classic-Horde seats
+/// have no life total and are omitted, which is the wire contract for "draw no
+/// bar".
+fn published_starting_life(
+    state: &GameState,
+    seeds: &BTreeMap<PlayerId, i32>,
+) -> BTreeMap<PlayerId, i32> {
+    seeds
+        .iter()
+        .filter(|&(&seat, _)| !topology::has_shared_life(state, seat))
+        .map(|(&seat, &life)| (seat, life))
+        .collect()
+}
+
+/// CR 810.9a: each shared-life side's current and starting totals, ONE entry
+/// per side, in seat order of its first living member. Both halves come from
+/// the rules authorities (`players::team_life_total`, `starting_life_seeds`);
+/// the side grouping comes from `topology::shared_life_dedup_key`, so a Horde
+/// seat never collapses into the survivor pool and an Archenemy Commander
+/// archenemy stays individual. Repeating the totals under every member was
+/// payload no consumer read: a plate finds its side through `members`.
+fn shared_life(state: &GameState, seeds: &BTreeMap<PlayerId, i32>) -> Vec<SharedLifeView> {
+    // Group the fixed starting seeds by side. Seeds never depend on who is
+    // still alive, so this denominator survives a teammate leaving.
+    let mut starting_by_side: BTreeMap<topology::SharedLifeKey, i32> = BTreeMap::new();
+    for (&seat, &seed) in seeds {
+        *starting_by_side
+            .entry(topology::shared_life_dedup_key(state, seat))
+            .or_default() += seed;
+    }
+
+    let mut emitted: BTreeSet<topology::SharedLifeKey> = BTreeSet::new();
+    state
+        .players
+        .iter()
+        .filter(|player| {
+            !player.has_no_life_total
+                && crate::game::players::is_alive(state, player.id)
+                && topology::has_shared_life(state, player.id)
+        })
+        .filter_map(|player| {
+            let key = topology::shared_life_dedup_key(state, player.id);
+            // The first living member of a side publishes the side's totals;
+            // every other member reads them through `members`.
+            if !emitted.insert(key) {
+                return None;
+            }
+            starting_by_side.get(&key).map(|&starting| SharedLifeView {
+                current: crate::game::players::team_life_total(state, player.id),
+                starting,
+                members: topology::shared_life_members(state, player.id),
+            })
+        })
+        .collect()
+}
+
+/// CR 805.4a + CR 800.4j: the live turn's owner. A side that takes one shared
+/// team turn is named as a team only while it has more than one living member;
+/// a lone survivor (or an individual-turn format) is named as that player.
+/// `owner` is `None` when the seat `GameState::active_player` names has left
+/// the game: CR 800.4j keeps the turn running without an active player.
+fn turn_view(state: &GameState) -> Option<TurnView> {
+    // A pre-game placeholder seat has no turn to describe, so the channel is
+    // absent. Once a real seat exists the view is always published, with an
+    // explicit null owner when that seat has left and no teammate took over.
+    if !state
+        .players
+        .iter()
+        .any(|player| player.id == state.active_player)
+    {
+        return None;
+    }
+    // The one authority for "whose turn it is": every living member of the
+    // active side on a shared turn, the active seat otherwise, and nobody once
+    // that seat has left the game (CR 800.4j).
+    let owner = match crate::game::players::turn_players(state).as_slice() {
+        [] => None,
+        [seat] => Some(TurnOwner::Individual(*seat)),
+        side => Some(TurnOwner::Team(side.to_vec())),
+    };
+    Some(TurnView { owner })
+}
+
 /// CR 115.1 + CR 601.2c: classify what the LIVE target announcement is offering
 /// the announcing player, so the client can name the choice instead of
 /// re-deriving it from raw object fields.
@@ -1838,6 +2027,9 @@ fn temporary_cant_be_blocked_source(
 /// viewing. Partner commanders under the same controller each get their
 /// own `CommanderDamageView` entry, not a summed total.
 pub fn derive_views(state: &GameState, viewer: Option<PlayerId>) -> DerivedViews {
+    // One seeding pass: the published per-seat map and the side denominators
+    // both read it.
+    let seeds = starting_life_seeds(state);
     let mut views = DerivedViews {
         unique_authorized_submitter: unique_authorized_submitter(state),
         priority_decision_bindings: priority_decision_bindings(state),
@@ -1850,6 +2042,9 @@ pub fn derive_views(state: &GameState, viewer: Option<PlayerId>) -> DerivedViews
         current_target_kind: current_target_kind(state),
         dungeon_rooms: dungeon_rooms(state),
         poison_loss: poison_loss(state),
+        starting_life: published_starting_life(state, &seeds),
+        shared_life: shared_life(state, &seeds),
+        turn: turn_view(state),
         storm_count: storm_count(state),
         unblocked_attack_previews: unblocked_attack_previews(state),
         attack_targets: attack_targets(state),
@@ -2265,14 +2460,20 @@ pub fn derive_views(state: &GameState, viewer: Option<PlayerId>) -> DerivedViews
                 continue;
             }
             // CR 119.3 + CR 732.2a: a seat's readout is ∞ while some controller's surviving row
-            // marks its life as rising.
+            // marks its life as rising. CR 810.9a: every plate on a shared-life side reads the
+            // side's total, so a rising side is ∞ on EVERY living member's plate, not only on the
+            // seat the axis names.
             if let ResourceAxis::Life(p) = axis {
                 if state
                     .unbounded_rising
                     .get(&controller)
                     .is_some_and(|rising| rising.contains(&axis))
                 {
-                    views.life_magnitude.insert(p, DisplayMagnitude::Unbounded);
+                    for seat in topology::shared_life_members(state, p) {
+                        views
+                            .life_magnitude
+                            .insert(seat, DisplayMagnitude::Unbounded);
+                    }
                 }
             }
             let player = attribution_player(axis, controller);

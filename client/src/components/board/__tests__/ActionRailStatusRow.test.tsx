@@ -240,7 +240,9 @@ describe("ActionRailStatusRow", () => {
     expect(phaseChip).toHaveTextContent("Main 1");
     expect(phaseChip).not.toHaveTextContent("Main Phase 1");
     expect(screen.getByRole("button", { name: "View full hand (5 cards)" })).toHaveTextContent(/^5$/);
-    expect(screen.getByRole("status")).toHaveTextContent("Waiting for Giada");
+    // §14.3 keeps the compact pill but gives it the new wording: the seat
+    // holding priority is named, not the old "Waiting for" sentence.
+    expect(screen.getByRole("status")).toHaveTextContent("Giada's priority");
   });
 
   it("bounds the row to the room right of the docked plate, Manual and Undo", () => {

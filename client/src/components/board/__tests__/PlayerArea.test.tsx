@@ -56,6 +56,33 @@ describe("PlayerArea", () => {
     ).toBeInTheDocument();
   });
 
+  it("keeps the command dock in the middle row by default", () => {
+    const { container } = render(<PlayerArea playerId={1} mode="full" />);
+
+    expect(container.querySelector('[data-command-dock]')).not.toBeNull();
+  });
+
+  it("empties the middle-row command cell when the dock lives in the corner", () => {
+    // Layout B renders the local command dock in the action-rail column; the
+    // middle row keeps its three cells and Flex Layout order, with no content.
+    const { container } = render(<PlayerArea playerId={1} mode="full" commandZoneInCorner />);
+
+    expect(container.querySelector('[data-command-dock]')).toBeNull();
+    expect(container.querySelector('[data-debug-label="Command"]')).not.toBeNull();
+  });
+
+  it("centres the local plate on the hand by half the corner-column reserve", () => {
+    const { container } = render(
+      <PlayerArea playerId={1} mode="full" hud={<div data-testid="hud-stub" />} />,
+    );
+
+    const anchor = container.querySelector("[data-player-hud-anchor]");
+    expect(anchor).not.toBeNull();
+    expect(anchor?.getAttribute("style")).toContain(
+      "calc(var(--corner-hand-reserve, 0px) / -2)",
+    );
+  });
+
   it("renders command-zone commanders without commander damage", () => {
     const commander = buildCommanderGameObject({
       owner: 1,
