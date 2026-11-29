@@ -7,7 +7,9 @@ import { dispatchAction, dispatchActionWithOutcome } from "../../game/dispatch.t
 import { decideCardRelease } from "../../game/cardGesture/release.ts";
 import { previewAutomaticManaPayment } from "../../game/manaPaymentPreview.ts";
 import { useCardCarry } from "../../animation/cardCarry.ts";
+import { UNPLAYABLE_ROSE_EDGE } from "../../animation/unplayableCard.ts";
 import { useCardGesture } from "../../hooks/useCardGesture.ts";
+import { useUnplayableNudge } from "../../hooks/useUnplayableNudge.ts";
 import { useCardHover } from "../../hooks/useCardHover.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
 import { useLocalizedCardName } from "../../hooks/useEngineCardData.ts";
@@ -192,6 +194,8 @@ function CommanderCard({
     useGameStore.getState().clearManaPaymentPreview();
   }, []);
   const interactionDisabled = useUiStore((s) => s.boardChoiceLayerActive);
+  const { rose: refusalRose, nudge } = useUnplayableNudge();
+  const nudgeRef = useRef<HTMLDivElement>(null);
   // The commander wears the same carry as the hand fan: it grows, trails,
   // tilts and springs home, with the separate shadow, wherever the column sits.
   const carry = useCardCarry();
@@ -200,7 +204,9 @@ function CommanderCard({
   // path (inspect / ninjutsu) and double-click cast are untouched.
   const gesture = useCardGesture<HTMLButtonElement>({
     source: "commander",
-    draggable: canCast,
+    // An uncasteable commander still lifts for the refusal shake; the release
+    // decision remains gated on `canCast`, so it can never submit a cast.
+    draggable: !interactionDisabled,
     disabled: interactionDisabled,
     restY: () => 0,
     decide: ({ offset }) => decideCardRelease({
@@ -217,18 +223,22 @@ function CommanderCard({
       : Promise.resolve({ status: "superseded", cause: "abandoned" } as const),
     onLift: (_event, element) => {
       carry.begin(element);
-      startManaPaymentPreview();
+      if (canCast) startManaPaymentPreview();
     },
     onSample: (info) => carry.sample(info.offset, info.point),
-    onRelease: () => {
-      carry.release();
+    onRelease: (aboveLine) => {
+      if (canCast || !aboveLine) carry.release();
       stopManaPaymentPreview();
     },
+    onRefuseGlide: () => carry.release(),
     onCancel: () => {
       carry.release();
       stopManaPaymentPreview();
     },
   });
+  // Same affordance pair as the commander's own glow: castable or ninjutsu.
+  const roseEdge =
+    !(canCast || canNinjutsu) && (gesture.armed || gesture.refusing || refusalRose);
 
   return (
     <motion.button
@@ -253,6 +263,9 @@ function CommanderCard({
           activateNinjutsu();
           return;
         }
+        // A plain inspect on a commander with no legal play: the refusal hop
+        // and rose edge. Clicking a cast/ninjutsu affordance stays untouched.
+        if (!canCast) nudge(nudgeRef.current);
         inspectObject(commander.id);
       }}
       onDoubleClick={canCast ? () => dispatchAction(castAction) : undefined}
@@ -299,8 +312,9 @@ function CommanderCard({
         />
       )}
       <motion.div
+        ref={nudgeRef}
         data-card-carry
-        className="relative h-full w-full"
+        className={`relative h-full w-full rounded-lg transition-shadow duration-150 ${roseEdge ? UNPLAYABLE_ROSE_EDGE : ""}`}
         style={carry.enabled
           ? {
               transform: carry.transform,

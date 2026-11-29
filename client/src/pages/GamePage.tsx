@@ -9,7 +9,12 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
-import { AnimatePresence, motion } from "framer-motion";
+import {
+  AnimatePresence,
+  motion,
+  useReducedMotion,
+  type TargetAndTransition,
+} from "framer-motion";
 import { Trans, useTranslation } from "react-i18next";
 import type { ParseKeys, TFunction } from "i18next";
 
@@ -2687,6 +2692,15 @@ interface MulliganDecisionPromptProps {
   onChoose: (id: string) => void;
 }
 
+/** Owner-approved opening-hand card zoom: a 120ms lift/scale, and none under
+ *  reduced motion. Shared by the decision, companion and bottom-card rows so
+ *  every mulligan card zooms the same way. */
+const MULLIGAN_CARD_HOVER = {
+  scale: 1.06,
+  y: -12,
+  transition: { duration: 0.12, ease: "easeOut" },
+} satisfies TargetAndTransition;
+
 // CR 103.1: engine-provided play/draw label keys; `satisfies` makes a new
 // engine variant a type error here.
 const PLAY_DRAW_LABEL_KEYS = {
@@ -2805,6 +2819,7 @@ function MulliganDecisionPrompt({
   const objects = useGameStore((s) => s.gameState?.objects);
   const legalActions = useGameStore((s) => s.legalActions);
   const hoverProps = useInspectHoverProps();
+  const shouldReduceMotion = useReducedMotion();
   // `animationDone` is the raw signal from Framer's `onAnimationComplete`
   // on the last card. `buttonsVisible` is the derived predicate — buttons
   // show once card-deal animations finish *or* immediately when the hand
@@ -2967,14 +2982,17 @@ function MulliganDecisionPrompt({
           } as React.CSSProperties
         }
       >
-        <div className="w-full overflow-x-auto">
+        <div className="w-full overflow-x-auto pb-4 pt-8">
           <div className="mx-auto flex w-max min-w-full items-center justify-center px-2 sm:px-4">
             {handObjects.map((obj, index) => (
               <motion.div
                 key={obj.id}
                 className="cursor-pointer flex-shrink-0 rounded-[18px] transition-shadow duration-200 hover:z-50 hover:shadow-[0_0_24px_rgba(56,189,248,0.22)]"
                 style={{
-                  marginLeft: index === 0 ? 0 : "clamp(-26px, -3vw, -16px)",
+                  // No overlap: a covered edge belonged to the next card, so
+                  // hovering it zoomed/previewed the wrong card. A small gap
+                  // keeps every card's whole face hoverable at every size.
+                  marginLeft: index === 0 ? 0 : "0.25rem",
                 }}
                 initial={{ opacity: 0, y: 80, scale: 0.8 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -2983,7 +3001,7 @@ function MulliganDecisionPrompt({
                   duration: 0.4,
                   ease: "easeOut",
                 }}
-                whileHover={{ scale: 1.06, y: -12 }}
+                whileHover={shouldReduceMotion ? undefined : MULLIGAN_CARD_HOVER}
                 onAnimationComplete={() => {
                   if (index === handObjects.length - 1) setAnimationDone(true);
                 }}
@@ -3018,6 +3036,7 @@ function CompanionRevealPrompt({
   const [buttonsVisible, setButtonsVisible] = useState(
     eligibleCompanions.length === 0,
   );
+  const shouldReduceMotion = useReducedMotion();
 
   return (
     <MulliganPanel
@@ -3062,14 +3081,17 @@ function CompanionRevealPrompt({
           } as React.CSSProperties
         }
       >
-        <div className="w-full overflow-x-auto">
+        <div className="w-full overflow-x-auto pb-4 pt-8">
           <div className="mx-auto flex w-max min-w-full items-center justify-center px-2 sm:px-4">
             {eligibleCompanions.map((choice, index) => (
               <motion.div
                 key={`${choice.name}-${choice.source.type}`}
                 className="flex-shrink-0 rounded-[18px] transition-shadow duration-200 hover:z-50 hover:shadow-[0_0_24px_rgba(245,158,11,0.22)]"
                 style={{
-                  marginLeft: index === 0 ? 0 : "clamp(-26px, -3vw, -16px)",
+                  // No overlap: a covered edge belonged to the next card, so
+                  // hovering it zoomed/previewed the wrong card. A small gap
+                  // keeps every card's whole face hoverable at every size.
+                  marginLeft: index === 0 ? 0 : "0.25rem",
                 }}
                 initial={{ opacity: 0, y: 80, scale: 0.8 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -3078,7 +3100,7 @@ function CompanionRevealPrompt({
                   duration: 0.4,
                   ease: "easeOut",
                 }}
-                whileHover={{ scale: 1.06, y: -12 }}
+                whileHover={shouldReduceMotion ? undefined : MULLIGAN_CARD_HOVER}
                 onAnimationComplete={() => {
                   if (index === eligibleCompanions.length - 1)
                     setButtonsVisible(true);
@@ -3112,6 +3134,7 @@ function MulliganBottomCardsPrompt({
   const cycleSelectedCard = useUiStore((s) => s.cycleSelectedCard);
   const clearSelectedCards = useUiStore((s) => s.clearSelectedCards);
   const hoverProps = useInspectHoverProps();
+  const shouldReduceMotion = useReducedMotion();
 
   // Issue #1546: `selectedCardIds` is a single store array shared with targeting,
   // convoke, and tap-for-mana overlays. If a prior overlay left a stale selection
@@ -3188,7 +3211,7 @@ function MulliganBottomCardsPrompt({
           } as React.CSSProperties
         }
       >
-        <div className="w-full overflow-x-auto">
+        <div className="w-full overflow-x-auto pb-4 pt-8">
           <div className="mx-auto flex w-max min-w-full items-center justify-center px-2 sm:px-4">
             {handObjects.map((obj, index) => {
               const isSelected = selectedCardIds.includes(obj.id);
@@ -3202,7 +3225,10 @@ function MulliganBottomCardsPrompt({
                       : "hover:shadow-[0_0_24px_rgba(56,189,248,0.22)]"
                   }`}
                   style={{
-                    marginLeft: index === 0 ? 0 : "clamp(-26px, -3vw, -16px)",
+                    // No overlap: a covered edge belonged to the next card, so
+                    // hovering it zoomed/previewed the wrong card. A small gap
+                    // keeps every card's whole face hoverable at every size.
+                    marginLeft: index === 0 ? 0 : "0.25rem",
                   }}
                   initial={{ opacity: 0, y: 80, scale: 0.8 }}
                   animate={{ opacity: isSelected ? 0.75 : 1, y: 0, scale: 1 }}
@@ -3211,7 +3237,7 @@ function MulliganBottomCardsPrompt({
                     duration: 0.4,
                     ease: "easeOut",
                   }}
-                  whileHover={{ scale: 1.06, y: -12 }}
+                  whileHover={shouldReduceMotion ? undefined : MULLIGAN_CARD_HOVER}
                   {...hoverProps(obj.id)}
                 >
                   <CardImage

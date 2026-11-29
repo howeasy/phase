@@ -23,9 +23,14 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { useAnimate } from "framer-motion";
+import { useAnimate, useReducedMotion } from "framer-motion";
 import type { PanInfo, Transition } from "framer-motion";
 
+import {
+  playUnplayableShake,
+  UNPLAYABLE_GLIDE_EASE,
+  UNPLAYABLE_GLIDE_MS,
+} from "../animation/unplayableCard.ts";
 import type { DispatchOutcome } from "../game/dispatch.ts";
 import {
   CARD_GESTURE_IDLE,
@@ -43,6 +48,7 @@ import {
   type GestureOffset,
 } from "../game/cardGesture/release.ts";
 import { useGameStore } from "../stores/gameStore.ts";
+import { usePreferencesStore } from "../stores/preferencesStore.ts";
 import { newCardGestureHoldOwner, useUiStore } from "../stores/uiStore.ts";
 
 /**
@@ -88,8 +94,15 @@ export interface CardGestureOptions<T extends HTMLElement = HTMLElement> {
    *  hook passes the drag target itself because Framer's native event has a
    *  null `currentTarget`. */
   readonly onLift?: (event: MouseEvent | TouchEvent | PointerEvent, element: T | null) => void;
-  /** The pointer was released, before the release decision commits anything. */
-  readonly onRelease?: () => void;
+  /** The pointer was released, before the release decision commits anything.
+   *  `aboveLine` is the source's arm rule at the last sample, so a surface can
+   *  keep an ineligible card raised for the refusal shake instead of lowering
+   *  its carry immediately. */
+  readonly onRelease?: (aboveLine: boolean) => void;
+  /** A non-playing release is settling: lower the surface's carry lift here.
+   *  On a refusal this fires after the 170ms shake, so the card stays raised
+   *  while it shakes; on a cancel/reorder/plain return it fires immediately. */
+  readonly onRefuseGlide?: () => void;
   /** The gesture was taken away before its release: clear whatever the lift
    *  started (previews, markers, the card's own drag state). */
   readonly onCancel?: () => void;
@@ -126,6 +139,9 @@ export interface CardGestureBindings<T extends HTMLElement = HTMLElement> {
   readonly consumeClick: () => boolean;
   readonly phase: CardGestureState["phase"];
   readonly armed: boolean;
+  /** True from an ineligible release above the line until the glide home
+   *  settles; the surface keeps its rose refusal edge visible. */
+  readonly refusing: boolean;
 }
 
 interface CardGesture {
@@ -152,6 +168,18 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
 ): CardGestureBindings<T> {
   const [scope, animate] = useAnimate<T>();
   const [state, setState] = useState<CardGestureState>(CARD_GESTURE_IDLE);
+  const [refusing, setRefusing] = useState(false);
+  const shouldReduceMotion = useReducedMotion();
+  // Reduced motion / speed 0 keep today's plain drag for refusals: the rose
+  // edge still shows while held, but nothing shakes or hops. Speed is read at
+  // the release (not subscribed): one store subscription per fan card would
+  // re-render every card on a preference change.
+  const motionOff = useCallback(
+    () =>
+      shouldReduceMotion === true
+      || !(usePreferencesStore.getState().animationSpeedMultiplier > 0),
+    [shouldReduceMotion],
+  );
 
   const stateRef = useRef<CardGestureState>(CARD_GESTURE_IDLE);
   /** A pointer gesture is live between its lift and its drag end. */
@@ -213,6 +241,22 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
     endHold(gesture.owner);
   }, [apply, endHold]);
 
+  /** Claim the unclipped board column for the card's travel home. */
+  const claimSettle = useCallback((gesture: CardGesture) => {
+    if (gesture.settleOwner !== null) return;
+    const settleOwner = newCardGestureHoldOwner();
+    gesture.settleOwner = settleOwner;
+    useUiStore.getState().acquireCardCarrySettle(settleOwner);
+  }, []);
+
+  const prepareHomeward = useCallback((gesture: CardGesture) => {
+    // Claim the unclipped board column *before* dropping the auto-pass hold, so
+    // no render can see the drag gone and the clip restored in between.
+    claimSettle(gesture);
+    endHold(gesture.owner);
+    apply({ type: "cancel" });
+  }, [apply, claimSettle, endHold]);
+
   /**
    * Start the owned return; the card is no longer holding auto-pass. Only the
    * gesture that owns the pose may animate the card home: an older refusal or
@@ -224,16 +268,8 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
       endHold(gesture.owner);
       return;
     }
-    // Claim the unclipped board column *before* dropping the auto-pass hold, so
-    // no render can see the drag gone and the clip restored in between. The
-    // card's outer return travels for 190 ms after release.
-    if (gesture.settleOwner === null) {
-      const settleOwner = newCardGestureHoldOwner();
-      gesture.settleOwner = settleOwner;
-      useUiStore.getState().acquireCardCarrySettle(settleOwner);
-    }
-    endHold(gesture.owner);
-    apply({ type: "cancel" });
+    // The card's outer return travels for 190 ms after release.
+    prepareHomeward(gesture);
     const element = scope.current;
     if (element === null) {
       finish(gesture);
@@ -244,7 +280,60 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
     gesture.returnAnimation = animation as unknown as { stop?: () => void };
     void Promise.resolve(animation)
       .then(() => finish(gesture), () => finish(gesture));
-  }, [animate, apply, endHold, finish, scope]);
+  }, [animate, endHold, finish, prepareHomeward, scope]);
+
+  /**
+   * The owner-approved refusal: keep the card raised, shake it for 170 ms on
+   * the independent `translate` property, then glide it home in 280 ms on the
+   * mock-up's cubic ease-out. A newer pointer stops the shake and owns the
+   * card; only the current gesture may start the glide.
+   */
+  const refuseToRest = useCallback((gesture: CardGesture) => {
+    if (gestureRef.current !== gesture) {
+      endHold(gesture.owner);
+      return;
+    }
+    const element = scope.current;
+    if (element === null) {
+      optionsRef.current.onRefuseGlide?.();
+      returnToRest(gesture);
+      return;
+    }
+    // Keep the board column unclipped through the shake too: the surface has
+    // already dropped its drag state, and the card is still raised.
+    claimSettle(gesture);
+    setRefusing(true);
+    const shake = playUnplayableShake(element, motionOff());
+    gesture.returnAnimation = shake;
+    void shake.promise.then(() => {
+      if (gestureRef.current !== gesture) {
+        endHold(gesture.owner);
+        return;
+      }
+      // Lower the carry lift only now: the card shakes while still raised.
+      optionsRef.current.onRefuseGlide?.();
+      prepareHomeward(gesture);
+      const glide = animate(element, { x: 0, y: optionsRef.current.restY() }, {
+        duration: UNPLAYABLE_GLIDE_MS / 1000,
+        ease: UNPLAYABLE_GLIDE_EASE,
+      });
+      gesture.returnAnimation = glide as unknown as { stop?: () => void };
+      const settle = () => {
+        if (mountedRef.current) setRefusing(false);
+        finish(gesture);
+      };
+      void Promise.resolve(glide).then(settle, settle);
+    });
+  }, [
+    animate,
+    claimSettle,
+    endHold,
+    finish,
+    motionOff,
+    prepareHomeward,
+    returnToRest,
+    scope,
+  ]);
 
   /**
    * Cancel from any source the surface cannot see (undo, session change, a
@@ -303,6 +392,7 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
       gestureRef.current = gesture;
       liveRef.current = true;
       movedRef.current = false;
+      setRefusing(false);
       // Claim the new hold before dropping the stopped return's: auto-pass must
       // never see the board unheld between the two.
       acquireHold(gesture.owner);
@@ -345,13 +435,16 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
       // guard. Read it from the offset too, and never re-arm it here: re-arming
       // is what swallowed the next real click.
       const moved = movedRef.current || movedPastPanStart(info.offset);
-      optionsRef.current.onRelease?.();
+      optionsRef.current.onRelease?.(stateRef.current.armed);
 
       if (gesture.cancelled || isGestureCancelEvent(event) || !moved) {
         // `pointercancel` never acts; a gesture that never passed the pan
         // start is a click and owns no action of ours. Neither leaves a click
         // guard armed for the next real pointer.
         movedRef.current = false;
+        // A cancelled drag may have kept an ineligible card's carry raised for
+        // a refusal that will not happen; lower it before the plain return.
+        optionsRef.current.onRefuseGlide?.();
         returnToRest(gesture);
         return;
       }
@@ -363,10 +456,22 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
       switch (release.kind) {
         case "reorder":
           optionsRef.current.commitReorder?.();
+          optionsRef.current.onRefuseGlide?.();
           returnToRest(gesture);
           break;
         case "return":
+          optionsRef.current.onRefuseGlide?.();
           returnToRest(gesture);
+          break;
+        case "refuse":
+          if (motionOff()) {
+            // No shake/glide under reduced motion or speed 0: the surface lets
+            // its carry down (a no-op there) and the plain return runs.
+            optionsRef.current.onRefuseGlide?.();
+            returnToRest(gesture);
+          } else {
+            refuseToRest(gesture);
+          }
           break;
         case "hold":
           // Part 2: the release waits for its target's answer. Slice 1 has no
@@ -379,7 +484,7 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
           break;
       }
     },
-    [apply, returnToRest, settlePlay],
+    [apply, refuseToRest, returnToRest, settlePlay, motionOff],
   );
 
   const consumeClick = useCallback(() => {
@@ -477,5 +582,6 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
     consumeClick,
     phase: state.phase,
     armed: state.armed,
+    refusing,
   };
 }

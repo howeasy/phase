@@ -302,6 +302,8 @@
     "versus": "VS",
     "skip": "Toque para pular",
     "continue": "Toque para continuar",
+    "skipPointer": "Clique para pular",
+    "continuePointer": "Clique para continuar",
     "you": "Você",
     "youWonRoll": "Você venceu a rolagem",
     "playerWonRoll": "{{name}} venceu a rolagem",

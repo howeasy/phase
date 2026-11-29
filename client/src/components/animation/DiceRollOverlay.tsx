@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
 import { GAME_Z_LAYER } from "../../constants/ui";
+import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { getPlayerId, useCanActForWaitingState } from "../../hooks/usePlayerId";
 import { reportBoundaryError } from "../../services/telemetryEvents";
 import { useGameStore } from "../../stores/gameStore";
@@ -140,12 +141,21 @@ export function DiceRollOverlay() {
     void loadCoin3DModule().catch(() => {});
   }, [shouldReduceMotion]);
 
-  // CR 103.1 contest holds for input, so its hint reads "tap to continue"; an
-  // ability roll auto-advances, so tapping early just skips it. The copy tracks
-  // the same `context` axis that decides whether the roll auto-advances (see
+  // CR 103.1 contest holds for input, so its hint reads "continue"; an ability
+  // roll auto-advances, so acting early just skips it. The copy tracks the same
+  // `context` axis that decides whether the roll auto-advances (see
   // `scheduleDiceAdvance` in uiStore), so affordance and behaviour stay in sync.
+  // The verb follows the primary input: a coarse pointer (finger) taps, a hover
+  // device clicks.
+  const coarsePointer = useMediaQuery("(pointer: coarse)");
   const dismissHint = t(
-    diceRoll?.context === "startingPlayer" ? "diceRoll.continue" : "diceRoll.skip",
+    diceRoll?.context === "startingPlayer"
+      ? coarsePointer
+        ? "diceRoll.continue"
+        : "diceRoll.continuePointer"
+      : coarsePointer
+        ? "diceRoll.skip"
+        : "diceRoll.skipPointer",
   );
 
   return (
@@ -177,22 +187,28 @@ export function DiceRollOverlay() {
               fresh component instance (resets settle state, re-runs the 3D mount),
               and by `animate` so a roll that falls back to its static face
               remounts already landed. */}
-          <DiceRollBoundary
-            key={`${diceRollKey(diceRoll)}:${animate ? "animated" : "static"}`}
-            fallback={<DiceRollContent payload={diceRoll} animate={false} />}
-          >
-            <DiceRollContent payload={diceRoll} animate={animate} />
-          </DiceRollBoundary>
-          {!yieldsToPrompt && (
-            <motion.span
-              className="pointer-events-none absolute bottom-8 text-xs font-medium uppercase tracking-[0.2em] text-slate-400/70"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ delay: 1, duration: 0.5 }}
+          {/* The result and its hint are one stack, so the hint sits with what
+              it describes on every screen instead of pinned to the viewport
+              edge. The hint's size follows the viewport: fixed `text-xs` was
+              unreadable on 1440p and 4K displays. */}
+          <div className="flex w-full flex-col items-center gap-4">
+            <DiceRollBoundary
+              key={`${diceRollKey(diceRoll)}:${animate ? "animated" : "static"}`}
+              fallback={<DiceRollContent payload={diceRoll} animate={false} />}
             >
-              {dismissHint}
-            </motion.span>
-          )}
+              <DiceRollContent payload={diceRoll} animate={animate} />
+            </DiceRollBoundary>
+            {!yieldsToPrompt && (
+              <motion.span
+                className="pointer-events-none select-none text-center text-[clamp(1rem,1.6vmin+0.5rem,2rem)] font-medium uppercase tracking-[0.2em] text-slate-300/80"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ delay: 1, duration: 0.5 }}
+              >
+                {dismissHint}
+              </motion.span>
+            )}
+          </div>
         </motion.div>
       )}
     </AnimatePresence>

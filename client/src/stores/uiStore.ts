@@ -103,6 +103,9 @@ export interface MobileHandGesture {
   grabY: number;
   playable: boolean;
   castReady: boolean;
+  /** A return that was refused above the play line: the overlay shakes while
+   *  still raised, then glides home (owner-approved unplayable-card motion). */
+  refused?: boolean;
 }
 
 // Guard against spurious mouseleave events caused by Framer Motion layout

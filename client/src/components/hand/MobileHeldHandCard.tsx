@@ -1,8 +1,16 @@
-import { useCallback, useEffect, useLayoutEffect } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { motion, useReducedMotion } from "framer-motion";
 
 import { useCardCarry } from "../../animation/cardCarry.ts";
+import {
+  playUnplayableShake,
+  UNPLAYABLE_GLIDE_EASE,
+  UNPLAYABLE_GLIDE_MS,
+  UNPLAYABLE_ROSE_EDGE,
+  UNPLAYABLE_SHAKE_MS,
+} from "../../animation/unplayableCard.ts";
+import { HAND_PLAY_THRESHOLD_PX } from "../../game/cardGesture/release.ts";
 import { CARD_RETURN_TRANSITION } from "../../hooks/useCardGesture.ts";
 
 import type { GameObject } from "../../adapter/types.ts";
@@ -45,9 +53,12 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
   // auto-pass hold and stays pointer-events-none, so nothing waits on it.
   const returning = gesture?.phase === "return";
   const gestureObjectId = gesture?.objectId ?? null;
-  const returnTransition = shouldReduceMotion || animationSpeedMultiplier <= 0
-    ? { duration: 0 }
-    : CARD_RETURN_TRANSITION;
+  const motionOff = shouldReduceMotion || animationSpeedMultiplier <= 0;
+  const returnTransition = motionOff ? { duration: 0 } : CARD_RETURN_TRANSITION;
+  // Refused above the line: 170ms shake while still raised, then a 280ms
+  // cubic ease-out glide home. Reduced motion / speed 0 keeps the plain return.
+  const refused = returning && gesture?.refused === true && !motionOff;
+  const overlayRef = useRef<HTMLDivElement>(null);
 
   const clearReturn = useCallback(() => {
     const current = useUiStore.getState().mobileHandGesture;
@@ -62,6 +73,14 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
     const timer = setTimeout(clearReturn, 700);
     return () => clearTimeout(timer);
   }, [clearReturn, returning]);
+
+  // The refusal shake rides the independent `translate` property, so it
+  // composes with the position/rotation return below.
+  useEffect(() => {
+    if (!refused) return undefined;
+    const shake = playUnplayableShake(overlayRef.current, false);
+    return () => shake.stop();
+  }, [refused]);
 
   // Reduced motion or speed 0 keeps today's drag exactly: the released overlay
   // closes at once instead of flying home.
@@ -112,9 +131,16 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
       ? "ring-2 ring-amber-300 shadow-[0_0_22px_6px_rgba(251,191,36,0.72)]"
       : "ring-2 ring-cyan-400 shadow-[0_0_16px_4px_rgba(34,211,238,0.6)]"
     : "";
+  // The same engine fact as the playable ring: an unplayable card held above
+  // its play line wears the refusal edge until its shake-and-glide settles.
+  const refusesAboveLine =
+    !gesture.playable
+    && gesture.offsetY < HAND_PLAY_THRESHOLD_PX
+    && (gesture.phase === "drag" || gesture.phase === "return");
 
   return createPortal(
     <motion.div
+      ref={overlayRef}
       className={`pointer-events-none fixed z-[180] overflow-visible rounded-lg ${carry.enabled ? "" : "drop-shadow-[0_16px_22px_rgba(0,0,0,0.58)]"}`}
       style={{
         height: sourceOrigin.height,
@@ -144,9 +170,29 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
           duration: (shouldReduceMotion ? 0.06 : 0.12) * animationSpeedMultiplier,
           ease: [0.22, 1, 0.36, 1],
         },
-        x: returnTransition,
-        y: returnTransition,
-        rotate: returnTransition,
+        // A refused return holds the raised pose through the shake, then
+        // glides home on the mock-up's cubic ease-out.
+        x: refused
+          ? {
+              delay: UNPLAYABLE_SHAKE_MS / 1000,
+              duration: UNPLAYABLE_GLIDE_MS / 1000,
+              ease: UNPLAYABLE_GLIDE_EASE,
+            }
+          : returnTransition,
+        y: refused
+          ? {
+              delay: UNPLAYABLE_SHAKE_MS / 1000,
+              duration: UNPLAYABLE_GLIDE_MS / 1000,
+              ease: UNPLAYABLE_GLIDE_EASE,
+            }
+          : returnTransition,
+        rotate: refused
+          ? {
+              delay: UNPLAYABLE_SHAKE_MS / 1000,
+              duration: UNPLAYABLE_GLIDE_MS / 1000,
+              ease: UNPLAYABLE_GLIDE_EASE,
+            }
+          : returnTransition,
       }}
       onAnimationComplete={clearReturn}
       data-mobile-held-card
@@ -168,7 +214,7 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
         />
       )}
       <motion.div
-        className={`relative h-full w-full ${highlightClass}`}
+        className={`relative h-full w-full rounded-lg transition-shadow duration-150 ${highlightClass} ${refusesAboveLine ? UNPLAYABLE_ROSE_EDGE : ""}`}
         data-mobile-held-card-carry
         style={carry.enabled
           ? {

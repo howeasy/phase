@@ -29,7 +29,9 @@ export type CardRelease =
   | { readonly kind: "play" }
   | { readonly kind: "reorder" }
   | { readonly kind: "return" }
-  | { readonly kind: "hold" };
+  | { readonly kind: "hold" }
+  /** Ineligible card let go above its play line: shake, then glide home. */
+  | { readonly kind: "refuse" };
 
 /** Framer's pan start; anything past it is a drag, not a click. */
 export const PAN_START_PX = 3;
@@ -95,7 +97,12 @@ export function decideCardRelease(input: CardReleaseInput): CardRelease {
   if (input.source === "hand" && input.insideHand) {
     return input.reorderAllowed ? { kind: "reorder" } : { kind: "return" };
   }
-  if (!input.eligible) return { kind: "return" };
+  // No legal play for this card right now. Below its play line that is today's
+  // plain return; above it the owner's approved refusal plays (rose edge, a
+  // short shake, then the glide home).
+  if (!input.eligible) {
+    return isCardArmed(input.source, input.offset) ? { kind: "refuse" } : { kind: "return" };
+  }
   switch (input.source) {
     case "hand":
       return input.offset.y < HAND_PLAY_THRESHOLD_PX

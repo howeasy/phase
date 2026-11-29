@@ -233,10 +233,10 @@ describe("PermanentCard committed-attacker lunge", () => {
         band.hang,
       ]),
     ).toEqual([
-      [1, 420, 0.21, 1.5, 0.985, 1.05, 0],
-      [3, 520, 1 / 3, 52 / 30, 0.97, 1.09, 0],
-      [7, 700, 0.45, 1.9, 0.962, 1.11, 0.25],
-      [null, 840, 0.53, 2.05, 0.955, 1.135, 0.3],
+      [1, 357, 0.21, 1.5, 0.985, 1.05, 0],
+      [3, 442, 1 / 3, 52 / 30, 0.97, 1.09, 0],
+      [7, 595, 0.45, 1.9, 0.962, 1.11, 0.25],
+      [null, 714, 0.53, 2.05, 0.955, 1.135, 0.3],
     ]);
   });
 
@@ -304,8 +304,14 @@ describe("PermanentCard committed-attacker lunge", () => {
 
     rerender(view([OBJECT]));
 
+    // The board's perspective seat is player 1, so this player-0 card is an
+    // opponent pane card: its slide (and the lunge's resting point) is
+    // downward. The sampled run winds up the other way (upward, negative)
+    // before thrusting past the resting slide and settling there.
     const played = frames(lastCard().animate?.y);
-    expect(played[1]).toBeCloseTo(-12);
+    const band = ATTACK_LUNGE_BANDS[1];
+    expect(Math.min(...played)).toBeCloseTo(-30 * band.windUp);
+    expect(Math.max(...played)).toBeCloseTo(30 * band.thrust);
     expect(played[played.length - 1]).toBe(30);
   });
 

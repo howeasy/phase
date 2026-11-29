@@ -215,6 +215,9 @@ export function useHandScrubPreview(
       // overlay neither holds auto-pass nor accepts a pointer.
       playable: false,
       castReady: false,
+      // Unplayable cards let go above their line shake, then glide home; a
+      // playable card's superseded submission keeps the plain spring home.
+      refused: !held.playable && held.offsetY < HAND_PLAY_THRESHOLD_PX,
     });
   }, [setMobileHandGesture]);
 

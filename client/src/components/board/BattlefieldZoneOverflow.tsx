@@ -17,7 +17,6 @@ import { GameplayTooltip } from "../ui/GameplayTooltip.tsx";
 import { SelectField } from "../ui/SelectField.tsx";
 import { useBoardInteractionState } from "./BoardInteractionContext.tsx";
 import { BattlefieldRow } from "./BattlefieldRow.tsx";
-import type { BattlefieldOwnerSide } from "./BattlefieldRow.tsx";
 import { ResizeHandle } from "../flexlayout/ResizeHandle.tsx";
 
 type OverflowZone = "lands" | "support" | "creatures";
@@ -37,8 +36,6 @@ interface BattlefieldZoneOverflowProps {
    *  width, so the summary tile wraps its mana pips into a squarish block
    *  instead of one long strip. Shape-only — collapse thresholds unchanged. */
   splitOverview?: boolean;
-  /** Whose board this is; creature caps differ by side (see BattlefieldRow). */
-  ownerSide?: BattlefieldOwnerSide;
 }
 
 const ZONE_COLLAPSE_MODES: ZoneCollapseMode[] = ["auto", "on", "off"];
@@ -81,7 +78,6 @@ export function BattlefieldZoneOverflow({
   dividerBeforeIndex,
   showCollapseControl = false,
   splitOverview = false,
-  ownerSide = "local",
 }: BattlefieldZoneOverflowProps) {
   const [open, setOpen] = useState(false);
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -147,7 +143,6 @@ export function BattlefieldZoneOverflow({
         dividerBeforeIndex={dividerBeforeIndex}
         className={className}
         splitOverview={splitOverview}
-        ownerSide={ownerSide}
       />
     );
   }

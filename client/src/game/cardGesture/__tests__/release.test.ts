@@ -40,8 +40,15 @@ describe("card release decision", () => {
       .toEqual({ kind: "return" });
     expect(decideCardRelease(base({ offset: { x: 0, y: HAND_PLAY_THRESHOLD_PX - 1 } })))
       .toEqual({ kind: "play" });
+    // Ineligible above its line: the approved refusal (rose edge, shake,
+    // glide home), not a play and not the plain return.
     expect(decideCardRelease(base({
       offset: { x: 0, y: HAND_PLAY_THRESHOLD_PX - 1 },
+      eligible: false,
+    }))).toEqual({ kind: "refuse" });
+    // Below the line nothing is armed, so an ineligible card just returns.
+    expect(decideCardRelease(base({
+      offset: { x: 0, y: HAND_PLAY_THRESHOLD_PX + 10 },
       eligible: false,
     }))).toEqual({ kind: "return" });
   });
@@ -55,7 +62,7 @@ describe("card release decision", () => {
       source: "companion",
       offset: { x: 0, y: -21 },
       eligible: false,
-    }))).toEqual({ kind: "return" });
+    }))).toEqual({ kind: "refuse" });
 
     expect(decideCardRelease(base({ source: "commander", offset: { x: 0, y: -1 } })))
       .toEqual({ kind: "return" });
@@ -66,6 +73,12 @@ describe("card release decision", () => {
     // Sideways-dominant: 80 px up is not enough when |dx| is larger.
     expect(decideCardRelease(base({ source: "commander", offset: { x: 81, y: -80 } })))
       .toEqual({ kind: "return" });
+    // Inside the commander band with no offered cast: the refusal.
+    expect(decideCardRelease(base({
+      source: "commander",
+      offset: { x: 0, y: -80 },
+      eligible: false,
+    }))).toEqual({ kind: "refuse" });
   });
 
   it("never sends while an overlay owns the board", () => {

@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useRef } from "react";
 import { motion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
@@ -10,6 +10,8 @@ import { useUiStore } from "../../stores/uiStore.ts";
 import { dispatchAction, dispatchActionWithOutcome } from "../../game/dispatch.ts";
 import { decideCardRelease } from "../../game/cardGesture/release.ts";
 import { useCardCarry } from "../../animation/cardCarry.ts";
+import { UNPLAYABLE_ROSE_EDGE } from "../../animation/unplayableCard.ts";
+import { useUnplayableNudge } from "../../hooks/useUnplayableNudge.ts";
 import { GAME_Z } from "../../constants/ui.ts";
 import type { ZoneTheme } from "../../viewmodel/zoneAffordance.ts";
 
@@ -74,11 +76,15 @@ const CompanionFanCard = memo(function CompanionFanCard({
     void dispatchAction({ type: "CompanionToHand" });
   };
   const interactionDisabled = useUiStore((s) => s.boardChoiceLayerActive);
+  const { rose: refusalRose, nudge } = useUnplayableNudge();
+  const nudgeRef = useRef<HTMLDivElement>(null);
   // The wing/hand carry, identically: the companion is another card in the fan.
   const carry = useCardCarry(rotation);
   const gesture = useCardGesture<HTMLDivElement>({
     source: "companion",
-    draggable: canActivate,
+    // An unactivatable companion still lifts: the refusal is a carry plus the
+    // shake home, so the drag must be available whenever the board is.
+    draggable: !interactionDisabled,
     disabled: interactionDisabled,
     restY: () => restingY + arcOffset,
     decide: ({ offset }) => decideCardRelease({
@@ -95,11 +101,15 @@ const CompanionFanCard = memo(function CompanionFanCard({
       carry.begin(element);
     },
     onSample: (info) => carry.sample(info.offset, info.point),
-    onRelease: () => carry.release(),
+    onRelease: (aboveLine) => {
+      if (canActivate || !aboveLine) carry.release();
+    },
+    onRefuseGlide: () => carry.release(),
     onCancel: () => carry.release(),
   });
   // While the lift owns the pose its spring is the card's only size.
   const carrying = carry.enabled && gesture.phase !== "Idle";
+  const roseEdge = !canActivate && (gesture.armed || gesture.refusing || refusalRose);
   // Resting under the slim bar; an expanded hand joins the lifted band above
   // the battlefield row, exactly like the hand's own cards.
   const restingZ = slimBar
@@ -137,6 +147,7 @@ const CompanionFanCard = memo(function CompanionFanCard({
         e.stopPropagation();
         if (gesture.consumeClick()) return;
         if (canActivate) activate();
+        else nudge(nudgeRef.current);
       }}
       className={`relative cursor-pointer leading-[0] select-none ${
         canActivate ? "" : "cursor-default"
@@ -166,8 +177,9 @@ const CompanionFanCard = memo(function CompanionFanCard({
         />
       )}
       <motion.div
+        ref={nudgeRef}
         data-card-carry
-        className="relative"
+        className={`relative rounded-lg transition-shadow duration-150 ${roseEdge ? UNPLAYABLE_ROSE_EDGE : ""}`}
         style={carry.enabled
           ? {
               transform: carry.transform,

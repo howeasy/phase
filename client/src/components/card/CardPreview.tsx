@@ -769,8 +769,12 @@ function CardPreviewInner({
       return;
     }
 
+    // A plain hover preview (the opening-hand/mulligan cards included) opens
+    // in the owner-approved 120ms fade + slight scale; the bottom-anchored
+    // hand preview keeps its longer grow from the card. Reduced motion still
+    // shortens both.
     const duration = (
-      shouldReduceMotion ? 0.12 : handPreview ? 0.24 : 0.2
+      shouldReduceMotion ? 0.12 : handPreview ? 0.24 : 0.12
     ) * animationSpeedMultiplier;
     const handSourceChanged =
       handPreview

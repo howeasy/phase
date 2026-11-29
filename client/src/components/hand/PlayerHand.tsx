@@ -36,6 +36,8 @@ import {
 import { useCastableZoneObjects } from "../../hooks/useCastableZoneObjects.ts";
 import { useFlightVeil, useHandCardAtRest } from "../../hooks/useFlightVeil.ts";
 import { useCardCarry } from "../../animation/cardCarry.ts";
+import { UNPLAYABLE_ROSE_EDGE } from "../../animation/unplayableCard.ts";
+import { useUnplayableNudge } from "../../hooks/useUnplayableNudge.ts";
 import { ZONE_THEME, type ZoneTheme } from "../../viewmodel/zoneAffordance.ts";
 import { useCardOrganizer } from "../modal/cardChoice/useCardOrganizer.ts";
 import { CardOrganizerToolbar } from "../modal/cardChoice/CardOrganizerToolbar.tsx";
@@ -1103,6 +1105,12 @@ const HandCard = memo(function HandCard({
     setPreviewSticky(true);
   });
 
+  // Unplayable click/tap refusal: a 9px hop, the fading side shake and the
+  // rose edge for 900ms (owner-approved mock-up). The hop rides the inner
+  // carry element so it composes with the fan angle instead of replacing it.
+  const { rose: refusalRose, nudge } = useUnplayableNudge();
+  const nudgeRef = useRef<HTMLDivElement>(null);
+
   const glowClass = hasPriority
     ? isPlayable
       ? "shadow-[0_0_16px_4px_rgba(34,211,238,0.6)] ring-2 ring-cyan-400"
@@ -1126,10 +1134,13 @@ const HandCard = memo(function HandCard({
       inspectObject(null);
       onDragStartProp(objectId);
     },
-    onRelease: () => {
-      carry.release();
+    onRelease: (aboveLine) => {
+      // An ineligible card released above its line must keep its lift through
+      // the refusal shake; `onRefuseGlide` lowers it when the glide starts.
+      if (isPlayable || !aboveLine) carry.release();
       onDragStop();
     },
+    onRefuseGlide: () => carry.release(),
     onCancel: () => {
       carry.release();
       onDragStop();
@@ -1143,6 +1154,10 @@ const HandCard = memo(function HandCard({
   // size: the hover growth must not multiply it, and its index delay and 250 ms
   // duration must not fight the first frames of the lift.
   const carrying = carry.enabled && gesture.phase !== "Idle";
+  // The same engine fact as the playable glow (isPlayable), so no inference:
+  // a card with no legal play wears the rose edge while held over the line,
+  // during the refusal shake, and for 900ms after a click/tap.
+  const roseEdge = !isPlayable && (gesture.armed || gesture.refusing || refusalRose);
 
   // `rotation`, `arcOffset` and `marginLeft` come from the parent's whole-row
   // `fanGeometry` (sized by hand + wing count) so the hand stays continuous with
@@ -1202,6 +1217,9 @@ const HandCard = memo(function HandCard({
         e.stopPropagation();
         if (gesture.consumeClick()) return;
         if (longPressFired.current) { longPressFired.current = false; return; }
+        // The refusal is presentation only: the click still reaches the
+        // surface's existing selection/prompt path below.
+        if (!isPlayable) nudge(nudgeRef.current);
         onClick(objectId, e);
       }}
       onDoubleClick={(e) => {
@@ -1236,7 +1254,7 @@ const HandCard = memo(function HandCard({
       {...longPressHandlers}
     >
       <motion.div
-        className={`relative rounded-lg ${glowClass} ${isSelected ? "ring-2 ring-cyan-400" : ""}`}
+        className="relative rounded-lg"
         style={{ x: displaceX }}
       >
         {/* The lift's separate shadow: a sibling, so the card's tilt and sheen
@@ -1255,8 +1273,13 @@ const HandCard = memo(function HandCard({
           />
         )}
         <motion.div
+          ref={nudgeRef}
           data-card-carry
-          className="relative"
+          // The fan's rotation lives in this element's composed carry
+          // transform, so the playable glow and the selected ring must live
+          // here too. On the outer wrapper they stayed axis-aligned while the
+          // card was fanned (the blue outline missed the card).
+          className={`relative rounded-lg transition-shadow duration-150 ${glowClass} ${isSelected ? "ring-2 ring-cyan-400" : ""} ${roseEdge ? UNPLAYABLE_ROSE_EDGE : ""}`}
           style={carry.enabled
             ? {
                 transform: carry.transform,
@@ -1403,6 +1426,9 @@ const ZoneFanCard = memo(function ZoneFanCard({
   const effectiveCost = useGameStore((s) => s.spellCosts[String(objectId)]);
   const { displayCost, isReduced } = spellCostDisplay(effectiveCost, manaCost);
   const backFace = useBackFaceSpellCost(objectId, backFaceManaCost);
+  // Refusal presentation for an uncastable wing card (rose edge, hop, shake).
+  const { rose: refusalRose, nudge } = useUnplayableNudge();
+  const nudgeRef = useRef<HTMLDivElement>(null);
   // The same carry as a hand card; a wing lifts, trails, tilts and springs home
   // identically, but can only cast.
   const carry = useCardCarry(rotation);
@@ -1428,10 +1454,11 @@ const ZoneFanCard = memo(function ZoneFanCard({
       inspectObject(null);
       onDragStart(objectId);
     },
-    onRelease: () => {
-      carry.release();
+    onRelease: (aboveLine) => {
+      if (hasPriority || !aboveLine) carry.release();
       onDragStop();
     },
+    onRefuseGlide: () => carry.release(),
     onCancel: () => {
       carry.release();
       onDragStop();
@@ -1441,6 +1468,7 @@ const ZoneFanCard = memo(function ZoneFanCard({
   // The lift spring is the wing's only size while the gesture owns the pose;
   // the hover growth would otherwise multiply it through its 250 ms transition.
   const carrying = carry.enabled && gesture.phase !== "Idle";
+  const roseEdge = !hasPriority && (gesture.armed || gesture.refusing || refusalRose);
   // Resting under the slim bar; an expanded hand joins the lifted band above
   // the battlefield row, exactly like the hand's own cards.
   const restingZ = slimBar
@@ -1488,6 +1516,7 @@ const ZoneFanCard = memo(function ZoneFanCard({
         e.stopPropagation();
         if (gesture.consumeClick()) return;
         if (longPressFired.current) { longPressFired.current = false; return; }
+        if (!hasPriority) nudge(nudgeRef.current);
         onClick(objectId, e);
       }}
       onDoubleClick={(e) => {
@@ -1520,8 +1549,9 @@ const ZoneFanCard = memo(function ZoneFanCard({
         />
       )}
       <motion.div
+        ref={nudgeRef}
         data-card-carry
-        className="relative"
+        className={`relative rounded-lg transition-shadow duration-150 ${roseEdge ? UNPLAYABLE_ROSE_EDGE : ""}`}
         style={carry.enabled
           ? {
               transform: carry.transform,
