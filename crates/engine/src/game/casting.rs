@@ -72,6 +72,7 @@ use super::functioning_abilities::{active_static_definitions, static_kind_presen
 use super::game_object::{GameObject, PreparedState, PrototypeFormState};
 use super::layers::remove_core_type;
 use super::mana_payment;
+use super::printed_cards::incoming_face_is_printed;
 use super::priority;
 use super::quantity::resolve_quantity;
 use super::restrictions;
@@ -4793,8 +4794,8 @@ fn resolve_exile_with_alt_cost_permission_mana_cost(
     }
 }
 
-fn simulate_chosen_split_spell_back_face(obj: &mut crate::game::game_object::GameObject) {
-    swap_to_alternative_spell_face(obj);
+fn simulate_chosen_split_spell_back_face(obj: &mut GameObject, all_creature_types: &[String]) {
+    swap_alternative_spell_face_replaying_perpetual_base(obj, Some(all_creature_types));
     // Mirror `ChooseModalFace { back_face: true }` so affordability preview and
     // alt-cost resolution use the chosen face without re-prompting or swapping
     // back to the front half (#3987). #7565: the mirror is the transient
@@ -9443,7 +9444,7 @@ fn prepare_casting_variant_on_face(
             .get_mut(&object_id)
             .ok_or_else(|| EngineError::InvalidAction("Object not found".to_string()))?;
         if face == CastingVariantFace::Right {
-            simulate_chosen_split_spell_back_face(object);
+            simulate_chosen_split_spell_back_face(object, &projected.all_creature_types);
         } else {
             // CR 709.3-3a: selecting the left split half is an election too,
             // even though its printed characteristics already occupy the
@@ -16499,44 +16500,38 @@ fn swap_to_alternative_spell_face(obj: &mut crate::game::game_object::GameObject
     }
 }
 
-/// CR 712.8c + CR 712.11a: Swap to the printed alternative spell face for a
-/// Disturb (CR 702.146) or More Than Meets the Eye (CR 702.162a) cast,
-/// replaying the object's recorded perpetual edits onto that freshly installed
-/// printed base before the spell is characterized.
+/// Swap to the elected spell face and, if enabled, replay recorded perpetual
+/// edits onto its printed base. `None` leaves the swap as-is.
 ///
-/// Digital-only (no CR entry for "perpetually"). The cast swap installs the
-/// card's printed back face, so a recorded perpetual edit must be replayed
-/// there. Live, resolution only sets `transformed` without another swap, so
-/// without this replay live and restored state would disagree (the restored
-/// stack object is `Front` with a Transform stash, and the restored battlefield
-/// permanent is a real `TransformedBack`).
-///
-/// This is the one authority for the cast swap: the offer/commit simulations in
-/// [`apply_casting_variant_characteristics`] and the real cast in
-/// [`continue_cast_with_alternative_spell_face`] both go through it. Only the
-/// two variants that put a printed back face on the stack replay; the
-/// Adventure/Omen swap runs elsewhere and does not reach this helper. Skipped
-/// for a swap-snapshot incoming face, which already carries the edits exactly
-/// once.
+/// A swap snapshot already holds the edits installed on that face. Check the
+/// incoming face before swapping so a delta is never installed a second time.
+pub(crate) fn swap_alternative_spell_face_replaying_perpetual_base(
+    obj: &mut GameObject,
+    all_creature_types: Option<&[String]>,
+) {
+    let incoming_is_printed = incoming_face_is_printed(obj);
+    swap_to_alternative_spell_face(obj);
+    if let (true, Some(all_creature_types)) = (incoming_is_printed, all_creature_types) {
+        obj.replay_perpetual_mods(all_creature_types);
+    }
+}
+
+/// CR 712.8c + CR 712.11a: Disturb (CR 702.146) and More Than Meets the Eye
+/// (CR 702.162a) cast the back face. Both variant preparation and the real
+/// alternative cast replay edits onto a freshly installed printed back.
+/// Modal and split spell elections enable replay separately via the same core.
 fn swap_to_alternative_spell_face_replaying_perpetual(
     state: &mut GameState,
     object_id: ObjectId,
     variant: CastingVariant,
 ) {
-    let replays_printed_base = matches!(
+    let all_creature_types = matches!(
         variant,
         CastingVariant::MoreThanMeetsTheEye | CastingVariant::Disturb
-    );
-    let all_creature_types = &state.all_creature_types;
+    )
+    .then_some(state.all_creature_types.as_slice());
     if let Some(object) = state.objects.get_mut(&object_id) {
-        let incoming_is_printed = object
-            .back_face
-            .as_ref()
-            .is_some_and(|face| !face.is_swap_snapshot);
-        swap_to_alternative_spell_face(object);
-        if replays_printed_base && incoming_is_printed {
-            object.replay_perpetual_mods(all_creature_types);
-        }
+        swap_alternative_spell_face_replaying_perpetual_base(object, all_creature_types);
     }
 }
 
@@ -16954,7 +16949,7 @@ pub(crate) fn resolution_spell_face_admission(
                 .get_mut(&object_id)
                 .expect("projected object persists");
             if back_face {
-                simulate_chosen_split_spell_back_face(object);
+                simulate_chosen_split_spell_back_face(object, &projected.all_creature_types);
             } else {
                 object.cast_face_committed = true;
             }
@@ -17136,7 +17131,7 @@ fn resolution_spell_face_legality_for_permission_from_flushed_state(
                 };
             };
             if back_face {
-                simulate_chosen_split_spell_back_face(object);
+                simulate_chosen_split_spell_back_face(object, &projected.all_creature_types);
             } else {
                 object.cast_face_committed = true;
             }
@@ -17450,7 +17445,7 @@ fn library_spell_face_is_granted(
                 return false;
             };
             let mut back = obj.clone();
-            simulate_chosen_split_spell_back_face(&mut back);
+            simulate_chosen_split_spell_back_face(&mut back, &state.all_creature_types);
             top_of_library_grant_for_face(state, player, obj, CardPlayMode::Cast, Some(&back))
                 .is_some()
         }
@@ -19998,7 +19993,7 @@ pub(super) fn initiate_resolution_election(
             .get_mut(&hit_card)
             .expect("resolution cast card remains present");
         if legality.back == Some(ResolutionFaceAction::Cast) {
-            simulate_chosen_split_spell_back_face(object);
+            simulate_chosen_split_spell_back_face(object, &state.all_creature_types);
             object.modal_back_face = true;
         }
         object.cast_face_committed = true;
@@ -23382,7 +23377,7 @@ pub fn can_cast_modal_face_now(
         return false;
     };
     if back_face {
-        simulate_chosen_split_spell_back_face(obj);
+        simulate_chosen_split_spell_back_face(obj, &sim.all_creature_types);
     } else {
         // #7565: mirror the front-face choice on the simulation clone the same
         // way the real handler records it.
@@ -23423,7 +23418,10 @@ pub fn display_back_face_spell_cost(
         return None;
     }
     let mut sim = state.clone();
-    simulate_chosen_split_spell_back_face(sim.objects.get_mut(&object_id)?);
+    simulate_chosen_split_spell_back_face(
+        sim.objects.get_mut(&object_id)?,
+        &sim.all_creature_types,
+    );
     prepare_spell_cast_for_display(&sim, player, object_id)
         .ok()
         .map(|prepared| prepared.mana_cost)
@@ -23468,7 +23466,10 @@ fn castable_alternative_spell_face_verdict(
     // Death when only Death is affordable (#3987).
     if cast_spell_face_choice_offered_from_zone(state, player, obj) {
         let mut transformed_state = state.clone();
-        simulate_chosen_split_spell_back_face(transformed_state.objects.get_mut(&object_id)?);
+        simulate_chosen_split_spell_back_face(
+            transformed_state.objects.get_mut(&object_id)?,
+            &transformed_state.all_creature_types,
+        );
         let mut verdict =
             castable_spell_verdict_with_probe(&transformed_state, player, object_id, None)?;
         if verdict.payment_state.is_none() {
@@ -24264,7 +24265,7 @@ fn can_cast_prepared_now_with_probe(
     if cast_spell_face_choice_available(obj) {
         let mut sim = state.clone();
         if let Some(sim_obj) = sim.objects.get_mut(&prepared.object_id) {
-            simulate_chosen_split_spell_back_face(sim_obj);
+            simulate_chosen_split_spell_back_face(sim_obj, &sim.all_creature_types);
         }
         return can_cast_object_now_with_probe(&sim, player, prepared.object_id, None);
     }

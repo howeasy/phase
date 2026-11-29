@@ -2988,9 +2988,10 @@ impl GameObject {
     /// Replay every recorded perpetual edit onto this object's current face.
     ///
     /// Digital-only (no CR entry for "perpetually"). The caller must have just
-    /// installed the face's printed base, whether by a card-database reset or
-    /// by swapping to a printed own face. Never records: the ordered list is the
-    /// source of truth. Replaying onto a swap snapshot can double earlier edits.
+    /// installed the face's printed base, either from the card database or
+    /// through a transform or spell-face swap that admits replay. Never
+    /// records: the ordered list is the source of truth. Replaying onto a
+    /// swap snapshot can double earlier edits.
     ///
     /// Limitation: a live (non-`Fixed`) expression can never be in the list
     /// (the installer refuses it, so nothing records it); the debug assertion

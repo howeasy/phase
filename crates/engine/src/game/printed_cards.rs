@@ -2090,6 +2090,14 @@ pub(crate) fn perpetual_stash_is_own_face(obj: &GameObject, stashed: &BackFaceDa
     }
 }
 
+/// Whether the stored face is printed data rather than an outgoing swap snapshot.
+/// Check before swapping: the swap replaces the stored face with a snapshot.
+pub(crate) fn incoming_face_is_printed(obj: &GameObject) -> bool {
+    obj.back_face
+        .as_ref()
+        .is_some_and(|face| !face.is_swap_snapshot)
+}
+
 /// Whether a card-database face reset of `obj` is refreshing one of the
 /// object's OWN faces, so a recorded perpetual edit may be replayed onto it.
 ///
@@ -2148,11 +2156,10 @@ pub(crate) fn perpetual_replay_target_is_own_face(obj: &GameObject) -> bool {
         CopiedFaceUp::TransformedBack => {
             back.is_swap_snapshot && back.layout_kind == Some(LayoutKind::Transform)
         }
-        // The install applies the P/T axes only to a face that prints them
-        // (CR 208.3/208.3a), so a modal land/spell back face materializes no
-        // power/toughness even though the non-P/T parts of the edit still
-        // install.
-        CopiedFaceUp::ModalBack => obj.zone == Zone::Battlefield,
+        // CR 712.8a: Outside the stack and battlefield, only the front face
+        // supplies characteristics. The install still checks for printed P/T
+        // (CR 208.3/208.3a) before applying a P/T edit.
+        CopiedFaceUp::ModalBack => matches!(obj.zone, Zone::Stack | Zone::Battlefield),
     }
 }
 

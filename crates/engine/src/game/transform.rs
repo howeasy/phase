@@ -11,7 +11,7 @@ use crate::types::resolved_commands::{
 use crate::types::zones::Zone;
 
 use super::engine::{EngineError, PriorityAnnouncementFacadeAccess, PriorityPrincipal};
-use super::printed_cards::swap_object_faces;
+use super::printed_cards::{incoming_face_is_printed, swap_object_faces};
 
 /// An engine-authored transform announcement for Priority preflight. The
 /// permanent identity remains private to the transform authority until facade
@@ -327,13 +327,12 @@ fn face_swap_subject(
 /// (a still-unswapped back face, not a swap snapshot), replay the object's
 /// recorded perpetual edits onto it.
 ///
-/// Digital-only (no CR entry for "perpetually"). Face attribution: a printed
-/// incoming face had its base reset by the first transform (or by the
-/// Disturb / More Than Meets the Eye cast swap), so the recorded list must be
-/// re-applied; a swap-snapshot incoming face already carries every edit exactly
-/// once (baked at the swap, patched at each apply), and replaying the list there
-/// would double a delta. The transform target excludes instant/sorcery faces
-/// (CR 701.27d), so Adventure/Omen spell halves are unreachable here.
+/// Digital-only (no CR entry for "perpetually"). A transform to a printed
+/// face installs a fresh base, so the recorded list must be replayed. A swap
+/// snapshot already carries the edits from the outgoing base and later stash
+/// patches; replaying the list there would double a delta. The transform
+/// target excludes instant/sorcery faces (CR 701.27d), so Adventure/Omen
+/// spell halves are unreachable here.
 ///
 /// Journal replay (`apply_resolved_transform`) rebuilds the same recorded
 /// command set deterministically: the same printed face is installed and the
@@ -343,10 +342,7 @@ fn swap_object_faces_replaying_printed_incoming(state: &mut GameState, object_id
     let Some(object) = state.objects.get_mut(&object_id) else {
         return;
     };
-    let incoming_is_printed = object
-        .back_face
-        .as_ref()
-        .is_some_and(|face| !face.is_swap_snapshot);
+    let incoming_is_printed = incoming_face_is_printed(object);
     swap_object_faces(object);
     if incoming_is_printed {
         object.replay_perpetual_mods(all_creature_types);

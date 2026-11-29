@@ -13538,13 +13538,22 @@ fn apply_non_priority_pass_action(
                     let resolution_object_before = resolution_permission
                         .as_ref()
                         .and_then(|_| state.objects.get(object_id).cloned());
+                    let all = &state.all_creature_types;
                     if let Some(obj) = state.objects.get_mut(object_id) {
                         if back_face {
-                            // Swap to back face — the shared swap preserves the stored
-                            // slot's layout_kind (#7565).
-                            super::printed_cards::swap_object_faces(obj);
+                            // CR 712.12: This prompt also serves land plays,
+                            // which elect the incoming land face without replay.
+                            let incoming_is_land = obj.back_face.as_ref().is_some_and(|face| {
+                                face.card_types
+                                    .core_types
+                                    .contains(&crate::types::card_type::CoreType::Land)
+                            });
+                            casting::swap_alternative_spell_face_replaying_perpetual_base(
+                                obj,
+                                (!incoming_is_land).then_some(all.as_slice()),
+                            );
                             // CR 712.8a (MDFC) / CR 709.3 (split): non-front face showing;
-                            // `apply_zone_exit_cleanup` reverts when leaving the stack.
+                            // zone cleanup reverts outside the stack and battlefield.
                             obj.modal_back_face = true;
                         }
                         // CR 601.2b (#7565): remember that THIS cast's face choice is
