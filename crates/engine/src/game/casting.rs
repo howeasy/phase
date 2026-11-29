@@ -9309,8 +9309,25 @@ fn apply_casting_variant_characteristics(
             }
         }
         CastingVariant::MoreThanMeetsTheEye | CastingVariant::Disturb => {
+            // Digital-only (no CR entry for "perpetually"): the cast swap
+            // installs the card's printed back face, so a recorded perpetual
+            // edit must be replayed there before the spell is characterized.
+            // Live, resolution only sets `transformed` without another swap, so
+            // without this replay live and restored state would disagree (the
+            // restored stack object is `Front` with a Transform stash, and the
+            // restored battlefield permanent is a real `TransformedBack`).
+            // Skipped for a swap-snapshot incoming face, which already carries
+            // the edits exactly once.
+            let all_creature_types = &state.all_creature_types;
             if let Some(object) = state.objects.get_mut(&object_id) {
+                let incoming_is_printed = object
+                    .back_face
+                    .as_ref()
+                    .is_some_and(|face| !face.is_swap_snapshot);
                 swap_to_alternative_spell_face(object);
+                if incoming_is_printed {
+                    object.replay_perpetual_mods(all_creature_types);
+                }
             }
         }
         CastingVariant::FaceDown => {

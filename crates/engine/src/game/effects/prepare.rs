@@ -488,8 +488,7 @@ pub(crate) fn replay_remove_linked_prepared_copy_if_idle(
 /// identity, zone, link and permission assignments in
 /// `synthesize_prepared_copy_object`) or are inert on an exile object, which no
 /// layer pass re-seeds: printed front-face metadata, `intensity`,
-/// `perpetual_mods`, `transformation_count`, `trigger_occurrence_state` and
-/// `timestamp`.
+/// `transformation_count`, `trigger_occurrence_state` and `timestamp`.
 fn strip_non_copiable_state(copy: &mut GameObject) {
     // CR 400.7: the battlefield-exit authority clears the designations, cast
     // provenance, cast-payment stamps and merge identity that belong to the
@@ -501,6 +500,15 @@ fn strip_non_copiable_state(copy: &mut GameObject) {
     // preserve those effects for same-object changes, so clear them here at the
     // distinct-object construction boundary before installing the copied face.
     copy.replacement_definitions.clear();
+
+    // CR 707.2 + CR 722.3c: the exile copy has only the prepare spell's
+    // characteristics; a perpetual edit belongs to the donor permanent and
+    // follows it across zones (digital-only, no CR entry for "perpetually").
+    // Load-bearing after `reset_for_battlefield_exit` above clears
+    // `prepared_copy_source`: without this clear the donor's list would become
+    // eligible for the perpetual replay/override on a later restore once the
+    // copy leaves the battlefield.
+    copy.perpetual_mods.clear();
 
     // CR 707.2 + CR 110.5: status (tapped, flipped, face down, phased out),
     // counters and stickers are not copied.

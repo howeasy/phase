@@ -3819,7 +3819,14 @@ fn layer_restored_on_remote_objects(layer: Layer) -> bool {
 /// prototyped spell); the ordered SetPT pass reapplies any eligible sticker.
 /// Its independent type, colour, keyword and static state is untouched, and it
 /// never enters the genuine-recipient cache.
-fn reset_remote_layer_recipients(state: &mut GameState, recipients: im::HashSet<ObjectId>) {
+///
+/// Returns every object whose P/T baseline this call reset (genuine recipients
+/// plus sticker-only carriers), so the SetPT step can re-apply a perpetual
+/// base-P/T edit to an off-battlefield object the layer pass reset.
+fn reset_remote_layer_recipients(
+    state: &mut GameState,
+    recipients: im::HashSet<ObjectId>,
+) -> Vec<ObjectId> {
     let sticker_only_carriers: Vec<ObjectId> = crate::game::stickers::public_zone_sticker_carriers(
         state,
         crate::types::stickers::StickerKind::PowerToughness,
@@ -3827,13 +3834,13 @@ fn reset_remote_layer_recipients(state: &mut GameState, recipients: im::HashSet<
     .filter(|(zone, id)| *zone != Zone::Battlefield && !recipients.contains(id))
     .map(|(_, id)| id)
     .collect();
-    for id in sticker_only_carriers {
+    for &id in &sticker_only_carriers {
         let Some(object) = state.objects.get_mut(&id) else {
             continue;
         };
         crate::game::stickers::reset_pt_to_object_baseline(object);
     }
-    let mut reset_ids = Vec::new();
+    let mut reset_ids = sticker_only_carriers;
     for id in recipients {
         let Some(object) = state.objects.get_mut(&id) else {
             continue;
@@ -3856,7 +3863,12 @@ fn reset_remote_layer_recipients(state: &mut GameState, recipients: im::HashSet<
     // colour or power/toughness effect).
     // CR 718.3b: a prototyped spell has only its alternative power, toughness and
     // mana cost, and is the colour of that cost.
-    apply_prototype_characteristics(state, reset_ids);
+    apply_prototype_characteristics(state, reset_ids.iter().copied());
+    // Return the reset ids so the SetPT step can re-apply perpetual base-P/T
+    // edits that belong to these off-battlefield objects.
+    reset_ids.sort_unstable();
+    reset_ids.dedup();
+    reset_ids
 }
 
 /// Unconditional full layer evaluation (CR 613.1).
@@ -3986,7 +3998,7 @@ fn derive_layer_characteristics(state: &mut GameState) -> Vec<ObjectId> {
             obj.reset_keywords_to_base();
         }
     }
-    reset_remote_layer_recipients(state, remote_layer_recipients);
+    let remote_pt_reset_ids = reset_remote_layer_recipients(state, remote_layer_recipients);
 
     // CR 613.1 + CR 611.2c: Stack-zone continuous effects grant keywords to objects ON THE
     // STACK — a spell that "gains rebound" (Taigam, Ojutai Master; CR 702.88a: rebound
@@ -4188,6 +4200,21 @@ fn derive_layer_characteristics(state: &mut GameState) -> Vec<ObjectId> {
         if *layer == Layer::Copy {
             // Copy is handled above, before this loop.
             continue;
+        }
+
+        // CR 613.4a + CR 613.4b: re-assert perpetual base-P/T sets after 7a
+        // (CDA/prototype overwrite) and before the 7b bucket, so ordinary 7b
+        // setters and P/T stickers still win by timestamp. The remote reset ids
+        // are included because off-battlefield objects are not in `bf_ids`.
+        if *layer == Layer::SetPT {
+            let mut ids: Vec<ObjectId> = bf_ids
+                .iter()
+                .copied()
+                .chain(remote_pt_reset_ids.iter().copied())
+                .collect();
+            ids.sort_unstable();
+            ids.dedup();
+            apply_perpetual_base_pt_overrides(state, ids);
         }
 
         if !layer_bucket.is_empty() {
@@ -7935,6 +7962,19 @@ fn apply_layers_incremental(
         if *layer == Layer::Copy {
             continue;
         }
+        // CR 613.4a + CR 613.4b: mirror the full-pass perpetual base-P/T step
+        // for the freshly-entered recipients, plus the persisted remote
+        // recipients that this incremental pass does not reset itself.
+        if *layer == Layer::SetPT {
+            let mut ids: Vec<ObjectId> = recipient_ids
+                .iter()
+                .copied()
+                .chain(state.remote_type_layer_recipients.iter().copied())
+                .collect();
+            ids.sort_unstable();
+            ids.dedup();
+            apply_perpetual_base_pt_overrides(state, ids);
+        }
         if !layer_bucket.is_empty() {
             let layer_effects: Vec<&ActiveContinuousEffect> = layer_bucket.iter().collect();
             if *layer == Layer::Ability && layer_effects.iter().any(|e| is_referenced_grant(e)) {
@@ -8108,6 +8148,52 @@ pub(crate) fn apply_prototype_characteristics(
         obj.power = Some(form.power);
         obj.toughness = Some(form.toughness);
         obj.color = form.colors;
+    }
+}
+
+/// CR 613.4a + CR 613.4b: re-assert an Alchemy "perpetually" base-P/T set after
+/// layer 7a has overwritten the live P/T from a CDA or prototype form.
+///
+/// Digital-only (no CR entry for "perpetually"; the layer placement follows
+/// CR 613.4b — an effect that refers to base power and/or toughness applies in
+/// layer 7b). Ordering inside
+/// layer 7b is a modelling choice, not a rule: a perpetual edit has no
+/// timestamp, so it is treated as the earliest 7b setter, before P/T stickers
+/// and ordinary set effects — those still win. The recorded set value is
+/// written to live and layer-base P/T, never to `base_*` (which already holds
+/// the installed edit and is the reset source).
+///
+/// Face attribution: an object whose own characteristics are not in force (face
+/// down, layer-1 copy, merged/melded, phased out, or displaying an alternative
+/// face) must keep the characteristics that authority produced. A delta-only
+/// edit yields no value to write (see `perpetual_base_pt_override`), the
+/// documented residual shared with the pre-replay behavior.
+fn apply_perpetual_base_pt_overrides(
+    state: &mut GameState,
+    ids: impl IntoIterator<Item = ObjectId>,
+) {
+    for id in ids {
+        let Some(obj) = state.objects.get_mut(&id) else {
+            continue;
+        };
+        if obj.perpetual_mods.is_empty()
+            || obj.face_down
+            || obj.layer1_copy_effect.is_some()
+            || obj.merge_kind.is_some()
+            || !obj.phase_status.is_phased_in()
+            || !crate::game::printed_cards::perpetual_replay_target_is_own_face(obj)
+        {
+            continue;
+        }
+        let (power, toughness) = obj.perpetual_base_pt_override();
+        if let Some(power) = power {
+            obj.power = Some(power);
+            obj.layer_base_power = Some(power);
+        }
+        if let Some(toughness) = toughness {
+            obj.toughness = Some(toughness);
+            obj.layer_base_toughness = Some(toughness);
+        }
     }
 }
 

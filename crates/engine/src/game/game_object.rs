@@ -2601,15 +2601,21 @@ impl GameObject {
         self.validate_trigger_definitions()
     }
 
-    /// Apply an Alchemy "perpetually" modification to this card: record it on the
-    /// object (so it persists across zones/serialization and can be re-applied
-    /// after a copy rebuilds base characteristics) and edit the corresponding
-    /// persistent characteristic. Increment 1: base power/toughness.
-    pub fn apply_perpetual_modification(
+    /// Install one Alchemy "perpetually" modification's characteristic changes
+    /// onto this object's persistent base.
+    ///
+    /// Digital-only (no CR entry for "perpetually"): the base fields written
+    /// here are the persistent baseline the layer pass reseeds from, so the
+    /// edit follows the card across zone changes and serialization. Returns
+    /// `false` when the edit carries a live expression this stateless installer
+    /// cannot evaluate; the caller must then NOT record it (the pre-existing
+    /// early-return contract, now explicit so a replay can skip it too). Never
+    /// records anything itself — recording is [`Self::apply_perpetual_modification`].
+    fn install_perpetual_modification(
         &mut self,
         modification: &crate::types::ability::PerpetualModification,
         all_creature_types: &[String],
-    ) {
+    ) -> bool {
         use crate::types::ability::{
             PerpetualGrantModification, PerpetualModification, QuantityExpr,
         };
@@ -2630,7 +2636,7 @@ impl GameObject {
                         false,
                         "live base-power expr must be frozen by effects/perpetual.rs"
                     );
-                    return;
+                    return false;
                 };
                 self.base_power = Some(*value);
                 self.layer_base_power = Some(*value); // base_toughness / layer_base_toughness untouched
@@ -2642,12 +2648,12 @@ impl GameObject {
             } => {
                 // Digital-only Alchemy (no CR entry): live (non-`Fixed`)
                 // exprs cannot be installed — this installer has no game
-                // state to evaluate against. `effects/perpetual.rs` (the
-                // single caller) freezes exprs to `Fixed` first. A live
-                // expr reaching here is a bug: refuse to install AND refuse
-                // to record (the post-match `perpetual_mods` push must never
-                // persist an uninstalled mod — cf. the `GrantAbility`
-                // wildcard note below).
+                // state to evaluate against. `effects/perpetual.rs` freezes
+                // exprs to `Fixed` before recording, so replay only ever sees
+                // frozen values. A live expr reaching here is a bug: refuse to
+                // install AND refuse to record (the `perpetual_mods` push in
+                // `apply_perpetual_modification` must never persist an
+                // uninstalled mod — cf. the `GrantAbility` wildcard note below).
                 let (
                     QuantityExpr::Fixed { value: power_delta },
                     QuantityExpr::Fixed {
@@ -2659,7 +2665,7 @@ impl GameObject {
                         false,
                         "live P/T exprs must be frozen by effects/perpetual.rs"
                     );
-                    return;
+                    return false;
                 };
                 let base_power = self
                     .base_power
@@ -2923,10 +2929,182 @@ impl GameObject {
                 }
             }
         }
+        true
+    }
+
+    /// Apply an Alchemy "perpetually" modification to this card: install the
+    /// persistent characteristic change, record it (so it follows the card
+    /// across zones/serialization and can be replayed after a face reset), patch
+    /// the stashed transform-pair face with the new edit, and restore the
+    /// derived art baseline.
+    ///
+    /// Digital-only (no CR entry for "perpetually"). Face attribution: the
+    /// install writes the face currently displayed. When the stashed slot is a
+    /// transform-pair swap snapshot, that snapshot is the same object's hidden
+    /// own face and must carry the same edit, or the next transform turns a
+    /// stale face up; any other stash (Adventure/Omen spell slot, modal back,
+    /// face-down, flip, specialize) is deliberately left alone.
+    ///
+    /// Ordering: install on the displayed face, record, then patch the stash —
+    /// and patch **only** this new edit, never the whole list. The stash already
+    /// carries every earlier edit exactly once (it is created from the displayed
+    /// base at each swap and updated by this function per apply), so replaying
+    /// the list here would double a delta. Replaying the list is reserved for
+    /// the card-database face reset, which rewrites the stash from printed data
+    /// first.
+    pub fn apply_perpetual_modification(
+        &mut self,
+        modification: &crate::types::ability::PerpetualModification,
+        all_creature_types: &[String],
+    ) {
+        if !self.install_perpetual_modification(modification, all_creature_types) {
+            // An uninstallable edit must never be recorded: it would replay as
+            // a no-op at best and a partial install at worst.
+            return;
+        }
         self.perpetual_mods.push(modification.clone());
+        self.refresh_stashed_face_with_new_edit(modification, all_creature_types);
         // Every arm above rewrites printed-base inputs: restore the derived
         // art baseline so the layer reseed can reuse live state.
         self.restore_token_art_baseline();
+    }
+
+    /// Replay every recorded perpetual edit onto this object's current face.
+    ///
+    /// Digital-only (no CR entry for "perpetually"). The caller is an authority
+    /// that just reset the face from printed data (card-database rehydration, a
+    /// first transform onto the printed back face, or the Disturb / More Than
+    /// Meets the Eye cast swap); replaying the same ordered list onto a freshly
+    /// installed printed base reproduces the installed characteristics exactly.
+    /// Never records: the list is the source of truth and replay is idempotent
+    /// only because every caller resets the base first.
+    ///
+    /// Limitation: a live (non-`Fixed`) expression can never be in the list
+    /// (the installer refuses it, so nothing records it); the debug assertion
+    /// below only guards that invariant.
+    pub(crate) fn replay_perpetual_mods(&mut self, all_creature_types: &[String]) {
+        if self.perpetual_mods.is_empty() {
+            return;
+        }
+        let modifications = self.perpetual_mods.clone();
+        for modification in &modifications {
+            let installed = self.install_perpetual_modification(modification, all_creature_types);
+            debug_assert!(
+                installed,
+                "recorded perpetual edit must re-install on a reset face"
+            );
+            // Release: an uninstallable recorded edit is impossible (the push
+            // gate in `apply_perpetual_modification` refuses to record one); it
+            // installs nothing and this loop proceeds to the next edit.
+        }
+        // Replaying rewrites printed-base inputs, same as an install.
+        self.restore_token_art_baseline();
+    }
+
+    /// Patch the stashed transform-pair swap snapshot with one new perpetual
+    /// edit, without touching any other kind of stashed face.
+    ///
+    /// Face attribution: only a `Transform`-layout swap snapshot is this same
+    /// object's hidden own face (the direction a later transform turns up).
+    /// Adventure/Omen spell slots, modal back faces, face-down/flip/specialize
+    /// stashes are not, and their edits belong only to the face that was
+    /// displayed when the edit was applied.
+    fn refresh_stashed_face_with_new_edit(
+        &mut self,
+        modification: &crate::types::ability::PerpetualModification,
+        all_creature_types: &[String],
+    ) {
+        let gate_passes = self.back_face.as_ref().is_some_and(|stashed| {
+            stashed.is_swap_snapshot && stashed.layout_kind == Some(LayoutKind::Transform)
+        });
+        if !gate_passes {
+            return;
+        }
+        let Some(stashed) = self.back_face.take() else {
+            return;
+        };
+        let refreshed =
+            crate::game::printed_cards::edit_stashed_face_with_scratch(self, stashed, |scratch| {
+                let installed =
+                    scratch.install_perpetual_modification(modification, all_creature_types);
+                debug_assert!(
+                    installed,
+                    "the edit being applied was just installed on the displayed face"
+                );
+            });
+        self.back_face = Some(refreshed);
+    }
+
+    /// Fold the recorded perpetual edits into the P/T a Layer-7b set should
+    /// impose.
+    ///
+    /// Digital-only (no CR entry for "perpetually"). A set-valued edit
+    /// overrides; a delta adds only to an axis a set has already touched.
+    /// `None` means no set edit touched that axis, so a layer-7a CDA or
+    /// prototype/alternative form stands — the documented residual for a
+    /// delta-only edit over a CDA (identical to the pre-replay behavior; the
+    /// named perpetual set cards never produce that shape).
+    pub(crate) fn perpetual_base_pt_override(&self) -> (Option<i32>, Option<i32>) {
+        use crate::types::ability::{PerpetualModification, QuantityExpr};
+        let (mut power, mut toughness) = (None, None);
+        for modification in &self.perpetual_mods {
+            match modification {
+                PerpetualModification::SetBasePowerToughness {
+                    power: set_power,
+                    toughness: set_toughness,
+                } => {
+                    power = Some(*set_power);
+                    toughness = Some(*set_toughness);
+                }
+                PerpetualModification::SetBasePower { power: set_power } => {
+                    let QuantityExpr::Fixed { value } = set_power else {
+                        debug_assert!(
+                            false,
+                            "live base-power expr must have been frozen before recording"
+                        );
+                        continue;
+                    };
+                    power = Some(*value);
+                }
+                PerpetualModification::ModifyPowerToughness {
+                    power: power_delta,
+                    toughness: toughness_delta,
+                    ..
+                } => {
+                    let (
+                        QuantityExpr::Fixed { value: power_delta },
+                        QuantityExpr::Fixed {
+                            value: toughness_delta,
+                        },
+                    ) = (power_delta, toughness_delta)
+                    else {
+                        debug_assert!(
+                            false,
+                            "live P/T exprs must have been frozen before recording"
+                        );
+                        continue;
+                    };
+                    if let Some(current) = power {
+                        power = Some(current.saturating_add(*power_delta));
+                    }
+                    if let Some(current) = toughness {
+                        toughness = Some(current.saturating_add(*toughness_delta));
+                    }
+                }
+                PerpetualModification::Become {
+                    power: set_power,
+                    toughness: set_toughness,
+                    ..
+                } => {
+                    power = Some(*set_power);
+                    toughness = Some(*set_toughness);
+                }
+                PerpetualModification::GrantKeywords { .. }
+                | PerpetualModification::GrantAbility { .. }
+                | PerpetualModification::ModifyCost { .. } => {}
+            }
+        }
+        (power, toughness)
     }
 
     pub fn instance_payment_count(&self, origin: AdditionalCostOrigin) -> u32 {

@@ -323,6 +323,36 @@ fn face_swap_subject(
     Ok(true)
 }
 
+/// Swap the displayed face and, when the face coming in is a PRINTED face
+/// (a still-unswapped back face, not a swap snapshot), replay the object's
+/// recorded perpetual edits onto it.
+///
+/// Digital-only (no CR entry for "perpetually"). Face attribution: a printed
+/// incoming face had its base reset by the first transform (or by the
+/// Disturb / More Than Meets the Eye cast swap), so the recorded list must be
+/// re-applied; a swap-snapshot incoming face already carries every edit exactly
+/// once (baked at the swap, patched at each apply), and replaying the list there
+/// would double a delta. The transform target excludes instant/sorcery faces
+/// (CR 701.27d), so Adventure/Omen spell halves are unreachable here.
+///
+/// Journal replay (`apply_resolved_transform`) rebuilds the same recorded
+/// command set deterministically: the same printed face is installed and the
+/// same ordered list is replayed, yielding the same characteristics.
+fn swap_object_faces_replaying_printed_incoming(state: &mut GameState, object_id: ObjectId) {
+    let all_creature_types = &state.all_creature_types;
+    let Some(object) = state.objects.get_mut(&object_id) else {
+        return;
+    };
+    let incoming_is_printed = object
+        .back_face
+        .as_ref()
+        .is_some_and(|face| !face.is_swap_snapshot);
+    swap_object_faces(object);
+    if incoming_is_printed {
+        object.replay_perpetual_mods(all_creature_types);
+    }
+}
+
 /// CR 701.27a + CR 707.2 + CR 613.1: turns `obj` to its other face through
 /// `swap_object_faces`, which stores the face turned away as its copiable values
 /// and keeps the stored slot's layout, so the permanent stays a double-faced
@@ -331,8 +361,8 @@ fn face_swap_subject(
 ///
 /// Journals the swap with the object's settled timestamp and transformation count.
 fn swap_displayed_face(state: &mut GameState, object_id: ObjectId) {
+    swap_object_faces_replaying_printed_incoming(state, object_id);
     let obj = state.objects.get_mut(&object_id).unwrap();
-    swap_object_faces(obj);
     obj.transformed = !obj.transformed;
     // CR 730.2i + CR 730.2a: the turned component determines new merge values.
     crate::game::merge::rederive_merge_layer_effect(state, object_id);
@@ -397,11 +427,11 @@ pub fn apply_resolved_transform(
         );
     }
 
+    swap_object_faces_replaying_printed_incoming(state, command.object.object_id);
     let obj = state
         .objects
         .get_mut(&command.object.object_id)
         .expect("validated transform command object remains live");
-    swap_object_faces(obj);
     obj.transformed = command.resulting_transformed;
     obj.timestamp = command.resulting_timestamp;
     obj.transformation_count = command.resulting_transformation_count;

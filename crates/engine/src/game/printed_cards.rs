@@ -1250,6 +1250,30 @@ pub fn snapshot_object_base_face(obj: &GameObject) -> BackFaceData {
     }
 }
 
+/// Apply `edit` to a scratch copy of `obj` carrying `stashed`, then snapshot the
+/// result back into a swappable [`BackFaceData`].
+///
+/// Digital-only (no CR entry for "perpetually"): this is how a perpetual edit
+/// reaches the object's hidden own face without mutating the displayed face.
+/// Face attribution is the caller's gate — the two callers pass only a
+/// `Transform`-layout swap snapshot (the object's other own face) — and the
+/// snapshot deliberately keeps `is_swap_snapshot = true` while re-stamping the
+/// stashed face's `layout_kind`, which `snapshot_object_base_face` erases.
+pub(crate) fn edit_stashed_face_with_scratch(
+    obj: &GameObject,
+    stashed: BackFaceData,
+    edit: impl FnOnce(&mut GameObject),
+) -> BackFaceData {
+    let layout_kind = stashed.layout_kind;
+    let mut scratch = obj.clone();
+    scratch.back_face = None;
+    apply_back_face_to_object(&mut scratch, stashed);
+    edit(&mut scratch);
+    let mut snapshot = snapshot_object_base_face(&scratch);
+    snapshot.layout_kind = layout_kind;
+    snapshot
+}
+
 // ---------------------------------------------------------------------------
 // Conjure-target effect walker
 //
@@ -2025,10 +2049,82 @@ fn collect_meld_effects_from_ability<'a>(
     }
 }
 
+/// Whether a card-database face reset of `obj` is refreshing one of the
+/// object's OWN faces, so a recorded perpetual edit may be replayed onto it.
+///
+/// Digital-only (no CR entry for "perpetually"). Face attribution: the edit
+/// belongs to the card, but a displayed alternative face — Adventure/Omen spell
+/// half, modal back face chosen at cast/play, flipped, face-down, specialize,
+/// prepare copy, melded/merged — is not a face the edit was made to, and a
+/// replay there would grant it characteristics it never had in play. The list
+/// stays recorded either way; only application is gated.
+///
+/// The `Single` marker is written while an Adventure/Omen spell is on the stack
+/// (`casting::swap_to_alternative_spell_face`); legacy saves keep the
+/// Adventure/Omen layout, so the creature-vs-spell fallback covers those. The
+/// transform-pair check requires the stash to be a swap snapshot tagged
+/// `Transform`: a printed, still-unswapped back face is not a snapshot, and a
+/// real transform's incoming face is handled by `transform.rs` instead.
+///
+/// Documented limitations (digital-only, no rules authority):
+/// - An edit applied while an Adventure/Omen spell face is displayed is not
+///   applied to a restore of that spell face (the `Single` marker branch).
+/// - An edit made before an MDFC was played as its back face is not applied to
+///   the live back face (the election installs the printed face without a
+///   replay) but is applied after a restore; a Modal back stash refreshed from
+///   the database is likewise not scratch-replayed (layout `Modal`), so such an
+///   edit reappears on the next battlefield restore rather than immediately.
+/// - An edit applied while a specialized face is displayed is lost on restore
+///   (`specialize.rs` has no replay); pre-existing gap.
+pub(crate) fn perpetual_replay_target_is_own_face(obj: &GameObject) -> bool {
+    use crate::types::proposed_event::CopiedFaceUp;
+    if obj.face_down
+        || obj.flipped
+        || obj.specialized_color.is_some()
+        || obj.merge_kind.is_some()
+        || obj.prepared_copy_source.is_some()
+    {
+        return false;
+    }
+    let Some(back) = obj.back_face.as_ref() else {
+        return !obj.transformed && !obj.modal_back_face;
+    };
+    match crate::game::transform::face_up(obj) {
+        CopiedFaceUp::Front => {
+            if matches!(
+                back.layout_kind,
+                Some(LayoutKind::Single | LayoutKind::Adventure | LayoutKind::Omen)
+            ) {
+                let stored_is_creature = back.card_types.core_types.contains(&CoreType::Creature);
+                let shown_is_spell = obj
+                    .card_types
+                    .core_types
+                    .iter()
+                    .any(|core| matches!(core, CoreType::Instant | CoreType::Sorcery));
+                return !(stored_is_creature && shown_is_spell);
+            }
+            true
+        }
+        CopiedFaceUp::TransformedBack => {
+            back.is_swap_snapshot && back.layout_kind == Some(LayoutKind::Transform)
+        }
+        // The P/T-axis clause keeps a modal land/spell back face (Shatterskull)
+        // from gaining `Some(0)` base P/T just because the object is on the
+        // battlefield.
+        CopiedFaceUp::ModalBack => {
+            obj.zone == Zone::Battlefield
+                && (obj.base_power.is_some() || obj.base_toughness.is_some())
+        }
+    }
+}
+
 /// Re-apply printed faces from `db` to every object that carries a `printed_ref`.
 /// Does not finalize public state or flush layers.
 fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) -> (bool, bool) {
     let object_ids: Vec<_> = state.objects.keys().copied().collect();
+    // Disjoint-field borrow: replay reads the shared corpus while the loop
+    // mutates `state.objects` (same pattern as `effects/perpetual.rs`).
+    let all_creature_types = &state.all_creature_types;
     let mut refreshed_ids = Vec::new();
     let mut changed_any = false;
     let mut changed_battlefield = false;
@@ -2068,10 +2164,14 @@ fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) 
         if let Some(obj) = state.objects.get_mut(&object_id) {
             let is_face_down_battlefield = obj.face_down && obj.zone == Zone::Battlefield;
 
-            if is_face_down_battlefield {
+            // True only when the branch below actually reset the DISPLAYED face
+            // from the database; a token's or a face-down object's displayed
+            // state is synthesized and must not receive a perpetual replay.
+            let refreshed_displayed_face = if is_face_down_battlefield {
                 if obj.back_face.is_none() {
                     obj.back_face = Some(snapshot_object_face(obj));
                 }
+                false
             } else if obj.is_token {
                 // CR 111.1 + CR 707.2: A token's characteristics are synthesized
                 // at creation (e.g. a copy token created with "isn't legendary",
@@ -2088,6 +2188,7 @@ fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) 
                 // untouched.
                 obj.printed_ref = printed_ref_from_face(&card_face);
                 obj.base_printed_ref = obj.printed_ref.clone();
+                false
             } else {
                 apply_card_face_to_object(obj, &card_face);
                 if in_prototype_lifetime {
@@ -2106,9 +2207,15 @@ fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) 
                 if obj.bestow_form.is_some() {
                     crate::game::casting::apply_bestow_aura_form(obj);
                 }
-            }
+                true
+            };
 
-            if let Some(back_face) = obj.back_face.as_mut() {
+            // Take the stash out for the database refresh: the scratch replay
+            // and the layout repair below both need an owned value, and the
+            // slot is put back before `populate_back_face_if_dfc` (which fills
+            // only a missing slot).
+            let mut stash_base_refreshed = false;
+            if let Some(mut back_face) = obj.back_face.take() {
                 if let Some(back_ref) = back_face.printed_ref.clone() {
                     if let Some(back_card_face) = db.get_face_by_printed_ref(&back_ref) {
                         if obj.is_token {
@@ -2117,13 +2224,16 @@ fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) 
                             // not values to re-derive from the printed card.
                             back_face.printed_ref = printed_ref_from_face(back_card_face);
                         } else {
-                            apply_card_face_to_back_face(back_face, back_card_face);
+                            apply_card_face_to_back_face(&mut back_face, back_card_face);
+                            stash_base_refreshed = true;
                         }
                     } else if is_face_down_battlefield && !obj.is_token {
-                        apply_card_face_to_back_face(back_face, &card_face);
+                        apply_card_face_to_back_face(&mut back_face, &card_face);
+                        stash_base_refreshed = true;
                     }
                 } else if is_face_down_battlefield && !obj.is_token {
-                    apply_card_face_to_back_face(back_face, &card_face);
+                    apply_card_face_to_back_face(&mut back_face, &card_face);
+                    stash_base_refreshed = true;
                 }
                 // CR 712.12: Restore layout_kind if it was cleared (e.g. after MDFC
                 // front-face choice). Ensures bounced MDFCs can prompt face choice again.
@@ -2157,6 +2267,30 @@ fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) 
                                 .as_deref()
                                 .and_then(|id| db.get_layout_kind(id))
                         });
+                }
+                obj.back_face = Some(back_face);
+            }
+
+            // Digital-only (no CR entry for "perpetually"): the database refresh
+            // above rewrote the stashed face from printed data. When that stash
+            // is the same object's transform-pair other face, replay the full
+            // list onto it — exactly once, because the DB write reset it. Every
+            // other stash shape (modal, Adventure/Omen, flip, face-down) is
+            // skipped; its edits belong to the displayed face, not to this one.
+            if stash_base_refreshed && !obj.is_token && !obj.perpetual_mods.is_empty() {
+                match obj.back_face.take() {
+                    Some(stashed)
+                        if stashed.is_swap_snapshot
+                            && stashed.layout_kind == Some(LayoutKind::Transform) =>
+                    {
+                        let refreshed = edit_stashed_face_with_scratch(obj, stashed, |scratch| {
+                            scratch.replay_perpetual_mods(all_creature_types)
+                        });
+                        obj.back_face = Some(refreshed);
+                    }
+                    // Not this object's transform-pair other face: keep it
+                    // exactly as the database refresh left it.
+                    other => obj.back_face = other,
                 }
             }
 
@@ -2204,6 +2338,15 @@ fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) 
                 {
                     obj.static_definitions.push(prohibition);
                 }
+            }
+
+            // Digital-only (no CR entry for "perpetually"): the displayed face
+            // was just reset from printed data. Replay the recorded edits only
+            // when that face is one of this object's own faces; alternative
+            // faces keep the list recorded but must not inherit it. Last in the
+            // body so no earlier step can overwrite the replayed base.
+            if refreshed_displayed_face && perpetual_replay_target_is_own_face(obj) {
+                obj.replay_perpetual_mods(all_creature_types);
             }
         }
 
