@@ -12,7 +12,7 @@ use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::game::merge::*;
 use crate::game::scenario::{GameScenario, P0};
 use crate::types::ability::{ForwardedResultContext, TargetFilter};
-use crate::types::events::{GameEvent, StackResolutionOutcome};
+use crate::types::events::GameEvent;
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use crate::types::player::PlayerId;
 use crate::types::zones::Zone;
@@ -1409,6 +1409,7 @@ mod cast_pipeline {
     use crate::types::ability::{Effect, ResolvedAbility, TargetRef};
     use crate::types::actions::{AlternativeCastDecision, GameAction};
     use crate::types::card_type::CoreType;
+    use crate::types::events::{GameEvent, StackResolutionOutcome};
     use crate::types::game_state::{
         AlternativeCastKeyword, CastingVariant, GameState, StackEntry, StackEntryKind, WaitingFor,
     };
