@@ -37,7 +37,9 @@ use engine::game::transform::{
     apply_resolved_transform, transform_permanent_with_cause, TransformCause,
 };
 use engine::game::triggers::drain_order_triggers_with_identity;
-use engine::types::ability::{AbilityCost, PerpetualModification, QuantityExpr};
+use engine::types::ability::{
+    AbilityCost, Effect, PerpetualModification, QuantityExpr, TargetFilter,
+};
 use engine::types::actions::{AlternativeCastDecision, GameAction};
 use engine::types::card::{CardFace, LayoutKind};
 use engine::types::card_type::CoreType;
@@ -66,6 +68,7 @@ const EMBROSE: &str = "{T}: Put a +1/+1 counter on another target creature, then
 const VETERAN_CHARGER: &str = "When Veteran Charger enters the battlefield, choose a creature card in your hand. It perpetually gets +2/+2.";
 const STERN_SCOLDING: &str = "Counter target creature spell with power or toughness 2 or less.";
 const BLOODSPROUT_TALISMAN: &str = "Bloodsprout Talisman enters tapped.\n{T}, Pay 1 life: Choose a nonland card in your hand. It perpetually gains \"This spell costs {1} less to cast.\"";
+const KAVARON_CONSUMED: &str = "You may put an artifact or creature card from your hand onto the battlefield. It perpetually becomes an artifact creature with base power and toughness 4/4 and gains haste. Sacrifice it at the beginning of the next end step.";
 
 const SHAILE_NAME: &str = "Shaile, Dean of Radiance";
 const EMBROSE_NAME: &str = "Embrose, Dean of Shadow";
@@ -699,6 +702,77 @@ fn baffling_defenses_restore_both_wire_shapes() {
             "{shape}: a second restore must equal the first"
         );
     }
+}
+
+/// CR 208.3a + CR 208.4a: Become adds Creature and sets both base axes even
+/// when the entering artifact's printed face has no P/T.
+#[test]
+fn kavaron_consumed_animates_sol_ring_live_and_after_restore() {
+    let mut card = atomic(
+        "Kavaron Consumed",
+        "Sorcery",
+        &["Sorcery"],
+        &[],
+        &[],
+        KAVARON_CONSUMED,
+    );
+    card.mana_cost = Some("{3}{R}{R}".to_string());
+    card.colors = strings(&["R"]);
+    card.color_identity = strings(&["R"]);
+    card.mana_value = 5.0;
+    let mut kavaron = build_oracle_face(
+        &card,
+        Some("00078ea3-0462-4a6e-b7b1-25fea012b2b7".to_string()),
+    );
+    // The parser does not bind the "It perpetually becomes" rider. Supply
+    // that one typed effect in the fixture; keep the parsed move and resolve
+    // the spell through the normal cast and zone-choice pipeline.
+    let rider = kavaron.abilities[0]
+        .sub_ability
+        .as_mut()
+        .expect("Kavaron Consumed's second instruction");
+    *rider.effect = Effect::ApplyPerpetual {
+        target: TargetFilter::ParentTarget,
+        modification: PerpetualModification::Become {
+            creature_subtypes: vec![],
+            power: 4,
+            toughness: 4,
+            keywords: vec![Keyword::Haste],
+        },
+    };
+    let db = card_db(&[kavaron, extra_fixture_face("Sol Ring")]);
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = scenario.add_real_card(P0, "Kavaron Consumed", Zone::Hand, &db);
+    let ring = scenario.add_real_card(P0, "Sol Ring", Zone::Hand, &db);
+    scenario.with_mana_pool(P0, mana(ManaType::Red, 5));
+    let mut runner = scenario.build();
+    let before = &runner.state().objects[&ring];
+    assert!(before.card_types.core_types.contains(&CoreType::Artifact));
+    assert!(!before.card_types.core_types.contains(&CoreType::Creature));
+    assert_eq!((before.base_power, before.base_toughness), (None, None));
+    assert_eq!((before.power, before.toughness), (None, None));
+
+    runner
+        .cast(spell)
+        .accept_optional()
+        .effect_zone(&[ring])
+        .resolve();
+    let assert_animated = |state: &GameState| {
+        let object = &state.objects[&ring];
+        assert_eq!(object.zone, Zone::Battlefield);
+        assert!(object.card_types.core_types.contains(&CoreType::Artifact));
+        assert!(object.card_types.core_types.contains(&CoreType::Creature));
+        assert_eq!(
+            (object.base_power, object.base_toughness),
+            (Some(4), Some(4))
+        );
+        assert_eq!((object.power, object.toughness), (Some(4), Some(4)));
+        assert!(object.has_keyword(&Keyword::Haste));
+    };
+    assert_animated(runner.state());
+    assert_animated(&restore(runner.state(), &db));
 }
 
 #[test]

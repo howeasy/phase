@@ -2708,13 +2708,10 @@ impl GameObject {
             PerpetualGrantModification, PerpetualModification, QuantityExpr,
         };
         use crate::types::card_type::CoreType;
-        // CR 208.3 + CR 208.3a: a noncreature permanent has no power or
-        // toughness, and an effect that would set them is created but does
-        // nothing unless the permanent becomes a creature. The edit is still
-        // installed/recorded (the caller pushes it after this returns `true`);
-        // only the receiving face's P/T axes are skipped. A face's printed P/T
-        // is the authority: an Enchantment disturb back, a planeswalker back,
-        // or a land face records the edit without materializing a P/T.
+        // CR 208.3 + CR 208.3a: a noncreature permanent has no P/T until it
+        // becomes a creature. SetBaseStats and ModifyPowerToughness don't
+        // change types, so record them without writing P/T onto a face with
+        // no base P/T. Become adds Creature and supplies both base values.
         let face_has_pt = self.base_power.is_some() || self.base_toughness.is_some();
         match modification {
             PerpetualModification::SetBaseStats { power, toughness } => {
@@ -2832,12 +2829,10 @@ impl GameObject {
                         self.base_card_types.subtypes.push(subtype.clone());
                     }
                 }
-                if face_has_pt {
-                    self.base_power = Some(*power);
-                    self.base_toughness = Some(*toughness);
-                    self.layer_base_power = Some(*power);
-                    self.layer_base_toughness = Some(*toughness);
-                }
+                self.base_power = Some(*power);
+                self.base_toughness = Some(*toughness);
+                self.layer_base_power = Some(*power);
+                self.layer_base_toughness = Some(*toughness);
                 for keyword in keywords {
                     if !self.base_keywords.contains(keyword) {
                         self.base_keywords.push(keyword.clone());

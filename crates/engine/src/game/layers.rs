@@ -8163,9 +8163,9 @@ pub(crate) fn apply_prototype_characteristics(
 /// keep the characteristics that authority produced. A layer-1 copy DOES receive
 /// the set: the copy effect is layer 1a (CR 613.2a) and this set is later, in
 /// layer 7b (CR 613.4b), so the copied body is overwritten on the copy object
-/// only. A face with no printed P/T materializes nothing (CR 208.3/208.3a). A
-/// delta-only edit yields no value to write (see `perpetual_base_pt_override`),
-/// the documented residual shared with the pre-replay behavior.
+/// only. A delta-only edit yields no value to write (see
+/// `perpetual_base_pt_override`), the documented residual shared with the
+/// pre-replay behavior.
 fn apply_perpetual_base_pt_overrides(
     state: &mut GameState,
     ids: impl IntoIterator<Item = ObjectId>,
@@ -8182,11 +8182,9 @@ fn apply_perpetual_base_pt_overrides(
         {
             continue;
         }
-        // CR 208.3 + CR 208.3a: a face with no printed power/toughness has no
-        // P/T characteristic to set; the recorded edit stays recorded but this
-        // step materializes nothing (a disturb Enchantment back, a planeswalker
-        // back, a modal land face). The same condition gates the install in
-        // `GameObject::install_perpetual_modification`.
+        // CR 208.3 + CR 208.3a: a pure P/T edit cannot materialize P/T on a
+        // face left without a base. Become installs both base axes along with
+        // Creature, live and on replay, even if the printed face had no P/T.
         if obj.base_power.is_none() && obj.base_toughness.is_none() {
             continue;
         }
