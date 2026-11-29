@@ -461,6 +461,34 @@ describe("AudioManager", () => {
     expect(mockCreateBufferSource).toHaveBeenCalledTimes(1);
   });
 
+  it("playSfxForStep plays one unboosted draw sound for cards moving from library to hand", async () => {
+    audioManager.warmUp();
+    await audioManager.preloadSfx();
+    mockCreateBufferSource.mockClear();
+    mockCreateGain.mockClear();
+
+    audioManager.playSfxForStep([
+      { event: { type: "ZoneChanged", data: { object_id: 1, from: "Library", to: "Hand" } }, duration: 400 },
+      { event: { type: "ZoneChanged", data: { object_id: 2, from: "Library", to: "Hand" } }, duration: 400 },
+    ] as unknown as Parameters<typeof audioManager.playSfxForStep>[0]);
+
+    expect(mockCreateBufferSource).toHaveBeenCalledTimes(1);
+    expect(mockCreateGain).not.toHaveBeenCalled();
+  });
+
+  it("playSfxForStep stays silent for other zone moves", async () => {
+    audioManager.warmUp();
+    await audioManager.preloadSfx();
+    mockCreateBufferSource.mockClear();
+
+    audioManager.playSfxForStep([
+      { event: { type: "ZoneChanged", data: { object_id: 1, from: "Library", to: "Graveyard" } }, duration: 400 },
+      { event: { type: "ZoneChanged", data: { object_id: 2, from: "Graveyard", to: "Hand" } }, duration: 400 },
+    ] as unknown as Parameters<typeof audioManager.playSfxForStep>[0]);
+
+    expect(mockCreateBufferSource).not.toHaveBeenCalled();
+  });
+
   // --- startMusic / setContext ---
 
   it("setContext to battlefield creates HTMLAudioElement and plays", () => {

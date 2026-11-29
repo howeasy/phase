@@ -312,8 +312,9 @@ class AudioManager {
 
     for (const [type, count] of typeCounts) {
       if (!this.activeTheme.sfxMap[type]) continue;
+      // The draw sound is meant to stay quiet, so a multi-card draw gets no boost.
       const volume =
-        count > 1 ? Math.min(1.0 + count * 0.15, 1.5) : 1.0;
+        count > 1 && type !== "CardDrawn" ? Math.min(1.0 + count * 0.15, 1.5) : 1.0;
       this.playSfx(type, volume);
     }
   }
@@ -631,9 +632,15 @@ class AudioManager {
   /**
    * Map a GameEvent to an SFX key. Splits LifeChanged into LifeGained/LifeLost
    * so the theme can assign distinct sounds for healing vs damage.
+   * `CardDrawn` has no visual step of its own: a card moving from library to
+   * hand is what gets presented, so that move carries the draw sound.
    */
   private resolveSfxKey(event: { type: string; data?: unknown }): string {
     if (event.type === "GroupedDamageFlurry") return "DamageDealt";
+    if (event.type === "ZoneChanged") {
+      const data = event.data as { from?: string; to?: string } | undefined;
+      if (data?.from === "Library" && data.to === "Hand") return "CardDrawn";
+    }
     if (event.type === "LifeChanged") {
       const data = event.data as { amount: number } | undefined;
       if (data && data.amount > 0) return "LifeGained";
