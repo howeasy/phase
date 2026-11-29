@@ -176,8 +176,33 @@ fn immediate_evoke_outcome(
         saw_recognized_effect = true;
         match effect_kind {
             ImmediateEffect::ControllerDraw => saw_proven_useful_effect = true,
-            ImmediateEffect::Destroy(target)
-            | ImmediateEffect::ExilePermanent(target)
+            ImmediateEffect::Destroy(target) => {
+                let resolved = build_resolved_from_def(ability, object_id, player);
+                // CR 616.1: a redirect or unmodelled branch is not proof that
+                // destruction survives. Scan every legal target: any proved
+                // useful one makes this surface useful, otherwise an unknown
+                // target makes it Unknown rather than NoBeneficialTarget.
+                let mut proved_useful = false;
+                let mut unknown = false;
+                for candidate in find_legal_targets_for_ability(state, target, &resolved) {
+                    if !candidate_is_opponent_permanent(state, player, &candidate) {
+                        continue;
+                    }
+                    match destroy_proof(state, &resolved, candidate) {
+                        DestructionProof::ProvenUseful => proved_useful = true,
+                        DestructionProof::Blocked => {}
+                        DestructionProof::Unknown => unknown = true,
+                    }
+                }
+                if proved_useful {
+                    saw_proven_useful_effect = true;
+                } else if unknown {
+                    saw_unknown_surface = true;
+                } else {
+                    saw_no_beneficial_target = true;
+                }
+            }
+            ImmediateEffect::ExilePermanent(target)
             | ImmediateEffect::Counter(target)
             | ImmediateEffect::ExileStackObject(target) => {
                 let resolved = build_resolved_from_def(ability, object_id, player);
@@ -185,10 +210,7 @@ fn immediate_evoke_outcome(
                     find_legal_targets_for_ability(state, target, &resolved)
                         .into_iter()
                         .any(|candidate| match effect_kind {
-                            ImmediateEffect::Destroy(_) => {
-                                candidate_is_opponent_permanent(state, player, &candidate)
-                                    && destroy_would_succeed(state, &resolved, candidate)
-                            }
+                            ImmediateEffect::Destroy(_) | ImmediateEffect::ControllerDraw => false,
                             ImmediateEffect::ExilePermanent(_) => {
                                 candidate_is_opponent_permanent(state, player, &candidate)
                             }
@@ -199,7 +221,6 @@ fn immediate_evoke_outcome(
                             ImmediateEffect::ExileStackObject(_) => {
                                 candidate_is_opponent_stack_object(state, player, &candidate)
                             }
-                            ImmediateEffect::ControllerDraw => false,
                         });
                 if has_beneficial_target {
                     saw_proven_useful_effect = true;
@@ -265,18 +286,35 @@ fn classify_immediate_ability(ability: &AbilityDefinition) -> Option<ImmediateEf
     }
 }
 
+/// What one destruction surface proved about a legal opposing target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DestructionProof {
+    /// Every applicable branch either leaves the event unchanged (inert or a
+    /// payload-free decline) or prevents it, and no prevention applies, so the
+    /// target would actually be destroyed.
+    ProvenUseful,
+    /// The guards fail, or every applicable branch is proved to prevent the
+    /// destruction.
+    Blocked,
+    /// At least one applicable branch is not proved either way: an arbitrary
+    /// redirect, an unmodelled candidate, or a decline whose payload could
+    /// change the event or another candidate's applicability.
+    Unknown,
+}
+
 /// Read the real destroy guards and replacement candidates without resolving a
-/// speculative effect. CR 616.1: an ordering prompt is not failed destruction.
-fn destroy_would_succeed(
+/// speculative effect. CR 616.1: an ordering prompt is not failed destruction,
+/// and an unproved branch is Unknown rather than a claimed success.
+fn destroy_proof(
     state: &GameState,
     ability: &crate::types::ability::ResolvedAbility,
     candidate: TargetRef,
-) -> bool {
+) -> DestructionProof {
     let TargetRef::Object(object_id) = candidate else {
-        return false;
+        return DestructionProof::Blocked;
     };
     let Some(object) = state.objects.get(&object_id) else {
-        return false;
+        return DestructionProof::Blocked;
     };
     // CR 114.5 + CR 701.8a + CR 702.12b: only a non-emblem battlefield
     // permanent without indestructible can be destroyed.
@@ -284,7 +322,7 @@ fn destroy_would_succeed(
         || object.zone != Zone::Battlefield
         || object.has_keyword(&crate::types::keywords::Keyword::Indestructible)
     {
-        return false;
+        return DestructionProof::Blocked;
     }
     let event = ProposedEvent::Destroy {
         object_id,
@@ -298,27 +336,48 @@ fn destroy_would_succeed(
         ),
         applied: std::collections::HashSet::new(),
     };
-    let mut saw_mandatory_prevention = false;
-    for rid in
-        replacement::find_applicable_replacements(state, &event, replacement::replacement_registry())
-    {
-        match replacement::classify_replacement_candidate(state, rid, &event) {
+    let dispositions = replacement::find_applicable_replacements(
+        state,
+        &event,
+        replacement::replacement_registry(),
+    )
+    .into_iter()
+    .map(|rid| replacement::classify_replacement_candidate(state, rid, &event));
+    destruction_proof_from_dispositions(dispositions)
+}
+
+/// CR 614.5 + CR 614.6 + CR 616.1f: aggregate every applicable disposition
+/// before deciding, so no enumeration order can turn a prevention into a
+/// success. An unproved branch makes the surface Unknown; a proved mandatory
+/// prevention blocks in every order; otherwise the destruction survives.
+fn destruction_proof_from_dispositions(
+    dispositions: impl IntoIterator<Item = CandidateDisposition>,
+) -> DestructionProof {
+    let mut mandatory_prevention = false;
+    let mut unknown = false;
+    for disposition in dispositions {
+        match disposition {
             CandidateDisposition::Inert => {}
-            CandidateDisposition::MandatoryPrevention => saw_mandatory_prevention = true,
+            CandidateDisposition::MandatoryPrevention => mandatory_prevention = true,
             // CR 616.1e: the affected player may decline a prevention effect
-            // that offers a decline branch, so on its own it never rules out
-            // destruction; with a mandatory prevention also applicable it
-            // cannot help, because whichever effect is applied first prevents
-            // the event (CR 616.1f).
+            // that offers no decline payload, so on its own it never rules out
+            // destruction.
             CandidateDisposition::OptionalPrevention => {}
-            CandidateDisposition::Redirect | CandidateDisposition::Other => return true,
+            // CR 616.1f: a state-changing decline or an unmodelled redirect
+            // might remove the prevention or change another candidate, so
+            // neither order proves the destruction.
+            CandidateDisposition::OptionalPreventionWithPayload
+            | CandidateDisposition::Redirect
+            | CandidateDisposition::Other => unknown = true,
         }
     }
-    // CR 614.5 + CR 614.6 + CR 616.1f: an inert candidate takes its one
-    // opportunity without changing the event; a nonempty mandatory-prevention
-    // set ends prevented in every order, including after inert or declined
-    // optional candidates.
-    !saw_mandatory_prevention
+    if unknown {
+        DestructionProof::Unknown
+    } else if mandatory_prevention {
+        DestructionProof::Blocked
+    } else {
+        DestructionProof::ProvenUseful
+    }
 }
 
 /// Ask the real counter resolver whether this candidate can actually be
@@ -436,4 +495,90 @@ fn qualifies_immediate_replacement(replacement: &ReplacementDefinition) -> bool 
         ReplacementEvent::ChangeZone | ReplacementEvent::Moved
     ) && replacement.valid_card == Some(TargetFilter::SelfRef)
         && replacement.destination_zone == Some(Zone::Battlefield)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{destruction_proof_from_dispositions, DestructionProof};
+    use crate::game::replacement::CandidateDisposition;
+
+    fn proof(dispositions: &[CandidateDisposition]) -> DestructionProof {
+        destruction_proof_from_dispositions(dispositions.iter().copied())
+    }
+
+    #[test]
+    fn mandatory_prevention_with_optional_prevention_blocks_in_both_orders() {
+        let pair = [
+            CandidateDisposition::MandatoryPrevention,
+            CandidateDisposition::OptionalPrevention,
+        ];
+        assert_eq!(proof(&pair), DestructionProof::Blocked);
+        assert_eq!(proof(&[pair[1], pair[0]]), DestructionProof::Blocked);
+    }
+
+    #[test]
+    fn mandatory_prevention_with_redirect_is_unknown_in_both_orders() {
+        let pair = [
+            CandidateDisposition::MandatoryPrevention,
+            CandidateDisposition::Redirect,
+        ];
+        assert_eq!(proof(&pair), DestructionProof::Unknown);
+        assert_eq!(proof(&[pair[1], pair[0]]), DestructionProof::Unknown);
+        assert_eq!(
+            proof(&[
+                CandidateDisposition::Redirect,
+                CandidateDisposition::Other,
+                CandidateDisposition::MandatoryPrevention,
+            ]),
+            DestructionProof::Unknown
+        );
+    }
+
+    #[test]
+    fn optional_prevention_alone_proves_useful_and_payload_decline_is_unknown() {
+        assert_eq!(
+            proof(&[CandidateDisposition::OptionalPrevention]),
+            DestructionProof::ProvenUseful
+        );
+        assert_eq!(
+            proof(&[CandidateDisposition::OptionalPreventionWithPayload]),
+            DestructionProof::Unknown
+        );
+        // A state-changing decline beside a proved prevention can still remove
+        // that prevention, so neither order is a proof of the destruction.
+        assert_eq!(
+            proof(&[
+                CandidateDisposition::MandatoryPrevention,
+                CandidateDisposition::OptionalPreventionWithPayload,
+            ]),
+            DestructionProof::Unknown
+        );
+        assert_eq!(
+            proof(&[
+                CandidateDisposition::OptionalPreventionWithPayload,
+                CandidateDisposition::MandatoryPrevention,
+            ]),
+            DestructionProof::Unknown
+        );
+    }
+
+    #[test]
+    fn inert_and_empty_candidate_sets_prove_useful() {
+        assert_eq!(proof(&[]), DestructionProof::ProvenUseful);
+        assert_eq!(
+            proof(&[CandidateDisposition::Inert]),
+            DestructionProof::ProvenUseful
+        );
+        assert_eq!(
+            proof(&[
+                CandidateDisposition::Inert,
+                CandidateDisposition::OptionalPrevention,
+            ]),
+            DestructionProof::ProvenUseful
+        );
+        assert_eq!(
+            proof(&[CandidateDisposition::MandatoryPrevention]),
+            DestructionProof::Blocked
+        );
+    }
 }

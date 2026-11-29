@@ -11460,10 +11460,22 @@ pub(crate) fn destruction_may_pause(
 /// The outcome an applicable candidate can have at this consultation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CandidateDisposition {
+    /// The event is prevented in every ordering this candidate applies in.
     MandatoryPrevention,
+    /// The affected player may decline, and declining runs no payload, so the
+    /// event is unchanged on that branch (CR 616.1e).
     OptionalPrevention,
+    /// The affected player may decline, but declining runs a payload that may
+    /// change the event or another candidate's applicability. Whether declining
+    /// leaves the destruction possible is not proved by this classifier.
+    OptionalPreventionWithPayload,
+    /// A mandatory replacement that modifies the event through its `execute`
+    /// handler. Its typed handler semantics are not modelled here as a proved
+    /// surviving destruction.
     Redirect,
+    /// A prohibited regeneration shield: the event is unchanged (CR 701.19c).
     Inert,
+    /// An applicable candidate whose effect this classifier cannot model.
     Other,
 }
 
@@ -11506,14 +11518,14 @@ pub(crate) fn classify_replacement_candidate(
         return match definition.mode {
             ReplacementMode::Mandatory => CandidateDisposition::MandatoryPrevention,
             ReplacementMode::Optional { .. } | ReplacementMode::MayCost { .. } => {
-                CandidateDisposition::OptionalPrevention
+                optional_replacement_disposition(&definition.mode)
             }
         };
     }
 
     match definition.mode {
         ReplacementMode::Optional { .. } | ReplacementMode::MayCost { .. } => {
-            CandidateDisposition::OptionalPrevention
+            optional_replacement_disposition(&definition.mode)
         }
         ReplacementMode::Mandatory => {
             if definition.execute.is_some() {
@@ -11522,6 +11534,24 @@ pub(crate) fn classify_replacement_candidate(
                 CandidateDisposition::Other
             }
         }
+    }
+}
+
+/// CR 616.1e + CR 614.6: an optional replacement is a proved decline only when
+/// its decline branch runs no payload. A decline that resolves an ability can
+/// remove a prevention source, change another candidate's applicability, or
+/// otherwise produce a different event, so it is not proof of an unchanged one.
+fn optional_replacement_disposition(mode: &ReplacementMode) -> CandidateDisposition {
+    let decline_runs_payload = match mode {
+        ReplacementMode::Optional { decline } | ReplacementMode::MayCost { decline, .. } => {
+            decline.is_some()
+        }
+        ReplacementMode::Mandatory => false,
+    };
+    if decline_runs_payload {
+        CandidateDisposition::OptionalPreventionWithPayload
+    } else {
+        CandidateDisposition::OptionalPrevention
     }
 }
 

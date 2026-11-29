@@ -22,6 +22,7 @@
 //! - E1 (elimination): `leaving_owner_cancels_paused_change_zone_member_and_drains_surviving_tail`
 //!   and `a_public_concession_settles_a_staged_arrangement_prompt`.
 
+use engine::ai_support::EvokeImmediateOutcome;
 use engine::game::ability_utils::build_resolved_from_def;
 use engine::game::effects::change_zone::resolve_all;
 use engine::game::effects::resolve_ability_chain;
@@ -5285,15 +5286,67 @@ fn destroy_preview_fixture(cant_regenerate: bool) -> (GameScenario, ObjectId, Ob
     (scenario, source, victim)
 }
 
-fn install_preview_regeneration(runner: &mut GameRunner, victim: ObjectId, mode: ReplacementMode) {
-    let definition = regeneration_shield().mode(mode);
+fn install_preview_replacement(
+    runner: &mut GameRunner,
+    victim: ObjectId,
+    definition: ReplacementDefinition,
+) {
     let object = runner.state_mut().objects.get_mut(&victim).expect("victim");
     object.replacement_definitions.push(definition.clone());
     std::sync::Arc::make_mut(&mut object.base_replacement_definitions).push(definition);
 }
 
+fn install_preview_regeneration(runner: &mut GameRunner, victim: ObjectId, mode: ReplacementMode) {
+    install_preview_replacement(runner, victim, regeneration_shield().mode(mode));
+}
+
+/// Infrastructure replacement on the Destroy event itself: a self-redirect to
+/// exile. It is only classified by the preview; it is never resolved.
+fn exile_redirect_replacement(mode: ReplacementMode) -> ReplacementDefinition {
+    ReplacementDefinition::new(ReplacementEvent::Destroy)
+        .mode(mode)
+        .valid_card(TargetFilter::SelfRef)
+        .description("redirect to exile".to_string())
+        .execute(AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::ChangeZone {
+                actor: engine::types::ability::LibraryInstructionActor::Controller,
+                library_shuffle: Default::default(),
+                origin: Some(Zone::Battlefield),
+                destination: Zone::Exile,
+                target: TargetFilter::SelfRef,
+                owner_library: false,
+                enter_transformed: false,
+                enters_under: None,
+                enter_tapped: engine::types::zones::EtbTapState::Unspecified,
+                enters_attacking: false,
+                up_to: false,
+                enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
+                face_down_profile: None,
+                enters_modified_if: None,
+            },
+        ))
+}
+
 fn assert_destroy_preview(runner: &mut GameRunner, source: ObjectId, expected: bool) {
-    use engine::ai_support::{evoke_prompt_facts, EvokeImmediateOutcome};
+    assert_destroy_preview_outcome(
+        runner,
+        source,
+        if expected {
+            EvokeImmediateOutcome::ProvenUseful
+        } else {
+            EvokeImmediateOutcome::NoBeneficialTarget
+        },
+    );
+}
+
+fn assert_destroy_preview_outcome(
+    runner: &mut GameRunner,
+    source: ObjectId,
+    expected: EvokeImmediateOutcome,
+) {
+    use engine::ai_support::evoke_prompt_facts;
     use engine::game::perf_counters;
 
     let card_id = runner.state().objects[&source].card_id;
@@ -5311,14 +5364,7 @@ fn assert_destroy_preview(runner: &mut GameRunner, source: ObjectId, expected: b
     ));
     perf_counters::reset();
     let facts = evoke_prompt_facts(runner.state()).expect("authenticated Evoke facts");
-    assert_eq!(
-        facts.outcome,
-        if expected {
-            EvokeImmediateOutcome::ProvenUseful
-        } else {
-            EvokeImmediateOutcome::NoBeneficialTarget
-        }
-    );
+    assert_eq!(facts.outcome, expected);
     let work = perf_counters::destroy_work_snapshot();
     assert_eq!(work.destroy_stagings, 0, "preview never stages a destroy");
     assert_eq!(
@@ -5434,4 +5480,203 @@ fn destroy_preview_umbra_armor_virtual_candidate_prevents() {
     engine::game::effects::attach::attach_to(runner.state_mut(), aura, victim);
     engine::game::layers::flush_layers(runner.state_mut());
     assert_destroy_preview(&mut runner, source, false);
+}
+
+/// CR 616.1 + CR 614.6: mandatory shield counter plus optional regeneration.
+/// The shield counter is the first virtual candidate; the optional
+/// regeneration follows it. Accepting or declining the optional cannot escape
+/// the mandatory prevention, so the preview is NoBeneficialTarget, not the old
+/// order-dependent early success.
+#[test]
+fn destroy_preview_shield_counter_and_optional_regeneration_prevents() {
+    let (mut scenario, source, victim) = destroy_preview_fixture(false);
+    scenario.with_counter(victim, CounterType::Shield, 1);
+    let mut runner = scenario.build();
+    install_preview_regeneration(
+        &mut runner,
+        victim,
+        ReplacementMode::Optional { decline: None },
+    );
+    assert_destroy_preview(&mut runner, source, false);
+}
+
+/// CR 616.1: both real enumeration orders of a stored mandatory prevention and
+/// a stored optional prevention. The preview must reach the same proof without
+/// depending on which definition is scanned first.
+#[test]
+fn destroy_preview_stored_prevention_orders_both_block() {
+    for optional_first in [true, false] {
+        let (scenario, source, victim) = destroy_preview_fixture(false);
+        let mut runner = scenario.build();
+        let optional = regeneration_shield().mode(ReplacementMode::Optional { decline: None });
+        let mandatory = regeneration_shield();
+        let definitions = if optional_first {
+            [optional, mandatory]
+        } else {
+            [mandatory, optional]
+        };
+        for definition in definitions {
+            install_preview_replacement(&mut runner, victim, definition);
+        }
+        assert_destroy_preview(&mut runner, source, false);
+    }
+}
+
+/// CR 616.1 + CR 614.6: an arbitrary mandatory destroy replacement is not proof
+/// that the destruction survives; the old classifier returned useful as soon as
+/// it saw one. It stays Unknown, so no enumeration order can claim a beneficial
+/// target.
+#[test]
+fn destroy_preview_mandatory_redirect_is_unknown_not_useful() {
+    let (scenario, source, victim) = destroy_preview_fixture(false);
+    let mut runner = scenario.build();
+    install_preview_replacement(
+        &mut runner,
+        victim,
+        exile_redirect_replacement(ReplacementMode::Mandatory),
+    );
+    assert_destroy_preview_outcome(&mut runner, source, EvokeImmediateOutcome::Unknown);
+}
+
+/// CR 616.1e: an optional prevention whose decline resolves a payload does not
+/// prove the event is unchanged, so it cannot prove a beneficial destruction.
+#[test]
+fn destroy_preview_optional_regeneration_with_decline_payload_is_unknown() {
+    let (scenario, source, victim) = destroy_preview_fixture(false);
+    let mut runner = scenario.build();
+    install_preview_replacement(
+        &mut runner,
+        victim,
+        regeneration_shield().mode(ReplacementMode::Optional {
+            decline: Some(Box::new(AbilityDefinition::new(
+                AbilityKind::Spell,
+                Effect::GainLife {
+                    amount: QuantityExpr::Fixed { value: 1 },
+                    player: TargetFilter::Controller,
+                },
+            ))),
+        }),
+    );
+    assert_destroy_preview_outcome(&mut runner, source, EvokeImmediateOutcome::Unknown);
+}
+
+/// CR 616.1e + CR 701.19a: real resolution accepts the optional regeneration
+/// branch; the creature is regenerated (tapped) and the shield counter is not
+/// spent, so the mandatory prevention never applies.
+#[test]
+fn destroy_preview_shield_counter_and_optional_regeneration_accepts_for_real() {
+    let (mut scenario, _source, victim) = destroy_preview_fixture(false);
+    scenario.with_counter(victim, CounterType::Shield, 1);
+    let murder = zero_cost_spell(&mut scenario, "Murder", MURDER);
+    let mut runner = scenario.build();
+    install_preview_regeneration(
+        &mut runner,
+        victim,
+        ReplacementMode::Optional { decline: None },
+    );
+    let pending = runner
+        .cast(murder)
+        .target_object(victim)
+        .commit()
+        .try_resolve()
+        .expect("Murder reaches the ordered destroy replacements");
+    assert!(matches!(
+        pending.final_waiting_for(),
+        WaitingFor::ReplacementChoice { .. }
+    ));
+    let regen = {
+        let WaitingFor::ReplacementChoice { candidates, .. } = &runner.state().waiting_for else {
+            unreachable!("the ordered replacement choice was asserted above");
+        };
+        candidates
+            .iter()
+            .position(|candidate| candidate.description == "Regenerate")
+            .expect("the optional regeneration is offered in the order prompt")
+    };
+    runner
+        .act(GameAction::ChooseReplacement { index: regen })
+        .expect("select the optional regeneration's turn to apply");
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::ReplacementChoice {
+                kind: ReplacementChoiceKind::OptionalBranch,
+                ..
+            }
+        ),
+        "selecting an optional candidate asks accept or decline: {:?}",
+        runner.state().waiting_for
+    );
+    runner
+        .act(GameAction::ChooseReplacement { index: 0 })
+        .expect("accept the regeneration");
+    let state = runner.state();
+    assert_eq!(state.objects[&victim].zone, Zone::Battlefield);
+    assert!(
+        state.objects[&victim].tapped,
+        "positive regeneration evidence: the accepted shield taps the creature"
+    );
+    assert_eq!(
+        state.objects[&victim]
+            .counters
+            .get(&CounterType::Shield)
+            .copied()
+            .unwrap_or(0),
+        1,
+        "the prevented event never spends the shield counter"
+    );
+    assert!(matches!(state.waiting_for, WaitingFor::Priority { .. }));
+}
+
+/// CR 616.1e: declining the optional regeneration leaves the event unchanged,
+/// then the mandatory shield counter prevents it. The creature stays alive and
+/// the counter is actually consumed.
+#[test]
+fn destroy_preview_shield_counter_and_optional_regeneration_declines_for_real() {
+    let (mut scenario, _source, victim) = destroy_preview_fixture(false);
+    scenario.with_counter(victim, CounterType::Shield, 1);
+    let murder = zero_cost_spell(&mut scenario, "Murder", MURDER);
+    let mut runner = scenario.build();
+    install_preview_regeneration(
+        &mut runner,
+        victim,
+        ReplacementMode::Optional { decline: None },
+    );
+    let _pending = runner
+        .cast(murder)
+        .target_object(victim)
+        .commit()
+        .try_resolve()
+        .expect("Murder reaches the ordered destroy replacements");
+    let regen = {
+        let WaitingFor::ReplacementChoice { candidates, .. } = &runner.state().waiting_for else {
+            unreachable!("the ordered replacement choice was reached");
+        };
+        candidates
+            .iter()
+            .position(|candidate| candidate.description == "Regenerate")
+            .expect("the optional regeneration is offered in the order prompt")
+    };
+    runner
+        .act(GameAction::ChooseReplacement { index: regen })
+        .expect("select the optional regeneration's turn to apply");
+    runner
+        .act(GameAction::ChooseReplacement { index: 1 })
+        .expect("decline the regeneration");
+    let state = runner.state();
+    assert_eq!(state.objects[&victim].zone, Zone::Battlefield);
+    assert!(
+        !state.objects[&victim].tapped,
+        "the declined regeneration never taps the creature"
+    );
+    assert_eq!(
+        state.objects[&victim]
+            .counters
+            .get(&CounterType::Shield)
+            .copied()
+            .unwrap_or(0),
+        0,
+        "the shield counter is the applied prevention and is consumed"
+    );
+    assert!(matches!(state.waiting_for, WaitingFor::Priority { .. }));
 }
