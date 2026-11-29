@@ -603,6 +603,38 @@ fn give_control_recipient<'a>(
     Ok(Some(ControlRecipient::Single(recipient_id)))
 }
 
+/// CR 608.2d + CR 608.2b: an optional `GiveControl` whose announced recipient
+/// is illegal, whose target set has no live handable object, or whose every
+/// recipient is a player who left the game has no reachable outcome, so the
+/// offer must not be made ("a player can't choose an impossible option"). The
+/// caller hands in the ability with event-context targets already hydrated,
+/// exactly as resolution does.
+///
+/// This is the feasibility authority only; the performed verdict for an offer
+/// already parked in a save is `effects::resolver_performed_outcome`'s
+/// `GiveControl` arm, keyed on the resolver's installed-control event.
+pub(crate) fn optional_is_infeasible(state: &GameState, ability: &ResolvedAbility) -> bool {
+    let Effect::GiveControl { target, recipient } = &ability.effect else {
+        // Defensive: the caller only reaches this for the GiveControl arm.
+        return true;
+    };
+    match give_control_recipient(state, ability, recipient) {
+        Ok(Some(recipient)) => {
+            let objects = give_control_object_targets(state, ability, target);
+            if objects.is_empty() {
+                return true;
+            }
+            !objects.iter().any(|id| {
+                recipient
+                    .for_object(state, *id)
+                    .is_some_and(|player| crate::game::players::is_alive(state, player))
+            })
+        }
+        // Ok(None) = announced recipient illegal; Err = ambiguous/unresolvable.
+        Ok(None) | Err(_) => true,
+    }
+}
+
 /// CR 110.2: Give control of target permanent to a specified recipient player.
 /// Unlike `resolve` (controller takes), this transfers to a different player
 /// specified by the recipient target: one player for every handed object

@@ -53,8 +53,9 @@ fn three_player_scenario() -> GameScenario {
     let mut scenario = GameScenario::new_n_player(3, 42);
     scenario.at_phase(Phase::PreCombatMain);
     for player in [P0, P1, P2] {
+        // Fictional padding: these boards need library depth only.
         for _ in 0..6 {
-            scenario.add_card_to_library_top(player, "Island");
+            scenario.add_card_to_library_top(player, "Deck Filler");
         }
     }
     scenario

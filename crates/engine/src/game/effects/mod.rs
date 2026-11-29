@@ -14050,6 +14050,14 @@ fn resolver_performed_outcome(
             &ability.effect,
             effect_events,
         )),
+        // CR 608.2b + CR 608.2d + CR 118.12: an accepted optional handoff that
+        // installed no control effect did nothing; the accept latch must not run
+        // the "When you do" rider. This also covers a prompt already parked in
+        // a save (the up-front feasibility gate cannot reach it).
+        Effect::GiveControl { .. } => Some(mandatory_parent_effect_performed(
+            &ability.effect,
+            effect_events,
+        )),
         // CR 608.2c + CR 609.3: an instruction with no game action performed
         // nothing, so its verdict overrides an inherited accept latch or a
         // previous seat's copied context (CR 118.12: "if you do" checks this
@@ -21936,6 +21944,16 @@ fn optional_instruction_is_infeasible(state: &GameState, ability: &ResolvedAbili
             deal_damage::awaits_resolution_recipient_choice(ability)
                 && deal_damage::resolution_recipient_candidates(state, ability).is_empty()
         }
+        // CR 608.2d + CR 608.2b: an optional handoff whose announced recipient
+        // is illegal (Teferi's Protection), whose target set holds no live
+        // handable object, or whose recipient has left the game has no reachable
+        // outcome. Hydrate event-context targets first, exactly as resolution
+        // does (`resolve_chain_body` hydrates before `resolve_effect`), so the
+        // recipient and object set are the ones the resolver would read.
+        Effect::GiveControl { .. } => {
+            let effective = hydrate_event_context_targets(state, ability);
+            gain_control::optional_is_infeasible(state, effective.as_ref())
+        }
         _ => false,
     }
 }
@@ -29658,6 +29676,12 @@ fn resolve_chain_body(
             // option; accepting would leave its "when you do" reflexive to
             // read an action that never happened.
             | Effect::CollectEvidence { .. }
+            // CR 608.2b + CR 608.2d + CR 118.12: an optional handoff with an
+            // illegal recipient or no handable object is a declined option, not
+            // a suppressed prompt that falls through to the resolver. The
+            // explicit decline keeps the "When you do" reflexive (Iroh's Ally)
+            // from reading an action that could not happen.
+            | Effect::GiveControl { .. }
     );
     // CR 608.2d + CR 603.5: an optional instruction on a source's host with no
     // live host is likewise a declined option ("you may have that player gain
@@ -71323,6 +71347,139 @@ mod tests {
         assert!(
             !mandatory_parent_effect_performed(&give, &not_installed),
             "GiveControl that installed nothing must not seed the if-they-do rider"
+        );
+    }
+
+    /// CR 608.2b + CR 608.2d + CR 118.12: an accepted optional handoff that
+    /// installed no control effect did nothing, so the resolver verdict must
+    /// override the accept latch and keep the "When you do" rider gated. This
+    /// is the parked/legacy-prompt path the up-front feasibility gate cannot
+    /// reach.
+    #[test]
+    fn give_control_resolver_verdict_tracks_installed_control_effect() {
+        let give = Effect::GiveControl {
+            target: TargetFilter::SelfRef,
+            recipient: TargetFilter::Player,
+        };
+        let ability = ResolvedAbility::new(give, vec![], ObjectId(9), P0);
+
+        let mut scenario = GameScenario::new();
+        let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+        let runner = scenario.build();
+        let snapshot = runner.state().capture_event_object_snapshot(bears);
+        assert!(snapshot.is_some(), "Grizzly Bears must yield a snapshot");
+
+        let not_installed = [GameEvent::EffectResolved {
+            kind: EffectKind::GiveControl,
+            source_id: ObjectId(9),
+            subject: None,
+        }];
+        assert_eq!(
+            resolver_performed_outcome(&ability, &not_installed),
+            Some(false),
+            "a handoff that installed no control effect did nothing"
+        );
+
+        let installed = [GameEvent::EffectResolved {
+            kind: EffectKind::GiveControl,
+            source_id: bears,
+            subject: snapshot.map(Box::new),
+        }];
+        assert_eq!(
+            resolver_performed_outcome(&ability, &installed),
+            Some(true),
+            "an installed control effect is the handoff performed"
+        );
+    }
+
+    /// CR 608.2d + CR 608.2b: an optional handoff whose announced recipient
+    /// validation dropped as illegal has no reachable outcome, so the offer is
+    /// suppressed instead of parking an impossible prompt.
+    #[test]
+    fn give_control_optional_is_infeasible_when_the_announced_recipient_is_illegal() {
+        let mut scenario = GameScenario::new_n_player(3, 7);
+        let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+        let state = scenario.state.clone();
+        let mut ability = ResolvedAbility::new(
+            Effect::GiveControl {
+                target: TargetFilter::Typed(TypedFilter::creature()),
+                recipient: TargetFilter::Player,
+            },
+            vec![TargetRef::Object(bears)],
+            ObjectId(9),
+            P0,
+        );
+        // The announced player occurrence was dropped by validation, which is
+        // the compaction stamp `announced_recipient_is_illegal` reads.
+        ability.declared_player_target_slots =
+            vec![crate::types::ability::DeclaredPlayerTargetSlot {
+                declared_position: 0,
+                stored_position: None,
+            }];
+        assert!(
+            optional_instruction_is_infeasible(&state, &ability),
+            "an illegal announced recipient leaves the handoff with no outcome"
+        );
+    }
+
+    /// CR 608.2d + CR 608.2b: a legal announced recipient and a live handable
+    /// object keep the optional handoff offerable.
+    #[test]
+    fn give_control_optional_stays_feasible_for_a_legal_recipient_and_live_object() {
+        let mut scenario = GameScenario::new_n_player(3, 7);
+        let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+        let state = scenario.state.clone();
+        let mut ability = ResolvedAbility::new(
+            Effect::GiveControl {
+                target: TargetFilter::Typed(TypedFilter::creature()),
+                recipient: TargetFilter::Player,
+            },
+            vec![TargetRef::Player(P1), TargetRef::Object(bears)],
+            ObjectId(9),
+            P0,
+        );
+        ability.declared_player_target_slots =
+            vec![crate::types::ability::DeclaredPlayerTargetSlot {
+                declared_position: 0,
+                stored_position: Some(0),
+            }];
+        assert!(
+            !optional_instruction_is_infeasible(&state, &ability),
+            "a live recipient and live object are a reachable handoff"
+        );
+    }
+
+    /// CR 608.2d + CR 603.2: the feasibility arm hydrates event-context targets
+    /// exactly as resolution does, so an event-bound recipient plus the
+    /// trigger's source as the handable object stays feasible rather than
+    /// reading as an impossible offer.
+    #[test]
+    fn give_control_optional_hydrates_an_event_context_recipient() {
+        let mut scenario = GameScenario::new_n_player(3, 7);
+        let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+        let mut state = scenario.state.clone();
+        state.current_trigger_event = Some(GameEvent::DamageDealt {
+            source_id: bears,
+            target: TargetRef::Player(P1),
+            amount: 2,
+            is_combat: true,
+            excess: 0,
+            source_incarnation: None,
+        });
+        // "That player gains control of it": the recipient is event-bound and
+        // the handable object is the trigger's source (`SelfRef`).
+        let ability = ResolvedAbility::new(
+            Effect::GiveControl {
+                target: TargetFilter::SelfRef,
+                recipient: TargetFilter::TriggeringPlayer,
+            },
+            vec![],
+            bears,
+            P0,
+        );
+        assert!(
+            !optional_instruction_is_infeasible(&state, &ability),
+            "the damaged player is a live recipient and the source is handable"
         );
     }
 

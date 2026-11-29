@@ -68,7 +68,7 @@ use engine::types::game_state::{
 };
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
-use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
+use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
@@ -117,9 +117,10 @@ fn three_player_scenario() -> GameScenario {
     scenario.at_phase(Phase::PreCombatMain);
     for player in [P0, P1, P2] {
         // Draws ("draw two cards", "you draw three cards", the draw riders) and
-        // the turn loop must not deck a player.
+        // the turn loop must not deck a player. Fictional filler: this board
+        // needs padding cards only, not a real basic land's intrinsics.
         for _ in 0..8 {
-            scenario.add_card_to_library_top(player, "Island");
+            scenario.add_card_to_library_top(player, "Deck Filler");
         }
     }
     scenario
@@ -1374,9 +1375,10 @@ fn harmless_offering_object_target_becomes_illegal_while_the_recipient_stays_leg
 
 /// CR 115.7d: Deflecting Swat's retarget prompt must expose the recipient
 /// position, and the submission must be able to name the other opponent. This
-/// is the witness that `assign_targets_recursive` records slot 0 through
-/// `push_chosen_target` and that `node_slot_filters` pushes the recipient into
-/// the retarget lead.
+/// row witnesses the retarget prompt and `push_chosen_target` recording slot 0;
+/// `node_slot_filters` pushes the recipient into the retarget lead. The bulk
+/// `GameAction::SelectTargets` / `assign_targets_recursive` seam is witnessed
+/// by `harmless_offering_bulk_select_targets_hands_to_the_second_opponent`.
 #[test]
 fn deflecting_swat_retargets_the_recipient_slot_to_the_second_opponent() {
     let mut scenario = three_player_scenario();
@@ -1802,6 +1804,166 @@ fn iroh_tea_master_hands_off_and_the_reflexive_body_reads_the_token() {
     );
 }
 
+/// CR 608.2d + CR 608.2b + CR 603.12: Iroh's begin-combat "you may have target
+/// opponent gain control of target permanent you control" is announced with P1
+/// as the recipient. P1 gains protection from everything in response, so at
+/// resolution the announced recipient is illegal: no handoff is reachable, the
+/// impossible option is never offered, and the "When you do" reflexive never
+/// creates the Ally. The positive control is
+/// `iroh_tea_master_hands_off_and_the_reflexive_body_reads_the_token`.
+#[test]
+fn iroh_protected_recipient_handoff_noop_does_not_create_the_ally() {
+    let mut scenario = three_player_scenario();
+    scenario
+        .add_creature_from_oracle(P0, "Iroh, Tea Master", 2, 2, IROH_TEA_MASTER)
+        .with_subtypes(vec!["Human", "Citizen", "Ally"])
+        .with_mana_cost(ManaCost::Cost {
+            generic: 1,
+            shards: vec![ManaCostShard::Red, ManaCostShard::White],
+        });
+    let given = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let protection = scenario
+        .add_spell_to_hand_from_oracle(P1, "Teferi's Protection", true, TEFERIS_PROTECTION)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::White],
+        })
+        .id();
+    fund_p0(&mut scenario);
+    // Teferi's Protection {2}{W}. A seeded mana pool would be emptied at the
+    // end of P0's precombat main (CR 500.4) before `advance_turns_to` reaches
+    // begin combat, so P1 holds real untapped Plains that pay through the
+    // production auto-tap path instead of floating mana.
+    for _ in 0..3 {
+        scenario.add_basic_land(P1, ManaColor::White);
+    }
+    let mut runner = scenario.build();
+
+    advance_turns_to(&mut runner, P0, Phase::BeginCombat);
+
+    // Answer Iroh's printed two-slot announcement with P1 and the Bears.
+    let mut wants = vec![TargetRef::Player(P1), TargetRef::Object(given)];
+    let mut prompted = false;
+    for _ in 0..32 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection {
+                target_slots,
+                selection,
+                ..
+            }
+            | WaitingFor::TargetSelection {
+                target_slots,
+                selection,
+                ..
+            } => {
+                prompted = true;
+                let slot = &target_slots[selection.current_slot];
+                let target = wants
+                    .iter()
+                    .position(|wanted| slot.legal_targets.contains(wanted))
+                    .map(|index| wants.remove(index));
+                assert!(target.is_some(), "the declared target is legal: {slot:?}");
+                runner
+                    .act(GameAction::ChooseTarget { target })
+                    .expect("the declared trigger target is accepted");
+            }
+            WaitingFor::OrderTriggers { .. } => {
+                drain_order_triggers_with_identity(runner.state_mut());
+            }
+            WaitingFor::Priority { player } if wants.is_empty() => {
+                if player == P0 {
+                    runner
+                        .act(GameAction::PassPriority)
+                        .expect("P0 passes priority to P1");
+                } else if player == P1 {
+                    break;
+                } else {
+                    panic!("expected P0 or P1 priority, got P{player:?}");
+                }
+            }
+            other => panic!("unexpected wait while announcing Iroh's trigger: {other:?}"),
+        }
+    }
+    assert!(
+        prompted && wants.is_empty(),
+        "Iroh's target prompt was answered"
+    );
+
+    // P1 responds with Teferi's Protection. Drive the whole stack by hand so
+    // every wait is observable: the illegal option must never open.
+    let mut commit = runner.cast(protection).commit();
+    assert!(
+        !engine::game::static_abilities::player_has_protection_from_everything(commit.state(), P1),
+        "reach guard: protection is on the stack but has not resolved yet"
+    );
+    let mut events = commit.events().to_vec();
+    let mut saw_optional = false;
+    for _ in 0..64 {
+        match commit.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                saw_optional = true;
+                events.extend(
+                    commit
+                        .act(GameAction::DecideOptionalEffect { accept: true })
+                        .expect("clear the unexpected optional prompt")
+                        .events,
+                );
+            }
+            WaitingFor::ManaPayment { .. } => {
+                events.extend(
+                    commit
+                        .act(GameAction::PassPriority)
+                        .expect("finalize the protection payment")
+                        .events,
+                );
+            }
+            WaitingFor::OrderTriggers { .. } => {
+                drain_order_triggers_with_identity(commit.state_mut());
+            }
+            WaitingFor::Priority { .. } => {
+                if commit.state().stack.is_empty()
+                    && commit.state().deferred_triggers.is_empty()
+                    && commit.state().pending_trigger.is_none()
+                {
+                    break;
+                }
+                events.extend(
+                    commit
+                        .act(GameAction::PassPriority)
+                        .expect("pass priority while the response resolves")
+                        .events,
+                );
+            }
+            other => panic!("unexpected wait while resolving the response: {other:?}"),
+        }
+    }
+    drop(commit);
+
+    assert!(
+        engine::game::static_abilities::player_has_protection_from_everything(runner.state(), P1),
+        "reach guard: Teferi's Protection resolved"
+    );
+    assert!(
+        !saw_optional,
+        "the impossible handoff is never offered (no OptionalEffectChoice)"
+    );
+    assert_eq!(
+        handoffs(&events),
+        0,
+        "no GiveControl handoff for the illegal recipient, events = {events:?}"
+    );
+    assert!(
+        tokens_named(&runner, "Ally").is_empty(),
+        "the 'When you do' reflexive never runs, battlefield = {:?}",
+        runner.state().battlefield
+    );
+    assert_eq!(
+        controller_of(&mut runner, given),
+        P0,
+        "the Bears stay with P0"
+    );
+}
+
 /// Row 17: Measure of Wickedness. Exactly one card is put into P0's graveyard —
 /// the creature sacrificed to Carrion Feeder's activated ability. No spell card
 /// goes there too, so the trigger fires once.
@@ -2010,9 +2172,9 @@ fn mindslaver_toolkit_choose_any_number_ability_applies_all_three_modes() {
         .id();
     let fodder = scenario.add_creature(P0, "Sacrifice Fodder", 1, 1).id();
     // Two cards, so "discard X cards" must ask WHICH card rather than discard the
-    // only one silently.
-    scenario.add_card_to_hand(P0, "Island");
-    let discarded = scenario.add_card_to_hand(P0, "Mountain");
+    // only one silently. Fictional filler: no real card's text is involved.
+    scenario.add_card_to_hand(P0, "Discard Fodder A");
+    let discarded = scenario.add_card_to_hand(P0, "Discard Fodder B");
     fund_p0(&mut scenario);
     let mut runner = scenario.build();
 
@@ -2149,6 +2311,141 @@ fn mindslaver_toolkit_choose_any_number_ability_applies_all_three_modes() {
         runner.state().objects[&toolkit].zone,
         Zone::Battlefield,
         "the sacrificed permanent was the fodder, not the ability's source"
+    );
+}
+
+/// CR 700.2: a bare "Choose any number —" header permits choosing NO mode.
+/// The empty selection must be accepted by the activation prompt, and the
+/// resolved ability must be a no-op: only the `{T}` cost is paid, and no mode's
+/// instruction runs (nothing to lose life for, discard, or sacrifice).
+#[test]
+fn mindslaver_toolkit_choose_any_number_accepts_zero_modes() {
+    let mut scenario = three_player_scenario();
+    let toolkit = scenario
+        .add_artifact_from_oracle(P0, "Mindslaver Toolkit", MINDSLAVER_TOOLKIT)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let fodder = scenario.add_creature(P0, "Sacrifice Fodder", 1, 1).id();
+    scenario.add_card_to_hand(P0, "Discard Fodder A");
+    scenario.add_card_to_hand(P0, "Discard Fodder B");
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    let life_before = life_of(&runner, P0);
+    let hand_before = hand_len(&runner, P0);
+    let battlefield_before = runner.state().battlefield.clone();
+
+    let activation = runner
+        .act(GameAction::ActivateAbility {
+            source_id: toolkit,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("announce the {X}, {T} modal ability");
+    let mut events = activation.events.clone();
+
+    let mut saw_mode_prompt = false;
+    let mut saw_x_prompt = false;
+    for _ in 0..64 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::AbilityModeChoice { modal, .. } => {
+                assert_eq!(
+                    modal.min_choices, 0,
+                    "\"choose any number\" permits no mode"
+                );
+                events.extend(
+                    runner
+                        .act(GameAction::SelectModes { indices: vec![] })
+                        .expect("choosing no modes is a legal selection")
+                        .events,
+                );
+                saw_mode_prompt = true;
+            }
+            WaitingFor::ChooseXValue { .. } => {
+                events.extend(
+                    runner
+                        .act(GameAction::ChooseX { value: 0 })
+                        .expect("X = 0 is announced")
+                        .events,
+                );
+                saw_x_prompt = true;
+            }
+            WaitingFor::ManaPayment { .. } => {
+                events.extend(
+                    runner
+                        .act(GameAction::PassPriority)
+                        .expect("finalize the activated ability's mana payment")
+                        .events,
+                );
+            }
+            WaitingFor::OrderTriggers { .. } => {
+                drain_order_triggers_with_identity(runner.state_mut());
+            }
+            WaitingFor::Priority { .. } => {
+                if runner.state().stack.is_empty()
+                    && runner.state().deferred_triggers.is_empty()
+                    && runner.state().pending_trigger.is_none()
+                {
+                    break;
+                }
+                events.extend(
+                    runner
+                        .act(GameAction::PassPriority)
+                        .expect("pass priority while the ability resolves")
+                        .events,
+                );
+            }
+            other => panic!("unexpected wait for a zero-mode activation: {other:?}"),
+        }
+    }
+
+    assert!(
+        saw_mode_prompt && saw_x_prompt,
+        "both production prompts were exercised: modes={saw_mode_prompt}, x={saw_x_prompt}"
+    );
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
+        "the row settles at priority, got {:?}",
+        runner.state().waiting_for
+    );
+    assert!(
+        runner.state().objects[&toolkit].tapped,
+        "the {{T}} cost is still paid by a zero-mode activation"
+    );
+    assert_eq!(life_of(&runner, P0), life_before, "no mode lost life");
+    assert_eq!(hand_len(&runner, P0), hand_before, "no mode discarded");
+    assert_eq!(
+        runner.state().battlefield,
+        battlefield_before,
+        "no permanent was sacrificed and the Toolkit stayed on the battlefield"
+    );
+    assert_eq!(
+        runner.state().objects[&fodder].zone,
+        Zone::Battlefield,
+        "the fodder is untouched"
+    );
+    assert!(
+        !events.iter().any(|event| matches!(
+            event,
+            GameEvent::LifeChanged {
+                player_id,
+                amount,
+                ..
+            } if *player_id == P0 && *amount < 0
+        )),
+        "no lose-life instruction ran: {events:?}"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, GameEvent::Discarded { .. })),
+        "no discard instruction ran: {events:?}"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, GameEvent::PermanentSacrificed { .. })),
+        "no sacrifice instruction ran: {events:?}"
     );
 }
 
@@ -2341,6 +2638,9 @@ fn restored_stale_prompt_with_announced_selection_is_refused() {
 fn restored_non_give_control_prompt_is_untouched() {
     let mut scenario = three_player_scenario();
     let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    // A second legal target: with only one, the cast auto-selects it and never
+    // parks at the prompt this test restores.
+    let second_target = scenario.add_vanilla(P1, 1, 1);
     let doom_blade = scenario
         .add_spell_to_hand_from_oracle(P0, "Doom Blade", true, DOOM_BLADE)
         .with_mana_cost(ManaCost::Cost {
@@ -2372,6 +2672,14 @@ fn restored_non_give_control_prompt_is_untouched() {
         );
     };
     assert_eq!(before.len(), 1, "one object target: {before:?}");
+    assert!(
+        before[0].legal_targets.contains(&TargetRef::Object(bears))
+            && before[0]
+                .legal_targets
+                .contains(&TargetRef::Object(second_target)),
+        "the prompt offers both legal creatures, got {:?}",
+        before[0].legal_targets
+    );
 
     let restored = restore_state(runner.state().clone()).expect("the prompt restores untouched");
     let mut runner = GameRunner::from_state(restored);
