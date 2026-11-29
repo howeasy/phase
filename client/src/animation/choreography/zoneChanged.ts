@@ -4,10 +4,20 @@ import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { resolvePileSeat } from "../../viewmodel/gameStateView.ts";
 import { planCardDrawFlights } from "../cardDrawFlights.ts";
+import {
+  isQuietGraveyardMove,
+  isUncoveredExileMove,
+  quietRemovalDelayMs,
+} from "../quietRemoval.ts";
 import { CARD_DRAW_FADE_MS, CARD_DRAW_FLIGHT_MS } from "../types.ts";
 import { getCardColors } from "../wubrgColors.ts";
-import type { Choreography } from "../presenters/types.ts";
+import type { CardRect, Choreography, Point } from "../presenters/types.ts";
 import { visiblePostEventSnapshot, visiblePreEventSnapshot } from "./snapshots.ts";
+
+/** A card-sized box standing in for a card at `point`. */
+function cardBoxAt(point: Point): CardRect {
+  return { x: point.x - 40, y: point.y - 56, width: 80, height: 112 };
+}
 
 export const presentZoneChanged: Choreography = (effect, context) => {
   const { event } = effect;
@@ -15,6 +25,14 @@ export const presentZoneChanged: Choreography = (effect, context) => {
   const { classic, pace, reduceMotion, stepEffects, vfxQuality, remainingStepMs } = context;
 
   const { object_id, from: fromZone, to: toZone } = event.data;
+  const stepEvents = stepEffects.map((stepEffect) => stepEffect.event);
+  const state = useGameStore.getState().gameState;
+  // The move's owner, read from before it for a token that has ceased to exist
+  // (CR 111.7), and only for the boxes this move may present.
+  const moveOwnerId =
+    state?.objects[object_id]?.owner
+    ?? useAnimationStore.getState().animationNewState?.objects[object_id]?.owner
+    ?? 0;
   if (toZone === "Battlefield") {
     const pos = classic.objectPosition(object_id);
     if (pos) {
@@ -126,6 +144,71 @@ export const presentZoneChanged: Choreography = (effect, context) => {
         gyRect ? classic.center(gyRect) : hudFallback,
         Math.min(1, pace),
       );
+    }
+  } else if (isQuietGraveyardMove(event, stepEvents)) {
+    // CR 704.5f/j/i/m: no destruction or sacrifice presents this move, so the
+    // box stands where the card lay — or at its owner's pile, then at that
+    // seat's HUD, and shows nothing when neither end is on screen.
+    const source = classic.objectRect(object_id);
+    const pile = classic.pileRect(
+      "graveyard",
+      resolvePileSeat(state, "graveyard", moveOwnerId),
+    );
+    const hud = classic.playerHudRect(moveOwnerId);
+    const box = source
+      ? { x: source.x, y: source.y, width: source.width, height: source.height }
+      : pile
+        ? cardBoxAt(classic.center(pile))
+        : hud
+          ? cardBoxAt(classic.center(hud))
+          : null;
+    if (box) {
+      classic.spawnQuietRemoval({
+        objectId: object_id,
+        look: "graveyard",
+        position: box,
+        // A card the engine has not shown to this viewer keeps its name out.
+        cardName: visiblePreEventSnapshot(object_id)?.cardName ?? null,
+        timeScale: pace,
+        reduceMotion: reduceMotion === true,
+        delayMs: quietRemovalDelayMs(event, stepEvents, pace),
+        snapshotSeq: context.snapshotSeq,
+      });
+    }
+  } else if (isUncoveredExileMove(event, stepEvents)) {
+    // CR 701.13a: the pale box rises from the card's place, or from the pile
+    // it left, the stack, its owner's exile pile, or that seat's HUD.
+    const source = classic.objectRect(object_id);
+    const origin = fromZone === "Graveyard"
+      ? classic.pileRect("graveyard", resolvePileSeat(state, "graveyard", moveOwnerId))
+      : fromZone === "Library"
+        ? classic.pileRect("library", resolvePileSeat(state, "library", moveOwnerId))
+        : null;
+    const exilePile = classic.exilePileRect(moveOwnerId);
+    const hud = classic.playerHudRect(moveOwnerId);
+    const stackPoint = { x: window.innerWidth * 0.75, y: window.innerHeight * 0.4 };
+    const box = source
+      ? { x: source.x, y: source.y, width: source.width, height: source.height }
+      : origin
+        ? cardBoxAt(classic.center(origin))
+        : fromZone === "Stack"
+          ? cardBoxAt(stackPoint)
+          : exilePile
+            ? cardBoxAt(classic.center(exilePile))
+            : hud
+              ? cardBoxAt(classic.center(hud))
+              : null;
+    if (box) {
+      classic.spawnQuietRemoval({
+        objectId: object_id,
+        look: "exile",
+        position: box,
+        cardName: visiblePreEventSnapshot(object_id)?.cardName ?? null,
+        timeScale: pace,
+        reduceMotion: reduceMotion === true,
+        delayMs: quietRemovalDelayMs(event, stepEvents, pace),
+        snapshotSeq: context.snapshotSeq,
+      });
     }
   }
 };

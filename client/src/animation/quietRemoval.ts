@@ -1,0 +1,129 @@
+// ─── Quiet removals ───
+// A permanent the engine moves from the battlefield to its owner's graveyard
+// without destroying or sacrificing it. CR 704.5f (zero toughness), CR 704.5j
+// (the legend rule), CR 704.5i (a planeswalker at zero loyalty) and CR 704.5m
+// (an Aura that fell off) all deliver a bare ZoneChange: only a destruction
+// (CR 701.8a, lethal damage or a Destroy effect) and a sacrifice (CR 701.21a)
+// also report `CreatureDestroyed` / `PermanentSacrificed` for the object.
+//
+// The client presents the move, never a cause: the two event shapes above are
+// the whole signal, and every quiet removal looks the same. A move the engine
+// reports in a destruction's batch keeps that destruction's effect and must
+// not also fly.
+//
+// Known engine gap (do not fix here): a destruction whose *inner* zone change
+// pauses on a replacement choice emits no `CreatureDestroyed` at all, so its
+// move reaches this module exactly like a quiet removal and is presented as
+// one. `game/effects/destroy.rs` skips the event when delivery returns false,
+// and the resume path in `game/engine_replacement.rs` has no destruction
+// provenance to emit it later. Fixing that is an engine change.
+
+import type { ObjectId } from "../adapter/types.ts";
+import type { AnimationEvent } from "./types.ts";
+
+/** The colour drain runs for this long from the flight's first drawn frame,
+ *  before pace. */
+export const QUIET_REMOVAL_DRAIN_MS = 170;
+/** The card waits on its surface this long, before pace, then flies; with the
+ *  graveyard flight's 420ms panel leg the whole effect ends at
+ *  `QUIET_REMOVAL_FLIGHT_MS`. */
+export const QUIET_REMOVAL_LEAD_MS = 140;
+/** The whole New-style effect, before pace: the lead plus the Graveyard panel
+ *  flight. `cardFlight.test` pins it to the flight profile. */
+export const QUIET_REMOVAL_FLIGHT_MS = 560;
+/** How far apart simultaneous quiet removals set off, before pace. The whole
+ *  effect waits by its card's place — the mock-up's `STAGGER`, which no step
+ *  budget squeezes. */
+export const QUIET_REMOVAL_STAGGER_MS = 90;
+/** From the drain's first frame to the top of the pre-travel lift, before
+ *  pace (the mock-up's `local / 280`). */
+export const QUIET_REMOVAL_LIFT_MS = 280;
+/** How far the card rises at the top of the lift, in px. */
+export const QUIET_REMOVAL_LIFT_PX = 10;
+/** How much the card grows at the top of the lift. */
+export const QUIET_REMOVAL_GROW = 0.05;
+
+/** Where `objectId` is destroyed or sacrificed in this step. */
+export function destructionInStep(
+  objectId: ObjectId,
+  stepEvents: readonly AnimationEvent[],
+): boolean {
+  return stepEvents.some(
+    (event) =>
+      (event.type === "CreatureDestroyed" || event.type === "PermanentSacrificed")
+      && event.data.object_id === objectId,
+  );
+}
+
+type ZoneChangedEvent = Extract<AnimationEvent, { type: "ZoneChanged" }>;
+
+/** CR 704.5f/j/i/m: the permanent leaves the battlefield for its owner's
+ *  graveyard with no destruction or sacrifice for it anywhere in the step. */
+export function isQuietGraveyardMove(
+  event: AnimationEvent,
+  stepEvents: readonly AnimationEvent[],
+): event is ZoneChangedEvent {
+  return event.type === "ZoneChanged"
+    && event.data.from === "Battlefield"
+    && event.data.to === "Graveyard"
+    && !destructionInStep(event.data.object_id, stepEvents);
+}
+
+/** The origins whose exile move the Classic box presents. */
+const EXILE_ORIGINS: Record<string, true> = {
+  Battlefield: true,
+  Graveyard: true,
+  Hand: true,
+  Library: true,
+  Stack: true,
+};
+
+/** CR 701.13a: a card moves to exile from one of the zones the Classic box
+ *  presents, with no destruction or sacrifice presenting the move (a
+ *  redirected destruction keeps its own effect). Exile stays per-seat, unlike
+ *  the graveyard's possibly shared pile. */
+export function isUncoveredExileMove(
+  event: AnimationEvent,
+  stepEvents: readonly AnimationEvent[],
+): event is ZoneChangedEvent {
+  return event.type === "ZoneChanged"
+    && event.data.from !== null
+    && EXILE_ORIGINS[event.data.from] === true
+    && event.data.to === "Exile"
+    && !destructionInStep(event.data.object_id, stepEvents);
+}
+
+/** The quiet removals of one kind in `stepEvents`, in step order: the cards
+ *  that leave together and stagger together. */
+function quietFamily(
+  event: AnimationEvent,
+  stepEvents: readonly AnimationEvent[],
+): readonly AnimationEvent[] {
+  if (isQuietGraveyardMove(event, stepEvents)) {
+    return stepEvents.filter((other) => isQuietGraveyardMove(other, stepEvents));
+  }
+  if (isUncoveredExileMove(event, stepEvents)) {
+    return stepEvents.filter((other) => isUncoveredExileMove(other, stepEvents));
+  }
+  return [];
+}
+
+/** `event`'s place among its step's quiet removals of the same kind, 0 when it
+ *  is not one: the mock-up's `i`, which orders the stagger. */
+export function quietRemovalPlace(
+  event: AnimationEvent,
+  stepEvents: readonly AnimationEvent[],
+): number {
+  return Math.max(quietFamily(event, stepEvents).indexOf(event), 0);
+}
+
+/** How long after its step starts `event`'s effect waits, already paced: its
+ *  place among the step's quiet removals of the same kind, 90 ms apart, as the
+ *  mock-up shows cards leaving together. */
+export function quietRemovalDelayMs(
+  event: AnimationEvent,
+  stepEvents: readonly AnimationEvent[],
+  pace: number,
+): number {
+  return quietRemovalPlace(event, stepEvents) * QUIET_REMOVAL_STAGGER_MS * pace;
+}

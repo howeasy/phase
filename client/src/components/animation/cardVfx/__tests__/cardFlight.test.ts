@@ -1,6 +1,11 @@
 import { type Mesh, PerspectiveCamera, Scene, type ShaderMaterial, Texture, Vector3 } from "three";
 import { describe, expect, it, vi } from "vitest";
 
+import {
+  QUIET_REMOVAL_DRAIN_MS,
+  QUIET_REMOVAL_FLIGHT_MS,
+  QUIET_REMOVAL_LEAD_MS,
+} from "../../../../animation/quietRemoval.ts";
 import type { Aim, CardPose } from "../cardAnchors.ts";
 import {
   ABANDON_FADE_MS,
@@ -10,6 +15,7 @@ import {
   CARD_FLIGHT_MAX_AWAIT_MS,
   CAST_FLIGHT_MS,
   createCardFlight,
+  FLIGHT_PROFILES,
   flightPose,
   type FlightCurve,
   type FlightWash,
@@ -22,7 +28,7 @@ import {
   restingState,
   SETTLE_MS,
 } from "../cardFlight.ts";
-import type { CardFlightRoute } from "../cardFlightSpecs.ts";
+import type { CardFlightRoute, LaunchLift } from "../cardFlightSpecs.ts";
 import { type EffectHost, fitPixelCamera } from "../cardVfxScene.ts";
 
 const X = 7;
@@ -70,6 +76,10 @@ function fly(
     pace = 1,
     delayMs = 0,
     wash = null,
+    drainMs = 0,
+    drainDelayMs = 0,
+    lift = null,
+    landProvisional = false,
     rest = null,
   }: {
     aim: () => Aim;
@@ -77,6 +87,10 @@ function fly(
     pace?: number;
     delayMs?: number;
     wash?: FlightWash | null;
+    drainMs?: number;
+    drainDelayMs?: number;
+    lift?: LaunchLift | null;
+    landProvisional?: boolean;
     rest?: BoardSurface | null;
   },
 ): Harness {
@@ -92,6 +106,10 @@ function fly(
     pace,
     delayMs,
     wash,
+    drainMs,
+    drainDelayMs,
+    lift,
+    landProvisional,
     rest,
     tier: "full",
     aim,
@@ -169,6 +187,98 @@ describe("a waiting flight", () => {
     frame(1000);
     frame(1500);
     expect(card(effectHost).material.uniforms.uWash.value).toBe(0);
+  });
+
+  it("V18-7: a quiet removal drains its colour from the first frame, resting tile and card alike", () => {
+    const tile: BoardSurface = { pose: TO, surface: new Texture(), radius: 6 };
+    const { frame, host: effectHost } = fly(GRAVEYARD, {
+      aim: () => own(TO),
+      delayMs: QUIET_REMOVAL_LEAD_MS,
+      drainMs: QUIET_REMOVAL_DRAIN_MS,
+      rest: tile,
+    });
+    const drain = () => card(effectHost).material.uniforms.uDrain.value as number;
+    const restDrain = () =>
+      (effectHost.scene.getObjectByName("card-flight-rest") as Mesh<never, ShaderMaterial> | undefined)
+        ?.material.uniforms.uDrain.value as number | undefined;
+
+    frame(1000);
+    expect(drain()).toBe(0);
+    expect(restDrain()).toBe(0);
+    frame(1085);
+    expect(drain()).toBeCloseTo(0.5, 6);
+    expect(restDrain()).toBeCloseTo(0.5, 6);
+    frame(1170);
+    expect(drain()).toBe(1);
+  });
+
+  it("V18-8: the quiet removal's total is the graveyard leg plus its lead", () => {
+    expect(FLIGHT_PROFILES.Graveyard.curve).toBe("panel");
+    expect(FLIGHT_PROFILES.Graveyard.durationMs + QUIET_REMOVAL_LEAD_MS)
+      .toBe(QUIET_REMOVAL_FLIGHT_MS);
+  });
+
+  it("V18-18: a staggered quiet removal waits its turn to drain, not only to travel", () => {
+    const { frame, host: effectHost } = fly(GRAVEYARD, {
+      aim: () => own(TO),
+      delayMs: QUIET_REMOVAL_LEAD_MS + 90,
+      drainMs: QUIET_REMOVAL_DRAIN_MS,
+      drainDelayMs: 90,
+    });
+    const drain = () => card(effectHost).material.uniforms.uDrain.value as number;
+
+    frame(1000);
+    expect(drain()).toBe(0);
+    frame(1089);
+    expect(drain()).toBe(0);
+    frame(1175);
+    expect(drain()).toBeCloseTo(0.5, 6);
+    frame(1260);
+    expect(drain()).toBe(1);
+  });
+
+  it("V18-19: a quiet removal lifts and grows a little before it sets off", () => {
+    const lift = { riseMs: 280, px: 10, grow: 0.05 };
+    const tile: BoardSurface = { pose: { x: 300, y: 400, w: 120, h: 80, angleDeg: 0 }, surface: new Texture(), radius: 6 };
+    const harness = fly(GRAVEYARD, {
+      aim: () => own(TO),
+      delayMs: QUIET_REMOVAL_LEAD_MS,
+      drainMs: QUIET_REMOVAL_DRAIN_MS,
+      lift,
+      rest: tile,
+    });
+    const rest = () =>
+      harness.host.scene.getObjectByName("card-flight-rest") as Mesh<never, ShaderMaterial> | undefined;
+
+    harness.frame(1000);
+    harness.frame(1139);
+    const rise = Math.sin(((1139 - 1000) / lift.riseMs) * Math.PI / 2);
+    // The copy rises off the table and grows slightly, as the mock-up draws it.
+    expect(rest()?.position.y).toBeCloseTo(-400 + lift.px * rise, 6);
+    expect(rest()?.scale.x).toBeCloseTo(120 * (1 + lift.grow * rise), 6);
+
+    harness.frame(1140);
+    expect(rest()).toBeUndefined();
+    const state = harness.flight.currentState();
+    expect(state.y).toBeLessThan(FROM.y - 5);
+    expect(state.w).toBeGreaterThan(FROM.w);
+  });
+
+  it("V18-20: a committed stand-in destination completes the flight instead of abandoning", () => {
+    const slot = { ...TO, w: CARD_W, h: CARD_H };
+    const standIn = document.createElement("div");
+    const harness = fly({ from: "Battlefield", to: "Graveyard", ownerId: 1 }, {
+      aim: () => ({ kind: "provisional", el: standIn, pose: { ...slot } }),
+      committed: () => true,
+      landProvisional: true,
+    });
+
+    let ms = 0;
+    for (; ms <= RESOLVE_FLIGHT_MS + 4 * FRAME_MS; ms += FRAME_MS) harness.frame(ms);
+
+    expect(harness.releases).toEqual(["land"]);
+    expect(harness.flight.currentState().x).toBeCloseTo(slot.x, 6);
+    expect(harness.flight.currentState().y).toBeCloseTo(slot.y, 6);
   });
 });
 

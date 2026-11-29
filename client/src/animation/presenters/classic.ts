@@ -42,6 +42,8 @@ import type {
   PendingDeath,
   PendingDeathRequest,
   Point,
+  QuietRemoval,
+  QuietRemovalRequest,
   ScreenShakeIntensity,
 } from "./types.ts";
 
@@ -54,6 +56,7 @@ let millRevealIdCounter = 0;
 let handDrawIdCounter = 0;
 let rippleRevealIdCounter = 0;
 let meldForgeIdCounter = 0;
+let quietRemovalIdCounter = 0;
 
 /** The next id for a death effect: a struck card's clone and a ready image's
  *  shatter share one sequence, as they did before the presenters split. */
@@ -422,6 +425,7 @@ export interface ClassicPresenterDeps {
   getPosition: (objectId: number) => DOMRect | undefined;
   setFloats: (update: (previous: ActiveFloat[]) => ActiveFloat[]) => void;
   setDeathClones: (update: (previous: DeathClone[]) => DeathClone[]) => void;
+  setQuietRemovals: (update: (previous: QuietRemoval[]) => QuietRemoval[]) => void;
   setReveals: (update: (previous: ActiveReveal[]) => ActiveReveal[]) => void;
   setCastArcs: (update: (previous: ActiveCastArc[]) => ActiveCastArc[]) => void;
   setMillReveals: (update: (previous: ActiveMillReveal[]) => ActiveMillReveal[]) => void;
@@ -445,11 +449,15 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
     return rect ? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } : null;
   };
 
+  /** A player's HUD element, when that seat is on screen. */
+  const playerHudRect = (playerId: number): DOMRect | null =>
+    document.querySelector<HTMLElement>(`[data-player-hud="${playerId}"]`)?.getBoundingClientRect()
+    ?? null;
+
   /** Query the actual DOM position of a player's HUD element. */
   const playerHudPosition = (playerId: number): Point => {
-    const el = document.querySelector(`[data-player-hud="${playerId}"]`);
-    if (el) {
-      const rect = el.getBoundingClientRect();
+    const rect = playerHudRect(playerId);
+    if (rect) {
       return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
     }
     // Fallback: center of screen
@@ -489,6 +497,14 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
     spawnDeathClone: (position, cardName) => {
       const id = nextDeathCloneId();
       deps.setDeathClones((previous) => [...previous, { id, position, cardName }]);
+    },
+
+    spawnQuietRemoval: (box: QuietRemovalRequest) => {
+      const id = ++quietRemovalIdCounter;
+      // The overlay owns the veil: it hides the card when this box starts, not
+      // now — a staggered box renders nothing until its turn, and must leave
+      // its card on the battlefield until then.
+      deps.setQuietRemovals((previous) => [...previous, { id, ...box }]);
     },
 
     spawnReveal: (position, colors) => {
@@ -592,6 +608,10 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
     pileRect: (pile, seat) =>
       document.querySelector<HTMLElement>(`[data-${pile}-pile="${seat}"]`)?.getBoundingClientRect() ??
       null,
+    exilePileRect: (ownerId) =>
+      document.querySelector<HTMLElement>(`[data-exile-pile="${ownerId}"]`)?.getBoundingClientRect()
+      ?? null,
+    playerHudRect,
 
     scheduleStepTimeout: deps.scheduleStepTimeout,
   };

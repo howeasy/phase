@@ -1010,7 +1010,7 @@ describe("owner printing remaining carrier surfaces (group 2)", () => {
         route: { from: "Hand", to: "Stack", ownerId: 0 },
         startFace: visibleAnimationImageSnapshot(object), endFace: visibleAnimationImageSnapshot(object),
         endColors: null, pace: 1, owningStepMs: 2000, snapshotSeq: env.store.getState().lastCommittedSeq + 1,
-        delayMs: 0, wash: null, sweep: null,
+        delayMs: 0, wash: null, drainMs: 0, drainDelayMs: 0, lift: null, landProvisional: false, sweep: null,
       });
       const destroy = (object: GameObject) => {
         observation.snapshot.set(object.id, new DOMRect(20, 30, 80, 112));

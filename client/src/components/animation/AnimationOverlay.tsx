@@ -7,6 +7,10 @@ import { director } from "../../animation/director.ts";
 import { presentEffect } from "../../animation/choreography/index.ts";
 import { createClassicPresenter, nextDeathCloneId } from "../../animation/presenters/classic.ts";
 import { createCardVfxPresenter } from "../../animation/presenters/cardVfx.ts";
+import {
+  releaseQuietRemovalVeil,
+  veilQuietRemoval,
+} from "../../animation/presenters/quietRemovalVeil.ts";
 import type {
   ActiveCastArc,
   ActiveFloat,
@@ -19,6 +23,7 @@ import type {
   ChoreographyContext,
   DeathClone,
   PendingDeath,
+  QuietRemoval,
 } from "../../animation/presenters/types.ts";
 import type { StepEffect } from "../../animation/types.ts";
 import { usePresentationPace } from "../../hooks/usePresentationPace.ts";
@@ -36,6 +41,7 @@ import { MillRevealAnimation } from "./MillRevealAnimation.tsx";
 import { RippleRevealAnimation } from "./RippleRevealAnimation.tsx";
 import { ParticleCanvas } from "./ParticleCanvas.tsx";
 import type { ParticleCanvasHandle } from "./ParticleCanvas.tsx";
+import { QuietRemovalAnimation } from "./QuietRemovalAnimation.tsx";
 import { ResolvedAnimationImage } from "./ResolvedAnimationImage.tsx";
 import { CardVfxLayer, type CardVfxLayerHandle, cardVfxSupported } from "./cardVfx/CardVfxLayer.tsx";
 
@@ -95,6 +101,13 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   const stepTimeoutsRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const [activeFloats, setActiveFloats] = useState<ActiveFloat[]>([]);
   const [activeDeathClones, setActiveDeathClones] = useState<DeathClone[]>([]);
+  const [activeQuietRemovals, setActiveQuietRemovals] = useState<QuietRemoval[]>([]);
+  // The quiet removal veils this overlay owns: the boxes still playing, and
+  // the finished boxes waiting for their snapshot to commit or be abandoned.
+  const quietRemovalsRef = useRef<QuietRemoval[]>([]);
+  const quietRemovalWaitsRef = useRef(
+    new Map<number, { box: QuietRemoval; cancel: () => void }>(),
+  );
   const [activeVignette, setActiveVignette] = useState<{
     damageAmount: number;
   } | null>(null);
@@ -116,6 +129,11 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   useEffect(() => {
     handDrawsRef.current = activeHandDraws;
   }, [activeHandDraws]);
+  // Restores the veils' box list after a dev remount clears the refs, as the
+  // flights' mirror above does.
+  useEffect(() => {
+    quietRemovalsRef.current = activeQuietRemovals;
+  }, [activeQuietRemovals]);
 
   const vfxQuality = usePreferencesStore((s) => s.vfxQuality);
   // One clock, one pace: the Director's speed × stack pressure while its run
@@ -194,6 +212,17 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     setPendingDeaths(current);
   }, [activeGeneration]);
 
+  // The veil owner's copy of the boxes, kept in step with React state so a
+  // start or a teardown reads the box list synchronously.
+  const setQuietRemovals = useCallback(
+    (update: (previous: QuietRemoval[]) => QuietRemoval[]) => {
+      const next = update(quietRemovalsRef.current);
+      quietRemovalsRef.current = next;
+      setActiveQuietRemovals(next);
+    },
+    [],
+  );
+
   const classicPresenter = useMemo(
     () =>
       createClassicPresenter({
@@ -204,6 +233,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
         getPosition,
         setFloats: setActiveFloats,
         setDeathClones: setActiveDeathClones,
+        setQuietRemovals,
         setReveals: setActiveReveals,
         setCastArcs: setActiveCastArcs,
         setMillReveals: setActiveMillReveals,
@@ -221,6 +251,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       getPosition,
       addPendingDeath,
       scheduleStepTimeout,
+      setQuietRemovals,
     ],
   );
 
@@ -280,6 +311,65 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   const handleDeathCloneComplete = useCallback((id: number) => {
     setActiveDeathClones((prev) => prev.filter((c) => c.id !== id));
   }, []);
+
+  // The box veils its card when its own surface starts, not when it spawns:
+  // a staggered box renders nothing until its turn, so the card stays until
+  // then. A box retired before its turn must not veil, and a snapshot already
+  // abandoned never commits, so its card must not hide for it either.
+  const handleQuietRemovalStart = useCallback((box: QuietRemoval) => {
+    if (!quietRemovalsRef.current.some((item) => item.id === box.id)) return;
+    if (
+      box.snapshotSeq > 0 &&
+      useAnimationStore.getState().abandonedSnapshotSeq >= box.snapshotSeq
+    ) {
+      return;
+    }
+    veilQuietRemoval(box.objectId);
+  }, []);
+
+  const handleQuietRemovalComplete = useCallback((box: QuietRemoval) => {
+    if (!quietRemovalsRef.current.some((item) => item.id === box.id)) return;
+    setQuietRemovals((prev) => prev.filter((item) => item.id !== box.id));
+    // The pile shows the card once the box has landed and the step's snapshot
+    // has committed. The wait settles from current state, so a snapshot
+    // abandoned before the box finished releases without another notification.
+    let released = false;
+    const cancel = releaseQuietRemovalVeil(box.objectId, box.snapshotSeq, () => {
+      released = true;
+      quietRemovalWaitsRef.current.delete(box.id);
+    });
+    if (!released) quietRemovalWaitsRef.current.set(box.id, { box, cancel });
+  }, [setQuietRemovals]);
+
+  /**
+   * Retire quiet removal boxes the presentation will never finish, releasing
+   * each veil and its wait for the commit. Abandonment strands boxes whose
+   * snapshot can no longer commit; a session change strands them all.
+   */
+  const discardQuietRemovals = useCallback(
+    (match: (box: QuietRemoval) => boolean) => {
+      const kept: QuietRemoval[] = [];
+      let changed = false;
+      for (const box of quietRemovalsRef.current) {
+        if (!match(box)) {
+          kept.push(box);
+          continue;
+        }
+        changed = true;
+        useAnimationStore.getState().unveilFlight(box.objectId);
+      }
+      for (const [id, wait] of quietRemovalWaitsRef.current) {
+        if (!match(wait.box)) continue;
+        changed = true;
+        wait.cancel();
+        quietRemovalWaitsRef.current.delete(id);
+        useAnimationStore.getState().unveilFlight(wait.box.objectId);
+      }
+      if (!changed) return;
+      setQuietRemovals(() => kept);
+    },
+    [setQuietRemovals],
+  );
 
   const handleRevealComplete = useCallback((id: number) => {
     setActiveReveals((prev) => prev.filter((r) => r.id !== id));
@@ -415,16 +505,18 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       // rather than going through `director.abandon`, so the flights it strands
       // are discarded here too.
       discardHandDraws((draw) => draw.snapshotSeq <= state.abandonedSnapshotSeq);
+      discardQuietRemovals((box) => box.snapshotSeq <= state.abandonedSnapshotSeq);
     });
     const stopGame = useGameStore.subscribe((state, previous) => {
       if (state.gameSessionGeneration === previous.gameSessionGeneration) return;
       discardHandDraws(() => true);
+      discardQuietRemovals(() => true);
     });
     return () => {
       stopAnimation();
       stopGame();
     };
-  }, [discardHandDraws]);
+  }, [discardHandDraws, discardQuietRemovals]);
 
   // The overlay is the only thing that lands a flight: an unmount must not
   // leave a veil behind for the card's next mount to inherit.
@@ -437,6 +529,16 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       unveilFlight(draw.objectId);
     }
     handDrawsRef.current = [];
+    // A quiet removal box's veil is this overlay's too: a finished box still
+    // waiting on its commit, or one mid-flight, must not hide a card after the
+    // overlay that owned it is gone.
+    for (const wait of quietRemovalWaitsRef.current.values()) {
+      wait.cancel();
+      unveilFlight(wait.box.objectId);
+    }
+    quietRemovalWaitsRef.current.clear();
+    for (const box of quietRemovalsRef.current) unveilFlight(box.objectId);
+    quietRemovalsRef.current = [];
   }, []);
 
   const handleMillRevealComplete = useCallback((id: number) => {
@@ -498,6 +600,16 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
           ))}
         </AnimatePresence>
       </div>
+
+      {/* Quiet removal boxes (z-45), beside the death clones */}
+      {activeQuietRemovals.map((box) => (
+        <QuietRemovalAnimation
+          key={`quiet-removal-${box.id}`}
+          box={box}
+          onStart={() => handleQuietRemovalStart(box)}
+          onComplete={() => handleQuietRemovalComplete(box)}
+        />
+      ))}
 
       {/* Hidden, bounded image readiness for creature shatter effects. */}
       {pendingDeaths.map((pending) => (

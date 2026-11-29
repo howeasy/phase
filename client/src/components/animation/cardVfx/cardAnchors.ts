@@ -229,7 +229,11 @@ export function exileGhostNode(id: ObjectId): HTMLElement | null {
 /** Nodes that stand in for a destination before the object's own node exists. */
 const PROVISIONAL_SURFACES: Record<FlightDestination, (ownerId: PlayerId) => HTMLElement | null> = {
   Stack: () => lastRendered("[data-stack-entry]"),
-  Graveyard: (ownerId) => firstRendered(`[data-graveyard-pile="${pileSeat("graveyard", ownerId)}"]`),
+  // The owner's pile, or — when that seat's board is not on screen — its HUD
+  // tab, the seat fallback the hand draw and mill flights use.
+  Graveyard: (ownerId) =>
+    firstRendered(`[data-graveyard-pile="${pileSeat("graveyard", ownerId)}"]`)
+    ?? playerHudSurface(ownerId),
   Battlefield: () => null,
   Hand: () => null,
   // Their own surfaces fall back to the owner's pile, which stands in for itself.

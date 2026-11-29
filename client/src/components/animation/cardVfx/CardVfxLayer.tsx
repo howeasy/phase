@@ -30,9 +30,11 @@ import {
   type CardPose,
   exileGhostNode,
   measureCardPose,
+  ownNode,
   ownPermanentSurface,
   permanentSurface,
   playerHudSurface,
+  provisionalNode,
   resolveAim,
   sourceElement,
   zoneSurface,
@@ -55,6 +57,25 @@ import type {
 import type { LinkAim } from "./exileDissolve.ts";
 import { drawSurface, measureSurfaceLayout } from "./surfaceTexture.ts";
 import { sweepPath } from "./sweepPath.ts";
+
+/** How long a quiet removal's pile keeps the pale landing pulse. */
+export const QUIET_REMOVAL_PULSE_MS = 260;
+
+/** The pale pulse a landing quiet removal leaves on the pile it reached. A DOM
+ *  glow on the pile's own node: the WebGL scene draws nothing outside the
+ *  canvas. */
+function pulseGraveyardPile(route: CardFlightRoute, objectId: ObjectId, pace: number) {
+  if (route.to !== "Graveyard") return;
+  const target = ownNode(route, objectId) ?? provisionalNode(route);
+  if (!target || typeof target.animate !== "function") return;
+  target.animate(
+    [
+      { boxShadow: "0 0 18px 5px rgba(199,204,214,0.6)" },
+      { boxShadow: "0 0 0 0 rgba(199,204,214,0)" },
+    ],
+    { duration: QUIET_REMOVAL_PULSE_MS * pace, easing: "ease-out" },
+  );
+}
 
 /** An effect whose face has not loaded by this deadline presents Classic. */
 export const CARD_FLIGHT_FACE_READY_MAX_MS = 150;
@@ -809,6 +830,7 @@ class CardVfxController {
   ) {
     const { objectId, route, snapshotSeq, wash } = spec;
     const holder = this.nextToken++;
+    const now = performance.now();
     const started = scene.startCardFlight({
       objectId,
       route,
@@ -816,8 +838,14 @@ class CardVfxController {
       front,
       flip: flipFor(spec),
       pace: spec.pace,
-      delayMs: Math.max(0, presentedMs + spec.delayMs - performance.now()),
+      delayMs: Math.max(0, presentedMs + spec.delayMs - now),
       wash: wash && { startMs: presentedMs + wash.atMs, durationMs: wash.durationMs, look: wash.look },
+      drainMs: spec.drainMs,
+      // The drain keeps its place on the presentation's clock, like the delay:
+      // a slow face load shortens the wait instead of pushing the card's turn.
+      drainDelayMs: Math.max(0, presentedMs + spec.drainDelayMs - now),
+      lift: spec.lift,
+      landProvisional: spec.landProvisional,
       rest,
       tier: this.tier,
       landingColors: spec.endColors,
@@ -825,7 +853,13 @@ class CardVfxController {
       committed: () => committed(snapshotSeq),
       // A pile stands in for its card before the commit moves it there, so
       // the card's old surface stays veiled until then.
-      onRelease: () => this.releaseAfterCommit(objectId, "flight", holder, snapshotSeq),
+      onRelease: (reason) => {
+        // A quiet removal's pile pulses pale where the card landed.
+        if (reason === "land" && spec.drainMs > 0) {
+          pulseGraveyardPile(route, objectId, spec.pace);
+        }
+        this.releaseAfterCommit(objectId, "flight", holder, snapshotSeq);
+      },
     });
     if (!started) {
       front?.dispose();

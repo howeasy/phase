@@ -44,6 +44,34 @@ export interface DeathClone {
   cardName: string | null;
 }
 
+/** Which quiet removal a Classic box shows: a card leaving for the graveyard,
+ *  or one going to exile. */
+export type QuietRemovalLook = "graveyard" | "exile";
+
+/** A quiet removal's Classic box: a grey nameplate that shrinks and fades, or
+ *  a pale glowing plate that rises and fades. */
+export interface QuietRemoval {
+  id: number;
+  /** The object leaving; its board surface hides when this box starts and
+   *  stays hidden until the presented snapshot commits. */
+  objectId: ObjectId;
+  look: QuietRemovalLook;
+  position: CardRect;
+  /** The card's name when the engine has shown its face to this viewer. */
+  cardName: string | null;
+  /** The pace the box plays at; `0` ends it at once, as the neighbours do. */
+  timeScale: number;
+  /** Opacity only: no shrink, no rise. */
+  reduceMotion: boolean;
+  /** How long after the step starts this box appears, already paced: cards
+   *  leaving together stagger 90 ms apart. The card stays visible until then. */
+  delayMs: number;
+  /** The snapshot the presentation animates; the veil releases on its commit. */
+  snapshotSeq: number;
+}
+
+export type QuietRemovalRequest = Omit<QuietRemoval, "id">;
+
 export interface ActiveReveal {
   id: number;
   position: Point;
@@ -175,6 +203,8 @@ export interface ParticleEffectsPresenter {
 export interface ClassicPresenter {
   spawnFloat(position: Point, value: number, color: string): void;
   spawnDeathClone(position: CardRect, cardName: string | null): void;
+  /** A quiet removal's box, where the card lay or at its origin pile. */
+  spawnQuietRemoval(box: QuietRemovalRequest): void;
   spawnReveal(position: Point, colors: string[]): void;
   spawnCastArc(
     from: Point,
@@ -227,6 +257,11 @@ export interface ClassicPresenter {
   center(rect: DOMRect): Point;
   cardElement(objectId: number): HTMLElement | null;
   pileRect(pile: "library" | "graveyard", seat: number): DOMRect | null;
+  /** The owner's exile pile's node, when it is on screen and laid out. */
+  exilePileRect(ownerId: number): DOMRect | null;
+  /** A player's HUD, when that seat is on screen: the fallback destination for
+   *  an off-screen seat. `null` when neither the pile nor the seat renders. */
+  playerHudRect(playerId: number): DOMRect | null;
 
   scheduleStepTimeout(callback: () => void, delay: number): void;
 }

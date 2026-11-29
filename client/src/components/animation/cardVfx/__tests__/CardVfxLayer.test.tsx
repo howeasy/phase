@@ -169,6 +169,10 @@ function spec(
     snapshotSeq: queuedSeq(),
     delayMs: 0,
     wash: null,
+    drainMs: 0,
+    drainDelayMs: 0,
+    lift: null,
+    landProvisional: false,
     sweep: null,
   };
 }
@@ -1148,6 +1152,40 @@ describe("CardVfxLayer present contract", () => {
     await frames(1);
     expect(flightRenders().length).toBeGreaterThan(0);
     expect(gl.constructed).toBe(1);
+  });
+});
+
+describe("CardVfxLayer quiet removal", () => {
+  const GRAVEYARD: CardFlightRoute = { from: "Battlefield", to: "Graveyard", ownerId: 1 };
+
+  it("V18-21: a stand-in destination is landed on and pulsed once the commit leaves no own node", async () => {
+    const { present } = await readyLayer();
+    addFace(anchor({ "data-permanent-card": String(X) }, 300, 400));
+    const hud = anchor({ "data-player-hud": "1" }, 400, 20);
+    const pulse = vi.fn();
+    hud.animate = pulse as unknown as Element["animate"];
+    const classic = vi.fn();
+
+    present({
+      ...spec(X, GRAVEYARD, { startFace: face(X), endFace: face(X) }),
+      drainMs: 170,
+      lift: { riseMs: 280, px: 10, grow: 0.05 },
+      landProvisional: true,
+    }, classic);
+    await act(async () => {
+      const loader = faceLoader();
+      if (loader) fireEvent.load(loader);
+    });
+    commitEngine();
+    await advance(RESOLVE_FLIGHT_MS + 4 * FRAME_MS);
+
+    expect(classic).not.toHaveBeenCalled();
+    expect(pulse).toHaveBeenCalledTimes(1);
+    expect(pulse.mock.calls[0]?.[0]).toEqual([
+      { boxShadow: "0 0 18px 5px rgba(199,204,214,0.6)" },
+      { boxShadow: "0 0 0 0 rgba(199,204,214,0)" },
+    ]);
+    expect(veiled(X)).toBe(false);
   });
 });
 

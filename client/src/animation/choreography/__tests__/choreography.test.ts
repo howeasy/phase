@@ -11,6 +11,7 @@ import {
   buildGameState,
   buildPlayers,
   buildStackEntry,
+  gameStateFactory,
 } from "../../../test/factories/gameStateFactory.ts";
 import type { StepEffect } from "../../types.ts";
 import { CARD_DRAW_FLIGHT_MS, EVENT_DURATIONS } from "../../types.ts";
@@ -77,10 +78,21 @@ function rect(): DOMRect {
 function recordingClassic(
   calls: string[],
   cardElement: (objectId: number) => HTMLElement | null = () => null,
+  rects: {
+    object?: () => DOMRect | null;
+    pile?: () => DOMRect | null;
+    hud?: () => DOMRect | null;
+  } = {},
 ): ClassicPresenter {
   return {
     spawnFloat: (_position, value, color) => calls.push(`float:${value}:${color}`),
     spawnDeathClone: () => calls.push("deathClone"),
+    spawnQuietRemoval: (box) =>
+      calls.push(
+        `quietRemoval:${box.look}:${box.cardName ?? "none"}:${box.timeScale}:${box.reduceMotion}`
+        + `:${box.position.x}:${box.position.y}:${box.position.width}:${box.position.height}`
+        + `:${box.delayMs}`,
+      ),
     spawnReveal: () => calls.push("reveal"),
     spawnCastArc: (_from, _to, _snapshot, mode) => calls.push(`castArc:${mode}`),
     spawnMillReveal: () => calls.push("millReveal"),
@@ -109,7 +121,7 @@ function recordingClassic(
       damageFlurry: () => calls.push("particles.damageFlurry"),
     },
     screenShake: (intensity) => calls.push(`shake:${intensity}`),
-    objectRect: () => rect(),
+    objectRect: rects.object ?? (() => rect()),
     snapshotRect: () => rect(),
     registryRect: () => rect(),
     objectPosition: () => ({ x: 50, y: 60 }),
@@ -117,7 +129,9 @@ function recordingClassic(
     damageTargetPosition: () => ({ x: 200, y: 220 }),
     center: (value) => ({ x: value.x + value.width / 2, y: value.y + value.height / 2 }),
     cardElement,
-    pileRect: () => null,
+    pileRect: rects.pile ?? (() => null),
+    exilePileRect: () => null,
+    playerHudRect: rects.hud ?? (() => null),
     scheduleStepTimeout: (callback, delay) => {
       setTimeout(callback, delay);
     },
@@ -143,11 +157,23 @@ interface RunOptions {
   cardElement?: (objectId: number) => HTMLElement | null;
   /** The step's own duration, as the overlay hands it over. */
   owningStepMs?: number;
+  /** The whole step's events, when the presentation reads them (a quiet
+   *  removal checks the step for its destruction). Defaults to `effect`. */
+  stepEffects?: StepEffect[];
+  pace?: number;
+  reduceMotion?: boolean;
+  objectRect?: () => DOMRect | null;
+  pileRect?: () => DOMRect | null;
+  playerHudRect?: () => DOMRect | null;
 }
 
 function run(effect: StepEffect, mode: "none" | "decline" | "accept", options: RunOptions = {}) {
   const calls: string[] = [];
-  const classic = recordingClassic(calls, options.cardElement);
+  const classic = recordingClassic(calls, options.cardElement, {
+    object: options.objectRect,
+    pile: options.pileRect,
+    hud: options.playerHudRect,
+  });
   const layer = mode === "none" ? null : layerFor(mode);
   slams.impact = null;
   slams.knockbacks = 0;
@@ -156,13 +182,13 @@ function run(effect: StepEffect, mode: "none" | "decline" | "accept", options: R
   });
   const owningStepMs = options.owningStepMs ?? 500;
   const context: ChoreographyContext = {
-    stepEffects: [effect],
+    stepEffects: options.stepEffects ?? [effect],
     owningStepMs,
     remainingStepMs: owningStepMs,
     snapshotSeq: 1,
-    pace: 1,
+    pace: options.pace ?? 1,
     vfxQuality: "full",
-    reduceMotion: false,
+    reduceMotion: options.reduceMotion ?? false,
     classic,
     cardVfx: createCardVfxPresenter(() => layer?.handle ?? null),
   };
@@ -752,5 +778,126 @@ describe("a shared-life side's landed total", () => {
     const totals = useAnimationStore.getState().displayedLife?.totals;
     expect(totals?.get(0)).toBe(27);
     expect(totals?.get(1)).toBe(27);
+  });
+});
+
+describe("a quiet removal's Classic box", () => {
+  function quietMove(from: GameObject["zone"], to: GameObject["zone"]): StepEffect {
+    return effectFor({ type: "ZoneChanged", data: { object_id: X, from, to } });
+  }
+
+  it("V18-9: a graveyard removal holds the card's name where it lay", () => {
+    seed(gameState(boardObject(X)), gameState(boardObject(X, "Graveyard")));
+    const move = quietMove("Battlefield", "Graveyard");
+
+    const { calls } = run(move, "none", { stepEffects: [move] });
+
+    expect(calls).toEqual(["quietRemoval:graveyard:Card 7:1:false:10:20:63:88:0"]);
+  });
+
+  it.each(["CreatureDestroyed", "PermanentSacrificed"] as const)(
+    "V18-10: a %s in the step keeps the move from a box of its own",
+    (terminal) => {
+      seed(gameState(boardObject(X)), gameState(boardObject(X, "Graveyard")));
+      const move = quietMove("Battlefield", "Graveyard");
+      const destruction: StepEffect = terminal === "CreatureDestroyed"
+        ? effectFor({ type: "CreatureDestroyed", data: { object_id: X, source_id: null } })
+        : effectFor({ type: "PermanentSacrificed", data: { object_id: X, player_id: 0 } });
+
+      const { calls } = run(move, "none", { stepEffects: [move, destruction] });
+
+      expect(calls).toEqual([]);
+    },
+  );
+
+  it("V18-11: a destruction redirected to exile keeps only its own effect", () => {
+    seed(gameState(boardObject(X)), gameState(boardObject(X, "Exile")));
+    const move = quietMove("Battlefield", "Exile");
+    const destroyed = effectFor({ type: "CreatureDestroyed", data: { object_id: X, source_id: null } });
+
+    const { calls } = run(move, "none", { stepEffects: [move, destroyed] });
+
+    expect(calls).toEqual([]);
+  });
+
+  it("V18-12: a hidden exiled card shows the pale box with no name", () => {
+    const hidden = { ...boardObject(X), display_visible_to_viewer: false };
+    seed(gameState(hidden), gameState(boardObject(X, "Exile")));
+    const move = quietMove("Battlefield", "Exile");
+
+    const { calls } = run(move, "none", { stepEffects: [move] });
+
+    expect(calls).toEqual(["quietRemoval:exile:none:1:false:10:20:63:88:0"]);
+  });
+
+  it("V18-13: reduced motion is carried on the box at the step's pace", () => {
+    seed(gameState(boardObject(X)), gameState(boardObject(X, "Graveyard")));
+    const move = quietMove("Battlefield", "Graveyard");
+
+    const { calls } = run(move, "none", { stepEffects: [move], pace: 2, reduceMotion: true });
+
+    expect(calls).toEqual(["quietRemoval:graveyard:Card 7:2:true:10:20:63:88:0"]);
+  });
+
+  it("V18-14: pace 0 gives the box no time, as its neighbours", () => {
+    seed(gameState(boardObject(X)), gameState(boardObject(X, "Graveyard")));
+    const move = quietMove("Battlefield", "Graveyard");
+
+    const { calls } = run(move, "none", { stepEffects: [move], pace: 0 });
+
+    expect(calls).toEqual(["quietRemoval:graveyard:Card 7:0:false:10:20:63:88:0"]);
+  });
+
+  it("V18-15: an off-screen owner's card falls back to its seat's HUD, else shows nothing", () => {
+    const seats = gameStateFactory.withPlayers(0, 1, 2, 3);
+    const away = { ...boardObject(X), owner: 3, controller: 0 };
+    seed(
+      seats.withObjects(away).build(),
+      seats.withObjects({ ...away, zone: "Graveyard" }).build(),
+    );
+    const move = quietMove("Battlefield", "Graveyard");
+
+    const seat = run(move, "none", {
+      stepEffects: [move],
+      objectRect: () => null,
+      playerHudRect: () => new DOMRect(300, 20, 80, 120),
+    });
+    const nothing = run(move, "none", {
+      stepEffects: [move],
+      objectRect: () => null,
+      playerHudRect: () => null,
+    });
+
+    expect(seat.calls).toEqual(["quietRemoval:graveyard:Card 7:1:false:300:24:80:112:0"]);
+    expect(nothing.calls).toEqual([]);
+  });
+
+  it("V18-16: the New style flies it, and a declining layer leaves exactly the box", () => {
+    seed(gameState(boardObject(X)), gameState(boardObject(X, "Graveyard")));
+    const move = quietMove("Battlefield", "Graveyard");
+
+    const accept = run(move, "accept", { stepEffects: [move] });
+    const decline = run(move, "decline", { stepEffects: [move] });
+
+    expect(accept.specs.map((spec) => spec.kind)).toEqual(["flight"]);
+    expect(accept.calls).toEqual([]);
+    expect(decline.specs.map((spec) => spec.kind)).toEqual(["flight"]);
+    expect(decline.calls).toEqual(["quietRemoval:graveyard:Card 7:1:false:10:20:63:88:0"]);
+  });
+
+  it("V18-29: boxes for cards leaving together stagger 90 ms apart, in step order", () => {
+    seed(
+      gameState(boardObject(X), boardObject(Y)),
+      gameState(boardObject(X, "Graveyard"), boardObject(Y, "Graveyard")),
+    );
+    const first = effectFor({ type: "ZoneChanged", data: { object_id: X, from: "Battlefield", to: "Graveyard" } });
+    const second = effectFor({ type: "ZoneChanged", data: { object_id: Y, from: "Battlefield", to: "Graveyard" } });
+    const step = [first, second];
+
+    const one = run(first, "none", { stepEffects: step });
+    const two = run(second, "none", { stepEffects: step });
+
+    expect(one.calls).toEqual(["quietRemoval:graveyard:Card 7:1:false:10:20:63:88:0"]);
+    expect(two.calls).toEqual(["quietRemoval:graveyard:Card 8:1:false:10:20:63:88:90"]);
   });
 });
