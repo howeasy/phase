@@ -9409,6 +9409,16 @@ impl PendingBatchDeliveries {
             return Err("staged batch attempted is not the delivery cohort".to_string());
         }
 
+        // CR 704.3: the SBA fallback places members individually; a partial
+        // population cannot acquire the effect batch's arrangement authority.
+        // A merged member's physical-card child owns any such arrangement.
+        if matches!(
+            self.completion.as_ref(),
+            Some(BatchCompletion::StateBasedDestroyPopulationSettled { .. })
+        ) && (staged.stage == BatchDeliveryStage::Arranging || !staged.arrangements.is_empty())
+        {
+            return Err("a state-based death batch cannot arrange a partial population".into());
+        }
         self.validate_staged_stage(staged)?;
         self.validate_staged_terminals_match_group(staged)?;
         self.validate_change_zone_population_performer(staged)?;
@@ -9442,7 +9452,12 @@ impl PendingBatchDeliveries {
                     );
                 }
             }
-            BatchDeliveryStage::Arranging | BatchDeliveryStage::Delivering => {
+            BatchDeliveryStage::Arranging | BatchDeliveryStage::Delivering
+                if !matches!(
+                    self.completion.as_ref(),
+                    Some(BatchCompletion::StateBasedDestroyPopulationSettled { .. })
+                ) =>
+            {
                 let groups = crate::game::zone_pipeline::staged_arrangement_groups(staged);
                 for arrangement in &staged.arrangements {
                     let inherited = self
@@ -9482,6 +9497,9 @@ impl PendingBatchDeliveries {
                     }
                 }
             }
+            // CR 704.3: the SBA fallback retains scalar library placement.
+            // Physical components retain their own arrangement authority.
+            BatchDeliveryStage::Arranging | BatchDeliveryStage::Delivering => {}
         }
         Ok(())
     }
@@ -9829,8 +9847,9 @@ impl PendingBatchDeliveries {
         Ok(())
     }
 
-    /// CR 608.2c + CR 616.1: finish every consultation before arrangement or
-    /// delivery. This is the exhaustive member-state/stage table:
+    /// CR 608.2c + CR 616.1: effect populations finish every consultation
+    /// before arrangement or delivery. The SBA fallback instead permits its
+    /// unconsulted suffix beyond the delivery cursor. The effect-state table:
     ///
     /// | Member state | Approving: before / at-or-after cursor | Arranging or Delivering: before / at-or-after cursor |
     /// | --- | --- | --- |
@@ -9848,6 +9867,13 @@ impl PendingBatchDeliveries {
     fn validate_staged_stage(&self, staged: &StagedBatchDelivery) -> Result<(), String> {
         let members = &staged.members;
         let approving = staged.stage == BatchDeliveryStage::Approving;
+        // CR 704.3 + CR 616.1g: the SBA fallback finishes each death and its
+        // replacement continuation before consulting the remaining members.
+        // Its frozen unconsulted suffix therefore survives delivery pauses.
+        let state_based_deaths = matches!(
+            self.completion.as_ref(),
+            Some(BatchCompletion::StateBasedDestroyPopulationSettled { .. })
+        );
         if let Some(asking) = staged.asking {
             let Some(member) = members.iter().find(|member| member.identity == asking) else {
                 return Err("the asking staged member is not in the cohort".to_string());
@@ -9880,7 +9906,9 @@ impl PendingBatchDeliveries {
             let allowed = match member.state {
                 // Before the cursor, an unconsulted member waits on another
                 // member's decision or is consulted again after a departure.
-                StagedBatchMemberState::Unconsulted => approving,
+                StagedBatchMemberState::Unconsulted => {
+                    approving || (state_based_deaths && index >= staged.cursor)
+                }
                 StagedBatchMemberState::OuterConsulting
                 | StagedBatchMemberState::InnerConsulting
                 | StagedBatchMemberState::PreventedWithChild => {
