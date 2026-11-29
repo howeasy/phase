@@ -98,15 +98,22 @@ interface ChoiceModalProps {
   /**
    * When > 0, a real pointer click (`MouseEvent.detail >= 1`) is ignored for
    * this many ms after the modal mounts. Keyboard and assistive activation
-   * report `detail === 0` and are never delayed; an auto-repeating Enter/Space
-   * never re-activates the option. Close/Escape/backdrop dismissal is never
-   * delayed. 0 (default) leaves every interaction exactly as before.
+   * report `detail === 0` and are never delayed. A held Enter/Space never
+   * re-activates the option: the focus handoff (`autoFocusFirstOption`, true
+   * for every ability chooser) arms that suppression, as does a non-zero
+   * guard; the window itself is only the pointer delay. Close/Escape/backdrop
+   * dismissal is never delayed. 0 (default) leaves pointer interaction exactly
+   * as before.
    */
   pointerGuardMs?: number;
   /**
    * Move keyboard focus to the first offered (non-disabled) option when the
    * modal mounts. Defaults to false: callers keep their own focus owner unless
    * the chooser is the prompt the player is already answering.
+   *
+   * Enabling this also enables held-key repeat suppression, so the Enter/Space
+   * that opened the chooser cannot auto-repeat onto the newly focused row.
+   * Every ability chooser autofocuses; this is independent of `pointerGuardMs`.
    */
   autoFocusFirstOption?: boolean;
 }
@@ -130,12 +137,19 @@ export function ChoiceModal({
   // keying the modal on the pending object resets the window for a new prompt.
   const mountedAt = useRef(performance.now());
   // Set to the `key` of an auto-repeating Enter/Space keydown that is still
-  // held. Only a keyup of that same key or blur clears it.
+  // held. Only a keyup of that same key or blur clears it. Fed by the focus
+  // handoff as well as the pointer guard.
   const repeatKey = useRef<string | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   // The focus handoff runs once per mount, so a later re-render (a store
   // update, say) never steals focus back from where the player moved it.
   const autoFocused = useRef(false);
+  // Held-key repeat suppression accompanies the focus handoff. Every ability
+  // chooser autofocuses its first option, so the Enter/Space that opened the
+  // chooser would otherwise auto-repeat straight into the newly focused row.
+  // This is not the pointer guard window: that window comes only from
+  // `pointerGuardMs`.
+  const suppressHeldKeyRepeat = autoFocusFirstOption || pointerGuardMs > 0;
 
   useEffect(() => {
     if (!autoFocusFirstOption || autoFocused.current) return;
@@ -175,11 +189,13 @@ export function ChoiceModal({
         repeatKey.current = null;
       }}
       // Only a held Enter/Space may re-activate the option. Preventing its
-      // auto-repeat keydown stops the browser's repeat click; an unrelated
-      // repeating key (e.g. holding `a`) leaves activation untouched.
+      // auto-repeat keydown stops the browser's repeat click whenever the
+      // chooser holds focus (every autofocused ability chooser, and a guarded
+      // confirm step); an unrelated repeating key (e.g. holding `a`) leaves
+      // activation untouched.
       onKeyDown={(event) => {
         if (
-          pointerGuardMs > 0
+          suppressHeldKeyRepeat
           && event.repeat
           && (event.key === "Enter" || event.key === " ")
         ) {
@@ -192,18 +208,20 @@ export function ChoiceModal({
         // unrelated keyup must not re-enable the option under a held Enter.
         if (repeatKey.current !== null && event.key === repeatKey.current) {
           // A held Space activates on keyup; preventing it cancels that click.
-          if (pointerGuardMs > 0) event.preventDefault();
+          if (suppressHeldKeyRepeat) event.preventDefault();
           repeatKey.current = null;
         }
       }}
       onClick={(event) => {
         if (opt.disabled) return;
+        // A keyboard click that still arrives while Enter/Space is held is the
+        // repeat's activation; drop it. A pointer click (`detail > 0`) cannot
+        // be that repeat, so it is judged only by the pointer guard window — a
+        // held key must not block a deliberate pointer click.
+        if (suppressHeldKeyRepeat && repeatKey.current !== null && event.detail === 0) {
+          return;
+        }
         if (pointerGuardMs > 0) {
-          // A keyboard click that still arrives while Enter/Space is held is
-          // the repeat's activation; drop it. A pointer click (`detail > 0`)
-          // cannot be that repeat, so it is judged only by the guard window
-          // below — a held key must not block a deliberate pointer click.
-          if (repeatKey.current !== null && event.detail === 0) return;
           // Keyboard and assistive activation report `detail === 0`; mouse,
           // touch and pen clicks report a count of 1 or more. Only a real
           // pointer click can be the one that opened the chooser, so only it

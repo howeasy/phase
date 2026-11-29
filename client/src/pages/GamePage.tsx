@@ -3652,7 +3652,10 @@ function AbilityChoiceModal() {
       pointerGuardMs={pointerGuardMsFor(confirmActivations, pending.actions)}
       // The chooser is the prompt the player is already answering: land
       // keyboard focus on its first offered row so Enter/Space confirms
-      // without a pointer.
+      // without a pointer. Every ability chooser does this, and with the focus
+      // handoff the chooser suppresses a held Enter/Space auto-repeat —
+      // independent of `confirmActivations` above, which arms only the pointer
+      // guard for the lone-confirm case.
       autoFocusFirstOption
       footer={<CardTextReference text={localized?.oracle_text} />}
       subtitle={subtitle}

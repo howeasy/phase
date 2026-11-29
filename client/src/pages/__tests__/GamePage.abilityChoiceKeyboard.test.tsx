@@ -250,16 +250,32 @@ function gamePageElement() {
   );
 }
 
-/** Seed a board whose ability chooser is open on one lone activation. */
+/**
+ * Seed a board whose ability chooser is open on one lone activation.
+ *
+ * The card and its ability are synthetic — not a printed card. The chooser is
+ * seeded directly through `useUiStore.pendingAbilityChoice` so these tests
+ * exercise the modal's keyboard routing without deriving the action from the
+ * board. The ability still has a real Activated shape with a {1} generic mana
+ * cost; the option label renders from its `description`.
+ */
 function seedChooser() {
   const engine = gameObjectFactory
     .creature(2, 2)
     .onBattlefield()
     .withId(ENGINE_ID)
     .ownedBy(0)
-    .named("Costly Engine")
+    // Synthetic/fictional name: this is not a printed card.
+    .named("Test Costly Engine")
     .build({
-      abilities: [{ description: "{1}: Draw a card." }] as never,
+      abilities: [
+        {
+          kind: "Activated",
+          cost: { type: "Mana", cost: { type: "Cost", shards: [], generic: 1 } },
+          description: "{1}: Draw a card.",
+          effect: { type: "Draw" },
+        },
+      ],
     });
   const gameState = gameStateFactory
     .withPlayers(0, 1)
@@ -348,9 +364,8 @@ describe("GamePage — ability chooser keyboard handoff", () => {
   });
 
   it("does not confirm on a held key's repeat", async () => {
-    // The guard (and with it repeat suppression) only exists on the confirm
-    // chooser the preference arms.
-    usePreferencesStore.setState({ confirmActivations: true });
+    // Repeat suppression accompanies the focus handoff every ability chooser
+    // gets; it does not wait for `confirmActivations` to arm the pointer guard.
     seedChooser();
     render(gamePageElement());
     const option = await focusedChooserOption();
