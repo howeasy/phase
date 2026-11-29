@@ -4001,7 +4001,9 @@ fn derive_layer_characteristics(state: &mut GameState) -> Vec<ObjectId> {
             obj.reset_keywords_to_base();
         }
     }
-    let remote_pt_reset_ids = reset_remote_layer_recipients(state, remote_layer_recipients);
+    // The call's reset side effect is what this pass needs; the returned ids are
+    // not, because the SetPT step below scans every object with a recorded edit.
+    let _remote_pt_reset_ids = reset_remote_layer_recipients(state, remote_layer_recipients);
 
     // CR 613.1 + CR 611.2c: Stack-zone continuous effects grant keywords to objects ON THE
     // STACK — a spell that "gains rebound" (Taigam, Ojutai Master; CR 702.88a: rebound
@@ -4207,26 +4209,19 @@ fn derive_layer_characteristics(state: &mut GameState) -> Vec<ObjectId> {
 
         // CR 613.4a + CR 613.4b: re-assert perpetual base-P/T sets after 7a
         // (CDA/prototype overwrite) and before the 7b bucket, so ordinary 7b
-        // setters and P/T stickers still win by timestamp. The remote reset ids
-        // are included because off-battlefield objects are not in `bf_ids`.
-        //
-        // Filter to objects that actually carry a perpetual edit BEFORE sorting
-        // and deduping: the step is a no-op on every other board, and this is
-        // the full pass that runs per evaluation.
+        // setters and P/T stickers still win by timestamp. Scan every object,
+        // not just `bf_ids` + the previous pass's remote recipients: a spell on
+        // the stack (a prototyped recast) and an object that became a remote
+        // recipient during THIS pass (a CDA/prototype just overwritten in 7a)
+        // must be re-asserted here too. The step itself skips objects with no
+        // recorded edit, so the board-wide walk is one filter per evaluation.
         if *layer == Layer::SetPT {
-            let mut ids: Vec<ObjectId> = bf_ids
+            let ids: Vec<ObjectId> = state
+                .objects
                 .iter()
-                .copied()
-                .chain(remote_pt_reset_ids.iter().copied())
-                .filter(|id| {
-                    state
-                        .objects
-                        .get(id)
-                        .is_some_and(|obj| !obj.perpetual_mods.is_empty())
-                })
+                .filter(|(_, obj)| !obj.perpetual_mods.is_empty())
+                .map(|(id, _)| *id)
                 .collect();
-            ids.sort_unstable();
-            ids.dedup();
             apply_perpetual_base_pt_overrides(state, ids);
         }
 
@@ -8161,7 +8156,9 @@ pub(crate) fn apply_prototype_characteristics(
 }
 
 /// CR 613.4a + CR 613.4b: re-assert an Alchemy "perpetually" base-P/T set after
-/// layer 7a has overwritten the live P/T from a CDA or prototype form.
+/// the layer-1a copy and layer-7a CDA passes have overwritten the live P/T
+/// (CR 613.2a) and after a prototyped spell/permanent's alternative
+/// characteristics have been reinstated (CR 718.3b).
 ///
 /// Digital-only (no CR entry for "perpetually"; the layer placement follows
 /// CR 613.4b — an effect that refers to base power and/or toughness applies in
@@ -8173,10 +8170,13 @@ pub(crate) fn apply_prototype_characteristics(
 /// the installed edit and is the reset source).
 ///
 /// Face attribution: an object whose own characteristics are not in force (face
-/// down, layer-1 copy, merged/melded, phased out, or displaying an alternative
-/// face) must keep the characteristics that authority produced. A delta-only
-/// edit yields no value to write (see `perpetual_base_pt_override`), the
-/// documented residual shared with the pre-replay behavior.
+/// down, merged/melded, phased out, or displaying an alternative face) must
+/// keep the characteristics that authority produced. A layer-1 copy DOES receive
+/// the set: the copy effect is layer 1a (CR 613.2a) and this set is later, in
+/// layer 7b (CR 613.4b), so the copied body is overwritten on the copy object
+/// only. A face with no printed P/T materializes nothing (CR 208.3/208.3a). A
+/// delta-only edit yields no value to write (see `perpetual_base_pt_override`),
+/// the documented residual shared with the pre-replay behavior.
 fn apply_perpetual_base_pt_overrides(
     state: &mut GameState,
     ids: impl IntoIterator<Item = ObjectId>,
@@ -8187,11 +8187,18 @@ fn apply_perpetual_base_pt_overrides(
         };
         if obj.perpetual_mods.is_empty()
             || obj.face_down
-            || obj.layer1_copy_effect.is_some()
             || obj.merge_kind.is_some()
             || !obj.phase_status.is_phased_in()
             || !crate::game::printed_cards::perpetual_replay_target_is_own_face(obj)
         {
+            continue;
+        }
+        // CR 208.3 + CR 208.3a: a face with no printed power/toughness has no
+        // P/T characteristic to set; the recorded edit stays recorded but this
+        // step materializes nothing (a disturb Enchantment back, a planeswalker
+        // back, a modal land face). The same condition gates the install in
+        // `GameObject::install_perpetual_modification`.
+        if obj.base_power.is_none() && obj.base_toughness.is_none() {
             continue;
         }
         let (power, toughness) = obj.perpetual_base_pt_override();

@@ -1354,32 +1354,61 @@ fn parse_perpetual_equal_to_value(
     Some((expr, ""))
 }
 
+/// CR 208.4a + CR 613.4b: which surface verb introduces a base-P/T set value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BasePtCopulaFrame {
+    /// Intransitive "become[s] " (may carry the digital-only adverb).
+    Become,
+    /// Transitive "change … to " (Riptide Mangler, Shape Stealer, Halfdane).
+    ChangeTo,
+}
+
+/// No CR entry for "perpetually": whether the digital-only adverb sits between
+/// the subject and the copula.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BasePtSetAdverb {
+    Plain,
+    Perpetually,
+}
+
 /// CR 208.4a + CR 613.4b: Parse the copula that separates a base-P/T subject from
 /// its value. The intransitive "become[s] " form and the transitive
 /// "change … to " form (Riptide Mangler, Shape Stealer, Halfdane) share one
-/// downstream value/emission path; `is_change` selects the token so the two
-/// surface verbs are a single parameterized copula rather than duplicated arms.
-fn parse_base_pt_copula(input: &str, is_change: bool) -> OracleResult<'_, ()> {
-    if is_change {
-        value((), tag(" to ")).parse(input)
-    } else {
-        value((), (tag(" become"), opt(tag("s")), tag(" "))).parse(input)
+/// downstream value/emission path; [`BasePtCopulaFrame`] selects the token so the
+/// two surface verbs are a single parameterized copula rather than duplicated
+/// arms.
+fn parse_base_pt_copula(input: &str, frame: BasePtCopulaFrame) -> OracleResult<'_, ()> {
+    match frame {
+        BasePtCopulaFrame::ChangeTo => value((), tag(" to ")).parse(input),
+        BasePtCopulaFrame::Become => {
+            value((), (tag(" become"), opt(tag("s")), tag(" "))).parse(input)
+        }
     }
 }
 
 /// No CR entry for "perpetually". CR 208.4a: the base-stat set. Detects the
 /// digital-only "perpetually" adverb between the subject and the "become[s]"
-/// copula and reports whether it was present, so the caller can route the
-/// clause through the perpetual payload. The transitive "change … to" frame
-/// has no printed perpetual form, so it never reports the adverb.
-fn parse_base_pt_set_copula(input: &str, is_change: bool) -> OracleResult<'_, bool> {
-    if is_change {
-        return parse_base_pt_copula(input, true).map(|(rest, ())| (rest, false));
+/// copula and reports it through [`BasePtSetAdverb`], so the caller can route
+/// the clause through the perpetual payload. The transitive "change … to"
+/// frame has no printed perpetual form, so it never reports the adverb.
+fn parse_base_pt_set_copula(
+    input: &str,
+    frame: BasePtCopulaFrame,
+) -> OracleResult<'_, BasePtSetAdverb> {
+    if frame == BasePtCopulaFrame::ChangeTo {
+        return parse_base_pt_copula(input, frame).map(|(rest, ())| (rest, BasePtSetAdverb::Plain));
     }
     let (rest, perpetual) =
         opt(value((), tag::<_, _, OracleError<'_>>(" perpetually"))).parse(input)?;
-    let (rest, ()) = parse_base_pt_copula(rest, false)?;
-    Ok((rest, perpetual.is_some()))
+    let (rest, ()) = parse_base_pt_copula(rest, frame)?;
+    Ok((
+        rest,
+        if perpetual.is_some() {
+            BasePtSetAdverb::Perpetually
+        } else {
+            BasePtSetAdverb::Plain
+        },
+    ))
 }
 
 /// CR 208.4a + CR 613.4b: value side of the transitive "change <subject>'s base
@@ -1688,7 +1717,16 @@ fn try_parse_subject_base_pt_set_clause_ast(
             ))
             .parse(parse_lower)
             .ok()?;
-            let (rest_lower, perpetual) = parse_base_pt_set_copula(rest_lower, is_change).ok()?;
+            let (rest_lower, adverb) = parse_base_pt_set_copula(
+                rest_lower,
+                if is_change {
+                    BasePtCopulaFrame::ChangeTo
+                } else {
+                    BasePtCopulaFrame::Become
+                },
+            )
+            .ok()?;
+            let perpetual = adverb == BasePtSetAdverb::Perpetually;
             let subject = if subject_lower == "it" {
                 "it"
             } else {
@@ -1919,7 +1957,8 @@ pub(super) fn is_bare_pronoun_base_pt_possessive_clause(text: &str) -> bool {
     // Either copula surface form (intransitive "become[s]" or transitive " to ")
     // counts — the gate only needs to recognize the subject/axes shape, not
     // which verb frame introduced it.
-    parse_base_pt_set_copula(rest, false).is_ok() || parse_base_pt_copula(rest, true).is_ok()
+    parse_base_pt_set_copula(rest, BasePtCopulaFrame::Become).is_ok()
+        || parse_base_pt_copula(rest, BasePtCopulaFrame::ChangeTo).is_ok()
 }
 
 /// Strip a leading duration phrase ("Until end of turn, " / "This turn, ") off a

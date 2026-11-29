@@ -2049,6 +2049,42 @@ fn collect_meld_effects_from_ability<'a>(
     }
 }
 
+/// Whether a stashed face carries the recorded perpetual edits as one of this
+/// object's own faces.
+///
+/// Digital-only (no CR entry for "perpetually"). Face attribution for the
+/// `back_face` slot:
+/// - a `Transform` swap snapshot is the hidden other face (patched on apply,
+///   replayed after a printed reset);
+/// - `Single` is the Adventure/Omen in-use marker: while the spell face is
+///   displayed, the stash is the normal creature face (CR 715.3b);
+/// - `Modal` is an own face only when the modal back is displayed (the front
+///   face is then stashed);
+/// - a face-down object's stash is the real face the face-down profile hides.
+///
+/// An Adventure/Omen-labelled stash is the spell face itself, never a face the
+/// creature edit was made to; flip/specialize/prepare stashes are likewise not
+/// own faces.
+pub(crate) fn perpetual_stash_is_own_face(obj: &GameObject, stashed: &BackFaceData) -> bool {
+    if !stashed.is_swap_snapshot {
+        return false;
+    }
+    if matches!(
+        stashed.layout_kind,
+        Some(LayoutKind::Adventure | LayoutKind::Omen)
+    ) {
+        return false;
+    }
+    if obj.face_down {
+        return true;
+    }
+    match stashed.layout_kind {
+        Some(LayoutKind::Transform | LayoutKind::Single) => true,
+        Some(LayoutKind::Modal) => obj.modal_back_face,
+        _ => false,
+    }
+}
+
 /// Whether a card-database face reset of `obj` is refreshing one of the
 /// object's OWN faces, so a recorded perpetual edit may be replayed onto it.
 ///
@@ -2057,10 +2093,9 @@ fn collect_meld_effects_from_ability<'a>(
 /// half, flipped, face-down, specialize, prepare copy, melded/merged — is not a
 /// face the edit was made to, and a replay there would grant it characteristics
 /// it never had in play. The list stays recorded either way; only application is
-/// gated. (A modal back face with printed P/T is treated as the card's own face
-/// once it is the battlefield permanent: the predicate admits it, the live layer
-/// step applies the recorded P/T override, and the restore replay applies the
-/// whole recorded list; see the MDFC limitation below.)
+/// gated. The install itself writes P/T only to a face that prints P/T
+/// (CR 208.3/208.3a), so admitting a modal spell/land back face below never
+/// materializes power/toughness there.
 ///
 /// The `Single` marker is written while an Adventure/Omen spell is on the stack
 /// (`casting::swap_to_alternative_spell_face`); legacy saves keep the
@@ -2070,30 +2105,12 @@ fn collect_meld_effects_from_ability<'a>(
 /// real transform's incoming face is handled by `transform.rs` instead.
 ///
 /// Documented limitations (digital-only, no rules authority):
-/// - An edit applied while an Adventure/Omen spell face is displayed is not
-///   applied to a restore of that spell face (the `Single` marker branch).
-/// - An edit made before an MDFC was played as its back face is not replayed by
-///   the election (it installs the printed face). The live layer step still
-///   applies the P/T override `perpetual_base_pt_override` yields (a set, or a
-///   delta on an already-set axis) to that played back face — live and
-///   layer-base P/T, while its `base_power`/`base_toughness` stay printed — and a
-///   restore replays the full recorded list. For that set shape live P/T agrees
-///   before and after the restore while base P/T is set only after it; a
-///   delta-only edit yields no live-layer write and keeps that step's documented
-///   residual. Every non-P/T part of a recorded edit (keywords, `Become`'s
-///   creature subtypes, granted abilities, cost) is not applied to the live back
-///   face at all, so it appears there only after a restore. The other face's
-///   stash is refreshed from the database and, its layout being `Modal` rather
-///   than a transform swap snapshot, is not scratch-replayed; the recorded edit
-///   is likewise not carried back into that stashed face.
 /// - An edit applied while a specialized face is displayed is lost on restore
 ///   (`specialize.rs` has no replay); pre-existing gap.
-/// - This gate covers only the DISPLAYED face. A face-down object's stash and
-///   the creature face stashed while an Adventure/Omen spell is on the stack are
-///   the object's own faces, but the stash refresh in
-///   `reapply_printed_faces_from_card_db` installs the printed face without a
-///   replay, so a live session that later turns that face up carries the edit
-///   while a restore drops it.
+/// - This gate covers only the DISPLAYED face. The hidden own faces (a
+///   face-down object's stash, an Adventure/Omen in-use creature stash, and a
+///   displayed modal back's stashed front) are covered by
+///   `perpetual_stash_is_own_face` on the apply and restore paths.
 pub(crate) fn perpetual_replay_target_is_own_face(obj: &GameObject) -> bool {
     use crate::types::proposed_event::CopiedFaceUp;
     if obj.face_down
@@ -2126,13 +2143,11 @@ pub(crate) fn perpetual_replay_target_is_own_face(obj: &GameObject) -> bool {
         CopiedFaceUp::TransformedBack => {
             back.is_swap_snapshot && back.layout_kind == Some(LayoutKind::Transform)
         }
-        // The P/T-axis clause keeps a modal land/spell back face (Shatterskull)
-        // from gaining `Some(0)` base P/T just because the object is on the
-        // battlefield.
-        CopiedFaceUp::ModalBack => {
-            obj.zone == Zone::Battlefield
-                && (obj.base_power.is_some() || obj.base_toughness.is_some())
-        }
+        // The install applies the P/T axes only to a face that prints them
+        // (CR 208.3/208.3a), so a modal land/spell back face materializes no
+        // power/toughness even though the non-P/T parts of the edit still
+        // install.
+        CopiedFaceUp::ModalBack => obj.zone == Zone::Battlefield,
     }
 }
 
@@ -2291,31 +2306,27 @@ fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) 
 
             // Digital-only (no CR entry for "perpetually"): the database refresh
             // above rewrote the stashed face from printed data. When that stash
-            // is the same object's transform-pair other face, replay the full
-            // list onto it — exactly once, because the DB write reset it.
-            //
-            // Every other stash shape (modal, Adventure/Omen, flip, face-down)
-            // is deliberately not replayed: the refresh discards its recording,
-            // so the edit is gone from that stash after a restore. This is a
-            // known limitation, not a face-attribution fact — a face-down
-            // object's stash is the card's own real face, and the face stashed
-            // while an Adventure/Omen spell is on the stack is the object's own
-            // creature face. Live, both still carry the edit in the snapshot;
-            // this gate intentionally does not re-install it, so a restore drops
-            // the edit from that face.
+            // is one of the same object's own faces, replay the full list onto
+            // it — exactly once, because the DB write reset it. The map gate
+            // (`perpetual_stash_is_own_face`) attributes each stash shape; a
+            // transform other face, an Adventure/Omen in-use creature face, a
+            // displayed modal back's front face, and a face-down object's real
+            // face all qualify, while an Adventure/Omen spell face and any
+            // non-snapshot printed back face do not.
             if stash_base_refreshed && !obj.is_token && !obj.perpetual_mods.is_empty() {
+                let stash_is_own_face = obj
+                    .back_face
+                    .as_ref()
+                    .is_some_and(|stashed| perpetual_stash_is_own_face(obj, stashed));
                 match obj.back_face.take() {
-                    Some(stashed)
-                        if stashed.is_swap_snapshot
-                            && stashed.layout_kind == Some(LayoutKind::Transform) =>
-                    {
+                    Some(stashed) if stash_is_own_face => {
                         let refreshed = edit_stashed_face_with_scratch(obj, stashed, |scratch| {
                             scratch.replay_perpetual_mods(all_creature_types)
                         });
                         obj.back_face = Some(refreshed);
                     }
-                    // Not this object's transform-pair other face: keep it
-                    // exactly as the database refresh left it.
+                    // Not this object's own face: keep it exactly as the
+                    // database refresh left it.
                     other => obj.back_face = other,
                 }
             }

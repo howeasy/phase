@@ -2620,15 +2620,25 @@ impl GameObject {
             PerpetualGrantModification, PerpetualModification, QuantityExpr,
         };
         use crate::types::card_type::CoreType;
+        // CR 208.3 + CR 208.3a: a noncreature permanent has no power or
+        // toughness, and an effect that would set them is created but does
+        // nothing unless the permanent becomes a creature. The edit is still
+        // installed/recorded (the caller pushes it after this returns `true`);
+        // only the receiving face's P/T axes are skipped. A face's printed P/T
+        // is the authority: an Enchantment disturb back, a planeswalker back,
+        // or a land face records the edit without materializing a P/T.
+        let face_has_pt = self.base_power.is_some() || self.base_toughness.is_some();
         match modification {
             PerpetualModification::SetBasePowerToughness { power, toughness } => {
                 // The base_* fields are the persistent baseline the layer pass
                 // copies into live P/T each recalc, so editing them here makes the
                 // change permanent and zone-independent.
-                self.base_power = Some(*power);
-                self.base_toughness = Some(*toughness);
-                self.layer_base_power = Some(*power);
-                self.layer_base_toughness = Some(*toughness);
+                if face_has_pt {
+                    self.base_power = Some(*power);
+                    self.base_toughness = Some(*toughness);
+                    self.layer_base_power = Some(*power);
+                    self.layer_base_toughness = Some(*toughness);
+                }
             }
             PerpetualModification::SetBasePower { power } => {
                 let QuantityExpr::Fixed { value } = power else {
@@ -2638,8 +2648,11 @@ impl GameObject {
                     );
                     return false;
                 };
-                self.base_power = Some(*value);
-                self.layer_base_power = Some(*value); // base_toughness / layer_base_toughness untouched
+                if face_has_pt {
+                    self.base_power = Some(*value);
+                    // base_toughness / layer_base_toughness untouched
+                    self.layer_base_power = Some(*value);
+                }
             }
             PerpetualModification::ModifyPowerToughness {
                 power,
@@ -2667,20 +2680,22 @@ impl GameObject {
                     );
                     return false;
                 };
-                let base_power = self
-                    .base_power
-                    .or(self.power)
-                    .unwrap_or(0)
-                    .saturating_add(*power_delta);
-                let base_toughness = self
-                    .base_toughness
-                    .or(self.toughness)
-                    .unwrap_or(0)
-                    .saturating_add(*toughness_delta);
-                self.base_power = Some(base_power);
-                self.base_toughness = Some(base_toughness);
-                self.layer_base_power = Some(base_power);
-                self.layer_base_toughness = Some(base_toughness);
+                if face_has_pt {
+                    let base_power = self
+                        .base_power
+                        .or(self.power)
+                        .unwrap_or(0)
+                        .saturating_add(*power_delta);
+                    let base_toughness = self
+                        .base_toughness
+                        .or(self.toughness)
+                        .unwrap_or(0)
+                        .saturating_add(*toughness_delta);
+                    self.base_power = Some(base_power);
+                    self.base_toughness = Some(base_toughness);
+                    self.layer_base_power = Some(base_power);
+                    self.layer_base_toughness = Some(base_toughness);
+                }
                 // Mixed "perpetually gets +N/+M and gains [keywords]" (Jaheira):
                 // same live+base grant as the standalone GrantKeywords arm.
                 for keyword in keywords {
@@ -2737,10 +2752,12 @@ impl GameObject {
                         self.base_card_types.subtypes.push(subtype.clone());
                     }
                 }
-                self.base_power = Some(*power);
-                self.base_toughness = Some(*toughness);
-                self.layer_base_power = Some(*power);
-                self.layer_base_toughness = Some(*toughness);
+                if face_has_pt {
+                    self.base_power = Some(*power);
+                    self.base_toughness = Some(*toughness);
+                    self.layer_base_power = Some(*power);
+                    self.layer_base_toughness = Some(*toughness);
+                }
                 for keyword in keywords {
                     if !self.base_keywords.contains(keyword) {
                         self.base_keywords.push(keyword.clone());
@@ -2935,15 +2952,17 @@ impl GameObject {
     /// Apply an Alchemy "perpetually" modification to this card: install the
     /// persistent characteristic change, record it (so it follows the card
     /// across zones/serialization and can be replayed after a face reset), patch
-    /// the stashed transform-pair face with the new edit, and restore the
-    /// derived art baseline.
+    /// the hidden own face stashed in `back_face` with the new edit, and restore
+    /// the derived art baseline.
     ///
     /// Digital-only (no CR entry for "perpetually"). Face attribution: the
-    /// install writes the face currently displayed. When the stashed slot is a
-    /// transform-pair swap snapshot, that snapshot is the same object's hidden
-    /// own face and must carry the same edit, or the next transform turns a
-    /// stale face up; any other stash (Adventure/Omen spell slot, modal back,
-    /// face-down, flip, specialize) is deliberately left alone.
+    /// install writes the face currently displayed. The stash is patched only
+    /// when it is one of this object's own faces
+    /// (`printed_cards::perpetual_stash_is_own_face`): a transform swap
+    /// snapshot, the Adventure/Omen in-use creature face, a displayed modal
+    /// back's front face, or a face-down object's real face. An Adventure/Omen
+    /// spell-face stash, a printed back face, and flip/specialize/prepare
+    /// stashes are deliberately left alone.
     ///
     /// Ordering: install on the displayed face, record, then patch the stash —
     /// and patch **only** this new edit, never the whole list. The stash already
@@ -3023,21 +3042,23 @@ impl GameObject {
         self.restore_token_art_baseline();
     }
 
-    /// Patch the stashed transform-pair swap snapshot with one new perpetual
-    /// edit, without touching any other kind of stashed face.
+    /// Patch the hidden own face stashed in `back_face` with one new perpetual
+    /// edit, without touching a stashed spell face.
     ///
-    /// Face attribution: only a `Transform`-layout swap snapshot is this same
-    /// object's hidden own face (the direction a later transform turns up).
-    /// Adventure/Omen spell slots, modal back faces, face-down/flip/specialize
-    /// stashes are not, and their edits belong only to the face that was
-    /// displayed when the edit was applied.
+    /// Face attribution lives in
+    /// [`crate::game::printed_cards::perpetual_stash_is_own_face`]: a
+    /// `Transform` swap snapshot, the Adventure/Omen in-use creature face
+    /// (`Single`), a displayed modal back's stashed front, and a face-down
+    /// object's real face qualify; an Adventure/Omen spell-face stash, a
+    /// printed (non-snapshot) back, a flip/specialize/prepare stash, and a
+    /// front face displayed in front of a modal back do not.
     fn refresh_stashed_face_with_new_edit(
         &mut self,
         modification: &crate::types::ability::PerpetualModification,
         all_creature_types: &[String],
     ) {
         let gate_passes = self.back_face.as_ref().is_some_and(|stashed| {
-            stashed.is_swap_snapshot && stashed.layout_kind == Some(LayoutKind::Transform)
+            crate::game::printed_cards::perpetual_stash_is_own_face(self, stashed)
         });
         if !gate_passes {
             return;

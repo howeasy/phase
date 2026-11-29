@@ -439,8 +439,18 @@ fn restore_raw(state: &GameState, db: &CardDatabase) -> GameState {
 }
 
 fn restore_wire(persisted: PersistedGameState, db: &CardDatabase) -> GameState {
+    let mut restored = restore_wire_before_layers(persisted, db);
+    restored.layers_dirty.mark_full();
+    evaluate_layers(&mut restored);
+    restored
+}
+
+/// The production wire restore up to the rehydration boundary, before the
+/// final layer flush. A test uses this to observe exactly what the replay
+/// authority itself writes onto a freshly installed printed face.
+fn restore_wire_before_layers(persisted: PersistedGameState, db: &CardDatabase) -> GameState {
     let json = serde_json::to_string(&persisted).expect("a persisted state serializes");
-    let mut restored = serde_json::from_str::<PersistedGameState>(&json)
+    serde_json::from_str::<PersistedGameState>(&json)
         .expect("a persisted state decodes")
         .prepare_for_restore(PersistedRestoreFinalization::DeferUntilRehydrated)
         .expect("a persisted state prepares for restore")
@@ -452,10 +462,12 @@ fn restore_wire(persisted: PersistedGameState, db: &CardDatabase) -> GameState {
             );
             Ok(())
         })
-        .expect("a persisted state finalizes after rehydration");
-    restored.layers_dirty.mark_full();
-    evaluate_layers(&mut restored);
-    restored
+        .expect("a persisted state finalizes after rehydration")
+}
+
+/// The same trusted restore path, stopped at the rehydration boundary.
+fn restore_rehydrated_only(state: &GameState, db: &CardDatabase) -> GameState {
+    restore_wire_before_layers(PersistedGameState::capture(state.clone()), db)
 }
 
 /// Wait until the Automaton's upkeep trigger is presented. With exactly one
@@ -834,8 +846,8 @@ fn prepared_copy_id(state: &GameState, donor: ObjectId) -> ObjectId {
 
 /// Prototype: a prototyped Forgefire Automaton is the {2}{B} 3/2 alternative
 /// set (CR 702.160a + CR 718.3b). Baffling Defenses' perpetual `SetBasePower(0)`
-/// wins layer 7b over the prototype's 7a-installed power (CR 208.4a + CR
-/// 613.4b), leaving live 0/2 and base 0; a card-database reset must re-install
+/// wins layer 7b over the prototype's alternative characteristics under
+/// CR 718.3b (CR 208.4a + CR 613.4b), leaving live 0/2 and base 0; a card-database reset must re-install
 /// the prototype form and replay the recorded set once.
 ///
 /// Discriminating: without the 7b override the live power is the prototype's 3
@@ -1025,6 +1037,93 @@ fn prototype_set_reasserted_on_incremental_entry() {
     assert_eq!(entered.mods, 1);
 }
 
+/// Stack spell: the recorded set must also win over a prototyped spell's
+/// alternative characteristics BEFORE it resolves. CR 718.3b gives the spell
+/// only the prototype's 3/2; the perpetual set is layer 7b (CR 208.4a +
+/// CR 613.4b), so the spell on the stack reads power 0 and toughness 2 (the
+/// prototype's toughness remains the live body). The full-pass SetPT step must
+/// therefore scan objects outside the battlefield; a card-database restore
+/// while the spell is on the stack must agree after the same ordering
+/// (prototype installed, then the layer step re-asserts the set).
+///
+/// Discriminating: restricting the full-pass SetPT scan to battlefield/remote
+/// ids leaves the live power at the prototype's 3, and the `Some(0)` assertion
+/// fails.
+#[test]
+fn prototype_spell_on_stack_reasserts_set_live_and_after_restore() {
+    let db = card_db(&[
+        baffling_defenses_face(),
+        forgefire_automaton_face(),
+        extra_fixture_face("Unsummon"),
+    ]);
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let forgefire = scenario.add_real_card(P0, "Forgefire Automaton", Zone::Hand, &db);
+    let baffling = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, &db);
+    let unsummon = scenario.add_real_card(P1, "Unsummon", Zone::Hand, &db);
+    let mut pool = mana(ManaType::Black, 2);
+    pool.extend(mana(ManaType::White, 1));
+    pool.extend(mana(ManaType::Colorless, 5));
+    scenario.with_mana_pool(P0, pool);
+    scenario.with_mana_pool(P1, mana(ManaType::Blue, 1));
+
+    let mut runner = scenario.build();
+    runner
+        .cast(forgefire)
+        .casting_variant(CastingVariant::Prototype)
+        .alternative_cast(AlternativeCastDecision::Alternative)
+        .resolve();
+    flush_layers(&mut runner);
+    runner.cast(baffling).target_object(forgefire).resolve();
+    flush_layers(&mut runner);
+    assert_eq!(set_base_power(runner.state(), forgefire), Some(0));
+
+    pass_to_p1(&mut runner);
+    runner.cast(unsummon).target_object(forgefire).resolve();
+    assert_eq!(runner.state().objects[&forgefire].zone, Zone::Hand);
+
+    let mid_stack = {
+        let mut commit = runner
+            .cast(forgefire)
+            .casting_variant(CastingVariant::Prototype)
+            .alternative_cast(AlternativeCastDecision::Alternative)
+            .commit();
+        {
+            let spell = &commit.state().objects[&forgefire];
+            assert_eq!(
+                spell.zone,
+                Zone::Stack,
+                "reach guard: the spell is on the stack"
+            );
+            assert!(
+                spell.prototype_form.is_some(),
+                "reach guard: the recast really took the prototype cost"
+            );
+        }
+        commit.state_mut().layers_dirty.mark_full();
+        evaluate_layers(commit.state_mut());
+        let spell = &commit.state().objects[&forgefire];
+        assert_eq!(
+            (spell.power, spell.toughness),
+            (Some(0), Some(2)),
+            "the full-pass SetPT step must re-assert the set over the prototype's 3/2"
+        );
+        assert_eq!(spell.base_power, Some(0));
+        commit.state().clone()
+    };
+
+    let restored = restore(&mid_stack, &db);
+    let spell = &restored.objects[&forgefire];
+    assert_eq!(spell.zone, Zone::Stack);
+    assert_eq!(
+        (spell.power, spell.toughness),
+        (Some(0), Some(2)),
+        "the restore must apply the prototype first and the layer step after it"
+    );
+    assert_eq!(spell.base_power, Some(0));
+    assert_eq!(set_base_power(&restored, forgefire), Some(0));
+}
+
 /// CDA: Tarmogoyf's printed `*`/`1+*` is a characteristic-defining ability
 /// (CR 604.3) that functions in every zone. With a creature and an instant in
 /// the graveyards the live body is 2/3; Baffling Defenses' perpetual set wins
@@ -1097,9 +1196,9 @@ fn tarmogoyf_cda_set_pre_and_post_restore() {
 }
 
 /// Graveyard: a perpetually set base power follows the card across the
-/// battlefield-to-graveyard move (CR 400.7 the object is the same card; the
-/// digital-only "perpetually" edit has no CR entry and is modelled on CR
-/// 208.4a + CR 613.4b). The edit is Teyo's real `[+1]`, which freezes the
+/// battlefield-to-graveyard move (CR 400.7 creates a new game object
+/// represented by the same card; the digital-only "perpetually" edit follows
+/// the card and has no CR entry, modelled on CR 208.4a + CR 613.4b). The edit is Teyo's real `[+1]`, which freezes the
 /// target's toughness as its base power: a Tarmogoyf with a creature and an
 /// instant among the graveyards has CDA toughness 3 (CR 604.3), so the recorded
 /// set is `SetBasePower(3)`. The card then really dies to Lightning Bolt
@@ -1222,6 +1321,67 @@ fn graveyard_cda_base_set_survives_restore() {
     );
 }
 
+/// Hand: a plain Grizzly Bears carrying Baffling Defenses' recorded set is
+/// bounced by Unsummon, so no layer pass has a reason to derive its P/T. A
+/// card-database restore installs the printed 2/2 base and then replays the
+/// recorded edit onto it (CR 400.7 creates a new game object represented by
+/// the same card; the digital-only "perpetually" edit follows the card).
+///
+/// The assertion runs at the rehydration boundary, before the final layer
+/// flush: there the printed power is still live until
+/// `replay_perpetual_mods`' live-P/T sync copies the replayed base into it.
+/// Discriminating: deleting that sync leaves `power == Some(2)` at the
+/// boundary and fails, while the flushed assertions pin that the later full
+/// pass agrees.
+#[test]
+fn hand_plain_card_replay_sync_sets_live_power() {
+    let db = card_db(&[baffling_defenses_face(), extra_fixture_face("Unsummon")]);
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, &db);
+    let baffling = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, &db);
+    let unsummon = scenario.add_real_card(P1, "Unsummon", Zone::Hand, &db);
+    let mut p0_pool = mana(ManaType::White, 1);
+    p0_pool.extend(mana(ManaType::Colorless, 1));
+    scenario.with_mana_pool(P0, p0_pool);
+    scenario.with_mana_pool(P1, mana(ManaType::Blue, 1));
+
+    let mut runner = scenario.build();
+    runner.cast(baffling).target_object(bears).resolve();
+    flush_layers(&mut runner);
+    assert_eq!(set_base_power(runner.state(), bears), Some(0));
+
+    pass_to_p1(&mut runner);
+    runner.cast(unsummon).target_object(bears).resolve();
+    {
+        let card = &runner.state().objects[&bears];
+        assert_eq!(card.zone, Zone::Hand, "Unsummon really returned the card");
+        assert_eq!(card.base_power, Some(0));
+        assert_eq!(card.perpetual_mods.len(), 1);
+    }
+
+    let boundary = restore_rehydrated_only(runner.state(), &db);
+    let card = &boundary.objects[&bears];
+    assert_eq!(card.zone, Zone::Hand);
+    assert_eq!(
+        (card.base_power, card.power),
+        (Some(0), Some(0)),
+        "the replay authority itself must make the live power agree with the \
+         replayed base on a card with no layer-driven P/T"
+    );
+    assert_eq!(
+        (card.base_toughness, card.toughness),
+        (Some(2), Some(2)),
+        "the set touches only power"
+    );
+
+    let restored = restore(&runner.state().clone(), &db);
+    let card = &restored.objects[&bears];
+    assert_eq!(card.zone, Zone::Hand);
+    assert_eq!((card.base_power, card.power), (Some(0), Some(0)));
+    assert_eq!(card.perpetual_mods.len(), 1);
+}
+
 /// Graveyard return: a Tarmogoyf carrying Teyo's frozen `SetBasePower(3)` dies
 /// and is returned by Zombify, a real printed reanimation spell. The base power
 /// after entry must be the recorded set (3), and a card-database restore must
@@ -1236,8 +1396,8 @@ fn graveyard_cda_base_set_survives_restore() {
 /// (guard 2: a CDA source) would escalate a CDA entrant anyway. The counter
 /// assertion below records that. This therefore witnesses the full-pass SetPT
 /// step on the reanimation entry path; the incremental step's discriminator is
-/// a prototype-form 7a overwrite, witnessed separately by
-/// [`prototype_set_reasserted_on_incremental_entry`].
+/// a prototype form's alternative characteristics under CR 718.3b, witnessed
+/// separately by [`prototype_set_reasserted_on_incremental_entry`].
 #[test]
 fn zombify_returned_cda_set_live_power_after_entry_and_restore() {
     let db = card_db(&[teyo_agis_adept_face(), extra_fixture_face("Zombify")]);
@@ -1936,6 +2096,45 @@ fn adventure_stomp_restore_does_not_modify_spell_face() {
         ),
         (None, None)
     );
+
+    // CR 715.3d: resolving the Adventure exiles the card instead of putting it
+    // into its owner's graveyard, and the card then shows its normal creature
+    // face. The restored creature stash must carry the same edit as the live
+    // one, so both paths exile a 0-power Giant (the `Single` marker's stash is
+    // the in-use creature face, not the spell face).
+    runner.advance_until_stack_empty();
+    let live_exiled = &runner.state().objects[&giant];
+    assert_eq!(
+        (live_exiled.zone, live_exiled.name.as_str()),
+        (Zone::Exile, "Bonecrusher Giant"),
+        "reach guard: the resolved Adventure exiles the card's normal face"
+    );
+    assert_eq!(
+        (live_exiled.base_power, live_exiled.power),
+        (Some(0), Some(0)),
+        "live: the exiled Giant keeps Baffling Defenses' recorded set"
+    );
+
+    let mut restored_runner = GameRunner::from_state(restored);
+    restored_runner.advance_until_stack_empty();
+    let restored_exiled = &restored_runner.state().objects[&giant];
+    assert_eq!(
+        (restored_exiled.zone, restored_exiled.name.as_str()),
+        (Zone::Exile, "Bonecrusher Giant")
+    );
+    assert_eq!(
+        (
+            restored_exiled.base_power,
+            restored_exiled.base_toughness,
+            restored_exiled.power
+        ),
+        (
+            live_exiled.base_power,
+            live_exiled.base_toughness,
+            live_exiled.power
+        ),
+        "a mid-stack restore must resolve Stomp into the same edited Giant"
+    );
 }
 
 /// MDFC land face gate: a spell//land modal card carrying a recorded base-power
@@ -1951,10 +2150,11 @@ fn adventure_stomp_restore_does_not_modify_spell_face() {
 /// land face is played. Kazandu Mammoth reaches the same
 /// `CopiedFaceUp::ModalBack` gate through a real path.
 ///
-/// Discriminating: the gate is the P/T-axis clause (`base_power.is_some() ||
-/// base_toughness.is_some()`) of that `ModalBack` branch. Removing it lets the
-/// rehydrate replay install `SetBasePower(0)`; the layer-7b step then writes live
-/// 0 power, so `base_power`/`power` become `Some(0)` and this test fails.
+/// Discriminating: the gate is the printed-P/T clause (`base_power.is_some() ||
+/// base_toughness.is_some()`) in `install_perpetual_modification` (and its twin
+/// in `apply_perpetual_base_pt_overrides`). Removing it lets the rehydrate
+/// replay install `SetBasePower(0)`; the layer-7b step then writes live 0 power,
+/// so `base_power`/`power` become `Some(0)` and this test fails.
 #[test]
 fn mdfc_land_face_restore_has_no_pt() {
     let db = card_db_with_layouts(
@@ -2085,25 +2285,88 @@ fn face_down_2_2_survives_recorded_set() {
     );
 }
 
-/// Layer-1 copy gate: a copy effect's characteristics win over a perpetual
-/// base-power set recorded on the copy object. Clone really enters as a copy of
-/// Grizzly Bears, and Baffling Defenses is then really cast on the Clone. The
-/// layer pass must keep the copied 2/2 live even though `SetBasePower(0)` is
-/// recorded on the Clone.
+/// Face-down stash attribution: a manifested Wall of Stone really takes Teyo's
+/// `[+1]` while face down (a 2/2 face-down creature). The edit includes the
+/// "can attack as though it didn't have defender" static, which the face-down
+/// profile itself carries; turning the card face up (CR 701.40b) installs the
+/// stashed real Wall of Stone (CR 708.2a), so the stash must have been patched
+/// when the edit was applied or the revealed Wall loses the permission
+/// (CR 609.4 applies it to CR 702.3b's defender restriction).
 ///
-/// Modelling choice, not a CR rule: `apply_perpetual_base_pt_overrides` skips
-/// the layer-7b override whenever `layer1_copy_effect.is_some()`, so the copy's
-/// layer-1 characteristics stand. A strict CR 613.4b reading would let the later
-/// set win over the copy; the source documents face authority as the copied
-/// characteristics, and this test pins the implemented choice. The copied
-/// Grizzly Bears is the object whose body is copied, not the edited object; the
-/// Clone received the set itself, so this is the gate's case.
-///
-/// Discriminating: removing the `obj.layer1_copy_effect.is_some()` clause makes
-/// the 7b step write live power 0 (the recorded set) over the copied 2/2, and
-/// the `power == Some(2)` assertion fails.
+/// Discriminating: narrowing `perpetual_stash_is_own_face` back to
+/// Transform-only stops the apply-time patch; the revealed Wall then reports
+/// `(0, 0)` static counts.
 #[test]
-fn layer1_copy_keeps_copied_pt() {
+fn face_down_edit_reaches_revealed_creature() {
+    let db = card_db(&[teyo_agis_adept_face(), extra_fixture_face("Scroll of Fate")]);
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let wall = scenario.add_real_card(P0, "Wall of Stone", Zone::Hand, &db);
+    let scroll = scenario.add_real_card(P0, "Scroll of Fate", Zone::Battlefield, &db);
+    let teyo = scenario.add_real_card(P0, "Teyo, Aegis Adept", Zone::Battlefield, &db);
+    let mut pool = mana(ManaType::Red, 2);
+    pool.extend(mana(ManaType::Colorless, 1));
+    scenario.with_mana_pool(P0, pool);
+
+    let mut runner = scenario.build();
+    manifest_with_scroll_of_fate(&mut runner, scroll, wall);
+    flush_layers(&mut runner);
+    assert!(
+        runner.state().objects[&wall].face_down,
+        "reach guard: Scroll of Fate manifested the Wall face down"
+    );
+
+    let plus_one = loyalty_ability_index(&runner, teyo, 1);
+    runner
+        .activate(teyo, plus_one)
+        .target_object(wall)
+        .resolve();
+    flush_layers(&mut runner);
+    assert_eq!(
+        attack_static_counts(runner.state(), wall),
+        (1, 1),
+        "the face-down body has the granted attack permission live"
+    );
+
+    runner
+        .act(GameAction::TurnFaceUp {
+            object_id: wall,
+            x: 0,
+        })
+        .expect("the manifested Wall of Stone must be turnable face up");
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ManaPayment { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("finalize the turn-face-up mana payment");
+            }
+            WaitingFor::Priority { .. } => break,
+            other => panic!("unexpected wait while turning {other:?} face up"),
+        }
+    }
+    let revealed = &runner.state().objects[&wall];
+    assert!(!revealed.face_down, "reach guard: the Wall turned face up");
+    assert_eq!(revealed.name, "Wall of Stone");
+    assert_eq!(
+        attack_static_counts(runner.state(), wall),
+        (1, 1),
+        "the reveal must restore the stashed Wall WITH Teyo's attack permission"
+    );
+}
+
+/// Layer-1 copy with a later recorded set: the copy's characteristics are
+/// applied in layer 1a (CR 613.2a), but Baffling Defenses' base-power set is a
+/// layer-7b effect (CR 613.4b) and wins over the copied body. The Clone copying
+/// Grizzly Bears is really cast, then really takes the set; the Clone must read
+/// live 0/2 while the Grizzly Bears donor it copied stays a 2/2.
+///
+/// Discriminating: restoring the `obj.layer1_copy_effect.is_some()` skip in
+/// `apply_perpetual_base_pt_overrides` leaves the copied 2 power live, so the
+/// `power == Some(0)` assertion fails. The donor assertions pin that the write
+/// lands on the copy object only.
+#[test]
+fn layer1_copy_receives_recorded_set_without_touching_donor() {
     let db = card_db(&[baffling_defenses_face(), extra_fixture_face("Clone")]);
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
@@ -2148,7 +2411,22 @@ fn layer1_copy_keeps_copied_pt() {
     assert_eq!(copied.base_power, Some(0));
     assert_eq!(
         (copied.power, copied.toughness),
-        (Some(2), Some(2)),
-        "the gate keeps the copied Grizzly Bears body live"
+        (Some(0), Some(2)),
+        "CR 613.4b: the later set wins over the copied layer-1a body"
+    );
+    let donor = &runner.state().objects[&bears];
+    assert_eq!(
+        (
+            donor.base_power,
+            donor.base_toughness,
+            donor.power,
+            donor.toughness
+        ),
+        (Some(2), Some(2), Some(2), Some(2)),
+        "the copied body's donor keeps its own 2/2"
+    );
+    assert!(
+        donor.perpetual_mods.is_empty(),
+        "the recorded edit belongs to the Clone, not the donor"
     );
 }
