@@ -431,10 +431,9 @@ fn krond_loses_its_aura_in_response_and_exiles_nothing() {
         .events()
         .iter()
         .filter_map(|event| match event {
-            GameEvent::StackResolved {
-                object_id,
-                outcome,
-            } if *object_id == trigger_entry => Some(*outcome),
+            GameEvent::StackResolved { object_id, outcome } if *object_id == trigger_entry => {
+                Some(*outcome)
+            }
             _ => None,
         })
         .collect();

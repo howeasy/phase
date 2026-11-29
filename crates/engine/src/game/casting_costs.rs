@@ -26126,10 +26126,9 @@ mod tests {
         let outcomes: Vec<_> = events
             .iter()
             .filter_map(|event| match event {
-                GameEvent::StackResolved {
-                    object_id,
-                    outcome,
-                } if *object_id == spell => Some(*outcome),
+                GameEvent::StackResolved { object_id, outcome } if *object_id == spell => {
+                    Some(*outcome)
+                }
                 _ => None,
             })
             .collect();
@@ -26289,10 +26288,9 @@ mod tests {
         let outcomes: Vec<_> = events
             .iter()
             .filter_map(|event| match event {
-                GameEvent::StackResolved {
-                    object_id,
-                    outcome,
-                } if *object_id == spell => Some(*outcome),
+                GameEvent::StackResolved { object_id, outcome } if *object_id == spell => {
+                    Some(*outcome)
+                }
                 _ => None,
             })
             .collect();
