@@ -5,7 +5,10 @@ import type { GameObject, ObjectId } from "../../adapter/types.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
 import { useInspectHoverProps } from "../../hooks/useInspectHoverProps.ts";
-import { usePendingChoiceRingClass } from "../../hooks/useIsPendingChoiceSource.ts";
+import {
+  useIsPendingChoiceSource,
+  usePendingChoiceRingClass,
+} from "../../hooks/useIsPendingChoiceSource.ts";
 import { useCanActForWaitingState, usePlayerId } from "../../hooks/usePlayerId.ts";
 import { objectImageProps } from "../../services/cardImageLookup.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
@@ -92,6 +95,7 @@ export function LibraryPile({ playerId, size, onView }: LibraryPileProps) {
   });
   // 441: a visible top card is a chooser source too — a plot special action
   // from the top of the library opens the ability chooser on this object.
+  const isPendingChoiceSource = useIsPendingChoiceSource(topObjectId ?? undefined);
   const pendingChoiceRingClass = usePendingChoiceRingClass(topObjectId ?? undefined);
   // A card flight is presenting the top card itself, so the pile shows a back
   // in its place.
@@ -212,7 +216,7 @@ export function LibraryPile({ playerId, size, onView }: LibraryPileProps) {
         {...topHoverProps}
         className={`relative block h-full w-full overflow-hidden rounded-lg border shadow-md ${
           canPlay
-            ? `border-amber-400 ${pendingChoiceRingClass ? "" : CASTABLE_AFFORDANCE_IDLE} cursor-pointer`
+            ? `border-amber-400 ${isPendingChoiceSource ? "" : CASTABLE_AFFORDANCE_IDLE} cursor-pointer`
             : isRevealed
               ? `border-amber-500 ${canView ? "cursor-pointer" : "cursor-default"}`
               : isPeeking

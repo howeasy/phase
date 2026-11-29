@@ -225,6 +225,9 @@ describe("hand pending ability choice (441)", () => {
     card.abilities = [
       {
         kind: "Activated",
+        // CR 113.6: activated abilities default to the battlefield; a
+        // hand-zone activation must name Hand on its definition.
+        activation_zone: "Hand",
         cost: { type: "Mana", cost: { type: "Cost", shards: [], generic: 2 } },
         description: "{2}: Test Hand Pinger deals 1 damage.",
         effect: { type: "DealDamage" },
@@ -287,6 +290,8 @@ describe("hand pending ability choice (441)", () => {
     // graveyard activation below misstates no printed card.
     const ability = {
       kind: "Activated",
+      // CR 113.6: this wing activation functions only from the graveyard.
+      activation_zone: "Graveyard",
       cost: { type: "Mana", cost: { type: "Cost", shards: [], generic: 2 } },
       description: "{2}: Test Graveyard Ability deals 1 damage.",
       effect: { type: "DealDamage" },

@@ -555,22 +555,27 @@ describe("LibraryPile activation confirm setting (441)", () => {
     expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
   });
 
-  it("rings the visible top card while its chooser is open", () => {
-    setStore({ topCardName: "Test Library Spell", canPeek: true, actions: [plotAction(42)] });
-    act(() =>
-      useUiStore.setState({
-        pendingAbilityChoice: { objectId: 42, actions: [] },
-      }),
-    );
+  it("rings exactly one top card, with no amber ring, when the chooser opens from the real click", () => {
+    const action = plotAction(42);
+    usePreferencesStore.setState({ confirmActivations: true });
+    setStore({ topCardName: "Test Library Spell", canPeek: true, actions: [action] });
 
-    render(<LibraryPile playerId={0} />);
+    const { container } = render(<LibraryPile playerId={0} />);
     const button = screen.getByRole("button", {
       name: /activate test library spell from top of library/i,
     });
+    expect(button.className).toContain("ring-amber-500/60");
 
-    expect(button.className).toContain("ring-cyan-300");
+    fireEvent.click(button);
+
+    expect(useUiStore.getState().pendingAbilityChoice).toEqual({
+      objectId: 42,
+      actions: [action],
+    });
+    const cyanRings = container.querySelectorAll('[class*="ring-cyan-300"]');
+    expect(cyanRings).toHaveLength(1);
+    expect(cyanRings[0]).toBe(button);
+    expect(container.querySelector('[class*="ring-amber"]')).toBeNull();
     expect(button.className).toContain("transition-shadow");
-    // The amber playable ring yields to the pending one.
-    expect(button.className).not.toContain("ring-amber-500/60");
   });
 });

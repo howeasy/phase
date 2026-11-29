@@ -510,17 +510,25 @@ describe("CommanderCardZone pending ability choice ring (441)", () => {
     useUiStore.setState({ pendingAbilityChoice: null });
   });
 
-  it("rings the tile while the choice is pending and clears it after", () => {
-    seedStores([]);
-    act(() =>
-      useUiStore.setState({
-        pendingAbilityChoice: { objectId: COMMANDER_ID, actions: [] },
-      }),
-    );
+  it("rings exactly one tile when two ninjutsu options open the chooser from the real click", () => {
+    // The engine publishes one ActivateNinjutsu per returnable attacker, so
+    // two attackers is the genuine multi-option gesture this surface handles.
+    const actions = [ninjutsuAction(9), ninjutsuAction(12)];
+    seedStores(actions);
 
-    render(<CommanderCardZone playerId={0} />);
+    const { container } = render(<CommanderCardZone playerId={0} />);
     const tile = screen.getByRole("button");
-    expect(tile.className).toContain("ring-cyan-300");
+
+    fireEvent.click(tile);
+
+    expect(useUiStore.getState().pendingAbilityChoice).toEqual({
+      objectId: COMMANDER_ID,
+      actions,
+    });
+    const cyanRings = container.querySelectorAll('[class*="ring-cyan-300"]');
+    expect(cyanRings).toHaveLength(1);
+    expect(cyanRings[0]).toBe(tile);
+    expect(container.querySelector('[class*="ring-amber"]')).toBeNull();
     expect(tile.className).toContain("transition-shadow");
 
     act(() => useUiStore.setState({ pendingAbilityChoice: null }));
@@ -528,16 +536,22 @@ describe("CommanderCardZone pending ability choice ring (441)", () => {
   });
 
   it("gives the pending ring precedence over the amber actionable ring", () => {
-    seedStores([castAction()]);
-    act(() =>
-      useUiStore.setState({
-        pendingAbilityChoice: { objectId: COMMANDER_ID, actions: [] },
-      }),
-    );
+    // A castable commander (amber) plus two ninjutsu options: the click opens
+    // the ninjutsu chooser and the cyan ring must replace the amber one.
+    seedStores([castAction(), ninjutsuAction(9), ninjutsuAction(12)]);
 
     const { container } = render(<CommanderCardZone playerId={0} />);
     const tile = screen.getByRole("button");
+    expect(
+      container.querySelector('[class*="ring-amber-400/60"]'),
+    ).not.toBeNull();
 
+    fireEvent.click(tile);
+
+    expect(useUiStore.getState().pendingAbilityChoice).toEqual({
+      objectId: COMMANDER_ID,
+      actions: [ninjutsuAction(9), ninjutsuAction(12)],
+    });
     expect(tile.className).toContain("ring-cyan-300");
     // The amber castable ring is gone, not layered under the cyan one.
     expect(

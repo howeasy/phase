@@ -1305,7 +1305,7 @@ export const PermanentCard = memo(function PermanentCard({
       <div
         aria-hidden
         data-pending-choice-ring="true"
-        className={`pointer-events-none absolute inset-0 z-30 ${highlightRadiusClass} ${pendingChoiceRing.ringClass} ${
+        className={`pointer-events-none absolute inset-0 z-30 ${highlightRadiusClass} ${pendingChoiceRing.baseRingClass} ${
           pendingChoiceRing.transition ? "transition-opacity duration-150" : ""
         } ${pendingChoiceRing.isSource ? "opacity-100" : "opacity-0"}`}
       />

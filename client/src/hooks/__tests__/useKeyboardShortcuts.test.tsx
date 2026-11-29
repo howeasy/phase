@@ -321,4 +321,31 @@ describe("useKeyboardShortcuts while an ability chooser is open", () => {
       expect.objectContaining({ type: "SetAutoPass" }),
     );
   });
+
+  it("swallows a held Enter after the chooser closes until the key is released", () => {
+    seedPriority({ objectId: 42, actions: [] });
+    render(<KeyboardHarness />);
+
+    // The chooser owns the initial press. It confirms the focused option, but
+    // the player keeps the key down.
+    const held = pressKeyEvent({ key: "Enter", code: "Enter", cancelable: true });
+    expect(held.defaultPrevented).toBe(false);
+    expect(dispatchActionMock).not.toHaveBeenCalled();
+
+    // The chooser is gone; the same physical key now auto-repeats.
+    act(() => useUiStore.setState({ pendingAbilityChoice: null }));
+    const repeat = pressKeyEvent({ key: "Enter", code: "Enter", repeat: true, cancelable: true });
+    expect(repeat.defaultPrevented).toBe(false);
+    expect(dispatchActionMock).not.toHaveBeenCalled();
+
+    // Release ends the suppression; a fresh press is an ordinary shortcut.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", code: "Enter" }));
+    });
+    const fresh = pressKeyEvent({ key: "Enter", code: "Enter", cancelable: true });
+    expect(fresh.defaultPrevented).toBe(true);
+    expect(dispatchActionMock).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "SetAutoPass" }),
+    );
+  });
 });

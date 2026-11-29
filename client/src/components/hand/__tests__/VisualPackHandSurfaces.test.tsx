@@ -302,7 +302,9 @@ describe("visual-pack owned hand surfaces", () => {
  * chooser while `confirmActivations` is on, and dispatches it while off.
  * The drawer itself gets no ring (spec §2: it closes when the chooser opens).
  * Synthetic fixture only: the hand card's activation costs mana, not {T} —
- * a tap cost cannot be paid from hand (the permanent is not on the battlefield).
+ * a tap cost cannot be paid from hand (the permanent is not on the battlefield)
+ * — and names Hand as its activation zone (CR 113.6), so the engine would
+ * publish it for this card.
  */
 describe("mobile hand drawer activation confirm setting (441)", () => {
   function seedDrawerPinger(confirm: boolean) {
@@ -315,6 +317,10 @@ describe("mobile hand drawer activation confirm setting (441)", () => {
       abilities: [
         {
           kind: "Activated",
+          // CR 113.6: activated abilities default to functioning only on the
+          // battlefield; a hand-zone activation must name Hand (the serialized
+          // key is `activation_zone`, as `AbilityDefinition` emits it).
+          activation_zone: "Hand",
           cost: { type: "Mana", cost: { type: "Cost", shards: [], generic: 2 } },
           description: "{2}: Test Drawer Pinger deals 1 damage.",
           effect: { type: "DealDamage" },

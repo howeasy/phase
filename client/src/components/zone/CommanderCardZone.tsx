@@ -8,7 +8,10 @@ import { dispatchAction } from "../../game/dispatch.ts";
 import { previewAutomaticManaPayment } from "../../game/manaPaymentPreview.ts";
 import { useCardHover } from "../../hooks/useCardHover.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
-import { usePendingChoiceRingClass } from "../../hooks/useIsPendingChoiceSource.ts";
+import {
+  useIsPendingChoiceSource,
+  usePendingChoiceRingClass,
+} from "../../hooks/useIsPendingChoiceSource.ts";
 import { useLocalizedCardName } from "../../hooks/useEngineCardData.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { getPlayerId, useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
@@ -83,6 +86,7 @@ function CommanderCard({
   const inspectObject = useUiStore((s) => s.inspectObject);
   const setPendingAbilityChoice = useUiStore((s) => s.setPendingAbilityChoice);
   // 441: the ability chooser marks its source with a steady cyan ring.
+  const isPendingChoiceSource = useIsPendingChoiceSource(commander.id);
   const pendingChoiceRingClass = usePendingChoiceRingClass(commander.id);
   // Canonical art path (services/cardImageLookup): resolve by the engine's
   // `printed_ref.oracle_id` + face name, exactly as every other object surface
@@ -242,7 +246,7 @@ function CommanderCard({
       data-object-id={commander.id}
       className={`group relative ${
         canCast ? "cursor-grab" : canNinjutsu ? "cursor-pointer" : "cursor-default"
-      } ${pendingChoiceRingClass ? `rounded-lg ${pendingChoiceRingClass}` : ""}`}
+      } ${isPendingChoiceSource ? `rounded-lg ${pendingChoiceRingClass}` : pendingChoiceRingClass}`}
       title={
         canCast
           ? isSignatureSpell
@@ -311,7 +315,7 @@ function CommanderCard({
       {/* Actionable glow ring — castable or commander-ninjutsu available. The
           pending-choice ring takes precedence: while the chooser is open it is
           what the player must answer, so the amber ring yields. */}
-      {(canCast || canNinjutsu) && !pendingChoiceRingClass && (
+      {(canCast || canNinjutsu) && !isPendingChoiceSource && (
         <div className={`absolute inset-0 rounded-lg ${CASTABLE_AFFORDANCE_ACTIVE}`} />
       )}
 

@@ -66,6 +66,12 @@ export function useKeyboardShortcuts({
   }, []);
 
   useEffect(() => {
+    // `e.code`s of Space/Enter presses the ability chooser swallowed while it
+    // was open. The player may still be holding the key when the chooser
+    // closes (the press confirmed the choice), so the key's auto-repeats must
+    // not fall through to the game shortcuts. Cleared only by that key's
+    // keyup or by window blur.
+    const suppressedKeys = new Set<string>();
     const handler = (e: KeyboardEvent) => {
       // Don't fire shortcuts when typing in input fields
       const target = e.target as HTMLElement;
@@ -77,6 +83,9 @@ export function useKeyboardShortcuts({
       ) {
         return;
       }
+
+      // A key held over from the ability chooser stays inert until released.
+      if (suppressedKeys.has(e.code)) return;
 
       const {
         gameState,
@@ -113,6 +122,9 @@ export function useKeyboardShortcuts({
       // keys must neither pass priority nor toggle auto-pass behind it.
       // Escape still falls through to its own handling below.
       if (uiState.pendingAbilityChoice != null && (e.key === " " || e.key === "Enter")) {
+        // Remember the physical key: if it is still down when the chooser
+        // closes, its repeats must stay inert.
+        suppressedKeys.add(e.code);
         return;
       }
 
@@ -252,9 +264,20 @@ export function useKeyboardShortcuts({
       }
     };
 
+    // Releasing the held key re-arms it; losing focus means its keyup will
+    // never arrive, so forget every held key on blur.
+    const keyupHandler = (e: KeyboardEvent) => {
+      suppressedKeys.delete(e.code);
+    };
+    const blurHandler = () => suppressedKeys.clear();
+
     window.addEventListener("keydown", handler);
+    window.addEventListener("keyup", keyupHandler);
+    window.addEventListener("blur", blurHandler);
     return () => {
       window.removeEventListener("keydown", handler);
+      window.removeEventListener("keyup", keyupHandler);
+      window.removeEventListener("blur", blurHandler);
     };
   }, [sandboxToolsAvailable]);
 }

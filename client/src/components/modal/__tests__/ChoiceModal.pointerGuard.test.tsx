@@ -128,24 +128,65 @@ describe("ChoiceModal pointer guard for the confirm step", () => {
     expect(onChoose).toHaveBeenCalledWith("0");
   });
 
-  it.each(["pointerLeave", "pointerCancel"] as const)(
-    "does not treat a cancelled pointer gesture (%s) as the click's origin",
-    (eventName) => {
-      const { onChoose, option } = renderModal({ pointerGuardMs: GUARD_MS });
+  it("rejects the second tap of a touch double-tap even after pointerup/leave", () => {
+    const { onChoose, option } = renderModal({ pointerGuardMs: GUARD_MS });
 
-      // The gesture starts on the option but is cancelled before any click.
-      fireEvent.pointerDown(option);
-      if (eventName === "pointerLeave") fireEvent.pointerLeave(option);
-      else fireEvent.pointerCancel(option);
+    // A touch browser fires pointerup and pointerleave BEFORE the click that
+    // follows the same tap; clearing the pointer origin on either would let the
+    // tap accept the chooser it just opened.
+    fireEvent.pointerDown(option, { button: 0, pointerType: "touch", pointerId: 1 });
+    fireEvent.pointerUp(option, { button: 0, pointerType: "touch", pointerId: 1 });
+    fireEvent.pointerLeave(option, { button: 0, pointerType: "touch", pointerId: 1 });
+    // A cancelled gesture must not clear the record either: the click that
+    // follows still belongs to the press that opened the chooser.
+    fireEvent.pointerCancel(option, { button: 0, pointerType: "touch", pointerId: 1 });
+    fireEvent.click(option);
 
-      // A later keyboard/programmatic click inside the window is not the
-      // cancelled pointer's click and must be accepted.
-      fireEvent.click(option);
+    expect(onChoose).not.toHaveBeenCalled();
+  });
 
-      expect(onChoose).toHaveBeenCalledTimes(1);
-      expect(onChoose).toHaveBeenCalledWith("0");
-    },
-  );
+  it("accepts the same touch tap once the guard window has elapsed", () => {
+    const { onChoose, option } = renderModal({ pointerGuardMs: GUARD_MS });
+
+    nowMs = GUARD_MS + 1;
+    fireEvent.pointerDown(option, { button: 0, pointerType: "touch", pointerId: 1 });
+    fireEvent.pointerUp(option, { button: 0, pointerType: "touch", pointerId: 1 });
+    fireEvent.pointerLeave(option, { button: 0, pointerType: "touch", pointerId: 1 });
+    fireEvent.click(option);
+
+    expect(onChoose).toHaveBeenCalledTimes(1);
+    expect(onChoose).toHaveBeenCalledWith("0");
+  });
+
+  it("does not treat a secondary-button press as the click's origin", () => {
+    const { onChoose, option } = renderModal({ pointerGuardMs: GUARD_MS });
+
+    // A context-menu press on the option must not swallow a later
+    // programmatic/keyboard click inside the window.
+    fireEvent.pointerDown(option, { button: 2 });
+    fireEvent.click(option);
+
+    expect(onChoose).toHaveBeenCalledTimes(1);
+    expect(onChoose).toHaveBeenCalledWith("0");
+  });
+
+  it("keeps the held-key repeat suppression across an unrelated keyup", () => {
+    const { onChoose, option } = renderModal({ pointerGuardMs: GUARD_MS });
+
+    fireEvent.keyDown(option, { key: "Enter", code: "Enter", repeat: true });
+
+    // Some other key released while Enter is still held.
+    fireEvent.keyUp(option, { key: "a", code: "KeyA" });
+    fireEvent.click(option);
+    expect(onChoose).not.toHaveBeenCalled();
+
+    // Releasing the held key is what ends suppression.
+    fireEvent.keyUp(option, { key: "Enter", code: "Enter" });
+    nowMs = GUARD_MS + 1;
+    fireEvent.click(option);
+    expect(onChoose).toHaveBeenCalledTimes(1);
+    expect(onChoose).toHaveBeenCalledWith("0");
+  });
 
   it("forgets a held-key repeat on blur, even for a direct click", () => {
     const { onChoose, option } = renderModal({ pointerGuardMs: GUARD_MS });

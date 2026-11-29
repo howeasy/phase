@@ -3411,18 +3411,45 @@ describe("PermanentCard", () => {
       expect(pendingChoiceRingClass(container)).toContain("duration-150");
 
       setChoice(null);
-      // Still mounted, now faded out — a conditionally mounted node would pop.
+      // Still mounted with the ring classes and only its opacity changed — a
+      // conditionally mounted (or class-swapped) node would pop, never fade.
       expect(pendingChoiceRingClass(container)).toContain("opacity-0");
-      expect(pendingChoiceRingClass(container)).not.toContain("ring-cyan-300");
+      expect(pendingChoiceRingClass(container)).not.toContain("opacity-100");
+      expect(pendingChoiceRingClass(container)).toContain("ring-cyan-300");
+      expect(pendingChoiceRingClass(container)).toContain(PENDING_SHADOW);
     });
 
-    it("does not ring any other card", () => {
+    it("does not show the ring opacity for any other card", () => {
       setChoice(99);
 
       const { container } = renderPermanent();
 
       expect(pendingChoiceRingClass(container)).toContain("opacity-0");
-      expect(pendingChoiceRingClass(container)).not.toContain("ring-cyan-300");
+      expect(pendingChoiceRingClass(container)).not.toContain("opacity-100");
+      // The always-mounted overlay keeps the classes; only its opacity hides it.
+      expect(pendingChoiceRingClass(container)).toContain("ring-cyan-300");
+    });
+
+    it("drops the transition classes at animation speed 0", () => {
+      usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
+      setChoice(1);
+
+      const { container } = renderPermanent();
+
+      expect(pendingChoiceRingClass(container)).toContain("opacity-100");
+      expect(pendingChoiceRingClass(container)).toContain("ring-cyan-300");
+      expect(pendingChoiceRingClass(container)).not.toContain("transition-opacity");
+    });
+
+    it("omits the glow but keeps the ring classes under minimal vfx", () => {
+      usePreferencesStore.setState({ vfxQuality: "minimal" });
+      setChoice(1);
+
+      const { container } = renderPermanent();
+
+      expect(pendingChoiceRingClass(container)).toContain("ring-2");
+      expect(pendingChoiceRingClass(container)).toContain("ring-cyan-300");
+      expect(pendingChoiceRingClass(container)).not.toContain(PENDING_SHADOW);
     });
 
     it("marks the representative when the source is a covered group member", () => {
@@ -3476,8 +3503,9 @@ describe("PermanentCard", () => {
 
       expect(dispatchAction).toHaveBeenCalledWith(action);
       expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
+      // The overlay is always mounted; no chooser means it stays invisible.
       expect(pendingChoiceRingClass(container)).toContain("opacity-0");
-      expect(pendingChoiceRingClass(container) ?? "").not.toContain(PENDING_SHADOW);
+      expect(pendingChoiceRingClass(container)).not.toContain("opacity-100");
     });
   });
 });

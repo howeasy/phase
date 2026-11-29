@@ -96,13 +96,24 @@ interface ChoiceModalProps {
   /** Defaults to `stacked`. */
   layout?: ChoiceModalLayout;
   /**
-   * When > 0, a pointer click/tap on an option is ignored for this many ms
-   * after the modal mounts. Keyboard (non-repeat) and programmatic activation,
-   * close/Escape/backdrop dismissal are never delayed. 0 (default) leaves
-   * every interaction exactly as before.
+   * When > 0, a click whose origin is a primary-button pointerdown is ignored
+   * for this many ms after the modal mounts. A keyboard activation (its
+   * keydown clears the pointer record) and any click with no preceding
+   * primary press are never delayed; close/Escape/backdrop dismissal is never
+   * delayed. 0 (default) leaves every interaction exactly as before.
    */
   pointerGuardMs?: number;
 }
+
+/**
+ * How long a recorded primary-button `pointerdown` classifies a later `click`
+ * as pointer-originated. The browser does not guarantee that `pointerup`,
+ * `pointerleave` or `pointercancel` precedes the click (touch fires up/out
+ * before click), so the origin is remembered by time instead of by gesture
+ * completion. Longer than the guard window so a tap that merely lands late in
+ * the window is still classified correctly.
+ */
+const POINTER_CLICK_MAX_AGE_MS = 1500;
 
 export function ChoiceModal({
   title,
@@ -121,8 +132,11 @@ export function ChoiceModal({
   // Guard state for the confirm step. `mountedAt` is per mount, so the caller
   // keying the modal on the pending object resets the window for a new prompt.
   const mountedAt = useRef(performance.now());
-  const viaPointer = useRef(false);
-  const repeatSeen = useRef(false);
+  // When the last primary-button press began, or `null`. `onClick` consumes it.
+  const lastPointerDownAt = useRef<number | null>(null);
+  // Set to the `code` of an auto-repeating keydown that is still held. Only a
+  // keyup of that same code (or blur / a new pointerdown) clears it.
+  const repeatKey = useRef<string | null>(null);
   const ownerPrinting = useGameStore((s) =>
     previewObjectId == null ? undefined : s.gameState?.objects[previewObjectId]?.printing,
   );
@@ -142,55 +156,54 @@ export function ChoiceModal({
     <button
       key={opt.id}
       aria-disabled={opt.disabled || undefined}
-      onPointerDown={() => {
-        viaPointer.current = true;
+      onPointerDown={(event) => {
+        // Secondary/middle presses are not activations; they never make a
+        // later programmatic or keyboard click look pointer-originated.
+        if (event.button !== 0) return;
+        lastPointerDownAt.current = performance.now();
         // A new pointer gesture ends any stale held-key state.
-        repeatSeen.current = false;
+        repeatKey.current = null;
       }}
-      // A cancelled gesture (pointerdown then leave/cancel with no click) must
-      // not make a later keyboard click look like a pointer click.
-      onPointerLeave={() => {
-        viaPointer.current = false;
-      }}
-      onPointerCancel={() => {
-        viaPointer.current = false;
-      }}
+      // Deliberately no onPointerLeave/onPointerCancel reset: touch fires
+      // pointerup and pointerleave before the click, so clearing the record
+      // there would let a second tap through inside the guard window.
+      //
       // Losing focus means a held key's keyup will not land here; forget the
       // repeat so a later click is not misclassified.
       onBlur={() => {
-        repeatSeen.current = false;
+        repeatKey.current = null;
       }}
       // Auto-repeated keydowns are prevented so a held Enter/Space cannot
-      // activate the option again; `repeatSeen` also drops a click that still
-      // arrives while the key is held.
+      // activate the option again; `repeatKey` also drops a click that still
+      // arrives while that key is held. Any keyboard press supersedes the
+      // pointer origin of its own click (keyboard/assistive clicks follow the
+      // keydown; a held Space activates on keyup, but its keydown already
+      // cleared the record).
       onKeyDown={(event) => {
-        // Any fresh keyboard press supersedes the pointer origin of a click.
-        viaPointer.current = false;
-        if (pointerGuardMs > 0) {
-          if (event.repeat) {
-            event.preventDefault();
-            repeatSeen.current = true;
-          } else {
-            // A fresh press ends any stale held-key state (e.g. a keyup that
-            // landed outside the button).
-            repeatSeen.current = false;
-          }
+        lastPointerDownAt.current = null;
+        if (pointerGuardMs > 0 && event.repeat) {
+          event.preventDefault();
+          repeatKey.current = event.code;
         }
       }}
       onKeyUp={(event) => {
-        // A held Space activates on keyup; preventing it cancels that click.
-        if (pointerGuardMs > 0 && repeatSeen.current) {
-          event.preventDefault();
-          repeatSeen.current = false;
+        // Only the release of the held key ends repeat suppression; an
+        // unrelated keyup must not re-enable the option under a held Enter.
+        if (repeatKey.current !== null && event.code === repeatKey.current) {
+          // A held Space activates on keyup; preventing it cancels that click.
+          if (pointerGuardMs > 0) event.preventDefault();
+          repeatKey.current = null;
         }
       }}
       onClick={() => {
-        const wasPointer = viaPointer.current;
-        viaPointer.current = false;
+        const pointerDownAt = lastPointerDownAt.current;
+        lastPointerDownAt.current = null;
         if (opt.disabled) return;
+        const wasPointer =
+          pointerDownAt !== null && performance.now() - pointerDownAt <= POINTER_CLICK_MAX_AGE_MS;
         if (
           pointerGuardMs > 0
-          && (repeatSeen.current
+          && (repeatKey.current !== null
             || (wasPointer && performance.now() - mountedAt.current < pointerGuardMs))
         ) {
           return;

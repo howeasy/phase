@@ -70,14 +70,16 @@ describe("useIsPendingChoiceSource", () => {
 });
 
 describe("usePendingChoiceRing", () => {
-  it("reports a non-source surface with an empty ring and the transition decision", () => {
+  it("reports a non-source surface with an empty ring, its always-on base ring and the transition decision", () => {
     const { result } = renderHook(() => usePendingChoiceRing(7));
 
-    expect(result.current).toEqual({
-      isSource: false,
-      ringClass: "",
-      transition: true,
-    });
+    expect(result.current.isSource).toBe(false);
+    expect(result.current.ringClass).toBe("");
+    // The always-mounted overlay paints this even while faded out, so its
+    // opacity can animate rather than the class popping in and out.
+    expect(result.current.baseRingClass).toContain("ring-cyan-300");
+    expect(result.current.baseRingClass).toContain(RING_SHADOW);
+    expect(result.current.transition).toBe(true);
   });
 
   it("returns the ring for the source and a separate transition decision", () => {
@@ -88,6 +90,7 @@ describe("usePendingChoiceRing", () => {
     expect(result.current.isSource).toBe(true);
     expect(result.current.ringClass).toContain("ring-cyan-300");
     expect(result.current.ringClass).toContain(RING_SHADOW);
+    expect(result.current.baseRingClass).toBe(result.current.ringClass);
     expect(result.current.transition).toBe(true);
     // The class string no longer carries the transition: the caller owns it so
     // an always-mounted overlay can animate opacity instead.
@@ -108,19 +111,32 @@ describe("usePendingChoiceRing", () => {
     ).toBe(false);
   });
 
-  it("keeps the ring but omits the glow under minimal vfx", () => {
+  it("keeps the ring but omits the glow under minimal vfx, source or not", () => {
     usePreferencesStore.setState({ vfxQuality: "minimal" });
     chooseFor(7);
 
     const { result } = renderHook(() => usePendingChoiceRing(7));
 
     expect(result.current.ringClass).toBe("ring-2 ring-cyan-300");
+    expect(result.current.baseRingClass).toBe("ring-2 ring-cyan-300");
+
+    act(() => useUiStore.setState({ pendingAbilityChoice: null }));
+    const offSource = renderHook(() => usePendingChoiceRing(7)).result.current;
+    expect(offSource.baseRingClass).toBe("ring-2 ring-cyan-300");
+    expect(offSource.ringClass).toBe("");
   });
 });
 
 describe("usePendingChoiceRingClass", () => {
-  it("is empty when this card is not the source", () => {
-    expect(renderHook(() => usePendingChoiceRingClass(7)).result.current).toBe("");
+  it("keeps only the shadow transition when this card is not the source", () => {
+    const className = renderHook(() => usePendingChoiceRingClass(7)).result.current;
+
+    expect(className).toContain("transition-shadow");
+    expect(className).toContain("duration-150");
+    // Ring and glow stay source-only; the transition is what animates their
+    // removal when the source class disappears in the same render.
+    expect(className).not.toContain("ring-cyan-300");
+    expect(className).not.toContain(RING_SHADOW);
   });
 
   it("paints the steady cyan ring with the 150 ms shadow fade", () => {
@@ -137,7 +153,7 @@ describe("usePendingChoiceRingClass", () => {
     expect(result.current).not.toContain("animate-pulse");
   });
 
-  it("drops the transition under reduced motion", () => {
+  it("drops the transition under reduced motion, source or not", () => {
     motionState.reduced = true;
     chooseFor(7);
 
@@ -145,9 +161,12 @@ describe("usePendingChoiceRingClass", () => {
 
     expect(result.current).toContain("ring-cyan-300");
     expect(result.current).not.toContain("transition-shadow");
+
+    act(() => useUiStore.setState({ pendingAbilityChoice: null }));
+    expect(renderHook(() => usePendingChoiceRingClass(7)).result.current).toBe("");
   });
 
-  it("drops the transition at animation speed 0", () => {
+  it("drops the transition at animation speed 0, source or not", () => {
     usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
     chooseFor(7);
 
@@ -155,6 +174,9 @@ describe("usePendingChoiceRingClass", () => {
 
     expect(result.current).toContain("ring-cyan-300");
     expect(result.current).not.toContain("transition-shadow");
+
+    act(() => useUiStore.setState({ pendingAbilityChoice: null }));
+    expect(renderHook(() => usePendingChoiceRingClass(7)).result.current).toBe("");
   });
 
   it("keeps the ring but drops the glow under minimal vfx", () => {
@@ -168,13 +190,16 @@ describe("usePendingChoiceRingClass", () => {
     expect(result.current).not.toContain(RING_SHADOW);
   });
 
-  it("clears when the choice closes", () => {
+  it("drops the ring but keeps the transition when the choice closes", () => {
     chooseFor(7);
     const { result } = renderHook(() => usePendingChoiceRingClass(7));
-    expect(result.current).not.toBe("");
+    expect(result.current).toContain("ring-cyan-300");
 
     act(() => useUiStore.setState({ pendingAbilityChoice: null }));
 
-    expect(result.current).toBe("");
+    // The class-swap surfaces keep the transition so the shadow removal
+    // animates instead of popping.
+    expect(result.current).not.toContain("ring-cyan-300");
+    expect(result.current).toContain("transition-shadow");
   });
 });
