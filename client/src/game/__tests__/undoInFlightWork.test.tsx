@@ -17,6 +17,7 @@ import { useKeyboardShortcuts } from "../../hooks/useKeyboardShortcuts";
 import { useAppNotificationStore } from "../../stores/appToastStore";
 import { useGameStore } from "../../stores/gameStore";
 import { usePreferencesStore } from "../../stores/preferencesStore";
+import { useUiStore } from "../../stores/uiStore";
 import { buildEngineAdapterMock } from "../../test/factories/engineAdapterFactory";
 import { gameStateFactory } from "../../test/factories/gameStateFactory";
 import {
@@ -215,6 +216,7 @@ describe("work in flight when Undo is pressed", () => {
     useAppNotificationStore.getState().clearNotification();
     abandonPendingDispatches();
     useGameStore.getState().reset();
+    useUiStore.setState({ pendingAbilityChoice: null });
   });
 
   afterEach(() => {
@@ -307,6 +309,27 @@ describe("work in flight when Undo is pressed", () => {
     expect(loggedLines()).toEqual(EARLIER_LINES);
     expect(useGameStore.getState().stateHistory).toEqual([]);
     expect(useGameStore.getState().gameState).toEqual(BEFORE_FIRST_PASS);
+  });
+
+  it("clears an open ability chooser when Z undoes the board it belongs to", async () => {
+    const { applies } = await startGame();
+    applies(AFTER_FIRST_PASS, FIRST_PASS);
+    await dispatchAction({ type: "PassPriority" }, HUMAN);
+    expect(useGameStore.getState().stateHistory).toHaveLength(1);
+
+    // The chooser is open on an object of the board about to be replaced: with
+    // the prompt still set, DialogHost keeps intercepting input and Enter/Space
+    // stay swallowed while no modal can render.
+    act(() => useUiStore.setState({
+      pendingAbilityChoice: { objectId: 77, actions: [] },
+    }));
+
+    render(<KeyboardHarness />);
+    pressZ();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(useGameStore.getState().gameState).toEqual(BEFORE_FIRST_PASS);
+    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
   });
 
   it("leaves a play in flight to commit when there is nothing to undo", async () => {

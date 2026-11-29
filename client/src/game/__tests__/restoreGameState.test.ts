@@ -5,6 +5,7 @@ import type { EngineAdapter, EngineSnapshot, GameAction, GameEvent, GameState, S
 import { nextSnapshotSeq } from "../../adapter/types";
 import { GAME_CHECKPOINTS_PREFIX, GAME_KEY_PREFIX } from "../../constants/storage";
 import { useGameStore } from "../../stores/gameStore";
+import { useUiStore } from "../../stores/uiStore";
 import { buildEngineAdapterMock } from "../../test/factories/engineAdapterFactory";
 import {
   buildGameState,
@@ -62,6 +63,7 @@ describe("restoreGameState", () => {
       turnCheckpoints: [],
       lobbyProgress: null,
     });
+    useUiStore.setState({ pendingAbilityChoice: null });
   });
 
   it("signals a rewind, including one that keeps the game's checkpoints", async () => {
@@ -129,6 +131,18 @@ describe("restoreGameState", () => {
       [],
       expect.anything(),
     );
+  });
+
+  it("clears an open ability chooser when the board is replaced", async () => {
+    const state = createMockState();
+    useGameStore.setState({ adapter: createMockAdapter(state), gameState: state });
+    useUiStore.setState({ pendingAbilityChoice: { objectId: 404, actions: [] } });
+
+    await act(async () => {
+      await restoreGameState(state, { preserveCheckpoints: true });
+    });
+
+    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
   });
 
   it("preserves turn checkpoints when requested", async () => {

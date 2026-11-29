@@ -122,6 +122,23 @@ describe("ChoiceModal pointer guard for the confirm step", () => {
     expect(onChoose).toHaveBeenCalledWith("0");
   });
 
+  it("does not let a held key's repeat latch block a pointer click past the window", () => {
+    const { onChoose, option } = renderModal({ pointerGuardMs: GUARD_MS });
+
+    // Holding Enter latches its repeat. A pointer click inside the window is
+    // still deferred — by the window, not by the latch.
+    fireEvent.keyDown(option, { key: "Enter", repeat: true });
+    fireEvent.click(option, { detail: 1 });
+    expect(onChoose).not.toHaveBeenCalled();
+
+    // The latch ends at the window for pointer input: a deliberate click after
+    // it is accepted even though Enter is still held.
+    nowMs = GUARD_MS + 1;
+    fireEvent.click(option, { detail: 1 });
+    expect(onChoose).toHaveBeenCalledTimes(1);
+    expect(onChoose).toHaveBeenCalledWith("0");
+  });
+
   it("drops a click while the activation key auto-repeats, then accepts a fresh press", () => {
     const { onChoose, option } = renderModal({ pointerGuardMs: GUARD_MS });
 

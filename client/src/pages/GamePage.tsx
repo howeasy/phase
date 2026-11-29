@@ -3593,6 +3593,20 @@ function AbilityChoiceModal() {
   // `result.activationBlockReasons ?? {}` default.
   const activationBlockReasons = useGameStore((s) => s.activationBlockReasons) ?? {};
 
+  // Self-heal a prompt whose object is gone. An undo or restore can replace the
+  // board while the chooser is open; the modal then renders nothing, but the
+  // set prompt keeps `DialogHost`'s overlay intercepting pointer input and
+  // `useKeyboardShortcuts` swallowing Enter/Space, so every click and
+  // confirmation behind it dies with no visible dialog. The store below is the
+  // prompt's own source of truth, so drop the stale prompt as soon as the
+  // current board says the object does not exist. While `gameState` is absent
+  // (loading, torn down) there is nothing to judge against, so keep it.
+  useEffect(() => {
+    if (!pending || !objects) return;
+    if (objects[pending.objectId] != null) return;
+    setPending(null);
+  }, [pending, objects, setPending]);
+
   if (!pending || !obj) return null;
 
   // CR 702.190a: When every pending action is a Sneak cast, reframe the

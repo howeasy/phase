@@ -199,9 +199,11 @@ export function ChoiceModal({
       onClick={(event) => {
         if (opt.disabled) return;
         if (pointerGuardMs > 0) {
-          // A click that still arrives while Enter/Space is held is the
-          // repeat's activation; drop it.
-          if (repeatKey.current !== null) return;
+          // A keyboard click that still arrives while Enter/Space is held is
+          // the repeat's activation; drop it. A pointer click (`detail > 0`)
+          // cannot be that repeat, so it is judged only by the guard window
+          // below — a held key must not block a deliberate pointer click.
+          if (repeatKey.current !== null && event.detail === 0) return;
           // Keyboard and assistive activation report `detail === 0`; mouse,
           // touch and pen clicks report a count of 1 or more. Only a real
           // pointer click can be the one that opened the chooser, so only it

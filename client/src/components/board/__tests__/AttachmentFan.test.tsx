@@ -99,12 +99,12 @@ function makeObject(overrides: Partial<GameObject>): GameObject {
   });
 }
 
-function makeState(options: { attachments?: number[]; freedName?: string; freedAbilities?: unknown[] } = {}): GameState {
+function makeState(options: { attachments?: number[]; freedName?: string; freedAbilities?: unknown[]; hostName?: string; bootsName?: string } = {}): GameState {
   const attachments = options.attachments ?? [FREED_ID];
   const host = makeObject({
     id: HOST_ID,
     card_id: 4010,
-    name: "Kilo, Apogee Mind",
+    name: options.hostName ?? "Kilo, Apogee Mind",
     attachments,
     card_types: { supertypes: ["Legendary"], core_types: ["Creature"], subtypes: ["Robot"] },
   });
@@ -122,7 +122,7 @@ function makeState(options: { attachments?: number[]; freedName?: string; freedA
   const boots = makeObject({
     id: BOOTS_ID,
     card_id: 4090,
-    name: "Swiftfoot Boots",
+    name: options.bootsName ?? "Swiftfoot Boots",
     attached_to: { type: "Object", data: HOST_ID },
     card_types: { supertypes: [], core_types: ["Artifact"], subtypes: ["Equipment"] },
   });
@@ -143,6 +143,8 @@ function seed(options: {
   attachments?: number[];
   freedName?: string;
   freedAbilities?: unknown[];
+  hostName?: string;
+  bootsName?: string;
   viewerInteraction?: ViewerInteraction | null;
 } = {}) {
   const attachments = options.attachments ?? [FREED_ID];
@@ -150,6 +152,8 @@ function seed(options: {
     attachments,
     freedName: options.freedName,
     freedAbilities: options.freedAbilities,
+    hostName: options.hostName,
+    bootsName: options.bootsName,
   });
   const waitingFor = options.waitingFor ?? gameState.waiting_for;
   gameState.waiting_for = waitingFor;
@@ -656,6 +660,12 @@ describe("AttachmentFan activation confirm setting (441)", () => {
   // Synthetic aura: exactly one activated ability, so the single published
   // action is the card's whole ability list — no real card is trimmed to fit.
   const AURA_NAME = "Test Aura";
+  // Synthetic host and sibling attachment for these confirmation rows. The base
+  // fixture's real names (Kilo / Swiftfoot Boots) carry printed text that would
+  // be trimmed here, so this describe names its objects for the shape under
+  // test instead of borrowing a real card's identity.
+  const HOST_NAME = "Test Fan Host";
+  const BOOTS_NAME = "Test Fan Attachment";
   // The engine published this ability entry (index 0). The preference gates on
   // the entry's existence, not on it carrying a description, so no display
   // string is needed here; a runtime-granted ability past the list has no entry
@@ -667,6 +677,8 @@ describe("AttachmentFan activation confirm setting (441)", () => {
     seed({
       freedName: AURA_NAME,
       freedAbilities: AURA_ABILITIES,
+      hostName: HOST_NAME,
+      bootsName: BOOTS_NAME,
       legalActionsByObject: { [String(FREED_ID)]: [FREED_TAP] },
     });
 
@@ -683,6 +695,8 @@ describe("AttachmentFan activation confirm setting (441)", () => {
     seed({
       freedName: AURA_NAME,
       freedAbilities: AURA_ABILITIES,
+      hostName: HOST_NAME,
+      bootsName: BOOTS_NAME,
       legalActionsByObject: { [String(FREED_ID)]: [FREED_TAP] },
     });
 

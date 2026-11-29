@@ -17,7 +17,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import type { ReactNode } from "react";
 
 import { GamePage } from "../GamePage";
-import type { ObjectAction } from "../../adapter/types";
+import type { GameState, ObjectAction } from "../../adapter/types";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { useUiStore } from "../../stores/uiStore";
 import { gameObjectFactory } from "../../test/factories/gameObjectFactory";
@@ -239,14 +239,14 @@ vi.mock("../../hooks/useCardDataMeta", () => ({
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-function renderGamePage() {
-  return render(
+function gamePageElement() {
+  return (
     <MemoryRouter initialEntries={["/game/test-game-123?mode=ai"]}>
       <Routes>
         <Route path="/game/:id" element={<GamePage />} />
         <Route path="/" element={<div>Home</div>} />
       </Routes>
-    </MemoryRouter>,
+    </MemoryRouter>
   );
 }
 
@@ -315,7 +315,7 @@ describe("GamePage — ability chooser keyboard handoff", () => {
     usePreferencesStore.setState({ confirmActivations: true });
     seedChooser();
     const user = userEvent.setup();
-    renderGamePage();
+    render(gamePageElement());
 
     await focusedChooserOption();
     await user.keyboard("{Enter}");
@@ -333,7 +333,7 @@ describe("GamePage — ability chooser keyboard handoff", () => {
     usePreferencesStore.setState({ confirmActivations: true });
     seedChooser();
     const user = userEvent.setup();
-    renderGamePage();
+    render(gamePageElement());
 
     await focusedChooserOption();
     await user.keyboard(" ");
@@ -352,7 +352,7 @@ describe("GamePage — ability chooser keyboard handoff", () => {
     // chooser the preference arms.
     usePreferencesStore.setState({ confirmActivations: true });
     seedChooser();
-    renderGamePage();
+    render(gamePageElement());
     const option = await focusedChooserOption();
 
     // A held Enter auto-repeats; its activation click must be dropped.
@@ -364,9 +364,37 @@ describe("GamePage — ability chooser keyboard handoff", () => {
     expect(useUiStore.getState().pendingAbilityChoice).not.toBeNull();
   });
 
+  it("clears a chooser whose object vanished, and Enter then reaches the shortcut", async () => {
+    seedChooser();
+    const view = render(gamePageElement());
+    await focusedChooserOption();
+
+    // The prompt names an object the board no longer has — an undo or restore
+    // replaced the game underneath it. Rendering the board without that object
+    // must drop the prompt rather than leave its overlay swallowing input.
+    const state = storeOverrides.gameState as GameState;
+    const remainingObjects = { ...state.objects };
+    delete remainingObjects[ENGINE_ID];
+    storeOverrides.gameState = { ...state, objects: remainingObjects };
+    view.rerender(gamePageElement());
+
+    await waitFor(() => expect(useUiStore.getState().pendingAbilityChoice).toBeNull());
+
+    // With the chooser gone, Enter is an ordinary shortcut again.
+    const enter = new KeyboardEvent("keydown", { key: "Enter", cancelable: true });
+    act(() => {
+      window.dispatchEvent(enter);
+    });
+
+    expect(enter.defaultPrevented).toBe(true);
+    expect(dispatchActionMock).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "SetAutoPass" }),
+    );
+  });
+
   it("cancels the chooser on Escape", async () => {
     seedChooser();
-    renderGamePage();
+    render(gamePageElement());
     await focusedChooserOption();
 
     fireEvent.keyDown(window, { key: "Escape" });

@@ -26,8 +26,13 @@ vi.mock("../../../hooks/useGameDispatch.ts", () => ({
   useGameDispatch: () => dispatchMock,
 }));
 
-function makeObject(id: number, name: string, overrides: Partial<GameObject> = {}): GameObject {
-  return buildGameObjectWithCoreTypes(["Artifact"], {
+function makeObject(
+  id: number,
+  name: string,
+  overrides: Partial<GameObject> = {},
+  coreTypes: string[] = ["Artifact"],
+): GameObject {
+  return buildGameObjectWithCoreTypes(coreTypes, {
     id,
     card_id: id,
     zone: "Library",
@@ -43,16 +48,18 @@ function setStore({
   topCardId = 42,
   topCardName = "Sol Ring",
   topOverrides,
+  topCoreTypes,
   canPeek,
   actions,
 }: {
   topCardId?: number;
   topCardName?: string;
   topOverrides?: Partial<GameObject>;
+  topCoreTypes?: string[];
   canPeek: boolean;
   actions: GameAction[];
 }) {
-  const top = makeObject(topCardId, topCardName, topOverrides);
+  const top = makeObject(topCardId, topCardName, topOverrides, topCoreTypes);
   top.display_visible_to_viewer = canPeek;
   const gameState = buildGameState({
     active_player: 0,
@@ -592,33 +599,36 @@ describe("LibraryPile activation confirm setting (441)", () => {
     expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
   });
 
-  it("rings exactly one top card, with no amber ring, when a published activation opens the chooser", () => {
-    // The ring is the chooser's pending-source affordance. A published entry is
-    // gated even without a description, unlike the entry-less plot rows above.
-    const action = activateAction(42, 0);
-    usePreferencesStore.setState({ confirmActivations: true });
+  it("rings exactly one visible top card, with no amber ring, when a plot-and-cast bucket opens the chooser", () => {
+    // Synthetic top card (not a real card): the engine bucket is the genuine
+    // Future Sight shape — the card can be cast, and CR 702.170f plot is offered
+    // as a second action, here at index 0 because the card prints no activated
+    // ability. Two actions is the reachable gesture, so `handlePlay` cannot
+    // auto-dispatch and must open the chooser through the pile's own click.
+    const cast = castAction(42);
+    const plot = activateAction(42, 0);
+    const actions = [cast, plot];
     setStore({
-      topCardName: "Test Library Spell",
-      topOverrides: {
-        abilities: [
-          { effect: { type: "Tap" }, consumes_source: false },
-        ],
-      },
+      topCardName: "Synthetic Plot Creature",
+      topCoreTypes: ["Creature"],
+      topOverrides: { abilities: [] },
       canPeek: true,
-      actions: [action],
+      actions,
     });
 
     const { container } = render(<LibraryPile playerId={0} />);
     const button = screen.getByRole("button", {
-      name: /activate test library spell from top of library/i,
+      name: /activate synthetic plot creature from top of library/i,
     });
     expect(button.className).toContain("ring-amber-500/60");
+    expect(screen.getByRole("img", { name: "Synthetic Plot Creature" })).toBeInTheDocument();
 
     fireEvent.click(button);
 
+    expect(dispatchMock).not.toHaveBeenCalled();
     expect(useUiStore.getState().pendingAbilityChoice).toEqual({
       objectId: 42,
-      actions: [action],
+      actions,
     });
     const cyanRings = container.querySelectorAll('[class*="ring-cyan-300"]');
     expect(cyanRings).toHaveLength(1);
