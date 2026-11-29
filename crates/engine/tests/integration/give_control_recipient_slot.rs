@@ -62,7 +62,10 @@ use engine::types::ability::{EffectKind, TargetRef};
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
-use engine::types::game_state::{CastPaymentMode, RetargetScope, WaitingFor};
+use engine::types::game_state::{
+    CastPaymentMode, GameState, PersistedGameState, PersistedRestoreError,
+    PersistedRestoreFinalization, RetargetScope, TargetSelectionProgress, WaitingFor,
+};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
@@ -2147,4 +2150,381 @@ fn mindslaver_toolkit_choose_any_number_ability_applies_all_three_modes() {
         Zone::Battlefield,
         "the sacrificed permanent was the fodder, not the ability's source"
     );
+}
+
+// --- Restore: a pre-recipient save's target prompt ------------------------
+
+/// The engine's own save/restore pipeline (`PersistedGameState`), not a bare
+/// `serde_json::from_str::<GameState>`.
+fn restore_state(state: GameState) -> Result<GameState, PersistedRestoreError> {
+    let json =
+        serde_json::to_string(&PersistedGameState::capture(state)).expect("state serializes");
+    serde_json::from_str::<PersistedGameState>(&json)
+        .expect("persisted state decodes")
+        .prepare_for_restore(PersistedRestoreFinalization::DeferUntilRehydrated)
+        .expect("persisted state is admissible")
+        .finalize_after_rehydration(|_| Ok(()))
+}
+
+/// Cast Harmless Offering and park at its production two-slot target prompt.
+/// Returns the runner, the permanent being handed over, and the prompt.
+fn harmless_offering_at_target_prompt() -> (GameRunner, ObjectId, WaitingFor) {
+    let mut scenario = three_player_scenario();
+    let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let offering = scenario
+        .add_spell_to_hand_from_oracle(P0, "Harmless Offering", false, HARMLESS_OFFERING)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 2,
+            shards: vec![ManaCostShard::Red],
+        })
+        .id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    let card_id = runner.state().objects[&offering].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: offering,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("begin the Harmless Offering cast");
+    let prompt = runner.state().waiting_for.clone();
+    (runner, bears, prompt)
+}
+
+/// CR 601.2c / CR 602.2b: a save written before the declared GiveControl
+/// recipient slot existed parks only the object slot. Restore must rebuild the
+/// printed two-slot announcement and accept the written-order answer.
+///
+/// The base shape is APPROXIMATED in memory from the production prompt (its
+/// object slot with a pristine selection); it is not a byte-for-byte base save.
+#[test]
+fn restored_base_shaped_harmless_offering_prompt_is_rebuilt_and_answerable() {
+    let (runner, bears, prompt) = harmless_offering_at_target_prompt();
+    let WaitingFor::TargetSelection {
+        player,
+        pending_cast,
+        target_slots,
+        ..
+    } = prompt
+    else {
+        panic!("Harmless Offering must stop at its target prompt");
+    };
+    assert_eq!(
+        target_slots.len(),
+        2,
+        "recipient + object: {target_slots:?}"
+    );
+    assert!(
+        target_slots[0]
+            .legal_targets
+            .iter()
+            .all(|target| matches!(target, TargetRef::Player(_))),
+        "slot 0 is the announced recipient: {target_slots:?}"
+    );
+    let object_slot = target_slots[1].clone();
+
+    let mut stale = runner.state().clone();
+    stale.waiting_for = WaitingFor::TargetSelection {
+        player,
+        pending_cast,
+        target_slots: vec![object_slot.clone()],
+        mode_labels: vec![],
+        selection: TargetSelectionProgress {
+            current_slot: 0,
+            selected_slots: vec![],
+            current_legal_targets: object_slot.legal_targets,
+        },
+    };
+
+    let restored = restore_state(stale).expect("the pre-recipient prompt is rebuilt");
+    let mut runner = GameRunner::from_state(restored);
+    let WaitingFor::TargetSelection {
+        target_slots,
+        selection,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the restored prompt must still be a target prompt, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(
+        target_slots.len(),
+        2,
+        "the recipient slot is rebuilt: {target_slots:?}"
+    );
+    assert_eq!(
+        selection.current_slot, 0,
+        "the rebuilt prompt starts at the recipient"
+    );
+    assert!(
+        target_slots[0]
+            .legal_targets
+            .contains(&TargetRef::Player(P1))
+            && target_slots[0]
+                .legal_targets
+                .contains(&TargetRef::Player(P2)),
+        "slot 0 offers both opponents, got {:?}",
+        target_slots[0].legal_targets
+    );
+    assert!(
+        !target_slots[0]
+            .legal_targets
+            .contains(&TargetRef::Player(P0)),
+        "the recipient is an opponent, got {:?}",
+        target_slots[0].legal_targets
+    );
+
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Player(P2), TargetRef::Object(bears)],
+        })
+        .expect("the rebuilt two-slot prompt accepts the written-order answer");
+    let events = settle(&mut runner);
+    assert_eq!(handoffs(&events), 1, "events = {events:?}");
+    assert_eq!(
+        controller_of(&mut runner, bears),
+        P2,
+        "the announced second opponent receives the permanent"
+    );
+}
+
+/// CR 601.2c / CR 602.2b: a stale save whose parked selection has already
+/// announced past the missing slot cannot be resumed on a guessed recipient.
+/// The restore refuses it on purpose (trade-off documented on
+/// `restore_pending_target_selection`).
+#[test]
+fn restored_stale_prompt_with_announced_selection_is_refused() {
+    let (runner, bears, prompt) = harmless_offering_at_target_prompt();
+    let WaitingFor::TargetSelection {
+        player,
+        pending_cast,
+        target_slots,
+        ..
+    } = prompt
+    else {
+        panic!("Harmless Offering must stop at its target prompt");
+    };
+    let object_slot = target_slots[1].clone();
+
+    let mut stale = runner.state().clone();
+    stale.waiting_for = WaitingFor::TargetSelection {
+        player,
+        pending_cast,
+        target_slots: vec![object_slot],
+        mode_labels: vec![],
+        selection: TargetSelectionProgress {
+            current_slot: 1,
+            selected_slots: vec![Some(TargetRef::Object(bears))],
+            current_legal_targets: vec![],
+        },
+    };
+
+    let error = restore_state(stale)
+        .expect_err("a stale prompt that already announced a target must be refused");
+    assert!(
+        matches!(
+            error,
+            PersistedRestoreError::PendingTargetSelectionNotRestorable { .. }
+        ),
+        "expected PendingTargetSelectionNotRestorable, got {error:?}"
+    );
+}
+
+/// CR 601.2c: the rebuild is gated on an announced GiveControl recipient, so an
+/// ordinary single-target prompt restores byte-for-byte and stays answerable.
+#[test]
+fn restored_non_give_control_prompt_is_untouched() {
+    let mut scenario = three_player_scenario();
+    let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let doom_blade = scenario
+        .add_spell_to_hand_from_oracle(P0, "Doom Blade", true, DOOM_BLADE)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 1,
+            shards: vec![ManaCostShard::Black],
+        })
+        .id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    let card_id = runner.state().objects[&doom_blade].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: doom_blade,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("begin the Doom Blade cast");
+    let WaitingFor::TargetSelection {
+        target_slots: before,
+        selection: before_selection,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "Doom Blade must stop at its target prompt, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(before.len(), 1, "one object target: {before:?}");
+
+    let restored = restore_state(runner.state().clone()).expect("the prompt restores untouched");
+    let mut runner = GameRunner::from_state(restored);
+    let WaitingFor::TargetSelection {
+        target_slots: after,
+        selection: after_selection,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the target prompt survives restore, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(after.len(), before.len(), "the prompt is untouched");
+    assert_eq!(after[0].legal_targets, before[0].legal_targets);
+    assert_eq!(after_selection.current_slot, before_selection.current_slot);
+
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(bears)),
+        })
+        .expect("the restored prompt accepts its target");
+    let events = settle(&mut runner);
+    assert_eq!(handoffs(&events), 0, "no GiveControl resolution");
+    assert_eq!(
+        runner.state().objects[&bears].zone,
+        Zone::Graveyard,
+        "the restored spell resolved"
+    );
+}
+
+/// CR 603.3d: the trigger carrier has the same defect. Iroh's begin-combat
+/// trigger parks at `TriggerTargetSelection` with a declared recipient; the
+/// pre-recipient approximation is rebuilt from `state.pending_trigger`.
+#[test]
+fn restored_base_shaped_iroh_trigger_prompt_is_rebuilt() {
+    let mut scenario = three_player_scenario();
+    scenario
+        .add_creature_from_oracle(P0, "Iroh, Tea Master", 2, 2, IROH_TEA_MASTER)
+        .with_subtypes(vec!["Human", "Citizen", "Ally"])
+        .with_mana_cost(ManaCost::Cost {
+            generic: 1,
+            shards: vec![ManaCostShard::Red, ManaCostShard::White],
+        });
+    let given = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    fund_p0(&mut scenario);
+    let mut runner = scenario.build();
+
+    advance_turns_to(&mut runner, P0, Phase::BeginCombat);
+    let mut prompted = false;
+    for _ in 0..128 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { .. } => {
+                prompted = true;
+                break;
+            }
+            WaitingFor::Priority { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("pass priority to Iroh's begin-combat trigger");
+            }
+            WaitingFor::OrderTriggers { .. } => {
+                drain_order_triggers_with_identity(runner.state_mut());
+            }
+            other => panic!("unexpected wait before Iroh's trigger prompt: {other:?}"),
+        }
+    }
+    assert!(
+        prompted,
+        "Iroh's trigger must open its target prompt, got {:?}",
+        runner.state().waiting_for
+    );
+
+    let WaitingFor::TriggerTargetSelection {
+        player,
+        trigger_controller,
+        trigger_event,
+        trigger_events,
+        target_slots,
+        mode_labels,
+        target_constraints,
+        selection: _,
+        source_id,
+        description,
+    } = runner.state().waiting_for.clone()
+    else {
+        unreachable!("checked above");
+    };
+    assert_eq!(
+        target_slots.len(),
+        2,
+        "recipient + object: {target_slots:?}"
+    );
+    assert!(
+        target_slots[0]
+            .legal_targets
+            .iter()
+            .all(|target| matches!(target, TargetRef::Player(_))),
+        "slot 0 is the announced recipient: {target_slots:?}"
+    );
+    let object_slot = target_slots[1].clone();
+
+    let mut stale = runner.state().clone();
+    stale.waiting_for = WaitingFor::TriggerTargetSelection {
+        player,
+        trigger_controller,
+        trigger_event,
+        trigger_events,
+        target_slots: vec![object_slot.clone()],
+        mode_labels,
+        target_constraints,
+        selection: TargetSelectionProgress {
+            current_slot: 0,
+            selected_slots: vec![],
+            current_legal_targets: object_slot.legal_targets,
+        },
+        source_id,
+        description,
+    };
+
+    let restored = restore_state(stale).expect("the pre-recipient trigger prompt is rebuilt");
+    let mut runner = GameRunner::from_state(restored);
+    let WaitingFor::TriggerTargetSelection { target_slots, .. } =
+        runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "the restored prompt must still be a trigger target prompt, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(
+        target_slots.len(),
+        2,
+        "the recipient slot is rebuilt: {target_slots:?}"
+    );
+    assert!(
+        target_slots[0]
+            .legal_targets
+            .contains(&TargetRef::Player(P1))
+            && target_slots[0]
+                .legal_targets
+                .contains(&TargetRef::Player(P2)),
+        "slot 0 offers both opponents, got {:?}",
+        target_slots[0].legal_targets
+    );
+
+    let events = drive_prompts(
+        &mut runner,
+        &[TargetRef::Player(P2), TargetRef::Object(given)],
+        &[],
+        true,
+        1,
+    );
+    assert_second_opponent_controls(&mut runner, &events, given, "Iroh, Tea Master");
 }

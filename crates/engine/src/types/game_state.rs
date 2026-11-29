@@ -22331,6 +22331,13 @@ pub enum PersistedRestoreError {
     /// during it, so the order the rule requires cannot be rebuilt.
     #[error("RESTORE_INCOMPATIBLE_TRIGGER_PLACEMENT: This saved game was paused while triggered abilities were being put on the stack, and it was made by an earlier version of the game that did not record which of them belong to that step. Their order cannot be rebuilt as the rules require, so it cannot be continued.")]
     LegacyTriggerPlacementNotRestorable,
+    /// CR 601.2c / CR 602.2b / CR 603.3d: a target prompt saved before the
+    /// declared `Effect::GiveControl` recipient slot existed no longer matches
+    /// the ability's printed announcement, and the save has already announced
+    /// past the missing slot (or the ability is modal). The prompt is never
+    /// rebuilt on a guessed announcement.
+    #[error("the restored target prompt for {object_id:?} no longer matches the ability's printed announcement")]
+    PendingTargetSelectionNotRestorable { object_id: ObjectId },
 }
 
 /// CR 118.12 + CR 400.7: the object-naming prompts a staged payment parks

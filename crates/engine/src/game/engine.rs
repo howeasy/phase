@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use thiserror::Error;
 
 use crate::types::ability::{
-    AbilityCondition, DigSource, DurationEvent, Effect, EffectKind, KeywordAction, QuantityExpr,
-    QuantityRef, ResolvedAbility, TargetFilter, TargetRef,
+    give_control_recipient_slot_filter, AbilityCondition, DigSource, DurationEvent, Effect,
+    EffectKind, KeywordAction, QuantityExpr, QuantityRef, ResolvedAbility, TargetFilter, TargetRef,
 };
 #[cfg(test)]
 use crate::types::ability::{EffectScope, TapStateChange};
@@ -27,7 +27,8 @@ use crate::types::game_state::{
     ResolveAllConsentParticipant, ResolveAllConsentRun, ResolveAllPrioritySnapshot, RetargetScope,
     RetargetSlotAddress, StackEntry, StackEntryKind, StackResolutionAutoPassOverlay,
     StackResolutionBudget, StackResolutionEntryFence, StackResolutionPolicy,
-    StackResolutionSession, UntapStepProgress, WaitingFor,
+    StackResolutionSession, TargetSelectionProgress, TargetSelectionSlot, UntapStepProgress,
+    WaitingFor,
 };
 use crate::types::identifiers::{CardId, DelayedTriggerOrigin, ObjectId, ObjectIncarnationRef};
 use crate::types::match_config::MatchType;
@@ -45,8 +46,9 @@ use crate::types::statics::CastFrequency;
 use crate::types::zones::Zone;
 
 use super::ability_utils::{
-    self, begin_target_selection_for_ability, build_target_slots, cap_distribution_target_slots,
-    compute_unavailable_modes, has_legal_target_assignment_for_ability, modal_choice_for_player,
+    self, begin_target_selection_for_ability, build_target_slots,
+    build_target_slots_for_announcement, cap_distribution_target_slots, compute_unavailable_modes,
+    has_legal_target_assignment_for_ability, modal_choice_for_player, TargetSlotBuildOutcome,
 };
 use super::casting;
 use super::casting_costs;
@@ -2704,6 +2706,7 @@ pub(crate) fn finalize_persisted_restore(
     recovered_terminal_rest: bool,
 ) -> Result<(), PersistedRestoreError> {
     finalize_rules_state(state);
+    restore_pending_target_selection(state)?;
     super::casting_costs::restore_conspire_payment_origin(state);
     super::casting_costs::validate_restored_replicate_payment(state)
         .map_err(PersistedRestoreError::InvalidPaymentTransaction)?;
@@ -2719,6 +2722,273 @@ pub(crate) fn finalize_persisted_restore(
     finalize_rules_state(state);
     finalize_display_state(state);
     Ok(())
+}
+
+/// CR 601.2c + CR 602.2b + CR 603.3d: targets are announced as the spell or
+/// ability is put on the stack, so a restored target prompt must be the one the
+/// ability's printed announcement declares.
+///
+/// A save written before the declared `Effect::GiveControl` recipient slot
+/// existed parks only the object slot: the player was never asked who receives
+/// control. Rebuild the prompt from the restored board, but ONLY for the exact
+/// pre-recipient shape (one announced player slot missing) and only when the
+/// chain contains a GiveControl recipient node. Every other parked prompt —
+/// divided-damage, chosen-X, opponent-announcer, ordinary single-target —
+/// returns before any recompute.
+///
+/// TRADE-OFF (deliberate): a stale save whose parked selection has already
+/// announced past the missing slot is refused
+/// (`PersistedRestoreError::PendingTargetSelectionNotRestorable`) rather than
+/// resumed on a guessed announcement. Modal prompts are refused too, because
+/// their per-slot mode labels cannot be rebuilt from a `PendingCast` /
+/// `PendingTrigger`.
+fn restore_pending_target_selection(state: &mut GameState) -> Result<(), PersistedRestoreError> {
+    // Only the two target-prompt carriers can be repaired; every other parked
+    // wait returns without cloning it.
+    if !matches!(
+        &state.waiting_for,
+        WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. }
+    ) {
+        return Ok(());
+    }
+    match state.waiting_for.clone() {
+        WaitingFor::TargetSelection {
+            pending_cast,
+            target_slots,
+            mode_labels,
+            selection,
+            ..
+        } => {
+            let ability = (*pending_cast.ability).clone();
+            if !chain_declares_give_control_recipient(&ability) {
+                return Ok(());
+            }
+            let Some(restored) = restored_announcement_target_slots(
+                state,
+                &ability,
+                pending_cast.distribute.as_ref(),
+                &target_slots,
+            )?
+            else {
+                return Ok(());
+            };
+            // CR 700.2: per-slot mode labels are built from the card's
+            // `AbilityDefinition`s and cannot be rebuilt from a `PendingCast`.
+            let modal = !mode_labels.is_empty()
+                || !pending_cast.chosen_modes.is_empty()
+                || !ability.selected_mode_labels.is_empty();
+            if !selection_is_pristine(&selection) || modal {
+                return Err(PersistedRestoreError::PendingTargetSelectionNotRestorable {
+                    object_id: pending_cast.object_id,
+                });
+            }
+            let rebuilt = begin_target_selection_for_ability(
+                state,
+                &ability,
+                &restored,
+                &pending_cast.target_constraints,
+            )
+            .map_err(|error| PersistedRestoreError::PrioritySettlementFailed(error.to_string()))?;
+            let player = restored
+                .first()
+                .and_then(|slot| slot.chooser)
+                .unwrap_or(ability.controller);
+            state.waiting_for = WaitingFor::TargetSelection {
+                player,
+                pending_cast,
+                target_slots: restored,
+                mode_labels: Vec::new(),
+                selection: rebuilt,
+            };
+            Ok(())
+        }
+        WaitingFor::TriggerTargetSelection {
+            player,
+            trigger_controller,
+            trigger_event,
+            trigger_events,
+            target_slots,
+            mode_labels,
+            target_constraints,
+            selection,
+            source_id,
+            description,
+        } => {
+            // A trigger's targets are chosen while it is put on the stack, so
+            // the trigger itself must still be the parked authority. A save
+            // whose trigger was already consumed has no prompt to repair and
+            // is skipped. The trigger event context is not re-pushed here: a
+            // chain slot whose legality depends on it fails the structural
+            // check and stays untouched.
+            let Some(pending_trigger) = state.pending_trigger.as_ref() else {
+                return Ok(());
+            };
+            let ability = (*pending_trigger.ability).clone();
+            let distribute = pending_trigger.distribute.clone();
+            let modal =
+                pending_trigger.modal.is_some() || !pending_trigger.mode_abilities.is_empty();
+            let object_id = pending_trigger.source_id;
+            if !chain_declares_give_control_recipient(&ability) {
+                return Ok(());
+            }
+            let Some(restored) = restored_announcement_target_slots(
+                state,
+                &ability,
+                distribute.as_ref(),
+                &target_slots,
+            )?
+            else {
+                return Ok(());
+            };
+            if !selection_is_pristine(&selection)
+                || modal
+                || !mode_labels.is_empty()
+                || !ability.selected_mode_labels.is_empty()
+            {
+                return Err(PersistedRestoreError::PendingTargetSelectionNotRestorable {
+                    object_id,
+                });
+            }
+            let rebuilt =
+                begin_target_selection_for_ability(state, &ability, &restored, &target_constraints)
+                    .map_err(|error| {
+                        PersistedRestoreError::PrioritySettlementFailed(error.to_string())
+                    })?;
+            // The trigger's `player` is kept: it was derived from the same
+            // ability and trigger context.
+            state.waiting_for = WaitingFor::TriggerTargetSelection {
+                player,
+                trigger_controller,
+                trigger_event,
+                trigger_events,
+                target_slots: restored,
+                mode_labels,
+                target_constraints,
+                selection: rebuilt,
+                source_id,
+                description,
+            };
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// CR 115.1a/c/d + CR 601.2c: does any node of this resolved chain declare a
+/// recipient that is itself an announced target? Conservative over the whole
+/// chain (`child_links`: sub, else, and coin branches), so a recipient nested
+/// below the head still opens the repair gate.
+fn chain_declares_give_control_recipient(ability: &ResolvedAbility) -> bool {
+    let mut stack = vec![ability];
+    while let Some(node) = stack.pop() {
+        if give_control_recipient_slot_filter(
+            &node.effect,
+            node.target_choice_timing,
+            node.multi_target.as_ref(),
+            node.target_selection_mode,
+        )
+        .is_some()
+        {
+            return true;
+        }
+        stack.extend(node.child_links().map(|(_, child)| child));
+    }
+    false
+}
+
+/// CR 601.2c + CR 601.2d: recompute the ability's announcement slots (the raw
+/// build the producers use, then the divided-effect cap) and report them only
+/// when the parked list is exactly the pre-recipient shape: one announced
+/// player slot missing at any index.
+///
+/// A chain whose OTHER slots legitimately differ at restore (event-context-
+/// dependent legality, a changed divisible pool, a deferred X) fails the
+/// structural check and is left untouched rather than rebuilt on a guess.
+fn restored_announcement_target_slots(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    distribute: Option<&DistributionUnit>,
+    persisted: &[TargetSelectionSlot],
+) -> Result<Option<Vec<TargetSelectionSlot>>, PersistedRestoreError> {
+    let mut slots = match build_target_slots_for_announcement(state, ability) {
+        Ok(TargetSlotBuildOutcome::Slots(slots)) => slots,
+        // CR 601.2b: X is announced before targets, so a deferred-X shape is
+        // not this defect. An unknown build is left untouched as well.
+        Ok(TargetSlotBuildOutcome::RequiresChosenX) | Err(_) => return Ok(None),
+    };
+    cap_distribution_target_slots(state, ability, distribute, &mut slots);
+    // Every current-format save already carries the declared recipient.
+    if announcement_slots_match(persisted, &slots) {
+        return Ok(None);
+    }
+    if slots.len() != persisted.len() + 1 {
+        return Ok(None);
+    }
+    // The base writer omitted exactly one announced PLAYER slot (the GiveControl
+    // recipient). Identify it at any index so a recipient nested in the chain
+    // is covered; the full list is rebuilt regardless of which interchangeable
+    // player candidate matched.
+    let missing_player_slot = (0..slots.len()).any(|index| {
+        let candidate = &slots[index];
+        !candidate.legal_targets.is_empty()
+            && candidate
+                .legal_targets
+                .iter()
+                .all(|target| matches!(target, TargetRef::Player(_)))
+            && announcement_slots_removing_match(persisted, &slots, index)
+    });
+    Ok(missing_player_slot.then_some(slots))
+}
+
+fn selection_is_pristine(selection: &TargetSelectionProgress) -> bool {
+    selection.current_slot == 0 && selection.selected_slots.is_empty()
+}
+
+fn announcement_slots_match(
+    persisted: &[TargetSelectionSlot],
+    rebuilt: &[TargetSelectionSlot],
+) -> bool {
+    persisted.len() == rebuilt.len()
+        && persisted
+            .iter()
+            .zip(rebuilt)
+            .all(|(persisted, rebuilt)| target_selection_slots_match(persisted, rebuilt))
+}
+
+fn announcement_slots_removing_match(
+    persisted: &[TargetSelectionSlot],
+    rebuilt: &[TargetSelectionSlot],
+    removed: usize,
+) -> bool {
+    persisted.len() + 1 == rebuilt.len()
+        && persisted.iter().enumerate().all(|(index, persisted)| {
+            let rebuilt = &rebuilt[if index < removed { index } else { index + 1 }];
+            target_selection_slots_match(persisted, rebuilt)
+        })
+}
+
+fn target_selection_slots_match(
+    persisted: &TargetSelectionSlot,
+    rebuilt: &TargetSelectionSlot,
+) -> bool {
+    persisted.optional == rebuilt.optional
+        && persisted.chooser == rebuilt.chooser
+        && persisted.effect_kind == rebuilt.effect_kind
+        && persisted.effect_detail == rebuilt.effect_detail
+        && target_sets_match(&persisted.legal_targets, &rebuilt.legal_targets)
+}
+
+/// Legal targets are a set; the producer's ordering is not a game fact, so
+/// equality is order-insensitive and duplicate-safe.
+fn target_sets_match(persisted: &[TargetRef], rebuilt: &[TargetRef]) -> bool {
+    if persisted.len() != rebuilt.len() {
+        return false;
+    }
+    let mut persisted = persisted.to_vec();
+    let mut rebuilt = rebuilt.to_vec();
+    persisted.sort_unstable();
+    rebuilt.sort_unstable();
+    persisted == rebuilt
 }
 
 /// CR 707.10c + CR 115.7d: re-derive the engine-owned parts of a parked
