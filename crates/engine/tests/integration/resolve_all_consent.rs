@@ -651,15 +651,26 @@ fn interrupted_ai_recheck_needs_a_new_pass_after_checked_restore() {
     apply_verified_ai_priority_pass(&mut state, P0, &contract, GameAction::PassPriority).unwrap();
     assert_eq!(state.waiting_for, WaitingFor::Priority { player: P1 });
     assert_eq!(state.stack.len(), 1);
-    // A live rechecking fence still requires fresh consent in Standard, even
-    // with no meaningful action. It must not fall through to the normal ladder.
+    // CR 117.3d: a live rechecking request waiting on this seat is no reason to
+    // stop Standard where passing is the only action. Full Control keeps it.
     let (actions, _, _) = legal_actions_full(&state);
     assert_eq!(actions, vec![GameAction::PassPriority]);
-    assert!(!auto_pass_recommended_for_viewer(&state, P1, &actions));
+    assert!(state.stack_resolution_session.is_some());
+    assert!(auto_pass_recommended_for_viewer(&state, P1, &actions));
     assert!(
-        !derive_viewer_interaction(&state, &filter_state_for_viewer(&state, P1), P1)
+        derive_viewer_interaction(&state, &filter_state_for_viewer(&state, P1), P1)
             .auto_pass_recommended
     );
+    let mut full_control = state.clone();
+    apply(
+        &mut full_control,
+        P1,
+        GameAction::SetPriorityPassingMode {
+            mode: PriorityPassingMode::FullControl,
+        },
+    )
+    .unwrap();
+    assert!(!auto_pass_recommended_for_viewer(&full_control, P1, &actions));
     apply(
         &mut state,
         P1,
