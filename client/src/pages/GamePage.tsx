@@ -163,6 +163,7 @@ import { TurnStatusLine } from "../components/hud/TurnStatusLine.tsx";
 import { DayNightBadge } from "../components/hud/HudBadges.tsx";
 import { GraveyardPile } from "../components/zone/GraveyardPile.tsx";
 import { LibraryPile } from "../components/zone/LibraryPile.tsx";
+import { CommandDock } from "../components/zone/CommandDock.tsx";
 import { ExilePile } from "../components/zone/ExilePile.tsx";
 import { ZoneViewer } from "../components/zone/ZoneViewer.tsx";
 import {
@@ -1790,11 +1791,12 @@ function GamePageContent({
               <DraggableWidget
                 target={{ kind: "widget", key: "opponentPiles" }}
                 flexZone="opponentPiles"
-                className="flex items-start justify-self-end gap-1.5 px-1 py-1"
+                className="flex flex-col items-end justify-self-end gap-1 px-1 py-1"
                 style={playerZoneRailStyle}
               >
                 {activeOpponentId != null ? (
                   <>
+                  <div className="flex items-start gap-1.5">
                     <ExilePile
                       playerId={activeOpponentId}
                       size={pileSize}
@@ -1820,6 +1822,12 @@ function GamePageContent({
                         }
                       />
                     )}
+                  </div>
+                  {/* Mirrors the viewer's corner: their command card sits back
+                      by their piles, not out beside their permanents. */}
+                  {slimBar && (
+                    <CommandDock playerId={activeOpponentId} isMirrored={false} splitOverview={false} />
+                  )}
                   </>
                 ) : null}
               </DraggableWidget>
@@ -1834,6 +1842,7 @@ function GamePageContent({
             oppHud={oppHud}
             playerHud={slimBar ? undefined : playerHud}
             commandZoneInCorner={!isSpectatorMode && !isMobile}
+            commandUnderPiles={renderFocusedOpponentTopRow && slimBar}
             onKickPlayer={isP2PHost ? handleKickPlayer : undefined}
             onViewZone={handleViewZone}
             tableWashHost={tableWashHost}
