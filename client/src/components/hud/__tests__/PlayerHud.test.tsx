@@ -191,8 +191,10 @@ describe("PlayerHud", () => {
     // The visible word is CSS-truncated; the text (hence the accessible name)
     // keeps the whole line.
     expect(turn.textContent).toContain("Anje Falkenrath, the Long-Named");
-    expect(turn.parentElement?.className).toContain("w-[104px]");
-    expect(turn.parentElement?.className).toContain("min-w-[104px]");
+    // The turn line sits in a flex row with the optional YOUR/THEIR TURN tag;
+    // the fixed-width block is that row's parent.
+    expect(turn.parentElement?.parentElement?.className).toContain("w-[104px]");
+    expect(turn.parentElement?.parentElement?.className).toContain("min-w-[104px]");
 
     act(() => useMultiplayerStore.setState({ playerNames: new Map() }));
   });

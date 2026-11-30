@@ -15,8 +15,11 @@ import {
 } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
+import { useSeatColor } from "../../hooks/useSeatColor.ts";
+import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import type { GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
 import type { PlayerBattlefieldView } from "../../viewmodel/gameStateView.ts";
+import { turnMarkerFor } from "../../viewmodel/stateDisplay.ts";
 import { BattlefieldRow } from "./BattlefieldRow.tsx";
 import { BattlefieldZoneOverflow } from "./BattlefieldZoneOverflow.tsx";
 import { CompactStrip } from "./CompactStrip.tsx";
@@ -176,6 +179,13 @@ export function PlayerArea({
   const { t } = useTranslation("game");
   const gameState = useGameStore((s) => s.gameState);
   const isCompactHeight = useIsCompactHeight();
+  const stateDisplay = useStateDisplay();
+  const seatColor = useSeatColor(playerId);
+  const turnMarker = turnMarkerFor(stateDisplay, stateDisplay.perspective, playerId);
+  // A live turn always has at least one seat. Before the first turn (or on a
+  // live no-owner turn, CR 800.4j) nothing is dimmed.
+  const turnInProgress = stateDisplay.turn !== "beforeGame"
+    && stateDisplay.turnSeats.length > 0;
   // Lands↔support split (lands' share of the middle row). One global ratio,
   // applied symmetrically to every player area; absent ⇒ even halves.
   const landSupportRatio =
@@ -449,11 +459,30 @@ export function PlayerArea({
 
   return (
     <div
-      className={`relative flex min-h-0 min-w-0 flex-1 overflow-visible ${
-        isEliminated ? "opacity-40 grayscale" : isPhasedOut ? "opacity-70" : ""
+      className={`relative flex min-h-0 min-w-0 flex-1 overflow-visible transition-[box-shadow,opacity] duration-300 motion-reduce:transition-none ${
+        isEliminated
+          ? "opacity-40 grayscale"
+          : isPhasedOut
+            ? "opacity-70"
+            : turnInProgress && !turnMarker.active
+              ? "opacity-[0.82]"
+              : ""
       }`}
       data-testid={`player-area-${playerId}`}
+      data-turn-active={turnMarker.active ? "true" : undefined}
       data-phased-out={isPhasedOut ? "true" : undefined}
+      // Turn mark style 1: a 4px inset frame in the seat's own colour, with an
+      // inner glow. Shadow-only, so the frame never eats a card click; the
+      // priority light (`StateLight`) and the priority plate pulse are separate
+      // surfaces and keep their own classes.
+      // In split view the enclosing `OpponentSeatPane` draws the frame around
+      // the whole seat (header included); every other view frames its own area.
+      style={turnMarker.active && !splitOverview
+        ? {
+            boxShadow: `inset 0 0 0 4px ${seatColor}, inset 0 0 42px 10px ${seatColor}55`,
+            borderRadius: "10px",
+          }
+        : undefined}
     >
       <div
         className={`flex min-w-0 flex-1 flex-col px-1 ${areaGap} ${verticalPlacement}`}

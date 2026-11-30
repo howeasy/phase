@@ -25,6 +25,7 @@ import {
   publishedPriorityActors,
   seatAttentionTone,
   stateDisplayFor,
+  turnMarkerFor,
   waitingActors,
 } from "../stateDisplay.ts";
 
@@ -226,6 +227,34 @@ describe("stateDisplay", () => {
     expect(state.turnIsTeammate).toBe(true);
     expect(state.turnSeats).toEqual([0, 1]);
     expect(state.turnOwner).toEqual({ type: "Team", data: [0, 1] });
+
+    // Turn mark style 1 lights EVERY seat of the shared turn; the team's own
+    // seats read "yours", a seat outside it is not lit at all.
+    expect(turnMarkerFor(state, 0, 0)).toEqual({ active: true, tag: "yours" });
+    expect(turnMarkerFor(state, 0, 1)).toEqual({ active: true, tag: "yours" });
+    expect(turnMarkerFor(state, 0, 2)).toEqual({ active: false, tag: null });
+  });
+
+  it("tags an individual opponent's active seat theirs and leaves every other board unlit", () => {
+    const state = display(PRIORITY_THEIRS, {
+      canActLocal: false,
+      gameState: buildGameState({
+        turn_number: 4,
+        active_player: 2,
+        players: buildPlayers([0, 1, 2, 3]),
+        derived: { turn: { owner: { type: "Individual", data: 2 } } },
+      }),
+    });
+
+    expect(turnMarkerFor(state, 0, 2)).toEqual({ active: true, tag: "theirs" });
+    expect(turnMarkerFor(state, 0, 0)).toEqual({ active: false, tag: null });
+    expect(turnMarkerFor(state, 0, 1)).toEqual({ active: false, tag: null });
+  });
+
+  it("keeps the lit board but drops the tag while spectating", () => {
+    const state = display(PRIORITY_MINE, { spectating: true });
+
+    expect(turnMarkerFor(state, 0, 0)).toEqual({ active: true, tag: null });
   });
 
   it("keeps an individual opponent's turn theirs, naming only its seat", () => {

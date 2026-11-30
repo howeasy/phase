@@ -341,8 +341,15 @@
       "off": "Sempre desativado"
     }
   },
+  "turnMarker": {
+    "yourTurn": "Sua vez",
+    "theirTurn": "Vez deles"
+  },
   "permanent": {
     "expandGroup": "Expandir o grupo {{name}}",
+    "fanOpen": "Abrir leque de {{name}}",
+    "fanTitle": "{{total}} × {{name}}",
+    "fanMember": "{{name}} {{index}}",
     "collapseGroup": "Recolher o grupo {{name}}",
     "chooseToken": "Escolher ficha {{name}}",
     "pick": "Escolher",

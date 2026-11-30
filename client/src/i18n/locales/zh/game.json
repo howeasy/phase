@@ -2299,8 +2299,15 @@
     "done": "完成",
     "resolve": "结算"
   },
+  "turnMarker": {
+    "yourTurn": "你的回合",
+    "theirTurn": "对手回合"
+  },
   "permanent": {
     "attackingCount": "攻击{{count}}",
+    "fanOpen": "展开{{name}}",
+    "fanTitle": "{{total}} × {{name}}",
+    "fanMember": "{{name}} {{index}}",
     "blockedBy": "被{{names}}阻挡",
     "blockingWith": "以{{name}}阻挡",
     "boardChoiceBadges": {

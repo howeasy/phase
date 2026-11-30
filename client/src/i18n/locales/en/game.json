@@ -341,8 +341,15 @@
       "off": "Always off"
     }
   },
+  "turnMarker": {
+    "yourTurn": "Your turn",
+    "theirTurn": "Their turn"
+  },
   "permanent": {
     "expandGroup": "Expand {{name}} group",
+    "fanOpen": "Fan out {{name}}",
+    "fanTitle": "{{total}} × {{name}}",
+    "fanMember": "{{name}} {{index}}",
     "collapseGroup": "Collapse {{name}} group",
     "chooseToken": "Choose {{name}} token",
     "pick": "Pick",

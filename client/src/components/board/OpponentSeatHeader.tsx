@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { PlayerId } from "../../adapter/types.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
-import { seatAttentionTone } from "../../viewmodel/stateDisplay.ts";
+import { seatAttentionTone, turnMarkerFor } from "../../viewmodel/stateDisplay.ts";
 import { usePlayerAvatarImage } from "../../hooks/usePlayerAvatarImage.ts";
 import { usePlayerDesignations } from "../../hooks/usePlayerDesignations.ts";
 import { getSeatColor } from "../../hooks/useSeatColor.ts";
@@ -61,16 +61,14 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
 
   const canActForWaitingState = useCanActForWaitingState();
   const stateDisplay = useStateDisplay();
+  const turnMarker = turnMarkerFor(stateDisplay, stateDisplay.perspective, playerId);
   const pulseTone = seatAttentionTone(stateDisplay, playerId);
   // Same authority + actor gate as PlayerHud / OpponentHud — this header is the
   // split-board seat surface, so it must offer exactly the same seats.
   const isValidPlayerTarget =
     canActForWaitingState && getWaitingForPlayerChoiceIds(waitingFor).includes(playerId);
-  // CR 805.4a: a teammate's shared turn is the team's, so the split header keeps
-  // its neutral/ally chrome instead of the rose opponent turn treatment.
-  const isTeammateTurn = stateDisplay.turnIsTeammate
-    && stateDisplay.turnSeats.includes(playerId);
-  const isTheirTurn = gameState?.active_player === playerId && !isTeammateTurn;
+  // CR 805.4a: a teammate's shared turn is the team's. The turn marker reads
+  // engine-published turn seats, so every teammate's split header is lit.
   const isUnderAttack = gameState?.combat?.attackers.some(
     (attacker) => attacker.attack_target.type === "Player" && attacker.attack_target.data === playerId,
   ) ?? false;
@@ -97,10 +95,11 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
   const rootTargetChrome = isValidPlayerTarget
     ? "cursor-pointer hover:border-lime-300/70 hover:bg-lime-950/45 hover:shadow-[0_0_24px_rgba(163,230,53,0.22)]"
     : "";
-  // Turn mark (mock-up `tm-outline`): rose border only. No rose background
-  // tint, inset ring, outer glow or underline — those read as "deciding",
-  // which is the separate state-plate pulse's job.
-  const activeTurnChrome = isTheirTurn ? "border-rose-300/70" : "";
+  // Turn mark style 1: the active seat's plate is filled below; an opposing
+  // active seat keeps the rose opponent border as its secondary cue. A legal
+  // target keeps its dashed lime affordance instead of the fill.
+  const showTurnFill = turnMarker.active && !isValidPlayerTarget;
+  const activeTurnChrome = turnMarker.tag === "theirs" ? "border-rose-300/70" : "";
 
   return (
     <div
@@ -109,7 +108,14 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
       }`}
       data-testid={`opponent-seat-header-${playerId}`}
       data-player-hud={String(playerId)}
-      style={{ borderTopColor: `${seatColor}aa` }}
+      data-turn-active={turnMarker.active ? "true" : undefined}
+      style={showTurnFill
+        ? {
+            borderTopColor: `${seatColor}aa`,
+            borderColor: `${seatColor}cc`,
+            boxShadow: `inset 0 -3px 0 ${seatColor}, inset 0 0 20px ${seatColor}44`,
+          }
+        : { borderTopColor: `${seatColor}aa` }}
     >
       <NextUpBadge
         playerId={playerId}
@@ -125,7 +131,17 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
           title={t("opponentHud.clickToTarget", { name: label })}
         />
       ) : null}
-      <div className={`pointer-events-none absolute left-1/2 top-1/2 z-10 flex min-w-0 ${identityWidth} -translate-x-1/2 -translate-y-1/2 items-center justify-center ${compact ? "gap-1" : "gap-1.5"}`}>
+      <div
+        className={`pointer-events-none absolute left-1/2 top-1/2 z-10 flex min-w-0 ${identityWidth} -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-lg ${compact ? "gap-1" : "gap-1.5"} ${turnMarker.active ? "px-1.5 py-0.5" : ""}`}
+        data-turn-active={turnMarker.active ? "true" : undefined}
+        style={showTurnFill
+          ? {
+              backgroundColor: seatColor,
+              color: "#06101c",
+              boxShadow: `inset 0 0 0 1px rgba(255,255,255,0.35), 0 0 14px ${seatColor}59`,
+            }
+          : undefined}
+      >
         {activeAvatarSrc ? (
           // Portrait-preview on hover, matching the 1v1 OpponentHud avatar. The
           // enclosing identity block is pointer-events-none, so the tile must
@@ -167,12 +183,17 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
           <div className="flex min-w-0 flex-col items-center">
             <div className={`flex min-w-0 items-center justify-center ${compact ? "gap-1" : "gap-1.5"}`}>
               <span
-                className={`min-w-0 truncate text-center text-[10px] font-bold uppercase tracking-[0.16em] ${labelWidth}`}
+                className={`min-w-0 truncate text-center font-bold uppercase tracking-[0.16em] ${showTurnFill ? "text-[11px]" : "text-[10px]"} ${labelWidth}`}
                 title={label}
-                style={{ color: seatColor }}
+                style={{ color: showTurnFill ? "#06101c" : seatColor }}
               >
                 {label}
               </span>
+              {showTurnFill && turnMarker.tag ? (
+                <span className="shrink-0 rounded bg-slate-950 px-1 py-px text-[7px] font-black uppercase tracking-[0.08em] text-white">
+                  {t(turnMarker.tag === "yours" ? "turnMarker.yourTurn" : "turnMarker.theirTurn")}
+                </span>
+              ) : null}
               {isOnline && (
                 <span
                   className={`h-1.5 w-1.5 shrink-0 rounded-full ${disconnected ? "bg-red-500" : "bg-emerald-400"}`}

@@ -324,11 +324,87 @@ describe("GroupedPermanentDisplay collapsed creature groups", () => {
     expect(coveredCard.parentElement?.style.zIndex).toBe("1");
   });
 
+  it("renders a collapsed pile as one card with two offset under-cards", () => {
+    const { container } = renderGroup();
+
+    expect(container.querySelectorAll("[data-object-id]")).toHaveLength(1);
+    expect(container.querySelectorAll("[data-group-under-card]")).toHaveLength(2);
+    expect(container.querySelector('[data-group-under-card="2"]')?.className).toContain(
+      "group-hover/stack:translate-x-[14px]",
+    );
+  });
+
+  it("shows the inline count controls only while the engine is asking", () => {
+    const { unmount } = renderGroup();
+    expect(
+      screen.queryByRole("group", { name: "Choose Saproling token" }),
+    ).toBeNull();
+    unmount();
+
+    useUiStore.setState({ combatMode: "attackers" });
+    renderGroup({ validAttackerIds: new Set([1, 2, 3, 4, 5]) });
+
+    const controls = screen.getByRole("group", { name: "Choose Saproling token" });
+    expect(within(controls).getByRole("button", { name: "-1" })).toBeDisabled();
+    expect(within(controls).getByRole("button", { name: "+1" })).toBeEnabled();
+    expect(within(controls).getByRole("button", { name: "All" })).toBeEnabled();
+  });
+
+  it("fans out every member and closes with Escape", () => {
+    useUiStore.setState({ combatMode: "attackers" });
+    renderGroup({ validAttackerIds: new Set([1, 2, 3, 4, 5]) });
+
+    fireEvent.click(screen.getByRole("button", { name: "Fan out Saproling" }));
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(document.querySelectorAll("[data-fan-member]")).toHaveLength(5);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("rotates and dims a tapped stack as a whole", () => {
+    const waitingFor: WaitingFor = {
+      type: "DeclareAttackers",
+      data: { player: 0, valid_attacker_ids: [1, 2, 3, 4, 5] },
+    };
+    const tapped = [1, 2, 3, 4, 5].map((id) => ({ ...makeObject(id), tapped: true }));
+    useGameStore.setState({
+      gameState: buildGameState({
+        objects: buildObjectMap(...tapped),
+        battlefield: [1, 2, 3, 4, 5],
+        waiting_for: waitingFor,
+      }),
+      waitingFor,
+    });
+
+    const { container } = renderGroup();
+
+    const stack = container.querySelector<HTMLElement>("[data-group-stack]");
+    const visual = container.querySelector<HTMLElement>("[data-group-visual]");
+    expect(stack?.getAttribute("data-group-tapped")).toBe("true");
+    expect(visual?.style.transform).toContain("rotate(90deg)");
+    expect(visual?.style.filter).toContain("brightness(0.72)");
+  });
+
+  it("steps an attacking stack forward with an orange rim and sword flag", () => {
+    useUiStore.setState({ combatMode: "attackers", selectedAttackers: [1] });
+    const { container } = renderGroup({ validAttackerIds: new Set([1, 2, 3, 4, 5]) });
+
+    const stack = container.querySelector<HTMLElement>("[data-group-stack]");
+    const visual = container.querySelector<HTMLElement>("[data-group-visual]");
+    expect(stack?.getAttribute("data-group-attacking")).toBe("true");
+    expect(visual?.style.transform).toContain("translateY");
+    expect(container.querySelector("[data-group-attack-rim]")).not.toBeNull();
+    expect(container.querySelector("[data-group-attack-flag]")).not.toBeNull();
+  });
+
   it("opens an attacker picker that replaces only this group's selected attackers", () => {
     useUiStore.setState({ combatMode: "attackers", selectedAttackers: [99] });
     renderGroup({ validAttackerIds: new Set([1, 2, 3, 4, 5]) });
 
-    fireEvent.click(screen.getByRole("button", { name: "Choose Saproling token" }));
+    // The count controls sit under the stack itself while the engine asks.
     fireEvent.click(screen.getByRole("button", { name: "+1" }));
 
     expect(useUiStore.getState().selectedAttackers).toEqual([99, 1]);
@@ -910,8 +986,8 @@ describe("collapsed attacker pile blocker-assignment picker (integration)", () =
     expect(within(plainGroup()).getByText("1 / 1")).toBeInTheDocument();
     expect(within(plainGroup()).getByRole("button", { name: "+1" })).toBeDisabled();
 
-    // The badge reflects both pile members with direct block selections (11, 14).
-    expect(screen.getByText("block targets 2")).toBeInTheDocument();
+    // State pills are gone by design; the confirmed assignment is the
+    // observable authority ([[100, 14], [101, 11], [101, 14]] above).
   });
 
   it("assigns a blocker-side must-block requirement (no must-be-blocked axis)", () => {
@@ -999,9 +1075,6 @@ describe("collapsed attacker pile blocker-assignment picker (integration)", () =
     fireEvent.click(within(bandStackFor101).getByRole("button", { name: "+1" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm Blockers (1)" }));
 
-    // The pile's badge counts only the one direct block target (14); 15 has none.
-    expect(screen.getByText("block targets 1")).toBeInTheDocument();
-
     // Blocker 100's picker shows 14 and 15 in two separate stacks (each keeps
     // its own direct assignments), both still carrying the "Band 1" chip.
     clickPermanent(container, 100);
@@ -1030,8 +1103,6 @@ describe("collapsed attacker pile blocker-assignment picker (integration)", () =
     expect(stillNeutral.getAttribute("aria-label")).not.toContain("Unblocked");
     expect(within(stillNeutral).getByText("0 / 0")).toBeInTheDocument();
     expect(within(stillNeutral).getByRole("button", { name: "+1" })).toBeDisabled();
-
-    expect(screen.getByText("block targets 1")).toBeInTheDocument();
   });
 
   it("keeps a band's ordinal stable across different pending blockers instead of renumbering per picker (CR 702.22c)", () => {
@@ -1125,9 +1196,6 @@ describe("collapsed attacker pile blocker-assignment picker (integration)", () =
     expect(within(stack).getByText("1 / 1")).toBeInTheDocument();
     expect(within(stack).getByRole("button", { name: "+1" })).toBeDisabled();
     expect(stack.getAttribute("aria-label")).not.toContain("Unblocked");
-
-    // The pile's badge counts only the direct pick (14).
-    expect(screen.getByText("block targets 1")).toBeInTheDocument();
 
     fireEvent.click(within(stack).getByRole("button", { name: "-1" }));
     expect(screen.getAllByRole("group")).toHaveLength(1);

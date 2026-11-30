@@ -128,6 +128,9 @@ interface PlayerBarProps {
   mana: ReactNode;
   trailing: ReactNode;
   nextUp: ReactNode;
+  /** Turn mark style 1: fill the identity block with the seat colour. */
+  turnActive?: boolean;
+  turnTag?: "yours" | "theirs" | null;
 }
 
 /**
@@ -162,6 +165,8 @@ export function PlayerBar({
   mana,
   trailing,
   nextUp,
+  turnActive = false,
+  turnTag = null,
 }: PlayerBarProps) {
   const { t } = useTranslation("game");
   const avatar = usePlayerAvatarImage(avatarIdentity ?? null);
@@ -195,6 +200,8 @@ export function PlayerBar({
   const TargetCluster = onClick ? "button" : "div";
   const hasTile = step.phase != null && PHASE_TILE_ORDER.includes(step.phase);
   const activeChrome = active ? ` ${HUD_ACTIVE_TURN_CLASSES[tone]}` : "";
+  // The seat-colour identity fill never replaces a legal-target lime mark.
+  const turnFill = turnActive && tone !== "lime";
   const tight = layout === "collapsed";
   const stepChip = hasTile ? null : (
     <span
@@ -352,9 +359,17 @@ export function PlayerBar({
           type={onClick ? "button" : undefined}
           onClick={onClick}
           data-hud-target=""
-          className={`flex min-w-0 shrink-0 items-center gap-[10px] rounded-md text-left ${
+          data-turn-active={turnActive ? "true" : undefined}
+          className={`flex min-w-0 shrink-0 items-center gap-[10px] rounded-md px-1 py-0.5 text-left ${
             onClick ? "cursor-pointer" : ""
           }`}
+          style={turnFill && seatColor
+            ? {
+                backgroundColor: seatColor,
+                color: "#06101c",
+                boxShadow: `inset 0 0 0 1px rgba(255,255,255,0.35), inset 0 0 18px 2px rgba(6,16,28,0.22), 0 0 14px ${seatColor}59`,
+              }
+            : undefined}
         >
           {/* Ultra-narrow: drop the avatar so the life block, the named current
               step and the reach control still fit. The mock-up's 440px narrow
@@ -392,12 +407,19 @@ export function PlayerBar({
               accessible name and the tooltip. `collapsed` keeps the same width
               (it is entered only when this row's content cannot fit). */}
           <div className="flex w-[104px] min-w-[104px] flex-col items-start">
-            <span
-              data-testid="bar-turn-owner"
-              title={step.turn}
-              className={`block max-w-full truncate text-[9px] font-bold uppercase leading-[11px] tracking-[0.12em] ${step.tone}`}
-            >
-              {step.turn}
+            <span className="flex max-w-full items-center gap-1">
+              <span
+                data-testid="bar-turn-owner"
+                title={step.turn}
+                className={`block max-w-full truncate font-bold uppercase leading-[11px] tracking-[0.12em] ${turnFill ? "text-[10px] text-[#06101c]" : "text-[9px]"} ${turnFill ? "" : step.tone}`}
+              >
+                {step.turn}
+              </span>
+              {turnActive && turnTag ? (
+                <span className="shrink-0 rounded bg-slate-950 px-1 py-px text-[7px] font-black uppercase tracking-[0.08em] text-white">
+                  {t(turnTag === "yours" ? "turnMarker.yourTurn" : "turnMarker.theirTurn")}
+                </span>
+              ) : null}
             </span>
             {/* The mock-up's stack inside the 50px bar: 11px turn line, 25px
                 life, 3px gap, 4-5px bar. The shared life total carries its own
