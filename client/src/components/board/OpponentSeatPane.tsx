@@ -5,7 +5,7 @@ import type { PlayerId } from "../../adapter/types.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { useTurnStatus } from "../../hooks/useTurnStatus.ts";
-import { seatAttentionTone } from "../../viewmodel/stateDisplay.ts";
+import { priorityPauseThreshold, seatAttentionTone } from "../../viewmodel/stateDisplay.ts";
 import { StateLight } from "../state/StateLight.tsx";
 import type { PlayerBattlefieldView } from "../../viewmodel/gameStateView.ts";
 import { OpponentHand } from "../hand/OpponentHand.tsx";
@@ -50,7 +50,8 @@ export function OpponentSeatPane({
   // lights every teammate pane (CR 805.4a).
   const isActiveTurn = stateDisplay.turn !== "beforeGame"
     && stateDisplay.turnSeats.includes(playerId);
-  const isWaitingOnThisPlayer = waitingSeatId === playerId;
+  const isWaitingOnThisPlayer = waitingSeatId === playerId
+    && (priorityPauseThreshold(stateDisplay) === null || lightTone !== null);
   const waitingReasonText = isWaitingOnThisPlayer
     ? t(`status.seat.${reason?.id ?? "thinking"}`, reason?.params)
     : null;
@@ -65,7 +66,7 @@ export function OpponentSeatPane({
     // (`state-plate-pulse`) and the priority light are untouched.
     borderColor: isActiveTurn ? `${seatColor}cc` : `${seatColor}55`,
     boxShadow: isActiveTurn
-      ? `inset 0 0 0 4px ${seatColor}, inset 0 0 42px 10px ${seatColor}55, inset 0 -18px 28px rgba(0,0,0,0.35)`
+      ? `inset 0 0 0 3px ${seatColor}b3, inset 0 0 34px 6px ${seatColor}2e, inset 0 -18px 28px rgba(0,0,0,0.35)`
       : `inset 0 0 0 1px ${seatColor}22, inset 0 -18px 28px rgba(0,0,0,0.35), 0 0 18px ${seatColor}12`,
   } as CSSProperties;
   const laneTintStyle = {
@@ -114,7 +115,7 @@ export function OpponentSeatPane({
           it, `elementFromPoint` returns the header/piles and both the card
           `onMouseEnter` and usePreviewDismiss's poll see no `[data-card-hover]`,
           so the preview never opens. The container stays pointer-events-none and
-          only the card <img>s re-enable pointer events, so gaps between cards
+          only revealed card faces re-enable pointer events, so gaps between cards
           still fall through to the header (click-to-target, life, kick). */}
       <div className="pointer-events-none absolute inset-x-0 top-[calc(0.25rem+var(--game-seat-header-height,2.25rem))] z-40 grid h-[var(--game-seat-hand-peek,2rem)] grid-cols-[1fr_auto_1fr] overflow-hidden">
         <div className="flex min-w-0 items-center justify-start pl-1.5">

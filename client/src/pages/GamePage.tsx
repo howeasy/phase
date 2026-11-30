@@ -87,7 +87,7 @@ import { isFocusTargetAvailable } from "../components/ui/focusTarget.ts";
 import { ActionButton } from "../components/board/ActionButton.tsx";
 import { ActionRailColumn } from "../components/board/ActionRailColumn.tsx";
 import { ActionRailStatusRow } from "../components/board/ActionRailStatusRow.tsx";
-import { PriorityControl } from "../components/controls/PriorityControl.tsx";
+import { FullControlToggle } from "../components/controls/FullControlToggle.tsx";
 import { CombatPhaseIndicator, PhaseTick } from "../components/controls/PhaseStopBar.tsx";
 import { MobilePhaseChip } from "../components/controls/MobilePhaseChip.tsx";
 import { MayTriggerAutoChoiceList } from "../components/board/MayTriggerAutoChoiceList.tsx";
@@ -1853,7 +1853,7 @@ function GamePageContent({
             grown band opens empty space ABOVE the row (trading with the
             battlefield) rather than shoving the hand up. */}
         <div
-          className="relative min-w-0 self-end overflow-visible"
+          className={`relative min-w-0 self-end overflow-visible ${slimBar ? "pointer-events-none z-[31]" : ""}`}
           style={{ height: "var(--game-player-row-height)" }}
           data-flex-zone="player-row"
         >
@@ -1874,12 +1874,9 @@ function GamePageContent({
               Nothing here reacts to a drag, so a commander drag leaves the hand
               untouched. */}
           <div
-            // The lifted cards reach into the board's layer, which would take
-            // their hover: the band paints above it and only its cards and
-            // buttons take the pointer.
-            className={slimBar
-              ? "pointer-events-none absolute inset-x-0 z-[31] [&_[data-object-id]]:pointer-events-auto [&_button]:pointer-events-auto"
-              : undefined}
+            // The row lifts both the hand and HUD above the board. Don't give
+            // the band its own layer: card z-indices must interleave with the HUD.
+            className={slimBar ? "absolute inset-x-0" : undefined}
             style={slimBar
               ? {
                   // A quarter of a card more than the bar's own height, so
@@ -1970,7 +1967,7 @@ function GamePageContent({
         </div>
       </div>
 
-      {/* Bottom UI: mobile splits hand (left) from phases, priority control + pass (right). */}
+      {/* Bottom UI: mobile splits hand/full-control (left) from phases + pass (right). */}
       <DraggableWidget
         target={{ kind: "widget", key: "actionRail" }}
         flexZone="actionRail"
@@ -1997,6 +1994,7 @@ function GamePageContent({
             <div className="flex items-center gap-1.5">
               <PriorityYieldList />
               <MayTriggerAutoChoiceList />
+              <FullControlToggle className="w-full" />
             </div>
           </div>
         )}
@@ -2024,7 +2022,6 @@ function GamePageContent({
                 <TurnStatusLine />
               </div>
               <ActionRailStatusRow playerHud={playerHudElement} />
-              <PriorityControl />
               <ActionButton />
             </>
           ) : (

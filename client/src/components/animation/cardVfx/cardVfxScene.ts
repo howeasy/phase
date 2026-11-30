@@ -46,8 +46,6 @@ import {
   damageStrikeKind,
 } from "./damageStrike.ts";
 import {
-  type CounterChangeParams,
-  createCounterChange,
   createLifeChange,
   type LifeChangeParams,
 } from "./tallyEffects.ts";
@@ -155,9 +153,8 @@ export interface CardVfxScene {
   startCounterRipple(request: CounterRippleParams): void;
   /** A sweep veils nothing: the permanents it reaches hold their own. */
   startBoardSweep(request: BoardSweepParams): void;
-  /** Life and counter changes play over their surface and veil nothing. */
+  /** Life changes play over the player's HUD and veil nothing. */
   startLifeChange(request: LifeChangeParams): void;
-  startCounterChange(request: CounterChangeParams): void;
   add(effect: SceneEffect): void;
   dispose(): void;
 }
@@ -400,10 +397,6 @@ class CardVfxSceneRuntime implements CardVfxScene, EffectHost {
 
   startLifeChange(request: LifeChangeParams) {
     this.add(createLifeChange(this, request));
-  }
-
-  startCounterChange(request: CounterChangeParams) {
-    this.add(createCounterChange(this, request));
   }
 
   private addBoardEffect(objectId: ObjectId, effect: SceneEffect) {

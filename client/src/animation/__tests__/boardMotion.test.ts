@@ -8,18 +8,11 @@ import {
   BOARD_LAND_PRESS_SCALE_Y,
   BOARD_SPELL_FADE_MS,
   BOARD_STACK_SLIDE_MS,
-  TOKEN_ENTER_SCALE,
-  TOKEN_FADE_MS,
-  TOKEN_LARGE_GROUP,
-  TOKEN_STAGGER_LARGE_MS,
-  TOKEN_STAGGER_MS,
   boardArcSamples,
   boardFlightFades,
   boardFlightLiftPx,
   boardFlightMs,
   landPressFrame,
-  tokenEntryDelayMs,
-  tokenStaggerGapMs,
 } from "../boardMotion.ts";
 
 describe("board motion timings", () => {
@@ -70,19 +63,6 @@ describe("landing press", () => {
     expect(peak.scaleX).toBeCloseTo(BOARD_LAND_PRESS_SCALE_X, 12);
     expect(peak.scaleY).toBeCloseTo(BOARD_LAND_PRESS_SCALE_Y, 12);
     expect(landPressFrame(1)).toEqual({ scaleX: 1, scaleY: 1 });
-  });
-});
-
-describe("token arrival", () => {
-  it("port the mock-up's 200 ms fade, 70 ms stagger and 45 ms large-batch gap", () => {
-    expect(TOKEN_FADE_MS).toBe(200);
-    expect(TOKEN_ENTER_SCALE).toBe(0.92);
-    expect(tokenStaggerGapMs(2)).toBe(TOKEN_STAGGER_MS);
-    expect(tokenStaggerGapMs(TOKEN_LARGE_GROUP - 1)).toBe(TOKEN_STAGGER_MS);
-    expect(tokenStaggerGapMs(TOKEN_LARGE_GROUP)).toBe(TOKEN_STAGGER_LARGE_MS);
-    expect(tokenEntryDelayMs(0, 2)).toBe(0);
-    expect(tokenEntryDelayMs(2, 2)).toBe(2 * TOKEN_STAGGER_MS);
-    expect(tokenEntryDelayMs(7, 8)).toBe(7 * TOKEN_STAGGER_LARGE_MS);
   });
 });
 

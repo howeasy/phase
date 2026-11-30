@@ -1,4 +1,8 @@
 {
+  "drag": {
+    "aim": "拖到高亮选项上，或点击它。",
+    "reorder": "拖动{{card}}来调整顺序"
+  },
   "abilityBlock": {
     "badge": "已阻止",
     "cantActivateDuring": "现在无法起动",
@@ -19,10 +23,11 @@
     "endContinuousEffect": "结束{{source}}的效应 ——",
     "pass": "让过",
     "passToEndTooltip": "持续让过优先权直到你的下一个回合，除非被选择、停止点或完全操控中断。快捷键：Enter。",
+    "passPriority": "让过优先权",
     "passTurn": "让过回合",
     "stopPassing": "停止自动让过",
     "waiting": "等待中",
-    "passHint": "让过优先权 · 空格",
+    "shortcutSpace": "空格",
     "priorityTooltip": "让过优先权。若堆叠为空，则推进至当前优先权窗口之后。快捷键：空格。",
     "resetBlocks": "重置阻挡",
     "resolve": "结算",
@@ -65,24 +70,78 @@
       "playerDecisionReason": "{{player}} — {{decision}} — {{reason}}"
     },
     "decision": {
-      "priority": { "you": "优先权", "seat": "优先权" },
-      "attackers": { "you": "选择攻击者", "seat": "正在选择攻击者" },
-      "blockers": { "you": "选择阻挡者", "seat": "正在选择阻挡者" },
-      "assignDamage": { "you": "分配伤害", "seat": "正在分配伤害" },
-      "targets": { "you": "选择目标", "seat": "正在选择目标" },
-      "payCost": { "you": "支付费用", "seat": "正在支付费用" },
-      "mulligan": { "you": "起手牌", "seat": "重调" },
-      "bottomCards": { "you": "置于牌库底", "seat": "正在置于牌库底" },
-      "discard": { "you": "弃一张牌", "seat": "正在弃牌" },
-      "chooseCards": { "you": "选择牌", "seat": "正在选择牌" },
-      "choosePermanents": { "you": "选择永久物", "seat": "正在选择永久物" },
-      "choosePlayers": { "you": "选择玩家", "seat": "正在选择玩家" },
-      "order": { "you": "排序", "seat": "正在排序" },
-      "castOrEnter": { "you": "选择施放方式", "seat": "正在选择施放方式" },
-      "voteOrPiles": { "you": "选择投票或牌堆", "seat": "正在选择投票或牌堆" },
-      "matchSetup": { "you": "准备比赛", "seat": "正在准备比赛" },
-      "contest": { "you": "竞赛", "seat": "竞赛中" },
-      "decide": { "you": "做出选择", "seat": "正在选择" }
+      "priority": {
+        "you": "优先权",
+        "seat": "优先权"
+      },
+      "attackers": {
+        "you": "选择攻击者",
+        "seat": "正在选择攻击者"
+      },
+      "blockers": {
+        "you": "选择阻挡者",
+        "seat": "正在选择阻挡者"
+      },
+      "assignDamage": {
+        "you": "分配伤害",
+        "seat": "正在分配伤害"
+      },
+      "targets": {
+        "you": "选择目标",
+        "seat": "正在选择目标"
+      },
+      "payCost": {
+        "you": "支付费用",
+        "seat": "正在支付费用"
+      },
+      "mulligan": {
+        "you": "起手牌",
+        "seat": "重调"
+      },
+      "bottomCards": {
+        "you": "置于牌库底",
+        "seat": "正在置于牌库底"
+      },
+      "discard": {
+        "you": "弃一张牌",
+        "seat": "正在弃牌"
+      },
+      "chooseCards": {
+        "you": "选择牌",
+        "seat": "正在选择牌"
+      },
+      "choosePermanents": {
+        "you": "选择永久物",
+        "seat": "正在选择永久物"
+      },
+      "choosePlayers": {
+        "you": "选择玩家",
+        "seat": "正在选择玩家"
+      },
+      "order": {
+        "you": "排序",
+        "seat": "正在排序"
+      },
+      "castOrEnter": {
+        "you": "选择施放方式",
+        "seat": "正在选择施放方式"
+      },
+      "voteOrPiles": {
+        "you": "选择投票或牌堆",
+        "seat": "正在选择投票或牌堆"
+      },
+      "matchSetup": {
+        "you": "准备比赛",
+        "seat": "正在准备比赛"
+      },
+      "contest": {
+        "you": "竞赛",
+        "seat": "竞赛中"
+      },
+      "decide": {
+        "you": "做出选择",
+        "seat": "正在选择"
+      }
     }
   },
   "adventureCast": {
@@ -1552,18 +1611,11 @@
     "title": "免费施放一个咒语",
     "titlePlay": "免费使用牌"
   },
-  "priorityControl": {
-    "label": "优先权设置",
-    "FullControl": "完全控制",
-    "Standard": "普通",
-    "SkipLowUseWindows": "减少停顿",
-    "AutoPass": "自动让过",
-    "description": {
-      "FullControl": "每次获得优先权时都停下。",
-      "Standard": "当你可以行动时或在指定的停顿点停下。",
-      "SkipLowUseWindows": "堆叠为空时，也会在你的维持、抓牌和结束步骤让过。指定的停顿点仍然有效。",
-      "AutoPass": "自动让过，直到对手将咒语或异能放进堆叠、需要你作选择，或你关闭此模式。"
-    }
+  "fullControl": {
+    "label": "控制",
+    "off": "完全控制已关闭",
+    "on": "完全控制已开启",
+    "tooltip": "在无操作的时机保留优先权窗口，而不是自动让过。快捷键：F。"
   },
   "gamePage": {
     "abilityChoice": {
@@ -2301,24 +2353,12 @@
     "fromCompanion": "来自伙伴",
     "fromSideboard": "来自备牌"
   },
-  "passDestination": {
-    "Untap": "前往重置步骤",
-    "Upkeep": "前往维持步骤",
-    "Draw": "前往抓牌步骤",
-    "PreCombatMain": "前往战斗前的行动阶段",
-    "BeginCombat": "前往战斗开始步骤",
-    "DeclareAttackers": "前往宣告攻击者步骤",
-    "DeclareBlockers": "前往宣告阻挡者步骤",
-    "CombatDamage": "前往战斗伤害步骤",
-    "EndCombat": "前往战斗结束步骤",
-    "PostCombatMain": "前往战斗后的行动阶段",
-    "End": "前往结束步骤",
-    "Cleanup": "前往清除步骤",
-    "NextTurn": "前往下一回合"
+  "passButton": {
+    "done": "完成",
+    "resolve": "结算"
   },
   "turnMarker": {
-    "yourTurn": "你的回合",
-    "theirTurn": "对手回合"
+    "yourTurn": "你的回合"
   },
   "permanent": {
     "attackingCount": "攻击{{count}}",
@@ -2951,6 +2991,10 @@
     "castFromZone": "从{{zone}}施放：{{name}}",
     "castSignatureSpell": "施放{{name}}——双击或拖动以使用",
     "castSignatureSpellTax": "施放{{name}}（税：+{{tax}}）——双击或拖动以使用",
+    "releaseToCast": "松开以施放",
+    "dragUpToCast": "向上拖动以施放",
+    "withCommanderTax": "含指挥官税",
+    "withCommandTax": "含指挥税",
     "castableCount": "{{zone}}——{{count}}张可施放牌",
     "commandZone": "统帅区",
     "commander": "指挥官",
@@ -3213,7 +3257,33 @@
       "flickCards": "thwip thwip!"
     }
   },
-  "triggerTag": {
-    "more": "另有{{n}}个"
+  "markers": {
+    "keywords": "关键字",
+    "statuses": "状态",
+    "close": "关闭",
+    "printed": "印刷异能",
+    "granted": "获得的异能",
+    "goaded": "已煽惑",
+    "goadedBy": "被玩家{{players}}煽惑",
+    "suspected": "已遭疑",
+    "solved": "案件已侦破",
+    "unsolved": "案件未侦破",
+    "phasedOut": "已跃离",
+    "ringBearer": "魔戒持有者",
+    "unblockable": "不能被阻挡",
+    "paired": "已结对",
+    "classLevel": "职业等级{{level}}",
+    "protectionFrom": "反{{quality}}",
+    "payLife": "支付{{amount}}点生命",
+    "sacrifice_one": "牺牲一个永久物",
+    "sacrifice_other": "牺牲{{count}}个永久物",
+    "sacrifice_few": "牺牲{{count}}个永久物",
+    "sacrifice_many": "牺牲{{count}}个永久物",
+    "entersCounters_one": "进战场时上面有{{count}}个{{counter}}指示物",
+    "entersCounters_other": "进战场时上面有{{count}}个{{counter}}指示物",
+    "entersCounters_few": "进战场时上面有{{count}}个{{counter}}指示物",
+    "entersCounters_many": "进战场时上面有{{count}}个{{counter}}指示物",
+    "partnerWith": "与{{name}}",
+    "waterbend": "御水术{{cost}}"
   }
 }

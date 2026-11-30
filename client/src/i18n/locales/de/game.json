@@ -1,4 +1,8 @@
 {
+  "drag": {
+    "aim": "Auf eine markierte Auswahl ziehen oder sie anklicken.",
+    "reorder": "{{card}} zum Umsortieren ziehen"
+  },
   "playerLatency": {
     "host": "Host",
     "waiting": "Warten",
@@ -234,10 +238,11 @@
     "priorityTooltip": "Priorität abgeben. Wenn der Stapel leer ist, rückt dies durch das aktuelle Prioritätsfenster vor. Tastenkürzel: Leertaste.",
     "pass": "Abgeben",
     "passToEndTooltip": "Priorität bis zu deinem nächsten Zug weiter abgeben, sofern keine Wahl, kein Stopp oder die volle Kontrolle unterbricht. Tastenkürzel: Eingabe.",
+    "passPriority": "Priorität abgeben",
     "passTurn": "Zug abgeben",
     "stopPassing": "Abgeben stoppen",
     "waiting": "Warte",
-    "passHint": "Priorität abgeben · Leertaste",
+    "shortcutSpace": "Leertaste",
     "resolvingStack": "Stapel wird aufgelöst..."
   },
   "cardReport": {
@@ -341,8 +346,7 @@
     }
   },
   "turnMarker": {
-    "yourTurn": "Du bist dran",
-    "theirTurn": "Gegner am Zug"
+    "yourTurn": "Du bist dran"
   },
   "permanent": {
     "expandGroup": "{{name}}-Gruppe aufklappen",
@@ -464,33 +468,15 @@
     "targetTotal_one": "{{count}} Angreifer · {{damage}} Schaden",
     "targetTotal_other": "{{count}} Angreifer · {{damage}} Schaden"
   },
-  "priorityControl": {
-    "label": "Prioritätssteuerung",
-    "FullControl": "Volle Kontrolle",
-    "Standard": "Normal",
-    "SkipLowUseWindows": "Weniger Stopps",
-    "AutoPass": "Auto-Passen",
-    "description": {
-      "FullControl": "Hält jedes Mal an, wenn du Priorität erhältst.",
-      "Standard": "Hält an, wenn du handeln kannst, und an deinen gesetzten Stopps.",
-      "SkipLowUseWindows": "Passt bei leerem Stapel auch in deinem Versorgungs-, Zieh- und Endsegment. Deine Stopps gelten weiterhin.",
-      "AutoPass": "Passt, bis ein Gegner einen Spruch oder eine Fähigkeit auf den Stapel legt, du eine Entscheidung treffen musst oder du den Modus ausschaltest."
-    }
+  "fullControl": {
+    "label": "Kontrolle",
+    "on": "Volle Kontrolle An",
+    "off": "Volle Kontrolle Aus",
+    "tooltip": "Prioritätsfenster halten, anstatt ruhige Stellen automatisch abgeben zu lassen. Tastenkürzel: F."
   },
-  "passDestination": {
-    "Untap": "Zum Enttappsegment",
-    "Upkeep": "Zum Versorgungssegment",
-    "Draw": "Zum Ziehsegment",
-    "PreCombatMain": "Zur ersten Hauptphase",
-    "BeginCombat": "Zum Kampfbeginn",
-    "DeclareAttackers": "Zum Angreifer-deklarieren-Segment",
-    "DeclareBlockers": "Zum Blocker-deklarieren-Segment",
-    "CombatDamage": "Zum Kampfschadenssegment",
-    "EndCombat": "Zum Kampfende",
-    "PostCombatMain": "Zur Hauptphase nach dem Kampf",
-    "End": "Zum Endsegment",
-    "Cleanup": "Zum Aufräumsegment",
-    "NextTurn": "Zum nächsten Zug"
+  "passButton": {
+    "resolve": "Auflösen",
+    "done": "Fertig"
   },
   "lifeTotal": {
     "playerLabel": "S{{seat}}",
@@ -717,6 +703,10 @@
     "signatureSpellTitleTax": "Signaturzauber: {{name}} (Steuer: +{{tax}})",
     "castSignatureSpell": "{{name}} wirken — Doppelklick oder ziehen zum Spielen",
     "castSignatureSpellTax": "{{name}} wirken (Steuer: +{{tax}}) — Doppelklick oder ziehen zum Spielen",
+    "releaseToCast": "Zum Wirken loslassen",
+    "dragUpToCast": "Nach oben ziehen zum Wirken",
+    "withCommanderTax": "mit Kommandantensteuer",
+    "withCommandTax": "mit Kommandosteuer",
     "tax": "Steuer: +{{tax}}",
     "companion": "Gefährte",
     "companionTitle": "Gefährte: {{name}}",
@@ -2785,24 +2775,78 @@
       "playerDecisionReason": "{{player}} — {{decision}} — {{reason}}"
     },
     "decision": {
-      "priority": { "you": "Priorität", "seat": "Priorität" },
-      "attackers": { "you": "Angreifer wählen", "seat": "Wählt Angreifer" },
-      "blockers": { "you": "Blocker wählen", "seat": "Wählt Blocker" },
-      "assignDamage": { "you": "Schaden zuweisen", "seat": "Weist Schaden zu" },
-      "targets": { "you": "Ziele wählen", "seat": "Wählt Ziele" },
-      "payCost": { "you": "Kosten zahlen", "seat": "Zahlt Kosten" },
-      "mulligan": { "you": "Starthände", "seat": "Mulligan" },
-      "bottomCards": { "you": "Karten nach unten", "seat": "Legt Karten nach unten" },
-      "discard": { "you": "Karte abwerfen", "seat": "Wirft ab" },
-      "chooseCards": { "you": "Karten wählen", "seat": "Wählt Karten" },
-      "choosePermanents": { "you": "Permanents wählen", "seat": "Wählt Permanents" },
-      "choosePlayers": { "you": "Spieler wählen", "seat": "Wählt Spieler" },
-      "order": { "you": "Sortieren", "seat": "Sortiert" },
-      "castOrEnter": { "you": "Zauberoption wählen", "seat": "Wählt Zauberoption" },
-      "voteOrPiles": { "you": "Stimme oder Stapel wählen", "seat": "Wählt Stimme oder Stapel" },
-      "matchSetup": { "you": "Match einrichten", "seat": "Richtet Match ein" },
-      "contest": { "you": "Wettstreit", "seat": "Wettstreitet" },
-      "decide": { "you": "Wahl treffen", "seat": "Wählt" }
+      "priority": {
+        "you": "Priorität",
+        "seat": "Priorität"
+      },
+      "attackers": {
+        "you": "Angreifer wählen",
+        "seat": "Wählt Angreifer"
+      },
+      "blockers": {
+        "you": "Blocker wählen",
+        "seat": "Wählt Blocker"
+      },
+      "assignDamage": {
+        "you": "Schaden zuweisen",
+        "seat": "Weist Schaden zu"
+      },
+      "targets": {
+        "you": "Ziele wählen",
+        "seat": "Wählt Ziele"
+      },
+      "payCost": {
+        "you": "Kosten zahlen",
+        "seat": "Zahlt Kosten"
+      },
+      "mulligan": {
+        "you": "Starthände",
+        "seat": "Mulligan"
+      },
+      "bottomCards": {
+        "you": "Karten nach unten",
+        "seat": "Legt Karten nach unten"
+      },
+      "discard": {
+        "you": "Karte abwerfen",
+        "seat": "Wirft ab"
+      },
+      "chooseCards": {
+        "you": "Karten wählen",
+        "seat": "Wählt Karten"
+      },
+      "choosePermanents": {
+        "you": "Permanents wählen",
+        "seat": "Wählt Permanents"
+      },
+      "choosePlayers": {
+        "you": "Spieler wählen",
+        "seat": "Wählt Spieler"
+      },
+      "order": {
+        "you": "Sortieren",
+        "seat": "Sortiert"
+      },
+      "castOrEnter": {
+        "you": "Zauberoption wählen",
+        "seat": "Wählt Zauberoption"
+      },
+      "voteOrPiles": {
+        "you": "Stimme oder Stapel wählen",
+        "seat": "Wählt Stimme oder Stapel"
+      },
+      "matchSetup": {
+        "you": "Match einrichten",
+        "seat": "Richtet Match ein"
+      },
+      "contest": {
+        "you": "Wettstreit",
+        "seat": "Wettstreitet"
+      },
+      "decide": {
+        "you": "Wahl treffen",
+        "seat": "Wählt"
+      }
     }
   },
   "outsideGame": {
@@ -3213,7 +3257,33 @@
       "flickCards": "thwip thwip!"
     }
   },
-  "triggerTag": {
-    "more": "+{{n}} weitere"
+  "markers": {
+    "keywords": "Schlüsselwörter",
+    "statuses": "Status",
+    "close": "Schließen",
+    "printed": "Aufgedruckt",
+    "granted": "Verliehen",
+    "goaded": "Angestachelt",
+    "goadedBy": "Angestachelt von Spielern {{players}}",
+    "suspected": "Verdächtigt",
+    "solved": "Fall gelöst",
+    "unsolved": "Fall ungelöst",
+    "phasedOut": "Destabilisiert",
+    "ringBearer": "Ringträger",
+    "unblockable": "Kann nicht geblockt werden",
+    "paired": "Gebunden",
+    "classLevel": "Klassenstufe {{level}}",
+    "protectionFrom": "vor {{quality}}",
+    "payLife": "{{amount}} Lebenspunkte bezahlen",
+    "sacrifice_one": "eine bleibende Karte opfern",
+    "sacrifice_other": "{{count}} bleibende Karten opfern",
+    "sacrifice_few": "{{count}} bleibende Karten opfern",
+    "sacrifice_many": "{{count}} bleibende Karten opfern",
+    "entersCounters_one": "kommt mit {{count}} {{counter}}-Marke ins Spiel",
+    "entersCounters_other": "kommt mit {{count}} {{counter}}-Marken ins Spiel",
+    "entersCounters_few": "kommt mit {{count}} {{counter}}-Marken ins Spiel",
+    "entersCounters_many": "kommt mit {{count}} {{counter}}-Marken ins Spiel",
+    "partnerWith": "mit {{name}}",
+    "waterbend": "Wasserbändigen {{cost}}"
   }
 }

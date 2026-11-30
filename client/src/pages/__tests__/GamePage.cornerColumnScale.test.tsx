@@ -139,7 +139,7 @@ describe("GamePage corner column", () => {
       useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false });
       setRailScale(1);
       setPilesScale(1);
-      useUiStore.setState({ isDragging: false, cardCarrySettleOwners: new Set() });
+      useUiStore.setState({ fullControl: false, isDragging: false, cardCarrySettleOwners: new Set() });
     });
   });
 
@@ -176,6 +176,8 @@ describe("GamePage corner column", () => {
     expect(band?.style.getPropertyValue("height")).toBe("var(--game-player-row-height)");
     expect(band?.style.getPropertyValue("clip-path")).toBe("");
     expect(band?.style.getPropertyValue("z-index")).toBe("");
+    expect(band).not.toHaveClass("z-[31]");
+    expect(row).toHaveClass("pointer-events-none");
 
     // The HUD is one content-sized Flex Layout widget in the bar layer, which
     // sits above resting hand cards and below a hovered/selected/carried one.

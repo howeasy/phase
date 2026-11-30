@@ -8,7 +8,7 @@ import { useGameStore } from "../../../stores/gameStore";
 import { buildEngineAdapterMock } from "../../../test/factories/engineAdapterFactory";
 import { gameObjectFactory } from "../../../test/factories/gameObjectFactory";
 import { buildLegalActionsResult, gameStateFactory } from "../../../test/factories/gameStateFactory";
-import { usePreferencesStore } from "../../../stores/preferencesStore";
+import { useUiStore } from "../../../stores/uiStore";
 import { dispatchActionForGameSession, isDispatchIdle, processRemoteUpdate } from "../../dispatch";
 import { notifyEngineLost } from "../../engineRecovery";
 import { createAIController, type AIController } from "../aiController";
@@ -141,7 +141,7 @@ describe("AI priority snapshot handoff", () => {
     });
     await processRemoteUpdate(snapshotOf(displayed), []);
     useGameStore.setState({ adapter });
-    usePreferencesStore.setState({ priorityPassingMode: "Standard" });
+    useUiStore.setState({ fullControl: false });
     controller = createGameLoopController({ mode: "ai", playerCount: 2 });
     controller.start();
     await vi.advanceTimersByTimeAsync(1_500);

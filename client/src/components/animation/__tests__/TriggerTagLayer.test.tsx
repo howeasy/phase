@@ -353,7 +353,6 @@ describe("TriggerTagLayer", () => {
       commit(stateWith(entry), [push(entry.id)]);
       land();
       expect(tags()).toHaveLength(1);
-      expect(document.querySelector("[data-trigger-tag-more]")).toBeNull();
     });
 
     it("drops the tag if animations are turned off meanwhile", () => {
@@ -488,7 +487,7 @@ describe("TriggerTagLayer", () => {
       stack: entries,
     });
 
-  it("keeps one summary across overflowing commits", () => {
+  it("keeps each trigger readable across overlapping commits", () => {
     const entries = fiveTriggers();
     renderLayer(visionaries);
     visionaries.forEach((id, index) => measure(id, 100 + index * 150, 100));
@@ -497,12 +496,10 @@ describe("TriggerTagLayer", () => {
     commit(fiveOnBoard(entries.slice(0, 4)), [push(84)]);
     commit(fiveOnBoard(entries), [push(85)]);
 
-    const summaries = document.querySelectorAll("[data-trigger-tag-more]");
-    expect(summaries).toHaveLength(1);
-    expect(summaries[0]?.textContent).toBe("+2 more");
+    for (const entry of entries) expect(document.querySelector(`[data-trigger-tag="${entry.id}"]`)).toHaveTextContent(TEXT);
   });
 
-  it("does not count a re-pushed entry twice in the summary", () => {
+  it("does not show a re-pushed entry twice", () => {
     const entries = fiveTriggers();
     const pushes = entries.map((entry) => push(entry.id));
     renderLayer(visionaries);
@@ -514,10 +511,7 @@ describe("TriggerTagLayer", () => {
     });
     commit(fiveOnBoard(entries), [...pushes]);
 
-    expect(document.querySelectorAll("[data-trigger-tag]")).toHaveLength(3);
-    const summaries = document.querySelectorAll("[data-trigger-tag-more]");
-    expect(summaries).toHaveLength(1);
-    expect(summaries[0]?.textContent).toBe("+2 more");
+    for (const entry of entries) expect(document.querySelectorAll(`[data-trigger-tag="${entry.id}"]`)).toHaveLength(1);
   });
 
   it("separates tags from two sources that share one collapsed card", () => {
@@ -541,30 +535,6 @@ describe("TriggerTagLayer", () => {
     );
     expect(tops).toHaveLength(2);
     expect(new Set(tops).size).toBe(2);
-  });
-
-  it("caps the tags and counts the rest in one '+N more' tag", () => {
-    const entries = fiveTriggers();
-    renderLayer(visionaries.slice(0, 3));
-    measure(7, 100, 100);
-    measure(8, 300, 100);
-    measure(9, 500, 100);
-    // The last two have no card to measure; they are still counted.
-    for (const id of [10, 11]) {
-      const anchor = document.createElement("div");
-      anchor.setAttribute("data-object-id", String(id));
-      document.body.appendChild(anchor);
-    }
-
-    commit(
-      fiveOnBoard(entries),
-      entries.map((entry) => push(entry.id)),
-    );
-
-    expect(document.querySelectorAll("[data-trigger-tag]")).toHaveLength(3);
-    expect(document.querySelector('[data-trigger-tag="81"]')?.textContent).toBe(TEXT);
-    expect(document.querySelector("[data-trigger-tag-more]")?.textContent).toBe("+2 more");
-    for (const id of [10, 11]) document.querySelector(`body > [data-object-id="${id}"]`)?.remove();
   });
 
   it("clears tags and timers on a session change", () => {

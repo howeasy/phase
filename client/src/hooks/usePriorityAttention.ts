@@ -16,7 +16,8 @@ import {
 } from "../game/priorityAttention";
 import { useGameStore } from "../stores/gameStore";
 import { usePriorityAttentionStore } from "../stores/priorityAttentionStore";
-import { holdsFullControl, usePreferencesStore } from "../stores/preferencesStore";
+import { usePreferencesStore } from "../stores/preferencesStore";
+import { useUiStore } from "../stores/uiStore";
 import { useCanActForWaitingState } from "./usePlayerId";
 
 /**
@@ -136,7 +137,7 @@ export function usePriorityAttentionController(): void {
   const waitingFor = useGameStore((s) => s.waitingFor);
   const autoPassRecommended = useGameStore((s) => s.autoPassRecommended);
   const sessionGeneration = useGameStore((s) => s.gameSessionGeneration);
-  const fullControl = usePreferencesStore(holdsFullControl);
+  const fullControl = useUiStore((s) => s.fullControl);
   const canActNow = useCanActForWaitingState();
 
   const driverRef = useRef<ReturnType<typeof createAttentionDriver> | null>(null);

@@ -12,7 +12,6 @@ import {
   buildObjectMap,
 } from "../../../test/factories/gameObjectFactory.ts";
 import { buildGameState, buildPlayers, buildPriorityWaitingFor } from "../../../test/factories/gameStateFactory.ts";
-import type { GroupedPermanent } from "../../../viewmodel/battlefieldProps.ts";
 import { BattlefieldZoneOverflow } from "../../board/BattlefieldZoneOverflow.tsx";
 import { BoardInteractionContext } from "../../board/BoardInteractionContext.tsx";
 import { DayNightBadge } from "../../hud/HudBadges.tsx";
@@ -118,62 +117,6 @@ function renderEmblemChip(legalActionsByObject: Record<string, GameAction[]>) {
   };
 }
 
-function renderCreatureOverview() {
-  const creatures = Array.from({ length: 13 }, (_, index) => {
-    const id = index + 1;
-    return {
-      ...buildGameObjectWithCoreTypes(["Creature"], {
-        id,
-        card_id: id,
-        zone: "Battlefield",
-        name: `Creature ${id}`,
-        timestamp: id,
-        entered_battlefield_turn: null,
-      }),
-      power: 2,
-      toughness: 3,
-    };
-  });
-  const groups: GroupedPermanent[] = creatures.map((creature) => ({
-    name: creature.name,
-    ids: [creature.id],
-    count: 1,
-    representative: {} as GroupedPermanent["representative"],
-    isUnboundedPile: false,
-  }));
-  useGameStore.setState({
-    gameState: buildGameState({
-      players: buildPlayers([0]),
-      objects: buildObjectMap(...creatures),
-      battlefield: creatures.map((creature) => creature.id),
-      exile: [],
-      stack: [],
-      waiting_for: buildPriorityWaitingFor(),
-    }),
-  });
-  render(
-    <BoardInteractionContext.Provider
-      value={{
-        activatableObjectIds: new Set(),
-        blockableAttackerIds: new Set(),
-        boardChoiceObjectIds: new Set(),
-        committedAttackerIds: new Set(),
-        committedBlockerIds: new Set(),
-        incomingAttackerCounts: new Map(),
-        manaTappableObjectIds: new Set(),
-        selectableSacrificeObjectIds: new Set(),
-        selectableManaCostCreatureIds: new Set(),
-        showActivationRings: true,
-        undoableTapObjectIds: new Set(),
-        validAttackerIds: new Set(),
-        validTargetObjectIds: new Set(),
-      }}
-    >
-      <BattlefieldZoneOverflow groups={groups} zone="creatures" side="left" />
-    </BoardInteractionContext.Provider>,
-  );
-}
-
 describe("issue #11118: informational tooltips open on a tap and close on the next", () => {
   beforeEach(() => {
     useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false });
@@ -214,17 +157,6 @@ describe("issue #11118: informational tooltips open on a tap and close on the ne
     const badge = screen.getByRole("img", { name: "Day" }).closest(".group");
     if (!badge) throw new Error("the day badge has no tooltip trigger");
     expectTapToToggle(badge, screen.getByRole("tooltip", { hidden: true }));
-  });
-
-  it("the creature overview's power summary shows its totals", () => {
-    // A desktop-sized window, as BattlefieldZoneOverflow.test.tsx lays it out.
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
-    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
-    renderCreatureOverview();
-
-    const summary = screen.getByText("26/39").closest(".group");
-    if (!summary) throw new Error("the power summary has no tooltip trigger");
-    expectTapToToggle(summary, screen.getByText("26/39 total power and toughness"));
   });
 
   it("an inert emblem chip shows what the emblem does", () => {

@@ -16,6 +16,7 @@ import type { AttackerInfo, GameObject, ObjectId, WaitingFor } from "../../adapt
 import { dispatchAction } from "../../game/dispatch.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
+import { submissionForPrompt } from "../../viewmodel/promptSubmission.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import type { GroupedPermanent as GroupedPermanentType } from "../../viewmodel/battlefieldProps";
 import {
@@ -123,7 +124,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
     // would refuse a prompt the engine addressed to the piloted player.
     if (!canActForWaitingState) return null;
 
-    if (combatMode === "attackers") {
+    if (combatMode === "attackers" && waitingFor?.type === "DeclareAttackers") {
       const eligibleIds = group.ids.filter((id) => validAttackerIds.has(id));
       return eligibleIds.length > 0 ? { mode: "attackers", eligibleIds } : null;
     }
@@ -286,11 +287,8 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   const showStackControls = renderMode === "collapsed" && pickerContext != null && !fanOpen && !pickerOpen;
 
   useEffect(() => {
-    if (!pickerContext) {
-      setFanOpen(false);
-      setPickerOpen(false);
-    }
-  }, [pickerContext]);
+    if (!canOpenPicker || renderMode !== "collapsed") setFanOpen(false);
+  }, [canOpenPicker, renderMode]);
 
   useEffect(() => {
     if (fanOpen) fanCloseRef.current?.focus();
@@ -334,7 +332,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
     return <PermanentCard objectId={group.ids[0]} />;
   }
 
-  if (renderMode === "expanded") {
+  if (renderMode === "expanded" || renderMode === "forcedExpanded") {
     return (
       <div className="relative flex flex-wrap items-end gap-1">
         {group.ids.map((id) => (
@@ -343,15 +341,17 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
         {/* Collapse affordance anchored to the same screen position the
             expand badge occupied before expansion, so users return to a
             stacked group via the spot they clicked to expand it. */}
-        <button
-          type="button"
-          onClick={onExpand}
-          className="absolute left-1 top-1 z-[60] flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-[10px] font-bold text-white ring-1 ring-gray-500 transition-colors hover:bg-black"
-          aria-label={t("permanent.collapseGroup", { name: group.name })}
-          title={t("permanent.collapseGroup", { name: group.name })}
-        >
-          {group.isUnboundedPile ? "∞" : group.count}
-        </button>
+        {renderMode === "expanded" && (
+          <button
+            type="button"
+            onClick={onExpand}
+            className="absolute left-1 top-1 z-[60] flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-[10px] font-bold text-white ring-1 ring-gray-500 transition-colors hover:bg-black"
+            aria-label={t("permanent.collapseGroup", { name: group.name })}
+            title={t("permanent.collapseGroup", { name: group.name })}
+          >
+            {group.isUnboundedPile ? "∞" : group.count}
+          </button>
+        )}
       </div>
     );
   }
@@ -370,21 +370,15 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
     };
     return (
       <div
-        ref={collapsedAnchorRef}
         data-group-stack="true"
         data-group-tapped={isStackTapped ? "true" : undefined}
         data-group-attacking={attacking ? "true" : undefined}
         className={`group/stack relative inline-flex flex-col items-center ${canOpenPicker || attacking ? "z-40" : ""}`}
       >
-        {/* Soft shared base: reads the stack as one token pile on the board.
-            It stays put while the pile turns or steps. */}
-        <div
-          aria-hidden
-          className="pointer-events-none absolute -bottom-2 left-1/2 z-0 h-[38%] w-[118%] -translate-x-1/2 rounded-b-xl border-b border-white/15 bg-gradient-to-t from-black/55 to-transparent"
-        />
         {/* Only the pile turns/steps; the fan trigger and the picking controls
             stay upright and readable beside it. */}
         <div
+          ref={collapsedAnchorRef}
           data-group-visual="true"
           className="relative inline-flex flex-col items-center transition-[transform,filter] duration-200 ease-out motion-reduce:transition-none"
           style={{
@@ -465,7 +459,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
           </div>
         </div>
 
-        {canOpenPicker && (
+        {(canOpenPicker || group.tokenFamily !== undefined) && (
           <button
             ref={fanTriggerRef}
             type="button"
@@ -555,6 +549,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
         {pickerOpen && pickerContext && !fanOpen && (
           <CollapsedGroupPicker
             anchorEl={collapsedAnchorRef.current}
+            anchorTransform={stackTransform}
             context={pickerContext}
             group={group}
             selectedAttackers={selectedAttackers}
@@ -570,7 +565,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
           />
         )}
 
-        {fanOpen && pickerContext && createPortal(
+        {fanOpen && createPortal(
           <div
             className="fixed inset-0 z-[95] flex flex-col items-center justify-end gap-3 bg-[rgba(4,7,18,0.82)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
             role="dialog"
@@ -699,6 +694,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
 
 interface CollapsedGroupPickerProps {
   anchorEl: HTMLElement | null;
+  anchorTransform: string;
   context: PickerContext;
   group: GroupedPermanentType;
   selectedAttackers: ObjectId[];
@@ -715,6 +711,7 @@ interface CollapsedGroupPickerProps {
 
 function CollapsedGroupPicker({
   anchorEl,
+  anchorTransform,
   context,
   group,
   selectedAttackers,
@@ -764,8 +761,19 @@ function CollapsedGroupPicker({
   }, [anchorEl]);
 
   useLayoutEffect(() => {
-    updatePosition();
-  }, [updatePosition]);
+    if (!anchorEl) return;
+    let frame = 0;
+    const follow = () => {
+      updatePosition();
+      // Measuring flushes the new transform style. Reduced motion has no
+      // transition; otherwise follow the visual until its last painted pose.
+      if (anchorEl.getAnimations?.().some((animation) => animation.playState === "running")) {
+        frame = requestAnimationFrame(follow);
+      }
+    };
+    follow();
+    return () => cancelAnimationFrame(frame);
+  }, [anchorEl, anchorTransform, updatePosition]);
 
   useEffect(() => {
     if (!anchorEl) return undefined;
@@ -868,13 +876,8 @@ function CollapsedGroupPicker({
         <ObjectChoiceList
           eligibleIds={context.eligibleIds}
           onChoose={(id) => {
-            dispatchAction({
-              type: "Equip",
-              data: {
-                equipment_id: waitingFor.data.equipment_id,
-                target_id: id,
-              },
-            });
+            const action = submissionForPrompt(waitingFor, { Object: id });
+            if (action) dispatchAction(action);
             onClose();
           }}
         />
@@ -883,7 +886,8 @@ function CollapsedGroupPicker({
         <ObjectChoiceList
           eligibleIds={context.eligibleIds}
           onChoose={(id) => {
-            dispatchAction({ type: "ChooseTarget", data: { target: { Object: id } } });
+            const action = submissionForPrompt(waitingFor, { Object: id });
+            if (action) dispatchAction(action);
             onClose();
           }}
         />

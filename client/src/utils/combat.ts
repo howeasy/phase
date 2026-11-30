@@ -14,22 +14,24 @@ import { groupByName } from "../viewmodel/battlefieldProps";
  * engine-provided legal targets — no client-side default-opponent injection
  * (the engine is the sole authority on target legality, CR 508.1a–d).
  *
- * Used for the single-target confirmation path (2-player / one common target):
- * each selected attacker is paired with its sole engine-provided selectable
- * target. Returns `null` when the authoritative support map cannot pair every
- * selected attacker, so callers can keep the declaration unsubmitted rather
- * than silently omitting an attacker.
- * For multi-target declarations the {@link AttackTargetPicker} builds the pairs
- * from explicit per-attacker choices instead.
+ * A staged defender choice is used only when that same choice is still in the
+ * engine offer. Unaimed attackers use the first offered target on the existing
+ * single-target path. Returns null rather than omitting an attacker or silently
+ * replacing a stale explicit choice.
  */
 export function buildAttacks(
   attackerIds: ObjectId[],
   byAttacker: Record<string, AttackTarget[]> | undefined,
   aggregate: AttackTarget[],
+  chosen?: ReadonlyMap<ObjectId, AttackTarget>,
 ): [ObjectId, AttackTarget][] | null {
   const attacks: [ObjectId, AttackTarget][] = [];
   for (const id of attackerIds) {
-    const target = attackTargetsForAttacker(id, byAttacker, aggregate)[0];
+    const offered = attackTargetsForAttacker(id, byAttacker, aggregate);
+    const preferred = chosen?.get(id);
+    const target = preferred
+      ? offered.find((candidate) => attackTargetKey(candidate) === attackTargetKey(preferred))
+      : offered[0];
     if (!target) return null;
     attacks.push([id, target]);
   }

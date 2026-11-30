@@ -982,7 +982,7 @@ export interface PhaseStop {
 }
 
 /** Standing engine preference for ordinary priority recommendations. */
-export type PriorityPassingMode = "Standard" | "SkipLowUseWindows" | "FullControl" | "AutoPass";
+export type PriorityPassingMode = "Standard" | "SkipLowUseWindows" | "FullControl";
 
 /** CR 117.3d: which priority representatives a Resolve All request binds.
  *  `Own` is the player-facing button — it pre-commits only the requester and so
@@ -4082,7 +4082,7 @@ export type GameEvent =
   | { type: "AbilityActivated"; data: { player_id: PlayerId; source_id: ObjectId; kind?: ActivatedAbilityKind; loyalty_counters_removed?: number; stack_entry?: ObjectId } }
   | { type: "ExhaustAbilityActivated"; data: { player_id: PlayerId; source_id: ObjectId; is_mana_ability: boolean } }
   // `from` is null for an object that enters from no zone (a created token).
-  | { type: "ZoneChanged"; data: { object_id: ObjectId; from: Zone | null; to: Zone } }
+  | { type: "ZoneChanged"; data: { object_id: ObjectId; from: Zone | null; to: Zone; record?: { entered_incarnation?: number | null } } }
   // `new_total` is the life total the player's plate shows once this change is
   // applied — the player's own life, or the shared side total when that seat
   // pools life with teammates (CR 810.9a). Supplied by the engine
@@ -4803,8 +4803,6 @@ export interface TurnView {
 }
 
 export interface DerivedViews {
-  /** Result of successive passes, only for a viewer who still owns a pass. */
-  pass_destination?: { type: "Resolve" } | { type: "Step"; data: Phase } | { type: "NextTurn" };
   /** Chooser-private printed creature types, ranked by deck frequency. */
   named_choice_suggestions?: string[];
   unique_authorized_submitter?: PlayerId;
@@ -5361,8 +5359,6 @@ export interface GameState {
   auto_pass?: Record<number, AutoPassMode>;
   phase_stops?: Record<number, PhaseStop[]>;
   priority_passing_modes?: Record<number, PriorityPassingMode>;
-  /** Viewer-private interruption of standing AutoPass, retained across reconnects. */
-  priority_passing_interrupted?: PlayerId[];
   /** CR 117.3d: the viewer's standing priority-yield preferences. */
   priority_yields?: PriorityYield[];
   /** CR 603.5: the viewer's stored "don't ask again" auto-choices for optional ("may") triggers. */

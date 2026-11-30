@@ -65,6 +65,19 @@ export function CombatArrow({
 
   return (
     <g data-arrow-key={arrowKey} opacity={dimmed ? ARROW_DIMMED_OPACITY : undefined}>
+      {/* Growth is emphasis; the assignment must be readable before it starts. */}
+      {growing && (
+        <path
+          data-arrow-assignment
+          d={d}
+          fill="none"
+          stroke={color}
+          strokeWidth={width}
+          strokeDasharray={blocked ? ARROW_BLOCKED_DASH : undefined}
+          opacity={effectiveLineOpacity ?? .65}
+          markerEnd={`url(#${markerId})`}
+        />
+      )}
       <path
         data-arrow-under
         data-arrow-grow={growing ? arrowKey : undefined}

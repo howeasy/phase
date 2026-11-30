@@ -241,6 +241,16 @@ describe("buildAttacks", () => {
       [102, P1],
     ]);
   });
+
+  it("preserves an explicitly dragged defender rather than choosing the first offer", () => {
+    expect(buildAttacks([101, 102], undefined, [P1, P2], new Map([[101, P2]]))).toEqual([
+      [101, P2], [102, P1],
+    ]);
+  });
+
+  it("does not silently replace a stale dragged defender", () => {
+    expect(buildAttacks([101], { "101": [P1] }, [P1, P2], new Map([[101, P2]]))).toBeNull();
+  });
 });
 
 function attacker(

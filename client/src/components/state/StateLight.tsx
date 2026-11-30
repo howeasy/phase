@@ -31,18 +31,21 @@ const TONE_COLOR: Record<LightTone, string> = {
  * business (`seatAttentionTone` and the shared priority pause).
  */
 export function StateLight({ tone, side, act = "me", className = "" }: StateLightProps) {
-  const lit = tone !== null;
   const resolvedSide = side ?? (act === "them" ? "top" : act === "both" ? "both" : "bottom");
-  // The last lit presentation survives the frame the light clears, so the
-  // opacity transition runs on the wash that was actually on screen.
-  const lastShown = useRef<{ tone: LightTone; side: LightSide; act: Act }>({
-    tone: "rose",
-    side: resolvedSide,
-    act,
-  });
-  if (tone !== null) lastShown.current = { tone, side: resolvedSide, act };
-  const shown = tone !== null ? { tone, side: resolvedSide, act } : lastShown.current;
-  if (shown.side === "none") return null;
+  // Independent opacity transitions: changing actor must not recolor or move
+  // the outgoing wash while it is still visible.
+  return (["rose", "emerald", "amber"] as const).map((color) => (
+    <ToneWash key={color} tone={color} lit={tone === color && resolvedSide !== "none"}
+      side={resolvedSide} act={act} className={className} />
+  ));
+}
+
+function ToneWash({ tone, lit, side, act, className }: {
+  tone: LightTone; lit: boolean; side: LightSide; act: Act; className: string;
+}) {
+  const lastShown = useRef({ side, act });
+  if (lit) lastShown.current = { side, act };
+  const shown = lastShown.current;
 
   return (
     <div
@@ -50,9 +53,9 @@ export function StateLight({ tone, side, act = "me", className = "" }: StateLigh
       className={`state-light pointer-events-none ${className}`}
       data-state-act={shown.act}
       data-state-lit={lit ? "true" : "false"}
-      data-state-tone={shown.tone}
+      data-state-tone={tone}
       data-state-side={shown.side}
-      style={{ "--state-who": TONE_COLOR[shown.tone] } as CSSProperties}
+      style={{ "--state-who": TONE_COLOR[tone] } as CSSProperties}
     />
   );
 }

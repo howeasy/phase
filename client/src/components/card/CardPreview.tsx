@@ -41,9 +41,9 @@ import { CounterTooltip } from "../ui/CounterTooltip.tsx";
 import { computePTDisplay, formatCounterType, formatTypeLine, toRoman } from "../../viewmodel/cardProps.ts";
 import {
   getKeywordDisplayText,
-  getKeywordName,
+  keywordIdentity,
   getKeywordReminderText,
-  isGrantedKeyword,
+  getGrantedKeywordFlags,
   sortKeywords,
 } from "../../viewmodel/keywordProps.ts";
 import {
@@ -114,7 +114,7 @@ interface CardPreviewProps {
    *  floating card that auto-dismisses on the next tap or scroll — used by the
    *  deck builder, where you browse many cards quickly and a full-screen
    *  takeover requiring a separate dismiss tap is too heavy. */
-  mobileLayout?: "modal" | "compact";
+  mobileLayout?: "modal" | "compact" | "hover";
   /** Object id of the originating player-hand card. When its DOM marker is
    *  present, desktop follow-mode previews grow out of that card and stay
    *  bottom-anchored like Arena instead of following the pointer. */
@@ -303,7 +303,7 @@ function CardPreviewInner({
   dockSide?: boolean;
   dockPosition?: CardPreviewDockPosition;
   onDismiss?: () => void;
-  mobileLayout?: "modal" | "compact";
+  mobileLayout?: CardPreviewProps["mobileLayout"];
   handOrigin: HandPreviewOrigin | null;
   mobileHandGesture: MobileHandGesture | null;
 }) {
@@ -405,7 +405,8 @@ function CardPreviewInner({
   const frameRef = useRef<number | null>(null);
   const altHeld = useUiStore((s) => s.altHeld);
   const [ctrlHeld, setCtrlHeld] = useState(false);
-  const isMobile = useIsMobile();
+  const narrowViewport = useIsMobile();
+  const isMobile = narrowViewport && mobileLayout !== "hover";
   const shouldReduceMotion = useReducedMotion();
   const animationSpeedMultiplier = usePreferencesStore((s) => s.animationSpeedMultiplier);
   const showCardPreviewFooter = usePreferencesStore((s) => s.showCardPreviewFooter) ?? true;
@@ -833,7 +834,7 @@ function CardPreviewInner({
         fallback={artFallback}
         reloadOtherSurfaces={reloadOtherSurfaces}
         onDismiss={onDismiss ?? dismissPreview}
-        layout={mobileLayout ?? "modal"}
+        layout={mobileLayout === "compact" ? "compact" : "modal"}
         report={reportContext}
       />
     );
@@ -1570,6 +1571,7 @@ function CardInfoPanel({
   const { t } = useTranslation("game");
   const ptDisplay = computePTDisplay(obj);
   const keywords = sortKeywords(obj.keywords);
+  const grantedKeywordFlags = getGrantedKeywordFlags(keywords, obj.base_keywords);
   const colorsChanged =
     obj.color.length !== obj.base_color.length ||
     obj.color.some((c, i) => c !== obj.base_color[i]);
@@ -1766,8 +1768,8 @@ function CardInfoPanel({
       {keywords.length > 0 && (
         <div className="pointer-events-auto mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
           {keywords.map((kw, i) => {
-            const granted = isGrantedKeyword(kw, obj.base_keywords);
-            const source = keywordSources.get(getKeywordName(kw));
+            const granted = grantedKeywordFlags[i];
+            const source = granted ? keywordSources.get(keywordIdentity(kw)) : undefined;
             const reminder = getKeywordReminderText(kw);
             const tooltipId = reminder ? `card-preview-keyword-${obj.id}-${i}` : undefined;
             return (

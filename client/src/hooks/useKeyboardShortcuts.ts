@@ -5,7 +5,6 @@ import {
   isAuthorityRemote,
   useGameStore,
 } from "../stores/gameStore";
-import { holdsFullControl, usePreferencesStore } from "../stores/preferencesStore";
 import { useUiStore } from "../stores/uiStore";
 import { dispatchAction, undoLastAction } from "../game/dispatch";
 import { getCanActForWaitingState, getPlayerId } from "./usePlayerId";
@@ -22,7 +21,7 @@ import {
  * - Alt: Toggle parsed-abilities preview (shared via useAltToggle)
  * - Space: Pass priority / advance phase
  * - Enter: Toggle end-turn mode
- * - F: Switch between Full Control and Standard priority passing
+ * - F: Toggle full control
  * - Z: Undo last unrevealed-info action
  * - T: Tap all untapped lands (when in ManaPayment)
  * - Escape: Cancel current action / cancel end-turn mode
@@ -154,14 +153,7 @@ export function useKeyboardShortcuts({
         case "f":
         case "F":
           e.preventDefault();
-          // Full Control <-> Standard ("Normal" in the Priority control): the
-          // shortcut flips between the two ends, whatever mode was selected.
-          {
-            const prefs = usePreferencesStore.getState();
-            prefs.setPriorityPassingMode(
-              holdsFullControl(prefs) ? "Standard" : "FullControl",
-            );
-          }
+          uiState.toggleFullControl();
           break;
 
         case "z":

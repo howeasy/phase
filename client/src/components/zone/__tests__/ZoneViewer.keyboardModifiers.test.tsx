@@ -158,6 +158,7 @@ describe("ZoneViewer preview keyboard modifiers", () => {
       previewSticky: false,
       isDragging: false,
       mobileHandGesture: null,
+      fullControl: false,
       flexEditMode: false,
       helpSheetOpen: false,
       debugPanelOpen: false,

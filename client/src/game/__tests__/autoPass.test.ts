@@ -63,15 +63,6 @@ describe("shouldAutoPass", () => {
     );
   });
 
-  it("accepts a recommendation for an unpassed teammate, not an already-passed holder", () => {
-    const state = createState({ priority_player: 1 });
-    state.derived = { priority_decision_bindings: [{ semantic_owner: 0, authorized_actor: 0 }] };
-    expect(shouldAutoPass(state, priority(1), false, true)).toBe(true);
-    state.priority_player = 0;
-    state.derived.priority_decision_bindings = [{ semantic_owner: 1, authorized_actor: 1 }];
-    expect(shouldAutoPass(state, priority(0), false, true)).toBe(false);
-  });
-
   it("auto-passes when the local player controls another player's turn", () => {
     expect(shouldAutoPass(createState({ priority_player: 0 }), priority(1), false, true)).toBe(
       true,

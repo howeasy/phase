@@ -196,12 +196,12 @@ export function HudPlate({
             {label}
           </span>
           {life ? <div className="shrink-0">{life}</div> : null}
-          {turnActive && turnTag ? (
+          {turnActive && turnTag === "yours" ? (
             <span
               data-testid="turn-marker-tag"
               className="shrink-0 rounded bg-slate-950 px-1 py-0.5 text-[8px] font-black uppercase tracking-[0.1em] text-white"
             >
-              {t(turnTag === "yours" ? "turnMarker.yourTurn" : "turnMarker.theirTurn")}
+              {t("turnMarker.yourTurn")}
             </span>
           ) : null}
         </div>

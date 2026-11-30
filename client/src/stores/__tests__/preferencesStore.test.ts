@@ -1,11 +1,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import {
-  PRIORITY_PASSING_MODES,
-  holdsFullControl,
-  usePreferencesStore,
-} from "../preferencesStore";
+import { usePreferencesStore } from "../preferencesStore";
 import { emptyPoolSelection } from "../../services/randomPoolSelection";
 
 describe("preferencesStore", () => {
@@ -796,45 +792,6 @@ describe("preferencesStore", () => {
     );
     act(() => usePreferencesStore.persist.rehydrate());
     expect(usePreferencesStore.getState().priorityPassingMode).toBe("Standard");
-  });
-
-  // Widening the mode union needs no migration: a current-version blob already
-  // carries the selected value, and hydration only has to accept all four.
-  it.each(["FullControl", "Standard", "SkipLowUseWindows", "AutoPass"] as const)(
-    "hydrates the persisted %s priority-passing mode at the current version",
-    (mode) => {
-      act(() => usePreferencesStore.getState().setPriorityPassingMode("Standard"));
-      localStorage.setItem(
-        "phase-preferences",
-        JSON.stringify({
-          state: { priorityPassingMode: mode },
-          version: usePreferencesStore.persist.getOptions().version,
-        }),
-      );
-      act(() => usePreferencesStore.persist.rehydrate());
-      expect(usePreferencesStore.getState().priorityPassingMode).toBe(mode);
-    },
-  );
-
-  it("rejects an unknown current-version priority-passing mode", () => {
-    act(() => usePreferencesStore.getState().setPriorityPassingMode("Standard"));
-    localStorage.setItem(
-      "phase-preferences",
-      JSON.stringify({
-        state: { priorityPassingMode: "Aggressive" },
-        version: usePreferencesStore.persist.getOptions().version,
-      }),
-    );
-    act(() => usePreferencesStore.persist.rehydrate());
-    expect(usePreferencesStore.getState().priorityPassingMode).toBe("Standard");
-  });
-
-  it("selects every mode, and only Full Control holds full control", () => {
-    for (const mode of PRIORITY_PASSING_MODES) {
-      act(() => usePreferencesStore.getState().setPriorityPassingMode(mode));
-      expect(usePreferencesStore.getState().priorityPassingMode).toBe(mode);
-      expect(holdsFullControl(usePreferencesStore.getState())).toBe(mode === "FullControl");
-    }
   });
 
   // --- Audio preferences ---

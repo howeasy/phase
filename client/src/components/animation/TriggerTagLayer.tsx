@@ -1,6 +1,5 @@
 import { motion, useReducedMotion } from "framer-motion";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
 
 import type { ObjectId, StackEntry, StackEntryDisplay } from "../../adapter/types.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
@@ -10,14 +9,12 @@ import { stackEntryDescription } from "../../utils/stackEntryDescription.ts";
 import { whenCardsSettle } from "../../utils/whenCardsSettle.ts";
 import { RichLabel } from "../mana/RichLabel.tsx";
 
-/** Ability tags shown for one commit before the rest collapse into a counter. */
-const MAX_TAGS = 3;
 const TAG_WIDTH_PX = 160;
 const TAG_HEIGHT_PX = 40;
 const TAG_GAP_PX = 6;
 /** Appearance spacing between tags created by one commit. */
 const TAG_STAGGER_MS = 420;
-/** Full lifetime at the reference multiplier; the multiplier shortens, never lengthens. */
+/** Full lifetime at the reference duration multiplier. */
 const TAG_LIFE_MS = 2400;
 /** The card's border stays this long after its tag, fading over the last part. */
 const BORDER_LINGER_MS = 200;
@@ -47,8 +44,7 @@ interface TriggerTag {
   lifetimeMs: number;
   /** Which way is out of the card: 1 for a tag above it, -1 for one below. */
   rise: 1 | -1;
-  /** Entries a "+N more" summary stands for; empty on an ability's own tag. */
-  summarized: ObjectId[];
+  endsAt: number;
 }
 
 interface TagCandidate {
@@ -126,7 +122,6 @@ function outlineCard(
  * the page when its own action is announced.
  */
 export function TriggerTagLayer() {
-  const { t } = useTranslation("game");
   const events = useGameStore((s) => s.events);
   const stack = useGameStore((s) => s.gameState?.stack);
   const generation = useGameStore((s) => s.gameSessionGeneration);
@@ -274,29 +269,18 @@ export function TriggerTagLayer() {
     }
 
     const show = (candidates: TagCandidate[], speed: number) => {
-      const summaryText = (ids: ObjectId[]) => t("triggerTag.more", { n: ids.length });
-      // Whatever still stands for an id being pushed again is replaced: its own
-      // tag goes, and a summary stops counting it.
-      const pushedAgain = new Set(candidates.map((candidate) => candidate.entry.id));
-      let existing = tagsRef.current.flatMap((tag): TriggerTag[] => {
-        if (tag.summarized.length === 0) return pushedAgain.has(tag.entryId) ? [] : [tag];
-        const kept = tag.summarized.filter((id) => !pushedAgain.has(id));
-        if (kept.length === tag.summarized.length) return [tag];
-        return kept.length === 0 ? [] : [{ ...tag, summarized: kept, text: summaryText(kept) }];
-      });
-      // The cap counts ability tags; one "+N more" summary reports the rest.
-      const activeAbilityTags = existing.filter((tag) => tag.summarized.length === 0).length;
-      const room = Math.max(0, MAX_TAGS - activeAbilityTags);
-      const shown = candidates.slice(0, room);
-      const omitted = candidates.slice(shown.length).map((candidate) => candidate.entry.id);
-      // A standing summary is folded into the new one, never shown beside it.
-      let carried: ObjectId[] = [];
-      if (omitted.length > 0) {
-        carried = existing.flatMap((tag) => tag.summarized);
-        existing = existing.filter((tag) => tag.summarized.length === 0);
+      const replaced = new Set(candidates.map(({ entry }) => entry.id));
+      const existing = tagsRef.current.filter(tag => !replaced.has(tag.entryId));
+      const lifetimeMs = TAG_LIFE_MS * speed;
+      const now = performance.now();
+      // Reuse a slot only after its tag ends. If a short viewport runs
+      // out of space, queue the next tag instead of hiding it in a count.
+      const slots = new Map<HTMLElement, number[]>();
+      for (const tag of existing) {
+        const ends = slots.get(tag.anchor) ?? [];
+        ends[tag.depth] = Math.max(ends[tag.depth] ?? 0, tag.endsAt);
+        slots.set(tag.anchor, ends);
       }
-      const speedScale = Math.min(speed, 1);
-      const lifetimeMs = TAG_LIFE_MS * speedScale;
 
       const created: TriggerTag[] = [];
 
@@ -308,38 +292,39 @@ export function TriggerTagLayer() {
           ? { left: rootRect.left, top: rootRect.top, width: rootRect.width, height: rootRect.height }
           : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
 
-      const place = (candidate: TagCandidate, text: string, summarized: ObjectId[]): TriggerTag => {
-        const taken = new Set(
-          [...existing, ...created]
-            .filter((tag) => tag.anchor === candidate.element)
-            .map((tag) => tag.depth),
-        );
-        let depth = 0;
-        while (taken.has(depth)) depth += 1;
+      for (const candidate of candidates) {
         const rect = candidate.element.getBoundingClientRect();
-        const { left, top, width, rise } = placement(rect, depth, frame);
-        return {
+        const first = placement(rect, 0, frame);
+        const room = first.rise === 1 ? first.top - 4 : frame.height - first.top - TAG_HEIGHT_PX - 4;
+        const count = 1 + Math.max(0, Math.floor(room / (TAG_HEIGHT_PX + TAG_GAP_PX)));
+        const ends = slots.get(candidate.element) ?? [];
+        const earliest = now + created.length * TAG_STAGGER_MS * speed;
+        let depth = 0;
+        for (let i = 0; i < count; i++) {
+          if ((ends[i] ?? 0) <= earliest) { depth = i; break; }
+          if (ends[i] < ends[depth]) depth = i;
+        }
+        const startsAt = Math.max(earliest, ends[depth] ?? 0);
+        ends[depth] = startsAt + lifetimeMs;
+        slots.set(candidate.element, ends);
+        const { left, top, width, rise } = depth === 0 ? first : placement(rect, depth, frame);
+        const tag: TriggerTag = {
           key: `tag-${generation}-${++tagKeySeed.current}`,
           entryId: candidate.entry.id,
           anchor: candidate.element,
           depth,
-          text,
+          text: candidate.text,
           left,
           top,
           width,
-          delayMs: 0,
+          delayMs: startsAt - now,
           lifetimeMs,
           rise,
-          summarized,
+          endsAt: startsAt + lifetimeMs,
         };
-      };
-
-      for (const candidate of shown) {
-        const tag = place(candidate, candidate.text, []);
-        tag.delayMs = created.length * TAG_STAGGER_MS;
         created.push(tag);
         scheduleRemoval(tag.key, tag.delayMs + lifetimeMs);
-        const outline = outlineCard(candidate.element, tag.delayMs, lifetimeMs, speedScale);
+        const outline = outlineCard(candidate.element, tag.delayMs, lifetimeMs, speed);
         if (outline) {
           // Only unfinished outlines are held, so a departed card can be freed.
           outlines.current.add(outline);
@@ -347,15 +332,6 @@ export function TriggerTagLayer() {
           outline.onfinish = release;
           outline.oncancel = release;
         }
-      }
-
-      const firstOmitted = candidates[shown.length];
-      if (firstOmitted) {
-        const total = [...carried, ...omitted];
-        const summary = place(firstOmitted, summaryText(total), total);
-        summary.delayMs = created.length * TAG_STAGGER_MS;
-        created.push(summary);
-        scheduleRemoval(summary.key, summary.delayMs + lifetimeMs);
       }
 
       publish([...existing, ...created]);
@@ -382,7 +358,7 @@ export function TriggerTagLayer() {
       if (present.length > 0) show(present, speedNow);
     });
     waits.current.add(cancel);
-  }, [events, generation, reducedMotion, t, publish, scheduleRemoval, clearAll]);
+  }, [events, generation, publish, scheduleRemoval, clearAll]);
 
   useEffect(
     () => () => {
@@ -403,8 +379,7 @@ export function TriggerTagLayer() {
       {tags.map((tag) => (
         <motion.div
           key={tag.key}
-          data-trigger-tag={tag.summarized.length > 0 ? undefined : String(tag.entryId)}
-          data-trigger-tag-more={tag.summarized.length > 0 ? "" : undefined}
+          data-trigger-tag={String(tag.entryId)}
           className="pointer-events-none absolute line-clamp-2 rounded-[7px] border border-[#f2c14e] bg-[#2a2210] px-1.5 py-[5px] text-center text-xs font-semibold leading-[15px] text-[#ffe9b0] shadow-lg"
           style={{
             left: tag.left,

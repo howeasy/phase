@@ -3,6 +3,7 @@ import { useLayoutEffect, useState } from "react";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
+import { FullControlToggle } from "../controls/FullControlToggle.tsx";
 import { MobilePhaseChip } from "../controls/MobilePhaseChip.tsx";
 import { HandBadge } from "../hand/HandBadge.tsx";
 import { DayNightBadge } from "../hud/HudBadges.tsx";
@@ -26,7 +27,8 @@ interface ActionRailStatusRowProps {
 
 /**
  * The action rail's status row in landscape and on desktop: phase, priority,
- * hand, day/night, and the standing yield and auto-choice summaries. Portrait docks the same chips on the rail's left instead.
+ * hand, day/night, and the standing yield and auto-choice summaries beside Full
+ * Control. Portrait docks the same chips on the rail's left instead.
  *
  * On short landscape screens the rail and the player HUD share the bottom edge,
  * and a row with no bound grew left over Undo, Manual and the life total. There
@@ -64,11 +66,11 @@ export function ActionRailStatusRow({ playerHud, hideTurnStatus = false }: Actio
       <MobilePhaseChip className="lg:hidden" compact={compact} />
       {toolbar ? (
         <>
-          {/* The one-row tool bar: hand count, day/night, a compact yields
-              summary, then one control that opens the standing choices that do
-              not fit (mock-up version B, `tools`). The Priority control sits
-              in its own block above the pass button. */}
+          {/* The one-row tool bar: hand count, Control, day/night, a compact
+              yields summary, then one control that opens the standing choices
+              that do not fit (mock-up version B, `tools`). */}
           <HandBadge compact />
+          <FullControlToggle compact />
           <DayNightBadge />
           {/* CR 117.3d: the compact standing-yield summary (icon + count); its
               revocable list stays in its own popover. */}
@@ -88,6 +90,7 @@ export function ActionRailStatusRow({ playerHud, hideTurnStatus = false }: Actio
           {/* CR 603.5: standing "don't ask again" auto-choice summary chip
               (self-hides when none stand). */}
           <MayTriggerAutoChoiceList />
+          <FullControlToggle />
         </>
       )}
     </div>

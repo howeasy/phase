@@ -110,6 +110,31 @@ describe("useLiveElementRects", () => {
     expect(result.current.get("card")).toEqual({ left: 60, top: 110, width: 60, height: 84 });
   });
 
+  it("describes a tilted card's own box so an arrow meets its turned edge", () => {
+    const card = document.createElement("div");
+    card.dataset.objectId = "1";
+    Object.defineProperty(card, "offsetWidth", { configurable: true, value: 60 });
+    Object.defineProperty(card, "offsetHeight", { configurable: true, value: 84 });
+    // Tapped 90°: the screen bounds are 84×60 while the card itself stays 60×84.
+    card.getBoundingClientRect = () => new DOMRect(20, 30, 84, 60);
+    const pile = document.createElement("div");
+    pile.style.transform = "matrix(0, 1, -1, 0, 0, 0)";
+    pile.append(card);
+    document.body.append(pile);
+
+    const anchors = new Map([["card", ['[data-object-id="1"]']]]);
+    const { result } = renderHook(() => useLiveElementRects(anchors));
+
+    act(() => flushFrames(1));
+    expect(result.current.get("card")).toEqual({
+      left: 20,
+      top: 30,
+      width: 84,
+      height: 60,
+      outline: { width: 60, height: 84, angleDeg: 90 },
+    });
+  });
+
   it("takes the first visible match, in selector order rather than document order", () => {
     const summary = document.createElement("div");
     summary.dataset.groupedIds = "1";

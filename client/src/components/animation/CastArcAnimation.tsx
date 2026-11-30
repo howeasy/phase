@@ -26,7 +26,7 @@ interface CastArcAnimationProps {
   to: { x: number; y: number };
   snapshot: AnimationImageSnapshot | null;
   mode: "cast" | "resolve-permanent" | "resolve-spell";
-  /** Compresses the flight with its step when presentation runs faster than 1. */
+  /** Effective global and category duration multiplier of the owning beat. */
   timeScale?: number;
   onComplete: () => void;
 }

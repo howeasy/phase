@@ -49,7 +49,6 @@ import type * as CardVfxSceneModule from "./cardVfxScene.ts";
 import type {
   BoardEffectSpec,
   CardVfxSpec,
-  CounterChangeSpec,
   CounterRippleSpec,
   DamageBlowSpec,
   DamageKnockbackSpec,
@@ -305,8 +304,7 @@ class CardVfxController {
             this.presentRipple(this.scene, spec, classic);
             return;
           case "life":
-          case "counter":
-            this.presentTally(this.scene, spec, classic);
+            this.presentLifeChange(this.scene, spec, classic);
             return;
           case "shatter":
           case "dissolve":
@@ -717,23 +715,14 @@ class CardVfxController {
     this.counterLeaves.set(origin.objectId, now + spec.leaveMs);
   }
 
-  // A life or counter change plays over its HUD or permanent where it is now.
-  private presentTally(scene: CardVfxScene, spec: LifeChangeSpec | CounterChangeSpec, classic: () => void) {
-    const el = spec.kind === "life" ? playerHudSurface(spec.playerId) : permanentSurface(spec.objectId);
+  private presentLifeChange(scene: CardVfxScene, spec: LifeChangeSpec, classic: () => void) {
+    const el = playerHudSurface(spec.playerId);
     if (!el || !this.canvas || spec.pace <= 0) {
       classic();
       return;
     }
     const at = measureCardPose(el, this.canvas.getBoundingClientRect());
-    const { tier } = this;
-    switch (spec.kind) {
-      case "life":
-        scene.startLifeChange({ at, amount: spec.amount, tier, pace: spec.pace });
-        return;
-      case "counter":
-        scene.startCounterChange({ at, counterType: spec.counterType, change: spec.change, count: spec.count, tier, pace: spec.pace });
-        return;
-    }
+    scene.startLifeChange({ at, amount: spec.amount, tier: this.tier, pace: spec.pace });
   }
 
   // A cast and its resolution can share one step, so the resolution may

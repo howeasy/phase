@@ -21,6 +21,7 @@ import { getOpponentDisplayName, useMultiplayerStore } from "../../stores/multip
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { partitionByType } from "../../viewmodel/battlefieldProps.ts";
+import { submissionForPrompt } from "../../viewmodel/promptSubmission.ts";
 import {
   getAllOpponentIds,
   getOpponentIds,
@@ -215,9 +216,11 @@ export function OpponentHud({
 
   const handlePlayerTarget = useCallback(
     (targetPlayerId: number) => {
-      dispatch({ type: "ChooseTarget", data: { target: { Player: targetPlayerId } } });
+      if (!canActForWaitingState) return;
+      const action = submissionForPrompt(useGameStore.getState().waitingFor, { Player: targetPlayerId });
+      if (action) dispatch(action);
     },
-    [dispatch],
+    [canActForWaitingState, dispatch],
   );
   const handleSelectFocus = useCallback(
     (opId: PlayerId) => {
@@ -803,9 +806,9 @@ function OpponentTab({
       >
         {label}
       </span>
-      {showTurnFill && turnMarker.tag ? (
+      {showTurnFill && turnMarker.tag === "yours" ? (
         <span className="shrink-0 rounded bg-slate-950 px-1 py-px text-[7px] font-black uppercase tracking-[0.08em] text-white">
-          {t(turnMarker.tag === "yours" ? "turnMarker.yourTurn" : "turnMarker.theirTurn")}
+          {t("turnMarker.yourTurn")}
         </span>
       ) : null}
     </span>

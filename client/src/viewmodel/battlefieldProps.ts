@@ -73,6 +73,8 @@ export interface GroupedPermanent {
   ids: ObjectId[];
   count: number;
   representative: CardViewProps;
+  /** Shared display base across this token's tapped, fresh and other stacks. */
+  tokenFamily?: string;
   /**
    * CR 732.2a: every member of this group is part of an accepted object-growth
    * loop's engine-authored "∞ pile", so the group renders `∞` instead of `×N`.
@@ -161,6 +163,12 @@ export function groupByName(
       ids: members.map((m) => m.id),
       count: members.length,
       representative: toCardProps(members[0]),
+      ...(members[0].is_token && !members[0].face_down ? {
+        tokenFamily: JSON.stringify([
+          members[0].name, members[0].printed_ref?.oracle_id, members[0].token_image_ref?.preset_id,
+          members[0].token_rules_text, members[0].token_art,
+        ]),
+      } : {}),
       // `.every()` is the fail-safe direction: groupKey (above) already splits on
       // tapped/power/toughness/counters/damage/summoning-sickness, so those never make
       // a group heterogeneous in pile membership. Fields object_content_eq compares but

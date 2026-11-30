@@ -470,8 +470,9 @@ export function PlayerArea({
       }`}
       data-testid={`player-area-${playerId}`}
       data-turn-active={turnMarker.active ? "true" : undefined}
+      data-play-surface={playerId}
       data-phased-out={isPhasedOut ? "true" : undefined}
-      // Turn mark style 1: a 4px inset frame in the seat's own colour, with an
+      // Turn mark style 1: a 3px inset frame in the seat's own colour, with an
       // inner glow. Shadow-only, so the frame never eats a card click; the
       // priority light (`StateLight`) and the priority plate pulse are separate
       // surfaces and keep their own classes.
@@ -479,7 +480,7 @@ export function PlayerArea({
       // the whole seat (header included); every other view frames its own area.
       style={turnMarker.active && !splitOverview
         ? {
-            boxShadow: `inset 0 0 0 4px ${seatColor}, inset 0 0 42px 10px ${seatColor}55`,
+            boxShadow: `inset 0 0 0 3px ${seatColor}b3, inset 0 0 34px 6px ${seatColor}2e`,
             borderRadius: "10px",
           }
         : undefined}

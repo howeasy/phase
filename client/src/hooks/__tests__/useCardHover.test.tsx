@@ -33,6 +33,7 @@ describe("useCardHover", () => {
   // touch — where the enter is synthesized from a tap — is suppressed.
   for (const pointerType of ["mouse", "pen"] as const) {
     it(`opens the preview for a ${pointerType} pointer`, () => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 720 });
       render(<CardHoverHarness />);
 
       fireEvent.pointerEnter(screen.getByTestId("card"), { pointerType });

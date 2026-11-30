@@ -645,7 +645,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
       data-player-hand
       className={`relative flex items-end justify-center overflow-visible px-4 py-1 ${
         isCompactHeight ? "min-h-[40px]" : "min-h-[calc(var(--card-h)*0.7)]"
-      } ${isMobile ? "touch-none" : ""} ${interactionDisabled ? "pointer-events-none" : ""}`}
+      } ${isMobile ? "touch-none" : ""} ${interactionDisabled ? "pointer-events-none" : slimBar ? "pointer-events-auto" : ""}`}
       style={{
         // With the slim bar the container must not be a stacking context: a
         // `perspective` (or a z-index) here would trap every card's layer below
@@ -1136,6 +1136,7 @@ const HandCard = memo(function HandCard({
     objectId,
     draggable: true,
     disabled,
+    playable: isPlayable,
     restY: () => restingY + arcOffset,
     decide: ({ offset, point }) => onDecideRelease(objectId, offset, point),
     commitPlay: () => commitPlay(objectId),
@@ -1450,6 +1451,7 @@ const ZoneFanCard = memo(function ZoneFanCard({
     objectId,
     draggable: true,
     disabled,
+    playable: hasPriority,
     restY: () => restingY + arcOffset,
     decide: ({ offset }) => decideCardRelease({
       source: "wing",

@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { audioManager } from "../../../audio/AudioManager";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
+import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
+import { buildGameState } from "../../../test/factories/gameStateFactory.ts";
 import { createClassicPresenter } from "../classic.ts";
 import type { ActiveAbilityCopy, ActiveAllTargetsFizzle, ActiveCardTurn } from "../types.ts";
 
@@ -64,6 +67,29 @@ afterEach(() => {
 });
 
 describe("the missing moments in the Classic presenter", () => {
+  it.each([[2, 5, 260], [3, 10, 340], [7, 18, 420]])(
+    "shakes only the struck surface for a %i-damage hit, and not under reduced motion",
+    (amount, nudge, duration) => {
+      const sound = vi.spyOn(audioManager, "playSfx").mockImplementation(() => {});
+      try {
+        document.body.innerHTML = '<div data-object-id="1"></div><div data-player-hud="0"></div>';
+        const [card, hud] = Array.from(document.body.children);
+        stubAnimate(card);
+        stubAnimate(hud);
+        const { presenter } = presenterFactory();
+        presenter.landDamageHit({ x: 100, y: 100 }, amount, { Object: 1 }, false);
+        expect(animateOf(card)).toHaveBeenCalledWith(
+          expect.arrayContaining([{ translate: `${-nudge}px 0` }]), { duration },
+        );
+        presenter.landDamageHit({ x: 10, y: 50 }, amount, { Player: 0 }, true);
+        expect(animateOf(hud)).not.toHaveBeenCalled();
+        expect(sound).toHaveBeenCalledTimes(2);
+      } finally {
+        sound.mockRestore();
+      }
+    },
+  );
+
   it("publishes a card turn for the overlay to render", () => {
     const { presenter, setCardTurns } = presenterFactory();
     const turn: Omit<ActiveCardTurn, "id"> = {
@@ -289,7 +315,10 @@ describe("the missing moments in the Classic presenter", () => {
     const tabAnimation = stubAnimate(tab);
     const { presenter } = presenterFactory();
 
-    presenter.spawnSeatClose(1, 1, 5);
+    const runningMs = presenter.spawnSeatClose(1, 1, 5);
+
+    // The tab's narrowing is the last motion: 220 ms delay plus 160 ms.
+    expect(runningMs).toBe(380);
 
     const [dimFrames, dimTiming] = animateOf(board).mock.calls[0]! as [Keyframe[], KeyframeAnimationOptions];
     expect(`${dimFrames[1]?.filter}`).toContain("grayscale(1)");
@@ -314,6 +343,178 @@ describe("the missing moments in the Classic presenter", () => {
     expect(boardAnimation.cancel).toHaveBeenCalled();
     expect(tabAnimation.cancel).toHaveBeenCalled();
     for (const animation of cardAnimations) expect(animation.cancel).toHaveBeenCalled();
+  });
+
+  it("lifts a collapsed pile of a hundred tokens once and runs only that long", () => {
+    const ids = Array.from({ length: 100 }, (_, index) => index + 1).join(" ");
+    document.body.innerHTML = `
+      <div data-testid="player-area-1">
+        <div data-permanent-card="1" data-grouped-ids="${ids}"></div>
+      </div>
+    `;
+    const board = document.querySelector<HTMLElement>('[data-testid="player-area-1"]')!;
+    const pile = document.querySelector<HTMLElement>("[data-permanent-card]")!;
+    stubAnimate(board);
+    stubAnimate(pile);
+    const { presenter } = presenterFactory();
+
+    const runningMs = presenter.spawnSeatClose(1, 1, 5);
+
+    expect(animateOf(pile)).toHaveBeenCalledTimes(1);
+    // One lift: 80 ms delay plus 120 ms, not a hundred staggered 40 ms apart.
+    expect(runningMs).toBe(200);
+  });
+
+  it("reports nothing to wait for when the seat has no surface on screen", () => {
+    const { presenter } = presenterFactory();
+
+    expect(presenter.spawnSeatClose(1, 1, 5)).toBe(0);
+  });
+
+  describe("two seats leaving the split grid together", () => {
+    const columns = "300px 300px 300px 300px";
+
+    function mountGrid() {
+      document.body.innerHTML = `
+        <div data-testid="grid">
+          <div data-testid="opponent-seat-pane-1"></div>
+          <div data-testid="opponent-seat-pane-2"></div>
+          <div data-testid="opponent-seat-pane-3"></div>
+          <div data-testid="opponent-seat-pane-4"></div>
+        </div>
+      `;
+      const grid = document.querySelector<HTMLElement>('[data-testid="grid"]')!;
+      stubAnimate(grid);
+      for (const pane of Array.from(grid.children)) stubAnimate(pane);
+      vi.spyOn(window, "getComputedStyle").mockImplementation(
+        () => ({ gridTemplateColumns: columns, fontSize: "16px" }) as unknown as CSSStyleDeclaration,
+      );
+      return grid;
+    }
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it("animates the grid once, to the template that holds both departures", () => {
+      const grid = mountGrid();
+      const { presenter } = presenterFactory();
+
+      // Whichever seat is presented first, only the first departing pane in
+      // the grid owns its animation.
+      presenter.spawnSeatClose(3, 1, 5, [2, 3]);
+      presenter.spawnSeatClose(2, 1, 5, [2, 3]);
+
+      expect(animateOf(grid)).toHaveBeenCalledTimes(1);
+      const [frames] = animateOf(grid).mock.calls[0]! as [Keyframe[]];
+      expect(frames[0]?.gridTemplateColumns).toBe("300px 300px 300px 300px");
+      // 52 px markers; the 496 px they free is shared by the two seats staying.
+      expect(frames[1]?.gridTemplateColumns).toBe("548px 52px 52px 548px");
+    });
+
+    it("keeps the single-seat template when one seat leaves alone", () => {
+      const grid = mountGrid();
+      const { presenter } = presenterFactory();
+
+      presenter.spawnSeatClose(2, 1, 5);
+
+      const [frames] = animateOf(grid).mock.calls[0]! as [Keyframe[]];
+      const widths = String(frames[1]?.gridTemplateColumns).split(" ").map(parseFloat);
+      // The one seat's 248 px is shared by the three staying: the same
+      // template as before this change.
+      expect(widths[1]).toBe(52);
+      expect(widths[0]).toBeCloseTo(300 + 248 / 3, 1);
+      expect(widths.reduce((sum, width) => sum + width, 0)).toBeCloseTo(1200, 1);
+    });
+  });
+
+  describe("a grouped permanent changing controller", () => {
+    function mountPile(): HTMLElement {
+      document.body.innerHTML = `
+        <div data-permanent-card="7" data-grouped-ids="7 8 9"></div>
+        <div data-testid="player-area-1"></div>
+      `;
+      const pile = document.querySelector<HTMLElement>("[data-permanent-card]")!;
+      document.querySelector<HTMLElement>('[data-testid="player-area-1"]')!.getBoundingClientRect =
+        () => new DOMRect(200, 100, 200, 120);
+      stubAnimate(pile);
+      return pile;
+    }
+
+    function commit(controllers: Record<number, number>) {
+      useAnimationStore.getState().setAnimationNewState(
+        buildGameState({
+          objects: buildObjectMap(
+            ...Object.entries(controllers).map(([id, controller]) =>
+              buildGameObject({ id: Number(id), zone: "Battlefield", controller }),
+            ),
+          ),
+        }),
+      );
+    }
+
+    const animateStub = vi.fn(() => ({ cancel: vi.fn(), onfinish: null, oncancel: null }));
+
+    beforeEach(() => {
+      animateStub.mockClear();
+      Object.defineProperty(HTMLElement.prototype, "animate", {
+        configurable: true,
+        writable: true,
+        value: animateStub,
+      });
+    });
+
+    afterEach(() => {
+      delete (HTMLElement.prototype as { animate?: unknown }).animate;
+      useAnimationStore.getState().setAnimationNewState(null);
+    });
+
+    it("slides a display copy and leaves the shared pile where it is", () => {
+      const pile = mountPile();
+      stubAnimate(pile);
+      commit({ 7: 0, 8: 1, 9: 0 });
+      const { presenter } = presenterFactory(() => new DOMRect(10, 20, 60, 80));
+
+      presenter.spawnControlSlide(8, 1, 1, false, 5);
+
+      expect(animateOf(pile)).not.toHaveBeenCalled();
+      const copies = Array.from(document.body.children).filter(
+        (node) => node !== pile && node.getAttribute("data-testid") === null,
+      ) as HTMLElement[];
+      expect(copies).toHaveLength(1);
+      expect(copies[0]?.style.left).toBe("10px");
+      expect(copies[0]?.hasAttribute("data-object-id")).toBe(false);
+      expect(copies[0]?.hasAttribute("data-permanent-card")).toBe(false);
+      const [frames] = animateStub.mock.calls[0]! as unknown as [Keyframe[]];
+      expect(frames[1]?.translate).toBe("260px 100px");
+
+      // The copy stands at the destination until the commit, then goes.
+      useGameStore.setState({ lastCommittedSeq: 5 });
+      expect(copies[0]?.isConnected).toBe(false);
+    });
+
+    it("removes the copy when the step is abandoned", () => {
+      mountPile();
+      commit({ 7: 0, 8: 1, 9: 0 });
+      const { presenter } = presenterFactory(() => new DOMRect(10, 20, 60, 80));
+
+      presenter.spawnControlSlide(8, 1, 1, false, 5);
+      const copy = Array.from(document.body.children).find(
+        (node) => node.getAttribute("data-testid") === null && !node.hasAttribute("data-permanent-card"),
+      )!;
+      useAnimationStore.setState({ abandonedSnapshotSeq: 5 });
+
+      expect(copy.isConnected).toBe(false);
+    });
+
+    it("slides the pile itself when every permanent in it changes hands to that board", () => {
+      const pile = mountPile();
+      commit({ 7: 1, 8: 1, 9: 1 });
+      const { presenter } = presenterFactory(() => new DOMRect(10, 20, 60, 80));
+
+      presenter.spawnControlSlide(8, 1, 1, false, 5);
+
+      expect(animateOf(pile)).toHaveBeenCalledTimes(1);
+      expect(document.body.children).toHaveLength(2);
+    });
   });
 
   it("riffles five pile leaves 12 ms apart and returns them", () => {

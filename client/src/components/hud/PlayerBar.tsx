@@ -415,9 +415,9 @@ export function PlayerBar({
               >
                 {step.turn}
               </span>
-              {turnActive && turnTag ? (
+              {turnActive && turnTag === "yours" ? (
                 <span className="shrink-0 rounded bg-slate-950 px-1 py-px text-[7px] font-black uppercase tracking-[0.08em] text-white">
-                  {t(turnTag === "yours" ? "turnMarker.yourTurn" : "turnMarker.theirTurn")}
+                  {t("turnMarker.yourTurn")}
                 </span>
               ) : null}
             </span>

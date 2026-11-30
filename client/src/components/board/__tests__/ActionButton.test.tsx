@@ -186,7 +186,6 @@ describe("ActionButton", () => {
         turn_decision_controller: 1,
         active_player: 0,
         stack: [spellStackEntry()],
-        derived: { pass_destination: { type: "Resolve" } },
       },
       waitingFor: priorityPrompt(),
       legalActions: [],
@@ -206,7 +205,6 @@ describe("ActionButton", () => {
         phase: "PostCombatMain",
         active_player: 0,
         stack: [spellStackEntry(1)],
-        derived: { pass_destination: { type: "Resolve" } },
       },
       waitingFor: priorityPrompt(),
       legalActions: [],
@@ -228,7 +226,6 @@ describe("ActionButton", () => {
         phase: "PostCombatMain",
         auto_pass: {},
         stack: [spellStackEntry()],
-        derived: { pass_destination: { type: "Resolve" } },
       },
       waitingFor: priorityPrompt(),
       legalActions: [],
@@ -397,7 +394,6 @@ describe("ActionButton", () => {
           },
         },
         stack: [spellStackEntry()],
-        derived: { pass_destination: { type: "Resolve" } },
       },
       waitingFor: priorityPrompt(),
       legalActions: [],
@@ -536,6 +532,12 @@ describe("ActionButton", () => {
 
     expect(screen.queryByText("Select the attacker this blocker should defend against")).not.toBeInTheDocument();
     expect(useUiStore.getState().pendingBlocker).toBeNull();
+    act(() => useUiStore.getState().combatClickHandler?.(100));
+    act(() => useUiStore.getState().combatClickHandler?.(200));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Blockers (1)" }));
+    expect(dispatchAction).toHaveBeenCalledWith({
+      type: "DeclareBlockers", data: { assignments: [[100, 200]] },
+    });
   });
 
   it("Reset Blocks also drops a pending blocker", () => {
@@ -551,6 +553,12 @@ describe("ActionButton", () => {
     expect(screen.queryByText("Select the attacker this blocker should defend against")).not.toBeInTheDocument();
     expect(useUiStore.getState().pendingBlocker).toBeNull();
     expect(useUiStore.getState().blockerAssignments.size).toBe(0);
+    act(() => useUiStore.getState().combatClickHandler?.(100));
+    act(() => useUiStore.getState().combatClickHandler?.(200));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Blockers (1)" }));
+    expect(dispatchAction).toHaveBeenCalledWith({
+      type: "DeclareBlockers", data: { assignments: [[100, 200]] },
+    });
   });
 
   it("shows blocker controls when turn decision controller differs from blocking player (issue #1199)", () => {
@@ -704,7 +712,6 @@ describe("ActionButton", () => {
           active_player: 0,
           turn_decision_controller: 0,
           auto_pass: {},
-          derived: { pass_destination: { type: "Step", data: "BeginCombat" } },
         },
         waitingFor: priorityPrompt(),
       });
@@ -715,29 +722,14 @@ describe("ActionButton", () => {
       usePreferencesStore.setState({ priorityAlertVisual: initialVisualPreference });
     });
 
-    it.each([
-      [{ type: "Step", data: "BeginCombat" }, "To Beginning of Combat"],
-      [{ type: "Step", data: "End" }, "To End Step"],
-      [{ type: "NextTurn" }, "To Next Turn"],
-    ] as const)("renders the projected destination without advancing locally: %j", (destination, label) => {
-      useGameStore.setState((state) => ({
-        gameState: { ...state.gameState!, derived: { ...state.gameState!.derived, pass_destination: destination } },
-      }));
-      render(<ActionButton />);
-      const pass = screen.getByRole("button", { name: label });
-      expect(pass).toHaveTextContent("Pass priority · Space");
-      fireEvent.click(pass);
-      expect(dispatchAction).toHaveBeenCalledWith({ type: "PassPriority" });
-    });
-
     it.each(["empty", "stack"] as const)("cues only the primary %s-stack action and tracks alert state", (stackMode) => {
       if (stackMode === "stack") {
         useGameStore.setState((state) => ({
-          gameState: { ...state.gameState!, stack: [spellStackEntry()], derived: { pass_destination: { type: "Resolve" } } },
+          gameState: { ...state.gameState!, stack: [spellStackEntry()] },
         }));
       }
       render(<ActionButton />);
-      const primary = screen.getByRole("button", { name: stackMode === "stack" ? "Resolve" : "To Beginning of Combat" });
+      const primary = screen.getByRole("button", { name: stackMode === "stack" ? "Resolve" : "Pass priority" });
       const secondary = screen.getByRole("button", { name: stackMode === "stack" ? "Resolve All" : "Pass turn" });
       expect(primary).not.toHaveClass("priority-attention-glow");
 

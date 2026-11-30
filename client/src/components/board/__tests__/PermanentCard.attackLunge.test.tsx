@@ -221,6 +221,26 @@ describe("the drawn lunge curve", () => {
   });
 });
 
+describe("tapping a permanent", () => {
+  it.each([false, true])("turns to its resting angle; reduced motion = %s", (reduced) => {
+    motionState.reduced = reduced;
+    const { container } = render(view([]));
+    const card = container.querySelector<HTMLElement>(`[data-permanent-card="${OBJECT}"]`)!;
+    const animate = vi.fn(() => ({ cancel: vi.fn() }));
+    card.animate = animate as unknown as HTMLElement["animate"];
+    act(() => {
+      const tapped = { ...makeObject(), tapped: true };
+      useGameStore.setState({ gameState: gameStateFactory.withObjects(tapped).build() });
+    });
+    expect(lastCard().animate?.rotate).toBe(90);
+    if (reduced) expect(animate).not.toHaveBeenCalled();
+    else expect(animate).toHaveBeenCalledWith(
+      [{ rotate: "-90deg" }, { rotate: "5deg", offset: .7 }, { rotate: "0deg" }],
+      expect.objectContaining({ duration: 220 }),
+    );
+  });
+});
+
 describe("PermanentCard committed-attacker lunge", () => {
   it("publishes the four power bands as the single numeric authority", () => {
     expect(

@@ -7,6 +7,7 @@
 
 import { audioManager } from "../../audio/AudioManager.ts";
 import { applyScreenShake } from "../../components/animation/ScreenShake.tsx";
+import { damageTier } from "../markerTiming";
 import type { ParticleCanvasHandle } from "../../components/animation/ParticleCanvas.tsx";
 import {
   OPPONENT_HAND_VERTICAL_SCALE,
@@ -27,6 +28,9 @@ import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
+import { stackArrivalPoint } from "../stackAnchor.ts";
+import { cardSurfaceCopy } from "./boardMoments.ts";
+import { visiblePreEventSnapshot } from "../choreography/snapshots";
 import {
   ACTIVATED_ABILITY_COPY_MS,
   ATTACH_TUCK_MS,
@@ -56,13 +60,13 @@ import type {
   ActiveMillReveal,
   ActiveReveal,
   ActiveRippleReveal,
-  CardRect,
   AllTargetsFizzleRequest,
   CardTurnRequest,
   ClassicPresenter,
   DeathClone,
   FizzleRequest,
   HandDrawRequest,
+  HandSlotLanding,
   MeldForgeRequest,
   PendingDeath,
   PendingDeathRequest,
@@ -166,9 +170,14 @@ interface CommittedFanCounts {
   companion: number;
 }
 
-/** A hand slot's unrotated box and resting fan rotation, in viewport pixels. */
-export interface HandSlotRect extends CardRect {
+/** A hand slot's box and the rotations its settled card holds, in viewport
+ *  pixels. */
+export interface HandSlotRect extends HandSlotLanding {
+  /** Resting fan rotation of the committed slot. */
   angleDeg: number;
+  /** The settled face's own rotation: an opponent's hand thumbnail is drawn
+   *  turned 180° inside its slot. */
+  facingDeg: number;
 }
 
 /**
@@ -447,6 +456,12 @@ export function measureHandSlot(
       width,
       height,
       angleDeg: (local ? fanGeometry.rotation(exileCount + targetIndex) : -fanGeometry.rotation(targetIndex)) || 0,
+      // OpponentHand's thumbnail carries its own `rotate(180deg)` inside the
+      // slot wrapper, so a revealed opponent card settles upside down for this
+      // viewer. Carrying that facing lets the flight land as it will sit
+      // instead of flipping upright at the commit. The local player's card face
+      // is not turned.
+      facingDeg: local ? 0 : 180,
     };
   } catch {
     // A measurement must never cost the draw: the caller falls back to the HUD.
@@ -487,9 +502,8 @@ export interface ClassicPresenterDeps {
   scheduleStepTimeout: (callback: () => void, delay: number) => void;
 }
 
-/** How long a landed WAAPI animation may hold its final frame: the step commits
- *  well inside this, and a presentation that is abandoned without a commit
- *  must not leave an effect on a reused element forever. */
+/** Orphan cleanup starts after the queue drains. An active presentation may
+ * legitimately take longer than the grace (for example a large board wipe). */
 const MOMENT_COMMIT_GRACE_MS = 15_000;
 
 /**
@@ -499,7 +513,10 @@ const MOMENT_COMMIT_GRACE_MS = 15_000;
  * second visual pass, and what stops a forwarded `fill` from overriding a
  * reused card after the step.
  */
-function cancelWhenCommitted(animations: Animation[], snapshotSeq: number): void {
+function cancelWhenCommitted(
+  animations: ReadonlyArray<Pick<Animation, "cancel">>,
+  snapshotSeq: number,
+): void {
   if (snapshotSeq <= 0 || animations.length === 0) return;
   // A new session reuses the same DOM card for a different object; its
   // filled translate must not carry over.
@@ -538,11 +555,18 @@ function cancelWhenCommitted(animations: Animation[], snapshotSeq: number): void
       cancelAll();
       return;
     }
-    if (useAnimationStore.getState().abandonedSnapshotSeq >= snapshotSeq) cancelAll();
+    const state = useAnimationStore.getState();
+    if (state.abandonedSnapshotSeq >= snapshotSeq) {
+      cancelAll();
+    } else if (state.isPlaying && fallback !== null) {
+      clearTimeout(fallback);
+      fallback = null;
+    } else if (!state.isPlaying && fallback === null) {
+      fallback = window.setTimeout(cancelAll, MOMENT_COMMIT_GRACE_MS);
+    }
   };
   stopGame = useGameStore.subscribe(settle);
   stopAnimation = useAnimationStore.subscribe(settle);
-  fallback = window.setTimeout(cancelAll, MOMENT_COMMIT_GRACE_MS);
   settle();
 }
 
@@ -557,28 +581,29 @@ function playerBoardElement(playerId: number): HTMLElement | null {
 }
 
 /**
- * Where an activated ability's copy lands. Stack entries append at the pile's
- * end, so the arriving entry's slot is one measured stagger step past the last
- * drawn entry (the pile's own per-index offset, whatever the viewport changes
- * it to). A lone entry has no step to measure, so the copy lands on it; with no
- * pile on screen it aims where a cast's arc does. The real entry mounts only at
- * the commit, under the flight's veil.
+ * Whether sliding `surface` toward `newController` would also carry permanents
+ * that are not changing hands there: a collapsed pile's representative stands
+ * in for every id in `data-grouped-ids`, and only a pile that moves whole may
+ * slide itself. Without the committed state to say so, a shared surface stays
+ * where it is.
  */
-function abilityCopyTarget(): Point {
-  const entries = [...document.querySelectorAll<HTMLElement>("[data-stack-entry]")]
-    .map((entry) => entry.getBoundingClientRect())
-    .filter((rect) => rect.width > 0);
-  const lastRect = entries[entries.length - 1];
-  if (!lastRect) {
-    return { x: window.innerWidth * 0.75, y: window.innerHeight * 0.4 };
-  }
-  const previous = entries.length > 1 ? entries[entries.length - 2]! : null;
-  const stepX = previous ? lastRect.x - previous.x : 0;
-  const stepY = previous ? lastRect.y - previous.y : 0;
-  return {
-    x: lastRect.x + stepX + lastRect.width / 2,
-    y: lastRect.y + stepY + lastRect.height / 2,
-  };
+function sharesSurfaceWithStaying(surface: HTMLElement, newController: number): boolean {
+  const members = (surface.dataset.groupedIds ?? "").split(/\s+/).filter(Boolean).map(Number);
+  if (members.length < 2) return false;
+  const committed = useAnimationStore.getState().animationNewState;
+  return members.some((id) => committed?.objects[id]?.controller !== newController);
+}
+
+/** A split seat's pane, when that seat is drawn as one. */
+function seatPane(playerId: number): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`[data-testid="opponent-seat-pane-${playerId}"]`);
+}
+
+/** The permanent surfaces a seat's close lifts: what is rendered on its pane
+ *  (else its board), never one per object a collapsed pile stands for. */
+function seatCards(playerId: number): HTMLElement[] {
+  const board = seatPane(playerId) ?? playerBoardElement(playerId);
+  return board ? Array.from(board.querySelectorAll<HTMLElement>("[data-permanent-card]")) : [];
 }
 
 export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPresenter {
@@ -690,7 +715,8 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
           id,
           ...copy,
           from: { x: source.x + source.width / 2, y: source.y + source.height / 2 },
-          to: abilityCopyTarget(),
+          // The real entry mounts only at the commit, under the flight's veil.
+          to: stackArrivalPoint(),
           size: { width: source.width, height: source.height },
         },
       ]);
@@ -786,15 +812,27 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
     },
 
     spawnControlSlide: (objectId, newController, timeScale, showEdge, snapshotSeq) => {
-      const element = findCardElement(objectId);
+      const surface = findCardElement(objectId);
       const start = objectRect(objectId);
       const board = playerBoardElement(newController);
-      if (!element || !start || !board || typeof element.animate !== "function") return;
+      if (!surface || !start || !board) return;
+      // A collapsed pile's one rendered card stands in for every identical
+      // permanent in it. When some of them stay, translating it would carry
+      // the old controller's remaining permanents away too, so the moving
+      // permanent slides as a display-only copy and the pile stays put.
+      const copy = sharesSurfaceWithStaying(surface, newController)
+        ? cardSurfaceCopy(surface, start, visiblePreEventSnapshot(objectId)?.cardName ?? null)
+        : null;
+      const element = copy ?? surface;
+      if (typeof element.animate !== "function") {
+        copy?.remove();
+        return;
+      }
       const end = board.getBoundingClientRect();
       const dx = end.x + end.width / 2 - (start.x + start.width / 2);
       const dy = end.y + end.height / 2 - (start.y + start.height / 2);
 
-      const animations: Animation[] = [
+      const animations: Array<Pick<Animation, "cancel">> = [
         element.animate(
           [
             { translate: "0 0" },
@@ -822,26 +860,51 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
       // measures it at the destination rather than starting a second slide.
       // A commit or an abandoned step cancels it, so a reused card cannot
       // keep the offset.
+      if (copy) {
+        // The copy rests at the destination until that same moment, standing
+        // in for the permanent the commit has not mounted yet; the commit, an
+        // abandoned step and a session change each remove it. With no commit
+        // to wait for, it goes when its slide ends.
+        animations.push({ cancel: () => copy.remove() });
+        if (snapshotSeq <= 0) {
+          const slide = animations[0] as Animation;
+          slide.onfinish = () => copy.remove();
+          slide.oncancel = () => copy.remove();
+        }
+      }
       cancelWhenCommitted(animations, snapshotSeq);
     },
 
-    spawnSeatClose: (playerId, timeScale, snapshotSeq) => {
+    spawnSeatClose: (playerId, timeScale, snapshotSeq, departing = [playerId]) => {
+      // Every seat leaving in this step, this one included.
+      const seats = departing.includes(playerId) ? departing : [playerId, ...departing];
       // A split seat's pane holds the header, hand and zone rail besides the
       // board; closing the pane closes the whole seat. The other layouts show
       // the board area itself.
-      const pane = document.querySelector<HTMLElement>(
-        `[data-testid="opponent-seat-pane-${playerId}"]`,
-      );
+      const pane = seatPane(playerId);
       const board = pane ?? playerBoardElement(playerId);
       const plate = document.querySelector<HTMLElement>(`[data-player-hud="${playerId}"]`);
-      const cards = board
-        ? Array.from(board.querySelectorAll<HTMLElement>("[data-permanent-card]"))
-        : [];
+      // The cards lifted are the surfaces actually rendered: a collapsed pile
+      // of identical tokens is one element, so it lifts once and the step
+      // waits for one lift, not one per object.
+      const cards = seatCards(playerId);
       const timing = seatCloseTiming(timeScale, cards.length);
+      // The neighbours reflow once the last card of any departing seat has
+      // lifted, so a team's seats narrow together.
+      const groupTiming = seatCloseTiming(
+        timeScale,
+        Math.max(...seats.map((seat) => seatCards(seat).length)),
+      );
       const animations: Animation[] = [];
+      // How long the motion that really started runs, from now.
+      let runningMs = 0;
+      const started = (animation: Animation, endMs: number) => {
+        animations.push(animation);
+        runningMs = Math.max(runningMs, endMs);
+      };
 
       if (board && typeof board.animate === "function") {
-        animations.push(
+        started(
           board.animate(
             [
               { filter: "grayscale(0) brightness(1)", opacity: "1" },
@@ -849,11 +912,13 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
             ],
             { duration: timing.dimMs, easing: "ease-out", fill: "forwards" },
           ),
+          timing.dimMs,
         );
       }
       cards.forEach((card, index) => {
         if (typeof card.animate !== "function") return;
-        animations.push(
+        const delay = timing.liftDelaysMs[index] ?? 0;
+        started(
           card.animate(
             [
               { opacity: "1", translate: "0 0" },
@@ -861,46 +926,61 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
             ],
             {
               duration: timing.liftMs,
-              delay: timing.liftDelaysMs[index] ?? 0,
+              delay,
               easing: "ease-out",
               fill: "forwards",
             },
           ),
+          delay + timing.liftMs,
         );
       });
 
-      // A split pane is its own seat: its column narrows to the Out marker's
-      // width while the other columns widen into the room, as the commit will
-      // lay them out.
+      // Split panes are seats in one grid: every departing column narrows to
+      // the Out marker's width while the others share the freed room, as the
+      // commit will lay them out. The grid animates once, to the template for
+      // the whole departing set, so one leaving seat never widens another;
+      // the first departing pane in that grid owns the animation.
       const grid = pane?.parentElement;
       if (pane && grid && typeof grid.animate === "function") {
-        const columns = window
-          .getComputedStyle(grid)
-          .gridTemplateColumns.split(" ")
-          .map((value) => parseFloat(value));
-        const seat = Array.from(grid.children).indexOf(pane);
-        const marker = 3.25 * parseFloat(window.getComputedStyle(document.documentElement).fontSize || "16");
-        const open = columns.filter((width, index) => index !== seat && width > marker + 1);
-        if (columns.every(Number.isFinite) && seat >= 0 && open.length > 0) {
-          const share = (columns[seat]! - marker) / open.length;
-          const next = columns.map((width, index) =>
-            index === seat ? marker : width > marker + 1 ? width + share : width,
+        const panes = seats
+          .map(seatPane)
+          .filter((candidate): candidate is HTMLElement => candidate?.parentElement === grid);
+        if (panes[0] === pane) {
+          const columns = window
+            .getComputedStyle(grid)
+            .gridTemplateColumns.split(" ")
+            .map((value) => parseFloat(value));
+          const leaving = new Set(panes.map((leaver) => Array.from(grid.children).indexOf(leaver)));
+          const marker = 3.25 * parseFloat(window.getComputedStyle(document.documentElement).fontSize || "16");
+          const open = columns.filter(
+            (width, index) => !leaving.has(index) && width > marker + 1,
           );
-          const template = (widths: number[]) => widths.map((width) => `${width}px`).join(" ");
-          animations.push(
-            grid.animate(
-              [
-                { gridTemplateColumns: template(columns) },
-                { gridTemplateColumns: template(next) },
-              ],
-              {
-                duration: timing.reflowMs,
-                delay: timing.reflowDelayMs,
-                easing: MOMENT_EASE_OUT,
-                fill: "forwards",
-              },
-            ),
-          );
+          if (columns.every(Number.isFinite) && !leaving.has(-1) && open.length > 0) {
+            const freed = [...leaving].reduce(
+              (sum, index) => sum + Math.max(0, columns[index]! - marker),
+              0,
+            );
+            const share = freed / open.length;
+            const next = columns.map((width, index) =>
+              leaving.has(index) ? marker : width > marker + 1 ? width + share : width,
+            );
+            const template = (widths: number[]) => widths.map((width) => `${width}px`).join(" ");
+            started(
+              grid.animate(
+                [
+                  { gridTemplateColumns: template(columns) },
+                  { gridTemplateColumns: template(next) },
+                ],
+                {
+                  duration: groupTiming.reflowMs,
+                  delay: groupTiming.reflowDelayMs,
+                  easing: MOMENT_EASE_OUT,
+                  fill: "forwards",
+                },
+              ),
+              groupTiming.reflowDelayMs + groupTiming.reflowMs,
+            );
+          }
         }
       }
 
@@ -911,7 +991,7 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
       if (plate && typeof plate.animate === "function") {
         if (plate.tagName === "BUTTON") {
           const computed = window.getComputedStyle(plate);
-          animations.push(
+          started(
             plate.animate(
               [
                 { filter: "grayscale(0) brightness(1)", opacity: "1" },
@@ -919,6 +999,9 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
               ],
               { duration: timing.dimMs, easing: "ease-out", fill: "forwards" },
             ),
+            timing.dimMs,
+          );
+          started(
             plate.animate(
               [
                 {
@@ -935,15 +1018,16 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
                 },
               ],
               {
-                duration: timing.reflowMs,
-                delay: timing.reflowDelayMs,
+                duration: groupTiming.reflowMs,
+                delay: groupTiming.reflowDelayMs,
                 easing: MOMENT_EASE_OUT,
                 fill: "forwards",
               },
             ),
+            groupTiming.reflowDelayMs + groupTiming.reflowMs,
           );
         } else {
-          animations.push(
+          started(
             plate.animate(
               [
                 { filter: "grayscale(0) brightness(1)" },
@@ -951,10 +1035,12 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
               ],
               { duration: timing.dimMs, easing: "ease-out", fill: "forwards" },
             ),
+            timing.dimMs,
           );
         }
       }
       cancelWhenCommitted(animations, snapshotSeq);
+      return runningMs;
     },
 
     spawnLibraryRiffle: (playerId, timeScale, mode) => {
@@ -1026,20 +1112,25 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
 
     /** A damage hit landing: its sound, number and shake, and for a player the
      *  vignette. The presenter adds its own particles. */
-    landDamageHit: (position, amount, isPlayerTarget) => {
+    landDamageHit: (position, amount, target, still) => {
       audioManager.playSfx("DamageDealt");
       const id = ++floatIdCounter;
+      const isPlayerTarget = "Player" in target;
+      const surface = isPlayerTarget
+        ? document.querySelector<HTMLElement>(`[data-player-hud="${target.Player}"]`)
+        : findCardElement(target.Object);
+      const rect = surface?.getBoundingClientRect();
+      const { nudge, shakeMs } = damageTier(amount);
+      if (!still) surface?.animate?.([
+        { translate: "0" }, { translate: `${-nudge}px 0` }, { translate: `${nudge}px 2px` },
+        { translate: `${-nudge / 2}px 0` }, { translate: "0" },
+      ], { duration: shakeMs * deps.pace });
       deps.setFloats((prev) => [
         ...prev,
-        { id, value: -amount, position, color: "#ef4444" },
+        { id, value: -amount, position, color: "#fb7185", damage: { width: rect?.width || 64, height: rect?.height || 88, still } },
       ]);
 
-      if (deps.vfxQuality === "full" && deps.containerRef.current) {
-        const intensity = amount >= 7 ? "heavy" : amount >= 4 ? "medium" : "light";
-        applyScreenShake(deps.containerRef.current, intensity, deps.pace);
-      }
-
-      if (isPlayerTarget) {
+      if (isPlayerTarget && !still && amount >= 7) {
         deps.setVignette({ damageAmount: amount });
         setTimeout(() => deps.setVignette(null), 500 * deps.pace);
       }

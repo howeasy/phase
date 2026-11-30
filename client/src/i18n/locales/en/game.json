@@ -1,4 +1,8 @@
 {
+  "drag": {
+    "aim": "Drag to a highlighted choice, or click it.",
+    "reorder": "Drag {{card}} to reorder"
+  },
   "playerLatency": {
     "host": "Host",
     "waiting": "Waiting",
@@ -234,10 +238,11 @@
     "priorityTooltip": "Pass priority. If the stack is empty, this advances through the current priority window. Shortcut: Space.",
     "pass": "Pass",
     "passToEndTooltip": "Keep passing priority until your next turn unless a choice, stop, or Full Control interrupts. Shortcut: Enter.",
+    "passPriority": "Pass priority",
     "passTurn": "Pass turn",
     "stopPassing": "Stop passing",
     "waiting": "Waiting",
-    "passHint": "Pass priority · Space",
+    "shortcutSpace": "Space",
     "resolvingStack": "Resolving Stack..."
   },
   "cardReport": {
@@ -341,8 +346,7 @@
     }
   },
   "turnMarker": {
-    "yourTurn": "Your turn",
-    "theirTurn": "Their turn"
+    "yourTurn": "Your turn"
   },
   "permanent": {
     "expandGroup": "Expand {{name}} group",
@@ -500,33 +504,15 @@
     "targetTotal_one": "{{count}} attacker · {{damage}} damage",
     "targetTotal_other": "{{count}} attackers · {{damage}} damage"
   },
-  "priorityControl": {
-    "label": "Priority control",
-    "FullControl": "Full control",
-    "Standard": "Normal",
-    "SkipLowUseWindows": "Fewer stops",
-    "AutoPass": "Auto-pass",
-    "description": {
-      "FullControl": "Stops every time you receive priority.",
-      "Standard": "Stops when you can act and at your phase stops.",
-      "SkipLowUseWindows": "Also skips your upkeep, draw and end step with an empty stack. Your phase stops still apply.",
-      "AutoPass": "Passes until an opponent adds a spell or ability to the stack, you have a choice to make, or you switch it off."
-    }
+  "fullControl": {
+    "label": "Control",
+    "on": "Full Control On",
+    "off": "Full Control Off",
+    "tooltip": "Hold priority windows instead of letting quiet spots auto-pass. Shortcut: F."
   },
-  "passDestination": {
-    "Untap": "To Untap",
-    "Upkeep": "To Upkeep",
-    "Draw": "To Draw Step",
-    "PreCombatMain": "To Precombat Main Phase",
-    "BeginCombat": "To Beginning of Combat",
-    "DeclareAttackers": "To Declare Attackers",
-    "DeclareBlockers": "To Declare Blockers",
-    "CombatDamage": "To Combat Damage",
-    "EndCombat": "To End of Combat",
-    "PostCombatMain": "To Postcombat Main Phase",
-    "End": "To End Step",
-    "Cleanup": "To Cleanup",
-    "NextTurn": "To Next Turn"
+  "passButton": {
+    "resolve": "Resolve",
+    "done": "Done"
   },
   "lifeTotal": {
     "playerLabel": "P{{seat}}",
@@ -753,6 +739,10 @@
     "signatureSpellTitleTax": "Signature spell: {{name}} (Tax: +{{tax}})",
     "castSignatureSpell": "Cast {{name}} — double-click or drag to play",
     "castSignatureSpellTax": "Cast {{name}} (Tax: +{{tax}}) — double-click or drag to play",
+    "releaseToCast": "Release to cast",
+    "dragUpToCast": "Drag up to cast",
+    "withCommanderTax": "with commander tax",
+    "withCommandTax": "with command tax",
     "tax": "Tax: +{{tax}}",
     "companion": "Companion",
     "companionTitle": "Companion: {{name}}",
@@ -2826,24 +2816,78 @@
       "playerDecisionReason": "{{player}} — {{decision}} — {{reason}}"
     },
     "decision": {
-      "priority": { "you": "Priority", "seat": "Priority" },
-      "attackers": { "you": "Choose attackers", "seat": "Choosing attackers" },
-      "blockers": { "you": "Choose blockers", "seat": "Choosing blockers" },
-      "assignDamage": { "you": "Assign damage", "seat": "Assigning damage" },
-      "targets": { "you": "Choose targets", "seat": "Choosing targets" },
-      "payCost": { "you": "Pay a cost", "seat": "Paying a cost" },
-      "mulligan": { "you": "Opening hands", "seat": "Mulligan" },
-      "bottomCards": { "you": "Bottom cards", "seat": "Bottoming cards" },
-      "discard": { "you": "Discard a card", "seat": "Discarding" },
-      "chooseCards": { "you": "Choose cards", "seat": "Choosing cards" },
-      "choosePermanents": { "you": "Choose permanents", "seat": "Choosing permanents" },
-      "choosePlayers": { "you": "Choose a player", "seat": "Choosing a player" },
-      "order": { "you": "Order", "seat": "Ordering" },
-      "castOrEnter": { "you": "Choose a casting option", "seat": "Choosing a casting option" },
-      "voteOrPiles": { "you": "Choose a vote or pile", "seat": "Choosing a vote or pile" },
-      "matchSetup": { "you": "Set up the match", "seat": "Setting up the match" },
-      "contest": { "you": "Contest", "seat": "Contesting" },
-      "decide": { "you": "Make a choice", "seat": "Deciding" }
+      "priority": {
+        "you": "Priority",
+        "seat": "Priority"
+      },
+      "attackers": {
+        "you": "Choose attackers",
+        "seat": "Choosing attackers"
+      },
+      "blockers": {
+        "you": "Choose blockers",
+        "seat": "Choosing blockers"
+      },
+      "assignDamage": {
+        "you": "Assign damage",
+        "seat": "Assigning damage"
+      },
+      "targets": {
+        "you": "Choose targets",
+        "seat": "Choosing targets"
+      },
+      "payCost": {
+        "you": "Pay a cost",
+        "seat": "Paying a cost"
+      },
+      "mulligan": {
+        "you": "Opening hands",
+        "seat": "Mulligan"
+      },
+      "bottomCards": {
+        "you": "Bottom cards",
+        "seat": "Bottoming cards"
+      },
+      "discard": {
+        "you": "Discard a card",
+        "seat": "Discarding"
+      },
+      "chooseCards": {
+        "you": "Choose cards",
+        "seat": "Choosing cards"
+      },
+      "choosePermanents": {
+        "you": "Choose permanents",
+        "seat": "Choosing permanents"
+      },
+      "choosePlayers": {
+        "you": "Choose a player",
+        "seat": "Choosing a player"
+      },
+      "order": {
+        "you": "Order",
+        "seat": "Ordering"
+      },
+      "castOrEnter": {
+        "you": "Choose a casting option",
+        "seat": "Choosing a casting option"
+      },
+      "voteOrPiles": {
+        "you": "Choose a vote or pile",
+        "seat": "Choosing a vote or pile"
+      },
+      "matchSetup": {
+        "you": "Set up the match",
+        "seat": "Setting up the match"
+      },
+      "contest": {
+        "you": "Contest",
+        "seat": "Contesting"
+      },
+      "decide": {
+        "you": "Make a choice",
+        "seat": "Deciding"
+      }
     }
   },
   "outsideGame": {
@@ -3213,7 +3257,33 @@
       "flickCards": "thwip thwip!"
     }
   },
-  "triggerTag": {
-    "more": "+{{n}} more"
+  "markers": {
+    "keywords": "Keywords",
+    "statuses": "Statuses",
+    "close": "Close",
+    "printed": "Printed",
+    "granted": "Granted",
+    "goaded": "Goaded",
+    "goadedBy": "Goaded by players {{players}}",
+    "suspected": "Suspected",
+    "solved": "Case solved",
+    "unsolved": "Case unsolved",
+    "phasedOut": "Phased out",
+    "ringBearer": "Ring-bearer",
+    "unblockable": "Can't be blocked",
+    "paired": "Paired",
+    "classLevel": "Class level {{level}}",
+    "protectionFrom": "from {{quality}}",
+    "payLife": "pay {{amount}} life",
+    "sacrifice_one": "sacrifice a permanent",
+    "sacrifice_other": "sacrifice {{count}} permanents",
+    "sacrifice_few": "sacrifice {{count}} permanents",
+    "sacrifice_many": "sacrifice {{count}} permanents",
+    "entersCounters_one": "enters with {{count}} {{counter}} counter",
+    "entersCounters_other": "enters with {{count}} {{counter}} counters",
+    "entersCounters_few": "enters with {{count}} {{counter}} counters",
+    "entersCounters_many": "enters with {{count}} {{counter}} counters",
+    "partnerWith": "with {{name}}",
+    "waterbend": "waterbend {{cost}}"
   }
 }

@@ -60,11 +60,11 @@ export function gameButtonClass({
   solid = false,
   className = "",
 }: GameButtonOptions): string {
-  const tones = solid ? SOLID_TONE_CLASSES : TONE_CLASSES;
+  const tones = solid && !disabled ? SOLID_TONE_CLASSES : TONE_CLASSES;
   const parts = [BASE_CLASSES, SIZE_CLASSES[size], tones[tone]];
 
   if (disabled) {
-    parts.push(`${solid ? "opacity-60 saturate-50" : "opacity-40"} pointer-events-none`);
+    parts.push("opacity-40 pointer-events-none");
   }
 
   if (className) {

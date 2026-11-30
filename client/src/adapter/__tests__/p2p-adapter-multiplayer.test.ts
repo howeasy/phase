@@ -6161,8 +6161,7 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
         phase: "Upkeep",
         waiting_for: { type: "Priority", data: { player: 2 } },
         turn_decision_controller: 1,
-        priority_passing_modes: pid === 1 ? { "1": "AutoPass" } : {},
-        derived: pid === 1 ? { pass_destination: { type: "Step", data: "Draw" } } : {},
+        priority_passing_modes: pid === 1 ? { "1": "SkipLowUseWindows" } : {},
       },
       actions: pid === 1 ? [{ type: "PassPriority" }] : [],
       autoPassRecommended: pid === 1,
@@ -6187,10 +6186,7 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
     type ViewerMessage = {
       type: "game_setup" | "state_update" | "reconnect_ack";
       playerToken?: string;
-      state: {
-        priority_passing_modes?: Record<string, string>;
-        derived?: { pass_destination?: unknown };
-      };
+      state: { priority_passing_modes?: Record<string, string> };
       legalActions: GameAction[];
       autoPassRecommended: boolean;
     };
@@ -6198,15 +6194,13 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
       expect(message.autoPassRecommended).toBe(true);
       expect(message.legalActions).toEqual([{ type: "PassPriority" }]);
       expect(message.state.priority_passing_modes).toEqual({
-        "1": "AutoPass",
+        "1": "SkipLowUseWindows",
       });
-      expect(message.state.derived?.pass_destination).toEqual({ type: "Step", data: "Draw" });
     };
     const expectControlledView = (message: ViewerMessage) => {
       expect(message.autoPassRecommended).toBe(false);
       expect(message.legalActions).toEqual([]);
       expect(message.state.priority_passing_modes).toEqual({});
-      expect(message.state.derived?.pass_destination).toBeUndefined();
     };
 
     const { adapter, emitConnection } = makeHost(3, 5_000);

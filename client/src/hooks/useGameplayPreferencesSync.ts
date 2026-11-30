@@ -8,6 +8,7 @@ import type {
 import { dispatchActionForGameSession } from "../game/dispatch";
 import { useGameStore } from "../stores/gameStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
+import { useUiStore } from "../stores/uiStore";
 
 /**
  * The mode the engine must hold for this player.
@@ -16,12 +17,13 @@ import { usePreferencesStore } from "../stores/preferencesStore";
  * so it has to be engine state, not a frontend flag. An auto-pass session
  * another player installed (Resolve All) is driven inside the engine's own
  * priority loop and never consults a client, so a purely local toggle could not
- * stop it. The persisted preference is the one selected mode; it is sent once
- * per engine session and whenever it changes, never re-sent because the engine
- * interrupted it.
+ * stop it. It stays a per-session `uiStore` toggle in the UI — this only
+ * projects it onto the synced preference while it is on.
  */
 function effectivePriorityPassingMode(): PriorityPassingMode {
-  return usePreferencesStore.getState().priorityPassingMode;
+  return useUiStore.getState().fullControl
+    ? "FullControl"
+    : usePreferencesStore.getState().priorityPassingMode;
 }
 
 type LastSent = {
@@ -202,10 +204,23 @@ export function useGameplayPreferencesSync(): void {
       { fireImmediately: true },
     );
     const unsubPreferences = usePreferencesStore.subscribe(sendGameplayPreferences);
+    // Full Control lives in `uiStore` (a per-session toggle, not a persisted
+    // preference), so it needs its own subscription to reach the engine.
+    // `uiStore` is a plain zustand store with no `subscribeWithSelector`
+    // middleware, so the selector overload is unavailable — hence the explicit
+    // previous-value guard, which also keeps unrelated UI state changes from
+    // re-dispatching the preference.
+    let lastFullControl = useUiStore.getState().fullControl;
+    const unsubFullControl = useUiStore.subscribe((state) => {
+      if (state.fullControl === lastFullControl) return;
+      lastFullControl = state.fullControl;
+      sendGameplayPreferences();
+    });
 
     return () => {
       unsubGame();
       unsubPreferences();
+      unsubFullControl();
     };
   }, []);
 }

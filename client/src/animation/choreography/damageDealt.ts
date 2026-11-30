@@ -1,9 +1,8 @@
-import { audioManager } from "../../audio/AudioManager.ts";
 import {
   applyCardKnockback,
   applyCardSlam,
 } from "../../components/animation/CardSlamAnimation.tsx";
-import { CARD_SLAM_FLIGHT_MS, type StepEffect } from "../types.ts";
+import { CARD_SLAM_FLIGHT_MS, impactDelayMsForAnimationEvent, type StepEffect } from "../types.ts";
 import type { Choreography } from "../presenters/types.ts";
 import { visiblePreEventSnapshot } from "./snapshots.ts";
 
@@ -17,6 +16,13 @@ export const presentDamageDealt: Choreography = (effect, context) => {
 
   const { source_id, target, amount } = event.data;
   const pos = classic.damageTargetPosition(target);
+  const hit = () => classic.landDamageHit(pos, amount, target, context.reduceMotion === true);
+  if (context.reduceMotion) {
+    // No slam or knockback. The number and sound still land on the same
+    // frame as the HUD's engine-reported life total.
+    classic.scheduleStepTimeout(hit, impactDelayMsForAnimationEvent(event, null, effect.strikeBand) * pace);
+    return;
+  }
 
   // Creature-on-creature: slam the actual card element (Arena-style)
   if ("Object" in target && vfxQuality !== "minimal") {
@@ -62,7 +68,7 @@ export const presentDamageDealt: Choreography = (effect, context) => {
             // Impact effects: SFX, shockwave, floating number, screen shake
             landBlow();
             knockBack();
-            classic.landDamageHit(pos, amount, false);
+            hit();
           },
           slamStartMs,
           effect.strikeBand,
@@ -94,16 +100,12 @@ export const presentDamageDealt: Choreography = (effect, context) => {
     if (!slammed) {
       // Paired return, missing source element, or representative already
       // mid-slam: show the floating damage number (+ SFX) without a slam.
-      const showHit = () => {
-        audioManager.playSfx("DamageDealt");
-        classic.spawnFloat(pos, -amount, "#ef4444");
-      };
       // A combat pair is one exchange: its return lands when the slam does. With
       // no slam to wait for, both numbers show at once.
       if (pairedWith && effect.strikeBand && slammedHits.has(pairedWith)) {
-        classic.scheduleStepTimeout(showHit, effect.strikeBand.flightMs * pace);
+        classic.scheduleStepTimeout(hit, effect.strikeBand.flightMs * pace);
       } else {
-        showHit();
+        hit();
       }
     }
     return;
@@ -123,7 +125,7 @@ export const presentDamageDealt: Choreography = (effect, context) => {
           pace,
           () => {
             landBlow();
-            classic.landDamageHit(pos, amount, "Player" in target);
+            hit();
           },
           slamStartMs,
           effect.strikeBand,
@@ -145,8 +147,7 @@ export const presentDamageDealt: Choreography = (effect, context) => {
     }
 
     if (!slammed) {
-      audioManager.playSfx("DamageDealt");
-      classic.spawnFloat(pos, -amount, "#ef4444");
+      hit();
     }
   }
 };
