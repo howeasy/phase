@@ -5,11 +5,22 @@ export interface Point {
   y: number;
 }
 
+/** A tilted element's own box about the same centre as its measured bounds. */
+export interface RotatedOutline {
+  width: number;
+  height: number;
+  /** Clockwise rotation about the box centre, in degrees. */
+  angleDeg: number;
+}
+
 export interface RectLike {
   left: number;
   top: number;
   width: number;
   height: number;
+  /** Present when the element is tilted: `width`/`height` above are the
+   *  transformed box's bounds, so the edge test runs against this outline. */
+  outline?: RotatedOutline;
 }
 
 export function getArcPath(from: Point, to: Point): string {
@@ -34,15 +45,34 @@ export function getArcPath(from: Point, to: Point): string {
   return `M ${from.x} ${from.y} Q ${cx} ${cy} ${to.x} ${to.y}`;
 }
 
-/** How far `center` travels along the unit direction `(ux, uy)` before it hits
- *  the rect's edge. */
-function edgeDistance(rect: RectLike, ux: number, uy: number): number {
-  const halfWidth = rect.width / 2;
-  const halfHeight = rect.height / 2;
+/** How far a centred box of `width`×`height` travels along the unit direction
+ *  `(ux, uy)` before it hits an edge. */
+function boxEdgeDistance(width: number, height: number, ux: number, uy: number): number {
+  const halfWidth = width / 2;
+  const halfHeight = height / 2;
   const tx = ux === 0 ? Number.POSITIVE_INFINITY : halfWidth / Math.abs(ux);
   const ty = uy === 0 ? Number.POSITIVE_INFINITY : halfHeight / Math.abs(uy);
   const distance = Math.min(tx, ty);
   return Number.isFinite(distance) ? distance : 0;
+}
+
+/** How far `center` travels along the unit direction `(ux, uy)` before it hits
+ *  the rect's edge. A tilted element is tested against its own turned outline:
+ *  rotating the ray into the card's frame keeps the distance unchanged, so a
+ *  quarter-turned card answers with its visible width and height (not the
+ *  portrait box), and an arbitrary tilt meets the actual edge. */
+function edgeDistance(rect: RectLike, ux: number, uy: number): number {
+  const outline = rect.outline;
+  if (!outline) return boxEdgeDistance(rect.width, rect.height, ux, uy);
+  const radians = (outline.angleDeg * Math.PI) / 180;
+  const cos = Math.cos(radians);
+  const sin = Math.sin(radians);
+  return boxEdgeDistance(
+    outline.width,
+    outline.height,
+    cos * ux + sin * uy,
+    -sin * ux + cos * uy,
+  );
 }
 
 /**

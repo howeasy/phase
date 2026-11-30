@@ -32,11 +32,23 @@ export interface Size {
   height: number;
 }
 
+/** A measured hand slot: its viewport box plus the rotations the settled card
+ *  holds. A fallback (an unmeasured hand aims at its seat plate) omits the
+ *  rotations and lands the card upright. */
+export interface HandSlotLanding extends CardRect {
+  /** Resting fan rotation of the committed slot, in degrees. */
+  angleDeg?: number;
+  /** The settled face's own rotation. An opponent's hand thumbnail is drawn
+   *  turned 180° inside its slot, so a revealed card lands facing that way. */
+  facingDeg?: number;
+}
+
 export interface ActiveFloat {
   id: number;
   value: number;
   position: Point;
   color: string;
+  damage?: { width: number; height: number; still: boolean };
 }
 
 export interface DeathClone {
@@ -211,7 +223,7 @@ export interface ActiveHandDraw {
   id: number;
   objectId: number;
   from: Point;
-  to: CardRect;
+  to: HandSlotLanding;
   snapshot: AnimationImageSnapshot | null;
   showBack: boolean;
   /** Pace multiplier applied to the flight and its delay. */
@@ -322,13 +334,14 @@ export interface ClassicPresenter {
    *  lands, in the committed fan's own geometry (viewport coordinates).
    *  `drawnObjectId`, when given, identifies the card itself so its landing is
    *  the slot the organized hand will show it in; `slotIndex`/`drawCount` stay
-   *  the fallback when the committed hand is unknown. */
+   *  the fallback when the committed hand is unknown. A measured answer carries
+   *  the slot's resting tilt and facing so the flight lands as the card sits. */
   handSlotRect(
     ownerId: number,
     slotIndex: number,
     drawCount: number,
     drawnObjectId?: ObjectId,
-  ): CardRect;
+  ): HandSlotLanding;
   spawnRippleReveal(cards: MillCard[], from: Point, timeScale: number): void;
   /** A countered spell's fizzle where it sits on the stack. */
   spawnFizzle(fizzle: FizzleRequest): void;
@@ -355,9 +368,19 @@ export interface ClassicPresenter {
     showEdge: boolean,
     snapshotSeq: number,
   ): void;
-  /** A leaving player's board dimming and cards lifting, then the seat
-   *  narrowing to its Out marker and the neighbours reflowing. */
-  spawnSeatClose(playerId: PlayerId, timeScale: number, snapshotSeq: number): void;
+  /** A leaving player's board dimming and the rendered cards lifting, then the
+   *  seat narrowing to its Out marker and the neighbours reflowing.
+   *  `departing` is every seat leaving in the same step (default: this one
+   *  alone): the split grid is animated once, to the template that holds the
+   *  whole set, by the first departing seat that has a pane in it. Returns the
+   *  real milliseconds the motion that actually started will run, from now
+   *  (`0` when nothing is on screen to animate), which the step must outlast. */
+  spawnSeatClose(
+    playerId: PlayerId,
+    timeScale: number,
+    snapshotSeq: number,
+    departing?: readonly PlayerId[],
+  ): number;
   /** A library pile's split-and-rejoin, never revealing its order. `mode` is
    *  `fade` for the Classic style's simple opacity dip. */
   spawnLibraryRiffle(playerId: PlayerId, timeScale: number, mode: "riffle" | "fade"): void;
@@ -368,7 +391,7 @@ export interface ClassicPresenter {
   clearVignette(): void;
   /** A damage hit landing: its sound, number and shake, and for a player the
    *  vignette. The presenter adds its own particles. */
-  landDamageHit(position: Point, amount: number, isPlayerTarget: boolean): void;
+  landDamageHit(position: Point, amount: number, target: TargetRef, still: boolean): void;
 
   readonly particles: ParticleEffectsPresenter;
   screenShake(intensity: ScreenShakeIntensity): void;
@@ -415,6 +438,11 @@ export interface ChoreographyContext {
    *  Classic presents it afterwards. */
   readonly elapsedMs?: number;
   readonly snapshotSeq: number;
+  /** Report that motion which really started runs `ms` real milliseconds from
+   *  now and the step must not end before it does. The host takes the longest
+   *  report across the step's effects and hands it to `director.presented`. A
+   *  motion that did not run reports nothing, so the step never waits for it. */
+  readonly holdStepFor?: (ms: number) => void;
   readonly pace: number;
   readonly vfxQuality: VfxQuality;
   /** `null` while the reduced-motion query has no answer yet. */

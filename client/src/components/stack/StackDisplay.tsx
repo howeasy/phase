@@ -550,6 +550,7 @@ export function StackDisplay({
             <button
               type="button"
               data-testid="stack-collapsed-tab"
+              data-stack-collapsed-tab
               data-collapsed-peek={COLLAPSED_PEEK_PX}
               onClick={() => setIsCollapsed(false)}
               // The visible sliver is exactly the tab's width, so the tab is

@@ -1,4 +1,15 @@
 import { useEffect, useRef, useState } from "react";
+import { measureSurfaceGeometry } from "../components/animation/cardVfx/cardAnchors";
+
+/** A tilted element's own box, measured about the same centre as its
+ *  axis-aligned bounds. */
+export interface LiveOutline {
+  /** The element's own width and height at its current scale. */
+  width: number;
+  height: number;
+  /** Clockwise rotation about the box centre, in degrees. */
+  angleDeg: number;
+}
 
 /** The part of a `DOMRect` an arrow needs. */
 export interface LiveRect {
@@ -6,6 +17,12 @@ export interface LiveRect {
   top: number;
   width: number;
   height: number;
+  /** Present when a 2D CSS transform tilts or scales the element: `width` and
+   *  `height` above are then the bounds of the *transformed* box, which are
+   *  larger than the card itself. Endpoint geometry uses this to meet the
+   *  visible edge of a tapped (quarter-turned) card instead of its portrait
+   *  box. Dropped when a scrolling ancestor clips the box. */
+  outline?: LiveOutline;
 }
 
 /**
@@ -31,11 +48,21 @@ const RECT_EPSILON = 0.5;
 const OVERLAY_SELECTOR = "[data-arrow-overlay]";
 
 function rectsDiffer(previous: LiveRect | undefined, next: LiveRect): boolean {
-  return previous == null
-    || Math.abs(previous.left - next.left) > RECT_EPSILON
+  if (previous == null) return true;
+  if (
+    Math.abs(previous.left - next.left) > RECT_EPSILON
     || Math.abs(previous.top - next.top) > RECT_EPSILON
     || Math.abs(previous.width - next.width) > RECT_EPSILON
-    || Math.abs(previous.height - next.height) > RECT_EPSILON;
+    || Math.abs(previous.height - next.height) > RECT_EPSILON
+  ) {
+    return true;
+  }
+  const before = previous.outline;
+  const after = next.outline;
+  if (before === undefined || after === undefined) return before !== after;
+  return Math.abs(before.width - after.width) > RECT_EPSILON
+    || Math.abs(before.height - after.height) > RECT_EPSILON
+    || Math.abs(before.angleDeg - after.angleDeg) > 0.01;
 }
 
 function signatureOf(anchors: ReadonlyMap<string, AnchorSelectors>): string {
@@ -49,26 +76,22 @@ function signatureOf(anchors: ReadonlyMap<string, AnchorSelectors>): string {
 function liveRectOf(element: Element, measure?: (element: Element) => LiveRect): LiveRect {
   const rect = measure ? measure(element) : element.getBoundingClientRect();
   const box = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
-  return measure ? box : untilted(element, box);
+  return measure ? box : outlined(element, box);
 }
 
 /** A tilted card's bounding box reaches well past the card, so an arrow ending
- *  on that box floats beside it. For a rotated element, answer with the card's
- *  own size about the same centre. */
-function untilted(element: Element, box: LiveRect): LiveRect {
-  if (!(element instanceof HTMLElement) || element.offsetWidth <= 0) return box;
-  const matrix = /^matrix\(([^)]*)\)$/.exec(getComputedStyle(element).transform);
-  if (!matrix) return box;
-  const [a, b, c, d] = matrix[1].split(",").map(Number);
-  if (!(Math.abs(b) > 0.01)) return box;
-  const width = element.offsetWidth * Math.hypot(a, b);
-  const height = element.offsetHeight * Math.hypot(c, d);
-  return {
-    left: box.left + (box.width - width) / 2,
-    top: box.top + (box.height - height) / 2,
-    width,
-    height,
-  };
+ *  on that box floats beside it or buries its head in the card. Rather than
+ *  guessing a shrunken box, keep the measured bounds and describe the card's
+ *  own turned box beside them; `trimArrowEndpoints` intersects the arrow with
+ *  that outline. A quarter turn is therefore exact (its bounds *are* the
+ *  card's visible edge), and an arbitrary tilt no longer stops short. */
+function outlined(element: Element, box: LiveRect): LiveRect {
+  if (!(element instanceof HTMLElement) || element.offsetWidth <= 0 || element.offsetHeight <= 0) {
+    return box;
+  }
+  const { w, h, angleDeg } = measureSurfaceGeometry(element);
+  if (Math.abs(angleDeg) < 0.01) return box;
+  return { ...box, outline: { width: w, height: h, angleDeg } };
 }
 
 /** The part of `rect` that shows inside the window and every scrolling
@@ -82,6 +105,7 @@ function visiblePart(element: Element, rect: LiveRect): LiveRect | null {
   if (right <= 0 || bottom <= 0 || left >= window.innerWidth || top >= window.innerHeight) {
     return null;
   }
+  let clipped = false;
   for (let parent = element.parentElement; parent; parent = parent.parentElement) {
     if (parent === document.body || parent === document.documentElement) break;
     const { overflowX, overflowY } = getComputedStyle(parent);
@@ -90,17 +114,25 @@ function visiblePart(element: Element, rect: LiveRect): LiveRect | null {
     if (!scrollsX && !scrollsY) continue;
     const frame = parent.getBoundingClientRect();
     if (scrollsX) {
+      const beforeLeft = left;
+      const beforeRight = right;
       left = Math.max(left, frame.left);
       right = Math.min(right, frame.right);
+      if (left !== beforeLeft || right !== beforeRight) clipped = true;
       if (right <= left) return null;
     }
     if (scrollsY) {
+      const beforeTop = top;
+      const beforeBottom = bottom;
       top = Math.max(top, frame.top);
       bottom = Math.min(bottom, frame.bottom);
+      if (top !== beforeTop || bottom !== beforeBottom) clipped = true;
       if (bottom <= top) return null;
     }
   }
-  return { left, top, width: right - left, height: bottom - top };
+  const shown: LiveRect = { left, top, width: right - left, height: bottom - top };
+  // A clipped box no longer shares the card's centre, so its outline is stale.
+  return !clipped && rect.outline ? { ...shown, outline: rect.outline } : shown;
 }
 
 /** Whether any finite animation is still running on the page. A native

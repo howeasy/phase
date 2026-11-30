@@ -1,5 +1,7 @@
 import { motion } from "framer-motion";
 
+import { usePreferencesStore } from "../../stores/preferencesStore";
+
 interface CardRevealBurstProps {
   position: { x: number; y: number };
   colors: string[];
@@ -9,13 +11,18 @@ interface CardRevealBurstProps {
 
 export function CardRevealBurst({
   position,
-  colors,
   speedMultiplier,
   onComplete,
 }: CardRevealBurstProps) {
+  const vfxQuality = usePreferencesStore((s) => s.vfxQuality);
+
+  if (vfxQuality === "minimal") {
+    return null;
+  }
+
   return (
     <motion.div
-      initial={{ x: "-50%", y: "-50%", scale: 0.8, opacity: 0.8 }}
+      initial={{ scale: 0.8, opacity: 0.8 }}
       animate={{ scale: 1.0, opacity: 0 }}
       transition={{ duration: 0.3 * speedMultiplier }}
       onAnimationComplete={onComplete}
@@ -23,11 +30,8 @@ export function CardRevealBurst({
         position: "fixed",
         left: position.x,
         top: position.y,
-        width: "var(--card-w, 64px)",
-        height: "var(--card-h, 88px)",
-        border: "2px solid",
-        borderColor: colors[0],
-        borderRadius: 8,
+        width: 0,
+        height: 0,
         pointerEvents: "none",
         zIndex: 55,
       }}

@@ -91,7 +91,7 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
       elapsedMs,
     });
   };
-  const spec = context.cardVfx.available
+  const spec = context.cardVfx.available && !context.reduceMotion
     ? cardVfxSpecFor(event, {
         pre: useGameStore.getState().gameState,
         post: useAnimationStore.getState().animationNewState,
@@ -107,7 +107,8 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
       ? () => context.classic.landDamageHit(
           context.classic.damageTargetPosition(event.data.target),
           event.data.amount,
-          "Player" in event.data.target,
+          event.data.target,
+          false,
         )
       : undefined;
   if (spec) context.cardVfx.present(spec, classic, onImpact);

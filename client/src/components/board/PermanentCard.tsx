@@ -607,6 +607,33 @@ export const PermanentCard = memo(function PermanentCard({
   // attack nobody picked here, on the update that declares it. The ledger lets a
   // redrawn card carry on where it was. A restored session is never a new attack.
   const reduceMotion = useReducedMotion() === true;
+  // Animate a committed tap edge, not a card mounted already tapped (focus
+  // changes and restored sessions are not new taps).
+  const tapped = obj?.tapped === true;
+  const previousTap = useRef({ objectId, tapped });
+  const tapFlash = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const previous = previousTap.current;
+    previousTap.current = { objectId, tapped };
+    if (!tapped || previous.tapped || previous.objectId !== objectId || reduceMotion || fanPreview) return;
+    const card = cardRef.current;
+    const { animationSpeedMultiplier, pacingMultipliers } = usePreferencesStore.getState();
+    const pace = animationSpeedMultiplier * pacingMultipliers.effects;
+    if (!card || !pace) return;
+    const timing = { duration: 220 * pace, easing: "ease-out" };
+    const pile = tapRotationHandledByParent ? card.closest<HTMLElement>("[data-group-visual]") : null;
+    // The pile owns its whole transform; retain its attack slide. A solo
+    // card already owns the final angle in Framer, so turn relative to it.
+    const turn = pile
+      ? pile.animate?.([
+          { transform: pile.style.transform.replace(/rotate\([^)]*\)/, "").trim() || "none" },
+          { transform: `${pile.style.transform} rotate(5deg)`, offset: .7 },
+          { transform: pile.style.transform },
+        ], timing)
+      : card.animate?.([{ rotate: `${-tapAngle}deg` }, { rotate: "5deg", offset: .7 }, { rotate: "0deg" }], timing);
+    const flash = tapFlash.current?.animate?.([{ opacity: .75 }, { opacity: 0 }], { duration: 300 * pace });
+    return () => { turn?.cancel(); flash?.cancel(); };
+  }, [objectId, tapped, tapAngle, tapRotationHandledByParent, reduceMotion, fanPreview]);
   // A token's first mount fades in from 92% (the board-motion mock-up); the
   // arrival's schedule was registered when the engine's TokenCreated
   // presented, but its clock starts here, at the mount the commit produces.
@@ -803,9 +830,8 @@ export const PermanentCard = memo(function PermanentCard({
   const lungeScale = lunge?.scaleKeyframes ?? null;
   const cardTransition = useMemo(() => {
     const spring = { type: "spring" as const, stiffness: 300, damping: 20 };
-    if (!lunge) return { rotate: spring, opacity: spring, y: spring, scale: spring };
-    // The spring stays on rotate/opacity (attackers tap while they slide); only
-    // y and scale run keyframes.
+    const rotate = tapped || reduceMotion ? { duration: 0 } : spring;
+    if (!lunge) return { rotate, opacity: spring, y: spring, scale: spring };
     const keyframes = {
       duration: lunge.durationMs / 1000,
       times: lunge.times,
@@ -813,8 +839,8 @@ export const PermanentCard = memo(function PermanentCard({
       // A negative delay starts the run partway through.
       delay: -lunge.elapsedMs / 1000,
     };
-    return { rotate: spring, opacity: spring, y: keyframes, scale: keyframes };
-  }, [lunge]);
+    return { rotate, opacity: spring, y: keyframes, scale: keyframes };
+  }, [lunge, tapped, reduceMotion]);
 
   if (!obj) return null;
 
@@ -1449,6 +1475,8 @@ export const PermanentCard = memo(function PermanentCard({
       {hasSummoningSickness && (
         <SummoningSicknessOverlay variant={useArtCrop ? "artCrop" : "fullCard"} />
       )}
+
+      {tapped && !fanPreview && <span ref={tapFlash} aria-hidden className="pointer-events-none absolute inset-0 z-30 rounded-lg bg-white opacity-0" />}
 
       {/* Tapped indicator: a light wash + a centered tap glyph. The glyph
           counter-rotates by the card's tap angle so it reads upright even when

@@ -40,14 +40,14 @@ describe("normalizing the missing moments", () => {
     expect(controlled[0]?.duration).toBe(600);
   });
 
-  it("closes a team's leaving members in one 380 ms step", () => {
+  it("closes a team's leaving members in one step that waits only for the motion presented", () => {
     const steps = normalizeEvents([
       { type: "PlayerLost", data: { player_id: 1, reasons: ["LifeTotal"] } },
       { type: "PlayerLost", data: { player_id: 2, reasons: ["Poison"] } },
     ]);
     expect(steps).toHaveLength(1);
     expect(steps[0]?.effects).toHaveLength(2);
-    expect(steps[0]?.duration).toBe(380);
+    expect(steps[0]?.duration).toBe(0);
   });
 
   it("gives an activated ability one 220 ms copy beat", () => {
@@ -98,7 +98,8 @@ describe("normalizing the missing moments", () => {
     );
     expect(turn?.duration).toBe(130);
     expect(shuffle?.duration).toBe(154);
-    expect(leave?.duration).toBe(190);
+    // A leaving seat's wait is held by its presenter, never budgeted here.
+    expect(leave?.duration).toBe(0);
     expect(activated?.duration).toBe(110);
   });
 });

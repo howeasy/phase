@@ -125,6 +125,34 @@ describe("useAttackerArrowPositions", () => {
     expect(result.current[0].to.y).toBeCloseTo(47.71, 1);
   });
 
+  it("meets a tapped attacker's turned edge, not its portrait box", () => {
+    const attacker = document.createElement("div");
+    attacker.dataset.objectId = "1";
+    Object.defineProperty(attacker, "offsetWidth", { configurable: true, value: 60 });
+    Object.defineProperty(attacker, "offsetHeight", { configurable: true, value: 84 });
+    // Tapped 90°: screen bounds 84×60 about the card's centre (52, 50).
+    attacker.getBoundingClientRect = () => new DOMRect(10, 20, 84, 60);
+    const defenderHud = document.createElement("div");
+    defenderHud.dataset.playerHud = "2";
+    defenderHud.getBoundingClientRect = () => new DOMRect(200, 40, 40, 20);
+    document.body.append(attacker, defenderHud);
+    attacker.style.transform = "matrix(0, 1, -1, 0, 0, 0)";
+
+    const arrows: AttackerArrow[] = [{
+      attackerId: 1,
+      target: { kind: "player", playerId: 2 },
+      isAtMe: true,
+    }];
+    const { result } = renderHook(() => useAttackerArrowPositions(arrows));
+    act(() => flushFrames(6));
+
+    const [{ from }] = result.current;
+    // The card's turned half-height (42 px), not its portrait half-width (30),
+    // plus the endpoint gap: the head meets the visible edge.
+    expect(from.x).toBeCloseTo(52 + 42 + 6, 1);
+    expect(from.y).toBeCloseTo(50, 1);
+  });
+
   it("follows a layout mutation after the loop has settled", async () => {
     const attacker = document.createElement("div");
     attacker.dataset.objectId = "1";

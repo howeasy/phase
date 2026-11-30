@@ -5,6 +5,7 @@ import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } fro
 // step; the overlay only reports when it has presented a step.
 import { director } from "../../animation/director.ts";
 import { presentEffect } from "../../animation/choreography/index.ts";
+import { presentBoardMoments } from "../../animation/presenters/boardMoments";
 import { createClassicPresenter, nextDeathCloneId } from "../../animation/presenters/classic.ts";
 import { createCardVfxPresenter } from "../../animation/presenters/cardVfx.ts";
 import {
@@ -12,7 +13,7 @@ import {
   veilQuietRemoval,
 } from "../../animation/presenters/quietRemovalVeil.ts";
 import { releaseFlightVeilOnCommit } from "../../animation/presenters/flightVeilHold.ts";
-import { clearTokenArrivals } from "../../animation/tokenArrival.ts";
+import { clearTokenArrivals, noteTokenArrivalCommit } from "../../animation/tokenArrival.ts";
 import { CommanderCastBurstLayer } from "./CommanderCastAffordance.tsx";
 import { clearCardLandings, commitCardLandings } from "../../animation/cardLanding.ts";
 import type {
@@ -409,13 +410,16 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   useEffect(() => {
     if (!activeStep) return;
 
+    let heldMs = 0;
+    const playback = { ...context, holdStepFor: (ms: number) => { heldMs = Math.max(heldMs, ms); } };
+    const board = presentBoardMoments(activeStep.effects, playback);
     for (const effect of activeStep.effects) {
-      presentEffect(effect, context);
+      if (!board.handled.has(effect)) presentEffect(effect, playback);
     }
-    director.presented(activeStep);
-
+    director.presented(activeStep, heldMs);
     return () => {
       for (const stepTimeout of stepTimeoutsRef.current) clearTimeout(stepTimeout);
+      board.dispose();
       stepTimeoutsRef.current = [];
       classicPresenter.clearVignette();
     };
@@ -833,7 +837,18 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       if (state.lastCommittedSeq !== previous.lastCommittedSeq) {
         commitCardLandings(state.lastCommittedSeq, state.gameSessionGeneration);
       }
-      if (state.gameSessionGeneration === previous.gameSessionGeneration) return;
+      const sessionChanged = state.gameSessionGeneration !== previous.gameSessionGeneration;
+      if (!sessionChanged) {
+        // Commit handoff for token entrances: their mount grace starts at the
+        // snapshot that produced them, not at a viewer's later first mount.
+        if (
+          state.lastCommittedSeq !== previous.lastCommittedSeq
+          || state.engineCommitEpoch !== previous.engineCommitEpoch
+        ) {
+          noteTokenArrivalCommit(state.lastCommittedSeq);
+        }
+        return;
+      }
       discardHandDraws(() => true);
       discardQuietRemovals(() => true);
       discardAbilityCopies(() => true);
@@ -1137,6 +1152,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
             value={f.value}
             position={f.position}
             color={f.color}
+            damage={f.damage}
             onComplete={() => handleFloatComplete(f.id)}
             speedMultiplier={speedMultiplier}
           />

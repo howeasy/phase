@@ -36,13 +36,8 @@ export const BOARD_ARC_SCALE_GAIN = 0.04;
 
 /** Token arrival: each new token fades in with a slight grow, 200 ms. */
 export const TOKEN_FADE_MS = 200;
-/** The gap between tokens of a small batch (mock-up 70 ms)… */
+/** Every token keeps the same gap, including the last of a large batch. */
 export const TOKEN_STAGGER_MS = 70;
-/** …and of a large one (mock-up 45 ms for eight Warriors). */
-export const TOKEN_STAGGER_LARGE_MS = 45;
-/** From this many tokens in one batch the tighter gap applies (the mock-up's
- *  "many" scene makes eight). */
-export const TOKEN_LARGE_GROUP = 8;
 /** The first frame's scale (mock-up `scale(.92)` → `scale(1)`). */
 export const TOKEN_ENTER_SCALE = 0.92;
 /** The source's soft glow as the tokens arrive (`brightness(1.25)`, 360 ms). */
@@ -94,16 +89,6 @@ export function landPressFrame(progress: number): { scaleX: number; scaleY: numb
     scaleX: 1 + (BOARD_LAND_PRESS_SCALE_X - 1) * peak,
     scaleY: 1 - (1 - BOARD_LAND_PRESS_SCALE_Y) * peak,
   };
-}
-
-/** The gap between the arrivals of one token batch. */
-export function tokenStaggerGapMs(count: number): number {
-  return count >= TOKEN_LARGE_GROUP ? TOKEN_STAGGER_LARGE_MS : TOKEN_STAGGER_MS;
-}
-
-/** When the token at `index` of a batch of `count` begins its 200 ms fade-in. */
-export function tokenEntryDelayMs(index: number, count: number): number {
-  return Math.max(0, index) * tokenStaggerGapMs(count);
 }
 
 export interface BoardArcSample {
