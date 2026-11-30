@@ -35,7 +35,7 @@ export function ActionRailColumn({
   return (
     <div
       data-testid="action-rail-column"
-      className="flex w-[var(--rail-layout-width)] max-w-full flex-none flex-col items-end gap-[calc(0.5rem*var(--screen-scale))]"
+      className="flex w-[var(--rail-layout-width)] max-w-full flex-none flex-col items-end gap-[calc(0.5rem*var(--corner-scale))]"
     >
       <CommandDock playerId={playerId} isMirrored={false} splitOverview={splitOverview} />
       <div data-corner-controls="" className="game-scaled-chrome flex w-full flex-col items-end gap-2">

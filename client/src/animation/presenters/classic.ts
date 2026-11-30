@@ -31,6 +31,7 @@ import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { stackArrivalPoint } from "../stackAnchor.ts";
 import { cardSurfaceCopy } from "./boardMoments.ts";
+import { measureSurface } from "../../components/animation/cardVfx/cardAnchors.ts";
 import { visiblePreEventSnapshot } from "../choreography/snapshots";
 import {
   ACTIVATED_ABILITY_COPY_MS,
@@ -1117,7 +1118,9 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
       const surface = isPlayerTarget
         ? document.querySelector<HTMLElement>(`[data-player-hud="${target.Player}"]`)
         : findCardElement(target.Object);
-      const rect = surface?.getBoundingClientRect();
+      // The surface's own turned box, not its upright bounds: the ring has to
+      // go around a tapped or turned card.
+      const pose = surface ? measureSurface(surface, { left: 0, top: 0 } as DOMRectReadOnly).pose : null;
       const { nudge, shakeMs } = damageTier(amount);
       if (!still) surface?.animate?.([
         { translate: "0" }, { translate: `${-nudge}px 0` }, { translate: `${nudge}px 2px` },
@@ -1125,7 +1128,7 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
       ], { duration: shakeMs * pace });
       deps.setFloats((prev) => [
         ...prev,
-        { id, value: -amount, position, color: "#fb7185", pace, damage: { width: rect?.width || 64, height: rect?.height || 88, still } },
+        { id, value: -amount, position, color: "#fb7185", pace, damage: { width: pose?.w || 64, height: pose?.h || 88, angleDeg: pose?.angleDeg ?? 0, still } },
       ]);
 
       if (isPlayerTarget && !still && amount >= 7) {

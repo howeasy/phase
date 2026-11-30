@@ -758,6 +758,7 @@
     "castSignatureSpell": "Cast {{name}} — double-click or drag to play",
     "castSignatureSpellTax": "Cast {{name}} (Tax: +{{tax}}) — double-click or drag to play",
     "releaseToCast": "Release to cast",
+    "cannotCastNow": "Can't cast right now",
     "dragUpToCast": "Drag up to cast",
     "withCommanderTax": "with commander tax",
     "withCommandTax": "with command tax",

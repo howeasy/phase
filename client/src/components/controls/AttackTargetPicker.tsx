@@ -364,6 +364,7 @@ export function AttackTargetPicker({
   return (
     <>
       <motion.div
+        data-over-board=""
         className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-3"
         style={{ pointerEvents: peeked ? "none" : undefined }}
         animate={slideTransform}
@@ -811,6 +812,7 @@ function RestoreTab({ onClick }: { onClick: () => void }) {
   return (
     <motion.button
       type="button"
+      data-over-board=""
       onClick={onClick}
       aria-label={t("attackTargetPicker.restoreDialog")}
       title={t("attackTargetPicker.restoreDialogTitle")}

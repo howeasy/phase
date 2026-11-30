@@ -722,6 +722,7 @@
     "castSignatureSpell": "Rzuć {{name}} — kliknij dwukrotnie lub przeciągnij, aby zagrać",
     "castSignatureSpellTax": "Rzuć {{name}} (Podatek: +{{tax}}) — kliknij dwukrotnie lub przeciągnij, aby zagrać",
     "releaseToCast": "Puść, aby rzucić",
+    "cannotCastNow": "Teraz nie można rzucić",
     "dragUpToCast": "Przeciągnij w górę, aby rzucić",
     "withCommanderTax": "z podatkiem dowódcy",
     "withCommandTax": "z podatkiem dowodzenia",

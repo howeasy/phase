@@ -28,7 +28,7 @@ export function FloatingNumber({
       <motion.div
         aria-hidden
         className="pointer-events-none fixed z-[60] rounded-lg"
-        style={{ left: position.x - damage.width / 2, top: position.y - damage.height / 2, width: damage.width, height: damage.height }}
+        style={{ left: position.x - damage.width / 2, top: position.y - damage.height / 2, width: damage.width, height: damage.height, rotate: `${damage.angleDeg}deg` }}
         initial={{ boxShadow: shadow }}
         animate={{ boxShadow: damage.still ? shadow : "0 0 0 0 rgba(244,63,94,0), 0 0 0 0 rgba(244,63,94,0)" }}
         transition={{ duration: tier.burstMs * speedMultiplier / 1000 }}

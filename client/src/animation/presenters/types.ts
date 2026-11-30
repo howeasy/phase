@@ -49,7 +49,7 @@ export interface ActiveFloat {
   position: Point;
   color: string;
   pace: number;
-  damage?: { width: number; height: number; still: boolean };
+  damage?: { width: number; height: number; angleDeg: number; still: boolean };
 }
 
 export interface DeathClone {

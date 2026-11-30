@@ -1,5 +1,6 @@
 import { motion, type Transition } from "framer-motion";
 import { useLayoutEffect } from "react";
+import { createPortal } from "react-dom";
 import { trackFlight } from "../../animation/presentationTail.ts";
 
 import type { HandSlotLanding, Point } from "../../animation/presenters/types.ts";
@@ -17,8 +18,6 @@ import {
 
 /** The lift above the straight line at the flight's midpoint, in px. */
 const DRAW_ARC_LIFT_PX = 34;
-/** Above the battlefield rows, below the nameplate layer. */
-const OPPONENT_DRAW_Z = GAME_Z.hudRail - 1;
 const DRAW_EASE: [number, number, number, number] = [0.3, 0.7, 0.3, 1];
 
 interface HandDrawAnimationProps {
@@ -35,6 +34,16 @@ interface HandDrawAnimationProps {
   reduceMotion: boolean;
   snapshotSeq?: number;
   onComplete: () => void;
+}
+
+/** An opponent's draw is painted inside the top row, which stacks beneath the
+ *  battlefield row that holds their nameplate: a z-index from the overlay cannot
+ *  get between the two. A destination outside that row (a split-view seat pane)
+ *  keeps the overlay. */
+function opponentRowHost(to: HandSlotLanding): HTMLElement | null {
+  if (!to.facingDeg) return null;
+  const row = document.querySelector<HTMLElement>('[data-flex-zone="opp-row"]');
+  return row && to.y < row.getBoundingClientRect().bottom ? row : null;
 }
 
 function CardTileFallback({ cardName }: { cardName: string | null }) {
@@ -116,7 +125,8 @@ export function HandDrawAnimation({
         times: [0, 0.55, 1],
       };
 
-  return (
+  const host = opponentRowHost(to);
+  const flight = (
     <motion.div
       data-hand-draw-flight
       initial={
@@ -143,9 +153,7 @@ export function HandDrawAnimation({
         width: to.width,
         height: to.height,
         pointerEvents: "none",
-        // An opponent's hand sits behind their nameplate, so their draw passes
-        // under it rather than across their life total.
-        zIndex: to.facingDeg ? OPPONENT_DRAW_Z : GAME_Z.handDrag,
+        zIndex: GAME_Z.handDrag,
         borderRadius: 6,
         overflow: "hidden",
         boxShadow: "0 8px 20px rgba(2, 6, 23, 0.5)",
@@ -154,4 +162,5 @@ export function HandDrawAnimation({
       {showBack || !snapshot ? <CardBackFace /> : <DrawnCardFace snapshot={snapshot} />}
     </motion.div>
   );
+  return host ? createPortal(flight, host) : flight;
 }

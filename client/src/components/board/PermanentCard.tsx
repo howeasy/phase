@@ -1223,7 +1223,9 @@ export const PermanentCard = memo(function PermanentCard({
         : undefined}
       data-card-hover
       data-token-arrival={tokenArrival ? Math.round(tokenArrival.delayMs) : undefined}
-      layoutId={fanPreview ? undefined : `permanent-${objectId}`}
+      // A pile's face moves with its pile: a layout animation of its own would
+      // carry it away from the ring and the cards under it.
+      layoutId={fanPreview || movesWithPile ? undefined : `permanent-${objectId}`}
       className="relative inline-flex w-fit cursor-pointer overflow-visible rounded-lg self-end select-none"
       style={{
         zIndex: attachmentsLifted ? HOVERED_ATTACHMENT_HOST_Z_INDEX : isHovered ? HOVERED_CARD_Z_INDEX : isAttacking ? 50 : undefined,
@@ -1736,6 +1738,7 @@ function AttackArrow({ upward }: { upward: boolean }) {
     <motion.div
       aria-hidden
       data-attack-arrow={upward ? "up" : "down"}
+      data-row-overlay=""
       className={`pointer-events-none absolute inset-x-[4%] z-0 ${upward ? "-top-[34%] bottom-[94%]" : "-bottom-[34%] top-[94%] rotate-180"}`}
       initial={{ opacity: 0, scaleY: reduceMotion ? 1 : 0.72 }}
       animate={{ opacity: 1, scaleY: 1 }}

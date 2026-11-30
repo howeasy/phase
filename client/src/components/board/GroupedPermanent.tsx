@@ -60,6 +60,8 @@ type PickerContext =
   | { mode: "boardChoice"; eligibleIds: ObjectId[]; choice: BoardChoiceView }
   | { mode: "blockTargets"; eligibleIds: ObjectId[]; blockerId: ObjectId };
 
+/** One card's width in the fan view: readable, and growing with the screen. */
+const FAN_CARD_W = "clamp(72px, 11vw, calc(160px * var(--screen-scale, 1)))";
 const COLLAPSED_PICKER_WIDTH_PX = 208;
 const COLLAPSED_PICKER_GAP_PX = 8;
 const COLLAPSED_PICKER_VIEWPORT_PADDING_PX = 8;
@@ -81,6 +83,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   const { t } = useTranslation("game");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [fanOpen, setFanOpen] = useState(false);
+  const dismissPreview = useUiStore((s) => s.dismissPreview);
   const collapsedAnchorRef = useRef<HTMLDivElement | null>(null);
   const fanTriggerRef = useRef<HTMLButtonElement | null>(null);
   const fanCloseRef = useRef<HTMLButtonElement | null>(null);
@@ -420,7 +423,9 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
               style={{ background: stackFrame, filter: "brightness(0.55)", transitionDuration: `${180 * pace}ms`, transitionTimingFunction: "ease" }}
             />
           )}
-          <div className={`relative z-10 rounded-lg ${aggregateRingClass}`}>
+          {/* `flex`: a block here adds a text line's descent under the card, so
+              the pile sat high and its ring hung below the face. */}
+          <div className={`relative z-10 flex rounded-lg ${aggregateRingClass}`}>
             <PermanentCard
               objectId={group.ids[0]}
               coveredIds={group.ids}
@@ -467,6 +472,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
             <span
               aria-hidden
               data-group-attack-flag="true"
+              data-row-overlay=""
               style={{ zoom: "var(--screen-scale)" }}
               className="absolute left-1/2 top-[-11px] z-30 grid h-[22px] w-[26px] -translate-x-1/2 place-items-center rounded-md bg-[#ff8a3d] shadow-[0_2px_6px_rgba(0,0,0,0.6)]"
             >
@@ -482,8 +488,12 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
           <button
             ref={fanTriggerRef}
             type="button"
+            // The pile's card preview opens beside the pointer, over this
+            // button; reaching for the button puts it away.
+            onPointerEnter={dismissPreview}
             onClick={(event) => {
               event.stopPropagation();
+              dismissPreview();
               setPickerOpen(false);
               setFanOpen(true);
             }}
@@ -502,7 +512,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
         )}
 
         {showStackControls && (
-          <div className="absolute left-1/2 top-full z-[75] mt-1 flex -translate-x-1/2 items-center gap-1">
+          <div data-row-overlay="" className="absolute left-1/2 top-full z-[75] mt-1 flex -translate-x-1/2 items-center gap-1">
             {inlinePicker && (
               <div
                 role="group"
@@ -585,14 +595,14 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
 
         {fanOpen && createPortal(
           <div
-            className="fixed inset-0 z-[95] flex flex-col items-center justify-end gap-3 bg-[rgba(4,7,18,0.82)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+            className="fixed inset-0 z-[95] flex flex-col items-center justify-center gap-3 bg-[rgba(4,7,18,0.82)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
             role="dialog"
             aria-modal="true"
             aria-label={t("permanent.fanTitle", { total: group.count, name: group.name })}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="flex max-h-[85vh] w-full max-w-5xl flex-col gap-2 rounded-xl border border-slate-600 bg-slate-950/96 p-3 shadow-2xl">
+            <div className="flex max-h-[85vh] w-full max-w-[min(100%,calc(1280px*var(--screen-scale,1)))] flex-col gap-2 rounded-xl border border-slate-600 bg-slate-950/96 p-3 shadow-2xl">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="min-w-0 truncate font-bold text-white">
                   {group.isUnboundedPile ? "∞" : group.ids.length} × {group.name}
@@ -608,12 +618,14 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
               </div>
               <div
                 data-testid="group-fan-grid"
-                className="grid max-h-[62vh] grid-cols-[repeat(auto-fill,minmax(58px,1fr))] gap-2 overflow-y-auto overscroll-contain p-1"
+                // Wrapped at the cards' own width: a fixed column track would
+                // lay one card over the next once a card outgrew it.
+                className="flex max-h-[70vh] min-h-0 flex-wrap content-start justify-center gap-4 overflow-y-auto overscroll-contain p-3"
                 style={{
-                  "--card-w": "clamp(54px, 7vw, 104px)",
-                  "--card-h": "calc(clamp(54px, 7vw, 104px) * 1.4)",
-                  "--art-crop-w": "clamp(54px, 7vw, 104px)",
-                  "--art-crop-h": "calc(clamp(54px, 7vw, 104px) * 0.75)",
+                  "--card-w": FAN_CARD_W,
+                  "--card-h": `calc(${FAN_CARD_W} * 1.4)`,
+                  "--art-crop-w": FAN_CARD_W,
+                  "--art-crop-h": `calc(${FAN_CARD_W} * 0.75)`,
                 } as CSSProperties}
               >
                 {group.ids.map((id, index) => (

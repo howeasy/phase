@@ -540,7 +540,10 @@ fn standard_resync_after_restore_releases_an_interrupted_lone_mana_window() {
             },
         )
         .unwrap();
-        assert_eq!(board.priority_passing_mode(P0), PriorityPassingMode::Standard);
+        assert_eq!(
+            board.priority_passing_mode(P0),
+            PriorityPassingMode::Standard
+        );
         assert!(!board.priority_passing_interrupted(P0));
         let (actions, _, grouped) = legal_actions_full(board);
         assert_eq!(actions, vec![GameAction::PassPriority]);
@@ -603,12 +606,7 @@ fn standing_pass_does_not_override_a_turn_request_paused_on_an_existing_feeder()
         (PriorityPassingMode::SkipLowUseWindows, true),
         (PriorityPassingMode::FullControl, false),
     ] {
-        apply(
-            &mut state,
-            P1,
-            GameAction::SetPriorityPassingMode { mode },
-        )
-        .unwrap();
+        apply(&mut state, P1, GameAction::SetPriorityPassingMode { mode }).unwrap();
         assert!(!state.priority_passing_interrupted(P1));
         assert_eq!(state.waiting_for, WaitingFor::Priority { player: P1 });
         assert_eq!(state.stack.len(), 1);

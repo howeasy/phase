@@ -18,11 +18,15 @@ export function useCornerClearance(enabled: boolean, hasOtherRow: boolean) {
       "[data-corner-controls] > :not([data-rail-toolbar])", "[data-corner-controls]:empty",
       "[data-rail-toolbar] > *",
       "[data-corner-controls] .absolute", "[role=slider]",
-      "[data-mobile-action-right] > :not([data-testid=action-rail-column])",
+      // A one-time tip floats over the board and leaves; the lanes don't move for it.
+      "[data-mobile-action-right] > :not([data-testid=action-rail-column], [data-transient-notice])",
     ].join(",");
     let parts: NodeListOf<HTMLElement>;
     const measure = () => {
       const boxes = Array.from(parts)
+        // A dialog opened from the rail covers the board. Nothing in it may
+        // move the lanes, or the cards behind it shrink or vanish.
+        .filter(el => !el.closest("[data-over-board]"))
         .filter(el => el.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) !== false)
         .map(el => el.getBoundingClientRect())
         .filter(box => box.width > 0 && box.height > 0)

@@ -129,7 +129,10 @@
 
 :root {
   --screen-scale: 1;
-  --rail-layout-width: calc(300px * var(--screen-scale));
+  /* The corner column grows more gently than the rest of the furniture: at full
+     screen scale its buttons crowded large screens. 1080p is unchanged. */
+  --corner-scale: calc(1 + (var(--screen-scale) - 1) * 0.6);
+  --rail-layout-width: calc(300px * var(--corner-scale));
   --card-size-scale: 1;
   --card-viewport-scale: 1;
   --art-crop-viewport-scale: 1;
@@ -579,6 +582,10 @@ select.select-dark option {
    battlefield, or the rail widget: their dimensions already follow the viewport. */
 .game-scaled-chrome {
   zoom: var(--screen-scale);
+}
+
+.game-scaled-chrome[data-corner-controls] {
+  zoom: var(--corner-scale);
 }
 
 .split-seat-band {
@@ -1063,27 +1070,6 @@ select.select-dark option {
 .summoning-sickness-underwater--artCrop {
   inset: 8% 10%;
 }
-
-/* Grouped fresh tokens use the linear pass from token-groups, not the
-   pulsing underwater rings on individual permanents. */
-[data-token-sheen-ms] .summoning-sickness-underwater {
-  inset: 0;
-  clip-path: none;
-  border-radius: inherit;
-  opacity: 1;
-  background: linear-gradient(115deg, transparent 30%, rgb(124 196 255 / .75) 48%, transparent 66%) 0 0 / 260% 100%, rgb(60 130 220 / .28);
-  animation: token-group-sheen var(--token-group-sheen, 2600ms) linear infinite;
-}
-[data-token-sheen-ms] .summoning-sickness-underwater::before,
-[data-token-sheen-ms] .summoning-sickness-underwater::after { content: none; }
-@keyframes token-group-sheen {
-  from { background-position: 130% 0; }
-  to { background-position: -130% 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  [data-token-sheen-ms] .summoning-sickness-underwater { animation: none; }
-}
-[data-token-sheen-ms="0"] .summoning-sickness-underwater { animation: none; }
 
 @keyframes summoning-sickness-underwater {
   0% {

@@ -286,6 +286,10 @@ function CommanderCard({
         );
         frame.style.setProperty("--commander-cast-progress", "0");
         if (rect.width > 0 && typeof window !== "undefined") {
+          frame.style.setProperty(
+            "--commander-room",
+            `${Math.max(0, Math.min(rect.left, window.innerWidth - rect.right))}px`,
+          );
           setHintSide(
             rect.left + rect.width / 2 > window.innerWidth / 2 ? "left" : "right",
           );
@@ -329,8 +333,9 @@ function CommanderCard({
       data-commander-cast-frame={commander.id}
     >
       <CommanderCastAffordance
-        active={canCast && (gesture.phase === "Lifting" || gesture.phase === "Armed")}
-        armed={castArmed}
+        active={gesture.phase === "Lifting" || gesture.phase === "Armed"}
+        armed={gesture.armed}
+        allowed={canCast}
         look={castLook}
         cost={displayCost}
         tax={tax}

@@ -11,6 +11,7 @@ function renderAffordance(overrides: Partial<Parameters<typeof CommanderCastAffo
     <CommanderCastAffordance
       active
       armed={false}
+      allowed
       look="commander"
       cost={COST}
       tax={0}
@@ -54,6 +55,21 @@ describe("CommanderCastAffordance", () => {
     expect(hint).toHaveTextContent("Release to cast");
     expect(hint).toHaveTextContent("with commander tax");
     expect(container.querySelector("[data-mana-cost-backdrop]")).not.toBeNull();
+  });
+
+  it("keeps the guide up and says no when the cast is not offered", () => {
+    const { container, getByTestId } = renderAffordance({ allowed: false, armed: true, tax: 2 });
+
+    expect(container.querySelector("[data-commander-cast-affordance]")).toHaveAttribute("data-blocked");
+    expect(getByTestId("commander-cast-line").style.opacity).toBe("1");
+    expect(getByTestId("commander-cast-chevrons").style.opacity).toBe("1");
+    expect(
+      container.querySelectorAll('[data-testid="commander-cast-chevrons"] i')[0],
+    ).not.toHaveClass("commander-cast-rise");
+    const hint = getByTestId("commander-cast-hint");
+    expect(hint).toHaveTextContent("Can't cast right now");
+    expect(hint).not.toHaveTextContent("Release to cast");
+    expect(hint).toHaveTextContent("with commander tax");
   });
 
   it("uses the violet sigil and round burst for a signature spell", () => {

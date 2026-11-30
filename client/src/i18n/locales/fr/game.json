@@ -722,6 +722,7 @@
     "castSignatureSpell": "Lancer {{name}} — double-cliquez ou glissez pour jouer",
     "castSignatureSpellTax": "Lancer {{name}} (Taxe : +{{tax}}) — double-cliquez ou glissez pour jouer",
     "releaseToCast": "Relâchez pour lancer",
+    "cannotCastNow": "Impossible à lancer pour le moment",
     "dragUpToCast": "Faites glisser vers le haut pour lancer",
     "withCommanderTax": "avec la taxe de commandant",
     "withCommandTax": "avec la taxe de commandement",

@@ -60,12 +60,41 @@ const ROW_JUSTIFY: Record<string, string> = {
   other: "justify-end",
 };
 
+const SUPPORT_SHRINK_FLOOR = 0.45;
+/** The smallest face, in px, the viewer's own creatures shrink to before they
+ *  give way to the drawer. */
+const CROWDED_CREATURE_FLOOR = 44;
+/** The most of a board column lands and support cards take for extra lines.
+ *  One natural line is always theirs; the creatures get the rest, and more of
+ *  it once they are crowded. */
+const MIDDLE_BAND_SHARE = 0.4;
+const CROWDED_MIDDLE_BAND_SHARE = 0.25;
+const CROWDED_CREATURE_UNITS = 8;
+
 /** Aspect ratios: art crop is 4:3 (w:h), full card is 5:7 (w:h) */
 const ART_CROP_AR = 4 / 3;
 const FULL_CARD_AR = 5 / 7;
 
 interface Outsets { left: number; right: number; top: number; bottom: number }
 const NO_OUTSETS: Outsets = { left: 0, right: 0, top: 0, bottom: 0 };
+
+/** A group under the pointer or keyboard focus keeps the outsets it had at
+ *  rest. Its hover lift, fanned under-cards and revealed buttons are transient:
+ *  fitting the row to them moves the card out from under the pointer, which
+ *  removes them and moves it back, over and over. */
+export function keepHeldOutsets(
+  previous: ReadonlyMap<number, Outsets>,
+  measured: ReadonlyMap<number, Outsets>,
+  held: ReadonlySet<number>,
+): Map<number, Outsets> {
+  const next = new Map(measured);
+  for (const id of held) {
+    const rest = previous.get(id);
+    if (rest) next.set(id, rest);
+    else next.delete(id);
+  }
+  return next;
+}
 
 /** Measure the renderer's decorations, not another model of its attachment
  * tree, status rows or translated picker buttons. Compare to the faces, so
@@ -80,7 +109,9 @@ function useGroupOutsets(probe: React.RefObject<HTMLSpanElement | null>, entries
       const units = cell.querySelectorAll<HTMLElement>("[data-row-unit]");
       if (!units.length) return; // Keep the failed footprint while the launcher is shown.
       const next = new Map<number, Outsets>();
+      const held = new Set<number>();
       for (const unit of units) {
+        if (unit.matches(":hover, :focus-within")) held.add(Number(unit.dataset.rowUnit));
         const faces = Array.from(unit.querySelectorAll<HTMLElement>("[data-permanent-card]"))
           .filter(face => !face.parentElement?.closest("[data-permanent-card]"))
           .map(face => face.getBoundingClientRect());
@@ -92,7 +123,9 @@ function useGroupOutsets(probe: React.RefObject<HTMLSpanElement | null>, entries
         const stack = unit.querySelector("[data-staggered-group]")?.getBoundingClientRect();
         const out = { ...NO_OUTSETS };
         for (const el of unit.querySelectorAll<HTMLElement>(".absolute, button, [data-permanent-card]")) {
-          if (el.closest('[role="dialog"],[role="tooltip"]')) continue;
+          // Attack arrows and picking controls float over the board while a
+          // choice is open. Making room for them would shrink every card.
+          if (el.closest('[role="dialog"],[role="tooltip"],[data-row-overlay]')) continue;
           if (unit.contains(el.parentElement?.closest(".overflow-hidden, .overflow-clip") ?? null)) continue;
           const rect = el.getBoundingClientRect();
           if (!rect.width || !rect.height) continue;
@@ -104,10 +137,13 @@ function useGroupOutsets(probe: React.RefObject<HTMLSpanElement | null>, entries
         }
         if (out.left || out.right || out.top || out.bottom) next.set(Number(unit.dataset.rowUnit), out);
       }
-      setInk(prev => prev.size === next.size && Array.from(next).every(([id, b]) => {
-        const a = prev.get(id);
-        return a?.left === b.left && a.right === b.right && a.top === b.top && a.bottom === b.bottom;
-      }) ? prev : next);
+      setInk(prev => {
+        const settled = keepHeldOutsets(prev, next, held);
+        return prev.size === settled.size && Array.from(settled).every(([id, b]) => {
+          const a = prev.get(id);
+          return a?.left === b.left && a.right === b.right && a.top === b.top && a.bottom === b.bottom;
+        }) ? prev : settled;
+      });
     };
     const observer = new ResizeObserver(measure);
     const bind = () => {
@@ -119,7 +155,16 @@ function useGroupOutsets(probe: React.RefObject<HTMLSpanElement | null>, entries
     const changes = new MutationObserver(bind);
     changes.observe(cell, { subtree: true, childList: true, attributeFilter: ["data-tap-angle"] });
     cell.addEventListener("transitionend", measure);
-    return () => { changes.disconnect(); observer.disconnect(); cell.removeEventListener("transitionend", measure); };
+    // Re-measure once the pointer or focus has left a group.
+    cell.addEventListener("pointerout", measure);
+    cell.addEventListener("focusout", measure);
+    return () => {
+      changes.disconnect();
+      observer.disconnect();
+      cell.removeEventListener("transitionend", measure);
+      cell.removeEventListener("pointerout", measure);
+      cell.removeEventListener("focusout", measure);
+    };
   }, [probe, entries]);
   return ink;
 }
@@ -259,7 +304,10 @@ export function PresentedBattlefieldRow({
         const dockHeight = dock ? dock.offsetHeight + px(getComputedStyle(dock).marginTop) : 0;
         const naturalLine = Math.max(base + 8, px(ruler.dataset.frontHeight ?? ""),
           (peerBox?.height ?? 0) + 8, px(peerProbe?.dataset.frontHeight ?? ""));
-        height = Math.min(available, Math.max(naturalLine, dockHeight, available - keep));
+        const crowded = (creatures?.querySelectorAll("[data-row-unit]").length ?? 0) >= CROWDED_CREATURE_UNITS;
+        const share = crowded ? CROWDED_MIDDLE_BAND_SHARE : MIDDLE_BAND_SHARE;
+        height = Math.min(available,
+          Math.max(naturalLine, dockHeight, Math.min(available - keep, available * share)));
         if (isCompactHeight) height = Math.min(height, column.clientHeight * .4);
       }
       setLane(prev => prev?.width === width && prev.height === height && prev.base === base && prev.scale === scale && prev.gutter === gutter
@@ -276,6 +324,9 @@ export function PresentedBattlefieldRow({
       observer.observe(column);
       for (const child of column.children) observer.observe(child);
     }
+    // A creature arriving or leaving changes the share without resizing a lane.
+    const creatureLane = isCreature ? null : column?.querySelector("[data-creature-lane]");
+    if (creatureLane) frontChanges.observe(creatureLane, { subtree: true, childList: true });
     const stop = observeViewportSize(measure);
     return () => {
       observer.disconnect();
@@ -324,12 +375,15 @@ export function PresentedBattlefieldRow({
       onExpand={() => presentation.toggle(group.ids[0])} />
   );
   // Reserve the same leading space for everyone on a combat line. Padding
-  // just the attacker would cancel its advance relative to its neighbors.
-  const advance = renderedGroups.some(e => e.attacking) ? attackSlidePx(isCompactHeight) : 0;
+  // just the attacker would cancel its advance relative to its neighbors, and
+  // reserving it only during an attack would resize the row as it starts.
+  const advance = isCreature ? attackSlidePx(isCompactHeight) : 0;
   const geometry = (entry: RowEntry) => {
     const { group, renderMode } = entry;
     const scale = groupCardScale(group);
-    const turned = group.representative?.tapped;
+    // A creature keeps room for its turned footprint while untapped, so
+    // tapping it neither resizes the row nor pushes its neighbors.
+    const turned = isCreature || group.representative?.tapped;
     const dx = turned ? scale * Math.max(0, ar * Math.cos(angle) + Math.sin(angle) - ar) / 2 : 0;
     const dy = turned ? scale * Math.max(0, ar * Math.sin(angle) + Math.cos(angle) - 1) / 2 : 0;
     const extra = ink.get(group.ids[0]) ?? NO_OUTSETS;
@@ -354,6 +408,21 @@ export function PresentedBattlefieldRow({
       members,
     };
   });
+  // Creatures share one baseline: every unit pads its face alike, and a lone
+  // card stands as high as one on a token family's plinth.
+  const plinth = isCreature && units.some((_, i) =>
+    clusters[i].entries[0].group.tokenFamily !== undefined || clusters[i].entries[0].renderMode === "collapsed");
+  if (isCreature) {
+    const members = units.flatMap(unit => unit.members);
+    const top = Math.max(0, ...members.map(m => m.extra.top));
+    const bottom = Math.max(0, ...members.map(m => m.extra.bottom));
+    const dy = Math.max(0, ...members.map(m => m.dy));
+    for (const unit of units) {
+      unit.members = unit.members.map(m => ({ ...m, dy, extra: { ...m.extra, top, bottom } }));
+      unit.extraHeight = top + bottom + advance + (plinth ? 8 : 0);
+      unit.heightFactor = Math.max(unit.heightFactor, 1 + 2 * dy);
+    }
+  }
   const front = units.length === 1 ? units[0] : null;
   const ruler = bounded && <span aria-hidden className="pointer-events-none absolute h-0 w-0 overflow-hidden invisible">
     <span ref={probe} data-row-ruler=""
@@ -372,9 +441,11 @@ export function PresentedBattlefieldRow({
   const heightLimit = isCreature && bodyRoom !== undefined ? Math.min(demand, bodyRoom) : demand;
   // 80/56/44 were wrap thresholds, not minimum opponent face sizes. Retain
   // the shipped 32px dense cutoff; one sparse front need not wrap at all.
+  // Lands and support cards give up size before they give up their place: only
+  // below this share of their natural height does a crowded row collapse.
   const floor = isCreature
-    ? Math.min(heightLimit, opponent ? singleFront ? 0 : 32 : bounds.min)
-    : base;
+    ? Math.min(heightLimit, opponent ? singleFront ? 0 : 32 : CROWDED_CREATURE_FLOOR)
+    : Math.min(heightLimit, base * SUPPORT_SHRINK_FLOOR);
   const gapY = isCreature ? 12 : 8;
   // Spend the real attack-side padding once. A turned front can use it
   // while stationary; a committed/picked attacker reserves its advance.
@@ -408,7 +479,8 @@ export function PresentedBattlefieldRow({
   const gutterUsed = fit && lane && isCreature
     ? Math.min(lane.gutter, Math.max(advance, fit.paintedHeight - lane.height))
     : 0;
-  const rowStyle = fit && (isCreature || splitOverview) ? {
+  const shrunk = fit != null && fit.height < base - .5;
+  const rowStyle = fit && (isCreature || splitOverview || shrunk) ? {
     ...(isCreature ? {
       "--art-crop-w": `${h * ART_CROP_AR}px`, "--art-crop-h": `${h}px`,
       "--card-w": `${h * FULL_CARD_AR}px`, "--card-h": `${h}px`,
@@ -431,6 +503,7 @@ export function PresentedBattlefieldRow({
         return <div key={line} className={`flex ${fit ? "flex-nowrap" : "flex-wrap"} ${isCreature ? "items-end" : "items-center my-auto"} gap-2 ${justify}`}>
         {clusters.slice(start, end).map(({ key, entries, divider }, i) => {
           const first = entries[0].group;
+          const onPlinth = first.tokenFamily !== undefined || entries[0].renderMode === "collapsed";
           const cards = entries.map((e, j) => {
             const m = units[start + i].members[j];
             // The CSS face changes even before observers are delivered. Keep
@@ -441,6 +514,7 @@ export function PresentedBattlefieldRow({
               paddingLeft: pad(m.dx, m.extra.left), paddingRight: pad(m.dx, m.extra.right),
               paddingTop: pad(m.dy, m.extra.top + (opponent ? 0 : advance)),
               paddingBottom: pad(m.dy, m.extra.bottom + (opponent ? advance : 0)),
+              marginBottom: plinth && !onPlinth ? 8 : undefined,
             } : undefined}>{display(e)}</div>;
           });
           return (

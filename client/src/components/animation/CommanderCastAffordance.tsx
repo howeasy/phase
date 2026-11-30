@@ -9,7 +9,7 @@ import {
 import type { ManaCost } from "../../adapter/types.ts";
 import { COMMANDER_ARM_PX } from "../../game/cardGesture/release.ts";
 import { ManaCostPips } from "../mana/ManaCostPips.tsx";
-import { useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useCommanderCastStore, type CommanderCastLook, type CommanderCastBurstState } from "../../stores/commanderCastStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
@@ -35,6 +35,18 @@ export const COMMANDER_CAST_GROW_RATIO =
 
 /** The mock-up puts the chevrons this far below the line at rest. */
 const CHEVRON_TOP_PX = COMMANDER_ARM_PX / 2 + 34;
+/** How long the furniture takes to fade in and out (the mock-up's .15s). */
+const FADE_S = 0.15;
+/** The guide is drawn wider than the card, but never past the screen edge the
+ *  command zone sits against: `--commander-room` is the free space beside it. */
+const clampedWidth = (percent: number) =>
+  `min(${percent}%, calc(100% + 2 * var(--commander-room, 100vw)))`;
+/** Soft sides, so the guide fades into the table instead of ending in an edge. */
+const SOFT_SIDES = "linear-gradient(90deg, transparent, #000 28%, #000 72%, transparent)";
+/** The mock-up sits on a dark table; this shade gives the same contrast on a
+ *  light playmat. */
+const SHADE = "8,12,24";
+
 /** The hint's gap from the line and from the card's side edge. */
 const HINT_LINE_GAP_PX = 22;
 const HINT_SIDE_GAP_PX = 30;
@@ -55,6 +67,15 @@ const VIOLET = {
   ink: "#17072b",
 } as const;
 
+/** The unplayable card's rose, for a drag the engine would refuse. */
+const ROSE = {
+  rgb: "232,160,168",
+  solid: "#e8a0a8",
+  pale: "#ffe4e6",
+  box: "99,35,48",
+  ink: "#2b0a10",
+} as const;
+
 /** The mock-up's two thin rings, scaled from its 150 px circle. */
 const SIGIL_MASK =
   "radial-gradient(circle, transparent 44%, #000 44.7%, #000 46.7%, transparent 47.3%, transparent 48%, #000 48.7%, transparent 49.3%)";
@@ -65,6 +86,9 @@ export interface CommanderCastAffordanceProps {
   readonly active: boolean;
   /** The derived arm rule held on the last sample. */
   readonly armed: boolean;
+  /** The engine offers this cast now. Otherwise the same furniture shows in
+   *  rose and says so; releasing never casts. */
+  readonly allowed: boolean;
   readonly look: CommanderCastLook;
   /** Engine-authored effective cost (includes commander tax). */
   readonly cost: ManaCost | undefined;
@@ -78,6 +102,7 @@ export interface CommanderCastAffordanceProps {
 export function CommanderCastAffordance({
   active,
   armed,
+  allowed,
   look,
   cost,
   tax,
@@ -125,54 +150,69 @@ export function CommanderCastAffordance({
       window.visualViewport?.removeEventListener("resize", place);
       window.visualViewport?.removeEventListener("scroll", place);
     };
-  }, [active, armed, hintSide, cost, tax, t]);
-  // Nothing is on the table before the lift; mounting only while held also
-  // keeps the hidden label out of the accessibility tree and out of the DOM
-  // when the card is at rest.
-  if (!active) return null;
-  const palette = look === "signature" ? VIOLET : GOLD;
+  }, [active, armed, allowed, hintSide, cost, tax, t]);
+  const palette = !allowed ? ROSE : look === "signature" ? VIOLET : GOLD;
+  const ready = armed && allowed;
   const lineOffset = `calc(-${COMMANDER_ARM_PX}px - var(--commander-grow, 12px))`;
   const hintColor = armed ? palette.ink : palette.pale;
   const hintBackground = armed ? palette.solid : `rgba(${palette.box},.86)`;
   const subline = t(look === "signature" ? "zone.signatureSpell" : "zone.commander");
 
+  // Nothing is on the table before the lift; mounting only while held (and for
+  // the fade out) keeps the hidden label out of the accessibility tree and out
+  // of the DOM when the card is at rest.
+  const fade = calm ? 0 : FADE_S * pace;
   return (
-    <div
+    <AnimatePresence>
+    {active && (
+    <motion.div
+      initial={{ opacity: calm ? 1 : 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: fade }}
       aria-hidden
       data-commander-cast-affordance={look}
       data-armed={armed || undefined}
-      className="pointer-events-none absolute inset-0 z-0"
+      data-blocked={!allowed || undefined}
+      className="pointer-events-none absolute inset-0"
     >
       {look === "commander" ? (
         <div
           data-testid="commander-cast-column"
-          className="absolute bottom-0 left-1/2 w-[178%] -translate-x-1/2"
+          className="absolute bottom-0 left-1/2 -translate-x-1/2"
           style={{
-            height: `calc(100% + ${COMMANDER_ARM_PX}px + var(--commander-grow, 12px))`,
-            background: `linear-gradient(0deg, rgba(${palette.rgb},.22), rgba(${palette.rgb},.06) 60%, transparent)`,
+            width: clampedWidth(178),
+            height: `calc(100% + ${COMMANDER_ARM_PX}px + var(--commander-grow, 12px) + 28px)`,
+            background: `linear-gradient(0deg, rgba(${palette.rgb},.32), rgba(${palette.rgb},.1) 60%, transparent), linear-gradient(0deg, rgba(${SHADE},.55), rgba(${SHADE},.35) 65%, transparent)`,
+            maskImage: SOFT_SIDES,
+            WebkitMaskImage: SOFT_SIDES,
           }}
         />
       ) : (
         <div
           data-testid="commander-cast-sigil"
-          className="absolute left-1/2 aspect-square w-[178%] -translate-x-1/2 rounded-full"
+          className="absolute left-1/2 aspect-square -translate-x-1/2 rounded-full"
           style={{
+            width: clampedWidth(178),
             bottom: "-15%",
             background: `conic-gradient(rgba(${palette.rgb},.95) calc(var(--commander-cast-progress, 0) * 360deg), rgba(${palette.rgb},.16) 0)`,
             maskImage: SIGIL_MASK,
             WebkitMaskImage: SIGIL_MASK,
-            filter: armed ? `drop-shadow(0 0 8px ${palette.solid})` : undefined,
+            filter: ready ? `drop-shadow(0 0 8px ${palette.solid})` : undefined,
           }}
         />
       )}
 
       <div
         data-testid="commander-cast-line"
-        className="absolute left-1/2 w-[250%] -translate-x-1/2 border-t-2 border-dashed transition-opacity duration-150"
+        className="absolute left-1/2 -translate-x-1/2 border-t-2 border-dashed transition-opacity duration-150"
         style={{
+          width: clampedWidth(250),
+          maskImage: SOFT_SIDES,
+          WebkitMaskImage: SOFT_SIDES,
           transitionDuration: `${150 * pace}ms`,
           top: lineOffset,
-          opacity: armed && !calm ? 0 : 1,
+          opacity: ready && !calm ? 0 : 1,
           borderColor: `rgba(${palette.rgb},.75)`,
         }}
       />
@@ -180,18 +220,20 @@ export function CommanderCastAffordance({
       {look === "commander" ? (
         <div
           data-testid="commander-cast-chevrons"
-          className="absolute left-1/2 w-8 -translate-x-1/2 transition-opacity duration-150"
+          // Above the held card: it rises through the arrows, which stay readable.
+          className="absolute left-1/2 z-20 w-8 -translate-x-1/2 transition-opacity duration-150"
           style={{
+            filter: `drop-shadow(0 0 3px rgba(${SHADE},.95)) drop-shadow(0 0 6px rgba(${palette.rgb},.8))`,
             transitionDuration: `${150 * pace}ms`,
             top: -CHEVRON_TOP_PX,
-            opacity: armed ? 0 : 1,
+            opacity: ready ? 0 : 1,
           }}
         >
           {[0, 1, 2].map((index) => (
             <i
               key={index}
               className={`my-[-3px] block h-4 w-4 rotate-45 border-l-[3px] border-t-[3px] ${
-                calm ? "" : "commander-cast-rise"
+                calm || !allowed ? "" : "commander-cast-rise"
               }`}
               style={{
                 borderColor: palette.solid,
@@ -203,7 +245,7 @@ export function CommanderCastAffordance({
         </div>
       ) : (
         <div className="absolute inset-0">
-          {Array.from({ length: 9 }, (_, index) => (
+          {allowed && Array.from({ length: 9 }, (_, index) => (
             <i
               key={index}
               data-testid="commander-cast-mote"
@@ -225,8 +267,11 @@ export function CommanderCastAffordance({
         </div>
       )}
 
-      <div
+      <motion.div
         ref={hintRef}
+        initial={{ x: calm ? 0 : -6 }}
+        animate={{ x: 0 }}
+        transition={{ duration: fade }}
         data-testid="commander-cast-hint"
         className="absolute z-20 w-max max-w-[calc(100vw-16px)] whitespace-normal break-words rounded-[9px] border px-3 py-1.5 text-[13px] font-semibold"
         style={{
@@ -239,9 +284,9 @@ export function CommanderCastAffordance({
           color: hintColor,
         }}
       >
-        {armed ? t("zone.releaseToCast") : t("zone.dragUpToCast")}
+        {!allowed ? t("zone.cannotCastNow") : armed ? t("zone.releaseToCast") : t("zone.dragUpToCast")}
         <small className="block font-medium opacity-75">
-          {armed ? (
+          {armed || !allowed ? (
             <>
               {cost && (
                 <ManaCostPips
@@ -266,8 +311,10 @@ export function CommanderCastAffordance({
             subline
           )}
         </small>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
+    )}
+    </AnimatePresence>
   );
 }
 

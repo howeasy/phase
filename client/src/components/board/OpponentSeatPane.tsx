@@ -65,7 +65,7 @@ export function OpponentSeatPane({
     // (`state-plate-pulse`) and the priority light are untouched.
     borderColor: isActiveTurn ? `${seatColor}cc` : `${seatColor}55`,
     boxShadow: isActiveTurn
-      ? `inset 0 0 0 3px ${seatColor}b3, inset 0 0 34px 6px ${seatColor}2e, inset 0 -18px 28px rgba(0,0,0,0.35)`
+      ? `inset 0 0 34px 6px ${seatColor}40, inset 0 -18px 28px rgba(0,0,0,0.35)`
       : `inset 0 0 0 1px ${seatColor}22, inset 0 -18px 28px rgba(0,0,0,0.35), 0 0 18px ${seatColor}12`,
   } as CSSProperties;
   const laneTintStyle = {

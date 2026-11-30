@@ -367,7 +367,9 @@ describe("BattlefieldZoneOverflow", () => {
           Object.defineProperty(window, "innerHeight", { configurable: true, value: 1440 });
           window.dispatchEvent(new Event("resize"));
         });
-        expect(height()).toBe("250px");
+        // Under the 250px demand: this 320px lane also holds room for a tap and
+        // an attack step, so neither one resizes the row.
+        expect(parseFloat(height()!)).toBeCloseTo(215.4, 0);
         cleanup();
         act(() => usePreferencesStore.getState().setCardSize("small"));
         const opp = renderOverflow({ zone: "creatures", groups: makeGroups(1), opponent: true }).container;
@@ -381,10 +383,10 @@ describe("BattlefieldZoneOverflow", () => {
     });
 
     it.each([
-      { width: 3512, height: 231, gutter: 52, splitOverview: false, viewport: [3840, 2080] },
-      { width: 680, height: 231, gutter: 52, splitOverview: true, viewport: [3840, 2080] },
-      { width: 360, height: 90, gutter: 16, splitOverview: false, viewport: [844, 390] },
-    ])("fits the three staggered faces in a $width×$height opponent lane", async ({ width, height, gutter, splitOverview, viewport }) => {
+      { width: 3512, height: 231, gutter: 52, splitOverview: false, viewport: [3840, 2080], face: 149.3 },
+      { width: 680, height: 231, gutter: 52, splitOverview: true, viewport: [3840, 2080], face: 149.3 },
+      { width: 360, height: 90, gutter: 16, splitOverview: false, viewport: [844, 390], face: 62.1 },
+    ])("fits the three staggered faces in a $width×$height opponent lane", async ({ width, height, gutter, splitOverview, viewport, face }) => {
       Object.defineProperties(window, { innerWidth: { configurable: true, value: viewport[0] }, innerHeight: { configurable: true, value: viewport[1] } });
       const objects = [1, 2, 3].map(id => ({ ...makeCreature(id, 6, 6), name: "Colossal Dreadmaw" }));
       const groups = groupByName(objects, undefined, undefined, undefined, false);
@@ -408,7 +410,8 @@ describe("BattlefieldZoneOverflow", () => {
       });
       expect(container.querySelectorAll("[data-permanent-card]")).toHaveLength(3);
       expect(screen.queryByRole("button", { name: /open creatures drawer/i })).toBeNull();
-      expect(container.querySelector<HTMLElement>('[style*="--art-crop-h:"]')?.style.getPropertyValue("--art-crop-h")).toBe(`${h}px`);
+      // Smaller than the lane: the row holds room for a tap and an attack step.
+      expect(parseFloat(container.querySelector<HTMLElement>('[style*="--art-crop-h:"]')!.style.getPropertyValue("--art-crop-h"))).toBeCloseTo(face, 0);
     });
 
     it("resamples the local ceiling on return without a resize notification or game update", () => {
