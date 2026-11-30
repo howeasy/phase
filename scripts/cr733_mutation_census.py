@@ -414,14 +414,14 @@ def parse_gamestate_fields(lines: list[str]) -> list[str]:
 
     The declaration is either the literal `pub struct GameState { .. }` or the
     `declare_game_state! { .. }` invocation that emits both the runtime struct
-    and its serde mirror. Keys on `^\\s+pub NAME:` at brace depth 1, so doc
+    and its serde mirror. Match public and crate-visible fields at depth 1, so doc
     comments, `#[serde(..)]` / `#[cfg(..)]` attrs, and nested generic field types
     (`Vec<Foo<Bar>>`) never register as fields. The span ends when the owning
     brace closes, tracked by depth rather than a fixed line so it survives field
     churn. No minimum is enforced here -- callers that census the REAL field
     list apply `MIN_GAMESTATE_FIELDS`; the parser stays pure for tests.
     """
-    field = re.compile(r"^\s+pub\s+(\w+)\s*:")
+    field = re.compile(r"^\s+pub(?:\(crate\))?\s+(\w+)\s*:")
     start = next(
         (
             i

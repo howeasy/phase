@@ -809,24 +809,27 @@ fn vandal_with_no_artifact_has_one_placement_identity_but_no_resolving_trigger()
             _ => None,
         })
         .collect();
-    let [Some(entry)] = triggers.as_slice() else {
-        panic!("expected one placement, got {triggers:?}")
-    };
-    assert_ne!(*entry, vandal);
+    assert_eq!(triggers.as_slice(), &[None]);
+    let mut removals = batch.events.iter().filter_map(|event| match event {
+        GameEvent::StackResolved {
+            object_id,
+            outcome: StackResolutionOutcome::NoLegalTarget,
+        } => Some(*object_id),
+        _ => None,
+    });
+    let entry = removals.next().expect("terminal receipt for the removal");
+    assert_eq!(removals.next(), None);
+    assert_ne!(entry, vandal);
     assert_eq!(
         stack_outcomes(&batch.events, vandal),
         [StackResolutionOutcome::Resolved]
     );
     assert_eq!(
-        stack_outcomes(&batch.events, *entry),
+        stack_outcomes(&batch.events, entry),
         [StackResolutionOutcome::NoLegalTarget]
     );
     assert!(runner.state().stack.is_empty() && runner.state().pending_trigger.is_none());
-    assert!(stack_outcomes(
-        &runner.act(GameAction::PassPriority).unwrap().events,
-        *entry
-    )
-    .is_empty());
+    assert!(stack_outcomes(&runner.act(GameAction::PassPriority).unwrap().events, entry).is_empty());
 }
 
 #[test]

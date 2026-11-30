@@ -1531,8 +1531,8 @@ pub enum GameEvent {
         object_id: ObjectId,
     },
     /// CR 603.2 + CR 603.3d: a triggered ability triggered and reached
-    /// placement. `stack_entry` names the allocated entry, even if placement
-    /// removed it; `None` means no entry was allocated. `controller` is the
+    /// placement. `stack_entry` names the pushed entry, not a terminal receipt:
+    /// a firing removed before push has no entry to copy. `controller` is the
     /// ability's controller (CR 603.3a).
     /// `causes` is engine bookkeeping for the observer matcher. The event
     /// stream never carries it (`filter_events_for_viewer`); state carriers do,

@@ -364,7 +364,7 @@ fn saved_ready_stops_at_the_same_single_feeder_gain_as_the_ordinary_pass() {
 fn standing_pass_does_not_override_a_turn_request_paused_on_an_existing_feeder() {
     use engine::ai_support::{auto_pass_recommended_for_viewer, legal_actions_full};
     use engine::types::game_state::AutoPassRequest;
-    let mut state = gain_stack(20, 0, &[GainItem::FeederLife]);
+    let mut state = gain_stack(20, 0, &[GainItem::FeederLife; 2]);
     bind_interaction_authority(&mut state, InteractionSessionId("turn-request".into())).unwrap();
     apply(&mut state, P0, GameAction::PassPriority).unwrap();
     apply(
@@ -377,6 +377,11 @@ fn standing_pass_does_not_override_a_turn_request_paused_on_an_existing_feeder()
         },
     )
     .unwrap();
+    // Installation passes this window. The remaining Feeder activation is the
+    // first opposing top that P1's installed policy must evaluate on its own.
+    assert_eq!(state.players[0].life, 22);
+    assert_eq!(state.stack.len(), 1);
+    apply(&mut state, P0, GameAction::PassPriority).unwrap();
     apply(
         &mut state,
         P1,
@@ -395,7 +400,7 @@ fn standing_pass_does_not_override_a_turn_request_paused_on_an_existing_feeder()
             .auto_pass_recommended
     );
     apply(&mut state, P1, GameAction::PassPriority).unwrap();
-    assert_eq!(state.players[0].life, 22);
+    assert_eq!(state.players[0].life, 24);
 }
 
 #[test]

@@ -28,6 +28,372 @@
     "composition_policy": "Collect without moving; consume only once, after all heads select. Elimination removes departed choosers and client projection removes the private selection."
   },
   {
+    "field": "next_delayed_trigger_instance",
+    "classification": "recorded_authority",
+    "command_family": "DelayedTriggerInstall",
+    "final_authority": "triggers::apply_resolved_delayed_trigger",
+    "command_scopes": ["Install the instance carried in the trigger provenance."],
+    "composition_policy": "Advance past the recorded instance without reminting it. Restore migration and viewer/loop normalization are not live installs."
+  },
+  {
+    "field": "next_resolution_cast_offer_id",
+    "classification": "proposed_authority",
+    "command_family": "Resolution cast offer",
+    "final_authority": "GameState::allocate_resolution_cast_offer_id",
+    "command_scopes": ["Mint the identity used by the offer and its paid cleanup."],
+    "composition_policy": "Retain the issued id with its offer; advance the high-water mark rather than recomputing the identity."
+  },
+  {
+    "field": "next_damage_delivery_owner_id",
+    "classification": "proposed_authority",
+    "command_family": "Damage instruction",
+    "final_authority": "GameState::allocate_damage_delivery_owner",
+    "command_scopes": ["Identify the instruction across damage replacement and resume."],
+    "composition_policy": "Keep the issued owner with its deliveries and never reuse it while a continuation names it."
+  },
+  {
+    "field": "active_rules_execution_node",
+    "classification": "provenance_sink",
+    "reason": "with_rules_execution_node binds and restores the journal attribution cursor. Commands carry its node; changing the cursor is not itself a rules command."
+  },
+  {
+    "field": "active_simultaneous_entrants",
+    "classification": "derived",
+    "rebuild_entry": "zone_pipeline::SimultaneousEntrants::deliver_member",
+    "reason": "Lexical view of the delivering owner's simultaneous cohort. Resume from that cohort, not from current battlefield membership."
+  },
+  {
+    "field": "active_departure_combat",
+    "classification": "derived",
+    "rebuild_entry": "zone_pipeline member delivery",
+    "reason": "Binds the departing member's captured combat snapshot during delivery and restores the outer binding. Live combat after departure cannot rebuild that snapshot."
+  },
+  {
+    "field": "pre_entry_board_cache",
+    "classification": "derived",
+    "rebuild_entry": "pre_entry_view::with_copy_owner_board",
+    "reason": "Reusable scratch for the pre-entry view; a copy owner's authoritative continuation is not stored in the cache."
+  },
+  {
+    "field": "active_copy_token_resolution_tokens",
+    "classification": "derived",
+    "rebuild_entry": "token_copy::publish_committed_copy_tokens",
+    "reason": "Exposes the current copy-token owner's already committed members for one delivery; paused membership belongs to the frame."
+  },
+  {
+    "field": "active_top_of_library_cast_latch",
+    "classification": "derived",
+    "rebuild_entry": "casting_costs cast finalization from the selected permission latch",
+    "reason": "Pricing and payment borrow the chosen grant while the pending cast is taken. Restore that choice, not whichever grant currently applies to the library top."
+  },
+  {
+    "field": "active_paid_resolution_offer_tail",
+    "classification": "derived",
+    "rebuild_entry": "effects paid-offer tail dispatch to triggers::install_delayed_trigger",
+    "reason": "Single-use handoff of the paid offer id. The delayed install command captures the consumed id; replay must not arm a second install."
+  },
+  {
+    "field": "ingress_life_window",
+    "classification": "blocked",
+    "blocker_reason": "An inner replacement/payment can mark the outer ingress transaction failed. A retained prefix cannot discard or recreate the window from the resulting life total; it needs the enclosing settlement verdict."
+  },
+  {
+    "field": "released_entry_rows",
+    "classification": "derived",
+    "rebuild_entry": "triggers::note_released_entry_cohorts",
+    "reason": "Marks the ledger rows just released for co-entrant observation. Regenerate from the released cohort for this scan only."
+  },
+  {
+    "field": "replacement_quantity_overflow",
+    "classification": "blocked",
+    "blocker_reason": "The replacement applier transfers a counter/energy overflow to the current event's settlement. A replay cut between those writes needs the verdict, not a saturated numeric result."
+  },
+  {
+    "field": "active_auto_tap_row_policy",
+    "classification": "derived",
+    "rebuild_entry": "casting_costs automatic payment and mana_abilities payment resume",
+    "reason": "A nested payment binds its own row policy and restores its parent's. Replay settled mana selections, not this transient planner setting."
+  },
+  {
+    "field": "foreign_library_look_snapshot",
+    "classification": "proposed_authority",
+    "command_family": "Announcement information boundary",
+    "final_authority": "visibility::snapshot_foreign_library_tops",
+    "command_scopes": ["Freeze foreign tops before announcement and retire the snapshot for that action."],
+    "composition_policy": "Retain the prior top identities through a pause; do not substitute the post-payment tops or a redacted viewer snapshot."
+  },
+  {
+    "field": "loop_decision_tally",
+    "classification": "proposed_authority",
+    "command_family": "Loop decision",
+    "final_authority": "GameState::{record_point_answer,record_remembered_answer,record_trigger_order}",
+    "command_scopes": ["Count prompted, remembered and ordering decisions at their actual answer boundaries."],
+    "composition_policy": "Carry only the retained answers' deltas; a simulated answer or a discarded roll must not add a second decision."
+  },
+  {
+    "field": "play_trace",
+    "classification": "blocked",
+    "blocker_reason": "Loop analysis samples ordered plays, answers and resolution windows. A retained-prefix trace cannot be reconstructed from the end board; the action/answer history must be retained or invalidated."
+  },
+  {
+    "field": "precast_shortcut_runtime",
+    "classification": "blocked",
+    "blocker_reason": "The pre-cast transcript, responder progress and must-diverge obligation belong to shortcut consent. Restoring ordinary board fields does not restore that authorization; trusted restore uses a separate envelope."
+  },
+  {
+    "field": "life_safety_probe",
+    "classification": "out_of_reachable_closure",
+    "reason": "preview_candidate_life_safety arms a private preview clone; observation from payment code is conditional on that probe. Projection resets it, and no probe verdict is a live payment."
+  },
+  {
+    "field": "remote_type_layer_recipients",
+    "classification": "derived",
+    "rebuild_entry": "layers::evaluate_layers",
+    "reason": "Layer application tracks and resets the previously modified recipients. Post-load evaluation recovers the prior set from attribution."
+  },
+  {
+    "field": "pending_trigger_firing",
+    "classification": "proposed_authority",
+    "command_family": "Trigger construction",
+    "final_authority": "triggers::dispatch_pending_trigger_context_core",
+    "command_scopes": ["Park the firing provenance alongside the pending placement choice."],
+    "composition_policy": "Move or clear it with that pending trigger, never adopt a sibling's delayed firing."
+  },
+  {
+    "field": "next_extra_phase_id",
+    "classification": "proposed_authority",
+    "command_family": "Insert phase",
+    "final_authority": "GameState::mint_extra_phase_id",
+    "command_scopes": ["Assign identity to the inserted phase."],
+    "composition_policy": "Replay the assigned id with the queue insertion and preserve the high-water mark; loop-clone zeroing is not a live write."
+  },
+  {
+    "field": "last_added_phase_ids",
+    "classification": "proposed_authority",
+    "command_family": "Insert phase",
+    "final_authority": "effects::additional_phase::resolve",
+    "command_scopes": ["Publish the primary phases added by this instruction."],
+    "composition_policy": "Replace the preceding instruction's result; bind the delayed trigger to these ids, not follow-up phases."
+  },
+  {
+    "field": "next_extra_turn_id",
+    "classification": "proposed_authority",
+    "command_family": "Grant turn",
+    "final_authority": "GameState::mint_extra_turn_id",
+    "command_scopes": ["Assign the granted turn's identity before enqueue."],
+    "composition_policy": "Retain the id with its queue item and advance past it, independently of later skips or loop normalization."
+  },
+  {
+    "field": "last_granted_extra_turn_ids",
+    "classification": "proposed_authority",
+    "command_family": "Grant turn",
+    "final_authority": "effects::extra_turn::resolve",
+    "command_scopes": ["Publish exactly this instruction's granted turn ids."],
+    "composition_policy": "Replace, rather than append to, the previous grant result before binding its delayed effects."
+  },
+  {
+    "field": "current_extra_turn",
+    "classification": "proposed_authority",
+    "command_family": "Turn transition",
+    "final_authority": "turns::start_next_turn",
+    "command_scopes": ["Transfer the chosen queue item's identity to the active turn."],
+    "composition_policy": "Clear at turn end; the same active player can own distinct granted and natural turns."
+  },
+  {
+    "field": "product_knowledge_state",
+    "classification": "blocked",
+    "blocker_reason": "Knowledge facts and library epochs govern what each audience has learned. Resetting them on a viewer clone is not undoing the disclosure on live state; selective replay needs an information-boundary decision."
+  },
+  {
+    "field": "spell_cast_reversal",
+    "classification": "provenance_sink",
+    "reason": "The pending announcement's inverse is itself the restoration record. Capture, extend, consume or redact it with the announcement, never record the inverse into itself."
+  },
+  {
+    "field": "resolving_head_payment_origin",
+    "classification": "derived",
+    "rebuild_entry": "continuation drain or payment_transaction::replay from the captured head origin",
+    "reason": "Execution-local single-use origin for the head PayCost; it cannot be inherited by later nodes."
+  },
+  {
+    "field": "resolving_player_scope_tail",
+    "classification": "derived",
+    "rebuild_entry": "effects::drain_pending_continuation",
+    "reason": "The generated player-scoped tail is bound from the pending continuation for execution and re-parked there on pause."
+  },
+  {
+    "field": "resolving_created_token_seats",
+    "classification": "derived",
+    "rebuild_entry": "effects::resolve_after_scope_with_created_seats",
+    "reason": "Exposes the completed token clause's captured per-seat results during its tail only; not a fresh battlefield count."
+  },
+  {
+    "field": "instruction_scopes",
+    "classification": "derived",
+    "rebuild_entry": "zones::within_instruction",
+    "reason": "Push/truncate brackets the active instruction so departure records get their lead. The resolved record, not the lexical scope stack, survives."
+  },
+  {
+    "field": "last_closed_instruction",
+    "classification": "derived",
+    "rebuild_entry": "zones::within_instruction",
+    "reason": "The just-closed instruction supplies the next list slot's join, scoped to this action; rebuild from the ordered close, not end-state objects."
+  },
+  {
+    "field": "repeat_iteration_depth",
+    "classification": "derived",
+    "rebuild_entry": "effects::within_counted_repeat_iteration",
+    "reason": "Balanced nesting during a counted instruction controls the placement lead. It is zero outside execution."
+  },
+  {
+    "field": "completed_hidden_search_audiences",
+    "classification": "proposed_authority",
+    "command_family": "Search delivery",
+    "final_authority": "GameState::record_completed_hidden_search_audience",
+    "command_scopes": ["Capture which audience learned which delivered incarnation."],
+    "composition_policy": "Attach the audience to its delivery until the action boundary. Clearing the viewer projection is not reversing knowledge."
+  },
+  {
+    "field": "revealed_publications",
+    "classification": "derived",
+    "rebuild_entry": "effects::record_revealed_result",
+    "reason": "Only the change across this synchronous step matters: an empty publication is distinct from no publication."
+  },
+  {
+    "field": "scoped_reveal_sets",
+    "classification": "proposed_authority",
+    "command_family": "Scoped reveal",
+    "final_authority": "effects::publish_scoped_reveal",
+    "command_scopes": ["Bind each seat's revealed ids to the tracked-set publication."],
+    "composition_policy": "Preserve seat and generation across the prompt; the union alone does not reconstruct the seat's share."
+  },
+  {
+    "field": "tracked_set_publication_generation",
+    "classification": "proposed_authority",
+    "command_family": "Tracked-set publication",
+    "final_authority": "effects::publish_tracked_set",
+    "command_scopes": ["Invalidate prior scoped results when the tracked set is republished."],
+    "composition_policy": "Advance with publication even for an equal set; carry the same generation into dependent scoped reveal rows."
+  },
+  {
+    "field": "die_result_publication",
+    "classification": "derived",
+    "rebuild_entry": "effects::roll_die::publish_die_result",
+    "reason": "Scoped handoff of a settled die result, including an explicit clear. Replay the settled publication, not the RNG or a comparison of old and new totals."
+  },
+  {
+    "field": "resolving_trigger_firing",
+    "classification": "proposed_authority",
+    "command_family": "Begin trigger resolution",
+    "final_authority": "stack::begin_resolving_stack_entry",
+    "command_scopes": ["Move the stack firing receipt to the resolving carrier."],
+    "composition_policy": "Keep the exact firing through pauses and retire it with that carrier."
+  },
+  {
+    "field": "resolving_spell_final_part",
+    "classification": "proposed_authority",
+    "command_family": "Spell final part",
+    "final_authority": "stack::finish_deferred_spell_resolution",
+    "command_scopes": ["Latch a deferred final move and discharge it at the delivery boundary."],
+    "composition_policy": "Retain the exact spell obligation across a pause; do not infer it from priority or a successful child instruction."
+  },
+  {
+    "field": "resolving_stack_outcome",
+    "classification": "proposed_authority",
+    "command_family": "Resolution report",
+    "final_authority": "engine::run_spell_final_part_if_due / stack::publish_delivered_stack_report",
+    "command_scopes": ["Hold the terminal report until instructions or the owed delivery complete."],
+    "composition_policy": "Consume only the matching debt once; disappearance of the object is not successful delivery."
+  },
+  {
+    "field": "resolving_stack_object",
+    "classification": "proposed_authority",
+    "command_family": "Begin spell resolution",
+    "final_authority": "stack::begin_resolving_stack_entry",
+    "command_scopes": ["Pin the resolving spell incarnation while it is still on the stack."],
+    "composition_policy": "Retain the pin with the carrier through departure; do not read the later occupant of its storage id."
+  },
+  {
+    "field": "stack_trigger_firings",
+    "classification": "proposed_authority",
+    "command_family": "Triggered stack entry lifecycle",
+    "final_authority": "stack::apply_resolved_stack_push and resolving-entry transfer",
+    "command_scopes": ["Push replay records the entry's firing; resolution and removal consume its side-table row."],
+    "composition_policy": "Key insertions and removals by the exact entry. A recorded push alone does not journal a later pop."
+  },
+  {
+    "field": "pending_triggered_mana_resume",
+    "classification": "proposed_authority",
+    "command_family": "Triggered mana continuation",
+    "final_authority": "triggers::finish_accepted_triggered_mana_action",
+    "command_scopes": ["Park and resume the exact accepted stackless occurrence across a choice."],
+    "composition_policy": "Carry its node, production context and remaining work together; resuming is not a fresh matching pass."
+  },
+  {
+    "field": "pending_trigger_construction_priority_recipient",
+    "classification": "proposed_authority",
+    "command_family": "Trigger construction",
+    "final_authority": "triggers::preserve_trigger_construction_priority_recipient",
+    "command_scopes": ["Preserve the settled window's recipient across placement questions."],
+    "composition_policy": "Consume at the end of construction; if the recipient leaves, reconcile the seat rather than restoring stale priority."
+  },
+  {
+    "field": "active_accepted_triggered_mana_node",
+    "classification": "derived",
+    "rebuild_entry": "triggers::with_triggered_mana_resolution_scope",
+    "reason": "Lexical witness bound to the accepted occurrence's node; a paused occurrence supplies the same node on resume."
+  },
+  {
+    "field": "mana_subresolution_depth",
+    "classification": "derived",
+    "rebuild_entry": "inline mana-ability resolution scope",
+    "reason": "Counts nested immediate mana resolutions to prevent a choice from parking on the wrong carrier; unwinds before action return."
+  },
+  {
+    "field": "trigger_construction_finisher_ran_this_action",
+    "classification": "derived",
+    "rebuild_entry": "engine::apply_action and the trigger-construction finisher",
+    "reason": "Per-action duplicate-finisher witness, reset at ingress and set at the finisher, not independent priority authority."
+  },
+  {
+    "field": "current_step_targets_hydrated_from_event_context",
+    "classification": "derived",
+    "rebuild_entry": "effects::hydrate_event_context_targets at effect-step dispatch",
+    "reason": "Marks temporary event-context targets during this step so they do not become a child tail's declared targets."
+  },
+  {
+    "field": "legacy_unrouted_pending_casts",
+    "classification": "out_of_reachable_closure",
+    "reason": "Decode migration identifies old flash-only announcements before trusted restore; live casts do not append legacy routing requests."
+  },
+  {
+    "field": "legacy_unmarked_placement_queue",
+    "classification": "out_of_reachable_closure",
+    "reason": "Set on decoding an old unmarked trigger queue and consumed during restore; live placement writes the queue markers, not this migration flag."
+  },
+  {
+    "field": "in_flight_spell_trigger_carrier",
+    "classification": "derived",
+    "rebuild_entry": "announcement_triggers::begin_action / end_action",
+    "reason": "Borrows the announcement owner's trigger carrier while reducers rebuild PendingCast. Write back to the same owner at action end."
+  },
+  {
+    "field": "announcement_event_scope",
+    "classification": "derived",
+    "rebuild_entry": "announcement_triggers::begin_action / stage_announcement_trigger_events",
+    "reason": "Cursor into this action's event buffer. Advance over the exact staged span; it has no meaning on a different buffer."
+  },
+  {
+    "field": "damage_batch_ledger",
+    "classification": "blocked",
+    "blocker_reason": "A simultaneous damage batch suspends its accumulated settlements around independent follow-ups. Partial replay needs the batch's settled guards and its remaining portions, not an empty ledger."
+  },
+  {
+    "field": "damage_event_losses",
+    "classification": "blocked",
+    "blocker_reason": "Effect-stated outcomes may belong to the batch's common event or settle immediately. A replay cut inside that batch must preserve its recording mode and pending outcomes."
+  },
+  {
     "field": "fixed_team_seed_remainder",
     "classification": "out_of_reachable_closure",
     "reason": "Set at the initial deal and cleared during legacy replay reconstruction before actions run. Casting and reversal do not change the starting-life baseline."

@@ -82,7 +82,7 @@ def patterns_of(sites, family):
 
 
 class GameStateFieldParsingTests(unittest.TestCase):
-    """The struct field parser must key on `pub NAME:` at brace depth 1 only, and
+    """The struct field parser must recognize public and crate-visible fields at depth 1, and
     survive attrs, doc comments, cfg gates, and nested generics."""
 
     def test_basic_fields(self) -> None:
@@ -136,10 +136,11 @@ class GameStateFieldParsingTests(unittest.TestCase):
         src = (
             "pub struct GameState {\n"
             "    pub visible: u32,\n"
+            "    pub(crate) pending: Option<Box<Payment>>,\n"
             "    private: u32,\n"
             "}\n"
         )
-        self.assertEqual(census.parse_gamestate_fields(src.splitlines()), ["visible"])
+        self.assertEqual(census.parse_gamestate_fields(src.splitlines()), ["visible", "pending"])
 
     def test_missing_struct_returns_empty(self) -> None:
         self.assertEqual(census.parse_gamestate_fields(["fn f() {}"]), [])

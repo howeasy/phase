@@ -11979,8 +11979,8 @@ fn materialize_live_resolve_all_session(
     })
 }
 
-/// Installs the acting seat's request. A newly armed turn request can pause
-/// on the current object; repeating that request explicitly passes the window.
+/// Installs the acting seat's request and passes its current priority window.
+/// The bounded policy decides subsequent automatic passes, not this explicit one.
 ///
 /// Direct `SetAutoPass` owns its own live session producer. Resolve All uses
 /// the same session type after its separate unanimous-consent handshake.
@@ -12005,18 +12005,8 @@ fn install_auto_pass_and_pass_priority(
                 .to_string(),
         ));
     }
-    let installing_turn_request = matches!(mode, AutoPassRequest::UntilTurnBoundary { until }
-        if state.auto_pass.get(&auto_pass_owner) != Some(&AutoPassMode::UntilTurnBoundary { until }));
     store_direct_auto_pass_request(state, auto_pass_owner, mode);
-    if !pass_immediately
-        || (installing_turn_request
-            // A surviving cohort owns the resolution limit for this pass.
-            && state.stack_resolution_session.is_none()
-            && matches!(
-                priority_auto_pass_decision(state, auto_pass_owner),
-                AutoPassDecision::Break
-            ))
-    {
+    if !pass_immediately {
         return Ok(ActionResult::applied(
             std::mem::take(events),
             state.waiting_for.clone(),

@@ -239,27 +239,24 @@ fn push_first_no_legal_targets_retires_the_placement_without_priority() {
         None,
         &mut events,
     );
-    let entry = events
-        .iter()
-        .find_map(|e| match e {
-            GameEvent::AbilityTriggered {
-                source_id,
-                stack_entry,
-                ..
-            } if *source_id == source => *stack_entry,
-            _ => None,
-        })
-        .expect("a removed trigger keeps its placement identity");
-    assert_ne!(entry, source);
-    assert_eq!(
-        events
-            .iter()
-            .filter(|e| matches!(e, GameEvent::StackResolved {
-        object_id, outcome: crate::types::events::StackResolutionOutcome::NoLegalTarget
-    } if *object_id == entry))
-            .count(),
-        1
-    );
+    let firings = events.iter().filter_map(|event| match event {
+        GameEvent::AbilityTriggered {
+            source_id,
+            stack_entry,
+            ..
+        } if *source_id == source => Some(*stack_entry),
+        _ => None,
+    });
+    assert!(firings.eq([None]));
+    let mut removals = events.iter().filter_map(|event| match event {
+        GameEvent::StackResolved {
+            object_id,
+            outcome: crate::types::events::StackResolutionOutcome::NoLegalTarget,
+        } => Some(*object_id),
+        _ => None,
+    });
+    assert_ne!(removals.next().expect("terminal receipt"), source);
+    assert_eq!(removals.next(), None);
 
     assert_eq!(
         state.stack.len(),

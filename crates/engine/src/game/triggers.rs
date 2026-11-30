@@ -15837,7 +15837,7 @@ fn dispatch_pending_trigger_context_core(
             let entry = allocate_trigger_entry(state);
             record_trigger_occurrence(
                 events_out,
-                Some(entry),
+                None,
                 trigger.source_id,
                 trigger.controller,
                 firing,
