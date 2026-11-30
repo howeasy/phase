@@ -45,7 +45,6 @@ function getActionButtonMode(
 export function ActionButton() {
   const { t } = useTranslation("game");
   const priorityTooltipId = useId();
-  const resolveTooltipId = useId();
   const resolveAllTooltipId = useId();
   const passToEndTooltipId = useId();
   const playerId = usePlayerId();
@@ -92,6 +91,8 @@ export function ActionButton() {
   const dock = stateDisplay.dock;
 
   const mode = getActionButtonMode(waitingFor, stackLength, canActForWaitingState);
+  const destination = gameState?.derived?.pass_destination;
+  const resolves = destination?.type === "Resolve";
   const attentionClass = usePriorityAttentionClass(canActForWaitingState);
 
   // Skip-confirm state for No Attacks / No Blocks
@@ -496,36 +497,29 @@ export function ActionButton() {
                 </GameplayTooltip>
               </button>
             )}
-            {dock.stack ? (
-              <button
-                disabled={actionBlocked}
-                onClick={() => dispatchAction({ type: "PassPriority" })}
-                aria-describedby={resolveTooltipId}
-                className={gameButtonClass({ tone: "blue", size: "lg", solid: true, disabled: actionBlocked, className: `${primaryButtonClass} group relative ${attentionClass}` })}
-              >
-                {t("actionButton.resolve")}
-                <GameplayTooltip id={resolveTooltipId}>
-                  {t("actionButton.resolveTooltip")}
-                </GameplayTooltip>
-              </button>
-            ) : (
-              <button
-                disabled={actionBlocked}
-                onClick={() => dispatchAction({ type: "PassPriority" })}
-                aria-describedby={priorityTooltipId}
-                className={gameButtonClass({ tone: "emerald", size: "lg", solid: true, disabled: actionBlocked, className: `${primaryButtonClass} group relative ${attentionClass}` })}
-              >
-                <span className="flex flex-col items-center">
-                  <span>{t("actionButton.passPriority")}</span>
-                  <span aria-hidden className="text-[10px] font-medium opacity-70">
-                    {t("actionButton.shortcutSpace")}
-                  </span>
+            {destination && <button
+              disabled={actionBlocked}
+              onClick={() => dispatchAction({ type: "PassPriority" })}
+              aria-describedby={priorityTooltipId}
+              aria-keyshortcuts="Space"
+              className={gameButtonClass({
+                tone: resolves ? "emerald" : destination.type === "NextTurn" ? "amber" : "blue",
+                size: "lg", solid: true, disabled: actionBlocked,
+                className: `${primaryButtonClass} group relative ${attentionClass}`,
+              })}
+            >
+              <span className="flex flex-col items-center">
+                <span>{destination.type === "Resolve"
+                  ? t("actionButton.resolve")
+                  : t(`passDestination.${destination.type === "Step" ? destination.data : "NextTurn"}`)}</span>
+                <span aria-hidden className="text-[10px] font-medium opacity-80">
+                  {t("actionButton.passHint")}
                 </span>
-                <GameplayTooltip id={priorityTooltipId}>
-                  {t("actionButton.priorityTooltip")}
-                </GameplayTooltip>
-              </button>
-            )}
+              </span>
+              <GameplayTooltip id={priorityTooltipId}>
+                {resolves ? t("actionButton.resolveTooltip") : t("actionButton.priorityTooltip")}
+              </GameplayTooltip>
+            </button>}
           </>
         )}
 

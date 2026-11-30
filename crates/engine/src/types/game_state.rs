@@ -28314,6 +28314,11 @@ pub enum AutoPassMode {
 /// narrow fast path for the active player's empty-stack Upkeep, Draw, and End
 /// windows. `FullControl` never auto-passes at all.
 ///
+/// `AutoPass` passes every window the player receives until a *new* opposing
+/// stack object or a required choice interrupts it; the interruption is the
+/// per-actor latch `GameState::priority_passing_interrupted`, and the mode
+/// itself stays selected throughout.
+///
 /// `FullControl` is deliberately NOT expressible as a `phase_stops` entry on
 /// every phase: `GameState::phase_stop_hit` is consulted only for empty-stack
 /// initial windows (`ai_support/mod.rs`), whereas Full Control must also hold a
@@ -28323,6 +28328,10 @@ pub enum PriorityPassingMode {
     #[default]
     Standard,
     SkipLowUseWindows,
+    /// CR 117.3d + CR 117.4: standing pre-commitment to pass priority in every
+    /// window except one interrupted by new opposing stack activity. Passes are
+    /// ordinary `PassPriority` passes; nothing is resolved directly.
+    AutoPass,
     /// CR 117.1: hold every priority window this player receives. Outranks any
     /// auto-pass session, including one another player installed.
     FullControl,
@@ -31032,6 +31041,15 @@ declare_game_state! {
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     #[serde(serialize_with = "crate::types::deterministic_serde::hash_map")]
     pub priority_passing_modes: HashMap<PlayerId, PriorityPassingMode>,
+
+    /// Actors whose [`PriorityPassingMode::AutoPass`] window is interrupted: a
+    /// new object controlled by an opponent was put onto (or copied onto) the
+    /// stack while they held the mode. The mode itself is untouched, so it stays
+    /// the single persisted preference. Cleared when the actor takes any real
+    /// game action or changes mode. An unchanged preference sync, reconnect
+    /// or subsequent change to the stack does not acknowledge that activity.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub priority_passing_interrupted: BTreeSet<PlayerId>,
 
     /// CR 605.3: Lands manually tapped for mana via TapLandForMana this priority window.
     /// Per-player map enables multiplayer correctness (e.g., UnlessPayment opponent tapping).
@@ -41945,6 +41963,11 @@ impl GameState {
             .unwrap_or_default()
     }
 
+    /// New opposing activity has not yet been acknowledged by this actor.
+    pub fn priority_passing_interrupted(&self, player: PlayerId) -> bool {
+        self.priority_passing_interrupted.contains(&player)
+    }
+
     /// CR 730.2: True if `object_id` is an absorbed (non-surviving) component of
     /// some merged permanent. Such a component is part of one battlefield object
     /// (the merged permanent, identified by the surviving target's `ObjectId`) and
@@ -42360,6 +42383,7 @@ impl GameState {
             auto_pass: HashMap::new(),
             phase_stops: HashMap::new(),
             priority_passing_modes: HashMap::new(),
+            priority_passing_interrupted: BTreeSet::new(),
             lands_tapped_for_mana: HashMap::new(),
             prepaid_mulligan_bottoms: HashMap::new(),
             match_config: MatchConfig::default(),
@@ -46530,6 +46554,7 @@ impl GameState {
             auto_pass: _,
             phase_stops: _,
             priority_passing_modes: _,
+            priority_passing_interrupted: _,
             lands_tapped_for_mana: _,
             prepaid_mulligan_bottoms: _,
             debug_mode: _,
@@ -48174,6 +48199,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         auto_pass: _,
         phase_stops: _,
         priority_passing_modes: _,
+        priority_passing_interrupted: _,
         lands_tapped_for_mana: _,
         prepaid_mulligan_bottoms: _,
         debug_mode: _,
@@ -48911,6 +48937,7 @@ impl PartialEq for GameState {
             && self.auto_pass == other.auto_pass
             && self.phase_stops == other.phase_stops
             && self.priority_passing_modes == other.priority_passing_modes
+            && self.priority_passing_interrupted == other.priority_passing_interrupted
             && self.lands_tapped_for_mana == other.lands_tapped_for_mana
             && self.match_config == other.match_config
             && self.match_phase == other.match_phase
@@ -59396,10 +59423,15 @@ mod tests {
         let mut state = GameState::new_two_player(42);
         let standard_json = serde_json::to_value(&state).unwrap();
         assert!(standard_json.get("priority_passing_modes").is_none());
+        assert!(standard_json.get("priority_passing_interrupted").is_none());
+        let legacy: GameState = serde_json::from_value(standard_json).unwrap();
+        assert!(!legacy.priority_passing_interrupted(PlayerId(0)));
 
         state
             .priority_passing_modes
             .insert(PlayerId(0), PriorityPassingMode::SkipLowUseWindows);
+        state.priority_passing_modes.insert(PlayerId(1), PriorityPassingMode::AutoPass);
+        state.priority_passing_interrupted.insert(PlayerId(1));
         let json = serde_json::to_value(&state).unwrap();
         assert_eq!(json["priority_passing_modes"]["0"], "SkipLowUseWindows");
         let decoded: GameState = serde_json::from_value(json).unwrap();
@@ -59409,8 +59441,9 @@ mod tests {
         );
         assert_eq!(
             decoded.priority_passing_mode(PlayerId(1)),
-            PriorityPassingMode::Standard
+            PriorityPassingMode::AutoPass
         );
+        assert!(decoded.priority_passing_interrupted(PlayerId(1)));
     }
 
     /// V2: the canonical new wire form round-trips for both boundaries, and

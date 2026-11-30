@@ -759,12 +759,24 @@ pub struct TurnView {
     pub owner: Option<TurnOwner>,
 }
 
+/// CR 117.4: what consecutive passes would do, not a promise that the
+/// viewer's individual pass resolves anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data")]
+pub enum PassDestination {
+    Resolve,
+    Step(crate::types::phase::Phase),
+    NextTurn,
+}
+
 /// Engine-authored projections used by the display layer. Keep this struct
 /// small — every field becomes mandatory payload on every state snapshot
 /// the client receives. Add a new field only when the frontend would
 /// otherwise have to compute game logic (a CLAUDE.md violation).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DerivedViews {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pass_destination: Option<PassDestination>,
     /// Chooser-private ranking for an unrestricted creature-type prompt.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub named_choice_suggestions: Vec<String>,
@@ -2027,12 +2039,22 @@ fn temporary_cant_be_blocked_source(
 /// viewing. Partner commanders under the same controller each get their
 /// own `CommanderDamageView` entry, not a summed total.
 pub fn derive_views(state: &GameState, viewer: Option<PlayerId>) -> DerivedViews {
+    derive_views_with_authority(state, state, viewer)
+}
+
+fn derive_views_with_authority(
+    state: &GameState,
+    authority: &GameState,
+    viewer: Option<PlayerId>,
+) -> DerivedViews {
     // One seeding pass: the published per-seat map and the side denominators
     // both read it.
     let seeds = starting_life_seeds(state);
+    let (priority_decision_bindings, pass_destination) = priority_window_view(authority, viewer);
     let mut views = DerivedViews {
-        unique_authorized_submitter: unique_authorized_submitter(state),
-        priority_decision_bindings: priority_decision_bindings(state),
+        unique_authorized_submitter: unique_authorized_submitter(authority),
+        priority_decision_bindings,
+        pass_destination,
         scry_prompt_id: viewer
             .and_then(|viewer| crate::game::interaction::scry_prompt_id_for_viewer(state, viewer)),
         blocker_assignment_pairs: blocker_assignment_pairs(state),
@@ -2683,7 +2705,7 @@ pub fn derive_filtered_views(
     filtered_state: &GameState,
     viewer: Option<PlayerId>,
 ) -> DerivedViews {
-    let mut views = derive_views(filtered_state, viewer);
+    let mut views = derive_views_with_authority(filtered_state, authoritative_state, viewer);
     // CR 400.2: deck composition includes hidden library and hand information.
     // Derive only from authority, and disclose only to the prompt owner while
     // they submit their own choice. CR 723.4: under turn control, information
@@ -2713,8 +2735,6 @@ pub fn derive_filtered_views(
         }
         _ => Vec::new(),
     };
-    views.unique_authorized_submitter = unique_authorized_submitter(authoritative_state);
-    views.priority_decision_bindings = priority_decision_bindings(authoritative_state);
     // CR 702.24a: whether the prompt continues a payment already begun is read
     // from the payment's parked owner, which the viewer projection drops.
     if let Some(draw) = views.unless_draw_cost.as_mut() {
@@ -3043,19 +3063,28 @@ fn unique_authorized_submitter(state: &GameState) -> Option<PlayerId> {
 /// engine re-derives to the controller. The list is published only when a
 /// teammate can act on the window, which keeps individual-seat updates
 /// unchanged.
-fn priority_decision_bindings(state: &GameState) -> Vec<DecisionBinding> {
+fn priority_window_view(
+    state: &GameState,
+    viewer: Option<PlayerId>,
+) -> (Vec<DecisionBinding>, Option<PassDestination>) {
     let WaitingFor::Priority { player: holder } = state.waiting_for else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
-    let bindings = crate::game::turn_control::pending_decision_bindings(state);
-    let owners: Vec<PlayerId> = bindings
-        .iter()
-        .map(|binding| binding.semantic_owner)
-        .collect();
-    if owners == [holder] {
-        return Vec::new();
+    let mut bindings = crate::game::turn_control::pending_decision_bindings(state);
+    let destination = viewer
+        .filter(|actor| bindings.iter().any(|binding| binding.authorized_actor == *actor))
+        .map(|_| {
+            if state.stack.is_empty() {
+                super::turns::projected_pass_step(state)
+                    .map_or(PassDestination::NextTurn, PassDestination::Step)
+            } else {
+                PassDestination::Resolve
+            }
+        });
+    if matches!(bindings.as_slice(), [only] if only.semantic_owner == holder) {
+        bindings.clear();
     }
-    bindings
+    (bindings, destination)
 }
 
 /// CR 103.1: the starting player of the game this state describes, once it has
@@ -11259,8 +11288,13 @@ mod tests {
             ]
         );
 
+        state.phase = crate::types::phase::Phase::PreCombatMain;
+        let combat = Some(PassDestination::Step(crate::types::phase::Phase::BeginCombat));
+        assert_eq!(derive_views(&state, Some(PlayerId(1))).pass_destination, combat);
+        assert_eq!(derive_views(&state, Some(PlayerId(2))).pass_destination, None);
         // A passed member has no new decision until someone acts.
         state.priority_passes.insert(PlayerId(0));
+        assert_eq!(derive_views(&state, Some(PlayerId(0))).pass_destination, None);
         assert_eq!(
             derive_views(&state, None).priority_decision_bindings,
             vec![binding(PlayerId(1), PlayerId(1))]

@@ -2507,6 +2507,7 @@ fn do_eliminate(
     crate::game::planechase::finish_player_left_game_handoff(state, planar_handoff, events);
 
     state.auto_pass.remove(&player);
+    state.priority_passing_interrupted.remove(&player);
     // CR 805.4a + CR 805.9: the active team's turn keeps an active player while one of its
     // players remains.
     if state.active_player == player {

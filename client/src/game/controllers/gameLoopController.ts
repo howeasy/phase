@@ -1,6 +1,6 @@
 import { getPlayerId } from "../../hooks/usePlayerId";
 import { useGameStore } from "../../stores/gameStore";
-import { usePreferencesStore } from "../../stores/preferencesStore";
+import { holdsFullControl, usePreferencesStore } from "../../stores/preferencesStore";
 import { isCardGestureHeld, useUiStore } from "../../stores/uiStore";
 import { shouldAutoPass } from "../autoPass";
 import { dispatchAction } from "../dispatch";
@@ -72,9 +72,7 @@ export function createGameLoopController(config: GameLoopConfig): GameLoopContro
     if (!("data" in waitingFor)) return;
     if (!gameState) return;
 
-    if (gameState.priority_player !== getPlayerId()) return;
-
-    const { fullControl } = useUiStore.getState();
+    const fullControl = holdsFullControl(usePreferencesStore.getState());
     const { autoPassRecommended } = useGameStore.getState();
     if (shouldAutoPass(gameState, waitingFor, fullControl, autoPassRecommended)) {
       scheduleAutoPass();
@@ -97,7 +95,7 @@ export function createGameLoopController(config: GameLoopConfig): GameLoopContro
       // The gesture may have begun after this timer was armed.
       if (isCardGestureHeld(useUiStore.getState())) return;
       const { waitingFor, gameState, autoPassRecommended } = useGameStore.getState();
-      const { fullControl } = useUiStore.getState();
+      const fullControl = holdsFullControl(usePreferencesStore.getState());
       if (
         !waitingFor ||
         !gameState ||
@@ -140,7 +138,7 @@ export function createGameLoopController(config: GameLoopConfig): GameLoopContro
     }
 
     unsubscribe = useGameStore.subscribe(
-      (s) => s.waitingFor,
+      (s) => s.autoPassRecommended ? s.waitingFor : null,
       () => onWaitingForChanged(),
     );
 

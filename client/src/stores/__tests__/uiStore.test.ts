@@ -15,7 +15,6 @@ describe("uiStore", () => {
         inspectedFaceIndex: 0,
         altHeld: false,
         selectedCardIds: [],
-        fullControl: false,
         autoPass: false,
         blockerAssignments: new Map(),
       });
@@ -127,12 +126,9 @@ describe("uiStore", () => {
     expect(useUiStore.getState().selectedCardIds).toEqual([]);
   });
 
-  it("toggleFullControl flips fullControl boolean", () => {
-    expect(useUiStore.getState().fullControl).toBe(false);
-    act(() => useUiStore.getState().toggleFullControl());
-    expect(useUiStore.getState().fullControl).toBe(true);
-    act(() => useUiStore.getState().toggleFullControl());
-    expect(useUiStore.getState().fullControl).toBe(false);
+  it("holds no Full Control flag: the Priority control selection is a persisted preference", () => {
+    expect(useUiStore.getState()).not.toHaveProperty("fullControl");
+    expect(useUiStore.getState()).not.toHaveProperty("toggleFullControl");
   });
 
   it("toggleAutoPass flips autoPass boolean", () => {

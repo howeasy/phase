@@ -234,11 +234,10 @@
     "priorityTooltip": "優先権をパスします。スタックが空なら、現在の優先権ウィンドウを進めます。ショートカット: Space。",
     "pass": "パス",
     "passToEndTooltip": "選択、停止、フルコントロールで中断されない限り、次の自分のターンまで優先権をパスし続けます。ショートカット: Enter。",
-    "passPriority": "優先権をパス",
     "passTurn": "ターンをパス",
     "stopPassing": "自動パスを停止",
     "waiting": "待機中",
-    "shortcutSpace": "スペース",
+    "passHint": "優先権をパス · スペース",
     "resolvingStack": "スタック解決中…"
   },
   "cardReport": {
@@ -501,15 +500,33 @@
     "targetTotal_one": "攻撃クリーチャー{{count}}体 · {{damage}}点",
     "targetTotal_other": "攻撃クリーチャー{{count}}体 · {{damage}}点"
   },
-  "fullControl": {
-    "label": "コントロール",
-    "on": "フルコントロール オン",
-    "off": "フルコントロール オフ",
-    "tooltip": "通常は自動パスする場面でも優先権を保持します。ショートカット: F。"
+  "priorityControl": {
+    "label": "優先権の設定",
+    "FullControl": "フル操作",
+    "Standard": "通常",
+    "SkipLowUseWindows": "停止を減らす",
+    "AutoPass": "自動パス",
+    "description": {
+      "FullControl": "優先権を得るたびに停止します。",
+      "Standard": "行動できるときと、指定したステップで停止します。",
+      "SkipLowUseWindows": "スタックが空なら、自分のアップキープ、ドロー、終了ステップでもパスします。指定した停止位置は有効です。",
+      "AutoPass": "対戦相手が呪文や能力をスタックに置くか、あなたが選択するか、この設定を解除するまでパスします。"
+    }
   },
-  "passButton": {
-    "resolve": "解決",
-    "done": "完了"
+  "passDestination": {
+    "Untap": "アンタップへ",
+    "Upkeep": "アップキープへ",
+    "Draw": "ドロー・ステップへ",
+    "PreCombatMain": "戦闘前メイン・フェイズへ",
+    "BeginCombat": "戦闘開始ステップへ",
+    "DeclareAttackers": "攻撃クリーチャー指定へ",
+    "DeclareBlockers": "ブロック・クリーチャー指定へ",
+    "CombatDamage": "戦闘ダメージへ",
+    "EndCombat": "戦闘終了ステップへ",
+    "PostCombatMain": "戦闘後メイン・フェイズへ",
+    "End": "終了ステップへ",
+    "Cleanup": "クリンナップへ",
+    "NextTurn": "次のターンへ"
   },
   "lifeTotal": {
     "playerLabel": "P{{seat}}",

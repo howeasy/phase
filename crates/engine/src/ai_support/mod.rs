@@ -2041,6 +2041,16 @@ pub fn auto_pass_recommended(state: &GameState, actions: &[GameAction]) -> bool 
     let mut object_mana_actions: Option<Vec<GameAction>> = None;
     let mut grouped_mana_priority: Option<bool> = None;
 
+    // CR 117.3d: a standing AutoPass preference is decided by the one authority
+    // the engine's auto-pass runner also executes, so the recommendation can
+    // never pass through a window the runner is holding — an interruption by
+    // new opposing stack activity above all, which outranks every rung below.
+    // The engine clears that latch when the actor acts or changes mode, not on
+    // a preference re-sync. The frontend still submits an ordinary PassPriority.
+    if let Some(standing) = crate::game::priority::auto_pass_standing(state, player) {
+        return standing == crate::game::priority::StandingAutoPass::Passes;
+    }
+
     // A phase stop on the current phase (empty stack = initial priority window)
     // means the authorized decision maker asked to pause here — never recommend
     // auto-pass. Moved
@@ -2216,8 +2226,32 @@ pub fn auto_pass_recommended_for_viewer(
     viewer: PlayerId,
     actions: &[GameAction],
 ) -> bool {
-    crate::game::turn_control::is_authorized_submitter(state, viewer)
-        && auto_pass_recommended(state, actions)
+    use crate::game::{priority, topology, turn_control};
+
+    let WaitingFor::Priority { player } = state.waiting_for else {
+        return false;
+    };
+    if !topology::side_takes_shared_turn(state, player) {
+        return turn_control::authorized_submitter_for_player(state, player) == viewer
+            && auto_pass_recommended(state, actions);
+    }
+
+    // CR 805.5b: the representative's action list and recommendation do not
+    // authorize a teammate's pass. A viewer submitting for multiple seats
+    // must have a standing pass for each one their submission would pass.
+    let bindings = turn_control::pending_decision_bindings(state);
+    let mut owned = bindings.iter().filter(|binding| binding.authorized_actor == viewer);
+    let Some(first) = owned.next() else {
+        return false;
+    };
+    if first.semantic_owner == player && owned.clone().next().is_none() {
+        return auto_pass_recommended(state, actions);
+    }
+    std::iter::once(first).chain(owned).all(|binding| {
+        priority::pass_priority_legality(state, binding.semantic_owner).is_ok()
+            && priority::auto_pass_standing(state, binding.semantic_owner)
+                == Some(priority::StandingAutoPass::Passes)
+    })
 }
 
 /// CR 702.24a: whether the open unless-payment prompt continues a repeated
@@ -3722,6 +3756,24 @@ mod tests {
             PlayerId(2),
             &actions
         ));
+    }
+
+    #[test]
+    fn shared_team_recommendation_never_uses_the_other_members_mode() {
+        let mut state = GameState::new(crate::types::format::FormatConfig::two_headed_giant(), 4, 42);
+        let (holder, teammate) = (PlayerId(0), PlayerId(1));
+        state.active_player = holder;
+        state.waiting_for = WaitingFor::Priority { player: holder };
+        state.priority_player = holder;
+        state.priority_passing_modes.insert(holder, PriorityPassingMode::FullControl);
+        state.priority_passing_modes.insert(teammate, PriorityPassingMode::AutoPass);
+        let recommends = |state: &GameState, viewer| {
+            super::auto_pass_recommended_for_viewer(state, viewer, &[GameAction::PassPriority])
+        };
+        assert!(!recommends(&state, holder));
+        assert!(recommends(&state, teammate));
+        state.priority_passes.insert(teammate);
+        assert!(!recommends(&state, teammate));
     }
 
     fn create_land(state: &mut GameState, name: &str, subtypes: &[&str]) -> ObjectId {

@@ -234,11 +234,10 @@
     "priorityTooltip": "Przekaż priorytet. Jeśli stos jest pusty, spowoduje to przejście przez bieżące okno priorytetu. Skrót: Spacja.",
     "pass": "Przekaż",
     "passToEndTooltip": "Przekazuj priorytet aż do swojej następnej tury, chyba że przerwie to wybór, zatrzymanie lub Pełna kontrola. Skrót: Enter.",
-    "passPriority": "Przekaż priorytet",
     "passTurn": "Przekaż turę",
     "stopPassing": "Zatrzymaj przekazywanie",
     "waiting": "Oczekiwanie",
-    "shortcutSpace": "Spacja",
+    "passHint": "Przekaż priorytet · Spacja",
     "resolvingStack": "Rozpatrywanie stosu..."
   },
   "cardReport": {
@@ -465,15 +464,33 @@
     "targetTotal_one": "{{count}} atakujący · obrażenia: {{damage}}",
     "targetTotal_other": "{{count}} atakujących · obrażenia: {{damage}}"
   },
-  "fullControl": {
-    "label": "Kontrola",
-    "on": "Pełna kontrola włączona",
-    "off": "Pełna kontrola wyłączona",
-    "tooltip": "Zatrzymuj okna priorytetu zamiast pozwalać na automatyczne przekazywanie w spokojnych momentach. Skrót: F."
+  "priorityControl": {
+    "label": "Przekazywanie priorytetu",
+    "FullControl": "Pełna kontrola",
+    "Standard": "Normalnie",
+    "SkipLowUseWindows": "Mniej zatrzymań",
+    "AutoPass": "Automatycznie",
+    "description": {
+      "FullControl": "Zatrzymuje grę za każdym razem, gdy otrzymujesz priorytet.",
+      "Standard": "Zatrzymuje grę, gdy możesz coś zrobić, oraz w wybranych przez ciebie krokach.",
+      "SkipLowUseWindows": "Przy pustym stosie przekazuje priorytet także w twoim kroku utrzymania, dobierania i końcowym. Wybrane zatrzymania nadal obowiązują.",
+      "AutoPass": "Przekazuje priorytet, dopóki przeciwnik nie umieści czaru lub zdolności na stosie, nie staniesz przed wyborem albo nie wyłączysz tego trybu."
+    }
   },
-  "passButton": {
-    "resolve": "Rozpatrz",
-    "done": "Gotowe"
+  "passDestination": {
+    "Untap": "Do odtapowania",
+    "Upkeep": "Do kroku utrzymania",
+    "Draw": "Do kroku dobierania",
+    "PreCombatMain": "Do fazy głównej przed walką",
+    "BeginCombat": "Do początku walki",
+    "DeclareAttackers": "Do deklaracji atakujących",
+    "DeclareBlockers": "Do deklaracji blokujących",
+    "CombatDamage": "Do obrażeń bojowych",
+    "EndCombat": "Do końca walki",
+    "PostCombatMain": "Do fazy głównej po walce",
+    "End": "Do kroku końcowego",
+    "Cleanup": "Do kroku porządkowania",
+    "NextTurn": "Do następnej tury"
   },
   "lifeTotal": {
     "playerLabel": "G{{seat}}",

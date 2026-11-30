@@ -306,6 +306,7 @@ fn push_to_stack_with_firing(
     if let Some(firing) = trigger_firing {
         state.stack_trigger_firings.insert(entry.id, firing);
     }
+    super::priority::latch_auto_pass_interruptions(state, entry.controller);
     state.stack.push_back(entry);
 }
 
@@ -387,6 +388,7 @@ pub(crate) fn push_copy_to_stack(
     if let Some(firing) = trigger_firing {
         state.stack_trigger_firings.insert(entry.id, firing);
     }
+    super::priority::latch_auto_pass_interruptions(state, entry.controller);
     state.stack.push_back(entry);
 }
 
@@ -477,6 +479,9 @@ pub fn apply_resolved_stack_push(
         ));
     }
 
+    // Replay installs the same new stack activity the live push did, so it
+    // interrupts the same AutoPass actors.
+    super::priority::latch_auto_pass_interruptions(state, command.entry.controller);
     state.stack.push_back(command.entry.as_ref().clone());
     if let Some(firing) = command.trigger_firing {
         state.stack_trigger_firings.insert(command.entry.id, firing);

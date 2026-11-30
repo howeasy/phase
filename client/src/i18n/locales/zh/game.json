@@ -19,11 +19,10 @@
     "endContinuousEffect": "结束{{source}}的效应 ——",
     "pass": "让过",
     "passToEndTooltip": "持续让过优先权直到你的下一个回合，除非被选择、停止点或完全操控中断。快捷键：Enter。",
-    "passPriority": "让过优先权",
     "passTurn": "让过回合",
     "stopPassing": "停止自动让过",
     "waiting": "等待中",
-    "shortcutSpace": "空格",
+    "passHint": "让过优先权 · 空格",
     "priorityTooltip": "让过优先权。若堆叠为空，则推进至当前优先权窗口之后。快捷键：空格。",
     "resetBlocks": "重置阻挡",
     "resolve": "结算",
@@ -1553,11 +1552,18 @@
     "title": "免费施放一个咒语",
     "titlePlay": "免费使用牌"
   },
-  "fullControl": {
-    "label": "控制",
-    "off": "完全控制已关闭",
-    "on": "完全控制已开启",
-    "tooltip": "在无操作的时机保留优先权窗口，而不是自动让过。快捷键：F。"
+  "priorityControl": {
+    "label": "优先权设置",
+    "FullControl": "完全控制",
+    "Standard": "普通",
+    "SkipLowUseWindows": "减少停顿",
+    "AutoPass": "自动让过",
+    "description": {
+      "FullControl": "每次获得优先权时都停下。",
+      "Standard": "当你可以行动时或在指定的停顿点停下。",
+      "SkipLowUseWindows": "堆叠为空时，也会在你的维持、抓牌和结束步骤让过。指定的停顿点仍然有效。",
+      "AutoPass": "自动让过，直到对手将咒语或异能放进堆叠、需要你作选择，或你关闭此模式。"
+    }
   },
   "gamePage": {
     "abilityChoice": {
@@ -2295,9 +2301,20 @@
     "fromCompanion": "来自伙伴",
     "fromSideboard": "来自备牌"
   },
-  "passButton": {
-    "done": "完成",
-    "resolve": "结算"
+  "passDestination": {
+    "Untap": "前往重置步骤",
+    "Upkeep": "前往维持步骤",
+    "Draw": "前往抓牌步骤",
+    "PreCombatMain": "前往战斗前的行动阶段",
+    "BeginCombat": "前往战斗开始步骤",
+    "DeclareAttackers": "前往宣告攻击者步骤",
+    "DeclareBlockers": "前往宣告阻挡者步骤",
+    "CombatDamage": "前往战斗伤害步骤",
+    "EndCombat": "前往战斗结束步骤",
+    "PostCombatMain": "前往战斗后的行动阶段",
+    "End": "前往结束步骤",
+    "Cleanup": "前往清除步骤",
+    "NextTurn": "前往下一回合"
   },
   "turnMarker": {
     "yourTurn": "你的回合",

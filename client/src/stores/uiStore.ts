@@ -268,7 +268,6 @@ interface UiStoreState {
    *  keydown/keyup (unlike altHeld, which press-toggles). */
   shiftHeld: boolean;
   selectedCardIds: ObjectId[];
-  fullControl: boolean;
   autoPass: boolean;
   combatMode: "attackers" | "blockers" | null;
   selectedAttackers: ObjectId[];
@@ -424,7 +423,6 @@ interface UiStoreActions {
   cycleSelectedCard: (cardId: ObjectId, max: number) => void;
   setGroupSelectedCards: (groupIds: ObjectId[], selectedIds: ObjectId[]) => void;
   clearSelectedCards: () => void;
-  toggleFullControl: () => void;
   toggleAutoPass: () => void;
   setCombatMode: (mode: "attackers" | "blockers" | null) => void;
   toggleAttacker: (id: ObjectId) => void;
@@ -546,7 +544,6 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   altHeld: false,
   shiftHeld: false,
   selectedCardIds: [],
-  fullControl: false,
   autoPass: false,
   combatMode: null,
   selectedAttackers: [],
@@ -782,9 +779,6 @@ export const useUiStore = create<UiStore>()((set, get) => ({
     set({
       selectedCardIds: [],
     }),
-
-  toggleFullControl: () =>
-    set((state) => ({ fullControl: !state.fullControl })),
 
   toggleAutoPass: () =>
     set((state) => ({ autoPass: !state.autoPass })),

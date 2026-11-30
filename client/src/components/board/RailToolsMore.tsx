@@ -8,7 +8,7 @@ import {
 
 /**
  * Layout B's one-row tool bar: the single control that opens the standing
- * choices that do not fit beside hand, Control, day/night and the yields
+ * choices that do not fit beside hand, day/night and the yields
  * summary. Today that is the CR 603.5 auto-choice list; the panel is the same
  * body `MayTriggerAutoChoiceList` shows, so every action (clear all, remove,
  * replacement-choice removal) stays available.

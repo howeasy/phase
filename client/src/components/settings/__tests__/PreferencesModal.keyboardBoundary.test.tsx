@@ -44,7 +44,6 @@ function seedFirstPriority(): void {
     useMultiplayerStore.setState({ displayName: "" });
     useUiStore.getState().dismissPreview();
     useUiStore.setState({
-      fullControl: false,
       flexEditMode: false,
       helpSheetOpen: false,
       debugPanelOpen: false,
@@ -55,6 +54,7 @@ function seedFirstPriority(): void {
       mobileHandGesture: null,
     });
     usePreferencesStore.setState({
+      priorityPassingMode: "Standard",
       cardPreviewMode: "follow",
       cardPreviewHoverDelayMs: 0,
       boardBackground: "auto-wubrg",
@@ -98,7 +98,6 @@ describe("PreferencesModal keyboard boundary", () => {
     usePreferencesStore.setState(savedPreferences);
     useUiStore.getState().dismissPreview();
     useUiStore.setState({
-      fullControl: false,
       flexEditMode: false,
       helpSheetOpen: false,
       debugPanelOpen: false,
@@ -121,11 +120,13 @@ describe("PreferencesModal keyboard boundary", () => {
     dispatchActionMock.mockClear();
 
     fireEvent.keyDown(launcher, { key: "f" });
-    expect(useUiStore.getState().fullControl).toBe(true);
+    expect(usePreferencesStore.getState().priorityPassingMode).toBe("FullControl");
     expect(
       [...storeDispatchMock.mock.calls, ...dispatchActionMock.mock.calls]
         .map(([action]) => action),
     ).toEqual([]);
+    fireEvent.keyDown(launcher, { key: "F" });
+    expect(usePreferencesStore.getState().priorityPassingMode).toBe("Standard");
     storeDispatchMock.mockClear();
     dispatchActionMock.mockClear();
 
@@ -160,7 +161,7 @@ describe("PreferencesModal keyboard boundary", () => {
     fireEvent(control, event);
 
     expect(dialog).toBeInTheDocument();
-    expect(useUiStore.getState().fullControl).toBe(false);
+    expect(usePreferencesStore.getState().priorityPassingMode).toBe("Standard");
     expect(dispatchActionMock).not.toHaveBeenCalled();
     expect(storeDispatchMock).not.toHaveBeenCalled();
     expect(event.defaultPrevented).toBe(false);
@@ -180,7 +181,7 @@ describe("PreferencesModal keyboard boundary", () => {
     expect(dialog).toBeInTheDocument();
     expect(dispatchActionMock).not.toHaveBeenCalled();
     expect(storeDispatchMock).not.toHaveBeenCalled();
-    expect(useUiStore.getState().fullControl).toBe(false);
+    expect(usePreferencesStore.getState().priorityPassingMode).toBe("Standard");
     expect(event.defaultPrevented).toBe(false);
   });
 
@@ -199,7 +200,7 @@ describe("PreferencesModal keyboard boundary", () => {
         .toBeInTheDocument();
       expect(dispatchActionMock).not.toHaveBeenCalled();
       expect(storeDispatchMock).not.toHaveBeenCalled();
-      expect(useUiStore.getState().fullControl).toBe(false);
+      expect(usePreferencesStore.getState().priorityPassingMode).toBe("Standard");
     },
   );
 
@@ -219,7 +220,7 @@ describe("PreferencesModal keyboard boundary", () => {
     await user.type(nameInput, " fzt");
     expect(nameInput).toHaveValue("Pilot fzt");
     expect(useMultiplayerStore.getState().displayName).toBe("Pilot fzt");
-    expect(useUiStore.getState().fullControl).toBe(false);
+    expect(usePreferencesStore.getState().priorityPassingMode).toBe("Standard");
     expect(dispatchActionMock).not.toHaveBeenCalled();
     expect(storeDispatchMock).not.toHaveBeenCalled();
   });
@@ -238,7 +239,7 @@ describe("PreferencesModal keyboard boundary", () => {
     storeDispatchMock.mockClear();
     dispatchActionMock.mockClear();
     fireEvent.keyDown(launcher, { key: "f" });
-    expect(useUiStore.getState().fullControl).toBe(true);
+    expect(usePreferencesStore.getState().priorityPassingMode).toBe("FullControl");
     expect(
       [...storeDispatchMock.mock.calls, ...dispatchActionMock.mock.calls]
         .map(([action]) => action),
@@ -316,7 +317,7 @@ describe("PreferencesModal keyboard boundary", () => {
       fireEvent(selected, event);
       expect(event.defaultPrevented).toBe(false);
       expect(listbox).toBeInTheDocument();
-      expect(useUiStore.getState().fullControl).toBe(false);
+      expect(usePreferencesStore.getState().priorityPassingMode).toBe("Standard");
       expect(dispatchActionMock).not.toHaveBeenCalled();
       expect(storeDispatchMock).not.toHaveBeenCalled();
     }
