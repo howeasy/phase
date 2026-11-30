@@ -63,6 +63,7 @@ import { GameplayTooltip } from "../ui/GameplayTooltip.tsx";
 import { LoyaltyBadge } from "../ui/LoyaltyBadge.tsx";
 import { useBoardInteractionState } from "./BoardInteractionContext.tsx";
 import { KeywordStrip } from "./KeywordStrip.tsx";
+import { PermanentStatuses } from "./PermanentStatuses.tsx";
 import {
   boardChoiceMaxSelection,
   buildBoardChoiceAction,
@@ -1115,6 +1116,13 @@ export const PermanentCard = memo(function PermanentCard({
   };
 
   const useArtCrop = battlefieldCardDisplay === "art_crop";
+  // Screen-space marker frame follows the rotated card's bounding box, including
+  // parent-owned token-stack tap rotation. Card art/animation is untouched.
+  const markerAngle = isRotatedFull ? tapAngle : 0;
+  const markerCos = Math.abs(Math.cos(markerAngle * Math.PI / 180)).toFixed(6);
+  const markerSin = Math.abs(Math.sin(markerAngle * Math.PI / 180)).toFixed(6);
+  const markerWidth = useArtCrop ? "var(--art-crop-w)" : "var(--card-w)";
+  const markerHeight = useArtCrop ? "var(--art-crop-h)" : "var(--card-h)";
   const highlightRadiusClass = useArtCrop ? "rounded-[6px]" : "rounded-lg";
 
   // ⧉ badge scales with the active card width var (same idiom as the keyword
@@ -1251,14 +1259,6 @@ export const PermanentCard = memo(function PermanentCard({
               className="absolute inset-0 z-20 bg-sky-500/25 mix-blend-screen pointer-events-none rounded-lg"
             />
           )}
-          {isRingBearer && (
-            <div
-              className="absolute bottom-1 left-1 z-20 rounded bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wide text-amber-950 shadow ring-1 ring-amber-100/70"
-              title={t("permanent.ringBearerTooltip")}
-            >
-              {t("permanent.ringBearer")}
-            </div>
-          )}
           <BlockedAbilitiesBadge obj={obj} />
         </div>
       ) : (
@@ -1329,14 +1329,6 @@ export const PermanentCard = memo(function PermanentCard({
             </div>
           )}
 
-          {isRingBearer && (
-            <div
-              className="absolute bottom-1 left-1 z-20 rounded bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wide text-amber-950 shadow ring-1 ring-amber-100/70"
-              title={t("permanent.ringBearerTooltip")}
-            >
-              {t("permanent.ringBearer")}
-            </div>
-          )}
 
           <BlockedAbilitiesBadge obj={obj} />
 
@@ -1376,11 +1368,10 @@ export const PermanentCard = memo(function PermanentCard({
         </>
       )}
 
-      {/* Keyword badges: a vertical column of square glyph badges straddling
-          the card's top-left edge. Rendered at the SHARED motion.div level
-          (after the art-crop/full-card ternary) so it appears in BOTH display
-          modes, and — being at the overflow-visible level, outside the rounded
-          overflow-hidden art wrapper — the half-off-card portion isn't clipped.
+      {/* Keyword markers straddle the top-left edge; status pills sit below.
+          The counter-rotating frame is shared by art-crop and full-card modes
+          and lives outside the rounded, overflow-hidden art wrapper, so the
+          off-card markers and below-card status pills aren't clipped.
           Badge size scales off the active card width var.
 
           Face-down permanents render the strip too. CR 708.2 + CR 708.2a: a
@@ -1398,6 +1389,17 @@ export const PermanentCard = memo(function PermanentCard({
           documents the contract on `battlefield_keyword_badges` itself and pins
           both halves (`face_down_keyword_badges_carry_only_granted_keywords`,
           `a_face_down_profile_ward_is_badged_like_any_public_keyword`). */}
+      <motion.div
+        data-marker-frame=""
+        className="pointer-events-none absolute left-1/2 top-1/2 z-30 -translate-x-1/2 -translate-y-1/2"
+        style={{
+          width: `calc(${markerWidth} * ${markerCos} + ${markerHeight} * ${markerSin})`,
+          height: `calc(${markerHeight} * ${markerCos} + ${markerWidth} * ${markerSin})`,
+        }}
+        animate={{ rotate: -markerAngle }}
+        initial={false}
+        transition={cardTransition}
+      >
       {showKeywordStrip && battlefieldKeywordBadges.length > 0 && (
         <KeywordStrip
           keywords={battlefieldKeywordBadges}
@@ -1406,11 +1408,16 @@ export const PermanentCard = memo(function PermanentCard({
           badgeSize={
             useArtCrop
               ? "clamp(11px, calc(var(--art-crop-w) * 0.22), 22px)"
-              : "clamp(13px, calc(var(--card-w) * 0.2), 26px)"
+              : "clamp(11px, calc(var(--card-w) * 0.2), 24px)"
           }
-          maxVisible={useArtCrop ? 4 : 5}
         />
       )}
+      <PermanentStatuses
+        object={obj}
+        ringBearer={isRingBearer}
+        cantBeBlocked={cantBeBlocked || temporaryCantBeBlockedSourceId !== undefined}
+      />
+      </motion.div>
 
       {hasSummoningSickness && (
         <SummoningSicknessOverlay variant={useArtCrop ? "artCrop" : "fullCard"} />
