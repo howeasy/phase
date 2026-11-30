@@ -1382,7 +1382,6 @@ export async function restoreGameState(
   if (!adapter) return "No adapter available";
 
   abandonPendingDispatches();
-  useGameStore.setState((s) => ({ rewindCount: s.rewindCount + 1 }));
   try {
     await adapter.restoreState(state);
   } catch (err) {
@@ -1396,6 +1395,7 @@ export async function restoreGameState(
     : [];
   useGameStore.getState().commitEngineSnapshot(snapshot, {
     extraState: {
+      rewindCount: useGameStore.getState().rewindCount + 1,
       // A restore that keeps this game's checkpoints rewinds the same game; any
       // other restore (an import) replaces it, so it starts a new game session
       // and session-bound work (e.g. the Show AI Hand request) re-binds to it.
@@ -1469,6 +1469,7 @@ export async function undoLastAction(): Promise<void> {
     const { commitEngineSnapshot, logHistory } = useGameStore.getState();
     commitEngineSnapshot(snapshot, {
       extraState: {
+        rewindCount: useGameStore.getState().rewindCount + 1,
         events: [],
         logHistory: logHistory.filter((entry) => entry.seq < previous.logSeq),
         stateHistory: stateHistory.slice(0, -1),
@@ -1482,7 +1483,7 @@ export async function undoLastAction(): Promise<void> {
   // restored state while the store still shows the one being undone.
   latestUndoId += 1;
   const undoId = latestUndoId;
-  useGameStore.setState((s) => ({ pendingUndoId: undoId, rewindCount: s.rewindCount + 1 }));
+  useGameStore.setState({ pendingUndoId: undoId });
   try {
     try {
       await adapter.restoreState(previous.state);

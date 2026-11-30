@@ -51,6 +51,7 @@ interface TagCandidate {
   entry: StackEntry;
   text: string;
   element: HTMLElement;
+  resolved: boolean;
 }
 
 const EMPTY_TAG_LIST: TriggerTag[] = [];
@@ -134,20 +135,19 @@ export function TriggerTagLayer() {
   const taggedEntryIds = useRef<Set<ObjectId>>(new Set());
   const lastEvents = useRef(events);
   const lastGeneration = useRef(generation);
+  const lastRewind = useRef(rewindCount);
   const timers = useRef<Set<number>>(new Set());
   const tagKeySeed = useRef(0);
   /** Cancels for tags still waiting on their card to land. */
   const waits = useRef<Set<() => void>>(new Set());
-  /** The latest push announced under each entry id; older waits are obsolete. */
-  const latestPush = useRef<Map<ObjectId, number>>(new Map());
-  const pushSeed = useRef(0);
-  /** Entries reported resolved: they left the stack by doing what the tag says. */
-  const resolvedIds = useRef<Set<ObjectId>>(new Set());
+  // Only a tag still waiting to land can use a resolution notice.
+  const pending = useRef(new Map<ObjectId, TagCandidate>());
   const outlines = useRef<Set<Animation>>(new Set());
 
   const cancelPendingAndOutlines = useCallback(() => {
     for (const cancel of waits.current) cancel();
     waits.current.clear();
+    pending.current.clear();
     for (const outline of outlines.current) outline.cancel();
     outlines.current.clear();
   }, []);
@@ -179,8 +179,6 @@ export function TriggerTagLayer() {
     for (const timer of timers.current) window.clearTimeout(timer);
     timers.current.clear();
     cancelPendingAndOutlines();
-    latestPush.current.clear();
-    resolvedIds.current.clear();
     taggedEntryIds.current.clear();
     publish(EMPTY_TAG_LIST);
   }, [publish, cancelPendingAndOutlines]);
@@ -194,23 +192,15 @@ export function TriggerTagLayer() {
     }
   }, [stack]);
 
-  // An undo or a restore takes the plays back: whatever was still waiting to be
-  // announced belongs to the state being left. (A commit with no events says
-  // nothing of the kind: reordering a hand reports none either.)
-  useLayoutEffect(() => {
-    for (const cancel of waits.current) cancel();
-    waits.current.clear();
-    latestPush.current.clear();
-    resolvedIds.current.clear();
-  }, [rewindCount]);
-
   useLayoutEffect(() => {
     // A new session owns no tag and no timer from the previous one. Consuming the
     // events present at this boundary keeps a rejoin/resync commit from tagging.
-    if (generation !== lastGeneration.current) {
+    if (generation !== lastGeneration.current || rewindCount !== lastRewind.current) {
       lastGeneration.current = generation;
+      lastRewind.current = rewindCount;
       lastEvents.current = events;
       clearAll();
+      for (const entry of useGameStore.getState().gameState?.stack ?? []) taggedEntryIds.current.add(entry.id);
       return;
     }
     // Mount/StrictMode and re-renders replay the same committed array.
@@ -218,7 +208,9 @@ export function TriggerTagLayer() {
     lastEvents.current = events;
     if (events.length === 0) return;
     for (const event of events) {
-      if (event.type === "StackResolved") resolvedIds.current.add(event.data.object_id);
+      if (event.type !== "StackResolved") continue;
+      const candidate = pending.current.get(event.data.object_id);
+      if (candidate) candidate.resolved = true;
     }
     if (typeof document === "undefined" || document.visibilityState === "hidden") return;
 
@@ -253,19 +245,16 @@ export function TriggerTagLayer() {
       if (!element) continue;
 
       queued.add(entry.id);
-      candidates.push({ entry, text, element });
+      candidates.push({ entry, text, element, resolved: false });
     }
 
     if (candidates.length === 0) return;
 
     // Every represented entry is spent now: a re-commit cannot tag it again.
-    const pushes = new Map<ObjectId, number>();
     for (const candidate of candidates) {
       const id = candidate.entry.id;
       taggedEntryIds.current.add(id);
-      resolvedIds.current.delete(id);
-      pushes.set(id, ++pushSeed.current);
-      latestPush.current.set(id, pushSeed.current);
+      pending.current.set(id, candidate);
     }
 
     const show = (candidates: TagCandidate[], speed: number) => {
@@ -344,21 +333,21 @@ export function TriggerTagLayer() {
       // The game may have moved on during the wait, so everything is asked again.
       const speedNow = usePreferencesStore.getState().animationSpeedMultiplier;
       const now = useGameStore.getState().gameState;
-      if (!now || !(speedNow > 0) || document.visibilityState === "hidden") return;
       const landed = find();
       const present = candidates.flatMap((candidate, index): TagCandidate[] => {
         const { id, source_id } = candidate.entry;
+        if (pending.current.get(id) !== candidate) return [];
+        pending.current.delete(id);
         const element = landed[index];
         const stands =
-          latestPush.current.get(id) === pushes.get(id)
-          && now.objects[String(source_id)]?.zone === "Battlefield"
-          && (now.stack.some((entry) => entry.id === id) || resolvedIds.current.has(id));
+          now?.objects[String(source_id)]?.zone === "Battlefield"
+          && (now.stack.some((entry) => entry.id === id) || candidate.resolved);
         return element && stands ? [{ ...candidate, element }] : [];
       });
-      if (present.length > 0) show(present, speedNow);
+      if (present.length && speedNow > 0 && document.visibilityState !== "hidden") show(present, speedNow);
     });
     waits.current.add(cancel);
-  }, [events, generation, publish, scheduleRemoval, clearAll]);
+  }, [events, generation, rewindCount, publish, scheduleRemoval, clearAll]);
 
   useEffect(
     () => () => {

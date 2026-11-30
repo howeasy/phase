@@ -102,6 +102,22 @@ describe("useGameplayPreferencesSync", () => {
     await waitFor(() => expect(dispatchActionForGameSession).toHaveBeenCalledTimes(10));
   });
 
+  it("restores Full Control after a checkpoint replaces the same actor's mode", async () => {
+    usePreferencesStore.setState({ priorityPassingMode: "FullControl" });
+    useGameStore.setState({ adapter, gameState, gameMode: "ai" });
+    renderHook(() => useGameplayPreferencesSync());
+    await waitFor(() => expect(dispatchActionForGameSession).toHaveBeenCalledTimes(3));
+    act(() => useGameStore.setState(s => ({
+      gameState: { ...gameState, priority_passing_modes: { 0: "AutoPass" } },
+      rewindCount: s.rewindCount + 1,
+      engineCommitEpoch: s.engineCommitEpoch + 1,
+    })));
+    await waitFor(() => expect(dispatchActionForGameSession).toHaveBeenCalledTimes(4));
+    expect(dispatchActionForGameSession).toHaveBeenLastCalledWith(
+      { type: "SetPriorityPassingMode", data: { mode: "FullControl" } }, adapter, expect.any(Number),
+    );
+  });
+
   it("retries rejected sends without duplicating successful preferences", async () => {
     vi.mocked(dispatchActionForGameSession)
       .mockRejectedValueOnce(new Error("transient"))

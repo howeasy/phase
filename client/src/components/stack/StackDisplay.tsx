@@ -354,7 +354,8 @@ export function StackDisplay({
   // whenever the group that resolves next is coalesced. Hover is the most
   // immediate pointer signal; a touch tap pins the highlight until it is
   // cleared; otherwise the next entry to resolve is active.
-  const activeEntry = hoveredStackEntryId ?? pinnedStackEntryId ?? stack[stack.length - 1]?.id;
+  const hovered = displayStack.find(entry => entry.id === hoveredStackEntryId);
+  const activeEntry = hovered?.id ?? pinnedStackEntryId ?? stack[stack.length - 1]?.id;
   const activeStackEntryId = activeEntry === undefined
     ? null
     : stackEntryRepresentatives.get(activeEntry) ?? activeEntry;
@@ -472,10 +473,11 @@ export function StackDisplay({
   // Anchor to the docked edge. Only the right side reserves room for the right
   // action rail (`--game-right-rail-offset`); the left edge has no such rail.
   const panelAnchorStyle: CSSProperties = dockedLeft
-    ? { top: panelTopPx, left: `calc(env(safe-area-inset-left) + ${rightOffsetPx}px)` }
+    ? { top: panelTopPx, left: `calc(env(safe-area-inset-left) + ${isCollapsed ? 0 : rightOffsetPx}px)` }
     : {
         top: panelTopPx,
-        right: `calc(env(safe-area-inset-right) + ${rightOffsetPx}px + var(--game-right-rail-offset, 0px))`,
+        right: isCollapsed ? "env(safe-area-inset-right)"
+          : `calc(env(safe-area-inset-right) + ${rightOffsetPx}px + var(--game-right-rail-offset, 0px))`,
       };
   // While the last entry's exit plays, the stack is already empty but the panel
   // that is leaving keeps the geometry it had: this wrapper is re-rendered every
@@ -546,7 +548,7 @@ export function StackDisplay({
           className="relative"
           style={{ width: panelWidth, height: panelHeight }}
         >
-          {isCollapsed && (
+          {isCollapsed ? (
             <button
               type="button"
               data-testid="stack-collapsed-tab"
@@ -581,8 +583,7 @@ export function StackDisplay({
                 />
               </svg>
             </button>
-          )}
-
+          ) : (
           <div className="pointer-events-auto relative flex h-full flex-col overflow-hidden rounded-[10px] border border-white/10 bg-gray-950/40 shadow-[0_16px_36px_rgba(0,0,0,0.25)] backdrop-blur-sm">
             <div
               // Above the pile so the buttons' 44px-tall tap areas keep their
@@ -677,6 +678,7 @@ export function StackDisplay({
               </div>
             </StackPileScroller>
           </div>
+          )}
         </motion.div>
         <StackTargetArcs
           stack={displayStack}

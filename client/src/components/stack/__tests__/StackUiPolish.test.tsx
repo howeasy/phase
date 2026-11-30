@@ -145,15 +145,18 @@ describe("third target", () => {
 
 describe("hidden stack", () => {
   it("collapses to a 44x64 tab that names the count and the entry resolving next", () => {
-    seedStack(trigger(10, "First Trigger"), trigger(11, "Next Up"));
+    // Both real ETB triggers: "When this creature enters, draw a card."
+    seedStack(trigger(10, "Elvish Visionary"), trigger(11, "Wall of Omens"));
     render(<StackDisplay effectiveMultiplayerBoardLayout="focused" />);
 
     fireEvent.click(screen.getByTestId("stack-collapse"));
     const tab = screen.getByTestId("stack-collapsed-tab");
+    expect(screen.queryByTestId("stack-collapse")).toBeNull();
+    expect(document.querySelector("[data-stack-entry]")).toBeNull();
     expect(tab).toHaveClass("w-11", "h-16");
     expect(tab).toHaveTextContent("2");
-    expect(tab).toHaveAttribute("aria-label", "Show the stack (2), next: Next Up");
-    expect(tab).toHaveAttribute("title", "Show the stack (2), next: Next Up");
+    expect(tab).toHaveAttribute("aria-label", "Show the stack (2), next: Wall of Omens");
+    expect(tab).toHaveAttribute("title", "Show the stack (2), next: Wall of Omens");
     // The visible sliver is the tab's own width, and a right-docked panel
     // leaves the tab flush with the left edge of that sliver.
     expect(tab).toHaveAttribute("data-collapsed-peek", "44");
@@ -353,6 +356,27 @@ describe("tap arrows", () => {
       type: "ChooseTarget",
       data: { target: { Object: 56 } },
     });
+  });
+
+  it("highlights the remaining spell when the hovered one resolves without mouseleave", () => {
+    const bolt = buildStackEntry({ id: 10, source_id: 10, controller: 0 });
+    const shock = buildStackEntry({ id: 11, source_id: 11, controller: 1 });
+    const state = buildGameState({ stack: [bolt, shock], derived: { stack_entry_details: {
+      "10": { kind_label: "Spell", source_name: "Lightning Bolt",
+        ability_description: "Lightning Bolt deals 3 damage to any target.",
+        targets: [{ target: { Player: 1 }, label: "Opponent" }] },
+      "11": { kind_label: "Spell", source_name: "Shock",
+        ability_description: "Shock deals 2 damage to any target.",
+        targets: [{ target: { Player: 0 }, label: "You" }] },
+    } } });
+    useGameStore.setState({ gameState: state, waitingFor: state.waiting_for });
+    render(<StackDisplay effectiveMultiplayerBoardLayout="focused" />);
+    fireEvent.mouseEnter(document.querySelector('[data-stack-entry="10"]')!);
+    expect(screen.getByTestId("active-arc")).toHaveAttribute("data-active", "10");
+    fireEvent.mouseEnter(document.querySelector('[data-stack-entry="11"]')!);
+    expect(screen.getByTestId("active-arc")).toHaveAttribute("data-active", "11");
+    act(() => useGameStore.setState({ gameState: { ...state, stack: [bolt] } }));
+    expect(screen.getByTestId("active-arc")).toHaveAttribute("data-active", "10");
   });
 
   it("hands the highlight back when the pinned entry leaves the stack", () => {
