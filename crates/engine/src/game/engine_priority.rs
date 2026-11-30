@@ -252,7 +252,9 @@ fn run_post_action_pipeline_from_with_policy(
     // in this action starts after it.
     state.announcement_event_scope = state.announcement_event_scope.advanced_to(events.len());
     if cleanup {
-        super::engine_resolution_choices::advance_after_cleanup_settlement(state, events, &settled?);
+        super::engine_resolution_choices::advance_after_cleanup_settlement(
+            state, events, &settled?,
+        );
         Ok(state.waiting_for.clone())
     } else {
         settled

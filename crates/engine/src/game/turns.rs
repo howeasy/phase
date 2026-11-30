@@ -3484,7 +3484,12 @@ pub fn execute_cleanup(state: &mut GameState, events: &mut Vec<GameEvent>) -> Op
         }
         // The step-begin event will no longer be in the discard answer's buffer.
         if let Some(start) = events.iter().rposition(|event| {
-            matches!(event, GameEvent::PhaseChanged { phase: Phase::Cleanup })
+            matches!(
+                event,
+                GameEvent::PhaseChanged {
+                    phase: Phase::Cleanup
+                }
+            )
         }) {
             defer_cleanup_observers(state, events, start);
         }
@@ -3771,7 +3776,10 @@ fn finish_cleanup_actions(state: &mut GameState, events: &mut Vec<GameEvent>) {
     clear_saddled_designations(state);
 }
 
-fn stack_cleanup_triggers(state: &mut GameState, events: &mut Vec<GameEvent>) -> Option<WaitingFor> {
+fn stack_cleanup_triggers(
+    state: &mut GameState,
+    events: &mut Vec<GameEvent>,
+) -> Option<WaitingFor> {
     // CR 514.3a: "At this point, the game checks to see if any state-based
     // actions would be performed and/or ANY TRIGGERED ABILITIES ARE WAITING TO
     // BE PUT ONTO THE STACK (including those that trigger 'at the beginning of
