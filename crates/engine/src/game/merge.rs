@@ -670,8 +670,9 @@ pub(crate) fn plan_merged_component_moves(
 }
 
 /// Non-arranged component delivery keeps the existing serial split path.
-/// CR 708.9: Revealing a buried face-down survivor on split still requires
-/// restoring its component status at the leave boundary, after merged LKI.
+/// CR 708.9: A face-down component must be revealed as it leaves; a buried
+/// face-down survivor does not yet get its component status restored here
+/// (known gap, listed in the PR's Validation Failures).
 pub(super) fn detach_merge_for_serial_delivery(state: &mut GameState, merged_id: ObjectId) {
     let survivor = &state.objects[&merged_id];
     let successor = leave_successor(survivor);
