@@ -361,7 +361,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
           <button
             type="button"
             onClick={onExpand}
-            className="absolute left-1 top-1 z-[60] flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-[10px] font-bold text-white ring-1 ring-gray-500 transition-colors hover:bg-black"
+            className="game-scaled-chrome absolute left-1 top-1 z-[60] flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-[10px] font-bold text-white ring-1 ring-gray-500 transition-colors hover:bg-black"
             aria-label={t("permanent.collapseGroup", { name: group.name })}
             title={t("permanent.collapseGroup", { name: group.name })}
           >
@@ -459,8 +459,8 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
             }`}
             style={{
               transitionDuration: `${180 * pace}ms`,
-              fontSize: "clamp(8px, calc(var(--card-h, 88px) * 0.095), 12px)",
-              paddingBlock: "clamp(1px, calc(var(--card-h, 88px) * 0.012), 2px)",
+              fontSize: "clamp(8px, calc(var(--card-h, 88px) * 0.095), calc(12px * var(--screen-scale)))",
+              paddingBlock: "clamp(1px, calc(var(--card-h, 88px) * 0.012), calc(2px * var(--screen-scale)))",
             }}
             aria-label={t("permanent.expandGroup", { name: group.name })}
           >
@@ -470,6 +470,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
             <span
               aria-hidden
               data-group-attack-flag="true"
+              style={{ zoom: "var(--screen-scale)" }}
               className="absolute left-1/2 top-[-11px] z-30 grid h-[22px] w-[26px] -translate-x-1/2 place-items-center rounded-md bg-[#ff8a3d] shadow-[0_2px_6px_rgba(0,0,0,0.6)]"
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2a1000" strokeWidth="2.6">
@@ -490,7 +491,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
               setFanOpen(true);
             }}
             className="absolute -right-3 -top-3 z-40 flex h-7 w-7 items-center justify-center rounded-lg border border-slate-500 bg-slate-950 text-slate-200 opacity-0 shadow-[0_2px_8px_rgba(0,0,0,0.65)] transition-opacity duration-150 group-hover/stack:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 motion-reduce:transition-none"
-            style={{ transitionDuration: `${150 * pace}ms` }}
+            style={{ zoom: "var(--screen-scale)", transitionDuration: `${150 * pace}ms` }}
             aria-label={t("permanent.fanOpen", { name: group.name })}
             title={t("permanent.fanOpen", { name: group.name })}
             aria-haspopup="dialog"
@@ -665,6 +666,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   return (
     <div
       className="relative"
+      data-staggered-group=""
       data-token-sheen-ms={sheen && 2600 * pace}
       style={{
         ...sheen,
@@ -676,7 +678,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
       {group.ids.map((id, i) => (
         <div
           key={id}
-          className="absolute top-0"
+          className="absolute top-0 flex"
           style={{
             left: `${i * staggerPx}px`,
             // A preview source must rise above unselected cards in this local

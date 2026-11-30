@@ -1,3 +1,5 @@
+import { screenScale } from "../../utils/screenScale.ts";
+
 // ─── Stack fan geometry ───
 // The controller tag sits under the printed title, clear of the card's count,
 // X and Next badges above it, and the whole tag must show on a covered card:
@@ -20,6 +22,9 @@ export const STACK_NAME_TAG_CLEARANCE_PX = 2;
  * tag ends at 42px, so every card steps at least 44px.
  */
 export function stackFanStepPx(cardHeight: number): number {
-  const tagTop = Math.max(26, Math.ceil(cardHeight * 0.105));
-  return tagTop + STACK_NAME_TAG_HEIGHT_PX + STACK_NAME_TAG_CLEARANCE_PX;
+  // The tag and its clearance are inside zoomed chrome; the percentage
+  // offset is relative to the unzoomed card. StackDisplay tracks live resize.
+  const scale = screenScale();
+  const tagTop = Math.max(26 * scale, cardHeight * 0.105);
+  return Math.ceil(tagTop + (STACK_NAME_TAG_HEIGHT_PX + STACK_NAME_TAG_CLEARANCE_PX) * scale);
 }

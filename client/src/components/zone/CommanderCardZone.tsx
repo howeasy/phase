@@ -484,6 +484,7 @@ function CommanderCard({
           card and hide the cost pips. */}
       {!splitOverview && (
         <div
+          style={{ zoom: "var(--screen-scale)" }}
           className={`absolute -top-1 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-sm px-1.5 py-px text-[8px] font-bold shadow ${
             isSignatureSpell
               ? "bg-violet-800 text-violet-100"
@@ -504,6 +505,7 @@ function CommanderCard({
           into two lines; centered overhang beats a wrapped pill. */}
       {tax > 0 && (
         <div
+          style={{ zoom: "var(--screen-scale)" }}
           className={`absolute -bottom-1 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-sm py-px font-bold shadow ${
             isSignatureSpell
               ? "bg-violet-950 text-violet-200"
@@ -520,7 +522,7 @@ function CommanderCard({
           cost={displayCost}
           isReduced={false}
           size={splitOverview || isCompactHeight ? "2xs" : "xs"}
-          className="absolute right-[4%] top-[2%]"
+          className="game-scaled-chrome absolute right-[4%] top-[2%]"
         />
       )}
       {carry.enabled && (
@@ -674,7 +676,7 @@ function ConspiracyCard({
 
       {/* Conspiracy badge */}
       {!splitOverview && (
-        <div className="absolute -top-1 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-sm bg-purple-800 px-1.5 py-px text-[8px] font-bold text-purple-100 shadow">
+        <div className="game-scaled-chrome absolute -top-1 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-sm bg-purple-800 px-1.5 py-px text-[8px] font-bold text-purple-100 shadow">
           {t("zone.conspiracy")}
         </div>
       )}
@@ -788,7 +790,7 @@ function BossCard({
 
       {/* Boss badge */}
       {!splitOverview && (
-        <div className="absolute -top-1 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-sm bg-rose-800 px-1.5 py-px text-[8px] font-bold text-rose-100 shadow">
+        <div className="game-scaled-chrome absolute -top-1 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-sm bg-rose-800 px-1.5 py-px text-[8px] font-bold text-rose-100 shadow">
           {t("zone.boss")}
         </div>
       )}

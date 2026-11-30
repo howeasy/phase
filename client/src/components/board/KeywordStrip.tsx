@@ -61,7 +61,7 @@ export const KeywordStrip = memo(function KeywordStrip({
           <KeywordMarker keyword={item.keyword} granted={item.granted} />
         </span>
       ))}
-      {hidden > 0 && <span className="flex aspect-square h-full max-w-full items-center justify-center rounded-full border border-slate-300 bg-slate-950 font-bold leading-none text-amber-200" style={{ fontSize: "clamp(9px, 0.6em, 14px)" }}>+{hidden}</span>}
+      {hidden > 0 && <span className="flex aspect-square h-full max-w-full items-center justify-center rounded-full border border-slate-300 bg-slate-950 font-bold leading-none text-amber-200" style={{ fontSize: "clamp(9px, 0.6em, calc(14px * var(--screen-scale)))" }}>+{hidden}</span>}
     </MarkerDetails>
   );
 });

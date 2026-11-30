@@ -1,5 +1,3 @@
-import { COMMAND_DOCK_INLINE_SCALE } from "../zone/CommandDock.tsx";
-import { commandZoneLeaders } from "../../viewmodel/commanderColumn.ts";
 import { attackRoomPx } from "../../animation/attackSlide.ts";
 import type { ParseKeys } from "i18next";
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
@@ -18,6 +16,7 @@ import {
 } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
+import { useCornerClearance } from "../../hooks/useCornerClearance.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import type { GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
@@ -26,7 +25,8 @@ import { turnMarkerFor } from "../../viewmodel/stateDisplay.ts";
 import { BattlefieldRow } from "./BattlefieldRow.tsx";
 import { BattlefieldZoneOverflow } from "./BattlefieldZoneOverflow.tsx";
 import { CompactStrip } from "./CompactStrip.tsx";
-import { CommandDock } from "../zone/CommandDock.tsx";
+import { COMMAND_DOCK_INLINE_SCALE, CommandDock } from "../zone/CommandDock.tsx";
+import { commandZoneLeaders } from "../../viewmodel/commanderColumn.ts";
 import { DraggableWidget } from "../flexlayout/DraggableWidget.tsx";
 import { ColumnEdgeHandle } from "../flexlayout/ColumnEdgeHandle.tsx";
 import { CellAlignControl } from "../flexlayout/CellAlignControl.tsx";
@@ -133,6 +133,7 @@ function MiddleRowCell({
       style={cell.style}
       data-debug-label={cell.debugLabel}
       data-flex-zone={cell.flexZone}
+      data-command-track={cellKey === "command" ? "" : undefined}
     >
       <span
         className={`pointer-events-none absolute -top-2.5 left-1 z-20 flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-950 shadow ${cell.badgeClass}`}
@@ -222,6 +223,8 @@ export function PlayerArea({
     () => [...(battlefieldView?.support ?? []), ...(battlefieldView?.planeswalkers ?? [])],
     [battlefieldView?.support, battlefieldView?.planeswalkers],
   );
+  const hasOtherRow = Boolean(battlefieldView?.other.length);
+  const boardColumn = useCornerClearance(Boolean(gameState) && commandZoneInCorner, hasOtherRow);
 
   if (!gameState) return null;
 
@@ -289,7 +292,7 @@ export function PlayerArea({
     lands: {
       // `flexGrow` overrides `flex-1`'s grow so the lands/support boundary sits
       // at the stored ratio; shrink/basis from `flex-1` are unchanged.
-      className: `z-10 flex min-w-0 basis-0 flex-1 gap-2 pl-2 ${landAlignClass}`,
+      className: `z-10 flex min-w-0 basis-0 flex-1 gap-2 pl-[calc(0.5rem+var(--art-crop-w)*0.08)] ${landAlignClass}`,
       style: { ...landStyle, flexGrow: landSupportRatio },
       debugLabel: "Lands",
       flexZone: isOwnArea ? "lands-col" : undefined,
@@ -302,7 +305,8 @@ export function PlayerArea({
             groups={partitioned?.lands ?? []}
             zone="lands"
             side="left"
-            className="justify-start pl-[calc(var(--art-crop-w)*0.08)] pr-0"
+            className={landsJustify}
+            opponent={isMirrored}
             showCollapseControl={isOwnArea}
             splitOverview={splitOverview}
           />
@@ -313,7 +317,7 @@ export function PlayerArea({
     // (mirrors the lands column). A thin divider (`supportDividerIndex`) separates
     // the two sub-clusters without stacking them onto a second row.
     support: {
-      className: `z-10 flex min-w-0 basis-0 flex-1 gap-2 ${supportAlignClass}`,
+      className: `z-10 flex min-w-0 basis-0 flex-1 gap-2 pr-[calc(var(--art-crop-w)*0.08)] ${supportAlignClass}`,
       style: { ...supportStyle, flexGrow: 1 - landSupportRatio },
       debugLabel: "Support",
       flexZone: isOwnArea ? "support-col" : undefined,
@@ -326,7 +330,8 @@ export function PlayerArea({
           zone="support"
           side="right"
           dividerBeforeIndex={supportDividerIndex}
-          className="justify-end pl-0 pr-[calc(var(--art-crop-w)*0.08)]"
+          className={supportJustify}
+          opponent={isMirrored}
           showCollapseControl={isOwnArea}
           splitOverview={splitOverview}
         />
@@ -371,11 +376,13 @@ export function PlayerArea({
   // stay tappable.
   // The corner column's command card floats over the right end of this row, so
   // the row stops short of it rather than putting permanents underneath.
-  // The opponent's command card, under their piles, can reach into this row too.
-  const cornerDockReserve = (commandZoneInCorner || commandUnderPiles) && hasCommandCard
-    ? {
-        paddingRight: `calc(var(--card-base) * var(--card-size-scale) * ${COMMAND_DOCK_INLINE_SCALE} + 1.25rem)`,
-      }
+  const cornerDockCardPadding = `calc(var(--card-base) * var(--card-size-scale) * ${COMMAND_DOCK_INLINE_SCALE} + 1.25rem)`;
+  const cornerDockReserve = commandZoneInCorner ? {
+    paddingRight: "var(--occupied-corner, 0px)",
+    paddingLeft: "var(--occupied-left, 0px)",
+  } : commandUnderPiles && hasCommandCard
+    // The opponent's command card, under their piles, can reach into this row.
+    ? { paddingRight: cornerDockCardPadding }
     : undefined;
   const middleRow =
     isOwnArea && flexEditMode ? (
@@ -385,6 +392,7 @@ export function PlayerArea({
         values={middleOrder}
         onReorder={setFlexMiddleRowOrder}
         className={middleRowClass}
+        style={cornerDockReserve}
         data-debug-label="Middle Row"
       >
         {middleOrder.map((key) => (
@@ -418,6 +426,7 @@ export function PlayerArea({
               style={cell.style}
               data-debug-label={cell.debugLabel}
               data-flex-zone={cell.flexZone}
+              data-command-track={key === "command" ? "" : undefined}
             >
               {cell.content}
             </div>
@@ -471,11 +480,14 @@ export function PlayerArea({
 
   const areaGap = splitOverview ? "gap-2.5" : isCompactHeight ? "gap-0.5" : "gap-2";
   const verticalPlacement = mode === "full"
-    ? isCompactHeight ? "pt-0 pb-0.5" : "pt-1 pb-8"
+    ? isCompactHeight ? "py-[3px]" : "pt-1 pb-8"
     : splitOverview
       ? "justify-start py-1"
-      : isCompactHeight ? "justify-end py-0" : "justify-end py-1";
+      : isCompactHeight ? "justify-end py-[3px]" : "justify-end py-1";
   const mirroredCreatureAlign = "items-end";
+  // Move space from the existing attack gutter to the lit edge; don't
+  // charge compact creatures twice for the same six frame pixels.
+  const gutter = attackRoomPx(isCompactHeight) - (isCompactHeight && !splitOverview ? (isMirrored ? 6 : 4) : 0);
 
   return (
     <div
@@ -506,6 +518,8 @@ export function PlayerArea({
         : undefined}
     >
       <div
+        ref={boardColumn}
+        data-board-rows=""
         className={`flex min-w-0 flex-1 flex-col px-1 ${areaGap} ${verticalPlacement}`}
       >
         {isMirrored ? (
@@ -517,12 +531,14 @@ export function PlayerArea({
             </div>
             <div
               className={`flex min-h-0 flex-1 ${mirroredCreatureAlign} px-2`}
-              style={{ paddingBottom: attackRoomPx(isCompactHeight) }}
+              data-creature-lane=""
+              style={{ paddingBottom: gutter }}
               data-debug-label="Opp Creatures"
             >
               <BattlefieldZoneOverflow
                 groups={creatures}
                 zone="creatures"
+                opponent
                 side="left"
                 className="w-full"
                 splitOverview={splitOverview}
@@ -532,8 +548,9 @@ export function PlayerArea({
         ) : (
           <>
             <div
+              data-creature-lane=""
               className="min-h-0 flex-1 px-2"
-              style={{ paddingTop: attackRoomPx(isCompactHeight) }}
+              style={{ paddingTop: gutter }}
               data-debug-label="Creatures"
             >
               <BattlefieldZoneOverflow
@@ -542,11 +559,15 @@ export function PlayerArea({
                 side="left"
               />
             </div>
-            <div className={`relative ${isCompactHeight ? "min-h-0 max-h-[40%]" : "shrink-0"}`}>
+            <div data-middle-band="" className={`relative ${isCompactHeight ? "min-h-0 max-h-[40%]" : "shrink-0"}`}>
               {middleRow}
               {hudBand}
             </div>
-            <BattlefieldRow groups={partitioned?.other ?? []} rowType="other" />
+            {hasOtherRow && (
+              <div className="flex flex-col">
+                <BattlefieldRow groups={partitioned?.other ?? []} rowType="other" />
+              </div>
+            )}
           </>
         )}
       </div>

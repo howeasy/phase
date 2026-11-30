@@ -207,7 +207,7 @@ export function TurnStatusLine({
       className={`group relative flex ${isPanel ? "items-start" : "items-center"} rounded-[8px] border font-medium tracking-wide shadow-[0_8px_20px_rgba(15,23,42,0.38)] ${
         isPanel
           ? "min-h-[38px] w-full rounded-[10px] px-3 py-2 text-[12.5px] font-bold leading-[1.3]"
-          : "max-w-[min(22rem,calc(100vw-1.25rem))] px-2.5 py-1 text-[11px]"
+          : "game-scaled-chrome max-w-[min(22rem,calc(100vw-1.25rem))] px-2.5 py-1 text-[11px]"
       } ${compact ? "gap-1" : ""} ${tone} ${turnBorderClass} ${attentionClass} [@media(max-height:500px)]:px-2 [@media(max-height:500px)]:py-0.5 [@media(max-height:500px)]:text-[10px]`}
     >
       {compact ? (
