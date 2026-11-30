@@ -112,10 +112,13 @@ fn push_spell_entry(
     state: &mut GameState,
     id: ObjectId,
     controller: PlayerId,
-    ability: Option<ResolvedAbility>,
+    mut ability: Option<ResolvedAbility>,
     casting_variant: CastingVariant,
 ) {
     let card_id = state.objects[&id].card_id;
+    if let Some(declared) = &mut ability {
+        declared.capture_target_incarnations_recursive(state);
+    }
     state.stack.push_back(StackEntry {
         id,
         source_id: id,
@@ -890,13 +893,15 @@ mod resolution_choices_route_to_the_live_controller {
             .core_types
             .push(CoreType::Creature);
         // Rebuild the ability with the mutate target now that it exists.
+        let mut targeted = ResolvedAbility::new(
+            Effect::unimplemented("test", "mutate fixture"),
+            vec![TargetRef::Object(target)],
+            spell,
+            P1,
+        );
+        targeted.capture_target_incarnations_recursive(&state);
         if let StackEntryKind::Spell { ability, .. } = &mut state.stack.back_mut().unwrap().kind {
-            *ability = Some(Box::new(ResolvedAbility::new(
-                Effect::unimplemented("test", "mutate fixture"),
-                vec![TargetRef::Object(target)],
-                spell,
-                P1,
-            )));
+            *ability = Some(Box::new(targeted));
         }
         if let StackEntryKind::Spell {
             casting_variant, ..
@@ -1128,30 +1133,14 @@ mod resolution_choices_route_to_the_live_controller {
     }
 }
 
-// ---------------------------------------------------------------------------
-// V5c — the by-default sites still answer the CR 112.2 caster
-// ---------------------------------------------------------------------------
-
-/// `by_default_stack_entry_controller_sites_still_answer_the_caster` — mutate's
-/// target recheck (`FilterContext::from_source_with_controller(entry.id,
-/// entry.controller)`) is a by-default (`entry.controller`) site that P1.5
-/// deliberately does NOT route to `live_controller`. REVERT-FAILING: route
-/// this site to `live_controller` and BOTH sub-cases below flip — a target
-/// owned by the THIEF would become legal, and a target owned by the CASTER
-/// would become illegal, once the spell is stolen.
-///
-/// (The recheck's own approximation of CR 702.140a's true owner axis —
-/// `entry.controller` rather than `state.objects[&entry.id].owner` — is a
-/// separate, pre-existing `KNOWN LIMITATION` this row does not exercise; it
-/// is annotated at the site itself, not fixed by this run.)
+/// CR 702.140a: stealing the mutating spell changes its controller, not its
+/// owner. Exactly the target with the same owner must still be legal.
 #[test]
-fn mutate_recheck_stays_anchored_to_entry_controller_after_a_steal() {
+fn mutate_recheck_stays_anchored_to_spell_owner_after_a_steal() {
     let caster = P1;
     let thief = P0;
 
-    // Sub-case A: a target owned by the CASTER remains LEGAL after the steal
-    // (the recheck still reads `entry.controller`, unaffected by the thief's
-    // live control).
+    // The original caster owns this spell even after the control change.
     {
         let mut state = new_state();
         let spell = spell_object(&mut state, caster, "Stolen Mutate Spell A", 1, Zone::Stack);
@@ -1187,8 +1176,7 @@ fn mutate_recheck_stays_anchored_to_entry_controller_after_a_steal() {
         resolve_top(&mut state, &mut events);
         assert!(
             matches!(state.waiting_for, WaitingFor::MutateMergeChoice { .. }),
-            "a caster-owned target must remain LEGAL after the steal (recheck still \
-             reads entry.controller, not live_controller)"
+            "the target and the stolen spell still have the same owner"
         );
     }
 

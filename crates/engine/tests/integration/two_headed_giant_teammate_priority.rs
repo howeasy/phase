@@ -2417,6 +2417,13 @@ fn committed_warden_pass_cycle(full_control_p1: bool) -> (GameRunner, ObjectId) 
         P1,
         vec![ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![])],
     );
+    // P2 must actually have a response to the Warden trigger: an actionless
+    // opposing representative may auto-pass before the explicit pass below.
+    sc.add_real_card(P2, "Stifle", Zone::Hand, db);
+    sc.with_mana_pool(
+        P2,
+        vec![ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![])],
+    );
     let mut runner = sc.build();
     park_p0(&mut runner);
     if full_control_p1 {

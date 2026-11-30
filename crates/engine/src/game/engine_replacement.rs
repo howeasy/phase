@@ -1024,6 +1024,23 @@ fn finish_abandoned_replacement(
     boundary: &ProposedEvent,
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
+    // CR 800.4a: abandoning the spell's final move is not delivery. Retire
+    // its report with that incarnation, not with the chooser's priority wait.
+    if let Some(crate::types::game_state::StackReportDebt::SpellDelivery {
+        spell, destination, ..
+    }) = state.resolving_stack_outcome
+    {
+        if matches!(boundary, ProposedEvent::ZoneChange { object_id, from: Zone::Stack, to, .. }
+            if *object_id == spell.object_id && *to == destination)
+            && !spell.is_current(state)
+        {
+            super::stack::finish_resolving_stack_entry(
+                state,
+                super::lifecycle::DelayedTerminalDisposition::Eliminated,
+            );
+            state.resolution_source_relatch = None;
+        }
+    }
     // This is cancellation, not replacement prevention: no paid-cost completion,
     // occurrence, or Prevented staged terminal is fabricated for the lost member.
     // CR 800.4j + CR 500.8: a continuing game's BeginPhase menu is obsolete,

@@ -21242,14 +21242,19 @@ pub fn handle_cast_spell_with_payment_mode(
     // Bestow opt-in flow: mutate is opt-in via `variant_override`, so a
     // fall-through proceeds as a normal creature cast.
     //
-    // Offered from the hand and from the command zone — CR 702.140a places no
-    // zone restriction, and a mutate creature that is also a commander (e.g.
-    // Otrimi, the Ever-Playful) is cast for its mutate cost straight from the
-    // command zone (CR 903.9 cast permission applies; commander tax is added by
-    // the normal cost pipeline).
-    //
+    // CR 118.9a: an exile permission may supply the zone authority but not a
+    // second alternative cost. Use the same election as cast preparation.
     if let Some(obj) = state.objects.get(&object_id) {
-        if matches!(obj.zone, Zone::Hand | Zone::Command) {
+        if matches!(obj.zone, Zone::Hand | Zone::Command)
+            || (obj.zone == Zone::Exile
+                && has_exile_cast_permission(
+                    state,
+                    obj,
+                    player,
+                    state.turn_number,
+                    Some(CastingVariant::Mutate),
+                ))
+        {
             if let Some(mutate_cost) = obj.keywords.iter().find_map(|k| match k {
                 crate::types::keywords::Keyword::Mutate(cost) => Some(cost.clone()),
                 _ => None,

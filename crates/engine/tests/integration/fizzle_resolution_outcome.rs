@@ -797,15 +797,14 @@ fn vandal_with_no_artifact_has_one_placement_identity_but_no_resolving_trigger()
     })
     .unwrap();
     assert_eq!(batch.items_resolved, 1);
+    assert_eq!(batch.events.iter().filter(|event| matches!(event,
+        GameEvent::AbilityTriggered { source_id, stack_entry: None, .. } if *source_id == vandal
+    )).count(), 1);
     let triggers: Vec<_> = batch
         .events
         .iter()
         .filter_map(|event| match event {
-            GameEvent::AbilityTriggered {
-                source_id,
-                stack_entry,
-                ..
-            } if *source_id == vandal => *stack_entry,
+            GameEvent::StackResolved { object_id, outcome: StackResolutionOutcome::NoLegalTarget } => Some(*object_id),
             _ => None,
         })
         .collect();
@@ -912,9 +911,8 @@ fn station_reports_only_after_the_counter_replacement() {
     scenario.at_phase(Phase::PreCombatMain);
     let ship = scenario.add_real_card(P0, "The Seriema", Zone::Battlefield, db);
     let bear = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
-    for _ in 0..2 {
-        scenario.add_real_card(P0, "Doubling Season", Zone::Battlefield, db);
-    }
+    scenario.add_real_card(P0, "Doubling Season", Zone::Battlefield, db);
+    scenario.add_real_card(P0, "Pir, Imaginative Rascal", Zone::Battlefield, db);
     let mut runner = scenario.build();
     runner
         .act(GameAction::ActivateStation {
@@ -940,20 +938,26 @@ fn station_reports_only_after_the_counter_replacement() {
         .events
         .iter()
         .any(|event| matches!(event, GameEvent::Stationed { .. })));
-    let result = runner
-        .act(GameAction::ChooseReplacement { index: 0 })
-        .unwrap();
-    assert_eq!(
-        runner.state().objects[&ship]
-            .counters
-            .get(&CounterType::Generic("charge".into())),
-        Some(&8)
-    );
-    assert_eq!(result.events.iter().filter(|e| matches!(e, GameEvent::Stationed { spacecraft_id, creature_id, .. } if *spacecraft_id == ship && *creature_id == bear)).count(), 1);
-    assert_eq!(
-        stack_outcomes(&result.events, entry),
-        [StackResolutionOutcome::Resolved]
-    );
+    let waiting = runner.state().clone();
+    let mut totals = [0; 2];
+    for (index, total) in totals.iter_mut().enumerate() {
+        *runner.state_mut() = waiting.clone();
+        let result = runner.act(GameAction::ChooseReplacement { index }).unwrap();
+        *total = runner.state().objects[&ship].counters[&CounterType::Generic("charge".into())];
+        assert_eq!(
+            result.events.iter().filter(|e| matches!(
+                e, GameEvent::Stationed { spacecraft_id, creature_id, .. }
+                    if *spacecraft_id == ship && *creature_id == bear
+            )).count(),
+            1
+        );
+        assert_eq!(
+            stack_outcomes(&result.events, entry),
+            [StackResolutionOutcome::Resolved]
+        );
+    }
+    totals.sort_unstable();
+    assert_eq!(totals, [5, 6]);
 }
 
 #[test]

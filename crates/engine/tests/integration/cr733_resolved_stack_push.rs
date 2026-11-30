@@ -364,7 +364,7 @@ fn real_cast_journals_an_exact_put_stack_push() {
 fn recorded_push_carries_the_bound_force_block_source() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    scenario.add_basic_land(P0, ManaColor::White);
+    let plains = scenario.add_basic_land(P0, ManaColor::White);
     let sled = scenario
         .add_creature_from_oracle(P0, "Auriok Siege Sled", 3, 5, AURIOK_SIEGE_SLED)
         .id();
@@ -382,7 +382,10 @@ fn recorded_push_carries_the_bound_force_block_source() {
         },
     )
     .unwrap();
-    let tap = engine::ai_support::flat_priority_actions(runner.state())
+    let tap = engine::ai_support::legal_actions_full(runner.state())
+        .2
+        .remove(&plains)
+        .expect("Plains has legal actions")
         .into_iter()
         .find(|action| matches!(action, GameAction::TapLandForMana { .. }))
         .expect("the Plains has an activatable mana ability");

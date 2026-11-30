@@ -311,12 +311,19 @@ fn resolve_all_ready_prefix_with_inner(
             }
         };
 
-        // CR 117.5 + CR 704.3 + CR 603.3b: do not collapse across any new
-        // checkpoint work. In particular, if item N causes a shuffle/dies/etc.
-        // trigger, this refuses N and leaves it on the live stack for ordinary
-        // priority, while earlier committed entries remain collapsed.
+        // A restore cannot cross a stack-growing checkpoint. A live, unanimous
+        // pass can finish the original top, but cannot authorize the new work.
+        let new_work = proof.stack.len() >= stack_before;
+        let live_remainder = new_work
+            && continuation == ResolveAllContinuation::AutoPassRemainder
+            && run.scope == crate::types::actions::ResolveAllScope::Shared
+            && state.stack.back().is_some_and(|top| {
+                boundary.events.iter().any(|event| {
+                    matches!(event, GameEvent::StackResolved { object_id, .. } if *object_id == top.id)
+                })
+            });
         if stack_resolved_count(&boundary.events) != 1
-            || proof.stack.len().saturating_add(1) != stack_before
+            || (proof.stack.len().saturating_add(1) != stack_before && !live_remainder)
             || !matches!(proof.waiting_for, WaitingFor::Priority { .. })
             || !stack::priority_checkpoint_is_settled(&proof)
             || !consent_authorization_matches(&proof, &run)
@@ -331,6 +338,9 @@ fn resolve_all_ready_prefix_with_inner(
         events.extend(boundary.events);
         log_entries.extend(boundary.log_entries);
         *state = proof;
+        if new_work {
+            break;
+        }
     }
 
     // Authorization is one run only. Once the proved prefix ends, no later

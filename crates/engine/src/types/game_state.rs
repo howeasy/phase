@@ -20025,6 +20025,13 @@ pub(crate) fn validate_trigger_firing_coherence(state: &GameState) -> Result<(),
 /// spell (CR 608.3: its resolution is not the instant/sorcery path) is rejected
 /// rather than published.
 pub(crate) fn validate_owed_spell_final_part_coherence(state: &GameState) -> Result<(), String> {
+    validate_final_part_at_boundary(state, None)
+}
+
+fn validate_final_part_at_boundary(
+    state: &GameState,
+    casting_parent: Option<ObjectId>,
+) -> Result<(), String> {
     if let Some(outcome) = state
         .pending_replacement
         .as_ref()
@@ -20047,7 +20054,8 @@ pub(crate) fn validate_owed_spell_final_part_coherence(state: &GameState) -> Res
         match debt {
             StackReportDebt::Instructions { entry: id }
                 if entry.id == id
-                    && !crate::game::engine::resolution_instructions_are_done(state) => {}
+                    && (casting_parent == Some(id)
+                        || !crate::game::engine::resolution_instructions_are_done(state)) => {}
             StackReportDebt::SpellDelivery {
                 spell,
                 destination,
@@ -35945,8 +35953,27 @@ impl GameStateDecode {
     }
 
     pub(crate) fn decode(
+        value: serde_json::Value,
+        mode: GameStateDecodeMode,
+    ) -> Result<GameState, String> {
+        Self::decode_at_boundary(value, mode, None)
+    }
+
+    /// CR 608.2g + CR 733.1: a cast inverse can name the point *inside*
+    /// resolution after accepting the cast but before installing PendingCast.
+    /// The caller still owns that parent; this is not a restorable priority window.
+    pub(crate) fn decode_cast_inverse(
+        value: serde_json::Value,
+        parent: Option<ObjectId>,
+    ) -> Result<GameState, String> {
+        validate_serialized_tap_x_payments(&value)?;
+        Self::decode_at_boundary(value, GameStateDecodeMode::DirectCurrentRaw, parent)
+    }
+
+    fn decode_at_boundary(
         mut value: serde_json::Value,
         mode: GameStateDecodeMode,
+        casting_parent: Option<ObjectId>,
     ) -> Result<GameState, String> {
         // Like the CR 732.2a bound check below, hosted on both entry points.
         let state_handles = collect_serialized_state_handles(&value);
@@ -35985,7 +36012,7 @@ impl GameStateDecode {
         // (`decode_persisted_resolution_state`), which is what a saved game restores
         // through and where installing a projection as authority is the actual defect.
         validate_trigger_firing_coherence(&state)?;
-        validate_owed_spell_final_part_coherence(&state)?;
+        validate_final_part_at_boundary(&state, casting_parent)?;
         if state.viewer_projection.is_none() {
             validate_return_result_occurrence_coherence(&state)?;
         }

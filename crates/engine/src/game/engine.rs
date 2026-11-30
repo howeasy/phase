@@ -9873,6 +9873,12 @@ pub(super) fn run_spell_final_part_if_due(
         assert_eq!(entry.id, id, "terminal instructions belong to this entry");
         super::stack::publish_successful_resolution(entry, events);
         state.resolving_stack_outcome = None;
+        // The enclosing ability may have finished its instructions before
+        // placement of the triggers it created finished. Reporting is not a
+        // second priority grant; the construction drain still uses its carrier.
+        if triggers::ability_resolution_has_put_an_ability_on_the_stack(state) {
+            return false;
+        }
         settle_resolving_stack_entry_after_continuation_resume(state);
         return true;
     }
@@ -10649,6 +10655,13 @@ fn inspect_stack_resolution_session(
         let Some(session) = state.stack_resolution_session.as_ref() else {
             return Some(StackResolutionSessionPriorityDecision::NotActive);
         };
+        // CR 805.5b: a session representative's pass is not a teammate's
+        // preference. Consult that seat's own mode in the candidate scan.
+        if holder != canonical_holder
+            && matches!(pass_kind, StackResolutionSessionPassKind::Automatic)
+        {
+            return Some(StackResolutionSessionPriorityDecision::NotActive);
+        }
         // CR 117.1: a Full Control holder is never auto-passed by a session —
         // theirs or anyone else's. Scoped to `Automatic`: an EXPLICIT
         // PassPriority is that player's own deliberate decision and still drives
@@ -11983,8 +11996,15 @@ fn install_auto_pass_and_pass_priority(
                 .to_string(),
         ));
     }
+    let turn_bounded = matches!(mode, AutoPassRequest::UntilTurnBoundary { .. });
     store_direct_auto_pass_request(state, auto_pass_owner, mode);
-    if !pass_immediately {
+    if !pass_immediately
+        || (turn_bounded
+            && matches!(
+                priority_auto_pass_decision(state, auto_pass_owner),
+                AutoPassDecision::Break
+            ))
+    {
         return Ok(ActionResult::applied(
             std::mem::take(events),
             state.waiting_for.clone(),
@@ -24907,7 +24927,7 @@ mod stage2_injector_tests {
                 "game/effects/mod.rs::offer_repeated_payment {player,decision_subject_id:None,source_id:payment_unit.source_id,description:payment_unit.description.clone(),may_trigger_key:None,same_card_may_trigger_choice_available:false}".to_string(),
                 "game/effects/mod.rs::resolve_chain_body {player:prompt_player,decision_subject_id,source_id:ability.source_id,description,may_trigger_key,same_card_may_trigger_choice_available}".to_string(),
                 "game/effects/scoped_library_search.rs::advance_acceptance {player,decision_subject_id:None,source_id,description,may_trigger_key:None,same_card_may_trigger_choice_available:false}".to_string(),
-                "game/engine.rs::begin_pending_trigger_target_selection {player,decision_subject_id:None,source_id,description:trigger_description,may_trigger_key,same_card_may_trigger_choice_available}".to_string(),
+                "game/engine.rs::begin_pending_trigger_target_selection_with_events {player,decision_subject_id:None,source_id,description:trigger_description,may_trigger_key,same_card_may_trigger_choice_available}".to_string(),
             ],
             "the four production producers, each keyed by its ENCLOSING FUNCTION and the \
              CONSTRUCTION it mints, compared as a sorted MULTISET, so a fifth mint inside one \

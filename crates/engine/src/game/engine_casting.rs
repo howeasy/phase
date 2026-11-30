@@ -407,10 +407,11 @@ pub(super) fn remember_cast_start(
 /// CR 733.1: restore the whole cast's payments before consuming its cleanup.
 /// Bad client answers remain ordinary rejected actions; callers use this only
 /// for an explicit cancel or a typed failure of the casting procedure.
-pub(super) fn restore_spell_cast_before_cancel(
+fn restore_spell_cast_before_cancel(
     state: &mut GameState,
     player: PlayerId,
     pending: &PendingCast,
+    parent: Option<ObjectId>,
 ) -> Result<(), EngineError> {
     if pending.activation_ability_index.is_some() {
         return Ok(());
@@ -447,7 +448,7 @@ pub(super) fn restore_spell_cast_before_cancel(
         ));
     }
     super::play_trace::cast_mana_abilities_reversed(state);
-    restore_sparse_cast_fields(state, &reversal)?;
+    restore_sparse_cast_fields(state, &reversal, parent)?;
     undo_announcement_interruptions(state, &reversal);
     Ok(())
 }
@@ -486,6 +487,7 @@ fn undo_announcement_interruptions(
 fn restore_sparse_cast_fields(
     state: &mut GameState,
     reversal: &crate::types::game_state::SpellCastReversal,
+    parent: Option<ObjectId>,
 ) -> Result<(), EngineError> {
     // CR 733.1: cancellation applies the restoration list only.
     let mut value = cast_undo_value(state, CastUndoForm::Exact)?;
@@ -520,7 +522,7 @@ fn restore_sparse_cast_fields(
             ))
         })
         .collect::<Result<Vec<_>, EngineError>>()?;
-    let mut restored: GameState = serde_json::from_value(value)
+    let mut restored = crate::types::game_state::GameStateDecode::decode_cast_inverse(value, parent)
         .map_err(|error| EngineError::InvalidAction(format!("Invalid cast undo state: {error}")))?;
     for (id, rules) in carried {
         restored
@@ -606,7 +608,7 @@ pub(super) fn record_spell_cast_undo(
     if state.spell_cast_reversal.is_none() {
         return Ok(());
     }
-    if cast_start.is_some() && matches!(before.waiting_for, WaitingFor::Priority { .. }) {
+    if before.spell_cast_reversal.is_none() && matches!(before.waiting_for, WaitingFor::Priority { .. }) {
         let root = state.spell_cast_reversal.as_mut().expect("checked above");
         let actor = super::turn_control::authorized_submitter_for_player(before, root.player);
         if before.priority_passing_interrupted(actor) {
@@ -736,7 +738,16 @@ pub(super) fn preserve_independent_cast_action(
     let identity = ComparisonIdentity::of(root);
     let mut retained = before.clone();
     retained.spell_cast_reversal = None;
-    restore_sparse_cast_fields(&mut retained, root)?;
+    let parent = before.active_cast_announcement().and_then(|cast| {
+        let index = cast.casting_permission_index?;
+        (cast.object_id == root.object_id
+            && casting::current_resolution_cast_permission_index(
+                before, root.player, cast.object_id, cast.card_id,
+            ) == Some(index))
+            .then(|| before.resolving_stack_entry.as_ref().map(|entry| entry.id))
+            .flatten()
+    });
+    restore_sparse_cast_fields(&mut retained, root, parent)?;
     super::engine::apply_admitted_recorded_action(
         &mut retained,
         authenticated_actor,
@@ -1600,7 +1611,10 @@ pub(super) fn cancel_pending_cast(
         )?,
         None => None,
     };
-    restore_spell_cast_before_cancel(state, player, pending_cast)?;
+    let parent = resolution_cleanup
+        .as_ref()
+        .and_then(|_| state.resolving_stack_entry.as_ref().map(|entry| entry.id));
+    restore_spell_cast_before_cancel(state, player, pending_cast, parent)?;
     // CR 733.1: retain the pending owner's shape until inverse edits have
     // restored it, then retire that owner together with the announcement.
     if state.pending_cast.as_ref().is_some_and(|pending| {

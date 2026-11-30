@@ -813,6 +813,14 @@ fn restored_stack_session_route_presents_the_settled_pump() {
     let (bears, mut live) = pump_stack();
     apply(
         &mut live,
+        P1,
+        GameAction::SetPriorityPassingMode {
+            mode: engine::types::game_state::PriorityPassingMode::FullControl,
+        },
+    )
+    .unwrap();
+    apply(
+        &mut live,
         P0,
         GameAction::BeginResolveAll {
             max_resolutions: 1,

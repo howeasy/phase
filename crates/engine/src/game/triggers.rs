@@ -10254,9 +10254,10 @@ fn drop_auto_inert_noop_trigger(state: &mut GameState, ctx: &PendingTriggerConte
     let Some(origin) = pending.may_trigger_origin.clone() else {
         return false;
     };
-    // A recorded occurrence must reach placement: even with no observer it
-    // receives an entry identity and a no-legal-target disposition there.
-    if !ctx.causes.is_empty() {
+    // CR 603.2: retain the firing when another ability observes it.
+    if !ctx.causes.is_empty()
+        && super::trigger_index::has_keyed_trigger_source(state, &TriggerEventKey::AbilityTriggered)
+    {
         return false;
     }
     let key = MayTriggerAutoChoiceKey {
@@ -10537,7 +10538,7 @@ pub(crate) fn process_triggers_observing(
     // CR 603.3 + CR 117.2e: likewise while a choose-all-then-act unless poll holds
     // its resolution open (Rottenmouth Viper): no player receives priority until it
     // is delivered.
-    if super::stack::resolving_spell_owes_completion(state)
+    if super::stack::resolution_holds_trigger_placement(state)
         || super::effects::simultaneous_unless::holds_resolution(state)
     {
         collect_triggers_into_deferred_observing(state, events, action_departures);
@@ -10603,7 +10604,7 @@ fn ability_resolution_is_placing_its_first_ability(state: &GameState) -> bool {
 /// CR 603.3b + CR 603.12: an ability's resolution is under way and has put at
 /// least one ability on the stack, so what is queued may include contexts it
 /// joined to a placement process (a legacy save cannot say which).
-fn ability_resolution_has_put_an_ability_on_the_stack(state: &GameState) -> bool {
+pub(super) fn ability_resolution_has_put_an_ability_on_the_stack(state: &GameState) -> bool {
     abilities_put_on_the_stack_by_resolution(state) >= 1
 }
 
@@ -12135,7 +12136,9 @@ pub(crate) fn handle_order_triggers(
         .into_iter()
         .flat_map(|g| g.triggers)
         .collect();
-    dispatch_collected_triggers(state, pending, events);
+    drain_on_action_buffer(state, events, |state, events| {
+        dispatch_collected_triggers(state, pending, events);
+    });
 
     // After dispatch, `state.pending_trigger` and/or `state.waiting_for` may
     // have been set by `dispatch_pending_trigger_context` (target-selection,
@@ -15834,7 +15837,7 @@ fn dispatch_pending_trigger_context_core(
             let entry = allocate_trigger_entry(state);
             record_trigger_occurrence(
                 events_out,
-                Some(entry),
+                None,
                 trigger.source_id,
                 trigger.controller,
                 firing,
@@ -16682,7 +16685,7 @@ pub(super) fn can_drain_deferred_triggers(
     // stack before that part runs, so the whole batch is placed together afterwards.
     // Not part of `resolution_completion_can_settle`: that predicate feeds
     // `engine::resolution_instructions_are_done`, which gates the final part itself.
-    if super::stack::resolving_spell_owes_completion(state) {
+    if super::stack::resolution_holds_trigger_placement(state) {
         return false;
     }
     // CR 405.5 + CR 608.1: a spell waiting below has not begun to resolve, so it
@@ -25528,9 +25531,9 @@ pub mod tests {
         PendingTriggerContext::single_caused(pending, causes)
     }
 
-    /// An observer is not required to publish placement removal.
+    /// Only observed firings require the otherwise inert placement.
     #[test]
-    fn auto_inert_gate_preserves_recorded_occurrences() {
+    fn auto_inert_gate_preserves_observed_occurrences() {
         // Reach guard: without the remembered accept the drop's own precondition
         // fails, so it never drops; the cells below exercise the accept branch.
         let mut state = auto_inert_gate_board(AutoInertBoard::Empty, false);
@@ -25538,11 +25541,11 @@ pub mod tests {
         assert!(!drop_auto_inert_noop_trigger(&mut state, &ctx));
 
         for (board, with_causes, expected_drop) in [
-            (AutoInertBoard::Empty, true, false),
+            (AutoInertBoard::Empty, true, true),
             (AutoInertBoard::Empty, false, true),
             (AutoInertBoard::Observer, true, false),
             (AutoInertBoard::Observer, false, true),
-            (AutoInertBoard::ProwessOnly, true, false),
+            (AutoInertBoard::ProwessOnly, true, true),
         ] {
             let mut state = auto_inert_gate_board(board, true);
             let ctx = auto_inert_gate_context(&state, with_causes);

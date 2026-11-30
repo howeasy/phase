@@ -2334,6 +2334,13 @@ pub(super) fn resolving_spell_owes_completion(state: &GameState) -> bool {
     state.resolving_stack_outcome.is_some() || resolving_spell_owes_final_part(state)
 }
 
+/// CR 603.3b: an ability can already be constructing the batch it created.
+/// Its report still awaits completion, but must not block that same batch.
+pub(super) fn resolution_holds_trigger_placement(state: &GameState) -> bool {
+    resolving_spell_owes_completion(state)
+        && !super::triggers::ability_resolution_has_put_an_ability_on_the_stack(state)
+}
+
 /// CR 608.2b + CR 616.1: publish only the exact terminal delivery, including
 /// when that delivery parks a further question.
 pub(super) fn publish_delivered_stack_report(
@@ -2605,14 +2612,12 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
             // CR 603.3d: A stale construction cursor on a malformed trigger
             // with no legal required targets cannot keep a triggered ability
             // suspended forever.
-            if let Some(firing) = state.pending_trigger_firing.take() {
-                assert_eq!(
-                    state.stack_trigger_firings.get(&pending_id).copied(),
-                    Some(firing),
-                    "stale pending trigger must transfer its firing to the live stack entry"
-                );
-            }
-            super::triggers::release_pending_trigger_construction(state);
+            super::engine::drop_mid_construction_pending_trigger(state);
+            events.push(GameEvent::StackResolved {
+                object_id: pending_id,
+                outcome: StackResolutionOutcome::NoLegalTarget,
+            });
+            return 1;
         }
     }
 

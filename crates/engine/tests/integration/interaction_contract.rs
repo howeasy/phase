@@ -306,7 +306,13 @@ fn ankh_trigger_invalidates_the_land_players_queued_pass_but_not_a_fresh_pass() 
     scenario.at_phase(Phase::PreCombatMain);
     let db = load_db().expect("card database");
     let island = scenario.add_real_card(P0, "Island", Zone::Hand, db);
-    let ankh = scenario.add_real_card(P1, "Ankh of Mishra", Zone::Battlefield, db);
+    let ankh = scenario
+        .add_artifact_from_oracle(
+            P1,
+            "Ankh of Mishra",
+            "Whenever a land enters, this artifact deals 2 damage to that land's controller.",
+        )
+        .id();
     let mut runner = scenario.build();
     let state = runner.state_mut();
     bind(state, "ankh-pass");

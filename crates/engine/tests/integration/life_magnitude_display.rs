@@ -129,6 +129,21 @@ fn blood_artist_loop_counts_the_signed_change_to_the_shared_pool() {
             certificate.rising.contains(&ResourceAxis::Life(P0)),
             victim == P2
         );
+        // The certificate and an accepted mark are different authorities.
+        // Check both team plates for this certificate if it is marked; below,
+        // check what the actual three-iteration take does instead.
+        let mut marked = runner.state().clone();
+        marked.mark_unbounded_loop(P0, &certificate.unbounded, &certificate.rising);
+        let plates = if victim == P2 {
+            unbounded(&[P0, P1])
+        } else {
+            BTreeMap::new()
+        };
+        assert_eq!(derive_views(&marked, None).life_magnitude, plates);
+        let totals = |state: &GameState| {
+            [P0, P2].map(|seat| engine::game::players::team_life_total(state, seat))
+        };
+        let [ours, theirs] = totals(runner.state());
         runner
             .act(GameAction::DeclareShortcut {
                 count: IterationCount::Fixed(3),
@@ -142,13 +157,12 @@ fn blood_artist_loop_counts_the_signed_change_to_the_shared_pool() {
             .unwrap()
             .into_game_state()
             .unwrap();
-        let expected = if victim == P2 {
-            unbounded(&[P0, P1])
-        } else {
-            BTreeMap::new()
-        };
+        // CR 732.2c: a counted drain is replayed to its agreed ending point,
+        // not marked as unbounded. Draining a teammate has zero net change.
+        let swing = if victim == P2 { 3 } else { 0 };
         for state in [runner.state(), &restored] {
-            assert_eq!(derive_views(state, None).life_magnitude, expected);
+            assert_eq!(totals(state), [ours + swing, theirs - swing]);
+            assert!(derive_views(state, None).life_magnitude.is_empty());
         }
         pass_to_boundary(&mut runner);
         assert!(derive_views(runner.state(), None).life_magnitude.is_empty());

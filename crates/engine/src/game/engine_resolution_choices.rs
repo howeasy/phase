@@ -452,7 +452,9 @@ pub(crate) fn settle_player_scope_choice_after_departure(
     // hands and their prior selections intact and continue the same cleanup.
     turns::reconcile_cleanup_order(state);
     if let WaitingFor::DiscardToHandSize { player, .. } = state.waiting_for {
-        if !super::players::is_alive(state, player) {
+        // A single departed hand has no surviving discard batch. The departure
+        // boundary, not a nested cleanup answer, collects its later SBA deaths.
+        if state.pending_cleanup_discards.is_some() && !super::players::is_alive(state, player) {
             let outcome = handle_resolution_choice(
                 state,
                 WaitingFor::DiscardToHandSize {
