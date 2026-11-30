@@ -298,7 +298,8 @@ fn cleanup_pass_destination(state: &GameState) -> PassDestination {
     }
     // CR 514.3a: ending continuous effects can cause an SBA or trigger;
     // a pending or delayed trigger may also require priority in cleanup.
-    if !state.transient_continuous_effects.is_empty() || !state.delayed_triggers.is_empty()
+    if !state.transient_continuous_effects.is_empty()
+        || !state.delayed_triggers.is_empty()
         || !state.deferred_triggers.is_empty()
     {
         PassDestination::Unknown
@@ -3464,13 +3465,19 @@ fn cleanup_discard_requirements(state: &GameState) -> impl Iterator<Item = (Play
 
 /// Validate the private collection before constructing a prompt from an
 /// untrusted save. Delivery can only start once this queue is exhausted.
-pub(super) fn validate_cleanup_selection(state: &GameState, batch: &PendingCleanupDiscards) -> Result<(), String> {
+pub(super) fn validate_cleanup_selection(
+    state: &GameState,
+    batch: &PendingCleanupDiscards,
+) -> Result<(), String> {
     if batch.choices.is_empty() {
         // A parked delivery transferred every pick to the staged owner.
         let owns_discards = state.resolution_stack.staged_batch_owners().any(|owner| {
-            owner.staged.as_ref().is_some_and(|staged| staged.members.iter().any(|member| {
-                member.request.cause == crate::types::game_state::PendingBatchZoneChangeCause::CleanupDiscard
-            }))
+            owner.staged.as_ref().is_some_and(|staged| {
+                staged.members.iter().any(|member| {
+                    member.request.cause
+                        == crate::types::game_state::PendingBatchZoneChangeCause::CleanupDiscard
+                })
+            })
         });
         return if batch.selected.is_empty() && owns_discards {
             Ok(())
@@ -3478,7 +3485,8 @@ pub(super) fn validate_cleanup_selection(state: &GameState, batch: &PendingClean
             Err("cleanup delivery does not own a simultaneous discard batch".into())
         };
     }
-    let mut remaining: std::collections::BTreeMap<_, _> = cleanup_discard_requirements(state).collect();
+    let mut remaining: std::collections::BTreeMap<_, _> =
+        cleanup_discard_requirements(state).collect();
     for (seat, count) in &batch.choices {
         if remaining.remove(seat) != Some(*count) {
             return Err("invalid or repeated outstanding cleanup hand".into());
@@ -3486,9 +3494,16 @@ pub(super) fn validate_cleanup_selection(state: &GameState, batch: &PendingClean
     }
     let mut cards = std::collections::HashSet::new();
     for (seat, card) in &batch.selected {
-        let count = remaining.get_mut(seat).ok_or("invalid selected cleanup hand")?;
-        if *count == 0 || !cards.insert(card.object_id) || !card.is_current(state)
-            || !state.players.iter().any(|p| p.id == *seat && p.hand.contains(&card.object_id))
+        let count = remaining
+            .get_mut(seat)
+            .ok_or("invalid selected cleanup hand")?;
+        if *count == 0
+            || !cards.insert(card.object_id)
+            || !card.is_current(state)
+            || !state
+                .players
+                .iter()
+                .any(|p| p.id == *seat && p.hand.contains(&card.object_id))
         {
             return Err("invalid selected cleanup occurrence".into());
         }
@@ -3524,7 +3539,10 @@ fn cleanup_prompt(state: &GameState, player: PlayerId, count: usize) -> WaitingF
 
 /// CR 805.6: the team decides whose private selection comes next. Only
 /// player IDs, not the previously selected cards, belong to the order prompt.
-pub(super) fn next_cleanup_prompt(state: &GameState, choices: &VecDeque<(PlayerId, usize)>) -> WaitingFor {
+pub(super) fn next_cleanup_prompt(
+    state: &GameState,
+    choices: &VecDeque<(PlayerId, usize)>,
+) -> WaitingFor {
     let &(player, count) = choices.front().expect("at least one required discard");
     if choices.len() == 1 {
         return cleanup_prompt(state, player, count);
@@ -3548,7 +3566,10 @@ pub(super) fn team_order_prompt(
     }
 }
 
-pub(super) fn choose_cleanup_discarder(state: &mut GameState, seat: PlayerId) -> Option<WaitingFor> {
+pub(super) fn choose_cleanup_discarder(
+    state: &mut GameState,
+    seat: PlayerId,
+) -> Option<WaitingFor> {
     let batch = state.pending_cleanup_discards.as_mut()?;
     let index = batch.choices.iter().position(|(owed, _)| *owed == seat)?;
     let pick = batch.choices.remove(index)?;
@@ -3559,20 +3580,45 @@ pub(super) fn choose_cleanup_discarder(state: &mut GameState, seat: PlayerId) ->
 /// CR 800.4a: remove departed heads from a team ordering prompt. If none
 /// remain, the normal departed-discard settlement finishes this step.
 pub(super) fn reconcile_cleanup_order(state: &mut GameState) {
-    if !matches!(state.waiting_for, WaitingFor::NamedChoice { .. } | WaitingFor::DiscardToHandSize { .. })
-        || !state.pending_cleanup_discards.as_ref().is_some_and(|batch| !batch.choices.is_empty() && (
-            batch.choices.iter().any(|(seat, _)| !super::players::is_alive(state, *seat))
-            || batch.selected.iter().any(|(seat, _)| !super::players::is_alive(state, *seat))))
+    if !matches!(
+        state.waiting_for,
+        WaitingFor::NamedChoice { .. } | WaitingFor::DiscardToHandSize { .. }
+    ) || !state
+        .pending_cleanup_discards
+        .as_ref()
+        .is_some_and(|batch| {
+            !batch.choices.is_empty()
+                && (batch
+                    .choices
+                    .iter()
+                    .any(|(seat, _)| !super::players::is_alive(state, *seat))
+                    || batch
+                        .selected
+                        .iter()
+                        .any(|(seat, _)| !super::players::is_alive(state, *seat)))
+        })
     {
         return;
     }
-    let mut batch = state.pending_cleanup_discards.take().expect("outstanding choices");
+    let mut batch = state
+        .pending_cleanup_discards
+        .take()
+        .expect("outstanding choices");
     let departed = batch.choices[0].0;
-    batch.selected.retain(|(seat, _)| super::players::is_alive(state, *seat));
-    batch.choices.retain(|(seat, _)| super::players::is_alive(state, *seat));
+    batch
+        .selected
+        .retain(|(seat, _)| super::players::is_alive(state, *seat));
+    batch
+        .choices
+        .retain(|(seat, _)| super::players::is_alive(state, *seat));
     state.waiting_for = if batch.choices.is_empty() {
-        WaitingFor::DiscardToHandSize { player: departed, count: 0, cards: Vec::new() }
-    } else if matches!(state.waiting_for, WaitingFor::DiscardToHandSize { player, .. } if super::players::is_alive(state, player)) {
+        WaitingFor::DiscardToHandSize {
+            player: departed,
+            count: 0,
+            cards: Vec::new(),
+        }
+    } else if matches!(state.waiting_for, WaitingFor::DiscardToHandSize { player, .. } if super::players::is_alive(state, player))
+    {
         let (seat, count) = batch.choices[0];
         cleanup_prompt(state, seat, count)
     } else {
@@ -4180,14 +4226,23 @@ pub(super) fn deliver_cleanup_discards(
 ) -> bool {
     // CR 805.6 + CR 616.1: approve all discard and move replacements on
     // the intact hands. Only the staged batch may deliver an approved move.
-    use super::zone_pipeline::{move_objects_simultaneously_then, BatchMoveResult, ZoneMoveRequest};
-    let requests: Vec<_> = batch.selected.into_iter()
+    use super::zone_pipeline::{
+        move_objects_simultaneously_then, BatchMoveResult, ZoneMoveRequest,
+    };
+    let requests: Vec<_> = batch
+        .selected
+        .into_iter()
         .filter(|(_, card)| card.is_current(state))
         .map(|(_, card)| ZoneMoveRequest::cleanup_discard(card.object_id))
         .collect();
     if !requests.is_empty() {
-        state.waiting_for = WaitingFor::Priority { player: state.active_player };
-        if matches!(move_objects_simultaneously_then(state, requests, None, events), BatchMoveResult::NeedsChoice) {
+        state.waiting_for = WaitingFor::Priority {
+            player: state.active_player,
+        };
+        if matches!(
+            move_objects_simultaneously_then(state, requests, None, events),
+            BatchMoveResult::NeedsChoice
+        ) {
             // The zone batch owns all cards and decisions. Only the rest
             // of the cleanup step is owed after its final replacement.
             state.pending_cleanup_discards = Some(Box::default());
@@ -5858,14 +5913,20 @@ mod tests {
         let mut state = setup();
         state.phase = Phase::DeclareAttackers;
         state.combat = Some(combat::CombatState::default());
-        assert_eq!(projected_pass_step(&state), PassDestination::Step(Phase::EndCombat));
+        assert_eq!(
+            projected_pass_step(&state),
+            PassDestination::Step(Phase::EndCombat)
+        );
         advance_phase(&mut state, &mut Vec::new());
         assert_eq!(state.phase, Phase::EndCombat);
         state.extra_phases.push(scheduled(
             Phase::EndCombat,
             TurnSegment::Phase(PhaseGroup::Combat),
         ));
-        assert_eq!(projected_pass_step(&state), PassDestination::Step(Phase::BeginCombat));
+        assert_eq!(
+            projected_pass_step(&state),
+            PassDestination::Step(Phase::BeginCombat)
+        );
         advance_phase(&mut state, &mut Vec::new());
         assert_eq!(state.phase, Phase::BeginCombat);
     }
@@ -5889,23 +5950,41 @@ mod tests {
             Phase::Cleanup,
             TurnSegment::Phase(PhaseGroup::Beginning),
         ));
-        assert_eq!(projected_pass_step(&state), PassDestination::Step(Phase::Untap));
+        assert_eq!(
+            projected_pass_step(&state),
+            PassDestination::Step(Phase::Untap)
+        );
     }
 
     #[test]
     fn projected_pass_distinguishes_a_skipped_draw_and_a_repeated_step() {
         let mut state = setup();
         state.phase = Phase::Upkeep;
-        assert_eq!(projected_pass_step(&state), PassDestination::Step(Phase::PreCombatMain));
+        assert_eq!(
+            projected_pass_step(&state),
+            PassDestination::Step(Phase::PreCombatMain)
+        );
         state.turn_number = 2;
-        assert_eq!(projected_pass_step(&state), PassDestination::Step(Phase::Draw));
+        assert_eq!(
+            projected_pass_step(&state),
+            PassDestination::Step(Phase::Draw)
+        );
         state.phase = Phase::CombatDamage;
         state.combat = Some(combat::CombatState::default());
-        assert_eq!(projected_pass_step(&state), PassDestination::Step(Phase::CombatDamage));
+        assert_eq!(
+            projected_pass_step(&state),
+            PassDestination::Step(Phase::CombatDamage)
+        );
         state.combat.as_mut().unwrap().regular_damage_done = true;
-        assert_eq!(projected_pass_step(&state), PassDestination::Step(Phase::EndCombat));
+        assert_eq!(
+            projected_pass_step(&state),
+            PassDestination::Step(Phase::EndCombat)
+        );
         state.phase = Phase::Cleanup;
-        assert_eq!(projected_pass_step(&state), PassDestination::Step(Phase::Cleanup));
+        assert_eq!(
+            projected_pass_step(&state),
+            PassDestination::Step(Phase::Cleanup)
+        );
     }
 
     #[test]
@@ -5918,7 +5997,10 @@ mod tests {
         state
             .extra_phases
             .push(scheduled(Phase::End, TurnSegment::Step(Phase::Upkeep)));
-        assert_eq!(projected_pass_step(&state), PassDestination::Step(Phase::Upkeep));
+        assert_eq!(
+            projected_pass_step(&state),
+            PassDestination::Step(Phase::Upkeep)
+        );
     }
 
     #[test]

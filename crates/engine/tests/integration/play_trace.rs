@@ -356,7 +356,9 @@ pub(crate) fn altar_board(
 }
 
 pub(crate) fn altar_board_in(
-    mut scenario: GameScenario, payoff: Option<&str>, db: &CardDatabase,
+    mut scenario: GameScenario,
+    payoff: Option<&str>,
+    db: &CardDatabase,
 ) -> (GameRunner, ObjectId, ObjectId) {
     scenario.at_phase(Phase::PreCombatMain);
     let altar = scenario.add_real_card(P0, "Phyrexian Altar", Zone::Battlefield, db);

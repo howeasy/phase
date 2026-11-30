@@ -10382,15 +10382,18 @@ pub(crate) fn bound_state_duration_holds(
 /// event, and its departure must not shorten the promised deadline.
 fn state_duration_lapsed(state: &GameState, tce: &TransientContinuousEffect) -> bool {
     matches!(tce.duration, Duration::ForAsLongAs { .. })
-        && (tce.affected_recipient.is_some_and(|recipient| !recipient.is_current(state))
+        && (tce
+            .affected_recipient
+            .is_some_and(|recipient| !recipient.is_current(state))
             || !transient_duration_holds(state, tce))
 }
 
 pub(super) fn needs_read_settlement(state: &GameState) -> bool {
-    state.layers_dirty.is_dirty() || state.transient_continuous_effects.iter().any(|effect| {
-        !host_bound_duration_holds(state, &effect.duration, effect.source_id, effect.controller)
-            || state_duration_lapsed(state, effect)
-    })
+    state.layers_dirty.is_dirty()
+        || state.transient_continuous_effects.iter().any(|effect| {
+            !host_bound_duration_holds(state, &effect.duration, effect.source_id, effect.controller)
+                || state_duration_lapsed(state, effect)
+        })
 }
 
 fn prune_lapsed_state_durations(

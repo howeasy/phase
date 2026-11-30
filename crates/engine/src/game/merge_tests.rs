@@ -1474,8 +1474,12 @@ mod cast_pipeline {
         obj.toughness = Some(4);
         obj.base_power = Some(4);
         obj.base_toughness = Some(4);
-        let mutate = ManaCost::Cost { generic: 1, shards: vec![ManaCostShard::Green; 2] };
-        obj.keywords.extend([Keyword::Reach, Keyword::Trample, Keyword::Mutate(mutate)]);
+        let mutate = ManaCost::Cost {
+            generic: 1,
+            shards: vec![ManaCostShard::Green; 2],
+        };
+        obj.keywords
+            .extend([Keyword::Reach, Keyword::Trample, Keyword::Mutate(mutate)]);
         obj.base_keywords.clone_from(&obj.keywords);
         obj.base_characteristics_initialized = true;
         id
@@ -1529,7 +1533,10 @@ mod cast_pipeline {
         }
         state.players[0].hand.retain(|&id| id != spell);
         let mut ability = ResolvedAbility::new(
-            Effect::NoOp, vec![TargetRef::Object(target)], spell, controller,
+            Effect::NoOp,
+            vec![TargetRef::Object(target)],
+            spell,
+            controller,
         );
         ability.announce_target_pins(state);
         state.stack.push_back(StackEntry {

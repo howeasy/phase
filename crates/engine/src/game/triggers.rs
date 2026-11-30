@@ -10762,12 +10762,15 @@ fn collect_dispatch_side_effects_into_deferred(state: &mut GameState, events: &[
 /// they reach the stack once the active `pending_trigger` is resolved by
 /// its dispatcher. Without this, every queued trigger after the first
 /// input-requiring one would be silently dropped (issue #416).
-fn dispatch_collected_triggers(state: &mut GameState, pending: Vec<PendingTriggerContext>, events_out: &mut Vec<GameEvent>) {
+fn dispatch_collected_triggers(
+    state: &mut GameState,
+    pending: Vec<PendingTriggerContext>,
+    events_out: &mut Vec<GameEvent>,
+) {
     let mut iter = pending.into_iter();
     while let Some(trigger_context) = iter.next() {
         let events_before = events_out.len();
-        if dispatch_pending_trigger_context_with_origin(state, trigger_context, events_out)
-            .paused()
+        if dispatch_pending_trigger_context_with_origin(state, trigger_context, events_out).paused()
         {
             collect_target_lock_side_effects(state, events_out, events_before);
             // Active trigger paused on player input. Stash the remaining
@@ -12144,7 +12147,9 @@ pub(crate) fn handle_order_triggers(
             WaitingFor::DistributeAmong { .. } | WaitingFor::TriggerTargetSelection { .. }
         )
     {
-        if let Some(wf) = super::engine::begin_pending_trigger_target_selection_with_events(state, events)? {
+        if let Some(wf) =
+            super::engine::begin_pending_trigger_target_selection_with_events(state, events)?
+        {
             return Ok(wf);
         }
     }
@@ -14536,7 +14541,14 @@ fn emit_ability_triggered(
     {
         return;
     }
-    record_trigger_occurrence(events_out, stack_entry, source_id, controller, firing, causes);
+    record_trigger_occurrence(
+        events_out,
+        stack_entry,
+        source_id,
+        controller,
+        firing,
+        causes,
+    );
 }
 
 fn record_trigger_occurrence(
@@ -17042,9 +17054,11 @@ fn dispatch_deferred_triggers_in_order(
             ) {
                 return Some(state.waiting_for.clone());
             }
-            return super::engine::begin_pending_trigger_target_selection_with_events(state, events_out)
-                .ok()
-                .flatten();
+            return super::engine::begin_pending_trigger_target_selection_with_events(
+                state, events_out,
+            )
+            .ok()
+            .flatten();
         }
         collect_target_lock_side_effects(state, events_out, events_before);
     }

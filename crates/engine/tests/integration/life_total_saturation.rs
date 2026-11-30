@@ -154,21 +154,46 @@ fn exsanguinate_reports_each_loss_before_the_combined_gain_and_restores_its_deno
     scenario.with_mana_pool(P0, mana_pool(ManaType::Black, 4));
     let mut runner = scenario.build();
     let outcome = runner.cast(spell).x(2).resolve();
-    assert_eq!(life_changes(outcome.events()), [(P2, -2, Some(28)), (PlayerId(3), -2, Some(26)), (P0, 4, Some(34))]);
+    assert_eq!(
+        life_changes(outcome.events()),
+        [
+            (P2, -2, Some(28)),
+            (PlayerId(3), -2, Some(26)),
+            (P0, 4, Some(34))
+        ]
+    );
     assert!(is_priority(runner.state()) && runner.state().stack.is_empty());
-    let saved = serde_json::to_vec(&engine::types::game_state::PersistedGameState::capture(runner.state().clone())).unwrap();
-    let restored = serde_json::from_slice::<engine::types::game_state::PersistedGameState>(&saved).unwrap().into_game_state().unwrap();
+    let saved = serde_json::to_vec(&engine::types::game_state::PersistedGameState::capture(
+        runner.state().clone(),
+    ))
+    .unwrap();
+    let restored = serde_json::from_slice::<engine::types::game_state::PersistedGameState>(&saved)
+        .unwrap()
+        .into_game_state()
+        .unwrap();
     for state in [runner.state(), &restored] {
         for viewer in [Some(P0), Some(P1), Some(P2), Some(PlayerId(3)), None] {
-            let wire = serde_json::to_value(engine::game::derived_views::ClientGameStateRef::wrap(state, viewer)).unwrap();
-            assert_eq!(wire["derived"]["shared_life"], serde_json::json!([
-                {"current":34,"starting":30,"members":[0,1]}, {"current":26,"starting":30,"members":[2,3]}
-            ]));
+            let wire = serde_json::to_value(engine::game::derived_views::ClientGameStateRef::wrap(
+                state, viewer,
+            ))
+            .unwrap();
+            assert_eq!(
+                wire["derived"]["shared_life"],
+                serde_json::json!([
+                    {"current":34,"starting":30,"members":[0,1]}, {"current":26,"starting":30,"members":[2,3]}
+                ])
+            );
             let objects = &wire["state"]["objects"];
-            for (card, owner, name) in [(own_secret, P0, "Giant Growth"), (opposing_secret, P2, "Lightning Bolt")] {
+            for (card, owner, name) in [
+                (own_secret, P0, "Giant Growth"),
+                (opposing_secret, P2, "Lightning Bolt"),
+            ] {
                 let shown = objects[card.0.to_string()]["name"].as_str() == Some(name);
-                if viewer == Some(owner) { assert!(shown); }
-                else if viewer.is_none_or(|seat| seat.0 / 2 != owner.0 / 2) { assert!(!shown); }
+                if viewer == Some(owner) {
+                    assert!(shown);
+                } else if viewer.is_none_or(|seat| seat.0 / 2 != owner.0 / 2) {
+                    assert!(!shown);
+                }
             }
         }
     }
@@ -177,7 +202,8 @@ fn exsanguinate_reports_each_loss_before_the_combined_gain_and_restores_its_deno
 #[test]
 fn elenda_uses_the_horde_survivors_dealt_total_for_her_first_threshold() {
     let db = crate::support::shared_card_db().unwrap();
-    let config = FormatConfig::horde(engine::types::format::ChallengeDeck::CybermanHorde.default_ruleset());
+    let config =
+        FormatConfig::horde(engine::types::format::ChallengeDeck::CybermanHorde.default_ruleset());
     let mut scenario = GameScenario::new_with_format(config, 4, 7);
     scenario.at_phase(Phase::PreCombatMain);
     scenario.with_library_top(P0, &["Swamp", "Swamp", "Swamp", "Swamp"]);
@@ -193,7 +219,10 @@ fn elenda_uses_the_horde_survivors_dealt_total_for_her_first_threshold() {
     assert_eq!(life_changes(outcome.events()), [(P1, 1, Some(71))]);
     assert_eq!(runner.state().objects[&elenda].power, Some(5));
     let views = engine::game::derived_views::derive_views(runner.state(), None);
-    assert_eq!((views.shared_life[0].current, views.shared_life[0].starting), (71, 70));
+    assert_eq!(
+        (views.shared_life[0].current, views.shared_life[0].starting),
+        (71, 70)
+    );
 }
 
 /// The `(P0, P1)` stored life fields.

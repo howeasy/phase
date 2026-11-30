@@ -235,7 +235,10 @@ fn run_state_based_action_iterations(
                 if let (Some(new_p), Some(new_t)) = (obj.power, obj.toughness) {
                     if new_p != *old_p || new_t != *old_t {
                         events.push(GameEvent::power_toughness_change(
-                            *id, obj.incarnation, (*old_p, *old_t), (new_p, new_t),
+                            *id,
+                            obj.incarnation,
+                            (*old_p, *old_t),
+                            (new_p, new_t),
                             crate::types::events::PowerToughnessChangeKind::LayerReevaluation,
                         ));
                     }

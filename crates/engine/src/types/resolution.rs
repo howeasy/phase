@@ -10700,7 +10700,10 @@ mod tests {
         let mut v1 = serde_json::to_value(state).expect("legacy fixture serializes");
         v1["pending_mutate_merge"] =
             serde_json::to_value(pending).expect("legacy mutate-merge serializes");
-        v1["pending_mutate_merge"].as_object_mut().unwrap().remove("report");
+        v1["pending_mutate_merge"]
+            .as_object_mut()
+            .unwrap()
+            .remove("report");
         v1["resolution_state_version"] = Value::from(LEGACY_RESOLUTION_STATE_WIRE_VERSION);
 
         let wire: ResolutionStateWire =

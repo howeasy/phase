@@ -3448,7 +3448,10 @@ mod tests {
         assert_eq!(entries.len(), events.len());
         let mut mixed = events.clone();
         mixed.push(GameEvent::power_toughness_change(
-            ObjectId(1), 1, (2, 3), (4, 5),
+            ObjectId(1),
+            1,
+            (2, 3),
+            (4, 5),
             crate::types::events::PowerToughnessChangeKind::BoundaryPresentation,
         ));
         assert_eq!(resolve_log_entries(&mixed, &state, &state), entries);

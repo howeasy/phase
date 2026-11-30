@@ -24,9 +24,9 @@ use engine::game::derived_views::{
 use engine::game::effects::life::apply_life_loss;
 use engine::game::engine::{apply, start_game};
 use engine::types::actions::GameAction;
-use engine::types::game_state::WaitingFor;
 use engine::types::events::GameEvent;
 use engine::types::format::{ChallengeDeck, FormatConfig};
+use engine::types::game_state::WaitingFor;
 use engine::types::game_state::{GameState, PersistedGameState};
 use engine::types::player::PlayerId;
 
@@ -390,7 +390,10 @@ fn odd_deal_receipt_distinguishes_old_and_new_played_games_across_restore() {
     payload["players"][2]["life"] = 15.into();
     for (mut wire, start, remaining) in [(legacy, 30, 27), (current, 31, 28)] {
         for _ in 0..2 {
-            let state = serde_json::from_value::<PersistedGameState>(wire).unwrap().into_game_state().unwrap();
+            let state = serde_json::from_value::<PersistedGameState>(wire)
+                .unwrap()
+                .into_game_state()
+                .unwrap();
             let views = derive_views(&state, None);
             let side = side_for(&views, PlayerId(0)).unwrap();
             assert_eq!((side.current, side.starting), (remaining, start));
@@ -523,9 +526,24 @@ fn a_rising_shared_life_side_is_unbounded_on_every_member() {
 #[test]
 fn the_turn_view_publishes_a_team_or_a_single_seat() {
     for (format, count, chosen, expected) in [
-        (FormatConfig::two_headed_giant(), 4, PlayerId(2), TurnOwner::Team(vec![PlayerId(2), PlayerId(3)])),
-        (FormatConfig::standard(), 2, PlayerId(1), TurnOwner::Individual(PlayerId(1))),
-        (FormatConfig::commander(), 6, PlayerId(5), TurnOwner::Individual(PlayerId(5))),
+        (
+            FormatConfig::two_headed_giant(),
+            4,
+            PlayerId(2),
+            TurnOwner::Team(vec![PlayerId(2), PlayerId(3)]),
+        ),
+        (
+            FormatConfig::standard(),
+            2,
+            PlayerId(1),
+            TurnOwner::Individual(PlayerId(1)),
+        ),
+        (
+            FormatConfig::commander(),
+            6,
+            PlayerId(5),
+            TurnOwner::Individual(PlayerId(5)),
+        ),
     ] {
         format.validate_for_player_count(count).unwrap();
         let mut scenario = engine::game::scenario::GameScenario::new_with_format(format, count, 42);
@@ -535,12 +553,22 @@ fn the_turn_view_publishes_a_team_or_a_single_seat() {
         let mut runner = scenario.build();
         let state = runner.state_mut();
         let contest = start_game(state);
-        let WaitingFor::ChooseStartingPlayer { player, candidates } = contest.waiting_for else { panic!("opening choice") };
+        let WaitingFor::ChooseStartingPlayer { player, candidates } = contest.waiting_for else {
+            panic!("opening choice")
+        };
         assert!(candidates.contains(&chosen));
         let wire = serde_json::to_value(ClientGameStateRef::wrap(state, None)).unwrap();
         assert!(wire["derived"].get("turn").is_none());
-        apply(state, player, GameAction::ChooseStartingPlayer { player: chosen }).unwrap();
-        assert_eq!(derive_views(state, None).turn.unwrap().owner, Some(expected));
+        apply(
+            state,
+            player,
+            GameAction::ChooseStartingPlayer { player: chosen },
+        )
+        .unwrap();
+        assert_eq!(
+            derive_views(state, None).turn.unwrap().owner,
+            Some(expected)
+        );
     }
 }
 
@@ -549,7 +577,8 @@ fn the_turn_view_publishes_a_team_or_a_single_seat() {
 /// the client cannot mistake it for a save that predates the channel.
 #[test]
 fn a_turn_whose_active_player_left_publishes_an_explicit_no_owner() {
-    let mut scenario = engine::game::scenario::GameScenario::new_with_format(FormatConfig::free_for_all(), 3, 42);
+    let mut scenario =
+        engine::game::scenario::GameScenario::new_with_format(FormatConfig::free_for_all(), 3, 42);
     scenario.at_phase(engine::types::phase::Phase::PreCombatMain);
     let mut runner = scenario.build();
     let state = runner.state_mut();
@@ -564,8 +593,10 @@ fn a_turn_whose_active_player_left_publishes_an_explicit_no_owner() {
     let wire = serde_json::to_value(ClientGameStateRef::wrap(state, None))
         .expect("the client envelope serializes");
     assert!(wire["derived"]["turn"].is_object());
-    assert_eq!(wire["derived"]["turn"].get("owner"), Some(&serde_json::Value::Null));
-
+    assert_eq!(
+        wire["derived"]["turn"].get("owner"),
+        Some(&serde_json::Value::Null)
+    );
 }
 
 #[test]
@@ -619,8 +650,16 @@ fn archenemy_and_last_living_hero_still_take_team_turns() {
     let owner = |s: &GameState| derive_views(s, None).turn.unwrap().owner.unwrap();
     assert_eq!(owner(runner.state()), TurnOwner::Team(vec![P0]));
     runner.advance_to_phase(Phase::PreCombatMain);
-    assert_eq!(owner(runner.state()), TurnOwner::Team(vec![P1, PlayerId(2)]));
-    apply(runner.state_mut(), P1, GameAction::Concede { player_id: P1 }).unwrap();
+    assert_eq!(
+        owner(runner.state()),
+        TurnOwner::Team(vec![P1, PlayerId(2)])
+    );
+    apply(
+        runner.state_mut(),
+        P1,
+        GameAction::Concede { player_id: P1 },
+    )
+    .unwrap();
     assert_eq!(owner(runner.state()), TurnOwner::Team(vec![PlayerId(2)]));
 }
 
@@ -629,11 +668,16 @@ fn horde_rejects_overflow_at_admission_and_checked_decode() {
     let config = FormatConfig::horde(ChallengeDeck::CybermanHorde.default_ruleset());
     let state = GameState::new(config.clone(), 4, 7);
     let mut saved = serde_json::to_value(PersistedGameState::capture(state)).unwrap();
-    saved["state"]["format_config"]["horde_ruleset"]["per_extra_survivor_life_delta"] = i32::MAX.into();
+    saved["state"]["format_config"]["horde_ruleset"]["per_extra_survivor_life_delta"] =
+        i32::MAX.into();
     let decoded: Result<PersistedGameState, _> = serde_json::from_value(saved);
     assert!(decoded.map_or(true, |archive| archive.into_game_state().is_err()));
     let mut config = config;
-    config.horde_ruleset.as_mut().unwrap().per_extra_survivor_life_delta = i32::MAX;
+    config
+        .horde_ruleset
+        .as_mut()
+        .unwrap()
+        .per_extra_survivor_life_delta = i32::MAX;
     assert!(config.validate_for_player_count(4).is_err());
     let mut edge = ChallengeDeck::TurtleTeamUpHorde.default_ruleset();
     edge.combined_base_life = engine::types::format::MAX_STARTING_LIFE;
@@ -642,8 +686,13 @@ fn horde_rejects_overflow_at_admission_and_checked_decode() {
     let admitted = FormatConfig::horde(edge.clone());
     admitted.validate_for_player_count(4).unwrap();
     let state = GameState::new(admitted, 4, 7);
-    assert_eq!(state.starting_life_total(PlayerId(1)), engine::types::format::MAX_STARTING_LIFE);
+    assert_eq!(
+        state.starting_life_total(PlayerId(1)),
+        engine::types::format::MAX_STARTING_LIFE
+    );
     assert_eq!(state.starting_life_total(PlayerId(0)), 1);
     edge.boss_stages.as_mut().unwrap().life_base = 0;
-    assert!(FormatConfig::horde(edge).validate_for_player_count(4).is_err());
+    assert!(FormatConfig::horde(edge)
+        .validate_for_player_count(4)
+        .is_err());
 }

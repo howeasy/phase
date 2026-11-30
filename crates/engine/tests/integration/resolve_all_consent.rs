@@ -304,21 +304,35 @@ fn request_gain_stack(state: &mut GameState, max_resolutions: u32) -> u64 {
 fn saved_ready_stops_at_the_same_single_feeder_gain_as_the_ordinary_pass() {
     for count in [1, 2] {
         let mut state = gain_stack(20, 0, &[GainItem::FeederLife; 2][..count]);
-        apply(&mut state, P1, GameAction::SetPriorityPassingMode {
-            mode: PriorityPassingMode::AutoPass,
-        }).unwrap();
+        apply(
+            &mut state,
+            P1,
+            GameAction::SetPriorityPassingMode {
+                mode: PriorityPassingMode::AutoPass,
+            },
+        )
+        .unwrap();
         let mut ordinary = state.clone();
         let ordinary_beat = apply(&mut ordinary, P0, GameAction::PassPriority).unwrap();
         assert_eq!(ordinary.stack.len(), count - 1);
         let epoch = request_gain_stack(&mut state, 1);
         // The archived reader predates the captured overlay. Everything else,
         // including the entry identities and all grants, comes from legal play.
-        state.resolve_all_consent_run.as_mut().unwrap().auto_pass_baseline = None;
+        state
+            .resolve_all_consent_run
+            .as_mut()
+            .unwrap()
+            .auto_pass_baseline = None;
         grant_resolve_all(&mut state, epoch).unwrap();
-        assert!(matches!(state.waiting_for, WaitingFor::ResolveAllReady { .. }));
+        assert!(matches!(
+            state.waiting_for,
+            WaitingFor::ResolveAllReady { .. }
+        ));
         let bytes = serde_json::to_vec(&PersistedGameState::capture(state.clone())).unwrap();
-        let mut restored = serde_json::from_slice::<PersistedGameState>(&bytes).unwrap()
-            .into_game_state().unwrap();
+        let mut restored = serde_json::from_slice::<PersistedGameState>(&bytes)
+            .unwrap()
+            .into_game_state()
+            .unwrap();
         assert_eq!(restored.stack, state.stack);
         assert_eq!(restored.waiting_for, state.waiting_for);
         assert_eq!(restored.players[0].life, 20);
@@ -333,8 +347,14 @@ fn saved_ready_stops_at_the_same_single_feeder_gain_as_the_ordinary_pass() {
             assert_eq!(board.priority_player, ordinary.priority_player);
             assert_eq!(board.priority_passes, ordinary.priority_passes);
             assert_eq!(board.priority_pass_count, ordinary.priority_pass_count);
-            assert_eq!(board.priority_passing_modes, ordinary.priority_passing_modes);
-            assert_eq!(board.priority_passing_interrupted, ordinary.priority_passing_interrupted);
+            assert_eq!(
+                board.priority_passing_modes,
+                ordinary.priority_passing_modes
+            );
+            assert_eq!(
+                board.priority_passing_interrupted,
+                ordinary.priority_passing_interrupted
+            );
             assert!(board.stack_resolution_session.is_none());
         }
     }
@@ -347,16 +367,33 @@ fn standing_pass_does_not_override_a_turn_request_paused_on_an_existing_feeder()
     let mut state = gain_stack(20, 0, &[GainItem::FeederLife]);
     bind_interaction_authority(&mut state, InteractionSessionId("turn-request".into())).unwrap();
     apply(&mut state, P0, GameAction::PassPriority).unwrap();
-    apply(&mut state, P1, GameAction::SetAutoPass {
-        mode: AutoPassRequest::UntilTurnBoundary { until: TurnBoundary::EndOfCurrentTurn },
-    }).unwrap();
-    apply(&mut state, P1, GameAction::SetPriorityPassingMode { mode: PriorityPassingMode::AutoPass }).unwrap();
+    apply(
+        &mut state,
+        P1,
+        GameAction::SetAutoPass {
+            mode: AutoPassRequest::UntilTurnBoundary {
+                until: TurnBoundary::EndOfCurrentTurn,
+            },
+        },
+    )
+    .unwrap();
+    apply(
+        &mut state,
+        P1,
+        GameAction::SetPriorityPassingMode {
+            mode: PriorityPassingMode::AutoPass,
+        },
+    )
+    .unwrap();
     assert!(!state.priority_passing_interrupted(P1));
     assert_eq!(state.waiting_for, WaitingFor::Priority { player: P1 });
     assert_eq!(state.stack.len(), 1);
     let (actions, _, _) = legal_actions_full(&state);
     assert!(!auto_pass_recommended_for_viewer(&state, P1, &actions));
-    assert!(!derive_viewer_interaction(&state, &filter_state_for_viewer(&state, P1), P1).auto_pass_recommended);
+    assert!(
+        !derive_viewer_interaction(&state, &filter_state_for_viewer(&state, P1), P1)
+            .auto_pass_recommended
+    );
     apply(&mut state, P1, GameAction::PassPriority).unwrap();
     assert_eq!(state.players[0].life, 22);
 }
@@ -370,13 +407,26 @@ fn interrupted_ai_recheck_needs_a_new_pass_after_checked_restore() {
     apply_verified_ai_priority_pass(&mut state, P0, &contract, GameAction::PassPriority).unwrap();
     assert_eq!(state.waiting_for, WaitingFor::Priority { player: P1 });
     assert_eq!(state.stack.len(), 1);
-    apply(&mut state, P1, GameAction::SetPriorityPassingMode { mode: PriorityPassingMode::AutoPass }).unwrap();
+    apply(
+        &mut state,
+        P1,
+        GameAction::SetPriorityPassingMode {
+            mode: PriorityPassingMode::AutoPass,
+        },
+    )
+    .unwrap();
     let saved = serde_json::to_vec(&PersistedGameState::capture(state.clone())).unwrap();
-    let mut resumed = serde_json::from_slice::<PersistedGameState>(&saved).unwrap().into_game_state().unwrap();
+    let mut resumed = serde_json::from_slice::<PersistedGameState>(&saved)
+        .unwrap()
+        .into_game_state()
+        .unwrap();
     for board in [&mut state, &mut resumed] {
         let (actions, _, _) = legal_actions_full(board);
         assert!(!auto_pass_recommended_for_viewer(board, P1, &actions));
-        assert!(!derive_viewer_interaction(board, &filter_state_for_viewer(board, P1), P1).auto_pass_recommended);
+        assert!(
+            !derive_viewer_interaction(board, &filter_state_for_viewer(board, P1), P1)
+                .auto_pass_recommended
+        );
         let result = resume_restored_stack_automation(board).unwrap();
         assert_eq!(result.presentation.automated_resolution_count, 0);
         assert_eq!(board.stack.len(), 1);
@@ -385,7 +435,10 @@ fn interrupted_ai_recheck_needs_a_new_pass_after_checked_restore() {
         assert_eq!(board.players[0].life, 22);
         assert!(board.stack.is_empty());
     }
-    assert_eq!(state.stack_resolution_session, resumed.stack_resolution_session);
+    assert_eq!(
+        state.stack_resolution_session,
+        resumed.stack_resolution_session
+    );
     assert_eq!(state.priority_passes, resumed.priority_passes);
 }
 

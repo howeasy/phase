@@ -9555,9 +9555,10 @@ impl PendingBatchDeliveries {
 
     fn validate_staged_member(member: &StagedBatchMember) -> Result<(), String> {
         let cleanup = member.request.cause == PendingBatchZoneChangeCause::CleanupDiscard;
-        if cleanup && (member.expected_origin != Some(Zone::Hand)
-            || member.request.destination != Zone::Graveyard
-            || member.operation != StagedMemberOperation::ZoneMove)
+        if cleanup
+            && (member.expected_origin != Some(Zone::Hand)
+                || member.request.destination != Zone::Graveyard
+                || member.operation != StagedMemberOperation::ZoneMove)
         {
             return Err("cleanup discard does not describe a hand-to-graveyard proposal".into());
         }
@@ -9579,8 +9580,13 @@ impl PendingBatchDeliveries {
                     && (merged_departure.is_none() || *from == Zone::Battlefield)
             }
             ProposedEvent::Destroy { object_id, .. } => *object_id == member.identity.object_id,
-            ProposedEvent::Discard { object_id, player_id, caused_by_effect: false, source_id: None, .. } =>
-                cleanup && *object_id == member.identity.object_id && *player_id == member.owner,
+            ProposedEvent::Discard {
+                object_id,
+                player_id,
+                caused_by_effect: false,
+                source_id: None,
+                ..
+            } => cleanup && *object_id == member.identity.object_id && *player_id == member.owner,
             _ => false,
         };
         if let Some(drains) = &member.approved_post_replacement {
@@ -9603,8 +9609,9 @@ impl PendingBatchDeliveries {
                                 outer: StagedDestroyOuterApproval::Approved,
                                 ..
                             })
-                        ) || cleanup || member.request.cause
-                            == PendingBatchZoneChangeCause::MergedComponentRouting))
+                        ) || cleanup
+                            || member.request.cause
+                                == PendingBatchZoneChangeCause::MergedComponentRouting))
                 }
                 StagedBatchMemberState::Unconsulted => {
                     member.request.cause == PendingBatchZoneChangeCause::MergedComponentRouting
@@ -9672,8 +9679,14 @@ impl PendingBatchDeliveries {
                     match outcome {
                         StagedMemberOutcome::Approved(event)
                             if approved_object(event)
-                                && (matches!(event, ProposedEvent::Destroy { .. }) && is_destroy
-                                    || cleanup && matches!(event, ProposedEvent::Discard { .. } | ProposedEvent::ZoneChange { .. })) => {}
+                                && (matches!(event, ProposedEvent::Destroy { .. })
+                                    && is_destroy
+                                    || cleanup
+                                        && matches!(
+                                            event,
+                                            ProposedEvent::Discard { .. }
+                                                | ProposedEvent::ZoneChange { .. }
+                                        )) => {}
                         StagedMemberOutcome::Prevented => {}
                         StagedMemberOutcome::Approved(_) => {
                             return Err("an outer-consulting staged member approved another event"
@@ -11417,7 +11430,9 @@ pub struct OwedSpellFinalPart {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) enum StackReportDebt {
-    Instructions { entry: ObjectId },
+    Instructions {
+        entry: ObjectId,
+    },
     SpellDelivery {
         spell: ObjectIncarnationRef,
         destination: Zone,
@@ -20010,33 +20025,56 @@ pub(crate) fn validate_trigger_firing_coherence(state: &GameState) -> Result<(),
 /// spell (CR 608.3: its resolution is not the instant/sorcery path) is rejected
 /// rather than published.
 pub(crate) fn validate_owed_spell_final_part_coherence(state: &GameState) -> Result<(), String> {
-    if let Some(outcome) = state.pending_replacement.as_ref().and_then(PendingReplacement::terminal_spell_report) {
-        if !matches!(state.resolving_stack_outcome, Some(StackReportDebt::SpellDelivery { outcome: owed, .. }) if owed == outcome) {
+    if let Some(outcome) = state
+        .pending_replacement
+        .as_ref()
+        .and_then(PendingReplacement::terminal_spell_report)
+    {
+        if !matches!(state.resolving_stack_outcome, Some(StackReportDebt::SpellDelivery { outcome: owed, .. }) if owed == outcome)
+        {
             return Err("final spell move has no matching report obligation".into());
         }
     }
     if let Some(debt) = state.resolving_stack_outcome {
         use crate::types::events::StackResolutionOutcome;
-        let entry = state.resolving_stack_entry.as_ref().ok_or("stack report has no carrier")?;
+        let entry = state
+            .resolving_stack_entry
+            .as_ref()
+            .ok_or("stack report has no carrier")?;
         if state.resolving_spell_final_part.is_some() {
             return Err("final instructions and a terminal report cannot both be owed".into());
         }
         match debt {
             StackReportDebt::Instructions { entry: id }
-                if entry.id == id && !crate::game::engine::resolution_instructions_are_done(state) => {}
-            StackReportDebt::SpellDelivery { spell, destination, outcome }
-                if entry.id == spell.object_id && state.resolving_stack_object == Some(spell)
-                    && state.objects.get(&spell.object_id).is_some_and(|obj|
-                        obj.zone == Zone::Stack && obj.incarnation == spell.incarnation)
-                    && matches!(state.waiting_for, WaitingFor::ReplacementChoice { .. })
-                    && matches!(entry.kind, StackEntryKind::Spell { .. })
-                    && state.pending_replacement.as_ref().and_then(PendingReplacement::terminal_spell_report) == Some(outcome)
-                    && matches!(outcome, StackResolutionOutcome::Resolved | StackResolutionOutcome::AllTargetsIllegal)
-                    && state.pending_replacement.as_ref().is_some_and(|p| matches!(
+                if entry.id == id
+                    && !crate::game::engine::resolution_instructions_are_done(state) => {}
+            StackReportDebt::SpellDelivery {
+                spell,
+                destination,
+                outcome,
+            } if entry.id == spell.object_id
+                && state.resolving_stack_object == Some(spell)
+                && state.objects.get(&spell.object_id).is_some_and(|obj| {
+                    obj.zone == Zone::Stack && obj.incarnation == spell.incarnation
+                })
+                && matches!(state.waiting_for, WaitingFor::ReplacementChoice { .. })
+                && matches!(entry.kind, StackEntryKind::Spell { .. })
+                && state
+                    .pending_replacement
+                    .as_ref()
+                    .and_then(PendingReplacement::terminal_spell_report)
+                    == Some(outcome)
+                && matches!(
+                    outcome,
+                    StackResolutionOutcome::Resolved | StackResolutionOutcome::AllTargetsIllegal
+                )
+                && state.pending_replacement.as_ref().is_some_and(|p| {
+                    matches!(
                         p.delivery_boundary_event(),
                         ProposedEvent::ZoneChange { object_id, from: Zone::Stack, to, .. }
                             if *object_id == spell.object_id && *to == destination
-                    )) => {}
+                    )
+                }) => {}
             _ => return Err("stack report does not match its suspended operation".into()),
         }
     }
@@ -22772,8 +22810,11 @@ impl PersistedGameState {
         finalization: PersistedRestoreFinalization,
     ) -> Result<PreparedPersistedGameState, PersistedRestoreError> {
         let mut state = self.into_game_state_unchecked();
-        state.validate_restored_life_setup().map_err(PersistedRestoreError::UnsupportedFormat)?;
-        validate_owed_spell_final_part_coherence(&state).map_err(PersistedRestoreError::InvalidStackCompletion)?;
+        state
+            .validate_restored_life_setup()
+            .map_err(PersistedRestoreError::UnsupportedFormat)?;
+        validate_owed_spell_final_part_coherence(&state)
+            .map_err(PersistedRestoreError::InvalidStackCompletion)?;
         state
             .validate_payment_transaction()
             .map_err(PersistedRestoreError::InvalidPaymentTransaction)?;
@@ -22788,8 +22829,12 @@ impl PersistedGameState {
             .as_deref_mut()
             .and_then(|transaction| transaction.recovered.as_deref_mut())
         {
-            checkpoint.state.validate_restored_life_setup().map_err(PersistedRestoreError::UnsupportedFormat)?;
-            validate_owed_spell_final_part_coherence(&checkpoint.state).map_err(PersistedRestoreError::InvalidStackCompletion)?;
+            checkpoint
+                .state
+                .validate_restored_life_setup()
+                .map_err(PersistedRestoreError::UnsupportedFormat)?;
+            validate_owed_spell_final_part_coherence(&checkpoint.state)
+                .map_err(PersistedRestoreError::InvalidStackCompletion)?;
             checkpoint
                 .state
                 .restore_legacy_battlefield_entry_token_status()?;
@@ -33995,7 +34040,8 @@ pub(crate) mod replacement_library_placement_wire_tests {
                 parked.pin_delivery_boundary();
                 let event = if in_boundary {
                     match parked.delivery_boundary.as_deref_mut().unwrap() {
-                        ReplacementBoundary::Event(event) | ReplacementBoundary::FinalSpellMove { event, .. } => event,
+                        ReplacementBoundary::Event(event)
+                        | ReplacementBoundary::FinalSpellMove { event, .. } => event,
                     }
                 } else {
                     &mut parked.proposed
@@ -37391,7 +37437,10 @@ pub struct PendingSimultaneousTokenClause {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ReplacementBoundary {
-    FinalSpellMove { event: ProposedEvent, terminal_spell_report: crate::types::events::StackResolutionOutcome },
+    FinalSpellMove {
+        event: ProposedEvent,
+        terminal_spell_report: crate::types::events::StackResolutionOutcome,
+    },
     Event(ProposedEvent),
 }
 
@@ -37657,27 +37706,44 @@ impl PendingReplacement {
     /// mutable `proposed` directly.
     pub fn delivery_boundary_event(&self) -> &ProposedEvent {
         match self.delivery_boundary.as_deref() {
-            Some(ReplacementBoundary::Event(event) | ReplacementBoundary::FinalSpellMove { event, .. }) => event,
+            Some(
+                ReplacementBoundary::Event(event)
+                | ReplacementBoundary::FinalSpellMove { event, .. },
+            ) => event,
             None => &self.proposed,
         }
     }
 
-    pub(crate) fn terminal_spell_report(&self) -> Option<crate::types::events::StackResolutionOutcome> {
+    pub(crate) fn terminal_spell_report(
+        &self,
+    ) -> Option<crate::types::events::StackResolutionOutcome> {
         match self.delivery_boundary.as_deref()? {
-            ReplacementBoundary::FinalSpellMove { terminal_spell_report, .. } => Some(*terminal_spell_report),
+            ReplacementBoundary::FinalSpellMove {
+                terminal_spell_report,
+                ..
+            } => Some(*terminal_spell_report),
             ReplacementBoundary::Event(_) => None,
         }
     }
 
-    pub(crate) fn bind_terminal_spell_report(&mut self, outcome: crate::types::events::StackResolutionOutcome) {
+    pub(crate) fn bind_terminal_spell_report(
+        &mut self,
+        outcome: crate::types::events::StackResolutionOutcome,
+    ) {
         if self.terminal_spell_report() == Some(outcome) {
             return;
         }
         let event = match self.delivery_boundary.take().map(|pin| *pin) {
-            Some(ReplacementBoundary::Event(event) | ReplacementBoundary::FinalSpellMove { event, .. }) => event,
+            Some(
+                ReplacementBoundary::Event(event)
+                | ReplacementBoundary::FinalSpellMove { event, .. },
+            ) => event,
             None => self.proposed.clone(),
         };
-        self.delivery_boundary = Some(Box::new(ReplacementBoundary::FinalSpellMove { event, terminal_spell_report: outcome }));
+        self.delivery_boundary = Some(Box::new(ReplacementBoundary::FinalSpellMove {
+            event,
+            terminal_spell_report: outcome,
+        }));
     }
 
     pub(crate) fn redact_terminal_spell_report(&mut self) {
@@ -37712,7 +37778,8 @@ impl PendingReplacement {
     /// 614.12a pre-entry choice, CR 616.1b entry-controller choice).
     pub fn pin_delivery_boundary(&mut self) {
         if self.delivery_boundary.is_none() {
-            self.delivery_boundary = Some(Box::new(ReplacementBoundary::Event(self.proposed.clone())));
+            self.delivery_boundary =
+                Some(Box::new(ReplacementBoundary::Event(self.proposed.clone())));
         }
     }
 
@@ -37734,7 +37801,8 @@ impl PendingReplacement {
             && (same_event || replaced_move)
             && self.proposed != *predecessor
         {
-            self.delivery_boundary = Some(Box::new(ReplacementBoundary::Event(predecessor.clone())));
+            self.delivery_boundary =
+                Some(Box::new(ReplacementBoundary::Event(predecessor.clone())));
         }
     }
 }
@@ -42290,7 +42358,8 @@ impl GameState {
     fn validate_restored_life_setup(&self) -> Result<(), String> {
         if self.format_config.format == crate::types::format::GameFormat::Horde {
             self.format_config.validate_restored_for_player_count(
-                u8::try_from(self.players.len()).map_err(|_| "Horde roster exceeds the seat range")?,
+                u8::try_from(self.players.len())
+                    .map_err(|_| "Horde roster exceeds the seat range")?,
             )?;
         }
         if self.fixed_team_seed_remainder.is_some()
@@ -42305,7 +42374,10 @@ impl GameState {
         let config = &self.format_config;
         let total = config.starting_life_total_for_player(player, self.players.len());
         if self.fixed_team_seed_remainder.is_none() {
-            total - config.fixed_team_seed_remainder().map_or(0, |n| i32::from(n.get()))
+            total
+                - config
+                    .fixed_team_seed_remainder()
+                    .map_or(0, |n| i32::from(n.get()))
         } else {
             total
         }
@@ -42326,9 +42398,17 @@ impl GameState {
                 let id = PlayerId(seat);
                 let (life, has_no_life_total) = match starting_life {
                     SeatStartingLife::Life(life) => (life, false),
-                    SeatStartingLife::NoLifeTotal => (config.starting_life_for_player(id, usize::from(player_count)), true),
+                    SeatStartingLife::NoLifeTotal => (
+                        config.starting_life_for_player(id, usize::from(player_count)),
+                        true,
+                    ),
                 };
-                Player { id, life, has_no_life_total, ..Player::default() }
+                Player {
+                    id,
+                    life,
+                    has_no_life_total,
+                    ..Player::default()
+                }
             })
             .collect();
         let seat_order: Vec<PlayerId> = (0..player_count).map(PlayerId).collect();

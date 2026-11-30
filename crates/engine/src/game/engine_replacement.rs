@@ -2072,7 +2072,10 @@ fn handle_replacement_choice_inner(
     // pre-move incarnation and the exact proposed event. Capture this before
     // `continue_replacement` consumes the pending record.
     let parked_zone_change_delivery = state.pending_zone_change_delivery_from_replacement();
-    let parked_spell_report = state.pending_replacement.as_ref().and_then(PendingReplacement::terminal_spell_report);
+    let parked_spell_report = state
+        .pending_replacement
+        .as_ref()
+        .and_then(PendingReplacement::terminal_spell_report);
     // CR 730.3: the batch or ChangeZone owner that parked this member is the
     // announcing owner of its resumed delivery, so a merged member's component
     // batch links back to it.
@@ -2099,7 +2102,12 @@ fn handle_replacement_choice_inner(
     // An outer operation may have parked before lowering to its zone change.
     let staged_outer_owner = state
         .pending_staged_approval_boundary()
-        .filter(|(_, expected)| matches!(expected, ProposedEvent::Destroy { .. } | ProposedEvent::Discard { .. }))
+        .filter(|(_, expected)| {
+            matches!(
+                expected,
+                ProposedEvent::Destroy { .. } | ProposedEvent::Discard { .. }
+            )
+        })
         .and_then(|(identity, expected)| {
             crate::game::zone_pipeline::staged_approval_owner_for(state, identity, &expected)
         });
@@ -2208,7 +2216,9 @@ fn handle_replacement_choice_inner(
             let mut zone_change_object_id = None;
             let mut enters_battlefield = false;
             match event {
-                event @ (ProposedEvent::ZoneChange { .. } | ProposedEvent::Destroy { .. } | ProposedEvent::Discard { .. })
+                event @ (ProposedEvent::ZoneChange { .. }
+                | ProposedEvent::Destroy { .. }
+                | ProposedEvent::Discard { .. })
                     if staged_consult_owner.is_some() =>
                 {
                     let (group, fresh) = staged_consult_owner.expect("matched staged consultation");
@@ -2216,20 +2226,33 @@ fn handle_replacement_choice_inner(
                         return Ok(state.waiting_for.clone());
                     }
                     return match crate::game::zone_pipeline::record_staged_batch_consultation_result(
-                        state, group, StagedMemberOutcome::Approved(event), events, replacement_action_event_start,
+                        state,
+                        group,
+                        StagedMemberOutcome::Approved(event),
+                        events,
+                        replacement_action_event_start,
                     ) {
-                        crate::game::zone_pipeline::StagedConsultationHandback::NotOwned => Ok(state.waiting_for.clone()),
-                        crate::game::zone_pipeline::StagedConsultationHandback::Parked(waiting) => Ok(*waiting),
-                        crate::game::zone_pipeline::StagedConsultationHandback::Settled =>
-                            finish_replacement_execute_epilogue(state, ReplacementExecuteEpilogue {
-                                zone_change_object_id: None,
-                                enters_battlefield: false,
-                                parked_single_discard,
-                                parked_affected_object_id,
-                                pending_phase_drain_life_loser,
-                                action_event_start: replacement_action_event_start,
-                                boundary: ReplacementEpilogueBoundary::Answer,
-                            }, events),
+                        crate::game::zone_pipeline::StagedConsultationHandback::NotOwned => {
+                            Ok(state.waiting_for.clone())
+                        }
+                        crate::game::zone_pipeline::StagedConsultationHandback::Parked(waiting) => {
+                            Ok(*waiting)
+                        }
+                        crate::game::zone_pipeline::StagedConsultationHandback::Settled => {
+                            finish_replacement_execute_epilogue(
+                                state,
+                                ReplacementExecuteEpilogue {
+                                    zone_change_object_id: None,
+                                    enters_battlefield: false,
+                                    parked_single_discard,
+                                    parked_affected_object_id,
+                                    pending_phase_drain_life_loser,
+                                    action_event_start: replacement_action_event_start,
+                                    boundary: ReplacementEpilogueBoundary::Answer,
+                                },
+                                events,
+                            )
+                        }
                     };
                 }
                 // The post-choice event is a
@@ -2350,10 +2373,21 @@ fn handle_replacement_choice_inner(
                         }
                     }
                     if let Some(paused) = &parked_zone_change_delivery {
-                        if matches!(delivery, crate::game::zone_pipeline::ZoneDeliveryResult::Done) {
-                            super::stack::complete_parked_spell_delivery(state, paused.member, events);
+                        if matches!(
+                            delivery,
+                            crate::game::zone_pipeline::ZoneDeliveryResult::Done
+                        ) {
+                            super::stack::complete_parked_spell_delivery(
+                                state,
+                                paused.member,
+                                events,
+                            );
                         } else {
-                            super::stack::publish_delivered_stack_report(state, events, delivery_start);
+                            super::stack::publish_delivered_stack_report(
+                                state,
+                                events,
+                                delivery_start,
+                            );
                         }
                     }
                     match delivery {
@@ -6139,7 +6173,9 @@ pub(super) fn replay_deferred_entry_events(
     if matches!(state.waiting_for, WaitingFor::OrderTriggers { .. }) {
         return Ok(Some(state.waiting_for.clone()));
     }
-    if let Some(waiting_for) = super::engine::begin_pending_trigger_target_selection_with_events(state, events)? {
+    if let Some(waiting_for) =
+        super::engine::begin_pending_trigger_target_selection_with_events(state, events)?
+    {
         return Ok(Some(waiting_for));
     }
     Ok(None)

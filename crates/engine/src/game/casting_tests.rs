@@ -44618,7 +44618,6 @@ fn bestow_choice_is_not_offered_when_no_legal_target() {
     );
 }
 
-
 /// CR 702.103b + CR 303.4f: Legal target → bestowed Aura attaches to the
 /// chosen creature on resolution; both card_types and attached_to reflect
 /// the bestow form.

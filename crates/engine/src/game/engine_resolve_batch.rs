@@ -339,7 +339,10 @@ fn resolve_all_ready_prefix_with_inner(
     // requester's durable intent to avoid manual priority passes.
     turn_control::invalidate_resolve_all_consent(state);
     if continuation == ResolveAllContinuation::AutoPassRemainder && proof_stopped {
-        if !state.auto_pass.contains_key(&run.priority_snapshot.waiting_player) {
+        if !state
+            .auto_pass
+            .contains_key(&run.priority_snapshot.waiting_player)
+        {
             // Keep the previous fallback for a requester without a retained
             // turn-boundary preference. The ordinary loop below also preserves
             // its pre-cast guard: it leaves this request armed until an allowed
@@ -766,7 +769,9 @@ fn materialize_one_consented_resolution(
 fn remaining_priority_cycle(state: &GameState, holder: PlayerId) -> Option<Vec<PlayerId>> {
     let representative = topology::priority_pass_representative(state, holder);
     let participants = topology::priority_pass_participants(state);
-    let start = participants.iter().position(|seat| *seat == representative)?;
+    let start = participants
+        .iter()
+        .position(|seat| *seat == representative)?;
     let mut seats = Vec::with_capacity(state.players.len());
     if !state.priority_passes.contains(&holder) {
         seats.push(holder);
@@ -774,9 +779,11 @@ fn remaining_priority_cycle(state: &GameState, holder: PlayerId) -> Option<Vec<P
     // CR 805.5b: every still-unpassed member answers on their own seat;
     // none of these decisions is a separate authorization of future windows.
     for &rep in participants[start..].iter().chain(&participants[..start]) {
-        seats.extend(topology::team_members(state, rep).into_iter().filter(|seat| {
-            *seat != holder && !state.priority_passes.contains(seat)
-        }));
+        seats.extend(
+            topology::team_members(state, rep)
+                .into_iter()
+                .filter(|seat| *seat != holder && !state.priority_passes.contains(seat)),
+        );
     }
     Some(seats)
 }
@@ -901,10 +908,12 @@ where
             // Consult before mutation: a future seat may veto the whole shortcut.
             if seats.iter().copied().any(|seat| {
                 let submitter = turn_control::authorized_submitter_for_player(state, seat);
-                seat != semantic_owner && submitter != requester && !matches!(
-                    choose_non_requester_action(state, submitter),
-                    ResolveAllCallbackDecision::Action(GameAction::PassPriority)
-                )
+                seat != semantic_owner
+                    && submitter != requester
+                    && !matches!(
+                        choose_non_requester_action(state, submitter),
+                        ResolveAllCallbackDecision::Action(GameAction::PassPriority)
+                    )
             }) {
                 break;
             }
@@ -964,13 +973,16 @@ where
     })
 }
 
-
 pub(super) fn stack_resolved_count(events: &[GameEvent]) -> u32 {
     events
         .iter()
-        .filter(|event| matches!(event, GameEvent::StackResolved { outcome, .. }
-            if *outcome != crate::types::events::StackResolutionOutcome::NoLegalTarget))
-        .count().try_into().unwrap_or(u32::MAX)
+        .filter(|event| {
+            matches!(event, GameEvent::StackResolved { outcome, .. }
+            if *outcome != crate::types::events::StackResolutionOutcome::NoLegalTarget)
+        })
+        .count()
+        .try_into()
+        .unwrap_or(u32::MAX)
 }
 
 fn has_resolution_halted(events: &[GameEvent]) -> bool {
@@ -1283,10 +1295,17 @@ mod tests {
         assert_eq!(calls.get(), 1);
         assert_eq!(result.items_resolved, 1);
         assert!(state.stack.is_empty());
-        assert_eq!(result.events.iter().filter_map(|event| match event {
-            GameEvent::PriorityPassed { player_id } => Some(*player_id),
-            _ => None,
-        }).collect::<Vec<_>>(), vec![PlayerId(1)]);
+        assert_eq!(
+            result
+                .events
+                .iter()
+                .filter_map(|event| match event {
+                    GameEvent::PriorityPassed { player_id } => Some(*player_id),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            vec![PlayerId(1)]
+        );
     }
 
     #[test]
@@ -1313,10 +1332,17 @@ mod tests {
         );
         assert_eq!(result.items_resolved, 1);
         assert!(state.stack.is_empty());
-        assert_eq!(result.events.iter().filter_map(|event| match event {
-            GameEvent::PriorityPassed { player_id } => Some(*player_id),
-            _ => None,
-        }).collect::<Vec<_>>(), vec![PlayerId(0), PlayerId(2), PlayerId(2)]);
+        assert_eq!(
+            result
+                .events
+                .iter()
+                .filter_map(|event| match event {
+                    GameEvent::PriorityPassed { player_id } => Some(*player_id),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            vec![PlayerId(0), PlayerId(2), PlayerId(2)]
+        );
     }
 
     #[test]

@@ -2471,13 +2471,20 @@ pub enum GameEvent {
 
 impl GameEvent {
     pub(crate) fn power_toughness_change(
-        object_id: ObjectId, incarnation: u64, old: (i32, i32), new: (i32, i32),
+        object_id: ObjectId,
+        incarnation: u64,
+        old: (i32, i32),
+        new: (i32, i32),
         kind: PowerToughnessChangeKind,
     ) -> Self {
         Self::PowerToughnessChanged {
-            object_id, incarnation: Some(incarnation), power: new.0, toughness: new.1,
+            object_id,
+            incarnation: Some(incarnation),
+            power: new.0,
+            toughness: new.1,
             power_delta: i64::from(new.0) - i64::from(old.0),
-            toughness_delta: i64::from(new.1) - i64::from(old.1), kind,
+            toughness_delta: i64::from(new.1) - i64::from(old.1),
+            kind,
         }
     }
 

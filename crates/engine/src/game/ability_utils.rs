@@ -822,7 +822,9 @@ impl From<TargetSlotBuildError> for EngineError {
     fn from(error: TargetSlotBuildError) -> Self {
         match error {
             TargetSlotBuildError::Engine(error) => error,
-            TargetSlotBuildError::NoLegalTargets => EngineError::ActionNotAllowed("No legal targets available".into()),
+            TargetSlotBuildError::NoLegalTargets => {
+                EngineError::ActionNotAllowed("No legal targets available".into())
+            }
             TargetSlotBuildError::RequiresChosenX => unresolved_x_target_construction_error(),
         }
     }

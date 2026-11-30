@@ -9379,18 +9379,34 @@ pub(super) fn handle_resolution_choice(
         }
         (
             WaitingFor::NamedChoice {
-                choice_type: ChoiceType::Player { .. }, source: None, options, ..
+                choice_type: ChoiceType::Player { .. },
+                source: None,
+                options,
+                ..
             },
             GameAction::ChooseOption { choice },
         ) if state.pending_cleanup_discards.is_some()
-            && (state.pending_cleanup_discards.as_ref().is_some_and(|batch| !batch.choices.is_empty())
-                || zone_pipeline::cleanup_replacement_order_pending(state)) => {
-            let seat = choice.parse::<u8>().ok()
-                .filter(|_| options.contains(&choice)).map(PlayerId)
-                .ok_or_else(|| EngineError::InvalidAction("Choose a player with an outstanding decision".into()))?;
+            && (state
+                .pending_cleanup_discards
+                .as_ref()
+                .is_some_and(|batch| !batch.choices.is_empty())
+                || zone_pipeline::cleanup_replacement_order_pending(state)) =>
+        {
+            let seat = choice
+                .parse::<u8>()
+                .ok()
+                .filter(|_| options.contains(&choice))
+                .map(PlayerId)
+                .ok_or_else(|| {
+                    EngineError::InvalidAction(
+                        "Choose a player with an outstanding decision".into(),
+                    )
+                })?;
             let next = turns::choose_cleanup_discarder(state, seat)
                 .or_else(|| zone_pipeline::choose_cleanup_replacement_player(state, seat, events))
-                .ok_or_else(|| EngineError::InvalidAction("No cleanup decision for that player".into()))?;
+                .ok_or_else(|| {
+                    EngineError::InvalidAction("No cleanup decision for that player".into())
+                })?;
             public_state::sync_waiting_for(state, &next);
             ResolutionChoiceOutcome::WaitingFor(next)
         }
@@ -9849,7 +9865,8 @@ pub(super) fn handle_resolution_choice(
             }
             let events_before_venture = events.len();
             effects::venture::handle_choose_dungeon(state, player, dungeon, events);
-            if let Some(waiting_for) = super::engine::begin_pending_trigger_target_selection_with_events(state, events)?
+            if let Some(waiting_for) =
+                super::engine::begin_pending_trigger_target_selection_with_events(state, events)?
             {
                 state.waiting_for = waiting_for.clone();
             }
@@ -9888,7 +9905,8 @@ pub(super) fn handle_resolution_choice(
             }
             let events_before_venture = events.len();
             effects::venture::handle_choose_room(state, player, dungeon, room_index, events);
-            if let Some(waiting_for) = super::engine::begin_pending_trigger_target_selection_with_events(state, events)?
+            if let Some(waiting_for) =
+                super::engine::begin_pending_trigger_target_selection_with_events(state, events)?
             {
                 state.waiting_for = waiting_for.clone();
             }

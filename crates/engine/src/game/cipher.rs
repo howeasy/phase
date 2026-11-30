@@ -318,8 +318,15 @@ pub(crate) fn handle_encode_choice(
         ),
     };
     if owes_encode {
-        super::stack::owe_spell_delivery(state, if chosen.is_some() { Zone::Exile } else { Zone::Graveyard },
-            crate::types::events::StackResolutionOutcome::Resolved);
+        super::stack::owe_spell_delivery(
+            state,
+            if chosen.is_some() {
+                Zone::Exile
+            } else {
+                Zone::Graveyard
+            },
+            crate::types::events::StackResolutionOutcome::Resolved,
+        );
         if matches!(result, ZoneMoveResult::Done) {
             if let Some(spell) = state.resolving_stack_object {
                 super::stack::complete_parked_spell_delivery(state, spell, events);

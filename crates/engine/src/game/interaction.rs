@@ -5481,7 +5481,10 @@ fn interaction_choice_id(
 // A pass remains structurally legal after an opposing put. A client acting
 // on a recommendation must answer this revision's decision, not its successor.
 fn exact_choice_id(
-    interaction: &InteractionId, index: usize, action: &GameAction, state: &GameState,
+    interaction: &InteractionId,
+    index: usize,
+    action: &GameAction,
+    state: &GameState,
 ) -> InteractionChoiceId {
     if matches!(action, GameAction::PassPriority) {
         InteractionChoiceId(format!("{}.pass.{}", interaction.0, state.state_revision))
@@ -9386,7 +9389,12 @@ fn opportunity_for_slot(
                     .iter()
                     .position(|item| item.action == candidate.action)
                     .map(|index| InteractionResponse::Choose {
-                        choice_id: exact_choice_id(&slot.interaction_id, index, &candidate.action, authoritative_state),
+                        choice_id: exact_choice_id(
+                            &slot.interaction_id,
+                            index,
+                            &candidate.action,
+                            authoritative_state,
+                        ),
                     })
             });
             let availability = availability_for_candidates(
@@ -9578,7 +9586,11 @@ pub fn derive_viewer_interaction(
                 .map(|player| player.0)
                 .collect(),
             can_submit: true,
-            auto_pass_recommended: crate::ai_support::viewer_pass_recommendation(authoritative_state, viewer, None),
+            auto_pass_recommended: crate::ai_support::viewer_pass_recommendation(
+                authoritative_state,
+                viewer,
+                None,
+            ),
             opportunities,
             attachment_fans,
             attachment_views: BTreeMap::new(),
@@ -9688,7 +9700,12 @@ fn attachment_fans_for_slot(
                     candidate.action.source_object().map(|object_id| {
                         (
                             object_id,
-                            exact_choice_id(&slot.interaction_id, index, &candidate.action, authoritative_state),
+                            exact_choice_id(
+                                &slot.interaction_id,
+                                index,
+                                &candidate.action,
+                                authoritative_state,
+                            ),
                         )
                     })
                 })
@@ -11963,7 +11980,14 @@ fn materialize_response(
     let action = candidates
         .iter()
         .enumerate()
-        .find(|(index, candidate)| exact_choice_id(interaction_id, *index, &candidate.action, authoritative_state) == *choice_id)
+        .find(|(index, candidate)| {
+            exact_choice_id(
+                interaction_id,
+                *index,
+                &candidate.action,
+                authoritative_state,
+            ) == *choice_id
+        })
         .map(|(_, candidate)| candidate.action.clone())
         .ok_or(InteractionReasonCode::UnknownChoice)?;
     Ok((action, InteractionProgress::default()))

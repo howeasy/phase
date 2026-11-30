@@ -2961,10 +2961,15 @@ fn an_unrelated_departure_leaves_a_parked_final_part_to_its_question() {
     );
     assert_eq!(state.objects[&spell].zone, Zone::Stack);
 
-    let answer = runner.act(GameAction::ChooseReplacement { index: 0 }).expect("P0 orders the replacements");
+    let answer = runner
+        .act(GameAction::ChooseReplacement { index: 0 })
+        .expect("P0 orders the replacements");
     assert_eq!(stack_resolved_count(&answer.events, spell), 1);
     events.extend(answer.events);
-    assert_eq!(stack_resolved_count(&run_until_settled(&mut runner, |_| None), spell), 0);
+    assert_eq!(
+        stack_resolved_count(&run_until_settled(&mut runner, |_| None), spell),
+        0
+    );
     let state = runner.state();
     assert_eq!(state.objects[&spell].zone, Zone::Exile);
     assert!(state.resolving_stack_entry.is_none());
@@ -2979,31 +2984,63 @@ fn an_unrelated_departure_leaves_a_parked_final_part_to_its_question() {
 fn nonrepresentative_owns_the_final_move_but_not_a_report_on_team_concession() {
     let mut s = GameScenario::new_with_format(FormatConfig::two_headed_giant(), 4, 42);
     s.at_phase(Phase::PreCombatMain);
-    for _ in 0..2 { s.add_real_card(PlayerId(2), "Rest in Peace", Zone::Battlefield, db()); }
+    for _ in 0..2 {
+        s.add_real_card(PlayerId(2), "Rest in Peace", Zone::Battlefield, db());
+    }
     let spell = s.add_real_card(P1, "Reach Through Mists", Zone::Hand, db());
     let drawn = s.add_real_card(P1, "Island", Zone::Library, db());
     s.with_mana_pool(P1, mana(ManaType::Blue, 1));
     let mut runner = s.build();
     let card_id = runner.state().objects[&spell].card_id;
-    apply(runner.state_mut(), P1, GameAction::CastSpell {
-        object_id: spell, card_id, targets: vec![], payment_mode: CastPaymentMode::Auto,
-    }).unwrap();
+    apply(
+        runner.state_mut(),
+        P1,
+        GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        },
+    )
+    .unwrap();
     let mut prefix = runner.pass_holding_team().unwrap();
     prefix.extend(runner.pass_holding_team().unwrap());
     assert_eq!(runner.state().objects[&drawn].zone, Zone::Hand);
-    assert!(matches!(runner.state().waiting_for, WaitingFor::ReplacementChoice { player: P1, .. }));
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::ReplacementChoice { player: P1, .. }
+    ));
     assert_eq!(stack_resolved_count(&prefix, spell), 0);
     let bytes = serde_json::to_vec(&PersistedGameState::capture(runner.state().clone())).unwrap();
-    let mut restored = serde_json::from_slice::<PersistedGameState>(&bytes).unwrap().into_game_state().unwrap();
-    assert!(apply(&mut restored, P0, GameAction::ChooseReplacement { index: 0 }).is_err());
-    let delivered = apply(&mut restored, P1, GameAction::ChooseReplacement { index: 0 }).unwrap();
+    let mut restored = serde_json::from_slice::<PersistedGameState>(&bytes)
+        .unwrap()
+        .into_game_state()
+        .unwrap();
+    assert!(apply(
+        &mut restored,
+        P0,
+        GameAction::ChooseReplacement { index: 0 }
+    )
+    .is_err());
+    let delivered = apply(
+        &mut restored,
+        P1,
+        GameAction::ChooseReplacement { index: 0 },
+    )
+    .unwrap();
     assert_eq!(restored.objects[&spell].zone, Zone::Exile);
     assert_eq!(stack_resolved_count(&delivered.events, spell), 1);
-    assert!(matches!(delivered.waiting_for, WaitingFor::Priority { player: P0 }));
+    assert!(matches!(
+        delivered.waiting_for,
+        WaitingFor::Priority { player: P0 }
+    ));
     let after = apply(&mut restored, P1, GameAction::Concede { player_id: P1 }).unwrap();
     assert_eq!(stack_resolved_count(&after.events, spell), 0);
     let abandoned = concede(&mut runner, P1);
-    assert!(matches!(runner.state().waiting_for, WaitingFor::GameOver { .. }));
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::GameOver { .. }
+    ));
     assert_eq!(stack_resolved_count(&abandoned, spell), 0);
 }
 
@@ -4130,18 +4167,42 @@ fn mutate_uses_the_exiled_cards_owner_not_the_siphon_insight_caster() {
     scenario.with_library_top(P1, &["Island"]);
     let host = scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db());
     let own = scenario.add_real_card(P0, "Runeclaw Bear", Zone::Battlefield, db());
-    scenario.with_mana_pool(P0, [mana(ManaType::Black, 1), mana(ManaType::Blue, 1), mana(ManaType::Green, 3)].concat());
+    scenario.with_mana_pool(
+        P0,
+        [
+            mana(ManaType::Black, 1),
+            mana(ManaType::Blue, 1),
+            mana(ManaType::Green, 3),
+        ]
+        .concat(),
+    );
     let mut runner = scenario.build();
     runner.cast(insight).target_player(P1).commit();
-    run_until_settled(&mut runner, |s| matches!(s.waiting_for, WaitingFor::DigChoice { .. })
-        .then(|| GameAction::SelectCards { cards: vec![gemrazer] }));
+    run_until_settled(&mut runner, |s| {
+        matches!(s.waiting_for, WaitingFor::DigChoice { .. }).then(|| GameAction::SelectCards {
+            cards: vec![gemrazer],
+        })
+    });
     assert_eq!(runner.state().objects[&gemrazer].zone, Zone::Exile);
-    runner.cast(gemrazer).alternative_cast(engine::types::actions::AlternativeCastDecision::Alternative)
-        .casting_variant(engine::types::game_state::CastingVariant::Mutate).target_object(host).commit();
+    runner
+        .cast(gemrazer)
+        .alternative_cast(engine::types::actions::AlternativeCastDecision::Alternative)
+        .casting_variant(engine::types::game_state::CastingVariant::Mutate)
+        .target_object(host)
+        .commit();
     pass_until_a_prompt(&mut runner);
-    assert!(matches!(runner.state().waiting_for, WaitingFor::MutateMergeChoice { player: P0, merging_id, target_id } if merging_id == gemrazer && target_id == host));
-    let done = runner.act(GameAction::ChooseMutateMergeSide { side: MergeSide::Bottom }).unwrap();
-    assert_eq!(runner.state().objects[&host].merged_components, [host, gemrazer]);
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::MutateMergeChoice { player: P0, merging_id, target_id } if merging_id == gemrazer && target_id == host)
+    );
+    let done = runner
+        .act(GameAction::ChooseMutateMergeSide {
+            side: MergeSide::Bottom,
+        })
+        .unwrap();
+    assert_eq!(
+        runner.state().objects[&host].merged_components,
+        [host, gemrazer]
+    );
     assert!(runner.state().objects[&own].merged_components.is_empty());
     assert_eq!(stack_resolved_count(&done.events, gemrazer), 1);
 }

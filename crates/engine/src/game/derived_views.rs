@@ -1694,15 +1694,23 @@ fn life_views(state: &GameState) -> (BTreeMap<PlayerId, i32>, Vec<SharedLifeView
     let mut individual = BTreeMap::new();
     let mut shared = Vec::<SharedLifeView>::new();
     for player in &state.players {
-        if player.has_no_life_total { continue; }
+        if player.has_no_life_total {
+            continue;
+        }
         if !topology::has_shared_life(state, player.id) {
             individual.insert(player.id, state.starting_life_total(player.id));
         } else if crate::game::players::is_alive(state, player.id)
-            && !shared.iter().any(|side| side.members.contains(&player.id)) {
+            && !shared.iter().any(|side| side.members.contains(&player.id))
+        {
             let members = topology::shared_life_members(state, player.id);
             let current = crate::game::arithmetic::i64_to_i32_saturating(
-                crate::game::players::life_fields_total(state, &members));
-            shared.push(SharedLifeView { current, starting: state.starting_life_total(player.id), members });
+                crate::game::players::life_fields_total(state, &members),
+            );
+            shared.push(SharedLifeView {
+                current,
+                starting: state.starting_life_total(player.id),
+                members,
+            });
         }
     }
     (individual, shared)
@@ -1714,10 +1722,11 @@ fn turn_view(state: &GameState) -> Option<TurnView> {
     // CR 103.1 + CR 103.8: a starting-player contest has not established a turn.
     determined_starting_player(state)?;
     let owner = crate::game::players::active_player(state).map(|active| {
-        if let Some(mut side) = topology::side_of(state, active)
-            .filter(|side| side.turn_structure == crate::types::format::TurnStructure::SharedTeamTurns)
-        {
-            side.seats.retain(|&seat| crate::game::players::is_alive(state, seat));
+        if let Some(mut side) = topology::side_of(state, active).filter(|side| {
+            side.turn_structure == crate::types::format::TurnStructure::SharedTeamTurns
+        }) {
+            side.seats
+                .retain(|&seat| crate::game::players::is_alive(state, seat));
             TurnOwner::Team(side.seats)
         } else {
             TurnOwner::Individual(active)
@@ -3011,9 +3020,14 @@ fn priority_window_view(
     let mut bindings = crate::game::turn_control::pending_decision_bindings(state);
     let destination = viewer
         .filter(|actor| {
-            let mut owned = bindings.iter().filter(|binding| binding.authorized_actor == *actor).peekable();
-            owned.peek().is_some() && owned.all(|binding|
-                super::priority::pass_priority_legality(state, binding.semantic_owner).is_ok())
+            let mut owned = bindings
+                .iter()
+                .filter(|binding| binding.authorized_actor == *actor)
+                .peekable();
+            owned.peek().is_some()
+                && owned.all(|binding| {
+                    super::priority::pass_priority_legality(state, binding.semantic_owner).is_ok()
+                })
         })
         .map(|_| {
             if state.stack.is_empty() {

@@ -5,7 +5,9 @@ use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::actions::GameAction;
 use engine::types::events::GameEvent;
 use engine::types::format::FormatConfig;
-use engine::types::game_state::{CastPaymentMode, GameState, PersistedGameState, PriorityPassingMode, WaitingFor};
+use engine::types::game_state::{
+    CastPaymentMode, GameState, PersistedGameState, PriorityPassingMode, WaitingFor,
+};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaType, ManaUnit};
 use engine::types::phase::Phase;
@@ -26,13 +28,25 @@ fn passing_mode(runner: &mut GameRunner, seat: PlayerId, mode: PriorityPassingMo
 }
 
 fn choose_head(state: &mut GameState, first: PlayerId) {
-    let WaitingFor::NamedChoice { player, options, .. } = &state.waiting_for else {
+    let WaitingFor::NamedChoice {
+        player, options, ..
+    } = &state.waiting_for
+    else {
         panic!("expected team choice order, got {:?}", state.waiting_for)
     };
     assert_eq!(*player, P0);
     assert_eq!(options.len(), 2);
-    assert!(["0", "1"].iter().all(|seat| options.iter().any(|option| option == *seat)));
-    apply(state, P0, GameAction::ChooseOption { choice: first.0.to_string() }).unwrap();
+    assert!(["0", "1"]
+        .iter()
+        .all(|seat| options.iter().any(|option| option == *seat)));
+    apply(
+        state,
+        P0,
+        GameAction::ChooseOption {
+            choice: first.0.to_string(),
+        },
+    )
+    .unwrap();
 }
 
 fn check_discard(runner: &GameRunner, seat: PlayerId, hand: &[ObjectId], excess: usize) {
@@ -202,9 +216,13 @@ fn shared_priority_records_only_the_head_that_recommended_passing() {
         let mut sc = GameScenario::new_with_format(FormatConfig::two_headed_giant(), 4, 42);
         sc.at_phase(Phase::PreCombatMain);
         let spell = sc.add_real_card(holding, "Revitalize", Zone::Hand, db);
-        sc.with_mana_pool(holding, vec![ManaUnit::new(ManaType::White, ObjectId(0), false, vec![]); 2]);
+        sc.with_mana_pool(
+            holding,
+            vec![ManaUnit::new(ManaType::White, ObjectId(0), false, vec![]); 2],
+        );
         let mut runner = sc.build();
-        bind_interaction_authority(runner.state_mut(), InteractionSessionId("two-heads".into())).unwrap();
+        bind_interaction_authority(runner.state_mut(), InteractionSessionId("two-heads".into()))
+            .unwrap();
         for seat in [holding, P2, P3] {
             passing_mode(&mut runner, seat, PriorityPassingMode::FullControl);
         }
@@ -213,15 +231,32 @@ fn shared_priority_records_only_the_head_that_recommended_passing() {
         let (actions, _, _) = legal_actions_full(state);
         for (seat, expected) in [(passing, true), (holding, false)] {
             let filtered = filter_state_for_viewer(state, seat);
-            assert_eq!(auto_pass_recommended_for_viewer(state, seat, &actions), expected);
-            assert_eq!(derive_viewer_interaction(state, &filtered, seat).auto_pass_recommended, expected);
+            assert_eq!(
+                auto_pass_recommended_for_viewer(state, seat, &actions),
+                expected
+            );
+            assert_eq!(
+                derive_viewer_interaction(state, &filtered, seat).auto_pass_recommended,
+                expected
+            );
         }
         announce(&mut runner, holding, spell);
         assert_eq!(runner.state().stack.back().unwrap().source_id, spell);
-        assert_eq!(runner.state().priority_passes.iter().copied().collect::<Vec<_>>(), [passing]);
+        assert_eq!(
+            runner
+                .state()
+                .priority_passes
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            [passing]
+        );
         assert!(!runner.state().priority_passing_interrupted(passing));
         apply(runner.state_mut(), holding, GameAction::PassPriority).unwrap();
-        assert_eq!(runner.state().waiting_for, WaitingFor::Priority { player: P2 });
+        assert_eq!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { player: P2 }
+        );
     }
 }
 
@@ -276,7 +311,10 @@ fn ordering_own_cast_triggers_preserves_the_priority_to_respond() {
         [spell, sources[1], sources[0]]
     );
     let encoded = serde_json::to_vec(&PersistedGameState::capture(runner.state().clone())).unwrap();
-    let restored = serde_json::from_slice::<PersistedGameState>(&encoded).unwrap().into_game_state().unwrap();
+    let restored = serde_json::from_slice::<PersistedGameState>(&encoded)
+        .unwrap()
+        .into_game_state()
+        .unwrap();
     assert_eq!(restored.waiting_for, runner.state().waiting_for);
     assert_eq!(restored.stack, runner.state().stack);
     assert!(restored.priority_passing_interrupted(P1));
@@ -329,33 +367,57 @@ fn shared_cleanup_finishes_both_hands_across_discard_replacements() {
             let id = picks[usize::from(seat.0)];
             assert!(matches!(state.waiting_for,
                 WaitingFor::DiscardToHandSize { player, count: 1, .. } if player == seat));
-            apply(&mut state, seat, GameAction::SelectCards { cards: vec![id] }).unwrap();
+            apply(
+                &mut state,
+                seat,
+                GameAction::SelectCards { cards: vec![id] },
+            )
+            .unwrap();
             assert!(picks.iter().all(|id| state.objects[id].zone == Zone::Hand));
         }
         // Choose the opposite order for the replacement decisions.
         choose_head(&mut state, second);
         assert!(matches!(state.waiting_for,
             WaitingFor::ReplacementChoice { player, .. } if player == second));
-        let partial = apply(&mut state, second, GameAction::ChooseReplacement { index: 0 }).unwrap();
-        assert!(partial.events.iter().all(|event| !matches!(event,
-            GameEvent::ZoneChanged { .. } | GameEvent::Discarded { .. })));
+        let partial = apply(
+            &mut state,
+            second,
+            GameAction::ChooseReplacement { index: 0 },
+        )
+        .unwrap();
+        assert!(partial.events.iter().all(|event| !matches!(
+            event,
+            GameEvent::ZoneChanged { .. } | GameEvent::Discarded { .. }
+        )));
         assert!(picks.iter().all(|id| state.objects[id].zone == Zone::Hand));
         for viewer in [P2, P3] {
             let view = engine::game::visibility::filter_state_for_viewer(&state, viewer);
             for id in &picks {
                 assert!(view.objects.get(id).is_none_or(|obj| obj.name != "Island"));
             }
-            assert!(serde_json::to_value(&view).unwrap().get("pending_cleanup_discards")
+            assert!(serde_json::to_value(&view)
+                .unwrap()
+                .get("pending_cleanup_discards")
                 .is_none_or(serde_json::Value::is_null));
         }
         let mut abandoned = state.clone();
-        let leave = apply(&mut abandoned, second, GameAction::Concede { player_id: second }).unwrap();
+        let leave = apply(
+            &mut abandoned,
+            second,
+            GameAction::Concede { player_id: second },
+        )
+        .unwrap();
         assert!(matches!(leave.waiting_for, WaitingFor::GameOver { .. }));
-        assert!(!leave.events.iter().any(|event| matches!(event, GameEvent::Discarded { .. })));
+        assert!(!leave
+            .events
+            .iter()
+            .any(|event| matches!(event, GameEvent::Discarded { .. })));
 
         let save = serde_json::to_vec(&PersistedGameState::capture(state.clone())).unwrap();
-        let mut restored = serde_json::from_slice::<PersistedGameState>(&save).unwrap()
-            .into_game_state().expect("restore while the last head is choosing");
+        let mut restored = serde_json::from_slice::<PersistedGameState>(&save)
+            .unwrap()
+            .into_game_state()
+            .expect("restore while the last head is choosing");
         let finish = |state: &mut GameState| {
             assert!(matches!(state.waiting_for,
                 WaitingFor::ReplacementChoice { player, .. } if player == first));
@@ -363,12 +425,22 @@ fn shared_cleanup_finishes_both_hands_across_discard_replacements() {
             for (id, seat) in picks.iter().zip([P0, P1]) {
                 assert_eq!(state.objects[id].zone, Zone::Exile);
                 assert_eq!(state.players[usize::from(seat.0)].hand.len(), 7);
-                assert_eq!(result.events.iter().filter(|event| matches!(event,
+                assert_eq!(
+                    result
+                        .events
+                        .iter()
+                        .filter(|event| matches!(event,
                     GameEvent::Discarded { player_id, object_id, .. }
-                        if *player_id == seat && object_id == id)).count(), 1);
+                        if *player_id == seat && object_id == id))
+                        .count(),
+                    1
+                );
             }
             assert_eq!(state.active_player, P2);
-            assert!(matches!(state.waiting_for, WaitingFor::Priority { player: P2 }));
+            assert!(matches!(
+                state.waiting_for,
+                WaitingFor::Priority { player: P2 }
+            ));
             result.events
         };
         assert_eq!(finish(&mut state), finish(&mut restored));

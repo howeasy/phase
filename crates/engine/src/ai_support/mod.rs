@@ -2227,7 +2227,9 @@ pub fn auto_pass_recommended_for_viewer(
 }
 
 pub(crate) fn viewer_pass_recommendation(
-    state: &GameState, viewer: PlayerId, holder_actions: Option<&[GameAction]>,
+    state: &GameState,
+    viewer: PlayerId,
+    holder_actions: Option<&[GameAction]>,
 ) -> bool {
     use crate::game::turn_control;
 

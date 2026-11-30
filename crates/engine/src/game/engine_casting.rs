@@ -458,7 +458,12 @@ fn undo_announcement_interruptions(
 ) {
     use crate::types::resolved_commands::ResolvedRulesCommand;
 
-    for entry in state.resolved_rules_journal.entries().iter().skip(reversal.journal_start) {
+    for entry in state
+        .resolved_rules_journal
+        .entries()
+        .iter()
+        .skip(reversal.journal_start)
+    {
         if let Some(ResolvedRulesCommand::StackPush(push)) = entry.command.as_ref() {
             if push.entry.id == reversal.object_id {
                 for actor in &push.interrupted_actors {
@@ -469,7 +474,8 @@ fn undo_announcement_interruptions(
         }
     }
     if let Some(actor) = reversal.acknowledged_actor {
-        if state.priority_passing_mode(actor) == crate::types::game_state::PriorityPassingMode::AutoPass
+        if state.priority_passing_mode(actor)
+            == crate::types::game_state::PriorityPassingMode::AutoPass
             && super::players::is_alive(state, actor)
         {
             state.priority_passing_interrupted.insert(actor);

@@ -468,7 +468,11 @@ fn bound_snapshot_events(events: Cow<'_, [GameEvent]>) -> Cow<'_, [GameEvent]> {
     let end = if !events[..tail].iter().any(is_rule) {
         events.len()
     } else {
-        events.iter().rposition(is_rule).expect("prefix contains a rule") + 1
+        events
+            .iter()
+            .rposition(is_rule)
+            .expect("prefix contains a rule")
+            + 1
     };
     let start = end.saturating_sub(cap);
     if end == events.len() && !events[..start].iter().any(is_rule)
@@ -886,21 +890,36 @@ mod tests {
         assert!(bounded[1..bounded.len() - 1]
             .iter()
             .all(|event| event == &glow));
-        let numbered: Vec<_> = (0..MAX_SNAPSHOT_EVENTS + 3).map(|id|
-            GameEvent::PowerToughnessChanged {
-                object_id: ObjectId(id as u64), incarnation: Some(0), power: 2, toughness: 2,
-                power_delta: 1, toughness_delta: 1, kind: PowerToughnessChangeKind::BoundaryPresentation,
-            }
-        ).collect();
-        for len in [MAX_SNAPSHOT_EVENTS - 1, MAX_SNAPSHOT_EVENTS, MAX_SNAPSHOT_EVENTS + 1] {
+        let numbered: Vec<_> = (0..MAX_SNAPSHOT_EVENTS + 3)
+            .map(|id| GameEvent::PowerToughnessChanged {
+                object_id: ObjectId(id as u64),
+                incarnation: Some(0),
+                power: 2,
+                toughness: 2,
+                power_delta: 1,
+                toughness_delta: 1,
+                kind: PowerToughnessChangeKind::BoundaryPresentation,
+            })
+            .collect();
+        for len in [
+            MAX_SNAPSHOT_EVENTS - 1,
+            MAX_SNAPSHOT_EVENTS,
+            MAX_SNAPSHOT_EVENTS + 1,
+        ] {
             let start = len.saturating_sub(MAX_SNAPSHOT_EVENTS);
-            assert_eq!(&*bound_snapshot_events(Cow::Borrowed(&numbered[..len])), &numbered[start..len]);
+            assert_eq!(
+                &*bound_snapshot_events(Cow::Borrowed(&numbered[..len])),
+                &numbered[start..len]
+            );
         }
         let mut mixed = numbered;
         mixed[1] = layer;
         let expected = [&mixed[1..2], &mixed[4..]].concat();
         assert_eq!(&*bound_snapshot_events(Cow::Borrowed(&mixed)), &expected);
-        assert_eq!(bound_snapshot_events(Cow::Owned(mixed)).as_ref(), expected.as_slice());
+        assert_eq!(
+            bound_snapshot_events(Cow::Owned(mixed)).as_ref(),
+            expected.as_slice()
+        );
     }
 
     #[test]

@@ -3,7 +3,9 @@ use crate::types::game_state::{GameState, WaitingFor};
 use crate::types::identifiers::ObjectId;
 use crate::types::player::PlayerId;
 
-use super::engine::{begin_pending_trigger_target_selection_with_events, check_exile_returns, EngineError};
+use super::engine::{
+    begin_pending_trigger_target_selection_with_events, check_exile_returns, EngineError,
+};
 use super::match_flow;
 use super::players;
 use super::sba;
@@ -858,7 +860,9 @@ fn run_post_action_pipeline_core(
         if !players::is_alive(state, player) {
             state.consumed_before_priority_trigger_events.clear();
             // CR 603.3c + CR 603.3d: a trigger this pass placed still announces its choices.
-            if let Some(waiting_for) = begin_pending_trigger_target_selection_with_events(state, events)? {
+            if let Some(waiting_for) =
+                begin_pending_trigger_target_selection_with_events(state, events)?
+            {
                 state.waiting_for = waiting_for;
                 persist_carried_recipient_across_prompt(
                     state,

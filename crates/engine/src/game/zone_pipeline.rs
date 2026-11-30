@@ -3596,21 +3596,36 @@ fn cleanup_replacement_order(
     first: PlayerId,
 ) -> Option<WaitingFor> {
     if !super::topology::side_takes_shared_turn(state, first)
-        || !staged.members.iter().all(|member| member.request.cause == PendingBatchZoneChangeCause::CleanupDiscard)
+        || !staged
+            .members
+            .iter()
+            .all(|member| member.request.cause == PendingBatchZoneChangeCause::CleanupDiscard)
     {
         return None;
     }
     let mut seats = super::topology::team_members(state, first);
-    seats.retain(|seat| staged.members.iter().any(|member|
-        member.held_decision.as_ref().is_some_and(|decision| decision.chooser == *seat)));
+    seats.retain(|seat| {
+        staged.members.iter().any(|member| {
+            member
+                .held_decision
+                .as_ref()
+                .is_some_and(|decision| decision.chooser == *seat)
+        })
+    });
     (seats.len() > 1).then(|| super::turns::team_order_prompt(state, first, seats.into_iter()))
 }
 
 pub(super) fn cleanup_replacement_order_pending(state: &GameState) -> bool {
-    state.active_batch_delivery().and_then(|owner| owner.staged.as_ref()).is_some_and(|staged| {
-        staged.stage == BatchDeliveryStage::Approving && staged.asking.is_none()
-            && staged.members.iter().all(|member| member.request.cause == PendingBatchZoneChangeCause::CleanupDiscard)
-    })
+    state
+        .active_batch_delivery()
+        .and_then(|owner| owner.staged.as_ref())
+        .is_some_and(|staged| {
+            staged.stage == BatchDeliveryStage::Approving
+                && staged.asking.is_none()
+                && staged.members.iter().all(|member| {
+                    member.request.cause == PendingBatchZoneChangeCause::CleanupDiscard
+                })
+        })
 }
 
 pub(super) fn choose_cleanup_replacement_player(
@@ -4238,15 +4253,23 @@ pub(crate) fn validate_restored_staged_scheduler(state: &GameState) -> Result<()
     }
     if let Some(batch) = state.pending_cleanup_discards.as_deref() {
         super::turns::validate_cleanup_selection(state, batch)?;
-        if batch.choices.is_empty() && cleanup_replacement_order_pending(state)
-            && !matches!(state.waiting_for, WaitingFor::ReplacementDecisionOrder { .. })
+        if batch.choices.is_empty()
+            && cleanup_replacement_order_pending(state)
+            && !matches!(
+                state.waiting_for,
+                WaitingFor::ReplacementDecisionOrder { .. }
+            )
         {
-            let expected = state.active_batch_delivery().and_then(|owner| owner.staged.as_ref())
-                    .filter(|staged| staged.asking.is_none() && staged.stage == BatchDeliveryStage::Approving)
-                    .and_then(|staged| {
-                        let (first, _) = next_staged_decisions(state, staged)?;
-                        cleanup_replacement_order(state, staged, first)
-                    });
+            let expected = state
+                .active_batch_delivery()
+                .and_then(|owner| owner.staged.as_ref())
+                .filter(|staged| {
+                    staged.asking.is_none() && staged.stage == BatchDeliveryStage::Approving
+                })
+                .and_then(|staged| {
+                    let (first, _) = next_staged_decisions(state, staged)?;
+                    cleanup_replacement_order(state, staged, first)
+                });
             if expected.as_ref() != Some(&state.waiting_for) {
                 return Err("the cleanup team order does not offer the outstanding heads".into());
             }
@@ -4863,11 +4886,17 @@ fn mark_staged_member_terminal(
                 if terminal == ZoneMoveCompletion::Moved {
                     let id = member.identity.object_id;
                     crate::game::restrictions::record_discard(state, member.owner);
-                    if state.objects.get(&id).is_some_and(|obj| obj.zone == Zone::Graveyard) {
+                    if state
+                        .objects
+                        .get(&id)
+                        .is_some_and(|obj| obj.zone == Zone::Graveyard)
+                    {
                         crate::game::restrictions::record_card_discarded(state, id);
                     }
                     events.push(GameEvent::Discarded {
-                        player_id: member.owner, object_id: id, source_id: None,
+                        player_id: member.owner,
+                        object_id: id,
+                        source_id: None,
                     });
                 }
             } else if matches!(member.operation, StagedMemberOperation::ZoneMove) {
@@ -5930,9 +5959,10 @@ fn parked_staged_approval_member<'a>(
         return None;
     }
     let compatible = match (&member.operation, expected_event) {
-        (StagedMemberOperation::ZoneMove, ProposedEvent::Discard { .. }) =>
+        (StagedMemberOperation::ZoneMove, ProposedEvent::Discard { .. }) => {
             member.request.cause == PendingBatchZoneChangeCause::CleanupDiscard
-                && member.state == StagedBatchMemberState::OuterConsulting,
+                && member.state == StagedBatchMemberState::OuterConsulting
+        }
         (StagedMemberOperation::ZoneMove, ProposedEvent::ZoneChange { .. }) => true,
         (StagedMemberOperation::Destroy(_), ProposedEvent::Destroy { .. }) => {
             member.state == StagedBatchMemberState::OuterConsulting
@@ -6704,12 +6734,24 @@ fn reconcile_staged_owner(
     // every offered decision remain and no held decision is consulted again;
     // otherwise the scheduler asks again, since a new consultation's chooser
     // may be earlier in APNAP order than the prompt's.
-    if matches!(state.waiting_for, WaitingFor::NamedChoice { choice_type: crate::types::ability::ChoiceType::Player { .. }, source: None, .. })
-        && owner.staged.as_ref().is_some_and(|staged| staged.asking.is_none()
+    if matches!(
+        state.waiting_for,
+        WaitingFor::NamedChoice {
+            choice_type: crate::types::ability::ChoiceType::Player { .. },
+            source: None,
+            ..
+        }
+    ) && owner.staged.as_ref().is_some_and(|staged| {
+        staged.asking.is_none()
             && staged.stage == BatchDeliveryStage::Approving
-            && staged.members.iter().all(|member| member.request.cause == PendingBatchZoneChangeCause::CleanupDiscard))
-    {
-        state.waiting_for = WaitingFor::Priority { player: state.active_player };
+            && staged
+                .members
+                .iter()
+                .all(|member| member.request.cause == PendingBatchZoneChangeCause::CleanupDiscard)
+    }) {
+        state.waiting_for = WaitingFor::Priority {
+            player: state.active_player,
+        };
     }
     if let WaitingFor::ReplacementDecisionOrder { player, objects } = &state.waiting_for {
         let held_subjects: Vec<ObjectId> = owner

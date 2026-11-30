@@ -17,9 +17,9 @@ use engine::game::engine::{
 };
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
-use engine::types::game_state::PersistedGameState;
 use engine::types::actions::{GameAction, ResolveAllConsentDecision, ResolveAllScope};
 use engine::types::events::{GameEvent, PowerToughnessChangeKind};
+use engine::types::game_state::PersistedGameState;
 use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::log::{GameLogEntry, LogSegment};
@@ -192,12 +192,21 @@ fn a1_giant_growth_presents_one_pump() {
 #[test]
 fn a2_anthem_then_pump_presents_only_the_pump() {
     let db = db();
-    let mut s = GameScenario::new_with_format(engine::types::format::FormatConfig::two_headed_giant(), 4, 42);
+    let mut s = GameScenario::new_with_format(
+        engine::types::format::FormatConfig::two_headed_giant(),
+        4,
+        42,
+    );
     s.at_phase(Phase::PreCombatMain);
     let bears = s.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
     let elves = s.add_real_card(P0, "Llanowar Elves", Zone::Battlefield, db);
     let teammate = s.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
-    let opposing = s.add_real_card(engine::types::player::PlayerId(2), "Grizzly Bears", Zone::Battlefield, db);
+    let opposing = s.add_real_card(
+        engine::types::player::PlayerId(2),
+        "Grizzly Bears",
+        Zone::Battlefield,
+        db,
+    );
     s.add_real_card(P0, "Glorious Anthem", Zone::Battlefield, db);
     let shield_wall = s.add_real_card(P0, "Shield Wall", Zone::Hand, db);
     s.with_mana_pool(P0, pool(&[(ManaType::White, 1), (ManaType::Colorless, 1)]));
@@ -216,8 +225,18 @@ fn a2_anthem_then_pump_presents_only_the_pump() {
 
     let mut all = presentations(&events);
     all.sort_by_key(|p| p.object_id);
-    assert_eq!(all.iter().map(|p| (p.object_id, p.power, p.toughness, p.power_delta, p.toughness_delta)).collect::<Vec<_>>(),
-        [(bears, 3, 5, 0, 2), (elves, 2, 4, 0, 2)]);
+    assert_eq!(
+        all.iter()
+            .map(|p| (
+                p.object_id,
+                p.power,
+                p.toughness,
+                p.power_delta,
+                p.toughness_delta
+            ))
+            .collect::<Vec<_>>(),
+        [(bears, 3, 5, 0, 2), (elves, 2, 4, 0, 2)]
+    );
     assert_eq!(runner.state().objects[&teammate].toughness, Some(2));
     assert_eq!(runner.state().objects[&opposing].toughness, Some(2));
 }
@@ -283,7 +302,11 @@ fn a5_inside_out_on_a_2_2_changes_nothing_and_presents_nothing() {
     settle(&mut runner);
 
     let outcome = runner.cast(inside_out).target_objects(&[bears]).resolve();
-    assert_eq!(outcome.state().players[0].hand.len(), 1, "Inside Out drew its replacement");
+    assert_eq!(
+        outcome.state().players[0].hand.len(),
+        1,
+        "Inside Out drew its replacement"
+    );
 
     assert_eq!(
         outcome.zone_of(inside_out),
@@ -637,9 +660,18 @@ fn a19_mass_pump_reports_every_creature_without_halting_on_the_event_ceiling() {
 
     let events = presentations(outcome.events());
     assert_eq!(events.len(), creatures.len(), "one event per creature");
-    let mut occurrences: Vec<_> = events.iter().map(|e| (e.object_id, e.incarnation)).collect();
+    let mut occurrences: Vec<_> = events
+        .iter()
+        .map(|e| (e.object_id, e.incarnation))
+        .collect();
     occurrences.sort_unstable();
-    assert_eq!(occurrences, creatures.iter().map(|id| (*id, outcome.state().objects[id].incarnation)).collect::<Vec<_>>());
+    assert_eq!(
+        occurrences,
+        creatures
+            .iter()
+            .map(|id| (*id, outcome.state().objects[id].incarnation))
+            .collect::<Vec<_>>()
+    );
     assert!(
         events.iter().all(|event| (
             event.power,
@@ -669,7 +701,10 @@ fn already_lapsed_rubinia_control_does_not_present_a_second_anthem_loss() {
     let mut runner = s.build();
     runner.activate(rubinia, 0).target_object(bear).resolve();
     assert!(runner.state().objects[&rubinia].tapped);
-    assert_eq!(settled_power_toughness(runner.state(), bear), (Some(3), Some(3)));
+    assert_eq!(
+        settled_power_toughness(runner.state(), bear),
+        (Some(3), Some(3))
+    );
     let mut saved = runner.state().clone();
     // Construct just the pre-flush instant; the control effect, its subject
     // pin and the anthem reading were all installed by normal activation.
@@ -690,7 +725,10 @@ fn already_lapsed_rubinia_control_does_not_present_a_second_anthem_loss() {
 
 fn checked_save(state: &GameState) -> GameState {
     let bytes = serde_json::to_vec(&PersistedGameState::capture(state.clone())).unwrap();
-    serde_json::from_slice::<PersistedGameState>(&bytes).unwrap().into_game_state().unwrap()
+    serde_json::from_slice::<PersistedGameState>(&bytes)
+        .unwrap()
+        .into_game_state()
+        .unwrap()
 }
 
 fn pump_stack() -> (ObjectId, GameState) {
@@ -728,12 +766,24 @@ fn debug_creating_an_anthem_presents_the_preexisting_bear() {
     let state = runner.state_mut();
     state.format_config = state.format_config.clone().with_sandbox();
     state.debug_mode = true;
-    let result = create_debug_cards(state, DebugCardCreateRequest {
-        actor: P0, owner: P0, zone: Zone::Battlefield, count: 1,
-        source: debug_card_entry_source(db(), db().get_face_by_name("Glorious Anthem").unwrap()),
-        attach_to: None, run_etb: true, nonlegendary: false,
-        creation_kind: engine::types::actions::DebugCardCreationKind::Card,
-    }).unwrap();
+    let result = create_debug_cards(
+        state,
+        DebugCardCreateRequest {
+            actor: P0,
+            owner: P0,
+            zone: Zone::Battlefield,
+            count: 1,
+            source: debug_card_entry_source(
+                db(),
+                db().get_face_by_name("Glorious Anthem").unwrap(),
+            ),
+            attach_to: None,
+            run_etb: true,
+            nonlegendary: false,
+            creation_kind: engine::types::actions::DebugCardCreationKind::Card,
+        },
+    )
+    .unwrap();
     only_presentation(&result.events, state, bears, (3, 3, 1, 1));
 }
 
@@ -761,16 +811,30 @@ fn blink_does_not_publish_the_loss_of_a_pump_across_occurrences() {
 #[test]
 fn restored_stack_session_route_presents_the_settled_pump() {
     let (bears, mut live) = pump_stack();
-    apply(&mut live, P0, GameAction::BeginResolveAll { max_resolutions: 1, scope: ResolveAllScope::Own }).unwrap();
+    apply(
+        &mut live,
+        P0,
+        GameAction::BeginResolveAll {
+            max_resolutions: 1,
+            scope: ResolveAllScope::Own,
+        },
+    )
+    .unwrap();
     assert!(live.stack_resolution_session.is_some());
     let mut state = checked_save(&live);
     assert_eq!(state.stack, live.stack);
     let resumed = resume_restored_stack_automation(&mut state)
         .expect("the fixture's restore resume is representable");
-    assert!(presentations(&resumed.action_result().events).is_empty(), "P1 has not passed");
+    assert!(
+        presentations(&resumed.action_result().events).is_empty(),
+        "P1 has not passed"
+    );
     let result = apply(&mut state, P1, GameAction::PassPriority).unwrap();
     let replayed = apply(&mut live, P1, GameAction::PassPriority).unwrap();
-    assert_eq!(presentations(&result.events), presentations(&replayed.events));
+    assert_eq!(
+        presentations(&result.events),
+        presentations(&replayed.events)
+    );
     assert!(state.stack.is_empty());
     only_presentation(&result.events, &state, bears, (5, 5, 3, 3));
     assert_eq!(
@@ -871,8 +935,18 @@ fn committed_resolve_all_prefix_presents_each_settled_item() {
 fn resolve_all_remainder_presents_the_pump_before_its_non_priority_exit() {
     let mut s = scenario();
     let bears = s.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db());
-    let firm = s.add_spell_to_hand_from_oracle(P0, "Stand Firm", true, "Target creature gets +1/+1 until end of turn.\nScry 2.")
-        .with_mana_cost(engine::types::mana::ManaCost::Cost { generic: 0, shards: vec![engine::types::mana::ManaCostShard::White] }).id();
+    let firm = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Stand Firm",
+            true,
+            "Target creature gets +1/+1 until end of turn.\nScry 2.",
+        )
+        .with_mana_cost(engine::types::mana::ManaCost::Cost {
+            generic: 0,
+            shards: vec![engine::types::mana::ManaCostShard::White],
+        })
+        .id();
     let bolt = s.add_real_card(P0, "Lightning Bolt", Zone::Hand, db());
     s.with_mana_pool(P0, pool(&[(ManaType::White, 1), (ManaType::Red, 1)]));
     let mut runner = s.build();
@@ -928,7 +1002,10 @@ fn resolve_all_remainder_presents_the_pump_before_its_non_priority_exit() {
             .expect("the fixture's remainder is representable");
 
     let WaitingFor::ScryChoice { player, cards } = state.waiting_for.clone() else {
-        panic!("Stand Firm must stop at Scry 2, got {:?}", state.waiting_for);
+        panic!(
+            "Stand Firm must stop at Scry 2, got {:?}",
+            state.waiting_for
+        );
     };
     assert_eq!(cards.len(), 2);
     only_presentation(&result.events, &state, bears, (3, 3, 1, 1));
@@ -959,7 +1036,9 @@ fn resolve_all_remainder_presents_the_change_a_game_ending_loss_causes() {
     s.add_real_card(P1, "Elesh Norn, Grand Cenobite", Zone::Battlefield, db);
     s.with_life(P1, 3);
     let bolt = s.add_real_card(P0, "Lightning Bolt", Zone::Hand, db);
-    let draw = s.add_spell_to_hand_from_oracle(P0, "Reach Through Mists", true, "Draw a card.").id();
+    let draw = s
+        .add_spell_to_hand_from_oracle(P0, "Reach Through Mists", true, "Draw a card.")
+        .id();
     s.with_mana_pool(P0, pool(&[(ManaType::Red, 1)]));
     let mut runner = s.build();
     settle(&mut runner);
@@ -1025,8 +1104,8 @@ fn resolve_all_remainder_presents_the_change_a_game_ending_loss_causes() {
 
 #[test]
 fn horde_late_counter_cost_is_settled_in_the_remainder_and_on_the_wire() {
-    use engine::types::format::{ChallengeDeck, FormatConfig, HordePostCombatActivation};
     use engine::game::derived_views::ClientGameStateRef;
+    use engine::types::format::{ChallengeDeck, FormatConfig, HordePostCombatActivation};
     let mut rules = ChallengeDeck::CybermanHorde.default_ruleset();
     rules.post_combat_activation = HordePostCombatActivation::OncePerPermanent;
     let mut s = GameScenario::new_with_format(FormatConfig::horde(rules), 2, 42);
@@ -1044,24 +1123,63 @@ fn horde_late_counter_cost_is_settled_in_the_remainder_and_on_the_wire() {
     // Entering the main phase queues both printed permanents. Gnomes is the
     // first ability; resolving it opens the late automatic Spike Feeder cost.
     for _ in 0..4 {
-        if !runner.state().stack.is_empty() { break; }
+        if !runner.state().stack.is_empty() {
+            break;
+        }
         runner.pass_holding_team().unwrap();
     }
     let state = runner.state_mut();
     assert_eq!(state.phase, Phase::PostCombatMain);
     assert_eq!(state.stack.back().unwrap().source_id, gnomes);
     assert_eq!(settled_power_toughness(state, feeder), (Some(2), Some(2)));
-    let WaitingFor::Priority { player: requester } = state.waiting_for else { panic!("gnomes priority") };
-    apply(state, requester, GameAction::BeginResolveAll { max_resolutions: 1, scope: ResolveAllScope::Shared }).unwrap();
-    let WaitingFor::ResolveAllConsent { epoch, .. } = state.waiting_for else { panic!("expected shared consent") };
-    state.resolve_all_consent_run.as_mut().unwrap().auto_pass_baseline = None;
+    let WaitingFor::Priority { player: requester } = state.waiting_for else {
+        panic!("gnomes priority")
+    };
+    apply(
+        state,
+        requester,
+        GameAction::BeginResolveAll {
+            max_resolutions: 1,
+            scope: ResolveAllScope::Shared,
+        },
+    )
+    .unwrap();
+    let WaitingFor::ResolveAllConsent { epoch, .. } = state.waiting_for else {
+        panic!("expected shared consent")
+    };
+    state
+        .resolve_all_consent_run
+        .as_mut()
+        .unwrap()
+        .auto_pass_baseline = None;
     let other = if requester == P0 { P1 } else { P0 };
-    apply(state, other, GameAction::RespondResolveAllConsent { epoch, decision: ResolveAllConsentDecision::Grant }).unwrap();
+    apply(
+        state,
+        other,
+        GameAction::RespondResolveAllConsent {
+            epoch,
+            decision: ResolveAllConsentDecision::Grant,
+        },
+    )
+    .unwrap();
     let mut stopped = state.clone();
-    let prefix = resolve_all_ready_prefix_with(&mut stopped, requester, ResolveAllContinuation::StopAtPriority).unwrap();
-    assert_eq!(prefix.items_resolved, 0, "the new ability precludes collapsing the old entry");
-    assert_eq!(settled_power_toughness(&stopped, feeder), (Some(2), Some(2)));
-    let result = resolve_all_ready_prefix_with(state, requester, ResolveAllContinuation::AutoPassRemainder).unwrap();
+    let prefix = resolve_all_ready_prefix_with(
+        &mut stopped,
+        requester,
+        ResolveAllContinuation::StopAtPriority,
+    )
+    .unwrap();
+    assert_eq!(
+        prefix.items_resolved, 0,
+        "the new ability precludes collapsing the old entry"
+    );
+    assert_eq!(
+        settled_power_toughness(&stopped, feeder),
+        (Some(2), Some(2))
+    );
+    let result =
+        resolve_all_ready_prefix_with(state, requester, ResolveAllContinuation::AutoPassRemainder)
+            .unwrap();
     only_presentation(&result.events, state, feeder, (1, 1, -1, -1));
     assert_eq!(settled_power_toughness(state, feeder), (Some(1), Some(1)));
     let wire = serde_json::to_value(ClientGameStateRef::wrap(state, Some(P1))).unwrap();

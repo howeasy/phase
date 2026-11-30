@@ -67,22 +67,66 @@ fn accepting_chain_publishes_only_the_net_serra_avatar_change() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let db = crate::support::shared_card_db().unwrap();
-    scenario.add_real_card(P0, "Witherbloom Apprentice", Zone::Battlefield, witherbloom_db());
+    scenario.add_real_card(
+        P0,
+        "Witherbloom Apprentice",
+        Zone::Battlefield,
+        witherbloom_db(),
+    );
     let avatar = scenario.add_real_card(P0, "Serra Avatar", Zone::Battlefield, db);
     let chain = scenario.add_real_card(P0, "Chain of Smog", Zone::Hand, db);
-    for _ in 0..2 { scenario.add_basic_land(P0, engine::types::mana::ManaColor::Black); }
+    for _ in 0..2 {
+        scenario.add_basic_land(P0, engine::types::mana::ManaColor::Black);
+    }
     let mut runner = scenario.build();
     let epoch = cast_to_offer(&mut runner, chain);
-    runner.act(GameAction::PrecastCopyShortcut { epoch, response: PrecastCopyShortcutResponse::Propose { route_id: epoch } }).unwrap();
-    let result = runner.act(GameAction::PrecastCopyShortcut { epoch, response: PrecastCopyShortcutResponse::Accept }).unwrap();
-    let presented: Vec<_> = result.events.iter().filter_map(|event| match event {
-        GameEvent::PowerToughnessChanged { object_id, incarnation, power, toughness, power_delta, toughness_delta,
-            kind: engine::types::events::PowerToughnessChangeKind::BoundaryPresentation }
-            => Some((*object_id, *incarnation, *power, *toughness, *power_delta, *toughness_delta)),
-        _ => None,
-    }).collect();
+    runner
+        .act(GameAction::PrecastCopyShortcut {
+            epoch,
+            response: PrecastCopyShortcutResponse::Propose { route_id: epoch },
+        })
+        .unwrap();
+    let result = runner
+        .act(GameAction::PrecastCopyShortcut {
+            epoch,
+            response: PrecastCopyShortcutResponse::Accept,
+        })
+        .unwrap();
+    let presented: Vec<_> = result
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::PowerToughnessChanged {
+                object_id,
+                incarnation,
+                power,
+                toughness,
+                power_delta,
+                toughness_delta,
+                kind: engine::types::events::PowerToughnessChangeKind::BoundaryPresentation,
+            } => Some((
+                *object_id,
+                *incarnation,
+                *power,
+                *toughness,
+                *power_delta,
+                *toughness_delta,
+            )),
+            _ => None,
+        })
+        .collect();
     assert_eq!(runner.state().players[0].life, 24);
-    assert_eq!(presented, [(avatar, Some(runner.state().objects[&avatar].incarnation), 24, 24, 4, 4)]);
+    assert_eq!(
+        presented,
+        [(
+            avatar,
+            Some(runner.state().objects[&avatar].incarnation),
+            24,
+            24,
+            4,
+            4
+        )]
+    );
 }
 
 fn cast_to_offer(runner: &mut GameRunner, chain: ObjectId) -> u64 {

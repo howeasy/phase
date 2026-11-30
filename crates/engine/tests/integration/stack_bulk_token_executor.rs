@@ -246,14 +246,18 @@ fn presented_readings(events: &[GameEvent]) -> PresentedReadings {
     for event in events {
         if let GameEvent::PowerToughnessChanged {
             object_id,
-            incarnation, power, toughness,
+            incarnation,
+            power,
+            toughness,
             power_delta,
             toughness_delta,
             kind: PowerToughnessChangeKind::BoundaryPresentation,
             ..
         } = event
         {
-            readings.entry((*object_id, incarnation.expect("published occurrence"))).or_default()
+            readings
+                .entry((*object_id, incarnation.expect("published occurrence")))
+                .or_default()
                 .push((*power, *toughness, *power_delta, *toughness_delta));
         }
     }
@@ -1109,7 +1113,10 @@ fn run_beside_a_completed_targeted_trigger() {
             let object = &drive.state.objects[&countered];
             assert_eq!(
                 presented_readings(&drive.events),
-                BTreeMap::from([((countered, object.incarnation), vec![(object.power.unwrap(), object.toughness.unwrap(), 1, 1)])])
+                BTreeMap::from([(
+                    (countered, object.incarnation),
+                    vec![(object.power.unwrap(), object.toughness.unwrap(), 1, 1)]
+                )])
             );
         }
         assert_eq!(tokens_named(&reference.state, "Insect"), RUN);

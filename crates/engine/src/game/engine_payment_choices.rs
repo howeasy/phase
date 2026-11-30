@@ -229,7 +229,10 @@ fn handle_optional_effect_choice_inner(
             // entry is still mid-construction.
             let produced = if accept {
                 super::engine::clear_pending_trigger_optional(state);
-                if let Some(waiting) = super::engine::begin_pending_trigger_target_selection_with_events(state, events)?
+                if let Some(waiting) =
+                    super::engine::begin_pending_trigger_target_selection_with_events(
+                        state, events,
+                    )?
                 {
                     waiting
                 } else {

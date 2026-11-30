@@ -424,7 +424,11 @@ fn final_chapter_does_not_trigger_narci_at_its_search_prompt() {
     scenario.at_phase(Phase::Draw);
     let narci = scenario.add_real_card(P0, "Narci, Fable Singer", Zone::Battlefield, db);
     let saga = scenario.add_real_card(P0, "Urza's Saga", Zone::Battlefield, db);
-    let counters = scenario.state.objects[&saga].counters.get(&CounterType::Lore).copied().unwrap_or(0);
+    let counters = scenario.state.objects[&saga]
+        .counters
+        .get(&CounterType::Lore)
+        .copied()
+        .unwrap_or(0);
     scenario.with_counter(saga, CounterType::Lore, 2 - counters);
     let ring = scenario.add_real_card(P0, "Sol Ring", Zone::Library, db);
     scenario.add_real_card(P0, "Shuko", Zone::Library, db);
@@ -435,12 +439,35 @@ fn final_chapter_does_not_trigger_narci_at_its_search_prompt() {
     let entry = chapter.id;
     runner.act(GameAction::PassPriority).unwrap();
     let prompt = runner.act(GameAction::PassPriority).unwrap();
-    assert!(matches!(prompt.waiting_for, WaitingFor::SearchChoice { .. }));
-    assert!(!prompt.events.iter().any(|e| matches!(e, GameEvent::SagaChapterAbilityResolved { .. })
-        || matches!(e, GameEvent::StackResolved { object_id, .. } if *object_id == entry)));
-    assert!(!runner.state().stack.iter().any(|trigger| trigger.source_id == narci));
-    let done = runner.act(GameAction::SelectCards { cards: vec![ring] }).unwrap();
+    assert!(matches!(
+        prompt.waiting_for,
+        WaitingFor::SearchChoice { .. }
+    ));
+    assert!(!prompt.events.iter().any(|e| matches!(
+        e,
+        GameEvent::SagaChapterAbilityResolved { .. }
+    ) || matches!(e, GameEvent::StackResolved { object_id, .. } if *object_id == entry)));
+    assert!(!runner
+        .state()
+        .stack
+        .iter()
+        .any(|trigger| trigger.source_id == narci));
+    let done = runner
+        .act(GameAction::SelectCards { cards: vec![ring] })
+        .unwrap();
     assert_eq!(runner.state().objects[&ring].zone, Zone::Battlefield);
-    assert_eq!(done.events.iter().filter(|e| matches!(e, GameEvent::SagaChapterAbilityResolved { final_chapter: true, .. })).count(), 1);
+    assert_eq!(
+        done.events
+            .iter()
+            .filter(|e| matches!(
+                e,
+                GameEvent::SagaChapterAbilityResolved {
+                    final_chapter: true,
+                    ..
+                }
+            ))
+            .count(),
+        1
+    );
     assert_eq!(done.events.iter().filter(|e| matches!(e, GameEvent::StackResolved { object_id, outcome: StackResolutionOutcome::Resolved } if *object_id == entry)).count(), 1);
 }

@@ -4179,7 +4179,11 @@ impl FormatConfig {
             FormatTopology::IndividualSeats => self.starting_life,
             FormatTopology::FixedTeams { team_size, .. } => {
                 self.starting_life / i32::from(team_size)
-                    + if player.0 % team_size == 0 { self.starting_life % i32::from(team_size) } else { 0 }
+                    + if player.0.is_multiple_of(team_size) {
+                        self.starting_life % i32::from(team_size)
+                    } else {
+                        0
+                    }
             }
             // Horde and Archenemy both map to OneVsMany, so the format must be
             // distinguished here.
@@ -4242,43 +4246,60 @@ impl FormatConfig {
         // representable range; a longer roster cannot be addressed by `PlayerId`.
         debug_assert!(player_count <= usize::from(u8::MAX));
         if self.format != GameFormat::Horde {
-            return (0..player_count).map(|seat|
-                SeatStartingLife::Life(self.starting_life_for_player(PlayerId(seat as u8), player_count))
-            ).collect();
+            return (0..player_count)
+                .map(|seat| {
+                    SeatStartingLife::Life(
+                        self.starting_life_for_player(PlayerId(seat as u8), player_count),
+                    )
+                })
+                .collect();
         }
         let horde = self.horde_seat_range(player_count);
         let survivors = player_count - horde.len();
         if survivors == 0 {
             return vec![SeatStartingLife::NoLifeTotal; player_count];
         }
-        let (total, boss) = self.horde_life_totals(survivors)
+        let (total, boss) = self
+            .horde_life_totals(survivors)
             .expect("Horde roster must be admitted before game construction");
         let share = total / survivors as i32;
         let mut remainder = total % survivors as i32;
-        (0..player_count).map(|seat| {
-            if horde.contains(&seat) {
-                boss.map_or(SeatStartingLife::NoLifeTotal, SeatStartingLife::Life)
-            } else {
-                SeatStartingLife::Life(share + std::mem::take(&mut remainder))
-            }
-        }).collect()
+        (0..player_count)
+            .map(|seat| {
+                if horde.contains(&seat) {
+                    boss.map_or(SeatStartingLife::NoLifeTotal, SeatStartingLife::Life)
+                } else {
+                    SeatStartingLife::Life(share + std::mem::take(&mut remainder))
+                }
+            })
+            .collect()
     }
 
     fn horde_life_totals(&self, survivors: usize) -> Result<(i32, Option<i32>), String> {
-        let (base, delta) = self.horde_ruleset.as_ref().map_or((self.starting_life, 0), |r|
-            (r.combined_base_life, r.per_extra_survivor_life_delta));
+        let (base, delta) = self
+            .horde_ruleset
+            .as_ref()
+            .map_or((self.starting_life, 0), |r| {
+                (r.combined_base_life, r.per_extra_survivor_life_delta)
+            });
         let pool = i64::from(base) + i64::from(delta) * (survivors as i64 - 1);
-        let boss = self.horde_ruleset.as_ref().and_then(|r| r.boss_stages.as_ref())
+        let boss = self
+            .horde_ruleset
+            .as_ref()
+            .and_then(|r| r.boss_stages.as_ref())
             .map(|stages| stages.life_for_survivor_count(survivors));
         if !(1..=i64::from(MAX_STARTING_LIFE)).contains(&pool)
-            || boss.is_some_and(|life| !(1..=MAX_STARTING_LIFE).contains(&life)) {
+            || boss.is_some_and(|life| !(1..=MAX_STARTING_LIFE).contains(&life))
+        {
             return Err(format!("invalid Horde starting totals for {survivors} survivors: pool {pool}, boss {boss:?}"));
         }
         Ok((pool as i32, boss))
     }
 
     pub(crate) fn fixed_team_seed_remainder(&self) -> Option<std::num::NonZeroU8> {
-        let FormatTopology::FixedTeams { team_size, .. } = self.topology() else { return None };
+        let FormatTopology::FixedTeams { team_size, .. } = self.topology() else {
+            return None;
+        };
         std::num::NonZeroU8::new((self.starting_life % i32::from(team_size)) as u8)
     }
 
@@ -4293,9 +4314,14 @@ impl FormatConfig {
         if self.format == GameFormat::Horde {
             let seats = self.horde_seat_range(player_count);
             let survivors = player_count - seats.len();
-            let (pool, boss) = self.horde_life_totals(survivors)
+            let (pool, boss) = self
+                .horde_life_totals(survivors)
                 .expect("validated Horde starting totals");
-            return if seats.contains(&usize::from(player.0)) { boss.unwrap_or(0) } else { pool };
+            return if seats.contains(&usize::from(player.0)) {
+                boss.unwrap_or(0)
+            } else {
+                pool
+            };
         }
         match self.topology() {
             FormatTopology::IndividualSeats | FormatTopology::FixedTeams { .. } => {
@@ -4333,10 +4359,19 @@ impl FormatConfig {
     }
 
     fn horde_seat_range(&self, roster_len: usize) -> std::ops::Range<usize> {
-        if self.format != GameFormat::Horde { return 0..0; }
-        let Some(primary) = self.archenemy_player() else { return 0..0 };
+        if self.format != GameFormat::Horde {
+            return 0..0;
+        }
+        let Some(primary) = self.archenemy_player() else {
+            return 0..0;
+        };
         let first = usize::from(primary.0);
-        let end = first + 1 + self.horde_ruleset.as_ref().map_or(0, |rules| rules.co_horde_decks.len());
+        let end = first
+            + 1
+            + self
+                .horde_ruleset
+                .as_ref()
+                .map_or(0, |rules| rules.co_horde_decks.len());
         first.min(roster_len)..end.min(roster_len)
     }
 
