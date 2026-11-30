@@ -154,8 +154,6 @@ const CompanionFanCard = memo(function CompanionFanCard({
         canActivate ? "" : "cursor-default"
       }`}
       style={{
-        width: "var(--hand-card-w)",
-        flexShrink: 0,
         marginLeft,
         // Resting under the slim bar; a hover or carry raises its own layer.
         zIndex: restingZ,

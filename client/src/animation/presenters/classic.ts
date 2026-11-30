@@ -156,7 +156,7 @@ const CARD_SIZE_VARIABLES = [
   "--card-h",
   "--hand-card-scale",
   "--hand-fan-width-budget",
-  "--opponent-fan-budget",
+  "--hand-card-width-budget",
 ] as const;
 
 /** Castable wing cards currently rendered in one player's fan. */
@@ -308,8 +308,8 @@ export function measureHandSlot(
       metrics.arcScale,
     );
     const sizing = local
-      ? playerHandFanSizingStyle(finalTotal, [exileCount, finalHandCount, graveyardCount, companionCount].filter(Boolean).length)
-      : opponentHandFanSizingStyle(finalTotal);
+      ? playerHandFanSizingStyle(finalTotal)
+      : opponentHandFanSizingStyle();
 
     // The inert row: the fan's own element and classes, with its animated lift
     // copied so the slots land where the committed cards will paint. The hand

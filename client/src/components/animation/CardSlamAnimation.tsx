@@ -75,6 +75,9 @@ export function applyCardSlam(
   start: number,
   strike?: CombatStrikeBand,
 ): boolean {
+  // Translate the pile itself, not a child whose coordinate system has
+  // already been rotated by the pile's tap transform.
+  element = element.closest<HTMLElement>("[data-group-visual]") ?? element;
   if (activeSlams.has(element)) return false;
   activeSlams.add(element);
 
@@ -178,6 +181,7 @@ export function applyCardKnockback(
   amount: number,
   speedMultiplier: number,
 ): boolean {
+  element = element.closest<HTMLElement>("[data-group-visual]") ?? element;
   if (activeSlams.has(element)) return false;
   activeSlams.add(element);
 

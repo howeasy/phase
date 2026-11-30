@@ -1,5 +1,4 @@
-import { useRef, type CSSProperties } from "react";
-import { useSeatGeometry } from "../../hooks/useBoardGeometry.ts";
+import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PlayerId } from "../../adapter/types.ts";
@@ -30,8 +29,8 @@ interface OpponentSeatPaneProps {
 }
 
 const zoneRailStyle = {
-  "--card-w": "var(--pile-w)",
-  "--card-h": "var(--pile-h)",
+  "--card-w": "clamp(26px, 2.2vw, 38px)",
+  "--card-h": "clamp(36px, 3.1vw, 53px)",
 } as CSSProperties;
 
 const pileSize = { width: "var(--card-w)", height: "var(--card-h)" };
@@ -44,8 +43,6 @@ export function OpponentSeatPane({
 }: OpponentSeatPaneProps) {
   const { t } = useTranslation("game");
   const seatColor = useSeatColor(playerId);
-  const seatRef = useRef<HTMLElement>(null);
-  useSeatGeometry(seatRef);
   const stateDisplay = useStateDisplay();
   const lightTone = seatAttentionTone(stateDisplay, playerId);
   const { waitingSeatId, reason } = useTurnStatus();
@@ -59,8 +56,11 @@ export function OpponentSeatPane({
     ? t(`status.seat.${reason?.id ?? "thinking"}`, reason?.params)
     : null;
   const seatStyle = {
+    "--card-size-scale": "0.62",
+    "--card-w": "clamp(30px, 2.7vw, 58px)",
+    "--card-h": "clamp(42px, 3.8vw, 81px)",
     "--game-seat-header-height": "3.5rem",
-    "--game-seat-hand-peek": "calc(var(--scene-q) * 12.6 * 0.56)",
+    "--game-seat-hand-peek": "calc(var(--card-h) * 0.56)",
     // Turn mark style 1: the active seat's pane carries its own seat colour as
     // a 4px inset frame plus an inner glow. The separate priority pulse
     // (`state-plate-pulse`) and the priority light are untouched.
@@ -76,8 +76,6 @@ export function OpponentSeatPane({
 
   return (
     <section
-      ref={seatRef}
-      data-seat-sizing
       className={`group/opponent-seat relative flex min-h-0 min-w-0 flex-1 flex-col overflow-visible border-x border-t bg-slate-950/42 transition-[background-color,border-color,box-shadow] duration-200 hover:bg-slate-900/58 focus-within:bg-slate-900/58 ${
         isWaitingOnThisPlayer ? "ring-1 ring-amber-300/40" : ""
       }`}
@@ -136,7 +134,7 @@ export function OpponentSeatPane({
           <OpponentHand playerId={playerId} layout="split" />
         </div>
       </div>
-      <div className="relative z-30 flex min-h-0 min-w-0 flex-col px-1 pb-1 pt-[calc(var(--game-seat-header-height)+var(--game-seat-hand-peek)+0.45rem)]">
+      <div className="relative z-30 flex min-h-0 min-w-0 flex-col px-1 pb-1 pt-[calc(var(--game-seat-header-height,2.25rem)+0.45rem)]">
         <div className="flex min-w-0 items-start justify-end gap-1">
           <div
             className="flex min-w-[calc(var(--card-w)*3+0.5rem)] shrink-0 items-start justify-end gap-1 overflow-visible"

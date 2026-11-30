@@ -1,3 +1,5 @@
+import { COMMAND_DOCK_INLINE_SCALE } from "../zone/CommandDock.tsx";
+import { commandZoneLeaders } from "../../viewmodel/commanderColumn.ts";
 import { attackRoomPx } from "../../animation/attackSlide.ts";
 import type { ParseKeys } from "i18next";
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
@@ -30,6 +32,33 @@ import { ColumnEdgeHandle } from "../flexlayout/ColumnEdgeHandle.tsx";
 import { CellAlignControl } from "../flexlayout/CellAlignControl.tsx";
 import type { DraggableTarget } from "../../hooks/useDraggableWidget.ts";
 
+/** Base scales — used when few cards; shrinks as more are added.
+ *  On compact-height (landscape phones), lands shrink hard so creatures
+ *  (which players actually interact with — attack, block, P/T, abilities)
+ *  get vertical breathing room. */
+const LAND_BASE_SCALE = 0.82;
+const LAND_BASE_SCALE_COMPACT = 0.42;
+const OTHER_BASE_SCALE = 0.92;
+const OTHER_BASE_SCALE_COMPACT = 0.42;
+/** Minimum scale floor */
+const MIN_ZONE_SCALE = 0.35;
+
+/** Compute dynamic scale that shrinks as group count increases */
+function zoneScale(baseScale: number, groupCount: number): number {
+  if (groupCount <= 3) return baseScale;
+  // Inverse-sqrt decay past threshold, floored at MIN_ZONE_SCALE
+  const excess = groupCount - 3;
+  return Math.max(MIN_ZONE_SCALE, baseScale / Math.sqrt(1 + excess * 0.2));
+}
+
+function zoneStyle(scale: number): React.CSSProperties {
+  return {
+    "--art-crop-w": `calc(var(--art-crop-base) * var(--card-size-scale) * ${scale})`,
+    "--art-crop-h": `calc(var(--art-crop-base) * var(--card-size-scale) * ${scale} * 0.85)`,
+    "--card-w": `calc(var(--card-base) * var(--card-size-scale) * ${scale})`,
+    "--card-h": `calc(var(--card-base) * var(--card-size-scale) * ${scale} * 1.4)`,
+  } as React.CSSProperties;
+}
 
 /** CellAlign → flexbox justify class. Literal strings so Tailwind's JIT keeps
  *  them (a `justify-${align}` template would not be detected). */
@@ -152,6 +181,7 @@ export function PlayerArea({
 }: PlayerAreaProps) {
   const { t } = useTranslation("game");
   const gameState = useGameStore((s) => s.gameState);
+  const hasCommandCard = gameState != null && commandZoneLeaders(gameState, playerId).length > 0;
   const isCompactHeight = useIsCompactHeight();
   const stateDisplay = useStateDisplay();
   const seatColor = useSeatColor(playerId);
@@ -222,14 +252,29 @@ export function PlayerArea({
   // above with the other hooks.)
   const landsJustify = JUSTIFY_CLASS[cellAlign?.lands ?? DEFAULT_CELL_ALIGN.lands];
   const supportJustify = JUSTIFY_CLASS[cellAlign?.support ?? DEFAULT_CELL_ALIGN.support];
-  const landAlignClass = `items-center ${landsJustify}`;
-  const supportAlignClass = `items-center ${supportJustify}`;
+  const landAlignClass = isCompactHeight
+    ? `flex-nowrap items-center ${landsJustify}`
+    : `flex-wrap items-center content-center ${landsJustify}`;
+  // Support cluster mirrors the lands column: one wrapping row that wraps only
+  // when crowded (cards shrink with count via supportStyle).
+  const supportAlignClass = isCompactHeight
+    ? `flex-nowrap items-center ${supportJustify}`
+    : `flex-wrap items-center content-center ${supportJustify}`;
 
+  const landCount = partitioned?.lands.length ?? 0;
+  // Count the full support cluster (enchantments/artifacts + planeswalkers) so
+  // zoneScale shrinks the cards as it fills — mirroring lands. Counting only
+  // `support` left the planeswalkers unscaled and overflowing the column.
   const supportLen = partitioned?.support.length ?? 0;
   const planeswalkerLen = partitioned?.planeswalkers.length ?? 0;
+  const supportCount = supportLen + planeswalkerLen;
   // Divider sits at the enchantment/artifact → planeswalker boundary within the
   // single combined support row, but only when both sub-clusters are present.
   const supportDividerIndex = supportLen > 0 && planeswalkerLen > 0 ? supportLen : undefined;
+  const landBase = isCompactHeight ? LAND_BASE_SCALE_COMPACT : LAND_BASE_SCALE;
+  const supportBase = isCompactHeight ? OTHER_BASE_SCALE_COMPACT : OTHER_BASE_SCALE;
+  const landStyle = zoneStyle(zoneScale(landBase, landCount));
+  const supportStyle = zoneStyle(zoneScale(supportBase, supportCount));
 
   // Middle row of three reorderable cells — lands, support, command. The lands
   // and support tracks split the row by `landSupportRatio` (flexGrow); command
@@ -241,7 +286,7 @@ export function PlayerArea({
       // `flexGrow` overrides `flex-1`'s grow so the lands/support boundary sits
       // at the stored ratio; shrink/basis from `flex-1` are unchanged.
       className: `z-10 flex min-w-0 basis-0 flex-1 gap-2 pl-2 ${landAlignClass}`,
-      style: { flexGrow: landSupportRatio },
+      style: { ...landStyle, flexGrow: landSupportRatio },
       debugLabel: "Lands",
       flexZone: isOwnArea ? "lands-col" : undefined,
       labelKey: "battlefieldOverflow.lands.label",
@@ -253,7 +298,7 @@ export function PlayerArea({
             groups={partitioned?.lands ?? []}
             zone="lands"
             side="left"
-            className="justify-start px-0"
+            className="justify-start pl-[calc(var(--art-crop-w)*0.08)] pr-0"
             showCollapseControl={isOwnArea}
             splitOverview={splitOverview}
           />
@@ -265,7 +310,7 @@ export function PlayerArea({
     // the two sub-clusters without stacking them onto a second row.
     support: {
       className: `z-10 flex min-w-0 basis-0 flex-1 gap-2 ${supportAlignClass}`,
-      style: { flexGrow: 1 - landSupportRatio },
+      style: { ...supportStyle, flexGrow: 1 - landSupportRatio },
       debugLabel: "Support",
       flexZone: isOwnArea ? "support-col" : undefined,
       labelKey: "battlefieldOverflow.support.label",
@@ -277,7 +322,7 @@ export function PlayerArea({
           zone="support"
           side="right"
           dividerBeforeIndex={supportDividerIndex}
-          className="justify-end px-0"
+          className="justify-end pl-0 pr-[calc(var(--art-crop-w)*0.08)]"
           showCollapseControl={isOwnArea}
           splitOverview={splitOverview}
         />
@@ -320,6 +365,13 @@ export function PlayerArea({
   // resulting order persists globally and applies to every area (incl. plain
   // render below). Framer's Reorder distinguishes a drag from a tap, so cards
   // stay tappable.
+  // The corner column's command card floats over the right end of this row, so
+  // the row stops short of it rather than putting permanents underneath.
+  const cornerDockReserve = commandZoneInCorner && hasCommandCard
+    ? {
+        paddingRight: `calc(var(--card-base) * var(--card-size-scale) * ${COMMAND_DOCK_INLINE_SCALE} + 1.25rem)`,
+      }
+    : undefined;
   const middleRow =
     isOwnArea && flexEditMode ? (
       <Reorder.Group
@@ -349,6 +401,7 @@ export function PlayerArea({
     ) : (
       <div
         className={middleRowClass}
+        style={cornerDockReserve}
         data-debug-label="Middle Row"
       >
         {middleOrder.map((key) => {
@@ -368,17 +421,37 @@ export function PlayerArea({
       </div>
     );
 
-  // Keep narrow-screen HUD placement and its gesture clearance. A desktop
-  // nameplate occupies space in flow, including translated text and badges.
+  // Player HUD (life, mana, phase arrows) overlaid below the middle row rather
+  // than wedged into its own column or lane. As a content-width absolute overlay
+  // it consumes zero vertical space, so the flex-1 creature row keeps its full
+  // height, and the box hugs the HUD instead of spanning the row. Centered
+  // horizontally (`left-1/2 -translate-x-1/2`) and dropped below the middle
+  // row for the player (`top-[165%] -translate-y-full`); the focused opponent
+  // uses the vertical mirror (`bottom-[130%] translate-y-full`) so the HUD sits
+  // just above its middle row. z-20 keeps it
+  // above resting cards (lands/support are z-10) but below a hovered card
+  // (PermanentCard lifts to z-60), so a card slides over the HUD on hover.
+  // The player's own HUD is a shared-global widget; a HUD in `focused` mode is
+  // the 1v1 opponent (multiplayer routes its opponent HUD through GameBoard
+  // instead), keyed by the "oneVsOne" table size.
   const hudTarget: DraggableTarget =
     mode === "full"
       ? { kind: "widget", key: "playerHud" }
       : { kind: "opponentHud", tableSize: "oneVsOne" };
   const hudBand = hud ? (
     <div
-      className={`relative z-20 mx-auto w-fit max-w-full max-lg:absolute max-lg:left-1/2 max-lg:-translate-x-1/2 ${isMirrored ? "max-lg:bottom-[130%] max-lg:translate-y-full" : "max-lg:top-[165%] max-lg:-translate-y-full"}`}
+      className={`absolute left-1/2 z-20 -translate-x-1/2 ${isMirrored ? "bottom-[130%] translate-y-full" : "top-[165%] -translate-y-full"}`}
       data-debug-label="HUD"
       {...(mode === "full" ? { "data-player-hud-anchor": "" } : {})}
+      // Layout B centres the local plate on the hand, which reserves the
+      // desktop corner column on its right and the pile cluster on its left,
+      // so the plate moves by half the difference. On a narrow board (the
+      // docked game log at `lg`) it stops short of half, so the phase row
+      // (about 27rem) stays inside the left edge. Opponent HUDs keep the
+      // board centre.
+      style={mode === "full"
+        ? { marginLeft: "calc(max(calc((var(--hand-piles-reserve, 0px) - var(--corner-hand-reserve, 0px)) / 2), min(0px, calc(14rem - 50vw + var(--game-log-width, 0px) / 2))))" }
+        : undefined}
     >
       {/* Inner node owns the drag offset so the outer `-translate-x-1/2`
           centering transform is never clobbered. */}
@@ -429,17 +502,13 @@ export function PlayerArea({
     >
       <div
         className={`flex min-w-0 flex-1 flex-col px-1 ${areaGap} ${verticalPlacement}`}
-        style={commandZoneInCorner ? {
-          marginLeft: "var(--owner-left, 0px)",
-          marginRight: "var(--owner-right, 0px)",
-        } : undefined}
       >
         {isMirrored ? (
           <>
             <BattlefieldRow groups={partitioned?.other ?? []} rowType="other" />
             <div className={`relative ${isCompactHeight ? "min-h-0 max-h-[40%]" : "shrink-0"}`}>
-              {hudBand}
               {middleRow}
+              {hudBand}
             </div>
             <div
               className={`flex min-h-0 flex-1 ${mirroredCreatureAlign} px-2`}

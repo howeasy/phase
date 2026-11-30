@@ -3,12 +3,14 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useGameStore } from "../../stores/gameStore.ts";
+import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import {
   ARROW_GROW_EASING,
   ARROW_GROW_MS,
   ARROW_GROW_RETIRE_MS,
   ARROW_GROW_STAGGER_MS,
   useArrowGrowth,
+  useArrowMotionScale,
 } from "../useArrowGrowth.ts";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -29,6 +31,7 @@ function buildContainer(keys: readonly string[]): SVGSVGElement {
 
 describe("useArrowGrowth", () => {
   let animate: ReturnType<typeof vi.spyOn>;
+  const cancel = vi.fn();
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -36,8 +39,9 @@ describe("useArrowGrowth", () => {
     useGameStore.setState((state) => ({
       gameSessionGeneration: state.gameSessionGeneration + 1,
     }));
+    cancel.mockClear();
     animate = vi.spyOn(Element.prototype, "animate").mockImplementation(
-      () => ({}) as Animation,
+      () => ({ cancel }) as unknown as Animation,
     );
   });
 
@@ -54,7 +58,8 @@ describe("useArrowGrowth", () => {
       container: svg,
       ...renderHook(() => {
         const ref = useRef<SVGSVGElement | null>(svg);
-        return useArrowGrowth(ref, keys(), enabled);
+        const scale = useArrowMotionScale();
+        return useArrowGrowth(ref, keys(), enabled ? scale : 0);
       }),
     };
   }
@@ -109,13 +114,37 @@ describe("useArrowGrowth", () => {
     expect(delays).toEqual([0, 0, ARROW_GROW_STAGGER_MS, ARROW_GROW_STAGGER_MS]);
   });
 
+  it("draws a new batch immediately at zero and stretches a later batch at double duration", () => {
+    const prior = usePreferencesStore.getState().animationSpeedMultiplier;
+    try {
+      usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
+      let keys: string[] = [];
+      const { result, rerender } = render(() => keys);
+      keys = ["a"];
+      rerender();
+      expect(result.current.size).toBe(0);
+      expect(animate).not.toHaveBeenCalled();
+      act(() => usePreferencesStore.setState({ animationSpeedMultiplier: 2 }));
+      keys = ["a", "b", "c"];
+      rerender();
+      expect(animate.mock.calls.at(-1)?.[1]).toMatchObject({
+        duration: ARROW_GROW_MS * 2, delay: ARROW_GROW_STAGGER_MS * 2,
+      });
+      act(() => usePreferencesStore.setState({ animationSpeedMultiplier: 0 }));
+      expect(result.current.size).toBe(0);
+      expect(cancel).toHaveBeenCalledTimes(animate.mock.calls.length);
+    } finally {
+      act(() => usePreferencesStore.setState({ animationSpeedMultiplier: prior }));
+    }
+  });
+
   it("does not accelerate the emphasis for a large declaration", () => {
     const keys = Array.from({ length: 10 }, (_, index) => `k${index}`);
     const svg = buildContainer(keys);
     let declared: string[] = [];
     const { result, rerender } = renderHook(() => {
       const ref = useRef<SVGSVGElement | null>(svg);
-      return useArrowGrowth(ref, declared, true);
+      return useArrowGrowth(ref, declared, 1);
     });
 
     declared = keys;
@@ -212,7 +241,7 @@ describe("useArrowGrowth", () => {
     let keys: string[] = [];
     const { result, rerender } = renderHook(() => {
       const ref = useRef<SVGSVGElement | null>(svg);
-      return useArrowGrowth(ref, keys, true);
+      return useArrowGrowth(ref, keys, 1);
     });
 
     // Declared before the layer can measure/draw it.
@@ -243,7 +272,7 @@ describe("useArrowGrowth", () => {
     let enabled = true;
     const { result, rerender } = renderHook(() => {
       const ref = useRef<SVGSVGElement | null>(svg);
-      return useArrowGrowth(ref, keys, enabled);
+      return useArrowGrowth(ref, keys, enabled ? 1 : 0);
     });
 
     // Declared while its path cannot be measured yet: the growth is queued.

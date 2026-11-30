@@ -591,8 +591,32 @@ export function TargetingOverlay() {
 
             NOT bounded: the bar's clearance over the opponent-HUD rail. No
             literal can be written for the rail's position, because
-            grid band shares are user-editable and the HUD is draggable.
-            Short viewports may not clear even the collapsed prompt (#7699). */}
+            `gridBands.top.pct` and `.pxCap` are user-editable preferences
+            (`preferencesStore.defaultFlexLayout`, and the shipped presets
+            already differ — 12%/100px vs 10%/80px), and the rail itself is a
+            draggable widget with a persisted per-table-size offset below that
+            band. Measured rail tops, default band / layout2 band: 1024x768
+            92.16 / 76.80, 1280x720 86.39 / 72.00, 1440x900 and 1920x1080 and
+            390x844 100.00 / 80.00, 1024x600 72.00 / 60.00, 844x499 59.88 /
+            49.89 — `useResolvedGridRows` → `band()` drops `pxCap` entirely
+            below 500px of viewport height (`minmax(0,${pct}%)`), which is what
+            makes that last pair so short. A 59.25px block clears all of them
+            by 12.75px or more EXCEPT three cells, none of which this bar can
+            fix by getting shorter:
+
+              - layout2 at 844x499 (49.89): overlaps by 9.36px. Unreachable —
+                59.25px IS the floor for a two-row bar at this type size.
+              - layout2 at 1024x600 (60.00): +0.75px, and the default band at
+                844x499 (59.88): +0.63px. Do NOT read these as clearances. A
+                sub-2px margin is inside the variation of font metrics across
+                platforms and device pixel ratios, so the honest statement is
+                that the bar does not reliably clear there.
+              - phone portrait under layout2 (80.00) whenever the instruction
+                wraps to two lines: 84.00px overlaps by 4.00px.
+
+            All three are tracked as issue #7699. Keeping the collapsed
+            instruction to ONE line is what keeps it clear where it clears, not
+            a number. */}
         <div
           ref={attachPromptBlock}
           data-targeting-prompt

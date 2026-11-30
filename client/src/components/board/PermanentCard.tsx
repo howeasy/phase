@@ -26,6 +26,7 @@ import { CardImage } from "../card/CardImage.tsx";
 import { PTBox } from "./PTBox.tsx";
 import { useCardHover } from "../../hooks/useCardHover.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
+import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import { useFlightVeil } from "../../hooks/useFlightVeil.ts";
 import { useLongPress } from "../../hooks/useLongPress.ts";
@@ -33,7 +34,7 @@ import { useSpectatorMode } from "../../hooks/useSpectatorMode.ts";
 import { isUnbounded, pillsOf, useCounterDisplay } from "../../hooks/useCounterDisplay.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { attackLungeBand, sampleLunge } from "../../animation/attackLunge.ts";
-import { attackSlidePx, tapAngleDeg } from "../../animation/attackSlide.ts";
+import { attackSlidePx } from "../../animation/attackSlide.ts";
 import { TOKEN_ENTER_SCALE, TOKEN_SOURCE_GLOW_BRIGHTNESS } from "../../animation/boardMotion.ts";
 import {
   claimTokenArrivalGlow,
@@ -518,7 +519,7 @@ export const PermanentCard = memo(function PermanentCard({
   // 17° (MTGA) widens the card's bounding box by ~26px on a 70px-wide
   // creature, which crowds tightly-packed attacker rows. 12° widens by
   // ~18px while still clearly reading as rotated.
-  const tapAngle = tapAngleDeg(isCompactHeight, tapRotation);
+  const tapAngle = isCompactHeight ? 12 : tapRotation === "mtga" ? 17 : 90;
 
   const exileLinks = useGameStore(
     (s) => s.gameState?.derived?.linked_exile_ids?.[String(objectId)] ?? EMPTY_LINKED_EXILE_IDS,
@@ -608,7 +609,7 @@ export const PermanentCard = memo(function PermanentCard({
   // An attacker lunges once per attack: when its controller picks it, or, for an
   // attack nobody picked here, on the update that declares it. The ledger lets a
   // redrawn card carry on where it was. A restored session is never a new attack.
-  const reduceMotion = useReducedMotion() === true;
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   // Animate a committed tap edge, not a card mounted already tapped (focus
   // changes and restored sessions are not new taps).
   const tapped = obj?.tapped === true;
@@ -694,6 +695,16 @@ export const PermanentCard = memo(function PermanentCard({
   // A token joining a stack that is already on the board mounts no card of its
   // own, so the stack's card plays the entrance for it.
   const joinedRef = useRef<Set<ObjectId> | null>(null);
+  const joinedAnimations = useRef(new Set<Animation>());
+  const rewind = useGameStore(s => s.rewindCount);
+  useLayoutEffect(() => {
+    const playing = joinedAnimations.current;
+    return () => {
+      for (const animation of playing) animation.cancel();
+      playing.clear();
+      joinedRef.current = null;
+    };
+  }, [objectId, reduceMotion, rewind]);
   useLayoutEffect(() => {
     const covered = coveredIds ?? [];
     const seen = joinedRef.current;
@@ -707,15 +718,17 @@ export const PermanentCard = memo(function PermanentCard({
     const card = document.querySelector<HTMLElement>(`[data-object-id="${objectId}"]`);
     if (!card || typeof card.animate !== "function") return;
     for (const arrival of arrivals) {
-      card.animate(
+      const animation = card.animate(
         [
           { opacity: 0.35, scale: String(TOKEN_ENTER_SCALE) },
           { opacity: 1, scale: "1" },
         ],
         { duration: arrival.fadeMs, delay: arrival.delayMs, easing: "ease-out" },
       );
+      joinedAnimations.current.add(animation);
+      animation.onfinish = animation.oncancel = () => joinedAnimations.current.delete(animation);
     }
-  }, [coveredIds, objectId, reduceMotion]);
+  }, [coveredIds, objectId, reduceMotion, rewind]);
   const attackingNow =
     committedAttackerIds.has(objectId)
     || (combatMode === "attackers" && selectedAttackers.includes(objectId));

@@ -161,8 +161,9 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   // the cancel of each landed flight's wait for its commit.
   const handDrawsRef = useRef<ActiveHandDraw[]>([]);
   const handDrawHoldsRef = useRef(new Map<number, () => void>());
-  // Flights a teardown retired, so a late completion cannot re-hold their veil.
-  const discardedHandDrawIdsRef = useRef(new Set<number>());
+  // A late or duplicate callback is spent for the lifetime of its flight
+  // object. Finished flights themselves are not retained by this overlay.
+  const retiredFlights = useRef(new WeakSet<object>());
   useEffect(() => {
     handDrawsRef.current = activeHandDraws;
   }, [activeHandDraws]);
@@ -210,8 +211,6 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   const abilityCopyHoldsRef = useRef(
     new Map<number, { stackEntryId: number; cancel: () => void }>(),
   );
-  // Copies a teardown retired, so a late completion cannot re-hold their veil.
-  const discardedAbilityCopyIdsRef = useRef(new Set<number>());
   useEffect(() => {
     abilityCopiesRef.current = activeAbilityCopies;
   }, [activeAbilityCopies]);
@@ -223,7 +222,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     }
     abilityCopyHoldsRef.current.clear();
     for (const copy of abilityCopiesRef.current) {
-      discardedAbilityCopyIdsRef.current.add(copy.id);
+      retiredFlights.current.add(copy);
       unveilFlight(copy.stackEntryId);
     }
     abilityCopiesRef.current = [];
@@ -236,7 +235,6 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   const allTargetsFizzleHoldsRef = useRef(
     new Map<number, { objectId: number; cancel: () => void }>(),
   );
-  const landedAllTargetsFizzleIdsRef = useRef(new Set<number>());
   useEffect(() => {
     allTargetsFizzlesRef.current = activeAllTargetsFizzles;
   }, [activeAllTargetsFizzles]);
@@ -246,8 +244,6 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   const cardTurnHoldsRef = useRef(
     new Map<number, { objectId: number; cancel: () => void }>(),
   );
-  const landedCardTurnIdsRef = useRef(new Set<number>());
-  const discardedCardTurnIdsRef = useRef(new Set<number>());
   useEffect(() => {
     cardTurnsRef.current = activeCardTurns;
   }, [activeCardTurns]);
@@ -504,8 +500,8 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
    */
   const handleAbilityCopyComplete = useCallback((copy: ActiveAbilityCopy) => {
     // A copy retired by a teardown is gone; its completion must not re-hold.
-    if (discardedAbilityCopyIdsRef.current.has(copy.id)) return;
-    discardedAbilityCopyIdsRef.current.add(copy.id);
+    if (retiredFlights.current.has(copy)) return;
+    retiredFlights.current.add(copy);
     abilityCopiesRef.current = abilityCopiesRef.current.filter((item) => item.id !== copy.id);
     setActiveAbilityCopies((prev) => prev.filter((item) => item.id !== copy.id));
     let released = false;
@@ -532,7 +528,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
         continue;
       }
       changed = true;
-      discardedAbilityCopyIdsRef.current.add(copy.id);
+      retiredFlights.current.add(copy);
       const wait = abilityCopyHoldsRef.current.get(copy.id);
       wait?.cancel();
       abilityCopyHoldsRef.current.delete(copy.id);
@@ -596,8 +592,8 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
    * Abandonment and teardown still retire the record immediately.
    */
   const handleAllTargetsFizzleComplete = useCallback((fizzle: ActiveAllTargetsFizzle) => {
-    if (landedAllTargetsFizzleIdsRef.current.has(fizzle.id)) return;
-    landedAllTargetsFizzleIdsRef.current.add(fizzle.id);
+    if (retiredFlights.current.has(fizzle)) return;
+    retiredFlights.current.add(fizzle);
     let released = false;
     const cancel = releaseFlightVeilOnCommit(fizzle.objectId, fizzle.snapshotSeq, () => {
       released = true;
@@ -630,7 +626,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
           continue;
         }
         changed = true;
-        landedAllTargetsFizzleIdsRef.current.add(fizzle.id);
+        retiredFlights.current.add(fizzle);
         const wait = allTargetsFizzleHoldsRef.current.get(fizzle.id);
         wait?.cancel();
         allTargetsFizzleHoldsRef.current.delete(fizzle.id);
@@ -651,9 +647,8 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
    * above the overlay.
    */
   const handleCardTurnComplete = useCallback((turn: ActiveCardTurn) => {
-    if (discardedCardTurnIdsRef.current.has(turn.id)) return;
-    if (landedCardTurnIdsRef.current.has(turn.id)) return;
-    landedCardTurnIdsRef.current.add(turn.id);
+    if (retiredFlights.current.has(turn)) return;
+    retiredFlights.current.add(turn);
     let released = false;
     const cancel = releaseFlightVeilOnCommit(turn.objectId, turn.snapshotSeq, () => {
       released = true;
@@ -676,7 +671,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
         continue;
       }
       changed = true;
-      discardedCardTurnIdsRef.current.add(turn.id);
+      retiredFlights.current.add(turn);
       const wait = cardTurnHoldsRef.current.get(turn.id);
       wait?.cancel();
       cardTurnHoldsRef.current.delete(turn.id);
@@ -768,12 +763,12 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
 
   const handleHandDrawComplete = useCallback((draw: ActiveHandDraw) => {
     // A flight retired by a teardown is gone; its completion must not re-hold.
-    if (discardedHandDrawIdsRef.current.has(draw.id)) return;
+    if (retiredFlights.current.has(draw)) return;
+    retiredFlights.current.add(draw);
     // Keep the landed card on screen until the commit moves it into the hand,
     // so a longer merged step leaves no empty gap between flight and hand.
     holdHandDrawVeil(draw, () => {
       handDrawHoldsRef.current.delete(draw.id);
-      discardedHandDrawIdsRef.current.add(draw.id);
       handDrawsRef.current = handDrawsRef.current.filter((item) => item.id !== draw.id);
       setActiveHandDraws((prev) => prev.filter((item) => item.id !== draw.id));
     }, (cancel) => handDrawHoldsRef.current.set(draw.id, cancel));
@@ -794,7 +789,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       }
       handDrawHoldsRef.current.get(draw.id)?.();
       handDrawHoldsRef.current.delete(draw.id);
-      discardedHandDrawIdsRef.current.add(draw.id);
+      retiredFlights.current.add(draw);
       useAnimationStore.getState().unveilFlight(draw.objectId);
     }
     if (kept.length === handDrawsRef.current.length) return;
@@ -887,7 +882,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     handDrawHoldsRef.current.clear();
     const { unveilFlight } = useAnimationStore.getState();
     for (const draw of handDrawsRef.current) {
-      discardedHandDrawIdsRef.current.add(draw.id);
+      retiredFlights.current.add(draw);
       unveilFlight(draw.objectId);
     }
     handDrawsRef.current = [];
@@ -908,7 +903,10 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       unveilFlight(wait.objectId);
     }
     allTargetsFizzleHoldsRef.current.clear();
-    for (const fizzle of allTargetsFizzlesRef.current) unveilFlight(fizzle.objectId);
+    for (const fizzle of allTargetsFizzlesRef.current) {
+      retiredFlights.current.add(fizzle);
+      unveilFlight(fizzle.objectId);
+    }
     allTargetsFizzlesRef.current = [];
     // Turns veil the real permanent and wait in the same way.
     for (const wait of cardTurnHoldsRef.current.values()) {
@@ -916,7 +914,10 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       unveilFlight(wait.objectId);
     }
     cardTurnHoldsRef.current.clear();
-    for (const turn of cardTurnsRef.current) unveilFlight(turn.objectId);
+    for (const turn of cardTurnsRef.current) {
+      retiredFlights.current.add(turn);
+      unveilFlight(turn.objectId);
+    }
     cardTurnsRef.current = [];
   }, []);
 

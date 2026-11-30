@@ -171,6 +171,15 @@ describe("Space priority dispatch authorization", () => {
     expect(legacyDispatch).not.toHaveBeenCalled();
   });
 
+  it.each(["Enter", " "])("leaves %s to a dialog's close button", (key) => {
+    seedGame("ai", buildPriorityWaitingFor({ data: { player: 0 } }));
+    render(<><KeyboardHarness /><div role="dialog"><button>Close</button></div></>);
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    document.querySelector("button")!.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(dispatchActionMock).not.toHaveBeenCalled();
+  });
+
   it("leaves Enter and Space inside a stack entry to the stack control", () => {
     seedGame("ai", buildPriorityWaitingFor({ data: { player: 0 } }));
     mountKeyboard();

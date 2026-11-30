@@ -165,7 +165,7 @@ describe("StackTargetArcs", () => {
     buildAnchors();
     const animate = vi
       .spyOn(Element.prototype, "animate")
-      .mockImplementation(() => ({}) as Animation);
+      .mockImplementation(() => ({ cancel: vi.fn() }) as unknown as Animation);
 
     renderArcs(50);
     // The declaration exists, but no path can be drawn until the first poll.
@@ -188,7 +188,7 @@ describe("StackTargetArcs", () => {
     buildAnchors();
     const animate = vi
       .spyOn(Element.prototype, "animate")
-      .mockImplementation(() => ({}) as Animation);
+      .mockImplementation(() => ({ cancel: vi.fn() }) as unknown as Animation);
     // Entry 51 is on the stack from the start but hidden inside 50's group.
     const shown = buildStackEntry({ id: 50 });
     const hidden = buildStackEntry({ id: 51 });
@@ -226,7 +226,7 @@ describe("StackTargetArcs", () => {
     buildAnchors();
     const animate = vi
       .spyOn(Element.prototype, "animate")
-      .mockImplementation(() => ({}) as Animation);
+      .mockImplementation(() => ({ cancel: vi.fn() }) as unknown as Animation);
 
     const view = renderArcs(50);
     act(() => {

@@ -15,6 +15,7 @@ import {
   HAND_FAN_RESTING_Y,
   handFanGeometry,
   handFanVerticalMetrics,
+  playerHandFanSizingStyle,
 } from "../handFanPresentation.ts";
 
 describe("player hand fan presentation", () => {
@@ -26,6 +27,13 @@ describe("player hand fan presentation", () => {
     expect(fan.arc(0)).toBeCloseTo(32);
   });
 
+  it("keeps a large hand's cards at today's size cap", () => {
+    expect(playerHandFanSizingStyle(20)).toMatchObject({
+      "--hand-card-w":
+        "min(calc(var(--card-w) * var(--hand-card-scale)), calc(var(--hand-card-width-budget, 92vw) / 5.50))",
+      "--hand-card-h": "calc(var(--hand-card-w) * 1.4)",
+    });
+  });
 
   it("keeps resting cards lower than their hover position", () => {
     expect(HAND_FAN_RESTING_Y).toBeGreaterThan(HAND_FAN_HOVER_Y);

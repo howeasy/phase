@@ -3,12 +3,15 @@ import { presentBoardMoments } from "../boardMoments";
 import { normalizeEvents } from "../../eventNormalizer";
 import type { GameEvent } from "../../../adapter/types";
 import { useAnimationStore } from "../../../stores/animationStore";
+import { useGameStore } from "../../../stores/gameStore";
+import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory";
+import { buildGameState } from "../../../test/factories/gameStateFactory";
 
 const context = {
   pace: 1, snapshotSeq: 0, reduceMotion: false,
   classic: {
     objectRect: () => null,
-    playerHudPosition: () => ({ x: 300, y: 100 }),
+    playerHudRect: () => new DOMRect(240, 80, 120, 40),
     scheduleStepTimeout: (fn: () => void, delay: number) => { setTimeout(fn, delay); },
   },
 };
@@ -98,6 +101,27 @@ describe("board effect presentation", () => {
     expect(useAnimationStore.getState().veiledObjectIds).toEqual(new Set([1, 2]));
     cue.dispose();
     expect(document.querySelector("div")).toBeNull();
+  });
+
+  it("breaks measured cards at full size but marks an unmounted member outside its seat", () => {
+    card(1, 40);
+    const before = useGameStore.getState().gameState;
+    useGameStore.setState({ gameState: buildGameState({
+      objects: buildObjectMap(buildGameObject({ id: 2, name: "Grizzly Bears", controller: 1,
+        card_types: { core_types: ["Creature"], subtypes: ["Bear"], supertypes: [] }, power: 2, toughness: 2 })),
+    }) });
+    try {
+      const [step] = normalizeEvents([1, 2].map<GameEvent>(object_id => ({
+        type: "CreatureDestroyed", data: { object_id, source_id: null },
+      })));
+      const cue = presentBoardMoments(step.effects, context);
+      vi.advanceTimersByTime(400);
+      const [visible, absent] = document.body.querySelectorAll("div");
+      expect(visible.style.width).toBe("60px");
+      expect(parseFloat(absent.style.width)).toBeLessThan(20);
+      expect(parseFloat(absent.style.top)).toBeGreaterThan(120);
+      cue.dispose();
+    } finally { useGameStore.setState({ gameState: before }); }
   });
 
   it("still disables counter cues when category pacing is 0", () => {

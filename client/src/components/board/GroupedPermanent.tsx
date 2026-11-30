@@ -44,7 +44,6 @@ import { getFrameGradient } from "../card/cardFrame.ts";
 import { MeldedCardFrame } from "./MeldedCardFrame.tsx";
 import { PermanentCard } from "./PermanentCard.tsx";
 import { type GroupRenderMode, groupStaggerPx, type BattlefieldRowType } from "./groupRenderMode.ts";
-import { attackSlidePx, tapAngleDeg } from "../../animation/attackSlide.ts";
 
 interface GroupedPermanentProps {
   group: GroupedPermanentType;
@@ -232,7 +231,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   const attacking = selectedAttackerCount > 0 || committedAttackerCount > 0;
   const representativeObject = gameObjects?.[group.ids[0]];
   const isStackTapped = representativeObject?.tapped ?? false;
-  const stackTapAngle = tapAngleDeg(isCompactHeight, tapRotation);
+  const stackTapAngle = isCompactHeight ? 12 : tapRotation === "mtga" ? 17 : 90;
   const stackFrame = getFrameGradient(representativeObject?.color ?? []);
 
   // Inline (− n / max + All) controls: every mode the pile can answer by
@@ -358,7 +357,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   }
 
   if (renderMode === "collapsed") {
-    const stepPx = attackSlidePx(isCompactHeight);
+    const stepPx = isCompactHeight ? 12 : 30;
     const upward = representativeObject?.controller === perspectivePlayerId;
     const stackTransform = [
       attacking ? `translateY(${upward ? -stepPx : stepPx}px)` : "",

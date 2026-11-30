@@ -1,4 +1,23 @@
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+/**
+ * The desktop corner column reserves its width for the hand. The rail is a Flex
+ * Layout widget whose whole box can be scaled up to 2x (`setFlexScale` clamps
+ * at 2), and it grows inward from its docked bottom-right corner — so at 2x it
+ * covers the right of the fan unless the hand reserve follows the scale. The
+ * bottom-left pile cluster is the same class of box (`scaleKey="playerPiles"`)
+ * and reserves the hand's left.
+ *
+ * Two halves, both required: `GamePage` publishes the rail's and the pile
+ * cluster's stored scales, and `index.css`'s desktop `[data-corner-column]`
+ * rule re-derives the reserves (and the fan budget, and through PlayerArea the
+ * plate shift) from them on the same element. The `:root` copies alone would
+ * keep the fixed 300px, because a custom property's `var()`s resolve where the
+ * property is declared.
+ */
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router";
 
@@ -76,6 +95,12 @@ vi.mock("../../adapter/draft-adapter.ts", async (importOriginal) => ({
   createDraftAdapter: vi.fn(),
 }));
 
+// Resolved from this file's path: Vite rewrites `new URL("<relative>",
+// import.meta.url)` to a root-relative URL, which readFileSync cannot open.
+const STYLESHEET = readFileSync(
+  resolve(dirname(fileURLToPath(import.meta.url)), "../../index.css"),
+  "utf8",
+);
 
 function setRailScale(scale: number) {
   usePreferencesStore.setState((state) => ({
@@ -134,12 +159,21 @@ describe("GamePage corner column", () => {
     });
   });
 
-  it("docks the slim bar in the hand's track with the same left and right reserves", () => {
+  it("docks the slim bar under the hand and keeps the player row height unchanged", () => {
     renderGamePage();
 
     const row = document.querySelector<HTMLElement>('[data-flex-zone="player-row"]');
+    expect(row?.style.getPropertyValue("height")).toBe("var(--game-player-row-height)");
+
+    // The hand band is lifted so its bottom edge is the bar's top edge. It is
+    // not clipped: resting cards run on behind the bar, and the bar's layer
+    // covers them. No drag changes the band any more.
     const handRow = document.querySelector<HTMLElement>('[data-flex-zone="playerHandRow"]');
     const band = handRow?.parentElement;
+    expect(band?.style.getPropertyValue("bottom")).toBe(
+      "calc(var(--player-bar-clearance, 0px) + var(--hand-card-h, 0px) * 0.25)",
+    );
+    expect(band?.style.getPropertyValue("height")).toBe("var(--game-player-row-height)");
     expect(band?.style.getPropertyValue("clip-path")).toBe("");
     expect(band?.style.getPropertyValue("z-index")).toBe("");
     expect(band).not.toHaveClass("z-[31]");
@@ -175,6 +209,9 @@ describe("GamePage corner column", () => {
     act(() => useUiStore.setState({ isDragging: true }));
     expect(band?.style.getPropertyValue("clip-path")).toBe("");
     expect(band?.style.getPropertyValue("z-index")).toBe("");
+    expect(band?.style.getPropertyValue("bottom")).toBe(
+      "calc(var(--player-bar-clearance, 0px) + var(--hand-card-h, 0px) * 0.25)",
+    );
     act(() => useUiStore.setState({ isDragging: false }));
   });
 
@@ -223,31 +260,106 @@ describe("GamePage corner column", () => {
     expect(column?.style.getPropertyValue("z-index")).toBe("");
   });
 
+  it("lifts the hand by exactly the bar's height and bottom gap, not a pixel more", () => {
+    // index.css has several `:root` blocks (the game tokens are not the first),
+    // so the assertions must pick the one that declares the bar tokens rather
+    // than the file's first `:root`.
+    const rootBlocks = [...STYLESHEET.matchAll(/:root\s*\{([\s\S]*?)\n\}/g)].map(
+      (match) => match[1],
+    );
+    const root = rootBlocks.find((block) => block.includes("--player-bar-height"));
+    expect(root, "a :root block declares the bar tokens").toBeDefined();
+    expect(root).toContain("--player-bar-height: 0px;");
+    const desktop = STYLESHEET.match(/@media \(min-width: 64rem\) \{([\s\S]*?)\n\}/)?.[1] ?? "";
+    expect(desktop).toContain("--player-bar-height: 50px;");
+    expect(desktop).toContain("--player-bar-bottom: 6px;");
+    // The band's bottom edge is the bar's top edge: the clearance is exactly
+    // the bar plus its bottom gap, with no extra cut gap above it.
+    expect(desktop).toContain(
+      "--player-bar-clearance: calc(var(--player-bar-height) + var(--player-bar-bottom))",
+    );
+    expect(desktop).not.toContain("--player-bar-clearance: calc(var(--player-bar-height) + var(--player-bar-bottom) + 6px)");
+  });
 
-  it("clears the complete corner widget and follows its visual box across a log-docked board", async () => {
-    let railLeft = 1900;
-    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      switch (this.dataset.flexZone) {
-        case "player-row": return new DOMRect(320, 1180, 2240, 260);
-        case "actionRail": return new DOMRect(railLeft, 720, 600, 700);
-        case "playerPiles": return new DOMRect(320, 1200, 360, 220);
-        default: return new DOMRect();
-      }
-    });
-    try {
-      renderGamePage();
-      const board = document.querySelector<HTMLElement>("[data-corner-column]")!;
-      expect(board.style.getPropertyValue("--owner-right")).toBe("668px");
-      expect(board.style.getPropertyValue("--hand-piles-reserve")).toBe("368px");
-      expect(board.style.getPropertyValue("--corner-hand-reserve")).toBe("668px");
+  it("publishes the rail's stored box scale as the hand reserve's base width", () => {
+    renderGamePage();
 
-      railLeft = 400;
-      board.querySelector<HTMLElement>('[data-flex-zone="actionRail"]')!.style.transform = "translateX(-1500px) scale(2)";
-      await waitFor(() => expect(board.style.getPropertyValue("--owner-left")).toBe("688px"));
-      expect(board.style.getPropertyValue("--hand-piles-reserve")).toBe("688px");
-      expect(board.style.getPropertyValue("--corner-hand-reserve")).toBe("0px");
-    } finally {
-      rect.mockRestore();
-    }
+    const container = document.querySelector<HTMLElement>("[data-corner-column]");
+    expect(container).not.toBeNull();
+    expect(container?.style.getPropertyValue("--corner-column-width")).toBe("calc(300px * 1)");
+
+    act(() => setRailScale(1.5));
+    expect(container?.style.getPropertyValue("--corner-column-width")).toBe("calc(300px * 1.5)");
+
+    act(() => setRailScale(2));
+    expect(container?.style.getPropertyValue("--corner-column-width")).toBe("calc(300px * 2)");
+  });
+
+  it("publishes the pile cluster's stored box scale and reserves it on the hand row", () => {
+    renderGamePage();
+
+    const container = document.querySelector<HTMLElement>("[data-corner-column]");
+    expect(container?.style.getPropertyValue("--player-piles-widget-scale")).toBe("1");
+    const row = document.querySelector<HTMLElement>('[data-flex-zone="playerHandRow"]');
+    expect(row?.style.getPropertyValue("padding-left")).toBe("var(--hand-piles-reserve, 0px)");
+
+    act(() => setPilesScale(2));
+    expect(container?.style.getPropertyValue("--player-piles-widget-scale")).toBe("2");
+  });
+
+  it("re-derives the reserves, the plate shift and the fan budget on the desktop", () => {
+    // Below `lg` and by default the left reserve is zero.
+    expect(STYLESHEET).toContain("--hand-piles-reserve: 0px;");
+
+    const desktop = STYLESHEET.match(/@media \(min-width: 64rem\) \{([\s\S]*?)\n\}/);
+    expect(desktop, "the desktop corner block exists").not.toBeNull();
+
+    const rule = desktop?.[1].match(/\[data-corner-column\]\s*\{([^}]*)\}/);
+    expect(rule, "the desktop block re-derives on the game container").not.toBeNull();
+
+    const body = (rule?.[1] ?? "").replace(/\s+/g, " ");
+    expect(body).toContain("--corner-column-width: 300px");
+    expect(body).toContain("--corner-hand-reserve: calc(var(--corner-column-width) + 1rem)");
+    // Three piles, two 0.5rem gaps, 0.75rem padding both sides, at the widget scale.
+    expect(body).toMatch(
+      /--hand-piles-reserve: calc\( \(3 \* max\(clamp\(45px, 4\.5vw, 70px\), min\(6\.48vh, 3\.65vw\)\) \+ 2\.5rem\) \* var\(--player-piles-widget-scale, 1\) \)/,
+    );
+    // The piles and the log come out of the budget, with a 12rem floor.
+    expect(body).toMatch(
+      /--hand-fan-width-budget: max\( 12rem, calc\( 100vw - var\(--game-log-width, 0px\) - var\(--corner-hand-reserve\) - var\(--hand-piles-reserve\) - 1rem \) \)/,
+    );
+  });
+
+  it("keeps the left reserve for a spectator and drops only the corner reserve", () => {
+    act(() => useMultiplayerStore.setState({ isSpectator: true }));
+    renderGamePage();
+    // The page restores the saved panel choice on mount, so close it after.
+    act(() => useUiStore.setState({ logPanelOpen: false }));
+
+    const container = document.querySelector<HTMLElement>("[data-corner-column]");
+    expect(container?.style.getPropertyValue("--corner-column-width")).toBe("0px");
+    expect(container?.style.getPropertyValue("--corner-hand-reserve")).toBe("0px");
+    // The pile scale is still published, so the desktop rule derives the left
+    // reserve and subtracts it (plus the log) from the budget.
+    expect(container?.style.getPropertyValue("--player-piles-widget-scale")).toBe("1");
+    expect(container?.style.getPropertyValue("--game-log-width")).toBe("0px");
+
+    act(() => useUiStore.setState({ logPanelOpen: true }));
+    expect(container?.style.getPropertyValue("--game-log-width")).toBe("20rem");
+    act(() => useUiStore.setState({ logPanelOpen: false }));
+  });
+
+  it("takes the docked game log's width out of the fan budget while it is open", () => {
+    renderGamePage();
+    // The page restores the saved panel choice on mount, so close it after.
+    act(() => useUiStore.setState({ logPanelOpen: false }));
+
+    const container = document.querySelector<HTMLElement>("[data-corner-column]");
+    expect(container?.style.getPropertyValue("--game-log-width")).toBe("0px");
+
+    act(() => useUiStore.getState().toggleLogPanel());
+    expect(container?.style.getPropertyValue("--game-log-width")).toBe("20rem");
+
+    act(() => useUiStore.setState({ logPanelOpen: false }));
   });
 });

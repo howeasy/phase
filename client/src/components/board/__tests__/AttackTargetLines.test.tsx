@@ -390,6 +390,23 @@ describe("AttackTargetLines", () => {
     const line = arrow?.querySelector("[data-arrow-line]");
     expect(line).toHaveAttribute("stroke-width", "2.5");
     expect(line?.getAttribute("style")).toBeNull();
+
+    // Invasion of Zendikar: "(As a Siege enters, choose an opponent to protect
+    // it. You and others can attack it. When it's defeated, exile it, then cast
+    // it transformed.)" Seat 2 attacks its own Siege; seat 0 protects it.
+    const siege = buildGameObject({ id: 200, controller: 2, name: "Invasion of Zendikar",
+      card_types: { core_types: ["Battle"], subtypes: ["Siege"], supertypes: [] } });
+    act(() => useGameStore.setState({ gameState: {
+      ...gameState, active_player: 2,
+      objects: buildObjectMap({ ...attacker, controller: 2, name: "Grizzly Bears",
+        card_types: { core_types: ["Creature"], subtypes: ["Bear"], supertypes: [] } }, siege),
+      combat: { ...gameState.combat!, attackers: [{
+        object_id: 100, defending_player: 0, attack_target: { type: "Battle", data: 200 },
+      }] },
+    } }));
+    act(() => { rafCallbacks.splice(0).forEach(frame => frame(16)); });
+    expect(document.querySelector('[data-arrow-key="100->o200"] [data-arrow-line]'))
+      .toHaveAttribute("stroke-width", "3.5");
   });
 
   // CR 723.1 / CR 723.3: turn control moves the RENDERED bottom seat to the
@@ -532,7 +549,7 @@ describe("AttackTargetLines", () => {
 
     const animate = vi
       .spyOn(Element.prototype, "animate")
-      .mockImplementation(() => ({}) as Animation);
+      .mockImplementation(() => ({ cancel: vi.fn() }) as unknown as Animation);
 
     render(<AttackTargetLines />);
     act(() => {

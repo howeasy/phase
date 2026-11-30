@@ -1,12 +1,11 @@
 import { useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
-import { useReducedMotion } from "framer-motion";
 
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { useArrowFocusTarget } from "../../hooks/useArrowFocusTarget.ts";
-import { useArrowGrowth } from "../../hooks/useArrowGrowth.ts";
+import { useArrowGrowth, useArrowMotionScale } from "../../hooks/useArrowGrowth.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import {
   objectAnchorSelectors,
@@ -83,7 +82,7 @@ export function AttackTargetLines() {
   // decision is made here, so the real seat is irrelevant.
   const perspectivePlayerId = usePerspectivePlayerId();
   const isMinimal = vfxQuality === "minimal";
-  const reducedMotion = useReducedMotion() === true;
+  const motionScale = useArrowMotionScale();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const focus = useArrowFocusTarget();
 
@@ -113,7 +112,7 @@ export function AttackTargetLines() {
           out.push({
             attackerId: attacker.object_id,
             target: { kind: "player", playerId: t.data },
-            isAtMe: t.data === perspectivePlayerId,
+            isAtMe: attacker.defending_player === perspectivePlayerId,
             fromSelectors,
             toSelectors: playerAnchorSelectors(t.data),
             attachedObjectIds: [attacker.object_id],
@@ -130,7 +129,7 @@ export function AttackTargetLines() {
           out.push({
             attackerId: attacker.object_id,
             target: { kind: "object", objectId: t.data },
-            isAtMe: controller === perspectivePlayerId,
+            isAtMe: attacker.defending_player === perspectivePlayerId,
             fromSelectors,
             // An off-screen planeswalker or battle has no card on the board;
             // the arrow ends on its controller's plate rather than vanishing.
@@ -170,7 +169,7 @@ export function AttackTargetLines() {
     () => arrows.map((arrow) => attackerArrowKey(arrow.attackerId, arrow.target)),
     [arrows],
   );
-  const growing = useArrowGrowth(svgRef, declarationKeys, !reducedMotion);
+  const growing = useArrowGrowth(svgRef, declarationKeys, motionScale);
 
   if (arrowData.length === 0) return null;
 
@@ -199,7 +198,7 @@ export function AttackTargetLines() {
           })}
           growing={growing.has(arrow.key)}
           minimal={isMinimal}
-          reducedMotion={reducedMotion}
+          reducedMotion={motionScale === 0}
         />
       ))}
     </svg>,

@@ -1,10 +1,3 @@
-import type { TapRotation } from "../stores/preferencesStore.ts";
-
-/** Both the painted transform and the row's footprint must use this angle. */
-export function tapAngleDeg(compact: boolean, rotation: TapRotation): number {
-  return compact ? 12 : rotation === "mtga" ? 17 : 90;
-}
-
 /** How far an attacking creature steps toward the middle of the table. Compact
  *  height uses a shorter step so it stays inside its small creature row. */
 export function attackSlidePx(isCompactHeight: boolean): number {

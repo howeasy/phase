@@ -1,6 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 import { useGameStore } from "../stores/gameStore.ts";
+import { usePreferencesStore } from "../stores/preferencesStore.ts";
+import { useMediaQuery } from "./useMediaQuery.ts";
+
+export function useArrowMotionScale(): number {
+  const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const pace = usePreferencesStore(s => s.animationSpeedMultiplier);
+  return reduced || pace === 0 ? 0 : Math.max(1, pace);
+}
 
 /** Growth duration, easing and stagger from the approved mock-up's `drawArrows`. */
 export const ARROW_GROW_MS = 320;
@@ -63,13 +71,15 @@ function endsGenerationFirstCommit(generation: number): void {
 export function useArrowGrowth(
   containerRef: RefObject<SVGSVGElement | null>,
   declarations: readonly string[],
-  enabled: boolean,
+  motionScale: number,
 ): ReadonlySet<string> {
+  const enabled = motionScale > 0;
   const generation = useGameStore((s) => s.gameSessionGeneration);
   const [growing, setGrowing] = useState<ReadonlySet<string>>(EMPTY_GROWING);
   const seenRef = useRef<Set<string>>(new Set());
   const animatedRef = useRef<Set<string>>(new Set());
   const timersRef = useRef<Set<number>>(new Set());
+  const running = useRef(new Set<Animation>());
   const retireTimersRef = useRef<Map<string, number>>(new Map());
   const generationRef = useRef(generation);
   const baselinePendingRef = useRef(false);
@@ -159,6 +169,13 @@ export function useArrowGrowth(
   // in `seenRef`, so toggling motion back on does not grow an arrow that is
   // already drawn.
   useLayoutEffect(() => {
+    const animations = running.current;
+    return () => {
+      for (const animation of animations) animation.cancel();
+      animations.clear();
+    };
+  }, [enabled, generation]);
+  useLayoutEffect(() => {
     if (enabled) return;
     for (const timer of timersRef.current) window.clearTimeout(timer);
     timersRef.current.clear();
@@ -185,18 +202,21 @@ export function useArrowGrowth(
     // Only the emphasis waits; the whole assignment is already readable.
     pending.forEach(({ key, paths }, index) => {
       animatedRef.current.add(key);
-      const delay = index * ARROW_GROW_STAGGER_MS;
+      const duration = ARROW_GROW_MS * motionScale;
+      const delay = index * ARROW_GROW_STAGGER_MS * motionScale;
       for (const path of paths) {
         if (typeof path.animate !== "function") continue;
-        path.animate(
+        const animation = path.animate(
           [{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }],
           {
-            duration: ARROW_GROW_MS,
+            duration,
             delay,
             easing: ARROW_GROW_EASING,
             fill: "backwards",
           },
         );
+        running.current.add(animation);
+        animation.onfinish = animation.oncancel = () => running.current.delete(animation);
       }
       const timer = window.setTimeout(() => {
         timersRef.current.delete(timer);
@@ -206,7 +226,7 @@ export function useArrowGrowth(
           next.delete(key);
           return next;
         });
-      }, ARROW_GROW_MS + delay);
+      }, duration + delay);
       timersRef.current.add(timer);
     });
   });

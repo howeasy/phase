@@ -29,12 +29,25 @@ interface CommandDockProps {
   splitOverview?: boolean;
 }
 
-const dockStyle = {
-  "--card-w": "var(--commander-w)",
-  "--card-h": "calc(var(--commander-w) * 1.4)",
-  "--art-crop-w": "var(--middle-crop-w)",
-  "--art-crop-h": "calc(var(--middle-crop-w) * 0.85)",
-} as React.CSSProperties;
+/** Card-size CSS vars the dock's children read (`CommanderCardZone` → --card-*,
+ *  emblems → --art-crop-*). The dock establishes its own scale context because
+ *  it lives outside PlayerArea's support-column `zoneStyle`. */
+function dockStyle(scale: number): React.CSSProperties {
+  return {
+    "--art-crop-w": `calc(var(--art-crop-base) * var(--card-size-scale) * ${scale})`,
+    "--art-crop-h": `calc(var(--art-crop-base) * var(--card-size-scale) * ${scale} * 0.85)`,
+    "--card-w": `calc(var(--card-base) * var(--card-size-scale) * ${scale})`,
+    "--card-h": `calc(var(--card-base) * var(--card-size-scale) * ${scale} * 1.4)`,
+  } as React.CSSProperties;
+}
+
+export const COMMAND_DOCK_INLINE_SCALE = 0.9;
+/** Split overview panes are a fraction of the table; their dock stays small. */
+const SPLIT_INLINE_SCALE = 0.68;
+/** The opponent's commander reads at the same size as yours; their dock drops
+ *  to clear the library pile above it. */
+const MIRRORED_INLINE_SCALE = COMMAND_DOCK_INLINE_SCALE;
+const POPOVER_SCALE = 1;
 
 /**
  * Command zone (CR 408) rendered as a self-contained corner dock — commander
@@ -107,7 +120,9 @@ export function CommandDock({ playerId, isMirrored, splitOverview = false }: Com
         // The commander badge rides above the card: the opponent dock drops far
         // enough for it to clear their library pile.
         className={`flex max-w-none flex-col items-end gap-1 overflow-visible ${isMirrored && !splitOverview ? "mt-8" : ""}`}
-        style={dockStyle}
+        style={dockStyle(
+          splitOverview ? SPLIT_INLINE_SCALE : isMirrored ? MIRRORED_INLINE_SCALE : COMMAND_DOCK_INLINE_SCALE,
+        )}
         data-debug-label="Command"
         data-command-dock={isMirrored ? "opponent" : "player"}
       >
@@ -259,7 +274,7 @@ function CompactCommandDock({
       <button
         type="button"
         onClick={openDock}
-        className="relative flex size-[max(44px,calc(5*var(--scene-unit)))] items-center justify-center rounded-lg border border-amber-400/60 bg-stone-900 shadow-md transition-transform hover:scale-105"
+        className="relative flex h-12 w-12 items-center justify-center rounded-lg border border-amber-400/60 bg-stone-900 shadow-md transition-transform hover:scale-105"
         title={label}
         aria-expanded={open}
       >
@@ -308,7 +323,7 @@ function CompactCommandDock({
           onMouseEnter={openDock}
           onMouseLeave={scheduleCloseDock}
           style={{
-            ...dockStyle,
+            ...dockStyle(POPOVER_SCALE),
             left: popoverPos.left,
             top: popoverPos.top,
             transform: isMirrored ? "translateX(-100%)" : "translate(-100%, -100%)",

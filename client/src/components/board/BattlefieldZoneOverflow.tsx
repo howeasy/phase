@@ -129,7 +129,6 @@ export function BattlefieldZoneOverflow({
   if (!collapsed) {
     return (
       <PresentedBattlefieldRow
-        fitCell
         presentation={presentation}
         rowType={zone}
         dividerBeforeIndex={dividerBeforeIndex}

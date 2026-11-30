@@ -50,6 +50,19 @@ describe("applyCardSlam", () => {
     expect(cancel).toHaveBeenCalledOnce();
   });
 
+  it("moves a tapped pile toward the HUD in viewport axes", () => {
+    const pile = card();
+    pile.dataset.groupVisual = "true";
+    pile.style.transform = "rotate(90deg)";
+    const rep = card();
+    pile.append(rep);
+    applyCardSlam(rep, 231.5, 44, 1, vi.fn(), performance.now());
+    vi.advanceTimersByTime(CARD_SLAM_FLIGHT_MS + FRAME_MS);
+    expect(offset(pile)[0]).toBeGreaterThan(180);
+    expect(Math.abs(offset(pile)[1])).toBeLessThan(10);
+    expect(rep.style.translate).toBe("");
+  });
+
   it("winds back, lands on the shared impact clock, and returns to rest", () => {
     const el = card();
     el.style.zIndex = "50";

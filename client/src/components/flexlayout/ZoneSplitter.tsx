@@ -1,6 +1,6 @@
 import { useRef } from "react";
 
-import { defaultFlexLayout, usePreferencesStore } from "../../stores/preferencesStore.ts";
+import { defaultFlexLayout, usePreferencesStore, type CappedTrack } from "../../stores/preferencesStore.ts";
 import { resizeBand } from "./gridBandMath.ts";
 import { SplitterHandle } from "./SplitterHandle.tsx";
 
@@ -18,20 +18,18 @@ interface ZoneSplitterProps {
 
 /**
  * A thin horizontal grabber on a board row boundary. Dragging it resizes the
- * adjacent band's share via {@link resizeBand}; the middle row
+ * adjacent {@link CappedTrack} via {@link resizeBand}; the `1fr` middle row
  * absorbs the change. Positioned by {@link FlexEditOverlay} at the measured
  * boundary, so it never needs to know the grid geometry itself.
  */
 export function ZoneSplitter({ side, top }: ZoneSplitterProps) {
   const setFlexBand = usePreferencesStore((s) => s.setFlexBand);
-  const startRef = useRef<{ y: number; track: number; height: number } | null>(null);
+  const startRef = useRef<{ y: number; track: CappedTrack } | null>(null);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
     startRef.current = {
       y: e.clientY,
-      height: document.querySelector<HTMLElement>('[data-flex-zone="player-row"]')?.parentElement
-        ?.getBoundingClientRect().height ?? window.innerHeight,
       track: usePreferencesStore.getState().flexLayout.gridBands[side],
     };
   };
@@ -42,7 +40,7 @@ export function ZoneSplitter({ side, top }: ZoneSplitterProps) {
     const dragY = e.clientY - start.y;
     // Top boundary grows downward; bottom boundary grows upward.
     const deltaPx = side === "top" ? dragY : -dragY;
-    setFlexBand(side, resizeBand(start.track, deltaPx, start.height, DEFAULT_BANDS[side]));
+    setFlexBand(side, resizeBand(start.track, deltaPx, window.innerHeight, DEFAULT_BANDS[side]));
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
