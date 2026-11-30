@@ -164,6 +164,30 @@ describe("AnimationOverlay Classic hand draw", () => {
     expect(recorded.draws[0].showBack).toBe(false);
   });
 
+  it("uses the visible library rather than the life plate when an opponent's hand is unmounted", () => {
+    rectNode("data-library-pile", 3, 10, 20);
+    rectNode("data-player-hud", 3, 500, 600);
+    seed(3, false, 1, { players: buildPlayers([0, 1, 2, 3]) });
+    render(<AnimationOverlay containerRef={containerRef} />);
+    expect(recorded.draws).toHaveLength(1);
+    expect(recorded.draws[0].to).toEqual({
+      x: 10, y: 20, width: 80, height: 112, angleDeg: 0, facingDeg: 180,
+    });
+    expect(recorded.draws[0].showBack).toBe(true);
+  });
+
+  it("shows an unfocused seat's draw beside its plate, never over life", () => {
+    rectNode("data-player-hud", 1, 500, 600);
+    seed(1, false);
+    render(<AnimationOverlay containerRef={containerRef} />);
+    expect(recorded.draws).toHaveLength(1);
+    expect(recorded.draws[0].to).toEqual({
+      x: 586, y: 639, width: 24, height: 34, angleDeg: 0, facingDeg: 180, cue: "seat",
+    });
+    expect(recorded.draws[0].from).toEqual({ x: 598, y: 656 });
+    expect(recorded.draws[0].showBack).toBe(true);
+  });
+
   it("shows the displayed seat's draw face up under turn control", () => {
     rectNode("data-library-pile", 1, 10, 20);
     rectNode("data-player-hud", 1, 500, 600);
@@ -268,6 +292,8 @@ function multiOwnerDraws(drawsPerOwner: number[]) {
 
 const HUD_TOP = 600;
 const hudTarget = (owner: number) => ({ x: 100 + owner * 200, y: HUD_TOP, width: 80, height: 112 });
+const landingTarget = (owner: number) => owner === 0 ? hudTarget(owner)
+  : { x: 10 + owner * 5, y: 20, width: 80, height: 112, angleDeg: 0, facingDeg: 180 };
 
 /** Run one draw step through the real dispatch path, capture what the
  *  presentation was handed, then abandon it so the dispatch settles. */
@@ -338,7 +364,7 @@ describe("AnimationOverlay Classic hand draw under dispatch", () => {
     // The step outlasts the slowest single hand: 450 ms + its 120 ms stagger.
     expect(duration).toBe(CARD_DRAW_FLIGHT_MS + CARD_DRAW_FLIGHT_STAGGER_MS);
     expect(draws.map((draw) => draw.to)).toEqual([
-      hudTarget(0), hudTarget(0), hudTarget(1), hudTarget(2),
+      landingTarget(0), landingTarget(0), landingTarget(1), landingTarget(2),
     ]);
     // The presentation carries the incoming snapshot's legality, the only map
     // in which a just-drawn card can be castable.
@@ -351,7 +377,7 @@ describe("AnimationOverlay Classic hand draw under dispatch", () => {
     expect(draws.map((draw) => draw.delayMs)).toEqual([0, 120, 0, 0]);
     expect(duration).toBe(CARD_DRAW_FLIGHT_MS + CARD_DRAW_FLIGHT_STAGGER_MS);
     expect(draws.map((draw) => draw.to)).toEqual([
-      hudTarget(0), hudTarget(0), hudTarget(1), hudTarget(2),
+      landingTarget(0), landingTarget(0), landingTarget(1), landingTarget(2),
     ]);
     expect(legal).toEqual(setup.legalActionsByObject);
   });
@@ -367,7 +393,7 @@ describe("AnimationOverlay Classic hand draw under dispatch", () => {
     // Eight separate hands each launch at once: no seat waits on another's slot.
     expect(duration).toBe(CARD_DRAW_FLIGHT_MS);
     expect(draws.map((draw) => draw.to)).toEqual(
-      Array.from({ length: owners }, (_, owner) => hudTarget(owner)),
+      Array.from({ length: owners }, (_, owner) => landingTarget(owner)),
     );
   });
 
@@ -381,7 +407,7 @@ describe("AnimationOverlay Classic hand draw under dispatch", () => {
     expect(draws.map((draw) => draw.delayMs)).toEqual(Array.from({ length: owners }, () => 0));
     expect(duration).toBe(CARD_DRAW_FLIGHT_MS);
     expect(draws.map((draw) => draw.to)).toEqual(
-      Array.from({ length: owners }, (_, owner) => hudTarget(owner)),
+      Array.from({ length: owners }, (_, owner) => landingTarget(owner)),
     );
     expect(legal).toEqual(setup.legalActionsByObject);
   });

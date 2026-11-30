@@ -397,7 +397,9 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
     }
     // The card comes home — unless a newer pointer lifted it meanwhile, in
     // which case this gesture only releases its own hold and the newer drag
-    // keeps the card.
+    // keeps the card. A surface that held its lift for a refusal lowers it
+    // here too, so the card can never stay raised.
+    if (gestureRef.current === gesture) optionsRef.current.onRefuseGlide?.();
     returnToRest(gesture);
   }, [apply, finish, returnToRest]);
 

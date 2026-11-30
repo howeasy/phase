@@ -56,4 +56,18 @@ describe("a Classic draw's final frame", () => {
     if (reduceMotion) expect(rotation).toBe(expected);
     else expect(Array.isArray(rotation) && rotation[rotation.length - 1]).toBe(expected);
   });
+
+  it("fades an offscreen seat cue beside life without a travelling arc or scale", () => {
+    render(createElement(HandDrawAnimation, {
+      from: { x: 598, y: 656 },
+      to: { x: 586, y: 639, width: 24, height: 34, facingDeg: 180, cue: "seat" },
+      ownerId: 1, snapshot: null, showBack: true, timeScale: 2, delayMs: 0,
+      reduceMotion: false, onComplete: vi.fn(),
+    }));
+    const props = motionDiv.mock.lastCall![0];
+    expect(props.style).toMatchObject({ left: 586, top: 639, width: 24, height: 34 });
+    expect(props.initial).toMatchObject({ opacity: 0, rotate: 180 });
+    expect(props.animate).toEqual({ opacity: 1, rotate: 180 });
+    expect(props.transition.duration).toBe(0.9);
+  });
 });

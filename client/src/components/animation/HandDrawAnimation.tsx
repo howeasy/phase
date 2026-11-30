@@ -40,11 +40,14 @@ interface HandDrawAnimationProps {
   onComplete: () => void;
 }
 
-/** An opponent's draw is painted inside the top row, which stacks beneath the
- *  battlefield row that holds their nameplate: a z-index from the overlay cannot
- *  get between the two. A destination outside that row (a split-view seat pane)
- *  keeps the overlay. */
-function opponentRowHost(to: HandSlotLanding): HTMLElement | null {
+/** Seat-local hosts keep flights below nameplates in focused and split layouts.
+ *  The visible opening review still owns its above-dialog flight layer. */
+function opponentRowHost(ownerId: number | undefined, to: HandSlotLanding): HTMLElement | null {
+  if (ownerId !== undefined) {
+    if (document.querySelector(`[data-mulligan-panel="open"] [data-mulligan-hand="${ownerId}"]`)) return null;
+    const seat = document.querySelector<HTMLElement>(`[data-opponent-draw-host="${ownerId}"]`);
+    if (seat) return seat;
+  }
   if (!to.facingDeg) return null;
   const row = document.querySelector<HTMLElement>('[data-flex-zone="opp-row"]');
   return row && to.y < row.getBoundingClientRect().bottom ? row : null;
@@ -128,6 +131,7 @@ export function HandDrawAnimation({
   const delaySeconds = (delayMs * timeScale) / 1000;
   const durationSeconds =
     ((reduceMotion ? CARD_DRAW_FADE_MS : CARD_DRAW_FLIGHT_MS) * timeScale) / 1000;
+  const fadeOnly = reduceMotion || to.cue === "seat";
   const dx = from.x - (to.x + to.width / 2);
   const dy = from.y - (to.y + to.height / 2);
   // The opponent's settled thumbnail is itself turned inside the fan slot.
@@ -135,8 +139,8 @@ export function HandDrawAnimation({
   const startDeg = fromPose ? (fromPose.angleDeg ?? 0) + (fromPose.facingDeg ?? 0) : 8;
   const startScaleX = fromPose ? fromPose.width / to.width : 0.9;
   const startScaleY = fromPose ? fromPose.height / to.height : 0.9;
-  const fadeAtSource = reduceMotion && destination === "Library" && fromPose;
-  const transition: Transition = reduceMotion
+  const fadeAtSource = fadeOnly && destination === "Library" && fromPose;
+  const transition: Transition = fadeOnly
     ? { duration: durationSeconds, delay: delaySeconds, ease: "easeOut" }
     : {
         duration: durationSeconds,
@@ -145,18 +149,18 @@ export function HandDrawAnimation({
         times: [0, 0.55, 1],
       };
 
-  const host = opponentRowHost(fromPose?.facingDeg ? fromPose : to);
+  const host = opponentRowHost(ownerId, fromPose?.facingDeg ? fromPose : to);
   const flight = (
     <motion.div
       data-hand-draw-flight
       className="rounded-lg shadow-lg"
       initial={
-        reduceMotion
+        fadeOnly
           ? { opacity: destination === "Library" ? 1 : 0, rotate: fadeAtSource ? startDeg : landingDeg }
           : { x: dx, y: dy, scaleX: startScaleX, scaleY: startScaleY, rotate: startDeg }
       }
       animate={
-        reduceMotion
+        fadeOnly
           ? { opacity: destination === "Library" ? 0 : 1, rotate: fadeAtSource ? startDeg : landingDeg }
           : {
               x: [dx, dx * 0.45, 0],

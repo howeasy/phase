@@ -449,7 +449,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
   // inside the fan is a reorder, above -64 px is a play, everything else is
   // the owned return. Reorder stays first so a lateral drag never casts.
   const decideHandRelease = useCallback(
-    (_objectId: number, offset: { x: number; y: number }, point: { x: number; y: number }) => {
+    (objectId: number, offset: { x: number; y: number }, point: { x: number; y: number }) => {
       const bounds = handContainerRef.current?.getBoundingClientRect();
       const insideHand =
         bounds != null
@@ -462,12 +462,14 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
         offset,
         insideHand,
         reorderAllowed: hand != null && pendingObjectId == null && !organizeActive,
-        eligible: hasPriority,
+        // A card the engine offers no play for takes the refusal, never a
+        // cast: a cast it would refuse leaves the carried card lifted.
+        eligible: hasPriority && playableObjectIds.has(objectId),
         disabled: interactionDisabled,
         livePrompt: false,
       });
     },
-    [hand, pendingObjectId, organizeActive, hasPriority, interactionDisabled],
+    [hand, pendingObjectId, organizeActive, hasPriority, playableObjectIds, interactionDisabled],
   );
 
   const commitHandReorder = useCallback(
@@ -1204,10 +1206,10 @@ const HandCard = memo(function HandCard({
         ...(carry.enabled ? {} : { rotate: rotation }),
       }}
       exit={{ opacity: 0, scale: 0.8 }}
-      whileHover={disabled || flightHidden || shouldReduceMotion ? undefined : {
+      whileHover={disabled || flightHidden || shouldReduceMotion || carrying ? undefined : {
         y: slimBar ? -arcOffset - 36 : hoverY + arcOffset,
         zIndex: slimBar ? GAME_Z.handActive : 30,
-        ...(carrying ? {} : { scale: 1.08 }),
+        scale: 1.08,
       }}
       whileDrag={
         carry.enabled

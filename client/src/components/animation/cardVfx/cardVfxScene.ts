@@ -180,8 +180,28 @@ function forget(effects: Map<ObjectId, SceneEffect>, effect: SceneEffect) {
   }
 }
 
+/** The width of a card scan; a responsive image is redrawn at least this wide. */
+const CARD_TEXTURE_MIN_PX = 488;
+
+/** A responsive (`srcset`) image reports its size corrected for the chosen
+ *  density, not the bitmap it holds. Texture storage is allocated from that
+ *  size, so uploading the element itself fails and the card draws black. Redraw
+ *  such an image into a canvas whose size is its true upload size. */
+function rasterized(image: HTMLImageElement | HTMLCanvasElement): HTMLImageElement | HTMLCanvasElement {
+  if (!(image instanceof HTMLImageElement) || !image.srcset) return image;
+  const { naturalWidth, naturalHeight } = image;
+  if (!naturalWidth || !naturalHeight) return image;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(CARD_TEXTURE_MIN_PX, naturalWidth);
+  canvas.height = Math.round((canvas.width * naturalHeight) / naturalWidth);
+  const context = canvas.getContext("2d");
+  if (!context) return image;
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
 function uploadableTexture(image: HTMLImageElement | HTMLCanvasElement): Texture {
-  const texture = new Texture(image);
+  const texture = new Texture(rasterized(image));
   texture.colorSpace = SRGBColorSpace;
   texture.anisotropy = 4;
   texture.needsUpdate = true;
