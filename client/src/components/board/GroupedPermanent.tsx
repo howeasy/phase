@@ -484,7 +484,6 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
         {(canOpenPicker || group.tokenFamily !== undefined) && (
           <button
             ref={fanTriggerRef}
-            style={{ zoom: "var(--screen-scale)" }}
             type="button"
             onClick={(event) => {
               event.stopPropagation();
@@ -492,7 +491,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
               setFanOpen(true);
             }}
             className="absolute -right-3 -top-3 z-40 flex h-7 w-7 items-center justify-center rounded-lg border border-slate-500 bg-slate-950 text-slate-200 opacity-0 shadow-[0_2px_8px_rgba(0,0,0,0.65)] transition-opacity duration-150 group-hover/stack:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 motion-reduce:transition-none"
-            style={{ transitionDuration: `${150 * pace}ms` }}
+            style={{ zoom: "var(--screen-scale)", transitionDuration: `${150 * pace}ms` }}
             aria-label={t("permanent.fanOpen", { name: group.name })}
             title={t("permanent.fanOpen", { name: group.name })}
             aria-haspopup="dialog"
