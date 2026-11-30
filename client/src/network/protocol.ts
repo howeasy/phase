@@ -769,14 +769,26 @@ export type P2PMessage = P2PAuthorityWire & (
       events: GameEvent[];
       playerNames?: Record<number, string>;
     } & LegalActionsWire)
-  | { type: "action"; senderPlayerId: number; action: GameAction }
+  | {
+      type: "action";
+      senderPlayerId: number;
+      action: GameAction;
+      /** Correlates this submission's settlement frames. Monotonic, never
+       *  reused, and echoed by the host on this seat's completion frame only. */
+      requestId?: number;
+    }
   /** One click in the running Eye to Eye / Mouth to Mouth contest. No `senderPlayerId`
    *  and no timestamp: the host reads the seat from the authenticated connection and
    *  stamps the instant on its own clock, so a guest can claim neither. `contest` is
    *  the engine-authored identity of the contest the click was made in, so a frame
    *  delayed from an earlier contest is never counted in a later one. */
   | { type: "contest_click"; contest: number; seq: number }
-  | { type: "interaction"; senderPlayerId: number; submission: InteractionSubmission }
+  | {
+      type: "interaction";
+      senderPlayerId: number;
+      submission: InteractionSubmission;
+      requestId?: number;
+    }
   | { type: "preview_mana_payment"; requestId: number; action: GameAction }
   /** Carries the request VERBATIM. No `senderPlayerId`: the host reads the
    *  seat from the authenticated connection, exactly as `preview_mana_payment`
@@ -789,6 +801,9 @@ export type P2PMessage = P2PAuthorityWire & (
       state: GameState;
       events: GameEvent[];
       logEntries?: GameLogEntry[];
+      /** Present only on the submitting seat's own frame: the request this
+       *  publication answers. Other seats never see another seat's id. */
+      requestId?: number;
     } & LegalActionsWire)
   /** Guest → host: the highest state revision the guest has APPLIED, which a
    * host ledger recording transmission cannot otherwise observe. Sent from
@@ -798,10 +813,10 @@ export type P2PMessage = P2PAuthorityWire & (
   | { type: "state_ack"; revision: number }
   /** Host → guest: the host applied this revision for the recipient but could
    * not send it; it answers a pending action as applied. */
-  | { type: "state_withheld"; revision: number }
-  | { type: "action_rejected"; rejection: ActionRejection }
-  | { type: "action_failed"; message: string }
-  | { type: "action_noop" }
+  | { type: "state_withheld"; revision: number; requestId?: number }
+  | { type: "action_rejected"; rejection: ActionRejection; requestId?: number }
+  | { type: "action_failed"; message: string; requestId?: number }
+  | { type: "action_noop"; requestId?: number }
   | { type: "mana_payment_preview"; requestId: number; sourceIds: ObjectId[] }
   | { type: "mana_payment_preview_rejected"; requestId: number; rejection: ActionRejection }
   | { type: "mana_payment_preview_failed"; requestId: number; message: string }

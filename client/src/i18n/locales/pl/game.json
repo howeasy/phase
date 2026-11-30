@@ -1,4 +1,8 @@
 {
+  "drag": {
+    "aim": "Przeciągnij na podświetloną opcję lub kliknij ją.",
+    "reorder": "Przeciągnij {{card}}, aby zmienić kolejność"
+  },
   "playerLatency": {
     "host": "Host",
     "waiting": "Oczekiwanie",
@@ -233,8 +237,11 @@
     "resolveAllTooltip": "Przekazuj priorytet, dopóki stos się rozpatruje. Wymagany wybór lub zatrzymanie może to przerwać.",
     "priorityTooltip": "Przekaż priorytet. Jeśli stos jest pusty, spowoduje to przejście przez bieżące okno priorytetu. Skrót: Spacja.",
     "pass": "Przekaż",
-    "passToEndTooltip": "Automatycznie przekazuj priorytet aż do kroku końcowego, chyba że przerwie to wybór, zatrzymanie lub Pełna kontrola. Skrót: Enter.",
-    "autoPassing": "Automatyczne przekazywanie do kroku końcowego...",
+    "passToEndTooltip": "Przekazuj priorytet aż do swojej następnej tury, chyba że przerwie to wybór, zatrzymanie lub Pełna kontrola. Skrót: Enter.",
+    "passTurn": "Przekaż turę",
+    "stopPassing": "Zatrzymaj przekazywanie",
+    "waiting": "Oczekiwanie",
+    "passHint": "Przekaż priorytet · Spacja",
     "resolvingStack": "Rozpatrywanie stosu..."
   },
   "cardReport": {
@@ -337,8 +344,14 @@
       "off": "Zawsze wył."
     }
   },
+  "turnMarker": {
+    "yourTurn": "Twoja tura"
+  },
   "permanent": {
     "expandGroup": "Rozwiń grupę {{name}}",
+    "fanOpen": "Rozłóż {{name}}",
+    "fanTitle": "{{total}} × {{name}}",
+    "fanMember": "{{name}} {{index}}",
     "collapseGroup": "Zwiń grupę {{name}}",
     "chooseToken": "Wybierz token {{name}}",
     "pick": "Wybierz",
@@ -404,6 +417,10 @@
     "you": "Ty",
     "commanderDamageFrom": "Obrażenia od dowódcy od {{source}}: {{damage}}/{{threshold}}"
   },
+  "playerBar": {
+    "moreAria": "Pokaż więcej szczegółów paska",
+    "detailsTitle": "Szczegóły paska"
+  },
   "attackTargetPicker": {
     "heading": "Wybierz cel ataku",
     "attackAll": "Atakuj wszystkich",
@@ -450,20 +467,40 @@
     "targetTotal_one": "{{count}} atakujący · obrażenia: {{damage}}",
     "targetTotal_other": "{{count}} atakujących · obrażenia: {{damage}}"
   },
-  "fullControl": {
-    "label": "Kontrola",
-    "on": "Pełna kontrola włączona",
-    "off": "Pełna kontrola wyłączona",
-    "tooltip": "Zatrzymuj okna priorytetu zamiast pozwalać na automatyczne przekazywanie w spokojnych momentach. Skrót: F."
+  "priorityControl": {
+    "info": "Co robią tryby priorytetu",
+    "label": "Przekazywanie priorytetu",
+    "FullControl": "Pełna kontrola",
+    "Standard": "Normalnie",
+    "SkipLowUseWindows": "Mniej zatrzymań",
+    "AutoPass": "Automatycznie",
+    "description": {
+      "FullControl": "Zatrzymuje grę za każdym razem, gdy otrzymujesz priorytet.",
+      "Standard": "Zatrzymuje grę, gdy możesz coś zrobić, oraz w wybranych przez ciebie krokach.",
+      "SkipLowUseWindows": "Przy pustym stosie przekazuje priorytet także w twoim kroku utrzymania, dobierania i końcowym. Wybrane zatrzymania nadal obowiązują.",
+      "AutoPass": "Przekazuje priorytet, dopóki przeciwnik nie umieści czaru lub zdolności na stosie, nie staniesz przed wyborem albo nie wyłączysz tego trybu."
+    }
   },
-  "passButton": {
-    "resolve": "Rozpatrz",
-    "done": "Gotowe"
+  "passDestination": {
+    "Untap": "Do odtapowania",
+    "Upkeep": "Do kroku utrzymania",
+    "Draw": "Do kroku dobierania",
+    "PreCombatMain": "Do fazy głównej przed walką",
+    "BeginCombat": "Do początku walki",
+    "DeclareAttackers": "Do deklaracji atakujących",
+    "DeclareBlockers": "Do deklaracji blokujących",
+    "CombatDamage": "Do obrażeń bojowych",
+    "EndCombat": "Do końca walki",
+    "PostCombatMain": "Do fazy głównej po walce",
+    "End": "Do kroku końcowego",
+    "Cleanup": "Do kroku porządkowania",
+    "NextTurn": "Do następnej tury"
   },
   "lifeTotal": {
     "playerLabel": "G{{seat}}",
     "libraryLabel": "KARTY",
-    "libraryTooltip": "Horda nie ma punktów życia. Obrażenia i utrata życia zamiast tego mielą jej bibliotekę — zostaje pokonana, gdy skończą się jej karty, więc ta liczba to jej prawdziwy zegar."
+    "libraryTooltip": "Horda nie ma punktów życia. Obrażenia i utrata życia zamiast tego mielą jej bibliotekę — zostaje pokonana, gdy skończą się jej karty, więc ta liczba to jej prawdziwy zegar.",
+    "surplus": "{{life}} punktów życia, {{surplus}} powyżej wartości początkowej"
   },
   "phaseStop": {
     "untapLabel": "Krok odwracania",
@@ -658,6 +695,7 @@
     "onlyForXCosts": "Wydaj tylko na koszty zawierające {X}",
     "onlyForAny": "Wydaj tylko na jedno z wymienionych zastosowań",
     "onlyForSpecialAction": "Wydaj tylko na określoną akcję specjalną",
+    "onlyForSpellProperty": "Wydaj tylko na rzucanie czarów o określonej właściwości",
     "impossible": "Ta mana nie może zostać wydana",
     "convokePayment": "Płatność Convoke",
     "grantsProperty": "Nadaje czarowi właściwość",
@@ -683,6 +721,10 @@
     "signatureSpellTitleTax": "Zaklęcie sygnaturowe: {{name}} (Podatek: +{{tax}})",
     "castSignatureSpell": "Rzuć {{name}} — kliknij dwukrotnie lub przeciągnij, aby zagrać",
     "castSignatureSpellTax": "Rzuć {{name}} (Podatek: +{{tax}}) — kliknij dwukrotnie lub przeciągnij, aby zagrać",
+    "releaseToCast": "Puść, aby rzucić",
+    "dragUpToCast": "Przeciągnij w górę, aby rzucić",
+    "withCommanderTax": "z podatkiem dowódcy",
+    "withCommandTax": "z podatkiem dowodzenia",
     "tax": "Podatek: +{{tax}}",
     "companion": "Towarzysz",
     "companionTitle": "Towarzysz: {{name}}",
@@ -864,7 +906,7 @@
     "readAbility": "Read ability and printed card text",
     "title": "Stos",
     "collapsePanel": "Zwiń panel stosu",
-    "expandPanel": "Rozwiń panel stosu",
+    "expandPanelWithCount": "Pokaż stos ({{count}}), następny: {{next}}",
     "dockLeft": "Zadokuj stos po lewej",
     "dockRight": "Zadokuj stos po prawej",
     "casting": "Rzucanie…",
@@ -873,11 +915,9 @@
     "activated": "Aktywowana",
     "triggered": "Wyzwolona",
     "triggeredFrom": "Wyzwolona — Od {{source}}",
-    "controllerYou": "Ty",
-    "controllerOpp": "Przec",
-    "controllerInitialYou": "T",
-    "controllerInitialOpp": "G{{seat}}",
     "targetingLabel": "Obiera za cel {{label}}",
+    "allTargets": "Wszystkie cele",
+    "moreTargets": "+{{count}} więcej",
     "titleTargets": "Cele: {{targets}}",
     "titlePaid": "Zapłacono: {{paid}}",
     "titleContext": "Kontekst: {{items}}",
@@ -1294,6 +1334,13 @@
       "onlyForFaceDownSpell": "Tylko na czary zakryte.",
       "onlyForAny": "Tylko do jednego z tych zastosowań: {{restrictions}}",
       "onlyForSpecialAction": "Tylko do specjalnej akcji {{action}}.",
+      "onlyForSpellProperty": "Tylko dla {{property}}.",
+      "spellProperty": {
+        "commander": "twojego dowódcy",
+        "notOwnedByCaster": "czarów, których nie posiadasz",
+        "noAbilities": "czarów bez zdolności",
+        "withoutXInManaCost": "czarów bez {X} w koszcie many"
+      },
       "impossible": "Ta mana nie może zostać wydana.",
       "convokePayment": "Tylko do tej płatności konwokacji.",
       "anySpell": "dowolny"
@@ -1528,6 +1575,8 @@
       "labelSkip": "Skip"
     },
     "reorderHint": "Przeciągnij, aby zmienić kolejność · karta na wierzchu jest dobierana pierwsza",
+    "moveCardEarlier": "Przesuń {{card}} wcześniej",
+    "moveCardLater": "Przesuń {{card}} później",
     "scry": {
       "title": "Scry",
       "subtitle_one": "Spójrz na {{count}} kartę z wierzchu swojej biblioteki",
@@ -2711,10 +2760,112 @@
     "subtitleVoteRemaining": "Oddaj głos (pozostało {{count}})",
     "subtitleVote": "Oddaj swój głos"
   },
-  "advance": {
-    "resolve": "Rozpatrz",
-    "passPriority": "Przekaż priorytet",
-    "toPhase": "Do {{phase}}"
+  "stateDisplay": {
+    "stepAndTurn": "{{step}} · {{turn}}",
+    "turn": {
+      "beforeGame": "Przed turą 1",
+      "noOwner": "Tura trwa (brak aktywnego gracza)",
+      "yours": "Twoja tura",
+      "theirs": "Tura przeciwnika",
+      "named": "Tura: {{player}}",
+      "yourTeam": "Tura twojej drużyny",
+      "teamNamed": "Tura: {{team}}"
+    },
+    "status": {
+      "playerPriority": "Priorytet: {{player}}",
+      "playerPriorityReason": "Priorytet: {{player}} — {{reason}}",
+      "openingHands": "Początkowe ręce",
+      "openingHandsOthers": "Początkowe ręce · decydują też: {{players}}",
+      "bottomCards": "Karty na spód: {{count}}",
+      "bottomCardsOthers": "Karty na spód: {{count}} · odkładają też: {{players}}",
+      "passingUntilNextTurn": "Przekazywanie do następnej tury",
+      "passingUntilYourNextTurn": "Przekazywanie do twojej następnej tury",
+      "passingWhileStackResolves": "Przekazywanie podczas rozpatrywania stosu",
+      "resolveAllQuestion": "Rozpatrzyć wszystko?",
+      "sideboard": "Zaplecze",
+      "choosePlayDraw": "Wybierz grę lub dobranie",
+      "chooseStartingPlayer": "Wybierz, kto zaczyna",
+      "contest": "Rywalizacja",
+      "waiting": "Oczekiwanie",
+      "inDialog": "w oknie",
+      "playerDecision": "{{player}} — {{decision}}",
+      "yourDecisionReason": "{{decision}} — {{reason}}",
+      "playerDecisionReason": "{{player}} — {{decision}} — {{reason}}"
+    },
+    "decision": {
+      "priority": {
+        "you": "Priorytet",
+        "seat": "Priorytet"
+      },
+      "attackers": {
+        "you": "Wybierz atakujących",
+        "seat": "Wybór atakujących"
+      },
+      "blockers": {
+        "you": "Wybierz blokujących",
+        "seat": "Wybór blokujących"
+      },
+      "assignDamage": {
+        "you": "Przydziel obrażenia",
+        "seat": "Przydzielanie obrażeń"
+      },
+      "targets": {
+        "you": "Wybierz cele",
+        "seat": "Wybór celów"
+      },
+      "payCost": {
+        "you": "Zapłać koszt",
+        "seat": "Płacenie kosztu"
+      },
+      "mulligan": {
+        "you": "Początkowe ręce",
+        "seat": "Mulligan"
+      },
+      "bottomCards": {
+        "you": "Karty na spód",
+        "seat": "Odkładanie kart"
+      },
+      "discard": {
+        "you": "Odrzuć kartę",
+        "seat": "Odrzucanie"
+      },
+      "chooseCards": {
+        "you": "Wybierz karty",
+        "seat": "Wybór kart"
+      },
+      "choosePermanents": {
+        "you": "Wybierz permanenty",
+        "seat": "Wybór permanentów"
+      },
+      "choosePlayers": {
+        "you": "Wybierz gracza",
+        "seat": "Wybór gracza"
+      },
+      "order": {
+        "you": "Ustal kolejność",
+        "seat": "Ustalanie kolejności"
+      },
+      "castOrEnter": {
+        "you": "Wybierz sposób zagrania",
+        "seat": "Wybór sposobu zagrania"
+      },
+      "voteOrPiles": {
+        "you": "Wybierz głos lub stos",
+        "seat": "Wybór głosu lub stosu"
+      },
+      "matchSetup": {
+        "you": "Przygotuj mecz",
+        "seat": "Przygotowanie meczu"
+      },
+      "contest": {
+        "you": "Rywalizacja",
+        "seat": "Rywalizacja w toku"
+      },
+      "decide": {
+        "you": "Dokonaj wyboru",
+        "seat": "Dokonywanie wyboru"
+      }
+    }
   },
   "outsideGame": {
     "fromExile": "Z wygnania",
@@ -3123,5 +3274,34 @@
       "laugh": "HA HA HA!",
       "flickCards": "thwip thwip!"
     }
+  },
+  "markers": {
+    "keywords": "Słowa kluczowe",
+    "statuses": "Stany",
+    "close": "Zamknij",
+    "printed": "Wydrukowane",
+    "granted": "Przyznane",
+    "goaded": "Podjudzony",
+    "goadedBy": "Podjudzony przez graczy {{players}}",
+    "suspected": "Podejrzany",
+    "solved": "Sprawa rozwiązana",
+    "unsolved": "Sprawa nierozwiązana",
+    "phasedOut": "Poza fazą",
+    "ringBearer": "Powiernik Pierścienia",
+    "unblockable": "Nie może być blokowany",
+    "paired": "Sparowany",
+    "classLevel": "Poziom klasy {{level}}",
+    "protectionFrom": "przed {{quality}}",
+    "payLife": "zapłać {{amount}} punktów życia",
+    "sacrifice_one": "poświęć permanent",
+    "sacrifice_other": "poświęć {{count}} permanentów",
+    "sacrifice_few": "poświęć {{count}} permanenty",
+    "sacrifice_many": "poświęć {{count}} permanentów",
+    "entersCounters_one": "wchodzi ze znacznikami {{counter}}: {{count}}",
+    "entersCounters_other": "wchodzi ze znacznikami {{counter}}: {{count}}",
+    "entersCounters_few": "wchodzi ze znacznikami {{counter}}: {{count}}",
+    "entersCounters_many": "wchodzi ze znacznikami {{counter}}: {{count}}",
+    "partnerWith": "z {{name}}",
+    "waterbend": "magia wody {{cost}}"
   }
 }

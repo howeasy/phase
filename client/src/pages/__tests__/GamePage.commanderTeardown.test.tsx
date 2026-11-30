@@ -72,6 +72,10 @@ const { mockMultiplayerState, mockUseMultiplayerStore } = vi.hoisted(() => {
     hostingStatus: "idle",
     playerSlots: [] as unknown[],
     displayName: "",
+    // Read by the slim bar's <PlayerLatency/> now that PlayerHud mounts under
+    // GamePage; the real store always carries both.
+    playerLatencies: {} as Record<number, number | null>,
+    disconnectedPlayers: new Set<number>(),
     setConnectionStatus: vi.fn(),
     setActionPending: vi.fn(),
     setLatency: vi.fn(),
@@ -112,45 +116,61 @@ vi.mock("../../game/dispatch.ts", () => ({
   currentSnapshot: new Map(),
 }));
 
-vi.mock("../../stores/gameStore", async () => ({
-  useGameStore: Object.assign(
-    vi.fn((selector: (s: Record<string, unknown>) => unknown) =>
-      selector({
-        gameState: storeOverrides.gameState,
-        gameMode: null,
-        waitingFor: storeOverrides.waitingFor,
-        gameId: "pod-game-1",
-        legalActions: [],
-        endContinuousEffectOffers: [],
-        autoPassRecommended: false,
-        spellCosts: {},
-        legalActionsByObject: {},
-        activationBlockReasons: {},
-        events: [],
-        eventHistory: [],
-        logHistory: [],
-        adapter: null,
-        lobbyProgress: null,
-      }),
+vi.mock("../../stores/gameStore", async () => {
+  const snapshot = (): Record<string, unknown> => ({
+    gameState: storeOverrides.gameState,
+    gameMode: null,
+    waitingFor: storeOverrides.waitingFor,
+    gameId: "pod-game-1",
+    legalActions: [],
+    endContinuousEffectOffers: [],
+    autoPassRecommended: false,
+    spellCosts: {},
+    legalActionsByObject: {},
+    activationBlockReasons: {},
+    events: [],
+    eventHistory: [],
+    logHistory: [],
+    // <UndoButton/> (inside the slim bar's PlayerHud) reads this length while
+    // it decides whether to render at all.
+    stateHistory: [],
+    adapter: null,
+    lobbyProgress: null,
+  });
+  return {
+    useGameStore: Object.assign(
+      vi.fn((selector: (s: Record<string, unknown>) => unknown) => selector(snapshot())),
+      {
+        setState: mockSetGameState,
+        // <SandboxLifeCorrection/> (mounted by the slim bar's PlayerHud) reads
+        // the store imperatively during render.
+        getState: snapshot,
+        // AnimationOverlay subscribes to the real zustand store for its
+        // abandonment/session-change teardown. This mock never changes state,
+        // so the subscription must exist and return an unsubscribe.
+        subscribe: () => () => {},
+      },
     ),
-    { setState: mockSetGameState },
-  ),
-  clearGame: vi.fn(),
-  hasRemoteHumans: (
-    await vi.importActual<typeof import("../../stores/gameStore")>("../../stores/gameStore")
-  ).hasRemoteHumans,
-  canExportAuthoritativeState: (
-    await vi.importActual<typeof import("../../stores/gameStore")>("../../stores/gameStore")
-  ).canExportAuthoritativeState,
-  seatSource: (
-    await vi.importActual<typeof import("../../stores/gameStore")>("../../stores/gameStore")
-  ).seatSource,
-  loadActiveGame: vi.fn(() => null),
-  saveActiveGame: vi.fn(),
-  clearActiveGame: vi.fn(),
-  loadGame: vi.fn(() => Promise.resolve(null)),
-  loadCheckpoints: vi.fn(() => Promise.resolve([])),
-}));
+    clearGame: vi.fn(),
+    hasRemoteHumans: (
+      await vi.importActual<typeof import("../../stores/gameStore")>("../../stores/gameStore")
+    ).hasRemoteHumans,
+    canExportAuthoritativeState: (
+      await vi.importActual<typeof import("../../stores/gameStore")>("../../stores/gameStore")
+    ).canExportAuthoritativeState,
+    seatSource: (
+      await vi.importActual<typeof import("../../stores/gameStore")>("../../stores/gameStore")
+    ).seatSource,
+    loadActiveGame: vi.fn(() => null),
+    saveActiveGame: vi.fn(),
+    clearActiveGame: vi.fn(),
+    loadGame: vi.fn(() => Promise.resolve(null)),
+    loadCheckpoints: vi.fn(() => Promise.resolve([])),
+    // <UndoButton/> calls this while it decides whether to render. The mock
+    // game store has no authority concept, so answer as a local game would.
+    isAuthorityRemote: () => false,
+  };
+});
 
 // SYNCHRONOUS factory, as in the sibling suite: an async one reorders module
 // evaluation and the real `dispatch.ts` top-level runs before happy-dom exists.
@@ -159,6 +179,12 @@ vi.mock("../../stores/gameStore", async () => ({
 vi.mock("../../stores/multiplayerStore", () => ({
   useMultiplayerStore: mockUseMultiplayerStore,
   FORMAT_DEFAULTS: new Proxy({}, { get: (_target, key) => ({ format: String(key) }) }),
+  // <TurnStatusLine/> names the seats holding a pending decision through this
+  // helper; the whole module is mocked, so re-declare it.
+  getOpponentDisplayName: () => "Opponent",
+  // <PlayerHud/> (mounted by GamePage's slim bar) labels the local seat
+  // through this export; a missing mock export throws during the HUD render.
+  getPlayerDisplayName: () => "You",
 }));
 
 vi.mock("../../hooks/usePlayerId", () => ({

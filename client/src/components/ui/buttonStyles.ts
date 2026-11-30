@@ -13,6 +13,8 @@ interface GameButtonOptions {
   tone: GameButtonTone;
   size?: GameButtonSize;
   disabled?: boolean;
+  /** An opaque fill, for buttons that sit over the table. */
+  solid?: boolean;
   className?: string;
 }
 
@@ -41,16 +43,28 @@ const TONE_CLASSES: Record<GameButtonTone, string> = {
     "border-white/10 bg-slate-900/90 text-slate-100 hover:border-white/20 hover:bg-slate-800/92",
 };
 
+const SOLID_TONE_CLASSES: Record<GameButtonTone, string> = {
+  neutral: "border-white/30 bg-slate-700 text-white hover:bg-slate-600",
+  emerald: "border-emerald-200/60 bg-emerald-600 text-white hover:bg-emerald-500",
+  amber: "border-amber-200/60 bg-amber-600 text-white hover:bg-amber-500",
+  blue: "border-blue-200/60 bg-blue-600 text-white hover:bg-blue-500",
+  red: "border-red-200/60 bg-red-600 text-white hover:bg-red-500",
+  indigo: "border-indigo-200/60 bg-indigo-600 text-white hover:bg-indigo-500",
+  slate: "border-white/30 bg-slate-700 text-white hover:bg-slate-600",
+};
+
 export function gameButtonClass({
   tone,
   size = "md",
   disabled = false,
+  solid = false,
   className = "",
 }: GameButtonOptions): string {
-  const parts = [BASE_CLASSES, SIZE_CLASSES[size], TONE_CLASSES[tone]];
+  const tones = solid ? SOLID_TONE_CLASSES : TONE_CLASSES;
+  const parts = [BASE_CLASSES, SIZE_CLASSES[size], tones[tone]];
 
   if (disabled) {
-    parts.push("opacity-40 pointer-events-none");
+    parts.push(`${solid ? "opacity-60 saturate-50" : "opacity-40"} pointer-events-none`);
   }
 
   if (className) {

@@ -1,4 +1,8 @@
 {
+  "drag": {
+    "aim": "Faites glisser vers un choix en surbrillance ou cliquez dessus.",
+    "reorder": "Faites glisser {{card}} pour changer l’ordre"
+  },
   "playerLatency": {
     "host": "Hôte",
     "waiting": "En attente",
@@ -233,8 +237,11 @@
     "resolveAllTooltip": "Continuez de passer la priorité pendant que la pile se résout. Un choix requis ou un arrêt peut l'interrompre.",
     "priorityTooltip": "Passez la priorité. Si la pile est vide, cela avance dans la fenêtre de priorité actuelle. Raccourci : Espace.",
     "pass": "Passer",
-    "passToEndTooltip": "Passage automatique jusqu'à l'étape de fin sauf si un choix, un arrêt ou le Contrôle total interrompt. Raccourci : Entrée.",
-    "autoPassing": "Passage automatique jusqu'à l'étape de fin...",
+    "passToEndTooltip": "Continuez de passer la priorité jusqu'à votre prochain tour, sauf si un choix, un arrêt ou le Contrôle total interrompt. Raccourci : Entrée.",
+    "passTurn": "Passer le tour",
+    "stopPassing": "Arrêter de passer",
+    "waiting": "En attente",
+    "passHint": "Céder la priorité · Espace",
     "resolvingStack": "Résolution de la pile..."
   },
   "cardReport": {
@@ -337,8 +344,14 @@
       "off": "Toujours désactivé"
     }
   },
+  "turnMarker": {
+    "yourTurn": "À vous"
+  },
   "permanent": {
     "expandGroup": "Développer le groupe {{name}}",
+    "fanOpen": "Déployer {{name}}",
+    "fanTitle": "{{total}} × {{name}}",
+    "fanMember": "{{name}} {{index}}",
     "collapseGroup": "Réduire le groupe {{name}}",
     "chooseToken": "Choisir le jeton {{name}}",
     "pick": "Choisir",
@@ -404,6 +417,10 @@
     "you": "Vous",
     "commanderDamageFrom": "Blessures de commandant de {{source}} : {{damage}}/{{threshold}}"
   },
+  "playerBar": {
+    "moreAria": "Afficher plus de détails de la barre",
+    "detailsTitle": "Détails de la barre"
+  },
   "attackTargetPicker": {
     "heading": "Choisir la cible d'attaque",
     "attackAll": "Attaquer tous",
@@ -450,20 +467,40 @@
     "targetTotal_one": "{{count}} attaquant · {{damage}} blessures",
     "targetTotal_other": "{{count}} attaquants · {{damage}} blessures"
   },
-  "fullControl": {
-    "label": "Contrôle",
-    "on": "Contrôle total activé",
-    "off": "Contrôle total désactivé",
-    "tooltip": "Conservez les fenêtres de priorité au lieu de laisser les moments calmes passer automatiquement. Raccourci : F."
+  "priorityControl": {
+    "info": "Rôle des modes de priorité",
+    "label": "Gestion de la priorité",
+    "FullControl": "Contrôle total",
+    "Standard": "Normal",
+    "SkipLowUseWindows": "Moins d’arrêts",
+    "AutoPass": "Passe auto",
+    "description": {
+      "FullControl": "S’arrête chaque fois que vous recevez la priorité.",
+      "Standard": "S’arrête quand vous pouvez agir et aux étapes que vous avez choisies.",
+      "SkipLowUseWindows": "Passe aussi l’entretien, la pioche et l’étape de fin de votre tour si la pile est vide. Vos arrêts restent actifs.",
+      "AutoPass": "Passe jusqu’à ce qu’un adversaire ajoute un sort ou une capacité à la pile, que vous deviez choisir ou que vous désactiviez ce mode."
+    }
   },
-  "passButton": {
-    "resolve": "Résoudre",
-    "done": "Terminé"
+  "passDestination": {
+    "Untap": "Au dégagement",
+    "Upkeep": "À l’entretien",
+    "Draw": "À la pioche",
+    "PreCombatMain": "À la phase principale d’avant-combat",
+    "BeginCombat": "Au début du combat",
+    "DeclareAttackers": "À la déclaration des attaquants",
+    "DeclareBlockers": "À la déclaration des bloqueurs",
+    "CombatDamage": "Aux blessures de combat",
+    "EndCombat": "À la fin du combat",
+    "PostCombatMain": "À la phase principale d’après-combat",
+    "End": "À l’étape de fin",
+    "Cleanup": "À l’étape de nettoyage",
+    "NextTurn": "Au tour suivant"
   },
   "lifeTotal": {
     "playerLabel": "J{{seat}}",
     "libraryLabel": "CARTES",
-    "libraryTooltip": "La Horde n'a pas de total de points de vie. Les blessures et les pertes de points de vie la font meuler à la place — elle est vaincue lorsque sa bibliothèque est épuisée, donc ce nombre est son véritable compte à rebours."
+    "libraryTooltip": "La Horde n'a pas de total de points de vie. Les blessures et les pertes de points de vie la font meuler à la place — elle est vaincue lorsque sa bibliothèque est épuisée, donc ce nombre est son véritable compte à rebours.",
+    "surplus": "{{life}} points de vie, {{surplus}} au-dessus du total de départ"
   },
   "phaseStop": {
     "untapLabel": "Étape de dégagement",
@@ -658,6 +695,7 @@
     "onlyForXCosts": "À dépenser uniquement pour des coûts incluant {X}",
     "onlyForAny": "À dépenser uniquement pour l'une des utilisations indiquées",
     "onlyForSpecialAction": "À dépenser uniquement pour une action spéciale spécifique",
+    "onlyForSpellProperty": "À dépenser uniquement pour lancer des sorts ayant une propriété spécifique",
     "impossible": "Ce mana ne peut pas être dépensé",
     "convokePayment": "Paiement de la convocation",
     "grantsProperty": "Accorde une propriété au sort",
@@ -683,6 +721,10 @@
     "signatureSpellTitleTax": "Sort signature : {{name}} (Taxe : +{{tax}})",
     "castSignatureSpell": "Lancer {{name}} — double-cliquez ou glissez pour jouer",
     "castSignatureSpellTax": "Lancer {{name}} (Taxe : +{{tax}}) — double-cliquez ou glissez pour jouer",
+    "releaseToCast": "Relâchez pour lancer",
+    "dragUpToCast": "Faites glisser vers le haut pour lancer",
+    "withCommanderTax": "avec la taxe de commandant",
+    "withCommandTax": "avec la taxe de commandement",
     "tax": "Taxe : +{{tax}}",
     "companion": "Compagnon",
     "companionTitle": "Compagnon : {{name}}",
@@ -864,7 +906,7 @@
     "readAbility": "Read ability and printed card text",
     "title": "Pile",
     "collapsePanel": "Réduire le panneau de la pile",
-    "expandPanel": "Développer le panneau de la pile",
+    "expandPanelWithCount": "Afficher la pile ({{count}}), prochain : {{next}}",
     "dockLeft": "Ancrer la pile à gauche",
     "dockRight": "Ancrer la pile à droite",
     "casting": "Lancement…",
@@ -873,11 +915,9 @@
     "activated": "Activée",
     "triggered": "Déclenchée",
     "triggeredFrom": "Déclenchée — Depuis {{source}}",
-    "controllerYou": "Vous",
-    "controllerOpp": "Adv",
-    "controllerInitialYou": "V",
-    "controllerInitialOpp": "J{{seat}}",
     "targetingLabel": "Cible {{label}}",
+    "allTargets": "Toutes les cibles",
+    "moreTargets": "+{{count}} de plus",
     "titleTargets": "Cibles : {{targets}}",
     "titlePaid": "Payé : {{paid}}",
     "titleContext": "Contexte : {{items}}",
@@ -1294,6 +1334,13 @@
       "onlyForFaceDownSpell": "Uniquement pour les sorts face cachée.",
       "onlyForAny": "Uniquement pour l'un de ces usages : {{restrictions}}",
       "onlyForSpecialAction": "Uniquement pour l'action spéciale {{action}}.",
+      "onlyForSpellProperty": "Uniquement pour {{property}}.",
+      "spellProperty": {
+        "commander": "votre commandant",
+        "notOwnedByCaster": "les sorts que vous ne possédez pas",
+        "noAbilities": "les sorts sans capacités",
+        "withoutXInManaCost": "les sorts sans {X} dans leur coût de mana"
+      },
       "impossible": "Ce mana ne peut pas être dépensé.",
       "convokePayment": "Uniquement pour ce paiement de convocation.",
       "anySpell": "n'importe quel"
@@ -1528,6 +1575,8 @@
       "labelSkip": "Skip"
     },
     "reorderHint": "Glissez pour réorganiser · la première carte est piochée en premier",
+    "moveCardEarlier": "Déplacer {{card}} vers l’avant",
+    "moveCardLater": "Déplacer {{card}} vers l’arrière",
     "scry": {
       "title": "Cartomancie",
       "subtitle_one": "Regardez la {{count}} carte du dessus de votre bibliothèque",
@@ -2711,10 +2760,112 @@
     "subtitleVoteRemaining": "Votez ({{count}} restant(s))",
     "subtitleVote": "Exprimez votre vote"
   },
-  "advance": {
-    "resolve": "Résoudre",
-    "passPriority": "Passer la priorité",
-    "toPhase": "Vers {{phase}}"
+  "stateDisplay": {
+    "stepAndTurn": "{{step}} · {{turn}}",
+    "turn": {
+      "beforeGame": "Avant le tour 1",
+      "noOwner": "Le tour continue (aucun joueur actif)",
+      "yours": "Votre tour",
+      "theirs": "Tour de l'adversaire",
+      "named": "Tour de {{player}}",
+      "yourTeam": "Tour de votre équipe",
+      "teamNamed": "Tour de {{team}}"
+    },
+    "status": {
+      "playerPriority": "Priorité de {{player}}",
+      "playerPriorityReason": "Priorité de {{player}} — {{reason}}",
+      "openingHands": "Mains de départ",
+      "openingHandsOthers": "Mains de départ · décident aussi : {{players}}",
+      "bottomCards": "Cartes au fond : {{count}}",
+      "bottomCardsOthers": "Cartes au fond : {{count}} · défaussent aussi : {{players}}",
+      "passingUntilNextTurn": "Passage jusqu'au prochain tour",
+      "passingUntilYourNextTurn": "Passage jusqu'à votre prochain tour",
+      "passingWhileStackResolves": "Passage pendant la résolution de la pile",
+      "resolveAllQuestion": "Tout résoudre ?",
+      "sideboard": "Réserve",
+      "choosePlayDraw": "Choisir de jouer ou de piocher",
+      "chooseStartingPlayer": "Choisir qui commence",
+      "contest": "Concours",
+      "waiting": "En attente",
+      "inDialog": "dans la boîte de dialogue",
+      "playerDecision": "{{player}} — {{decision}}",
+      "yourDecisionReason": "{{decision}} — {{reason}}",
+      "playerDecisionReason": "{{player}} — {{decision}} — {{reason}}"
+    },
+    "decision": {
+      "priority": {
+        "you": "Priorité",
+        "seat": "Priorité"
+      },
+      "attackers": {
+        "you": "Choisir les attaquants",
+        "seat": "Choix des attaquants"
+      },
+      "blockers": {
+        "you": "Choisir les bloqueurs",
+        "seat": "Choix des bloqueurs"
+      },
+      "assignDamage": {
+        "you": "Assigner les dégâts",
+        "seat": "Assignation des dégâts"
+      },
+      "targets": {
+        "you": "Choisir les cibles",
+        "seat": "Choix des cibles"
+      },
+      "payCost": {
+        "you": "Payer un coût",
+        "seat": "Paiement d'un coût"
+      },
+      "mulligan": {
+        "you": "Mains de départ",
+        "seat": "Mulligan"
+      },
+      "bottomCards": {
+        "you": "Cartes au fond",
+        "seat": "Mise au fond"
+      },
+      "discard": {
+        "you": "Défausser une carte",
+        "seat": "Défausse"
+      },
+      "chooseCards": {
+        "you": "Choisir des cartes",
+        "seat": "Choix de cartes"
+      },
+      "choosePermanents": {
+        "you": "Choisir des permanents",
+        "seat": "Choix de permanents"
+      },
+      "choosePlayers": {
+        "you": "Choisir un joueur",
+        "seat": "Choix d'un joueur"
+      },
+      "order": {
+        "you": "Ordonner",
+        "seat": "Classement"
+      },
+      "castOrEnter": {
+        "you": "Choisir l'option de lancement",
+        "seat": "Choix de lancement"
+      },
+      "voteOrPiles": {
+        "you": "Choisir un vote ou un tas",
+        "seat": "Choix de vote ou de tas"
+      },
+      "matchSetup": {
+        "you": "Préparer la partie",
+        "seat": "Préparation de la partie"
+      },
+      "contest": {
+        "you": "Concours",
+        "seat": "Compétition"
+      },
+      "decide": {
+        "you": "Faire un choix",
+        "seat": "Choix en cours"
+      }
+    }
   },
   "outsideGame": {
     "fromExile": "Depuis l'exil",
@@ -3123,5 +3274,34 @@
       "laugh": "HA HA HA!",
       "flickCards": "thwip thwip!"
     }
+  },
+  "markers": {
+    "keywords": "Mots-clés",
+    "statuses": "États",
+    "close": "Fermer",
+    "printed": "Imprimé",
+    "granted": "Accordé",
+    "goaded": "Incité",
+    "goadedBy": "Incité par les joueurs {{players}}",
+    "suspected": "Suspecté",
+    "solved": "Affaire résolue",
+    "unsolved": "Affaire non résolue",
+    "phasedOut": "Hors phase",
+    "ringBearer": "Porteur de l'Anneau",
+    "unblockable": "Ne peut pas être bloqué",
+    "paired": "Associé",
+    "classLevel": "Niveau de classe {{level}}",
+    "protectionFrom": "contre {{quality}}",
+    "payLife": "payer {{amount}} points de vie",
+    "sacrifice_one": "sacrifier un permanent",
+    "sacrifice_other": "sacrifier {{count}} permanents",
+    "sacrifice_few": "sacrifier {{count}} permanents",
+    "sacrifice_many": "sacrifier {{count}} permanents",
+    "entersCounters_one": "arrive avec {{count}} marqueur {{counter}}",
+    "entersCounters_other": "arrive avec {{count}} marqueurs {{counter}}",
+    "entersCounters_few": "arrive avec {{count}} marqueurs {{counter}}",
+    "entersCounters_many": "arrive avec {{count}} marqueurs {{counter}}",
+    "partnerWith": "avec {{name}}",
+    "waterbend": "maîtrise de l'eau {{cost}}"
   }
 }

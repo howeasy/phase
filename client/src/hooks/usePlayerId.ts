@@ -1,4 +1,4 @@
-import type { GameState, PlayerId, WaitingFor } from "../adapter/types";
+import type { GameAction, GameState, PlayerId, WaitingFor } from "../adapter/types";
 import { PLAYER_ID, SPECTATOR_PLAYER_ID } from "../constants/game";
 import type { GameMode } from "../stores/gameStore";
 import { seatSource, useGameStore } from "../stores/gameStore";
@@ -62,7 +62,8 @@ export function getPlayerId(): PlayerId {
 /**
  * The seat that must act next for `waitingFor` — the *semantic* actor, which
  * differs from the engine's `priority_player` (the re-derived authorized
- * submitter). Resolves Vote delegation and Assist's chosen helper; otherwise
+ * submitter). Resolves the variants that name their actor in another field
+ * (Vote delegation, Assist, loop shortcuts, Resolve All consent); otherwise
  * the variant's `player`. Exported so display surfaces (e.g. `useTurnStatus`)
  * read this single authority instead of cloning the logic.
  */
@@ -96,7 +97,31 @@ export function waitingPlayer(waitingFor: WaitingFor | null): PlayerId | null {
   ) {
     return waitingFor.data.proposer;
   }
+  // Resolve All consent names its actor `representative` (no `player` field);
+  // mirror engine `WaitingFor::acting_authority()` (game_state.rs). Who may
+  // answer is a separate question: see `consentAnswerIssued`.
+  if (waitingFor.type === "ResolveAllConsent") {
+    return waitingFor.data.representative;
+  }
   return "player" in waitingFor.data ? waitingFor.data.player : null;
+}
+
+/**
+ * Whether the engine issued this client an answer to the live Resolve All
+ * consent prompt. The engine freezes the submitter at proposal time, which a
+ * control effect (CR 723.5) makes differ from the `representative`, and the
+ * client cannot see that record, so seat identity cannot decide this.
+ */
+function consentAnswerIssued(
+  waitingFor: WaitingFor | null,
+  legalActions: GameAction[],
+): boolean {
+  if (waitingFor?.type !== "ResolveAllConsent") return false;
+  return legalActions.some(
+    (action) =>
+      action.type === "RespondResolveAllConsent" &&
+      action.data.epoch === waitingFor.data.epoch,
+  );
 }
 
 function canActForWaitingState(
@@ -105,13 +130,25 @@ function canActForWaitingState(
   playerId: PlayerId,
   gameState: GameState | null,
   waitingFor: WaitingFor | null,
+  answerIssued: boolean,
 ): boolean {
   if (gameMode === "spectate" || isSpectator) return false;
 
   const semanticPlayer = waitingPlayer(waitingFor);
   if (!gameState || semanticPlayer == null) return false;
   if (playerId === SPECTATOR_PLAYER_ID) return false;
-  if (semanticPlayer === playerId) return true;
+  if (waitingFor?.type === "ResolveAllConsent") return answerIssued;
+  // CR 805.5a + CR 723.5: on a shared-team priority window `waitingFor` names
+  // only the parked representative. The engine publishes every unpassed owner
+  // with its authorized submitter, and that submitter may act too; an owner
+  // under another player's control may not. This only adds: the holder keeps
+  // the controls it had, which the engine still accepts. Who the display says
+  // is deciding is the published list alone (`stateDisplay`).
+  const owesDecision = waitingFor?.type === "Priority"
+    && (gameState.derived?.priority_decision_bindings ?? []).some(
+      (candidate) => candidate.authorized_actor === playerId,
+    );
+  if (owesDecision || semanticPlayer === playerId) return true;
   return gameState.turn_decision_controller === playerId && semanticPlayer === gameState.active_player;
 }
 
@@ -131,14 +168,39 @@ export function getCanActForWaitingState(): boolean {
     playerId,
     gameStore.gameState,
     gameStore.waitingFor,
+    consentAnswerIssued(gameStore.waitingFor, gameStore.legalActions),
   );
+}
+
+/**
+ * The one turn-control rule both perspective entry points below share
+ * (CR 723.1): while this client decides for another player, the board renders
+ * that player's seat. Stated once so a plain caller cannot drift from the hook.
+ */
+function resolvePerspectiveSeat(playerId: PlayerId, gameState: GameState | null): PlayerId {
+  if (!gameState) return playerId;
+  return gameState.turn_decision_controller === playerId ? gameState.active_player : playerId;
 }
 
 export function usePerspectivePlayerId(): PlayerId {
   const playerId = usePlayerId();
   const gameState = useGameStore((s) => s.gameState);
-  if (!gameState) return playerId;
-  return gameState.turn_decision_controller === playerId ? gameState.active_player : playerId;
+  return resolvePerspectiveSeat(playerId, gameState);
+}
+
+/**
+ * Non-React perspective getter for plain functions (e.g. DOM measurements),
+ * the same displayed seat `usePerspectivePlayerId()` renders: the client's
+ * display seat (seat 0 while spectating, like `usePlayerId()`) resolved
+ * through turn control.
+ */
+export function getPerspectivePlayerId(): PlayerId {
+  const displaySeat = resolveLocalSeat(
+    useGameStore.getState().gameMode,
+    useMultiplayerStore.getState().activePlayerId,
+    PLAYER_ID,
+  );
+  return resolvePerspectiveSeat(displaySeat, useGameStore.getState().gameState);
 }
 
 export function useCanActForWaitingState(): boolean {
@@ -147,6 +209,14 @@ export function useCanActForWaitingState(): boolean {
   const playerId = usePlayerId();
   const gameState = useGameStore((s) => s.gameState);
   const waitingFor = useGameStore((s) => s.waitingFor);
+  const answerIssued = useGameStore((s) => consentAnswerIssued(s.waitingFor, s.legalActions));
 
-  return canActForWaitingState(gameMode, isSpectator, playerId, gameState, waitingFor);
+  return canActForWaitingState(
+    gameMode,
+    isSpectator,
+    playerId,
+    gameState,
+    waitingFor,
+    answerIssued,
+  );
 }

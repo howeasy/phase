@@ -19,6 +19,9 @@ import {
 import type { Texture } from "three";
 
 import type { ObjectId } from "../../../adapter/types.ts";
+import { clearReleaseOrigin, peekReleaseOrigin } from "../../../animation/releaseOrigin.ts";
+import { type HandSlotRect, measureHandSlot } from "../../../animation/presenters/classic.ts";
+import { CARD_VFX_FALLBACK_MAX_MS } from "../../../animation/types.ts";
 import { useCardBackImage } from "../../../hooks/useCardImage.ts";
 import type { CardImageSource } from "../../../services/visualPacks/types.ts";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
@@ -30,9 +33,11 @@ import {
   type CardPose,
   exileGhostNode,
   measureCardPose,
+  ownNode,
   ownPermanentSurface,
   permanentSurface,
   playerHudSurface,
+  provisionalNode,
   resolveAim,
   sourceElement,
   zoneSurface,
@@ -44,7 +49,6 @@ import type * as CardVfxSceneModule from "./cardVfxScene.ts";
 import type {
   BoardEffectSpec,
   CardVfxSpec,
-  CounterChangeSpec,
   CounterRippleSpec,
   DamageBlowSpec,
   DamageKnockbackSpec,
@@ -56,8 +60,27 @@ import type { LinkAim } from "./exileDissolve.ts";
 import { drawSurface, measureSurfaceLayout } from "./surfaceTexture.ts";
 import { sweepPath } from "./sweepPath.ts";
 
+/** How long a quiet removal's pile keeps the pale landing pulse. */
+export const QUIET_REMOVAL_PULSE_MS = 260;
+
+/** The pale pulse a landing quiet removal leaves on the pile it reached. A DOM
+ *  glow on the pile's own node: the WebGL scene draws nothing outside the
+ *  canvas. */
+function pulseGraveyardPile(route: CardFlightRoute, objectId: ObjectId, pace: number) {
+  if (route.to !== "Graveyard") return;
+  const target = ownNode(route, objectId) ?? provisionalNode(route);
+  if (!target || typeof target.animate !== "function") return;
+  target.animate(
+    [
+      { boxShadow: "0 0 18px 5px rgba(199,204,214,0.6)" },
+      { boxShadow: "0 0 0 0 rgba(199,204,214,0)" },
+    ],
+    { duration: QUIET_REMOVAL_PULSE_MS * pace, easing: "ease-out" },
+  );
+}
+
 /** An effect whose face has not loaded by this deadline presents Classic. */
-export const CARD_FLIGHT_FACE_READY_MAX_MS = 150;
+export const CARD_FLIGHT_FACE_READY_MAX_MS = CARD_VFX_FALLBACK_MAX_MS;
 /** The face deadline never exceeds this fraction of the owning step. */
 const FACE_READY_STEP_FRACTION = 0.3;
 /** Device-pixel-ratio caps: `full` by pointer, `reduced` under either. */
@@ -281,8 +304,7 @@ class CardVfxController {
             this.presentRipple(this.scene, spec, classic);
             return;
           case "life":
-          case "counter":
-            this.presentTally(this.scene, spec, classic);
+            this.presentLifeChange(this.scene, spec, classic);
             return;
           case "shatter":
           case "dissolve":
@@ -693,23 +715,14 @@ class CardVfxController {
     this.counterLeaves.set(origin.objectId, now + spec.leaveMs);
   }
 
-  // A life or counter change plays over its HUD or permanent where it is now.
-  private presentTally(scene: CardVfxScene, spec: LifeChangeSpec | CounterChangeSpec, classic: () => void) {
-    const el = spec.kind === "life" ? playerHudSurface(spec.playerId) : permanentSurface(spec.objectId);
+  private presentLifeChange(scene: CardVfxScene, spec: LifeChangeSpec, classic: () => void) {
+    const el = playerHudSurface(spec.playerId);
     if (!el || !this.canvas || spec.pace <= 0) {
       classic();
       return;
     }
     const at = measureCardPose(el, this.canvas.getBoundingClientRect());
-    const { tier } = this;
-    switch (spec.kind) {
-      case "life":
-        scene.startLifeChange({ at, amount: spec.amount, tier, pace: spec.pace });
-        return;
-      case "counter":
-        scene.startCounterChange({ at, counterType: spec.counterType, change: spec.change, count: spec.count, tier, pace: spec.pace });
-        return;
-    }
+    scene.startLifeChange({ at, amount: spec.amount, tier: this.tier, pace: spec.pace });
   }
 
   // A cast and its resolution can share one step, so the resolution may
@@ -809,6 +822,21 @@ class CardVfxController {
   ) {
     const { objectId, route, snapshotSeq, wash } = spec;
     const holder = this.nextToken++;
+    const now = performance.now();
+    // Measure once, not once per card per frame: the incoming snapshot already
+    // fixes the final fan's membership, size, order and resting rotation.
+    const draw = spec.drawSlot;
+    const handSlot = draw
+      ? measureHandSlot(draw.ownerId, draw.slotIndex, draw.drawCount, objectId)
+      : null;
+    // The engine commits after every beat of this snapshot, not just this one.
+    // An early draw must remain visible through a later long presentation.
+    const animation = useAnimationStore.getState();
+    const pace = animation.pace ?? usePreferencesStore.getState().animationSpeedMultiplier;
+    let awaitCommitMs = spec.owningStepMs;
+    for (const step of animation.queue) {
+      if (step.snapshotSeq === snapshotSeq) awaitCommitMs += step.duration * pace;
+    }
     const started = scene.startCardFlight({
       objectId,
       route,
@@ -816,16 +844,31 @@ class CardVfxController {
       front,
       flip: flipFor(spec),
       pace: spec.pace,
-      delayMs: Math.max(0, presentedMs + spec.delayMs - performance.now()),
+      flightMs: spec.flightMs,
+      fadeOut: spec.fadeOut,
+      flightLiftPx: spec.flightLiftPx,
+      delayMs: Math.max(0, presentedMs + spec.delayMs - now),
       wash: wash && { startMs: presentedMs + wash.atMs, durationMs: wash.durationMs, look: wash.look },
+      drainMs: spec.drainMs,
+      // The drain keeps its place on the presentation's clock, like the delay:
+      // a slow face load shortens the wait instead of pushing the card's turn.
+      drainDelayMs: Math.max(0, presentedMs + spec.drainDelayMs - now),
+      lift: spec.lift,
+      landProvisional: spec.landProvisional,
+      awaitCommitMs,
       rest,
       tier: this.tier,
-      landingColors: spec.endColors,
-      aim: (origin) => this.aim(route, objectId, origin),
+      aim: (origin) => this.aim(route, objectId, origin, handSlot),
       committed: () => committed(snapshotSeq),
       // A pile stands in for its card before the commit moves it there, so
       // the card's old surface stays veiled until then.
-      onRelease: () => this.releaseAfterCommit(objectId, "flight", holder, snapshotSeq),
+      onRelease: (reason) => {
+        // A quiet removal's pile pulses pale where the card landed.
+        if (reason === "land" && spec.drainMs > 0) {
+          pulseGraveyardPile(route, objectId, spec.pace);
+        }
+        this.releaseAfterCommit(objectId, "flight", holder, snapshotSeq);
+      },
     });
     if (!started) {
       front?.dispose();
@@ -833,6 +876,9 @@ class CardVfxController {
       runAll(classics);
       return;
     }
+    // The release point has served its one flight; any later move of this
+    // object (a resolution, a return) starts from its own surface.
+    clearReleaseOrigin(objectId);
     this.hold(objectId, "flight", holder);
   }
 
@@ -897,15 +943,36 @@ class CardVfxController {
   }
 
   private measureSource(spec: CardFlightSpec): CardPose | null {
+    if (!this.canvas) return null;
+    const canvasRect = this.canvas.getBoundingClientRect();
+    // A dragged cast or play starts where the player let the card go, not from
+    // the hand slot it may have sprung back to before this step presented.
+    const released = peekReleaseOrigin(spec.objectId);
+    if (released) {
+      const pose: CardPose = {
+        x: released.centerX - canvasRect.left,
+        y: released.centerY - canvasRect.top,
+        w: released.width,
+        h: released.height,
+        angleDeg: released.angleDeg,
+      };
+      if (spec.route.from === "Stack") this.lastStackPose = pose;
+      return pose;
+    }
     const el = sourceElement(spec.route, spec.sourceId);
-    if (!el || !this.canvas) return null;
-    const pose = measureCardPose(el, this.canvas.getBoundingClientRect());
+    if (!el) return null;
+    const pose = measureCardPose(el, canvasRect);
     if (spec.route.from === "Stack") this.lastStackPose = pose;
     return pose;
   }
 
-  private aim(route: CardFlightRoute, objectId: ObjectId, origin: DOMRectReadOnly): Aim {
-    const aim = resolveAim(route, objectId, origin, this.lastStackPose);
+  private aim(
+    route: CardFlightRoute,
+    objectId: ObjectId,
+    origin: DOMRectReadOnly,
+    handSlot: HandSlotRect | null,
+  ): Aim {
+    const aim = resolveAim(route, objectId, origin, this.lastStackPose, handSlot);
     if (route.to === "Stack" && aim.kind !== "hold" && aim.el) this.lastStackPose = aim.pose;
     return aim;
   }

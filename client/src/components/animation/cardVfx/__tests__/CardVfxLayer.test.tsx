@@ -7,19 +7,22 @@ import { useCardBackImage, useCardImage } from "../../../../hooks/useCardImage.t
 import { CARD_BACK_URL } from "../../../../services/scryfall.ts";
 import { assetKey, catalogRoot, packId } from "../../../../services/visualPacks/types.ts";
 import { DAMAGE_CAUSE_IMPACT_MS } from "../../../../animation/types.ts";
+import * as classicPresenter from "../../../../animation/presenters/classic.ts";
 import { useAnimationStore } from "../../../../stores/animationStore.ts";
 import { useGameStore } from "../../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../../stores/preferencesStore.ts";
 import type { AnimationImageSnapshot } from "../../ResolvedAnimationImage.tsx";
 import {
   ABANDON_FADE_MS,
-  CAST_FLIGHT_MS,
-  DRAW_FLIGHT_MS,
   LAND_REVEAL_WAIT_MAX_MS,
   LAND_STATIONARY_WAIT_MAX_MS,
-  RESOLVE_FLIGHT_MS,
   SETTLE_MS,
 } from "../cardFlight.ts";
+import {
+  CAST_FLIGHT_MS,
+  DRAW_FLIGHT_MS,
+  RESOLVE_FLIGHT_MS,
+} from "../../../../animation/cardFlightTiming.ts";
 import type { CardFlightRoute, CardFlightSpec, SweepSpec } from "../cardFlightSpecs.ts";
 import {
   CARD_FLIGHT_FACE_READY_MAX_MS,
@@ -169,6 +172,10 @@ function spec(
     snapshotSeq: queuedSeq(),
     delayMs: 0,
     wash: null,
+    drainMs: 0,
+    drainDelayMs: 0,
+    lift: null,
+    landProvisional: false,
     sweep: null,
   };
 }
@@ -738,34 +745,28 @@ describe("CardVfxLayer present contract", () => {
     expect(unveilSpy).toHaveBeenCalledWith(X);
   });
 
-  it.each([
-    ["full", true],
-    ["reduced", false],
-  ] as const)("V4-1: a battlefield landing at tier %s kicks up dust: %s", async (tier, dusty) => {
-    const { present } = await readyLayer({ tier });
-    anchor({ "data-stack-entry": String(X) }, 700, 200);
-    present(spec(X, RESOLVE));
-    await frames(1);
-    addFace(anchor({ "data-permanent-card": String(X) }, 300, 400));
-    act(() => {
-      useGameStore.setState((state) => ({
-        engineCommitEpoch: state.engineCommitEpoch + 1,
-        lastCommittedSeq: state.lastCommittedSeq + 1,
-      }));
-    });
-    await advance(RESOLVE_FLIGHT_MS + SETTLE_MS + 5 * FRAME_MS);
-    expect(veiled(X)).toBe(false);
+  it.each(["full", "reduced"] as const)(
+    "V4-1: a battlefield landing at tier %s kicks up no dust; the flat mock-up has none",
+    async (tier) => {
+      const { present } = await readyLayer({ tier });
+      anchor({ "data-stack-entry": String(X) }, 700, 200);
+      present(spec(X, RESOLVE));
+      await frames(1);
+      addFace(anchor({ "data-permanent-card": String(X) }, 300, 400));
+      act(() => {
+        useGameStore.setState((state) => ({
+          engineCommitEpoch: state.engineCommitEpoch + 1,
+          lastCommittedSeq: state.lastCommittedSeq + 1,
+        }));
+      });
+      await advance(RESOLVE_FLIGHT_MS + SETTLE_MS + 5 * FRAME_MS);
+      expect(veiled(X)).toBe(false);
 
-    const dustRenders = calls("render").filter((call) => hasVisible(call, "landing-dust"));
-    expect(dustRenders.length > 0).toBe(dusty);
-    // One landing, one dust cloud; it clears itself and the loop goes idle.
-    for (const call of dustRenders) {
-      expect(call.children?.filter((child) => child.name === "landing-dust")).toHaveLength(1);
-    }
-    await advance(1000);
-    expect(hasVisible(last(calls("render")) as RendererCall, "landing-dust")).toBe(false);
-    expect(canvas().style.visibility).toBe("hidden");
-  });
+      expect(calls("render").some((call) => hasVisible(call, "landing-dust"))).toBe(false);
+      await advance(1000);
+      expect(canvas().style.visibility).toBe("hidden");
+    },
+  );
 
   it("V5-3: a draw leaves the library after its stagger and lands in the veiled hand slot", async () => {
     const { present } = await readyLayer();
@@ -792,6 +793,56 @@ describe("CardVfxLayer present contract", () => {
     await advance(DRAW_FLIGHT_MS + LAND_STATIONARY_WAIT_MAX_MS + 10 * FRAME_MS);
     expect(veiled(X)).toBe(false);
     expect(unveilSpy).toHaveBeenCalledWith(X);
+  });
+
+  it.each([0, 1])("keeps player %s's draw in its predicted slot through later beats, then unveils in place", async (ownerId) => {
+    const measure = vi.spyOn(classicPresenter, "measureHandSlot").mockReturnValue({
+      x: 250, y: 500, width: CARD_W, height: CARD_H, angleDeg: 0, facingDeg: 0,
+    });
+    const { present } = await readyLayer();
+    anchor({ "data-library-pile": String(ownerId) }, 40, 100);
+    act(() => {
+      useAnimationStore.setState({
+        queue: [{ effects: [], duration: 6000, snapshotSeq: queuedSeq() }],
+      });
+    });
+    present({
+      ...spec(X, { from: "Library", to: "Hand", ownerId }),
+      drawSlot: { ownerId, slotIndex: 19, drawCount: 20 },
+    });
+    await advance(DRAW_FLIGHT_MS + 5 * FRAME_MS);
+    expect(measure).toHaveBeenCalledWith(ownerId, 19, 20, X);
+    const position = () => last(flightRenders())?.children?.find((child) => child.name === "card-flight")?.position;
+    expect(position()?.[0]).toBeCloseTo(250 + CARD_W / 2, 6);
+    expect(position()?.[1]).toBeCloseTo(-(500 + CARD_H / 2), 6);
+    expect(veiled(X)).toBe(true);
+    await advance(4500);
+    expect(veiled(X)).toBe(true);
+    addFace(anchor(
+      ownerId === 0
+        ? { "data-hand-card": "", "data-object-id": String(X) }
+        : { "data-opponent-hand-card": String(X) },
+      250, 500,
+    ));
+    commitEngine();
+    await frames(3);
+    expect(veiled(X)).toBe(false);
+    expect(position()?.[0]).toBeCloseTo(250 + CARD_W / 2, 6);
+    expect(position()?.[1]).toBeCloseTo(-(500 + CARD_H / 2), 6);
+  });
+
+  it("V5-4: a draw whose owner's library pile is not on screen (focused three-seat layout) presents Classic", async () => {
+    const { present } = await readyLayer();
+    // The focused layout renders only the focused opponent's piles; seat 1's
+    // pile is on screen and seat 2's is not.
+    anchor({ "data-library-pile": "1" }, 40, 120);
+
+    const classic = present(
+      spec(X, { from: "Library", to: "Hand", ownerId: 2 }, { startFace: null, endFace: face(X) }),
+    );
+
+    expect(classic).toHaveBeenCalledTimes(1);
+    expect(veiled(X)).toBe(false);
   });
 
   it("V4-2: casts and graveyard landings kick up no dust", async () => {
@@ -1134,6 +1185,40 @@ describe("CardVfxLayer present contract", () => {
     await frames(1);
     expect(flightRenders().length).toBeGreaterThan(0);
     expect(gl.constructed).toBe(1);
+  });
+});
+
+describe("CardVfxLayer quiet removal", () => {
+  const GRAVEYARD: CardFlightRoute = { from: "Battlefield", to: "Graveyard", ownerId: 1 };
+
+  it("V18-21: a stand-in destination is landed on and pulsed once the commit leaves no own node", async () => {
+    const { present } = await readyLayer();
+    addFace(anchor({ "data-permanent-card": String(X) }, 300, 400));
+    const hud = anchor({ "data-player-hud": "1" }, 400, 20);
+    const pulse = vi.fn();
+    hud.animate = pulse as unknown as Element["animate"];
+    const classic = vi.fn();
+
+    present({
+      ...spec(X, GRAVEYARD, { startFace: face(X), endFace: face(X) }),
+      drainMs: 170,
+      lift: { riseMs: 280, px: 10, grow: 0.05 },
+      landProvisional: true,
+    }, classic);
+    await act(async () => {
+      const loader = faceLoader();
+      if (loader) fireEvent.load(loader);
+    });
+    commitEngine();
+    await advance(RESOLVE_FLIGHT_MS + 4 * FRAME_MS);
+
+    expect(classic).not.toHaveBeenCalled();
+    expect(pulse).toHaveBeenCalledTimes(1);
+    expect(pulse.mock.calls[0]?.[0]).toEqual([
+      { boxShadow: "0 0 18px 5px rgba(199,204,214,0.6)" },
+      { boxShadow: "0 0 0 0 rgba(199,204,214,0)" },
+    ]);
+    expect(veiled(X)).toBe(false);
   });
 });
 
@@ -1600,41 +1685,36 @@ describe("CardVfxLayer damage strike", () => {
     expect(present(blow)).not.toHaveBeenCalled();
   });
 
-  it("V13-4: life and counter changes play over the HUD or the permanent now, veiling nothing", async () => {
+  it("V13-4: life changes play over the HUD, veiling nothing", async () => {
     const { present } = await readyLayer();
     anchor({ "data-player-hud": "1" }, 400, 40);
     anchor({ "data-permanent-card": String(Y) }, 300, 400);
 
     const life = present({ kind: "life", playerId: 1, amount: 3, pace: 1 });
-    const counter = present({ kind: "counter", objectId: Y, counterType: "P1P1", change: "added", count: 1, pace: 1 });
     await frames(1);
 
     expect(life).not.toHaveBeenCalled();
-    expect(counter).not.toHaveBeenCalled();
     const names = last(calls("render"))?.children?.map((child) => child.name);
-    expect(names).toEqual(expect.arrayContaining(["life-change", "counter-change"]));
+    expect(names).toContain("life-change");
     expect(veiled(Y)).toBe(false);
   });
 
-  it("V13-6: a counter or blow on a collapsed group's member plays over the group's representative", async () => {
+  it("V13-6: a blow on a collapsed group's member plays over the representative", async () => {
     const { present } = await readyLayer();
     anchor({ "data-permanent-card": String(X), "data-grouped-ids": `${X} ${Y}` }, 300, 400);
 
-    const counter = present({ kind: "counter", objectId: Y, counterType: "P1P1", change: "added", count: 1, pace: 1 });
     const blow = present({ kind: "blow", sourceId: null, target: { Object: Y }, amount: 3, pace: 1, startMs: performance.now(), impactDelayMs: 300 });
     await frames(1);
 
-    expect(counter).not.toHaveBeenCalled();
     expect(blow).not.toHaveBeenCalled();
     const names = last(calls("render"))?.children?.map((child) => child.name);
-    expect(names).toEqual(expect.arrayContaining(["counter-change", "damage-blow"]));
+    expect(names).toContain("damage-blow");
     expect(veiled(X)).toBe(false);
   });
 
-  it("V13-4: a life or counter change with nowhere to play, or at pace 0, presents Classic", async () => {
+  it("V13-4: a life change with nowhere to play, or at pace 0, presents Classic", async () => {
     const { present } = await readyLayer();
     expect(present({ kind: "life", playerId: 1, amount: 3, pace: 1 })).toHaveBeenCalledTimes(1);
-    expect(present({ kind: "counter", objectId: Y, counterType: "P1P1", change: "added", count: 1, pace: 1 })).toHaveBeenCalledTimes(1);
     anchor({ "data-player-hud": "1" }, 400, 40);
     expect(present({ kind: "life", playerId: 1, amount: 3, pace: 0 })).toHaveBeenCalledTimes(1);
   });

@@ -153,13 +153,15 @@ it("keeps the printed-text button a 44px target clear of the controller avatar a
   render(<StackEntry entry={entry} index={0} isTop cardSize={{ width: 120, height: 168 }} details={{ source_name: "Spirited Companion", kind_label: "Triggered ability", ability_kind: { type: "Triggered" } }} />);
   const button = await screen.findByTestId("stack-read-ability");
   // Reach guard: the entry really is an eligible target in this scenario.
-  expect(document.querySelector('[data-stack-entry="7"] div.overflow-hidden')!.className).toContain("ring-cyan-300");
+  expect(document.querySelector('[data-stack-entry="7"] div.overflow-hidden')!.className).toContain("outline-lime-300");
   expect(button.className).toMatch(/\bmin-h-11\b/);
   expect(button.className).toMatch(/\bmin-w-11\b/);
-  // The non-spell controller avatar sits at bottom-1 right-1; the button must not share that corner.
+  // The read control sits on the card's left middle; it must not share the
+  // bottom corners with the name line or the ability overlay.
   expect(button.className).not.toMatch(/\bbottom-1\b|\bright-1\b/);
-  const avatar = screen.getByTitle(new RegExp(`^(${japanese.stack.controllerYou}|${japanese.stack.controllerOpp})$`));
-  expect(avatar.className).toMatch(/\bbottom-1 right-1\b/);
+  const nameTag = screen.getByTestId("stack-controller-name");
+  expect(nameTag).toHaveTextContent(japanese.player.you);
+  expect(nameTag.className).not.toMatch(/\bbottom-1\b/);
   fireEvent.click(button);
   expect(screen.getByRole("dialog")).toBeInTheDocument();
   expect(dispatchActionMock).not.toHaveBeenCalled();

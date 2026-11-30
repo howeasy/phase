@@ -3,9 +3,9 @@ import {
   type DamageCause,
   damageCauseOf,
   type ResolvingOrigin,
-  resolvingSourceOf,
 } from "../../../animation/damageCause.ts";
 import type { AnimationEvent } from "../../../animation/types.ts";
+import { flightPresents } from "../../../animation/cardFlightTiming.ts";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { type AnimationImageSnapshot, visibleAnimationImageSnapshot } from "../ResolvedAnimationImage.tsx";
@@ -13,14 +13,10 @@ import {
   type CardFlightSpec,
   type CardFlightSpecContext,
   cardFlightSpecFor,
-  counterLeaveMs,
-  flightPresents,
   type RippleLook,
-  rippleLookFor,
   type SweepLook,
   type SweepSpec,
 } from "./cardFlightSpecs.ts";
-import type { CounterChange } from "./tallyEffects.ts";
 
 /** A permanent broken apart where it lies. */
 export interface CardShatterSpec {
@@ -78,7 +74,7 @@ export interface DamageStrikeSpec {
  *  DOM's, and a struck permanent's knockback is a `DamageKnockbackSpec`. */
 export interface DamageBlowSpec {
   kind: "blow";
-  /** The striking creature; `null` for a flurry of hits from many. */
+  /** The striking creature; `null` when a hit has no one source surface. */
   sourceId: ObjectId | null;
   target: TargetRef;
   amount: number;
@@ -130,16 +126,6 @@ export interface LifeChangeSpec {
   pace: number;
 }
 
-/** Counters put on a permanent or removed from it. */
-export interface CounterChangeSpec {
-  kind: "counter";
-  objectId: ObjectId;
-  counterType: string;
-  change: CounterChange;
-  count: number;
-  pace: number;
-}
-
 /** A destruction or sacrifice a replacement sent elsewhere: its earlier zone
  *  change shows the move, and it presents Classic only if that did not. */
 export interface CoveredSpec {
@@ -156,7 +142,6 @@ export type CardVfxSpec =
   | DamageKnockbackSpec
   | CounterRippleSpec
   | LifeChangeSpec
-  | CounterChangeSpec
   | CoveredSpec;
 
 /** The pre-event state `damageCauseOf` reads, when a card VFX layer presents
@@ -293,32 +278,9 @@ function damageStrikeSpecFor(
   return { kind: "damage", ...cause, target, amount, pace, owningStepMs, snapshotSeq };
 }
 
-// CR 701.6a: to counter a spell or ability is to cancel it, removing it from
-// the stack. The ripple leaves from what counters it, as its damage would.
-function counterRippleSpecFor(event: AnimationEvent, { pre, pace }: CardFlightSpecContext): CounterRippleSpec | null {
-  if (pace <= 0 || event.type !== "SpellCountered") return null;
-  const resolving = resolvingSourceOf(event.data.countered_by, pre);
-  if (!resolving) return null;
-  const { source, origin } = resolving;
-  const look = rippleLookFor(source.color);
-  return { kind: "ripple", origin, targetId: event.data.object_id, look, pace, leaveMs: counterLeaveMs(pace) };
-}
-
-// CR 122.1: a counter is a marker placed on an object; it plays where the
-// permanent it is put on or removed from lies.
-function counterChangeSpecFor(event: AnimationEvent, { pace }: CardFlightSpecContext): CounterChangeSpec | null {
-  if (pace <= 0) return null;
-  switch (event.type) {
-    case "CounterAdded":
-    case "CounterRemoved": {
-      const { object_id: objectId, counter_type: counterType, count } = event.data;
-      const change = event.type === "CounterAdded" ? "added" : "removed";
-      return { kind: "counter", objectId, counterType, change, count, pace };
-    }
-    default:
-      return null;
-  }
-}
+// CR 701.6a: a countered spell is presented by the Classic fizzle
+// (`choreography/spellCountered`); its GL ripple and wash were removed with
+// the old counter effect so nothing plays on top of the fizzle.
 
 /** The card VFX presentation of `event`, or `null` when it has none (it then
  *  presents Classic). */
@@ -329,8 +291,6 @@ export function cardVfxSpecFor(event: AnimationEvent, context: CardFlightSpecCon
     sacrificeSpecFor(event, context) ??
     cardShatterSpecFor(event, context) ??
     exileDissolveSpecFor(event, context) ??
-    damageStrikeSpecFor(event, context) ??
-    counterRippleSpecFor(event, context) ??
-    counterChangeSpecFor(event, context)
+    damageStrikeSpecFor(event, context)
   );
 }

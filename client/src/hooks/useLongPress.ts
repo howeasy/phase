@@ -131,5 +131,6 @@ export function useLongPress(
       onContextMenu,
     },
     firedRef,
+    cancel: clear,
   };
 }

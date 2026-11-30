@@ -2,14 +2,17 @@ import type { ReactNode } from "react";
 import type * as Motion from "framer-motion";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 import type { CardPrinting, GameState, StackEntryDisplay } from "../../../adapter/types.ts";
 import { StackDisplay } from "../StackDisplay.tsx";
+import { trimArrowEndpoints } from "../../targeting/arcPath.ts";
 import { dispatchAction } from "../../../game/dispatch.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
+import { useKeyboardShortcuts } from "../../../hooks/useKeyboardShortcuts.ts";
 import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
 import {
   buildGameState,
@@ -158,6 +161,11 @@ function frame() {
     frames.clear();
     for (const callback of pending) callback(performance.now());
   });
+}
+
+function KeyboardHarness() {
+  useKeyboardShortcuts();
+  return null;
 }
 
 describe("StackDisplay real grouped surfaces", () => {
@@ -442,24 +450,113 @@ describe("StackDisplay real grouped surfaces", () => {
         act(() => usePreferencesStore.getState().setShowOwnerPrintings(enabled));
         frame();
         expect(renderedIds()).toEqual(enabled ? [10, 11, 20] : [10, 20]);
-        const targetArc = Array.from(document.querySelectorAll<SVGPathElement>('path[fill="none"]'))
+        const targetArc = Array.from(document.querySelectorAll<SVGPathElement>("[data-arrow-line]"))
           .find((path) => path.getAttribute("d")?.startsWith("M 840 460 "))!;
-        expect(targetArc).toHaveAttribute("d", expect.stringMatching(enabled ? / 440 160$/ : / 140 160$/));
+        // The tail stays at the stack entry's centre; the head stops at the
+        // target's near edge (the surface it points at would otherwise paint
+        // over it), with the target's own row changing when the group splits.
+        const targetRect = enabled ? new DOMRect(400, 100, 80, 120) : new DOMRect(100, 100, 80, 120);
+        const expectedEnd = trimArrowEndpoints(new DOMRect(800, 400, 80, 120), targetRect).to;
+        const arcNumbers = (targetArc.getAttribute("d") ?? "").split(" ");
+        expect(Number(arcNumbers[arcNumbers.length - 2])).toBeCloseTo(expectedEnd.x, 5);
+        expect(Number(arcNumbers[arcNumbers.length - 1])).toBeCloseTo(expectedEnd.y, 5);
         for (const id of renderedIds()) {
           fireEvent.mouseEnter(row(id));
           frame();
           expect(row(id)).toHaveStyle({ zIndex: renderedIds().length + 1 });
           const rectX = id === 10 ? 140 : id === 11 ? 440 : 840;
-          const active = Array.from(document.querySelectorAll<SVGPathElement>('path[fill="none"]'))
+          const active = Array.from(document.querySelectorAll<SVGPathElement>("[data-arrow-line]"))
             .find((path) => path.getAttribute("d")?.startsWith(`M ${rectX} `))!;
-          expect(active).toHaveAttribute("stroke", "#C9B037");
-          expect(active).toHaveAttribute("opacity", "1");
-          expect(document.querySelectorAll('path[fill="none"][stroke="#C9B037"]')).toHaveLength(1);
+          expect(active).toHaveAttribute("stroke", "#a3e635");
+          expect(active).not.toHaveAttribute("opacity");
+          expect(document.querySelectorAll('[data-arrow-line][stroke-width="3.5"]')).toHaveLength(1);
           fireEvent.mouseLeave(row(id));
         }
       }
     } finally {
       hud.remove();
     }
+  });
+
+  it("keeps the default active arc on the coalesced group that resolves next", () => {
+    usePreferencesStore.setState({ showOwnerPrintings: false });
+    const state = seed({
+      printings: [printingA, { ...printingA }, { ...printingA }],
+      livePrintings: [printingA, printingA, printingA],
+    });
+    // seed()'s engine group is [10, 11, 12] and draws 10; the raw top of the
+    // stack is 12. Nothing is hovered, so the default highlight must land on
+    // the drawn card's arc, not on an id no arc carries.
+    state.derived!.stack_entry_details!["10"].targets = [{ target: { Player: 1 }, label: "Opponent" }];
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute("data-stack-entry") === "10") return new DOMRect(100, 100, 80, 120);
+      if (this.hasAttribute("data-player-hud")) return new DOMRect(1000, 500, 40, 40);
+      // The pile's visible band, which arcs cut their entries to, shows them all.
+      if (this.hasAttribute("data-stack-pile-scroller")) return new DOMRect(0, 0, 1200, 800);
+      return originalRect.call(this);
+    });
+    const hud = document.createElement("div");
+    hud.dataset.playerHud = "1";
+    document.body.appendChild(hud);
+    try {
+      render(<StackDisplay effectiveMultiplayerBoardLayout="focused" />);
+      expect(renderedIds()).toEqual([10]);
+      frame();
+      const arc = Array.from(document.querySelectorAll<SVGPathElement>("[data-arrow-line]"))
+        .find((path) => path.getAttribute("d")?.startsWith("M 140 160 "));
+      expect(arc).toBeDefined();
+      expect(arc).toHaveAttribute("stroke", "#a3e635");
+      expect(arc).not.toHaveAttribute("opacity");
+      expect(arc).toHaveAttribute("stroke-width", "3.5");
+    } finally {
+      hud.remove();
+    }
+  });
+
+  it.each(["{Enter}", " "])("keeps %s activation on the focused panel control", async (key) => {
+    seed({ printings: [printingA], grouped: false });
+    const user = userEvent.setup();
+    render(<><KeyboardHarness /><StackDisplay effectiveMultiplayerBoardLayout="focused" /></>);
+
+    const dock = screen.getByTestId("stack-dock-toggle");
+    const initialSide = usePreferencesStore.getState().stackDockSide;
+    dock.focus();
+    await user.keyboard(key);
+    expect(usePreferencesStore.getState().stackDockSide).not.toBe(initialSide);
+
+    screen.getByTestId("stack-collapse").focus();
+    await user.keyboard(key);
+    const expand = screen.getByTestId("stack-collapsed-tab");
+    expand.focus();
+    await user.keyboard(key);
+    expect(screen.queryByTestId("stack-collapsed-tab")).not.toBeInTheDocument();
+    expect(dispatchAction).not.toHaveBeenCalled();
+
+    // The same keys outside the panel retain their global game actions.
+    screen.getByTestId("stack-collapse").blur();
+    await user.keyboard(" {Enter}");
+    expect(dispatchAction).toHaveBeenNthCalledWith(1, { type: "PassPriority" });
+    expect(dispatchAction).toHaveBeenNthCalledWith(2, {
+      type: "SetAutoPass",
+      data: { mode: { type: "UntilTurnBoundary", until: "EndOfCurrentTurn" } },
+    });
+  });
+
+  it.each(["{Enter}", " "])("keeps %s activation on a portaled yield option", async (key) => {
+    seed({ printings: [printingA], grouped: false, sourceKind: "emblem" });
+    const user = userEvent.setup();
+    render(<><KeyboardHarness /><StackDisplay effectiveMultiplayerBoardLayout="focused" /></>);
+    await user.click(screen.getByRole("button", { name: "Auto-pass this trigger" }));
+    const option = screen.getAllByRole("menuitem")[0];
+    expect(option.closest("[data-stack-entry]")).toBeNull();
+    option.focus();
+    await user.keyboard(key);
+
+    expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({
+      type: "SetPriorityYield",
+      data: { op: { type: "Add", data: { source_id: 1010, scope: "ThisObject" } } },
+    });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
 });

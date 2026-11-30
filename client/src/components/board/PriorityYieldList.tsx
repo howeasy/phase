@@ -15,7 +15,7 @@ import { YieldMuteIcon } from "../stack/YieldMuteIcon.tsx";
  * owns the yield state (redacted per-viewer in `priority_yields`), and each
  * revoke echoes the stored `YieldTarget` verbatim.
  */
-export function PriorityYieldList() {
+export function PriorityYieldList({ compact = false }: { compact?: boolean } = {}) {
   const { t } = useTranslation("game");
   const yields = useGameStore((s) => s.gameState?.priority_yields);
   const objects = useGameStore((s) => s.gameState?.objects);
@@ -33,14 +33,20 @@ export function PriorityYieldList() {
           aria-haspopup="menu"
           aria-expanded={open}
           onClick={toggle}
-          className={`pointer-events-auto flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold shadow-sm ring-1 transition-colors ${
+          className={`pointer-events-auto flex items-center gap-1.5 rounded-full py-1 text-[11px] font-semibold shadow-sm ring-1 transition-colors ${
+            compact ? "px-2" : "px-2.5"
+          } ${
             open
               ? "bg-amber-400 text-black ring-amber-300"
               : "bg-amber-500/90 text-black ring-amber-300/80 hover:bg-amber-400"
           }`}
         >
           <YieldMuteIcon muted className="h-3.5 w-3.5 shrink-0" />
-          <span>{t("priorityYield.menuButtonShortActive")}</span>
+          {/* `compact` is the one-row tool bar's summary: icon + count, with
+              the chip's name kept as its accessible name. */}
+          <span className={compact ? "sr-only" : undefined}>
+            {t("priorityYield.menuButtonShortActive")}
+          </span>
           <span className="rounded-full bg-black/25 px-1.5 leading-tight">{yields.length}</span>
         </button>
       )}

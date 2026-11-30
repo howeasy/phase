@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { getCardImageSrcSetProps } from "../card/cardImageSrcSet.ts";
 import { useCardBackImage, useCardImage } from "../../hooks/useCardImage.ts";
 import { useCardHover } from "../../hooks/useCardHover.ts";
-import { useFlightVeil } from "../../hooks/useFlightVeil.ts";
+import { useFlightVeil, useHandCardAtRest } from "../../hooks/useFlightVeil.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { CARD_BACK_URL } from "../../services/scryfall.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -14,10 +14,11 @@ import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import type { GameObject, ObjectId, PlayerId } from "../../adapter/types.ts";
 import { getOpponentIds, resolveFocusedOpponent } from "../../viewmodel/gameStateView.ts";
 import {
-  OPPONENT_CARD_SCALE,
   OPPONENT_HAND_VERTICAL_SCALE,
+  handCardMarginLeft,
   handFanGeometry,
   handFanVerticalMetrics,
+  opponentHandFanSizingStyle,
 } from "./handFanPresentation.ts";
 
 interface OpponentHandProps {
@@ -63,12 +64,12 @@ export function OpponentHand({ playerId, layout = "default" }: OpponentHandProps
 
   return (
     <div
+      data-opponent-hand={opponentId}
       className={`flex items-start justify-center overflow-visible ${isSplitLayout ? "px-1 pb-0" : "px-4 pb-1"} ${minHeightClass}`}
       style={
         {
           perspective: "800px",
-          "--opponent-hand-card-w": `calc(var(--card-w) * ${OPPONENT_CARD_SCALE})`,
-          "--opponent-hand-card-h": `calc(var(--card-h) * ${OPPONENT_CARD_SCALE})`,
+          ...opponentHandFanSizingStyle(),
         } as React.CSSProperties
       }
     >
@@ -88,7 +89,7 @@ export function OpponentHand({ playerId, layout = "default" }: OpponentHandProps
               rotation={-fan.rotation(i)}
               arcOffset={arcOffset}
               y={-(verticalMetrics.restingY + arcOffset)}
-              marginLeft={i > 0 ? fan.overlap : undefined}
+              marginLeft={handCardMarginLeft(i, fan)}
               card={showFace ? obj ?? null : null}
             />
           );
@@ -109,16 +110,20 @@ interface OpponentHandCardProps {
   rotation: number;
   arcOffset: number;
   y: number;
-  marginLeft: string | undefined;
+  marginLeft: string | number | undefined;
   card: GameObject | null;
 }
 
 function OpponentHandCard({ id, index, rotation, arcOffset, y, marginLeft, card }: OpponentHandCardProps) {
   const flightHidden = useFlightVeil(id);
+  // Speed 0 queues no presentation and effects pacing 0 drops the draw before
+  // its choreography takes a veil, so no flight will veil this card; it must
+  // mount at rest instead of playing its entrance on a draw.
+  const atRest = useHandCardAtRest();
 
   return (
     <motion.div
-      initial={flightHidden ? false : { opacity: 0, y: -60 }}
+      initial={flightHidden || atRest ? false : { opacity: 0, y: -60 }}
       animate={{ opacity: 1, y, rotate: rotation }}
       exit={{ opacity: 0, y: -60 }}
       transition={{ delay: index * 0.03, duration: 0.25 }}
@@ -166,35 +171,26 @@ function VisibleOpponentCardThumbnail({ cardId, card }: { cardId: ObjectId; card
   });
   const { handlers: hoverHandlers } = useCardHover(cardId);
 
-  if (src) {
-    return (
-      <img
-        src={src}
-        {...getCardImageSrcSetProps(src, rungs)}
-        alt={card.name}
-        // `pointer-events-auto` so the card is the hit-test target even when an
-        // ancestor opts out of pointer events (the split-seat fan wrapper does,
-        // so gaps between cards fall through to the seat header beneath). In the
-        // default layout the ancestor chain is already interactive, so this is a
-        // no-op there.
-        className="pointer-events-auto rounded-lg border border-gray-600 shadow-md object-cover"
-        style={cardStyle}
-        draggable={false}
-        {...hoverHandlers}
-        onError={() => advanceFailedSource?.(src)}
-      />
-    );
-  }
-
   return (
-    <div
-      role="img"
-      aria-label={card.name}
-      className="flex items-center justify-center rounded-lg border border-gray-600 bg-gray-700 text-xs text-gray-200 shadow-md"
-      style={cardStyle}
-      {...hoverHandlers}
-    >
-      {card.name}
+    <div className="pointer-events-auto" style={cardStyle} {...hoverHandlers}>
+      {src ? (
+        <img
+          src={src}
+          {...getCardImageSrcSetProps(src, rungs)}
+          alt={card.name}
+          className="h-full w-full rounded-lg border border-gray-600 object-cover shadow-md"
+          draggable={false}
+          onError={() => advanceFailedSource?.(src)}
+        />
+      ) : (
+        <div
+          role="img"
+          aria-label={card.name}
+          className="flex h-full items-center justify-center rounded-lg border border-gray-600 bg-gray-700 text-xs text-gray-200 shadow-md"
+        >
+          {card.name}
+        </div>
+      )}
     </div>
   );
 }

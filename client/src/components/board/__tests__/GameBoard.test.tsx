@@ -2,6 +2,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import type { ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { WaitingFor } from "../../../adapter/types.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
@@ -16,6 +17,7 @@ import {
   buildGameState,
   buildPlayers,
   buildPriorityWaitingFor,
+  waitingForFactory,
 } from "../../../test/factories/gameStateFactory.ts";
 import { GameBoard } from "../GameBoard.tsx";
 
@@ -173,6 +175,113 @@ describe("GameBoard multiplayer layout", () => {
     expect(document.querySelector('[data-player-hud="3"]')).toBeTruthy();
   });
 
+  it("frames the acting split opponent's pane in its seat colour, without phase tiles", () => {
+    const state = createFourPlayerState();
+    state.active_player = 1;
+    state.phase = "DeclareAttackers";
+    useGameStore.setState({ gameState: state });
+    usePreferencesStore.setState({ multiplayerBoardLayout: "split" });
+
+    render(
+      <GameBoard
+        effectiveMultiplayerBoardLayout="split"
+        oppHud={<div />}
+        playerHud={<div />}
+      />,
+    );
+
+    const activePane = screen.getByTestId("opponent-seat-pane-1");
+    expect(activePane).toHaveAttribute("data-turn-active", "true");
+    // Seat 1's palette colour (#F43F5E) is the style-1 turn frame.
+    expect(activePane.getAttribute("data-turn-seat-color")).toBe("#F43F5E");
+
+    // No phase tiles on any opponent board, at every width.
+    expect(screen.queryByTestId("opponent-step-strip-1")).toBeNull();
+    expect(screen.queryByTestId("opponent-phase-strip-full")).toBeNull();
+    expect(screen.queryByTestId("opponent-phase-strip-compact")).toBeNull();
+  });
+
+  it("leaves the shown board in the tabbed layout without phase tiles", () => {
+    const state = createFourPlayerState();
+    state.active_player = 2;
+    state.phase = "DeclareBlockers";
+    useGameStore.setState({ gameState: state });
+
+    render(
+      <GameBoard
+        effectiveMultiplayerBoardLayout="focused"
+        oppHud={<div />}
+        playerHud={<div />}
+      />,
+    );
+
+    expect(screen.queryByTestId("opponent-phase-strip-full")).toBeNull();
+  });
+
+  it("renders the sole opponent's plate in a two-player game without a phase strip", () => {
+    const waitingFor = buildPriorityWaitingFor();
+    useGameStore.setState({
+      gameState: buildGameState({
+        players: buildPlayers([{ id: 0 }, { id: 1 }]),
+        active_player: 1,
+        phase: "Draw",
+        waiting_for: waitingFor,
+      }),
+      waitingFor,
+    });
+
+    render(
+      <GameBoard
+        effectiveMultiplayerBoardLayout="focused"
+        oppHud={<div data-testid="opp-plate" />}
+        playerHud={<div />}
+      />,
+    );
+
+    expect(screen.getByTestId("opp-plate")).toBeInTheDocument();
+    expect(screen.queryByTestId("opponent-phase-strip-full")).toBeNull();
+    expect(screen.queryByTestId("opponent-phase-strip-compact")).toBeNull();
+  });
+
+  it("keeps the solid blocking ring when the blocked attacker has left combat (CR 509.1g)", async () => {
+    const state = createFourPlayerState();
+    const blocker = buildGameObjectWithCoreTypes(["Creature"], {
+      id: 50, name: "Alpha", owner: 0, controller: 0, zone: "Battlefield",
+      printed_ref: { oracle_id: ORACLE, face_name: "Alpha" },
+      display_visible_to_viewer: true,
+      printing: { set_code: "own", collector_number: "1" },
+    });
+    state.objects = buildObjectMap(blocker);
+    state.battlefield = [50];
+    // The engine pruned the attacker from `blocker_assignments` but the
+    // creature is still a blocking creature: its `blocker_to_attacker` key
+    // survives with an empty attacker list (CR 510.1d).
+    state.combat = {
+      attackers: [],
+      blocker_assignments: {},
+      blocker_to_attacker: { "50": [] },
+      blockers_declared_by: [],
+      pending_blocker_declaration_events: [],
+      damage_assignments: {},
+      first_strike_done: false,
+      damage_step_index: null,
+      pending_damage: [],
+      regular_damage_done: false,
+    };
+    useGameStore.setState({ gameState: state, waitingFor: state.waiting_for });
+
+    render(<GameBoard effectiveMultiplayerBoardLayout="focused" />);
+
+    const highlight = await waitFor(() => {
+      const element = document.querySelector(
+        '[data-object-id="50"] [data-card-affordance-highlight="true"]',
+      );
+      expect(element).not.toBeNull();
+      return element as HTMLElement;
+    });
+    expect(highlight.className).toContain("ring-sky-400");
+  });
+
   it.each(["focused", "split"] as const)("updates real collapsed creature and land surfaces on unchanged state (%s)", async (layout) => {
     const state = createFourPlayerState();
     const objects = [0, 1, 2, 3].flatMap((controller) =>
@@ -212,5 +321,159 @@ describe("GameBoard multiplayer layout", () => {
     expect(container.querySelectorAll("[data-grouped-ids]")).toHaveLength(seats.length * 4);
     expect(useGameStore.getState().gameState).toBe(state);
     expect(useUiStore.getState().selectedAttackers).toEqual([2]);
+  });
+});
+
+describe("GameBoard state light", () => {
+  const contest = {
+    type: "PhysicalContest",
+    data: { contest: {}, source_id: 1 },
+  } as unknown as WaitingFor;
+
+  beforeEach(() => {
+    useGameStore.setState({
+      gameMode: "local",
+      gameState: createFourPlayerState(),
+      waitingFor: { type: "Priority", data: { player: 0 } },
+      legalActionsByObject: {},
+    });
+    useUiStore.setState({ focusedOpponent: 2, blockerAssignments: new Map() });
+    useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false });
+    usePreferencesStore.setState({
+      ...usePreferencesStore.getInitialState(),
+      multiplayerBoardLayout: "focused",
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    usePreferencesStore.setState(usePreferencesStore.getInitialState());
+    useGameStore.setState({ gameState: null });
+    useUiStore.setState(useUiStore.getInitialState());
+    useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false });
+  });
+
+  /** Lights drawn by the board itself (not by a split pane). The wash stays
+   *  mounted to fade out, so only the lit ones count. */
+  function tableLights(container: HTMLElement): HTMLElement[] {
+    return Array.from(container.querySelectorAll<HTMLElement>(
+      '[data-state-act][data-state-lit="true"]',
+    ))
+      .filter((el) => el.closest('[data-testid^="opponent-seat-pane-"]') === null);
+  }
+
+  it("lights only the shown area for a spectator in the focused layout", () => {
+    useGameStore.setState({
+      gameMode: "spectate",
+      // A real decision lights at once; an ordinary priority window now waits
+      // for the shared pause, which this layout test does not exercise.
+      waitingFor: waitingForFactory.targetSelection({ player: 3 }).build(),
+    });
+    useMultiplayerStore.setState({ isSpectator: true });
+
+    const { container } = render(<GameBoard effectiveMultiplayerBoardLayout="focused" />);
+
+    // Seat 3 acts, but the board shows focused opponent 2 and the bottom seat:
+    // nothing is on screen for the actor, so no wash may light.
+    expect(tableLights(container)).toHaveLength(0);
+
+    act(() => useUiStore.setState({ focusedOpponent: 3 }));
+    const lights = tableLights(container);
+    expect(lights).toHaveLength(1);
+    expect(lights[0]).toHaveAttribute("data-state-side", "top");
+    expect(lights[0]).toHaveAttribute("data-state-tone", "rose");
+  });
+
+  it("lights the bottom seat's own area in the split layout", () => {
+    useGameStore.setState({
+      gameMode: "spectate",
+      waitingFor: waitingForFactory.targetSelection({ player: 0 }).build(),
+    });
+    useMultiplayerStore.setState({ isSpectator: true });
+
+    const { container } = render(<GameBoard effectiveMultiplayerBoardLayout="split" />);
+
+    const lights = tableLights(container);
+    expect(lights).toHaveLength(1);
+    expect(lights[0]).toHaveAttribute("data-state-side", "bottom");
+    expect(lights[0]).toHaveAttribute("data-state-tone", "rose");
+  });
+
+  it("lights a split pane for the opponent acting in that pane", () => {
+    useGameStore.setState({
+      gameMode: "spectate",
+      waitingFor: waitingForFactory.targetSelection({ player: 3 }).build(),
+    });
+    useMultiplayerStore.setState({ isSpectator: true });
+
+    const { container } = render(<GameBoard effectiveMultiplayerBoardLayout="split" />);
+
+    expect(tableLights(container)).toHaveLength(0);
+    const paneLight = container.querySelector(
+      '[data-testid="opponent-seat-pane-3"] [data-state-act][data-state-lit="true"]',
+    );
+    expect(paneLight).toHaveAttribute("data-state-tone", "rose");
+  });
+
+  it("does not flash the split waiting reason on an automatic pass, but shows a real choice immediately", () => {
+    useGameStore.setState({ waitingFor: { type: "Priority", data: { player: 3 } } });
+    render(<GameBoard effectiveMultiplayerBoardLayout="split" />);
+    expect(screen.queryByTestId("seat-waiting-reason-3")).toBeNull();
+    act(() => useGameStore.setState({ waitingFor: waitingForFactory.targetSelection({ player: 3 }).build() }));
+    expect(screen.getByTestId("seat-waiting-reason-3")).toBeInTheDocument();
+  });
+
+  it("keeps the wash mounted after a rose light clears so it can fade out", () => {
+    useGameStore.setState({
+      gameMode: "spectate",
+      waitingFor: waitingForFactory.targetSelection({ player: 2 }).build(),
+    });
+    useMultiplayerStore.setState({ isSpectator: true });
+
+    const { container } = render(<GameBoard effectiveMultiplayerBoardLayout="focused" />);
+    expect(tableLights(container)).toHaveLength(1);
+
+    act(() => {
+      useGameStore.setState({ waitingFor: null });
+    });
+
+    expect(tableLights(container)).toHaveLength(0);
+    // Still in the DOM with its last tone: opacity, not mounting, is what
+    // animates the fade.
+    const wash = container.querySelector<HTMLElement>('[data-state-act][data-state-tone="rose"]');
+    expect(wash).not.toBeNull();
+    expect(wash).toHaveAttribute("data-state-lit", "false");
+  });
+
+  it("paints the table wash into the page background host when one is given", () => {
+    useGameStore.setState({
+      waitingFor: waitingForFactory.targetSelection({ player: 0 }).build(),
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
+
+    const { container } = render(
+      <GameBoard effectiveMultiplayerBoardLayout="focused" tableWashHost={host} />,
+    );
+
+    const wash = host.querySelector<HTMLElement>('[data-state-act][data-state-lit="true"]');
+    expect(wash).not.toBeNull();
+    expect(wash).toHaveAttribute("data-state-tone", "emerald");
+    // The board itself no longer holds the wash: it is a page background layer.
+    expect(container.querySelector("[data-state-act]")).toBeNull();
+    host.remove();
+  });
+
+  it("renders a Physical Contest's shared light from the model, not from actors", () => {
+    useGameStore.setState({ waitingFor: contest });
+
+    const { container } = render(<GameBoard effectiveMultiplayerBoardLayout="split" />);
+
+    const lights = tableLights(container);
+    expect(lights).toHaveLength(1);
+    expect(lights[0]).toHaveAttribute("data-state-side", "bottom");
+    expect(lights[0]).toHaveAttribute("data-state-tone", "amber");
+    expect(container.querySelector('[data-testid="opponent-seat-pane-1"] [data-state-act][data-state-lit="true"]'))
+      .not.toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { GameState } from "../adapter/types";
+import type { GameState, ObjectAction } from "../adapter/types";
 import type { AnimationStep, PositionSnapshot } from "../animation/types";
 
 /**
@@ -10,7 +10,8 @@ import type { AnimationStep, PositionSnapshot } from "../animation/types";
  * combat and then jumps. Each entry here is an engine-reported
  * `LifeChanged.new_total` whose hit has already landed on screen, which lets the
  * readout tick per hit while staying engine-authoritative — no amount is ever
- * accumulated client-side.
+ * accumulated client-side. On a shared-life side the value is the side's total
+ * (CR 810.9a) and every member's entry receives it together.
  */
 interface DisplayedLifeTotals {
   /**
@@ -39,6 +40,15 @@ interface AnimationStoreState {
   isPlaying: boolean;
   positionRegistry: Map<number, DOMRect>;
   animationNewState: GameState | null;
+  /**
+   * The engine's legal actions for the state the presentation commits,
+   * captured from the same engine snapshot as `animationNewState` (one
+   * adapter round-trip; never re-read or inferred). The store's own
+   * `legalActionsByObject` still describes the state BEFORE the presented
+   * action, so a presentation that needs post-action legality (e.g. a drawn
+   * card that is castable once committed) must read this, not that.
+   */
+  animationLegalActionsByObject: Record<string, ObjectAction[]> | null;
   displayedLife: DisplayedLifeTotals | null;
   /**
    * Objects the active step presents itself — e.g. the two cards a meld forge
@@ -53,11 +63,20 @@ interface AnimationStoreState {
    * outlive its step. Only `clearQueue` resets it.
    */
   flightVeiledObjectIds: ReadonlySet<number>;
+  /**
+   * Objects the pending-cast hold is the one visible copy of. A cast announced
+   * onto the stack keeps its object in the origin zone until the payment
+   * commits (CR 601.2a), so the hand card, the commander slot and the stack
+   * entry all render the same object. The hold owns this veil for as long as it
+   * is up; it is not reset by a step change or a queue skip, which may happen
+   * while the prompt is still open.
+   */
+  holdVeiledObjectIds: ReadonlySet<number>;
   /** Whether the card VFX layer is mounted and initialised, so it presents
    *  steps as GL effects (the New style); Classic presents them otherwise. */
   cardVfxReady: boolean;
   /**
-   * The pace the Director last applied (speed preference × stack pressure), or
+   * The pace the Director last applied (the speed preference), or
    * null when no run has been paced. Presentation reads this through
    * `usePresentationPace()`; the Director's clock reads it too.
    */
@@ -86,7 +105,10 @@ interface AnimationStoreActions {
   captureSnapshot: () => PositionSnapshot;
   registerPosition: (objectId: number, rect: DOMRect) => void;
   getPosition: (objectId: number) => DOMRect | undefined;
-  setAnimationNewState: (state: GameState | null) => void;
+  setAnimationNewState: (
+    state: GameState | null,
+    legalActionsByObject?: Record<string, ObjectAction[]> | null,
+  ) => void;
   /** Record an engine-reported life total whose hit has just landed on screen. */
   recordDisplayedLife: (playerId: number, life: number, engineCommitEpoch: number) => void;
   /** Hide these objects' board cards for the rest of the active step. */
@@ -95,6 +117,10 @@ interface AnimationStoreActions {
   veilFlight: (objectId: number) => void;
   /** Release a flight veil. */
   unveilFlight: (objectId: number) => void;
+  /** Hide every surface of the object a pending-cast hold is presenting. */
+  veilForHold: (objectId: number) => void;
+  /** Release the pending-cast hold's veil. */
+  unveilForHold: (objectId: number) => void;
   setCardVfxReady: (ready: boolean) => void;
   /** Record that no snapshot handed to the presentation so far will commit. */
   abandonPendingSnapshotCommits: () => void;
@@ -114,9 +140,11 @@ export const useAnimationStore = create<AnimationStore>()((set, get) => ({
   isPlaying: false,
   positionRegistry: new Map(),
   animationNewState: null,
+  animationLegalActionsByObject: null,
   displayedLife: null,
   veiledObjectIds: NO_VEILED_OBJECTS,
   flightVeiledObjectIds: NO_VEILED_OBJECTS,
+  holdVeiledObjectIds: NO_VEILED_OBJECTS,
   cardVfxReady: false,
   pace: null,
   presentationSnapshotSeq: 0,
@@ -163,6 +191,7 @@ export const useAnimationStore = create<AnimationStore>()((set, get) => ({
         activeGeneration: state.activeGeneration + 1,
         isPlaying: false,
         animationNewState: null,
+        animationLegalActionsByObject: null,
         veiledObjectIds: NO_VEILED_OBJECTS,
         pace: null,
       }));
@@ -193,7 +222,10 @@ export const useAnimationStore = create<AnimationStore>()((set, get) => ({
 
   getPosition: (objectId) => get().positionRegistry.get(objectId),
 
-  setAnimationNewState: (state) => set({ animationNewState: state }),
+  setAnimationNewState: (state, legalActionsByObject) => set({
+    animationNewState: state,
+    animationLegalActionsByObject: state ? legalActionsByObject ?? null : null,
+  }),
 
   recordDisplayedLife: (playerId, life, engineCommitEpoch) => {
     set((state) => {
@@ -224,6 +256,18 @@ export const useAnimationStore = create<AnimationStore>()((set, get) => ({
     });
   },
 
+  veilForHold: (objectId) => {
+    set((state) => ({ holdVeiledObjectIds: new Set([...state.holdVeiledObjectIds, objectId]) }));
+  },
+
+  unveilForHold: (objectId) => {
+    set((state) => {
+      const next = new Set(state.holdVeiledObjectIds);
+      next.delete(objectId);
+      return { holdVeiledObjectIds: next };
+    });
+  },
+
   setCardVfxReady: (ready) => set({ cardVfxReady: ready }),
 
   abandonPendingSnapshotCommits: () => set((state) => ({
@@ -236,6 +280,7 @@ export const useAnimationStore = create<AnimationStore>()((set, get) => ({
     activeGeneration: state.activeGeneration + 1,
     isPlaying: false,
     animationNewState: null,
+    animationLegalActionsByObject: null,
     displayedLife: null,
     veiledObjectIds: NO_VEILED_OBJECTS,
     flightVeiledObjectIds: options?.keepFlightVeils

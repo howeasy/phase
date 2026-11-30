@@ -1,14 +1,18 @@
 import { memo, useRef } from "react";
 import { motion } from "framer-motion";
-import type { PanInfo } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
 import type { CompanionInfo } from "../../adapter/types.ts";
 import { getCardImageSrcSetProps } from "../card/cardImageSrcSet.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
+import { useCardGesture } from "../../hooks/useCardGesture.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
-import { dispatchAction } from "../../game/dispatch.ts";
-import { DRAG_PLAY_THRESHOLD } from "../../hooks/useDragToCast.ts";
+import { dispatchAction, dispatchActionWithOutcome } from "../../game/dispatch.ts";
+import { decideCardRelease } from "../../game/cardGesture/release.ts";
+import { useCardCarry } from "../../animation/cardCarry.ts";
+import { UNPLAYABLE_ROSE_EDGE } from "../../animation/unplayableCard.ts";
+import { useUnplayableNudge } from "../../hooks/useUnplayableNudge.ts";
+import { GAME_Z } from "../../constants/ui.ts";
 import type { ZoneTheme } from "../../viewmodel/zoneAffordance.ts";
 
 interface CompanionFanCardProps {
@@ -21,6 +25,12 @@ interface CompanionFanCardProps {
   arcOffset: number;
   restingY: number;
   hoverY: number;
+  /** Desktop slim bar: lift clear of the bar on hover and paint above it. */
+  slimBar?: boolean;
+  /** The hand is deliberately lifted; resting companion joins the band. */
+  expanded?: boolean;
+  /** The layer a carried card uses, derived above every resting sibling. */
+  dragZIndex?: number;
   marginLeft: string | number;
   zIndex: number;
 }
@@ -44,11 +54,13 @@ const CompanionFanCard = memo(function CompanionFanCard({
   arcOffset,
   restingY,
   hoverY,
+  slimBar = false,
+  expanded = false,
+  dragZIndex = GAME_Z.handDrag,
   marginLeft,
   zIndex,
 }: CompanionFanCardProps) {
   const { t } = useTranslation("game");
-  const setDragging = useUiStore((s) => s.setDragging);
   const cardName = companion.card.card.name;
   const { src, rungs, advanceFailedSource } = useCardImage(cardName, {
     size: "normal",
@@ -57,52 +69,125 @@ const CompanionFanCard = memo(function CompanionFanCard({
     oracleId: companion.card.card.scryfall_oracle_id ?? undefined,
     ownerPrinting: companion.printing,
   });
-  // Suppress dragSnapToOrigin only when the flick actually activated, so a
-  // short/sideways drag springs back into the fan instead of flying off.
-  const playedRef = useRef(false);
-
-  const activate = () => dispatchAction({ type: "CompanionToHand" });
+  // Both the click and the flick dispatch the GLOBAL `CompanionToHand`; one
+  // gesture now covers both, so a successful drag cannot activate twice (the
+  // synthetic click is swallowed) and a short/sideways drag sends nothing.
+  const activate = () => {
+    void dispatchAction({ type: "CompanionToHand" });
+  };
+  const interactionDisabled = useUiStore((s) => s.boardChoiceLayerActive);
+  const { rose: refusalRose, nudge } = useUnplayableNudge();
+  const nudgeRef = useRef<HTMLDivElement>(null);
+  // The wing/hand carry, identically: the companion is another card in the fan.
+  const carry = useCardCarry(rotation);
+  const gesture = useCardGesture<HTMLDivElement>({
+    source: "companion",
+    // An unactivatable companion still lifts: the refusal is a carry plus the
+    // shake home, so the drag must be available whenever the board is.
+    draggable: !interactionDisabled,
+    disabled: interactionDisabled,
+    playable: canActivate,
+    restY: () => restingY + arcOffset,
+    decide: ({ offset }) => decideCardRelease({
+      source: "companion",
+      offset,
+      insideHand: false,
+      reorderAllowed: false,
+      eligible: canActivate,
+      disabled: interactionDisabled,
+      livePrompt: false,
+    }),
+    commitPlay: () => dispatchActionWithOutcome({ type: "CompanionToHand" }),
+    onLift: (_event, element) => {
+      carry.begin(element);
+    },
+    onSample: (info) => carry.sample(info.offset, info.point),
+    onRelease: (aboveLine) => {
+      if (canActivate || !aboveLine) carry.release();
+    },
+    onRefuseGlide: () => carry.release(),
+    onCancel: () => carry.release(),
+  });
+  // While the lift owns the pose its spring is the card's only size.
+  const carrying = carry.enabled && gesture.phase !== "Idle";
+  const roseEdge = !canActivate && (gesture.armed || gesture.refusing || refusalRose);
+  // Resting under the slim bar; an expanded hand joins the lifted band above
+  // the battlefield row, exactly like the hand's own cards.
+  const restingZ = slimBar
+    ? (expanded
+        ? Math.min(GAME_Z.handLifted + zIndex, GAME_Z.slimBar - 1)
+        : Math.min(zIndex, GAME_Z.slimBar - 1))
+    : zIndex;
 
   return (
     <motion.div
+      ref={gesture.scope}
       layout
       initial={{ opacity: 0, y: restingY + 10 }}
-      animate={{ opacity: 1, y: restingY + arcOffset, rotate: rotation }}
+      animate={{
+        opacity: 1,
+        y: restingY + arcOffset,
+        ...(carry.enabled ? {} : { rotate: rotation }),
+      }}
       exit={{ opacity: 0, scale: 0.8 }}
-      whileHover={{ y: hoverY + arcOffset, scale: 1.08, zIndex: 30 }}
-      whileDrag={{ scale: 1.05, zIndex: 9999 }}
-      transition={{ duration: 0.25, layout: { duration: 0.15, delay: 0 } }}
-      drag={canActivate}
-      dragConstraints={false}
-      dragElastic={0}
-      dragSnapToOrigin={!playedRef.current}
-      onDragStart={() => {
-        playedRef.current = false;
-        setDragging(true);
+      whileHover={{
+        y: slimBar ? -arcOffset - 36 : hoverY + arcOffset,
+        zIndex: slimBar ? GAME_Z.handActive : 30,
+        ...(carrying ? {} : { scale: 1.08 }),
       }}
-      onDragEnd={(_event, info: PanInfo) => {
-        setDragging(false);
-        // Cast-only: flick up past the threshold. Legality is already gated by
-        // `canActivate` (drag is disabled otherwise), so no extra check here.
-        if (info.offset.y < DRAG_PLAY_THRESHOLD) {
-          playedRef.current = true;
-          activate();
-        }
-      }}
+      whileDrag={
+        carry.enabled
+          ? { scale: 1, zIndex: dragZIndex, transition: { duration: 0, delay: 0 } }
+          : { scale: 1.05, zIndex: dragZIndex }
+      }
+      transition={carrying
+        ? { duration: 0, layout: { duration: 0.15, delay: 0 } }
+        : { duration: 0.25, layout: { duration: 0.15, delay: 0 } }}
+      {...gesture.surface}
       onClick={(e) => {
         e.stopPropagation();
+        if (gesture.consumeClick()) return;
         if (canActivate) activate();
+        else nudge(nudgeRef.current);
       }}
       className={`relative cursor-pointer leading-[0] select-none ${
         canActivate ? "" : "cursor-default"
       }`}
-      style={{ marginLeft, zIndex }}
+      style={{
+        marginLeft,
+        // Resting under the slim bar; a hover or carry raises its own layer.
+        zIndex: restingZ,
+      }}
       title={
         canActivate
           ? t("zone.companionActivate", { name: cardName })
           : t("zone.companionTitle", { name: cardName })
       }
     >
+      {carry.enabled && (
+        <motion.div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 rounded-lg bg-black"
+          style={{
+            x: carry.shadowX,
+            y: carry.shadowY,
+            scale: carry.shadowScale,
+            opacity: carry.shadowOpacity,
+            filter: carry.shadowFilter,
+          }}
+        />
+      )}
+      <motion.div
+        ref={nudgeRef}
+        data-card-carry
+        className={`relative rounded-lg transition-shadow duration-150 ${roseEdge ? UNPLAYABLE_ROSE_EDGE : ""}`}
+        style={carry.enabled
+          ? {
+              transform: carry.transform,
+              willChange: "transform",
+            }
+          : undefined}
+      >
       <div
         className={`relative overflow-hidden rounded-lg border ${theme.cardBorder}`}
       >
@@ -130,6 +215,20 @@ const CompanionFanCard = memo(function CompanionFanCard({
       {canActivate && (
         <div className={`pointer-events-none absolute inset-0 rounded-lg ${theme.ring}`} />
       )}
+      {carry.enabled && (
+        <motion.div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 rounded-lg"
+          style={{
+            opacity: carry.sheenOpacity,
+            backgroundImage:
+              "linear-gradient(115deg, transparent 35%, rgba(255,255,255,0.5) 50%, transparent 65%)",
+            backgroundSize: "260% 100%",
+            backgroundPosition: carry.sheenPosition,
+          }}
+        />
+      )}
+      </motion.div>
     </motion.div>
   );
 });

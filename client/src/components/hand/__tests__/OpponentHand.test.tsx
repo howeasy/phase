@@ -1,9 +1,10 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
+import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import {
   buildGameObjectWithCoreTypes,
@@ -23,7 +24,7 @@ import { OpponentHand } from "../OpponentHand.tsx";
 
 vi.mock("../../../hooks/useCardImage.ts", () => ({
   useCardImage: (cardName: string) => ({
-    src: cardName ? `${cardName}.png` : null,
+    src: cardName && cardName !== "Missing art" ? `${cardName}.png` : null,
     isLoading: false,
   }),
   useCardBackImage: () => ({
@@ -71,10 +72,18 @@ describe("OpponentHand", () => {
       gameState: createGameState(),
     });
     useUiStore.setState({ focusedOpponent: 1 });
+    usePreferencesStore.setState({
+      animationSpeedMultiplier: 1,
+      pacingMultipliers: { effects: 1, combat: 1, banners: 1 },
+    });
   });
 
   afterEach(() => {
     cleanup();
+    usePreferencesStore.setState({
+      animationSpeedMultiplier: 1,
+      pacingMultipliers: { effects: 1, combat: 1, banners: 1 },
+    });
     Object.defineProperty(window, "innerHeight", {
       configurable: true,
       writable: true,
@@ -182,6 +191,26 @@ describe("OpponentHand", () => {
     expect(screen.getByAltText("Explicit Opponent Card")).toBeInTheDocument();
   });
 
+  it("lets the split fan inspect a revealed card's text fallback but not its hidden neighbor", () => {
+    const shown = { ...cardObject(11, 1, "Missing art"), display_visible_to_viewer: true };
+    const hidden = { ...cardObject(12, 1, "Secret"), display_visible_to_viewer: false };
+    usePreferencesStore.setState({ cardPreviewHoverDelayMs: 0 });
+    useUiStore.getState().dismissPreview();
+    useGameStore.setState({
+      gameState: buildGameState({
+        players: buildPlayers([0, { id: 1, hand: [11, 12] }]),
+        objects: buildObjectMap(shown, hidden),
+      }),
+    });
+    const { container } = render(<OpponentHand layout="split" playerId={1} />);
+    const face = screen.getByRole("img", { name: "Missing art" });
+    expect(face.closest("[data-card-hover]")).toHaveClass("pointer-events-auto");
+    expect(container.querySelector('[data-opponent-hand-card="12"] [data-card-hover]')).toBeNull();
+    fireEvent.pointerEnter(face, { pointerType: "pen" });
+    expect(useUiStore.getState().inspectedObjectId).toBe(11);
+    useUiStore.getState().dismissPreview();
+  });
+
   it("does not reconstruct visibility from a private-look payload", () => {
     useGameStore.setState({
       gameState: { ...createGameState(), private_look_player: 1, private_look_ids: [22] },
@@ -225,6 +254,30 @@ describe("OpponentHand", () => {
       expect(cardNode(container)!.style.opacity).toBe("0");
       expect(cardNode(container)!.style.transform).toBe("translateY(-60px)");
       expect(cardNode(container)!.style.visibility).toBe("");
+    });
+
+    it("mounts at rest at speed 0, when no flight will veil it", () => {
+      // Speed 0 queues no presentation at all, so the card must not play its
+      // entrance on a draw either.
+      usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
+
+      const { container } = render(<OpponentHand playerId={1} />);
+
+      expect(cardNode(container)!.style.opacity).toBe("1");
+      expect(cardNode(container)!.style.transform).not.toBe("translateY(-60px)");
+    });
+
+    it("mounts at rest at zero effects pacing, when no flight is presented", () => {
+      // A zero effects pacing drops the draw before its choreography takes a
+      // veil, so nothing would ever unveil a mounting card.
+      usePreferencesStore.setState({
+        pacingMultipliers: { effects: 0, combat: 1, banners: 1 },
+      });
+
+      const { container } = render(<OpponentHand playerId={1} />);
+
+      expect(cardNode(container)!.style.opacity).toBe("1");
+      expect(cardNode(container)!.style.transform).not.toBe("translateY(-60px)");
     });
 
     it("shows without replaying the entrance once the flight releases it", () => {

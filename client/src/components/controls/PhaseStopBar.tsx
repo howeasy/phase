@@ -1,6 +1,6 @@
 import type { ParseKeys, TFunction } from "i18next";
 import type { Phase, PhaseStop, PhaseStopScope } from "../../adapter/types";
-import { useId } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useGameStore } from "../../stores/gameStore";
@@ -31,6 +31,23 @@ const COMBAT_PHASES: Phase[] = [
   "DeclareBlockers",
   "CombatDamage",
   "EndCombat",
+];
+
+/** Display order of the ten tiles, in one row above the plate (layout B).
+ *  Untap and Cleanup have no tile — `TurnStepLabel` names them — but they do
+ *  bound the read: nothing is later than Untap, and everything is at Cleanup.
+ *  Kept in step order so `tileIndex > currentIndex` says "later than now". */
+export const PHASE_TILE_ORDER: readonly Phase[] = [
+  "Upkeep",
+  "Draw",
+  "PreCombatMain",
+  "BeginCombat",
+  "DeclareAttackers",
+  "DeclareBlockers",
+  "CombatDamage",
+  "EndCombat",
+  "PostCombatMain",
+  "End",
 ];
 
 // i18n key suffix per phase, used to look up the localized label/description
@@ -69,6 +86,53 @@ export const SCOPE_DOT_CLASS: Record<PhaseStopScope, string> = {
   OwnTurn: "bg-emerald-400",
   OpponentsTurns: "bg-rose-400",
 };
+
+/** The same scope hue as a tile border. A stop is an outline plus a bar in the
+ *  scope colour (mock-up `stops`), not the old 4px dot. Keep the three maps'
+ *  hues in sync; Tailwind needs the full literal class names. */
+export const SCOPE_BORDER_CLASS: Record<PhaseStopScope, string> = {
+  AllTurns: "border-amber-400",
+  OwnTurn: "border-emerald-400",
+  OpponentsTurns: "border-rose-400",
+};
+
+/** Index of a phase among the ten tiles. Untap maps before the row and Cleanup
+ *  after it, so neither claims a current tile while both still set the bounds
+ *  the progress read uses. */
+function phaseTileIndex(phase: Phase | undefined): number {
+  if (phase === undefined) return -1;
+  if (phase === "Cleanup") return PHASE_TILE_ORDER.length;
+  return PHASE_TILE_ORDER.indexOf(phase);
+}
+
+const PHASE_FLASH_MS = 600;
+
+/**
+ * True for `PHASE_FLASH_MS` after this tile became the current step, so the new
+ * tile can flash (mock-up `.flash`). The first render at the current phase never
+ * flashes, and speed 0 suppresses it; the CSS media query suppresses the
+ * animation itself under reduced motion.
+ */
+function usePhaseFlash(isActive: boolean): boolean {
+  const currentPhase = useGameStore((s) => s.gameState?.phase);
+  const speed = usePreferencesStore((s) => s.animationSpeedMultiplier);
+  const seenPhase = useRef<Phase | undefined>(undefined);
+  const [flash, setFlash] = useState(false);
+
+  useEffect(() => {
+    const previous = seenPhase.current;
+    seenPhase.current = currentPhase;
+    if (!isActive || !(speed > 0) || previous === undefined || previous === currentPhase) {
+      setFlash(false);
+      return;
+    }
+    setFlash(true);
+    const timer = window.setTimeout(() => setFlash(false), PHASE_FLASH_MS);
+    return () => window.clearTimeout(timer);
+  }, [currentPhase, isActive, speed]);
+
+  return flash;
+}
 
 function getPhaseTooltip(
   t: PhaseTranslate,
@@ -123,15 +187,77 @@ export function usePhaseStopCycle(phase: Phase): {
   return { stop, cyclePhase };
 }
 
-function PhaseDot({ phase }: { phase: Phase }) {
+/**
+ * One phase tile. Two densities share the same read:
+ * - `row`: the landscape-phone combat group behind the action rail's "more"
+ *   control; the current tile widens to name its step.
+ * - `bar`: the desktop slim bar's ten tiles (28px); the current one widens to
+ *   name its step, and the single global `PhaseTick` draws the amber mark.
+ *
+ * Progress (mock-up `progress`): a tile is filled with a thin underline only
+ * when the engine's own `steps_started_this_turn` tally reports that step
+ * began at least once this turn and the step is not the current one. The
+ * engine counts only steps that actually began — a skipped step is not
+ * counted (CR 500.11), while CR 510.4's second combat damage step and CR
+ * 514.3a's repeated cleanup step are — so a skipped combat stays unfilled, a
+ * board attached mid-turn fills the steps the turn already passed, and a step
+ * that already happened stays filled when an added combat moves the turn back
+ * over it. Tiles later than the current step are dimmed — unless they started
+ * or carry a stop.
+ */
+function PhaseDot({
+  phase,
+  density = "row",
+}: {
+  phase: Phase;
+  density?: "row" | "bar";
+}) {
   const { t } = useTranslation("game");
   const tooltipId = useId();
   const currentPhase = useGameStore((s) => s.gameState?.phase);
+  // The one progress authority: the engine's own count of this step begun
+  // this turn. The opponent strip reads the same tally, so both renders agree.
+  const startedThisTurn = useGameStore(
+    (s) => s.gameState?.steps_started_this_turn?.[phase] ?? 0,
+  );
   const { stop, cyclePhase } = usePhaseStopCycle(phase);
 
   const isActive = phase === currentPhase;
   const hasStop = stop !== undefined;
+  const tileIndex = PHASE_TILE_ORDER.indexOf(phase);
+  const currentIndex = phaseTileIndex(currentPhase);
+  const isDone = !isActive && startedThisTurn > 0;
+  const isLater =
+    !isActive
+    && !isDone
+    && tileIndex >= 0
+    && currentPhase !== undefined
+    && tileIndex > currentIndex;
+  const flash = usePhaseFlash(isActive);
   const tooltip = getPhaseTooltip(t, phase, stop?.scope, isActive);
+
+  // The slim bar uses 28px tiles (mock-up `.tile`); the row density stays the
+  // landscape phone's larger, tap-friendlier size.
+  const sizing = density === "bar"
+    ? `h-7 rounded-[7px] p-0 ${isActive ? "w-auto gap-1.5 px-2" : "w-7"}`
+    : `h-6 w-6 gap-1.5 rounded-[7px] lg:h-8 lg:p-1 ${
+        isActive ? "lg:w-auto lg:min-w-8 lg:px-2" : "lg:w-8"
+      }`;
+  const fill = isActive
+    ? "bg-cyan-950/82 text-white"
+    : isDone
+      ? "bg-cyan-400/10 text-cyan-200"
+      : hasStop
+        ? "bg-white/8 text-slate-200 hover:border-white/20 hover:text-white"
+        : "bg-transparent text-slate-500 hover:border-white/10 hover:bg-white/5 hover:text-slate-200";
+  const border = stop
+    ? SCOPE_BORDER_CLASS[stop.scope]
+    : isActive ? "border-cyan-300/45" : "border-transparent";
+  const dimmed = isLater && !hasStop ? "opacity-55" : "";
+  const iconClass =
+    density === "bar"
+      ? "h-3.5 w-3.5 shrink-0"
+      : "h-3 w-3 shrink-0 lg:h-4 lg:w-4";
 
   return (
     <button
@@ -140,21 +266,37 @@ function PhaseDot({ phase }: { phase: Phase }) {
       aria-label={tooltip}
       aria-describedby={tooltipId}
       aria-pressed={hasStop}
-      className={`group relative flex h-6 w-6 items-center justify-center rounded-[7px] border transition-colors duration-150 lg:h-8 lg:w-8 lg:p-1 ${
-        isActive
-          ? "border-cyan-300/45 bg-cyan-950/82 text-white"
-          : hasStop
-            ? "border-white/12 bg-white/8 text-slate-200 hover:border-white/20 hover:text-white"
-            : "border-transparent bg-transparent text-slate-500 hover:border-white/10 hover:bg-white/5 hover:text-slate-200"
-      }`}
+      data-phase-current={isActive ? "true" : undefined}
+      data-phase-done={isDone ? "true" : undefined}
+      data-phase-dimmed={isLater && !hasStop ? "true" : undefined}
+      data-phase-stop={stop?.scope}
+      className={`group relative flex items-center justify-center border transition-colors duration-150 ${sizing} ${border} ${fill} ${dimmed} ${flash ? "phase-tile-flash" : ""}`}
     >
+      <PhaseIconFor phase={phase} className={iconClass} />
       {isActive && (
-        <span className="absolute -top-1 left-1/2 h-1 w-3 -translate-x-1/2 rounded-[2px] bg-amber-300" />
+        <span
+          aria-hidden
+          className={
+            density === "bar"
+              ? "whitespace-nowrap text-[11px] font-bold"
+              : "hidden whitespace-nowrap text-[11px] font-bold lg:inline"
+          }
+        >
+          {t(`phaseShortName.${phase}`)}
+        </span>
       )}
-      <PhaseIconFor phase={phase} className="h-3 w-3 lg:h-4 lg:w-4" />
+      {isDone && !isActive && (
+        <span
+          aria-hidden
+          data-phase-done-underline
+          className="pointer-events-none absolute inset-x-0.5 bottom-0.5 h-0.5 rounded-sm bg-cyan-400/55"
+        />
+      )}
       {stop && (
         <span
-          className={`absolute -bottom-0.5 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full ${SCOPE_DOT_CLASS[stop.scope]}`}
+          aria-hidden
+          data-phase-stop-bar
+          className={`pointer-events-none absolute inset-x-0.5 -bottom-1 h-1 rounded-sm ${SCOPE_DOT_CLASS[stop.scope]}`}
         />
       )}
       <GameplayTooltip id={tooltipId}>
@@ -164,8 +306,9 @@ function PhaseDot({ phase }: { phase: Phase }) {
   );
 }
 
-/** Upkeep, Draw, Main1 — placed to the left of the player avatar.
- *  Hidden on mobile (<lg) where the dots are too small to tap and crowd the HUD. */
+/** Upkeep, Draw, Main1 — the left group of the compact-height desktop's
+ *  stacked row above the plate (below `lg`, and on a short desktop window, the
+ *  layout is unchanged). */
 export function PhaseIndicatorLeft() {
   return (
     <div className="hidden items-center gap-0.5 rounded-[10px] border border-white/10 bg-slate-950/88 px-1 py-1 lg:flex lg:px-1.5">
@@ -176,8 +319,7 @@ export function PhaseIndicatorLeft() {
   );
 }
 
-/** Main2, End — placed to the right of the player avatar.
- *  Hidden on mobile (<lg) where the dots are too small to tap and crowd the HUD. */
+/** Main2, End — the right group of the compact-height desktop's stacked row. */
 export function PhaseIndicatorRight() {
   return (
     <div className="hidden items-center gap-0.5 rounded-[10px] border border-white/10 bg-slate-950/88 px-1 py-1 lg:flex lg:px-1.5">
@@ -188,7 +330,44 @@ export function PhaseIndicatorRight() {
   );
 }
 
-/** BeginCombat through EndCombat — placed near ActionButton on the right side */
+/** The ten tiles, in step order, on the desktop slim bar. The three groups the
+ *  old stacked row split into stay visually grouped: 3px between tiles and a
+ *  5px spacer before Begin Combat and before the second main (mock-up
+ *  `tiles`). */
+const PHASE_GROUP_BREAK_BEFORE: Partial<Record<Phase, true>> = {
+  BeginCombat: true,
+  PostCombatMain: true,
+};
+
+export function PhaseBarTiles({ className = "" }: { className?: string } = {}) {
+  return (
+    <div
+      data-testid="bar-phase-tiles"
+      className={`flex items-center gap-[3px] ${className}`}
+    >
+      {PHASE_TILE_ORDER.map((phase) => (
+        <Fragment key={phase}>
+          {PHASE_GROUP_BREAK_BEFORE[phase] && (
+            <span aria-hidden className="w-[5px]" />
+          )}
+          <PhaseDot phase={phase} density="bar" />
+        </Fragment>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * The one phase tile the slim bar keeps when the hand area is too narrow for
+ * all ten. It still carries its own stop control; the bar's overflow popover
+ * exposes the other nine steps' stops.
+ */
+export function PhaseCurrentTile({ phase }: { phase: Phase }) {
+  return <PhaseDot phase={phase} density="bar" />;
+}
+
+/** BeginCombat through EndCombat — landscape phones keep this copy in the
+ *  action rail; the desktop bar renders every phase itself. */
 export function CombatPhaseIndicator() {
   const isCompactHeight = useIsCompactHeight();
   // Hide on landscape phones — non-essential and eats horizontal real estate
@@ -206,13 +385,76 @@ export function CombatPhaseIndicator() {
   );
 }
 
-/** @deprecated Use PhaseIndicatorLeft, PhaseIndicatorRight, CombatPhaseIndicator instead */
-export function PhaseStopBar() {
+/**
+ * One amber tick that glides between the three phase groups. The groups live
+ * in different widgets (left of the plate, beside the action dock, right of
+ * the plate), so the mark is measured from whichever tile carries
+ * `data-phase-current`. Polling is deliberately coarse: the tick's CSS
+ * transition carries the slide, and this only picks up layout moves the HUD's
+ * drag/resize observers cannot see.
+ */
+export function PhaseTick() {
+  const phase = useGameStore((s) => s.gameState?.phase);
+  const speed = usePreferencesStore((s) => s.animationSpeedMultiplier);
+  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+
+  useEffect(() => {
+    if (!phase) {
+      setPosition(null);
+      return;
+    }
+    const measure = () => {
+      // The slim bar renders the wide and narrow tile sets together and lets a
+      // container query pick one; only the displayed tile has a layout box, so
+      // skip hidden candidates instead of giving up on the first.
+      let rect: DOMRect | null = null;
+      for (const tile of document.querySelectorAll<HTMLElement>(
+        '[data-phase-current="true"]',
+      )) {
+        const candidate = tile.getBoundingClientRect();
+        if (candidate.width > 0 && candidate.height > 0) {
+          rect = candidate;
+          break;
+        }
+      }
+      if (!rect) {
+        setPosition(null);
+        return;
+      }
+      const box = rect;
+      const next = { left: box.left + box.width / 2, top: box.top - 5 };
+      setPosition((previous) =>
+        previous
+        && Math.abs(previous.left - next.left) < 0.5
+        && Math.abs(previous.top - next.top) < 0.5
+          ? previous
+          : next,
+      );
+    };
+
+    measure();
+    const frame = requestAnimationFrame(measure);
+    const interval = window.setInterval(measure, 500);
+    window.addEventListener("resize", measure);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearInterval(interval);
+      window.removeEventListener("resize", measure);
+    };
+  }, [phase]);
+
+  if (!position) return null;
   return (
-    <div className="flex items-center gap-1">
-      <PhaseIndicatorLeft />
-      <CombatPhaseIndicator />
-      <PhaseIndicatorRight />
-    </div>
+    <div
+      aria-hidden
+      className="phase-tick"
+      // The slide is 420ms by default; speed 0 removes the travel entirely,
+      // and the reduced-motion media query removes it in CSS.
+      style={{
+        left: `${position.left}px`,
+        top: `${position.top}px`,
+        transition: speed > 0 ? undefined : "none",
+      }}
+    />
   );
 }

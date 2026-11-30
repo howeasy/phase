@@ -1,9 +1,9 @@
 import { useMemo } from "react";
 
-import type { GameObject, PlayerId } from "../adapter/types.ts";
+import type { GameObject, GameState, ObjectAction, PlayerId } from "../adapter/types.ts";
 import { useGameStore } from "../stores/gameStore.ts";
 import { zoneSurfaceActionsForObject } from "../viewmodel/cardActionChoice.ts";
-import { resolvePileSeat } from "../viewmodel/gameStateView.ts";
+import { getPlayerZoneIds } from "../viewmodel/gameStateView.ts";
 
 /**
  * Castable / activatable objects in a player's graveyard or exile — engine
@@ -25,35 +25,39 @@ import { resolvePileSeat } from "../viewmodel/gameStateView.ts";
  * from the graveyard delve modal (`ZoneViewer`, `canDelveFromGraveyard`), which
  * keeps exactly the actions this hook drops.
  *
- * Consumed by `PlayerHand` to render the in-fan castable graveyard/exile wings.
+ * Pure selection: `PlayerHand` renders it from the committed store state, and
+ * the draw measurement (`presenters/classic.ts`) evaluates the same selection
+ * over the incoming animation snapshot so the fan it measures has the wings the
+ * commit will show. One membership rule, no second implementation.
  */
+export function selectCastableZoneObjects(
+  gameState: GameState | null | undefined,
+  legalActionsByObject: Record<string, ObjectAction[]> | null | undefined,
+  zone: "exile" | "graveyard",
+  playerId: PlayerId,
+): GameObject[] {
+  if (!gameState) return [];
+  const objects = gameState.objects;
+  return getPlayerZoneIds(gameState, zone, playerId)
+    .map((id) => objects[id])
+    .filter((obj): obj is GameObject => {
+      if (!obj) return false;
+      // Keep only cards the engine surfaces a genuine cast/play affordance
+      // for. A lone mana-payment tap (delve/convoke) is excluded — see the
+      // doc comment above.
+      return zoneSurfaceActionsForObject(legalActionsByObject ?? undefined, obj, obj.id).length > 0;
+    });
+}
+
+/** Consumed by `PlayerHand` to render the in-fan castable graveyard/exile wings. */
 export function useCastableZoneObjects(
   zone: "exile" | "graveyard",
   playerId: PlayerId,
 ): GameObject[] {
-  const objects = useGameStore((s) => s.gameState?.objects);
+  const gameState = useGameStore((s) => s.gameState);
   const legalActionsByObject = useGameStore((s) => s.legalActionsByObject);
-  const graveyard = useGameStore(
-    (s) => s.gameState?.players[resolvePileSeat(s.gameState, "graveyard", playerId)]?.graveyard,
+  return useMemo(
+    () => selectCastableZoneObjects(gameState, legalActionsByObject, zone, playerId),
+    [gameState, legalActionsByObject, zone, playerId],
   );
-  const exile = useGameStore((s) => s.gameState?.exile);
-
-  const zoneObjectIds = useMemo(() => {
-    if (zone === "graveyard") return graveyard ?? [];
-    if (!exile || !objects) return [];
-    return exile.filter((id) => objects[id]?.owner === playerId);
-  }, [zone, graveyard, exile, objects, playerId]);
-
-  return useMemo(() => {
-    if (!objects) return [];
-    return zoneObjectIds
-      .map((id) => objects[id])
-      .filter((obj): obj is GameObject => {
-        if (!obj) return false;
-        // Keep only cards the engine surfaces a genuine cast/play affordance
-        // for. A lone mana-payment tap (delve/convoke) is excluded — see the
-        // doc comment above.
-        return zoneSurfaceActionsForObject(legalActionsByObject, obj, obj.id).length > 0;
-      });
-  }, [zoneObjectIds, objects, legalActionsByObject]);
 }

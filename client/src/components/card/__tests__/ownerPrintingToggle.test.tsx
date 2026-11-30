@@ -38,7 +38,9 @@ const observation = vi.hoisted(() => ({
   deaths: [] as HTMLImageElement[],
 }));
 vi.mock("../../../game/dispatch.ts", () => ({
-  dispatchAction: dispatch, dispatchInteraction: vi.fn(), dispatchResolveAll: vi.fn(),
+  dispatchAction: dispatch,
+  dispatchActionWithOutcome: vi.fn(async () => ({ status: "applied" })),
+  dispatchInteraction: vi.fn(), dispatchResolveAll: vi.fn(),
   processRemoteUpdate: vi.fn(), restoreGameState: vi.fn(), currentSnapshot: observation.snapshot,
 }));
 vi.mock("../../../hooks/useGameDispatch.ts", () => ({ useGameDispatch: () => dispatch, currentSnapshot: observation.snapshot }));
@@ -404,7 +406,8 @@ describe("owner printing carrier surfaces (group 1)", () => {
       const { MobileHeldHandCard } = await import("../../hand/MobileHeldHandCard.tsx");
       const { OpponentHand } = await import("../../hand/OpponentHand.tsx");
       const held = (value: GameObject) => <MobileHeldHandCard object={value} gesture={{
-        objectId: value.id, phase: "drag", offsetX: 0, offsetY: 0, playable: false, castReady: false,
+        objectId: value.id, phase: "drag", offsetX: 0, offsetY: 0, grabX: 0, grabY: 0,
+        playable: false, castReady: false,
         sourceOrigin: { bottom: 748, centerX: 280, height: 168, rotation: 0, top: 580, width: 120 },
       }} />;
       const surface = render(kind === "drawer" ? <MobileHandDrawer />
@@ -952,6 +955,7 @@ describe("owner printing remaining carrier surfaces (group 2)", () => {
     const surface = render(kind === "cast" ? <CastArcAnimation snapshot={snapshot} from={{ x: 10, y: 10 }}
       to={{ x: 100, y: 100 }} mode="cast" onComplete={vi.fn()} />
       : <MillRevealAnimation cards={[{ objectId: object.id, snapshot, colors: [] }]}
+        timing={{ index: 0 }}
         from={{ x: 10, y: 10 }} to={{ x: 100, y: 100 }} onComplete={vi.fn()} />);
     await toggleCycle(env, surface.container);
   });
@@ -1010,7 +1014,7 @@ describe("owner printing remaining carrier surfaces (group 2)", () => {
         route: { from: "Hand", to: "Stack", ownerId: 0 },
         startFace: visibleAnimationImageSnapshot(object), endFace: visibleAnimationImageSnapshot(object),
         endColors: null, pace: 1, owningStepMs: 2000, snapshotSeq: env.store.getState().lastCommittedSeq + 1,
-        delayMs: 0, wash: null, sweep: null,
+        delayMs: 0, wash: null, drainMs: 0, drainDelayMs: 0, lift: null, landProvisional: false, sweep: null,
       });
       const destroy = (object: GameObject) => {
         observation.snapshot.set(object.id, new DOMRect(20, 30, 80, 112));
@@ -1109,6 +1113,7 @@ describe("owner printing remaining carrier surfaces (group 2)", () => {
     };
     const expectedImages: Record<string, number> = {
       "components/board/PermanentCard.tsx": 2, "components/board/AttachmentFan.tsx": 1,
+      "components/board/PendingCastHoldCard.tsx": 2,
       "components/board/ArchenemyPanel.tsx": 1, "components/board/PlanechasePanel.tsx": 1,
       "components/hand/PlayerHand.tsx": 2, "components/hand/MobileHeldHandCard.tsx": 1,
       "components/hud/BattlefieldPeekPopover.tsx": 1, "components/hud/IncomingAttackersPopover.tsx": 1,
@@ -1241,7 +1246,7 @@ describe("owner printing remaining carrier surfaces (group 2)", () => {
     expect(Object.values(hooks).reduce((sum, count) => sum + count, 0)).toBe(30);
     expect(Object.values(objectHooks).reduce((sum, count) => sum + count, 0)).toBe(18);
     expect(images).toEqual(expectedImages);
-    expect(Object.values(images).reduce((sum, count) => sum + count, 0)).toBe(48);
+    expect(Object.values(images).reduce((sum, count) => sum + count, 0)).toBe(50);
     expect(helpers).toEqual(expectedHelpers);
     expect(Object.values(helpers).reduce((sum, count) => sum + count, 0)).toBe(38);
     expect(Object.keys(helpers)).toHaveLength(12);

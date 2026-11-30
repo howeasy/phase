@@ -172,7 +172,7 @@ describe("ZoneViewer", () => {
       />,
     );
 
-    // The castable card carries the purple "playable" affordance instead of a
+    // The castable card carries the cyan "playable" affordance instead of a
     // labeled button; clicking the card itself routes through handleCast and
     // auto-dispatches the lone CastSpell action.
     fireEvent.click(screen.getByTestId("card-image"));
@@ -185,6 +185,17 @@ describe("ZoneViewer", () => {
     expect(prepareActionClose.mock.invocationCallOrder[0]).toBeLessThan(
       dispatch.mock.invocationCallOrder[0],
     );
+  });
+
+  it("marks a castable card with the cyan actionability ring, not a zone tint", () => {
+    render(<ZoneViewer zone="graveyard" playerId={0} onClose={vi.fn()} />);
+
+    const card = screen.getByTestId("card-image").closest("button");
+    expect(card).not.toBeNull();
+    expect(card!.querySelector('[class*="ring-cyan-400"]')).not.toBeNull();
+    expect(card!.querySelector('[class*="bg-cyan-600/30"]')).not.toBeNull();
+    expect(card!.querySelector('[class*="ring-purple-400"]')).toBeNull();
+    expect(card!.querySelector('[class*="bg-purple-600/30"]')).toBeNull();
   });
 
   it("hands action-close focus to a durable target before an async final-card snapshot", async () => {

@@ -1,4 +1,8 @@
 {
+  "drag": {
+    "aim": "強調表示された選択肢までドラッグするか、クリックしてください。",
+    "reorder": "{{card}}をドラッグして並べ替え"
+  },
   "playerLatency": {
     "host": "ホスト",
     "waiting": "待機中",
@@ -233,8 +237,11 @@
     "resolveAllTooltip": "スタックが解決される間、優先権をパスし続けます。必須の選択や停止で中断されることがあります。",
     "priorityTooltip": "優先権をパスします。スタックが空なら、現在の優先権ウィンドウを進めます。ショートカット: Space。",
     "pass": "パス",
-    "passToEndTooltip": "選択、停止、フルコントロールで中断されない限り、終了ステップまで自動的にパスします。ショートカット: Enter。",
-    "autoPassing": "終了ステップまで自動パス中…",
+    "passToEndTooltip": "選択、停止、フルコントロールで中断されない限り、次の自分のターンまで優先権をパスし続けます。ショートカット: Enter。",
+    "passTurn": "ターンをパス",
+    "stopPassing": "自動パスを停止",
+    "waiting": "待機中",
+    "passHint": "優先権をパス · スペース",
     "resolvingStack": "スタック解決中…"
   },
   "cardReport": {
@@ -337,8 +344,14 @@
       "off": "常にオフ"
     }
   },
+  "turnMarker": {
+    "yourTurn": "あなたのターン"
+  },
   "permanent": {
     "expandGroup": "{{name}}グループを展開",
+    "fanOpen": "{{name}}を扇状に開く",
+    "fanTitle": "{{total}} × {{name}}",
+    "fanMember": "{{name}} {{index}}",
     "collapseGroup": "{{name}}グループを折りたたむ",
     "chooseToken": "{{name}}トークンを選択",
     "pick": "選択",
@@ -440,6 +453,10 @@
     "you": "あなた",
     "commanderDamageFrom": "{{source}}からの統率者ダメージ: {{damage}}/{{threshold}}"
   },
+  "playerBar": {
+    "moreAria": "バーの詳細を表示",
+    "detailsTitle": "バーの詳細"
+  },
   "attackTargetPicker": {
     "heading": "攻撃対象を選択",
     "attackAll": "すべてに攻撃",
@@ -486,20 +503,40 @@
     "targetTotal_one": "攻撃クリーチャー{{count}}体 · {{damage}}点",
     "targetTotal_other": "攻撃クリーチャー{{count}}体 · {{damage}}点"
   },
-  "fullControl": {
-    "label": "コントロール",
-    "on": "フルコントロール オン",
-    "off": "フルコントロール オフ",
-    "tooltip": "通常は自動パスする場面でも優先権を保持します。ショートカット: F。"
+  "priorityControl": {
+    "info": "各優先権モードの説明",
+    "label": "優先権の設定",
+    "FullControl": "フル操作",
+    "Standard": "通常",
+    "SkipLowUseWindows": "停止を減らす",
+    "AutoPass": "自動パス",
+    "description": {
+      "FullControl": "優先権を得るたびに停止します。",
+      "Standard": "行動できるときと、指定したステップで停止します。",
+      "SkipLowUseWindows": "スタックが空なら、自分のアップキープ、ドロー、終了ステップでもパスします。指定した停止位置は有効です。",
+      "AutoPass": "対戦相手が呪文や能力をスタックに置くか、あなたが選択するか、この設定を解除するまでパスします。"
+    }
   },
-  "passButton": {
-    "resolve": "解決",
-    "done": "完了"
+  "passDestination": {
+    "Untap": "アンタップへ",
+    "Upkeep": "アップキープへ",
+    "Draw": "ドロー・ステップへ",
+    "PreCombatMain": "戦闘前メイン・フェイズへ",
+    "BeginCombat": "戦闘開始ステップへ",
+    "DeclareAttackers": "攻撃クリーチャー指定へ",
+    "DeclareBlockers": "ブロック・クリーチャー指定へ",
+    "CombatDamage": "戦闘ダメージへ",
+    "EndCombat": "戦闘終了ステップへ",
+    "PostCombatMain": "戦闘後メイン・フェイズへ",
+    "End": "終了ステップへ",
+    "Cleanup": "クリンナップへ",
+    "NextTurn": "次のターンへ"
   },
   "lifeTotal": {
     "playerLabel": "P{{seat}}",
     "libraryLabel": "CARDS",
-    "libraryTooltip": "The Horde has no life total. Damage and life loss mill it instead — it's defeated when its library runs out, so this count is its real clock."
+    "libraryTooltip": "The Horde has no life total. Damage and life loss mill it instead — it's defeated when its library runs out, so this count is its real clock.",
+    "surplus": "ライフ{{life}}、開始値より{{surplus}}多い"
   },
   "phaseStop": {
     "untapLabel": "アンタップ・ステップ",
@@ -694,6 +731,7 @@
     "onlyForXCosts": "{X}を含むコストだけに使う",
     "onlyForAny": "列挙された用途のいずれか1つだけに使う",
     "onlyForSpecialAction": "特定の特別な処理だけに使う",
+    "onlyForSpellProperty": "特定の特性を持つ呪文を唱えるためだけに使う",
     "impossible": "このマナは使えません",
     "convokePayment": "召集による支払い",
     "grantsProperty": "呪文に特性を与える",
@@ -719,6 +757,10 @@
     "signatureSpellTitleTax": "署名呪文: {{name}}（税: +{{tax}}）",
     "castSignatureSpell": "{{name}}を唱える — ダブルクリックまたはドラッグしてプレイ",
     "castSignatureSpellTax": "{{name}}を唱える（税: +{{tax}}） — ダブルクリックまたはドラッグしてプレイ",
+    "releaseToCast": "離して唱える",
+    "dragUpToCast": "上にドラッグして唱える",
+    "withCommanderTax": "統率者税込み",
+    "withCommandTax": "指揮官税込み",
     "tax": "税: +{{tax}}",
     "companion": "相棒",
     "companionTitle": "相棒: {{name}}",
@@ -900,7 +942,7 @@
     "readAbility": "能力の原文とカード本文を見る",
     "title": "スタック",
     "collapsePanel": "スタックパネルを折りたたむ",
-    "expandPanel": "スタックパネルを展開",
+    "expandPanelWithCount": "スタックを表示（{{count}}件）、次: {{next}}",
     "dockLeft": "スタックを左に固定",
     "dockRight": "スタックを右に固定",
     "casting": "唱えています…",
@@ -909,11 +951,9 @@
     "triggered": "誘発",
     "triggeredFrom": "誘発 — {{source}}から",
     "selectedModes": "選択したモード",
-    "controllerYou": "あなた",
-    "controllerOpp": "対戦相手",
-    "controllerInitialYou": "自",
-    "controllerInitialOpp": "P{{seat}}",
     "targetingLabel": "{{label}}を対象指定中",
+    "allTargets": "すべての対象",
+    "moreTargets": "他{{count}}件",
     "titleTargets": "対象: {{targets}}",
     "titlePaid": "支払い: {{paid}}",
     "titleContext": "文脈: {{items}}",
@@ -1330,6 +1370,13 @@
       "onlyForFaceDownSpell": "裏向きの呪文にのみ使用可能。",
       "onlyForAny": "次のいずれかの用途にのみ使用可能：{{restrictions}}",
       "onlyForSpecialAction": "特別な処理「{{action}}」にのみ使用可能。",
+      "onlyForSpellProperty": "{{property}}にのみ使用可能。",
+      "spellProperty": {
+        "commander": "あなたの統率者",
+        "notOwnedByCaster": "あなたがオーナーでない呪文",
+        "noAbilities": "能力を持たない呪文",
+        "withoutXInManaCost": "マナ・コストに{X}を含まない呪文"
+      },
       "impossible": "このマナは使用できません。",
       "convokePayment": "この召集の支払いにのみ使用可能。",
       "anySpell": "任意の"
@@ -1569,6 +1616,8 @@
       "labelSkip": "スキップ"
     },
     "reorderHint": "ドラッグして並べ替え · 一番上のカードから引く",
+    "moveCardEarlier": "{{card}}を前に移動",
+    "moveCardLater": "{{card}}を後ろに移動",
     "scry": {
       "title": "占術",
       "subtitle_one": "あなたのライブラリーの一番上から{{count}}枚を見る",
@@ -2732,10 +2781,112 @@
     "subtitleVoteRemaining": "投票する（残り{{count}}）",
     "subtitleVote": "投票する"
   },
-  "advance": {
-    "resolve": "解決",
-    "passPriority": "優先権をパス",
-    "toPhase": "{{phase}}へ"
+  "stateDisplay": {
+    "stepAndTurn": "{{step}} · {{turn}}",
+    "turn": {
+      "beforeGame": "ターン1前",
+      "noOwner": "ターン継続中（アクティブ・プレイヤーなし）",
+      "yours": "あなたのターン",
+      "theirs": "相手のターン",
+      "named": "{{player}}のターン",
+      "yourTeam": "あなたのチームのターン",
+      "teamNamed": "{{team}}のターン"
+    },
+    "status": {
+      "playerPriority": "{{player}}の優先権",
+      "playerPriorityReason": "{{player}}の優先権 — {{reason}}",
+      "openingHands": "初手",
+      "openingHandsOthers": "初手 · {{players}}も選択中",
+      "bottomCards": "下に置くカード: {{count}}",
+      "bottomCardsOthers": "下に置くカード: {{count}} · {{players}}も選択中",
+      "passingUntilNextTurn": "次のターンまでパス中",
+      "passingUntilYourNextTurn": "自分の次のターンまでパス中",
+      "passingWhileStackResolves": "スタック解決中はパス",
+      "resolveAllQuestion": "すべて解決しますか？",
+      "sideboard": "サイドボード",
+      "choosePlayDraw": "先手か後手かを選択",
+      "chooseStartingPlayer": "開始プレイヤーを選択",
+      "contest": "競技",
+      "waiting": "待機中",
+      "inDialog": "ダイアログ内",
+      "playerDecision": "{{player}} — {{decision}}",
+      "yourDecisionReason": "{{decision}} — {{reason}}",
+      "playerDecisionReason": "{{player}} — {{decision}} — {{reason}}"
+    },
+    "decision": {
+      "priority": {
+        "you": "優先権",
+        "seat": "優先権"
+      },
+      "attackers": {
+        "you": "攻撃クリーチャーを選択",
+        "seat": "攻撃クリーチャーを選択中"
+      },
+      "blockers": {
+        "you": "ブロッククリーチャーを選択",
+        "seat": "ブロッククリーチャーを選択中"
+      },
+      "assignDamage": {
+        "you": "ダメージを割り振る",
+        "seat": "ダメージを割り振り中"
+      },
+      "targets": {
+        "you": "対象を選択",
+        "seat": "対象を選択中"
+      },
+      "payCost": {
+        "you": "コストを支払う",
+        "seat": "コストを支払い中"
+      },
+      "mulligan": {
+        "you": "初手",
+        "seat": "マリガン"
+      },
+      "bottomCards": {
+        "you": "カードを下に置く",
+        "seat": "カードを下に置き中"
+      },
+      "discard": {
+        "you": "カードを捨てる",
+        "seat": "カードを捨て中"
+      },
+      "chooseCards": {
+        "you": "カードを選択",
+        "seat": "カードを選択中"
+      },
+      "choosePermanents": {
+        "you": "パーマネントを選択",
+        "seat": "パーマネントを選択中"
+      },
+      "choosePlayers": {
+        "you": "プレイヤーを選択",
+        "seat": "プレイヤーを選択中"
+      },
+      "order": {
+        "you": "順番を決める",
+        "seat": "順番を決定中"
+      },
+      "castOrEnter": {
+        "you": "唱え方を選択",
+        "seat": "唱え方を選択中"
+      },
+      "voteOrPiles": {
+        "you": "投票または山を選択",
+        "seat": "投票または山を選択中"
+      },
+      "matchSetup": {
+        "you": "マッチを準備",
+        "seat": "マッチを準備中"
+      },
+      "contest": {
+        "you": "競技",
+        "seat": "競技中"
+      },
+      "decide": {
+        "you": "選択する",
+        "seat": "選択中"
+      }
+    }
   },
   "outsideGame": {
     "fromExile": "追放領域から",
@@ -3123,5 +3274,34 @@
       "laugh": "HA HA HA!",
       "flickCards": "thwip thwip!"
     }
+  },
+  "markers": {
+    "keywords": "キーワード",
+    "statuses": "状態",
+    "close": "閉じる",
+    "printed": "印刷された能力",
+    "granted": "付与された能力",
+    "goaded": "使嗾されている",
+    "goadedBy": "プレイヤー{{players}}に使嗾されている",
+    "suspected": "容疑をかけられている",
+    "solved": "解明済みの事件",
+    "unsolved": "未解明の事件",
+    "phasedOut": "フェイズ・アウト",
+    "ringBearer": "指輪所持者",
+    "unblockable": "ブロックされない",
+    "paired": "組になっている",
+    "classLevel": "クラス・レベル{{level}}",
+    "protectionFrom": "（{{quality}}）",
+    "payLife": "{{amount}}点のライフを支払う",
+    "sacrifice_one": "パーマネント１つを生け贄に捧げる",
+    "sacrifice_other": "パーマネント{{count}}個を生け贄に捧げる",
+    "sacrifice_few": "パーマネント{{count}}個を生け贄に捧げる",
+    "sacrifice_many": "パーマネント{{count}}個を生け贄に捧げる",
+    "entersCounters_one": "{{counter}}カウンター{{count}}個が置かれた状態で戦場に出る",
+    "entersCounters_other": "{{counter}}カウンター{{count}}個が置かれた状態で戦場に出る",
+    "entersCounters_few": "{{counter}}カウンター{{count}}個が置かれた状態で戦場に出る",
+    "entersCounters_many": "{{counter}}カウンター{{count}}個が置かれた状態で戦場に出る",
+    "partnerWith": "（{{name}}）",
+    "waterbend": "水の技{{cost}}"
   }
 }

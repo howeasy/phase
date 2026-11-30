@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type {
+  AttackTarget,
   ObjectAction,
   ObjectId,
   PlayerId,
@@ -20,7 +21,7 @@ import type { FilterKey } from "../components/modal/cardChoice/gridSelection";
  */
 export type BlockerAssignments = Map<ObjectId, Set<ObjectId>>;
 export type PreviewPlacement = "cursor" | "side";
-export type PreviewSource = "playerHand";
+export type PreviewSource = "playerHand" | "pointerHover";
 export type DebugContextMenuSurface =
   | "game"
   | "zone-viewer"
@@ -84,7 +85,9 @@ export interface ScryOutcomePayload {
  * ever become true; offsets and the release threshold are presentation only. */
 export interface MobileHandGesture {
   objectId: ObjectId;
-  phase: "preview" | "drag";
+  /** `return` is a released gesture that did not play: its overlay stays until
+   *  the card has sprung home, and it holds nothing and accepts no input. */
+  phase: "preview" | "drag" | "return";
   sourceOrigin: {
     bottom: number;
     centerX: number;
@@ -95,8 +98,15 @@ export interface MobileHandGesture {
   };
   offsetX: number;
   offsetY: number;
+  /** Where the finger took the card, from its centre: the carry hangs and
+   *  swings from this grip. */
+  grabX: number;
+  grabY: number;
   playable: boolean;
   castReady: boolean;
+  /** A return that was refused above the play line: the overlay shakes while
+   *  still raised, then glides home (owner-approved unplayable-card motion). */
+  refused?: boolean;
 }
 
 // Guard against spurious mouseleave events caused by Framer Motion layout
@@ -259,10 +269,11 @@ interface UiStoreState {
    *  keydown/keyup (unlike altHeld, which press-toggles). */
   shiftHeld: boolean;
   selectedCardIds: ObjectId[];
-  fullControl: boolean;
   autoPass: boolean;
   combatMode: "attackers" | "blockers" | null;
   selectedAttackers: ObjectId[];
+  /** Unsubmitted defender choices made by drag; omitted entries use the picker. */
+  attackTargetAssignments: ReadonlyMap<ObjectId, AttackTarget>;
   /** The blocker awaiting its next assignment (two-click assignment flow).
    *  Lifted out of `ActionButton`'s local state so the collapsed-pile picker
    *  can also read it (`GroupedPermanent.tsx::pickerContext`), which local
@@ -274,7 +285,26 @@ interface UiStoreState {
   blockerAssignments: BlockerAssignments;
   combatClickHandler: ((id: ObjectId) => void) | null;
   previewSticky: boolean;
+  /** Desktop drags hide the hover preview; a mobile held card must keep its
+   *  own preview visible, so this stays a desktop-only derived flag. */
   isDragging: boolean;
+  /** Unique ids of every card gesture or pending submission that currently
+   *  holds the priority decision. Auto-pass may fire only when this is empty,
+   *  and a gesture releases only its own id — never a neighbour's. */
+  cardGestureHoldOwners: ReadonlySet<string>;
+  /** The subset of hold owners whose desktop drag suppresses the hover
+   *  preview. */
+  draggingGestureOwners: ReadonlySet<string>;
+  /** Owners whose released card is still carrying home. The board column stays
+   *  unclipped (and above the docked log) until every claim settles, so the
+   *  return's tail is never cut at the column edge. */
+  cardCarrySettleOwners: ReadonlySet<string>;
+  /**
+   * A board choice layer (a modal prompt) is covering the board. Cards read
+   * this to refuse a drag that was already active when the overlay appeared;
+   * the overlay's own pointer-events guard only stops NEW gestures.
+   */
+  boardChoiceLayerActive: boolean;
   showTurnBanner: boolean;
   turnBannerText: string;
   turnBannerNumber: number | null;
@@ -396,15 +426,16 @@ interface UiStoreActions {
   cycleSelectedCard: (cardId: ObjectId, max: number) => void;
   setGroupSelectedCards: (groupIds: ObjectId[], selectedIds: ObjectId[]) => void;
   clearSelectedCards: () => void;
-  toggleFullControl: () => void;
   toggleAutoPass: () => void;
   setCombatMode: (mode: "attackers" | "blockers" | null) => void;
   toggleAttacker: (id: ObjectId) => void;
+  stageAttacker: (id: ObjectId, target?: AttackTarget) => void;
   setGroupSelectedAttackers: (groupIds: ObjectId[], selectedIds: ObjectId[]) => void;
   selectAllAttackers: (ids: ObjectId[]) => void;
   setAttackerBands: (bands: ObjectId[][]) => void;
   setPendingBlocker: (id: ObjectId | null) => void;
   assignBlocker: (blockerId: ObjectId, attackerId: ObjectId) => void;
+  toggleBlockerAssignment: (blockerId: ObjectId, attackerId: ObjectId) => void;
   removeBlockerAssignment: (blockerId: ObjectId, attackerId?: ObjectId) => void;
   /** Replace one blocker's assignments that lie within `groupIds` with
    *  `attackerIds`, keeping its assignments outside the group untouched, and
@@ -414,7 +445,16 @@ interface UiStoreActions {
   clearCombatSelection: () => void;
   setCombatClickHandler: (handler: ((id: ObjectId) => void) | null) => void;
   setPreviewSticky: (sticky: boolean) => void;
-  setDragging: (dragging: boolean) => void;
+  /** Claim the auto-pass hold for one gesture/submission owner. `hidesPreview`
+   *  additionally suppresses the hover preview for a desktop drag. */
+  acquireCardGestureHold: (owner: string, options?: { hidesPreview?: boolean }) => void;
+  /** Release one owner's hold. Another owner's hold is untouched. */
+  releaseCardGestureHold: (owner: string) => void;
+  /** Claim the unclipped board column while a released carry returns. */
+  acquireCardCarrySettle: (owner: string) => void;
+  /** Release one carry's clip claim; another returning card is untouched. */
+  releaseCardCarrySettle: (owner: string) => void;
+  setBoardChoiceLayerActive: (active: boolean) => void;
   flashTurnBanner: (text: string, turnNumber: number, isYourTurn: boolean) => void;
   /** Show the dice-roll / coin-flip overlay for the engine's already-known
    *  result. No-ops when animation speed is "instant" (0). */
@@ -479,6 +519,25 @@ interface UiStoreActions {
 
 export type UiStore = UiStoreState & UiStoreActions;
 
+let nextCardGestureHoldOwnerId = 0;
+
+/** A fresh, never-reused owner id for one card gesture or pending submission. */
+export function newCardGestureHoldOwner(): string {
+  nextCardGestureHoldOwnerId += 1;
+  return `card-gesture-${nextCardGestureHoldOwnerId}`;
+}
+
+/**
+ * Whether a card gesture currently owns the priority decision. Every desktop
+ * drag and every mobile held gesture or in-flight cast claims its own owner
+ * id, so a settling gesture can only release its own hold.
+ */
+export function isCardGestureHeld(
+  state: Pick<UiStoreState, "cardGestureHoldOwners">,
+): boolean {
+  return state.cardGestureHoldOwners.size > 0;
+}
+
 export const useUiStore = create<UiStore>()((set, get) => ({
   selectedObjectId: null,
   hoveredObjectId: null,
@@ -490,16 +549,20 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   altHeld: false,
   shiftHeld: false,
   selectedCardIds: [],
-  fullControl: false,
   autoPass: false,
   combatMode: null,
   selectedAttackers: [],
+  attackTargetAssignments: new Map(),
   pendingBlocker: null,
   attackerBands: [],
   blockerAssignments: new Map(),
   combatClickHandler: null,
   previewSticky: false,
   isDragging: false,
+  cardGestureHoldOwners: new Set(),
+  draggingGestureOwners: new Set(),
+  cardCarrySettleOwners: new Set(),
+  boardChoiceLayerActive: false,
   showTurnBanner: false,
   turnBannerText: "",
   turnBannerNumber: null,
@@ -723,33 +786,49 @@ export const useUiStore = create<UiStore>()((set, get) => ({
       selectedCardIds: [],
     }),
 
-  toggleFullControl: () =>
-    set((state) => ({ fullControl: !state.fullControl })),
-
   toggleAutoPass: () =>
     set((state) => ({ autoPass: !state.autoPass })),
 
   setCombatMode: (mode) => set({ combatMode: mode }),
 
   toggleAttacker: (id) =>
-    set((state) => ({
-      selectedAttackers: state.selectedAttackers.includes(id)
-        ? state.selectedAttackers.filter((a) => a !== id)
-        : [...state.selectedAttackers, id],
-    })),
+    set((state) => {
+      const targets = new Map(state.attackTargetAssignments);
+      targets.delete(id);
+      return {
+        selectedAttackers: state.selectedAttackers.includes(id)
+          ? state.selectedAttackers.filter((a) => a !== id)
+          : [...state.selectedAttackers, id],
+        attackTargetAssignments: targets,
+      };
+    }),
+
+  stageAttacker: (id, target) =>
+    set((state) => {
+      const next = new Map(state.attackTargetAssignments);
+      if (target) next.set(id, target);
+      return {
+        selectedAttackers: state.selectedAttackers.includes(id)
+          ? state.selectedAttackers : [...state.selectedAttackers, id],
+        attackTargetAssignments: next,
+      };
+    }),
 
   setGroupSelectedAttackers: (groupIds, selectedIds) =>
     set((state) => {
       const groupIdSet = new Set(groupIds);
+      const targets = new Map(state.attackTargetAssignments);
+      for (const id of groupIds) targets.delete(id);
       return {
         selectedAttackers: [
           ...state.selectedAttackers.filter((id) => !groupIdSet.has(id)),
           ...selectedIds,
         ],
+        attackTargetAssignments: targets,
       };
     }),
 
-  selectAllAttackers: (ids) => set({ selectedAttackers: ids }),
+  selectAllAttackers: (ids) => set({ selectedAttackers: ids, attackTargetAssignments: new Map() }),
 
   setAttackerBands: (bands) => set({ attackerBands: bands }),
 
@@ -761,6 +840,17 @@ export const useUiStore = create<UiStore>()((set, get) => ({
       const attackerIds = new Set(next.get(blockerId));
       attackerIds.add(attackerId);
       next.set(blockerId, attackerIds);
+      return { blockerAssignments: next };
+    }),
+
+  toggleBlockerAssignment: (blockerId, attackerId) =>
+    set((state) => {
+      const next = new Map(state.blockerAssignments);
+      const targets = new Set(next.get(blockerId));
+      if (targets.has(attackerId)) targets.delete(attackerId);
+      else targets.add(attackerId);
+      if (targets.size === 0) next.delete(blockerId);
+      else next.set(blockerId, targets);
       return { blockerAssignments: next };
     }),
 
@@ -803,6 +893,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
     set({
       combatMode: null,
       selectedAttackers: [],
+      attackTargetAssignments: new Map(),
       pendingBlocker: null,
       attackerBands: [],
       blockerAssignments: new Map(),
@@ -811,7 +902,51 @@ export const useUiStore = create<UiStore>()((set, get) => ({
 
   setCombatClickHandler: (handler) => set({ combatClickHandler: handler }),
   setPreviewSticky: (sticky) => set({ previewSticky: sticky }),
-  setDragging: (dragging) => set({ isDragging: dragging }),
+  acquireCardGestureHold: (owner, options) =>
+    set((state) => {
+      const holds = new Set(state.cardGestureHoldOwners);
+      holds.add(owner);
+      if (options?.hidesPreview !== true) {
+        return { cardGestureHoldOwners: holds };
+      }
+      const dragging = new Set(state.draggingGestureOwners);
+      dragging.add(owner);
+      return {
+        cardGestureHoldOwners: holds,
+        draggingGestureOwners: dragging,
+        isDragging: true,
+      };
+    }),
+  releaseCardGestureHold: (owner) =>
+    set((state) => {
+      const holds = new Set(state.cardGestureHoldOwners);
+      const dragging = new Set(state.draggingGestureOwners);
+      const held = holds.delete(owner);
+      const dragged = dragging.delete(owner);
+      if (!held && !dragged) return {};
+      return {
+        cardGestureHoldOwners: holds,
+        draggingGestureOwners: dragging,
+        isDragging: dragging.size > 0,
+      };
+    }),
+  acquireCardCarrySettle: (owner) =>
+    set((state) => {
+      if (state.cardCarrySettleOwners.has(owner)) return {};
+      const settling = new Set(state.cardCarrySettleOwners);
+      settling.add(owner);
+      return { cardCarrySettleOwners: settling };
+    }),
+  releaseCardCarrySettle: (owner) =>
+    set((state) => {
+      if (!state.cardCarrySettleOwners.has(owner)) return {};
+      const settling = new Set(state.cardCarrySettleOwners);
+      settling.delete(owner);
+      return { cardCarrySettleOwners: settling };
+    }),
+  setBoardChoiceLayerActive: (active) => {
+    if (get().boardChoiceLayerActive !== active) set({ boardChoiceLayerActive: active });
+  },
   flashTurnBanner: (text, turnNumber, isYourTurn) => {
     // Banner duration scales with both the global Animation Speed slider
     // (animationSpeedMultiplier) and the per-category Banner Pacing slider

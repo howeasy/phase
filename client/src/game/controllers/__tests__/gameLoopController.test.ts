@@ -38,16 +38,33 @@ vi.mock("../../../stores/gameStore", () => ({
 
 let animationSpeedMultiplier = 1.0;
 let fullControl = false;
+let isDragging = false;
+type HeldSlice = { isDragging: boolean; mobileHandGesture: null };
+let dragSubscriber: ((next: HeldSlice, prev: HeldSlice) => void) | null = null;
 
 vi.mock("../../../stores/preferencesStore", () => ({
+  holdsFullControl: (state: { priorityPassingMode: string }) =>
+    state.priorityPassingMode === "FullControl",
   usePreferencesStore: {
-    getState: () => ({ aiSeats: [], animationSpeedMultiplier }),
+    getState: () => ({
+      aiSeats: [],
+      animationSpeedMultiplier,
+      priorityPassingMode: fullControl ? "FullControl" : "Standard",
+    }),
   },
 }));
 
 vi.mock("../../../stores/uiStore", () => ({
+  isCardGestureHeld: (state: { isDragging: boolean; mobileHandGesture: unknown }) =>
+    state.isDragging || state.mobileHandGesture !== null,
   useUiStore: {
-    getState: () => ({ fullControl }),
+    getState: () => ({ isDragging, mobileHandGesture: null }),
+    subscribe: (listener: (next: HeldSlice, prev: HeldSlice) => void) => {
+      dragSubscriber = listener;
+      return () => {
+        if (dragSubscriber === listener) dragSubscriber = null;
+      };
+    },
   },
 }));
 
@@ -87,6 +104,8 @@ describe("gameLoopController auto-pass authorization", () => {
     waitingForSubscriber = null;
     animationSpeedMultiplier = 1.0;
     fullControl = false;
+    isDragging = false;
+    dragSubscriber = null;
   });
 
   afterEach(() => {
@@ -308,6 +327,32 @@ describe("gameLoopController auto-pass authorization", () => {
 
     expect(dispatchResolveAll).not.toHaveBeenCalled();
     expect(dispatchAction).toHaveBeenCalledWith({ type: "PassPriority" });
+    controller.dispose();
+  });
+
+  it("holds auto-pass while a card gesture is lifted and resumes on release", async () => {
+    const waitingFor = priority(0);
+    storeState = {
+      waitingFor,
+      gameState: stateFor(waitingFor, 0),
+      autoPassRecommended: true,
+    };
+
+    const controller = createGameLoopController({ mode: "local" });
+    controller.start();
+    expect(dragSubscriber).not.toBeNull();
+
+    // Lifting a card clears the armed beat before it fires.
+    isDragging = true;
+    dragSubscriber!({ isDragging: true, mobileHandGesture: null }, { isDragging: false, mobileHandGesture: null });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(dispatchAction).not.toHaveBeenCalled();
+
+    // Releasing it re-runs the waiting-for check; the pass now goes out once.
+    isDragging = false;
+    dragSubscriber!({ isDragging: false, mobileHandGesture: null }, { isDragging: true, mobileHandGesture: null });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(dispatchAction).toHaveBeenCalledTimes(1);
     controller.dispose();
   });
 });

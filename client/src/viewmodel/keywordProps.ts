@@ -427,7 +427,8 @@ const U32_KEYWORDS = new Set([
   "Dredge", "Modular", "Renown", "Fabricate", "Annihilator", "Bushido",
   "Tribute", "Afterlife", "Fading", "Vanishing", "Rampage", "Absorb",
   "Hideaway", "Poisonous", "Bloodthirst", "Amplify", "Graft",
-  "Devour", "Toxic", "Saddle", "Soulshift", "Backup",
+  "Devour", "Toxic", "Saddle", "Soulshift", "Backup", "Afflict", "StartingIntensity",
+  "Frenzy", "Ripple", "Teamwork", "Casualty", "Discover",
 ]);
 
 function formatQuantityKeywordDetail(val: unknown): string | null {
@@ -481,7 +482,11 @@ export function getKeywordDetail(kw: Keyword): string | null {
       ? `${cost} — ${val.power}/${val.toughness}`
       : cost;
   }
-  if (U32_KEYWORDS.has(key)) return String(val);
+  if (U32_KEYWORDS.has(key) && typeof val === "number") return String(val);
+  if (key === "Devour") return `${val.n} ${typeof val.quality === "string" ? val.quality : JSON.stringify(val.quality)}`;
+  if (key === "HexproofFrom") return i18n.t("game:markers.protectionFrom", { quality: formatKeywordQuality(val.data ?? val.type) });
+  if (key === "Bloodthirst" && val && typeof val === "object") return val.type === "Fixed" ? String(val.data) : val.type;
+  if (key === "Offering" || key === "Champion" || key === "BandsWithOther") return String(val);
 
   // CR 702.122: Crew carries `{ power, once_per_turn }` — show the power.
   if (key === "Crew") {
@@ -496,7 +501,7 @@ export function getKeywordDetail(kw: Keyword): string | null {
   if (key === "EtbCounter") {
     const ct = val?.counter_type ?? "unknown";
     const count = val?.count ?? 0;
-    return `enters with ${count} ${formatCounterName(ct)} counter${count !== 1 ? "s" : ""}`;
+    return i18n.t("game:markers.entersCounters", { count, counter: formatCounterName(ct) });
   }
   if (key === "Mobilize") {
     return formatQuantityKeywordDetail(val);
@@ -506,7 +511,7 @@ export function getKeywordDetail(kw: Keyword): string | null {
   }
   if (key === "Partner") {
     if (!val) return null;
-    if (val.type === "With") return `with ${val.data}`;
+    if (val.type === "With") return i18n.t("game:markers.partnerWith", { name: val.data });
     return null;
   }
   if (key === "Landwalk") return val;
@@ -515,26 +520,27 @@ export function getKeywordDetail(kw: Keyword): string | null {
   return null;
 }
 
-function formatProtection(val: unknown): string {
-  if (typeof val === "string") {
-    if (val === "Multicolored") return "from multicolored";
-    if (val === "ChosenColor") return "from chosen color";
-    return `from ${val.toLowerCase()}`;
-  }
+function formatKeywordQuality(val: unknown): string {
+  if (typeof val === "string") return splitPascalCase(val).toLowerCase();
   if (val && typeof val === "object") {
-    const obj = val as Record<string, string>;
-    if ("Color" in obj) return `from ${obj.Color.toLowerCase()}`;
-    if ("CardType" in obj) return `from ${obj.CardType.toLowerCase()}s`;
-    if ("Quality" in obj) return `from ${obj.Quality}`;
+    const obj = val as Record<string, unknown>;
+    if (typeof obj.Color === "string") return obj.Color.toLowerCase();
+    if (typeof obj.CardType === "string") return obj.CardType;
+    if (typeof obj.Quality === "string") return obj.Quality;
+    return JSON.stringify(val);
   }
   return "";
+}
+
+function formatProtection(val: unknown): string {
+  return i18n.t("game:markers.protectionFrom", { quality: formatKeywordQuality(val) });
 }
 
 function formatWard(val: unknown): string {
   if (!val || typeof val !== "object") return "";
   const w = val as { type: string; data?: unknown };
   if (w.type === "Mana") return formatKeywordManaCost(w.data as ManaCost);
-  if (w.type === "PayLife") return `pay ${w.data} life`;
+  if (w.type === "PayLife") return i18n.t("game:markers.payLife", { amount: w.data });
   if (w.type === "Discard") {
     const d = w.data as
       | { count: number; filter: unknown; selection: "Chosen" | "Random" }
@@ -551,9 +557,9 @@ function formatWard(val: unknown): string {
     const d = w.data as { count: number; filter: { type: string } } | undefined;
     if (d?.filter.type !== "Any") return "";
     const n = d?.count ?? 1;
-    return n > 1 ? `sacrifice ${n} permanents` : "sacrifice a permanent";
+    return i18n.t("game:markers.sacrifice", { count: n });
   }
-  if (w.type === "Waterbend") return `waterbend ${formatKeywordManaCost(w.data as ManaCost)}`;
+  if (w.type === "Waterbend") return i18n.t("game:markers.waterbend", { cost: formatKeywordManaCost(w.data as ManaCost) });
   // CR 702.21a: a compound ward cost is every sub-cost, all paid, so it shows
   // only when every leg can be shown; one blank leg would hide a mandatory cost.
   if (w.type === "Compound") {
@@ -577,10 +583,31 @@ export function getKeywordDisplayText(kw: Keyword): string {
   return `${name} ${detail}`;
 }
 
-/** True if the keyword is in current keywords but not in base_keywords. */
-export function isGrantedKeyword(kw: Keyword, baseKeywords: Keyword[]): boolean {
-  const name = getKeywordName(kw);
-  return !baseKeywords.some((bk) => getKeywordName(bk) === name);
+/** Stable display identity, including parameter values, independent of key order. */
+export function keywordIdentity(keyword: Keyword): string {
+  if (typeof keyword === "string") return keyword;
+  return JSON.stringify(keyword, (_key, value: unknown) =>
+    value !== null && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+      : value,
+  );
+}
+
+/** Compare serialized instances, not names or rules. Printed duplicates are
+ * consumed in engine order; additional identical instances are granted too. */
+export function getGrantedKeywordFlags(keywords: readonly Keyword[], baseKeywords: readonly Keyword[]): boolean[] {
+  const printed = new Map<string, number>();
+  for (const keyword of baseKeywords) {
+    const identity = keywordIdentity(keyword);
+    printed.set(identity, (printed.get(identity) ?? 0) + 1);
+  }
+  return keywords.map((keyword) => {
+    const identity = keywordIdentity(keyword);
+    const remaining = printed.get(identity) ?? 0;
+    if (remaining === 0) return true;
+    printed.set(identity, remaining - 1);
+    return false;
+  });
 }
 
 /** Sort keywords by combat-relevance priority, then alphabetically. */

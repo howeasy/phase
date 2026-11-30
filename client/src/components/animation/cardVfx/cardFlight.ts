@@ -20,9 +20,24 @@ import {
 } from "three";
 
 import type { ObjectId } from "../../../adapter/types.ts";
+import {
+  BOARD_LAND_PRESS_MS,
+  BOARD_SPELL_FADE_SCALE,
+  landPressFrame,
+} from "../../../animation/boardMotion.ts";
 import type { VfxQuality } from "../../../animation/types.ts";
+import {
+  CAST_FLIGHT_MS,
+  DRAW_FLIGHT_MS,
+  RESOLVE_FLIGHT_MS,
+} from "../../../animation/cardFlightTiming.ts";
+import type { FlightDestination } from "../../../animation/cardFlightTiming.ts";
 import type { Aim, CardPose } from "./cardAnchors.ts";
-import type { CardFlightRoute, FlightDestination, RippleLook } from "./cardFlightSpecs.ts";
+import type {
+  CardFlightRoute,
+  LaunchLift,
+  RippleLook,
+} from "./cardFlightSpecs.ts";
 import type { EffectHost, SceneEffect, SceneEffectKind } from "./cardVfxScene.ts";
 import { ROUNDED_BOX_GLSL } from "./glslChunks.ts";
 
@@ -34,10 +49,8 @@ export type FlightFlip = "none" | "toFront" | "toBack";
 
 export type FlightRelease = "land" | "abandon";
 
-export const CAST_FLIGHT_MS = 440;
-export const RESOLVE_FLIGHT_MS = 420;
-export const DRAW_FLIGHT_MS = 340;
-export const SETTLE_MS = 150;
+/** The landing press's length: the board-motion mock-up's 110 ms. */
+export const SETTLE_MS = BOARD_LAND_PRESS_MS;
 /** A rebased leg lasts at least this fraction of the route's flight time. */
 export const REBASE_MIN_FRACTION = 0.6;
 /** A hold hovers above the source by this fraction of the card's height. */
@@ -70,7 +83,6 @@ const LEAN_RAD = MathUtils.degToRad(9);
 const BOW_FRACTION = 0.16;
 const BOW_MAX_PX = 90;
 const RADIUS_FRACTION = 0.046;
-const SETTLE_SQUASH = 0.028;
 const LAND_XY_AT = 0.72;
 const LAND_PEAK_AT = 0.36;
 const FLIP_FROM = 0.12;
@@ -155,6 +167,7 @@ export function flightPose(
   from: FlightState,
   to: CardPose,
   targetFlip: number,
+  liftPx: number | null = null,
 ): FlightFrame {
   // The path bows toward the top of the screen, like a card lifted and tossed.
   const dx = to.x - from.x;
@@ -173,8 +186,7 @@ export function flightPose(
     const u = 1 - e;
     return [u * u * from.x + 2 * u * e * cx + e * e * to.x, u * u * from.y + 2 * u * e * cy + e * e * to.y];
   };
-  const peak = PEAK_PX * (curve === "land" ? 1 : PANEL_PEAK_FRACTION) * Math.min(1, 0.35 + dist / 500);
-
+  const peak = liftPx ?? PEAK_PX * (curve === "land" ? 1 : PANEL_PEAK_FRACTION) * Math.min(1, 0.35 + dist / 500);
   let exy: number;
   let lift: number;
   switch (curve) {
@@ -201,7 +213,10 @@ export function flightPose(
   const angleDeg = lerp(from.angleDeg, to.angleDeg, exy);
 
   const planar = new Quaternion().setFromAxisAngle(Z_AXIS, -MathUtils.degToRad(angleDeg));
-  const tilt = new Quaternion().setFromAxisAngle(X_AXIS, TILT_RAD * bump);
+  // The board motion's casts, lands and spell fades are flat cards: no 3D tilt
+  // or lean (the mock-up draws them as 2D glides). Other flights keep theirs.
+  const flat = liftPx !== null;
+  const tilt = new Quaternion().setFromAxisAngle(X_AXIS, flat ? 0 : TILT_RAD * bump);
   const turn = new Quaternion().setFromAxisAngle(Y_AXIS, flip);
   // Lean the leading edge down along the direction of travel (world is y-up).
   const vx = x2 - x;
@@ -209,7 +224,7 @@ export function flightPose(
   const vl = Math.hypot(vx, vy);
   const leanAxis = vl > 1e-4 ? new Vector3(-vy / vl, vx / vl, 0) : Y_AXIS;
   const quaternion = new Quaternion()
-    .setFromAxisAngle(leanAxis, LEAN_RAD * bump)
+    .setFromAxisAngle(leanAxis, flat ? 0 : LEAN_RAD * bump)
     .multiply(planar)
     .multiply(tilt)
     .multiply(turn);
@@ -242,6 +257,7 @@ const cardVert = /* glsl */ `
 // rippling while the wash runs through it.
 const cardFrag = /* glsl */ `
   uniform sampler2D uFront, uBack; uniform vec2 uSize; uniform float uRadius, uAlpha, uWash, uWashTime;
+  uniform float uDrain;
   uniform vec3 uWashTint;
   varying vec2 vUv; varying vec3 vN;
   ${ROUNDED_BOX_GLSL}
@@ -256,6 +272,8 @@ const cardFrag = /* glsl */ `
     vec3 col = gl_FrontFacing ? texture2D(uFront, uv).rgb : texture2D(uBack, vec2(1.0 - uv.x, uv.y)).rgb;
     float luma = dot(col, vec3(0.299, 0.587, 0.114));
     col = mix(col, mix(vec3(luma), uWashTint, 0.55) * 0.5 + uWashTint * 0.45, uWash * 0.8);
+    // A quiet removal's colour drains away: grey to the luminance, 20% darker.
+    col = mix(col, vec3(luma) * 0.8, uDrain);
     vec3 L = normalize(vec3(-0.35, 0.55, 0.76));
     vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
     float shade = 1.0 + 0.55 * (dot(n, L) - L.z);
@@ -296,6 +314,7 @@ function createCardMesh(front: Texture, back: Texture, alpha: number): Mesh<Plan
         uAlpha: { value: alpha },
         uWash: { value: 0 },
         uWashTime: { value: 0 },
+        uDrain: { value: 0 },
         uWashTint: { value: new Vector3() },
       },
     }),
@@ -377,10 +396,31 @@ export interface CardFlightParams {
   back: Texture | null;
   flip: FlightFlip;
   pace: number;
+  /** The flight's own duration before pace, from the board-motion mock-up;
+   *  absent/null keeps the destination profile's. */
+  flightMs?: number | null;
+  /** Fade the card out as it travels: a resolving spell. */
+  fadeOut?: boolean;
+  /** The flight's arc height; absent/null keeps the curve's own peak. */
+  flightLiftPx?: number | null;
   /** How long the card waits, resting on its source, before it leaves. */
   delayMs: number;
   /** A countered spell's wash; `null` for any other flight. */
   wash: FlightWash | null;
+  /** How long the colour drains from the first drawn frame, already paced;
+   *  `0` for a flight that shows its colours throughout. */
+  drainMs: number;
+  /** How long after the flight's first drawn frame the drain starts, already
+   *  paced: a staggered quiet removal waits its turn to drain too. */
+  drainDelayMs: number;
+  /** A quiet removal's lift and slight enlargement before it sets off;
+   *  `null` leaves flat. */
+  lift: LaunchLift | null;
+  /** Whether a provisional destination finishes the flight, once the engine
+   *  has committed, when the object never gets an own node there. */
+  landProvisional: boolean;
+  /** The snapshot's remaining presentation may exceed the commit watchdog. */
+  awaitCommitMs?: number;
   /** The board surface of the permanent it leaves, owned by the flight: the
    *  card rests as that copy until it leaves. `null` rests as the card. */
   rest: BoardSurface | null;
@@ -424,6 +464,8 @@ class CardFlightEffect implements CardFlight {
   readonly objectId: ObjectId;
   private readonly card: Mesh<PlaneGeometry, ShaderMaterial>;
   private rest: Mesh<PlaneGeometry, ShaderMaterial> | null = null;
+  /** The resting copy's pose, so its lift can be re-derived every frame. */
+  private restPose: CardPose | null = null;
   private readonly shadow: Mesh<PlaneGeometry, ShaderMaterial> | null;
   private readonly profile: FlightProfile;
   private readonly targetFlip: number;
@@ -434,6 +476,9 @@ class CardFlightEffect implements CardFlight {
   private leg: Leg | null = null;
   private absentAfterCommit = 0;
   private arrivedMs: number | null = null;
+  /** When the drain (and the lift that rides it) starts, on the frame clock:
+   *  the flight's first drawn frame plus its stagger. */
+  private effectStartMs: number | null = null;
   private previousAim: { key: AimKey; pose: CardPose; opacity: number | null } | null = null;
 
   constructor(
@@ -466,6 +511,7 @@ class CardFlightEffect implements CardFlight {
   private restOn({ pose, surface, radius }: BoardSurface, back: Texture) {
     const rest = createCardMesh(surface, back, 1);
     rest.name = "card-flight-rest";
+    this.restPose = pose;
     rest.position.set(pose.x, -pose.y, 0);
     rest.rotation.z = -MathUtils.degToRad(pose.angleDeg);
     rest.scale.set(pose.w, pose.h, 1);
@@ -483,6 +529,7 @@ class CardFlightEffect implements CardFlight {
     rest.material.dispose();
     this.params.rest?.surface.dispose();
     this.rest = null;
+    this.restPose = null;
     this.card.visible = true;
   }
 
@@ -503,7 +550,9 @@ class CardFlightEffect implements CardFlight {
 
   update(nowMs: number): boolean {
     this.flightStartMs ??= nowMs + this.params.delayMs;
+    this.effectStartMs ??= nowMs + this.params.drainDelayMs;
     this.applyWash(nowMs);
+    this.applyDrain(nowMs);
     const { pace } = this.params;
     switch (this.phase.kind) {
       case "revealing":
@@ -516,7 +565,10 @@ class CardFlightEffect implements CardFlight {
       }
       case "settling": {
         const s = Math.min((nowMs - this.phase.startMs) / (SETTLE_MS * pace), 1);
-        this.draw(this.phase.frame, 1 - SETTLE_SQUASH * Math.sin(Math.PI * s), 1);
+        // The mock-up's barely visible press: 1.012 wide and .98 tall at its
+        // half-way frame, back to rest at the end.
+        const press = landPressFrame(s);
+        this.draw(this.phase.frame, press.scaleX, 1, press.scaleY);
         if (s >= 1) this.release("land", { kind: "revealing", sinceMs: nowMs, then: "dispose", baseOpacity: null });
         return true;
       }
@@ -525,10 +577,53 @@ class CardFlightEffect implements CardFlight {
           this.leaveRest();
           return this.fly(nowMs, this.flightStartMs);
         }
-        // A staggered card rests on its veiled source until its turn to leave.
-        if (!this.rest) this.draw(flightPose(this.profile.curve, 0, this.state, this.state, this.state.flip), 1, 1);
+        // A staggered card rests on its veiled source until its turn to leave;
+        // a quiet removal lifts and grows a little there as its colour drains.
+        if (this.rest) this.drawRestLift(nowMs);
+        else {
+          const resting = flightPose(
+            this.profile.curve,
+            0,
+            this.state,
+            this.state,
+            this.state.flip,
+            this.params.flightLiftPx ?? null,
+          );
+          this.draw(this.lifted(resting, nowMs, 0), 1, 1);
+        }
         return true;
     }
+  }
+
+  /** The resting copy, raised and enlarged by the quiet removal's lift. */
+  private drawRestLift(nowMs: number) {
+    const { rest, restPose } = this;
+    if (!rest || !restPose) return;
+    const { dy, scale } = this.launch(nowMs, 0);
+    const w = restPose.w * scale;
+    const h = restPose.h * scale;
+    rest.position.set(restPose.x, -(restPose.y - dy), 0);
+    rest.rotation.z = -MathUtils.degToRad(restPose.angleDeg);
+    rest.scale.set(w, h, 1);
+    rest.material.uniforms.uSize.value.set(w, h);
+  }
+
+  /** The mock-up's pre-travel gesture: a quarter-sine lift that peaks at
+   *  `riseMs` and fades out as the flight progresses. `progress` is 0 while the
+   *  card still rests. */
+  private launch(nowMs: number, progress: number): { dy: number; scale: number } {
+    const { lift } = this.params;
+    if (!lift) return { dy: 0, scale: 1 };
+    const local = Math.max(0, nowMs - (this.effectStartMs ?? nowMs));
+    const phase = lift.riseMs > 0 ? Math.min(local / lift.riseMs, 1) : 1;
+    const rise = Math.sin((phase * Math.PI) / 2) * (1 - clamp01(progress));
+    return { dy: lift.px * rise, scale: 1 + lift.grow * rise };
+  }
+
+  private lifted(frame: FlightFrame, nowMs: number, progress: number): FlightFrame {
+    const { dy, scale } = this.launch(nowMs, progress);
+    if (dy === 0 && scale === 1) return frame;
+    return { ...frame, y: frame.y - dy, w: frame.w * scale, h: frame.h * scale };
   }
 
   private applyWash(nowMs: number) {
@@ -539,54 +634,101 @@ class CardFlightEffect implements CardFlight {
     uniforms.uWashTime.value = nowMs / 1000;
   }
 
+  /** A quiet removal's colour drains from the first frame the flight is drawn,
+   *  on the resting tile and then the card: the face the viewer saw washes to
+   *  grey before the card sets off. */
+  private applyDrain(nowMs: number) {
+    const { drainMs } = this.params;
+    if (!(drainMs > 0)) return;
+    const drain = clamp01((nowMs - (this.effectStartMs ?? nowMs)) / drainMs);
+    this.card.material.uniforms.uDrain.value = drain;
+    if (this.rest) this.rest.material.uniforms.uDrain.value = drain;
+  }
+
   private fly(nowMs: number, flightStartMs: number): boolean {
     const { pace } = this.params;
     const aim = this.params.aim(this.host.canvasOrigin());
     const key = aimKey(aim);
     const target = aim.kind === "hold" ? this.holdPose : fitCardAspect(aim.pose);
-    const flightMs = this.profile.durationMs;
+    const flightMs = this.params.flightMs ?? this.profile.durationMs;
     if (!this.leg) {
       this.leg = { start: this.state, startMs: nowMs, durationMs: flightMs * pace, aimKey: key };
     } else if (key !== this.leg.aimKey) {
-      // A new target element: a fresh leg from where the card is now.
-      const elapsed = (nowMs - flightStartMs) / pace;
-      const legMs = Math.max(REBASE_MIN_FRACTION * flightMs, flightMs - elapsed) * pace;
-      this.leg = { start: this.state, startMs: nowMs, durationMs: legMs, aimKey: key };
+      // A measured fan slot becoming the real card is the same destination.
+      // Do not lift it into a second arc at commit when the prediction matches.
+      const predictedLanding = this.params.route.to === "Hand"
+        && this.previousAim?.key === "remembered"
+        && aim.kind === "own"
+        && poseMoved(this.previousAim.pose, aim.pose) < LAND_STATIONARY_PX
+        && Math.abs(this.previousAim.pose.angleDeg - aim.pose.angleDeg) < 0.5;
+      if (predictedLanding) {
+        this.leg.aimKey = key;
+      } else {
+        const elapsed = (nowMs - flightStartMs) / pace;
+        const legMs = Math.max(REBASE_MIN_FRACTION * flightMs, flightMs - elapsed) * pace;
+        this.leg = { start: this.state, startMs: nowMs, durationMs: legMs, aimKey: key };
+      }
     }
     const t = clamp01((nowMs - this.leg.startMs) / this.leg.durationMs);
-    const frame = flightPose(this.profile.curve, t, this.leg.start, target, this.targetFlip);
+    const progress = clamp01((nowMs - flightStartMs) / Math.max(1, flightMs * pace));
+    const frame = this.lifted(
+      flightPose(
+        this.profile.curve,
+        t,
+        this.leg.start,
+        target,
+        this.targetFlip,
+        this.params.flightLiftPx ?? null,
+      ),
+      nowMs,
+      progress,
+    );
     this.state = frame;
-    this.draw(frame, 1, 1);
+    // A resolving spell fades and shrinks away as it travels (mock-up
+    // `opacity: 0`, `scale(.7)` over its 260 ms).
+    const fade = this.params.fadeOut ? 1 - progress : 1;
+    const shrink = this.params.fadeOut ? 1 - (1 - BOARD_SPELL_FADE_SCALE) * progress : 1;
+    this.draw(frame, shrink, fade);
 
     const previous = this.previousAim;
     this.previousAim =
       aim.kind === "hold" ? null : { key, pose: aim.pose, opacity: aim.kind === "own" ? aim.opacity : null };
 
-    // The queue never waits: once the engine has committed, a destination that
-    // still has no own node is abandoned, and so is any flight past its bound.
+    // Once the engine has committed, a destination with no own node is
+    // abandoned. A quiet removal's stand-in — a token's pile, an off-screen
+    // seat's tab — is its real destination and finishes the flight instead.
     const committed = this.params.committed();
-    this.absentAfterCommit = committed && aim.kind !== "own" ? this.absentAfterCommit + 1 : 0;
+    const landOnStandIn =
+      this.params.landProvisional && committed && aim.kind === "provisional";
+    this.absentAfterCommit = committed && aim.kind !== "own" && !landOnStandIn
+      ? this.absentAfterCommit + 1
+      : 0;
     if (
       this.absentAfterCommit >= ABSENT_FRAMES_AFTER_COMMIT ||
-      nowMs - flightStartMs >= CARD_FLIGHT_MAX_AWAIT_MS * pace
+      nowMs - flightStartMs >= (this.params.awaitCommitMs ?? 0) + CARD_FLIGHT_MAX_AWAIT_MS * pace
     ) {
       this.release("abandon", {
         kind: "fading",
         startMs: nowMs,
-        durationMs: ABANDON_FADE_MS * pace,
+        // A resolving spell is already invisible; fading it back in at the
+        // bound would flash the card on screen.
+        durationMs: this.params.fadeOut ? 0 : ABANDON_FADE_MS * pace,
         frame,
       });
       return true;
     }
 
-    if (t < 1 || aim.kind !== "own") {
+    if (t < 1 || (aim.kind !== "own" && !landOnStandIn)) {
       this.arrivedMs = null;
       return true;
     }
     this.arrivedMs ??= nowMs;
-    // A provisional previous aim carries no opacity, so it gives no baseline.
+    // A provisional previous aim carries no opacity, so it gives no baseline;
+    // a committed stand-in does not move, so reaching it is landing.
     const stationary =
-      (previous?.key === key &&
+      landOnStandIn ||
+      (aim.kind === "own" &&
+        previous?.key === key &&
         previous.opacity !== null &&
         poseMoved(previous.pose, aim.pose) < LAND_STATIONARY_PX &&
         Math.abs(previous.opacity - aim.opacity) < LAND_STATIONARY_OPACITY) ||
@@ -596,6 +738,12 @@ class CardFlightEffect implements CardFlight {
   }
 
   private land(nowMs: number, slot: CardPose, frame: FlightFrame) {
+    if (this.params.fadeOut) {
+      // A resolving spell has faded away before it gets here; its destination
+      // shows the card from the committed state, never a re-lit copy.
+      this.release("land", { kind: "fading", startMs: nowMs, durationMs: 0, frame });
+      return;
+    }
     const fullCard = Math.abs(slot.w / slot.h - CARD_ASPECT) <= FULL_CARD_ASPECT_TOLERANCE;
     if (!fullCard) {
       // The GL card cannot cover a differently shaped slot, so it releases
@@ -621,7 +769,14 @@ class CardFlightEffect implements CardFlight {
     if (aim.kind !== "own") return false;
     // At t = 1 every leg term that depends on its start is zero, so the
     // endpoint is the same whatever `from` is; the card sits on the node's pose.
-    const frame = flightPose(this.profile.curve, 1, this.state, fitCardAspect(aim.pose), this.targetFlip);
+    const frame = flightPose(
+      this.profile.curve,
+      1,
+      this.state,
+      fitCardAspect(aim.pose),
+      this.targetFlip,
+      this.params.flightLiftPx ?? null,
+    );
     this.state = frame;
     this.draw(frame, 1, 1);
     // The first revealing frame's opacity is the baseline: the node was
@@ -652,11 +807,11 @@ class CardFlightEffect implements CardFlight {
     this.params.onRelease(reason);
   }
 
-  private draw(pose: FlightFrame, squash: number, alpha: number) {
+  private draw(pose: FlightFrame, squash: number, alpha: number, squashY = squash) {
     const { card, shadow } = this;
     card.position.set(pose.x, -pose.y, pose.z);
     card.quaternion.copy(pose.quaternion);
-    card.scale.set(pose.w * squash, pose.h * squash, 1);
+    card.scale.set(pose.w * squash, pose.h * squashY, 1);
     const uniforms = card.material.uniforms;
     uniforms.uSize.value.set(pose.w, pose.h);
     uniforms.uRadius.value = pose.w * RADIUS_FRACTION;

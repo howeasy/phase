@@ -1,0 +1,238 @@
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { useLiveElementRects } from "../useLiveElementRects.ts";
+
+describe("useLiveElementRects", () => {
+  let frames: Map<number, FrameRequestCallback>;
+  let nextFrameId: number;
+
+  function flushFrames(count: number) {
+    for (let index = 0; index < count; index++) {
+      const pending = [...frames.entries()];
+      frames.clear();
+      for (const [, callback] of pending) callback(performance.now());
+    }
+  }
+
+  beforeEach(() => {
+    frames = new Map();
+    nextFrameId = 1;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      const id = nextFrameId;
+      nextFrameId += 1;
+      frames.set(id, callback);
+      return id;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      frames.delete(id);
+    });
+    // happy-dom has no layout; this hook only wakes from the observers it sets
+    // up, and the tests drive those signals by dispatching real events.
+    vi.stubGlobal("ResizeObserver", class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    document.body.innerHTML = "";
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("falls back to the seat plate when the card surface has no layout box", () => {
+    const hiddenCard = document.createElement("div");
+    hiddenCard.dataset.cardSurface = "";
+    hiddenCard.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0);
+    const seatPlate = document.createElement("div");
+    seatPlate.dataset.seatPlate = "";
+    seatPlate.getBoundingClientRect = () => new DOMRect(300, 400, 120, 48);
+    document.body.append(hiddenCard, seatPlate);
+
+    const anchors = new Map([["seat", ["[data-card-surface]", "[data-seat-plate]"]]]);
+    const { result } = renderHook(() => useLiveElementRects(anchors));
+
+    act(() => flushFrames(1));
+    expect(result.current.get("seat")).toEqual({ left: 300, top: 400, width: 120, height: 48 });
+
+    // The board is still, so the loop must park instead of polling forever.
+    act(() => flushFrames(6));
+    expect(frames.size).toBe(0);
+  });
+
+  it("skips a card scrolled out of its grid and uses the next anchor", () => {
+    const grid = document.createElement("div");
+    grid.style.overflowY = "auto";
+    grid.getBoundingClientRect = () => new DOMRect(0, 100, 400, 100);
+    const card = document.createElement("div");
+    card.dataset.objectId = "1";
+    card.getBoundingClientRect = () => new DOMRect(20, 260, 60, 84);
+    grid.append(card);
+    const seatPlate = document.createElement("div");
+    seatPlate.dataset.seatPlate = "";
+    seatPlate.getBoundingClientRect = () => new DOMRect(300, 400, 120, 48);
+    document.body.append(grid, seatPlate);
+
+    const anchors = new Map([["card", ['[data-object-id="1"]', "[data-seat-plate]"]]]);
+    const { result } = renderHook(() => useLiveElementRects(anchors));
+
+    act(() => flushFrames(1));
+    expect(result.current.get("card")?.left).toBe(300);
+  });
+
+  it("cuts a partly scrolled card to what shows, in both directions, until it scrolls back", () => {
+    const grid = document.createElement("div");
+    grid.style.overflow = "auto";
+    grid.style.overflowX = "auto";
+    grid.style.overflowY = "auto";
+    grid.getBoundingClientRect = () => new DOMRect(40, 100, 400, 100);
+    const card = document.createElement("div");
+    card.dataset.objectId = "1";
+    let cardRect = new DOMRect(10, 190, 60, 84);
+    card.getBoundingClientRect = () => cardRect;
+    grid.append(card);
+    document.body.append(grid);
+
+    const anchors = new Map([["card", ['[data-object-id="1"]']]]);
+    const { result } = renderHook(() => useLiveElementRects(anchors));
+
+    act(() => flushFrames(6));
+    expect(result.current.get("card")).toEqual({ left: 40, top: 190, width: 30, height: 10 });
+
+    cardRect = new DOMRect(60, 110, 60, 84);
+    act(() => {
+      window.dispatchEvent(new Event("scroll"));
+      flushFrames(1);
+    });
+    expect(result.current.get("card")).toEqual({ left: 60, top: 110, width: 60, height: 84 });
+  });
+
+  it("describes a tilted card's own box so an arrow meets its turned edge", () => {
+    const card = document.createElement("div");
+    card.dataset.objectId = "1";
+    Object.defineProperty(card, "offsetWidth", { configurable: true, value: 60 });
+    Object.defineProperty(card, "offsetHeight", { configurable: true, value: 84 });
+    // Tapped 90°: the screen bounds are 84×60 while the card itself stays 60×84.
+    card.getBoundingClientRect = () => new DOMRect(20, 30, 84, 60);
+    const pile = document.createElement("div");
+    pile.style.transform = "matrix(0, 1, -1, 0, 0, 0)";
+    pile.append(card);
+    document.body.append(pile);
+
+    const anchors = new Map([["card", ['[data-object-id="1"]']]]);
+    const { result } = renderHook(() => useLiveElementRects(anchors));
+
+    act(() => flushFrames(1));
+    expect(result.current.get("card")).toEqual({
+      left: 20,
+      top: 30,
+      width: 84,
+      height: 60,
+      outline: { width: 60, height: 84, angleDeg: 90 },
+    });
+  });
+
+  it("takes the first visible match, in selector order rather than document order", () => {
+    const summary = document.createElement("div");
+    summary.dataset.groupedIds = "1";
+    summary.getBoundingClientRect = () => new DOMRect(10, 10, 60, 84);
+    const hidden = document.createElement("div");
+    hidden.dataset.objectId = "1";
+    hidden.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0);
+    const card = document.createElement("div");
+    card.dataset.objectId = "1";
+    card.getBoundingClientRect = () => new DOMRect(200, 120, 60, 84);
+    document.body.append(summary, hidden, card);
+
+    const anchors = new Map([["card", ['[data-object-id="1"]', '[data-grouped-ids~="1"]']]]);
+    const { result } = renderHook(() => useLiveElementRects(anchors));
+
+    act(() => flushFrames(1));
+    expect(result.current.get("card")?.left).toBe(200);
+  });
+
+  it("stops observing a replaced anchor", () => {
+    const unobserved: Element[] = [];
+    vi.stubGlobal("ResizeObserver", class {
+      observe() {}
+      unobserve(element: Element) {
+        unobserved.push(element);
+      }
+      disconnect() {}
+    });
+    const place = () => {
+      const card = document.createElement("div");
+      card.dataset.objectId = "1";
+      card.getBoundingClientRect = () => new DOMRect(20, 30, 60, 84);
+      document.body.append(card);
+      return card;
+    };
+    const first = place();
+    const anchors = new Map([["card", ['[data-object-id="1"]']]]);
+    renderHook(() => useLiveElementRects(anchors));
+    act(() => flushFrames(6));
+
+    first.remove();
+    place();
+    act(() => {
+      window.dispatchEvent(new Event("scroll"));
+      flushFrames(1);
+    });
+    expect(unobserved).toEqual([first]);
+  });
+
+  it("follows a scroll that moves an anchor after the loop has settled", () => {
+    const card = document.createElement("div");
+    card.dataset.objectId = "1";
+    let left = 20;
+    card.getBoundingClientRect = () => new DOMRect(left, 30, 60, 84);
+    document.body.append(card);
+
+    const anchors = new Map([["card", ['[data-object-id="1"]']]]);
+    const { result } = renderHook(() => useLiveElementRects(anchors));
+
+    act(() => flushFrames(6));
+    expect(result.current.get("card")?.left).toBe(20);
+    expect(frames.size).toBe(0);
+
+    left = 140;
+    act(() => {
+      window.dispatchEvent(new Event("scroll"));
+      flushFrames(1);
+    });
+    expect(result.current.get("card")?.left).toBe(140);
+  });
+
+  it("keeps measuring through a transition, then parks", () => {
+    const card = document.createElement("div");
+    card.dataset.objectId = "1";
+    let left = 10;
+    card.getBoundingClientRect = () => new DOMRect(left, 30, 60, 84);
+    document.body.append(card);
+
+    const anchors = new Map([["card", ['[data-object-id="1"]']]]);
+    const { result } = renderHook(() => useLiveElementRects(anchors));
+
+    act(() => flushFrames(6));
+    expect(frames.size).toBe(0);
+
+    left = 60;
+    act(() => {
+      document.dispatchEvent(new Event("transitionrun"));
+      flushFrames(1);
+    });
+    expect(result.current.get("card")?.left).toBe(60);
+
+    left = 90;
+    act(() => flushFrames(1));
+    expect(result.current.get("card")?.left).toBe(90);
+
+    // The animated-settle ceiling, not the three-frame still-board bound, is
+    // what ends a transition sweep.
+    act(() => flushFrames(60));
+    expect(frames.size).toBe(0);
+  });
+});

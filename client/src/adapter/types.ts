@@ -982,7 +982,7 @@ export interface PhaseStop {
 }
 
 /** Standing engine preference for ordinary priority recommendations. */
-export type PriorityPassingMode = "Standard" | "SkipLowUseWindows" | "FullControl";
+export type PriorityPassingMode = "Standard" | "SkipLowUseWindows" | "FullControl" | "AutoPass";
 
 /** CR 117.3d: which priority representatives a Resolve All request binds.
  *  `Own` is the player-facing button — it pre-commits only the requester and so
@@ -1094,9 +1094,10 @@ export type PayCostKind =
   | { type: "Behold"; action: "ChooseOrReveal" | "ExileChosen" };
 
 // CR 701.59a: resumption context after a `CollectEvidenceChoice`. The frontend
-// reads only the tag; the inner payload is opaque pass-through.
+// reads the tag, and a `Casting` resume's `pending_cast` (the card the hold
+// presents); every other payload is opaque pass-through.
 export type CollectEvidenceResume =
-  | { type: "Casting"; data: unknown }
+  | { type: "Casting"; data: { pending_cast: PendingCast; source?: unknown } }
   | { type: "Effect"; data: unknown }
   | { type: "Resolution"; data: { source_id: ObjectId } }
   | { type: "ManaAbility"; data: unknown };
@@ -1242,6 +1243,14 @@ export type SpecialAction =
   | "Foretell"
   | "Suspend";
 
+// Mirrors `crate::types::mana::SpellProperty` (CR 106.6): a static property of
+// the spell a restricted mana may be spent on. Plain externally-tagged payload.
+export type SpellProperty =
+  | "Commander"
+  | "NotOwnedByCaster"
+  | "NoAbilities"
+  | "WithoutXInManaCost";
+
 export type ManaRestriction =
   // "Spend this mana only to cast spells."
   | "OnlyForSpell"
@@ -1291,6 +1300,10 @@ export type ManaRestriction =
   | { CannotCastSpellFromZone: Zone }
   // "Spend this mana only to cast a face-down spell."
   | "OnlyForFaceDownSpell"
+  // "Spend this mana only to cast your commander" / "spells you don't own" /
+  // "creature spells with no abilities" / "a spell that's one or more colors
+  // without {X} in its mana cost" (CR 106.6).
+  | { OnlyForSpellProperty: SpellProperty }
   // "Spend this mana only to activate abilities."
   | "OnlyForActivation"
   // "Spend this mana only on costs that include {X}."
@@ -1955,6 +1968,9 @@ export interface AbilityBlockEntry {
 
 export interface GameObject {
   id: ObjectId;
+  /** CR 400.7: monotonic storage-identity epoch, bumped on every real zone
+   *  change. `0`/absent on saves written before it was transported. */
+  incarnation?: number;
   card_id: CardId;
   owner: PlayerId;
   controller: PlayerId;
@@ -2437,6 +2453,14 @@ export interface AttackerInfo {
   object_id: ObjectId;
   defending_player: PlayerId;
   attack_target: AttackTarget;
+  /**
+   * CR 509.1h: once this creature is blocked it stays blocked for the rest of
+   * combat, even after every blocker leaves. The engine records that here
+   * (`game/combat.rs::AttackerInfo.blocked`, `#[serde(default)]`) and never
+   * clears it, so this flag — not the current `blocker_assignments` list — is
+   * the "blocked" authority. Absent only in a pre-flag snapshot, read as false.
+   */
+  blocked?: boolean;
   /** CR 702.22c: the band this attacker was declared in, or `null` outside one. */
   band_id?: number | null;
 }
@@ -2805,6 +2829,14 @@ export type CastOpponentChoicePurpose =
   | { type: "Gift" }
   | { type: "EffectCost"; cost: SerializedAbilityCost };
 
+/**
+ * CR 508.4 + CR 508.7: why `EntryAttackTargetChoice` asks for a destination —
+ * engine-provided purpose; absent = EnterAttacking (serde default).
+ */
+export type AttackTargetChoicePurpose =
+  | { type: "EnterAttacking" }
+  | { type: "Reselect" };
+
 export type ResolutionOptionalPaymentChoice =
   | { type: "Decline" }
   | { type: "Pay"; data: { index: number } };
@@ -3113,7 +3145,7 @@ export type WaitingFor =
   | { type: "ResolveAllReady"; data: { epoch: number } }
   | { type: "MeldPairChoice"; data: { player: PlayerId; choices: MeldSelection[] } }
   | { type: "MeldAttackTargetChoice"; data: { player: PlayerId; context: MeldSelection; valid_targets: AttackTarget[] } }
-  | { type: "EntryAttackTargetChoice"; data: { player: PlayerId; object_id: ObjectId; valid_targets: AttackTarget[] } }
+  | { type: "EntryAttackTargetChoice"; data: { player: PlayerId; object_id: ObjectId; valid_targets: AttackTarget[]; purpose?: AttackTargetChoicePurpose } }
   | { type: "ActivationCostOneOfChoice"; data: { player: PlayerId; costs: SerializedAbilityCost[]; pending_cast: PendingCast } }
   | {
       type: "MulliganDecision";
@@ -3346,8 +3378,8 @@ export type WaitingFor =
   // CR 608.2d: "an opponent chooses" from a zone (multiplayer) — the controller
   // picks WHICH opponent makes the choice before the zone choice is presented.
   | { type: "ChooseFromZoneOpponentChooser"; data: { player: PlayerId; candidates: PlayerId[]; ability: unknown; purpose?: "Ordinary" | "BindReciprocalConsume" | "PerPlayerChoiceOrder" | "SubstituteChooser" | "SubstituteArranger" } }
-  | { type: "ChooseAnnouncingOpponent"; data: { player: PlayerId; candidates: PlayerId[]; choice_index: number; choice_count: number; target_type?: CoreType; pending_cast: unknown } }
-  | { type: "ChooseGiftRecipient"; data: { player: PlayerId; candidates: PlayerId[]; gift_kind?: { type: string }; purpose?: CastOpponentChoicePurpose; pending_cast: unknown } }
+  | { type: "ChooseAnnouncingOpponent"; data: { player: PlayerId; candidates: PlayerId[]; choice_index: number; choice_count: number; target_type?: CoreType; pending_cast: PendingCast } }
+  | { type: "ChooseGiftRecipient"; data: { player: PlayerId; candidates: PlayerId[]; gift_kind?: { type: string }; purpose?: CastOpponentChoicePurpose; pending_cast: PendingCast } }
   | { type: "ClashCardPlacement"; data: { player: PlayerId; card: ObjectId; remaining: [PlayerId, ObjectId][]; bottom_cards?: ObjectId[] } }
   // Eye to Eye / Mouth to Mouth: a real-time sustained-clicking contest. Nobody submits a
   // GameAction here — the host (server, or the local driver) stamps clicks and ticks the
@@ -3972,6 +4004,7 @@ export type PayableResource =
     }
   | { type: "Counters" }
   | { type: "Speed" }
+  | { type: "TapCountX" }
   // CR 732.2a: not a resource payment — the finite count an accepted
   // object-growth loop shortcut collapses into (display-only; the engine mints).
   | { type: "LoopCollapse"; data: { axis: LoopCollapseAxis } };
@@ -4017,6 +4050,16 @@ export type LossReason =
   | "EffectStatedLoss"
   | "OpponentWon";
 
+/**
+ * CR 608.2b / CR 603.3d / CR 603.4: why a stack object left resolution.
+ * Mirrors the engine's `StackResolutionOutcome`.
+ */
+export type StackResolutionOutcome =
+  | "Resolved"
+  | "AllTargetsIllegal"
+  | "NoLegalTarget"
+  | "InterveningIfFalse";
+
 export type GameEvent =
   | { type: "GameStarted" }
   | {
@@ -4031,17 +4074,21 @@ export type GameEvent =
   | { type: "SpellCast"; data: { card_id: CardId; controller: PlayerId; object_id: ObjectId; cast_mana_value?: number; cast_mana_spent?: number; cast_incarnation?: number } }
   | { type: "XValueChosen"; data: { player: PlayerId; object_id: ObjectId; value: number } }
   // `kind` is the engine's activated-ability kind (CR 605.1a / 606.1); it is
-  // omitted by legacy payloads, which mean "Normal". `departed_source_lki`,
-  // `trigger_state`, `stack_entry` and `activation_cost` are engine-internal
-  // trigger authority the UI never renders.
-  | { type: "AbilityActivated"; data: { player_id: PlayerId; source_id: ObjectId; kind?: ActivatedAbilityKind; loyalty_counters_removed?: number } }
+  // omitted by legacy payloads, which mean "Normal". `stack_entry` is the stack
+  // object a stack-using activation created (CR 602.2a); the activation flight
+  // veils it until the copy lands and the snapshot commits. The other wire
+  // fields (`departed_source_lki`, `trigger_state`, `activation_cost`) are
+  // engine-internal trigger authority the UI never renders.
+  | { type: "AbilityActivated"; data: { player_id: PlayerId; source_id: ObjectId; kind?: ActivatedAbilityKind; loyalty_counters_removed?: number; stack_entry?: ObjectId } }
   | { type: "ExhaustAbilityActivated"; data: { player_id: PlayerId; source_id: ObjectId; is_mana_ability: boolean } }
   // `from` is null for an object that enters from no zone (a created token).
-  | { type: "ZoneChanged"; data: { object_id: ObjectId; from: Zone | null; to: Zone } }
-  // `new_total` is the player's life total once this change is applied, supplied
-  // by the engine (`LifeTotalReading`, serialized transparently) so a mid-animation
-  // display can show intermediate totals. Absent on an event from a peer older than
-  // the field; fall back to the state snapshot.
+  | { type: "ZoneChanged"; data: { object_id: ObjectId; from: Zone | null; to: Zone; record?: { entered_incarnation?: number | null } } }
+  // `new_total` is the life total the player's plate shows once this change is
+  // applied — the player's own life, or the shared side total when that seat
+  // pools life with teammates (CR 810.9a). Supplied by the engine
+  // (`LifeTotalReading`, serialized transparently) so a mid-animation display
+  // can show intermediate totals. Absent on an event from a peer older than the
+  // field; fall back to the state snapshot.
   | { type: "LifeChanged"; data: { player_id: PlayerId; amount: number; new_total?: number } }
   | { type: "ManaAdded"; data: { player_id: PlayerId; mana_type: ManaType; source_id: ObjectId; tapped_for_mana?: boolean } }
   | { type: "PermanentTapped"; data: { object_id: ObjectId } }
@@ -4065,7 +4112,9 @@ export type GameEvent =
         causes: GameEvent[];
       };
     }
-  | { type: "StackResolved"; data: { object_id: ObjectId } }
+  // `outcome` is absent from a peer older than the protocol bump; absence means
+  // a normal resolution and must not animate as a fizzle.
+  | { type: "StackResolved"; data: { object_id: ObjectId; outcome?: StackResolutionOutcome } }
   // CR 714.2: a Saga's chapter ability finished resolving. Bookkeeping the
   // engine publishes for meta-triggers (Narci, Fable Singer); non-visual, since
   // the chapter ability's own effects already animate.
@@ -4111,6 +4160,17 @@ export type GameEvent =
   | { type: "BlockersDeclared"; data: { assignments: [ObjectId, ObjectId][] } }
   | { type: "BecomesTarget"; data: { target: TargetRef; source_id: ObjectId } }
   | { type: "ReplacementApplied"; data: { source_id: ObjectId; event_type: string } }
+  // CR 613.1b: a continuous effect changed an object's controller in layer 2.
+  // The engine's trigger-authority `evidence` field is never read here.
+  | {
+      type: "ControllerChanged";
+      data: { object_id: ObjectId; old_controller: PlayerId; new_controller: PlayerId };
+    }
+  // CR 701.3a: an Aura, Equipment or Fortification became attached.
+  | { type: "Attached"; data: { attachment_id: ObjectId; target: TargetRef } }
+  // CR 701.3d: an Aura, Equipment or Fortification became unattached. The
+  // card does not move, so the client has nothing to present (non-visual).
+  | { type: "Unattached"; data: { attachment_id: ObjectId; old_target: TargetRef } }
   | { type: "Transformed"; data: { object_id: ObjectId } }
   // CR 710.4: a Kamigawa flip permanent flipped to its alternative face.
   | { type: "Flipped"; data: { object_id: ObjectId } }
@@ -4137,7 +4197,24 @@ export type GameEvent =
   | { type: "PlayerCounterChanged"; data: { player: PlayerId; counter_kind: PlayerCounterKind; delta: number } }
   | { type: "SpeedChanged"; data: { player: PlayerId; old_speed: number | null; new_speed: number | null } }
   | { type: "CreatureExploited"; data: { exploiter: ObjectId; exploiter_incarnation?: number | null; sacrificed: ObjectId } }
-  | { type: "PowerToughnessChanged"; data: { object_id: ObjectId; power: number; toughness: number; power_delta: number; toughness_delta: number } }
+  // CR 400.7: `incarnation` pins the reported object's storage-identity epoch;
+  // `kind` distinguishes the SBA layer report (log only) from the action
+  // boundary's presentation diff (the pump glow). Older events omit both:
+  // `0` means unknown incarnation (id-only element lookup) and the kind
+  // defaults to the non-visual layer report.
+  | {
+      type: "PowerToughnessChanged";
+      data: {
+        object_id: ObjectId;
+        incarnation?: number;
+        power: number;
+        toughness: number;
+        /** Exact `new - old`; may exceed the 32-bit range of the readings. */
+        power_delta: number;
+        toughness_delta: number;
+        kind?: "LayerReevaluation" | "BoundaryPresentation";
+      };
+    }
   | { type: "RoomEntered"; data: { player_id: PlayerId; dungeon: DungeonId; room_index: number; room_name: string } }
   | { type: "BecomesPlotted"; data: { object_id: ObjectId; player_id: PlayerId } }
   | { type: "DungeonCompleted"; data: { player_id: PlayerId; dungeon: DungeonId } }
@@ -4689,7 +4766,45 @@ export interface DecisionBinding {
   authorized_actor: PlayerId;
 }
 
+/**
+ * CR 810.9a: one shared-life side's totals, published ONCE per side. Mirrors
+ * `engine::game::derived_views::SharedLifeView`. A seat whose life is its own
+ * appears in no entry's `members` and reads `Player.life` against
+ * `starting_life` instead.
+ */
+export interface SharedLifeView {
+  /** The side's life total now — every member's plate number and bar numerator. */
+  current: number;
+  /** The side's total at game construction; the bar's fixed denominator. */
+  starting: number;
+  /** The living seats whose plates read this total, in seat order. */
+  members: PlayerId[];
+}
+
+/** CR 805.4a: who owns the live turn. Mirrors `TurnOwner`. */
+export type TurnOwner =
+  | { type: "Individual"; data: PlayerId }
+  | { type: "Team"; data: PlayerId[] };
+
+/**
+ * CR 805.4a + CR 800.4j: the live turn's owner, published by the engine so a
+ * label can name a player or a team without rebuilding team membership.
+ * Mirrors `TurnView`. The seat is `GameState.active_player`, never repeated
+ * here.
+ */
+export interface TurnView {
+  /**
+   * That seat, the whole side on a shared team turn, or `null` while the turn
+   * continues without an active player (CR 800.4j). An explicit `null` (on a
+   * present view) is the engine's no-owner signal; an absent `turn` view is a
+   * legacy wire path.
+   */
+  owner: TurnOwner | null;
+}
+
 export interface DerivedViews {
+  /** Result of successive passes, only for a viewer who still owns a pass. */
+  pass_destination?: { type: "Resolve" } | { type: "Step"; data: Phase } | { type: "NextTurn" };
   /** Chooser-private printed creature types, ranked by deck frequency. */
   named_choice_suggestions?: string[];
   unique_authorized_submitter?: PlayerId;
@@ -4795,6 +4910,33 @@ export interface DerivedViews {
    * `engine::game::derived_views::DerivedViews::poison_loss`.
    */
   poison_loss?: Record<string, PoisonLossView>;
+  /**
+   * The life each INDIVIDUAL seat was seeded with at game construction, keyed
+   * by PlayerId-as-string. Published by the engine from the same rule that
+   * seeds `Player.life` (`FormatConfig::starting_life_seeds`), so a life bar is
+   * drawn against the number the engine actually dealt the seat. A
+   * shared-life seat is absent (its plate and bar read `shared_life`), and so
+   * is a seat with no life total (classic Horde): draw no bar rather than
+   * infer one. Absent on wire paths without derived views. Mirrors
+   * `engine::game::derived_views::DerivedViews::starting_life`.
+   */
+  starting_life?: Record<string, number>;
+  /**
+   * CR 810.9a: for every side that pools life, ONE entry with the side's
+   * current and starting totals and the seats that read them. A shared plate
+   * finds its side through `members` and shows those totals instead of a
+   * per-seat share, keeping its number and life bar in agreement. Absent for
+   * individual seats and on wire paths without derived views. Mirrors
+   * `engine::game::derived_views::DerivedViews::shared_life`.
+   */
+  shared_life?: SharedLifeView[];
+  /**
+   * CR 805.4a: the live turn's owner — an individual seat, a shared team, or
+   * `null` when the turn continues without an active player (CR 800.4j).
+   * Absent on legacy wire paths, where a label falls back to `active_player`.
+   * Mirrors `engine::game::derived_views::DerivedViews::turn`.
+   */
+  turn?: TurnView;
   /**
    * Engine-authored coalesced view of the stack. Empty (and omitted from
    * the wire payload) when the stack is empty. StackDisplay consumes this
@@ -4973,8 +5115,10 @@ export interface DerivedViews {
    */
   counter_display?: Record<string, ObjectCounterDisplay>;
   /**
-   * Per-player life-readout magnitude, keyed by player id; an absent seat is `"Finite"`. Read
-   * it through `lifeReadout`. Mirrors `engine::game::derived_views::DerivedViews::life_magnitude`.
+   * Per-player life-readout magnitude, keyed by player id; an absent seat is `"Finite"`.
+   * CR 810.9a: every living member of a shared-life side carries the same magnitude, because
+   * every one of their plates reads the side's total. Read it through `lifeReadout`. Mirrors
+   * `engine::game::derived_views::DerivedViews::life_magnitude`.
    */
   life_magnitude?: Record<string, DisplayMagnitude>;
   /**
@@ -5176,6 +5320,7 @@ export interface GameState {
   city_blessing?: PlayerId[];
   enduring_story?: PlayerId[];
   ring_level?: Record<string, number>;
+  ring_tempt_count?: Record<string, number>;
   ring_bearer?: Record<string, ObjectId | null>;
   commander_damage?: CommanderDamageEntry[];
   exile_links?: Array<{ exiled_id: ObjectId; source_id: ObjectId; kind?: ExileLinkKind }>;
@@ -5216,6 +5361,8 @@ export interface GameState {
   auto_pass?: Record<number, AutoPassMode>;
   phase_stops?: Record<number, PhaseStop[]>;
   priority_passing_modes?: Record<number, PriorityPassingMode>;
+  /** Viewer-private interruption of standing AutoPass, retained across reconnects. */
+  priority_passing_interrupted?: PlayerId[];
   /** CR 117.3d: the viewer's standing priority-yield preferences. */
   priority_yields?: PriorityYield[];
   /** CR 603.5: the viewer's stored "don't ask again" auto-choices for optional ("may") triggers. */

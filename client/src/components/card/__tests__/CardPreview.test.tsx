@@ -189,6 +189,8 @@ describe("CardPreview chosen attributes", () => {
         },
         offsetX: 12,
         offsetY: -30,
+        grabX: 12,
+        grabY: -30,
         playable: true,
         castReady: false,
       },
@@ -223,6 +225,8 @@ describe("CardPreview chosen attributes", () => {
         },
         offsetX: 16,
         offsetY: -90,
+        grabX: 16,
+        grabY: -90,
         playable: true,
         castReady: true,
       });

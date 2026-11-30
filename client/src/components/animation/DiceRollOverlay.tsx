@@ -2,8 +2,11 @@ import { Component, Suspense, type ComponentProps, useCallback, useEffect, useSt
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
-import { getPlayerId } from "../../hooks/usePlayerId";
+import { GAME_Z_LAYER } from "../../constants/ui";
+import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
+import { getPlayerId, useCanActForWaitingState } from "../../hooks/usePlayerId";
 import { reportBoundaryError } from "../../services/telemetryEvents";
+import { useGameStore } from "../../stores/gameStore";
 import { getOpponentDisplayName } from "../../stores/multiplayerStore";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { useUiStore } from "../../stores/uiStore";
@@ -74,8 +77,8 @@ function hasWebGL(): boolean {
 /**
  * Full-screen dice-roll / coin-flip moment. Gated on `uiStore.diceRoll` (set by
  * `flashDiceRoll`), it animates the engine's already-known result in real 3D.
- * Mirrors the TurnBanner pattern: `fixed inset-0`, AnimatePresence,
- * pointer-events-none. Falls back to a static result under reduced-motion, when
+ * `fixed inset-0` with AnimatePresence; its backdrop button skips the roll
+ * unless the roll has yielded to a decision prompt (below). Falls back to a static result under reduced-motion, when
  * WebGL is unavailable, or when an ability roll never reports its landing
  * (`uiStore.diceRollStalled`). The roll is cosmetic, so degrading is safe.
  *
@@ -84,6 +87,13 @@ function hasWebGL(): boolean {
  * sequenced ahead of the mulligan UI in `GamePage` (CR 103.1 before CR 103.5),
  * so the two never compete; the raised z-index is defense-in-depth for in-game
  * rolls that can fire while other overlays are up.
+ *
+ * An in-game roll yields while this player has a decision to make (the roll's
+ * own result can open one), or while a physical contest is on screen (it takes
+ * clicks without naming one acting player): the result moves to the top, drops beneath the
+ * dialog layers so a prompt draws over it, and lets every click through, with
+ * no backdrop, skip button, hint or Escape binding. It still closes on its own
+ * countdown. The contest never yields: it holds until the player dismisses it.
  *
  * Its side gutters bound the captions that name a player (the roll winner, a
  * coin flip's outcome): each sits in a row as wide as the overlay inside them,
@@ -98,12 +108,17 @@ export function DiceRollOverlay() {
   // A roll whose landing never arrived shows its static result, as one whose
   // renderer threw does (the boundary's fallback).
   const animate = !shouldReduceMotion && hasWebGL() && !diceRollStalled;
+  const canAct = useCanActForWaitingState();
+  const waitingForType = useGameStore((s) => s.waitingFor?.type);
+  const yieldsToPrompt =
+    diceRoll?.context !== "startingPlayer" &&
+    (waitingForType === "PhysicalContest" || (canAct && waitingForType !== "Priority"));
 
   // Tap-to-skip via keyboard: Escape dismisses the current roll (advancing to
   // the next queued one, or clearing the overlay). Bound only while a roll is
-  // showing so it never shadows Escape elsewhere.
+  // showing and not yielding, so it never shadows Escape elsewhere.
   useEffect(() => {
-    if (!diceRoll) return;
+    if (!diceRoll || yieldsToPrompt) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -112,7 +127,7 @@ export function DiceRollOverlay() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [diceRoll, skipDiceRoll]);
+  }, [diceRoll, yieldsToPrompt, skipDiceRoll]);
 
   // Prefetch the code-split 3D chunk on mount. Every game opens with the
   // starting-player contest (CR 103.1), so `three` is needed within seconds —
@@ -126,19 +141,30 @@ export function DiceRollOverlay() {
     void loadCoin3DModule().catch(() => {});
   }, [shouldReduceMotion]);
 
-  // CR 103.1 contest holds for input, so its hint reads "tap to continue"; an
-  // ability roll auto-advances, so tapping early just skips it. The copy tracks
-  // the same `context` axis that decides whether the roll auto-advances (see
+  // CR 103.1 contest holds for input, so its hint reads "continue"; an ability
+  // roll auto-advances, so acting early just skips it. The copy tracks the same
+  // `context` axis that decides whether the roll auto-advances (see
   // `scheduleDiceAdvance` in uiStore), so affordance and behaviour stay in sync.
+  // The verb follows the primary input: a coarse pointer (finger) taps, a hover
+  // device clicks.
+  const coarsePointer = useMediaQuery("(pointer: coarse)");
   const dismissHint = t(
-    diceRoll?.context === "startingPlayer" ? "diceRoll.continue" : "diceRoll.skip",
+    diceRoll?.context === "startingPlayer"
+      ? coarsePointer
+        ? "diceRoll.continue"
+        : "diceRoll.continuePointer"
+      : coarsePointer
+        ? "diceRoll.skip"
+        : "diceRoll.skipPointer",
   );
 
   return (
     <AnimatePresence>
       {diceRoll && (
         <motion.div
-          className={`fixed inset-0 z-[55] flex items-center justify-center pointer-events-none ${BANNER_TITLE_GUTTERS}`}
+          className={`fixed inset-0 flex justify-center pointer-events-none ${
+            yieldsToPrompt ? `${GAME_Z_LAYER.boardChoiceGrid} items-start pt-16` : "z-[55] items-center"
+          } ${BANNER_TITLE_GUTTERS}`}
           role="status"
           aria-live="polite"
           initial={{ opacity: 0 }}
@@ -149,30 +175,42 @@ export function DiceRollOverlay() {
           {/* Vignette backdrop: darker at the edges, focusing the eye centrally.
               Clickable (pointer-events re-enabled) to skip the roll — the overlay
               itself stays pointer-events-none so it never traps board input. */}
-          <button
-            type="button"
-            aria-label={dismissHint}
-            onClick={skipDiceRoll}
-            className="absolute inset-0 cursor-pointer bg-[radial-gradient(circle_at_center,rgba(2,6,23,0.55),rgba(2,6,23,0.86)_70%)] backdrop-blur-[2px] pointer-events-auto"
-          />
+          {!yieldsToPrompt && (
+            <button
+              type="button"
+              aria-label={dismissHint}
+              onClick={skipDiceRoll}
+              className="absolute inset-0 cursor-pointer bg-[radial-gradient(circle_at_center,rgba(2,6,23,0.55),rgba(2,6,23,0.86)_70%)] backdrop-blur-[2px] pointer-events-auto"
+            />
+          )}
           {/* Keyed by payload identity so each roll the FIFO advances to gets a
               fresh component instance (resets settle state, re-runs the 3D mount),
               and by `animate` so a roll that falls back to its static face
               remounts already landed. */}
-          <DiceRollBoundary
-            key={`${diceRollKey(diceRoll)}:${animate ? "animated" : "static"}`}
-            fallback={<DiceRollContent payload={diceRoll} animate={false} />}
-          >
-            <DiceRollContent payload={diceRoll} animate={animate} />
-          </DiceRollBoundary>
-          <motion.span
-            className="pointer-events-none absolute bottom-8 text-xs font-medium uppercase tracking-[0.2em] text-slate-400/70"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ delay: 1, duration: 0.5 }}
-          >
-            {dismissHint}
-          </motion.span>
+          {/* The result and its hint are one stack, so the hint sits with what
+              it describes on every screen instead of pinned to the viewport
+              edge. The hint's size follows the viewport: fixed `text-xs` was
+              unreadable on 1440p and 4K displays. */}
+          {/* `relative`: without it the blurred backdrop button, being
+              positioned, paints over the hint. */}
+          <div className="relative flex w-full flex-col items-center gap-4">
+            <DiceRollBoundary
+              key={`${diceRollKey(diceRoll)}:${animate ? "animated" : "static"}`}
+              fallback={<DiceRollContent payload={diceRoll} animate={false} />}
+            >
+              <DiceRollContent payload={diceRoll} animate={animate} />
+            </DiceRollBoundary>
+            {!yieldsToPrompt && (
+              <motion.span
+                className="pointer-events-none select-none text-center text-[clamp(1rem,1.6vmin+0.5rem,2rem)] font-medium uppercase tracking-[0.2em] text-slate-300/80"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ delay: 1, duration: 0.5 }}
+              >
+                {dismissHint}
+              </motion.span>
+            )}
+          </div>
         </motion.div>
       )}
     </AnimatePresence>

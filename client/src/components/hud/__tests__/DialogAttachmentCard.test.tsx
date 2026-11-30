@@ -8,6 +8,7 @@ import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
 import {
   buildGameState,
+  buildCopyTargetChoiceWaitingFor,
   buildPlayers,
   buildPriorityWaitingFor,
 } from "../../../test/factories/gameStateFactory.ts";
@@ -96,13 +97,18 @@ function seed(options: {
   waitingFor?: WaitingFor;
   counters?: GameObject["counters"];
   derived?: GameState["derived"];
+  /** CR 723.1: real seat 0 pilots seat 1, which the board renders at bottom. */
+  turnControl?: boolean;
 }) {
   const base = makeCurse(options.abilities ?? [{ effect: { type: "Tap" } }]);
   const curse = options.counters ? { ...base, counters: options.counters } : base;
   const waitingFor = options.waitingFor ?? buildPriorityWaitingFor();
+  const state = { ...makeState(curse, waitingFor), derived: options.derived };
   useGameStore.setState({
     gameMode: "local",
-    gameState: { ...makeState(curse, waitingFor), derived: options.derived },
+    gameState: options.turnControl
+      ? { ...state, turn_decision_controller: 0, active_player: 1 }
+      : state,
     waitingFor,
     legalActions: [],
     legalActionsByObject: options.legalActionsByObject ?? {},
@@ -211,6 +217,28 @@ describe("DialogAttachmentCard activation gate", () => {
     expect(dispatchAction).toHaveBeenCalledWith(CURSE_TAP);
     expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
     expect(benign.onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  // CR 723.1 / CR 723.3: the engine addresses this prompt to the piloted seat,
+  // and the REAL seat 0 answers it. Authorization is `useCanActForWaitingState`
+  // plus the engine's object-choice set; comparing `data.player` to the real
+  // seat made the Aura inert and the choice unreachable.
+  it("targets a player-attached Aura when the prompt names the piloted seat", () => {
+    const { onDismiss } = seed({
+      turnControl: true,
+      waitingFor: buildCopyTargetChoiceWaitingFor({
+        data: { player: 1, source_id: 1, valid_targets: [CURSE_ID] },
+      }),
+    });
+
+    expect(interactiveCard()).not.toBeNull();
+    fireEvent.click(interactiveCard() as HTMLElement);
+
+    expect(dispatchAction).toHaveBeenCalledWith({
+      type: "ChooseTarget",
+      data: { target: { Object: CURSE_ID } },
+    });
+    expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
   // FU-B: this site now consumes `derived.counter_display` with NO raw-map fallback and no

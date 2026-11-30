@@ -1,4 +1,5 @@
 import { memo, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import type { PlayerId } from "../../adapter/types.ts";
@@ -6,13 +7,18 @@ import { type MultiplayerBoardLayout, usePreferencesStore } from "../../stores/p
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { useCanActForWaitingState, usePerspectivePlayerId, usePlayerId } from "../../hooks/usePlayerId.ts";
+import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
+import { seatAttentionTone } from "../../viewmodel/stateDisplay.ts";
+import type { LightSide, LightTone } from "../../viewmodel/stateDisplay.ts";
 import { sortCreaturesForBlockers } from "../../viewmodel/blockerSorting.ts";
+import { blockingCreatures } from "../../viewmodel/combatView.ts";
 import { deriveActivationAffordances } from "../../viewmodel/cardActionChoice.ts";
 import {
   buildPlayerBattlefieldView,
   getBoardChoiceView,
   getBattlefieldSacrificeChoice,
   getWaitingForObjectChoiceIds,
+  getAllOpponentIds,
   getOpponentIds,
   getSeatCount,
   isSplitBoardActive,
@@ -23,6 +29,8 @@ import { BoardInteractionContext } from "./BoardInteractionContext.tsx";
 import { ArchenemyPanel } from "./ArchenemyPanel.tsx";
 import { CombatLine } from "./CombatLine.tsx";
 import { OpponentSeatPane } from "./OpponentSeatPane.tsx";
+import { SEAT_OUT_MARKER_WIDTH } from "../../animation/gapsMotion.ts";
+import { StateLight } from "../state/StateLight.tsx";
 import { PlayerArea } from "./PlayerArea.tsx";
 import { PlanechasePanel } from "./PlanechasePanel.tsx";
 import { DraggableWidget } from "../flexlayout/DraggableWidget.tsx";
@@ -37,6 +45,14 @@ interface GameBoardProps {
     playerId: PlayerId,
     launcher: HTMLButtonElement,
   ) => void;
+  /** Layout B: the local command dock renders in the desktop corner column
+   *  instead of this board's middle row. */
+  commandZoneInCorner?: boolean;
+  /** The page's background layer that the table wash is painted into, so the
+   *  wash sits behind the hand, the slim bar and every control (the board row
+   *  itself stacks above the hand row). Absent — a bare board in a test or a
+   *  replay — keeps the wash inline in the board. */
+  tableWashHost?: HTMLElement | null;
 }
 
 export const GameBoard = memo(function GameBoard({
@@ -45,6 +61,8 @@ export const GameBoard = memo(function GameBoard({
   playerHud,
   onKickPlayer,
   onViewZone = () => {},
+  commandZoneInCorner = false,
+  tableWashHost = null,
 }: GameBoardProps) {
   const { t } = useTranslation("game");
   const gameState = useGameStore((s) => s.gameState);
@@ -55,6 +73,7 @@ export const GameBoard = memo(function GameBoard({
   const localPlayerId = usePlayerId();
   const myId = usePerspectivePlayerId();
   const canActForWaitingState = useCanActForWaitingState();
+  const stateDisplay = useStateDisplay();
 
   // Track which opponent is focused (expanded) in multiplayer
   const focusedOpponent = useUiStore((s) => s.focusedOpponent) as PlayerId | null;
@@ -64,6 +83,10 @@ export const GameBoard = memo(function GameBoard({
   }, [gameState, myId]);
 
   const focusedId = resolveFocusedOpponent(focusedOpponent, opponents);
+  const splitSeats = useMemo(
+    () => getAllOpponentIds(gameState, myId),
+    [gameState, myId],
+  );
   const playerBattlefieldView = useMemo(
     () => buildPlayerBattlefieldView(gameState, myId, showOwnerPrintings),
     [gameState, myId, showOwnerPrintings],
@@ -110,6 +133,7 @@ export const GameBoard = memo(function GameBoard({
     const selectableManaCostCreatureIds = new Set<number>();
     const undoableTapObjectIds = new Set<number>();
     const committedAttackerIds = new Set<number>();
+    const committedBlockerIds = new Set<number>();
     const incomingAttackerCounts = new Map<number, number>();
 
     if (gameState?.combat?.attackers) {
@@ -122,6 +146,14 @@ export const GameBoard = memo(function GameBoard({
           incomingAttackerCounts.set(t.data, (incomingAttackerCounts.get(t.data) ?? 0) + 1);
         }
       }
+    }
+
+    // CR 509.1g: the engine's blocking-creature authority is key presence in
+    // `blocker_to_attacker`, whose list empties (but stays a key) when every
+    // attacker the creature blocked leaves combat. Reading the attacker-keyed
+    // assignments would drop a creature that is still blocking.
+    for (const blockerId of blockingCreatures(gameState?.combat)) {
+      committedBlockerIds.add(blockerId);
     }
 
     // The undo (UntapLandForMana) is legal only in the three WaitingFor states
@@ -199,6 +231,7 @@ export const GameBoard = memo(function GameBoard({
         blockableAttackerIds,
         boardChoiceObjectIds,
         committedAttackerIds,
+        committedBlockerIds,
         incomingAttackerCounts,
         selectableSacrificeObjectIds,
         selectableManaCostCreatureIds,
@@ -213,6 +246,7 @@ export const GameBoard = memo(function GameBoard({
       blockableAttackerIds,
       boardChoiceObjectIds,
       committedAttackerIds,
+      committedBlockerIds,
       incomingAttackerCounts,
       selectableSacrificeObjectIds,
       selectableManaCostCreatureIds,
@@ -235,21 +269,75 @@ export const GameBoard = memo(function GameBoard({
   // 3+ player game into the 1v1 inline-pill layout and cram the multi-tab
   // OpponentHud rail into PlayerArea's small `hud` slot.
   const is1v1 = isOneOnOne(gameState);
+  // The table wash comes straight from the model, resolved per rendered area.
+  // The bottom seat is the perspective; the top seat is whichever opponent the
+  // board is actually showing (the focused tab, or the sole rival in 1v1).
+  // Split panes draw their own light in OpponentSeatPane, so only the bottom
+  // area is drawn here. A Physical Contest has no submitting seat, so `actors`
+  // is empty; its shared amber light still comes from `act`.
+  const bottomLightTone = seatAttentionTone(stateDisplay, myId);
+  const shownOpponentId = splitBoardActive
+    ? null
+    : is1v1
+      ? opponents[0] ?? null
+      : focusedId;
+  const opponentLightTone = shownOpponentId == null
+    ? null
+    : seatAttentionTone(stateDisplay, shownOpponentId);
+  const tableLight: { side: LightSide; tone: LightTone } | null =
+    opponentLightTone != null && bottomLightTone != null
+      ? {
+          side: "both",
+          tone: bottomLightTone === opponentLightTone ? bottomLightTone : "amber",
+        }
+      : bottomLightTone != null
+        ? { side: "bottom", tone: bottomLightTone }
+        : opponentLightTone != null
+          ? { side: "top", tone: opponentLightTone }
+          : null;
+
+  // The wash is a background layer: when the page hands over its backdrop it
+  // is painted there, behind the hand row and the docked bar. A bare board
+  // (tests, replay) keeps it inline.
+  const tableWash = (
+    <StateLight
+      act={
+        tableLight?.side === "both"
+          ? "both"
+          : tableLight?.side === "top"
+            ? "them"
+            : tableLight
+              ? "me"
+              : undefined
+      }
+      side={tableLight?.side}
+      tone={tableLight?.tone ?? null}
+      className="z-0"
+    />
+  );
 
   return (
-    <BoardInteractionContext.Provider value={boardInteractionState}>
+    <BoardInteractionContext.Provider
+      value={{ ...boardInteractionState, showActivationRings: stateDisplay.priorityPauseLit }}
+    >
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        {tableWashHost === null ? tableWash : createPortal(tableWash, tableWashHost)}
         <PlanechasePanel />
         <ArchenemyPanel />
         {/* Opponent area */}
         {is1v1 ? (
           opponents[0] != null ? (
-            <PlayerArea
-              battlefieldView={focusedBattlefieldView ?? undefined}
-              playerId={opponents[0]}
-              mode="focused"
-              hud={oppHud}
-            />
+            <>
+              <PlayerArea
+                battlefieldView={focusedBattlefieldView ?? undefined}
+                playerId={opponents[0]}
+                mode="focused"
+                // The opponent plate only. The opponent's phase reading lives
+                // on the local slim bar now; the shown board keeps the rose
+                // outline while they are the active player.
+                hud={oppHud}
+              />
+            </>
           ) : (
             // 1v1 game where the sole opponent has been eliminated. The
             // GameOver modal mounts on the same state, but renders one
@@ -262,9 +350,24 @@ export const GameBoard = memo(function GameBoard({
             {opponents.length > 0 ? (
               <div
                 className="grid min-h-0 min-w-0 flex-1 items-stretch gap-1 overflow-visible px-1"
-                style={{ gridTemplateColumns: `repeat(${opponents.length}, minmax(0, 1fr))` }}
+                data-split-seats
+                style={{
+                  gridTemplateColumns: splitSeats
+                    .map((id) => (opponents.includes(id) ? "minmax(0, 1fr)" : SEAT_OUT_MARKER_WIDTH))
+                    .join(" "),
+                }}
               >
-                {opponents.map((opponentId) => (
+                {splitSeats.map((opponentId) => (!opponents.includes(opponentId) ? (
+                  <div
+                    key={opponentId}
+                    data-seat-out={opponentId}
+                    className="flex min-w-0 items-start justify-center rounded-lg border border-white/10 bg-slate-950/60 pt-2"
+                  >
+                    <span className="rounded-full bg-red-900/60 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-red-300">
+                      {t("opponentHud.out")}
+                    </span>
+                  </div>
+                ) : (
                   <OpponentSeatPane
                     key={opponentId}
                     playerId={opponentId}
@@ -275,7 +378,7 @@ export const GameBoard = memo(function GameBoard({
                     onKickPlayer={onKickPlayer}
                     onViewZone={onViewZone}
                   />
-                ))}
+                )))}
               </div>
             ) : (
               <div className="flex flex-1 items-center justify-center">
@@ -284,7 +387,7 @@ export const GameBoard = memo(function GameBoard({
             )}
           </div>
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col">
+          <div className="relative flex min-h-0 flex-1 flex-col">
             {/* Keep opponent controls above overflowing command-zone cards.
                 The multiplayer opponent HUD is the table-size-keyed widget —
                 repositioning it stores under the "multiplayer" slot, distinct
@@ -296,6 +399,9 @@ export const GameBoard = memo(function GameBoard({
             >
               {oppHud}
             </DraggableWidget>
+            {/* The shown opponent's board no longer carries phase tiles: the
+                opponent's step lives on the local slim bar (turn owner + the
+                named current tile), and every stop remains on that bar. */}
             {focusedId != null ? (
               <PlayerArea
                 battlefieldView={focusedBattlefieldView ?? undefined}
@@ -318,6 +424,7 @@ export const GameBoard = memo(function GameBoard({
           mode="full"
           creatureOverride={sortedPlayerCreatures}
           hud={playerHud}
+          commandZoneInCorner={commandZoneInCorner}
         />
       </div>
     </BoardInteractionContext.Provider>

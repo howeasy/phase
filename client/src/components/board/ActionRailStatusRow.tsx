@@ -3,13 +3,13 @@ import { useLayoutEffect, useState } from "react";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
-import { FullControlToggle } from "../controls/FullControlToggle.tsx";
 import { MobilePhaseChip } from "../controls/MobilePhaseChip.tsx";
 import { HandBadge } from "../hand/HandBadge.tsx";
 import { DayNightBadge } from "../hud/HudBadges.tsx";
 import { TurnStatusLine } from "../hud/TurnStatusLine.tsx";
 import { MayTriggerAutoChoiceList } from "./MayTriggerAutoChoiceList.tsx";
 import { PriorityYieldList } from "./PriorityYieldList.tsx";
+import { RailToolsMore } from "./RailToolsMore.tsx";
 
 /** Space kept between the HUD cluster and the row: the row's own chip gap
  *  (`gap-1.5`). */
@@ -18,12 +18,15 @@ const HUD_CLEARANCE_GAP_PX = 6;
 interface ActionRailStatusRowProps {
   /** The local player's HUD root (`PlayerHud`'s `ref`), or null until it mounts. */
   playerHud: HTMLElement | null;
+  /** Layout B's toolbar omits the turn-status pill: it lives in the column's own
+   *  message panel above this row. Default keeps today's row, where the pill is
+   *  part of the chips. */
+  hideTurnStatus?: boolean;
 }
 
 /**
  * The action rail's status row in landscape and on desktop: phase, priority,
- * hand, day/night, and the standing yield and auto-choice summaries beside Full
- * Control. Portrait docks the same chips on the rail's left instead.
+ * hand, day/night, and the standing yield and auto-choice summaries. Portrait docks the same chips on the rail's left instead.
  *
  * On short landscape screens the rail and the player HUD share the bottom edge,
  * and a row with no bound grew left over Undo, Manual and the life total. There
@@ -32,7 +35,7 @@ interface ActionRailStatusRowProps {
  * the HUD are both draggable Flex Layout widgets, so the bound is measured from
  * where they are on screen, not from their docked homes.
  */
-export function ActionRailStatusRow({ playerHud }: ActionRailStatusRowProps) {
+export function ActionRailStatusRow({ playerHud, hideTurnStatus = false }: ActionRailStatusRowProps) {
   const isMobile = useIsMobile();
   const isCompactHeight = useIsCompactHeight();
   // Below `lg` the row only displays in landscape (portrait docks these chips
@@ -41,29 +44,52 @@ export function ActionRailStatusRow({ playerHud }: ActionRailStatusRowProps) {
   const compact = isMobile && isCompactHeight;
   const [row, setRow] = useState<HTMLDivElement | null>(null);
   const maxWidth = useHudClearanceWidth(row, playerHud, compact);
+  // Layout B's tool bar: one row inside the 300px column (mock-up version B,
+  // `tools`). Everything that does not fit a single row moves behind
+  // `RailToolsMore`, so the row never wraps.
+  const toolbar = hideTurnStatus;
 
   return (
     <div
       ref={setRow}
       data-testid="action-rail-status-row"
+      data-rail-toolbar={toolbar ? "true" : undefined}
       // Compact chips keep their natural width (`shrink-0`): a line that cannot
       // hold a chip wraps it upward rather than squeezing it.
-      className={`hidden flex-row items-center gap-1.5 max-lg:landscape:flex lg:flex ${compact ? "flex-wrap-reverse justify-end [&>*]:shrink-0" : ""}`}
+      className={`hidden flex-row items-center gap-1.5 max-lg:landscape:flex lg:flex ${compact ? "flex-wrap-reverse justify-end [&>*]:shrink-0" : ""} ${toolbar ? "w-full flex-nowrap justify-end [&>*]:shrink-0" : ""}`}
       style={maxWidth === undefined ? undefined : { maxWidth }}
     >
-      {/* <lg only: desktop conveys phase via the PhaseDot strips in
-          PlayerHud, which are hidden on mobile. */}
+      {/* <lg only: desktop conveys phase via the slim bar's phase tiles,
+          which are hidden on mobile. */}
       <MobilePhaseChip className="lg:hidden" compact={compact} />
-      <TurnStatusLine compact={compact} />
-      <HandBadge compact={compact} />
-      <DayNightBadge />
-      {/* CR 117.3d: standing priority-yield summary chip, beside the
-          Full Control toggle (self-hides when no yields stand). */}
-      <PriorityYieldList />
-      {/* CR 603.5: standing "don't ask again" auto-choice summary chip,
-          beside the priority-yield chip (self-hides when none stand). */}
-      <MayTriggerAutoChoiceList />
-      <FullControlToggle />
+      {toolbar ? (
+        <>
+          {/* The one-row tool bar: hand count, day/night, a compact yields
+              summary, then one control that opens the standing choices that do
+              not fit (mock-up version B, `tools`). The Priority control sits
+              in its own block above the pass button. */}
+          <HandBadge compact />
+          <DayNightBadge />
+          {/* CR 117.3d: the compact standing-yield summary (icon + count); its
+              revocable list stays in its own popover. */}
+          <PriorityYieldList compact />
+          {/* CR 603.5: auto-choices and any future standing choices, behind
+              "more" so the row stays one line. */}
+          <RailToolsMore />
+        </>
+      ) : (
+        <>
+          <TurnStatusLine compact={compact} />
+          <HandBadge compact={compact} />
+          <DayNightBadge />
+          {/* CR 117.3d: standing priority-yield summary chip (self-hides when
+              no yields stand). */}
+          <PriorityYieldList />
+          {/* CR 603.5: standing "don't ask again" auto-choice summary chip
+              (self-hides when none stand). */}
+          <MayTriggerAutoChoiceList />
+        </>
+      )}
     </div>
   );
 }

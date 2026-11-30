@@ -40,6 +40,7 @@ vi.mock("../../../hooks/usePlayerId.ts", () => ({
   getPlayerId: () => 0,
   useCanActForWaitingState: () => true,
   usePlayerId: () => 0,
+  usePerspectivePlayerId: () => 0,
 }));
 
 vi.mock("../../../hooks/useIsMobile.ts", () => ({ useIsMobile: () => false }));
@@ -48,7 +49,6 @@ vi.mock("../../../hooks/useSeatColor.ts", () => ({ useSeatColor: () => "#fff" })
 vi.mock("../../../hooks/useCardHover.ts", () => ({
   useCardHover: () => ({ handlers: {}, firedRef: { current: false } }),
 }));
-vi.mock("../../../hooks/useDragToCast.ts", () => ({ useDragToCast: () => () => false }));
 
 function seed(objects: GameObject[], options: { commandZone?: number[]; stack?: unknown[] } = {}) {
   const gameState = buildGameState({

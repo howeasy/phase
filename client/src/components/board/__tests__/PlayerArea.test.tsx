@@ -48,12 +48,52 @@ describe("PlayerArea", () => {
     cleanup();
   });
 
+  it("lights the active seat's board with its seat colour and dims the idle board", () => {
+    const active = render(<PlayerArea playerId={0} mode="full" />);
+    const activeBoard = active.container.querySelector<HTMLElement>('[data-testid="player-area-0"]');
+    expect(activeBoard).toHaveAttribute("data-turn-active", "true");
+    active.unmount();
+
+    cleanup();
+    const idle = render(<PlayerArea playerId={1} mode="focused" />);
+    const idleBoard = idle.container.querySelector<HTMLElement>('[data-testid="player-area-1"]');
+    expect(idleBoard).not.toHaveAttribute("data-turn-active");
+    expect(idleBoard?.className).toContain("opacity-[0.82]");
+  });
+
   it("renders an opponent commander as a command-zone card", () => {
     const { container } = render(<PlayerArea playerId={1} mode="focused" />);
 
     expect(
       container.querySelector('button[title="Commander: Opponent Commander"]'),
     ).toBeInTheDocument();
+  });
+
+  it("keeps the command dock in the middle row by default", () => {
+    const { container } = render(<PlayerArea playerId={1} mode="full" />);
+
+    expect(container.querySelector('[data-command-dock]')).not.toBeNull();
+  });
+
+  it("empties the middle-row command cell when the dock lives in the corner", () => {
+    // Layout B renders the local command dock in the action-rail column; the
+    // middle row keeps its three cells and Flex Layout order, with no content.
+    const { container } = render(<PlayerArea playerId={1} mode="full" commandZoneInCorner />);
+
+    expect(container.querySelector('[data-command-dock]')).toBeNull();
+    expect(container.querySelector('[data-debug-label="Command"]')).not.toBeNull();
+  });
+
+  it("centres the local plate on the hand by half the piles-minus-corner reserve", () => {
+    const { container } = render(
+      <PlayerArea playerId={1} mode="full" hud={<div data-testid="hud-stub" />} />,
+    );
+
+    const anchor = container.querySelector("[data-player-hud-anchor]");
+    expect(anchor).not.toBeNull();
+    expect(anchor?.getAttribute("style")).toContain(
+      "calc(max(calc((var(--hand-piles-reserve, 0px) - var(--corner-hand-reserve, 0px)) / 2), min(0px, calc(14rem - 50vw + var(--game-log-width, 0px) / 2))))",
+    );
   });
 
   it("renders command-zone commanders without commander damage", () => {

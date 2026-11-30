@@ -2,15 +2,19 @@ import { describe, expect, it } from "vitest";
 
 import type { GameEvent, GameObject, GameState, ManaColor, TargetRef, Zone } from "../../../../adapter/types.ts";
 import { normalizeEvents } from "../../../../animation/eventNormalizer.ts";
+import { clearCounterFizzles, markCounterFizzle } from "../../../../animation/counterFizzle.ts";
 import type { AnimationEvent } from "../../../../animation/types.ts";
 import { buildObjectMap, gameObjectFactory } from "../../../../test/factories/gameObjectFactory.ts";
 import { buildGameState, buildStackEntry } from "../../../../test/factories/gameStateFactory.ts";
 import {
+  QUIET_REMOVAL_DRAIN_MS,
+  QUIET_REMOVAL_LEAD_MS,
+  QUIET_REMOVAL_LIFT_MS,
+  QUIET_REMOVAL_STAGGER_MS,
+} from "../../../../animation/quietRemoval.ts";
+import {
   cardFlightSpecFor,
   type CardFlightSpecContext,
-  COUNTER_RIPPLE_MS,
-  COUNTER_WASH_MS,
-  FLIGHT_BATCH_MAX,
 } from "../cardFlightSpecs.ts";
 import { cardVfxSpecFor } from "../cardVfxSpecs.ts";
 
@@ -35,8 +39,9 @@ function context(
   post: GameState | null,
   pace = 1,
   stepEvents: readonly AnimationEvent[] = [],
+  effectPacing = 1,
 ): CardFlightSpecContext {
-  return { pre, post, pace, owningStepMs: 500, snapshotSeq: 1, stepEvents };
+  return { pre, post, pace, owningStepMs: 500, snapshotSeq: 1, stepEvents, effectPacing };
 }
 
 const spellCast: AnimationEvent = {
@@ -128,7 +133,7 @@ describe("cardFlightSpecFor", () => {
     expect(cardFlightSpecFor(zoneChanged("Library", "Hand"), context(pre, stateWith()))).toBeNull();
   });
 
-  it.each([3, 7])("V5-2: %i draws in one step leave one after another inside the step's first half", (count) => {
+  it.each([3, 7])("V5-2: %i draws in one step keep the full 90 ms between them", (count) => {
     const draws = Array.from({ length: count }, (_, i): AnimationEvent => ({
       type: "ZoneChanged",
       data: { object_id: 100 + i, from: "Library", to: "Hand" },
@@ -142,7 +147,7 @@ describe("cardFlightSpecFor", () => {
       );
       expect(delays[0]).toBe(0);
       for (let i = 1; i < count; i += 1) expect(delays[i]).toBeGreaterThan(delays[i - 1]);
-      expect(delays[count - 1]).toBeLessThanOrEqual(500 / 2);
+      expect(delays[count - 1]).toBe((count - 1) * 90 * pace);
     }
   });
 
@@ -251,7 +256,7 @@ describe("cardFlightSpecFor zone moves", () => {
     expect(cardFlightSpecFor(sacrificed, context(pre, stateWith()))).toBeNull();
   });
 
-  it("V11-3: a token comes out of the spell or permanent that created it, showing its face from the start", () => {
+  it("V11-3: a token creation has no flight; the token's card fades in where it lands", () => {
     const created: AnimationEvent = { type: "TokenCreated", data: { object_id: TOKEN, name: "Elf Warrior", source_id: SOURCE } };
     const token = visible(gameObjectFactory.withId(TOKEN).named("Elf Warrior").creature(1, 1).onBattlefield().build());
     const source = gameObjectFactory.withId(SOURCE).named("Elvish Promenade");
@@ -259,31 +264,193 @@ describe("cardFlightSpecFor zone moves", () => {
 
     for (const zone of ["Stack", "Battlefield"] as const) {
       const pre = stateWith(visible(source.params({ zone }).build()));
-      expect(cardFlightSpecFor(created, context(pre, post))).toMatchObject({
-        objectId: TOKEN,
-        sourceId: SOURCE,
-        route: { from: zone, to: "Battlefield", ownerId: 0 },
-        startFace: { cardName: "Elf Warrior" },
-        endFace: { cardName: "Elf Warrior" },
-      });
+      expect(cardFlightSpecFor(created, context(pre, post))).toBeNull();
     }
-    // A source in another zone, or none, has no surface the token leaves from.
-    expect(cardFlightSpecFor(created, context(stateWith(visible(source.params({ zone: "Graveyard" }).build())), post))).toBeNull();
-    expect(cardFlightSpecFor(created, context(stateWith(), post))).toBeNull();
   });
 
-  it("V11-4: a batch past the cap presents Classic; the rest leave inside the step's first half", () => {
-    const count = FLIGHT_BATCH_MAX + 2;
+  it.each(["Library", "Battlefield"] as const)("presents every card in a large %s batch", (from) => {
+    const count = 24;
     const mills = Array.from({ length: count }, (_, i): AnimationEvent => ({
       type: "ZoneChanged",
-      data: { object_id: 100 + i, from: "Library", to: "Graveyard" },
+      data: { object_id: 100 + i, from, to: "Hand" },
     }));
-    const post = stateWith(...mills.map((_, i) => visible(gameObjectFactory.withId(100 + i).inGraveyard().build())));
+    const post = stateWith(...mills.map((_, i) => visible(gameObjectFactory.withId(100 + i).inHand().build())));
     const specs = mills.map((mill) => cardFlightSpecFor(mill, context(null, post, 1, mills)));
 
-    expect(specs.slice(0, FLIGHT_BATCH_MAX).every((spec) => spec !== null)).toBe(true);
-    expect(specs.slice(FLIGHT_BATCH_MAX)).toEqual([null, null]);
-    expect(specs[FLIGHT_BATCH_MAX - 1]?.delayMs).toBeLessThanOrEqual(500 / 2);
+    expect(specs.every((spec) => spec !== null)).toBe(true);
+    expect(specs[count - 1]?.delayMs).toBeCloseTo((count - 1) * 90, 8);
+  });
+
+  it("plans each drawing player's final fan independently, beyond twelve draws", () => {
+    const events: AnimationEvent[] = Array.from({ length: 40 }, (_, i) => ({
+      type: "ZoneChanged",
+      data: { object_id: 100 + i, from: "Library", to: "Hand" },
+    }));
+    const post = stateWith(...events.map((_, i) =>
+      gameObjectFactory.withId(100 + i).ownedBy(i % 2).inHand().build(),
+    ));
+    const specs = events.map((event) => cardFlightSpecFor(event, context(null, post, 1, events)));
+    for (let i = 0; i < specs.length; i++) {
+      expect(specs[i]?.drawSlot).toEqual({ ownerId: i % 2, slotIndex: Math.floor(i / 2), drawCount: 20 });
+      expect(specs[i]?.delayMs).toBe(Math.floor(i / 2) * 90);
+    }
+  });
+});
+
+describe("a quiet removal", () => {
+  const moved = zoneChanged("Battlefield", "Graveyard");
+
+  const bears = gameObjectFactory.withId(X).named("Grizzly Bears").creature(2, 2);
+  const isamaru = gameObjectFactory.withId(X).named("Isamaru, Hound of Konda").creature(2, 2).legendary();
+  const chandra = gameObjectFactory.withId(X).named("Chandra, Torch of Defiance").planeswalker(0);
+  const pacifism = gameObjectFactory.withId(X).named("Pacifism").enchantment();
+
+  it.each([
+    { cause: "0 toughness", pre: bears.params({ toughness: 0 }), post: bears },
+    { cause: "the legend rule", pre: isamaru, post: isamaru },
+    { cause: "zero loyalty", pre: chandra, post: chandra },
+    { cause: "a falling Aura", pre: pacifism, post: pacifism },
+  ])("V18-1: $cause leaves as a drain-and-fly to its owner's graveyard", ({ pre, post }) => {
+    const spec = cardFlightSpecFor(
+      moved,
+      context(
+        stateWith(visible(pre.onBattlefield().build())),
+        stateWith(visible(post.inGraveyard().build())),
+        1,
+        [moved],
+      ),
+    );
+
+    expect(spec).toMatchObject({
+      kind: "flight",
+      objectId: X,
+      sourceId: X,
+      route: { from: "Battlefield", to: "Graveyard", ownerId: 0 },
+      delayMs: QUIET_REMOVAL_LEAD_MS,
+      drainMs: QUIET_REMOVAL_DRAIN_MS,
+      wash: null,
+      sweep: null,
+    });
+  });
+
+  it.each(["CreatureDestroyed", "PermanentSacrificed"] as const)(
+    "V18-2: a %s keeps its own effect and the move gets no flight",
+    (type) => {
+      const pre = stateWith(visible(card.onBattlefield().build()));
+      const post = stateWith(visible(card.inGraveyard().build()));
+      const terminal: AnimationEvent = type === "CreatureDestroyed"
+        ? { type, data: { object_id: X, source_id: null } }
+        : { type, data: { object_id: X, player_id: 0 } };
+      const step = [moved, terminal];
+
+      expect(cardFlightSpecFor(moved, context(pre, post, 1, step))).toBeNull();
+      expect(cardVfxSpecFor(terminal, context(pre, post, 1, step))?.kind)
+        .toBe(type === "CreatureDestroyed" ? "shatter" : "dissolve");
+    },
+  );
+
+  it("V18-3: a token gone from the post state keeps its owner and the face it showed", () => {
+    const token = gameObjectFactory.withId(X).named("Soldier").creature(1, 1).params({ is_token: true });
+    const spec = cardFlightSpecFor(
+      moved,
+      context(
+        stateWith(visible(token.onBattlefield().build())),
+        stateWith(),
+        1,
+        [moved],
+      ),
+    );
+
+    expect(spec).toMatchObject({ route: { from: "Battlefield", to: "Graveyard", ownerId: 0 } });
+    expect(spec?.startFace).toMatchObject({ cardName: "Soldier" });
+    expect(spec?.endFace).toEqual(spec?.startFace);
+  });
+
+  it("presents every quiet removal and keeps the full stagger", () => {
+    const count = 24;
+    const moves = Array.from({ length: count }, (_, i): AnimationEvent => ({
+      type: "ZoneChanged",
+      data: { object_id: 100 + i, from: "Battlefield", to: "Graveyard" },
+    }));
+    const pre = stateWith(...moves.map((_, i) => visible(
+      gameObjectFactory.withId(100 + i).named("Grizzly Bears").creature(2, 2).onBattlefield().build(),
+    )));
+    const post = stateWith(...moves.map((_, i) => visible(
+      gameObjectFactory.withId(100 + i).named("Grizzly Bears").inGraveyard().build(),
+    )));
+
+    const specs = moves.map((move) => cardFlightSpecFor(move, context(pre, post, 1, moves)));
+
+    expect(specs.every((spec) => spec !== null)).toBe(true);
+    expect(specs[count - 1]?.delayMs).toBe(QUIET_REMOVAL_LEAD_MS + (count - 1) * QUIET_REMOVAL_STAGGER_MS);
+    expect(specs[0]?.delayMs).toBe(QUIET_REMOVAL_LEAD_MS);
+    expect(specs[1]?.delayMs).toBe(QUIET_REMOVAL_LEAD_MS + QUIET_REMOVAL_STAGGER_MS);
+    expect(specs[1]?.drainDelayMs).toBe(QUIET_REMOVAL_STAGGER_MS);
+  });
+
+  it("V18-17: the 90 ms stagger is not squeezed into the step, and the drain waits it too", () => {
+    const count = 4;
+    const moves = Array.from({ length: count }, (_, i): AnimationEvent => ({
+      type: "ZoneChanged",
+      data: { object_id: 100 + i, from: "Battlefield", to: "Graveyard" },
+    }));
+    const pre = stateWith(...moves.map((_, i) => visible(
+      gameObjectFactory.withId(100 + i).named("Grizzly Bears").creature(2, 2).onBattlefield().build(),
+    )));
+    const post = stateWith(...moves.map((_, i) => visible(
+      gameObjectFactory.withId(100 + i).named("Grizzly Bears").inGraveyard().build(),
+    )));
+    // A four-card wipe leaves in one 400 ms ZoneChanged step, whose half the
+    // old batch gap squeezed the stagger into.
+    const ctx = { ...context(pre, post, 1, moves), owningStepMs: 400 };
+
+    const specs = moves.map((move) => cardFlightSpecFor(move, ctx));
+
+    expect(specs[3]?.delayMs).toBe(QUIET_REMOVAL_LEAD_MS + 3 * QUIET_REMOVAL_STAGGER_MS);
+    expect(specs[3]?.drainDelayMs).toBe(3 * QUIET_REMOVAL_STAGGER_MS);
+    expect(specs[0]?.drainDelayMs).toBe(0);
+    expect(specs.every((spec) => spec !== null && spec.lift !== null)).toBe(true);
+    expect(specs.every((spec) => spec?.landProvisional === true)).toBe(true);
+  });
+
+  it("V18-5: a hidden face yields no face and no name; pace 0 has no flight", () => {
+    const angel = gameObjectFactory.withId(X).named("Serra Angel").creature(4, 4);
+    const pre = stateWith(hidden(angel.onBattlefield().build()));
+    const post = stateWith(hidden(angel.inGraveyard().build()));
+    const spec = cardFlightSpecFor(moved, context(pre, post, 1, [moved]));
+
+    expect(spec?.startFace).toBeNull();
+    expect(spec?.endFace).toBeNull();
+    expect(JSON.stringify(spec)).not.toContain("Serra Angel");
+    expect(cardFlightSpecFor(moved, context(pre, post, 0, [moved]))).toBeNull();
+  });
+
+  it("V18-6: a card that was not on the battlefield has no quiet flight", () => {
+    const pre = stateWith(visible(card.inHand().build()));
+    expect(cardFlightSpecFor(
+      moved,
+      context(pre, stateWith(visible(card.inGraveyard().build())), 1, [moved]),
+    )).toBeNull();
+  });
+
+  it("V18-30: the effect's pacing scales the flight's clock and yields no flight at 0", () => {
+    const pre = stateWith(visible(bears.onBattlefield().build()));
+    const post = stateWith(visible(bears.inGraveyard().build()));
+
+    const half = cardFlightSpecFor(moved, context(pre, post, 1, [moved], 0.5));
+    expect(half).toMatchObject({
+      pace: 0.5,
+      delayMs: QUIET_REMOVAL_LEAD_MS * 0.5,
+      drainMs: QUIET_REMOVAL_DRAIN_MS * 0.5,
+      drainDelayMs: 0,
+    });
+    expect(half?.lift?.riseMs).toBe(QUIET_REMOVAL_LIFT_MS * 0.5);
+
+    const double = cardFlightSpecFor(moved, context(pre, post, 1, [moved], 2));
+    expect(double).toMatchObject({ pace: 2, delayMs: QUIET_REMOVAL_LEAD_MS * 2 });
+    expect(double?.lift?.riseMs).toBe(QUIET_REMOVAL_LIFT_MS * 2);
+
+    expect(cardFlightSpecFor(moved, context(pre, post, 1, [moved], 0))).toBeNull();
   });
 });
 
@@ -372,7 +539,7 @@ describe("cardVfxSpecFor", () => {
     expect(cardVfxSpecFor(sacrificed, context(token, inGraveyard, 1, [moved("Graveyard"), sacrificed]))).toMatchObject({ kind: "dissolve", look: "sacrifice" });
   });
 
-  it("V11-5: a token's entry from no zone has no card VFX; its creation flies it", () => {
+  it("V11-5: a token's entry from no zone has no card VFX; its creation fades it in", () => {
     const entered: AnimationEvent = { type: "ZoneChanged", data: { object_id: X, from: null, to: "Battlefield" } };
     const token = stateWith(visible(card.onBattlefield().params({ is_token: true }).build()));
     expect(cardVfxSpecFor(entered, context(null, token))).toBeNull();
@@ -382,24 +549,6 @@ describe("cardVfxSpecFor", () => {
     const pre = stateWith(visible(card.onBattlefield().build()));
     expect(cardVfxSpecFor(destroyed, context(null, pre))).toBeNull();
     expect(cardVfxSpecFor(destroyed, context(pre, pre, 0))).toBeNull();
-  });
-});
-
-describe("cardVfxSpecFor counters", () => {
-  it("V13-3: counters put on or removed from a permanent play as a counter change; pace 0 has none", () => {
-    const added: AnimationEvent = { type: "CounterAdded", data: { object_id: X, counter_type: "P1P1", count: 2 } };
-    const removed: AnimationEvent = { type: "CounterRemoved", data: { object_id: X, counter_type: "loyalty", count: 1 } };
-
-    expect(cardVfxSpecFor(added, context(null, null))).toEqual({
-      kind: "counter",
-      objectId: X,
-      counterType: "P1P1",
-      change: "added",
-      count: 2,
-      pace: 1,
-    });
-    expect(cardVfxSpecFor(removed, context(null, null))).toMatchObject({ change: "removed", counterType: "loyalty" });
-    expect(cardVfxSpecFor(added, context(null, null, 0))).toBeNull();
   });
 });
 
@@ -497,40 +646,28 @@ describe("a counter", () => {
     return context(pre, post, pace, step);
   }
 
-  it("V14-3: the countered spell waits for the ripple, washes out in its counter's look, then leaves", () => {
-    const wait = (COUNTER_RIPPLE_MS + COUNTER_WASH_MS) * 2;
-    expect(cardFlightSpecFor(toGraveyard(X), counterContext(["Blue"], 2))).toMatchObject({
-      route: { from: "Stack", to: "Graveyard", ownerId: 1 },
-      delayMs: wait,
-      wash: { atMs: COUNTER_RIPPLE_MS * 2, durationMs: COUNTER_WASH_MS * 2, look: "water" },
-    });
-    expect(cardFlightSpecFor(toGraveyard(X), counterContext(["White"]))?.wash?.look).toBe("pale");
-  });
-
-  it("V14-3: other moves from the stack, the counter's own among them, keep their stagger and are not washed", () => {
+  it("V14-3: a countered spell's move has no flight; the fizzle presents it where it sits", () => {
+    expect(cardFlightSpecFor(toGraveyard(X), counterContext(["Blue"], 2))).toBeNull();
+    // Other moves from the stack keep their own stagger.
     const ctx = counterContext(["Blue"]);
-    // Second and third in the step's Stack→Graveyard batch: the ripple, not
-    // the step, holds the counter until the spell it counters has washed out.
     expect(cardFlightSpecFor(step[2], ctx)).toMatchObject({ objectId: OTHER, delayMs: 90, wash: null });
     expect(cardFlightSpecFor(step[3], ctx)).toMatchObject({ objectId: COUNTER, delayMs: 180, wash: null });
   });
 
-  it("V14-4: a counter's ripple leaves from the resolving counter to the countered entry", () => {
-    expect(cardVfxSpecFor(countered, counterContext(["Blue"]))).toEqual({
-      kind: "ripple",
-      origin: { zone: "Stack", objectId: COUNTER, ownerId: 0 },
-      targetId: X,
-      look: "water",
-      pace: 1,
-      leaveMs: COUNTER_RIPPLE_MS + COUNTER_WASH_MS,
-    });
-    expect(cardVfxSpecFor(countered, counterContext(["Black"], 2))).toMatchObject({
-      look: "pale",
-      leaveMs: (COUNTER_RIPPLE_MS + COUNTER_WASH_MS) * 2,
-    });
+  it("V14-3b: a countered spell's move a step later still stands down", () => {
+    const pre = stateWith(visible(giant.params({ zone: "Stack" }).build()));
+    const post = stateWith(visible(giant.inGraveyard().build()));
+    markCounterFizzle(X);
+    try {
+      expect(cardFlightSpecFor(toGraveyard(X), context(pre, post, 1, [toGraveyard(X)]))).toBeNull();
+    } finally {
+      clearCounterFizzles();
+    }
+  });
+
+  it("V14-4: the counter's ripple and wash are gone; SpellCountered has no card VFX spec", () => {
+    expect(cardVfxSpecFor(countered, counterContext(["Blue"]))).toBeNull();
     expect(cardVfxSpecFor(countered, counterContext(["Blue"], 0))).toBeNull();
-    // A counter that is not what resolves (none on the stack) has no ripple.
-    expect(cardVfxSpecFor(countered, context(stateWith(), null))).toBeNull();
   });
 });
 
@@ -596,5 +733,42 @@ describe("a sweep", () => {
     expect(cardVfxSpecFor(destroyedEvent(X), sweepContext(["White"], step, "Graveyard"))).toMatchObject({
       sweep: { casterId: 1, memberIds: [X, OTHER] },
     });
+  });
+});
+
+describe("the board motion's flights", () => {
+  it("casts to the stack in 260 ms, sets a permanent down in 280 ms and fades a resolving spell in 260 ms", () => {
+    const preHand = stateWith(visible(card.inHand().build()));
+    const stack = stateWith(visible(card.params({ zone: "Stack" }).build()));
+    expect(cardFlightSpecFor(spellCast, context(preHand, stack))).toMatchObject({
+      route: { from: "Hand", to: "Stack" },
+      flightMs: 260,
+      flightLiftPx: 22,
+      fadeOut: false,
+    });
+
+    // A land played without the stack takes the same set-down.
+    expect(cardFlightSpecFor(zoneChanged("Hand", "Battlefield"), context(preHand, stateWith(visible(card.onBattlefield().build())))))
+      .toMatchObject({ flightMs: 280, flightLiftPx: 16 });
+
+    expect(cardFlightSpecFor(zoneChanged("Stack", "Battlefield"), context(stack, stateWith(visible(card.onBattlefield().build())))))
+      .toMatchObject({ flightMs: 280, flightLiftPx: 16, fadeOut: false });
+
+    const instant = gameObjectFactory.withId(X).named("Lightning Bolt").instant();
+    const preSpell = stateWith(visible(instant.params({ zone: "Stack" }).build()));
+    const postGraveyard = stateWith(visible(instant.inGraveyard().build()));
+    expect(cardFlightSpecFor(zoneChanged("Stack", "Graveyard"), context(preSpell, postGraveyard)))
+      .toMatchObject({ flightMs: 260, flightLiftPx: 0, fadeOut: true });
+  });
+
+  it("leaves a draw and a quiet removal on their own clocks", () => {
+    expect(cardFlightSpecFor(
+      zoneChanged("Library", "Hand"),
+      context(stateWith(hidden(card.params({ zone: "Library" }).build())), stateWith(visible(card.inHand().build()))),
+    )?.flightMs).toBeNull();
+
+    const battlefield = stateWith(visible(card.onBattlefield().build()));
+    const move: AnimationEvent = { type: "ZoneChanged", data: { object_id: X, from: "Battlefield", to: "Graveyard" } };
+    expect(cardFlightSpecFor(move, context(battlefield, stateWith(), 1, [move]))?.flightMs).toBeNull();
   });
 });

@@ -7,6 +7,7 @@ import type {
   WaitingFor,
 } from "../../../adapter/types.ts";
 import { isWaitingForHandled } from "../../../game/waitingForRegistry.ts";
+import { buildPendingCast } from "../../../test/factories/gameStateFactory.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { GiftRecipientModalContent } from "../GiftRecipientModal.tsx";
 
@@ -32,7 +33,7 @@ function recipientWaitingFor(purpose?: CastOpponentChoicePurpose): GiftRecipient
       player: 0,
       candidates: [1, 2],
       ...(purpose ? { purpose } : {}),
-      pending_cast: {},
+      pending_cast: buildPendingCast(),
     },
   };
 }

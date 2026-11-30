@@ -438,27 +438,46 @@ describe("AudioManager", () => {
     expect(mockCreateBufferSource).toHaveBeenCalledTimes(2);
   });
 
-  it("playSfxForStep maps grouped flurry to DamageDealt and ignores displayOnly LifeChanged", async () => {
+  it("playSfxForStep plays one unboosted draw sound for cards moving from library to hand", async () => {
+    audioManager.warmUp();
+    await audioManager.preloadSfx();
+    mockCreateBufferSource.mockClear();
+    mockCreateGain.mockClear();
+
+    audioManager.playSfxForStep([
+      { event: { type: "ZoneChanged", data: { object_id: 1, from: "Library", to: "Hand" } }, duration: 400 },
+      { event: { type: "ZoneChanged", data: { object_id: 2, from: "Library", to: "Hand" } }, duration: 400 },
+    ]);
+
+    expect(mockCreateBufferSource).toHaveBeenCalledTimes(1);
+    expect(mockCreateGain).not.toHaveBeenCalled();
+  });
+
+  it("plays draws without a local seat or owner metadata, including spectator playback", async () => {
+    audioManager.warmUp();
+    await audioManager.preloadSfx();
+    mockCreateBufferSource.mockClear();
+
+    for (const objectId of [1, 2, 3, 4]) {
+      audioManager.playSfxForStep([
+        { event: { type: "ZoneChanged", data: { object_id: objectId, from: "Library", to: "Hand" } }, duration: 400 },
+      ]);
+    }
+
+    expect(mockCreateBufferSource).toHaveBeenCalledTimes(4);
+  });
+
+  it("playSfxForStep stays silent for other zone moves", async () => {
     audioManager.warmUp();
     await audioManager.preloadSfx();
     mockCreateBufferSource.mockClear();
 
     audioManager.playSfxForStep([
-      {
-        event: {
-          type: "GroupedDamageFlurry",
-          data: { player_id: 0, source_ids: [1, 2], total_damage: 2, hit_count: 2 },
-        },
-        duration: 900,
-      },
-      {
-        event: { type: "LifeChanged", data: { player_id: 0, amount: -2 } },
-        duration: 300,
-        displayOnly: true,
-      },
+      { event: { type: "ZoneChanged", data: { object_id: 1, from: "Library", to: "Graveyard" } }, duration: 400 },
+      { event: { type: "ZoneChanged", data: { object_id: 2, from: "Graveyard", to: "Hand" } }, duration: 400 },
     ]);
 
-    expect(mockCreateBufferSource).toHaveBeenCalledTimes(1);
+    expect(mockCreateBufferSource).not.toHaveBeenCalled();
   });
 
   // --- startMusic / setContext ---

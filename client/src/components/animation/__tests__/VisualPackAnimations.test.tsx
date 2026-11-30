@@ -65,7 +65,6 @@ const particles = vi.hoisted(() => ({
   slamImpact: vi.fn(),
   forgeStrike: vi.fn(),
   forgeHeat: vi.fn(),
-  damageFlurry: vi.fn(),
 }) satisfies ParticleCanvasHandle);
 
 vi.mock("../ParticleCanvas.tsx", async () => {
@@ -418,6 +417,7 @@ describe("visual-pack animation consumers", () => {
           { objectId: first.id, snapshot: snapshot(first), colors: ["#fff"] },
           { objectId: second.id, snapshot: snapshot(second), colors: ["#000"] },
         ]}
+        timing={{ index: 0 }}
         from={{ x: 0, y: 0 }}
         to={{ x: 100, y: 100 }}
         onComplete={complete}

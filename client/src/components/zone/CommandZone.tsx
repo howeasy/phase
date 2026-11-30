@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { GameObject, PlayerId } from "../../adapter/types.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
+import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -167,6 +168,7 @@ function EmblemCard({ group, label }: { group: GroupedEmblem; label: string }) {
   const waitingFor = useGameStore((s) => s.waitingFor);
   const objects = useGameStore((s) => s.gameState?.objects);
   const canActForWaitingState = useCanActForWaitingState();
+  const { priorityPauseLit } = useStateDisplay();
   const setPendingAbilityChoice = useUiStore((s) => s.setPendingAbilityChoice);
   // THE single authority. `emblemActions.length > 0` had NEITHER a WaitingFor
   // gate nor a seat gate, so an opponent's chip was clickable from this viewer's
@@ -230,7 +232,7 @@ function EmblemCard({ group, label }: { group: GroupedEmblem; label: string }) {
       // column) within the support column so its tooltip paints on top.
       className={`group relative select-none drop-shadow-[0_3px_5px_rgba(0,0,0,0.6)] hover:z-50 ${
         isActivatable
-          ? "cursor-pointer rounded-[6px] ring-1 ring-amber-300/70 hover:ring-2 hover:ring-amber-200"
+          ? `cursor-pointer rounded-[6px] hover:ring-2 hover:ring-amber-200 ${priorityPauseLit ? "ring-1 ring-amber-300/70" : ""}`
           : ""
       }`}
       style={{

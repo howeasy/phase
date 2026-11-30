@@ -27,9 +27,10 @@ describe("player hand fan presentation", () => {
     expect(fan.arc(0)).toBeCloseTo(32);
   });
 
-  it("caps a large hand to the viewport width budget", () => {
+  it("keeps a large hand's cards at today's size cap", () => {
     expect(playerHandFanSizingStyle(20)).toMatchObject({
-      "--hand-card-w": "min(calc(var(--card-w) * var(--hand-card-scale)), 16.73vw)",
+      "--hand-card-w":
+        "min(calc(var(--card-w) * var(--hand-card-scale)), calc(var(--hand-card-width-budget, 92vw) / 5.50))",
       "--hand-card-h": "calc(var(--hand-card-w) * 1.4)",
     });
   });

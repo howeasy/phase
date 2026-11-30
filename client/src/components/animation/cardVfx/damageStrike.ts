@@ -27,6 +27,7 @@ import {
 } from "three";
 
 import type { DamageCause } from "../../../animation/damageCause.ts";
+import { damageTier } from "../../../animation/markerTiming";
 import { DAMAGE_CAUSE_IMPACT_MS } from "../../../animation/types.ts";
 import type { CardPose } from "./cardAnchors.ts";
 import type { CardVfxTier } from "./cardFlight.ts";
@@ -433,6 +434,13 @@ class DamageHit implements DamageHitEffect {
       this.motion.onImpact?.();
     }
     const U = this.materials.uniforms;
+    // The mesh replaces the DOM target during impact. Give it the same three
+    // hit sizes and screen-space shake as the stationary card underneath.
+    const tier = damageTier(amount);
+    const phase = Math.min(4, k * 4000 / tier.shakeMs);
+    const x = phase < 1 ? -phase : phase < 2 ? 2 * phase - 3
+      : phase < 3 ? 4 - 1.5 * phase : .5 * phase - 2;
+    this.group.position.x = this.params.pose.x + tier.nudge * x;
     // Knocked back along the damage's path: the far edge dips, then a damped rock back to rest.
     U.uTiltA.value = Math.min(0.1 + 0.03 * amount, 0.3) * Math.exp(-k * 8) * Math.sin(k * 22);
     const push = 9 * scale * (1 - Math.exp(-k * 40)) * Math.exp(-k * 6);
@@ -792,7 +800,7 @@ const GRIT: Vec3 = [0.19, 0.16, 0.13];
 
 interface BlowContext extends EffectParts {
   T: Vec2;
-  /** The blow's direction, or `null` (a flurry of hits) to throw dust all round. */
+  /** The blow's direction, or `null` (a hit with no one direction) to throw dust all round. */
   dir: Vec2 | null;
   span: number;
   scale: number;
@@ -889,7 +897,7 @@ export function createDamageStrike(
 }
 
 export interface DamageBlowParams {
-  /** The striking creature's surface; `null` (a flurry of hits) has no one direction. */
+  /** The striking creature's surface; `null` when a hit has no one direction. */
   from: CardPose | null;
   /** The struck surface: the creature, or the player's HUD. */
   to: CardPose;

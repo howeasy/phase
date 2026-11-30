@@ -1,4 +1,8 @@
 {
+  "drag": {
+    "aim": "Trascina su una scelta evidenziata o fai clic su di essa.",
+    "reorder": "Trascina {{card}} per cambiare l’ordine"
+  },
   "playerLatency": {
     "host": "Host",
     "waiting": "In attesa",
@@ -233,8 +237,11 @@
     "resolveAllTooltip": "Continua a passare la priorità mentre la pila si risolve. Una scelta richiesta o uno stop possono interromperla.",
     "priorityTooltip": "Passa la priorità. Se la pila è vuota, questo avanza attraverso la finestra di priorità corrente. Scorciatoia: Spazio.",
     "pass": "Passa",
-    "passToEndTooltip": "Passa automaticamente fino al passo finale a meno che una scelta, uno stop o il Controllo totale non interrompa. Scorciatoia: Invio.",
-    "autoPassing": "Passaggio automatico fino al passo finale...",
+    "passToEndTooltip": "Continua a passare la priorità fino al tuo prossimo turno, a meno che una scelta, uno stop o il Controllo totale non interrompa. Scorciatoia: Invio.",
+    "passTurn": "Passa turno",
+    "stopPassing": "Interrompi passaggio",
+    "waiting": "In attesa",
+    "passHint": "Cedi la priorità · Spazio",
     "resolvingStack": "Risoluzione della pila..."
   },
   "cardReport": {
@@ -337,8 +344,14 @@
       "off": "Sempre disattivato"
     }
   },
+  "turnMarker": {
+    "yourTurn": "Il tuo turno"
+  },
   "permanent": {
     "expandGroup": "Espandi gruppo {{name}}",
+    "fanOpen": "Ventaglia {{name}}",
+    "fanTitle": "{{total}} × {{name}}",
+    "fanMember": "{{name}} {{index}}",
     "collapseGroup": "Comprimi gruppo {{name}}",
     "chooseToken": "Scegli pedina {{name}}",
     "pick": "Scegli",
@@ -404,6 +417,10 @@
     "you": "Tu",
     "commanderDamageFrom": "Danno da comandante da {{source}}: {{damage}}/{{threshold}}"
   },
+  "playerBar": {
+    "moreAria": "Mostra altri dettagli della barra",
+    "detailsTitle": "Dettagli della barra"
+  },
   "attackTargetPicker": {
     "heading": "Scegli bersaglio dell'attacco",
     "attackAll": "Attacca tutti",
@@ -450,20 +467,40 @@
     "targetTotal_one": "{{count}} attaccante · {{damage}} danni",
     "targetTotal_other": "{{count}} attaccanti · {{damage}} danni"
   },
-  "fullControl": {
-    "label": "Controllo",
-    "on": "Controllo totale attivo",
-    "off": "Controllo totale disattivato",
-    "tooltip": "Mantieni le finestre di priorità invece di lasciare che i punti tranquilli passino automaticamente. Scorciatoia: F."
+  "priorityControl": {
+    "info": "Cosa fanno le modalità di priorità",
+    "label": "Controllo della priorità",
+    "FullControl": "Controllo totale",
+    "Standard": "Normale",
+    "SkipLowUseWindows": "Meno soste",
+    "AutoPass": "Passa in auto",
+    "description": {
+      "FullControl": "Si ferma ogni volta che ricevi la priorità.",
+      "Standard": "Si ferma quando puoi agire e alle soste che hai impostato.",
+      "SkipLowUseWindows": "Passa anche durante il tuo mantenimento, la tua acquisizione e la tua sottofase finale se la pila è vuota. Le soste impostate restano attive.",
+      "AutoPass": "Passa finché un avversario non mette una magia o abilità in pila, non devi fare una scelta o non disattivi questa modalità."
+    }
   },
-  "passButton": {
-    "resolve": "Risolvi",
-    "done": "Fatto"
+  "passDestination": {
+    "Untap": "Allo STAP",
+    "Upkeep": "Al mantenimento",
+    "Draw": "All’acquisizione",
+    "PreCombatMain": "Alla fase principale precombattimento",
+    "BeginCombat": "All’inizio del combattimento",
+    "DeclareAttackers": "Alla dichiarazione degli attaccanti",
+    "DeclareBlockers": "Alla dichiarazione delle bloccanti",
+    "CombatDamage": "Al danno da combattimento",
+    "EndCombat": "Alla fine del combattimento",
+    "PostCombatMain": "Alla fase principale postcombattimento",
+    "End": "Alla sottofase finale",
+    "Cleanup": "Alla cancellazione",
+    "NextTurn": "Al turno successivo"
   },
   "lifeTotal": {
     "playerLabel": "G{{seat}}",
     "libraryLabel": "CARTE",
-    "libraryTooltip": "L'Orda non ha punti vita. I danni e la perdita di punti vita le fanno invece macinare carte dal grimorio: è sconfitta quando il suo grimorio finisce, quindi questo numero è il suo vero orologio."
+    "libraryTooltip": "L'Orda non ha punti vita. I danni e la perdita di punti vita le fanno invece macinare carte dal grimorio: è sconfitta quando il suo grimorio finisce, quindi questo numero è il suo vero orologio.",
+    "surplus": "{{life}} punti vita, {{surplus}} sopra il totale iniziale"
   },
   "phaseStop": {
     "untapLabel": "Passo di STAP",
@@ -658,6 +695,7 @@
     "onlyForXCosts": "Spendi solo su costi che includono {X}",
     "onlyForAny": "Spendi solo per uno degli usi elencati",
     "onlyForSpecialAction": "Spendi solo per un'azione speciale specifica",
+    "onlyForSpellProperty": "Spendi solo per lanciare magie con una proprietà specifica",
     "impossible": "Questo mana non può essere speso",
     "convokePayment": "Pagamento di Convocare",
     "grantsProperty": "Concede una proprietà alla magia",
@@ -683,6 +721,10 @@
     "signatureSpellTitleTax": "Magia firma: {{name}} (Tassa: +{{tax}})",
     "castSignatureSpell": "Lancia {{name}} — doppio clic o trascina per giocare",
     "castSignatureSpellTax": "Lancia {{name}} (Tassa: +{{tax}}) — doppio clic o trascina per giocare",
+    "releaseToCast": "Rilascia per lanciare",
+    "dragUpToCast": "Trascina verso l'alto per lanciare",
+    "withCommanderTax": "con la tassa del comandante",
+    "withCommandTax": "con la tassa di comando",
     "tax": "Tassa: +{{tax}}",
     "companion": "Compagno",
     "companionTitle": "Compagno: {{name}}",
@@ -864,7 +906,7 @@
     "readAbility": "Read ability and printed card text",
     "title": "Pila",
     "collapsePanel": "Comprimi il pannello della pila",
-    "expandPanel": "Espandi il pannello della pila",
+    "expandPanelWithCount": "Mostra la pila ({{count}}), prossimo: {{next}}",
     "dockLeft": "Ancora la pila a sinistra",
     "dockRight": "Ancora la pila a destra",
     "casting": "Lancio…",
@@ -873,11 +915,9 @@
     "activated": "Attivata",
     "triggered": "Innescata",
     "triggeredFrom": "Innescata — Da {{source}}",
-    "controllerYou": "Tu",
-    "controllerOpp": "Avv",
-    "controllerInitialYou": "T",
-    "controllerInitialOpp": "G{{seat}}",
     "targetingLabel": "Bersaglia {{label}}",
+    "allTargets": "Tutti i bersagli",
+    "moreTargets": "+{{count}} altri",
     "titleTargets": "Bersagli: {{targets}}",
     "titlePaid": "Pagato: {{paid}}",
     "titleContext": "Contesto: {{items}}",
@@ -1294,6 +1334,13 @@
       "onlyForFaceDownSpell": "Solo per magie a faccia in giù.",
       "onlyForAny": "Solo per uno di questi usi: {{restrictions}}",
       "onlyForSpecialAction": "Solo per l'azione speciale {{action}}.",
+      "onlyForSpellProperty": "Solo per {{property}}.",
+      "spellProperty": {
+        "commander": "il tuo comandante",
+        "notOwnedByCaster": "le magie che non possiedi",
+        "noAbilities": "le magie senza abilità",
+        "withoutXInManaCost": "le magie senza {X} nel loro costo di mana"
+      },
       "impossible": "Questo mana non può essere speso.",
       "convokePayment": "Solo per questo pagamento di convocazione.",
       "anySpell": "qualsiasi"
@@ -1528,6 +1575,8 @@
       "labelSkip": "Skip"
     },
     "reorderHint": "Trascina per riordinare · la prima carta è pescata per prima",
+    "moveCardEarlier": "Sposta {{card}} prima",
+    "moveCardLater": "Sposta {{card}} dopo",
     "scry": {
       "title": "Profetizzare",
       "subtitle_one": "Guarda la prima {{count}} carta del tuo grimorio",
@@ -2711,10 +2760,112 @@
     "subtitleVoteRemaining": "Esprimi un voto ({{count}} rimanenti)",
     "subtitleVote": "Esprimi il tuo voto"
   },
-  "advance": {
-    "resolve": "Risolvi",
-    "passPriority": "Passa priorità",
-    "toPhase": "A {{phase}}"
+  "stateDisplay": {
+    "stepAndTurn": "{{step}} · {{turn}}",
+    "turn": {
+      "beforeGame": "Prima del turno 1",
+      "noOwner": "Il turno continua (nessun giocatore attivo)",
+      "yours": "Il tuo turno",
+      "theirs": "Turno dell'avversario",
+      "named": "Turno di {{player}}",
+      "yourTeam": "Turno della tua squadra",
+      "teamNamed": "Turno di {{team}}"
+    },
+    "status": {
+      "playerPriority": "Priorità di {{player}}",
+      "playerPriorityReason": "Priorità di {{player}} — {{reason}}",
+      "openingHands": "Mani iniziali",
+      "openingHandsOthers": "Mani iniziali · decidono anche: {{players}}",
+      "bottomCards": "Carte in fondo: {{count}}",
+      "bottomCardsOthers": "Carte in fondo: {{count}} · anche in fondo: {{players}}",
+      "passingUntilNextTurn": "Passaggio fino al prossimo turno",
+      "passingUntilYourNextTurn": "Passaggio fino al tuo prossimo turno",
+      "passingWhileStackResolves": "Passaggio mentre la pila si risolve",
+      "resolveAllQuestion": "Risolvi tutto?",
+      "sideboard": "Sideboard",
+      "choosePlayDraw": "Scegli giocare o pescare",
+      "chooseStartingPlayer": "Scegli chi inizia",
+      "contest": "Sfida",
+      "waiting": "In attesa",
+      "inDialog": "nella finestra",
+      "playerDecision": "{{player}} — {{decision}}",
+      "yourDecisionReason": "{{decision}} — {{reason}}",
+      "playerDecisionReason": "{{player}} — {{decision}} — {{reason}}"
+    },
+    "decision": {
+      "priority": {
+        "you": "Priorità",
+        "seat": "Priorità"
+      },
+      "attackers": {
+        "you": "Scegli attaccanti",
+        "seat": "Scelta attaccanti"
+      },
+      "blockers": {
+        "you": "Scegli bloccanti",
+        "seat": "Scelta bloccanti"
+      },
+      "assignDamage": {
+        "you": "Assegna danno",
+        "seat": "Assegnazione danno"
+      },
+      "targets": {
+        "you": "Scegli bersagli",
+        "seat": "Scelta bersagli"
+      },
+      "payCost": {
+        "you": "Paga un costo",
+        "seat": "Pagamento di un costo"
+      },
+      "mulligan": {
+        "you": "Mani iniziali",
+        "seat": "Mulligan"
+      },
+      "bottomCards": {
+        "you": "Carte in fondo",
+        "seat": "Messa in fondo"
+      },
+      "discard": {
+        "you": "Scarta una carta",
+        "seat": "Scarto"
+      },
+      "chooseCards": {
+        "you": "Scegli carte",
+        "seat": "Scelta carte"
+      },
+      "choosePermanents": {
+        "you": "Scegli permanenti",
+        "seat": "Scelta permanenti"
+      },
+      "choosePlayers": {
+        "you": "Scegli un giocatore",
+        "seat": "Scelta di un giocatore"
+      },
+      "order": {
+        "you": "Ordina",
+        "seat": "Ordinamento"
+      },
+      "castOrEnter": {
+        "you": "Scegli l'opzione di lancio",
+        "seat": "Scelta del lancio"
+      },
+      "voteOrPiles": {
+        "you": "Scegli voto o pila",
+        "seat": "Scelta voto o pila"
+      },
+      "matchSetup": {
+        "you": "Prepara la partita",
+        "seat": "Preparazione della partita"
+      },
+      "contest": {
+        "you": "Sfida",
+        "seat": "Sfida in corso"
+      },
+      "decide": {
+        "you": "Fai una scelta",
+        "seat": "Scelta in corso"
+      }
+    }
   },
   "outsideGame": {
     "fromExile": "Dall'esilio",
@@ -3123,5 +3274,34 @@
       "laugh": "HA HA HA!",
       "flickCards": "thwip thwip!"
     }
+  },
+  "markers": {
+    "keywords": "Parole chiave",
+    "statuses": "Stati",
+    "close": "Chiudi",
+    "printed": "Stampata",
+    "granted": "Conferita",
+    "goaded": "Spronata",
+    "goadedBy": "Spronata dai giocatori {{players}}",
+    "suspected": "Sospettata",
+    "solved": "Caso risolto",
+    "unsolved": "Caso irrisolto",
+    "phasedOut": "Fuori fase",
+    "ringBearer": "Portatore dell'Anello",
+    "unblockable": "Non può essere bloccata",
+    "paired": "Abbinata",
+    "classLevel": "Livello di classe {{level}}",
+    "protectionFrom": "da {{quality}}",
+    "payLife": "pagare {{amount}} punti vita",
+    "sacrifice_one": "sacrificare un permanente",
+    "sacrifice_other": "sacrificare {{count}} permanenti",
+    "sacrifice_few": "sacrificare {{count}} permanenti",
+    "sacrifice_many": "sacrificare {{count}} permanenti",
+    "entersCounters_one": "entra con {{count}} segnalino {{counter}}",
+    "entersCounters_other": "entra con {{count}} segnalini {{counter}}",
+    "entersCounters_few": "entra con {{count}} segnalini {{counter}}",
+    "entersCounters_many": "entra con {{count}} segnalini {{counter}}",
+    "partnerWith": "con {{name}}",
+    "waterbend": "dominio dell'acqua {{cost}}"
   }
 }

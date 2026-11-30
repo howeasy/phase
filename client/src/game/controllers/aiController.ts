@@ -14,8 +14,6 @@ import { resolvedEndpointOf } from "../../services/llm/endpoint";
 import { endpointOf } from "../../services/llm/types";
 import type { AiActionProposal, GameAction, GameState, WaitingFor } from "../../adapter/types";
 import { AdapterError, AdapterErrorCode } from "../../adapter/types";
-import { pressureMultiplier } from "../../utils/stackPressure";
-import { effectiveStackPressure } from "../../utils/stackThroughput";
 import {
   clearAiDecisionDiagnostic,
   recordAiDecisionDiagnostic,
@@ -676,13 +674,8 @@ export function createAIController(config: AIControllerConfig): AIController {
     const isMulligan =
       waitingForType === "MulliganDecision" ||
       waitingForType === "OpeningHandBottomCards";
-    // Stack pressure scales only the artificial humanization delay; it never
-    // owns or skips the AI decision. Rate-driven pressure keeps low-depth,
-    // high-churn loops from paying a full 500–900ms beat on every cycle
-    // (Rapid → ~75ms).
-    const stackLen = gameState?.stack?.length ?? 0;
     const baseDelay = isMulligan ? 0 : AI_BASE_DELAY_MS + Math.random() * AI_DELAY_VARIANCE_MS;
-    const delay = Math.round(baseDelay * pressureMultiplier(effectiveStackPressure(stackLen)));
+    const delay = Math.round(baseDelay);
     timeoutId = setTimeout(async () => {
       timeoutId = null;
       let failed = false;

@@ -70,6 +70,9 @@ const {
     gameMode: null as unknown,
     waitingFor: null as unknown,
     activationBlockReasons: {} as Record<string, Array<{ ability_index: number; type: string }>>,
+    // The slim bar's PlayerHud mounts under GamePage now, and UndoButton reads
+    // this before it can decide the control is hidden.
+    stateHistory: [] as unknown[],
   },
 }));
 
@@ -92,6 +95,10 @@ const { mockMultiplayerState, mockUseMultiplayerStore } = vi.hoisted(() => {
     playerSlots: [] as unknown[],
     displayName: "",
     stateWithheld: null as { revision: number; reason: string } | null,
+    // Read by the slim bar's <PlayerLatency/>. The real store always carries
+    // both; the mock must too now that PlayerHud mounts under GamePage.
+    playerLatencies: {} as Record<number, number | null>,
+    disconnectedPlayers: new Set<number>(),
     setConnectionStatus: vi.fn(),
     setActionPending: vi.fn(),
     setLatency: vi.fn(),
@@ -184,6 +191,7 @@ vi.mock("../../stores/gameStore", async () => {
     events: [],
     eventHistory: [],
     logHistory: [],
+    stateHistory: storeOverrides.stateHistory,
     adapter: storeOverrides.adapter,
     lobbyProgress: null,
   });
@@ -192,6 +200,10 @@ vi.mock("../../stores/gameStore", async () => {
       vi.fn((selector: (s: Record<string, unknown>) => unknown) => selector(snapshot())),
       // The real `useKeyboardShortcuts` listener reads the store imperatively.
       { getState: snapshot, setState: mockSetGameState },
+      // AnimationOverlay subscribes to the real zustand store for its
+      // abandonment/session-change teardown; this mock has no transitions to
+      // report, so it must still hand back an unsubscribe.
+      { subscribe: () => () => {} },
     ),
     clearGame: vi.fn(),
     // The real predicate, and `importActual` is what makes that claim true.
@@ -218,6 +230,9 @@ vi.mock("../../stores/gameStore", async () => {
     clearActiveGame: vi.fn(),
     loadGame: vi.fn(() => Promise.resolve(null)),
     loadCheckpoints: vi.fn(() => Promise.resolve([])),
+    // <UndoButton/> (inside the slim bar's PlayerHud) calls this while it
+    // decides whether to render at all. Single-player mock: no remote authority.
+    isAuthorityRemote: () => false,
   };
 });
 
@@ -232,6 +247,18 @@ vi.mock("../../stores/gameStore", async () => {
 vi.mock("../../stores/multiplayerStore", () => ({
   useMultiplayerStore: mockUseMultiplayerStore,
   FORMAT_DEFAULTS: new Proxy({}, { get: (_target, key) => ({ format: String(key) }) }),
+  // <TurnStatusLine/> names the seat holding the pending decision through
+  // this helper; the whole module is mocked, so re-declare it. It reads the
+  // same mocked state the components already see.
+  getOpponentDisplayName: (playerId: number) =>
+    mockMultiplayerState.playerNames.get(String(playerId)) ?? "Opponent",
+  // <PlayerHud/> (mounted by GamePage's slim bar) labels the local seat through
+  // this export. The whole module is mocked, so it must be re-declared: a
+  // missing export throws while the HUD renders, not at import.
+  getPlayerDisplayName: (playerId: number, myId?: number) =>
+    playerId === myId
+      ? "You"
+      : mockMultiplayerState.playerNames.get(String(playerId)) ?? "Opponent",
 }));
 
 vi.mock("../../hooks/usePlayerId", () => ({
@@ -476,6 +503,7 @@ beforeEach(() => {
   storeOverrides.gameMode = null;
   storeOverrides.waitingFor = null;
   storeOverrides.activationBlockReasons = {};
+  storeOverrides.stateHistory = [];
   useUiStore.setState({ pendingAbilityChoice: null });
   mockIsMobile.mockReturnValue(false);
   usePreferencesStore.setState({
@@ -697,6 +725,33 @@ describe("GamePage — cEDH bracket-violation blocking modal", () => {
     });
 
     expect(screen.queryByTestId("bracket-violation-modal")).toBeNull();
+  });
+});
+
+describe("GamePage — takeback rewind signal", () => {
+  const countRewinds = () =>
+    mockSetGameState.mock.calls.reduce((count: number, [update]) => {
+      if (typeof update !== "function") return count;
+      return (update({ rewindCount: count }) as { rewindCount?: number }).rewindCount ?? count;
+    }, 0);
+
+  it.each([
+    ["approved", 1],
+    ["declined", 0],
+  ] as const)("counts a %s takeback on either transport", (resolution, rewinds) => {
+    for (const mode of ["host", "p2p-host"] as const) {
+      cleanup();
+      renderGamePage(`/game/test-game-123?mode=${mode}`);
+      mockSetGameState.mockClear();
+      const event: TakebackEvent = { type: "takebackResolved", resolution, resolvedBy: 1 };
+
+      act(() => {
+        if (mode === "host") capturedOnWsEvent?.(event);
+        else capturedOnP2PEvent?.(event);
+      });
+
+      expect(countRewinds()).toBe(rewinds);
+    }
   });
 });
 
@@ -1953,8 +2008,10 @@ describe("GamePage — rematch preserves the format the game was played with", (
     });
 
     expect(await screen.findByText("Victory")).toBeInTheDocument();
-    expect(screen.getByText("12")).toBeInTheDocument();
-    expect(screen.getByText("0")).toBeInTheDocument();
+    // The slim bar behind the game-over overlay also prints the local life
+    // total, so the summary is the unique assertion for both seats.
+    const summary = screen.getByText(/You:/);
+    expect(summary).toHaveTextContent("You: 12 / Opponent: 0");
   });
 
   it("omits the life summary on summary-only terminal reopen when no final view is available", async () => {

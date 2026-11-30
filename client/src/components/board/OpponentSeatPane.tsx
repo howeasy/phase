@@ -3,7 +3,10 @@ import { useTranslation } from "react-i18next";
 
 import type { PlayerId } from "../../adapter/types.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
+import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { useTurnStatus } from "../../hooks/useTurnStatus.ts";
+import { priorityPauseThreshold, seatAttentionTone } from "../../viewmodel/stateDisplay.ts";
+import { StateLight } from "../state/StateLight.tsx";
 import type { PlayerBattlefieldView } from "../../viewmodel/gameStateView.ts";
 import { OpponentHand } from "../hand/OpponentHand.tsx";
 import { ExilePile } from "../zone/ExilePile.tsx";
@@ -40,9 +43,15 @@ export function OpponentSeatPane({
 }: OpponentSeatPaneProps) {
   const { t } = useTranslation("game");
   const seatColor = useSeatColor(playerId);
-  const { activePlayerId, waitingSeatId, reason } = useTurnStatus();
-  const isActiveTurn = activePlayerId === playerId;
-  const isWaitingOnThisPlayer = waitingSeatId === playerId;
+  const stateDisplay = useStateDisplay();
+  const lightTone = seatAttentionTone(stateDisplay, playerId);
+  const { waitingSeatId, reason } = useTurnStatus();
+  // Engine-published turn seats, not raw `active_player`: a shared team turn
+  // lights every teammate pane (CR 805.4a).
+  const isActiveTurn = stateDisplay.turn !== "beforeGame"
+    && stateDisplay.turnSeats.includes(playerId);
+  const isWaitingOnThisPlayer = waitingSeatId === playerId
+    && (priorityPauseThreshold(stateDisplay) === null || lightTone !== null);
   const waitingReasonText = isWaitingOnThisPlayer
     ? t(`status.seat.${reason?.id ?? "thinking"}`, reason?.params)
     : null;
@@ -52,9 +61,12 @@ export function OpponentSeatPane({
     "--card-h": "clamp(42px, 3.8vw, 81px)",
     "--game-seat-header-height": "3.5rem",
     "--game-seat-hand-peek": "calc(var(--card-h) * 0.56)",
-    borderColor: isActiveTurn ? "rgba(253,164,175,0.7)" : `${seatColor}55`,
+    // Turn mark style 1: the active seat's pane carries its own seat colour as
+    // a 4px inset frame plus an inner glow. The separate priority pulse
+    // (`state-plate-pulse`) and the priority light are untouched.
+    borderColor: isActiveTurn ? `${seatColor}cc` : `${seatColor}55`,
     boxShadow: isActiveTurn
-      ? `inset 0 0 0 1px rgba(253,164,175,0.45), inset 0 -24px 34px rgba(127,29,29,0.34), 0 0 26px rgba(244,63,94,0.24), 0 0 18px ${seatColor}14`
+      ? `inset 0 0 0 3px ${seatColor}b3, inset 0 0 34px 6px ${seatColor}2e, inset 0 -18px 28px rgba(0,0,0,0.35)`
       : `inset 0 0 0 1px ${seatColor}22, inset 0 -18px 28px rgba(0,0,0,0.35), 0 0 18px ${seatColor}12`,
   } as CSSProperties;
   const laneTintStyle = {
@@ -64,10 +76,12 @@ export function OpponentSeatPane({
 
   return (
     <section
-      className={`group/opponent-seat relative flex min-h-0 min-w-0 flex-1 flex-col overflow-visible border-x border-t transition-[background-color,border-color,box-shadow] duration-200 hover:bg-slate-900/58 focus-within:bg-slate-900/58 ${
-        isActiveTurn ? "bg-rose-950/30" : "bg-slate-950/42"
-      } ${isWaitingOnThisPlayer ? "ring-1 ring-amber-300/40" : ""}`}
+      className={`group/opponent-seat relative flex min-h-0 min-w-0 flex-1 flex-col overflow-visible border-x border-t bg-slate-950/42 transition-[background-color,border-color,box-shadow] duration-200 hover:bg-slate-900/58 focus-within:bg-slate-900/58 ${
+        isWaitingOnThisPlayer ? "ring-1 ring-amber-300/40" : ""
+      }`}
       data-testid={`opponent-seat-pane-${playerId}`}
+      data-turn-active={isActiveTurn ? "true" : undefined}
+      data-turn-seat-color={isActiveTurn ? seatColor : undefined}
       style={seatStyle}
     >
       <div
@@ -75,6 +89,9 @@ export function OpponentSeatPane({
         className="pointer-events-none absolute inset-0 opacity-65 transition-opacity duration-200 group-hover/opponent-seat:opacity-100 group-focus-within/opponent-seat:opacity-100"
         style={laneTintStyle}
       />
+      {/* Always mounted: clearing the light fades the wash out rather
+          than removing it. `tone` alone decides whether it is lit. */}
+      <StateLight tone={lightTone} side="bottom" className="!bottom-0 !left-0 !right-0 !top-auto !h-1/2" />
       <div
         aria-hidden
         className="pointer-events-none absolute inset-x-0 top-0 h-0.5 opacity-80 transition-opacity duration-200 group-hover/opponent-seat:opacity-100 group-focus-within/opponent-seat:opacity-100"
@@ -98,7 +115,7 @@ export function OpponentSeatPane({
           it, `elementFromPoint` returns the header/piles and both the card
           `onMouseEnter` and usePreviewDismiss's poll see no `[data-card-hover]`,
           so the preview never opens. The container stays pointer-events-none and
-          only the card <img>s re-enable pointer events, so gaps between cards
+          only revealed card faces re-enable pointer events, so gaps between cards
           still fall through to the header (click-to-target, life, kick). */}
       <div className="pointer-events-none absolute inset-x-0 top-[calc(0.25rem+var(--game-seat-header-height,2.25rem))] z-40 grid h-[var(--game-seat-hand-peek,2rem)] grid-cols-[1fr_auto_1fr] overflow-hidden">
         <div className="flex min-w-0 items-center justify-start pl-1.5">
@@ -142,6 +159,9 @@ export function OpponentSeatPane({
             />
           </div>
         </div>
+        {/* No phase tiles on an opponent's board: their turn and step are on
+            the local slim bar, where every stop is also reachable. The rose
+            pane outline still marks the acting seat. */}
       </div>
       <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-visible pb-3 pt-0.5">
         <PlayerArea

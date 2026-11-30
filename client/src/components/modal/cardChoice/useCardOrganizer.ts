@@ -2,10 +2,7 @@ import { useMemo, useState } from "react";
 
 import type { GameObject, ObjectId } from "../../../adapter/types.ts";
 import {
-  filterCards,
-  filterCardsByName,
-  groupCards,
-  orderCards,
+  organizeCards,
   type FilterKey,
   type GroupKey,
   type SortKey,
@@ -90,21 +87,11 @@ export function useCardOrganizer({
   const [filter, setFilter] = useControllableAxis<FilterKey>(filterBinding, "none");
   const [query, setQuery] = useControllableAxis<string>(queryBinding, "");
 
-  const filtered = useMemo(
-    () => filterCards(cards, objects, filter, playableIds),
-    [cards, objects, filter, playableIds],
-  );
-  const matched = useMemo(
-    () => filterCardsByName(filtered, objects, query),
-    [filtered, objects, query],
-  );
-  const ordered = useMemo(
-    () => orderCards(matched, objects, sort),
-    [matched, objects, sort],
-  );
-  const groups = useMemo(
-    () => groupCards(ordered, objects, group),
-    [ordered, objects, group],
+  // One pipeline call, so the hook and every other consumer of the displayed
+  // order read the same result (see `organizeCards`).
+  const organized = useMemo(
+    () => organizeCards(cards, objects, { sort, filter, query, group, playableIds }),
+    [cards, objects, sort, filter, query, group, playableIds],
   );
 
   return {
@@ -116,9 +103,9 @@ export function useCardOrganizer({
     setFilter,
     query,
     setQuery,
-    filtered,
-    matched,
-    ordered,
-    groups,
+    filtered: organized.filtered,
+    matched: organized.matched,
+    ordered: organized.ordered,
+    groups: organized.groups,
   };
 }

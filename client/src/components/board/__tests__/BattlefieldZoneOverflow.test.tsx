@@ -8,7 +8,7 @@ import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildGameObjectWithCoreTypes, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
 import { buildGameState, buildPlayers, buildPriorityWaitingFor } from "../../../test/factories/gameStateFactory.ts";
-import type { GroupedPermanent as GroupedPermanentType } from "../../../viewmodel/battlefieldProps.ts";
+import { groupByName, type GroupedPermanent as GroupedPermanentType } from "../../../viewmodel/battlefieldProps.ts";
 import { BattlefieldZoneOverflow } from "../BattlefieldZoneOverflow.tsx";
 import { BoardInteractionContext } from "../BoardInteractionContext.tsx";
 
@@ -93,10 +93,12 @@ function renderOverflow(options: {
         blockableAttackerIds: new Set(),
         boardChoiceObjectIds: options.boardChoiceObjectIds ?? new Set(),
         committedAttackerIds: options.committedAttackerIds ?? new Set(),
+        committedBlockerIds: new Set(),
         incomingAttackerCounts: new Map(),
         manaTappableObjectIds: new Set([1]),
         selectableSacrificeObjectIds: options.selectableSacrificeObjectIds ?? new Set(),
         selectableManaCostCreatureIds: new Set(),
+        showActivationRings: true,
         undoableTapObjectIds: new Set(),
         validAttackerIds: new Set(),
         validTargetObjectIds: options.validTargetObjectIds ?? new Set(),
@@ -197,6 +199,25 @@ describe("BattlefieldZoneOverflow", () => {
     expect(screen.queryByRole("dialog", { name: /lands/i })).not.toBeInTheDocument();
   });
 
+  it("releases the scroll lock and does not reopen after crossing the threshold twice", () => {
+    const groups = makeGroups(9);
+    const before = document.body.style.overflow;
+    const zone = (count: number) => (
+      <BattlefieldZoneOverflow groups={groups.slice(0, count)} zone="support" side="right" />
+    );
+    useGameStore.setState({ gameState: makeState(buildObjectMap(...groups.map((g) => makeObject(g.ids[0])))) });
+    const { rerender } = render(zone(9));
+    fireEvent.click(screen.getByRole("button", { name: /open support drawer/i }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(document.body.style.overflow).toBe("hidden");
+    rerender(zone(8));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.body.style.overflow).toBe(before);
+    rerender(zone(9));
+    expect(screen.getByRole("button", { name: /open support drawer/i })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("surfaces action badges from board interaction state", () => {
     renderOverflow({ validTargetObjectIds: new Set([2]) });
 
@@ -247,7 +268,7 @@ describe("BattlefieldZoneOverflow", () => {
     expect(screen.getAllByAltText("Permanent 1").length).toBeGreaterThan(0);
   });
 
-  it("does not add a drawer-only hover preview when battlefield hover is disabled", () => {
+  it("keeps a mouse hover nonblocking at phone width", () => {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 500 });
     renderOverflow({ includePreview: true });
 
@@ -258,8 +279,8 @@ describe("BattlefieldZoneOverflow", () => {
     fireEvent.pointerEnter(drawerCard as Element, { pointerType: "mouse" });
     fireEvent.mouseMove(drawerCard as Element, { clientX: 24, clientY: 24 });
 
-    expect(useUiStore.getState().inspectedObjectId).toBeNull();
-    expect(document.querySelector("[data-card-preview]")).not.toBeInTheDocument();
+    expect(useUiStore.getState().inspectedObjectId).toBe(1);
+    expect(document.querySelector("[data-card-preview]")).toHaveClass("pointer-events-none");
   });
 
   it("opens the mobile preview from long-press when hover is disabled", () => {
@@ -296,32 +317,49 @@ describe("BattlefieldZoneOverflow", () => {
       return renderOverflow({ groups, objects, zone: "creatures" });
     }
 
-    it("collapses to the scrollable overview only past the higher creature threshold", () => {
-      renderCreatures(13);
-      expect(screen.getByRole("button", { name: /open creatures drawer/i })).toBeInTheDocument();
+    it("shows every creature on the board, however many, with nothing to scroll", () => {
+      const { container } = renderCreatures(40);
+      expect(container.querySelectorAll("[data-object-id]")).toHaveLength(40);
+      expect(container.querySelector(".overflow-y-auto, .overflow-auto, .overflow-x-auto")).toBeNull();
+      expect(screen.queryByRole("button", { name: /open creatures drawer/i })).toBeNull();
+    });
+
+    it("shows expanded members without a scroll container and regroups them", () => {
+      const ids = Array.from({ length: 50 }, (_, i) => i + 1);
+      const swarm = { ...makeGroups(1)[0], ids, count: ids.length, tokenFamily: "Soldier" };
+      const { container } = renderOverflow({ groups: [swarm], zone: "creatures" });
+      const expand = () => screen.getByRole("button", { name: /expand permanent 1 group/i });
+      fireEvent.click(expand());
+      expect(container.querySelector('[data-object-id="50"]')).toBeInTheDocument();
+      expect(container.querySelector(".overflow-y-auto")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: /regroup duplicate creature groups/i }));
+      expect(expand()).toHaveTextContent("×50");
+    });
+
+    it("keeps separate state stacks on one token base and fans a small stack without a choice pending", () => {
+      const tokens = Array.from({ length: 5 }, (_, i) => ({
+        ...makeCreature(i + 1), card_id: 0, name: "Soldier", is_token: true, tapped: i >= 2,
+      }));
+      // An unrelated permanent entered between the ready and tapped stacks.
+      const objects = [...tokens.slice(0, 2), makeCreature(6), ...tokens.slice(2)];
+      const groups = groupByName(objects, undefined, undefined, undefined, false);
+      const { container } = renderOverflow({ groups, zone: "creatures", objects: buildObjectMap(...objects) });
+      const base = container.querySelector("[data-token-family]")!;
+      expect(base.querySelector('[data-grouped-ids="1 2"]')).toBeInTheDocument();
+      expect(base.querySelector('[data-grouped-ids="3 4 5"]')).toBeInTheDocument();
+      expect(base.querySelector('[data-object-id="6"]')).toBeNull();
+      const fan = screen.getAllByRole("button", { name: "Fan out Soldier" })[0];
+      fireEvent.click(fan);
+      expect(screen.getByRole("dialog").querySelector('[data-fan-member="2"]')).toBeInTheDocument();
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(fan).toHaveFocus();
     });
 
     it("keeps a moderate creature count inline (does not reuse the lower land threshold)", () => {
       // 9 groups would collapse a lands zone, but creatures get more room.
       renderCreatures(9);
       expect(screen.queryByRole("button", { name: /open creatures drawer/i })).not.toBeInTheDocument();
-    });
-
-    it("summarizes aggregate power/toughness in the overview header", () => {
-      renderCreatures(13, { power: 2, toughness: 3 });
-      expect(screen.getByText("26/39")).toBeInTheDocument();
-    });
-
-    it("floats combat participants to the front for priority visibility", () => {
-      const groups = makeGroups(13);
-      const objects = Object.fromEntries(
-        groups.flatMap((group) => group.ids).map((id) => [id, makeCreature(id)]),
-      );
-      // Commit the last creature as an attacker; it should sort to the front.
-      renderOverflow({ groups, objects, zone: "creatures", committedAttackerIds: new Set([13]) });
-      const renderedIds = Array.from(document.querySelectorAll("[data-object-id]"))
-        .map((el) => el.getAttribute("data-object-id"));
-      expect(renderedIds[0]).toBe("13");
     });
   });
 });

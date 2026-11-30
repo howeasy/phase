@@ -1,4 +1,8 @@
 {
+  "drag": {
+    "aim": "拖到高亮选项上，或点击它。",
+    "reorder": "拖动{{card}}来调整顺序"
+  },
   "abilityBlock": {
     "badge": "已阻止",
     "cantActivateDuring": "现在无法起动",
@@ -10,7 +14,6 @@
     "attackWithAll": "全体攻击",
     "attackWithNone": "不攻击",
     "attackWithNoneConfirm": "再次点击：不攻击",
-    "autoPassing": "正在自动让过至结束步骤…",
     "blockWithNone": "不阻挡",
     "blockWithNoneConfirm": "再次点击：不阻挡",
     "clearAttackers": "清除攻击者",
@@ -19,7 +22,11 @@
     "confirmBlockers": "确认阻挡者（{{count}}）",
     "endContinuousEffect": "结束{{source}}的效应 ——",
     "pass": "让过",
-    "passToEndTooltip": "自动让过直到结束步骤，除非被选择、停止点或完全操控中断。快捷键：Enter。",
+    "passToEndTooltip": "持续让过优先权直到你的下一个回合，除非被选择、停止点或完全操控中断。快捷键：Enter。",
+    "passTurn": "让过回合",
+    "stopPassing": "停止自动让过",
+    "waiting": "等待中",
+    "passHint": "让过优先权 · 空格",
     "priorityTooltip": "让过优先权。若堆叠为空，则推进至当前优先权窗口之后。快捷键：空格。",
     "resetBlocks": "重置阻挡",
     "resolve": "结算",
@@ -29,10 +36,112 @@
     "resolvingStack": "正在结算堆叠…",
     "selectAttackerForBlocker": "选择该阻挡者要防御的攻击者"
   },
-  "advance": {
-    "passPriority": "让过优先权",
-    "resolve": "结算",
-    "toPhase": "前往{{phase}}"
+  "stateDisplay": {
+    "stepAndTurn": "{{step}} · {{turn}}",
+    "turn": {
+      "beforeGame": "第1回合前",
+      "noOwner": "回合继续（无主动牌手）",
+      "yours": "你的回合",
+      "theirs": "对手的回合",
+      "named": "{{player}}的回合",
+      "yourTeam": "你队伍的回合",
+      "teamNamed": "{{team}}的回合"
+    },
+    "status": {
+      "playerPriority": "{{player}}的优先权",
+      "playerPriorityReason": "{{player}}的优先权 — {{reason}}",
+      "openingHands": "起手牌",
+      "openingHandsOthers": "起手牌 · {{players}}也在决定",
+      "bottomCards": "置于牌库底的牌：{{count}}",
+      "bottomCardsOthers": "置于牌库底的牌：{{count}} · {{players}}也在选择",
+      "passingUntilNextTurn": "让过至下个回合",
+      "passingUntilYourNextTurn": "让过至你的下个回合",
+      "passingWhileStackResolves": "堆叠结算期间让过",
+      "resolveAllQuestion": "全部结算？",
+      "sideboard": "备牌",
+      "choosePlayDraw": "选择先手或后手",
+      "chooseStartingPlayer": "选择起始玩家",
+      "contest": "竞赛",
+      "waiting": "等待中",
+      "inDialog": "在对话框中",
+      "playerDecision": "{{player}} — {{decision}}",
+      "yourDecisionReason": "{{decision}} — {{reason}}",
+      "playerDecisionReason": "{{player}} — {{decision}} — {{reason}}"
+    },
+    "decision": {
+      "priority": {
+        "you": "优先权",
+        "seat": "优先权"
+      },
+      "attackers": {
+        "you": "选择攻击者",
+        "seat": "正在选择攻击者"
+      },
+      "blockers": {
+        "you": "选择阻挡者",
+        "seat": "正在选择阻挡者"
+      },
+      "assignDamage": {
+        "you": "分配伤害",
+        "seat": "正在分配伤害"
+      },
+      "targets": {
+        "you": "选择目标",
+        "seat": "正在选择目标"
+      },
+      "payCost": {
+        "you": "支付费用",
+        "seat": "正在支付费用"
+      },
+      "mulligan": {
+        "you": "起手牌",
+        "seat": "重调"
+      },
+      "bottomCards": {
+        "you": "置于牌库底",
+        "seat": "正在置于牌库底"
+      },
+      "discard": {
+        "you": "弃一张牌",
+        "seat": "正在弃牌"
+      },
+      "chooseCards": {
+        "you": "选择牌",
+        "seat": "正在选择牌"
+      },
+      "choosePermanents": {
+        "you": "选择永久物",
+        "seat": "正在选择永久物"
+      },
+      "choosePlayers": {
+        "you": "选择玩家",
+        "seat": "正在选择玩家"
+      },
+      "order": {
+        "you": "排序",
+        "seat": "正在排序"
+      },
+      "castOrEnter": {
+        "you": "选择施放方式",
+        "seat": "正在选择施放方式"
+      },
+      "voteOrPiles": {
+        "you": "选择投票或牌堆",
+        "seat": "正在选择投票或牌堆"
+      },
+      "matchSetup": {
+        "you": "准备比赛",
+        "seat": "正在准备比赛"
+      },
+      "contest": {
+        "you": "竞赛",
+        "seat": "竞赛中"
+      },
+      "decide": {
+        "you": "做出选择",
+        "seat": "正在选择"
+      }
+    }
   },
   "adventureCast": {
     "adventureFallback": "历险",
@@ -186,6 +295,10 @@
     "enchantmentsOnPlayer": "结附于牌手的结界",
     "target": "目标",
     "unknownHost": "未知"
+  },
+  "playerBar": {
+    "moreAria": "显示更多栏详情",
+    "detailsTitle": "栏详情"
   },
   "attackTargetPicker": {
     "allAssigned": "所有攻击者均已分配",
@@ -837,6 +950,8 @@
       "title": "移除指示物"
     },
     "reorderHint": "拖动以重新排序 · 最上面的牌最先被抓取",
+    "moveCardEarlier": "将{{card}}前移",
+    "moveCardLater": "将{{card}}后移",
     "repeatProcess": {
       "subtitle": "要再次重复此流程吗？",
       "title": "重复此流程"
@@ -1495,11 +1610,19 @@
     "title": "免费施放一个咒语",
     "titlePlay": "免费使用牌"
   },
-  "fullControl": {
-    "label": "控制",
-    "off": "完全控制已关闭",
-    "on": "完全控制已开启",
-    "tooltip": "在无操作的时机保留优先权窗口，而不是自动让过。快捷键：F。"
+  "priorityControl": {
+    "info": "各优先权模式的说明",
+    "label": "优先权设置",
+    "FullControl": "完全控制",
+    "Standard": "普通",
+    "SkipLowUseWindows": "减少停顿",
+    "AutoPass": "自动让过",
+    "description": {
+      "FullControl": "每次获得优先权时都停下。",
+      "Standard": "当你可以行动时或在指定的停顿点停下。",
+      "SkipLowUseWindows": "堆叠为空时，也会在你的维持、抓牌和结束步骤让过。指定的停顿点仍然有效。",
+      "AutoPass": "自动让过，直到对手将咒语或异能放进堆叠、需要你作选择，或你关闭此模式。"
+    }
   },
   "gamePage": {
     "abilityChoice": {
@@ -1618,6 +1741,13 @@
       "onlyForCreatureType": "仅可用于{{creatureType}}咒语。",
       "onlyForFaceDownSpell": "仅可用于面朝下的咒语。",
       "onlyForSpecialAction": "仅可用于{{action}}特殊动作。",
+      "onlyForSpellProperty": "仅可用于{{property}}。",
+      "spellProperty": {
+        "commander": "你的指挥官",
+        "notOwnedByCaster": "你不拥有的咒语",
+        "noAbilities": "没有异能的咒语",
+        "withoutXInManaCost": "魔法力费用中没有{X}的咒语"
+      },
       "onlyForSpell": "仅可用于咒语。",
       "onlyForSpellColor": "仅可用于{{color}}色的咒语。",
       "onlyForSpellFromZone": "仅可用于{{polarity}} {{zone}}的咒语。",
@@ -1867,7 +1997,8 @@
   "lifeTotal": {
     "playerLabel": "P{{seat}}",
     "libraryLabel": "CARDS",
-    "libraryTooltip": "The Horde has no life total. Damage and life loss mill it instead — it's defeated when its library runs out, so this count is its real clock."
+    "libraryTooltip": "The Horde has no life total. Damage and life loss mill it instead — it's defeated when its library runs out, so this count is its real clock.",
+    "surplus": "{{life}} 点生命，比初始总值多 {{surplus}}"
   },
   "log": {
     "abilityActivated": "异能已起动（来源 {{sourceId}}）",
@@ -2043,6 +2174,7 @@
     "onlyForCreatureType": "只能用于施放所选类别的生物咒语",
     "onlyForFaceDownSpell": "只能用于施放面朝下的咒语",
     "onlyForSpecialAction": "只能用于特定的特殊动作",
+    "onlyForSpellProperty": "只能用于施放具有特定属性的咒语",
     "onlyForSpell": "只能用于施放咒语",
     "onlyForSpellColor": "只能用于施放所选颜色的咒语",
     "onlyForSpellFromZone": "只能用于从允许的区域施放咒语",
@@ -2228,12 +2360,29 @@
     "fromCompanion": "来自伙伴",
     "fromSideboard": "来自备牌"
   },
-  "passButton": {
-    "done": "完成",
-    "resolve": "结算"
+  "passDestination": {
+    "Untap": "前往重置步骤",
+    "Upkeep": "前往维持步骤",
+    "Draw": "前往抓牌步骤",
+    "PreCombatMain": "前往战斗前的行动阶段",
+    "BeginCombat": "前往战斗开始步骤",
+    "DeclareAttackers": "前往宣告攻击者步骤",
+    "DeclareBlockers": "前往宣告阻挡者步骤",
+    "CombatDamage": "前往战斗伤害步骤",
+    "EndCombat": "前往战斗结束步骤",
+    "PostCombatMain": "前往战斗后的行动阶段",
+    "End": "前往结束步骤",
+    "Cleanup": "前往清除步骤",
+    "NextTurn": "前往下一回合"
+  },
+  "turnMarker": {
+    "yourTurn": "你的回合"
   },
   "permanent": {
     "attackingCount": "攻击{{count}}",
+    "fanOpen": "展开{{name}}",
+    "fanTitle": "{{total}} × {{name}}",
+    "fanMember": "{{name}} {{index}}",
     "blockedBy": "被{{names}}阻挡",
     "blockingWith": "以{{name}}阻挡",
     "boardChoiceBadges": {
@@ -2667,15 +2816,13 @@
     "triggeredAbility": "Triggered ability",
     "readAbility": "Read ability and printed card text",
     "activated": "起动式",
+    "allTargets": "全部目标",
     "casting": "正在施放…",
     "collapsePanel": "折叠堆叠面板",
-    "controllerInitialOpp": "P{{seat}}",
-    "controllerInitialYou": "你",
-    "controllerOpp": "对手",
-    "controllerYou": "你",
     "dockLeft": "将堆叠停靠在左侧",
     "dockRight": "将堆叠停靠在右侧",
-    "expandPanel": "展开堆叠面板",
+    "expandPanelWithCount": "显示堆叠（{{count}}），下一个：{{next}}",
+    "moreTargets": "另有{{count}}个",
     "next": "下一个",
     "paidAdditionalCost": "额外费用",
     "paidColorsSpent": "{{count}}种颜色",
@@ -2862,6 +3009,10 @@
     "castFromZone": "从{{zone}}施放：{{name}}",
     "castSignatureSpell": "施放{{name}}——双击或拖动以使用",
     "castSignatureSpellTax": "施放{{name}}（税：+{{tax}}）——双击或拖动以使用",
+    "releaseToCast": "松开以施放",
+    "dragUpToCast": "向上拖动以施放",
+    "withCommanderTax": "含指挥官税",
+    "withCommandTax": "含指挥税",
     "castableCount": "{{zone}}——{{count}}张可施放牌",
     "commandZone": "统帅区",
     "commander": "指挥官",
@@ -3123,5 +3274,34 @@
       "laugh": "HA HA HA!",
       "flickCards": "thwip thwip!"
     }
+  },
+  "markers": {
+    "keywords": "关键字",
+    "statuses": "状态",
+    "close": "关闭",
+    "printed": "印刷异能",
+    "granted": "获得的异能",
+    "goaded": "已煽惑",
+    "goadedBy": "被玩家{{players}}煽惑",
+    "suspected": "已遭疑",
+    "solved": "案件已侦破",
+    "unsolved": "案件未侦破",
+    "phasedOut": "已跃离",
+    "ringBearer": "魔戒持有者",
+    "unblockable": "不能被阻挡",
+    "paired": "已结对",
+    "classLevel": "职业等级{{level}}",
+    "protectionFrom": "反{{quality}}",
+    "payLife": "支付{{amount}}点生命",
+    "sacrifice_one": "牺牲一个永久物",
+    "sacrifice_other": "牺牲{{count}}个永久物",
+    "sacrifice_few": "牺牲{{count}}个永久物",
+    "sacrifice_many": "牺牲{{count}}个永久物",
+    "entersCounters_one": "进战场时上面有{{count}}个{{counter}}指示物",
+    "entersCounters_other": "进战场时上面有{{count}}个{{counter}}指示物",
+    "entersCounters_few": "进战场时上面有{{count}}个{{counter}}指示物",
+    "entersCounters_many": "进战场时上面有{{count}}个{{counter}}指示物",
+    "partnerWith": "与{{name}}",
+    "waterbend": "御水术{{cost}}"
   }
 }

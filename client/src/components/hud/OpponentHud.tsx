@@ -1,3 +1,4 @@
+import { turnPlateStyle } from "./turnPlate.ts";
 import { type CSSProperties, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -5,7 +6,9 @@ import { PlayerLatency } from "./PlayerLatency.tsx";
 
 import type { PlayerId } from "../../adapter/types.ts";
 import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
+import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { useTurnStatus } from "../../hooks/useTurnStatus.ts";
+import { seatAttentionTone, turnMarkerFor } from "../../viewmodel/stateDisplay.ts";
 import { usePlayerDesignations } from "../../hooks/usePlayerDesignations.ts";
 import { getSeatColor } from "../../hooks/useSeatColor.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
@@ -19,6 +22,7 @@ import { getOpponentDisplayName, useMultiplayerStore } from "../../stores/multip
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { partitionByType } from "../../viewmodel/battlefieldProps.ts";
+import { submissionForPrompt } from "../../viewmodel/promptSubmission.ts";
 import {
   getAllOpponentIds,
   getOpponentIds,
@@ -27,6 +31,8 @@ import {
   isOneOnOne,
   resolveFocusedOpponent,
 } from "../../viewmodel/gameStateView.ts";
+import { lifeBarModel, startingLifeForSeat } from "../../viewmodel/lifeBar.ts";
+import { LifeBar, LifeBarTrack } from "../controls/LifeBar.tsx";
 import { LifeTotal } from "../controls/LifeTotal.tsx";
 import { ManaPoolSummary } from "./ManaPoolSummary.tsx";
 import { ScoreBadge } from "../draft/ScoreBadge.tsx";
@@ -64,6 +70,7 @@ export function OpponentHud({
   const { t } = useTranslation("game");
   const [kickTarget, setKickTarget] = useState<PlayerId | null>(null);
   const playerId = usePerspectivePlayerId();
+  const stateDisplay = useStateDisplay();
   const focusedOpponent = useUiStore((s) => s.focusedOpponent) as PlayerId | null;
   const setFocusedOpponent = useUiStore((s) => s.setFocusedOpponent);
   const followActiveOpponent = usePreferencesStore((s) => s.followActiveOpponent);
@@ -173,6 +180,8 @@ export function OpponentHud({
   const waitingFor = useGameStore((s) => s.waitingFor);
   const dispatch = useGameStore((s) => s.dispatch);
   const canActForWaitingState = useCanActForWaitingState();
+  // `stateDisplay` (declared above) is the engine-published turn-seat authority
+  // the 1v1 plate below reads, so a shared team turn lights every teammate.
   // `null` = the engine is not asking THIS client to click a target; `[]` = it is
   // asking but nothing is legal yet. `isTargeting` needs that distinction, which
   // is why the refs authority is read here rather than a length check. Two tab
@@ -208,9 +217,11 @@ export function OpponentHud({
 
   const handlePlayerTarget = useCallback(
     (targetPlayerId: number) => {
-      dispatch({ type: "ChooseTarget", data: { target: { Player: targetPlayerId } } });
+      if (!canActForWaitingState) return;
+      const action = submissionForPrompt(useGameStore.getState().waitingFor, { Player: targetPlayerId });
+      if (action) dispatch(action);
     },
-    [dispatch],
+    [canActForWaitingState, dispatch],
   );
   const handleSelectFocus = useCallback(
     (opId: PlayerId) => {
@@ -248,7 +259,8 @@ export function OpponentHud({
   if (!isMultiplayer) {
     // 1v1: single opponent pill (existing design)
     const opponentId = primaryOpponentId;
-    const isOpponentTurn = gameState?.active_player === opponentId;
+    const turnMarker = turnMarkerFor(stateDisplay, stateDisplay.perspective, opponentId);
+    const isOpponentTurn = turnMarker.active;
     const isValidTarget = validPlayerTargetIds.includes(opponentId);
     const opponentCompanion = gameState?.players[opponentId]?.companion;
     const opponentSpeed = gameState?.players[opponentId]?.speed ?? 0;
@@ -268,7 +280,7 @@ export function OpponentHud({
     const opponentAvatarIdentity = primaryOpponentAvatarIdentity;
     const compact = forceCompactHud;
 
-    const hudTone = isValidTarget ? "cyan" : isOpponentTurn ? "rose" : "neutral";
+    const hudTone = isValidTarget ? "lime" : isOpponentTurn ? "rose" : "neutral";
     // As in PlayerHud: the plate is a target button only while this opponent
     // is a valid target; otherwise a tap on a badge shows its explanation.
     const badgeTouch = isValidTarget ? "ignore" : "toggle";
@@ -289,6 +301,9 @@ export function OpponentHud({
           label={label}
           tone={hudTone}
           active={isOpponentTurn}
+          turnActive={turnMarker.active}
+          turnSeatColor={opponentSeatColor}
+          attentionTone={seatAttentionTone(stateDisplay, opponentId) ?? undefined}
           seatColor={opponentSeatColor}
           underAttack={isOpponentUnderAttack}
           avatarIdentity={opponentAvatarIdentity}
@@ -296,6 +311,8 @@ export function OpponentHud({
           density={compact ? "compact" : "default"}
           onClick={isValidTarget ? () => handlePlayerTarget(opponentId) : undefined}
           cornerBadge={<NextUpBadge playerId={opponentId} compact={compact} />}
+          life={<LifeTotal playerId={opponentId} size={compact ? "sm" : "lg"} hideLabel />}
+          lifeBar={isCompactHeight ? undefined : <LifeBar playerId={opponentId} />}
           trailing={
             <>
               {isOpponentHorde && hordeMeta ? (
@@ -342,7 +359,6 @@ export function OpponentHud({
           }
         >
           <div className={`flex min-w-0 items-center ${compact ? "gap-1" : "gap-2"}`}>
-            <LifeTotal playerId={opponentId} size={compact ? "sm" : "lg"} hideLabel />
             <ManaPoolSummary playerId={opponentId} size={compact ? "sm" : "default"} />
           </div>
         </HudPlate>
@@ -582,8 +598,18 @@ function OpponentTab({
   const isMobile = useIsMobile();
   const gameState = useGameStore((s) => s.gameState);
   const hordeMeta = useHordeDeckMeta();
-  const isTheirTurn = gameState?.active_player === playerId;
+  const isRawTurnSeat = gameState?.active_player === playerId;
+  const phase = gameState?.phase;
   const { waitingSeatId, reason } = useTurnStatus();
+  const stateDisplay = useStateDisplay();
+  const turnMarker = turnMarkerFor(stateDisplay, stateDisplay.perspective, playerId);
+  // CR 805.4a: a teammate's shared turn is our team's turn, so the tab keeps
+  // its ally treatment instead of the rose opponent chrome. An individual team
+  // turn (a future Emperor side) stays that seat's own.
+  const isTeammateTurn = stateDisplay.turnIsTeammate
+    && stateDisplay.turnSeats.includes(playerId);
+  const isTheirTurn = isRawTurnSeat && !isTeammateTurn;
+  const pulseTone = seatAttentionTone(stateDisplay, playerId);
   const isWaitingOnThem = waitingSeatId === playerId;
   const seatColor = getSeatColor(playerId, gameState?.seat_order);
   const isUnderAttack = gameState?.combat?.attackers.some(
@@ -639,6 +665,18 @@ function OpponentTab({
   // the seat's `LifeTotal` above it.
   const displayedLife = useDisplayedLife(playerId);
   const lifeTitle = lifeReadoutTitle(t, displayedLife);
+  // The tab's single compact row cannot fit a bar; the comfortable two-row tab
+  // gets one under the name. Either way the number takes the top layer colour
+  // and its accessible name states the surplus.
+  const barModel = lifeBarModel(displayedLife, startingLifeForSeat(gameState, playerId));
+  const numberColor = barModel?.numberColorHex ?? null;
+  const lifeAriaLabel =
+    barModel && barModel.surplus > 0
+      ? t("lifeTotal.surplus", {
+          life: formatLifeReadout(displayedLife),
+          surplus: barModel.surplus,
+        })
+      : lifeTitle;
   const isDisconnected = useMultiplayerStore((s) => s.disconnectedPlayers.has(playerId));
   const isOnline = useMultiplayerStore((s) => s.connectionStatus) !== "disconnected";
   const avatarIdentity = useMultiplayerStore((s) => s.playerAvatars.get(playerId) ?? null);
@@ -711,17 +749,20 @@ function OpponentTab({
   //   - Focused + targetable click → commit target on the player (commit).
   //   - Focused + not targetable click → no-op (already viewing).
   // The visual affordance reflects which step the next click will perform:
-  // cyan accent on any targetable opponent, but the prominent commit-ready
-  // treatment (pointer cursor, stronger border) appears only when
-  // also focused — so the user gets clear "the next click commits" feedback
-  // before they pull the trigger.
+  // dashed lime on any targetable opponent (the same "you could pick this"
+  // mark the board and zones use), but the prominent commit-ready treatment
+  // (pointer cursor, stronger border) appears only when also focused — so the
+  // user gets clear "the next click commits" feedback before they pull the
+  // trigger.
   const commitReady = isValidTarget && isFocused;
   const borderClass = commitReady
-    ? "border-cyan-300/70 bg-cyan-950/72 ring-1 ring-cyan-300/70 cursor-pointer"
+    ? "border-lime-300/80 border-dashed bg-lime-950/50 ring-1 ring-lime-300/70 cursor-pointer"
     : isValidTarget
-      ? "border-cyan-400/45 bg-cyan-950/30 ring-1 ring-cyan-300/35"
-      : isTheirTurn
-        ? "border-rose-300/70 bg-rose-950/72 ring-1 ring-rose-300/55 shadow-[0_0_0_1px_rgba(253,164,175,0.16),0_0_24px_rgba(244,63,94,0.30)]"
+      ? "border-lime-400/50 border-dashed bg-lime-950/30 ring-1 ring-lime-300/35"
+      : turnMarker.tag === "theirs"
+        // Turn mark style 1: an opposing active seat fills with its seat
+        // colour below; the border keeps the rose opponent cue.
+        ? "border-rose-300/70 bg-slate-950/70"
         : ally
           ? isFocused
             ? "border-emerald-400/40 bg-emerald-950/40 ring-1 ring-emerald-300/30"
@@ -752,19 +793,35 @@ function OpponentTab({
     ? "max-w-[12rem] min-w-[4.75rem] flex-1"
     : "max-w-[16rem] min-w-[5.5rem] flex-1";
 
+  // A legal-target tab keeps its dashed lime affordance even on the active
+  // turn; the seat fill is a turn mark, not a target mark.
+  const showTurnFill = turnMarker.active && !isValidTarget;
   // Shared pieces so the comfortable (two-row) and compact (single-row) layouts
   // render identical content without duplication — only their arrangement differs.
   const nameSpan = (
-    <span
-      className="min-w-0 flex-1 truncate text-center text-[9px] font-semibold uppercase tracking-[0.1em] @min-[11rem]:text-[10px] @min-[11rem]:tracking-[0.18em]"
-      style={{ color: seatColor }}
-    >
-      {label}
+    <span className="flex min-w-0 flex-1 items-center justify-center gap-1">
+      <span
+        className={`min-w-0 truncate text-center text-[9px] font-semibold uppercase tracking-[0.1em] @min-[11rem]:text-[10px] @min-[11rem]:tracking-[0.18em] ${showTurnFill ? "font-bold @min-[11rem]:text-[11px]" : ""}`}
+        style={{ color: showTurnFill ? "#f8fafc" : seatColor }}
+      >
+        {label}
+      </span>
     </span>
   );
 
   const statusCluster = (
     <div className="flex shrink-0 items-center gap-1">
+      {/* Tabbed layout: the active player's tab names the step. A narrow tab
+          drops it (the mock-up hides the chip on narrow panes too); the strip
+          on the shown board still names it. */}
+      {isTheirTurn && phase ? (
+        <span
+          data-testid={`opponent-tab-step-${playerId}`}
+          className="hidden shrink-0 whitespace-nowrap rounded-sm border border-rose-300/40 bg-slate-950/80 px-1 py-0.5 text-[9px] font-bold uppercase tracking-[0.08em] text-rose-100 @min-[10rem]:inline-flex"
+        >
+          {t(`phaseShortName.${phase}`)}
+        </span>
+      ) : null}
       {waitingReasonText && (
         <span
           title={waitingReasonText}
@@ -773,11 +830,17 @@ function OpponentTab({
           {waitingReasonText}
         </span>
       )}
-      <span className={`flex items-center gap-0.5 text-xs font-semibold tabular-nums @min-[10rem]:text-sm ${isTheirTurn ? "text-rose-200" : ally ? "text-emerald-200" : isFocused ? "text-amber-100" : "text-slate-100"}`}>
+      <span className={`flex items-center gap-0.5 text-xs font-semibold tabular-nums @min-[10rem]:text-sm ${showTurnFill ? "text-white" : isTheirTurn ? "text-rose-200" : ally ? "text-emerald-200" : isFocused ? "text-amber-100" : "text-slate-100"}`}>
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden className="h-2.5 w-2.5 text-rose-400/90">
           <path d="M11.645 20.91l-.007-.003-.022-.012a15.247 15.247 0 01-.383-.218 25.18 25.18 0 01-4.244-3.17C4.688 15.36 2.25 12.174 2.25 8.25 2.25 5.322 4.714 3 7.688 3A5.5 5.5 0 0112 5.052 5.5 5.5 0 0116.313 3c2.973 0 5.437 2.322 5.437 5.25 0 3.925-2.438 7.111-4.739 9.256a25.175 25.175 0 01-4.244 3.17 15.247 15.247 0 01-.383.219l-.022.012-.007.004-.003.001a.752.752 0 01-.704 0l-.003-.001z" />
         </svg>
-        <span title={lifeTitle} aria-label={lifeTitle}>{formatLifeReadout(displayedLife)}</span>
+        <span
+          title={lifeAriaLabel}
+          aria-label={lifeAriaLabel}
+          style={numberColor ? { color: numberColor } : undefined}
+        >
+          {formatLifeReadout(displayedLife)}
+        </span>
       </span>
       {player.has_no_life_total && hordeMeta ? (
         <HordeRulesBadge deckLabel={hordeMeta.label} rules={hordeMeta.rules} />
@@ -850,6 +913,8 @@ function OpponentTab({
       title={titleTooltip}
       data-player-hud={String(playerId)}
       data-phased-out={isPhasedOut ? "true" : undefined}
+      data-turn-active={turnMarker.active ? "true" : undefined}
+      style={showTurnFill ? turnPlateStyle(seatColor) : undefined}
       onMouseEnter={hoverEnabled ? openPopover : undefined}
       onMouseLeave={hoverEnabled ? scheduleClosePopover : undefined}
       onFocus={hoverEnabled ? openPopover : undefined}
@@ -867,7 +932,7 @@ function OpponentTab({
       // ~14rem (~227px at the default 16px root, verified in-browser). Cap at
       // 16rem gives headroom; the reveal is gated at 15rem so a tab too narrow
       // to fit the breakdown collapses to the HAND-only tier (tap to focus).
-      className={`@container relative flex min-w-0 items-center rounded-[8px] border transition-[border-color,background-color,box-shadow] duration-150 ${splitOverview ? "gap-1 px-1 py-0" : "gap-1.5 px-1.5"} ${compact && !splitOverview ? "py-0.5" : !splitOverview ? "py-1" : ""} ${isEliminated ? "max-w-[3.25rem] flex-none shrink-0" : liveSizeClass} ${borderClass} ${isEliminated || isPhasedOut ? "opacity-40 grayscale" : ""}`}
+      className={`@container relative flex min-w-0 items-center rounded-[8px] border transition-[border-color,background-color,box-shadow] duration-150 ${splitOverview ? "gap-1 px-1 py-0" : "gap-1.5 px-1.5"} ${compact && !splitOverview ? "py-0.5" : !splitOverview ? "py-1" : ""} ${isEliminated ? "max-w-[3.25rem] flex-none shrink-0" : liveSizeClass} ${borderClass} ${pulseTone ? `state-plate-pulse state-plate-pulse-${pulseTone}` : ""} ${isEliminated || isPhasedOut ? "opacity-40 grayscale" : ""}`}
     >
       {isUnderAttack && (
         <>
@@ -905,6 +970,8 @@ function OpponentTab({
             {nameSpan}
             {statusCluster}
           </div>
+
+          {barModel ? <LifeBarTrack model={barModel} className="w-full" /> : null}
 
           {/* Row 2: board composition + resources, or eliminated/phased status.
               Progressive disclosure (keyed off this tab's container width): HAND

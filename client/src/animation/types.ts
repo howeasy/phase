@@ -1,5 +1,7 @@
-import type { GameEvent, GameState } from "../adapter/types";
+import type { GameEvent, GameState, Zone } from "../adapter/types";
+import type { CombatStrikeBand } from "./combatStrike";
 import { damageCauseOf } from "./damageCause";
+import { COUNTER_FLOAT_MS, COUNTER_LAND_MS } from "./markerTiming";
 
 /** Visual effects tier.
  *  - `full`: New-style card flights with a drop shadow, and landing dust when
@@ -18,9 +20,11 @@ export type VfxQuality = "full" | "reduced" | "minimal";
  *  back to when WebGL is unavailable. */
 export type CardAnimationStyle = "webgl" | "classic";
 
-/** Continuous animation-speed multiplier. `0` short-circuits the wait entirely
- *  (the legacy "instant" mode). Values above 1 slow things down; below 1 speed
- *  things up. The slider in settings exposes this directly. */
+/** Continuous animation-speed multiplier. `0` short-circuits the Director's
+ *  queue entirely (the legacy "instant" mode); a directly enqueued step can
+ *  still present Classic at zero duration. Category pacing 0 instead disables
+ *  that category. Values above 1 slow things down; below 1 speed things up.
+ *  The slider in settings exposes this directly. */
 export const ANIMATION_SPEED_DEFAULT = 1.0;
 export const ANIMATION_SPEED_MIN = 0;
 export const ANIMATION_SPEED_MAX = 2;
@@ -51,29 +55,36 @@ export function defaultPacingMultipliers(): Record<PacingCategory, number> {
  *  category appear here. */
 const EVENT_PACING_CATEGORY: Record<string, PacingCategory> = {
   DamageDealt: "combat",
-  GroupedDamageFlurry: "combat",
 };
 
 export function eventCategory(eventType: string): PacingCategory {
   return EVENT_PACING_CATEGORY[eventType] ?? "effects";
 }
 
-export type GroupedDamageFlurryEvent = {
-  type: "GroupedDamageFlurry";
-  data: {
-    player_id: number;
-    source_ids: number[];
-    total_damage: number;
-    hit_count: number;
-  };
-};
-
-export type AnimationEvent = GameEvent | GroupedDamageFlurryEvent;
+/** The events a choreography can be asked to present. It is the engine's
+ *  event union; presentation never synthesizes an event of its own. */
+export type AnimationEvent = GameEvent;
 
 export interface StepEffect {
   event: AnimationEvent;
   duration: number;
-  displayOnly?: true;
+  /** This effect's combat strike band, decided once by `normalizeEvents` from
+   *  the pre-event state. Absent for non-combat damage and for calls with no
+   *  pre-event state (today's fixed slam). */
+  strikeBand?: CombatStrikeBand;
+  /** The pacing multiplier of this effect's category, already applied to
+   *  `duration`. Presentation scales a Classic card flight's own clock and its
+   *  stagger by the same value, so the flight cannot outlast the paced step.
+   *  Absent (as in hand-built test steps) means neutral pacing. */
+  pacing?: number;
+  /** For a drawn card: the gap before the next draw into the same hand, before
+   *  pacing. Absent when the presented plan needs no per-draw stagger covered
+   *  by the step (the New style batches its own flights by route). */
+  drawStaggerMs?: number;
+  /** On an `AllTargetsIllegal` `StackResolved`: where the spell's paired
+   *  `ZoneChanged` moved it, or `null` for an ability (no card, no drop). Read
+   *  by the fizzle presentation; absent on every other effect. */
+  fizzleDestination?: Zone | null;
 }
 
 export interface AnimationStep {
@@ -85,15 +96,21 @@ export type PositionSnapshot = Map<number, DOMRect>;
 
 /** Combat pacing defaults (normal speed). */
 export const COMBAT_ENGAGEMENT_DURATION_MS = 900;
-export const GROUPED_COMBAT_DAMAGE_THRESHOLD = 12;
-export const GROUPED_COMBAT_DAMAGE_DURATION_MS = 900;
-export const GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS = 260;
-export const DAMAGE_FLURRY_SOURCE_SAMPLE_LIMIT = 16;
-export const DAMAGE_FLURRY_PROJECTILE_MIN = 8;
-export const DAMAGE_FLURRY_PROJECTILE_MAX = 32;
-export const DAMAGE_FLURRY_TRAIL_PARTICLE_MAX = 96;
-export const GROUPED_EVENT_RUN_THRESHOLD = 8;
-export const GROUPED_TOKEN_CREATION_THRESHOLD = GROUPED_EVENT_RUN_THRESHOLD;
+
+/** One milled card's flight, before pace, and the gap between consecutive
+ *  cards. Every card keeps the gap; the step lasts until the last one lands. */
+export const MILL_REVEAL_FLIGHT_MS = 350;
+export const MILL_REVEAL_STAGGER_MS = 80;
+
+/** A revealed fan keeps every card's flight, reading hold and stagger. */
+export const REVEAL_FAN_FLIGHT_MS = 320;
+export const REVEAL_FAN_HOLD_MS = 1200;
+export const REVEAL_FAN_STAGGER_MS = 70;
+
+/** How long a card VFX layer may hold an effect before handing it back to
+ *  Classic (its face-readiness deadline). A step that covers a deferred
+ *  fallback must include this, so the fallback is not squeezed to fit. */
+export const CARD_VFX_FALLBACK_MAX_MS = 150;
 
 /** Base duration of the meld forge-and-flip animation, before pacing. */
 export const MELD_FORGE_DURATION_MS = 3200;
@@ -111,30 +128,78 @@ export const MELD_FORGE_PHASES = {
   flipped: 0.8,
 } as const;
 
+/** The step a token's creation takes: one frame, so the commit is immediate. */
+export const TOKEN_MOUNT_STEP_MS = 16;
+/** The buff glow's full length, and how long it holds the commit back. */
+export const PT_GLOW_MS = 700;
+export const PT_GLOW_STEP_MS = 150;
+
 export const EVENT_DURATIONS: Record<string, number> = {
   ZoneChanged: 400,
   DamageDealt: COMBAT_ENGAGEMENT_DURATION_MS,
   LifeChanged: 300,
   SpellCast: 500,
   CreatureDestroyed: 400,
-  TokenCreated: 400,
-  CounterAdded: 200,
-  CounterRemoved: 200,
-  PermanentTapped: 200,
-  PermanentUntapped: 200,
+  // The entrance plays on the card's mount, after the commit: no beat before it.
+  TokenCreated: TOKEN_MOUNT_STEP_MS,
+  CounterAdded: COUNTER_LAND_MS + COUNTER_FLOAT_MS,
+  CounterRemoved: COUNTER_LAND_MS + COUNTER_FLOAT_MS,
   Melded: MELD_FORGE_DURATION_MS,
+  // The boundary pump glow starts here and runs on (PT_GLOW_MS) while the new
+  // numbers commit.
+  PowerToughnessChanged: PT_GLOW_STEP_MS,
+  // A permanent turns over in place: 130 ms to edge-on, 130 ms back.
+  Transformed: 260,
+  TurnedFaceUp: 260,
+  TurnedFaceDown: 260,
+  // The equipment/Aura tucks under its host.
+  Attached: 220,
+  // A card-sized copy of an activated ability's source glides to the stack.
+  AbilityActivated: 220,
+  // The creature slides to its new controller's board (240 ms), and that
+  // board's rose edge starts at 180 ms and runs 420 ms.
+  ControllerChanged: 600,
+  // Only the presenter knows which seat surfaces actually lift or reflow.
+  PlayerLost: 0,
 };
 
 export const DEFAULT_DURATION = 200;
 
+/**
+ * A card drawn in the Classic style travels from its library to its hand slot
+ * in this long (before the animation-speed multiplier), and two draws into the
+ * same hand in one step leave this far apart. The step's duration covers the
+ * last flight of each hand, so a draw never adds a second timed step. The New
+ * style's layer batches its own flights by route instead — see
+ * {@link CardDrawPresentation}.
+ */
+export const CARD_DRAW_FLIGHT_MS = 450;
+export const CARD_DRAW_FLIGHT_STAGGER_MS = 120;
+/** Reduced motion fades the card in place in this long instead of a flight. */
+export const CARD_DRAW_FADE_MS = 250;
 
-/** How long the card slam flight phase takes before impact (ms, before speed multiplier). */
+/** How the resolved presentation draws a card, which decides what the drawn
+ *  card's step must cover:
+ *  - `new`: the card VFX layer's own flight, batched by route with the full
+ *    90 ms gap, plus a deferred Classic fallback.
+ *  - `flight`: the Classic DOM flight and its per-draw stagger.
+ *  - `fade`: reduced motion's in-place fade and its per-draw stagger. */
+export type CardDrawPresentation = "new" | "flight" | "fade";
+
+/** How long the card slam's flight phase takes before impact (ms, before the
+ *  speed multiplier). */
 export const CARD_SLAM_FLIGHT_MS = 200;
 
+/** How long a slam with no combat band lasts in total (ms, before the speed
+ *  multiplier): today's 200 ms flight, 80 ms recoil and 220 ms return become
+ *  one continuous 500 ms swing. */
+export const CARD_SLAM_TOTAL_MS = 500;
+
+/** How long a slam with no combat band takes to return: the rest of its total.
+ *  Combat bands live in `combatStrike`. */
+export const CARD_SLAM_RETURN_MS = CARD_SLAM_TOTAL_MS - CARD_SLAM_FLIGHT_MS;
+
 export function isPlayerDamageAnimationEvent(event: AnimationEvent, playerId: number): boolean {
-  if (event.type === "GroupedDamageFlurry") {
-    return event.data.player_id === playerId;
-  }
   return event.type === "DamageDealt" && "Player" in event.data.target && event.data.target.Player === playerId;
 }
 
@@ -143,11 +208,23 @@ export function isPlayerDamageAnimationEvent(event: AnimationEvent, playerId: nu
 export const DAMAGE_CAUSE_IMPACT_MS = 440;
 
 /** When `event`'s hit lands. `causeState` is the pre-event state when card VFX
- *  present damage causes (`damageCauseOf`), else `null`. */
-export function impactDelayMsForAnimationEvent(event: AnimationEvent, causeState: GameState | null = null): number {
-  if (event.type === "GroupedDamageFlurry") return GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS;
-  if (event.type === "DamageDealt" && "Player" in event.data.target) {
-    return damageCauseOf(event, causeState) ? DAMAGE_CAUSE_IMPACT_MS : CARD_SLAM_FLIGHT_MS;
+ *  present damage causes (`damageCauseOf`), else `null`. `strikeBand` is the
+ *  band the normalizer carried on the effect; without one (non-combat damage,
+ *  no pre-event state) the fixed slam timing is today's. */
+export function impactDelayMsForAnimationEvent(
+  event: AnimationEvent,
+  causeState: GameState | null = null,
+  strikeBand?: CombatStrikeBand,
+): number {
+  if (event.type === "DamageDealt") {
+    if ("Player" in event.data.target) {
+      return damageCauseOf(event, causeState)
+        ? DAMAGE_CAUSE_IMPACT_MS
+        : (strikeBand?.flightMs ?? CARD_SLAM_FLIGHT_MS);
+    }
+    // A creature strike lands when its slam does; only a carried band (a
+    // combat hit normalized from the pre-event state) reports it.
+    return strikeBand?.flightMs ?? 0;
   }
   return 0;
 }
@@ -157,14 +234,13 @@ export function impactDelayMsForAnimationEvent(event: AnimationEvent, causeState
  * before the speed multiplier.
  *
  * A life change is presented by whatever hit caused it — a card slam or damage
- * cause for direct player damage, the flurry for a collapsed swarm — so the delay comes from that
- * impact event, and is zero when the change has no hit behind it (a drain, a
- * paid cost). The displayed total, its flash, and the impact VFX must land
- * together, so every one of them resolves the delay here rather than each
- * picking its own impact event out of the step.
+ * cause for direct player damage — so the delay comes from that impact event,
+ * and is zero when the change has no hit behind it (a drain, a paid cost). The
+ * displayed total, its flash, and the impact VFX must land together, so every
+ * one of them resolves the delay here rather than each picking its own impact
+ * event out of the step.
  */
 export function lifeChangeImpactDelayMs(
-  lifeEffect: StepEffect,
   effects: readonly StepEffect[],
   playerId: number,
   causeState: GameState | null = null,
@@ -172,11 +248,9 @@ export function lifeChangeImpactDelayMs(
   const playerDamageEffect = effects.find(
     (effect) => isPlayerDamageAnimationEvent(effect.event, playerId),
   );
-  const groupedDamageEffect = lifeEffect.displayOnly
-    ? effects.find((effect) => effect.event.type === "GroupedDamageFlurry")
-    : undefined;
-  const impactEvent = playerDamageEffect?.event ?? groupedDamageEffect?.event;
-  return impactEvent ? impactDelayMsForAnimationEvent(impactEvent, causeState) : 0;
+  return playerDamageEffect
+    ? impactDelayMsForAnimationEvent(playerDamageEffect.event, causeState, playerDamageEffect.strikeBand)
+    : 0;
 }
 
 /** Base "your turn / opponent's turn" banner display duration, before any

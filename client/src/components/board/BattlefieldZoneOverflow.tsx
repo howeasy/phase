@@ -1,5 +1,5 @@
 import type { CSSProperties, RefObject } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
@@ -16,7 +16,7 @@ import type { GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
 import { GameplayTooltip } from "../ui/GameplayTooltip.tsx";
 import { SelectField } from "../ui/SelectField.tsx";
 import { useBoardInteractionState } from "./BoardInteractionContext.tsx";
-import { BattlefieldRow } from "./BattlefieldRow.tsx";
+import { BattlefieldRow, PresentedBattlefieldRow, useRowPresentation } from "./BattlefieldRow.tsx";
 import { ResizeHandle } from "../flexlayout/ResizeHandle.tsx";
 
 type OverflowZone = "lands" | "support" | "creatures";
@@ -50,8 +50,6 @@ const SPLIT_COLLAPSE_GROUPS = 4;
 // they tolerate more cards before crowding. Identical tokens already stack into
 // one group, so the creature threshold counts GROUPS (distinct stacks), not
 // bodies — a lone 20-token Saproling swarm shouldn't trip the overflow.
-const MOBILE_COLLAPSE_CREATURE_GROUPS = 6;
-const DESKTOP_COLLAPSE_CREATURE_GROUPS = 12;
 const MANA_COLOR_ORDER: Array<ManaColor | "Colorless"> = [
   "White",
   "Blue",
@@ -83,32 +81,25 @@ export function BattlefieldZoneOverflow({
   const panelRef = useRef<HTMLDivElement | null>(null);
   const isMobile = useIsMobile();
   const isCompactHeight = useIsCompactHeight();
-  const isCreatures = zone === "creatures";
   const compact = isMobile || isCompactHeight;
-  const threshold = isCreatures
-    ? (compact ? MOBILE_COLLAPSE_CREATURE_GROUPS : DESKTOP_COLLAPSE_CREATURE_GROUPS)
-    : splitOverview
-      ? SPLIT_COLLAPSE_GROUPS
-      : (compact ? MOBILE_COLLAPSE_GROUPS : DESKTOP_COLLAPSE_GROUPS);
+  const threshold = splitOverview
+    ? SPLIT_COLLAPSE_GROUPS
+    : (compact ? MOBILE_COLLAPSE_GROUPS : DESKTOP_COLLAPSE_GROUPS);
   const objectIds = useMemo(() => groups.flatMap((group) => group.ids), [groups]);
-  // Collapse by DISTINCT stack count, never body count: identical permanents
-  // already render as one grouped tile, so 7 Forests + 2 duals reads as ~3
-  // visible stacks — the space a body count of 9 implies is never actually
-  // occupied. Creatures always worked this way (token swarms); lands/support
-  // now match, so the crowding metric tracks what the player actually sees.
-  const collapseMetric = groups.length;
-  // Per-row user override (lands/support). Creatures have no preference, so they
-  // always fall through to "auto" (the threshold compare below).
+  const presentation = useRowPresentation(groups, zone);
+  // Per-row user override (lands/support). Creatures never collapse: their row
+  // shrinks to fit the band instead.
   const collapseLands = usePreferencesStore((s) => s.collapseLands);
   const collapseSupport = usePreferencesStore((s) => s.collapseSupport);
   const collapseMode: ZoneCollapseMode =
     zone === "lands" ? collapseLands : zone === "support" ? collapseSupport : "auto";
   const collapsed =
-    collapseMode === "on"
-      ? true
-      : collapseMode === "off"
-        ? false
-        : collapseMetric > threshold;
+    zone !== "creatures"
+    && (collapseMode === "on" || (collapseMode !== "off" && groups.length > threshold));
+
+  // Discard the drawer request when its launcher disappears. On the next
+  // threshold crossing the tile starts closed, with no stale body scroll lock.
+  if (!collapsed && open) setOpen(false);
 
   useEffect(() => {
     if (!open) return;
@@ -137,8 +128,8 @@ export function BattlefieldZoneOverflow({
 
   if (!collapsed) {
     return (
-      <BattlefieldRow
-        groups={groups}
+      <PresentedBattlefieldRow
+        presentation={presentation}
         rowType={zone}
         dividerBeforeIndex={dividerBeforeIndex}
         className={className}
@@ -149,25 +140,14 @@ export function BattlefieldZoneOverflow({
 
   return (
     <>
-      {isCreatures ? (
-        // Creatures fill the whole band: a scrollable grid of readable cards
-        // (full P/T, keywords, counters, tapped state) rather than a summary
-        // pill — combat-selected creatures float to the top for priority sight.
-        <CreatureOverview
-          groups={groups}
-          objectIds={objectIds}
-          onOpen={() => setOpen(true)}
-        />
-      ) : (
-        <ZoneSummaryTile
-          groups={groups}
-          objectIds={objectIds}
-          zone={zone}
-          showCollapseControl={showCollapseControl}
-          splitOverview={splitOverview}
-          onOpen={() => setOpen(true)}
-        />
-      )}
+      <ZoneSummaryTile
+        groups={groups}
+        objectIds={objectIds}
+        zone={zone}
+        showCollapseControl={showCollapseControl}
+        splitOverview={splitOverview}
+        onOpen={() => setOpen(true)}
+      />
       {open && createPortal(
         <BattlefieldZoneDrawer
           panelRef={panelRef}
@@ -200,134 +180,6 @@ const SUPPORT_TILE_MIN: CSSProperties = {
   minWidth: "calc(var(--card-base) * 1.32)",
   minHeight: "calc(var(--card-base) * 0.54)",
 };
-
-// Fixed, readable card size for the scrollable creature grid. Big enough to
-// read P/T, keywords, and counters; the parent scrolls the overflow.
-const CREATURE_GRID_VARS: CSSProperties = {
-  "--art-crop-w": "clamp(5.6rem, 4.4vw, 7.4rem)",
-  "--art-crop-h": "clamp(4.2rem, 3.3vw, 5.55rem)",
-  "--card-w": "clamp(3.85rem, 3.05vw, 5.15rem)",
-  "--card-h": "clamp(5.4rem, 4.25vw, 7.2rem)",
-} as CSSProperties;
-
-interface CreatureOverviewProps {
-  groups: GroupedPermanent[];
-  objectIds: ObjectId[];
-  onOpen: () => void;
-}
-
-/**
- * Crowded-creature view: a scrollable grid of full, readable cards (real board
- * cards via BattlefieldRow, so attack/block/activate/inspect all work inline).
- * Two affordances the design calls for:
- *  - Combat-selected creatures (chosen attackers, committed attackers, assigned
- *    blockers) sort to the FRONT so they're visible without scrolling.
- *  - Scrollability is made obvious with top/bottom fades, a bouncing chevron,
- *    and a header hint whenever there's more below the fold.
- */
-function CreatureOverview({ groups, objectIds, onOpen }: CreatureOverviewProps) {
-  const { t } = useTranslation("game");
-  const gameState = useGameStore((s) => s.gameState);
-  const selectedAttackers = useUiStore((s) => s.selectedAttackers);
-  const blockerAssignments = useUiStore((s) => s.blockerAssignments);
-  const { committedAttackerIds, incomingAttackerCounts } = useBoardInteractionState();
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const [edges, setEdges] = useState({ top: false, bottom: false });
-
-  const objects = useMemo(
-    () => objectIds
-      .map((id) => gameState?.objects[id])
-      .filter((obj): obj is GameObject => obj != null),
-    [gameState?.objects, objectIds],
-  );
-
-  // Float every combat participant to the front for priority visibility: chosen
-  // and committed attackers, assigned blockers, and creatures with incoming
-  // attacks (so a blocked/attacked creature is visible without scrolling). A
-  // stable sort keeps everything else in its incoming order.
-  const sortedGroups = useMemo(() => {
-    const priority = new Set<ObjectId>([
-      ...selectedAttackers,
-      ...committedAttackerIds,
-      ...blockerAssignments.keys(),
-      ...incomingAttackerCounts.keys(),
-    ]);
-    if (priority.size === 0) return groups;
-    const isPriority = (group: GroupedPermanent) => group.ids.some((id) => priority.has(id));
-    return groups
-      .map((group, index) => ({ group, index, priority: isPriority(group) }))
-      .sort((a, b) => Number(b.priority) - Number(a.priority) || a.index - b.index)
-      .map((entry) => entry.group);
-  }, [groups, selectedAttackers, committedAttackerIds, blockerAssignments, incomingAttackerCounts]);
-
-  const updateEdges = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    setEdges({
-      top: el.scrollTop > 4,
-      bottom: el.scrollTop + el.clientHeight < el.scrollHeight - 4,
-    });
-  }, []);
-
-  useEffect(() => {
-    updateEdges();
-    const el = scrollRef.current;
-    if (!el) return;
-    const observer = new ResizeObserver(updateEdges);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [updateEdges, sortedGroups]);
-
-  return (
-    <div className="flex h-full w-full flex-col gap-1">
-      <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 px-2 pt-0.5">
-        <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-200">
-          {t("battlefieldOverflow.creatures.label")}
-        </span>
-        <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-black tabular-nums text-white">
-          {objectIds.length}
-        </span>
-        <CreatureSummary objects={objects} />
-        {edges.bottom && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-cyan-400/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-cyan-200 ring-1 ring-cyan-300/40">
-            <span aria-hidden className="animate-bounce">↓</span>
-            {t("battlefieldOverflow.creatures.scrollHint")}
-          </span>
-        )}
-        <button
-          type="button"
-          onClick={onOpen}
-          aria-label={t("battlefieldOverflow.creatures.open", { count: objectIds.length })}
-          className="rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-200 transition hover:bg-white/20 hover:text-white"
-        >
-          {t("battlefieldOverflow.creatures.viewAll")}
-        </button>
-      </div>
-      {/* Floor the scroll region at one full card row (+ the pb-1 padding) so a
-          cramped half-row never clips the first row of creatures; flex-1 still
-          lets it grow to fill the available space. */}
-      <div className="relative min-h-[calc(var(--card-h)_+_0.25rem)] flex-1" style={CREATURE_GRID_VARS}>
-        <div
-          aria-hidden
-          className={`pointer-events-none absolute inset-x-0 top-0 z-10 h-5 bg-gradient-to-b from-slate-950 to-transparent transition-opacity ${edges.top ? "opacity-100" : "opacity-0"}`}
-        />
-        <div
-          ref={scrollRef}
-          onScroll={updateEdges}
-          className="thin-scrollbar h-full overflow-y-auto overscroll-contain px-1 pb-1"
-        >
-          <BattlefieldRow groups={sortedGroups} rowType="creatures" fixedSize />
-        </div>
-        <div
-          aria-hidden
-          className={`pointer-events-none absolute inset-x-0 bottom-0 z-10 flex h-8 items-end justify-center bg-gradient-to-t from-slate-950 to-transparent text-base text-cyan-200 transition-opacity ${edges.bottom ? "opacity-100" : "opacity-0"}`}
-        >
-          <span className="animate-bounce">⌄</span>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 interface ZoneSummaryTileProps {
   groups: GroupedPermanent[];
@@ -381,6 +233,7 @@ function ZoneSummaryTile({
     incomingAttackerCounts,
     manaTappableObjectIds,
     selectableSacrificeObjectIds,
+    showActivationRings,
     validAttackerIds,
     validTargetObjectIds,
   } = useBoardInteractionState();
@@ -404,10 +257,10 @@ function ZoneSummaryTile({
     let validTargets = 0;
 
     for (const id of objectIds) {
-      if (activatableObjectIds.has(id)) activatable++;
+      if (showActivationRings && activatableObjectIds.has(id)) activatable++;
       if (committedAttackerIds.has(id)) attacking++;
       incoming += incomingAttackerCounts.get(id) ?? 0;
-      if (manaTappableObjectIds.has(id)) mana++;
+      if (showActivationRings && manaTappableObjectIds.has(id)) mana++;
       if (boardChoiceObjectIds.has(id)) boardChoice++;
       if (selectableSacrificeObjectIds.has(id)) sacrifice++;
       if (validAttackerIds.has(id)) validAttackers++;
@@ -444,6 +297,7 @@ function ZoneSummaryTile({
     selectableSacrificeObjectIds,
     selectedAttackers,
     selectedCardIds,
+    showActivationRings,
     validAttackerIds,
     validTargetObjectIds,
   ]);
@@ -742,27 +596,6 @@ function supportTypeCounts(objects: GameObject[]): SupportTypeCounts {
 /** Aggregate power/toughness across the collapsed creatures, so the tile still
  *  conveys board presence at a glance. Null P/T (e.g. unset characteristic-
  *  defining values) counts as 0. */
-function CreatureSummary({ objects }: { objects: GameObject[] }) {
-  const { t } = useTranslation("game");
-  const { power, toughness } = objects.reduce(
-    (totals, object) => ({
-      power: totals.power + (object.power ?? 0),
-      toughness: totals.toughness + (object.toughness ?? 0),
-    }),
-    { power: 0, toughness: 0 },
-  );
-
-  return (
-    <span className="group relative inline-flex h-5 items-center gap-1 rounded-full bg-black/45 px-2 text-[10px] font-black tabular-nums text-slate-100 ring-1 ring-white/12">
-      <span aria-hidden>⚔</span>
-      <span>{`${power}/${toughness}`}</span>
-      <GameplayTooltip className="left-0 right-auto w-52" touch="toggle">
-        {t("battlefieldOverflow.creatures.totalPower", { power, toughness })}
-      </GameplayTooltip>
-    </span>
-  );
-}
-
 function SupportCounts({ counts }: { counts: SupportTypeCounts }) {
   const { t } = useTranslation("game");
   const entries = [

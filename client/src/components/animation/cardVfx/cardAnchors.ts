@@ -1,7 +1,9 @@
 import type { ObjectId, PlayerId, Zone } from "../../../adapter/types.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { resolvePileSeat } from "../../../viewmodel/gameStateView.ts";
-import type { CardFlightRoute, FlightDestination } from "./cardFlightSpecs.ts";
+import type { CardFlightRoute } from "./cardFlightSpecs.ts";
+import type { FlightDestination } from "../../../animation/cardFlightTiming.ts";
+import type { HandSlotRect } from "../../../animation/presenters/classic.ts";
 
 /** A card's on-screen pose in canvas-local CSS px: centre, laid-out size with
  *  every ancestor scale applied, and clockwise rotation in degrees. */
@@ -32,12 +34,16 @@ export const FACE_IMAGE_MIN_AREA_FRACTION = 0.25;
 /** The 2D linear part of a node's own transforms: its `rotate` and `scale`
  *  properties, applied after its `transform` (CSS Transforms 2), or `null`
  *  when it has none. A 3D `rotate` (an axis and an angle) is left out. */
-function nodeLinear(style: CSSStyleDeclaration): DOMMatrixReadOnly | null {
+function nodeLinear(style: CSSStyleDeclaration): Pick<DOMMatrixReadOnly, "a" | "b" | "c" | "d"> | null {
   const { transform } = style;
   const rotate = style.getPropertyValue("rotate");
   const scale = style.getPropertyValue("scale");
   const has = (value: string) => value !== "" && value !== "none";
   if (!has(transform) && !has(rotate) && !has(scale)) return null;
+  if (!has(rotate) && !has(scale) && transform.startsWith("matrix(")) {
+    const [a, b, c, d] = transform.slice(7, -1).split(",").map(Number);
+    return { a, b, c, d };
+  }
   let m = new DOMMatrix();
   if (has(rotate) && /^-?[\d.]+deg$/.test(rotate)) m = m.rotate(parseFloat(rotate));
   if (has(scale)) {
@@ -47,17 +53,9 @@ function nodeLinear(style: CSSStyleDeclaration): DOMMatrixReadOnly | null {
   return has(transform) ? m.multiply(new DOMMatrixReadOnly(transform)) : m;
 }
 
-/** Measures `el` relative to `origin` (the overlay canvas rect). The centre
- *  comes from the viewport rect; size and angle come from layout size and the
- *  2D linear part of every transform from `el` up to the root, so a fanned,
- *  tapped, scaled or slamming card reports its own geometry rather than its
- *  bounding box.
- *  `opacity` is the product of every node's computed opacity from `el` up. */
-export function measureSurface(
-  el: HTMLElement,
-  origin: DOMRectReadOnly,
-): { pose: CardPose; opacity: number } {
-  const rect = el.getBoundingClientRect();
+/** Full transformed size/orientation, including the tap rotation on a pile's
+ * ancestor. Shared by the WebGL camera and the arrow-outline intersection. */
+export function measureSurfaceGeometry(el: HTMLElement) {
   // Accumulated 2D linear map [[a c], [b d]]; an ancestor applies after its descendant.
   let a = 1;
   let b = 0;
@@ -103,15 +101,18 @@ export function measureSurface(
     }
   }
   return {
-    pose: {
-      x: rect.left + rect.width / 2 - origin.left,
-      y: rect.top + rect.height / 2 - origin.top,
-      w: layoutW * Math.hypot(a, b),
-      h: layoutH * Math.hypot(c, d),
-      angleDeg: (Math.atan2(b, a) * 180) / Math.PI,
-    },
+    w: layoutW * Math.hypot(a, b),
+    h: layoutH * Math.hypot(c, d),
+    angleDeg: (Math.atan2(b, a) * 180) / Math.PI,
     opacity,
   };
+}
+
+/** Viewport centre relative to the overlay origin and accumulated opacity. */
+export function measureSurface(el: HTMLElement, origin: DOMRectReadOnly): { pose: CardPose; opacity: number } {
+  const rect = el.getBoundingClientRect();
+  const { w, h, angleDeg, opacity } = measureSurfaceGeometry(el);
+  return { pose: { x: rect.left + rect.width / 2 - origin.left, y: rect.top + rect.height / 2 - origin.top, w, h, angleDeg }, opacity };
 }
 
 export function measureCardPose(el: HTMLElement, origin: DOMRectReadOnly): CardPose {
@@ -229,7 +230,11 @@ export function exileGhostNode(id: ObjectId): HTMLElement | null {
 /** Nodes that stand in for a destination before the object's own node exists. */
 const PROVISIONAL_SURFACES: Record<FlightDestination, (ownerId: PlayerId) => HTMLElement | null> = {
   Stack: () => lastRendered("[data-stack-entry]"),
-  Graveyard: (ownerId) => firstRendered(`[data-graveyard-pile="${pileSeat("graveyard", ownerId)}"]`),
+  // The owner's pile, or — when that seat's board is not on screen — its HUD
+  // tab, the seat fallback the hand draw and mill flights use.
+  Graveyard: (ownerId) =>
+    firstRendered(`[data-graveyard-pile="${pileSeat("graveyard", ownerId)}"]`)
+    ?? playerHudSurface(ownerId),
   Battlefield: () => null,
   Hand: () => null,
   // Their own surfaces fall back to the owner's pile, which stands in for itself.
@@ -262,16 +267,30 @@ export function provisionalNode(route: CardFlightRoute): HTMLElement | null {
   return PROVISIONAL_SURFACES[route.to](route.ownerId);
 }
 
-/** This frame's aim for object `id` on `route`: its own node, else a
- *  provisional node, else — onto the stack — the last stack pose measured, else hold. */
+/** This frame's aim: the card's own node, its predicted hand slot or a
+ *  provisional surface, the remembered stack pose, else hold. */
 export function resolveAim(
   route: CardFlightRoute,
   id: ObjectId,
   origin: DOMRectReadOnly,
   lastStackPose: CardPose | null,
+  handSlot: HandSlotRect | null = null,
 ): Aim {
   const own = ownNode(route, id);
   if (own) return { kind: "own", el: own, ...measureSurface(own, origin), faceImagesSettled: faceImagesSettled(own) };
+  if (route.to === "Hand" && handSlot) {
+    return {
+      kind: "provisional",
+      el: null,
+      pose: {
+        x: handSlot.x + handSlot.width / 2 - origin.left,
+        y: handSlot.y + handSlot.height / 2 - origin.top,
+        w: handSlot.width,
+        h: handSlot.height,
+        angleDeg: handSlot.angleDeg,
+      },
+    };
+  }
   const provisional = provisionalNode(route);
   if (provisional) {
     return { kind: "provisional", el: provisional, pose: measureCardPose(provisional, origin) };

@@ -66,7 +66,7 @@ const cancellablePrompts: Array<[string, WaitingFor]> = [
         player: 0,
         minimum_mana_value: 1,
         cards: [],
-        resume: { type: "Casting", data: {} },
+        resume: { type: "Casting", data: { pending_cast: buildPendingCast() } },
       },
     },
   ],

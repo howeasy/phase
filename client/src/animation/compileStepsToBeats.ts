@@ -6,14 +6,13 @@ import {
 } from "./types";
 
 /**
- * SFX the presenter fires at its own impact frame — the card slam and the
- * damage flurry — rather than when the beat starts. The overlay's Classic and
- * card-VFX paths both play these from their `onImpact` callback, so a beat
- * must not play them a second time.
+ * SFX the presenter fires at its own impact frame — the card slam — rather than
+ * when the beat starts. The overlay's Classic and card-VFX paths both play
+ * these from their `onImpact` callback, so a beat must not play them a second
+ * time.
  */
 const SLAM_DEFERRED_SFX: Readonly<Record<string, true>> = {
   DamageDealt: true,
-  GroupedDamageFlurry: true,
 };
 
 /** One beat of the Director's timeline. */
@@ -53,7 +52,7 @@ export function compileBeat(step: AnimationStep, index = 0): Beat {
     durationMs: step.duration,
     step,
     sfx: step.effects.filter(
-      (effect) => !effect.displayOnly && !SLAM_DEFERRED_SFX[effect.event.type],
+      (effect) => !SLAM_DEFERRED_SFX[effect.event.type],
     ),
   };
 }
@@ -74,8 +73,8 @@ function beatImpactMs(step: AnimationStep): number {
   for (const effect of step.effects) {
     const event = effect.event;
     const delay = event.type === "LifeChanged"
-      ? lifeChangeImpactDelayMs(effect, step.effects, event.data.player_id)
-      : impactDelayMsForAnimationEvent(event);
+      ? lifeChangeImpactDelayMs(step.effects, event.data.player_id)
+      : impactDelayMsForAnimationEvent(event, null, effect.strikeBand);
     if (delay > impact) impact = delay;
   }
   return Math.min(impact, step.duration);

@@ -27,7 +27,6 @@ import { applySpellPaymentPreference } from "../game/castPaymentMode";
 import { reportStructuredActionRejection } from "../game/actionRejectionReporter";
 import { getPlayerId } from "../hooks/usePlayerId";
 import { captureTrustedCheckpoint, loadCheckpoints, saveAuthoritativeGame, saveAuthoritativeGameStrict } from "../services/gamePersistence";
-import { resetStackThroughput } from "../utils/stackThroughput";
 
 /** Map a LegalActionsResult to the store fields it owns — single source of truth. */
 export function legalResultState(result: LegalActionsResult): Pick<GameStoreState, "legalActions" | "autoPassRecommended" | "endContinuousEffectOffers" | "manaPaymentShortcutActions" | "spellCosts" | "legalActionsByObject" | "activationBlockReasons" | "stuckDiagnostic" | "viewerInteraction"> {
@@ -274,6 +273,10 @@ interface GameStoreState {
    * Transient: `reset` clears it.
    */
   pendingUndoId: number | null;
+  /** Counts rewinds (an undo, a restore of a saved state, or an approved
+   * takeback), so a presentation still waiting on an earlier play can drop it.
+   * Transient. */
+  rewindCount: number;
   /** Debug rewind targets: trusted envelopes for the same reason. */
   turnCheckpoints: PersistedGameState[];
   /**
@@ -483,9 +486,6 @@ async function seedResumedServerGame(
   gameId: string,
   adapter: EngineAdapter,
 ): Promise<void> {
-  // Reset stack-pacing throughput — resuming may load a different game than the
-  // one just played; stale churn must not carry across.
-  resetStackThroughput();
   await adapter.initialize();
   const resumed = await adapter.resumeRestoredGameState?.() ?? null;
   // P2P host initialization completes its persisted automation before a guest
@@ -532,6 +532,7 @@ const initialState: GameStoreState = {
   viewerInteraction: null,
   stateHistory: [],
   pendingUndoId: null,
+  rewindCount: 0,
   turnCheckpoints: [],
   rewindTargets: [],
   lobbyProgress: null,
@@ -606,10 +607,6 @@ export const useGameStore = create<GameStore>()(
     },
 
     initGame: async (gameId, adapter, deckData, formatConfig, playerCount, matchConfig, firstPlayer, initialSave = "best-effort") => {
-      // Clear the display-only stack-pacing tracker so a fast-churning end to a
-      // prior game can't bleed stale resolution rate into this game's opening
-      // pacing (rematch started within the throughput window).
-      resetStackThroughput();
       await adapter.initialize();
       // Network-backed adapters can publish the initial authoritative snapshot
       // from inside `initializeGame`. Bind the transport before that happens so
@@ -679,9 +676,6 @@ export const useGameStore = create<GameStore>()(
     },
 
     resumeGame: async (gameId, adapter, savedState) => {
-      // Reset stack-pacing throughput — resuming may load a different game than
-      // the one just played; stale churn must not carry across.
-      resetStackThroughput();
       await adapter.initialize();
       await adapter.restoreState(savedState);
       // Saved-game loading is the sole client restore boundary that resumes an

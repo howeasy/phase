@@ -51,6 +51,21 @@ describe("FloatingNumber", () => {
     expect(screen.getByTestId("floating-number")).toHaveTextContent("+5");
   });
 
+  it.each([[1, 24], [2, 24], [3, 36], [6, 36], [7, 54], [12, 54]])(
+    "keeps the tier of a %i-damage hit readable without movement",
+    (amount, size) => {
+      render(<FloatingNumber {...baseProps} value={-amount} damage={{ width: 60, height: 80, still: true }} />);
+      expect(screen.getByText(`−${amount}`)).toHaveStyle({ fontSize: `${size}px` });
+    },
+  );
+
+  it.each([[2, 0], [3, .54], [7, .66]])("shows the red burst only for a medium or heavy hit (%i)", (amount, seconds) => {
+    render(<FloatingNumber {...baseProps} value={-amount} damage={{ width: 60, height: 80, still: false }} />);
+    const ring = screen.getAllByTestId("floating-number").find(node => node.textContent === "");
+    if (seconds === 0) expect(ring).toBeUndefined();
+    else expect(ring).toHaveAttribute("data-transition-duration", String(seconds));
+  });
+
   it("uses default speedMultiplier of 1.0", () => {
     render(<FloatingNumber {...baseProps} />);
     const el = screen.getByTestId("floating-number");

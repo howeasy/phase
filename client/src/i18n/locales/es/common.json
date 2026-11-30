@@ -302,6 +302,8 @@
     "versus": "VS",
     "skip": "Toca para omitir",
     "continue": "Toca para continuar",
+    "skipPointer": "Haz clic para omitir",
+    "continuePointer": "Haz clic para continuar",
     "you": "Tú",
     "youWonRoll": "Ganaste la tirada",
     "playerWonRoll": "{{name}} ganó la tirada",

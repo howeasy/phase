@@ -1,9 +1,7 @@
-import type { GameState } from "../adapter/types";
+import type { GameState, ObjectAction } from "../adapter/types";
 import { audioManager } from "../audio/AudioManager";
 import { useAnimationStore, type AnimationStore } from "../stores/animationStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
-import { pressureMultiplier } from "../utils/stackPressure";
-import { effectiveStackPressure } from "../utils/stackThroughput";
 import { compileBeat } from "./compileStepsToBeats";
 import type { AnimationStep } from "./types";
 
@@ -13,8 +11,11 @@ export interface DirectorInput {
   steps: readonly AnimationStep[];
   /** The engine snapshot this action animates; stamped on every queued step. */
   snapshotSeq: number;
-  /** Post-action state: supplies `stack.length` for pressure and the overlay's `animationNewState`. */
+  /** Post-action state exposed to the overlay as `animationNewState`. */
   state: GameState;
+  /** The engine's legal result for that same snapshot. Presentation reads it
+   *  for post-action legality (the store still holds pre-action actions). */
+  legalActionsByObject?: Record<string, ObjectAction[]>;
 }
 
 export interface Director {
@@ -23,7 +24,7 @@ export interface Director {
   /** End the current beat now, or settle the whole queue at once. Skipped beats play no SFX. */
   skip(scope: "block" | "all"): void;
   /**
-   * Apply the one pace presentation runs at: speed preference × stack pressure.
+   * Apply the one pace presentation runs at (see `directorPace`).
    * The clock keeps the active beat's timer and uses this from the next arm.
    * Calling it mid-step also makes a mounted overlay re-present that step, so
    * `play()` calls it only before its first beat.
@@ -35,22 +36,25 @@ export interface Director {
    * promotes it. Returns the detach function.
    */
   attachPresenter(): () => void;
-  /** The presenter has scheduled `step`'s own cues: start the beat's clock now. */
-  presented(step: AnimationStep): void;
+  /**
+   * The presenter has scheduled `step`'s own cues: start the beat's clock now.
+   * `heldMs` is motion that really started and outlives the step's nominal
+   * duration (a seat closing around however many cards it actually lifts); the
+   * beat lasts until the later of the two, so a step whose motion did not run
+   * waits for nothing. Real milliseconds, already paced by the presenter.
+   */
+  presented(step: AnimationStep, heldMs?: number): void;
   /** Session boundary: settle every in-flight `play()` and clear the presentation. */
   abandon(): void;
 }
 
-/** The one pace presentation runs at, applied once: speed preference × stack pressure. */
-export function directorPace(
-  speedMultiplier: number,
-  stackLength: number,
-  now: number = performance.now(),
-): number {
-  return Math.max(0, speedMultiplier * pressureMultiplier(effectiveStackPressure(stackLength, now)));
+/** The one pace presentation runs at: the player's speed preference and
+ *  nothing else. A busy game never speeds itself up. */
+export function directorPace(speedMultiplier: number): number {
+  return Math.max(0, speedMultiplier);
 }
 
-/**
+/*
  * The Director owns the only clock. The animation store holds the queue and
  * the active step; this module subscribes to it once and arms the single
  * `setTimeout` for the active beat's duration at the applied pace. The overlay
@@ -58,7 +62,7 @@ export function directorPace(
  *
  * Consequence: `play()` resolves only when its own steps (tagged with a
  * `runId`) have left the store, so a dispatch commit can never outrun the
- * presentation under stack pressure. Direct `enqueueSteps` callers (tests, the
+ * presentation on a busy board. Direct `enqueueSteps` callers (tests, the
  * VFX gallery) still advance, but without SFX: only a `play()` run plays SFX.
  */
 /**
@@ -137,10 +141,10 @@ function attachPresenter(): () => void {
  * end fires before the step advances, and a slow render cannot eat into the
  * beat.
  */
-function presented(step: AnimationStep): void {
+function presented(step: AnimationStep, heldMs = 0): void {
   const state = useAnimationStore.getState();
   if (state.activeStep !== step) return;
-  armStepTimer(step.duration * effectivePace(state));
+  armStepTimer(Math.max(step.duration * effectivePace(state), Number.isFinite(heldMs) ? heldMs : 0));
 }
 
 /** A hidden tab renders no frames and nobody hears it: settle the presentation at once. */
@@ -187,15 +191,12 @@ function setPace(pace: number): void {
 }
 
 async function play(input: DirectorInput): Promise<void> {
-  const { steps, snapshotSeq, state } = input;
+  const { steps, snapshotSeq, state, legalActionsByObject } = input;
   if (steps.length === 0) return;
   // A hidden tab queues nothing: no steps, no SFX, no timers.
   if (isDocumentHidden()) return;
 
-  const pace = directorPace(
-    usePreferencesStore.getState().animationSpeedMultiplier,
-    state.stack.length,
-  );
+  const pace = directorPace(usePreferencesStore.getState().animationSpeedMultiplier);
 
   if (pace <= 0) {
     // Instant speed: no queue, every SFX at once (the legacy behavior). Pace is
@@ -206,7 +207,7 @@ async function play(input: DirectorInput): Promise<void> {
 
   // Publish the pace before the first beat is promoted, so its timer arms at it.
   setPace(pace);
-  useAnimationStore.getState().setAnimationNewState(state);
+  useAnimationStore.getState().setAnimationNewState(state, legalActionsByObject);
   const runId = ++runSeq;
   useAnimationStore.getState().enqueueSteps(steps, snapshotSeq, runId);
   await waitForRun(runId);

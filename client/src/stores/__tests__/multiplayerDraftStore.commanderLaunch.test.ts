@@ -208,7 +208,7 @@ const transport = vi.hoisted(() => {
   };
   const snapshot = {
     seq: 1,
-    state: { waiting_for: { type: "Priority", data: {} } },
+    state: { phase: "Upkeep", waiting_for: { type: "Priority", data: {} } },
     legalResult: {
       actions: [],
       autoPassRecommended: false,

@@ -1,0 +1,152 @@
+import { motion, type Transition } from "framer-motion";
+
+import type { HandSlotLanding, Point } from "../../animation/presenters/types.ts";
+import {
+  CARD_DRAW_FADE_MS,
+  CARD_DRAW_FLIGHT_MS,
+} from "../../animation/types.ts";
+import { GAME_Z } from "../../constants/ui.ts";
+import { useCardBackImage } from "../../hooks/useCardImage.ts";
+import { CARD_BACK_URL } from "../../services/scryfall.ts";
+import {
+  ResolvedAnimationImage,
+  type AnimationImageSnapshot,
+} from "./ResolvedAnimationImage.tsx";
+
+/** The lift above the straight line at the flight's midpoint, in px. */
+const DRAW_ARC_LIFT_PX = 34;
+/** Above the battlefield rows, below the nameplate layer. */
+const OPPONENT_DRAW_Z = GAME_Z.hudRail - 1;
+const DRAW_EASE: [number, number, number, number] = [0.3, 0.7, 0.3, 1];
+
+interface HandDrawAnimationProps {
+  from: Point;
+  to: HandSlotLanding;
+  snapshot: AnimationImageSnapshot | null;
+  /** A card the engine has not revealed to this viewer stays face down. */
+  showBack: boolean;
+  /** The one paced clock: the presentation's pace (the speed preference)
+   *  times the effect's category pacing multiplier. */
+  timeScale: number;
+  /** Delay after the step starts, before pace. */
+  delayMs: number;
+  reduceMotion: boolean;
+  onComplete: () => void;
+}
+
+function CardTileFallback({ cardName }: { cardName: string | null }) {
+  return (
+    <div
+      style={{
+        width: "100%",
+        height: "100%",
+        backgroundColor: "rgba(0,0,0,0.7)",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        color: "white",
+        fontSize: "0.6rem",
+        textAlign: "center",
+        padding: 4,
+      }}
+    >
+      {cardName}
+    </div>
+  );
+}
+
+function DrawnCardFace({ snapshot }: { snapshot: AnimationImageSnapshot }) {
+  return (
+    <ResolvedAnimationImage
+      snapshot={snapshot}
+      size="normal"
+      alt={snapshot.cardName}
+      fallback={<CardTileFallback cardName={snapshot.cardName} />}
+      style={{ width: "100%", height: "100%", objectFit: "cover" }}
+    />
+  );
+}
+
+function CardBackFace() {
+  const { src } = useCardBackImage();
+  return (
+    <img
+      src={src ?? CARD_BACK_URL}
+      alt=""
+      style={{ width: "100%", height: "100%", objectFit: "cover" }}
+    />
+  );
+}
+
+/**
+ * One card drawn in the Classic style: 450 ms from the library pile to its
+ * hand slot, lifting 34 px above the straight line at 55% of the way. The card
+ * leaves 120 ms after the previous draw of its step. Reduced motion fades it
+ * in place instead. Its tap is scheduled by the choreography, beside the
+ * flight, so the card stays a pure visual.
+ */
+export function HandDrawAnimation({
+  from,
+  to,
+  snapshot,
+  showBack,
+  timeScale,
+  delayMs,
+  reduceMotion,
+  onComplete,
+}: HandDrawAnimationProps) {
+  const delaySeconds = (delayMs * timeScale) / 1000;
+  const durationSeconds =
+    ((reduceMotion ? CARD_DRAW_FADE_MS : CARD_DRAW_FLIGHT_MS) * timeScale) / 1000;
+  const dx = from.x - (to.x + to.width / 2);
+  const dy = from.y - (to.y + to.height / 2);
+  // The opponent's settled thumbnail is itself turned inside the fan slot.
+  const landingDeg = (to.angleDeg ?? 0) + (to.facingDeg ?? 0);
+  const transition: Transition = reduceMotion
+    ? { duration: durationSeconds, delay: delaySeconds, ease: "easeOut" }
+    : {
+        duration: durationSeconds,
+        delay: delaySeconds,
+        ease: DRAW_EASE,
+        times: [0, 0.55, 1],
+      };
+
+  return (
+    <motion.div
+      data-hand-draw-flight
+      initial={
+        reduceMotion
+          ? { opacity: 0, rotate: landingDeg }
+          : { x: dx, y: dy, scale: 0.9, rotate: 8 }
+      }
+      animate={
+        reduceMotion
+          ? { opacity: 1, rotate: landingDeg }
+          : {
+              x: [dx, dx * 0.45, 0],
+              y: [dy, dy * 0.45 - DRAW_ARC_LIFT_PX, 0],
+              scale: [0.9, 1.14, 1],
+              rotate: [8, 2, landingDeg],
+            }
+      }
+      transition={transition}
+      onAnimationComplete={onComplete}
+      style={{
+        position: "fixed",
+        left: to.x,
+        top: to.y,
+        width: to.width,
+        height: to.height,
+        pointerEvents: "none",
+        // An opponent's hand sits behind their nameplate, so their draw passes
+        // under it rather than across their life total.
+        zIndex: to.facingDeg ? OPPONENT_DRAW_Z : GAME_Z.handDrag,
+        borderRadius: 6,
+        overflow: "hidden",
+        boxShadow: "0 8px 20px rgba(2, 6, 23, 0.5)",
+      }}
+    >
+      {showBack || !snapshot ? <CardBackFace /> : <DrawnCardFace snapshot={snapshot} />}
+    </motion.div>
+  );
+}

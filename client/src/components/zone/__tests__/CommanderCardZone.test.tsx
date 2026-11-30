@@ -21,6 +21,7 @@ import { CommanderCardZone, ConspiracyCardZone } from "../CommanderCardZone.tsx"
 
 vi.mock("../../../game/dispatch.ts", () => ({
   dispatchAction: vi.fn(),
+  dispatchActionWithOutcome: vi.fn(async () => ({ status: "applied" })),
 }));
 
 const dockDisplay = vi.hoisted(() => ({ mode: "compact" as "compact" | "inline" }));
@@ -190,6 +191,17 @@ describe("CommanderCardZone commander ninjutsu (issue #5239)", () => {
     // must still inspect, not cast — the ninjutsu branch must not hijack it.
     expect(dispatchAction).not.toHaveBeenCalled();
     expect(useUiStore.getState().inspectedObjectId).toBe(COMMANDER_ID);
+  });
+
+  it("keeps the double-click cast path beside the upward drag", () => {
+    seedStores([castAction()]);
+
+    render(<CommanderCardZone playerId={0} />);
+    fireEvent.doubleClick(screen.getByRole("button"));
+
+    expect(dispatchAction).toHaveBeenCalledTimes(1);
+    expect(dispatchAction).toHaveBeenCalledWith(castAction());
+    expect(useUiStore.getState().inspectedObjectId).toBeNull();
   });
 
   it("renders an Oathbreaker signature spell from the command zone", () => {

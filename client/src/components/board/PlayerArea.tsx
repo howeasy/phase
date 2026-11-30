@@ -1,3 +1,6 @@
+import { COMMAND_DOCK_INLINE_SCALE } from "../zone/CommandDock.tsx";
+import { commandZoneLeaders } from "../../viewmodel/commanderColumn.ts";
+import { attackRoomPx } from "../../animation/attackSlide.ts";
 import type { ParseKeys } from "i18next";
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { Reorder, useDragControls } from "framer-motion";
@@ -15,8 +18,11 @@ import {
 } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
+import { useSeatColor } from "../../hooks/useSeatColor.ts";
+import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import type { GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
 import type { PlayerBattlefieldView } from "../../viewmodel/gameStateView.ts";
+import { turnMarkerFor } from "../../viewmodel/stateDisplay.ts";
 import { BattlefieldRow } from "./BattlefieldRow.tsx";
 import { BattlefieldZoneOverflow } from "./BattlefieldZoneOverflow.tsx";
 import { CompactStrip } from "./CompactStrip.tsx";
@@ -156,6 +162,10 @@ interface PlayerAreaProps {
   hud?: React.ReactNode;
   /** Split multiplayer overview uses the focused layout, but top-anchors it. */
   splitOverview?: boolean;
+  /** Layout B: the command zone dock moved into the desktop corner column, so
+   *  this area's command cell renders empty. The Flex Layout middle row keeps
+   *  all three cells and its stored order; only the content moves. */
+  commandZoneInCorner?: boolean;
 }
 
 export function PlayerArea({
@@ -167,10 +177,19 @@ export function PlayerArea({
   battlefieldView,
   hud,
   splitOverview = false,
+  commandZoneInCorner = false,
 }: PlayerAreaProps) {
   const { t } = useTranslation("game");
   const gameState = useGameStore((s) => s.gameState);
+  const hasCommandCard = gameState != null && commandZoneLeaders(gameState, playerId).length > 0;
   const isCompactHeight = useIsCompactHeight();
+  const stateDisplay = useStateDisplay();
+  const seatColor = useSeatColor(playerId);
+  const turnMarker = turnMarkerFor(stateDisplay, stateDisplay.perspective, playerId);
+  // A live turn always has at least one seat. Before the first turn (or on a
+  // live no-owner turn, CR 800.4j) nothing is dimmed.
+  const turnInProgress = stateDisplay.turn !== "beforeGame"
+    && stateDisplay.turnSeats.length > 0;
   // Lands↔support split (lands' share of the middle row). One global ratio,
   // applied symmetrically to every player area; absent ⇒ even halves.
   const landSupportRatio =
@@ -317,7 +336,7 @@ export function PlayerArea({
       labelKey: "zone.commandZone",
       editClass: "ring-2 ring-amber-400/70 bg-amber-400/10",
       badgeClass: "bg-amber-400",
-      content: (
+      content: commandZoneInCorner ? null : (
         <CommandDock
           playerId={playerId}
           isMirrored={isMirrored}
@@ -346,6 +365,13 @@ export function PlayerArea({
   // resulting order persists globally and applies to every area (incl. plain
   // render below). Framer's Reorder distinguishes a drag from a tap, so cards
   // stay tappable.
+  // The corner column's command card floats over the right end of this row, so
+  // the row stops short of it rather than putting permanents underneath.
+  const cornerDockReserve = commandZoneInCorner && hasCommandCard
+    ? {
+        paddingRight: `calc(var(--card-base) * var(--card-size-scale) * ${COMMAND_DOCK_INLINE_SCALE} + 1.25rem)`,
+      }
+    : undefined;
   const middleRow =
     isOwnArea && flexEditMode ? (
       <Reorder.Group
@@ -373,7 +399,11 @@ export function PlayerArea({
         ))}
       </Reorder.Group>
     ) : (
-      <div className={middleRowClass} data-debug-label="Middle Row">
+      <div
+        className={middleRowClass}
+        style={cornerDockReserve}
+        data-debug-label="Middle Row"
+      >
         {middleOrder.map((key) => {
           const cell = middleCells[key];
           return (
@@ -413,6 +443,15 @@ export function PlayerArea({
       className={`absolute left-1/2 z-20 -translate-x-1/2 ${isMirrored ? "bottom-[130%] translate-y-full" : "top-[165%] -translate-y-full"}`}
       data-debug-label="HUD"
       {...(mode === "full" ? { "data-player-hud-anchor": "" } : {})}
+      // Layout B centres the local plate on the hand, which reserves the
+      // desktop corner column on its right and the pile cluster on its left,
+      // so the plate moves by half the difference. On a narrow board (the
+      // docked game log at `lg`) it stops short of half, so the phase row
+      // (about 27rem) stays inside the left edge. Opponent HUDs keep the
+      // board centre.
+      style={mode === "full"
+        ? { marginLeft: "calc(max(calc((var(--hand-piles-reserve, 0px) - var(--corner-hand-reserve, 0px)) / 2), min(0px, calc(14rem - 50vw + var(--game-log-width, 0px) / 2))))" }
+        : undefined}
     >
       {/* Inner node owns the drag offset so the outer `-translate-x-1/2`
           centering transform is never clobbered. */}
@@ -435,11 +474,31 @@ export function PlayerArea({
 
   return (
     <div
-      className={`relative flex min-h-0 min-w-0 flex-1 overflow-visible ${
-        isEliminated ? "opacity-40 grayscale" : isPhasedOut ? "opacity-70" : ""
+      className={`relative flex min-h-0 min-w-0 flex-1 overflow-visible transition-[box-shadow,opacity] duration-300 motion-reduce:transition-none ${
+        isEliminated
+          ? "opacity-40 grayscale"
+          : isPhasedOut
+            ? "opacity-70"
+            : turnInProgress && !turnMarker.active
+              ? "opacity-[0.82]"
+              : ""
       }`}
       data-testid={`player-area-${playerId}`}
+      data-turn-active={turnMarker.active ? "true" : undefined}
+      data-play-surface={playerId}
       data-phased-out={isPhasedOut ? "true" : undefined}
+      // Turn mark style 1: a 3px inset frame in the seat's own colour, with an
+      // inner glow. Shadow-only, so the frame never eats a card click; the
+      // priority light (`StateLight`) and the priority plate pulse are separate
+      // surfaces and keep their own classes.
+      // In split view the enclosing `OpponentSeatPane` draws the frame around
+      // the whole seat (header included); every other view frames its own area.
+      style={turnMarker.active && !splitOverview
+        ? {
+            boxShadow: `inset 0 0 0 3px ${seatColor}b3, inset 0 0 34px 6px ${seatColor}2e`,
+            borderRadius: "10px",
+          }
+        : undefined}
     >
       <div
         className={`flex min-w-0 flex-1 flex-col px-1 ${areaGap} ${verticalPlacement}`}
@@ -453,6 +512,7 @@ export function PlayerArea({
             </div>
             <div
               className={`flex min-h-0 flex-1 ${mirroredCreatureAlign} px-2`}
+              style={{ paddingBottom: attackRoomPx(isCompactHeight) }}
               data-debug-label="Opp Creatures"
             >
               <BattlefieldZoneOverflow
@@ -466,7 +526,11 @@ export function PlayerArea({
           </>
         ) : (
           <>
-            <div className="min-h-0 flex-1 px-2" data-debug-label="Creatures">
+            <div
+              className="min-h-0 flex-1 px-2"
+              style={{ paddingTop: attackRoomPx(isCompactHeight) }}
+              data-debug-label="Creatures"
+            >
               <BattlefieldZoneOverflow
                 groups={creatures}
                 zone="creatures"

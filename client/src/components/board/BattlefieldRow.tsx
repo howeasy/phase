@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState, useEffect } from "react";
+import { Fragment, useRef, useState, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
@@ -12,10 +12,24 @@ import {
   groupCardScale,
   groupStaggerPx,
   type BattlefieldRowType,
+  type GroupRenderMode,
   visibleCardSlotCount,
   visibleCardSlotWidth,
   visibleStaggerCount,
 } from "./groupRenderMode.ts";
+
+/** Upstream's creature card-height bounds. Owner review 2026-11-29 reversed
+ *  the slim bar's 104/76 owner caps: every board uses these bounds again, so
+ *  cards are the same size they were before the slim bar work. */
+export function creatureCardHeightBounds(
+  isCompactHeight: boolean,
+  splitOverview: boolean,
+): { min: number; max: number } {
+  return {
+    min: splitOverview ? 44 : isCompactHeight ? 56 : 80,
+    max: isCompactHeight ? 90 : 150,
+  };
+}
 
 interface BattlefieldRowProps {
   groups: GroupedPermanent[];
@@ -25,11 +39,6 @@ interface BattlefieldRowProps {
    *  keeping two sub-clusters (e.g. enchantments|planeswalkers) on one wrapping
    *  line while visually separating them. Omit for no divider. */
   dividerBeforeIndex?: number;
-  /** Creatures only: render at the card size inherited from the parent's CSS
-   *  vars and wrap top-down, skipping the measure-based shrink-to-fit. Lets a
-   *  scrollable parent present a fixed, readable size and scroll the overflow
-   *  (used by the crowded-creature overview) instead of cramming the row. */
-  fixedSize?: boolean;
   /** Split multiplayer overview pane: containment beats the desktop legibility
    *  floor. The full-width MIN_CARD_H (80px) forces two wrapped rows past a
    *  third-width pane's short creature band, bleeding cards over the rows
@@ -73,41 +82,25 @@ function getCreatureScale(groupCount: number, display: "art_crop" | "full_card")
   return Math.max(min, 1 / Math.sqrt(1 + excess * 0.15));
 }
 
-export function BattlefieldRow({
-  groups,
-  rowType,
-  className,
-  dividerBeforeIndex,
-  fixedSize = false,
-  splitOverview = false,
-}: BattlefieldRowProps) {
-  const { t } = useTranslation("game");
-  const battlefieldCardDisplay = usePreferencesStore((s) => s.battlefieldCardDisplay);
-  const isCompactHeight = useIsCompactHeight();
+interface RowEntry {
+  group: GroupedPermanent;
+  renderMode: GroupRenderMode;
+}
+
+export interface RowPresentation {
+  renderedGroups: RowEntry[];
+  totalVisibleCardSlots: number;
+  canRegroup: boolean;
+  regroup(): void;
+  toggle(id: number): void;
+}
+
+/** Keep expansion above the band/overview switch: expanding a pile can
+ *  itself cross the overflow threshold. */
+export function useRowPresentation(groups: GroupedPermanent[], rowType: BattlefieldRowType): RowPresentation {
   const combatMode = useUiStore((s) => s.combatMode);
   const { blockableAttackerIds } = useBoardInteractionState();
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [containerSize, setContainerSize] = useState<{ width: number; height: number } | null>(null);
   const [expandedGroupIds, setExpandedGroupIds] = useState<Set<number>>(() => new Set());
-
-  // groups.length in deps ensures the observer is set up after the first
-  // non-empty render (the early return below means the ref is null when empty).
-  const hasGroups = groups.length > 0;
-  useEffect(() => {
-    // fixedSize inherits its card dimensions from the parent's CSS vars and lets
-    // the parent scroll, so the measure-based sizing observer is unnecessary.
-    if (rowType !== "creatures" || !hasGroups || fixedSize) return;
-    const el = containerRef.current?.parentElement;
-    if (!el) return;
-    const observer = new ResizeObserver(([entry]) => {
-      setContainerSize({
-        width: entry.contentRect.width,
-        height: entry.contentRect.height,
-      });
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [rowType, hasGroups, fixedSize]);
 
   useEffect(() => {
     const currentGroupIds = new Set(groups.map((group) => group.ids[0]));
@@ -125,6 +118,59 @@ export function BattlefieldRow({
     });
   }, [groups]);
 
+  const renderedGroups = useMemo(() => groups.map((group): RowEntry => {
+    const manualExpanded = expandedGroupIds.has(group.ids[0]);
+    const containsBlockableAttackerDuringBlockers =
+      rowType === "creatures"
+      && combatMode === "blockers"
+      && group.ids.some((id) => blockableAttackerIds.has(id));
+    return { group, renderMode: getGroupRenderMode(group, { manualExpanded, containsBlockableAttackerDuringBlockers }) };
+  }), [blockableAttackerIds, combatMode, expandedGroupIds, groups, rowType]);
+  const totalVisibleCardSlots = renderedGroups.reduce(
+    (total, { group, renderMode }) => total + visibleCardSlotCount(renderMode, group),
+    0,
+  );
+  return {
+    renderedGroups, totalVisibleCardSlots,
+    canRegroup: renderedGroups.some(({ renderMode }) => renderMode === "expanded"),
+    regroup: () => setExpandedGroupIds(new Set()),
+    toggle: (id) => setExpandedGroupIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    }),
+  };
+}
+
+export function BattlefieldRow({ groups, ...props }: BattlefieldRowProps) {
+  const presentation = useRowPresentation(groups, props.rowType);
+  return <PresentedBattlefieldRow {...props} presentation={presentation} />;
+}
+
+export function PresentedBattlefieldRow({
+  presentation, rowType, className, dividerBeforeIndex, splitOverview = false,
+}: Omit<BattlefieldRowProps, "groups"> & { presentation: RowPresentation }) {
+  const { renderedGroups, totalVisibleCardSlots } = presentation;
+  const battlefieldCardDisplay = usePreferencesStore((s) => s.battlefieldCardDisplay);
+  const isCompactHeight = useIsCompactHeight();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [containerSize, setContainerSize] = useState<{ width: number; height: number } | null>(null);
+  const hasGroups = renderedGroups.length > 0;
+  useEffect(() => {
+    if (rowType !== "creatures" || !hasGroups) return;
+    const el = containerRef.current?.parentElement;
+    if (!el) return;
+    const observer = new ResizeObserver(([entry]) => {
+      setContainerSize({
+        width: entry.contentRect.width,
+        height: entry.contentRect.height,
+      });
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [rowType, hasGroups]);
+
   if (!hasGroups) return null;
 
   const isArtCrop = battlefieldCardDisplay === "art_crop";
@@ -135,33 +181,14 @@ export function BattlefieldRow({
     : "";
 
   let rowStyle: React.CSSProperties | undefined;
-  /** Minimum readable card height — below this, switch to multi-row wrapping.
-   *  Lowered on compact-height (landscape phones) so creatures stay single-row
-   *  in the limited vertical space rather than wrapping into a tiny grid.
-   *  Split panes drop lower still: `cardHFromHeight` already guarantees the
-   *  wrapped rows fit the band, and it's only the up-clamp to this floor that
-   *  can break containment — 44px matches the pane's mini-card scale, so the
-   *  clamp stops firing for any band tall enough to matter. */
-  const MIN_CARD_H = splitOverview ? 44 : isCompactHeight ? 56 : 80;
-  /** Maximum creature card height — prevents oversized cards with few creatures */
-  const MAX_CARD_H = isCompactHeight ? 90 : 150;
-  let creatureWrap = false;
-  const renderedGroups = groups.map((group) => {
-    const manualExpanded = expandedGroupIds.has(group.ids[0]);
-    const containsBlockableAttackerDuringBlockers =
-      rowType === "creatures"
-      && combatMode === "blockers"
-      && group.ids.some((id) => blockableAttackerIds.has(id));
-    const renderMode = getGroupRenderMode(group, {
-      manualExpanded,
-      containsBlockableAttackerDuringBlockers,
-    });
-    return { group, manualExpanded, renderMode };
-  });
-  const totalVisibleCardSlots = renderedGroups.reduce(
-    (total, { group, renderMode }) => total + visibleCardSlotCount(renderMode, group),
-    0,
+  /** Wrap threshold: a single row shorter than this wraps into more rows when
+   *  that gives larger cards. It never forces a size the band cannot hold —
+   *  the battlefield has no scroll bar, so every card must fit. */
+  const { min: MIN_CARD_H, max: MAX_CARD_H } = creatureCardHeightBounds(
+    isCompactHeight,
+    splitOverview,
   );
+  let creatureWrap = false;
   // Oversized (melded) cards are wider and taller than the row's card size, so
   // the row reserves their extra width and fits their height.
   const totalVisibleSlotWidth = renderedGroups.reduce(
@@ -174,11 +201,7 @@ export function BattlefieldRow({
     0,
   );
 
-  if (rowType === "creatures" && fixedSize) {
-    // Inherit card size from the parent's CSS vars; wrap top-down and let the
-    // parent scroll. No rowStyle override.
-    creatureWrap = true;
-  } else if (rowType === "creatures") {
+  if (rowType === "creatures") {
     if (containerSize && containerSize.height > 0) {
       // Measure-based sizing: fill available space
       const { width: cw, height: ch } = containerSize;
@@ -186,46 +209,39 @@ export function BattlefieldRow({
       const n = totalVisibleCardSlots;
       const activeAr = isArtCrop ? ART_CROP_AR : FULL_CARD_AR;
 
-      // Try single-row first. Use the *natural* height (dictated by width
-      // per group) as the wrap-or-not decision signal — if it's below
-      // MIN_CARD_H, cards would shrink illegibly, so wrap to multi-row.
-      // Only the rendered height is clamped up to MIN_CARD_H, keeping the
-      // decision independent of the clamp.
+      // Try single-row first. The *natural* height (dictated by width per
+      // group and the band) is the wrap-or-not decision signal.
       const availableForCards = cw - Math.max(0, n - 1) * gap - totalVisibleStagger;
       const widthPerGroup = n > 0 ? availableForCards / totalVisibleSlotWidth : cw;
       const naturalCardH = Math.min(ch / tallestCardScale, widthPerGroup / activeAr, MAX_CARD_H);
-      const singleRowCardH = Math.max(MIN_CARD_H, naturalCardH);
 
       if (naturalCardH >= MIN_CARD_H) {
         // Single row — cards fit at readable size
         rowStyle = {
-          "--art-crop-w": `${singleRowCardH * ART_CROP_AR}px`,
-          "--art-crop-h": `${singleRowCardH}px`,
-          "--card-w": `${singleRowCardH * FULL_CARD_AR}px`,
-          "--card-h": `${singleRowCardH}px`,
+          "--art-crop-w": `${naturalCardH * ART_CROP_AR}px`,
+          "--art-crop-h": `${naturalCardH}px`,
+          "--card-w": `${naturalCardH * FULL_CARD_AR}px`,
+          "--card-h": `${naturalCardH}px`,
         } as React.CSSProperties;
       } else {
-        // Multi-row wrapping — pick the row count that gives the largest
-        // card height. Floors are the same MIN_CARD_H readability threshold
-        // used for the single-row decision above; `bestH` is then clamped
-        // up to MIN_CARD_H so the render never drops below the legibility
-        // floor even under pathological creature counts.
-        creatureWrap = true;
+        // Wrap into whichever row count gives the largest cards that all fit
+        // the band, keeping one row when wrapping would not enlarge them.
         const rowGap = 12; // gap-y-3
-        let bestH = MIN_CARD_H;
-        for (let rows = 2; rows <= 4; rows++) {
+        let bestH = naturalCardH;
+        for (let rows = 2; rows <= n; rows++) {
           const cardHFromHeight = (ch - (rows - 1) * rowGap) / rows / tallestCardScale;
           const groupsPerRow = Math.ceil(n / rows);
           const staggerPerRow = totalVisibleStagger / rows; // approximate
           // Conservatively assume every oversized card's extra width lands in one row.
           const slotWidthPerRow = groupsPerRow + (totalVisibleSlotWidth - n);
           const cardW = (cw - (groupsPerRow - 1) * gap - staggerPerRow) / slotWidthPerRow;
-          const cardHFromWidth = cardW / activeAr;
-          const cardH = Math.max(MIN_CARD_H, Math.min(cardHFromHeight, cardHFromWidth, MAX_CARD_H));
+          const cardH = Math.min(cardHFromHeight, cardW / activeAr, MAX_CARD_H);
           if (cardH > bestH) {
             bestH = cardH;
+            creatureWrap = true;
           }
         }
+        bestH = Math.max(1, bestH);
 
         rowStyle = {
           "--art-crop-w": `${bestH * ART_CROP_AR}px`,
@@ -235,7 +251,7 @@ export function BattlefieldRow({
         } as React.CSSProperties;
       }
     } else {
-      // Fallback before measurement
+      // Fallback before measurement (upstream's uncapped estimate).
       const creatureScale = getCreatureScale(Math.ceil(totalVisibleSlotWidth), battlefieldCardDisplay);
       rowStyle = {
         "--art-crop-w": `calc(var(--art-crop-base) * var(--card-size-scale) * var(--art-crop-viewport-scale) * ${creatureScale})`,
@@ -246,11 +262,9 @@ export function BattlefieldRow({
     }
   }
 
-  const creatureClass = fixedSize
-    ? "flex-wrap items-start content-start"
-    : creatureWrap
-      ? "flex-wrap items-end content-end"
-      : "flex-nowrap items-end";
+  const creatureClass = creatureWrap
+    ? "flex-wrap items-end content-end"
+    : "flex-nowrap items-end";
 
   // Planeswalkers stay on a single horizontal line — wrapping them stacks
   // vertically and warps the surrounding board rows. Every other non-creature
@@ -260,50 +274,69 @@ export function BattlefieldRow({
     ? "flex-nowrap items-center gap-2"
     : "flex-wrap items-center gap-2";
 
+  // State stacks share a base, not ids or actions. Collect even nonadjacent
+  // stacks, preserving first appearance and the support-row divider.
+  const clusters: { key: string | number; entries: RowEntry[]; divider: boolean }[] = [];
+  const families = new Map<string, RowEntry[]>();
+  for (const [index, entry] of renderedGroups.entries()) {
+    const divider = index === dividerBeforeIndex;
+    if (divider) families.clear();
+    const family = entry.group.tokenFamily;
+    const entries = family === undefined ? undefined : families.get(family);
+    if (entries) entries.push(entry);
+    else {
+      const first = [entry];
+      // Combat priority may reorder a family's stacks while its picker is
+      // open. Key the base by family/section, never by the first stack.
+      const key = family === undefined ? entry.group.ids[0]
+        : `${dividerBeforeIndex !== undefined && index >= dividerBeforeIndex ? "after" : "before"}:${family}`;
+      clusters.push({ key, entries: first, divider });
+      if (family !== undefined) families.set(family, first);
+    }
+  }
+  const display = ({ group, renderMode }: RowEntry) => (
+    <GroupedPermanentDisplay key={group.ids[0]} group={group} rowType={rowType}
+      renderMode={renderMode}
+      onExpand={() => presentation.toggle(group.ids[0])} />
+  );
   return (
-    <div
-      ref={containerRef}
-      className={`relative flex ${minH} ${rowType === "creatures" ? `${creatureClass} ${creatureWrap ? "gap-x-2 gap-y-3" : "gap-2"}` : nonCreatureClass} ${ROW_JUSTIFY[rowType]} ${className ?? ""}`}
-      style={rowStyle}
-    >
-      {rowType === "creatures" && expandedGroupIds.size > 0 && (
-        <button
-          type="button"
-          className="absolute right-1 top-1 z-50 flex h-7 w-7 items-center justify-center rounded-full bg-black/85 text-white ring-1 ring-white/70 shadow-[0_2px_8px_rgba(0,0,0,0.7)] transition-transform hover:scale-105 hover:bg-slate-800"
-          onClick={() => setExpandedGroupIds(new Set())}
-          aria-label={t("board.regroupCreatures")}
-          title={t("board.regroupCreatures")}
-        >
-          <span aria-hidden="true" className="flex flex-col items-center gap-0.5">
-            <span className="block h-0.5 w-3 rounded bg-current" />
-            <span className="block h-0.5 w-2.5 rounded bg-current" />
-            <span className="block h-0.5 w-2 rounded bg-current" />
-          </span>
-        </button>
-      )}
-      {renderedGroups.map(({ group, renderMode }, index) => (
-        <Fragment key={group.ids[0]}>
-          {index === dividerBeforeIndex && (
-            <div aria-hidden className="mx-1 w-px self-stretch rounded bg-white/15" />
-          )}
-          <GroupedPermanentDisplay
-            group={group}
-            rowType={rowType}
-            renderMode={renderMode}
-            onExpand={() => {
-              setExpandedGroupIds((previous) => {
-                const next = new Set(previous);
-                if (next.has(group.ids[0])) {
-                  next.delete(group.ids[0]);
-                } else {
-                  next.add(group.ids[0]);
-                }
-                return next;
-              });
-            }}
-          />
-        </Fragment>
-      ))}
+    <div ref={containerRef} className={rowType === "creatures" ? "relative min-w-0 w-full" : "contents"}>
+      {rowType === "creatures" && <RegroupCreatures presentation={presentation} />}
+      <div
+        className={`relative flex ${minH} ${rowType === "creatures" ? `${creatureClass} ${creatureWrap ? "gap-x-2 gap-y-3" : "gap-2"}` : nonCreatureClass} ${ROW_JUSTIFY[rowType]} ${className ?? ""}`}
+        style={rowStyle}
+      >
+        {clusters.map(({ key, entries, divider }) => {
+          const first = entries[0].group;
+          return (
+            <Fragment key={key}>
+              {divider && <div aria-hidden className="mx-1 w-px self-stretch rounded bg-white/15" />}
+              {first.tokenFamily === undefined && entries[0].renderMode !== "collapsed" ? display(entries[0]) : (
+                <div data-token-family={first.tokenFamily === undefined ? undefined : true}
+                  className="relative flex max-w-full flex-wrap items-end justify-center gap-2 before:pointer-events-none before:absolute before:-inset-x-1 before:-bottom-2 before:h-[38%] before:rounded-b-xl before:border-b before:border-white/15 before:bg-gradient-to-t before:from-black/55 before:to-transparent">
+                  {entries.map(display)}
+                </div>
+              )}
+            </Fragment>
+          );
+        })}
+      </div>
     </div>
+  );
+}
+
+export function RegroupCreatures({ presentation }: { presentation: RowPresentation }) {
+  const { t } = useTranslation("game");
+  if (!presentation.canRegroup) return null;
+  return (
+    <button type="button" onClick={presentation.regroup}
+      className="absolute right-1 top-1 z-50 flex h-7 w-7 items-center justify-center rounded-full bg-black/85 text-white ring-1 ring-white/70 hover:bg-slate-800"
+      aria-label={t("board.regroupCreatures")} title={t("board.regroupCreatures")}>
+      <span aria-hidden="true" className="flex flex-col items-center gap-0.5">
+        <span className="block h-0.5 w-3 rounded bg-current" />
+        <span className="block h-0.5 w-2.5 rounded bg-current" />
+        <span className="block h-0.5 w-2 rounded bg-current" />
+      </span>
+    </button>
   );
 }

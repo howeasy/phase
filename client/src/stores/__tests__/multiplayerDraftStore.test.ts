@@ -177,7 +177,7 @@ const wasmMatchAdapterMock = vi.hoisted(() => {
     initializeGame: vi.fn(async (..._args: unknown[]) => ({ log_entries: [] })),
     getSnapshot: vi.fn(async () => ({
       seq: 1,
-      state: { waiting_for: { type: "Priority", data: {} } },
+      state: { phase: "Upkeep", waiting_for: { type: "Priority", data: {} } },
       legalResult: {
         actions: [],
         autoPassRecommended: false,

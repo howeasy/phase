@@ -6,7 +6,7 @@ import type { DerivedViews } from "../../adapter/types.ts";
 import { formatLifeReadout, lifeReadout, useDisplayedLife } from "../useDisplayedLife.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
-import { buildGameState } from "../../test/factories/gameStateFactory.ts";
+import { buildGameState, buildPlayers } from "../../test/factories/gameStateFactory.ts";
 
 function Readout({ playerId }: { playerId: number }) {
   return <span data-testid={`life-${playerId}`}>{formatLifeReadout(useDisplayedLife(playerId))}</span>;
@@ -119,5 +119,35 @@ describe("lifeReadout", () => {
 
   it("reads Finite when the snapshot carries no derived views", () => {
     expect(lifeReadout(buildGameState(), 1)).toEqual({ magnitude: "Finite", life: 20 });
+  });
+
+  it("reads the shared side total the engine publishes for a pooled seat", () => {
+    // CR 810.9a: each 2HG seat stores its own 15, but the plate shows the
+    // team's total. The engine publishes that total; the client reads it.
+    const state = buildGameState({
+      players: buildPlayers([
+        { id: 0, life: 15 },
+        { id: 1, life: 15 },
+      ]),
+      derived: {
+        shared_life: [{ current: 27, starting: 30, members: [0, 1] }],
+      },
+    });
+
+    expect(lifeReadout(state, 0)).toEqual({ magnitude: "Finite", life: 27 });
+    expect(lifeReadout(state, 1)).toEqual({ magnitude: "Finite", life: 27 });
+  });
+
+  it("keeps an individual seat on its own Player.life when no shared side is published", () => {
+    const state = buildGameState({
+      players: buildPlayers([
+        { id: 0, life: 14 },
+        { id: 1, life: 17 },
+      ]),
+      derived: { starting_life: { "0": 20, "1": 20 } },
+    });
+
+    expect(lifeReadout(state, 0)).toEqual({ magnitude: "Finite", life: 14 });
+    expect(lifeReadout(state, 1)).toEqual({ magnitude: "Finite", life: 17 });
   });
 });

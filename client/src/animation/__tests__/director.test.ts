@@ -4,7 +4,6 @@ import { audioManager } from "../../audio/AudioManager";
 import { useAnimationStore } from "../../stores/animationStore";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { buildGameState, buildStackEntry } from "../../test/factories/gameStateFactory";
-import { resetStackThroughput } from "../../utils/stackThroughput";
 import { abandonPendingDispatches } from "../../game/dispatch";
 import { director, PRESENT_GRACE_MS } from "../director";
 import type { AnimationStep } from "../types";
@@ -41,7 +40,6 @@ function track(settled: Promise<void>): { done: () => boolean } {
 describe("director", () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    resetStackThroughput();
     usePreferencesStore.setState({ animationSpeedMultiplier: 1 });
     useAnimationStore.getState().clearQueue();
   });
@@ -68,15 +66,15 @@ describe("director", () => {
     expect(useAnimationStore.getState().activeStep).toBeNull();
   });
 
-  it("applies pace once: speed × stack pressure", async () => {
+  it("applies the speed once and does not hurry a busy stack", async () => {
     usePreferencesStore.setState({ animationSpeedMultiplier: 0.5 });
-    // 12 entries is Elevated stack pressure (×0.5), so the applied pace is 0.25.
+    // 12 entries is a deep stack, which shortens nothing.
     const run = director.play({ steps: [step(200), step(300)], snapshotSeq: 1, state: stateWithStack(12) });
-    expect(useAnimationStore.getState().pace).toBe(0.25);
+    expect(useAnimationStore.getState().pace).toBe(0.5);
     const settlement = track(run);
 
-    // 500 ms × 0.25 = 125 ms. A double application would have finished at 31.25 ms.
-    await vi.advanceTimersByTimeAsync(124);
+    // 500 ms × 0.5 = 250 ms. A double application would have finished at 125 ms.
+    await vi.advanceTimersByTimeAsync(249);
     expect(settlement.done()).toBe(false);
 
     await vi.advanceTimersByTimeAsync(1);
@@ -202,6 +200,39 @@ describe("director", () => {
     await vi.advanceTimersByTimeAsync(300);
     await run;
     expect(activeAtCue).toBe(active);
+    detach();
+  });
+
+  it("holds a presented step for motion that outlives its nominal beat, and no longer", async () => {
+    const detach = director.attachPresenter();
+    const run = director.play({ steps: [step(0)], snapshotSeq: 1, state: stateWithStack() });
+    const settlement = track(run);
+    director.presented(useAnimationStore.getState().activeStep!, 700);
+
+    await vi.advanceTimersByTimeAsync(699);
+    expect(settlement.done()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await run;
+    expect(settlement.done()).toBe(true);
+    detach();
+  });
+
+  it("never holds a presented step shorter than its own duration, or at all by default", async () => {
+    const detach = director.attachPresenter();
+    const run = director.play({ steps: [step(300)], snapshotSeq: 1, state: stateWithStack() });
+    const settlement = track(run);
+    director.presented(useAnimationStore.getState().activeStep!, 100);
+
+    await vi.advanceTimersByTimeAsync(299);
+    expect(settlement.done()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await run;
+    expect(settlement.done()).toBe(true);
+
+    const idle = director.play({ steps: [step(0)], snapshotSeq: 2, state: stateWithStack() });
+    director.presented(useAnimationStore.getState().activeStep!);
+    await vi.advanceTimersByTimeAsync(0);
+    await idle;
     detach();
   });
 

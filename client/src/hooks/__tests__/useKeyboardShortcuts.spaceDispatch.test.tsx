@@ -171,6 +171,43 @@ describe("Space priority dispatch authorization", () => {
     expect(legacyDispatch).not.toHaveBeenCalled();
   });
 
+  it("leaves Enter and Space inside a stack entry to the stack control", () => {
+    seedGame("ai", buildPriorityWaitingFor({ data: { player: 0 } }));
+    mountKeyboard();
+
+    const entry = document.createElement("div");
+    entry.setAttribute("data-stack-entry", "60");
+    entry.tabIndex = 0;
+    const nested = document.createElement("button");
+    nested.type = "button";
+    entry.appendChild(nested);
+    document.body.appendChild(entry);
+
+    try {
+      for (const target of [entry, nested]) {
+        target.focus();
+        for (const key of ["Enter", " "]) {
+          act(() => {
+            target.dispatchEvent(
+              new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+            );
+          });
+        }
+      }
+      expect(dispatchActionMock).not.toHaveBeenCalled();
+
+      // Reach guard: the same key outside the stack still passes priority.
+      act(() => {
+        document.body.dispatchEvent(
+          new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }),
+        );
+      });
+      expect(dispatchActionMock).toHaveBeenCalledExactlyOnceWith({ type: "PassPriority" });
+    } finally {
+      entry.remove();
+    }
+  });
+
   it("submits neither path when the game state is missing", () => {
     const waitingFor = buildPriorityWaitingFor({ data: { player: 0 } });
     const legacyDispatch = seedGame("ai", waitingFor, { gameState: null });

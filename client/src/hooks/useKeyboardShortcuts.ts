@@ -5,6 +5,7 @@ import {
   isAuthorityRemote,
   useGameStore,
 } from "../stores/gameStore";
+import { holdsFullControl, usePreferencesStore } from "../stores/preferencesStore";
 import { useUiStore } from "../stores/uiStore";
 import { dispatchAction, undoLastAction } from "../game/dispatch";
 import { getCanActForWaitingState, getPlayerId } from "./usePlayerId";
@@ -21,7 +22,7 @@ import {
  * - Alt: Toggle parsed-abilities preview (shared via useAltToggle)
  * - Space: Pass priority / advance phase
  * - Enter: Toggle end-turn mode
- * - F: Toggle full control
+ * - F: Switch between Full Control and Standard priority passing
  * - Z: Undo last unrevealed-info action
  * - T: Tap all untapped lands (when in ManaPayment)
  * - Escape: Cancel current action / cancel end-turn mode
@@ -74,6 +75,17 @@ export function useKeyboardShortcuts({
         target.tagName === "TEXTAREA" ||
         target.tagName === "SELECT" ||
         target.isContentEditable
+      ) {
+        return;
+      }
+
+      // A stack entry and every control inside it own Enter/Space: the entry
+      // chooses or inspects itself, and those keys must never fall through to
+      // the priority pass or the auto-pass toggle behind it.
+      if (
+        (e.key === "Enter" || e.key === " " || e.key === "Spacebar")
+        && target instanceof Element
+        && target.closest("[data-stack-entry]") !== null
       ) {
         return;
       }
@@ -142,7 +154,14 @@ export function useKeyboardShortcuts({
         case "f":
         case "F":
           e.preventDefault();
-          uiState.toggleFullControl();
+          // Full Control <-> Standard ("Normal" in the Priority control): the
+          // shortcut flips between the two ends, whatever mode was selected.
+          {
+            const prefs = usePreferencesStore.getState();
+            prefs.setPriorityPassingMode(
+              holdsFullControl(prefs) ? "Standard" : "FullControl",
+            );
+          }
           break;
 
         case "z":

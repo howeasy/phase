@@ -136,6 +136,27 @@
   --game-edge-right: 0.75rem;
   --game-mobile-hand-lift: 0rem;
   --game-player-row-height: min(calc(0.18 * (100dvh - var(--game-top-overlay-offset, 0px))), 150px);
+  /* Desktop corner column (layout B). One authority for the three users: the
+     action rail's width, the hand's right inset, and the HUD phase row's
+     centring. `--corner-hand-reserve` is what the hand row pads out and what
+     the phase row shifts by half; the fan's width budget subtracts the same
+     reserve so the fan can never reach under the column. Zero below `lg`, so
+     mobile portrait and landscape keep their current geometry. */
+  --corner-column-width: 0px;
+  --corner-hand-reserve: 0px;
+  /* Desktop: the bottom-left pile cluster (exile · graveyard · library), a
+     three-pile widget whose stored box scale follows `--player-piles-widget-
+     scale`. The hand row pads its left by this and the fan budget subtracts
+     it, so a full fan never starts under the piles. */
+  --hand-piles-reserve: 0px;
+  --hand-fan-width-budget: 92vw;
+  /* Desktop slim bar: 50px docked 6px above the viewport edge. Resting hand
+     cards run on behind it; the hand band is lifted by exactly the bar's
+     height plus its bottom gap (see `--player-bar-clearance`). Zero below
+     `lg` (the stacked HUD keeps today's layout). */
+  --player-bar-height: 0px;
+  --player-bar-bottom: 0px;
+  --player-bar-clearance: 0px;
   --game-board-choice-bottom: calc(
     env(safe-area-inset-bottom) + var(--game-player-row-height) + var(--game-mobile-hand-lift) + 0.75rem
   );
@@ -508,6 +529,53 @@ select.select-dark option {
 @media (min-width: 820px) {
   .deck-builder-shell {
     height: calc(100dvh - env(safe-area-inset-top) - 56px - env(safe-area-inset-bottom));
+  }
+}
+
+/* Desktop (Tailwind `lg`): the action rail becomes a fixed-width corner column,
+   the hand reserves its width, and the fan's budget is the remaining viewport. */
+@media (min-width: 64rem) {
+  :root {
+    --corner-column-width: 300px;
+    --corner-hand-reserve: calc(var(--corner-column-width) + 1rem);
+    --hand-fan-width-budget: calc(100vw - var(--corner-hand-reserve) - 1rem);
+    --player-bar-height: 50px;
+    --player-bar-bottom: 6px;
+    /* Bar height + the gap to the bottom edge: the band's bottom edge lands on
+       the bar's top edge, so the hand is lifted exactly as far as the bar
+       covers and no card is clipped. The visible part of each resting card
+       above the bar is therefore the part that was on screen before the bar,
+       and the board gets back every pixel the old 6px gap above the bar took. */
+    --player-bar-clearance: calc(var(--player-bar-height) + var(--player-bar-bottom));
+  }
+
+  /* `GamePage` declares the column's width on the game container as
+     `calc(300px * scales.actionRail)`, because the rail's Flex Layout box scale
+     grows it inward from its docked corner — at 2x it would cover the right of
+     the fan. The derived tokens are declared HERE, on the same element, because
+     a custom property's `var()`s resolve where it is declared: the `:root`
+     copies above would keep computing from the 300px default and inherit down
+     unchanged. A rail the user dragged elsewhere keeps this reserve — the
+     column's dock is still reserved, and a moved rail is their own placement. */
+  [data-corner-column] {
+    --corner-column-width: 300px;
+    --corner-hand-reserve: calc(var(--corner-column-width) + 1rem);
+    /* Three piles (`clamp(45px, 4.5vw, 70px)` each), two 0.5rem gaps, and the
+       0.75rem padding on both sides of the cluster, at the widget's box scale.
+       A constant three piles keeps the fan still when one pile is empty. */
+    --hand-piles-reserve: calc(
+      (3 * clamp(45px, 4.5vw, 70px) + 2.5rem) * var(--player-piles-widget-scale, 1)
+    );
+    /* The 12rem floor keeps the fan usable at 1024px with the 20rem log docked:
+       that viewport leaves about 194px after the corner column and the piles,
+       so a larger floor would push the fan under them. */
+    --hand-fan-width-budget: max(
+      12rem,
+      calc(
+        100vw - var(--game-log-width, 0px) - var(--corner-hand-reserve)
+          - var(--hand-piles-reserve) - 1rem
+      )
+    );
   }
 }
 
@@ -1128,6 +1196,172 @@ select.select-dark option {
   }
 }
 
+/* State display: one table wash from the mock-up's `.light`, a gentle plate
+   pulse for the seat that must act, and the amber tick that glides between the
+   three phase groups. Display-only; reduced motion removes every animation and
+   transition. */
+.state-light {
+  position: absolute;
+  left: -10%;
+  right: -10%;
+  bottom: -8%;
+  height: 58%;
+  background: radial-gradient(
+    55% 100% at 50% 100%,
+    color-mix(in srgb, var(--state-who) var(--state-wash, 34%), transparent),
+    transparent 72%
+  );
+  /* Unlit is invisible but mounted, so the wash can fade between the two
+     instead of mounting and unmounting at full strength. */
+  opacity: 0;
+  transition: opacity 0.35s ease,
+    transform 0.55s cubic-bezier(0.3, 0.8, 0.3, 1), background 0.4s;
+}
+
+.state-light[data-state-lit="true"] {
+  opacity: 1;
+  /* The mock-up's "Subtle" strength, for every tone: 18% of the mock-up's 45%
+     scaled to today's 30% baseline is 12%, easing in over 0.9s and out over
+     0.35s. Rose, emerald and amber therefore read identically in weight. */
+  transition-duration: 0.9s, 0.55s, 0.4s;
+}
+
+.state-light[data-state-side="top"] {
+  transform: translateY(-110%) scaleY(-1);
+}
+
+.state-light[data-state-side="both"] {
+  transform: translateY(-55%) scaleY(1.7);
+}
+
+/* Your priority (emerald) has to read over a moving battlefield: a bright core
+   over a dark backing, a solid edge, and a slow breath (mock-up "1. Dark-backed
+   glow and edge"). The other tones keep the plain wash. */
+.state-light[data-state-tone="emerald"] {
+  bottom: 0;
+  background: radial-gradient(
+    75% 100% at 50% 100%,
+    color-mix(in srgb, var(--state-who) 55%, transparent),
+    rgb(2 20 14 / 0.45) 45%,
+    transparent 78%
+  );
+}
+
+.state-light[data-state-tone="emerald"]::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 4px;
+  background: rgb(52 211 153 / 0.75);
+  box-shadow: 0 -2px 10px rgb(52 211 153 / 0.45);
+}
+
+/* A shared turn lights the whole table; an edge across it would mean nothing. */
+.state-light[data-state-tone="emerald"][data-state-side="both"]::after {
+  display: none;
+}
+
+.state-light[data-state-tone="emerald"][data-state-lit="true"] {
+  animation: state-light-breathe 2.4s ease-in-out 0.9s infinite;
+}
+
+@keyframes state-light-breathe {
+  50% {
+    opacity: 0.7;
+  }
+}
+
+.state-plate-pulse {
+  animation: state-plate-pulse 1.6s ease-in-out infinite;
+}
+
+.state-plate-pulse-emerald {
+  --state-plate-color: #34d399;
+}
+
+/* Rose is a decision, not an alarm: the mock-up's "Subtle" header keeps a
+   still, faint border and glow instead of pulsing. Emerald and amber keep the
+   pulse. */
+.state-plate-pulse-rose {
+  --state-plate-color: #fb7185;
+  animation: none;
+  border-color: color-mix(in srgb, var(--state-plate-color) 55%, transparent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--state-plate-color) 18%, transparent);
+}
+
+.state-plate-pulse-amber {
+  --state-plate-color: #fbbf24;
+}
+
+@keyframes state-plate-pulse {
+  50% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--state-plate-color) 85%, transparent),
+      0 0 20px color-mix(in srgb, var(--state-plate-color) 40%, transparent);
+  }
+}
+
+.phase-tick {
+  position: fixed;
+  z-index: 40;
+  width: 12px;
+  height: 4px;
+  margin-left: -6px;
+  border-radius: 2px;
+  background: #fcd34d;
+  pointer-events: none;
+  /* 420ms is the mock-up's hop between two step tiles. */
+  transition: left 0.42s cubic-bezier(0.3, 0.8, 0.3, 1),
+    top 0.42s cubic-bezier(0.3, 0.8, 0.3, 1);
+}
+
+/* A phase tile that has just become current flashes once (mock-up `.flash`). */
+@keyframes phase-tile-flash {
+  0% {
+    box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.95);
+    background-color: rgba(251, 191, 36, 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 12px rgba(251, 191, 36, 0);
+  }
+}
+
+.phase-tile-flash {
+  animation: phase-tile-flash 0.6s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .state-light {
+    transition: none;
+  }
+
+  .state-light[data-state-tone="emerald"][data-state-lit="true"] {
+    animation: none;
+  }
+
+  .state-plate-pulse {
+    animation: none;
+    outline: 1px solid var(--state-plate-color);
+    outline-offset: 1px;
+  }
+
+  /* A rose light under reduced motion is a still border only. */
+  .state-plate-pulse-rose {
+    outline: none;
+    border-color: var(--state-plate-color);
+    box-shadow: none;
+  }
+
+  .phase-tick {
+    transition: none;
+  }
+
+  .phase-tile-flash {
+    animation: none;
+  }
+}
+
 /* Debug layout bounds — toggled via Ctrl+Shift+D */
 .debug-bounds [data-debug-label] {
   outline: 2px solid color-mix(in srgb, currentColor 60%, transparent);
@@ -1198,6 +1432,19 @@ select.select-dark option {
 
 .animate-pulse-once {
   animation: contest-click-pop 90ms ease-out;
+}
+
+/* Combat/target arrows that concern the viewer: a white dash travels toward the
+   target. The arrow itself is drawn by `CombatArrow`; this class only animates the
+   overlay path, which is rendered only when flow is enabled. */
+@keyframes combat-arrow-flow {
+  to {
+    stroke-dashoffset: -48;
+  }
+}
+
+.combat-arrow-flow {
+  animation: combat-arrow-flow 900ms linear infinite;
 }
 
 /* Eye to Eye: the eye of a staring contest. `StaringStage` sets `--stare-strain` (0-1,
@@ -1578,4 +1825,133 @@ select.select-dark option {
     opacity: 0.85;
     transform: none;
   }
+}
+
+/* Life bar (the owner's chosen plate design). A 5px bar under the name: the
+   current fill, a pale slice of what was just lost that drains after a delay,
+   and one colour layer per further multiple of the starting total. Display
+   only; reduced motion removes every transition. */
+.life-bar {
+  position: relative;
+  align-self: stretch;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.life-bar > i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 3px;
+}
+
+.life-bar-ghost {
+  background: rgba(255, 255, 255, 0.55);
+  transition: width 0.6s 0.35s ease;
+}
+
+.life-bar-now {
+  transition: width 0.25s ease, background-color 0.3s;
+}
+
+/* The completed layer below is placed, never animated: a new layer must appear
+   over an already-full one, not grow in beside it. */
+.life-bar-under {
+  transition: none;
+}
+
+.life-bar-over {
+  transition: width 0.35s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .life-bar > i {
+    transition: none;
+  }
+}
+
+/* Command-zone cast identity (`CommanderCastAffordance`): the commander's
+   rising chevrons and the signature spell's motes/burst, ported from the
+   approved drag mock-ups. The line itself never moves; reduced motion keeps
+   it and stops only the motion. */
+@keyframes commander-cast-rise {
+  0%,
+  100% {
+    opacity: 0.2;
+    translate: 0 5px;
+  }
+  50% {
+    opacity: 1;
+    translate: 0 -3px;
+  }
+}
+
+.commander-cast-rise {
+  animation: commander-cast-rise 1s ease-in-out infinite;
+}
+
+@keyframes commander-cast-mote {
+  0% {
+    opacity: 0;
+    translate: 0 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    translate: var(--dx, 0) -120px;
+  }
+}
+
+.commander-cast-mote {
+  animation: commander-cast-mote 1.1s ease-out infinite;
+}
+
+@keyframes commander-cast-spark {
+  from {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(1.7);
+    opacity: 0;
+  }
+}
+
+.commander-cast-spark {
+  animation: commander-cast-spark 420ms cubic-bezier(0.3, 0.7, 0.3, 1) forwards;
+}
+
+@keyframes commander-cast-ripple {
+  from {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+
+.commander-cast-ripple {
+  animation: commander-cast-ripple 560ms cubic-bezier(0.3, 0.7, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .commander-cast-rise,
+  .commander-cast-mote {
+    animation: none;
+  }
+}
+
+/* Drag feedback never changes the play decision or blocks a click target. */
+[data-play-surface][data-play-drag-over] {
+  outline: 2px solid rgb(34 211 238 / 0.55);
+  outline-offset: -3px;
+  box-shadow: inset 0 0 32px rgb(34 211 238 / 0.12);
+}
+[data-play-drag-over]:not([data-play-surface]) {
+  filter: drop-shadow(0 0 8px rgb(34 211 238 / 0.7));
 }

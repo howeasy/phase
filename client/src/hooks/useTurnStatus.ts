@@ -7,7 +7,8 @@ import { useCanActForWaitingState, usePlayerId, waitingPlayer } from "./usePlaye
 export interface TurnStatus {
   /** Whose turn it is (raw `active_player`), or null before the game starts. */
   activePlayerId: PlayerId | null;
-  /** The seat that must act next (semantic actor), or null when nothing is pending. */
+  /** The seat that must act next (semantic actor), or null when nothing is pending
+   *  or the pending decision is not narrated by seat. */
   waitingSeatId: PlayerId | null;
   /** True when it is the local player's turn (raw seat compare; NO perspective remap). */
   isMyTurn: boolean;
@@ -37,11 +38,33 @@ export function useTurnStatus(): TurnStatus {
   const gameMode = useGameStore((s) => s.gameMode);
   const isSpectator = useMultiplayerStore((s) => s.isSpectator);
   const playerId = usePlayerId();
-  const canIActNow = useCanActForWaitingState();
+  const mayAct = useCanActForWaitingState();
 
   const spectating = isSpectator || gameMode === "spectate";
   const activePlayerId = gameState?.active_player ?? null;
-  const waitingSeatId = waitingPlayer(waitingFor);
+  // CR 805.5a: a shared-team priority window parks on its representative, who
+  // may already have passed. The engine's published owner list is the complete
+  // set still owing the decision; prefer the local seat when it is one of them
+  // so a teammate's plate still reads as waiting on them.
+  const publishedBindings = waitingFor?.type === "Priority"
+    ? gameState?.derived?.priority_decision_bindings ?? []
+    : [];
+  const owners = publishedBindings.map((binding) => binding.semantic_owner);
+  const actor = waitingPlayer(waitingFor);
+  // The status surfaces narrate nothing for Resolve All consent: its dialog is
+  // the prompt, it is not a priority window, and its representative need not be
+  // the seat that answers (CR 723.5), which the client is not told.
+  const waitingSeatId = waitingFor?.type === "ResolveAllConsent"
+    ? null
+    : owners.length > 0
+      ? owners.includes(playerId) ? playerId : owners[0] ?? null
+      : actor;
+  // This status says who still owes the decision. With a published list that is
+  // narrower than who may submit: a representative who passed keeps controls
+  // (`useCanActForWaitingState`) but is no longer the one being waited on.
+  const canIActNow = publishedBindings.length > 0
+    ? !spectating && publishedBindings.some((binding) => binding.authorized_actor === playerId)
+    : mayAct;
   const isMyTurn = !spectating && activePlayerId != null && activePlayerId === playerId;
   const waitingOnOpponent = waitingSeatId != null && !canIActNow && !spectating;
   const reason = waitingForReason(waitingFor, gameState ?? null);

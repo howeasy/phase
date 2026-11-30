@@ -1,8 +1,19 @@
 import type { CSSProperties } from "react";
 
 import { fanGeometry, spreadFactor } from "../card/fanGeometry.ts";
+import type { FanGeometry } from "../card/fanGeometry.ts";
 
-const HAND_FAN_WIDTH_BUDGET_VW = 92;
+/** Width one fan may occupy. CSS owns the value: `92vw` everywhere except on
+ *  desktop, where `--hand-fan-width-budget` is the viewport minus the corner
+ *  column's reserve and the pile cluster's reserve (floored so the cards stay
+ *  usable). Sharing one variable keeps the fan's card-size cap in step with the
+ *  hand row's insets without duplicating the arithmetic here. */
+const HAND_FAN_WIDTH_BUDGET = "var(--hand-fan-width-budget, 92vw)";
+/** Card size is capped as today; the narrower budget above only tightens the
+ *  overlap between cards. */
+const HAND_CARD_WIDTH_BUDGET = "var(--hand-card-width-budget, 92vw)";
+/** The most of one card the next may cover. */
+const HAND_MAX_OVERLAP = 0.8;
 
 /** Resting cards sit mostly below the viewport edge, matching Arena's shallow
  *  bottom ribbon while leaving the battlefield vertically unobstructed. */
@@ -46,18 +57,42 @@ export function handFanGeometry(
   verticalScale = 1,
 ) {
   const geometry = fanGeometry(totalCards, cardWidthVar, "wide");
+  // The player's fan tightens until it fits between the piles and the corner
+  // buttons, instead of shrinking its cards.
+  const overlap = cardWidthVar === "--hand-card-w" && totalCards > 1
+    ? `calc(max(calc(var(${cardWidthVar}) * -${HAND_MAX_OVERLAP}), min(${geometry.overlap}, calc((${HAND_FAN_WIDTH_BUDGET} - var(${cardWidthVar})) / ${totalCards - 1} - var(${cardWidthVar})))))`
+    : geometry.overlap;
   return {
     ...geometry,
+    overlap,
     arc: (index: number) => geometry.arc(index) * verticalScale,
   };
 }
 
 /** Preserve the normal responsive hand-card size until the complete wide fan
- *  would exceed 92vw, then shrink cards just enough to fit smaller screens. */
+ *  would exceed the width budget, then shrink cards just enough to fit. */
 export function playerHandFanSizingStyle(totalCards: number): CSSProperties {
-  const widthCapVw = (HAND_FAN_WIDTH_BUDGET_VW / spreadFactor(totalCards, "wide")).toFixed(2);
+  const widthCap = `calc(${HAND_CARD_WIDTH_BUDGET} / ${spreadFactor(totalCards, "wide").toFixed(2)})`;
   return {
-    "--hand-card-w": `min(calc(var(--card-w) * var(--hand-card-scale)), ${widthCapVw}vw)`,
+    "--hand-card-w": `min(calc(var(--card-w) * var(--hand-card-scale)), ${widthCap})`,
     "--hand-card-h": `calc(var(--hand-card-w) * ${HAND_CARD_HEIGHT_SCALE})`,
   } as CSSProperties;
+}
+
+/** The mirrored opponent surface's card size, in the same custom properties
+ *  its fan measures with. Sized by the base card, not the hand's responsive
+ *  budget. */
+export function opponentHandFanSizingStyle(): CSSProperties {
+  return {
+    "--opponent-hand-card-w": `calc(var(--card-w) * ${OPPONENT_CARD_SCALE})`,
+    "--opponent-hand-card-h": `calc(var(--card-h) * ${OPPONENT_CARD_SCALE})`,
+  } as CSSProperties;
+}
+
+/** The inline `margin-left` for the hand's card at `handIndex`: the first card
+ *  of the hand section keeps a seam, every later card tucks under its
+ *  predecessor by the fan's overlap. One rule for the rendered cards and for
+ *  the probes that measure a draw's committed slot. */
+export function handCardMarginLeft(handIndex: number, fan: FanGeometry): string | number {
+  return handIndex === 0 ? 0 : fan.overlap;
 }

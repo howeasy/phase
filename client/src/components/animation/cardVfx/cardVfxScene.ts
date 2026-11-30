@@ -22,7 +22,7 @@ import {
   WebGLRenderer,
 } from "three";
 
-import type { ManaColor, ObjectId } from "../../../adapter/types.ts";
+import type { ObjectId } from "../../../adapter/types.ts";
 import type { CardPose } from "./cardAnchors.ts";
 import {
   type CardFlight,
@@ -46,14 +46,11 @@ import {
   damageStrikeKind,
 } from "./damageStrike.ts";
 import {
-  type CounterChangeParams,
-  createCounterChange,
   createLifeChange,
   type LifeChangeParams,
 } from "./tallyEffects.ts";
 import { type CounterRippleParams, counterRippleKind, createCounterRipple } from "./counterRipple.ts";
 import { createExileDissolve, type ExileDissolveParams, exileDissolveKind } from "./exileDissolve.ts";
-import { createLandingDust, landingDustKind } from "./landingDust.ts";
 
 /** One running effect. `update` draws a frame and returns whether it is still
  *  running; `dispose(silent)` frees it, and a silent dispose fires no
@@ -83,7 +80,6 @@ export interface SceneEffectKind {
 
 export const SCENE_EFFECT_KINDS: readonly SceneEffectKind[] = [
   cardFlightKind,
-  landingDustKind,
   cardShatterKind,
   cardBurnKind,
   exileDissolveKind,
@@ -107,11 +103,9 @@ export function fitPixelCamera(camera: PerspectiveCamera, w: number, h: number):
 }
 
 /** A card flight to start. `from` is the measured source; `null` continues the
- *  object's unreleased flight. `landingColors` tints the dust a battlefield
- *  landing kicks up at `full`; `null` is plain dust. */
+ *  object's unreleased flight. */
 export interface CardFlightRequest extends Omit<CardFlightParams, "from" | "back"> {
   from: CardPose | null;
-  landingColors: readonly ManaColor[] | null;
 }
 
 /** The permanent a board effect happens to. */
@@ -159,9 +153,8 @@ export interface CardVfxScene {
   startCounterRipple(request: CounterRippleParams): void;
   /** A sweep veils nothing: the permanents it reaches hold their own. */
   startBoardSweep(request: BoardSweepParams): void;
-  /** Life and counter changes play over their surface and veil nothing. */
+  /** Life changes play over the player's HUD and veil nothing. */
   startLifeChange(request: LifeChangeParams): void;
-  startCounterChange(request: CounterChangeParams): void;
   add(effect: SceneEffect): void;
   dispose(): void;
 }
@@ -351,19 +344,11 @@ class CardVfxSceneRuntime implements CardVfxScene, EffectHost {
       this.active.delete(previous);
       previous.dispose(true);
     }
-    const { landingColors, ...params } = request;
     const flight = createCardFlight(this, {
-      ...params,
+      ...request,
       from,
       back: this.backTexture,
-      onRelease: (reason) => {
-        if (reason === "land" && request.route.to === "Battlefield" && request.tier === "full") {
-          this.add(
-            createLandingDust(this, flight.currentState(), landingColors, request.pace, this.pixelRatio),
-          );
-        }
-        request.onRelease(reason);
-      },
+      onRelease: request.onRelease,
     });
     this.flights.set(objectId, flight);
     this.add(flight);
@@ -412,10 +397,6 @@ class CardVfxSceneRuntime implements CardVfxScene, EffectHost {
 
   startLifeChange(request: LifeChangeParams) {
     this.add(createLifeChange(this, request));
-  }
-
-  startCounterChange(request: CounterChangeParams) {
-    this.add(createCounterChange(this, request));
   }
 
   private addBoardEffect(objectId: ObjectId, effect: SceneEffect) {

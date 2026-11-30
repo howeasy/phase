@@ -1,9 +1,12 @@
+import { turnPlateStyle } from "../hud/turnPlate.ts";
 import { useCallback, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import type { PlayerId } from "../../adapter/types.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
+import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
+import { seatAttentionTone, turnMarkerFor } from "../../viewmodel/stateDisplay.ts";
 import { usePlayerAvatarImage } from "../../hooks/usePlayerAvatarImage.ts";
 import { usePlayerDesignations } from "../../hooks/usePlayerDesignations.ts";
 import { getSeatColor } from "../../hooks/useSeatColor.ts";
@@ -11,6 +14,8 @@ import { useHordeDeckMeta } from "../../hooks/useHordeDeckMeta.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { getOpponentDisplayName, useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { getWaitingForPlayerChoiceIds } from "../../viewmodel/gameStateView.ts";
+import { submissionForPrompt } from "../../viewmodel/promptSubmission.ts";
+import { LifeBar } from "../controls/LifeBar.tsx";
 import { LifeTotal } from "../controls/LifeTotal.tsx";
 import {
   CityBlessingBadge,
@@ -57,11 +62,15 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
   const activeAvatarSrc = avatar.src;
 
   const canActForWaitingState = useCanActForWaitingState();
+  const stateDisplay = useStateDisplay();
+  const turnMarker = turnMarkerFor(stateDisplay, stateDisplay.perspective, playerId);
+  const pulseTone = seatAttentionTone(stateDisplay, playerId);
   // Same authority + actor gate as PlayerHud / OpponentHud — this header is the
   // split-board seat surface, so it must offer exactly the same seats.
   const isValidPlayerTarget =
     canActForWaitingState && getWaitingForPlayerChoiceIds(waitingFor).includes(playerId);
-  const isTheirTurn = gameState?.active_player === playerId;
+  // CR 805.4a: a teammate's shared turn is the team's. The turn marker reads
+  // engine-published turn seats, so every teammate's split header is lit.
   const isUnderAttack = gameState?.combat?.attackers.some(
     (attacker) => attacker.attack_target.type === "Player" && attacker.attack_target.data === playerId,
   ) ?? false;
@@ -73,7 +82,8 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
 
   const choosePlayerTarget = useCallback(() => {
     if (!isValidPlayerTarget) return;
-    dispatch({ type: "ChooseTarget", data: { target: { Player: playerId } } });
+    const action = submissionForPrompt(useGameStore.getState().waitingFor, { Player: playerId });
+    if (action) dispatch(action);
   }, [dispatch, isValidPlayerTarget, playerId]);
 
   if (!player) return null;
@@ -86,20 +96,29 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
   const badgeScale = compact ? "[&>*]:scale-[0.62]" : "[&>*]:scale-75";
   const identityWidth = compact ? "w-[min(72%,18rem)]" : "w-[min(64%,28rem)]";
   const rootTargetChrome = isValidPlayerTarget
-    ? "cursor-pointer hover:border-cyan-300/70 hover:bg-cyan-950/45 hover:shadow-[0_0_24px_rgba(34,211,238,0.22)]"
+    ? "cursor-pointer hover:border-lime-300/70 hover:bg-lime-950/45 hover:shadow-[0_0_24px_rgba(163,230,53,0.22)]"
     : "";
-  const activeTurnChrome = isTheirTurn
-    ? "border-rose-300/70 bg-rose-950/58 shadow-[0_10px_26px_rgba(244,63,94,0.28)] after:absolute after:inset-x-1 after:bottom-0 after:h-0.5 after:rounded-full after:bg-rose-300 after:shadow-[0_0_10px_rgba(251,113,133,0.95)]"
-    : "";
+  // Turn mark style 1: the active seat's plate is filled below; an opposing
+  // active seat keeps the rose opponent border as its secondary cue. A legal
+  // target keeps its dashed lime affordance instead of the fill.
+  const showTurnFill = turnMarker.active && !isValidPlayerTarget;
+  const activeTurnChrome = turnMarker.tag === "theirs" ? "border-rose-300/70" : "";
 
   return (
     <div
-      className={`relative z-10 flex min-w-0 items-center justify-end rounded-sm border border-white/8 bg-slate-950/64 shadow-[0_8px_18px_rgba(0,0,0,0.24)] backdrop-blur-md transition-[background-color,border-color,box-shadow] duration-150 ${rootChrome} ${activeTurnChrome} ${rootTargetChrome} ${
-        isValidPlayerTarget ? "ring-1 ring-cyan-300/55" : ""
+      className={`relative z-10 flex min-w-0 items-center justify-end rounded-sm border border-white/8 bg-slate-950/64 shadow-[0_8px_18px_rgba(0,0,0,0.24)] backdrop-blur-md transition-[background-color,border-color,box-shadow] duration-150 ${rootChrome} ${activeTurnChrome} ${rootTargetChrome} ${pulseTone ? `state-plate-pulse state-plate-pulse-${pulseTone}` : ""} ${
+        isValidPlayerTarget ? "border-dashed ring-1 ring-lime-300/60" : ""
       }`}
       data-testid={`opponent-seat-header-${playerId}`}
       data-player-hud={String(playerId)}
-      style={{ borderTopColor: `${seatColor}aa` }}
+      data-turn-active={turnMarker.active ? "true" : undefined}
+      style={showTurnFill
+        ? {
+            borderTopColor: `${seatColor}aa`,
+            borderColor: `${seatColor}cc`,
+            boxShadow: `inset 0 -3px 0 ${seatColor}, inset 0 0 20px ${seatColor}44`,
+          }
+        : { borderTopColor: `${seatColor}aa` }}
     >
       <NextUpBadge
         playerId={playerId}
@@ -109,13 +128,18 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
       {isValidPlayerTarget ? (
         <button
           type="button"
-          className="absolute inset-0 z-0 cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200/75 focus-visible:ring-offset-1 focus-visible:ring-offset-slate-950"
+          data-hud-target=""
+          className="absolute inset-0 z-0 cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-200/75 focus-visible:ring-offset-1 focus-visible:ring-offset-slate-950"
           onClick={choosePlayerTarget}
           aria-label={t("opponentHud.targetPlayer", { name: label })}
           title={t("opponentHud.clickToTarget", { name: label })}
         />
       ) : null}
-      <div className={`pointer-events-none absolute left-1/2 top-1/2 z-10 flex min-w-0 ${identityWidth} -translate-x-1/2 -translate-y-1/2 items-center justify-center ${compact ? "gap-1" : "gap-1.5"}`}>
+      <div
+        className={`pointer-events-none absolute left-1/2 top-1/2 z-10 flex min-w-0 ${identityWidth} -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-lg ${compact ? "gap-1" : "gap-1.5"} ${turnMarker.active ? "px-1.5 py-0.5" : ""}`}
+        data-turn-active={turnMarker.active ? "true" : undefined}
+        style={showTurnFill ? turnPlateStyle(seatColor) : undefined}
+      >
         {activeAvatarSrc ? (
           // Portrait-preview on hover, matching the 1v1 OpponentHud avatar. The
           // enclosing identity block is pointer-events-none, so the tile must
@@ -127,7 +151,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
             seatColor={seatColor}
             title={isValidPlayerTarget ? t("opponentHud.clickToTarget", { name: label }) : label}
             className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-md border bg-slate-950 font-bold text-white transition ${avatarSize} ${
-              isValidPlayerTarget ? "pointer-events-none ring-2 ring-cyan-300/70" : "pointer-events-auto"
+              isValidPlayerTarget ? "pointer-events-none outline-2 outline-dashed outline-lime-300" : "pointer-events-auto"
             }`}
             style={{ borderColor: `${seatColor}cc`, backgroundColor: `${seatColor}44` }}
             onAvatarError={avatar.advanceFailedSource}
@@ -143,7 +167,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
         ) : (
           <div
             className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-md border bg-slate-950 font-bold text-white transition ${avatarSize} ${
-              isValidPlayerTarget ? "ring-2 ring-cyan-300/70" : ""
+              isValidPlayerTarget ? "outline-2 outline-dashed outline-lime-300" : ""
             }`}
             style={{ borderColor: `${seatColor}cc`, backgroundColor: `${seatColor}44` }}
             title={label}
@@ -154,19 +178,28 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
         )}
 
         <div className={`flex min-w-0 shrink items-center justify-center ${compact ? "gap-1" : "gap-1.5"}`}>
-          <span
-            className={`min-w-0 truncate text-center text-[10px] font-bold uppercase tracking-[0.16em] ${labelWidth}`}
-            style={{ color: seatColor }}
-          >
-            {label}
-          </span>
-          {isOnline && (
-            <span
-              className={`h-1.5 w-1.5 shrink-0 rounded-full ${disconnected ? "bg-red-500" : "bg-emerald-400"}`}
-              title={disconnected ? t("opponentHud.disconnected") : t("opponentHud.connected")}
+          <div className="flex min-w-0 flex-col items-center">
+            <div className={`flex min-w-0 items-center justify-center ${compact ? "gap-1" : "gap-1.5"}`}>
+              <span
+                className={`min-w-0 truncate text-center font-bold uppercase tracking-[0.16em] ${showTurnFill ? "text-[11px]" : "text-[10px]"} ${labelWidth}`}
+                title={label}
+                style={{ color: showTurnFill ? "#f8fafc" : seatColor }}
+              >
+                {label}
+              </span>
+              {isOnline && (
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${disconnected ? "bg-red-500" : "bg-emerald-400"}`}
+                  title={disconnected ? t("opponentHud.disconnected") : t("opponentHud.connected")}
+                />
+              )}
+              <LifeTotal playerId={playerId} size="sm" hideLabel />
+            </div>
+            <LifeBar
+              playerId={playerId}
+              className={compact ? "w-[6.5rem] max-w-full" : "w-[8.75rem] max-w-full"}
             />
-          )}
-          <LifeTotal playerId={playerId} size="sm" hideLabel />
+          </div>
           <PlayerLatency playerId={playerId} />
           {/* The enclosing identity block is pointer-events-none (so the
               header's full-area target button owns clicks while this seat is a

@@ -7,8 +7,8 @@ import {
   formatLifeReadout,
   lifeReadoutTitle,
   lifeTierClass,
-  useDisplayedLife,
 } from "../../hooks/useDisplayedLife.ts";
+import { useLifeBarModel } from "../../hooks/useLifeBar.ts";
 import { usePresentationPace } from "../../hooks/usePresentationPace.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -22,7 +22,7 @@ interface LifeTotalProps {
 
 export function LifeTotal({ playerId, size = "default", hideLabel = false }: LifeTotalProps) {
   const { t } = useTranslation("game");
-  const readout = useDisplayedLife(playerId);
+  const { readout, model } = useLifeBarModel(playerId);
   const life = formatLifeReadout(readout);
   // Engine-derived: this seat has no life total (the Horde). Never inferred from
   // format/archenemy on the client — the engine publishes the fact.
@@ -61,7 +61,7 @@ export function LifeTotal({ playerId, size = "default", hideLabel = false }: Lif
 
       // Same delay the overlay records the new total on, so the flash and the
       // number it is flashing about land together.
-      const impactDelay = lifeChangeImpactDelayMs(effect, activeStep.effects, playerId, damageCauseState());
+      const impactDelay = lifeChangeImpactDelayMs(activeStep.effects, playerId, damageCauseState());
       if (impactDelay > 0) {
         impactTimerRef.current = setTimeout(flashLifeChange, impactDelay * pace);
       } else {
@@ -78,8 +78,15 @@ export function LifeTotal({ playerId, size = "default", hideLabel = false }: Lif
     };
   }, [activeStep, playerId, pace]);
 
-  const colorClass = lifeTierClass(readout);
+  const colorClass = model?.numberColorHex ? "" : lifeTierClass(readout);
+  const numberColor = model?.numberColorHex ?? null;
   const title = lifeReadoutTitle(t, readout);
+  // Above the starting total the accessible name states the surplus; the bar is
+  // decorative and the number never grows a "+N" label.
+  const surplusLabel =
+    model && model.surplus > 0
+      ? t("lifeTotal.surplus", { life, surplus: model.surplus })
+      : undefined;
 
   const flashBg =
     flashColor === "red"
@@ -136,8 +143,11 @@ export function LifeTotal({ playerId, size = "default", hideLabel = false }: Lif
         initial={{ scale: 1.3 }}
         animate={{ scale: 1 }}
         transition={{ duration: 0.2 }}
-        title={title}
-        aria-label={title}
+        title={surplusLabel ?? title}
+        aria-label={surplusLabel ?? title}
+        style={
+          numberColor ? { color: numberColor } : undefined
+        }
         className={`rounded-md px-1 py-0.5 font-bold tabular-nums transition-colors duration-400 ${size === "sm" ? "" : "lg:px-1.5"} ${sizeClass} ${colorClass} ${flashBg}`}
       >
         {life}

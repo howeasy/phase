@@ -1,5 +1,5 @@
 import { act, createRef } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameState, TargetRef, WaitingFor } from "../../../adapter/types.ts";
@@ -8,6 +8,9 @@ import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import {
   buildCopyTargetSlot,
   buildGameState,
+  buildPlayers,
+  gameStateFactory,
+  buildPriorityWaitingFor,
   buildTargetSelectionProgress,
   buildTargetSelectionSlot,
   chooseTokenHostWaitingForFactory,
@@ -16,7 +19,13 @@ import {
   returnAsAuraTargetWaitingForFactory,
   targetSelectionWaitingForFactory,
 } from "../../../test/factories/gameStateFactory.ts";
+import { OpponentHud } from "../OpponentHud.tsx";
 import { PlayerHud } from "../PlayerHud.tsx";
+import {
+  OWN_PRIORITY_PAUSE_MS,
+  PRIORITY_PAUSE_MS,
+} from "../../../viewmodel/stateDisplay.ts";
+import { resetPriorityPauseClock } from "../../../hooks/useRosePriorityLight.ts";
 
 describe("PlayerHud", () => {
   beforeEach(() => {
@@ -26,10 +35,13 @@ describe("PlayerHud", () => {
     // `afterEach`, so one spectator row cannot make every later seated row inert.
     useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false });
     useGameStore.setState({ gameState: buildGameState(), gameMode: null, waitingFor: null });
+    resetPriorityPauseClock();
   });
 
   afterEach(() => {
     cleanup();
+    resetPriorityPauseClock();
+    vi.useRealTimers();
   });
 
   it("renders local poison and speed as compact accessible badges", () => {
@@ -60,6 +72,143 @@ describe("PlayerHud", () => {
 
     expect(ref.current).toHaveAttribute("data-player-hud", "0");
     expect(ref.current?.querySelector("[data-player-hud-side-controls]")).not.toBeNull();
+  });
+
+  it("puts all ten phase tiles in the docked bar, with the current one named", () => {
+    // The desktop slim bar replaces the stacked label/tiles/plate: one 50px
+    // row with the tiles between the life block and the plate's content. The
+    // amber tick follows the same `data-phase-current` marker as before.
+    render(<PlayerHud />);
+
+    const bar = document.querySelector<HTMLElement>("[data-hud-plate]");
+    expect(bar).not.toBeNull();
+    expect(bar).toHaveClass("h-[50px]", "rounded-[10px]");
+
+    const tiles = screen.getByTestId("bar-phase-tiles");
+    expect(within(tiles).getAllByRole("button", { name: /^Phase stop:/ })).toHaveLength(10);
+
+    const current = within(tiles).getByRole("button", { name: /First main phase/ });
+    expect(current).toHaveAttribute("data-phase-current", "true");
+    expect(current).toHaveTextContent("Main 1");
+    expect(current).toHaveClass("h-7");
+
+    // The turn-owner line is the bar's own block, and no step name lives on it.
+    expect(bar).toHaveTextContent("Your turn");
+    expect(bar).not.toHaveTextContent("Main 1 ·");
+    // The old floating row and its three groups are gone on the normal desktop.
+    expect(screen.queryByTestId("hud-phase-row")).toBeNull();
+  });
+
+  it("keeps every stop reachable from the narrow bar through the popover", () => {
+    render(<PlayerHud />);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Open phase stop settings/ }),
+    );
+
+    const stops = screen.getByTestId("bar-phase-stops");
+    expect(within(stops).getAllByRole("button", { name: /^Phase stop:/ })).toHaveLength(10);
+  });
+
+  it("gives the phase tiles' room back first, then moves the badges into the bar popover", () => {
+    const gameState = buildGameState();
+    gameState.players[0].speed = 3;
+    act(() => useGameStore.setState({ gameState }));
+    render(<PlayerHud />);
+    expect(screen.getByLabelText("Speed 3")).toBeInTheDocument();
+
+    // happy-dom lays nothing out, so stand in for a slot narrower than the
+    // row the bar can render. A resize is the input that resets the measured
+    // ladder, exactly as a window resize or a log toggle would. The row's
+    // overflow depends on the chosen arrangement, like the real one: the ten
+    // tiles do not fit, the current step alone does.
+    const content = document.querySelector<HTMLElement>("[data-hud-bar-content]");
+    expect(content).not.toBeNull();
+    Object.defineProperty(content!, "clientWidth", { configurable: true, value: 206 });
+    Object.defineProperty(content!, "scrollWidth", {
+      configurable: true,
+      get: () =>
+        document.querySelector('[data-player-bar-layout="full"]') ? 300 : 180,
+    });
+
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+
+    // All ten tiles cannot fit, but the row still can: the current step alone
+    // stays, and the badges stay inline.
+    expect(document.querySelector("[data-player-bar-layout]")).toHaveAttribute(
+      "data-player-bar-layout",
+      "compact",
+    );
+    expect(screen.getByLabelText("Speed 3")).toBeInTheDocument();
+
+    // Now the trailing row itself cannot fit either: it moves into the popover
+    // rather than being clipped away.
+    const trailing = document.querySelector<HTMLElement>("[data-hud-bar-trailing]");
+    expect(trailing).not.toBeNull();
+    Object.defineProperty(trailing!, "clientWidth", { configurable: true, value: 40 });
+    Object.defineProperty(trailing!, "scrollWidth", { configurable: true, value: 160 });
+    // A badge appearing is what moves this line in the real bar: any render
+    // re-measures. A new state object forces that render here.
+    act(() => useGameStore.setState({ gameState: { ...gameState } }));
+
+    expect(document.querySelector("[data-player-bar-layout]")).toHaveAttribute(
+      "data-player-bar-layout",
+      "collapsed",
+    );
+    expect(screen.queryByLabelText("Speed 3")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show more bar details" }));
+    expect(screen.getByLabelText("Speed 3")).toBeInTheDocument();
+    // The phase stops travel with it, so no stop became unreachable.
+    expect(
+      within(screen.getByTestId("bar-phase-stops")).getAllByRole("button", {
+        name: /^Phase stop:/,
+      }),
+    ).toHaveLength(10);
+  });
+
+  it("gives the life block one fixed width and keeps a long name's full text", () => {
+    act(() =>
+      useGameStore.setState({
+        gameState: gameStateFactory.withPlayers(0, 1, 2).activePlayer(1).onTurn(3).build(),
+        gameMode: null,
+        waitingFor: null,
+      }),
+    );
+    act(() =>
+      useMultiplayerStore.setState({
+        playerNames: new Map([[1, "Anje Falkenrath, the Long-Named"]]),
+      }),
+    );
+
+    render(<PlayerHud />);
+
+    const turn = screen.getByTestId("bar-turn-owner");
+    expect(turn).toHaveClass("truncate");
+    expect(turn).toHaveAttribute("title", expect.stringContaining("Anje Falkenrath"));
+    // The visible word is CSS-truncated; the text (hence the accessible name)
+    // keeps the whole line.
+    expect(turn.textContent).toContain("Anje Falkenrath, the Long-Named");
+    // The turn line sits in a flex row with the optional YOUR/THEIR TURN tag;
+    // the fixed-width block is that row's parent.
+    expect(turn.parentElement?.parentElement?.className).toContain("w-[104px]");
+    expect(turn.parentElement?.parentElement?.className).toContain("min-w-[104px]");
+
+    act(() => useMultiplayerStore.setState({ playerNames: new Map() }));
+  });
+
+  it("names steps without a tile (Untap) in the bar", () => {
+    act(() => {
+      useGameStore.setState({ gameState: buildGameState({ phase: "Untap" }) });
+    });
+
+    render(<PlayerHud />);
+
+    const names = screen.getAllByTestId("bar-step-name");
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) expect(name).toHaveTextContent("Untap");
   });
 
   it("hides local zero poison counters", () => {
@@ -95,7 +244,7 @@ describe("PlayerHud", () => {
   // otherwise (HudPlate.tsx), so `[data-hud-plate]`'s tagName reads
   // `isValidTarget` directly.
   describe("player-target affordance", () => {
-    const plateTag = () => document.querySelector("[data-hud-plate]")?.tagName;
+    const plateTag = () => document.querySelector("[data-hud-target]")?.tagName;
 
     function mount(waitingFor: WaitingFor, gameState: GameState = buildGameState()) {
       const dispatch = vi.fn().mockResolvedValue([]);
@@ -139,7 +288,7 @@ describe("PlayerHud", () => {
       );
 
       expect(plateTag()).toBe("BUTTON");
-      fireEvent.click(document.querySelector("[data-hud-plate]")!);
+      fireEvent.click(document.querySelector("[data-hud-target]")!);
       expect(dispatch).toHaveBeenCalledWith({
         type: "ChooseTarget",
         data: { target: { Player: 0 } },
@@ -157,7 +306,7 @@ describe("PlayerHud", () => {
       );
 
       expect(plateTag()).toBe("BUTTON");
-      fireEvent.click(document.querySelector("[data-hud-plate]")!);
+      fireEvent.click(document.querySelector("[data-hud-target]")!);
       expect(dispatch).toHaveBeenCalledWith({
         type: "ChooseTarget",
         data: { target: { Player: 0 } },
@@ -175,7 +324,7 @@ describe("PlayerHud", () => {
       );
 
       expect(plateTag()).toBe("BUTTON");
-      fireEvent.click(document.querySelector("[data-hud-plate]")!);
+      fireEvent.click(document.querySelector("[data-hud-target]")!);
       expect(dispatch).toHaveBeenCalledWith({
         type: "ChooseTarget",
         data: { target: { Player: 0 } },
@@ -194,7 +343,7 @@ describe("PlayerHud", () => {
       );
 
       expect(plateTag()).toBe("BUTTON");
-      fireEvent.click(document.querySelector("[data-hud-plate]")!);
+      fireEvent.click(document.querySelector("[data-hud-target]")!);
       expect(dispatch).toHaveBeenCalledWith({
         type: "ChooseTarget",
         data: { target: { Player: 0 } },
@@ -211,7 +360,7 @@ describe("PlayerHud", () => {
       });
 
       expect(plateTag()).toBe("BUTTON");
-      fireEvent.click(document.querySelector("[data-hud-plate]")!);
+      fireEvent.click(document.querySelector("[data-hud-target]")!);
       expect(dispatch).toHaveBeenCalledWith({
         type: "ChooseTarget",
         data: { target: { Player: 0 } },
@@ -225,7 +374,7 @@ describe("PlayerHud", () => {
       });
 
       expect(plateTag()).toBe("DIV");
-      fireEvent.click(document.querySelector("[data-hud-plate]")!);
+      fireEvent.click(document.querySelector("[data-hud-target]")!);
       expect(dispatch).not.toHaveBeenCalled();
     });
 
@@ -235,8 +384,23 @@ describe("PlayerHud", () => {
       const { dispatch } = mount(targetSelection([1]));
 
       expect(plateTag()).toBe("DIV");
-      fireEvent.click(document.querySelector("[data-hud-plate]")!);
+      fireEvent.click(document.querySelector("[data-hud-target]")!);
       expect(dispatch).not.toHaveBeenCalled();
+    });
+
+    // One colour for one meaning: a valid target is the dashed lime mark the
+    // battlefield, stack and zones use — never the turn colour.
+    it("marks a targetable seat in dashed lime and an inert seat without it", () => {
+      mount(targetSelection([0]));
+      const targetPlate = document.querySelector("[data-hud-plate]")!;
+      expect(targetPlate.className).toContain("border-dashed");
+      expect(targetPlate.className).toContain("border-lime-300/70");
+
+      cleanup();
+      mount(targetSelection([1]));
+      const inertPlate = document.querySelector("[data-hud-plate]")!;
+      expect(inertPlate.className).not.toContain("border-dashed");
+      expect(inertPlate.className).not.toContain("border-lime-300/70");
     });
 
     // V7 — the fix. `dispatch.ts` silently refuses a spectator's action, so
@@ -244,7 +408,7 @@ describe("PlayerHud", () => {
     it("gives a spectating client no affordance, and the seated client the same fixture as a reach guard", () => {
       const seated = mount(targetSelection([0]));
       expect(plateTag()).toBe("BUTTON");
-      fireEvent.click(document.querySelector("[data-hud-plate]")!);
+      fireEvent.click(document.querySelector("[data-hud-target]")!);
       expect(seated.dispatch).toHaveBeenCalledWith({
         type: "ChooseTarget",
         data: { target: { Player: 0 } },
@@ -264,7 +428,7 @@ describe("PlayerHud", () => {
       render(<PlayerHud />);
 
       expect(plateTag()).toBe("DIV");
-      fireEvent.click(document.querySelector("[data-hud-plate]")!);
+      fireEvent.click(document.querySelector("[data-hud-target]")!);
       expect(dispatch).not.toHaveBeenCalled();
     });
 
@@ -301,7 +465,7 @@ describe("PlayerHud", () => {
         expect(document.querySelector("[data-player-hud]")?.getAttribute("data-player-hud"))
           .toBe("1");
         expect(plateTag()).toBe("BUTTON");
-        fireEvent.click(document.querySelector("[data-hud-plate]")!);
+        fireEvent.click(document.querySelector("[data-hud-target]")!);
         expect(dispatch).toHaveBeenCalledWith({
           type: "ChooseTarget",
           data: { target: { Player: 1 } },
@@ -314,9 +478,83 @@ describe("PlayerHud", () => {
         expect(document.querySelector("[data-player-hud]")?.getAttribute("data-player-hud"))
           .toBe("1");
         expect(plateTag()).toBe("DIV");
-        fireEvent.click(document.querySelector("[data-hud-plate]")!);
+        fireEvent.click(document.querySelector("[data-hud-target]")!);
         expect(dispatch).not.toHaveBeenCalled();
       });
+    });
+  });
+
+  describe("seat attention", () => {
+    function plate(playerId: number): HTMLElement {
+      return document.querySelector<HTMLElement>(
+        `[data-player-hud="${playerId}"] [data-hud-plate]`,
+      )!;
+    }
+
+    it("pulses only the piloted plate while a client controls another player's turn", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(0);
+      act(() => {
+        useGameStore.setState({
+          gameMode: "online",
+          gameState: buildGameState({
+            turn_number: 4,
+            active_player: 1,
+            turn_decision_controller: 0,
+            priority_player: 1,
+            players: buildPlayers([{ id: 0 }, { id: 1 }]),
+          }),
+          waitingFor: buildPriorityWaitingFor({ data: { player: 1 } }),
+        });
+      });
+
+      render(
+        <>
+          <PlayerHud />
+          <OpponentHud />
+        </>,
+      );
+
+      // The piloted seat is rendered at the bottom and is the one that acts,
+      // but an ordinary priority window waits for the short shared pause.
+      expect(plate(1)).not.toHaveClass("state-plate-pulse");
+      act(() => {
+        vi.advanceTimersByTime(OWN_PRIORITY_PAUSE_MS);
+      });
+      expect(plate(1)).toHaveClass("state-plate-pulse-emerald");
+      // The controller's own plate must not pulse as well (CR 723.1).
+      expect(plate(0)).not.toHaveClass("state-plate-pulse");
+    });
+
+    it("keeps the auto-pass pulse on the bottom plate, not the opponent holding priority", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(0);
+      act(() => {
+        useGameStore.setState({
+          gameMode: "online",
+          gameState: buildGameState({
+            turn_number: 4,
+            active_player: 0,
+            players: buildPlayers([{ id: 0 }, { id: 1 }]),
+            auto_pass: { 0: { type: "UntilTurnBoundary", until: "EndOfCurrentTurn" } },
+          }),
+          waitingFor: buildPriorityWaitingFor({ data: { player: 1 } }),
+        });
+      });
+
+      render(
+        <>
+          <PlayerHud />
+          <OpponentHud />
+        </>,
+      );
+
+      expect(plate(0)).not.toHaveClass("state-plate-pulse");
+      act(() => {
+        vi.advanceTimersByTime(PRIORITY_PAUSE_MS);
+      });
+      expect(plate(0)).toHaveClass("state-plate-pulse-amber");
+      expect(plate(1)).not.toHaveClass("state-plate-pulse");
     });
   });
 });
