@@ -1,4 +1,5 @@
 import type { PlayerId } from "../../adapter/types.ts";
+import { PriorityControl } from "../controls/PriorityControl.tsx";
 import { CommandDock } from "../zone/CommandDock.tsx";
 import { TurnStatusLine } from "../hud/TurnStatusLine.tsx";
 import { ActionButton } from "./ActionButton.tsx";
@@ -11,9 +12,10 @@ import { ActionRailStatusRow } from "./ActionRailStatusRow.tsx";
  *
  * One 300px column, top to bottom, matching the mock-up's order:
  *   command zone cards
- *   tool bar (hand, Control, day/night, compact yields, then "more" for the
+ *   tool bar (hand, day/night, compact yields, then "more" for the
  *   standing auto-choices — one row, never wrapped)
  *   message panel (`TurnStatusLine variant="panel"`, at most two lines)
+ *   Priority control (four modes inline, with the selected mode's explanation)
  *   secondary buttons (one equal-width 32px row)
  *   primary button (56px, last row of `ActionButton`'s panel)
  * Tips and nudges are rendered by the page directly above this column.
@@ -41,6 +43,7 @@ export function ActionRailColumn({
       <CommandDock playerId={playerId} isMirrored={false} splitOverview={splitOverview} />
       <ActionRailStatusRow playerHud={playerHud} hideTurnStatus />
       <TurnStatusLine variant="panel" />
+      <PriorityControl className="w-full" />
       <ActionButton />
     </div>
   );

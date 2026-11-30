@@ -1,0 +1,29 @@
+[
+  {
+    "authority_status": "proposed_p2_seam",
+    "census_site_count": 7,
+    "classification": "proposed_authority",
+    "command_family": "Turn/combat/game outcome",
+    "command_scopes": [
+      {
+        "family": "Turn/combat/game outcome",
+        "scope": "Latch an AutoPass submitter on a new opposing stack push. Clear only that actor's latch on a non-preference action, a change of mode, or elimination."
+      }
+    ],
+    "composition_policy": "Apply idempotent insertions and removals by actor in command order. Preserve other actors' latches and the standing mode; an unchanged preference sync is not an acknowledgement.",
+    "excluded_clone_site_ids": [
+      "crates/engine/src/game/visibility.rs:3862:filter_state_for_scope:mut_method:retain"
+    ],
+    "excluded_non_gamestate_site_ids": [],
+    "field": "priority_passing_interrupted",
+    "final_authority": "crate::game::turns::apply_resolved_turn_transition (P2, new)",
+    "owning_module": "crates/engine/src/game/turns.rs",
+    "reachable_site_count": 5,
+    "reroute_site_ids": [
+      "crates/engine/src/game/elimination.rs:2510:do_eliminate:mut_method:remove",
+      "crates/engine/src/game/engine.rs:1612:apply_action_boundary_core:mut_method:remove",
+      "crates/engine/src/game/engine.rs:12606:apply_action:mut_method:remove",
+      "crates/engine/src/game/priority.rs:421:latch_auto_pass_interruptions:mut_method:insert"
+    ]
+  }
+]

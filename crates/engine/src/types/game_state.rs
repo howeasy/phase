@@ -19973,6 +19973,20 @@ pub(crate) fn validate_trigger_firing_coherence(state: &GameState) -> Result<(),
 /// spell (CR 608.3: its resolution is not the instant/sorcery path) is rejected
 /// rather than published.
 pub(crate) fn validate_owed_spell_final_part_coherence(state: &GameState) -> Result<(), String> {
+    if let Some(outcome) = state.resolving_stack_outcome {
+        use crate::types::events::StackResolutionOutcome;
+        if !matches!(
+            outcome,
+            StackResolutionOutcome::Resolved | StackResolutionOutcome::AllTargetsIllegal
+        ) || state.resolving_spell_final_part.is_some()
+            || !state
+                .resolving_stack_entry
+                .as_ref()
+                .is_some_and(|entry| matches!(entry.kind, StackEntryKind::Spell { .. }))
+        {
+            return Err("a parked stack outcome must belong to a spell finishing its move".into());
+        }
+    }
     let Some(owed) = state.resolving_spell_final_part else {
         return Ok(());
     };
@@ -28314,6 +28328,11 @@ pub enum AutoPassMode {
 /// narrow fast path for the active player's empty-stack Upkeep, Draw, and End
 /// windows. `FullControl` never auto-passes at all.
 ///
+/// `AutoPass` passes every window the player receives until a *new* opposing
+/// stack object or a required choice interrupts it; the interruption is the
+/// per-actor latch `GameState::priority_passing_interrupted`, and the mode
+/// itself stays selected throughout.
+///
 /// `FullControl` is deliberately NOT expressible as a `phase_stops` entry on
 /// every phase: `GameState::phase_stop_hit` is consulted only for empty-stack
 /// initial windows (`ai_support/mod.rs`), whereas Full Control must also hold a
@@ -28323,6 +28342,10 @@ pub enum PriorityPassingMode {
     #[default]
     Standard,
     SkipLowUseWindows,
+    /// CR 117.3d + CR 117.4: standing pre-commitment to pass priority in every
+    /// window except one interrupted by new opposing stack activity. Passes are
+    /// ordinary `PassPriority` passes; nothing is resolved directly.
+    AutoPass,
     /// CR 117.1: hold every priority window this player receives. Outranks any
     /// auto-pass session, including one another player installed.
     FullControl,
@@ -31033,6 +31056,15 @@ declare_game_state! {
     #[serde(serialize_with = "crate::types::deterministic_serde::hash_map")]
     pub priority_passing_modes: HashMap<PlayerId, PriorityPassingMode>,
 
+    /// Actors whose [`PriorityPassingMode::AutoPass`] window is interrupted: a
+    /// new object controlled by an opponent was put onto (or copied onto) the
+    /// stack while they held the mode. The mode itself is untouched, so it stays
+    /// the single persisted preference. Cleared when the actor takes any real
+    /// game action or changes mode. An unchanged preference sync, reconnect
+    /// or subsequent change to the stack does not acknowledge that activity.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub priority_passing_interrupted: BTreeSet<PlayerId>,
+
     /// CR 605.3: Lands manually tapped for mana via TapLandForMana this priority window.
     /// Per-player map enables multiplayer correctness (e.g., UnlessPayment opponent tapping).
     /// Cleared on priority pass, cast, non-mana action, or phase transition.
@@ -32822,6 +32854,10 @@ declare_game_state! {
     /// `resolving_stack_entry` like `resolving_trigger_firing`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) resolving_spell_final_part: Option<OwedSpellFinalPart>,
+    /// Outcome of the resolving spell whose final zone change is waiting for
+    /// a decision. The carrier owns the report, not a copy of its ability.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) resolving_stack_outcome: Option<crate::types::events::StackResolutionOutcome>,
     /// CR 400.7 + CR 608.2h: the exact object — storage id and incarnation —
     /// the resolution carrier (`resolving_stack_entry`) resolves, pinned by
     /// `stack::begin_resolving_stack_entry` while it is still on the stack and
@@ -41945,6 +41981,11 @@ impl GameState {
             .unwrap_or_default()
     }
 
+    /// New opposing activity has not yet been acknowledged by this actor.
+    pub fn priority_passing_interrupted(&self, player: PlayerId) -> bool {
+        self.priority_passing_interrupted.contains(&player)
+    }
+
     /// CR 730.2: True if `object_id` is an absorbed (non-surviving) component of
     /// some merged permanent. Such a component is part of one battlefield object
     /// (the merged permanent, identified by the surviving target's `ObjectId`) and
@@ -42360,6 +42401,7 @@ impl GameState {
             auto_pass: HashMap::new(),
             phase_stops: HashMap::new(),
             priority_passing_modes: HashMap::new(),
+            priority_passing_interrupted: BTreeSet::new(),
             lands_tapped_for_mana: HashMap::new(),
             prepaid_mulligan_bottoms: HashMap::new(),
             match_config: MatchConfig::default(),
@@ -42560,6 +42602,7 @@ impl GameState {
             resolving_stack_entry: None,
             resolving_trigger_firing: None,
             resolving_spell_final_part: None,
+            resolving_stack_outcome: None,
             resolving_stack_object: None,
             pending_resolution_completion: None,
             resolution_source_relatch: None,
@@ -46530,6 +46573,7 @@ impl GameState {
             auto_pass: _,
             phase_stops: _,
             priority_passing_modes: _,
+            priority_passing_interrupted: _,
             lands_tapped_for_mana: _,
             prepaid_mulligan_bottoms: _,
             debug_mode: _,
@@ -46694,6 +46738,7 @@ impl GameState {
             turn_up_paid_cost_source: _,
             resolving_trigger_firing: _,
             resolving_spell_final_part: _,
+            resolving_stack_outcome: _,
             resolving_stack_object: _,
             pending_resolution_completion: _,
             lki_copiable_values: _,
@@ -48174,6 +48219,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         auto_pass: _,
         phase_stops: _,
         priority_passing_modes: _,
+        priority_passing_interrupted: _,
         lands_tapped_for_mana: _,
         prepaid_mulligan_bottoms: _,
         debug_mode: _,
@@ -48379,6 +48425,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         resolving_stack_entry: _,
         resolving_trigger_firing: _,
         resolving_spell_final_part: _,
+        resolving_stack_outcome: _,
         // `resolving_stack_object` (CR 400.7 resolution-object pin): EXCLUDED, like the
         // carrier `resolving_stack_entry` it is derived from — a pure function of that
         // carrier and its object's incarnation at install, cleared with it. Comparing an
@@ -48911,6 +48958,7 @@ impl PartialEq for GameState {
             && self.auto_pass == other.auto_pass
             && self.phase_stops == other.phase_stops
             && self.priority_passing_modes == other.priority_passing_modes
+            && self.priority_passing_interrupted == other.priority_passing_interrupted
             && self.lands_tapped_for_mana == other.lands_tapped_for_mana
             && self.match_config == other.match_config
             && self.match_phase == other.match_phase
@@ -49020,6 +49068,7 @@ impl PartialEq for GameState {
             && self.spell_cast_reversal == other.spell_cast_reversal
             && self.pending_resolution_completion == other.pending_resolution_completion
             && self.resolving_spell_final_part == other.resolving_spell_final_part
+            && self.resolving_stack_outcome == other.resolving_stack_outcome
             && self.resolution_coin_flip == other.resolution_coin_flip
             && self.pending_player_scope_sacrifice_choice
                 == other.pending_player_scope_sacrifice_choice
@@ -59396,10 +59445,17 @@ mod tests {
         let mut state = GameState::new_two_player(42);
         let standard_json = serde_json::to_value(&state).unwrap();
         assert!(standard_json.get("priority_passing_modes").is_none());
+        assert!(standard_json.get("priority_passing_interrupted").is_none());
+        let legacy: GameState = serde_json::from_value(standard_json).unwrap();
+        assert!(!legacy.priority_passing_interrupted(PlayerId(0)));
 
         state
             .priority_passing_modes
             .insert(PlayerId(0), PriorityPassingMode::SkipLowUseWindows);
+        state
+            .priority_passing_modes
+            .insert(PlayerId(1), PriorityPassingMode::AutoPass);
+        state.priority_passing_interrupted.insert(PlayerId(1));
         let json = serde_json::to_value(&state).unwrap();
         assert_eq!(json["priority_passing_modes"]["0"], "SkipLowUseWindows");
         let decoded: GameState = serde_json::from_value(json).unwrap();
@@ -59409,8 +59465,9 @@ mod tests {
         );
         assert_eq!(
             decoded.priority_passing_mode(PlayerId(1)),
-            PriorityPassingMode::Standard
+            PriorityPassingMode::AutoPass
         );
+        assert!(decoded.priority_passing_interrupted(PlayerId(1)));
     }
 
     /// V2: the canonical new wire form round-trips for both boundaries, and

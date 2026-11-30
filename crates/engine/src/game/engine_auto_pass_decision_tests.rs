@@ -78,6 +78,11 @@ fn add_untapped_creature(state: &mut GameState, controller: PlayerId, card_id: u
     );
     let object = state.objects.get_mut(&object_id).unwrap();
     object.card_types.core_types.push(CoreType::Creature);
+    object.base_card_types = object.card_types.clone();
+    object.base_power = Some(2);
+    object.power = object.base_power;
+    object.base_toughness = Some(2);
+    object.toughness = object.base_toughness;
     object.summoning_sick = false;
     object_id
 }
@@ -3525,4 +3530,370 @@ fn teammate_my_next_turn_start_clears_at_team_next_turn() {
         !state.auto_pass.contains_key(&PlayerId(1)),
         "MyNextTurnStart must clear at the owner's team next turn"
     );
+}
+
+fn auto_pass_state() -> GameState {
+    let mut state = priority_state();
+    state
+        .priority_passing_modes
+        .insert(PlayerId(0), PriorityPassingMode::AutoPass);
+    state
+}
+
+/// CR 117.3d + CR 405.1 + CR 102.3: only a *new* object an opponent puts on the
+/// stack interrupts an AutoPass actor — their own object, an object that was
+/// already there, and a non-AutoPass actor's preference never do.
+#[test]
+fn only_a_new_opposing_stack_put_latches_an_auto_pass_actor() {
+    let mut events = Vec::new();
+
+    let mut state = auto_pass_state();
+    crate::game::stack::push_to_stack(&mut state, stack_entry(PlayerId(0)), &mut events);
+    assert!(
+        state.priority_passing_interrupted.is_empty(),
+        "an own object never interrupts"
+    );
+
+    crate::game::stack::push_to_stack(&mut state, stack_entry(PlayerId(1)), &mut events);
+    assert!(state.priority_passing_interrupted.contains(&PlayerId(0)));
+    assert_eq!(
+        crate::game::derived_views::derive_views(&state, Some(PlayerId(0))).pass_destination,
+        Some(crate::game::derived_views::PassDestination::Resolve)
+    );
+    assert!(
+        !state.priority_passing_interrupted.contains(&PlayerId(1)),
+        "the opponent's own object does not interrupt the opponent"
+    );
+
+    // An opposing object already on the stack before the mode was selected is
+    // not new activity: it is neither inferred from depth nor from its id.
+    let mut existing = priority_state();
+    push_simple_stack_entry(&mut existing, 40_001, PlayerId(1));
+    apply(
+        &mut existing,
+        PlayerId(0),
+        GameAction::SetPriorityPassingMode {
+            mode: PriorityPassingMode::AutoPass,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        existing.priority_passing_mode(PlayerId(0)),
+        PriorityPassingMode::AutoPass
+    );
+    assert!(existing.priority_passing_interrupted.is_empty());
+
+    // Every other mode ignores the put.
+    let mut standard = priority_state();
+    standard
+        .priority_passing_modes
+        .insert(PlayerId(0), PriorityPassingMode::SkipLowUseWindows);
+    crate::game::stack::push_to_stack(&mut standard, stack_entry(PlayerId(1)), &mut events);
+    assert!(standard.priority_passing_interrupted.is_empty());
+}
+
+/// CR 707.10: a copy put onto the stack by an opponent interrupts like any put.
+#[test]
+fn an_opposing_copy_latches_an_auto_pass_actor() {
+    let mut state = auto_pass_state();
+    let mut events = Vec::new();
+    crate::game::stack::push_copy_to_stack(&mut state, stack_entry(PlayerId(1)), None, &mut events);
+    assert!(state.priority_passing_interrupted.contains(&PlayerId(0)));
+}
+
+/// CR 117.3d: the standing AutoPass answer passes ordinary windows, holds an
+/// interrupted one, and never outranks Full Control.
+#[test]
+fn standing_auto_pass_decision_follows_the_interruption_latch() {
+    let state = auto_pass_state();
+    assert!(is_pass(&priority_auto_pass_decision(&state, PlayerId(0))));
+
+    // No standing mode: the no-session `Exit` answer is unchanged.
+    let standard = priority_state();
+    assert!(matches!(
+        priority_auto_pass_decision(&standard, PlayerId(0)),
+        AutoPassDecision::Exit
+    ));
+
+    // An opposing object already on the stack, not latched, is passed.
+    let mut existing = auto_pass_state();
+    push_simple_stack_entry(&mut existing, 40_011, PlayerId(1));
+    assert!(is_pass(&priority_auto_pass_decision(
+        &existing,
+        PlayerId(0)
+    )));
+
+    // Latched: the window is the player's, and the mode is still AutoPass.
+    let mut interrupted = existing.clone();
+    interrupted.priority_passing_interrupted.insert(PlayerId(0));
+    assert!(is_break(&priority_auto_pass_decision(
+        &interrupted,
+        PlayerId(0)
+    )));
+    assert_eq!(
+        interrupted.priority_passing_mode(PlayerId(0)),
+        PriorityPassingMode::AutoPass
+    );
+
+    // Activity is acknowledged by the player, not by observing a stack depth.
+    interrupted.stack.clear();
+    assert!(is_break(&priority_auto_pass_decision(
+        &interrupted,
+        PlayerId(0)
+    )));
+
+    // Selecting AutoPass supersedes the normal priority-stop ladder.
+    let mut stopped = auto_pass_state();
+    stopped.phase_stops.insert(
+        PlayerId(0),
+        vec![stop(Phase::PreCombatMain, PhaseStopScope::AllTurns)],
+    );
+    assert!(is_pass(&priority_auto_pass_decision(&stopped, PlayerId(0))));
+    assert!(crate::ai_support::auto_pass_recommended(
+        &stopped,
+        &[GameAction::PassPriority]
+    ));
+
+    // CR 117.1: Full Control is a different mode, so it replaces AutoPass.
+    let mut full_control = auto_pass_state();
+    full_control
+        .priority_passing_modes
+        .insert(PlayerId(0), PriorityPassingMode::FullControl);
+    assert!(is_break(&priority_auto_pass_decision(
+        &full_control,
+        PlayerId(0)
+    )));
+}
+
+/// CR 117.3d: the actor's own action ends the interruption before it resolves
+/// and keeps the mode; a preference re-send keeps the window interrupted; a
+/// different mode ends it.
+#[test]
+fn actor_action_clears_the_latch_but_preference_resync_does_not() {
+    let mut state = auto_pass_state();
+    push_simple_stack_entry(&mut state, 40_021, PlayerId(1));
+    state.priority_passing_interrupted.insert(PlayerId(0));
+
+    apply(
+        &mut state,
+        PlayerId(0),
+        GameAction::SetPriorityPassingMode {
+            mode: PriorityPassingMode::AutoPass,
+        },
+    )
+    .unwrap();
+    assert!(
+        state.priority_passing_interrupted(PlayerId(0)),
+        "an unchanged preference re-send must not re-arm the window"
+    );
+
+    // Another seat's action leaves the actor's window interrupted.
+    let mut other = state.clone();
+    other.waiting_for = WaitingFor::Priority {
+        player: PlayerId(1),
+    };
+    other.priority_player = PlayerId(1);
+    apply(&mut other, PlayerId(1), GameAction::PassPriority).unwrap();
+    assert!(other.priority_passing_interrupted.contains(&PlayerId(0)));
+
+    let mut changed = state.clone();
+    apply(
+        &mut changed,
+        PlayerId(0),
+        GameAction::SetPriorityPassingMode {
+            mode: PriorityPassingMode::SkipLowUseWindows,
+        },
+    )
+    .unwrap();
+    assert!(changed.priority_passing_interrupted.is_empty());
+
+    apply(&mut state, PlayerId(0), GameAction::PassPriority).unwrap();
+    assert!(
+        !state.priority_passing_interrupted.contains(&PlayerId(0)),
+        "the actor's own pass answers the interruption"
+    );
+    assert_eq!(
+        state.priority_passing_mode(PlayerId(0)),
+        PriorityPassingMode::AutoPass,
+        "the persisted mode survives the interruption"
+    );
+}
+
+fn two_headed_giant_priority_state() -> GameState {
+    let mut state = GameState::new(
+        crate::types::format::FormatConfig::two_headed_giant(),
+        4,
+        42,
+    );
+    state.turn_number = 1;
+    state.phase = Phase::PreCombatMain;
+    state.active_player = PlayerId(0);
+    state.priority_player = PlayerId(0);
+    state.waiting_for = WaitingFor::Priority {
+        player: PlayerId(0),
+    };
+    state
+}
+
+/// CR 805.5b + CR 117.3d: on a shared team turn each member answers with its
+/// own preference only. A teammate's AutoPass never passes a seat without one,
+/// a teammate's object never interrupts, and an opposing team's object interrupts
+/// only the AutoPass member.
+#[test]
+fn shared_team_auto_pass_is_per_seat_and_never_cross_consent() {
+    let mut state = two_headed_giant_priority_state();
+    state
+        .priority_passing_modes
+        .insert(PlayerId(1), PriorityPassingMode::AutoPass);
+
+    assert!(matches!(
+        priority_auto_pass_decision(&state, PlayerId(0)),
+        AutoPassDecision::Exit
+    ));
+    assert!(is_pass(&priority_auto_pass_decision(&state, PlayerId(1))));
+    // The holder has no preference, so only the teammate's own seat is driven.
+    assert!(matches!(
+        select_auto_pass_drive(&mut state, PlayerId(0)),
+        AutoPassDrive::Drive {
+            seat: PlayerId(1),
+            limit: None
+        }
+    ));
+
+    let mut events = Vec::new();
+    crate::game::stack::push_to_stack(&mut state, stack_entry(PlayerId(0)), &mut events);
+    assert!(
+        state.priority_passing_interrupted.is_empty(),
+        "a teammate's object never interrupts"
+    );
+    crate::game::stack::push_to_stack(&mut state, stack_entry(PlayerId(2)), &mut events);
+    assert!(state.priority_passing_interrupted.contains(&PlayerId(1)));
+    assert!(
+        !state.priority_passing_interrupted.contains(&PlayerId(0)),
+        "a seat with no AutoPass is never latched"
+    );
+    // Latched: the teammate is not driven, and the holder's silence is not consent.
+    assert!(matches!(
+        select_auto_pass_drive(&mut state, PlayerId(0)),
+        AutoPassDrive::Stop
+    ));
+}
+
+/// CR 508.1a + CR 117.3d: AutoPass never chooses attackers for the player. It
+/// passes through the main phase, then parks at Declare Attackers while a legal
+/// attacker exists, and the stored mode survives.
+#[test]
+fn auto_pass_parks_at_declare_attackers_when_an_attack_is_legal() {
+    let mut state = auto_pass_state();
+    state
+        .priority_passing_modes
+        .insert(PlayerId(1), PriorityPassingMode::AutoPass);
+    let creature = add_untapped_creature(&mut state, PlayerId(0), 40_041);
+
+    let mut result = ActionResult::applied(Vec::new(), state.waiting_for.clone());
+    run_auto_pass_loop(&mut state, &mut result).expect("the drive does not fail");
+
+    let WaitingFor::DeclareAttackers {
+        player,
+        valid_attacker_ids,
+        ..
+    } = &result.waiting_for
+    else {
+        panic!("expected Declare Attackers, got {:?}", result.waiting_for);
+    };
+    assert_eq!(*player, PlayerId(0));
+    assert!(valid_attacker_ids.contains(&creature));
+    assert_eq!(
+        state.priority_passing_mode(PlayerId(0)),
+        PriorityPassingMode::AutoPass
+    );
+}
+
+#[test]
+fn auto_pass_parks_at_an_optional_block() {
+    let mut state = blockers_declaration_state(false);
+    state.waiting_for =
+        crate::game::combat::build_declare_blockers_waiting_for(&state, PlayerId(0));
+    state
+        .priority_passing_modes
+        .insert(PlayerId(0), PriorityPassingMode::AutoPass);
+    let mut result = ActionResult::applied(Vec::new(), state.waiting_for.clone());
+    assert!(!run_auto_pass_loop(&mut state, &mut result).unwrap());
+    assert!(matches!(result.waiting_for,
+        WaitingFor::DeclareBlockers { player: PlayerId(0), valid_blocker_ids, .. }
+            if !valid_blocker_ids.is_empty()));
+}
+
+/// CR 117.3d + CR 732.2b: a session another player consented to never passes
+/// an AutoPass window that opposing activity interrupted, and keeps the
+/// session for the holder's explicit answer. Previously consenting to the
+/// session does not acknowledge a later opposing object.
+#[test]
+fn interrupted_auto_pass_is_not_passed_by_another_players_session() {
+    let session_over_opponent_entry = |representatives: &[PlayerId]| {
+        let mut state = auto_pass_state();
+        push_simple_stack_entry(&mut state, 40_051, PlayerId(1));
+        install_stack_resolution_session(
+            &mut state,
+            representatives.iter().copied().collect(),
+            StackResolutionBudget::Unlimited,
+            StackResolutionPolicy::Committed,
+            BTreeMap::new(),
+        );
+        state
+    };
+
+    let mut uninterrupted = session_over_opponent_entry(&[PlayerId(1)]);
+    assert!(matches!(
+        stack_resolution_session_priority_decision(
+            &mut uninterrupted,
+            PlayerId(0),
+            StackResolutionSessionPassKind::Automatic,
+        ),
+        StackResolutionSessionPriorityDecision::Resolve { .. }
+    ));
+
+    let mut interrupted = session_over_opponent_entry(&[PlayerId(1)]);
+    interrupted.priority_passing_interrupted.insert(PlayerId(0));
+    assert!(matches!(
+        stack_resolution_session_priority_decision(
+            &mut interrupted,
+            PlayerId(0),
+            StackResolutionSessionPassKind::Automatic,
+        ),
+        StackResolutionSessionPriorityDecision::Pause
+    ));
+    assert!(interrupted.stack_resolution_session.is_some());
+    // The driven runner stops at the window instead of resolving it.
+    assert!(matches!(
+        select_auto_pass_drive(&mut interrupted, PlayerId(0)),
+        AutoPassDrive::Stop
+    ));
+
+    // A new opposing object interrupts even a previously consenting seat.
+    let mut self_consented = session_over_opponent_entry(&[PlayerId(0), PlayerId(1)]);
+    self_consented
+        .priority_passing_interrupted
+        .insert(PlayerId(0));
+    assert!(matches!(
+        stack_resolution_session_priority_decision(
+            &mut self_consented,
+            PlayerId(0),
+            StackResolutionSessionPassKind::Automatic,
+        ),
+        StackResolutionSessionPriorityDecision::Pause
+    ));
+}
+
+/// CR 117.3d: the engine's recommendation never passes through an interrupted
+/// window, and recommends the ordinary pass once it has been answered.
+#[test]
+fn auto_pass_recommendation_withholds_an_interrupted_window() {
+    let mut state = auto_pass_state();
+    push_simple_stack_entry(&mut state, 40_031, PlayerId(1));
+    let actions = [GameAction::PassPriority];
+    assert!(crate::ai_support::auto_pass_recommended(&state, &actions));
+
+    state.priority_passing_interrupted.insert(PlayerId(0));
+    assert!(!crate::ai_support::auto_pass_recommended(&state, &actions));
 }

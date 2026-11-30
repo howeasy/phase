@@ -25983,15 +25983,9 @@ mod tests {
         assert_eq!(state.players[0].library.front(), Some(&filler));
     }
 
-    /// CR 608.2b + CR 616.1 (review fix): a free-cast spell carrying the Invoke
-    /// Calamity rider FIZZLES under a single Rest in Peace — the rider and RIP
-    /// are two simultaneous graveyard→exile redirect candidates, so the fizzle
-    /// arm parks a CR 616.1 ordering prompt. The paused fizzle must still run
-    /// the resolution epilogue (StackResolved emission + trigger-context /
-    /// die-result clears) before bailing — the pre-fix bare `return` skipped it,
-    /// leaking stale cross-resolution context and never emitting StackResolved.
-    /// Answering the prompt via the real `GameAction::ChooseReplacement` then
-    /// delivers the parked move to exile.
+    /// CR 608.2b + CR 616.1: the Invoke Calamity rider and Rest in Peace both
+    /// redirect the fizzled spell's exit. Clear the trigger and die context at
+    /// the pause, but report the fizzle only when the chosen move is delivered.
     #[test]
     fn invoke_calamity_rider_fizzle_under_rip_parks_choice_with_clean_epilogue() {
         let mut state = GameState::new_two_player(42);
@@ -26122,20 +26116,14 @@ mod tests {
             "two simultaneous graveyard→exile redirects must park a CR 616.1 ordering choice, got {:?}",
             state.waiting_for
         );
-        // Review fix: the fizzle epilogue runs before the pause-bail.
-        let outcomes: Vec<_> = events
-            .iter()
-            .filter_map(|event| match event {
-                GameEvent::StackResolved { object_id, outcome } if *object_id == spell => {
-                    Some(*outcome)
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            outcomes,
-            vec![StackResolutionOutcome::AllTargetsIllegal],
-            "paused fizzle must still report the CR 608.2b outcome"
+        let spell_outcome = |event: &GameEvent| match event {
+            GameEvent::StackResolved { object_id, outcome } if *object_id == spell => Some(*outcome),
+            _ => None,
+        };
+        assert_eq!(state.objects[&spell].zone, Zone::Stack);
+        assert!(
+            events.iter().find_map(spell_outcome).is_none(),
+            "the replacement prompt must not report a stack exit"
         );
         assert!(
             state.current_trigger_event.is_none(),
@@ -26157,8 +26145,13 @@ mod tests {
         // Answer the CR 616.1 prompt through the real action pipeline; the
         // resume path delivers the parked move with both redirects applied in
         // the chosen order (both route to exile).
-        apply_as_current(&mut state, GameAction::ChooseReplacement { index: 0 })
+        let delivered = apply_as_current(&mut state, GameAction::ChooseReplacement { index: 0 })
             .expect("replacement-ordering choice must be acceptable");
+        assert_eq!(
+            delivered.events.iter().filter_map(spell_outcome).collect::<Vec<_>>(),
+            [StackResolutionOutcome::AllTargetsIllegal],
+            "the action delivering the stack exit must report the fizzle exactly once"
+        );
 
         assert_eq!(
             state.objects[&spell].zone,

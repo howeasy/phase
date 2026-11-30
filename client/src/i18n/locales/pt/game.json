@@ -238,11 +238,10 @@
     "priorityTooltip": "Passe a prioridade. Se a pilha estiver vazia, isso avança pela janela de prioridade atual. Atalho: Espaço.",
     "pass": "Passar",
     "passToEndTooltip": "Continue passando a prioridade até seu próximo turno, a menos que uma escolha, parada ou o Controle Total interrompa. Atalho: Enter.",
-    "passPriority": "Passar prioridade",
     "passTurn": "Passar turno",
     "stopPassing": "Parar de passar",
     "waiting": "Aguardando",
-    "shortcutSpace": "Espaço",
+    "passHint": "Passar a prioridade · Espaço",
     "resolvingStack": "Resolvendo a Pilha..."
   },
   "cardReport": {
@@ -468,15 +467,34 @@
     "targetTotal_one": "{{count}} atacante · {{damage}} de dano",
     "targetTotal_other": "{{count}} atacantes · {{damage}} de dano"
   },
-  "fullControl": {
-    "label": "Controle",
-    "on": "Controle Total Ativado",
-    "off": "Controle Total Desativado",
-    "tooltip": "Mantenha as janelas de prioridade em vez de deixar pontos tranquilos passarem automaticamente. Atalho: F."
+  "priorityControl": {
+    "info": "O que cada modo de prioridade faz",
+    "label": "Controle de prioridade",
+    "FullControl": "Controle total",
+    "Standard": "Normal",
+    "SkipLowUseWindows": "Menos paradas",
+    "AutoPass": "Passe automático",
+    "description": {
+      "FullControl": "Para sempre que você recebe prioridade.",
+      "Standard": "Para quando você pode agir e nas paradas que marcou.",
+      "SkipLowUseWindows": "Também passa na sua manutenção, compra e etapa final se a pilha estiver vazia. Suas paradas continuam valendo.",
+      "AutoPass": "Passa até um oponente colocar uma mágica ou habilidade na pilha, você precisar fazer uma escolha ou você desativar este modo."
+    }
   },
-  "passButton": {
-    "resolve": "Resolver",
-    "done": "Concluído"
+  "passDestination": {
+    "Untap": "Ir para o desvirar",
+    "Upkeep": "Ir para a manutenção",
+    "Draw": "Ir para a compra",
+    "PreCombatMain": "Ir para a fase principal pré-combate",
+    "BeginCombat": "Ir para o início do combate",
+    "DeclareAttackers": "Ir para a declaração de atacantes",
+    "DeclareBlockers": "Ir para a declaração de bloqueadores",
+    "CombatDamage": "Ir para o dano de combate",
+    "EndCombat": "Ir para o fim do combate",
+    "PostCombatMain": "Ir para a fase principal pós-combate",
+    "End": "Ir para a etapa final",
+    "Cleanup": "Ir para a limpeza",
+    "NextTurn": "Ir para o próximo turno"
   },
   "lifeTotal": {
     "playerLabel": "J{{seat}}",

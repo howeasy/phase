@@ -38,6 +38,23 @@ describe("PreferencesModal priority passing", () => {
     expect(usePreferencesStore.getState().priorityPassingMode).toBe("Standard");
   });
 
+  it.each(["FullControl", "AutoPass"] as const)(
+    "shows the checkbox unchecked under %s, and checking it selects the skip mode",
+    (mode) => {
+      usePreferencesStore.setState({ priorityPassingMode: mode });
+      render(<PreferencesModal onClose={vi.fn()} initialTab="gameplay" />);
+
+      const checkbox = screen.getByRole("checkbox", {
+        name: /skip low-use priority windows/i,
+      });
+      expect(checkbox).not.toBeChecked();
+
+      fireEvent.click(checkbox);
+      expect(usePreferencesStore.getState().priorityPassingMode).toBe("SkipLowUseWindows");
+      expect(checkbox).toBeChecked();
+    },
+  );
+
   it("renders the command-zone layout label from the settings catalog", () => {
     render(<PreferencesModal onClose={vi.fn()} initialTab="gameplay" />);
 

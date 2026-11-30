@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Clients can select the AutoPass priority mode and receive a viewer-scoped pass destination. Older peers cannot interpret or enforce the new mode."
+}

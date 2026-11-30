@@ -55,24 +55,26 @@ describe("ActionRailColumn", () => {
       isSpectator: false,
       actionPending: false,
     });
-    useUiStore.setState({ combatMode: null, fullControl: false });
+    useUiStore.setState({ combatMode: null });
   });
 
   afterEach(() => {
     cleanup();
   });
 
-  it("stacks the toolbar, the message panel and the buttons in one column", () => {
+  it("stacks the toolbar, the message panel, the priority control and the buttons in one column", () => {
     render(<ActionRailColumn playerHud={null} playerId={0} />);
 
     const column = screen.getByTestId("action-rail-column");
     expect(column).toHaveClass("flex", "flex-col", "w-[300px]", "gap-2");
-    expect(column.children).toHaveLength(3);
+    expect(column.children).toHaveLength(4);
 
-    const [toolbar, message, panel] = Array.from(column.children);
+    const [toolbar, message, priority, panel] = Array.from(column.children);
     expect(toolbar).toHaveAttribute("data-testid", "action-rail-status-row");
     expect(toolbar).toHaveAttribute("data-rail-toolbar", "true");
     expect(message).toHaveAttribute("role", "status");
+    expect(priority).toHaveAttribute("data-testid", "priority-control");
+    expect(priority).toHaveClass("w-full");
     expect(panel).toHaveAttribute("data-action-button-panel");
   });
 
@@ -82,7 +84,9 @@ describe("ActionRailColumn", () => {
     const toolbar = screen.getByTestId("action-rail-status-row");
     // The toolbar carries tools only; the sentence lives above the buttons.
     expect(toolbar.querySelector('[role="status"]')).toBeNull();
-    expect(screen.getByRole("button", { name: "Full Control Off" })).toBeInTheDocument();
+    // The Priority control replaced the old Control button; it is not a toolbar chip.
+    expect(toolbar.querySelector('[data-testid="priority-control"]')).toBeNull();
+    expect(screen.getAllByTestId("priority-control")).toHaveLength(1);
 
     const message = screen.getByRole("status");
     expect(message).toHaveClass("w-full", "min-h-[38px]");
@@ -124,10 +128,9 @@ describe("ActionRailColumn", () => {
     expect(toolbar).toHaveClass("flex-nowrap", "[&>*]:shrink-0");
     expect(toolbar).not.toHaveClass("flex-wrap");
 
-    // The row's tools, in mock-up order: hand count, Control, and the compact
-    // yields summary. The auto-choices chip is not in the row.
+    // The row's tools, in mock-up order: hand count and the compact yields
+    // summary. The auto-choices chip is not in the row.
     expect(screen.getByRole("button", { name: "View full hand (3 cards)" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Full Control Off" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /auto-passing/i })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /auto-deciding/i })).toBeNull();
 

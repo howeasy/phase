@@ -95,6 +95,11 @@ fn cr733_authority_matrix_covers_the_fresh_write_census() {
     let matrix_fields = matrix["fields"]
         .as_array()
         .expect("CR733 authority matrix must contain a fields array");
+    // Keep later field reviews separate from the compressed, commit-pinned census.
+    let additions: Vec<Value> = serde_json::from_str(include_str!(
+        "../fixtures/cr733/authority_matrix_additions.json"
+    ))
+    .expect("CR733 authority matrix additions must be a JSON array");
 
     let site_classifications: Value = serde_json::from_str(&write_site_classifications_json())
         .expect("CR733 write-site classification fixture must be valid JSON");
@@ -130,7 +135,7 @@ fn cr733_authority_matrix_covers_the_fresh_write_census() {
         .expect("CR733 side-effect map must contain a sites array");
 
     let mut matrix_field_counts = BTreeMap::new();
-    for entry in matrix_fields {
+    for entry in matrix_fields.iter().chain(&additions) {
         let field = entry["field"]
             .as_str()
             .expect("each CR733 authority-matrix entry must name a field");

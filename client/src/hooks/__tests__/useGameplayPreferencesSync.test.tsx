@@ -31,7 +31,6 @@ describe("useGameplayPreferencesSync", () => {
       gameSessionGeneration: nextGameSessionGeneration(),
       viewerInteraction: null,
     });
-    useUiStore.setState({ fullControl: false });
   });
 
   afterEach(() => cleanup());
@@ -161,42 +160,48 @@ describe("useGameplayPreferencesSync", () => {
     );
   });
 
-  it("overrides the synced mode while Full Control is on, and restores it when off", async () => {
+  it.each(["FullControl", "Standard", "SkipLowUseWindows", "AutoPass"] as const)(
+    "sends the selected %s mode once and again whenever the selection changes",
+    async (mode) => {
+      const other = mode === "Standard" ? "FullControl" : "Standard";
+      usePreferencesStore.setState({ priorityPassingMode: other });
+      useGameStore.setState({ adapter, gameState, engineCommitEpoch: 1 });
+      renderHook(() => useGameplayPreferencesSync());
+      await waitFor(() => expect(dispatchActionForGameSession).toHaveBeenCalledTimes(3));
+
+      act(() => usePreferencesStore.getState().setPriorityPassingMode(mode));
+      await waitFor(() => {
+        expect(dispatchActionForGameSession).toHaveBeenLastCalledWith(
+          { type: "SetPriorityPassingMode", data: { mode } },
+          adapter,
+          expect.any(Number),
+        );
+      });
+      expect(dispatchActionForGameSession).toHaveBeenCalledTimes(4);
+    },
+  );
+
+  it("never re-arms a selected mode because the engine committed, or because UI state changed", async () => {
+    // The engine may interrupt Auto-pass and hold for the player's answer. The
+    // selection stays AutoPass; the client neither infers that interruption nor
+    // echoes the mode back at the engine.
+    usePreferencesStore.setState({ priorityPassingMode: "AutoPass" });
     useGameStore.setState({ adapter, gameState, engineCommitEpoch: 1 });
     renderHook(() => useGameplayPreferencesSync());
     await waitFor(() => expect(dispatchActionForGameSession).toHaveBeenCalledTimes(3));
     expect(dispatchActionForGameSession).toHaveBeenNthCalledWith(
       2,
-      { type: "SetPriorityPassingMode", data: { mode: "Standard" } },
+      { type: "SetPriorityPassingMode", data: { mode: "AutoPass" } },
       adapter,
       expect.any(Number),
     );
 
-    // Full Control lives in `uiStore`, not `preferencesStore`, so it reaches the
-    // engine only through its own subscription.
-    act(() => useUiStore.getState().toggleFullControl());
-    await waitFor(() => {
-      expect(dispatchActionForGameSession).toHaveBeenLastCalledWith(
-        { type: "SetPriorityPassingMode", data: { mode: "FullControl" } },
-        adapter,
-        expect.any(Number),
-      );
-    });
-
-    // An unrelated `uiStore` write must not re-dispatch: the subscription is a
-    // plain (non-selector) one guarded on the previous `fullControl` value.
-    const callsAfterOverride = vi.mocked(dispatchActionForGameSession).mock.calls.length;
+    act(() => useGameStore.setState({ engineCommitEpoch: 2 }));
+    act(() => useGameStore.setState({ engineCommitEpoch: 3 }));
     act(() => useUiStore.setState({ selectedCardIds: [] }));
-    expect(dispatchActionForGameSession).toHaveBeenCalledTimes(callsAfterOverride);
-
-    act(() => useUiStore.getState().toggleFullControl());
-    await waitFor(() => {
-      expect(dispatchActionForGameSession).toHaveBeenLastCalledWith(
-        { type: "SetPriorityPassingMode", data: { mode: "Standard" } },
-        adapter,
-        expect.any(Number),
-      );
-    });
+    await act(async () => {});
+    expect(dispatchActionForGameSession).toHaveBeenCalledTimes(3);
+    expect(usePreferencesStore.getState().priorityPassingMode).toBe("AutoPass");
   });
 
   it("explicitly syncs Un-card actions preference on session start, and updates when toggled", async () => {

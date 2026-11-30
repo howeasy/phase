@@ -139,7 +139,7 @@ describe("GamePage corner column", () => {
       useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false });
       setRailScale(1);
       setPilesScale(1);
-      useUiStore.setState({ fullControl: false, isDragging: false, cardCarrySettleOwners: new Set() });
+      useUiStore.setState({ isDragging: false, cardCarrySettleOwners: new Set() });
     });
   });
 

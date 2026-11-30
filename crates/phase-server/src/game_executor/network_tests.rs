@@ -608,7 +608,7 @@ fn state_update_reference(session: &GameSession, viewer: Option<PlayerId>) -> se
             let source = super::StateUpdateSource {
                 revision: session.state_revision,
                 state: &session.state,
-                events: &[],
+                events: std::borrow::Cow::Borrowed(&[]),
                 log_entries: &[],
                 decision: decision.as_ref().map(Into::into),
             };
@@ -3528,7 +3528,7 @@ async fn lifecycle_publication_before_flush(
             let source = super::StateUpdateSource {
                 revision: session.state_revision,
                 state: &session.state,
-                events: &[],
+                events: std::borrow::Cow::Borrowed(&[]),
                 log_entries: &[],
                 decision: Some((&decision).into()),
             };
@@ -4044,7 +4044,7 @@ fn codec_lifecycle_ai_burst_preserves_every_revision() {
             let source = super::StateUpdateSource {
                 revision: session.state_revision,
                 state: &session.state,
-                events: &events,
+                events: std::borrow::Cow::Borrowed(&events),
                 log_entries: &logs,
                 decision: Some((&decision).into()),
             };
@@ -4298,7 +4298,7 @@ async fn lifecycle_action(
             let source = super::StateUpdateSource {
                 revision: session.state_revision,
                 state: &session.state,
-                events: &events,
+                events: std::borrow::Cow::Borrowed(&events),
                 log_entries: &logs,
                 decision: Some((&decision).into()),
             };
@@ -4597,7 +4597,7 @@ fn codec_lifecycle_spectator_switch_discards_captured_publication() {
                     let source = super::StateUpdateSource {
                         revision: session.state_revision,
                         state: &session.state,
-                        events: &[],
+                        events: std::borrow::Cow::Borrowed(&[]),
                         log_entries: &[],
                         decision: Some((&decision).into()),
                     };
@@ -5185,7 +5185,7 @@ async fn run_complete_socket_game(
             let source = super::StateUpdateSource {
                 revision: session.state_revision,
                 state: &session.state,
-                events: &result.events,
+                events: std::borrow::Cow::Borrowed(&result.events),
                 log_entries: &result.log_entries,
                 decision: Some((&decision).into()),
             };

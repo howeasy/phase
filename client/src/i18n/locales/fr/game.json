@@ -238,11 +238,10 @@
     "priorityTooltip": "Passez la priorité. Si la pile est vide, cela avance dans la fenêtre de priorité actuelle. Raccourci : Espace.",
     "pass": "Passer",
     "passToEndTooltip": "Continuez de passer la priorité jusqu'à votre prochain tour, sauf si un choix, un arrêt ou le Contrôle total interrompt. Raccourci : Entrée.",
-    "passPriority": "Passer la priorité",
     "passTurn": "Passer le tour",
     "stopPassing": "Arrêter de passer",
     "waiting": "En attente",
-    "shortcutSpace": "Espace",
+    "passHint": "Céder la priorité · Espace",
     "resolvingStack": "Résolution de la pile..."
   },
   "cardReport": {
@@ -468,15 +467,34 @@
     "targetTotal_one": "{{count}} attaquant · {{damage}} blessures",
     "targetTotal_other": "{{count}} attaquants · {{damage}} blessures"
   },
-  "fullControl": {
-    "label": "Contrôle",
-    "on": "Contrôle total activé",
-    "off": "Contrôle total désactivé",
-    "tooltip": "Conservez les fenêtres de priorité au lieu de laisser les moments calmes passer automatiquement. Raccourci : F."
+  "priorityControl": {
+    "info": "Rôle des modes de priorité",
+    "label": "Gestion de la priorité",
+    "FullControl": "Contrôle total",
+    "Standard": "Normal",
+    "SkipLowUseWindows": "Moins d’arrêts",
+    "AutoPass": "Passe auto",
+    "description": {
+      "FullControl": "S’arrête chaque fois que vous recevez la priorité.",
+      "Standard": "S’arrête quand vous pouvez agir et aux étapes que vous avez choisies.",
+      "SkipLowUseWindows": "Passe aussi l’entretien, la pioche et l’étape de fin de votre tour si la pile est vide. Vos arrêts restent actifs.",
+      "AutoPass": "Passe jusqu’à ce qu’un adversaire ajoute un sort ou une capacité à la pile, que vous deviez choisir ou que vous désactiviez ce mode."
+    }
   },
-  "passButton": {
-    "resolve": "Résoudre",
-    "done": "Terminé"
+  "passDestination": {
+    "Untap": "Au dégagement",
+    "Upkeep": "À l’entretien",
+    "Draw": "À la pioche",
+    "PreCombatMain": "À la phase principale d’avant-combat",
+    "BeginCombat": "Au début du combat",
+    "DeclareAttackers": "À la déclaration des attaquants",
+    "DeclareBlockers": "À la déclaration des bloqueurs",
+    "CombatDamage": "Aux blessures de combat",
+    "EndCombat": "À la fin du combat",
+    "PostCombatMain": "À la phase principale d’après-combat",
+    "End": "À l’étape de fin",
+    "Cleanup": "À l’étape de nettoyage",
+    "NextTurn": "Au tour suivant"
   },
   "lifeTotal": {
     "playerLabel": "J{{seat}}",

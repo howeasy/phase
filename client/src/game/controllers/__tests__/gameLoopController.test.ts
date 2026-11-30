@@ -43,8 +43,14 @@ type HeldSlice = { isDragging: boolean; mobileHandGesture: null };
 let dragSubscriber: ((next: HeldSlice, prev: HeldSlice) => void) | null = null;
 
 vi.mock("../../../stores/preferencesStore", () => ({
+  holdsFullControl: (state: { priorityPassingMode: string }) =>
+    state.priorityPassingMode === "FullControl",
   usePreferencesStore: {
-    getState: () => ({ aiSeats: [], animationSpeedMultiplier }),
+    getState: () => ({
+      aiSeats: [],
+      animationSpeedMultiplier,
+      priorityPassingMode: fullControl ? "FullControl" : "Standard",
+    }),
   },
 }));
 
@@ -52,7 +58,7 @@ vi.mock("../../../stores/uiStore", () => ({
   isCardGestureHeld: (state: { isDragging: boolean; mobileHandGesture: unknown }) =>
     state.isDragging || state.mobileHandGesture !== null,
   useUiStore: {
-    getState: () => ({ fullControl, isDragging, mobileHandGesture: null }),
+    getState: () => ({ isDragging, mobileHandGesture: null }),
     subscribe: (listener: (next: HeldSlice, prev: HeldSlice) => void) => {
       dragSubscriber = listener;
       return () => {

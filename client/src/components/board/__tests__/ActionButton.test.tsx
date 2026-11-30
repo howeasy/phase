@@ -186,6 +186,7 @@ describe("ActionButton", () => {
         turn_decision_controller: 1,
         active_player: 0,
         stack: [spellStackEntry()],
+        derived: { pass_destination: { type: "Resolve" } },
       },
       waitingFor: priorityPrompt(),
       legalActions: [],
@@ -205,6 +206,7 @@ describe("ActionButton", () => {
         phase: "PostCombatMain",
         active_player: 0,
         stack: [spellStackEntry(1)],
+        derived: { pass_destination: { type: "Resolve" } },
       },
       waitingFor: priorityPrompt(),
       legalActions: [],
@@ -226,6 +228,7 @@ describe("ActionButton", () => {
         phase: "PostCombatMain",
         auto_pass: {},
         stack: [spellStackEntry()],
+        derived: { pass_destination: { type: "Resolve" } },
       },
       waitingFor: priorityPrompt(),
       legalActions: [],
@@ -394,6 +397,7 @@ describe("ActionButton", () => {
           },
         },
         stack: [spellStackEntry()],
+        derived: { pass_destination: { type: "Resolve" } },
       },
       waitingFor: priorityPrompt(),
       legalActions: [],
@@ -712,6 +716,7 @@ describe("ActionButton", () => {
           active_player: 0,
           turn_decision_controller: 0,
           auto_pass: {},
+          derived: { pass_destination: { type: "Step", data: "BeginCombat" } },
         },
         waitingFor: priorityPrompt(),
       });
@@ -722,14 +727,29 @@ describe("ActionButton", () => {
       usePreferencesStore.setState({ priorityAlertVisual: initialVisualPreference });
     });
 
+    it.each([
+      [{ type: "Step", data: "BeginCombat" }, "To Beginning of Combat"],
+      [{ type: "Step", data: "End" }, "To End Step"],
+      [{ type: "NextTurn" }, "To Next Turn"],
+    ] as const)("renders the projected destination without advancing locally: %j", (destination, label) => {
+      useGameStore.setState((state) => ({
+        gameState: { ...state.gameState!, derived: { ...state.gameState!.derived, pass_destination: destination } },
+      }));
+      render(<ActionButton />);
+      const pass = screen.getByRole("button", { name: label });
+      expect(pass).toHaveTextContent("Pass priority · Space");
+      fireEvent.click(pass);
+      expect(dispatchAction).toHaveBeenCalledWith({ type: "PassPriority" });
+    });
+
     it.each(["empty", "stack"] as const)("cues only the primary %s-stack action and tracks alert state", (stackMode) => {
       if (stackMode === "stack") {
         useGameStore.setState((state) => ({
-          gameState: { ...state.gameState!, stack: [spellStackEntry()] },
+          gameState: { ...state.gameState!, stack: [spellStackEntry()], derived: { pass_destination: { type: "Resolve" } } },
         }));
       }
       render(<ActionButton />);
-      const primary = screen.getByRole("button", { name: stackMode === "stack" ? "Resolve" : "Pass priority" });
+      const primary = screen.getByRole("button", { name: stackMode === "stack" ? "Resolve" : "To Beginning of Combat" });
       const secondary = screen.getByRole("button", { name: stackMode === "stack" ? "Resolve All" : "Pass turn" });
       expect(primary).not.toHaveClass("priority-attention-glow");
 

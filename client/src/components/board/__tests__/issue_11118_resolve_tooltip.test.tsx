@@ -34,6 +34,9 @@ let focusVisible = false;
 function showPriority(stackSize: number) {
   const stack = Array.from({ length: stackSize }, () => buildStackEntry());
   const gameState = gameStateFactory.withPlayers(0, 1).withStack(...stack).priority(0).build();
+  gameState.derived = {
+    pass_destination: stackSize === 0 ? { type: "Step", data: "BeginCombat" } : { type: "Resolve" },
+  };
   setGameStoreForTest({ gameState, legalActions: [] });
 }
 

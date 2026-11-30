@@ -4524,6 +4524,19 @@ mod tests {
             HashMap::from([(PlayerId(0), PriorityPassingMode::SkipLowUseWindows)])
         );
 
+        let (_, events, _, logs, auto, _, _) = mgr
+            .try_session(&code)
+            .unwrap()
+            .handle_action(
+                &token0,
+                GameAction::SetPriorityPassingMode {
+                    mode: PriorityPassingMode::AutoPass,
+                },
+            )
+            .expect("standing auto-pass preference route");
+        assert!(auto);
+        assert!(events.is_empty() && logs.is_empty());
+
         let (_, _, _, _, standard_again, _, _) = mgr
             .try_session(&code)
             .unwrap()

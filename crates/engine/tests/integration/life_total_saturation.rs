@@ -726,9 +726,7 @@ fn exchanging_life_with_toughness_from_i32_min_lands_exactly() {
 /// amount. A team whose total reaches 0 or less loses (CR 810.8c).
 #[test]
 fn two_headed_giant_life_changes_cap_at_the_team_total() {
-    // (P0, P1, gain?, amount, fields after, event new_total, team lost?).
-    // `new_total` pins the displayed team total (`players::displayed_life_total`,
-    // CR 810.9a), not the acting player's own field.
+    // (P0, P1, gain?, amount, fields after, shared total on event, team lost?)
     type Row = (i32, i32, bool, u32, (i32, i32), i32, bool);
     let rows: [Row; 5] = [
         (
@@ -1018,8 +1016,7 @@ fn two_headed_giant_set_life_lands_the_team_on_its_target() {
     let Some(db) = crate::support::shared_card_db() else {
         return;
     };
-    // (P0, P1, fields after, LifeChanged, gained, lost). The LifeChanged
-    // `new_total` pins the displayed team total, 10 for every row.
+    // (P0, P1, fields after, LifeChanged, gained, lost)
     type Row = (i32, i32, (i32, i32), (PlayerId, i32, Option<i32>), u32, u32);
     let rows: [Row; 3] = [
         (
@@ -1106,7 +1103,7 @@ fn doubling_a_life_total_at_i32_min_reports_the_clamped_loss() {
 }
 
 /// A Two-Headed Giant cap row: team A's fields before, team A's fields after,
-/// and P0's `LifeChanged` new total.
+/// and the shared total reported on P0's `LifeChanged`.
 type TeamCapRow = ((i32, i32), (i32, i32), i32);
 
 /// CR 810.4 + CR 810.9: a Two-Headed Giant team's shared total caps as one
@@ -1121,9 +1118,6 @@ fn a_two_headed_giant_team_caps_as_one_total_when_a_member_gains() {
     let Some(db) = crate::support::shared_card_db() else {
         return;
     };
-    // (team A fields before, team A fields after, P0's LifeChanged new total).
-    // The new total pins the displayed team total (`displayed_life_total`), the
-    // sum of the fields after, not P0's own field.
     let rows: [TeamCapRow; 3] = [
         ((i32::MAX - 16, 15), (i32::MAX - 15, 15), i32::MAX),
         ((i32::MAX, -5), (i32::MAX, -2), i32::MAX - 2),

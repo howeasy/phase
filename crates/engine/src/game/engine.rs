@@ -1603,6 +1603,16 @@ fn apply_action_boundary_core(
             follow_up_failure: None,
         });
     }
+    // CR 117.3d: an authorized, non-preference action by the actor is their own
+    // answer to an interrupted AutoPass window. The latch is dropped before the
+    // action resolves, so the mode (never cleared here) resumes passing once the
+    // actor has responded. Preference re-sends and reconnects are
+    // actor-scoped preferences and leave the window interrupted.
+    if !is_actor_scoped_preference {
+        state
+            .priority_passing_interrupted
+            .remove(&authenticated_actor);
+    }
     // A player-resource change this action resolves must be representable: open
     // the ingress window after transient cleanup (which clears any prior window)
     // and close it before returning a `RawActionApplication`. Every ordinary
@@ -1991,7 +2001,7 @@ fn settled_entry_batch_is_due(state: &mut GameState, result: &ActionResult) -> b
 /// synchronized first.
 fn owed_spell_final_part_is_due(state: &mut GameState, result: &ActionResult) -> bool {
     let owes_spell_final_part = matches!(result.waiting_for, WaitingFor::Priority { .. })
-        && super::stack::resolving_spell_owes_final_part(state);
+        && super::stack::resolving_spell_owes_completion(state);
     if owes_spell_final_part {
         sync_waiting_for(state, &result.waiting_for);
     }
@@ -2934,7 +2944,7 @@ fn reject_or_publish_departure(
     if matches!(mode, PublicFinalizeMode::Immediate) {
         finalize_display_state(state);
     }
-    result.log_entries = super::log::resolve_log_entries(&result.events, &snapshot, state);
+    publish_applied_boundary(&snapshot, state, &mut result);
     let InteractionHandoff {
         previous_waiting,
         previous_slots,
@@ -2996,6 +3006,11 @@ fn finalize_action_rules_state(state: &mut GameState, events: &mut Vec<GameEvent
         state.layer_control_changes.is_empty() && state.announced_control_changes.is_empty(),
         "layer-derived and announced control changes must be settled at the action boundary"
     );
+}
+
+fn publish_applied_boundary(before: &GameState, after: &GameState, result: &mut ActionResult) {
+    result.log_entries = super::log::resolve_log_entries(&result.events, before, after);
+    emit_power_toughness_presentation(before, after, &mut result.events);
 }
 
 /// Emits the action-boundary presentation diff for the client's power/toughness
@@ -3235,15 +3250,10 @@ fn finish_action_boundary_with_lifecycle(
     if matches!(mode, PublicFinalizeMode::Immediate) {
         finalize_display_state(state);
     }
-    result.log_entries = if reversed {
-        Vec::new()
+    if reversed {
+        result.log_entries.clear();
     } else {
-        super::log::resolve_log_entries(&result.events, &boundary_snapshot, state)
-    };
-    // Appended after the log derivation so the glow adds no log entry. A
-    // reversed activation restored the pre-action state, so nothing changed.
-    if !reversed {
-        emit_power_toughness_presentation(&boundary_snapshot, state, &mut result.events);
+        publish_applied_boundary(&boundary_snapshot, state, &mut result);
     }
     if preserve_interaction && !auto_pass_advanced {
         interaction::preserve_interaction_slots(state, previous_interaction_slots.clone());
@@ -9651,7 +9661,7 @@ pub(super) fn settle_resolving_stack_entry_before_trigger_selection(state: &mut 
 /// resolving; its carrier may settle only after `run_spell_final_part_if_due`,
 /// which owns the event stream, has run that part.
 fn resolving_stack_entry_can_settle(state: &GameState) -> bool {
-    resolution_instructions_are_done(state) && !super::stack::resolving_spell_owes_final_part(state)
+    resolution_instructions_are_done(state) && !super::stack::resolving_spell_owes_completion(state)
 }
 
 /// CR 608.2c + CR 608.2m: An object that has left the stack keeps resolving
@@ -9816,10 +9826,22 @@ pub(super) fn run_spell_final_part_if_due(
     events: &mut Vec<GameEvent>,
 ) -> bool {
     if !matches!(state.waiting_for, WaitingFor::Priority { .. })
-        || !super::stack::resolving_spell_owes_final_part(state)
+        || !super::stack::resolving_spell_owes_completion(state)
         || !resolution_instructions_are_done(state)
     {
         return false;
+    }
+    // CR 608.2b / CR 608.3: the replacement continuation already
+    // delivered the move. Only its report and carrier retirement are owed.
+    if let Some(outcome) = state.resolving_stack_outcome.take() {
+        let object_id = state
+            .resolving_stack_entry
+            .as_ref()
+            .expect("checked resolving carrier")
+            .id;
+        events.push(GameEvent::StackResolved { object_id, outcome });
+        settle_resolving_stack_entry_after_continuation_resume(state);
+        return true;
     }
     let carrier = state.resolving_stack_entry.as_ref().map(|entry| entry.id);
     let owed = state.resolving_spell_final_part;
@@ -10051,8 +10073,13 @@ fn priority_auto_pass_decision(state: &GameState, player: PlayerId) -> AutoPassD
             AutoPassDecision::Break
         };
     }
+    // Explicit consent clears the interruption at action ingress. An older
+    // bounded session cannot acknowledge an object added since that consent.
+    if state.auto_pass.contains_key(&player) && priority::auto_pass_interrupted(state, player) {
+        return AutoPassDecision::Break;
+    }
     let Some(mode) = state.auto_pass.get(&player) else {
-        return AutoPassDecision::Exit;
+        return standing_auto_pass_decision(state, player);
     };
     match mode {
         AutoPassMode::UntilStackEmpty {
@@ -10091,6 +10118,23 @@ fn priority_auto_pass_decision(state: &GameState, player: PlayerId) -> AutoPassD
                 AutoPassDecision::Pass
             }
         }
+    }
+}
+
+/// The standing `PriorityPassingMode::AutoPass` answer for a window with no
+/// auto-pass session of the player's own. Reached only after Full Control and
+/// any live stack-resolution session have been consulted, so it neither
+/// outranks them nor reads another seat's consent.
+///
+/// CR 117.3d: the pass is an ordinary priority pass, decided by
+/// `priority::auto_pass_standing` — the authority the engine's recommendation
+/// shares. Any mode other than `AutoPass` falls through to `Exit`, the
+/// no-session answer.
+fn standing_auto_pass_decision(state: &GameState, player: PlayerId) -> AutoPassDecision {
+    match priority::auto_pass_standing(state, player) {
+        None => AutoPassDecision::Exit,
+        Some(priority::StandingAutoPass::Passes) => AutoPassDecision::Pass,
+        Some(priority::StandingAutoPass::Holds) => AutoPassDecision::Break,
     }
 }
 
@@ -10180,7 +10224,7 @@ fn pass_priority_once_with_pipeline_for(
 
     let stack_was_empty = state.stack.is_empty();
     let phase_before_pass = state.phase;
-    let final_part_owed_before_pass = super::stack::resolving_spell_owes_final_part(state);
+    let final_part_owed_before_pass = super::stack::resolving_spell_owes_completion(state);
     let priority_outcome = priority::handle_priority_pass_with_limit(
         current_seat,
         state,
@@ -10241,7 +10285,7 @@ fn pass_priority_once_with_pipeline_for(
     // pass, the resolution is over, so its batch goes on the stack above any
     // spell still below it before another object begins resolving.
     let final_part_ran_in_pass =
-        final_part_owed_before_pass && !super::stack::resolving_spell_owes_final_part(state);
+        final_part_owed_before_pass && !super::stack::resolving_spell_owes_completion(state);
     let pass_wf = state.waiting_for.clone();
     let pipeline = if final_part_ran_in_pass {
         engine_priority::run_post_action_pipeline_after_spell_final_part(
@@ -10564,8 +10608,12 @@ fn stack_resolution_session_priority_decision(
         // `stack_resolution_session_participant_authorizes_pass` gives the same
         // answer for every window a multi-entry boundary skips. (The no-session
         // case is handled one layer out, by `priority_auto_pass_decision`.)
+        // Fresh explicit consent clears the latch at ingress. Neither a
+        // representative's older consent nor another seat's session covers a
+        // new opposing object (CR 117.3d).
         if matches!(pass_kind, StackResolutionSessionPassKind::Automatic)
-            && priority::holds_full_control(state, holder)
+            && (priority::holds_full_control(state, holder)
+                || priority::auto_pass_interrupted(state, holder))
         {
             return StackResolutionSessionPriorityDecision::Pause;
         }
@@ -10643,7 +10691,10 @@ fn stack_resolution_session_participant_authorizes_pass(
         // entry, is never skipped, so the standing-pass ladder isn't read.)
         StackResolutionPolicy::Committed => super::topology::team_members(state, participant)
             .into_iter()
-            .all(|member| !priority::holds_full_control(state, member)),
+            .all(|member| {
+                !priority::holds_full_control(state, member)
+                    && !priority::auto_pass_interrupted(state, member)
+            }),
         // A verified AI pass authorizes later windows in this exact fenced
         // cohort; CR 117.3d + CR 732.2b: a representative's standing pass over
         // this window's top authorizes this window. CR 805.5b: passing for a
@@ -10657,6 +10708,9 @@ fn stack_resolution_session_participant_authorizes_pass(
                 && super::topology::team_members(state, participant)
                     .into_iter()
                     .all(|member| {
+                        if priority::auto_pass_interrupted(state, member) {
+                            return false;
+                        }
                         match priority::standing_priority_pass(state, member, Some(window_top)) {
                             // CR 117.1: Full Control is a standing refusal to give up any
                             // window — the session's own verified pass included.
@@ -11354,10 +11408,7 @@ pub(crate) fn resume_auto_pass_after_resolve_all(
                 reconcile_terminal_sba
             };
         reconcile_terminal_result_completing_resolution(state, &mut result, reconcile)?;
-        let log_entries = super::log::resolve_log_entries(&result.events, &before, state);
-        // After the log derivation, before the batch absorbs the events: the
-        // glow adds no log entry.
-        emit_power_toughness_presentation(&before, state, &mut result.events);
+        publish_applied_boundary(&before, state, &mut result);
         batch.items_resolved = batch.items_resolved.saturating_add(
             result
                 .events
@@ -11366,7 +11417,7 @@ pub(crate) fn resume_auto_pass_after_resolve_all(
                 .count() as u32,
         );
         batch.events.extend(result.events);
-        batch.log_entries.extend(log_entries);
+        batch.log_entries.extend(result.log_entries);
         batch.waiting_for = state.waiting_for.clone();
         Ok(())
     })();
@@ -12558,6 +12609,11 @@ fn apply_action(
     // be changed in any state and does not itself pass priority, advance the
     // game, emit events, clear yields, or disturb takeback/loop state.
     if let GameAction::SetPriorityPassingMode { mode } = &action {
+        // Selecting a different mode ends any interrupted AutoPass window; only
+        // an unchanged re-send (preference sync, reconnect) preserves it.
+        if state.priority_passing_mode(actor) != *mode {
+            state.priority_passing_interrupted.remove(&actor);
+        }
         if *mode == crate::types::game_state::PriorityPassingMode::Standard {
             state.priority_passing_modes.remove(&actor);
         } else {

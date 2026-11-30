@@ -15,6 +15,7 @@ use engine::game::effects::resolve_ability_chain;
 use engine::game::engine::{apply, EngineError};
 use engine::game::layers::evaluate_layers;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::ability::{
     AbilityCost, AbilityDefinition, AbilityKind, CardSelectionMode, ControllerRef,
     DiscardSelfScope, Effect, PlayerScope, QuantityExpr, QuantityRef, ReplacementDefinition,
@@ -1845,9 +1846,7 @@ fn a_nonactive_composite_draw_cost_activation_resumes_its_retained_suffix() {
 
 /// A three-player board at P0's main phase with `stack` on the stack, P0 at
 /// `energy`, and P0 and P1 auto-passing until the stack is empty.
-fn auto_pass_board(energy: u32, stack: Vec<StackEntry>) -> GameRunner {
-    let mut scenario = GameScenario::new_n_player(3, 42);
-    scenario.at_phase(Phase::PreCombatMain);
+fn auto_pass_board(scenario: GameScenario, energy: u32, stack: Vec<StackEntry>) -> GameRunner {
     let mut runner = scenario.build();
     let state = runner.state_mut();
     state.players[P0.0 as usize].energy = energy;
@@ -1898,13 +1897,26 @@ fn a_concession_is_published_when_its_auto_pass_tail_overflows() {
     let gain = Effect::GainEnergy {
         amount: QuantityExpr::Fixed { value: 2 },
     };
+    let mut scenario = GameScenario::new_n_player(3, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let db = crate::support::shared_card_db().unwrap();
+    scenario.add_real_card(
+        PlayerId(2),
+        "Elesh Norn, Grand Cenobite",
+        Zone::Battlefield,
+        db,
+    );
+    let survivor = scenario.add_creature(P1, "Rumbling Baloth", 4, 4).id();
     let mut runner = auto_pass_board(
+        scenario,
         u32::MAX - 1,
         vec![
             ability_on_stack(101, P0, gain),
             ability_on_stack(102, P0, Effect::NoOp),
         ],
     );
+    evaluate_layers(runner.state_mut());
+    assert_eq!(runner.state().objects[&survivor].power, Some(2));
     let stack_before = runner.state().stack.clone();
 
     let published = apply(
@@ -1924,6 +1936,20 @@ fn a_concession_is_published_when_its_auto_pass_tail_overflows() {
     );
     let state = runner.state();
     assert!(state.players[2].is_eliminated, "P2 left the game");
+    assert_eq!(state.objects[&survivor].power, Some(4));
+    assert_eq!(
+        published
+            .events
+            .iter()
+            .filter(|event| matches!(
+                event, GameEvent::PowerToughnessChanged {
+                    object_id, power: 4, toughness: 4, power_delta: 2, toughness_delta: 2,
+                    kind: engine::types::events::PowerToughnessChangeKind::BoundaryPresentation, ..
+                } if *object_id == survivor
+            ))
+            .count(),
+        1
+    );
     assert_eq!(
         state.stack, stack_before,
         "the failed auto-pass tail is discarded whole, not kept half-run"
