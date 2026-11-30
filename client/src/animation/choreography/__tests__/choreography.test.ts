@@ -5,6 +5,7 @@ import { formatLifeReadout, useDisplayedLife } from "../../../hooks/useDisplayed
 
 import type { GameObject, GameState } from "../../../adapter/types.ts";
 import { COMBAT_STRIKE_BANDS } from "../../combatStrike.ts";
+import { cancelCombatMotions } from "../../../components/animation/CardSlamAnimation.tsx";
 import { audioManager } from "../../../audio/AudioManager.ts";
 import type { CardVfxLayerHandle } from "../../../components/animation/cardVfx/CardVfxLayer.tsx";
 import type { CardVfxSpec } from "../../../components/animation/cardVfx/cardVfxSpecs.ts";
@@ -43,6 +44,17 @@ vi.mock("../../../components/animation/CardSlamAnimation.tsx", async (importOrig
   const actual = await importOriginal<typeof import("../../../components/animation/CardSlamAnimation.tsx")>();
   return {
     ...actual,
+    applyCombatSlam: vi.fn((
+      _element: HTMLElement, _objectId: number, _targetX: number, _targetY: number,
+      _pace: number, _band: unknown, onImpact: () => void,
+    ) => {
+      slams.impact = onImpact;
+      return () => {};
+    }),
+    applyCombatKnockback: vi.fn(() => {
+      slams.knockbacks += 1;
+      return () => {};
+    }),
     applyCardSlam: vi.fn((
       _element: HTMLElement,
       _targetX: number,
@@ -354,17 +366,17 @@ const cases: Case[] = [
     name: "DamageDealt (creature-to-creature slam)",
     effect: slamAtCreature,
     seed: () => seed(gameState(damageSource, damageTarget), gameState(damageSource, damageTarget)),
-    cardElement: () => document.createElement("div"),
-    specKinds: ["blow", "knockback"],
+    cardElement: boardObjectElement,
+    specKinds: ["blow"],
     none: ["particles.slamImpact", "landDamageHit:3:false"],
     accept: ["landDamageHit:3:false"],
-    knockbacks: { none: 0, decline: 1, accept: 0 },
+    knockbacks: { none: 1, decline: 1, accept: 1 },
   },
   {
     name: "DamageDealt (creature-to-player slam)",
     effect: slamAtPlayer,
     seed: () => seed(gameState(damageSource), gameState(damageSource)),
-    cardElement: () => document.createElement("div"),
+    cardElement: boardObjectElement,
     specKinds: ["blow"],
     none: ["particles.playerDamage", "landDamageHit:3:true"],
     accept: ["landDamageHit:3:true"],
@@ -478,6 +490,7 @@ beforeEach(() => {
 
 afterEach(() => {
   document.body.innerHTML = "";
+  cancelCombatMotions();
   clearCounterFizzles();
   clearTokenArrivals();
   clearCardLandings();
@@ -786,7 +799,6 @@ describe("a combat pair's returning hit", () => {
     const out = strike(X, Y);
     const back = strike(Y, X);
     const calls: string[] = [];
-    const scheduled: { callback: () => void; delay: number }[] = [];
     const sfx = vi.spyOn(audioManager, "playSfx").mockImplementation(() => {});
     const context: ChoreographyContext = {
       stepEffects: [out, back],
@@ -795,12 +807,7 @@ describe("a combat pair's returning hit", () => {
       pace: 0.5,
       vfxQuality: "full",
       reduceMotion: false,
-      classic: {
-        ...recordingClassic(calls, cardElement),
-        scheduleStepTimeout: (callback, delay) => {
-          scheduled.push({ callback, delay });
-        },
-      },
+      classic: recordingClassic(calls, cardElement),
       cardVfx: createCardVfxPresenter(() => null),
     };
     presentEffect(out, context);
@@ -808,24 +815,23 @@ describe("a combat pair's returning hit", () => {
     presentEffect(back, context);
     sfx.mockRestore();
     const floats = () => calls.slice(afterSlamStart).filter((call) => call.startsWith("landDamageHit"));
-    return { calls, scheduled, floats };
+    return { calls, floats };
   }
 
   it("shows its number when the slam lands, not when the step starts", () => {
-    const { scheduled, floats } = present(() => boardObjectElement());
-
+    const { floats } = present(() => boardObjectElement());
     expect(floats()).toEqual([]);
-    // The heavy band flies 540 ms; at pace 0.5 the return lands at 270 ms.
-    expect(scheduled.map((timer) => timer.delay)).toEqual([270]);
-    scheduled[0].callback();
+    vi.advanceTimersByTime(269);
+    expect(floats()).toEqual([]);
+    vi.advanceTimersByTime(1);
     expect(floats()).toEqual(["landDamageHit:3:false"]);
   });
 
-  it("shows both numbers at once when no card can slam", () => {
-    const { calls, scheduled } = present(() => null);
-
-    expect(scheduled).toEqual([]);
-    expect(calls.filter((call) => call.startsWith("landDamageHit"))).toHaveLength(2);
+  it("keeps both missing-source numbers on the same paced contact, not at step start", () => {
+    const { calls } = present(() => null);
+    expect(calls.filter(call => call.startsWith("landDamageHit"))).toEqual([]);
+    vi.advanceTimersByTime(270);
+    expect(calls.filter(call => call.startsWith("landDamageHit"))).toHaveLength(2);
   });
 });
 
@@ -1223,4 +1229,29 @@ describe("permanent set-down identity", () => {
     expect(takeCardLanding(X, 12, useGameStore.getState().gameSessionGeneration, 1)).toBe(true);
     expect(takeCardLanding(X, 12, useGameStore.getState().gameSessionGeneration, 1)).toBe(false);
   });
+});
+
+it("still swings at minimal quality, but never starts motion under reduced motion", () => {
+  const hit = { ...slamAtCreature, strikeBand: COMBAT_STRIKE_BANDS.light };
+  const calls: string[] = [];
+  const base: ChoreographyContext = {
+    stepEffects: [hit], owningStepMs: 760, snapshotSeq: 1, pace: 1,
+    vfxQuality: "minimal", reduceMotion: false,
+    classic: recordingClassic(calls, boardObjectElement),
+    cardVfx: createCardVfxPresenter(() => null),
+  };
+  slams.impact = null;
+  presentEffect(hit, base);
+  expect(calls).toEqual([]);
+  expect(slams.impact).not.toBeNull();
+  (slams.impact as (() => void) | null)?.();
+  expect(calls).toEqual(["landDamageHit:3:false"]);
+  calls.length = 0;
+  slams.impact = null;
+  presentEffect(hit, { ...base, reduceMotion: true });
+  expect(slams.impact).toBeNull();
+  vi.advanceTimersByTime(299);
+  expect(calls).toEqual([]);
+  vi.advanceTimersByTime(1);
+  expect(calls).toEqual(["landDamageHit:3:false"]);
 });

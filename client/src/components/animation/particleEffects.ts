@@ -342,7 +342,8 @@ export function emitDamageFlash(system: ParticleSystem, x: number, y: number, am
 
 // ─── Effect: Player Damage (sparks at player avatar) ───
 
-export function emitPlayerDamage(system: ParticleSystem, x: number, y: number, amount: number) {
+export function emitPlayerDamage(system: ParticleSystem, x: number, y: number, amount: number, pace = 1) {
+  if (!(pace > 0)) return;
   const now = performance.now();
   const intensity = Math.min(amount / 4, 1);
   const count = 12 + Math.round(intensity * 12);
@@ -355,11 +356,11 @@ export function emitPlayerDamage(system: ParticleSystem, x: number, y: number, a
     }),
     ...coreSparkles(x, y, 6, [50, 120], { glow: 16, sizeRange: [3, 7] }),
     ...(amount >= 3 ? emberDebris(x, y, { r: 255, g: 100, b: 30 }, 6) : []),
-  ]);
+  ], pace);
 
   system.addEffect({
     startTime: now,
-    duration: 450,
+    duration: 450 * pace,
     update() {},
     draw(t, ctx) {
       const alpha = (1 - easeOutCubic(t)) * 0.75;
@@ -490,7 +491,8 @@ export function emitSummonBurst(system: ParticleSystem, x: number, y: number, co
 
 // ─── Effect: Slam Impact (card-on-card collision shockwave) ───
 
-export function emitSlamImpact(system: ParticleSystem, x: number, y: number, amount: number) {
+export function emitSlamImpact(system: ParticleSystem, x: number, y: number, amount: number, pace = 1) {
+  if (!(pace > 0)) return;
   const now = performance.now();
   const intensity = Math.min(amount / 4, 1);
 
@@ -507,12 +509,12 @@ export function emitSlamImpact(system: ParticleSystem, x: number, y: number, amo
     }),
     ...coreSparkles(x, y, 8, [60, 140], { glow: 20, sizeRange: [4, 10] }),
     ...emberDebris(x, y, COMBAT_COLOR, 6 + Math.round(intensity * 4)),
-  ]);
+  ], pace);
 
   // Central flash + triple expanding shockwave rings
   system.addEffect({
     startTime: now,
-    duration: 700,
+    duration: 700 * pace,
     update() {},
     draw(t, ctx) {
       // White-hot center flash

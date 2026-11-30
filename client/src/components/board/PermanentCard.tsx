@@ -36,6 +36,7 @@ import { isUnbounded, pillsOf, useCounterDisplay } from "../../hooks/useCounterD
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { attackLungeBand, sampleLunge } from "../../animation/attackLunge.ts";
 import { attackSlidePx } from "../../animation/attackSlide.ts";
+import { ownCombatMotion } from "../animation/CardSlamAnimation.tsx";
 import { TOKEN_ENTER_SCALE, TOKEN_SOURCE_GLOW_BRIGHTNESS } from "../../animation/boardMotion.ts";
 import {
   claimTokenArrivalGlow,
@@ -399,6 +400,7 @@ export const PermanentCard = memo(function PermanentCard({
   const battlefieldCardDisplay = usePreferencesStore((s) => s.battlefieldCardDisplay);
   const tapRotation = usePreferencesStore((s) => s.tapRotation);
   const effectPace = usePreferencesStore(s => s.animationSpeedMultiplier * s.pacingMultipliers.effects);
+  const combatPace = usePreferencesStore(s => s.animationSpeedMultiplier * s.pacingMultipliers.combat);
   const isCompactHeight = useIsCompactHeight();
   const showKeywordStrip = usePreferencesStore((s) => s.showKeywordStrip) ?? true;
   // Narrow subscriptions so a non-attribution state change (mana pool, phase,
@@ -804,7 +806,8 @@ export const PermanentCard = memo(function PermanentCard({
       // the direction because its slide already points the other way.
       const magnitude = attackSlidePx(isCompactHeight);
       const direction = obj.controller === perspectivePlayerId ? -1 : 1;
-      const from = currentTranslateY(cardRef.current);
+      const from = currentTranslateY(movesWithPile
+        ? cardRef.current?.closest<HTMLElement>("[data-group-visual]") ?? null : cardRef.current);
       // Wind-up pulls back from wherever the card sits; the thrust is measured
       // from the card's slot.
       const windUp = from - direction * magnitude * band.windUp;
@@ -846,7 +849,7 @@ export const PermanentCard = memo(function PermanentCard({
       if (id === objectId || !isAttacker(id) || lungeRecord(id, sessionGeneration)) continue;
       recordLunge(id, own ?? { generation: sessionGeneration, startedAt: 0, lunge: null });
     }
-  }, [attackingNow, combatMode, committedAttackerIds, coveredIds, objectId, obj, isCompactHeight, perspectivePlayerId, reduceMotion, selectedAttackers, sessionGeneration]);
+  }, [attackingNow, combatMode, committedAttackerIds, coveredIds, objectId, obj, isCompactHeight, perspectivePlayerId, reduceMotion, selectedAttackers, sessionGeneration, movesWithPile]);
 
   // The lunge is a finite keyframe run; after it, y is the resting slide again.
   useLayoutEffect(() => {
@@ -857,13 +860,33 @@ export const PermanentCard = memo(function PermanentCard({
     return () => { window.clearTimeout(timer); done?.(); };
   }, [lunge, objectId]);
 
+  // Paint the representative's existing schedule on the whole visual pile,
+  // outside its tap rotation, rather than silently spending the lunge.
+  useLayoutEffect(() => {
+    if (!movesWithPile || !lunge || reduceMotion) return;
+    const visual = cardRef.current?.closest<HTMLElement>("[data-group-visual]");
+    if (!visual?.animate) return;
+    const frames = lunge.yKeyframes.map((y, index) => {
+      const ease = Array.isArray(lunge.ease) ? lunge.ease[index] : lunge.ease;
+      return {
+        transform: `translateY(${y}px) rotate(${tapped ? tapAngle : 0}deg) scale(${lunge.scaleKeyframes[index]})`,
+        offset: lunge.times[index],
+        easing: ease === "easeOut" ? "ease-out" : ease === "easeIn" ? "ease-in" : "linear",
+      };
+    });
+    const animation = visual.animate(frames, { duration: lunge.durationMs, delay: -lunge.elapsedMs, fill: "none" });
+    return ownCombatMotion(() => animation.cancel());
+  }, [movesWithPile, lunge, reduceMotion, tapped, tapAngle]);
+
   const lungeY = lunge?.yKeyframes ?? null;
   const lungeScale = lunge?.scaleKeyframes ?? null;
   const cardTransition = useMemo(() => {
     const spring = !effectPace || reduceMotion ? { duration: 0 } :
       { type: "spring" as const, stiffness: 300 / (effectPace * effectPace), damping: 20 / effectPace };
     const rotate = tapped || reduceMotion ? { duration: 0 } : spring;
-    if (!lunge) return { rotate, opacity: spring, y: spring, scale: spring };
+    const slide = !combatPace || reduceMotion ? { duration: 0 } :
+      { type: "spring" as const, stiffness: 300 / (combatPace * combatPace), damping: 20 / combatPace };
+    if (!lunge) return { rotate, opacity: spring, y: slide, scale: slide };
     const keyframes = {
       duration: lunge.durationMs / 1000,
       times: lunge.times,
@@ -872,7 +895,7 @@ export const PermanentCard = memo(function PermanentCard({
       delay: -lunge.elapsedMs / 1000,
     };
     return { rotate, opacity: spring, y: keyframes, scale: keyframes };
-  }, [lunge, tapped, reduceMotion, effectPace]);
+  }, [lunge, tapped, reduceMotion, effectPace, combatPace]);
 
   if (!obj) return null;
 
@@ -1733,17 +1756,18 @@ function AttackArrow({ upward }: { upward: boolean }) {
   const gradientId = `attack-arrow-${useId()}`;
   const reduceMotion = useReducedMotion();
   const quality = usePreferencesStore((s) => s.vfxQuality);
-  const animateEnergy = !reduceMotion && quality !== "minimal";
+  const pace = usePreferencesStore(s => s.animationSpeedMultiplier * s.pacingMultipliers.combat);
+  const animateEnergy = !reduceMotion && pace > 0 && quality !== "minimal";
   return (
     <motion.div
       aria-hidden
       data-attack-arrow={upward ? "up" : "down"}
       data-row-overlay=""
       className={`pointer-events-none absolute inset-x-[4%] z-0 ${upward ? "-top-[34%] bottom-[94%]" : "-bottom-[34%] top-[94%] rotate-180"}`}
-      initial={{ opacity: 0, scaleY: reduceMotion ? 1 : 0.72 }}
+      initial={reduceMotion || !(pace > 0) ? false : { opacity: 0, scaleY: 0.72 }}
       animate={{ opacity: 1, scaleY: 1 }}
       style={{ transformOrigin: upward ? "bottom" : "top" }}
-      transition={{ duration: 0.2, ease: "easeOut" }}
+      transition={{ duration: reduceMotion ? 0 : 0.2 * pace, ease: "easeOut" }}
     >
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="block h-full w-full overflow-visible">
         <defs>
@@ -1773,7 +1797,7 @@ function AttackArrow({ upward }: { upward: boolean }) {
             pathLength={1}
             strokeDasharray="0.22 0.78"
             animate={{ strokeDashoffset: [1, 0], opacity: [0, 0.8, 0] }}
-            transition={{ duration: 0.7, repeat: Infinity, repeatDelay: 2, ease: "linear" }}
+            transition={{ duration: 0.7 * pace, repeat: Infinity, repeatDelay: 2 * pace, ease: "linear" }}
           />
         )}
       </svg>

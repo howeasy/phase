@@ -292,10 +292,10 @@ export type ScreenShakeIntensity = "light" | "medium" | "heavy";
 export interface ParticleEffectsPresenter {
   explosion(x: number, y: number, color?: RGB): void;
   spellImpact(x: number, y: number, color?: RGB): void;
-  playerDamage(x: number, y: number, amount: number): void;
+  playerDamage(x: number, y: number, amount: number, pace?: number): void;
   healEffect(x: number, y: number, amount: number): void;
   summonBurst(x: number, y: number, color?: RGB): void;
-  slamImpact(x: number, y: number, amount: number): void;
+  slamImpact(x: number, y: number, amount: number, pace?: number): void;
   forgeStrike(x: number, y: number, strength: number): void;
   forgeHeat(x: number, y: number, durationMs: number): void;
 }
@@ -391,7 +391,7 @@ export interface ClassicPresenter {
   clearVignette(): void;
   /** A damage hit landing: its sound, number and shake, and for a player the
    *  vignette. The presenter adds its own particles. */
-  landDamageHit(position: Point, amount: number, target: TargetRef, still: boolean, pace: number): void;
+  landDamageHit(position: Point, amount: number, target: TargetRef, still: boolean, pace: number, combat?: boolean): void;
 
   readonly particles: ParticleEffectsPresenter;
   screenShake(intensity: ScreenShakeIntensity): void;
@@ -403,7 +403,7 @@ export interface ClassicPresenter {
   /** Query the actual DOM position of a player's HUD element. */
   playerHudPosition(playerId: number): Point;
   /** Where a damage event's target is on screen. */
-  damageTargetPosition(target: TargetRef): Point;
+  damageTargetPosition(target: TargetRef, combat?: boolean): Point;
   /** A rectangle's centre. Only x/y/width/height are read, so a measured
    *  `CardRect` (a hand slot, say) works as well as a live `DOMRect`. */
   center(rect: CardRect): Point;

@@ -1,3 +1,5 @@
+import { measureSurface } from "./cardVfx/cardAnchors.ts";
+import { GAME_Z } from "../../constants/ui.ts";
 import type { CombatStrikeBand } from "../../animation/combatStrike.ts";
 import { FIXED_SLAM } from "../../animation/combatStrike.ts";
 import { SWING_BOW_PX, swingPoseAt } from "../../animation/swingPath.ts";
@@ -214,4 +216,276 @@ export function applyCardKnockback(
 
   requestAnimationFrame(frame);
   return true;
+}
+
+type Dispose = () => void;
+const combatMotions = new Set<Dispose>();
+const travellingCards = new Map<number, { element: HTMLElement; x: number; y: number; w: number; h: number; angleDeg: number }[]>();
+const combatVeils = new WeakMap<HTMLElement, { count: number; visibility: string }>();
+
+/** Only explicit skip/teardown cancels motion, never queue pressure. */
+export function cancelCombatMotions(): void {
+  for (const dispose of [...combatMotions]) dispose();
+}
+
+export function travellingCard(id: number) {
+  return travellingCards.get(id)?.at(-1);
+}
+
+export function ownCombatMotion(dispose: Dispose, signal?: AbortSignal): Dispose {
+  const stop = () => {
+    signal?.removeEventListener("abort", stop);
+    combatMotions.delete(stop);
+    dispose();
+  };
+  combatMotions.add(stop);
+  signal?.addEventListener("abort", stop, { once: true });
+  if (signal?.aborted) stop();
+  return stop;
+}
+
+/** A no-travel/reduced-motion hit still owns a cancellable combat contact. */
+export function scheduleCombatContact(hit: () => void, delay: number, signal?: AbortSignal): Dispose {
+  if (signal?.aborted) return () => {};
+  let stop = () => {};
+  const timer = window.setTimeout(() => { stop(); hit(); }, delay);
+  stop = ownCombatMotion(() => clearTimeout(timer), signal);
+  return stop;
+}
+
+let combatCopySequence = 0;
+
+/** Preserve rendered text, badges, inherited variables and filters, not just art. */
+function combatCardCopy(source: HTMLElement): HTMLElement {
+  const copy = source.cloneNode(true) as HTMLElement;
+  const originals = [source, ...source.querySelectorAll<HTMLElement>("*")];
+  const copies = [copy, ...copy.querySelectorAll<HTMLElement>("*")];
+  const prefix = `combat-copy-${++combatCopySequence}-`;
+  const ids = new Map<string, string>();
+  for (const node of originals) if (node.id) ids.set(node.id, prefix + node.id);
+  originals.forEach((node, index) => {
+    const clone = copies[index];
+    if (node.id) clone.id = ids.get(node.id)!;
+    const style = getComputedStyle(node);
+    for (let i = 0; i < style.length; i++) {
+      const property = style.item(i);
+      clone.style.setProperty(property, style.getPropertyValue(property));
+    }
+    for (const attribute of [...clone.attributes]) {
+      if (attribute.name.startsWith("data-")) clone.removeAttribute(attribute.name);
+    }
+    clone.style.animation = "none";
+    clone.style.transition = "none";
+    clone.style.pointerEvents = "none";
+  });
+  // Keep SVG gradients/clip paths local to the copy, without duplicate ids or
+  // references into an original which can unmount during the presentation.
+  if (ids.size) for (const clone of copies) {
+    for (const attribute of [...clone.attributes]) {
+      if ((attribute.name === "href" || attribute.name === "xlink:href") && attribute.value.startsWith("#")) {
+        const id = ids.get(attribute.value.slice(1));
+        if (id) clone.setAttribute(attribute.name, `#${id}`);
+      } else if (attribute.value.includes("url(")) {
+        clone.setAttribute(attribute.name, attribute.value.replace(/url\(([^)]*)\)/g, (url: string) => {
+          const id = /#([^"'()\s]+)/.exec(url)?.[1];
+          return id && ids.has(id) ? url.replace(`#${id}`, `#${ids.get(id)}`) : url;
+        }));
+      }
+    }
+  }
+  return copy;
+}
+
+/** One full member surface, outside board/HUD stacking contexts. Tap rotation
+ * stays inside the screen-space perspective → pitch → roll → scale transform. */
+export function applyCombatSlam(
+  element: HTMLElement,
+  objectId: number,
+  targetX: number,
+  targetY: number,
+  pace: number,
+  band: CombatStrikeBand,
+  onImpact: () => void,
+  signal?: AbortSignal,
+): Dispose {
+  if (signal?.aborted || !(pace > 0)) return () => {};
+  const { pose, opacity } = measureSurface(element, { left: 0, top: 0 } as DOMRectReadOnly);
+  const layoutW = element.offsetWidth || pose.w;
+  const layoutH = element.offsetHeight || pose.h;
+  const w = pose.w || layoutW;
+  const h = pose.h || layoutH;
+  const unit = h / DRAWN_CARD_HEIGHT_PX;
+  const dx = targetX - pose.x;
+  const dy = targetY - pose.y;
+  const length = Math.hypot(dx, dy) || 1;
+  const ux = dx / length;
+  const uy = dy / length;
+  const layer = document.createElement("div");
+  layer.dataset.combatStrike = String(objectId);
+  layer.ariaHidden = "true";
+  layer.inert = true;
+  Object.assign(layer.style, { position: "fixed", inset: "0", pointerEvents: "none", zIndex: String(GAME_Z.handDrag) });
+  const shadow = document.createElement("div");
+  const motion = document.createElement("div");
+  for (const node of [shadow, motion]) {
+    Object.assign(node.style, { position: "absolute", width: `${w}px`, height: `${h}px`, left: `${pose.x - w / 2}px`, top: `${pose.y - h / 2}px`, borderRadius: "7px" });
+  }
+  Object.assign(shadow.style, { background: "#000", filter: `blur(${7 * unit}px)`, opacity: "0" });
+  const turn = document.createElement("div");
+  Object.assign(turn.style, { width: "100%", height: "100%", transform: `rotate(${pose.angleDeg}deg)` });
+  // Another member may strike while their shared representative is veiled.
+  const heldVeil = combatVeils.get(element);
+  if (heldVeil) element.style.visibility = heldVeil.visibility;
+  const copy = combatCardCopy(element);
+  if (heldVeil) element.style.visibility = "hidden";
+  const filters: string[] = [];
+  for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+    const filter = getComputedStyle(node).filter;
+    if (filter && filter !== "none") filters.push(filter);
+  }
+  Object.assign(copy.style, {
+    position: "relative", left: "auto", top: "auto", margin: "0", width: `${layoutW}px`, height: `${layoutH}px`,
+    transform: `scale(${w / layoutW}, ${h / layoutH})`, transformOrigin: "top left",
+    translate: "none", rotate: "none", scale: "none", visibility: "visible",
+    opacity: String(opacity), filter: filters.join(" ") || "none",
+  });
+  turn.append(copy);
+  motion.append(turn);
+  layer.append(shadow, motion);
+  document.body.append(layer);
+  // The remaining members still need their complete representative on the
+  // table. Only a singleton's original is replaced by the travelling copy.
+  const shared = (element.dataset.groupedIds ?? "").trim().includes(" ");
+  const veil = shared ? null : combatVeils.get(element) ?? { count: 0, visibility: element.style.visibility };
+  if (veil) {
+    veil.count++;
+    combatVeils.set(element, veil);
+    element.style.visibility = "hidden";
+  }
+  const visible = { element: turn, x: pose.x, y: pose.y, w, h, angleDeg: pose.angleDeg };
+  const travelling = travellingCards.get(objectId) ?? [];
+  travelling.push(visible);
+  travellingCards.set(objectId, travelling);
+  const start = performance.now();
+  let frameId = 0;
+  let stopped = false;
+  const draw = (t: number) => {
+    const p = swingPoseAt(t, band, true);
+    const bow = SWING_BOW_PX * unit * p.lift;
+    const x = dx * p.s + uy * bow;
+    const y = dy * p.s - ux * bow;
+    const scale = 1 + .24 * p.lift;
+    motion.style.translate = `${x}px ${y}px`;
+    motion.style.transform = `perspective(${PERSPECTIVE_PX * unit}px) rotate3d(${-uy}, ${ux}, 0, ${p.pitch}deg) rotate(${p.roll}deg) scale(${scale * (1 + p.squash * .6)}, ${scale * (1 - p.squash)})`;
+    shadow.style.translate = `${x + 22 * unit * p.lift}px ${y + 34 * unit * p.lift}px`;
+    shadow.style.transform = `scale(${1 + .12 * p.lift})`;
+    shadow.style.opacity = p.lift > .02 ? String(.68 - .14 * p.lift) : "0";
+    visible.x = pose.x + x;
+    visible.y = pose.y + y;
+    visible.w = w * scale * (1 + p.squash * .6);
+    visible.h = h * scale * (1 - p.squash);
+    visible.angleDeg = pose.angleDeg + p.roll;
+  };
+  // Life ticks and markers share nominal contact, not the next rAF arrival.
+  const contact = window.setTimeout(() => {
+    if (stopped) return;
+    draw(band.flightMs);
+    onImpact();
+  }, band.flightMs * pace);
+  const stop = ownCombatMotion(() => {
+    if (stopped) return;
+    stopped = true;
+    clearTimeout(contact);
+    cancelAnimationFrame(frameId);
+    layer.remove();
+    travelling.splice(travelling.indexOf(visible), 1);
+    if (!travelling.length) travellingCards.delete(objectId);
+    if (veil && --veil.count === 0) {
+      element.style.visibility = veil.visibility;
+      combatVeils.delete(element);
+    }
+  }, signal);
+  const frame = (now: number) => {
+    if (stopped) return;
+    const elapsed = (now - start) / pace;
+    if (elapsed >= band.flightMs + band.returnMs) { stop(); return; }
+    draw(elapsed);
+    frameId = requestAnimationFrame(frame);
+  };
+  frameId = requestAnimationFrame(frame);
+  return stop;
+}
+
+interface RecoilPart { x: number; y: number; rock: number; press: number }
+interface RecoilSurface {
+  original: { translate: string; rotate: string; scale: string };
+  parts: Set<RecoilPart>;
+}
+const recoils = new WeakMap<HTMLElement, RecoilSurface>();
+
+/** Same complete DOM defender in both styles. Concurrent blows finish
+ * independently; translation is converted out of any turned parent's axes. */
+export function applyCombatKnockback(
+  element: HTMLElement,
+  dirX: number,
+  dirY: number,
+  band: CombatStrikeBand,
+  pace: number,
+  signal?: AbortSignal,
+): Dispose {
+  if (signal?.aborted || !(pace > 0)) return () => {};
+  element = element.closest<HTMLElement>("[data-group-visual]") ?? element;
+  const surface = recoils.get(element) ?? {
+    original: { translate: element.style.translate, rotate: element.style.rotate, scale: element.style.scale },
+    parts: new Set<RecoilPart>(),
+  };
+  recoils.set(element, surface);
+  const parent = element.parentElement;
+  const geometry = parent ? measureSurface(parent, { left: 0, top: 0 } as DOMRectReadOnly).pose : null;
+  const angle = (geometry?.angleDeg ?? 0) * Math.PI / 180;
+  const sx = parent?.offsetWidth ? (geometry?.w ?? parent.offsetWidth) / parent.offsetWidth : 1;
+  const sy = parent?.offsetHeight ? (geometry?.h ?? parent.offsetHeight) / parent.offsetHeight : 1;
+  const length = Math.hypot(dirX, dirY) || 1;
+  const ux = (Math.cos(angle) * dirX + Math.sin(angle) * dirY) / length / (sx || 1);
+  const uy = (-Math.sin(angle) * dirX + Math.cos(angle) * dirY) / length / (sy || 1);
+  const weight = band.arc <= .4 ? .25 : band.arc <= .6 ? .5 : band.arc <= .85 ? .75 : 1;
+  const part: RecoilPart = { x: 0, y: 0, rock: 0, press: 1 };
+  surface.parts.add(part);
+  const paint = () => {
+    let x = 0, y = 0, rock = 0, press = 1;
+    for (const p of surface.parts) { x += p.x; y += p.y; rock += p.rock; press *= p.press; }
+    const baseTranslate = surface.original.translate === "none" ? "" : surface.original.translate;
+    element.style.translate = `calc(${baseTranslate.split(" ")[0] || "0px"} + ${x}px) calc(${baseTranslate.split(" ")[1] || "0px"} + ${y}px)`;
+    element.style.rotate = `calc(${surface.original.rotate && surface.original.rotate !== "none" ? surface.original.rotate : "0deg"} + ${rock}deg)`;
+    const [bx = 1, by = bx] = (surface.original.scale && surface.original.scale !== "none" ? surface.original.scale : "1").split(" ").map(Number);
+    element.style.scale = `${bx * press} ${by * press}`;
+  };
+  const start = performance.now();
+  let frameId = 0;
+  let stopped = false;
+  const stop = ownCombatMotion(() => {
+    if (stopped) return;
+    stopped = true;
+    cancelAnimationFrame(frameId);
+    surface.parts.delete(part);
+    if (surface.parts.size) paint();
+    else {
+      Object.assign(element.style, surface.original);
+      recoils.delete(element);
+    }
+  }, signal);
+  const frame = (now: number) => {
+    if (stopped) return;
+    const k = (now - start) / pace / 1000;
+    if (k >= .8) { stop(); return; }
+    const push = (7 + 8 * weight) * (1 - Math.exp(-k * 40)) * Math.exp(-k * 6);
+    part.x = ux * push;
+    part.y = uy * push;
+    part.rock = (4 + 7 * weight) * Math.exp(-k * 8) * Math.sin(k * 22);
+    part.press = 1 - .05 * (1 - Math.exp(-k * 50)) * Math.exp(-k * 9);
+    paint();
+    frameId = requestAnimationFrame(frame);
+  };
+  frameId = requestAnimationFrame(frame);
+  return stop;
 }

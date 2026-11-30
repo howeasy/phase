@@ -22,12 +22,12 @@ export interface ParticleCanvasHandle {
   projectile: (fromX: number, fromY: number, toX: number, toY: number, durationMs: number, color?: RGB) => void;
   spellImpact: (x: number, y: number, color?: RGB) => void;
   damageFlash: (x: number, y: number, amount: number) => void;
-  playerDamage: (x: number, y: number, amount: number) => void;
+  playerDamage: (x: number, y: number, amount: number, pace?: number) => void;
   healEffect: (x: number, y: number, amount: number) => void;
   summonBurst: (x: number, y: number, color?: RGB) => void;
   blockClash: (x: number, y: number) => void;
   attackBurst: (x: number, y: number, color?: RGB) => void;
-  slamImpact: (x: number, y: number, amount: number) => void;
+  slamImpact: (x: number, y: number, amount: number, pace?: number) => void;
   forgeStrike: (x: number, y: number, strength: number) => void;
   forgeHeat: (x: number, y: number, durationMs: number) => void;
 }
@@ -76,9 +76,9 @@ export const ParticleCanvas = forwardRef<ParticleCanvasHandle>(
           const s = getSystem();
           if (s) emitDamageFlash(s, x, y, amount);
         },
-        playerDamage(x, y, amount) {
+        playerDamage(x, y, amount, pace) {
           const s = getSystem();
-          if (s) emitPlayerDamage(s, x, y, amount);
+          if (s) emitPlayerDamage(s, x, y, amount, pace);
         },
         healEffect(x, y, amount) {
           const s = getSystem();
@@ -96,9 +96,9 @@ export const ParticleCanvas = forwardRef<ParticleCanvasHandle>(
           const s = getSystem();
           if (s) emitAttackBurst(s, x, y, color);
         },
-        slamImpact(x, y, amount) {
+        slamImpact(x, y, amount, pace) {
           const s = getSystem();
-          if (s) emitSlamImpact(s, x, y, amount);
+          if (s) emitSlamImpact(s, x, y, amount, pace);
         },
         forgeStrike(x, y, strength) {
           const s = getSystem();

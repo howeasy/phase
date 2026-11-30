@@ -1,7 +1,7 @@
 import type { GameState } from "../adapter/types";
 import type { SwingShape } from "./swingPath";
 import type { AnimationEvent } from "./types";
-import { CARD_SLAM_FLIGHT_MS, CARD_SLAM_RETURN_MS, CARD_SLAM_TOTAL_MS } from "./types";
+import { CARD_SLAM_FLIGHT_MS, CARD_SLAM_RETURN_MS } from "./types";
 
 /** The shallowest raise: the quick strike's arc, shared by a slam with no band. */
 const QUICK_ARC = 0.4;
@@ -69,12 +69,6 @@ export function combatStrikeBandForEvent(
  * A strike's beat covers its complete paced swing. Ending at contact makes a
  * later hit from the same element lose its slam.
  */
-export function combatStrikeStepMs(band: CombatStrikeBand, baseMs: number, pacing: number): number {
-  return Math.round(Math.max(baseMs + combatStrikeDurationBonusMs(band), band.flightMs + band.returnMs) * pacing);
-}
-
-/** The extra step duration a band adds, before pace: how much longer its
- *  flight and return run than the fixed `CARD_SLAM_TOTAL_MS` slam. */
-export function combatStrikeDurationBonusMs(band: CombatStrikeBand): number {
-  return band.flightMs + band.returnMs - CARD_SLAM_TOTAL_MS;
+export function combatStrikeStepMs(band: CombatStrikeBand, pacing: number): number {
+  return Math.round((band.flightMs + band.returnMs) * pacing);
 }

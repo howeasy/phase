@@ -125,3 +125,14 @@ describe("swingPoseAt", () => {
     }
   });
 });
+
+it("uses the Proposed one-sided eight-ms pitch measurement without averaging across contact", () => {
+  for (const band of BANDS) {
+    for (const t of [band.flightMs * .34, band.flightMs * .78, band.flightMs, band.flightMs + band.returnMs * .46]) {
+      const a = t < band.flightMs ? Math.max(0, t - 8) : t;
+      const z = t < band.flightMs ? t : t + 8;
+      const speed = (swingPoseAt(z, band).s - swingPoseAt(a, band).s) / (z - a) * 100;
+      expect(swingPoseAt(t, band, true).pitch).toBeCloseTo(Math.min(24, Math.max(-14, speed * 22)) * (.5 + band.arc / 2));
+    }
+  }
+});

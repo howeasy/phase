@@ -7,6 +7,7 @@
 
 import { audioManager } from "../../audio/AudioManager.ts";
 import { applyScreenShake } from "../../components/animation/ScreenShake.tsx";
+import { travellingCard } from "../../components/animation/CardSlamAnimation.tsx";
 import { damageTier } from "../markerTiming";
 import { flightOwnsLanding } from "../cardLanding.ts";
 import type { ParticleCanvasHandle } from "../../components/animation/ParticleCanvas.tsx";
@@ -643,10 +644,10 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
   const particles: ClassicPresenter["particles"] = {
     explosion: (x, y, color) => deps.particleRef.current?.explosion(x, y, color),
     spellImpact: (x, y, color) => deps.particleRef.current?.spellImpact(x, y, color),
-    playerDamage: (x, y, amount) => deps.particleRef.current?.playerDamage(x, y, amount),
+    playerDamage: (x, y, amount, pace) => deps.particleRef.current?.playerDamage(x, y, amount, pace),
     healEffect: (x, y, amount) => deps.particleRef.current?.healEffect(x, y, amount),
     summonBurst: (x, y, color) => deps.particleRef.current?.summonBurst(x, y, color),
-    slamImpact: (x, y, amount) => deps.particleRef.current?.slamImpact(x, y, amount),
+    slamImpact: (x, y, amount, pace) => deps.particleRef.current?.slamImpact(x, y, amount, pace),
     forgeStrike: (x, y, strength) => deps.particleRef.current?.forgeStrike(x, y, strength),
     forgeHeat: (x, y, durationMs) => deps.particleRef.current?.forgeHeat(x, y, durationMs),
   };
@@ -1111,18 +1112,19 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
 
     /** A damage hit landing: its sound, number and shake, and for a player the
      *  vignette. The presenter adds its own particles. */
-    landDamageHit: (position, amount, target, still, pace) => {
+    landDamageHit: (position, amount, target, still, pace, combat = false) => {
       audioManager.playSfx("DamageDealt");
       const id = ++floatIdCounter;
       const isPlayerTarget = "Player" in target;
-      const surface = isPlayerTarget
+      const travelling = combat && !isPlayerTarget ? travellingCard(target.Object) : undefined;
+      const surface = travelling?.element ?? (isPlayerTarget
         ? document.querySelector<HTMLElement>(`[data-player-hud="${target.Player}"]`)
-        : findCardElement(target.Object);
+        : findCardElement(target.Object));
       // The surface's own turned box, not its upright bounds: the ring has to
       // go around a tapped or turned card.
-      const pose = surface ? measureSurface(surface, { left: 0, top: 0 } as DOMRectReadOnly).pose : null;
+      const pose = travelling ?? (surface ? measureSurface(surface, { left: 0, top: 0 } as DOMRectReadOnly).pose : null);
       const { nudge, shakeMs } = damageTier(amount);
-      if (!still) surface?.animate?.([
+      if (!still && !combat) surface?.animate?.([
         { translate: "0" }, { translate: `${-nudge}px 0` }, { translate: `${nudge}px 2px` },
         { translate: `${-nudge / 2}px 0` }, { translate: "0" },
       ], { duration: shakeMs * pace });
@@ -1145,13 +1147,22 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
     registryRect: (objectId) => deps.getPosition(objectId),
     objectPosition,
     playerHudPosition,
-    damageTargetPosition: (target) =>
-      "Player" in target
-        ? playerHudPosition(target.Player)
-        : (objectPosition(target.Object) ?? {
-            x: window.innerWidth / 2,
-            y: window.innerHeight / 2,
-          }),
+    damageTargetPosition: (target, combat = false) => {
+      if ("Player" in target) return playerHudPosition(target.Player);
+      if (combat) {
+        const moving = travellingCard(target.Object);
+        if (moving) return { x: moving.x, y: moving.y };
+        const surface = findCardElement(target.Object);
+        if (surface) {
+          const rect = surface.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+        }
+        const controller = useGameStore.getState().gameState?.objects[target.Object]?.controller
+          ?? useAnimationStore.getState().animationNewState?.objects[target.Object]?.controller;
+        if (controller !== undefined) return playerHudPosition(controller);
+      }
+      return objectPosition(target.Object) ?? { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+    },
     center: (rect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }),
     cardElement: findCardElement,
     pileRect: (pile, seat) =>

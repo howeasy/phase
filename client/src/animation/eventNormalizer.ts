@@ -22,7 +22,6 @@ import {
 } from "./quietRemoval";
 import {
   type CombatStrikeBand,
-  FIXED_SLAM,
   combatStrikeBandForEvent,
   combatStrikeStepMs,
 } from "./combatStrike";
@@ -379,7 +378,8 @@ function toEffect(
   const pacedMs = Math.round(baseDuration * multiplier);
   const effect: StepEffect = {
     event,
-    duration: event.type === "DamageDealt" ? combatStrikeStepMs(strikeBand ?? FIXED_SLAM, baseDuration, multiplier) : pacedMs,
+    duration: event.type === "DamageDealt" && event.data.is_combat && strikeBand
+      ? combatStrikeStepMs(strikeBand, multiplier) : pacedMs,
     pacing: multiplier,
   };
   if (drawTiming) effect.drawStaggerMs = drawTiming.staggerMs;

@@ -29,6 +29,7 @@ export interface Particle {
   glow: number;
   style: "circle" | "ring";
   ringWidth: number;
+  pace: number;
 }
 
 export interface ActiveEffect {
@@ -59,6 +60,7 @@ const DEFAULT_PARTICLE: Particle = {
   glow: 0,
   style: "circle",
   ringWidth: 2,
+  pace: 1,
 };
 
 // Size of pre-rendered glow sprite canvases (px). Large enough for smooth gradients.
@@ -108,13 +110,14 @@ export class ParticleSystem {
     return Math.min(window.devicePixelRatio || 1, MAX_PARTICLE_DPR);
   }
 
-  emit(partials: Partial<Particle>[]) {
+  emit(partials: Partial<Particle>[], pace = 1) {
     for (const partial of partials) {
       const p = { ...DEFAULT_PARTICLE, ...partial };
       p.maxLife = partial.maxLife ?? p.life;
       p.startAlpha = partial.startAlpha ?? p.alpha;
       p.startSize = partial.startSize ?? p.size;
       this.particles.push(p);
+      p.pace = pace;
     }
     this.ensureRunning();
   }
@@ -276,17 +279,18 @@ export class ParticleSystem {
   private updateParticles(dt: number) {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
-      p.life -= dt;
+      const elapsed = dt / p.pace;
+      p.life -= elapsed;
       if (p.life <= 0) {
         this.particles[i] = this.particles[this.particles.length - 1];
         this.particles.pop();
         continue;
       }
-      p.vy += p.gravity * dt;
-      p.vx *= 1 - p.drag * dt;
-      p.vy *= 1 - p.drag * dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
+      p.vy += p.gravity * elapsed;
+      p.vx *= 1 - p.drag * elapsed;
+      p.vy *= 1 - p.drag * elapsed;
+      p.x += p.vx * elapsed;
+      p.y += p.vy * elapsed;
       const t = 1 - p.life / p.maxLife;
       p.size = p.startSize + (p.endSize - p.startSize) * t;
       p.alpha = p.startAlpha * (p.life / p.maxLife);

@@ -1,3 +1,4 @@
+import { cancelCombatMotions } from "../components/animation/CardSlamAnimation.tsx";
 import type { GameState, ObjectAction } from "../adapter/types";
 import { audioManager } from "../audio/AudioManager";
 import { useAnimationStore, type AnimationStore } from "../stores/animationStore";
@@ -225,6 +226,7 @@ async function play(input: DirectorInput): Promise<void> {
 // Skip and abandon drop the steps while the overlay and the VFX layer may still
 // be drawing flights; un-veiling here would show a card beside its own flight.
 function skip(scope: "block" | "all"): void {
+  cancelCombatMotions();
   cancelPresentationTails();
   if (scope === "all") useAnimationStore.getState().clearQueue({ keepFlightVeils: true });
   else useAnimationStore.getState().advanceStep();
@@ -232,6 +234,7 @@ function skip(scope: "block" | "all"): void {
 
 // An abandoned action never commits, so its flights must not wait for it.
 function abandon(): void {
+  cancelCombatMotions();
   cancelPresentationTails();
   const store = useAnimationStore.getState();
   store.abandonPendingSnapshotCommits();

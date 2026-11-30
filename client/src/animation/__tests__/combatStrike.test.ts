@@ -17,7 +17,6 @@ import { compileStepsToBeats } from "../compileStepsToBeats";
 import { normalizeEvents } from "../eventNormalizer";
 import {
   CARD_SLAM_FLIGHT_MS,
-  CARD_SLAM_TOTAL_MS,
   EVENT_DURATIONS,
   impactDelayMsForAnimationEvent,
   lifeChangeImpactDelayMs,
@@ -52,7 +51,7 @@ function lifeChanged(amount = -2, newTotal = 18): GameEvent {
 }
 
 function durationFor(band: CombatStrikeBand): number {
-  return EVENT_DURATIONS.DamageDealt + band.flightMs + band.returnMs - CARD_SLAM_TOTAL_MS;
+  return band.flightMs + band.returnMs;
 }
 
 describe("combat strike bands", () => {
@@ -104,9 +103,6 @@ describe("normalizeEvents combat strike timing", () => {
     expect(effect.strikeBand).toEqual(band);
     expect(effect.duration).toBe(durationFor(band));
     expect(steps[0].duration).toBe(durationFor(band));
-    expect(effect.duration - EVENT_DURATIONS.DamageDealt).toBe(
-      band.flightMs + band.returnMs - CARD_SLAM_TOTAL_MS,
-    );
     expect(impactDelayMsForAnimationEvent(effect.event, null, effect.strikeBand)).toBe(band.flightMs);
     expect(compileStepsToBeats(steps)[0].impactAtMs).toBe(band.flightMs);
   });

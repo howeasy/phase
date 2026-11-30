@@ -322,6 +322,8 @@ describe("AnimationOverlay combat blows", () => {
   function card(objectId: number, left: number) {
     const el = document.createElement("div");
     el.setAttribute("data-object-id", String(objectId));
+    el.style.width = "63px";
+    el.style.height = "88px";
     el.getBoundingClientRect = () => new DOMRect(left, 300, 63, 88);
     document.body.appendChild(el);
     return el;
@@ -356,10 +358,11 @@ describe("AnimationOverlay combat blows", () => {
     document.body.replaceChildren();
   });
 
-  it("V12-4: under the New style a slam's impact is the layer's blow, and the struck card's copy rocks back", () => {
+  it("keeps complete DOM defenders recoiling while New presents only the blow", () => {
     layer.supported = true;
     card(X, 40);
     const struck = card(Y, 400);
+    struck.innerHTML = "<span>2 loyalty</span><span>3 counters</span>";
     seedHit();
 
     renderOverlay();
@@ -367,19 +370,12 @@ describe("AnimationOverlay combat blows", () => {
     const slam = { amount: 3, pace: 1, startMs: expect.any(Number), impactDelayMs: CARD_SLAM_FLIGHT_MS };
     expect(layer.present.mock.calls.map(([spec]) => spec)).toEqual([
       { kind: "blow", sourceId: X, target: { Object: Y }, ...slam },
-      {
-        kind: "knockback",
-        objectId: Y,
-        face: expect.objectContaining({ objectId: Y, cardName: "Grizzly Bears" }),
-        sourceId: X,
-        owningStepMs: 500,
-        ...slam,
-      },
     ]);
     advance(CARD_SLAM_FLIGHT_MS + 60);
     expect(particles.slamImpact).not.toHaveBeenCalled();
-    // The layer's copy rocks back in its place; the real card stays still.
-    expect(struck.style.rotate || "").toBe("");
+    expect(struck.style.rotate).not.toBe("");
+    expect(struck.textContent).toBe("2 loyalty3 counters");
+    expect(struck.style.visibility).not.toBe("hidden");
   });
 
   it("V12-4: a blow the layer cannot present runs the Classic particles, and the real card rocks back, as the slam lands", () => {
@@ -401,26 +397,19 @@ describe("AnimationOverlay combat blows", () => {
     expect(struck.style.rotate).toBe("");
   });
 
-  it("V16-5: a knockback the layer gives up after the slam has landed rocks the real card back then", () => {
+  it("recoils immediately at contact even if the New layer never offers a fallback", () => {
     layer.supported = true;
-    let giveUp = () => {};
-    layer.present.mockImplementation((spec, classic) => {
-      if (spec.kind === "knockback") giveUp = classic;
-    });
+    layer.present.mockImplementation(() => {});
     card(X, 40);
     const struck = card(Y, 400);
     seedHit();
-
     renderOverlay();
-
     advance(CARD_SLAM_FLIGHT_MS + 60);
-    expect(struck.style.rotate || "").toBe("");
-    act(() => giveUp());
-    advance(60);
     expect(struck.style.rotate).not.toBe("");
+    expect(struck.style.visibility).not.toBe("hidden");
   });
 
-  it("V12-4: the Classic style keeps today's slam: particles at the impact, no blow and no knockback", () => {
+  it("keeps the same defender recoil under Classic, with its existing impact particles", () => {
     usePreferencesStore.setState({ cardAnimationStyle: "classic" });
     card(X, 40);
     const struck = card(Y, 400);
@@ -431,7 +420,32 @@ describe("AnimationOverlay combat blows", () => {
     advance(CARD_SLAM_FLIGHT_MS + 60);
     expect(layer.present).not.toHaveBeenCalled();
     expect(particles.slamImpact).toHaveBeenCalledTimes(1);
-    expect(struck.style.rotate).toBeFalsy();
+    expect(struck.style.rotate).not.toBe("");
+  });
+
+  it.each(["classic", "webgl"] as const)("recoils the complete player HUD directionally under %s", style => {
+    usePreferencesStore.setState({ cardAnimationStyle: style });
+    layer.supported = true;
+    card(X, 40);
+    const hud = document.createElement("div");
+    hud.dataset.playerHud = "1";
+    hud.innerHTML = "<span>20 life</span><span>Player name</span>";
+    hud.style.width = "100px";
+    hud.style.height = "80px";
+    hud.getBoundingClientRect = () => new DOMRect(400, 40, 100, 80);
+    document.body.append(hud);
+    const event = { type: "DamageDealt", data: { source_id: X, target: { Player: 1 }, amount: 3, is_combat: true } } as const;
+    act(() => {
+      useGameStore.setState({ gameState: buildGameState({ objects: buildObjectMap(elves.onBattlefield().build()) }) });
+      useAnimationStore.getState().enqueueSteps([{ effects: [{ event, duration: 500 }], duration: 500 }], 1);
+    });
+    renderOverlay();
+    advance(CARD_SLAM_FLIGHT_MS + 64);
+    expect(hud.style.translate).not.toBe("");
+    expect(hud.style.rotate).not.toBe("");
+    expect(parseFloat(hud.style.scale)).toBeLessThan(1);
+    expect(hud.textContent).toBe("20 lifePlayer name");
+    expect(hud.style.visibility).not.toBe("hidden");
   });
 });
 

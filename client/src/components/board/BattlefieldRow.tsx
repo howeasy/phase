@@ -7,6 +7,7 @@ import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { observeViewportSize, screenScale } from "../../utils/screenScale.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
+import { useGameStore } from "../../stores/gameStore.ts";
 import type { GroupedPermanent } from "../../viewmodel/battlefieldProps";
 import { useBoardInteractionState } from "./BoardInteractionContext.tsx";
 import { GroupedPermanentDisplay } from "./GroupedPermanent.tsx";
@@ -188,6 +189,8 @@ export function useRowPresentation(groups: GroupedPermanent[], rowType: Battlefi
   const combatMode = useUiStore((s) => s.combatMode);
   const { blockableAttackerIds, committedAttackerIds } = useBoardInteractionState();
   const selected = useUiStore(s => s.selectedAttackers);
+  const attackTargets = useUiStore(s => s.attackTargetAssignments);
+  const attackers = useGameStore(s => s.gameState?.combat?.attackers);
   const [expandedGroupIds, setExpandedGroupIds] = useState<Set<number>>(() => new Set());
 
   useEffect(() => {
@@ -212,10 +215,17 @@ export function useRowPresentation(groups: GroupedPermanent[], rowType: Battlefi
       rowType === "creatures"
       && combatMode === "blockers"
       && group.ids.some((id) => blockableAttackerIds.has(id));
-    const attacking = rowType === "creatures" && group.ids.some(id => committedAttackerIds.has(id)
+    const attackingIds = group.ids.filter(id => committedAttackerIds.has(id)
       || (combatMode === "attackers" && selected.includes(id)));
-    return { group, renderMode: getGroupRenderMode(group, { manualExpanded, containsBlockableAttackerDuringBlockers }), attacking };
-  }), [blockableAttackerIds, committedAttackerIds, selected, combatMode, expandedGroupIds, groups, rowType]);
+    const attacking = rowType === "creatures" && attackingIds.length > 0;
+    // Mixed attack status cannot truthfully step as one pile. Multi-target
+    // selection exposes members too; committed block-target piles keep their picker.
+    const targets = new Set(attackingIds.map(id => JSON.stringify(
+      attackers?.find(attacker => attacker.object_id === id)?.attack_target ?? attackTargets.get(id))));
+    const mixed = attacking && (attackingIds.length !== group.ids.length
+      || (combatMode === "attackers" && targets.size > 1));
+    return { group, renderMode: mixed ? "forcedExpanded" : getGroupRenderMode(group, { manualExpanded, containsBlockableAttackerDuringBlockers }), attacking };
+  }), [blockableAttackerIds, committedAttackerIds, selected, combatMode, expandedGroupIds, groups, rowType, attackers, attackTargets]);
   return {
     renderedGroups,
     canRegroup: renderedGroups.some(({ renderMode }) => renderMode === "expanded"),

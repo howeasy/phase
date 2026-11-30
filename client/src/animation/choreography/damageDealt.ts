@@ -1,10 +1,70 @@
 import {
+  applyCombatKnockback,
+  applyCombatSlam,
+  travellingCard,
+  scheduleCombatContact,
   applyCardKnockback,
   applyCardSlam,
 } from "../../components/animation/CardSlamAnimation.tsx";
 import { CARD_SLAM_FLIGHT_MS, impactDelayMsForAnimationEvent, type StepEffect } from "../types.ts";
 import type { Choreography } from "../presenters/types.ts";
 import { visiblePreEventSnapshot } from "./snapshots.ts";
+import { FIXED_SLAM } from "../combatStrike.ts";
+
+/** Combat owns motion and contact in both renderers. Non-combat stays on the
+ * existing presentation below, including its damage-cause effects. */
+const presentCombatDamage: Choreography = (effect, context) => {
+  if (effect.event.type !== "DamageDealt") return;
+  const { source_id, target, amount } = effect.event.data;
+  const { classic, presentationLifetime: signal } = context;
+  const pace = context.pace * (effect.pacing ?? 1);
+  const band = effect.strikeBand ?? FIXED_SLAM;
+  const pos = classic.damageTargetPosition(target, true);
+  const index = context.stepEffects.indexOf(effect);
+  const paired = context.stepEffects.slice(0, index).some(other =>
+    other.event.type === "DamageDealt"
+    && "Object" in other.event.data.target && "Object" in target
+    && other.event.data.source_id === target.Object
+    && other.event.data.target.Object === source_id);
+  const candidate = paired ? null : classic.cardElement(source_id);
+  const sourceRect = candidate?.getBoundingClientRect();
+  const source = sourceRect && sourceRect.width > 0 && sourceRect.height > 0 ? candidate : null;
+  const sourceAt = sourceRect && source ? classic.center(sourceRect) : classic.objectPosition(source_id);
+  const hit = () => {
+    if (signal?.aborted) return;
+    const at = classic.damageTargetPosition(target, true);
+    const still = context.reduceMotion === true || !(pace > 0);
+    if (!still && !paired) {
+      const struck = "Object" in target
+        ? classic.cardElement(target.Object)
+        : document.querySelector<HTMLElement>(`[data-player-hud="${target.Player}"]`);
+      // A returning attacker already owns its flight; keep its number/sound.
+      if (struck && !("Object" in target && travellingCard(target.Object))) {
+        applyCombatKnockback(struck, at.x - (sourceAt?.x ?? at.x), at.y - (sourceAt?.y ?? at.y), band, pace, signal);
+      }
+    }
+    classic.landDamageHit(at, amount, target, still, pace, true);
+  };
+  if (!source || context.reduceMotion || !(pace > 0)) {
+    scheduleCombatContact(hit, band.flightMs * pace, signal);
+    return;
+  }
+  const impactDelayMs = band.flightMs * pace;
+  let blow = () => {
+    if ("Player" in target) classic.particles.playerDamage(pos.x, pos.y, amount, pace);
+    else classic.particles.slamImpact(pos.x, pos.y, amount, pace);
+  };
+  applyCombatSlam(source, source_id, pos.x, pos.y, pace, band, () => { blow(); hit(); }, signal);
+  // Start the blow after the complete member copy is prepared, rather than
+  // spending part of its flight clock on DOM/style capture.
+  const startMs = performance.now();
+  if (context.vfxQuality !== "minimal") {
+    blow = context.cardVfx.presentBlow(
+      { kind: "blow", sourceId: source_id, target, amount, pace, startMs, impactDelayMs },
+      blow,
+    );
+  } else blow = () => {};
+};
 
 /** Hits whose card slam actually started, so a pair's return can follow it. */
 const slammedHits = new WeakSet<StepEffect>();
@@ -12,6 +72,7 @@ const slammedHits = new WeakSet<StepEffect>();
 export const presentDamageDealt: Choreography = (effect, context) => {
   const { event } = effect;
   if (event.type !== "DamageDealt") return;
+  if (event.data.is_combat) { presentCombatDamage(effect, context); return; }
   const { classic, cardVfx, owningStepMs, stepEffects, vfxQuality } = context;
   const pace = context.pace * (effect.pacing ?? 1);
 

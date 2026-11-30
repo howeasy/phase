@@ -91,6 +91,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   const battlefieldCardDisplay = usePreferencesStore((s) => s.battlefieldCardDisplay);
   const tapRotation = usePreferencesStore((s) => s.tapRotation);
   const pace = usePreferencesStore(s => s.animationSpeedMultiplier * s.pacingMultipliers.effects);
+  const combatPace = usePreferencesStore(s => s.animationSpeedMultiplier * s.pacingMultipliers.combat);
   const reduceMotion = useReducedMotion();
   const sheen = group.tokenFamily === undefined ? undefined : { "--token-group-sheen": `${2600 * pace}ms` } as CSSProperties;
   const seq = useGameStore(s => s.lastCommittedSeq);
@@ -400,7 +401,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
           data-group-visual="true"
           className="relative inline-flex flex-col items-center transition-[transform,filter] motion-reduce:transition-none"
           style={{
-            transitionDuration: `${220 * pace}ms`,
+            transitionDuration: `${reduceMotion ? 0 : 220 * combatPace}ms`,
             transitionTimingFunction: "cubic-bezier(.3,.8,.3,1)",
             transform: stackTransform || undefined,
             filter: isStackTapped ? "saturate(0.55) brightness(0.72)" : undefined,

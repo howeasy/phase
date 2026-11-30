@@ -26,6 +26,7 @@ import { BattlefieldRow } from "../BattlefieldRow.tsx";
 import { BoardInteractionContext } from "../BoardInteractionContext.tsx";
 import { getGroupRenderMode } from "../groupRenderMode.ts";
 import { GroupedPermanentDisplay } from "../GroupedPermanent.tsx";
+import { attackLungeBand } from "../../../animation/attackLunge.ts";
 import { PermanentCard } from "../PermanentCard.tsx";
 import { seedBlockRooms } from "../../../test/helpers/gameStoreHelpers";
 
@@ -401,6 +402,42 @@ describe("GroupedPermanentDisplay collapsed creature groups", () => {
     expect(visual?.style.transform).toContain("translateY");
     expect(container.querySelector("[data-group-attack-rim]")).not.toBeNull();
     expect(container.querySelector("[data-group-attack-flag]")).not.toBeNull();
+  });
+
+  it("exposes a selected subset instead of moving non-attacking pile members", () => {
+    useUiStore.setState({ combatMode: "attackers", selectedAttackers: [1] });
+    const { container } = renderCreatureRow();
+    expect(container.querySelector("[data-group-visual]")).toBeNull();
+    expect(container.querySelector('[data-object-id="1"]')).not.toBeNull();
+    expect(container.querySelector('[data-object-id="2"]')).not.toBeNull();
+    expect(container.querySelector('[data-object-id="2"] [data-attack-arrow]')).toBeNull();
+    expect(container.querySelector('[data-object-id="1"] [data-attack-arrow]')).not.toBeNull();
+  });
+
+  it("paints a collapsed declaration's power-banded lunge on the pile at combat pace", () => {
+    const oldAnimate = HTMLElement.prototype.animate;
+    const preferences = usePreferencesStore.getState();
+    const runs: { element: HTMLElement; frames: Keyframe[]; options: KeyframeAnimationOptions }[] = [];
+    HTMLElement.prototype.animate = function (frames, options) {
+      runs.push({ element: this, frames: frames as Keyframe[], options: options as KeyframeAnimationOptions });
+      return { cancel() {} } as Animation;
+    };
+    try {
+      useGameStore.setState({ gameSessionGeneration: useGameStore.getState().gameSessionGeneration + 1 });
+      usePreferencesStore.setState({ animationSpeedMultiplier: 2, pacingMultipliers: { combat: 1.5, effects: 1, banners: 1 } });
+      useUiStore.setState({ combatMode: "attackers", selectedAttackers: [1, 2, 3, 4, 5] });
+      renderGroup();
+      const run = runs.find(run => run.element.hasAttribute("data-group-visual"))!;
+      expect(run.options.duration).toBe(attackLungeBand(1).durationMs * 3);
+      const positions = run.frames.map(frame => Number(/translateY\(([-\d.]+)px\)/.exec(String(frame.transform))?.[1]));
+      const rest = positions.at(-1)!;
+      expect(positions.some(position => position * rest < 0)).toBe(true);
+      expect(Math.max(...positions.map(Math.abs))).toBeGreaterThan(Math.abs(rest));
+    } finally {
+      cleanup();
+      HTMLElement.prototype.animate = oldAnimate;
+      usePreferencesStore.setState({ animationSpeedMultiplier: preferences.animationSpeedMultiplier, pacingMultipliers: preferences.pacingMultipliers });
+    }
   });
 
   it("opens an attacker picker that replaces only this group's selected attackers", () => {

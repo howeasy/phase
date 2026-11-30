@@ -6,19 +6,22 @@ import { useGameStore } from "../../../stores/gameStore.ts";
 import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
 import { buildGameState } from "../../../test/factories/gameStateFactory.ts";
 import { createClassicPresenter } from "../classic.ts";
+import { applyCombatSlam, cancelCombatMotions } from "../../../components/animation/CardSlamAnimation.tsx";
+import { COMBAT_STRIKE_BANDS } from "../../combatStrike.ts";
 import type { ActiveAbilityCopy, ActiveAllTargetsFizzle, ActiveCardTurn } from "../types.ts";
 
 function presenterFactory(getPosition: (objectId: number) => DOMRect | undefined = () => undefined) {
   const setCardTurns = vi.fn();
   const setAbilityCopies = vi.fn();
   const setAllTargetsFizzles = vi.fn();
+  const setFloats = vi.fn();
   const presenter = createClassicPresenter({
     containerRef: { current: null },
     particleRef: { current: null },
     pace: 1,
     vfxQuality: "full",
     getPosition,
-    setFloats: vi.fn(),
+    setFloats,
     setDeathClones: vi.fn(),
     setQuietRemovals: vi.fn(),
     setReveals: vi.fn(),
@@ -35,7 +38,7 @@ function presenterFactory(getPosition: (objectId: number) => DOMRect | undefined
     addPendingDeath: vi.fn(),
     scheduleStepTimeout: vi.fn(),
   });
-  return { presenter, setCardTurns, setAbilityCopies, setAllTargetsFizzles };
+  return { presenter, setCardTurns, setAbilityCopies, setAllTargetsFizzles, setFloats };
 }
 
 interface MockAnimation {
@@ -551,4 +554,47 @@ describe("the missing moments in the Classic presenter", () => {
     expect(frames).toHaveLength(3);
     expect(timing.duration).toBe(260);
   });
+});
+
+it("puts reciprocal damage over the travelling attacker, not its remembered home, without a competing shake", () => {
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance", "setTimeout", "clearTimeout"] });
+  const sound = vi.spyOn(audioManager, "playSfx").mockImplementation(() => {});
+  try {
+    const card = document.createElement("div");
+    card.dataset.objectId = "1";
+    card.style.width = "63px";
+    card.style.height = "88px";
+    card.innerHTML = "<span>3/3</span><span>Flying</span>";
+    card.getBoundingClientRect = () => new DOMRect(0, 0, 63, 88);
+    document.body.append(card);
+    stubAnimate(card);
+    const { presenter, setFloats } = presenterFactory(() => new DOMRect(0, 0, 63, 88));
+    applyCombatSlam(card, 1, 400, 200, 1, COMBAT_STRIKE_BANDS.light, () => {
+      const at = presenter.damageTargetPosition({ Object: 1 }, true);
+      presenter.landDamageHit(at, 2, { Object: 1 }, false, 1, true);
+    });
+    vi.advanceTimersByTime(300);
+    const update = setFloats.mock.calls[0][0];
+    const [marker] = update([]);
+    expect(marker.position.x).toBeGreaterThan(380);
+    expect(marker.position.y).toBeGreaterThan(180);
+    expect(animateOf(card)).not.toHaveBeenCalled();
+    expect(card.textContent).toBe("3/3Flying");
+  } finally {
+    cancelCombatMotions();
+    sound.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it("aims an off-screen permanent hit at its controller's HUD rather than screen centre", () => {
+  useGameStore.setState({ gameState: buildGameState({
+    objects: buildObjectMap(buildGameObject({ id: 7, controller: 3 })),
+  }) });
+  const hud = document.createElement("div");
+  hud.dataset.playerHud = "3";
+  hud.getBoundingClientRect = () => new DOMRect(600, 20, 80, 80);
+  document.body.append(hud);
+  const { presenter } = presenterFactory();
+  expect(presenter.damageTargetPosition({ Object: 7 }, true)).toEqual({ x: 640, y: 60 });
 });

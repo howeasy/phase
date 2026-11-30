@@ -40,3 +40,14 @@ describe("ParticleSystem", () => {
     expect(completed).toBe(true);
   });
 });
+
+it("paces combat particles independently of simultaneous non-combat effects", () => {
+  const system = new ParticleSystem();
+  system.emit([{ x: 0, vx: 100, life: 1, drag: 0, gravity: 0 }], 2);
+  system.emit([{ x: 0, vx: 100, life: 1, drag: 0, gravity: 0 }]);
+  system["updateParticles"](.1);
+  expect(system["particles"][0].x).toBe(5);
+  expect(system["particles"][0].life).toBe(.95);
+  expect(system["particles"][1].x).toBe(10);
+  expect(system["particles"][1].life).toBe(.9);
+});
