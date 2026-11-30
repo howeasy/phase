@@ -10,12 +10,11 @@
 //! "perpetually"; the stored base-stat set is CR 208.4a and the layer that
 //! consumes it is CR 613.4b.
 //!
-//! Cards absent from the integration fixture, including Shaile // Embrose, use
-//! the production MTGJSON -> Oracle path (`build_oracle_face`) with verbatim
-//! text and oracle ids from `data/card-data.json` (MTGJSON `5.3.0+20261127`).
-//! The other cards are loaded unchanged from the committed fixture. Printed
-//! pairs are exported with `layout`/`face_index` so the production loader
-//! reconstructs the other face. The test database contains only those faces.
+//! Real cards absent from the integration fixture, including Shaile // Embrose,
+//! use `build_oracle_face` with verbatim text and oracle ids from
+//! `data/card-data.json` (MTGJSON `5.3.0+20261127`). The other real cards are
+//! loaded unchanged from the committed fixture. Printed pairs carry
+//! `layout`/`face_index` so the production loader reconstructs the other face.
 
 use std::collections::HashSet;
 
@@ -38,7 +37,8 @@ use engine::game::transform::{
 };
 use engine::game::triggers::drain_order_triggers_with_identity;
 use engine::types::ability::{
-    AbilityCost, Effect, PerpetualModification, QuantityExpr, TargetFilter,
+    AbilityCost, AbilityDefinition, AbilityKind, Effect, PerpetualModification, QuantityExpr,
+    TargetFilter, TypeFilter, TypedFilter,
 };
 use engine::types::actions::{AlternativeCastDecision, GameAction};
 use engine::types::card::{CardFace, LayoutKind};
@@ -68,7 +68,6 @@ const EMBROSE: &str = "{T}: Put a +1/+1 counter on another target creature, then
 const VETERAN_CHARGER: &str = "When Veteran Charger enters the battlefield, choose a creature card in your hand. It perpetually gets +2/+2.";
 const STERN_SCOLDING: &str = "Counter target creature spell with power or toughness 2 or less.";
 const BLOODSPROUT_TALISMAN: &str = "Bloodsprout Talisman enters tapped.\n{T}, Pay 1 life: Choose a nonland card in your hand. It perpetually gains \"This spell costs {1} less to cast.\"";
-const KAVARON_CONSUMED: &str = "You may put an artifact or creature card from your hand onto the battlefield. It perpetually becomes an artifact creature with base power and toughness 4/4 and gains haste. Sacrifice it at the beginning of the next end step.";
 
 const SHAILE_NAME: &str = "Shaile, Dean of Radiance";
 const EMBROSE_NAME: &str = "Embrose, Dean of Shadow";
@@ -704,48 +703,101 @@ fn baffling_defenses_restore_both_wire_shapes() {
     }
 }
 
-/// CR 208.3a + CR 208.4a: Become adds Creature and sets both base axes even
-/// when the entering artifact's printed face has no P/T.
+/// CR 613.2a + CR 613.4b: the recorded base-power set reads the current copy's
+/// Creature type, not the P/T of the card underneath it.
 #[test]
-fn kavaron_consumed_animates_sol_ring_live_and_after_restore() {
+fn perpetual_base_power_uses_current_copy_type_live_and_after_restore() {
+    let db = card_db(&[
+        baffling_defenses_face(),
+        extra_fixture_face("Sol Ring"),
+        extra_fixture_face("True Polymorph"),
+    ]);
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let ring = scenario.add_real_card(P0, "Sol Ring", Zone::Battlefield, &db);
+    let donor_ring = scenario.add_real_card(P0, "Sol Ring", Zone::Battlefield, &db);
+    let bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, &db);
+    let copy_bears = scenario.add_real_card(P0, "True Polymorph", Zone::Hand, &db);
+    let copy_ring = scenario.add_real_card(P0, "True Polymorph", Zone::Hand, &db);
+    let edit_ring = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, &db);
+    let edit_bears = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, &db);
+    let mut pool = mana(ManaType::Blue, 4);
+    pool.extend(mana(ManaType::White, 2));
+    pool.extend(mana(ManaType::Colorless, 10));
+    scenario.with_mana_pool(P0, pool);
+
+    let mut runner = scenario.build();
+    runner
+        .cast(copy_bears)
+        .target_objects(&[ring, bears])
+        .resolve();
+    let copied = &runner.state().objects[&ring];
+    assert!(copied.card_types.core_types.contains(&CoreType::Creature));
+    assert_eq!((copied.base_power, copied.base_toughness), (None, None));
+    assert_eq!((copied.power, copied.toughness), (Some(2), Some(2)));
+
+    runner.cast(edit_ring).target_object(ring).resolve();
+    assert_eq!(runner.state().objects[&ring].base_power, Some(0));
+
+    runner.cast(edit_bears).target_object(bears).resolve();
+    runner
+        .cast(copy_ring)
+        .target_objects(&[bears, donor_ring])
+        .resolve();
+
+    let assert_copies = |state: &GameState| {
+        let creature = &state.objects[&ring];
+        assert!(creature.card_types.core_types.contains(&CoreType::Creature));
+        assert_eq!(set_base_power(state, ring), Some(0));
+        assert_eq!((creature.power, creature.toughness), (Some(0), Some(2)));
+
+        let artifact = &state.objects[&bears];
+        assert!(artifact.card_types.core_types.contains(&CoreType::Artifact));
+        assert!(!artifact.card_types.core_types.contains(&CoreType::Creature));
+        assert_eq!(set_base_power(state, bears), Some(0));
+        assert_eq!((artifact.power, artifact.toughness), (None, None));
+    };
+    assert_copies(runner.state());
+    assert_copies(&restore(runner.state(), &db));
+}
+
+/// Synthetic spell exercising `PerpetualModification::Become` on the printed
+/// Sol Ring fixture. CR 208.3a + CR 208.4a: Become adds Creature and supplies
+/// both base axes even though the artifact has no printed P/T.
+#[test]
+fn synthetic_animator_animates_sol_ring_live_and_after_restore() {
+    let name = "Synthetic Animator";
     let mut card = atomic(
-        "Kavaron Consumed",
+        name,
         "Sorcery",
         &["Sorcery"],
         &[],
         &[],
-        KAVARON_CONSUMED,
+        "Target artifact perpetually becomes a creature with base power and toughness 4/4 and gains haste.",
     );
     card.mana_cost = Some("{3}{R}{R}".to_string());
     card.colors = strings(&["R"]);
     card.color_identity = strings(&["R"]);
     card.mana_value = 5.0;
-    let mut kavaron = build_oracle_face(
-        &card,
-        Some("00078ea3-0462-4a6e-b7b1-25fea012b2b7".to_string()),
-    );
-    // The parser does not bind the "It perpetually becomes" rider. Supply
-    // that one typed effect in the fixture; keep the parsed move and resolve
-    // the spell through the normal cast and zone-choice pipeline.
-    let rider = kavaron.abilities[0]
-        .sub_ability
-        .as_mut()
-        .expect("Kavaron Consumed's second instruction");
-    *rider.effect = Effect::ApplyPerpetual {
-        target: TargetFilter::ParentTarget,
-        modification: PerpetualModification::Become {
-            creature_subtypes: vec![],
-            power: 4,
-            toughness: 4,
-            keywords: vec![Keyword::Haste],
+    let mut animator = build_oracle_face(&card, None);
+    animator.abilities = vec![AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::ApplyPerpetual {
+            target: TargetFilter::Typed(TypedFilter::new(TypeFilter::Artifact)),
+            modification: PerpetualModification::Become {
+                creature_subtypes: vec![],
+                power: 4,
+                toughness: 4,
+                keywords: vec![Keyword::Haste],
+            },
         },
-    };
-    let db = card_db(&[kavaron, extra_fixture_face("Sol Ring")]);
+    )];
+    let db = card_db(&[animator, extra_fixture_face("Sol Ring")]);
 
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    let spell = scenario.add_real_card(P0, "Kavaron Consumed", Zone::Hand, &db);
-    let ring = scenario.add_real_card(P0, "Sol Ring", Zone::Hand, &db);
+    let spell = scenario.add_real_card(P0, name, Zone::Hand, &db);
+    let ring = scenario.add_real_card(P0, "Sol Ring", Zone::Battlefield, &db);
     scenario.with_mana_pool(P0, mana(ManaType::Red, 5));
     let mut runner = scenario.build();
     let before = &runner.state().objects[&ring];
@@ -754,11 +806,7 @@ fn kavaron_consumed_animates_sol_ring_live_and_after_restore() {
     assert_eq!((before.base_power, before.base_toughness), (None, None));
     assert_eq!((before.power, before.toughness), (None, None));
 
-    runner
-        .cast(spell)
-        .accept_optional()
-        .effect_zone(&[ring])
-        .resolve();
+    runner.cast(spell).target_object(ring).resolve();
     let assert_animated = |state: &GameState| {
         let object = &state.objects[&ring];
         assert_eq!(object.zone, Zone::Battlefield);
@@ -1487,13 +1535,7 @@ fn tarmogoyf_cda_set_pre_and_post_restore() {
 /// live when Teyo resolved, and the pre-restore `3` proves the freeze was not
 /// already the printed value.
 ///
-/// The LIVE power is asserted alongside `base_power` on purpose: no layer pass
-/// runs over a graveyard card, so the replay authority
-/// (`GameObject::replay_perpetual_mods`) is the only step that can carry the
-/// replayed `base_power` into live `power`. Without that sync the restored card
-/// keeps the printed `*`-as-0 live value while its base says 3 — the
-/// pre-/post-restore disagreement this witness pins (the same object read
-/// Some(3) before the restore and Some(0) after it).
+/// Tarmogoyf's CDA and the 7b pass can reach it; the hand witness isolates replay.
 #[test]
 fn graveyard_cda_base_set_survives_restore() {
     let db = card_db(&[teyo_agis_adept_face()]);
@@ -2595,7 +2637,7 @@ fn prepare_copy_does_not_inherit_mods() {
 /// printed P/T and no Creature type (CR 715.3b), so the spell face must keep
 /// `None` base P/T while the recorded edit stays in `perpetual_mods`.
 ///
-/// The printed-P/T guard in the installer (CR 208.3 / CR 208.3a) also keeps
+/// The installer's P/T eligibility check (CR 208.3 / CR 208.3a) also keeps
 /// these P/T values unset. These pins do not distinguish removal of the
 /// Adventure face gate; a non-P/T edit would be needed to isolate that gate.
 #[test]
@@ -2745,11 +2787,9 @@ fn adventure_stomp_restore_does_not_modify_spell_face() {
 /// land face is played. Kazandu Mammoth reaches the same
 /// `CopiedFaceUp::ModalBack` gate through a real path.
 ///
-/// Discriminating: the gate is the printed-P/T clause (`base_power.is_some() ||
-/// base_toughness.is_some()`) in `install_perpetual_modification` (and its twin
-/// in `apply_perpetual_base_pt_overrides`). Removing it lets the rehydrate
-/// replay install a base-power set to 0; the layer-7b step then writes live 0 power,
-/// so `base_power`/`power` become `Some(0)` and this test fails.
+/// Discriminating: the installer skips the P/T write because the land face
+/// has no base P/T and is not a creature. Dropping that check would leave a
+/// stored base-power set on the restored land face.
 #[test]
 fn mdfc_land_face_restore_has_no_pt() {
     let db = card_db_with_layouts(

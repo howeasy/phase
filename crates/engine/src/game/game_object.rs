@@ -2707,12 +2707,13 @@ impl GameObject {
         use crate::types::ability::{
             PerpetualGrantModification, PerpetualModification, QuantityExpr,
         };
-        use crate::types::card_type::CoreType;
-        // CR 208.3 + CR 208.3a: a noncreature permanent has no P/T until it
-        // becomes a creature. SetBaseStats and ModifyPowerToughness don't
-        // change types, so record them without writing P/T onto a face with
-        // no base P/T. Become adds Creature and supplies both base values.
+        // CR 208.3a: keep pure P/T edits recorded even if they cannot affect
+        // the object yet. Outside a layer pass, install on a face with base
+        // P/T or an object that is already a creature. Become itself adds
+        // Creature and supplies both base values, so it needs no gate.
         let face_has_pt = self.base_power.is_some() || self.base_toughness.is_some();
+        let can_install_pt =
+            face_has_pt || self.card_types.core_types.contains(&CoreType::Creature);
         match modification {
             PerpetualModification::SetBaseStats { power, toughness } => {
                 let Some((power, toughness)) =
@@ -2720,7 +2721,7 @@ impl GameObject {
                 else {
                     return false;
                 };
-                if face_has_pt {
+                if can_install_pt {
                     if let Some(power) = power {
                         self.base_power = Some(power);
                         self.layer_base_power = Some(power);
@@ -2757,7 +2758,7 @@ impl GameObject {
                     );
                     return false;
                 };
-                if face_has_pt {
+                if can_install_pt {
                     let base_power = self
                         .base_power
                         .or(self.power)
@@ -3014,15 +3015,9 @@ impl GameObject {
             // gate in `apply_perpetual_modification` refuses to record one); it
             // installs nothing and this loop proceeds to the next edit.
         }
-        // Digital-only (no CR entry for "perpetually"): a battlefield permanent's
-        // live P/T is reseeded from its base by every layer recalculation, but the
-        // layer pass does not re-derive live P/T for a card outside the battlefield
-        // (hand, graveyard, stack, exile, ...), where the live P/T IS the base
-        // P/T the face installed. Without this write, a replay that moved
-        // `base_power` (Tarmogoyf's frozen 3 over the printed `*`-as-0) leaves the
-        // same card reading the freshly reset printed value live while its
-        // persisted base says 3 — pre- and post-restore reads of one object
-        // disagree.
+        // Digital-only (no CR entry for "perpetually"): sync replayed base
+        // P/T immediately. Consumers can read live P/T before the next layer
+        // pass, and that pass need not recalculate a plain card in hand.
         //
         // Only an axis the replay actually rewrote is synced: an axis the replay
         // left at its printed reset already agrees with live, and skipping it

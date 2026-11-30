@@ -8160,10 +8160,10 @@ pub(crate) fn apply_prototype_characteristics(
 ///
 /// Face attribution: an object whose own characteristics are not in force (face
 /// down, merged/melded, phased out, or displaying an alternative face) must
-/// keep the characteristics that authority produced. A layer-1 copy DOES receive
-/// the set: the copy effect is layer 1a (CR 613.2a) and this set is later, in
-/// layer 7b (CR 613.4b), so the copied body is overwritten on the copy object
-/// only. A delta-only edit yields no value to write (see
+/// keep the characteristics that authority produced. A layer-1 copy receives
+/// its own set only if it is a creature after layers 1a (CR 613.2a) and 4
+/// (CR 613.1d); the printed face's P/T does not decide eligibility.
+/// A delta-only edit yields no value to write (see
 /// `perpetual_base_pt_override`), the documented residual shared with the
 /// pre-replay behavior.
 fn apply_perpetual_base_pt_overrides(
@@ -8182,10 +8182,9 @@ fn apply_perpetual_base_pt_overrides(
         {
             continue;
         }
-        // CR 208.3 + CR 208.3a: a pure P/T edit cannot materialize P/T on a
-        // face left without a base. Become installs both base axes along with
-        // Creature, live and on replay, even if the printed face had no P/T.
-        if obj.base_power.is_none() && obj.base_toughness.is_none() {
+        // CR 208.3a + CR 613.4b: a recorded set only applies to a creature.
+        // Copy and type-changing effects have already established its types.
+        if !obj.card_types.core_types.contains(&CoreType::Creature) {
             continue;
         }
         let (power, toughness) = obj.perpetual_base_pt_override();
