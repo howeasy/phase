@@ -1065,6 +1065,272 @@ fn jinnie_declined_inside_kalitas_continuations_keeps_both_zombies() {
     );
 }
 
+/// P0 Kalitas + Jinnie, P1's Grizzly Bears, Day of Judgment in P0's hand with
+/// {2}{W}{W} to cast it. `jinnie_before_bear` fixes the battlefield order, and
+/// so the announcement order of the wipe: Jinnie first is the order in which
+/// the old delivery-tail replay had already lost her before the Bear's Zombie
+/// was proposed.
+fn day_of_judgment_board(
+    jinnie_before_bear: bool,
+) -> (GameRunner, ObjectId, ObjectId, ObjectId, ObjectId) {
+    let db = card_db();
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_mana_pool(
+        P0,
+        [
+            ManaType::White,
+            ManaType::White,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ]
+        .into_iter()
+        .map(|mana_type| ManaUnit::new(mana_type, ObjectId(0), false, vec![]))
+        .collect(),
+    );
+    let kalitas = scenario.add_real_card(P0, "Kalitas, Traitor of Ghet", Zone::Battlefield, db);
+    let (jinnie, bear) = if jinnie_before_bear {
+        let jinnie = scenario.add_real_card(P0, JINNIE, Zone::Battlefield, db);
+        let bear = scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
+        (jinnie, bear)
+    } else {
+        // Reverse announcement order: the Bear is destroyed before Jinnie.
+        let bear = scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
+        let jinnie = scenario.add_real_card(P0, JINNIE, Zone::Battlefield, db);
+        (jinnie, bear)
+    };
+    let day = scenario.add_real_card(P0, "Day of Judgment", Zone::Hand, db);
+    (scenario.build(), kalitas, jinnie, bear, day)
+}
+
+/// Serialize and restore the whole game at the parked prompt (the same wire
+/// round trip the integration save fixtures use).
+fn save_and_restore_prompt(runner: &mut GameRunner) {
+    let wire = serde_json::to_value(runner.state()).expect("parked prompt serializes");
+    let mut restored: engine::types::game_state::GameState =
+        serde_json::from_value(wire).expect("parked prompt restores");
+    restored.rehydrate_rng();
+    *runner.state_mut() = restored;
+}
+
+/// Cast Day of Judgment and answer every Jinnie prompt, accepting the Cat
+/// branch (or declining). `save_at_prompts` round-trips the state once at the
+/// accept/decline prompt and once at the branch prompt. Returns the branch
+/// prompts answered and every event seen.
+fn drive_day_of_judgment(
+    runner: &mut GameRunner,
+    jinnie: ObjectId,
+    kalitas: ObjectId,
+    spell: ObjectId,
+    accept: bool,
+    save_at_prompts: bool,
+) -> (usize, Vec<GameEvent>) {
+    let card_id = runner.state().objects[&spell].card_id;
+    let mut events = runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast Day of Judgment")
+        .events;
+    let mut saved_optional = false;
+    let mut saved_branch = false;
+    let mut branch_prompts = 0;
+    for _ in 0..80 {
+        match &runner.state().waiting_for {
+            WaitingFor::ReplacementChoice {
+                player,
+                candidates,
+                kind,
+                ..
+            } => {
+                assert_eq!(*player, P0, "CR 616.1: P0 decides Jinnie's replacement");
+                assert_eq!(
+                    *kind,
+                    ReplacementChoiceKind::OptionalBranch,
+                    "the prompt is Jinnie's accept/decline"
+                );
+                assert!(
+                    candidates.iter().any(|c| c.source_id == jinnie),
+                    "the prompt names Jinnie's replacement: {candidates:?}"
+                );
+                assert!(
+                    events.iter().any(
+                        |event| matches!(event, GameEvent::ReplacementApplied { source_id, .. } if *source_id == kalitas)
+                    ),
+                    "Kalitas's redirect is applied before the contained token event is consulted"
+                );
+                if save_at_prompts && !saved_optional {
+                    save_and_restore_prompt(runner);
+                    saved_optional = true;
+                }
+                let index = if accept {
+                    0
+                } else {
+                    answer_index(runner, "Decline")
+                };
+                let result = runner
+                    .act(GameAction::ChooseReplacement { index })
+                    .expect("answer Jinnie's replacement");
+                events.extend(result.events);
+            }
+            WaitingFor::ChooseOneOfBranch { player, .. } => {
+                assert!(accept, "a declined replacement asks no branch");
+                assert_eq!(*player, P0, "P0 chooses the substitute");
+                if save_at_prompts && !saved_branch {
+                    save_and_restore_prompt(runner);
+                    saved_branch = true;
+                }
+                branch_prompts += 1;
+                let result = runner
+                    .act(GameAction::ChooseBranch { index: 0 })
+                    .expect("choose the Cat substitute");
+                events.extend(result.events);
+            }
+            WaitingFor::Priority { .. } => {
+                if runner.state().stack.is_empty() && runner.state().resolution_stack.is_empty() {
+                    break;
+                }
+                let result = runner
+                    .act(GameAction::PassPriority)
+                    .expect("pass priority");
+                events.extend(result.events);
+            }
+            other => panic!("unexpected window while Day of Judgment resolves: {other:?}"),
+        }
+    }
+    (branch_prompts, events)
+}
+
+/// CR 614.16 + CR 616.1g + CR 704.3: the token event Kalitas creates is
+/// contained in the Bear's departure, so Jinnie's replacement is chosen while
+/// Jinnie is still dying in the same wipe. Accepting creates one Cat, exiles
+/// the Bear, and leaves no Zombie — in either battlefield order.
+#[test]
+fn day_of_judgment_contained_token_event_sees_co_dying_jinnie() {
+    let (mut runner, kalitas, jinnie, bear, day) = day_of_judgment_board(true);
+    let (branch_prompts, events) =
+        drive_day_of_judgment(&mut runner, jinnie, kalitas, day, true, true);
+    assert_eq!(branch_prompts, 1, "one contained Zombie is replaced by a Cat");
+    assert_settled_by_the_answer(&runner);
+    assert_no_post_replacement_frame(&runner);
+
+    for (object_id, zone, label) in [
+        (bear, Zone::Exile, "Kalitas exiles the Bear"),
+        (kalitas, Zone::Graveyard, "Kalitas dies in the wipe"),
+        (jinnie, Zone::Graveyard, "Jinnie dies in the same wipe"),
+    ] {
+        assert_eq!(runner.state().objects[&object_id].zone, zone, "{label}");
+    }
+    let tokens = p0_tokens(&runner);
+    assert_eq!(tokens.len(), 1, "P0's only token is the Cat");
+    assert!(
+        has_subtype(tokens[0], "Cat")
+            && tokens[0].power == Some(2)
+            && tokens[0].toughness == Some(2),
+        "Jinnie replaced the Zombie with a 2/2 Cat"
+    );
+    assert!(
+        !tokens.iter().any(|token| has_subtype(token, "Zombie")),
+        "no Zombie is created when Jinnie's substitute is accepted"
+    );
+    // CR 614.6 + CR 616.1g: the contained token commits with the Bear's own
+    // move, after every original member has left. Creating it inside the
+    // approval window would enter it before these departures.
+    let cat_created = events
+        .iter()
+        .position(|event| matches!(
+            event,
+            GameEvent::TokenCreated { object_id, .. } if *object_id == tokens[0].id
+        ))
+        .expect("the Cat's creation is published");
+    let last_departure = events
+        .iter()
+        .enumerate()
+        .filter(|(_, event)| {
+            matches!(
+                event,
+                GameEvent::ZoneChanged {
+                    object_id,
+                    from: Some(Zone::Battlefield),
+                    ..
+                } if [bear, kalitas, jinnie].contains(object_id)
+            )
+        })
+        .map(|(index, _)| index)
+        .max()
+        .expect("every original member departed");
+    assert!(
+        cat_created > last_departure,
+        "the contained Cat commits after every original departure \
+         (Cat entry {cat_created}, last departure {last_departure})"
+    );
+    for object_id in [bear, kalitas, jinnie] {
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    GameEvent::CreatureDestroyed { object_id: destroyed, .. } if *destroyed == object_id
+                ))
+                .count(),
+            1,
+            "each original destroyed member has exactly one destruction event"
+        );
+    }
+}
+
+/// Reverse announcement order: the Bear is destroyed before Jinnie, so a
+/// delivery-order replay would have kept the prompt and hidden the defect.
+/// Both orders must produce the same Cat.
+#[test]
+fn day_of_judgment_contained_token_event_is_order_independent() {
+    let (mut runner, kalitas, jinnie, bear, day) = day_of_judgment_board(false);
+    let (branch_prompts, _) =
+        drive_day_of_judgment(&mut runner, jinnie, kalitas, day, true, false);
+    assert_eq!(branch_prompts, 1, "one contained Zombie is replaced by a Cat");
+    assert_settled_by_the_answer(&runner);
+    assert_no_post_replacement_frame(&runner);
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Exile);
+    assert_eq!(runner.state().objects[&kalitas].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&jinnie].zone, Zone::Graveyard);
+    let tokens = p0_tokens(&runner);
+    assert_eq!(tokens.len(), 1, "P0's only token is the Cat");
+    assert!(
+        has_subtype(tokens[0], "Cat"),
+        "the contained Zombie is replaced in the reverse order too"
+    );
+}
+
+/// Decline control: declining Jinnie creates Kalitas's Zombie instead, and no
+/// Cat, with every original member still departing once.
+#[test]
+fn day_of_judgment_declined_contained_token_keeps_the_zombie() {
+    let (mut runner, kalitas, jinnie, bear, day) = day_of_judgment_board(true);
+    let (branch_prompts, _) =
+        drive_day_of_judgment(&mut runner, jinnie, kalitas, day, false, false);
+    assert_eq!(branch_prompts, 0, "a declined replacement asks no branch");
+    assert_settled_by_the_answer(&runner);
+    assert_no_post_replacement_frame(&runner);
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Exile);
+    assert_eq!(runner.state().objects[&kalitas].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&jinnie].zone, Zone::Graveyard);
+    let tokens = p0_tokens(&runner);
+    assert_eq!(tokens.len(), 1, "Kalitas creates one Zombie");
+    assert!(
+        has_subtype(tokens[0], "Zombie")
+            && tokens[0].power == Some(2)
+            && tokens[0].toughness == Some(2),
+        "the original 2/2 Zombie is created"
+    );
+    assert!(
+        !tokens.iter().any(|token| has_subtype(token, "Cat")),
+        "no Cat is created on decline"
+    );
+}
+
 fn hand_len(state: &engine::types::game_state::GameState, player: PlayerId) -> usize {
     state
         .players

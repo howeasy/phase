@@ -7027,6 +7027,8 @@ mod r4b_staged_elimination_tests {
             operation: StagedMemberOperation::ZoneMove,
             approved_outer: None,
             approved_post_replacement: None,
+            approved_contained: None,
+            awaiting_contained: false,
             held_decision: None,
             blocked: false,
             merged_departure: None,

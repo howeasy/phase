@@ -7,6 +7,7 @@
 //! enters-with seeding) plus the CR 303.4f aura-host choice.
 
 use crate::game::engine_replacement::OwedEntrySeat;
+use crate::game::functioning_abilities::active_replacements;
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::game::replacement::{self, ReplacementResult};
 use crate::game::zones;
@@ -48,6 +49,17 @@ use crate::types::zones::{EtbTapState, Zone};
 use crate::game::effects::change_zone::shuffle_library;
 use crate::game::game_object::{AttachTarget, GameObject};
 use crate::types::ability::FaceDownProfile;
+
+thread_local! {
+    /// CR 614.16 + CR 616.1g: a contained token dispatch is running with its
+    /// batch owner detached, so its member cannot be found on the stack. The
+    /// approving event is handed back to the same synchronous call here.
+    static CONTAINED_TOKEN_CAPTURE_ACTIVE: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+    /// The token event approved during that synchronous dispatch.
+    static SYNC_CONTAINED_TOKEN: std::cell::RefCell<Option<ProposedEvent>> =
+        const { std::cell::RefCell::new(None) };
+}
 
 /// CR 400.11b + CR 614.12: reserve the drafted card's identity while its entry
 /// is proposed. Its projected body is visible only to entry consultation.
@@ -2941,6 +2953,8 @@ fn new_staged_member(state: &GameState, index: usize, req: &ZoneMoveRequest) -> 
         operation: StagedMemberOperation::ZoneMove,
         approved_outer: None,
         approved_post_replacement: None,
+        approved_contained: None,
+        awaiting_contained: false,
         held_decision: None,
         blocked: false,
         merged_departure: None,
@@ -3120,6 +3134,240 @@ fn park_staged_run_events(
     }
 }
 
+/// CR 614.16 + CR 616.1g: whether a retained post-replacement continuation is a
+/// token-creating action. Such a token event is contained in the event the
+/// replacement modifies, so it must be expanded in the same consultation window
+/// as its enclosing replacement — before the population's simultaneous
+/// departures remove the sources that could replace it.
+fn contained_token_creation(
+    continuation: &crate::types::ability::PostReplacementContinuation,
+) -> bool {
+    let crate::types::ability::PostReplacementContinuation::Template(definition) = continuation
+    else {
+        return false;
+    };
+    let Some(work) = replacement::EventModifiers::first_non_modifier_ability(Some(definition))
+    else {
+        return false;
+    };
+    // Only a bare printed token instruction is hoisted. A chain, a fallback
+    // branch, an attachment host, an extra member or a copy source depends on
+    // the delivered successor and keeps its delivery-tail timing.
+    if work.sub_ability.is_some() || work.else_ability.is_some() {
+        return false;
+    }
+    match &*work.effect {
+        Effect::Token {
+            attach_to,
+            additional_members,
+            ..
+        } => attach_to.is_none() && additional_members.is_empty(),
+        _ => false,
+    }
+}
+
+/// CR 614.16 + CR 616.1g: retain an approved contained token event on the
+/// staged member whose consultation produced it, instead of creating it while
+/// the enclosing departure is still unresolved.
+///
+/// A paused consultation is answered in a later action with the batch owner
+/// re-parked on the stack, so the serialized `awaiting_contained` flag finds
+/// its member there. A synchronous consultation runs with the owner detached,
+/// so its event is handed back to the same call through the thread-local
+/// scratch the dispatch sets up.
+///
+/// Returns `true` when the event was retained and the caller must not deliver
+/// it now.
+pub(crate) fn retain_staged_contained_token(state: &mut GameState, event: &ProposedEvent) -> bool {
+    // A synchronous consultation owns the call-local handoff: the batch owner
+    // is detached, so no stack member can be its target.
+    if CONTAINED_TOKEN_CAPTURE_ACTIVE.with(|active| active.get()) {
+        SYNC_CONTAINED_TOKEN.with(|slot| *slot.borrow_mut() = Some(event.clone()));
+        return true;
+    }
+    for owner in state.resolution_stack.staged_batch_owners_mut() {
+        let Some(staged) = owner.staged.as_mut() else {
+            continue;
+        };
+        for member in &mut staged.members {
+            if !member.awaiting_contained {
+                continue;
+            }
+            // CR 400.7: a consultation whose member no longer stands cannot
+            // retain the event; release the flag instead of capturing later
+            // work onto it.
+            if member.state != StagedBatchMemberState::Approved
+                || member.approved_contained.is_some()
+            {
+                member.awaiting_contained = false;
+                continue;
+            }
+            member.awaiting_contained = false;
+            member.approved_contained = Some(event.clone());
+            return true;
+        }
+    }
+    false
+}
+
+/// CR 614.16 + CR 616.1g: consult each approved member's replacement-created
+/// token event before the group departs, and retain its approved work on the
+/// member for that member's own delivery commit.
+///
+/// Kalitas's "instead exile that card and create a 2/2 black Zombie" is one
+/// modified event whose token event is contained in the dying creature's
+/// departure. The token event's own replacements (Jinnie Fay) must be chosen
+/// before the population's departures, or a co-dying Jinnie is already gone
+/// when the token would be consulted. Dispatching the retained continuation
+/// here proposes that token event and runs its real replacement pipeline; a
+/// parked answer stays published, and the batch parks like any other approval
+/// pause (the resumed answer's slice is retained by the Approving stage).
+///
+/// The approved event is stored in `StagedBatchMember::approved_contained`;
+/// `mark_staged_member_terminal` creates it once, after the member's own move,
+/// so the token enters with the replaced event rather than ahead of it.
+///
+/// Only token creation is pre-consulted, and only when a token-creation
+/// replacement belongs to a member of this population. Every other
+/// post-replacement action keeps its delivery-tail timing, and the state-based
+/// death route keeps its present per-member session exactly.
+fn consult_staged_contained_replacements(
+    state: &mut GameState,
+    owner: &mut PendingBatchDeliveries,
+    events: &mut Vec<GameEvent>,
+) -> StagedConsult {
+    // This phase's live consumer is the effect-driven staged destruction.
+    let effect_destroy = matches!(
+        owner.completion.as_ref(),
+        Some(
+            BatchCompletion::DestroyPopulationSettled { .. }
+                | BatchCompletion::DestroyEventsOnlySettled
+        )
+    );
+    // CR 704.3: the state-based death route keeps its present session.
+    if !effect_destroy || is_state_based_death_batch(owner) {
+        return StagedConsult::Continue;
+    }
+    let Some(staged) = owner.staged.as_ref() else {
+        return StagedConsult::Continue;
+    };
+    // The containment only matters when a replacement that could modify the
+    // token event belongs to a member that departs in this same population.
+    // A surviving source can be consulted at delivery without loss, so those
+    // boards keep their present per-member timing exactly (their token drain
+    // runs in the delivery tail as before).
+    let co_departing_token_replacement = active_replacements(state).any(|(_, object, def)| {
+        def.event == crate::types::replacements::ReplacementEvent::CreateToken
+            && staged
+                .members
+                .iter()
+                .any(|member| member.identity.object_id == object.id)
+    });
+    if !co_departing_token_replacement {
+        return StagedConsult::Continue;
+    }
+    // CR 400.7: the drain belongs to the exact approved incarnation. A
+    // battlefield entry's post-effect is not a contained departure event, so it
+    // keeps its delivery timing.
+    let pending: Vec<(usize, ObjectIncarnationRef)> = staged
+        .members
+        .iter()
+        .enumerate()
+        .filter(|(_, member)| {
+            member.state == StagedBatchMemberState::Approved
+                && !matches!(
+                    member.approved_event.as_ref(),
+                    Some(ProposedEvent::ZoneChange {
+                        to: Zone::Battlefield,
+                        ..
+                    })
+                )
+                && member
+                    .approved_post_replacement
+                    .as_ref()
+                    .and_then(crate::types::game_state::PostReplacementDrainStack::resident)
+                    .and_then(crate::types::game_state::PostReplacementDrain::ready_continuation)
+                    .is_some_and(contained_token_creation)
+        })
+        .map(|(index, member)| (index, member.identity))
+        .collect();
+    // CR 616.1f: a capture flag whose consultation finished without an
+    // approved event (the token creation was prevented) is released here.
+    // `pending` is built first so the immutable `staged` borrow has ended.
+    if let Some(staged) = owner.staged.as_mut() {
+        for member in &mut staged.members {
+            member.awaiting_contained = false;
+        }
+    }
+    for (index, identity) in pending {
+        let drain = {
+            let Some(member) = owner
+                .staged
+                .as_mut()
+                .and_then(|staged| staged.members.get_mut(index))
+            else {
+                continue;
+            };
+            if member.identity != identity
+                || member.state != StagedBatchMemberState::Approved
+                || member.approved_contained.is_some()
+            {
+                continue;
+            }
+            member.awaiting_contained = true;
+            member.approved_post_replacement.take()
+        };
+        let Some(drain) = drain else {
+            continue;
+        };
+        state.resolution_stack.push_post_replacement(drain);
+        // CR 614.6 + CR 616.1g: the continuation is the replacement's own
+        // action. Dispatching it proposes the contained CreateToken event and
+        // consults its replacements with the whole population still present.
+        SYNC_CONTAINED_TOKEN.with(|slot| *slot.borrow_mut() = None);
+        CONTAINED_TOKEN_CAPTURE_ACTIVE.with(|active| active.set(true));
+        let waiting = crate::game::engine_replacement::apply_pending_post_replacement_effect(
+            state,
+            Some(identity.object_id),
+            None,
+            Some(crate::types::replacements::ReplacementEvent::Moved),
+            events,
+        );
+        CONTAINED_TOKEN_CAPTURE_ACTIVE.with(|active| active.set(false));
+        // A synchronous consultation hands its approved event back here. A
+        // paused one keeps the member flag: the answer finds the re-parked
+        // owner and writes the member directly.
+        let captured = SYNC_CONTAINED_TOKEN.with(|slot| slot.borrow_mut().take());
+        if let Some(event) = captured {
+            if let Some(member) = owner
+                .staged
+                .as_mut()
+                .and_then(|staged| staged.members.get_mut(index))
+            {
+                member.awaiting_contained = false;
+                member.approved_contained = Some(event);
+            }
+        }
+        // A `Priority` return is not a pause: the shared delivery tail ignores
+        // it the same way.
+        let pause = waiting.filter(|waiting| !matches!(waiting, WaitingFor::Priority { .. }));
+        if let Some(waiting) = pause {
+            state.waiting_for = waiting;
+            return StagedConsult::Paused;
+        }
+        // The consultation completed without an approved event (prevented):
+        // release the capture target.
+        if let Some(member) = owner
+            .staged
+            .as_mut()
+            .and_then(|staged| staged.members.get_mut(index))
+        {
+            member.awaiting_contained = false;
+        }
+    }
+    StagedConsult::Continue
+}
+
 /// Drive the staged lifecycle from its current stage to the next stop. The
 /// owner is detached from the resolution stack for this call: delivering while
 /// the batch frame were installed would let a delivery child bury it, so the
@@ -3168,6 +3416,19 @@ fn run_staged_batch(
                         return StagedStop::Paused;
                     }
                     StagedConsult::AllConsulted => {
+                        // CR 614.16 + CR 616.1g: the replacement-created token
+                        // events are contained in the departures this approval
+                        // just settled, so they are expanded while every
+                        // original member is still on the battlefield, before
+                        // the Arranging/Delivering stages move anything.
+                        if consult_staged_contained_replacements(state, owner, events)
+                            == StagedConsult::Paused
+                        {
+                            sync_staged_requests(owner);
+                            let approval_end = events.len();
+                            park_staged_run_events(state, owner, events, run_start, approval_end);
+                            return StagedStop::Paused;
+                        }
                         begin_staged_arrangement(state, owner);
                         continue;
                     }
@@ -3294,6 +3555,8 @@ fn drive_staged_approval(
                 .as_mut()
                 .and_then(|staged| staged.members.get_mut(index))
             {
+                member.approved_contained = None;
+                member.awaiting_contained = false;
                 invalidate_staged_member_approval(member);
             }
             set_staged_member_state(owner, index, StagedBatchMemberState::Unconsulted);
@@ -3535,6 +3798,8 @@ fn withdraw_superseded_hold(
         member.state = StagedBatchMemberState::Unconsulted;
         member.pending_outcome = None;
         member.approved_post_replacement = None;
+        member.approved_contained = None;
+        member.awaiting_contained = false;
         member.blocked = true;
         invalidate_staged_member_approval(member);
     }
@@ -4139,6 +4404,26 @@ pub(crate) fn validate_restored_staged_scheduler(state: &GameState) -> Result<()
                     return Err("a parked component choice names another merge departure".into());
                 }
             }
+            // CR 614.16 + CR 616.1g: the retained contained token work and the
+            // in-flight capture flag are mutually exclusive, and the work
+            // belongs only to an approved token event.
+            if member.awaiting_contained && member.approved_contained.is_some() {
+                return Err(
+                    "a staged member both awaits and retains a contained token event".into(),
+                );
+            }
+            if member.approved_contained.is_some()
+                && !matches!(member.state, StagedBatchMemberState::Approved)
+            {
+                return Err("contained token work outside an approved staged member".into());
+            }
+            if member
+                .approved_contained
+                .as_ref()
+                .is_some_and(|event| !matches!(event, ProposedEvent::CreateToken { .. }))
+            {
+                return Err("a staged member retains a non-token contained event".into());
+            }
             let Some(decision) = &member.held_decision else {
                 continue;
             };
@@ -4357,6 +4642,8 @@ fn mark_staged_member_preempted(owner: &mut PendingBatchDeliveries, index: usize
     member.pending_outcome = None;
     member.terminal = None;
     member.approved_post_replacement = None;
+    member.approved_contained = None;
+    member.awaiting_contained = false;
     invalidate_staged_member_approval(member);
 }
 
@@ -4831,6 +5118,7 @@ fn mark_staged_member_terminal(
         Some(BatchCompletion::StateBasedDestroyPopulationSettled { .. })
     );
     release_staged_asking(owner, index);
+    let mut contained_token = None;
     if let Some(staged) = owner.staged.as_mut() {
         if let Some(member) = staged.members.get_mut(index) {
             if let StagedMemberOperation::Destroy(StagedDestroyOperation {
@@ -4859,12 +5147,34 @@ fn mark_staged_member_terminal(
             }
             member.state = StagedBatchMemberState::Terminal;
             member.approved_post_replacement = None;
+            member.awaiting_contained = false;
+            // CR 614.16 + CR 616.1g: the contained token commits with the move
+            // that produced it. A member that did not move drops it.
+            if terminal == ZoneMoveCompletion::Moved {
+                contained_token = member.approved_contained.take();
+            } else {
+                member.approved_contained = None;
+            }
             member.terminal = Some(terminal);
             member.pending_outcome = None;
         }
         staged.cursor = staged.cursor.max(index + 1);
     }
     owner.paused_current = None;
+    if let Some(event) = contained_token {
+        // CR 614.6 + CR 616.1g: the contained event is created once, after its
+        // member's own move and before the member's destruction event, exactly
+        // where the delivery-tail drain would have run. The restricted class
+        // (a bare printed token instruction with no host, chain or extra
+        // member) delivers synchronously.
+        let completed = crate::game::effects::token::apply_create_token_after_replacement(
+            state, event, events,
+        );
+        debug_assert!(
+            completed,
+            "a retained contained token event must commit synchronously"
+        );
+    }
     if let Some(object_id) = scrub_remained_damage {
         // CR 704.3: the next checked iteration must not re-derive the same
         // lethal destruction from damage a replaced move left in place.
@@ -5016,6 +5326,9 @@ fn admit_staged_library_components(state: &GameState, owner: &mut PendingBatchDe
             component.merged_departure = Some(member.identity);
             if component.identity == member.identity {
                 component.approved_post_replacement = member.approved_post_replacement.take();
+                component.approved_contained = member.approved_contained.take();
+                component.awaiting_contained = member.awaiting_contained;
+                member.awaiting_contained = false;
             }
             component
         }));
@@ -6357,6 +6670,8 @@ fn finalize_staged_pending_outcome_on(
                 _ => None,
             };
             member.approved_post_replacement = None;
+            member.approved_contained = None;
+            member.awaiting_contained = false;
             member.terminal = Some(ZoneMoveCompletion::Prevented);
             member.state = StagedBatchMemberState::Terminal;
             member.pending_outcome = None;
@@ -6568,6 +6883,8 @@ pub(crate) fn prune_staged_member_for_player_left(
     }
     let owner = &mut staged.members[index];
     owner.approved_post_replacement = None;
+    owner.approved_contained = None;
+    owner.awaiting_contained = false;
     owner.state = StagedBatchMemberState::Abandoned;
     owner.approved_event = None;
     owner.pending_outcome = None;
@@ -16573,6 +16890,8 @@ mod staged_batch_tests {
             operation: StagedMemberOperation::ZoneMove,
             approved_outer: None,
             approved_post_replacement: None,
+            approved_contained: None,
+            awaiting_contained: false,
             held_decision: None,
             blocked: false,
             merged_departure: None,

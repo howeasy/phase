@@ -1389,6 +1389,13 @@ pub(crate) fn apply_create_token_after_replacement_with_created_ids(
     pause_completion_event: PendingEffectResolutionEvent,
     events: &mut Vec<GameEvent>,
 ) -> bool {
+    // CR 614.16 + CR 616.1g: an approved token event whose enclosing
+    // replacement is being consulted by a staged population is retained on its
+    // member and created with that member's own commit, not while the
+    // population's departures are still unresolved.
+    if crate::game::zone_pipeline::retain_staged_contained_token(state, &event) {
+        return true;
+    }
     deliver_create_token_event(
         state,
         event,

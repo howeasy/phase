@@ -10409,6 +10409,16 @@ pub struct StagedBatchMember {
     /// CR 616.1: approved replacement work retained until member delivery.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved_post_replacement: Option<PostReplacementDrainStack>,
+    /// CR 614.16 + CR 616.1g: the token event this member's retained
+    /// replacement created, approved during approval and committed with this
+    /// member's own move. The member owns it, so it survives save/restore.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_contained: Option<ProposedEvent>,
+    /// CR 616.1g: set while the contained token event's replacement
+    /// consultation is in flight. Its approved event is retained on this
+    /// member whichever action answers the prompt.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub awaiting_contained: bool,
     /// CR 616.1 + CR 101.4: the decision this member's consultation parked,
     /// held while another member's decision is asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -68852,6 +68862,8 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             }),
             approved_outer: None,
             approved_post_replacement: None,
+            approved_contained: None,
+            awaiting_contained: false,
             held_decision: None,
             blocked: false,
             merged_departure: None,
@@ -68910,6 +68922,8 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             operation: StagedMemberOperation::ZoneMove,
             approved_outer: None,
             approved_post_replacement: None,
+            approved_contained: None,
+            awaiting_contained: false,
             held_decision: None,
             blocked: false,
             merged_departure: None,
