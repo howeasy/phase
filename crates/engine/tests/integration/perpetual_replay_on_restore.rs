@@ -513,10 +513,14 @@ fn assert_priority(runner: &GameRunner, expected: PlayerId) {
 
 fn advance_to_next_main(runner: &mut GameRunner, next: PlayerId) {
     let turn = runner.state().turn_number + 1;
+    advance_to_turn_phase(runner, turn, Phase::PreCombatMain);
+    assert_eq!(runner.state().active_player, next);
+    assert_priority(runner, next);
+}
+
+fn advance_to_turn_phase(runner: &mut GameRunner, turn: u32, phase: Phase) {
     for _ in 0..32 {
-        if (runner.state().turn_number, runner.state().phase) == (turn, Phase::PreCombatMain) {
-            assert_eq!(runner.state().active_player, next);
-            assert_priority(runner, next);
+        if (runner.state().turn_number, runner.state().phase) == (turn, phase) {
             return;
         }
         match &runner.state().waiting_for {
@@ -529,7 +533,7 @@ fn advance_to_next_main(runner: &mut GameRunner, next: PlayerId) {
             other => panic!("unexpected turn-advance prompt: {other:?}"),
         }
     }
-    panic!("did not reach the next precombat main");
+    panic!("did not reach {phase:?} on turn {turn}");
 }
 
 fn assert_no_pt(state: &GameState, id: ObjectId, zone: Zone, core_type: CoreType) {
@@ -792,7 +796,6 @@ fn choose_parcelbeast_side(
     runner
         .act(GameAction::ChooseMutateMergeSide { side })
         .expect("choose Parcelbeast's position");
-    runner.advance_until_stack_empty();
     assert_priority(runner, P0);
     // CR 730.2a/c: either order keeps the target's identity.
     let order = match side {
@@ -1118,7 +1121,8 @@ fn perpetual_brisela_meld_survivor_keeps_edit() {
 
     let mut runner = scenario.build();
     rehydrate_game_from_card_db(runner.state_mut(), db);
-    runner.advance_to_end_step();
+    let turn = runner.state().turn_number;
+    advance_to_turn_phase(&mut runner, turn, Phase::End);
     assert_eq!(runner.state().phase, Phase::End);
     // CR 603.2b + CR 701.42a: Gisela's end-step ability initiates this meld.
     assert!(runner
@@ -1311,6 +1315,14 @@ fn probe_clone_donor(db: &CardDatabase, probe: CloneDonorProbe) {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let clone = scenario.add_real_card(P0, "Clone", Zone::Hand, db);
+    if matches!(
+        probe,
+        CloneDonorProbe::EditedLisette | CloneDonorProbe::UneditedLisette
+    ) {
+        // CR 704.5j: Mirror Gallery keeps both legendary Lisettes on the
+        // battlefield so the diagnostic can compare the donor and the copy.
+        scenario.add_real_card(P0, "Mirror Gallery", Zone::Battlefield, db);
+    }
     let (source_name, source_zone) = match probe {
         CloneDonorProbe::EditedBear | CloneDonorProbe::DeltaBear => (BEARS, Zone::Battlefield),
         CloneDonorProbe::EditedSoldier => ("Raise the Alarm", Zone::Hand),
@@ -1410,6 +1422,12 @@ fn probe_clone_donor(db: &CardDatabase, probe: CloneDonorProbe) {
         .zip(live_and_wire_branches(runner.state(), db))
     {
         let state = branch.state();
+        let original = &state.objects[&donor];
+        assert_eq!(
+            (original.zone, original.name.as_str()),
+            (Zone::Battlefield, donor_name),
+            "{probe:?} {wire}: the donor must still be on the battlefield"
+        );
         let copy = &state.objects[&clone];
         assert_eq!(
             (copy.zone, copy.name.as_str()),
@@ -2346,12 +2364,8 @@ fn perpetual_forgefire_returned_prototype_keeps_set() {
     );
 
     advance_to_next_main(&mut runner, P1);
-    runner.advance_to_combat();
-    runner
-        .declare_attackers(&[])
-        .expect("P1 attacks with nobody");
-    runner.advance_to_end_step();
-    runner.advance_to_upkeep();
+    let turn = runner.state().turn_number + 1;
+    advance_to_turn_phase(&mut runner, turn, Phase::Upkeep);
     assert_eq!(
         (runner.state().active_player, runner.state().phase),
         (P0, Phase::Upkeep)

@@ -9977,7 +9977,11 @@ pub(super) fn handle_resolution_choice(
         ) => {
             let waiting =
                 crate::game::merge::handle_mutate_merge_choice(state, player, side, events)?;
-            ResolutionChoiceOutcome::WaitingFor(waiting)
+            // CR 702.140c + CR 117.3b: The merge finishes the spell. Retire its
+            // resolving carrier before the post-action pipeline publishes priority.
+            public_state::sync_waiting_for(state, &waiting);
+            super::engine::settle_resolving_stack_entry_after_continuation_resume(state);
+            ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
         }
         // CR 702.99a: The resolving Cipher spell's controller chose a creature to
         // encode the card on (or declined). `cipher::handle_encode_choice`
