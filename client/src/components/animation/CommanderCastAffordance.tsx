@@ -120,9 +120,14 @@ export function CommanderCastAffordance({
     const place = () => {
       const rect = frame.getBoundingClientRect();
       const viewport = window.visualViewport;
-      const left = (viewport?.offsetLeft ?? 0) + 8;
+      // Inside the board as well as the screen: the game log sits beside it.
+      const board = frame.closest("[data-corner-column]")?.getBoundingClientRect();
+      const viewLeft = viewport?.offsetLeft ?? 0;
+      const viewRight = viewLeft + (viewport?.width ?? window.innerWidth);
+      const bounded = board !== undefined && board.width > 0;
+      const left = Math.max(viewLeft, bounded ? board.left : viewLeft) + 8;
       const top = (viewport?.offsetTop ?? 0) + 8;
-      const width = viewport?.width ?? window.innerWidth;
+      const width = Math.min(viewRight, bounded ? board.right : viewRight) - left + 8;
       const height = viewport?.height ?? window.innerHeight;
       hint.style.maxWidth = `${Math.max(0, width - 16)}px`;
       const preferred = hintSide === "right" ? rect.right + HINT_SIDE_GAP_PX

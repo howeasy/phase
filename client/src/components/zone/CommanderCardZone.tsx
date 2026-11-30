@@ -286,10 +286,14 @@ function CommanderCard({
         );
         frame.style.setProperty("--commander-cast-progress", "0");
         if (rect.width > 0 && typeof window !== "undefined") {
-          frame.style.setProperty(
-            "--commander-room",
-            `${Math.max(0, Math.min(rect.left, window.innerWidth - rect.right))}px`,
+          // The board ends where the game log begins, and it stops clipping
+          // while a card is carried, so the guide has to stay inside it.
+          const board = frame.closest("[data-corner-column]")?.getBoundingClientRect();
+          const room = Math.min(
+            rect.left - (board?.left ?? 0),
+            (board?.right ?? window.innerWidth) - rect.right,
           );
+          frame.style.setProperty("--commander-room", `${Math.max(0, room)}px`);
           setHintSide(
             rect.left + rect.width / 2 > window.innerWidth / 2 ? "left" : "right",
           );
