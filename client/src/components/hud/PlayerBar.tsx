@@ -1,4 +1,4 @@
-import { ownTurnPlateStyle } from "./turnPlate.ts";
+import { turnPlateStyle } from "./turnPlate.ts";
 import {
   useCallback,
   useEffect,
@@ -362,7 +362,7 @@ export function PlayerBar({
           className={`flex min-w-0 shrink-0 items-center gap-[10px] rounded-md px-1 py-0.5 text-left ${
             onClick ? "cursor-pointer" : ""
           }`}
-          style={turnFill && seatColor ? ownTurnPlateStyle(seatColor) : undefined}
+          style={turnFill && seatColor ? turnPlateStyle(seatColor) : undefined}
         >
           {/* Ultra-narrow: drop the avatar so the life block, the named current
               step and the reach control still fit. The mock-up's 440px narrow

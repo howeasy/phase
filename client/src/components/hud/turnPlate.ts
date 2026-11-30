@@ -1,7 +1,7 @@
-/** The viewer's own turn mark. A solid seat colour behind the name hid the
+/** The turn mark on a nameplate, for every seat. A solid seat colour hid the
  *  life total, so the plate takes a deep tint of that colour with a seat-colour
  *  edge, and its text stays light. */
-export function ownTurnPlateStyle(seatColor: string) {
+export function turnPlateStyle(seatColor: string) {
   return {
     backgroundColor: `color-mix(in srgb, ${seatColor} 22%, #06101c)`,
     borderColor: seatColor,

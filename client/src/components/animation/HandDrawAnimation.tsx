@@ -5,6 +5,7 @@ import {
   CARD_DRAW_FADE_MS,
   CARD_DRAW_FLIGHT_MS,
 } from "../../animation/types.ts";
+import { GAME_Z } from "../../constants/ui.ts";
 import { useCardBackImage } from "../../hooks/useCardImage.ts";
 import { CARD_BACK_URL } from "../../services/scryfall.ts";
 import {
@@ -14,6 +15,8 @@ import {
 
 /** The lift above the straight line at the flight's midpoint, in px. */
 const DRAW_ARC_LIFT_PX = 34;
+/** Above the battlefield rows, below the nameplate layer. */
+const OPPONENT_DRAW_Z = GAME_Z.hudRail - 1;
 const DRAW_EASE: [number, number, number, number] = [0.3, 0.7, 0.3, 1];
 
 interface HandDrawAnimationProps {
@@ -135,7 +138,9 @@ export function HandDrawAnimation({
         width: to.width,
         height: to.height,
         pointerEvents: "none",
-        zIndex: 45,
+        // An opponent's hand sits behind their nameplate, so their draw passes
+        // under it rather than across their life total.
+        zIndex: to.facingDeg ? OPPONENT_DRAW_Z : GAME_Z.handDrag,
         borderRadius: 6,
         overflow: "hidden",
         boxShadow: "0 8px 20px rgba(2, 6, 23, 0.5)",

@@ -1,4 +1,4 @@
-import { ownTurnPlateStyle } from "./turnPlate.ts";
+import { turnPlateStyle } from "./turnPlate.ts";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -39,7 +39,6 @@ interface HudPlateProps {
    *  plate with `turnSeatColor` and shows the YOUR/THEIR TURN tag. */
   turnActive?: boolean;
   /** The tag word for an active seat; `null` while spectating. */
-  turnTag?: "yours" | "theirs" | null;
   /** The seat's own colour, used for the active-turn fill. */
   turnSeatColor?: string;
   /** The seat's life readout, rendered on the name's row. */
@@ -85,7 +84,6 @@ export function HudPlate({
   density = "default",
   attentionTone,
   turnActive = false,
-  turnTag = null,
   turnSeatColor,
   life,
   lifeBar,
@@ -102,7 +100,6 @@ export function HudPlate({
   // A legal-target plate keeps its dashed lime affordance even on the active
   // turn; the fill is a turn mark, not a replacement for "you could pick this".
   const turnFill = turnActive && tone !== "lime";
-  const ownTurn = turnFill && turnTag === "yours";
   const plateChrome = turnFill
     ? compact
       ? "gap-1 rounded-lg px-1.5 py-1"
@@ -135,19 +132,7 @@ export function HudPlate({
       } ${
         onClick && !turnFill ? "cursor-pointer hover:border-white/30 hover:bg-slate-900/92" : ""
       }`}
-      style={ownTurn && turnSeatColor
-        ? ownTurnPlateStyle(turnSeatColor)
-        : turnFill && turnSeatColor
-        ? {
-            // Style 1: the name plate fills with the seat colour, with a
-            // darker edge and an inner glow so it reads as a lit plate rather
-            // than a selection ring.
-            backgroundColor: turnSeatColor,
-            borderColor: turnSeatColor,
-            color: "#06101c",
-            boxShadow: `inset 0 0 0 1px rgba(255,255,255,0.35), inset 0 0 22px 2px rgba(6,16,28,0.25), 0 0 16px ${turnSeatColor}66`,
-          }
-        : undefined}
+      style={turnFill && turnSeatColor ? turnPlateStyle(turnSeatColor) : undefined}
     >
       {underAttack && (
         <>
@@ -194,7 +179,7 @@ export function HudPlate({
             className={labelClass}
             title={label}
             style={turnFill
-              ? { color: ownTurn ? "#f8fafc" : "#06101c" }
+              ? { color: "#f8fafc" }
               : seatColor ? { color: seatColor } : { color: "rgba(255,255,255,0.68)" }}
           >
             {label}

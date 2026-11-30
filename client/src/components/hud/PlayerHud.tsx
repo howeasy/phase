@@ -236,7 +236,6 @@ export function PlayerHud({ ref }: PlayerHudProps) {
             avatarIdentity={avatarIdentity}
             playerId={playerId}
             turnActive={turnMarker.active}
-            turnTag={turnMarker.tag}
             turnSeatColor={seatColor}
             density={compact ? "compact" : "default"}
             onClick={targetClick}

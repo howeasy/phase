@@ -41,12 +41,12 @@ function dockStyle(scale: number): React.CSSProperties {
   } as React.CSSProperties;
 }
 
-const INLINE_SCALE = 0.9;
+export const COMMAND_DOCK_INLINE_SCALE = 0.9;
 /** Split overview panes are a fraction of the table; their dock stays small. */
 const SPLIT_INLINE_SCALE = 0.68;
 /** The opponent's commander reads at the same size as yours; their dock drops
  *  to clear the library pile above it. */
-const MIRRORED_INLINE_SCALE = INLINE_SCALE;
+const MIRRORED_INLINE_SCALE = COMMAND_DOCK_INLINE_SCALE;
 const POPOVER_SCALE = 1;
 
 /**
@@ -121,7 +121,7 @@ export function CommandDock({ playerId, isMirrored, splitOverview = false }: Com
         // enough for it to clear their library pile.
         className={`flex max-w-none flex-col items-end gap-1 overflow-visible ${isMirrored && !splitOverview ? "mt-8" : ""}`}
         style={dockStyle(
-          splitOverview ? SPLIT_INLINE_SCALE : isMirrored ? MIRRORED_INLINE_SCALE : INLINE_SCALE,
+          splitOverview ? SPLIT_INLINE_SCALE : isMirrored ? MIRRORED_INLINE_SCALE : COMMAND_DOCK_INLINE_SCALE,
         )}
         data-debug-label="Command"
         data-command-dock={isMirrored ? "opponent" : "player"}
