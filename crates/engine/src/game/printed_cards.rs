@@ -2406,7 +2406,8 @@ fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) 
                     perpetual_replay_target_is_own_face(obj)
                 };
                 if replay {
-                    let shown_face_down = std::mem::replace(&mut obj.face_down, intrinsic_face_down);
+                    let shown_face_down =
+                        std::mem::replace(&mut obj.face_down, intrinsic_face_down);
                     obj.replay_perpetual_mods(all_creature_types);
                     obj.face_down = shown_face_down;
                 }

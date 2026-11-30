@@ -39887,7 +39887,10 @@ mod prototype_perpetual_proposal_tests {
         let raw = object.prototype_form.as_ref().expect("raw prototype form");
         assert_eq!((raw.power, raw.toughness), (3, 3));
         assert_eq!(object.color, [ManaColor::Green]);
-        assert_eq!((object.base_power, object.base_toughness), (Some(0), Some(5)));
+        assert_eq!(
+            (object.base_power, object.base_toughness),
+            (Some(0), Some(5))
+        );
         assert_eq!((object.power, object.toughness), (Some(0), Some(3)));
         assert_eq!(
             (object.layer_base_power, object.layer_base_toughness),

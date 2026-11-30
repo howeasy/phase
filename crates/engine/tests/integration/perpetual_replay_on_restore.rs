@@ -25,8 +25,8 @@ use engine::game::layers::evaluate_layers;
 use engine::game::merge::MergeSide;
 use engine::game::perf_counters;
 use engine::game::printed_cards::{
-    printed_ref_from_face, rehydrate_game_from_card_db, rehydrate_game_from_card_db_with_finalization,
-    CardDbRehydrationFinalization,
+    printed_ref_from_face, rehydrate_game_from_card_db,
+    rehydrate_game_from_card_db_with_finalization, CardDbRehydrationFinalization,
 };
 use engine::game::sba::check_state_based_actions;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
@@ -741,7 +741,10 @@ fn perpetual_copy_on_mind_stone_has_no_power_after_bounce() {
             assert_stone(bounced.state(), Zone::Hand);
             bounced.cast(stone).resolve();
             assert_stone(bounced.state(), Zone::Battlefield);
-            bounced.cast(recopy).target_objects(&[stone, bears]).resolve();
+            bounced
+                .cast(recopy)
+                .target_objects(&[stone, bears])
+                .resolve();
             assert_priority(&bounced, P0);
             assert_copies(bounced.state());
         }
@@ -845,10 +848,15 @@ fn assert_unblocked_damage(runner: &mut GameRunner, attacker: ObjectId, power: i
             // No legal blockers; declared automatically.
             break;
         }
-        runner.act(GameAction::PassPriority).expect("pass to blocks");
+        runner
+            .act(GameAction::PassPriority)
+            .expect("pass to blocks");
     }
     let damage = runner.combat_damage();
-    assert!(matches!(damage.state().phase, Phase::EndCombat | Phase::PostCombatMain));
+    assert!(matches!(
+        damage.state().phase,
+        Phase::EndCombat | Phase::PostCombatMain
+    ));
     // CR 510.1a/b: the unblocked attacker deals its power, or none at zero.
     damage.assert_life_delta(P1, -power);
 }
@@ -948,7 +956,10 @@ fn witness_parcelbeast_survivor(edit: ParcelbeastEdit) {
     choose_parcelbeast_side(&mut runner, guest, host, MergeSide::Top);
     let before = snapshot(runner.state(), host);
     let pre_edit_power = if returns_at_upkeep { 8 } else { 2 };
-    assert_eq!((before.power, before.toughness), (Some(pre_edit_power), Some(4)));
+    assert_eq!(
+        (before.power, before.toughness),
+        (Some(pre_edit_power), Some(4))
+    );
     let (power, set, grants) = match edit {
         ParcelbeastEdit::None => (2, None, 0),
         ParcelbeastEdit::Baffling => {
@@ -958,7 +969,10 @@ fn witness_parcelbeast_survivor(edit: ParcelbeastEdit) {
         ParcelbeastEdit::Teyo => {
             let teyo = producer.unwrap();
             let plus_one = loyalty_ability_index(&runner, teyo, 1);
-            runner.activate(teyo, plus_one).target_object(host).resolve();
+            runner
+                .activate(teyo, plus_one)
+                .target_object(host)
+                .resolve();
             (4, Some(4), 1)
         }
         ParcelbeastEdit::Forgefire => (8, Some(8), 0),
@@ -967,13 +981,19 @@ fn witness_parcelbeast_survivor(edit: ParcelbeastEdit) {
 
     let assert_merged = |state: &GameState| {
         let obj = &state.objects[&host];
-        assert_eq!((obj.zone, obj.name.as_str()), (Zone::Battlefield, PARCELBEAST));
+        assert_eq!(
+            (obj.zone, obj.name.as_str()),
+            (Zone::Battlefield, PARCELBEAST)
+        );
         assert_eq!(obj.base_name, BEARS);
         assert_eq!((obj.base_power, obj.base_toughness), (Some(power), Some(2)));
         assert_eq!((obj.power, obj.toughness), (Some(power), Some(4)));
         assert_eq!(obj.merged_components, [guest, host]);
         assert_eq!(recorded_set_base_power(state, host), set);
-        assert_eq!(obj.perpetual_mods.len(), usize::from(set.is_some()) + grants);
+        assert_eq!(
+            obj.perpetual_mods.len(),
+            usize::from(set.is_some()) + grants
+        );
         let (live_grants, base_grants) = attack_static_counts(state, host);
         assert_eq!(base_grants, grants);
         assert_eq!(live_grants > 0, grants > 0);
@@ -1035,7 +1055,13 @@ fn perpetual_absorbed_parcelbeast_edit_retained_until_split() {
 
     let mut runner = scenario.build();
     runner.cast(baffling).target_object(guest).resolve();
-    assert_printed_body(runner.state(), guest, Zone::Battlefield, PARCELBEAST, (0, 4));
+    assert_printed_body(
+        runner.state(),
+        guest,
+        Zone::Battlefield,
+        PARCELBEAST,
+        (0, 4),
+    );
     runner.cast(bounce).target_object(guest).resolve();
     assert_printed_body(runner.state(), guest, Zone::Hand, PARCELBEAST, (0, 4));
     commit_parcelbeast(&mut runner, guest, host);
@@ -1095,13 +1121,18 @@ fn perpetual_brisela_meld_survivor_keeps_edit() {
     runner.advance_to_end_step();
     assert_eq!(runner.state().phase, Phase::End);
     // CR 603.2b + CR 701.42a: Gisela's end-step ability initiates this meld.
-    assert!(runner.state().stack.iter().any(|entry| {
-        entry.source_id == gisela && entry.controller == P0
-    }));
+    assert!(runner
+        .state()
+        .stack
+        .iter()
+        .any(|entry| { entry.source_id == gisela && entry.controller == P0 }));
     runner.advance_until_stack_empty();
     assert_priority(&runner, P0);
     let melded = &runner.state().objects[&gisela];
-    assert_eq!((melded.zone, melded.name.as_str()), (Zone::Battlefield, BRISELA));
+    assert_eq!(
+        (melded.zone, melded.name.as_str()),
+        (Zone::Battlefield, BRISELA)
+    );
     assert_eq!((melded.power, melded.toughness), (Some(9), Some(10)));
     assert_eq!(melded.merged_components, [gisela, bruna]);
 
@@ -1114,7 +1145,10 @@ fn perpetual_brisela_meld_survivor_keeps_edit() {
         let obj = &branch.state().objects[&gisela];
         assert_eq!((obj.zone, obj.name.as_str()), (Zone::Battlefield, BRISELA));
         assert_eq!((obj.power, obj.toughness), (Some(0), Some(10)));
-        assert_eq!((obj.base_name.as_str(), obj.base_toughness), (GISELA, Some(3)));
+        assert_eq!(
+            (obj.base_name.as_str(), obj.base_toughness),
+            (GISELA, Some(3))
+        );
         assert_eq!(obj.merged_components, [gisela, bruna]);
         assert_eq!(set_base_power(branch.state(), gisela), Some(0));
         // CR 601.3: Brisela bars the opponent's Unsummon in their priority window.
@@ -1136,7 +1170,9 @@ fn perpetual_brisela_meld_survivor_keeps_edit() {
             hand.activate(opposing_island, 0).resolve();
             assert_priority(&hand, P1);
             assert!(can_cast_object_now(hand.state(), P1, opposing_bounce));
-            hand.cast(opposing_bounce).target_object(opposing_bear).resolve();
+            hand.cast(opposing_bounce)
+                .target_object(opposing_bear)
+                .resolve();
             assert_eq!(hand.state().objects[&opposing_bear].zone, Zone::Hand);
         }
     }
@@ -1174,15 +1210,24 @@ fn perpetual_restore_does_not_reprint_unedited_copy_token() {
     for branch in live_and_wire_branches(runner.state(), db) {
         let state = branch.state();
         let obj = &state.objects[&token];
-        assert_eq!((obj.zone, obj.name.as_str()), (Zone::Battlefield, "Questing Beast"));
+        assert_eq!(
+            (obj.zone, obj.name.as_str()),
+            (Zone::Battlefield, "Questing Beast")
+        );
         assert!(obj.is_token);
         assert!(obj.perpetual_mods.is_empty());
         assert_eq!((obj.power, obj.toughness), (Some(4), Some(4)));
         assert_eq!(obj.base_printed_ref, state.objects[&beast].base_printed_ref);
         assert!(obj.base_printed_ref.is_some());
-        assert!(state.objects[&beast].card_types.supertypes.contains(&Supertype::Legendary));
+        assert!(state.objects[&beast]
+            .card_types
+            .supertypes
+            .contains(&Supertype::Legendary));
         assert!(!obj.card_types.supertypes.contains(&Supertype::Legendary));
-        assert!(!obj.base_card_types.supertypes.contains(&Supertype::Legendary));
+        assert!(!obj
+            .base_card_types
+            .supertypes
+            .contains(&Supertype::Legendary));
     }
 }
 
@@ -1191,7 +1236,8 @@ fn perpetual_restore_does_not_reprint_unedited_copy_token() {
 #[test]
 fn perpetual_flipped_body_retains_veto() {
     let db = shared_card_db().expect("the integration fixture must load");
-    let mut scenario = GameScenario::new_with_format(FormatConfig::standard().with_sandbox(), 2, 42);
+    let mut scenario =
+        GameScenario::new_with_format(FormatConfig::standard().with_sandbox(), 2, 42);
     scenario.at_phase(Phase::PreCombatMain);
     let jushi = scenario.add_real_card(P0, "Jushi Apprentice", Zone::Battlefield, db);
     let baffling = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, db);
@@ -1206,7 +1252,13 @@ fn perpetual_flipped_body_retains_veto() {
 
     let mut runner = scenario.build();
     runner.cast(baffling).target_object(jushi).resolve();
-    assert_printed_body(runner.state(), jushi, Zone::Battlefield, "Jushi Apprentice", (0, 2));
+    assert_printed_body(
+        runner.state(),
+        jushi,
+        Zone::Battlefield,
+        "Jushi Apprentice",
+        (0, 2),
+    );
     assert_eq!(set_base_power(runner.state(), jushi), Some(0));
     assert_eq!(runner.state().players[0].hand.len(), 8);
     runner.activate(jushi, 0).resolve().assert_hand_drawn(P0, 1);
@@ -1216,7 +1268,13 @@ fn perpetual_flipped_body_retains_veto() {
         let state = branch.state();
         assert_eq!(state.players[0].hand.len(), 9);
         assert!(state.objects[&jushi].flipped);
-        assert_printed_body(state, jushi, Zone::Battlefield, "Tomoya the Revealer", (2, 3));
+        assert_printed_body(
+            state,
+            jushi,
+            Zone::Battlefield,
+            "Tomoya the Revealer",
+            (2, 3),
+        );
         assert_eq!(set_base_power(state, jushi), Some(0));
     }
 }
@@ -1317,7 +1375,10 @@ fn probe_clone_donor(db: &CardDatabase, probe: CloneDonorProbe) {
         }
         CloneDonorProbe::TeyoWall => {
             let plus_one = loyalty_ability_index(&runner, edit, 1);
-            runner.activate(edit, plus_one).target_object(source).resolve();
+            runner
+                .activate(edit, plus_one)
+                .target_object(source)
+                .resolve();
             assert_eq!(recorded_set_base_power(runner.state(), source), Some(8));
             assert_eq!(attack_static_counts(runner.state(), source), (1, 1));
             (source, "Wall of Stone", (8, 8), 2)
@@ -1329,8 +1390,14 @@ fn probe_clone_donor(db: &CardDatabase, probe: CloneDonorProbe) {
     };
     assert_priority(&runner, P0);
     let donor_state = &runner.state().objects[&donor];
-    assert_eq!((donor_state.zone, donor_state.name.as_str()), (Zone::Battlefield, donor_name));
-    assert_eq!((donor_state.power, donor_state.toughness), (Some(donor_pt.0), Some(donor_pt.1)));
+    assert_eq!(
+        (donor_state.zone, donor_state.name.as_str()),
+        (Zone::Battlefield, donor_name)
+    );
+    assert_eq!(
+        (donor_state.power, donor_state.toughness),
+        (Some(donor_pt.0), Some(donor_pt.1))
+    );
     assert_eq!(donor_state.perpetual_mods.len(), records);
     runner
         .cast(clone)
@@ -1344,9 +1411,15 @@ fn probe_clone_donor(db: &CardDatabase, probe: CloneDonorProbe) {
     {
         let state = branch.state();
         let copy = &state.objects[&clone];
-        assert_eq!((copy.zone, copy.name.as_str()), (Zone::Battlefield, donor_name));
+        assert_eq!(
+            (copy.zone, copy.name.as_str()),
+            (Zone::Battlefield, donor_name)
+        );
         assert!(copy.layer1_copy_effect.is_some());
-        assert!(copy.perpetual_mods.is_empty(), "a copy does not take the donor's journal");
+        assert!(
+            copy.perpetual_mods.is_empty(),
+            "a copy does not take the donor's journal"
+        );
         eprintln!(
             "{probe:?} {wire}: {donor_name} {donor:?} {:?} -> Clone {clone:?} {:?}",
             snapshot(state, donor),
@@ -1463,7 +1536,9 @@ fn witness_mutavault_perpetual(edit: MutavaultEdit) {
         for mut expired in live_and_wire_branches(branch.state(), &db) {
             assert_no_pt(expired.state(), vault, Zone::Battlefield, CoreType::Land);
             assert_records(expired.state());
-            expired.act(GameAction::PassPriority).expect("P1 passes to P0");
+            expired
+                .act(GameAction::PassPriority)
+                .expect("P1 passes to P0");
             expired.activate(vault, 0).resolve();
             expired.activate(vault, animate).resolve();
             assert_animated(expired.state());
@@ -2083,7 +2158,10 @@ fn assert_prototype_stack(
         Some(CastingVariant::Prototype)
     );
     assert!(spell.prototype_form.is_some());
-    assert_eq!((spell.power, spell.toughness), (Some(power), Some(toughness)));
+    assert_eq!(
+        (spell.power, spell.toughness),
+        (Some(power), Some(toughness))
+    );
 }
 
 /// CR 718.3b: Prototype supplies the 3/3 baseline; only recorded power
@@ -2102,7 +2180,11 @@ fn perpetual_boulderbranch_prototype_allows_stern_scolding() {
         let golem = scenario.add_real_card(
             P0,
             BOULDERBRANCH_GOLEM,
-            if edited { Zone::Battlefield } else { Zone::Hand },
+            if edited {
+                Zone::Battlefield
+            } else {
+                Zone::Hand
+            },
             db,
         );
         let scolding = scenario.add_real_card(P1, "Stern Scolding", Zone::Hand, db);
@@ -2132,7 +2214,13 @@ fn perpetual_boulderbranch_prototype_allows_stern_scolding() {
             assert_eq!(set_base_power(runner.state(), golem), Some(0));
             pass_to_p1(&mut runner);
             runner.cast(unsummon).target_object(golem).resolve();
-            assert_printed_body(runner.state(), golem, Zone::Hand, BOULDERBRANCH_GOLEM, (0, 5));
+            assert_printed_body(
+                runner.state(),
+                golem,
+                Zone::Hand,
+                BOULDERBRANCH_GOLEM,
+                (0, 5),
+            );
         }
 
         let life_before = runner.life(P0);
@@ -2232,7 +2320,13 @@ fn perpetual_forgefire_returned_prototype_keeps_set() {
     let mut runner = scenario.build();
     assert!(!runner.state().objects[&forgefire].has_unimplemented_mechanics());
     assert!(!runner.state().objects[&thresher].has_unimplemented_mechanics());
-    assert_printed_body(runner.state(), thresher, Zone::Graveyard, COMBAT_THRESHER, (3, 3));
+    assert_printed_body(
+        runner.state(),
+        thresher,
+        Zone::Graveyard,
+        COMBAT_THRESHER,
+        (3, 3),
+    );
     let cast = runner
         .cast(forgefire)
         .casting_variant(CastingVariant::Normal)
@@ -2253,7 +2347,9 @@ fn perpetual_forgefire_returned_prototype_keeps_set() {
 
     advance_to_next_main(&mut runner, P1);
     runner.advance_to_combat();
-    runner.declare_attackers(&[]).expect("P1 attacks with nobody");
+    runner
+        .declare_attackers(&[])
+        .expect("P1 attacks with nobody");
     runner.advance_to_end_step();
     runner.advance_to_upkeep();
     assert_eq!(
@@ -2275,7 +2371,13 @@ fn perpetual_forgefire_returned_prototype_keeps_set() {
         .expect("choose Combat Thresher for the upkeep return");
     runner.advance_until_stack_empty();
     assert_priority(&runner, P0);
-    assert_printed_body(runner.state(), thresher, Zone::Battlefield, COMBAT_THRESHER, (8, 3));
+    assert_printed_body(
+        runner.state(),
+        thresher,
+        Zone::Battlefield,
+        COMBAT_THRESHER,
+        (8, 3),
+    );
     assert_eq!(set_base_power(runner.state(), thresher), Some(8));
     assert!(runner.state().objects[&forgefire].perpetual_mods.is_empty());
     assert_eq!(runner.state().objects[&bear].zone, Zone::Graveyard);
@@ -2287,7 +2389,13 @@ fn perpetual_forgefire_returned_prototype_keeps_set() {
     assert_eq!(runner.state().objects[&turn_draw].zone, Zone::Hand);
     pass_to_p1(&mut runner);
     runner.cast(unsummon).target_object(thresher).resolve();
-    assert_printed_body(runner.state(), thresher, Zone::Hand, COMBAT_THRESHER, (8, 3));
+    assert_printed_body(
+        runner.state(),
+        thresher,
+        Zone::Hand,
+        COMBAT_THRESHER,
+        (8, 3),
+    );
     runner
         .cast(thresher)
         .casting_variant(CastingVariant::Prototype)
@@ -2345,7 +2453,10 @@ fn perpetual_tarmogoyf_star_is_printed_pt() {
     choose_perpetual_hand_card(&mut delta, charger, goyf);
     assert_priority(&delta, P0);
     let edited = snapshot(delta.state(), goyf);
-    assert_eq!((edited.base_power, edited.base_toughness), (Some(2), Some(2)));
+    assert_eq!(
+        (edited.base_power, edited.base_toughness),
+        (Some(2), Some(2))
+    );
     assert_eq!(edited.mods, 1);
     delta.cast(goyf).resolve();
     assert_eq!(delta.state().objects[&goyf].zone, Zone::Battlefield);
@@ -2369,7 +2480,10 @@ fn perpetual_tarmogoyf_star_is_printed_pt() {
     let control = snapshot(runner.state(), goyf);
     assert_eq!((control.power, control.toughness), (Some(2), Some(3)));
     let plus_one = loyalty_ability_index(&runner, teyo, 1);
-    runner.activate(teyo, plus_one).target_object(goyf).resolve();
+    runner
+        .activate(teyo, plus_one)
+        .target_object(goyf)
+        .resolve();
     assert_priority(&runner, P0);
     for mut branch in live_and_wire_branches(runner.state(), &db) {
         let settled = snapshot(branch.state(), goyf);
@@ -3400,9 +3514,18 @@ fn remanded_lisette() -> (GameRunner, ObjectId, ObjectId) {
     ));
 
     runner.cast(valentin).modal_face(false).resolve();
-    assert_printed_body(runner.state(), valentin, Zone::Battlefield, VALENTIN, (3, 3));
+    assert_printed_body(
+        runner.state(),
+        valentin,
+        Zone::Battlefield,
+        VALENTIN,
+        (3, 3),
+    );
     let plus_one = loyalty_ability_index(&runner, teyo, 1);
-    runner.activate(teyo, plus_one).target_object(valentin).resolve();
+    runner
+        .activate(teyo, plus_one)
+        .target_object(valentin)
+        .resolve();
     assert_eq!(recorded_set_base_power(runner.state(), valentin), Some(3));
     pass_to_p1(&mut runner);
     runner.cast(unsummon).target_object(valentin).resolve();
@@ -3414,7 +3537,13 @@ fn remanded_lisette() -> (GameRunner, ObjectId, ObjectId) {
     runner.cast(remand).target_object(valentin).resolve();
     assert_priority(&runner, P0);
     assert_eq!(runner.state().objects[&drawn].zone, Zone::Hand);
-    assert_swapped_face_in_hand(runner.state(), valentin, VALENTIN, LISETTE, LayoutKind::Modal);
+    assert_swapped_face_in_hand(
+        runner.state(),
+        valentin,
+        VALENTIN,
+        LISETTE,
+        LayoutKind::Modal,
+    );
 
     (runner, valentin, second_charger)
 }
@@ -3943,7 +4072,9 @@ fn perpetual_manifest_and_phase_in_rederive_set() {
     assert_eq!(cards.as_slice(), &[bear, stone]);
     let manifest_then_edit = |branch: &mut GameRunner, chosen, other| {
         branch
-            .act(GameAction::SelectCards { cards: vec![chosen] })
+            .act(GameAction::SelectCards {
+                cards: vec![chosen],
+            })
             .expect("choose the card to manifest");
         branch.advance_until_stack_empty();
         assert_priority(branch, P0);
