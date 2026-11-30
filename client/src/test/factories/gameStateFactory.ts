@@ -2,6 +2,7 @@ import { Factory } from "fishery";
 
 import type {
   CopyTargetSlot,
+  DerivedViews,
   FormatConfig,
   GameAction,
   GameObject,
@@ -26,6 +27,19 @@ import type {
 } from "../../adapter/types.ts";
 import { buildObjectMap } from "./gameObjectFactory.ts";
 import type { InteractionId, InteractionChoiceId } from "../../adapter/generated/interaction";
+
+/** The two derived fields a current snapshot publishes for a viewer who may pass. */
+export function buildPassOffer(
+  destination: NonNullable<DerivedViews["pass_destination"]> = { type: "Step", data: "BeginCombat" },
+): Pick<DerivedViews, "pass_destination" | "pass_submission"> {
+  return {
+    pass_destination: destination,
+    pass_submission: {
+      interactionId: "priority" as InteractionId,
+      response: { type: "choose", data: { choiceId: "pass" as InteractionChoiceId } },
+    },
+  };
+}
 
 export function recommendedPassView(token: string, actor = 0): ViewerInteraction {
   return {

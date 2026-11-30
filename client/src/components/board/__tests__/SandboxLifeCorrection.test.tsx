@@ -14,6 +14,7 @@ import {
   buildManaPaymentWaitingFor,
   buildFormatConfig,
   buildLegalActionsResult,
+  buildPassOffer,
   gameStateFactory,
 } from "../../../test/factories/gameStateFactory.ts";
 import { abandonPendingDispatches } from "../../../game/dispatch.ts";
@@ -41,11 +42,10 @@ function makeSandboxGameState(): GameState {
   };
 }
 
-function makeHarness(gameId = "sandbox-life-correction-test"): Harness {
+function makeHarness(gameId = "sandbox-life-correction-test", initialState = makeSandboxGameState()): Harness {
   // Match the real session-boundary cleanup: an in-flight old dispatch must
   // not commit its snapshot after a replacement game is installed.
   abandonPendingDispatches();
-  const initialState = makeSandboxGameState();
   let engineState = initialState;
 
   const applySetLife = (action: GameAction, actor: number): SubmitResult => {
@@ -506,7 +506,7 @@ describe("SandboxLifeCorrection", () => {
   });
 
   it("keeps all trigger and panel keydowns local while preserving native activation and focus navigation", async () => {
-    const harness = makeHarness();
+    const harness = makeHarness(undefined, { ...makeSandboxGameState(), derived: buildPassOffer() });
     expect(useGameStore.getState().waitingFor?.type).toBe("Priority");
     const user = userEvent.setup();
     render(
@@ -606,6 +606,7 @@ describe("SandboxLifeCorrection", () => {
       { type: "Debug", data: { type: "SetLife", data: { player_id: 0, life: 21 } } },
       { type: "Debug", data: { type: "SetLife", data: { player_id: 0, life: 22 } } },
     ]);
+    expect(harness.adapter.submitInteraction).not.toHaveBeenCalled();
   });
 
   it("dismisses locally on Escape while auto-pass is active without changing game or selection", async () => {

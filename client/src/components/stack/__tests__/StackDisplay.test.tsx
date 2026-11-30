@@ -16,6 +16,7 @@ import { useKeyboardShortcuts } from "../../../hooks/useKeyboardShortcuts.ts";
 import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
 import {
   buildGameState,
+  buildPassOffer,
   buildStackEntry,
   targetSelectionWaitingForFactory,
 } from "../../../test/factories/gameStateFactory.ts";
@@ -133,6 +134,7 @@ function seed({
           printed_ref: { oracle_id: ORACLE, face_name: "Alpha" }, printing: printings[index] } } : {}),
     }))),
     derived: {
+      ...(!waitingFor && buildPassOffer({ type: "Resolve" })),
       stack_display_groups: grouped ? [{ representative: 10, count: ids.length, member_ids: ids }] : undefined,
       stack_entry_details: details,
     },

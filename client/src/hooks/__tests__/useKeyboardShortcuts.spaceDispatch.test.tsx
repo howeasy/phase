@@ -9,6 +9,7 @@ import { useUiStore } from "../../stores/uiStore";
 import {
   buildGameState,
   buildManaPaymentWaitingFor,
+  buildPassOffer,
   buildPriorityWaitingFor,
   recommendedPassView,
 } from "../../test/factories/gameStateFactory";
@@ -63,7 +64,10 @@ function setGameStores(
 ): LegacyDispatch {
   const legacyDispatch = options.legacyDispatch ?? vi.fn<LegacyDispatch>().mockResolvedValue([]);
   const gameState = options.gameState === undefined
-    ? waitingFor ? buildGameState({ waiting_for: waitingFor, derived: { pass_destination: { type: "Unknown" } } }) : null
+    ? waitingFor && buildGameState({
+      waiting_for: waitingFor,
+      derived: waitingFor.type === "Priority" ? buildPassOffer() : { pass_destination: null },
+    })
     : options.gameState;
 
   useGameStore.setState({
@@ -338,7 +342,9 @@ describe("Space priority dispatch authorization", () => {
     mountKeyboard();
 
     const nextWaitingFor = buildPriorityWaitingFor({ data: { player: 0 } });
-    const currentState = buildGameState({ waiting_for: nextWaitingFor, active_player: 0, priority_player: 0 });
+    const currentState = buildGameState({
+      waiting_for: nextWaitingFor, active_player: 0, priority_player: 0, derived: buildPassOffer(),
+    });
     let legacyDispatch!: LegacyDispatch;
     let event!: KeyboardEvent;
 

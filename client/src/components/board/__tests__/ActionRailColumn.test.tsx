@@ -21,6 +21,7 @@ import { dispatchAction } from "../../../game/dispatch.ts";
 import {
   buildCommanderFormatConfig,
   buildGameState,
+  buildPassOffer,
   buildPlayers,
   buildPriorityWaitingFor,
   recommendedPassView,
@@ -36,7 +37,7 @@ vi.mock("../../../hooks/useCardImage", () => ({
 }));
 
 vi.mock("../../../game/dispatch.ts", () => ({
-  dispatchAction: vi.fn(),
+  dispatchAction: vi.fn<typeof dispatchAction>().mockResolvedValue(undefined),
   dispatchResolveAll: vi.fn(),
 }));
 
@@ -84,7 +85,7 @@ describe("ActionRailColumn", () => {
     useGameStore.setState({ waitingFor, gameState: buildGameState({
       players: buildPlayers([{ id: 0 }, { id: 1 }, { id: 2 }]),
       active_player: 1, priority_player: 0, waiting_for: waitingFor,
-      derived: { pass_destination: { type: "Unknown" } },
+      derived: buildPassOffer({ type: "Unknown" }),
     }) });
     vi.mocked(dispatchAction).mockClear();
     try {
@@ -110,7 +111,10 @@ describe("ActionRailColumn", () => {
     const waitingFor = buildPriorityWaitingFor({ data: { player: 0 } });
     useGameStore.setState({
       gameMode: "local", waitingFor,
-      gameState: buildGameState({ waiting_for: waitingFor, active_player: 1, priority_player: 0 }),
+      gameState: buildGameState({
+        waiting_for: waitingFor, active_player: 1, priority_player: 0,
+        derived: buildPassOffer({ type: "Unknown" }),
+      }),
       legalActions: [{ type: "PassPriority" }],
     });
     render(<RailWithShortcuts />);

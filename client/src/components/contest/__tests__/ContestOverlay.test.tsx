@@ -9,16 +9,17 @@ import type {
   EngineSnapshot,
   GameEvent,
 } from "../../../adapter/types.ts";
+import type { dispatchAction } from "../../../game/dispatch";
 import { isWaitingForHandled } from "../../../game/waitingForRegistry.ts";
 import { useContestStore } from "../../../stores/contestStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { useKeyboardShortcuts } from "../../../hooks/useKeyboardShortcuts.ts";
-import { gameStateFactory } from "../../../test/factories/gameStateFactory.ts";
+import { buildPassOffer, gameStateFactory } from "../../../test/factories/gameStateFactory.ts";
 import { ContestOverlay } from "../ContestOverlay.tsx";
 import { STARE_FINALE_MS } from "../staring.ts";
 
-const dispatchActionMock = vi.hoisted(() => vi.fn());
+const dispatchActionMock = vi.hoisted(() => vi.fn<typeof dispatchAction>().mockResolvedValue(undefined));
 vi.mock("../../../game/dispatch", () => ({ dispatchAction: dispatchActionMock }));
 
 /** Mounts the page's real global shortcut handler next to the overlay. */
@@ -65,7 +66,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  useGameStore.setState({ waitingFor: null, adapter: null, events: [] });
+  useGameStore.setState({ gameState: null, waitingFor: null, adapter: null, events: [], legalActions: [] });
 });
 
 describe("ContestOverlay keyboard focus", () => {
@@ -385,14 +386,19 @@ describe("ContestOverlay staring eye", () => {
 
   /** The engine's settling commit: one store update takes the contest away and
    *  delivers the result, exactly as `commitEngineSnapshot` does. */
-  const settle = (result: ContestResult, kind: ContestState["kind"] = "Staring") => {
+  const settle = (
+    result: ContestResult,
+    kind: ContestState["kind"] = "Staring",
+    gameState = gameStateFactory.priority().build(),
+  ) => {
     const event: GameEvent = {
       type: "PhysicalContestResolved",
       data: { kind, participants: [0, 1], result },
     };
     act(() =>
       useGameStore.setState({
-        waitingFor: { type: "Priority", data: { player: 0 } },
+        gameState,
+        waitingFor: gameState.waiting_for,
         events: [event],
       }),
     );
@@ -530,7 +536,10 @@ describe("ContestOverlay staring eye", () => {
   it("lets clicks through to the contest, then keeps a mashing winner off the board", () => {
     dispatchActionMock.mockClear();
     const submitContestClick = vi.fn(() => true);
-    showContest(contestState("Active"), { submitContestClick });
+    showContest(contestState("Active"), {
+      submitContestClick,
+      submitInteraction: vi.fn().mockResolvedValue({ events: [] }),
+    });
     render(
       <>
         <GlobalShortcuts />
@@ -538,9 +547,12 @@ describe("ContestOverlay staring eye", () => {
       </>,
     );
     expect(screen.getByTestId("staring-stage")).toHaveClass("pointer-events-none");
-    useGameStore.setState({ gameState: gameStateFactory.priority().build(), legalActions: [{ type: "PassPriority" }] });
 
-    settle({ Outcome: { Decided: { winner: 0, loser: 1, reason: "Inactivity" } } });
+    settle(
+      { Outcome: { Decided: { winner: 0, loser: 1, reason: "Inactivity" } } },
+      "Staring",
+      gameStateFactory.priority().build({ derived: buildPassOffer() }),
+    );
     expect(screen.getByTestId("staring-stage")).toHaveClass("pointer-events-auto");
     fireEvent.keyDown(document.body, { key: " " });
     fireEvent.keyDown(document.body, { key: "Enter" });
@@ -551,7 +563,6 @@ describe("ContestOverlay staring eye", () => {
     expect(screen.queryByTestId("staring-stage")).not.toBeInTheDocument();
     fireEvent.keyDown(document.body, { key: " " });
     expect(dispatchActionMock).toHaveBeenCalledWith({ type: "PassPriority" });
-    useGameStore.setState({ gameState: null, legalActions: [] });
   });
 
   it("gives the keys to a breath-holding contest that starts during the blink", () => {

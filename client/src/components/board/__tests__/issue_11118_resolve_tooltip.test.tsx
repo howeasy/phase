@@ -20,7 +20,7 @@ import { ActionButton } from "../ActionButton.tsx";
 // These tests drive both paths through the real Resolve button.
 
 vi.mock("../../../game/dispatch.ts", () => ({
-  dispatchAction: vi.fn(),
+  dispatchAction: vi.fn<typeof dispatchAction>().mockResolvedValue(undefined),
   dispatchResolveAll: vi.fn(),
 }));
 

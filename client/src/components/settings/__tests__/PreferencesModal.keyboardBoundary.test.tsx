@@ -7,7 +7,7 @@ import { useGameStore } from "../../../stores/gameStore";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore";
 import { usePreferencesStore } from "../../../stores/preferencesStore";
 import { useUiStore } from "../../../stores/uiStore";
-import { gameStateFactory } from "../../../test/factories/gameStateFactory";
+import { buildPassOffer, gameStateFactory } from "../../../test/factories/gameStateFactory";
 import { setGameStoreForTest } from "../../../test/helpers/gameStoreHelpers";
 import { useKeyboardShortcuts } from "../../../hooks/useKeyboardShortcuts";
 import { ChromeControls } from "../../chrome/ChromeControls";
@@ -65,7 +65,7 @@ function seedFirstPriority(): void {
     dispatch: storeDispatchMock,
     legalActions: [{ type: "PassPriority" }],
     gameState: gameStateFactory.withPlayers(0, 1).activePlayer(0).priority(0)
-      .build(),
+      .build({ derived: buildPassOffer() }),
   });
 }
 

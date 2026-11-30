@@ -7,12 +7,13 @@ import { FolderActionsMenu } from "../FolderActionsMenu.tsx";
 import { ConfirmDialog } from "../../ui/ConfirmDialog.tsx";
 import { useKeyboardShortcuts } from "../../../hooks/useKeyboardShortcuts.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
+import type { dispatchAction } from "../../../game/dispatch.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
-import { gameStateFactory } from "../../../test/factories/gameStateFactory.ts";
+import { buildPassOffer, gameStateFactory } from "../../../test/factories/gameStateFactory.ts";
 import { setGameStoreForTest } from "../../../test/helpers/gameStoreHelpers.ts";
 
-const { dispatchActionMock } = vi.hoisted(() => ({ dispatchActionMock: vi.fn() }));
+const dispatchActionMock = vi.hoisted(() => vi.fn<typeof dispatchAction>().mockResolvedValue(undefined));
 vi.mock("../../../game/dispatch.ts", () => ({ dispatchAction: dispatchActionMock }));
 
 afterEach(() => {
@@ -62,7 +63,7 @@ describe("PopoverMenu", () => {
     it.each(["Enter", " "])("blocks the active game shortcut for %j inside a dialog", (key) => {
       const { dispatch } = setGameStoreForTest({
         gameMode: "ai",
-        gameState: gameStateFactory.priority().build(),
+        gameState: gameStateFactory.priority().build({ derived: buildPassOffer() }),
         legalActions: [{ type: "PassPriority" }],
       });
       render(<KeyboardPopoverHarness />);
@@ -135,7 +136,7 @@ describe("PopoverMenu", () => {
     it("preserves game shortcut bubbling from the default menu variant", () => {
       const { dispatch } = setGameStoreForTest({
         gameMode: "ai",
-        gameState: gameStateFactory.priority().build(),
+        gameState: gameStateFactory.priority().build({ derived: buildPassOffer() }),
         legalActions: [{ type: "PassPriority" }],
       });
       render(<KeyboardPopoverHarness variant="menu" />);
