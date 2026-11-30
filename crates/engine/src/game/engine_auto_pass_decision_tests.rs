@@ -3618,7 +3618,10 @@ fn standing_auto_pass_decision_follows_the_interruption_latch() {
     // An opposing object already on the stack, not latched, is passed.
     let mut existing = auto_pass_state();
     push_simple_stack_entry(&mut existing, 40_011, PlayerId(1));
-    assert!(is_pass(&priority_auto_pass_decision(&existing, PlayerId(0))));
+    assert!(is_pass(&priority_auto_pass_decision(
+        &existing,
+        PlayerId(0)
+    )));
 
     // Latched: the window is the player's, and the mode is still AutoPass.
     let mut interrupted = existing.clone();
@@ -3634,7 +3637,10 @@ fn standing_auto_pass_decision_follows_the_interruption_latch() {
 
     // Activity is acknowledged by the player, not by observing a stack depth.
     interrupted.stack.clear();
-    assert!(is_break(&priority_auto_pass_decision(&interrupted, PlayerId(0))));
+    assert!(is_break(&priority_auto_pass_decision(
+        &interrupted,
+        PlayerId(0)
+    )));
 
     // Selecting AutoPass supersedes the normal priority-stop ladder.
     let mut stopped = auto_pass_state();
@@ -3643,7 +3649,10 @@ fn standing_auto_pass_decision_follows_the_interruption_latch() {
         vec![stop(Phase::PreCombatMain, PhaseStopScope::AllTurns)],
     );
     assert!(is_pass(&priority_auto_pass_decision(&stopped, PlayerId(0))));
-    assert!(crate::ai_support::auto_pass_recommended(&stopped, &[GameAction::PassPriority]));
+    assert!(crate::ai_support::auto_pass_recommended(
+        &stopped,
+        &[GameAction::PassPriority]
+    ));
 
     // CR 117.1: Full Control is a different mode, so it replaces AutoPass.
     let mut full_control = auto_pass_state();
@@ -3803,8 +3812,11 @@ fn auto_pass_parks_at_declare_attackers_when_an_attack_is_legal() {
 #[test]
 fn auto_pass_parks_at_an_optional_block() {
     let mut state = blockers_declaration_state(false);
-    state.waiting_for = crate::game::combat::build_declare_blockers_waiting_for(&state, PlayerId(0));
-    state.priority_passing_modes.insert(PlayerId(0), PriorityPassingMode::AutoPass);
+    state.waiting_for =
+        crate::game::combat::build_declare_blockers_waiting_for(&state, PlayerId(0));
+    state
+        .priority_passing_modes
+        .insert(PlayerId(0), PriorityPassingMode::AutoPass);
     let mut result = ActionResult::applied(Vec::new(), state.waiting_for.clone());
     assert!(!run_auto_pass_loop(&mut state, &mut result).unwrap());
     assert!(matches!(result.waiting_for,

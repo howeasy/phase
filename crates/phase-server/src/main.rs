@@ -16214,7 +16214,14 @@ mod state_transport_derived_tests {
         )
     }
 
-    fn state_update_action_fields(result: &ActionResult, viewer: PlayerId) -> (usize, bool, Option<engine::game::derived_views::PassDestination>) {
+    fn state_update_action_fields(
+        result: &ActionResult,
+        viewer: PlayerId,
+    ) -> (
+        usize,
+        bool,
+        Option<engine::game::derived_views::PassDestination>,
+    ) {
         let full_key = server_core::FullSessionKey {
             game_code: "ABC123".to_string(),
             generation: 1,
@@ -16233,7 +16240,11 @@ mod state_transport_derived_tests {
                 auto_pass_recommended,
                 derived,
                 ..
-            } => (legal_actions.len(), auto_pass_recommended, derived.pass_destination),
+            } => (
+                legal_actions.len(),
+                auto_pass_recommended,
+                derived.pass_destination,
+            ),
             other => panic!("expected StateUpdate, got {other:?}"),
         }
     }
@@ -16681,8 +16692,14 @@ mod state_transport_derived_tests {
         let result = low_use_window_priority_result(controlled, Some(controller));
 
         use engine::game::derived_views::PassDestination;
-        assert_eq!(state_update_action_fields(&result, controller), (2, true, Some(PassDestination::NextTurn)));
-        assert_eq!(state_update_action_fields(&result, controlled), (0, false, None));
+        assert_eq!(
+            state_update_action_fields(&result, controller),
+            (2, true, Some(PassDestination::NextTurn))
+        );
+        assert_eq!(
+            state_update_action_fields(&result, controlled),
+            (0, false, None)
+        );
     }
 
     #[test]
@@ -16692,8 +16709,14 @@ mod state_transport_derived_tests {
         let result = low_use_window_priority_result(actor, None);
 
         use engine::game::derived_views::PassDestination;
-        assert_eq!(state_update_action_fields(&result, actor), (2, true, Some(PassDestination::NextTurn)));
-        assert_eq!(state_update_action_fields(&result, nonactor), (0, false, None));
+        assert_eq!(
+            state_update_action_fields(&result, actor),
+            (2, true, Some(PassDestination::NextTurn))
+        );
+        assert_eq!(
+            state_update_action_fields(&result, nonactor),
+            (0, false, None)
+        );
     }
 
     #[test]

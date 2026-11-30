@@ -12733,7 +12733,10 @@ pub(crate) fn begin_turn_would_be_prevented(
 
 /// Test the same proposed beginning the scheduler will submit, without using
 /// up a pending skip or making a replacement-order choice for the viewer.
-pub(super) fn begin_phase_has_replacement(state: &GameState, phase: crate::types::phase::Phase) -> bool {
+pub(super) fn begin_phase_has_replacement(
+    state: &GameState,
+    phase: crate::types::phase::Phase,
+) -> bool {
     let event = ProposedEvent::begin_phase(state.active_player, phase);
     !find_applicable_replacements(state, &event, replacement_registry()).is_empty()
 }

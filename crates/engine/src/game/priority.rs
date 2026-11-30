@@ -385,9 +385,7 @@ pub(crate) fn holds_auto_pass(state: &GameState, player: PlayerId) -> bool {
 /// CR 117.3d: whether `player`'s `AutoPass` window is interrupted by new
 /// opposing stack activity (the latch set by [`latch_auto_pass_interruptions`]).
 pub(crate) fn auto_pass_interrupted(state: &GameState, player: PlayerId) -> bool {
-    state.priority_passing_interrupted(turn_control::authorized_submitter_for_player(
-        state, player,
-    ))
+    state.priority_passing_interrupted(turn_control::authorized_submitter_for_player(state, player))
 }
 
 /// CR 117.3d + CR 405.1 + CR 707.10: record that an object controlled by
@@ -399,7 +397,11 @@ pub(crate) fn auto_pass_interrupted(state: &GameState, player: PlayerId) -> bool
 /// teammates' and objects already on the stack never interrupt. This is driven
 /// by the push itself, never inferred from stack depth or object ids.
 pub(crate) fn latch_auto_pass_interruptions(state: &mut GameState, controller: PlayerId) {
-    if !state.priority_passing_modes.values().any(|&mode| mode == PriorityPassingMode::AutoPass) {
+    if !state
+        .priority_passing_modes
+        .values()
+        .any(|&mode| mode == PriorityPassingMode::AutoPass)
+    {
         return;
     }
     // The controller's own submitter: an actor equal to it submits for the
@@ -438,11 +440,14 @@ pub(crate) fn auto_pass_standing(state: &GameState, player: PlayerId) -> Option<
     if !holds_auto_pass(state, player) {
         return None;
     }
-    Some(if auto_pass_interrupted(state, player) || precast_copy_shortcut::blocks_pass(state, player) {
-        StandingAutoPass::Holds
-    } else {
-        StandingAutoPass::Passes
-    })
+    Some(
+        if auto_pass_interrupted(state, player) || precast_copy_shortcut::blocks_pass(state, player)
+        {
+            StandingAutoPass::Holds
+        } else {
+            StandingAutoPass::Passes
+        },
+    )
 }
 
 /// The Standard ladder's standing answer for `player`'s priority window while

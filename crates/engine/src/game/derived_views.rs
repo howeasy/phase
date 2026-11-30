@@ -3072,7 +3072,11 @@ fn priority_window_view(
     };
     let mut bindings = crate::game::turn_control::pending_decision_bindings(state);
     let destination = viewer
-        .filter(|actor| bindings.iter().any(|binding| binding.authorized_actor == *actor))
+        .filter(|actor| {
+            bindings
+                .iter()
+                .any(|binding| binding.authorized_actor == *actor)
+        })
         .map(|_| {
             if state.stack.is_empty() {
                 super::turns::projected_pass_step(state)
@@ -11289,12 +11293,23 @@ mod tests {
         );
 
         state.phase = crate::types::phase::Phase::PreCombatMain;
-        let combat = Some(PassDestination::Step(crate::types::phase::Phase::BeginCombat));
-        assert_eq!(derive_views(&state, Some(PlayerId(1))).pass_destination, combat);
-        assert_eq!(derive_views(&state, Some(PlayerId(2))).pass_destination, None);
+        let combat = Some(PassDestination::Step(
+            crate::types::phase::Phase::BeginCombat,
+        ));
+        assert_eq!(
+            derive_views(&state, Some(PlayerId(1))).pass_destination,
+            combat
+        );
+        assert_eq!(
+            derive_views(&state, Some(PlayerId(2))).pass_destination,
+            None
+        );
         // A passed member has no new decision until someone acts.
         state.priority_passes.insert(PlayerId(0));
-        assert_eq!(derive_views(&state, Some(PlayerId(0))).pass_destination, None);
+        assert_eq!(
+            derive_views(&state, Some(PlayerId(0))).pass_destination,
+            None
+        );
         assert_eq!(
             derive_views(&state, None).priority_decision_bindings,
             vec![binding(PlayerId(1), PlayerId(1))]

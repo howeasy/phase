@@ -59430,7 +59430,9 @@ mod tests {
         state
             .priority_passing_modes
             .insert(PlayerId(0), PriorityPassingMode::SkipLowUseWindows);
-        state.priority_passing_modes.insert(PlayerId(1), PriorityPassingMode::AutoPass);
+        state
+            .priority_passing_modes
+            .insert(PlayerId(1), PriorityPassingMode::AutoPass);
         state.priority_passing_interrupted.insert(PlayerId(1));
         let json = serde_json::to_value(&state).unwrap();
         assert_eq!(json["priority_passing_modes"]["0"], "SkipLowUseWindows");

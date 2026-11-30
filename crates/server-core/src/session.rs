@@ -4529,7 +4529,9 @@ mod tests {
             .unwrap()
             .handle_action(
                 &token0,
-                GameAction::SetPriorityPassingMode { mode: PriorityPassingMode::AutoPass },
+                GameAction::SetPriorityPassingMode {
+                    mode: PriorityPassingMode::AutoPass,
+                },
             )
             .expect("standing auto-pass preference route");
         assert!(auto);

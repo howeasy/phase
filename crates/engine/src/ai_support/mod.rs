@@ -2240,7 +2240,9 @@ pub fn auto_pass_recommended_for_viewer(
     // authorize a teammate's pass. A viewer submitting for multiple seats
     // must have a standing pass for each one their submission would pass.
     let bindings = turn_control::pending_decision_bindings(state);
-    let mut owned = bindings.iter().filter(|binding| binding.authorized_actor == viewer);
+    let mut owned = bindings
+        .iter()
+        .filter(|binding| binding.authorized_actor == viewer);
     let Some(first) = owned.next() else {
         return false;
     };
@@ -3760,13 +3762,21 @@ mod tests {
 
     #[test]
     fn shared_team_recommendation_never_uses_the_other_members_mode() {
-        let mut state = GameState::new(crate::types::format::FormatConfig::two_headed_giant(), 4, 42);
+        let mut state = GameState::new(
+            crate::types::format::FormatConfig::two_headed_giant(),
+            4,
+            42,
+        );
         let (holder, teammate) = (PlayerId(0), PlayerId(1));
         state.active_player = holder;
         state.waiting_for = WaitingFor::Priority { player: holder };
         state.priority_player = holder;
-        state.priority_passing_modes.insert(holder, PriorityPassingMode::FullControl);
-        state.priority_passing_modes.insert(teammate, PriorityPassingMode::AutoPass);
+        state
+            .priority_passing_modes
+            .insert(holder, PriorityPassingMode::FullControl);
+        state
+            .priority_passing_modes
+            .insert(teammate, PriorityPassingMode::AutoPass);
         let recommends = |state: &GameState, viewer| {
             super::auto_pass_recommended_for_viewer(state, viewer, &[GameAction::PassPriority])
         };

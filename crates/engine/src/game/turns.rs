@@ -231,7 +231,11 @@ impl ScheduledSuccessor {
 
 /// CR 510.4: after first-strike damage the next damage step is still owed.
 pub(super) fn regular_damage_pending(state: &GameState) -> bool {
-    state.phase == Phase::CombatDamage && state.combat.as_ref().is_some_and(|c| !c.regular_damage_done)
+    state.phase == Phase::CombatDamage
+        && state
+            .combat
+            .as_ref()
+            .is_some_and(|c| !c.regular_damage_done)
 }
 
 /// CR 117.4: destination if all remaining seats pass an empty stack. `None`
@@ -248,8 +252,12 @@ pub(super) fn projected_pass_step(state: &GameState) -> Option<Phase> {
             return None;
         }
         let (next, added) = match successor {
-            ScheduledSuccessor::Insert { index, .. } => (state.extra_phases[index].segment.first_step(), true),
-            ScheduledSuccessor::Natural { next, unwound } => (next, unwound < state.extra_phase_resume.len()),
+            ScheduledSuccessor::Insert { index, .. } => {
+                (state.extra_phases[index].segment.first_step(), true)
+            }
+            ScheduledSuccessor::Natural { next, unwound } => {
+                (next, unwound < state.extra_phase_resume.len())
+            }
         };
         if leaving == Phase::EndCombat && state.combat.is_some() && (added || next.is_combat()) {
             // The next combat unit observes the board *after* this one ends.
@@ -259,7 +267,8 @@ pub(super) fn projected_pass_step(state: &GameState) -> Option<Phase> {
         if !combat_skip && replacement::begin_phase_has_replacement(state, next) {
             return projected_replaced_step(state);
         }
-        if combat_skip || step_skip_in_unit(state, next, added).is_some()
+        if combat_skip
+            || step_skip_in_unit(state, next, added).is_some()
             || (next == Phase::Draw && super::horde::is_horde_turn(state))
         {
             // An inserted or interrupted unit can change the resume stack.
@@ -4110,9 +4119,7 @@ fn step_skip_in_unit(state: &GameState, step: Phase, added: bool) -> Option<Step
         // turn-1 starting plane).
         // CR 614.10a + CR 614.1b: the static and one-shot "skip your draw step"
         // checks below are intentionally NOT exempted — those skip every draw.
-        Phase::Draw => {
-            state.turn_number == 1 && first_player_skips_first_draw(state) && !added
-        }
+        Phase::Draw => state.turn_number == 1 && first_player_skips_first_draw(state) && !added,
         Phase::Untap | Phase::Upkeep => false,
         Phase::PreCombatMain
         | Phase::BeginCombat
@@ -5168,12 +5175,19 @@ mod tests {
             .find("\n#[cfg(test)]\nmod tests {")
             .expect("turns production source precedes its tests");
         let production = &source[..production_end];
+        let count_assignments = |source: &str| {
+            source
+                .lines()
+                .filter(|line| {
+                    line.trim_start()
+                        .strip_prefix("state.phase =")
+                        .is_some_and(|rhs| !rhs.starts_with('='))
+                })
+                .count()
+        };
 
         assert_eq!(
-            production
-                .lines()
-                .filter(|line| line.trim_start().starts_with("state.phase ="))
-                .count(),
+            count_assignments(production),
             3,
             "a new direct phase assignment needs a B7 transition-authority row"
         );
@@ -5183,10 +5197,7 @@ mod tests {
             .find("\n#[cfg(test)]\nmod tests {")
             .expect("combat production source precedes its tests");
         assert_eq!(
-            combat_source[..combat_production_end]
-                .lines()
-                .filter(|line| line.trim_start().starts_with("state.phase ="))
-                .count(),
+            count_assignments(&combat_source[..combat_production_end]),
             0,
             "empty-attacker continuations must use the canonical turns authority"
         );
@@ -5649,7 +5660,10 @@ mod tests {
         assert_eq!(projected_pass_step(&state), Some(Phase::EndCombat));
         advance_phase(&mut state, &mut Vec::new());
         assert_eq!(state.phase, Phase::EndCombat);
-        state.extra_phases.push(scheduled(Phase::EndCombat, TurnSegment::Phase(PhaseGroup::Combat)));
+        state.extra_phases.push(scheduled(
+            Phase::EndCombat,
+            TurnSegment::Phase(PhaseGroup::Combat),
+        ));
         assert_eq!(projected_pass_step(&state), Some(Phase::BeginCombat));
         advance_phase(&mut state, &mut Vec::new());
         assert_eq!(state.phase, Phase::BeginCombat);
@@ -5670,7 +5684,10 @@ mod tests {
     fn natural_cleanup_does_not_hide_a_phase_added_before_the_turn_boundary() {
         let mut state = setup();
         state.phase = Phase::End;
-        state.extra_phases.push(scheduled(Phase::Cleanup, TurnSegment::Phase(PhaseGroup::Beginning)));
+        state.extra_phases.push(scheduled(
+            Phase::Cleanup,
+            TurnSegment::Phase(PhaseGroup::Beginning),
+        ));
         assert_eq!(projected_pass_step(&state), Some(Phase::Untap));
     }
 
@@ -5697,7 +5714,9 @@ mod tests {
         let active = state.active_player;
         enqueue_extra_turn(&mut state, active, active, &mut Vec::new());
         assert_eq!(projected_pass_step(&state), None);
-        state.extra_phases.push(scheduled(Phase::End, TurnSegment::Step(Phase::Upkeep)));
+        state
+            .extra_phases
+            .push(scheduled(Phase::End, TurnSegment::Step(Phase::Upkeep)));
         assert_eq!(projected_pass_step(&state), Some(Phase::Upkeep));
     }
 
