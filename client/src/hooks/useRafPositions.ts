@@ -1,6 +1,11 @@
 import { useMemo } from "react";
 
-import { trimArrowEndpoints, type Point } from "../components/targeting/arcPath.ts";
+import {
+  CLOSE_ANCHOR_REACH,
+  trimArrowEndpoints,
+  type Point,
+} from "../components/targeting/arcPath.ts";
+import { ARROW_ENDPOINT_GAP } from "../components/targeting/arrowVisuals.ts";
 import {
   useLiveElementRects,
   type AnchorSelectors,
@@ -49,7 +54,10 @@ export function useRafPositions(lines: readonly ArrowLine[]): Map<string, LinePo
       const fromRect = rects.get(fromKey);
       const toRect = rects.get(toKey);
       if (!fromRect || !toRect) continue;
-      positions.set(line.key, trimArrowEndpoints(fromRect, toRect));
+      positions.set(
+        line.key,
+        trimArrowEndpoints(fromRect, toRect, ARROW_ENDPOINT_GAP, CLOSE_ANCHOR_REACH),
+      );
     }
     return positions;
   }, [lines, rects]);

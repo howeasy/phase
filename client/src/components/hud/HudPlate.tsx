@@ -1,3 +1,4 @@
+import { ownTurnPlateStyle } from "./turnPlate.ts";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -101,6 +102,7 @@ export function HudPlate({
   // A legal-target plate keeps its dashed lime affordance even on the active
   // turn; the fill is a turn mark, not a replacement for "you could pick this".
   const turnFill = turnActive && tone !== "lime";
+  const ownTurn = turnFill && turnTag === "yours";
   const plateChrome = turnFill
     ? compact
       ? "gap-1 rounded-lg px-1.5 py-1"
@@ -133,7 +135,9 @@ export function HudPlate({
       } ${
         onClick && !turnFill ? "cursor-pointer hover:border-white/30 hover:bg-slate-900/92" : ""
       }`}
-      style={turnFill && turnSeatColor
+      style={ownTurn && turnSeatColor
+        ? ownTurnPlateStyle(turnSeatColor)
+        : turnFill && turnSeatColor
         ? {
             // Style 1: the name plate fills with the seat colour, with a
             // darker edge and an inner glow so it reads as a lit plate rather
@@ -190,20 +194,12 @@ export function HudPlate({
             className={labelClass}
             title={label}
             style={turnFill
-              ? { color: "#06101c" }
+              ? { color: ownTurn ? "#f8fafc" : "#06101c" }
               : seatColor ? { color: seatColor } : { color: "rgba(255,255,255,0.68)" }}
           >
             {label}
           </span>
           {life ? <div className="shrink-0">{life}</div> : null}
-          {turnActive && turnTag ? (
-            <span
-              data-testid="turn-marker-tag"
-              className="shrink-0 rounded bg-slate-950 px-1 py-0.5 text-[8px] font-black uppercase tracking-[0.1em] text-white"
-            >
-              {t(turnTag === "yours" ? "turnMarker.yourTurn" : "turnMarker.theirTurn")}
-            </span>
-          ) : null}
         </div>
         {/* One fixed bar length per density, independent of the name above. */}
         {lifeBar ? (

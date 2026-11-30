@@ -31,7 +31,11 @@ export function GameCardPreview() {
   const inspectedCardName = useUiStore((s) => s.inspectedCardName);
   const inspectedFaceIndex = useUiStore((s) => s.inspectedFaceIndex);
   const previewPlacement = useUiStore((s) => s.previewPlacement);
-  const isDragging = useUiStore((s) => s.isDragging);
+  // A released card still owns the pose while it shakes and glides home: a
+  // preview popping up over that return reads as a second, zooming card.
+  const isDragging = useUiStore(
+    (s) => s.isDragging || s.cardCarrySettleOwners.size > 0,
+  );
   const shiftHeld = useUiStore((s) => s.shiftHeld);
   const previewSticky = useUiStore((s) => s.previewSticky);
   const previewSource = useUiStore((s) => s.previewSource);

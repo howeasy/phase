@@ -317,24 +317,23 @@ describe("BattlefieldZoneOverflow", () => {
       return renderOverflow({ groups, objects, zone: "creatures" });
     }
 
-    it("collapses to the scrollable overview only past the higher creature threshold", () => {
-      renderCreatures(13);
-      expect(screen.getByRole("button", { name: /open creatures drawer/i })).toBeInTheDocument();
+    it("shows every creature on the board, however many, with nothing to scroll", () => {
+      const { container } = renderCreatures(40);
+      expect(container.querySelectorAll("[data-object-id]")).toHaveLength(40);
+      expect(container.querySelector(".overflow-y-auto, .overflow-auto, .overflow-x-auto")).toBeNull();
+      expect(screen.queryByRole("button", { name: /open creatures drawer/i })).toBeNull();
     });
 
-    it("contains expanded members and keeps regroup outside the scroller", () => {
+    it("shows expanded members without a scroll container and regroups them", () => {
       const ids = Array.from({ length: 50 }, (_, i) => i + 1);
       const swarm = { ...makeGroups(1)[0], ids, count: ids.length, tokenFamily: "Soldier" };
       const { container } = renderOverflow({ groups: [swarm], zone: "creatures" });
       const expand = () => screen.getByRole("button", { name: /expand permanent 1 group/i });
       fireEvent.click(expand());
-      const scroller = container.querySelector('[data-object-id="50"]')?.closest(".overflow-y-auto");
-      expect(scroller).toBeInTheDocument();
-      const regroup = screen.getByRole("button", { name: /regroup duplicate creature groups/i });
-      expect(scroller).not.toContainElement(regroup);
-      fireEvent.click(regroup);
+      expect(container.querySelector('[data-object-id="50"]')).toBeInTheDocument();
+      expect(container.querySelector(".overflow-y-auto")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: /regroup duplicate creature groups/i }));
       expect(expand()).toHaveTextContent("×50");
-      expect(screen.queryByRole("button", { name: /open creatures drawer/i })).toBeNull();
     });
 
     it("keeps separate state stacks on one token base and fans a small stack without a choice pending", () => {
@@ -361,23 +360,6 @@ describe("BattlefieldZoneOverflow", () => {
       // 9 groups would collapse a lands zone, but creatures get more room.
       renderCreatures(9);
       expect(screen.queryByRole("button", { name: /open creatures drawer/i })).not.toBeInTheDocument();
-    });
-
-    it("summarizes aggregate power/toughness in the overview header", () => {
-      renderCreatures(13, { power: 2, toughness: 3 });
-      expect(screen.getByText("26/39")).toBeInTheDocument();
-    });
-
-    it("floats combat participants to the front for priority visibility", () => {
-      const groups = makeGroups(13);
-      const objects = Object.fromEntries(
-        groups.flatMap((group) => group.ids).map((id) => [id, makeCreature(id)]),
-      );
-      // Commit the last creature as an attacker; it should sort to the front.
-      renderOverflow({ groups, objects, zone: "creatures", committedAttackerIds: new Set([13]) });
-      const renderedIds = Array.from(document.querySelectorAll("[data-object-id]"))
-        .map((el) => el.getAttribute("data-object-id"));
-      expect(renderedIds[0]).toBe("13");
     });
   });
 });

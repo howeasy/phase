@@ -346,8 +346,7 @@
     }
   },
   "turnMarker": {
-    "yourTurn": "Your turn",
-    "theirTurn": "Their turn"
+    "yourTurn": "Your turn"
   },
   "permanent": {
     "expandGroup": "Expand {{name}} group",
@@ -2817,24 +2816,78 @@
       "playerDecisionReason": "{{player}} — {{decision}} — {{reason}}"
     },
     "decision": {
-      "priority": { "you": "Priority", "seat": "Priority" },
-      "attackers": { "you": "Choose attackers", "seat": "Choosing attackers" },
-      "blockers": { "you": "Choose blockers", "seat": "Choosing blockers" },
-      "assignDamage": { "you": "Assign damage", "seat": "Assigning damage" },
-      "targets": { "you": "Choose targets", "seat": "Choosing targets" },
-      "payCost": { "you": "Pay a cost", "seat": "Paying a cost" },
-      "mulligan": { "you": "Opening hands", "seat": "Mulligan" },
-      "bottomCards": { "you": "Bottom cards", "seat": "Bottoming cards" },
-      "discard": { "you": "Discard a card", "seat": "Discarding" },
-      "chooseCards": { "you": "Choose cards", "seat": "Choosing cards" },
-      "choosePermanents": { "you": "Choose permanents", "seat": "Choosing permanents" },
-      "choosePlayers": { "you": "Choose a player", "seat": "Choosing a player" },
-      "order": { "you": "Order", "seat": "Ordering" },
-      "castOrEnter": { "you": "Choose a casting option", "seat": "Choosing a casting option" },
-      "voteOrPiles": { "you": "Choose a vote or pile", "seat": "Choosing a vote or pile" },
-      "matchSetup": { "you": "Set up the match", "seat": "Setting up the match" },
-      "contest": { "you": "Contest", "seat": "Contesting" },
-      "decide": { "you": "Make a choice", "seat": "Deciding" }
+      "priority": {
+        "you": "Priority",
+        "seat": "Priority"
+      },
+      "attackers": {
+        "you": "Choose attackers",
+        "seat": "Choosing attackers"
+      },
+      "blockers": {
+        "you": "Choose blockers",
+        "seat": "Choosing blockers"
+      },
+      "assignDamage": {
+        "you": "Assign damage",
+        "seat": "Assigning damage"
+      },
+      "targets": {
+        "you": "Choose targets",
+        "seat": "Choosing targets"
+      },
+      "payCost": {
+        "you": "Pay a cost",
+        "seat": "Paying a cost"
+      },
+      "mulligan": {
+        "you": "Opening hands",
+        "seat": "Mulligan"
+      },
+      "bottomCards": {
+        "you": "Bottom cards",
+        "seat": "Bottoming cards"
+      },
+      "discard": {
+        "you": "Discard a card",
+        "seat": "Discarding"
+      },
+      "chooseCards": {
+        "you": "Choose cards",
+        "seat": "Choosing cards"
+      },
+      "choosePermanents": {
+        "you": "Choose permanents",
+        "seat": "Choosing permanents"
+      },
+      "choosePlayers": {
+        "you": "Choose a player",
+        "seat": "Choosing a player"
+      },
+      "order": {
+        "you": "Order",
+        "seat": "Ordering"
+      },
+      "castOrEnter": {
+        "you": "Choose a casting option",
+        "seat": "Choosing a casting option"
+      },
+      "voteOrPiles": {
+        "you": "Choose a vote or pile",
+        "seat": "Choosing a vote or pile"
+      },
+      "matchSetup": {
+        "you": "Set up the match",
+        "seat": "Setting up the match"
+      },
+      "contest": {
+        "you": "Contest",
+        "seat": "Contesting"
+      },
+      "decide": {
+        "you": "Make a choice",
+        "seat": "Deciding"
+      }
     }
   },
   "outsideGame": {
@@ -3203,5 +3256,34 @@
       "laugh": "HA HA HA!",
       "flickCards": "thwip thwip!"
     }
+  },
+  "markers": {
+    "keywords": "Keywords",
+    "statuses": "Statuses",
+    "close": "Close",
+    "printed": "Printed",
+    "granted": "Granted",
+    "goaded": "Goaded",
+    "goadedBy": "Goaded by players {{players}}",
+    "suspected": "Suspected",
+    "solved": "Case solved",
+    "unsolved": "Case unsolved",
+    "phasedOut": "Phased out",
+    "ringBearer": "Ring-bearer",
+    "unblockable": "Can't be blocked",
+    "paired": "Paired",
+    "classLevel": "Class level {{level}}",
+    "protectionFrom": "from {{quality}}",
+    "payLife": "pay {{amount}} life",
+    "sacrifice_one": "sacrifice a permanent",
+    "sacrifice_other": "sacrifice {{count}} permanents",
+    "sacrifice_few": "sacrifice {{count}} permanents",
+    "sacrifice_many": "sacrifice {{count}} permanents",
+    "entersCounters_one": "enters with {{count}} {{counter}} counter",
+    "entersCounters_other": "enters with {{count}} {{counter}} counters",
+    "entersCounters_few": "enters with {{count}} {{counter}} counters",
+    "entersCounters_many": "enters with {{count}} {{counter}} counters",
+    "partnerWith": "with {{name}}",
+    "waterbend": "waterbend {{cost}}"
   }
 }

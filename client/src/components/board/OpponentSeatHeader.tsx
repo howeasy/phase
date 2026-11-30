@@ -192,11 +192,6 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
               >
                 {label}
               </span>
-              {showTurnFill && turnMarker.tag ? (
-                <span className="shrink-0 rounded bg-slate-950 px-1 py-px text-[7px] font-black uppercase tracking-[0.08em] text-white">
-                  {t(turnMarker.tag === "yours" ? "turnMarker.yourTurn" : "turnMarker.theirTurn")}
-                </span>
-              ) : null}
               {isOnline && (
                 <span
                   className={`h-1.5 w-1.5 shrink-0 rounded-full ${disconnected ? "bg-red-500" : "bg-emerald-400"}`}

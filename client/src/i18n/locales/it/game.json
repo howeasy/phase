@@ -346,8 +346,7 @@
     }
   },
   "turnMarker": {
-    "yourTurn": "Il tuo turno",
-    "theirTurn": "Il loro turno"
+    "yourTurn": "Il tuo turno"
   },
   "permanent": {
     "expandGroup": "Espandi gruppo {{name}}",
@@ -2776,24 +2775,78 @@
       "playerDecisionReason": "{{player}} — {{decision}} — {{reason}}"
     },
     "decision": {
-      "priority": { "you": "Priorità", "seat": "Priorità" },
-      "attackers": { "you": "Scegli attaccanti", "seat": "Scelta attaccanti" },
-      "blockers": { "you": "Scegli bloccanti", "seat": "Scelta bloccanti" },
-      "assignDamage": { "you": "Assegna danno", "seat": "Assegnazione danno" },
-      "targets": { "you": "Scegli bersagli", "seat": "Scelta bersagli" },
-      "payCost": { "you": "Paga un costo", "seat": "Pagamento di un costo" },
-      "mulligan": { "you": "Mani iniziali", "seat": "Mulligan" },
-      "bottomCards": { "you": "Carte in fondo", "seat": "Messa in fondo" },
-      "discard": { "you": "Scarta una carta", "seat": "Scarto" },
-      "chooseCards": { "you": "Scegli carte", "seat": "Scelta carte" },
-      "choosePermanents": { "you": "Scegli permanenti", "seat": "Scelta permanenti" },
-      "choosePlayers": { "you": "Scegli un giocatore", "seat": "Scelta di un giocatore" },
-      "order": { "you": "Ordina", "seat": "Ordinamento" },
-      "castOrEnter": { "you": "Scegli l'opzione di lancio", "seat": "Scelta del lancio" },
-      "voteOrPiles": { "you": "Scegli voto o pila", "seat": "Scelta voto o pila" },
-      "matchSetup": { "you": "Prepara la partita", "seat": "Preparazione della partita" },
-      "contest": { "you": "Sfida", "seat": "Sfida in corso" },
-      "decide": { "you": "Fai una scelta", "seat": "Scelta in corso" }
+      "priority": {
+        "you": "Priorità",
+        "seat": "Priorità"
+      },
+      "attackers": {
+        "you": "Scegli attaccanti",
+        "seat": "Scelta attaccanti"
+      },
+      "blockers": {
+        "you": "Scegli bloccanti",
+        "seat": "Scelta bloccanti"
+      },
+      "assignDamage": {
+        "you": "Assegna danno",
+        "seat": "Assegnazione danno"
+      },
+      "targets": {
+        "you": "Scegli bersagli",
+        "seat": "Scelta bersagli"
+      },
+      "payCost": {
+        "you": "Paga un costo",
+        "seat": "Pagamento di un costo"
+      },
+      "mulligan": {
+        "you": "Mani iniziali",
+        "seat": "Mulligan"
+      },
+      "bottomCards": {
+        "you": "Carte in fondo",
+        "seat": "Messa in fondo"
+      },
+      "discard": {
+        "you": "Scarta una carta",
+        "seat": "Scarto"
+      },
+      "chooseCards": {
+        "you": "Scegli carte",
+        "seat": "Scelta carte"
+      },
+      "choosePermanents": {
+        "you": "Scegli permanenti",
+        "seat": "Scelta permanenti"
+      },
+      "choosePlayers": {
+        "you": "Scegli un giocatore",
+        "seat": "Scelta di un giocatore"
+      },
+      "order": {
+        "you": "Ordina",
+        "seat": "Ordinamento"
+      },
+      "castOrEnter": {
+        "you": "Scegli l'opzione di lancio",
+        "seat": "Scelta del lancio"
+      },
+      "voteOrPiles": {
+        "you": "Scegli voto o pila",
+        "seat": "Scelta voto o pila"
+      },
+      "matchSetup": {
+        "you": "Prepara la partita",
+        "seat": "Preparazione della partita"
+      },
+      "contest": {
+        "you": "Sfida",
+        "seat": "Sfida in corso"
+      },
+      "decide": {
+        "you": "Fai una scelta",
+        "seat": "Scelta in corso"
+      }
     }
   },
   "outsideGame": {
@@ -3203,5 +3256,34 @@
       "laugh": "HA HA HA!",
       "flickCards": "thwip thwip!"
     }
+  },
+  "markers": {
+    "keywords": "Parole chiave",
+    "statuses": "Stati",
+    "close": "Chiudi",
+    "printed": "Stampata",
+    "granted": "Conferita",
+    "goaded": "Spronata",
+    "goadedBy": "Spronata dai giocatori {{players}}",
+    "suspected": "Sospettata",
+    "solved": "Caso risolto",
+    "unsolved": "Caso irrisolto",
+    "phasedOut": "Fuori fase",
+    "ringBearer": "Portatore dell'Anello",
+    "unblockable": "Non può essere bloccata",
+    "paired": "Abbinata",
+    "classLevel": "Livello di classe {{level}}",
+    "protectionFrom": "da {{quality}}",
+    "payLife": "pagare {{amount}} punti vita",
+    "sacrifice_one": "sacrificare un permanente",
+    "sacrifice_other": "sacrificare {{count}} permanenti",
+    "sacrifice_few": "sacrificare {{count}} permanenti",
+    "sacrifice_many": "sacrificare {{count}} permanenti",
+    "entersCounters_one": "entra con {{count}} segnalino {{counter}}",
+    "entersCounters_other": "entra con {{count}} segnalini {{counter}}",
+    "entersCounters_few": "entra con {{count}} segnalini {{counter}}",
+    "entersCounters_many": "entra con {{count}} segnalini {{counter}}",
+    "partnerWith": "con {{name}}",
+    "waterbend": "dominio dell'acqua {{cost}}"
   }
 }

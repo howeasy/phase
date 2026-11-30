@@ -346,8 +346,7 @@
     }
   },
   "turnMarker": {
-    "yourTurn": "Tu turno",
-    "theirTurn": "Su turno"
+    "yourTurn": "Tu turno"
   },
   "permanent": {
     "expandGroup": "Expandir el grupo de {{name}}",
@@ -2776,24 +2775,78 @@
       "playerDecisionReason": "{{player}} — {{decision}} — {{reason}}"
     },
     "decision": {
-      "priority": { "you": "Prioridad", "seat": "Prioridad" },
-      "attackers": { "you": "Elige atacantes", "seat": "Eligiendo atacantes" },
-      "blockers": { "you": "Elige bloqueadores", "seat": "Eligiendo bloqueadores" },
-      "assignDamage": { "you": "Asignar daño", "seat": "Asignando daño" },
-      "targets": { "you": "Elige objetivos", "seat": "Eligiendo objetivos" },
-      "payCost": { "you": "Paga un coste", "seat": "Pagando un coste" },
-      "mulligan": { "you": "Manos iniciales", "seat": "Mulligan" },
-      "bottomCards": { "you": "Cartas al fondo", "seat": "Poniendo cartas al fondo" },
-      "discard": { "you": "Descarta una carta", "seat": "Descartando" },
-      "chooseCards": { "you": "Elige cartas", "seat": "Eligiendo cartas" },
-      "choosePermanents": { "you": "Elige permanentes", "seat": "Eligiendo permanentes" },
-      "choosePlayers": { "you": "Elige un jugador", "seat": "Eligiendo un jugador" },
-      "order": { "you": "Ordenar", "seat": "Ordenando" },
-      "castOrEnter": { "you": "Elige opción de lanzamiento", "seat": "Eligiendo opción de lanzamiento" },
-      "voteOrPiles": { "you": "Elige voto o montón", "seat": "Eligiendo voto o montón" },
-      "matchSetup": { "you": "Preparar la partida", "seat": "Preparando la partida" },
-      "contest": { "you": "Concurso", "seat": "Compitiendo" },
-      "decide": { "you": "Haz una elección", "seat": "Eligiendo" }
+      "priority": {
+        "you": "Prioridad",
+        "seat": "Prioridad"
+      },
+      "attackers": {
+        "you": "Elige atacantes",
+        "seat": "Eligiendo atacantes"
+      },
+      "blockers": {
+        "you": "Elige bloqueadores",
+        "seat": "Eligiendo bloqueadores"
+      },
+      "assignDamage": {
+        "you": "Asignar daño",
+        "seat": "Asignando daño"
+      },
+      "targets": {
+        "you": "Elige objetivos",
+        "seat": "Eligiendo objetivos"
+      },
+      "payCost": {
+        "you": "Paga un coste",
+        "seat": "Pagando un coste"
+      },
+      "mulligan": {
+        "you": "Manos iniciales",
+        "seat": "Mulligan"
+      },
+      "bottomCards": {
+        "you": "Cartas al fondo",
+        "seat": "Poniendo cartas al fondo"
+      },
+      "discard": {
+        "you": "Descarta una carta",
+        "seat": "Descartando"
+      },
+      "chooseCards": {
+        "you": "Elige cartas",
+        "seat": "Eligiendo cartas"
+      },
+      "choosePermanents": {
+        "you": "Elige permanentes",
+        "seat": "Eligiendo permanentes"
+      },
+      "choosePlayers": {
+        "you": "Elige un jugador",
+        "seat": "Eligiendo un jugador"
+      },
+      "order": {
+        "you": "Ordenar",
+        "seat": "Ordenando"
+      },
+      "castOrEnter": {
+        "you": "Elige opción de lanzamiento",
+        "seat": "Eligiendo opción de lanzamiento"
+      },
+      "voteOrPiles": {
+        "you": "Elige voto o montón",
+        "seat": "Eligiendo voto o montón"
+      },
+      "matchSetup": {
+        "you": "Preparar la partida",
+        "seat": "Preparando la partida"
+      },
+      "contest": {
+        "you": "Concurso",
+        "seat": "Compitiendo"
+      },
+      "decide": {
+        "you": "Haz una elección",
+        "seat": "Eligiendo"
+      }
     }
   },
   "outsideGame": {
@@ -3203,5 +3256,34 @@
       "laugh": "HA HA HA!",
       "flickCards": "thwip thwip!"
     }
+  },
+  "markers": {
+    "keywords": "Palabras clave",
+    "statuses": "Estados",
+    "close": "Cerrar",
+    "printed": "Impresa",
+    "granted": "Otorgada",
+    "goaded": "Incitada",
+    "goadedBy": "Incitada por los jugadores {{players}}",
+    "suspected": "Sospechosa",
+    "solved": "Caso resuelto",
+    "unsolved": "Caso sin resolver",
+    "phasedOut": "Fuera de fase",
+    "ringBearer": "Portador del Anillo",
+    "unblockable": "No puede ser bloqueada",
+    "paired": "Emparejada",
+    "classLevel": "Nivel de clase {{level}}",
+    "protectionFrom": "contra {{quality}}",
+    "payLife": "pagar {{amount}} vidas",
+    "sacrifice_one": "sacrificar un permanente",
+    "sacrifice_other": "sacrificar {{count}} permanentes",
+    "sacrifice_few": "sacrificar {{count}} permanentes",
+    "sacrifice_many": "sacrificar {{count}} permanentes",
+    "entersCounters_one": "entra con {{count}} contador {{counter}}",
+    "entersCounters_other": "entra con {{count}} contadores {{counter}}",
+    "entersCounters_few": "entra con {{count}} contadores {{counter}}",
+    "entersCounters_many": "entra con {{count}} contadores {{counter}}",
+    "partnerWith": "con {{name}}",
+    "waterbend": "agua control {{cost}}"
   }
 }

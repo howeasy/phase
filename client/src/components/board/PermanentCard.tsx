@@ -33,6 +33,7 @@ import { useSpectatorMode } from "../../hooks/useSpectatorMode.ts";
 import { isUnbounded, pillsOf, useCounterDisplay } from "../../hooks/useCounterDisplay.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { attackLungeBand, sampleLunge } from "../../animation/attackLunge.ts";
+import { attackSlidePx } from "../../animation/attackSlide.ts";
 import { TOKEN_ENTER_SCALE, TOKEN_SOURCE_GLOW_BRIGHTNESS } from "../../animation/boardMotion.ts";
 import {
   claimTokenArrivalGlow,
@@ -67,6 +68,7 @@ import { GameplayTooltip } from "../ui/GameplayTooltip.tsx";
 import { LoyaltyBadge } from "../ui/LoyaltyBadge.tsx";
 import { useBoardInteractionState } from "./BoardInteractionContext.tsx";
 import { KeywordStrip } from "./KeywordStrip.tsx";
+import { PermanentStatuses } from "./PermanentStatuses.tsx";
 import {
   boardChoiceMaxSelection,
   buildBoardChoiceAction,
@@ -773,7 +775,7 @@ export const PermanentCard = memo(function PermanentCard({
       const band = attackLungeBand(obj.power);
       // Compact height uses its own smaller magnitude; an opponent's card mirrors
       // the direction because its slide already points the other way.
-      const magnitude = isCompactHeight ? 12 : 30;
+      const magnitude = attackSlidePx(isCompactHeight);
       const direction = obj.controller === perspectivePlayerId ? -1 : 1;
       const from = currentTranslateY(cardRef.current);
       // Wind-up pulls back from wherever the card sits; the thrust is measured
@@ -1018,7 +1020,7 @@ export const PermanentCard = memo(function PermanentCard({
 
   // Attacker slide-forward: player creatures slide up, opponent creatures slide down.
   // Reduced on compact-height where 30px would overflow the small creature row.
-  const attackSlideMagnitude = isCompactHeight ? 12 : 30;
+  const attackSlideMagnitude = attackSlidePx(isCompactHeight);
   const attacksUpward = obj.controller === perspectivePlayerId;
   const attackSlide = isAttacking ? (attacksUpward ? -attackSlideMagnitude : attackSlideMagnitude) : 0;
 
@@ -1311,14 +1313,6 @@ export const PermanentCard = memo(function PermanentCard({
               className="absolute inset-0 z-20 bg-sky-500/25 mix-blend-screen pointer-events-none rounded-lg"
             />
           )}
-          {isRingBearer && (
-            <div
-              className="absolute bottom-1 left-1 z-20 rounded bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wide text-amber-950 shadow ring-1 ring-amber-100/70"
-              title={t("permanent.ringBearerTooltip")}
-            >
-              {t("permanent.ringBearer")}
-            </div>
-          )}
           <BlockedAbilitiesBadge obj={obj} />
         </div>
       ) : (
@@ -1389,14 +1383,6 @@ export const PermanentCard = memo(function PermanentCard({
             </div>
           )}
 
-          {isRingBearer && (
-            <div
-              className="absolute bottom-1 left-1 z-20 rounded bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wide text-amber-950 shadow ring-1 ring-amber-100/70"
-              title={t("permanent.ringBearerTooltip")}
-            >
-              {t("permanent.ringBearer")}
-            </div>
-          )}
 
           <BlockedAbilitiesBadge obj={obj} />
 
@@ -1436,11 +1422,10 @@ export const PermanentCard = memo(function PermanentCard({
         </>
       )}
 
-      {/* Keyword badges: a vertical column of square glyph badges straddling
-          the card's top-left edge. Rendered at the SHARED motion.div level
-          (after the art-crop/full-card ternary) so it appears in BOTH display
-          modes, and — being at the overflow-visible level, outside the rounded
-          overflow-hidden art wrapper — the half-off-card portion isn't clipped.
+      {/* Keyword markers straddle the top-left edge; status pills sit below.
+          Markers sit on the card and turn with it when it
+          taps. They are shared by art-crop and full-card modes and live outside the rounded, overflow-hidden art wrapper, so the
+          off-card markers and below-card status pills aren't clipped.
           Badge size scales off the active card width var.
 
           Face-down permanents render the strip too. CR 708.2 + CR 708.2a: a
@@ -1466,11 +1451,15 @@ export const PermanentCard = memo(function PermanentCard({
           badgeSize={
             useArtCrop
               ? "clamp(11px, calc(var(--art-crop-w) * 0.22), 22px)"
-              : "clamp(13px, calc(var(--card-w) * 0.2), 26px)"
+              : "clamp(11px, calc(var(--card-w) * 0.2), 24px)"
           }
-          maxVisible={useArtCrop ? 4 : 5}
         />
       )}
+      <PermanentStatuses
+        object={obj}
+        ringBearer={isRingBearer}
+        cantBeBlocked={cantBeBlocked || temporaryCantBeBlockedSourceId !== undefined}
+      />
 
       {hasSummoningSickness && (
         <SummoningSicknessOverlay variant={useArtCrop ? "artCrop" : "fullCard"} />

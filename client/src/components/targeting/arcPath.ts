@@ -75,6 +75,10 @@ function edgeDistance(rect: RectLike, ux: number, uy: number): number {
   );
 }
 
+/** How far from each anchor's centre, as a share of the way to its edge, an
+ *  arrow between two nearly touching anchors starts and ends. */
+export const CLOSE_ANCHOR_REACH = 0.25;
+
 /**
  * The two points an arrow between two boxed anchors should actually connect:
  * where the centre-to-centre line leaves the source box and where it reaches
@@ -90,6 +94,9 @@ export function trimArrowEndpoints(
   from: RectLike,
   to: RectLike,
   gap: number = ARROW_ENDPOINT_GAP,
+  /** Set for card-to-card arrows, which draw over both ends. Leave unset where
+   *  an end is a plate that paints above the arrow layer. */
+  closeReach?: number,
 ): { from: Point; to: Point } {
   const fromCenter = { x: from.left + from.width / 2, y: from.top + from.height / 2 };
   const toCenter = { x: to.left + to.width / 2, y: to.top + to.height / 2 };
@@ -113,8 +120,18 @@ export function trimArrowEndpoints(
   // Adjacent boxes can leave less room than two gaps; shrink the gap so the
   // endpoints never cross (which would flip the path and the head).
   const inset = Math.min(gap, (span - 2) / 2);
+  // Distances along the centre line from the source centre.
+  let start = startDistance + inset;
+  let end = distance - endDistance - inset;
+  // Nearly touching boxes (a blocker right under its attacker) leave only a
+  // stub between the edges. Reach well into both instead, in proportion to
+  // their size, so the arrow reads on every screen.
+  if (closeReach !== undefined && end - start < (startDistance + endDistance) / 2) {
+    start = startDistance * closeReach;
+    end = distance - endDistance * closeReach;
+  }
   return {
-    from: { x: fromCenter.x + ux * (startDistance + inset), y: fromCenter.y + uy * (startDistance + inset) },
-    to: { x: toCenter.x - ux * (endDistance + inset), y: toCenter.y - uy * (endDistance + inset) },
+    from: { x: fromCenter.x + ux * start, y: fromCenter.y + uy * start },
+    to: { x: fromCenter.x + ux * end, y: fromCenter.y + uy * end },
   };
 }

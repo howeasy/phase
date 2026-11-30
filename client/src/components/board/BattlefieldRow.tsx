@@ -39,11 +39,6 @@ interface BattlefieldRowProps {
    *  keeping two sub-clusters (e.g. enchantments|planeswalkers) on one wrapping
    *  line while visually separating them. Omit for no divider. */
   dividerBeforeIndex?: number;
-  /** Creatures only: render at the card size inherited from the parent's CSS
-   *  vars and wrap top-down, skipping the measure-based shrink-to-fit. Lets a
-   *  scrollable parent present a fixed, readable size and scroll the overflow
-   *  (used by the crowded-creature overview) instead of cramming the row. */
-  fixedSize?: boolean;
   /** Split multiplayer overview pane: containment beats the desktop legibility
    *  floor. The full-width MIN_CARD_H (80px) forces two wrapped rows past a
    *  third-width pane's short creature band, bleeding cards over the rows
@@ -154,7 +149,7 @@ export function BattlefieldRow({ groups, ...props }: BattlefieldRowProps) {
 }
 
 export function PresentedBattlefieldRow({
-  presentation, rowType, className, dividerBeforeIndex, fixedSize = false, splitOverview = false,
+  presentation, rowType, className, dividerBeforeIndex, splitOverview = false,
 }: Omit<BattlefieldRowProps, "groups"> & { presentation: RowPresentation }) {
   const { renderedGroups, totalVisibleCardSlots } = presentation;
   const battlefieldCardDisplay = usePreferencesStore((s) => s.battlefieldCardDisplay);
@@ -163,9 +158,7 @@ export function PresentedBattlefieldRow({
   const [containerSize, setContainerSize] = useState<{ width: number; height: number } | null>(null);
   const hasGroups = renderedGroups.length > 0;
   useEffect(() => {
-    // fixedSize inherits its card dimensions from the parent's CSS vars and lets
-    // the parent scroll, so the measure-based sizing observer is unnecessary.
-    if (rowType !== "creatures" || !hasGroups || fixedSize) return;
+    if (rowType !== "creatures" || !hasGroups) return;
     const el = containerRef.current?.parentElement;
     if (!el) return;
     const observer = new ResizeObserver(([entry]) => {
@@ -176,7 +169,7 @@ export function PresentedBattlefieldRow({
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [rowType, hasGroups, fixedSize]);
+  }, [rowType, hasGroups]);
 
   if (!hasGroups) return null;
 
@@ -188,13 +181,9 @@ export function PresentedBattlefieldRow({
     : "";
 
   let rowStyle: React.CSSProperties | undefined;
-  /** Minimum readable card height — below this, switch to multi-row wrapping.
-   *  Lowered on compact-height (landscape phones) so creatures stay single-row
-   *  in the limited vertical space rather than wrapping into a tiny grid.
-   *  Split panes drop lower still: `cardHFromHeight` already guarantees the
-   *  wrapped rows fit the band, and it's only the up-clamp to this floor that
-   *  can break containment — 44px matches the pane's mini-card scale, so the
-   *  clamp stops firing for any band tall enough to matter. */
+  /** Wrap threshold: a single row shorter than this wraps into more rows when
+   *  that gives larger cards. It never forces a size the band cannot hold —
+   *  the battlefield has no scroll bar, so every card must fit. */
   const { min: MIN_CARD_H, max: MAX_CARD_H } = creatureCardHeightBounds(
     isCompactHeight,
     splitOverview,
@@ -212,11 +201,7 @@ export function PresentedBattlefieldRow({
     0,
   );
 
-  if (rowType === "creatures" && fixedSize) {
-    // Inherit card size from the parent's CSS vars; wrap top-down and let the
-    // parent scroll. No rowStyle override.
-    creatureWrap = true;
-  } else if (rowType === "creatures") {
+  if (rowType === "creatures") {
     if (containerSize && containerSize.height > 0) {
       // Measure-based sizing: fill available space
       const { width: cw, height: ch } = containerSize;
@@ -224,46 +209,39 @@ export function PresentedBattlefieldRow({
       const n = totalVisibleCardSlots;
       const activeAr = isArtCrop ? ART_CROP_AR : FULL_CARD_AR;
 
-      // Try single-row first. Use the *natural* height (dictated by width
-      // per group) as the wrap-or-not decision signal — if it's below
-      // MIN_CARD_H, cards would shrink illegibly, so wrap to multi-row.
-      // Only the rendered height is clamped up to MIN_CARD_H, keeping the
-      // decision independent of the clamp.
+      // Try single-row first. The *natural* height (dictated by width per
+      // group and the band) is the wrap-or-not decision signal.
       const availableForCards = cw - Math.max(0, n - 1) * gap - totalVisibleStagger;
       const widthPerGroup = n > 0 ? availableForCards / totalVisibleSlotWidth : cw;
       const naturalCardH = Math.min(ch / tallestCardScale, widthPerGroup / activeAr, MAX_CARD_H);
-      const singleRowCardH = Math.max(MIN_CARD_H, naturalCardH);
 
       if (naturalCardH >= MIN_CARD_H) {
         // Single row — cards fit at readable size
         rowStyle = {
-          "--art-crop-w": `${singleRowCardH * ART_CROP_AR}px`,
-          "--art-crop-h": `${singleRowCardH}px`,
-          "--card-w": `${singleRowCardH * FULL_CARD_AR}px`,
-          "--card-h": `${singleRowCardH}px`,
+          "--art-crop-w": `${naturalCardH * ART_CROP_AR}px`,
+          "--art-crop-h": `${naturalCardH}px`,
+          "--card-w": `${naturalCardH * FULL_CARD_AR}px`,
+          "--card-h": `${naturalCardH}px`,
         } as React.CSSProperties;
       } else {
-        // Multi-row wrapping — pick the row count that gives the largest
-        // card height. Floors are the same MIN_CARD_H readability threshold
-        // used for the single-row decision above; `bestH` is then clamped
-        // up to MIN_CARD_H so the render never drops below the legibility
-        // floor even under pathological creature counts.
-        creatureWrap = true;
+        // Wrap into whichever row count gives the largest cards that all fit
+        // the band, keeping one row when wrapping would not enlarge them.
         const rowGap = 12; // gap-y-3
-        let bestH = MIN_CARD_H;
-        for (let rows = 2; rows <= 4; rows++) {
+        let bestH = naturalCardH;
+        for (let rows = 2; rows <= n; rows++) {
           const cardHFromHeight = (ch - (rows - 1) * rowGap) / rows / tallestCardScale;
           const groupsPerRow = Math.ceil(n / rows);
           const staggerPerRow = totalVisibleStagger / rows; // approximate
           // Conservatively assume every oversized card's extra width lands in one row.
           const slotWidthPerRow = groupsPerRow + (totalVisibleSlotWidth - n);
           const cardW = (cw - (groupsPerRow - 1) * gap - staggerPerRow) / slotWidthPerRow;
-          const cardHFromWidth = cardW / activeAr;
-          const cardH = Math.max(MIN_CARD_H, Math.min(cardHFromHeight, cardHFromWidth, MAX_CARD_H));
+          const cardH = Math.min(cardHFromHeight, cardW / activeAr, MAX_CARD_H);
           if (cardH > bestH) {
             bestH = cardH;
+            creatureWrap = true;
           }
         }
+        bestH = Math.max(1, bestH);
 
         rowStyle = {
           "--art-crop-w": `${bestH * ART_CROP_AR}px`,
@@ -284,11 +262,9 @@ export function PresentedBattlefieldRow({
     }
   }
 
-  const creatureClass = fixedSize
-    ? "flex-wrap items-start content-start"
-    : creatureWrap
-      ? "flex-wrap items-end content-end"
-      : "flex-nowrap items-end";
+  const creatureClass = creatureWrap
+    ? "flex-wrap items-end content-end"
+    : "flex-nowrap items-end";
 
   // Planeswalkers stay on a single horizontal line — wrapping them stacks
   // vertically and warps the surrounding board rows. Every other non-creature
@@ -323,15 +299,12 @@ export function PresentedBattlefieldRow({
       renderMode={renderMode}
       onExpand={() => presentation.toggle(group.ids[0])} />
   );
-  // Even below the overview threshold, an expanded group in a short split
-  // pane can overflow. Only the card area scrolls, never its regroup button.
-  const contain = rowType === "creatures" && !fixedSize && totalVisibleCardSlots > renderedGroups.length;
   return (
     <div ref={containerRef} className={rowType === "creatures" ? "relative min-w-0 w-full" : "contents"}>
-      {rowType === "creatures" && !fixedSize && <RegroupCreatures presentation={presentation} />}
+      {rowType === "creatures" && <RegroupCreatures presentation={presentation} />}
       <div
-        className={`relative flex ${minH} ${rowType === "creatures" ? `${creatureClass} ${creatureWrap ? "gap-x-2 gap-y-3" : "gap-2"}` : nonCreatureClass} ${ROW_JUSTIFY[rowType]} ${contain ? "thin-scrollbar !content-start overflow-y-auto overscroll-contain pb-2" : ""} ${className ?? ""}`}
-        style={contain ? { ...rowStyle, maxHeight: containerSize?.height } : rowStyle}
+        className={`relative flex ${minH} ${rowType === "creatures" ? `${creatureClass} ${creatureWrap ? "gap-x-2 gap-y-3" : "gap-2"}` : nonCreatureClass} ${ROW_JUSTIFY[rowType]} ${className ?? ""}`}
+        style={rowStyle}
       >
         {clusters.map(({ key, entries, divider }) => {
           const first = entries[0].group;

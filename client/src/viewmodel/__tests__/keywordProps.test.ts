@@ -9,7 +9,7 @@ import {
   getKeywordDisplayText,
   getKeywordName,
   getKeywordReminderText,
-  isGrantedKeyword,
+  getGrantedKeywordFlags,
   sortKeywords,
 } from "../keywordProps";
 
@@ -117,7 +117,7 @@ describe("getKeywordDetail", () => {
     expect(getKeywordDetail({ Protection: { Color: "Black" } })).toBe("from black");
     expect(getKeywordDetail({ Protection: "Multicolored" })).toBe("from multicolored");
     expect(getKeywordDetail({ Protection: "ChosenColor" })).toBe("from chosen color");
-    expect(getKeywordDetail({ Protection: { CardType: "Instant" } })).toBe("from instants");
+    expect(getKeywordDetail({ Protection: { CardType: "Instant" } })).toBe("from Instant");
     expect(getKeywordDetail({ Protection: { Quality: "Dragons" } })).toBe("from Dragons");
   });
 
@@ -189,19 +189,25 @@ describe("getKeywordReminderText", () => {
   });
 });
 
-describe("isGrantedKeyword", () => {
+describe("getGrantedKeywordFlags", () => {
   it("returns true when keyword is not in base", () => {
-    expect(isGrantedKeyword("Flying", ["Deathtouch"])).toBe(true);
+    expect(getGrantedKeywordFlags(["Flying"], ["Deathtouch"])).toEqual([true]);
   });
 
   it("returns false when keyword is in base", () => {
-    expect(isGrantedKeyword("Flying", ["Flying", "Deathtouch"])).toBe(false);
+    expect(getGrantedKeywordFlags(["Flying"], ["Flying", "Deathtouch"])).toEqual([false]);
   });
 
-  it("compares by name for parameterized keywords", () => {
+  it("distinguishes parameter values when marking granted keywords", () => {
     const current: Keyword = { Ward: { type: "Mana", data: { type: "Cost", shards: [], generic: 2 } } };
     const base: Keyword[] = [{ Ward: { type: "Mana", data: { type: "Cost", shards: [], generic: 1 } } }];
-    expect(isGrantedKeyword(current, base)).toBe(false);
+    expect(getGrantedKeywordFlags([current], base)).toEqual([true]);
+    expect(getGrantedKeywordFlags([{ Ward: { data: { generic: 1, shards: [], type: "Cost" }, type: "Mana" } }], base)).toEqual([false]);
+  });
+
+  it("marks an additional identical instance as granted without collapsing it", () => {
+    const ward = { Ward: { type: "Mana", data: { type: "Cost", shards: [], generic: 2 } } };
+    expect(getGrantedKeywordFlags([ward, ward, ward], [ward])).toEqual([false, true, true]);
   });
 });
 

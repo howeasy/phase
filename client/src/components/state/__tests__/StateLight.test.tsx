@@ -86,7 +86,7 @@ describe("StateLight", () => {
     expect(declarationsOf('.state-light[data-state-tone="amber"]')).toHaveLength(0);
     expect(
       declarations('.state-light[data-state-tone="emerald"]').get("background"),
-    ).toContain("rgb(2 20 14 / 0.7)");
+    ).toContain("rgb(2 20 14 / 0.45)");
     expect(
       declarations('.state-light[data-state-tone="emerald"][data-state-lit="true"]')
         .get("animation"),

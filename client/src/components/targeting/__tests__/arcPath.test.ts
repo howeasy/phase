@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getArcPath, trimArrowEndpoints } from "../arcPath";
+import { getArcPath, trimArrowEndpoints, CLOSE_ANCHOR_REACH } from "../arcPath";
 
 describe("getArcPath", () => {
   it("draws a quadratic arc between two distinct points with a finite control point", () => {
@@ -106,5 +106,23 @@ describe("trimArrowEndpoints", () => {
 
     expect(endpoints.from.x).toBeCloseTo(100 + 30 / cos, 6);
     expect(endpoints.from.y).toBeCloseTo(100, 6);
+  });
+});
+
+describe("a card-to-card arrow between nearly touching cards", () => {
+  // A blocker right under its attacker: 200x150 cards with a 6px gap.
+  const blocker = { left: 0, top: 156, width: 200, height: 150 };
+  const attacker = { left: 0, top: 0, width: 200, height: 150 };
+
+  it("reaches into both cards so the arrow reads", () => {
+    const { from, to } = trimArrowEndpoints(blocker, attacker, 4, CLOSE_ANCHOR_REACH);
+
+    expect(from.y - to.y).toBeCloseTo(156 - 2 * 75 * CLOSE_ANCHOR_REACH);
+  });
+
+  it("keeps edge-to-edge ends when no reach is asked for", () => {
+    const { from, to } = trimArrowEndpoints(blocker, attacker, 4);
+
+    expect(from.y - to.y).toBeLessThan(6);
   });
 });

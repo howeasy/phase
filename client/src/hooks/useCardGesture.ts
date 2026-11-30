@@ -111,7 +111,7 @@ export interface CardGestureOptions<T extends HTMLElement = HTMLElement> {
    *  its carry immediately. */
   readonly onRelease?: (aboveLine: boolean) => void;
   /** A non-playing release is settling: lower the surface's carry lift here.
-   *  On a refusal this fires after the 170ms shake, so the card stays raised
+   *  On a refusal this fires after the shake, so the card stays raised
    *  while it shakes; on a cancel/reorder/plain return it fires immediately. */
   readonly onRefuseGlide?: () => void;
   /** The gesture was taken away before its release: clear whatever the lift
@@ -295,8 +295,8 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
   }, [animate, endHold, finish, prepareHomeward, scope]);
 
   /**
-   * The owner-approved refusal: keep the card raised, shake it for 170 ms on
-   * the independent `translate` property, then glide it home in 280 ms on the
+   * The owner-approved refusal: keep the card raised, shake it briefly on
+   * the independent `translate` property, then glide it home on the
    * mock-up's cubic ease-out. A newer pointer stops the shake and owns the
    * card; only the current gesture may start the glide.
    */
@@ -315,7 +315,7 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
     // already dropped its drag state, and the card is still raised.
     claimSettle(gesture);
     // A refusal is not a play: the card stops holding gameplay at once, so an
-    // automatic pass is never delayed by the 170 ms shake. The carry-settle
+    // automatic pass is never delayed by the shake. The carry-settle
     // claim above is what keeps the return unclipped.
     endHold(gesture.owner);
     setRefusing(true);
@@ -335,6 +335,7 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
       });
       gesture.returnAnimation = glide as unknown as { stop?: () => void };
       const settle = () => {
+        useUiStore.getState().inspectObject(null);
         if (mountedRef.current) setRefusing(false);
         finish(gesture);
       };
@@ -473,6 +474,9 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
       // is what swallowed the next real click.
       const moved = movedRef.current || movedPastPanStart(info.offset);
       optionsRef.current.onRelease?.(stateRef.current.armed);
+      // The pointer crossed cards while dragging; a drag leaves nothing to
+      // inspect. (A click keeps whatever it is inspecting.)
+      if (moved) useUiStore.getState().inspectObject(null);
 
       if (gesture.cancelled || isGestureCancelEvent(event) || !moved) {
         // `pointercancel` never acts; a gesture that never passed the pan

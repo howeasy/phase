@@ -202,7 +202,6 @@ export function PlayerHud({ ref }: PlayerHudProps) {
             trailing={badges}
             nextUp={nextUp}
             turnActive={turnMarker.active}
-            turnTag={turnMarker.tag}
           />
           {sideControls}
         </>

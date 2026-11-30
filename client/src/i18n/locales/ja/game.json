@@ -346,8 +346,7 @@
     }
   },
   "turnMarker": {
-    "yourTurn": "あなたのターン",
-    "theirTurn": "相手のターン"
+    "yourTurn": "あなたのターン"
   },
   "permanent": {
     "expandGroup": "{{name}}グループを展開",
@@ -2797,24 +2796,78 @@
       "playerDecisionReason": "{{player}} — {{decision}} — {{reason}}"
     },
     "decision": {
-      "priority": { "you": "優先権", "seat": "優先権" },
-      "attackers": { "you": "攻撃クリーチャーを選択", "seat": "攻撃クリーチャーを選択中" },
-      "blockers": { "you": "ブロッククリーチャーを選択", "seat": "ブロッククリーチャーを選択中" },
-      "assignDamage": { "you": "ダメージを割り振る", "seat": "ダメージを割り振り中" },
-      "targets": { "you": "対象を選択", "seat": "対象を選択中" },
-      "payCost": { "you": "コストを支払う", "seat": "コストを支払い中" },
-      "mulligan": { "you": "初手", "seat": "マリガン" },
-      "bottomCards": { "you": "カードを下に置く", "seat": "カードを下に置き中" },
-      "discard": { "you": "カードを捨てる", "seat": "カードを捨て中" },
-      "chooseCards": { "you": "カードを選択", "seat": "カードを選択中" },
-      "choosePermanents": { "you": "パーマネントを選択", "seat": "パーマネントを選択中" },
-      "choosePlayers": { "you": "プレイヤーを選択", "seat": "プレイヤーを選択中" },
-      "order": { "you": "順番を決める", "seat": "順番を決定中" },
-      "castOrEnter": { "you": "唱え方を選択", "seat": "唱え方を選択中" },
-      "voteOrPiles": { "you": "投票または山を選択", "seat": "投票または山を選択中" },
-      "matchSetup": { "you": "マッチを準備", "seat": "マッチを準備中" },
-      "contest": { "you": "競技", "seat": "競技中" },
-      "decide": { "you": "選択する", "seat": "選択中" }
+      "priority": {
+        "you": "優先権",
+        "seat": "優先権"
+      },
+      "attackers": {
+        "you": "攻撃クリーチャーを選択",
+        "seat": "攻撃クリーチャーを選択中"
+      },
+      "blockers": {
+        "you": "ブロッククリーチャーを選択",
+        "seat": "ブロッククリーチャーを選択中"
+      },
+      "assignDamage": {
+        "you": "ダメージを割り振る",
+        "seat": "ダメージを割り振り中"
+      },
+      "targets": {
+        "you": "対象を選択",
+        "seat": "対象を選択中"
+      },
+      "payCost": {
+        "you": "コストを支払う",
+        "seat": "コストを支払い中"
+      },
+      "mulligan": {
+        "you": "初手",
+        "seat": "マリガン"
+      },
+      "bottomCards": {
+        "you": "カードを下に置く",
+        "seat": "カードを下に置き中"
+      },
+      "discard": {
+        "you": "カードを捨てる",
+        "seat": "カードを捨て中"
+      },
+      "chooseCards": {
+        "you": "カードを選択",
+        "seat": "カードを選択中"
+      },
+      "choosePermanents": {
+        "you": "パーマネントを選択",
+        "seat": "パーマネントを選択中"
+      },
+      "choosePlayers": {
+        "you": "プレイヤーを選択",
+        "seat": "プレイヤーを選択中"
+      },
+      "order": {
+        "you": "順番を決める",
+        "seat": "順番を決定中"
+      },
+      "castOrEnter": {
+        "you": "唱え方を選択",
+        "seat": "唱え方を選択中"
+      },
+      "voteOrPiles": {
+        "you": "投票または山を選択",
+        "seat": "投票または山を選択中"
+      },
+      "matchSetup": {
+        "you": "マッチを準備",
+        "seat": "マッチを準備中"
+      },
+      "contest": {
+        "you": "競技",
+        "seat": "競技中"
+      },
+      "decide": {
+        "you": "選択する",
+        "seat": "選択中"
+      }
     }
   },
   "outsideGame": {
@@ -3203,5 +3256,34 @@
       "laugh": "HA HA HA!",
       "flickCards": "thwip thwip!"
     }
+  },
+  "markers": {
+    "keywords": "キーワード",
+    "statuses": "状態",
+    "close": "閉じる",
+    "printed": "印刷された能力",
+    "granted": "付与された能力",
+    "goaded": "使嗾されている",
+    "goadedBy": "プレイヤー{{players}}に使嗾されている",
+    "suspected": "容疑をかけられている",
+    "solved": "解明済みの事件",
+    "unsolved": "未解明の事件",
+    "phasedOut": "フェイズ・アウト",
+    "ringBearer": "指輪所持者",
+    "unblockable": "ブロックされない",
+    "paired": "組になっている",
+    "classLevel": "クラス・レベル{{level}}",
+    "protectionFrom": "（{{quality}}）",
+    "payLife": "{{amount}}点のライフを支払う",
+    "sacrifice_one": "パーマネント１つを生け贄に捧げる",
+    "sacrifice_other": "パーマネント{{count}}個を生け贄に捧げる",
+    "sacrifice_few": "パーマネント{{count}}個を生け贄に捧げる",
+    "sacrifice_many": "パーマネント{{count}}個を生け贄に捧げる",
+    "entersCounters_one": "{{counter}}カウンター{{count}}個が置かれた状態で戦場に出る",
+    "entersCounters_other": "{{counter}}カウンター{{count}}個が置かれた状態で戦場に出る",
+    "entersCounters_few": "{{counter}}カウンター{{count}}個が置かれた状態で戦場に出る",
+    "entersCounters_many": "{{counter}}カウンター{{count}}個が置かれた状態で戦場に出る",
+    "partnerWith": "（{{name}}）",
+    "waterbend": "水の技{{cost}}"
   }
 }
