@@ -79,12 +79,12 @@ export function useKeyboardShortcuts({
         return;
       }
 
-      // Native activation, modal interaction and stack inspection take
-      // precedence over a board-wide pass.
+      // A dialog and a stack entry own their activation keys: they must never
+      // fall through to the priority pass behind them.
       if (
         (e.key === "Enter" || e.key === " " || e.key === "Spacebar")
         && target instanceof Element
-        && target.closest("button, a[href], summary, [role=button], dialog, [role=dialog], [data-stack-entry]") !== null
+        && target.closest("dialog, [role=dialog], [data-stack-entry]") !== null
       ) {
         return;
       }
