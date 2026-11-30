@@ -414,6 +414,29 @@ describe("GroupedPermanentDisplay collapsed creature groups", () => {
     expect(useUiStore.getState().selectedAttackers).toEqual([99, 1, 2, 3, 4, 5]);
   });
 
+  it("follows the visual through the attack step while the detailed picker stays open", async () => {
+    useUiStore.setState({ combatMode: "attackers" });
+    const { container } = renderGroup({ validAttackerIds: new Set([1, 2]) });
+    const visual = container.querySelector<HTMLElement>("[data-group-visual]")!;
+    let top = 45;
+    let moving = false;
+    vi.spyOn(visual, "getBoundingClientRect").mockImplementation(() => new DOMRect(20, top, 60, 40));
+    Object.defineProperty(visual, "getAnimations", {
+      value: () => moving ? [{ playState: "running" }] : [],
+    });
+    fireEvent.click(visual.querySelector("[data-object-id]")!);
+    const picker = screen.getByRole("button", { name: /^close$/i }).closest<HTMLElement>(".fixed")!;
+    expect(picker.style.top).toBe("93px");
+
+    moving = true;
+    top -= 10;
+    fireEvent.click(within(picker).getByRole("button", { name: "+1" }));
+    expect(picker.style.top).toBe("83px");
+    top -= 20;
+    moving = false;
+    await vi.waitFor(() => expect(picker.style.top).toBe("63px"));
+  });
+
   it("dispatches a concrete target choice from the picker", () => {
     const waitingFor = buildTargetSelectionWaitingFor({
       data: {
@@ -689,7 +712,8 @@ describe("BattlefieldRow render mode during blocker declaration", () => {
     });
 
     expect(container.querySelectorAll("[data-object-id]")).toHaveLength(3);
-    expect(screen.getByRole("button", { name: "Collapse Saproling group" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Collapse Saproling group" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Regroup duplicate creature groups" })).toBeNull();
   });
 
   it("does not expand a small group whose attackers this player cannot block", () => {

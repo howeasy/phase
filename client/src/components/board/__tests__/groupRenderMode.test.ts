@@ -38,6 +38,13 @@ describe("getGroupRenderMode", () => {
     }
   });
 
+  it.each([2, 3, 4])("uses a counted stack for %i matching tokens, including block targets", (count) => {
+    const tokens = { ...group(count), tokenFamily: "Saproling" };
+    expect(getGroupRenderMode(tokens, {
+      manualExpanded: false, containsBlockableAttackerDuringBlockers: true,
+    })).toBe("collapsed");
+  });
+
   it("collapses five or more matching permanents", () => {
     for (const count of [5, 8, 20]) {
       expect(getGroupRenderMode(group(count), {
@@ -68,7 +75,7 @@ describe("getGroupRenderMode", () => {
       expect(getGroupRenderMode(group(count), {
         manualExpanded: false,
         containsBlockableAttackerDuringBlockers: true,
-      })).toBe("expanded");
+      })).toBe("forcedExpanded");
     }
   });
 

@@ -20,7 +20,7 @@ import type { FilterKey } from "../components/modal/cardChoice/gridSelection";
  */
 export type BlockerAssignments = Map<ObjectId, Set<ObjectId>>;
 export type PreviewPlacement = "cursor" | "side";
-export type PreviewSource = "playerHand";
+export type PreviewSource = "playerHand" | "pointerHover";
 export type DebugContextMenuSurface =
   | "game"
   | "zone-viewer"

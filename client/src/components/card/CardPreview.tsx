@@ -114,7 +114,7 @@ interface CardPreviewProps {
    *  floating card that auto-dismisses on the next tap or scroll — used by the
    *  deck builder, where you browse many cards quickly and a full-screen
    *  takeover requiring a separate dismiss tap is too heavy. */
-  mobileLayout?: "modal" | "compact";
+  mobileLayout?: "modal" | "compact" | "hover";
   /** Object id of the originating player-hand card. When its DOM marker is
    *  present, desktop follow-mode previews grow out of that card and stay
    *  bottom-anchored like Arena instead of following the pointer. */
@@ -303,7 +303,7 @@ function CardPreviewInner({
   dockSide?: boolean;
   dockPosition?: CardPreviewDockPosition;
   onDismiss?: () => void;
-  mobileLayout?: "modal" | "compact";
+  mobileLayout?: CardPreviewProps["mobileLayout"];
   handOrigin: HandPreviewOrigin | null;
   mobileHandGesture: MobileHandGesture | null;
 }) {
@@ -405,7 +405,8 @@ function CardPreviewInner({
   const frameRef = useRef<number | null>(null);
   const altHeld = useUiStore((s) => s.altHeld);
   const [ctrlHeld, setCtrlHeld] = useState(false);
-  const isMobile = useIsMobile();
+  const narrowViewport = useIsMobile();
+  const isMobile = narrowViewport && mobileLayout !== "hover";
   const shouldReduceMotion = useReducedMotion();
   const animationSpeedMultiplier = usePreferencesStore((s) => s.animationSpeedMultiplier);
   const showCardPreviewFooter = usePreferencesStore((s) => s.showCardPreviewFooter) ?? true;
@@ -833,7 +834,7 @@ function CardPreviewInner({
         fallback={artFallback}
         reloadOtherSurfaces={reloadOtherSurfaces}
         onDismiss={onDismiss ?? dismissPreview}
-        layout={mobileLayout ?? "modal"}
+        layout={mobileLayout === "compact" ? "compact" : "modal"}
         report={reportContext}
       />
     );

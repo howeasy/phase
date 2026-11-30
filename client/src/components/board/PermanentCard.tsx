@@ -552,9 +552,10 @@ export const PermanentCard = memo(function PermanentCard({
   const reportsTouch = touchableRef != null;
   useEffect(() => (reportsTouch ? retainTouchTracking() : undefined), [reportsTouch]);
   const handlePointerEnter = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    if (isMobile || event.pointerType === "touch") return;
-    hoverObject(objectId); inspectObject(objectId);
-  }, [hoverObject, inspectObject, isMobile, objectId]);
+    if (event.pointerType === "touch") return;
+    hoverObject(objectId);
+    inspectObject(objectId, undefined, "hover", "cursor", "pointerHover");
+  }, [hoverObject, inspectObject, objectId]);
 
   // Composes with useLongPress's own `onPointerLeave` instead of replacing it —
   // this handler wins the key collision in the spread below, so dropping the
@@ -563,11 +564,11 @@ export const PermanentCard = memo(function PermanentCard({
   const cancelLongPress = longPressHandlers.onPointerLeave;
   const handlePointerLeave = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     cancelLongPress(event);
-    if (isMobile || event.pointerType === "touch") return;
+    if (event.pointerType === "touch") return;
     const nextObjectId = objectIdFromRelatedTarget(event.relatedTarget);
     hoverObject(nextObjectId);
-    inspectObject(nextObjectId);
-  }, [cancelLongPress, hoverObject, inspectObject, isMobile]);
+    inspectObject(nextObjectId, undefined, "hover", "cursor", "pointerHover");
+  }, [cancelLongPress, hoverObject, inspectObject]);
 
   const controllerIdentity = useGameStore(
     (s) => obj && s.gameState?.players?.find((p) => p.id === obj.controller)?.commander_color_identity,

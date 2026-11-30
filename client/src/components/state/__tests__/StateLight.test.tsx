@@ -54,6 +54,19 @@ describe("StateLight", () => {
     expect(wash).toHaveAttribute("data-state-side", "top");
   });
 
+  it("cross-fades a direct actor change without recoloring the outgoing wash", () => {
+    const { container, rerender } = render(<StateLight tone="emerald" side="bottom" act="me" />);
+    const outgoing = container.querySelector('[data-state-lit="true"]');
+    const incoming = container.querySelector('[data-state-tone="rose"]');
+    expect(incoming).toHaveAttribute("data-state-lit", "false");
+    rerender(<StateLight tone="rose" side="top" act="them" />);
+    expect(outgoing).toHaveAttribute("data-state-lit", "false");
+    expect(outgoing).toHaveAttribute("data-state-tone", "emerald");
+    expect(outgoing).toHaveAttribute("data-state-side", "bottom");
+    expect(incoming).toHaveAttribute("data-state-lit", "true");
+    expect(incoming).toHaveAttribute("data-state-side", "top");
+  });
+
   it("fades every tone in over 0.9s and out over 0.35s at the subtle strength", () => {
     const base = declarations(".state-light");
     expect(base.get("opacity")).toBe("0");

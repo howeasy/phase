@@ -171,35 +171,26 @@ function VisibleOpponentCardThumbnail({ cardId, card }: { cardId: ObjectId; card
   });
   const { handlers: hoverHandlers } = useCardHover(cardId);
 
-  if (src) {
-    return (
-      <img
-        src={src}
-        {...getCardImageSrcSetProps(src, rungs)}
-        alt={card.name}
-        // `pointer-events-auto` so the card is the hit-test target even when an
-        // ancestor opts out of pointer events (the split-seat fan wrapper does,
-        // so gaps between cards fall through to the seat header beneath). In the
-        // default layout the ancestor chain is already interactive, so this is a
-        // no-op there.
-        className="pointer-events-auto rounded-lg border border-gray-600 shadow-md object-cover"
-        style={cardStyle}
-        draggable={false}
-        {...hoverHandlers}
-        onError={() => advanceFailedSource?.(src)}
-      />
-    );
-  }
-
   return (
-    <div
-      role="img"
-      aria-label={card.name}
-      className="flex items-center justify-center rounded-lg border border-gray-600 bg-gray-700 text-xs text-gray-200 shadow-md"
-      style={cardStyle}
-      {...hoverHandlers}
-    >
-      {card.name}
+    <div className="pointer-events-auto" style={cardStyle} {...hoverHandlers}>
+      {src ? (
+        <img
+          src={src}
+          {...getCardImageSrcSetProps(src, rungs)}
+          alt={card.name}
+          className="h-full w-full rounded-lg border border-gray-600 object-cover shadow-md"
+          draggable={false}
+          onError={() => advanceFailedSource?.(src)}
+        />
+      ) : (
+        <div
+          role="img"
+          aria-label={card.name}
+          className="flex h-full items-center justify-center rounded-lg border border-gray-600 bg-gray-700 text-xs text-gray-200 shadow-md"
+        >
+          {card.name}
+        </div>
+      )}
     </div>
   );
 }

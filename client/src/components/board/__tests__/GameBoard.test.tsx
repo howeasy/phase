@@ -415,6 +415,14 @@ describe("GameBoard state light", () => {
     expect(paneLight).toHaveAttribute("data-state-tone", "rose");
   });
 
+  it("does not flash the split waiting reason on an automatic pass, but shows a real choice immediately", () => {
+    useGameStore.setState({ waitingFor: { type: "Priority", data: { player: 3 } } });
+    render(<GameBoard effectiveMultiplayerBoardLayout="split" />);
+    expect(screen.queryByTestId("seat-waiting-reason-3")).toBeNull();
+    act(() => useGameStore.setState({ waitingFor: waitingForFactory.targetSelection({ player: 3 }).build() }));
+    expect(screen.getByTestId("seat-waiting-reason-3")).toBeInTheDocument();
+  });
+
   it("keeps the wash mounted after a rose light clears so it can fade out", () => {
     useGameStore.setState({
       gameMode: "spectate",

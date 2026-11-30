@@ -16,7 +16,7 @@ import type { GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
 import { GameplayTooltip } from "../ui/GameplayTooltip.tsx";
 import { SelectField } from "../ui/SelectField.tsx";
 import { useBoardInteractionState } from "./BoardInteractionContext.tsx";
-import { BattlefieldRow } from "./BattlefieldRow.tsx";
+import { BattlefieldRow, PresentedBattlefieldRow, RegroupCreatures, useRowPresentation, type RowPresentation } from "./BattlefieldRow.tsx";
 import { ResizeHandle } from "../flexlayout/ResizeHandle.tsx";
 
 type OverflowZone = "lands" | "support" | "creatures";
@@ -91,12 +91,8 @@ export function BattlefieldZoneOverflow({
       ? SPLIT_COLLAPSE_GROUPS
       : (compact ? MOBILE_COLLAPSE_GROUPS : DESKTOP_COLLAPSE_GROUPS);
   const objectIds = useMemo(() => groups.flatMap((group) => group.ids), [groups]);
-  // Collapse by DISTINCT stack count, never body count: identical permanents
-  // already render as one grouped tile, so 7 Forests + 2 duals reads as ~3
-  // visible stacks — the space a body count of 9 implies is never actually
-  // occupied. Creatures always worked this way (token swarms); lands/support
-  // now match, so the crowding metric tracks what the player actually sees.
-  const collapseMetric = groups.length;
+  const presentation = useRowPresentation(groups, zone);
+  const collapseMetric = isCreatures ? presentation.totalVisibleCardSlots : groups.length;
   // Per-row user override (lands/support). Creatures have no preference, so they
   // always fall through to "auto" (the threshold compare below).
   const collapseLands = usePreferencesStore((s) => s.collapseLands);
@@ -109,6 +105,10 @@ export function BattlefieldZoneOverflow({
       : collapseMode === "off"
         ? false
         : collapseMetric > threshold;
+
+  // Discard the drawer request when its launcher disappears. On the next
+  // threshold crossing the tile starts closed, with no stale body scroll lock.
+  if (!collapsed && open) setOpen(false);
 
   useEffect(() => {
     if (!open) return;
@@ -137,8 +137,8 @@ export function BattlefieldZoneOverflow({
 
   if (!collapsed) {
     return (
-      <BattlefieldRow
-        groups={groups}
+      <PresentedBattlefieldRow
+        presentation={presentation}
         rowType={zone}
         dividerBeforeIndex={dividerBeforeIndex}
         className={className}
@@ -154,7 +154,7 @@ export function BattlefieldZoneOverflow({
         // (full P/T, keywords, counters, tapped state) rather than a summary
         // pill — combat-selected creatures float to the top for priority sight.
         <CreatureOverview
-          groups={groups}
+          presentation={presentation}
           objectIds={objectIds}
           onOpen={() => setOpen(true)}
         />
@@ -211,7 +211,7 @@ const CREATURE_GRID_VARS: CSSProperties = {
 } as CSSProperties;
 
 interface CreatureOverviewProps {
-  groups: GroupedPermanent[];
+  presentation: RowPresentation;
   objectIds: ObjectId[];
   onOpen: () => void;
 }
@@ -225,7 +225,7 @@ interface CreatureOverviewProps {
  *  - Scrollability is made obvious with top/bottom fades, a bouncing chevron,
  *    and a header hint whenever there's more below the fold.
  */
-function CreatureOverview({ groups, objectIds, onOpen }: CreatureOverviewProps) {
+function CreatureOverview({ presentation, objectIds, onOpen }: CreatureOverviewProps) {
   const { t } = useTranslation("game");
   const gameState = useGameStore((s) => s.gameState);
   const selectedAttackers = useUiStore((s) => s.selectedAttackers);
@@ -233,6 +233,7 @@ function CreatureOverview({ groups, objectIds, onOpen }: CreatureOverviewProps) 
   const { committedAttackerIds, incomingAttackerCounts } = useBoardInteractionState();
   const scrollRef = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ top: false, bottom: false });
+  const groups = presentation.renderedGroups;
 
   const objects = useMemo(
     () => objectIds
@@ -253,9 +254,8 @@ function CreatureOverview({ groups, objectIds, onOpen }: CreatureOverviewProps) 
       ...incomingAttackerCounts.keys(),
     ]);
     if (priority.size === 0) return groups;
-    const isPriority = (group: GroupedPermanent) => group.ids.some((id) => priority.has(id));
     return groups
-      .map((group, index) => ({ group, index, priority: isPriority(group) }))
+      .map((entry, index) => ({ group: entry, index, priority: entry.group.ids.some((id) => priority.has(id)) }))
       .sort((a, b) => Number(b.priority) - Number(a.priority) || a.index - b.index)
       .map((entry) => entry.group);
   }, [groups, selectedAttackers, committedAttackerIds, blockerAssignments, incomingAttackerCounts]);
@@ -279,7 +279,8 @@ function CreatureOverview({ groups, objectIds, onOpen }: CreatureOverviewProps) 
   }, [updateEdges, sortedGroups]);
 
   return (
-    <div className="flex h-full w-full flex-col gap-1">
+    <div className="relative flex h-full min-h-0 w-full flex-col gap-1">
+      <RegroupCreatures presentation={presentation} />
       <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 px-2 pt-0.5">
         <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-200">
           {t("battlefieldOverflow.creatures.label")}
@@ -303,10 +304,7 @@ function CreatureOverview({ groups, objectIds, onOpen }: CreatureOverviewProps) 
           {t("battlefieldOverflow.creatures.viewAll")}
         </button>
       </div>
-      {/* Floor the scroll region at one full card row (+ the pb-1 padding) so a
-          cramped half-row never clips the first row of creatures; flex-1 still
-          lets it grow to fill the available space. */}
-      <div className="relative min-h-[calc(var(--card-h)_+_0.25rem)] flex-1" style={CREATURE_GRID_VARS}>
+      <div className="relative min-h-0 flex-1" style={CREATURE_GRID_VARS}>
         <div
           aria-hidden
           className={`pointer-events-none absolute inset-x-0 top-0 z-10 h-5 bg-gradient-to-b from-slate-950 to-transparent transition-opacity ${edges.top ? "opacity-100" : "opacity-0"}`}
@@ -316,7 +314,7 @@ function CreatureOverview({ groups, objectIds, onOpen }: CreatureOverviewProps) 
           onScroll={updateEdges}
           className="thin-scrollbar h-full overflow-y-auto overscroll-contain px-1 pb-1"
         >
-          <BattlefieldRow groups={sortedGroups} rowType="creatures" fixedSize />
+          <PresentedBattlefieldRow presentation={{ ...presentation, renderedGroups: sortedGroups }} rowType="creatures" fixedSize />
         </div>
         <div
           aria-hidden

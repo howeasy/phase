@@ -406,6 +406,7 @@ describe("slim bar stacking", () => {
 
   it("keeps an expanded hand's resting layers unchanged while a card is dragged", () => {
     const hand = fanHand(3);
+    expect(hand).toHaveClass("pointer-events-auto");
     fireEvent.click(hand);
     // The container owns no layer; the cards do.
     expect(hand.style.zIndex).toBe("");
