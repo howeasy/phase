@@ -8,10 +8,8 @@ import { COMMANDER_ARM_PX, decideCardRelease } from "../../game/cardGesture/rele
 import {
   COMMANDER_CAST_GROW_RATIO,
   CommanderCastAffordance,
-  CommanderCastBurst,
-  type CommanderCastBurstState,
-  type CommanderCastLook,
 } from "../animation/CommanderCastAffordance.tsx";
+import { useCommanderCastStore, type CommanderCastLook } from "../../stores/commanderCastStore.ts";
 import { previewAutomaticManaPayment } from "../../game/manaPaymentPreview.ts";
 import { useCardCarry } from "../../animation/cardCarry.ts";
 import { UNPLAYABLE_ROSE_EDGE } from "../../animation/unplayableCard.ts";
@@ -218,9 +216,7 @@ function CommanderCard({
   const cardFrameRef = useRef<HTMLDivElement>(null);
   const cardElementRef = useRef<HTMLButtonElement | null>(null);
   const [hintSide, setHintSide] = useState<"left" | "right">("right");
-  const [burst, setBurst] = useState<CommanderCastBurstState | null>(null);
-  const burstKeyRef = useRef(0);
-  const clearBurst = useCallback(() => setBurst(null), []);
+  const burstEpoch = useRef(0);
   // One gesture: upward and vertically dominant only (80 px), re-read at
   // release, so a drag that returns below the band casts nothing. The click
   // path (inspect / ninjutsu) and double-click cast are untouched.
@@ -232,6 +228,7 @@ function CommanderCard({
     draggable: !interactionDisabled,
     disabled: interactionDisabled,
     restY: () => 0,
+    playable: canCast,
     decide: ({ offset }) => decideCardRelease({
       source: "commander",
       offset,
@@ -250,32 +247,34 @@ function CommanderCard({
       // `applied`. The flight itself is the engine-event VFX, which reads the
       // release origin the hook recorded before this ran.
       const rect = carry.enabled
-        ? cardElementRef.current?.getBoundingClientRect()
+        ? cardElementRef.current?.querySelector<HTMLElement>("[data-card-carry]")?.getBoundingClientRect()
         : undefined;
+      const epoch = burstEpoch.current;
+      const generation = useGameStore.getState().gameSessionGeneration;
       return dispatchActionWithOutcome(castAction).then((outcome) => {
         if (
           outcome.status === "applied"
+          && burstEpoch.current === epoch
+          && useGameStore.getState().gameSessionGeneration === generation
           && rect !== undefined
           && rect.width > 0
         ) {
-          burstKeyRef.current += 1;
-          setBurst({
+          useCommanderCastStore.getState().show({
             left: rect.left,
             top: rect.top,
             width: rect.width,
             height: rect.height,
             look: castLook,
-            key: burstKeyRef.current,
           });
         }
         return outcome;
       });
     },
     onLift: (_event, element) => {
+      burstEpoch.current += 1;
       carry.begin(element);
       cardElementRef.current = element;
       if (canCast) startManaPaymentPreview();
-      setBurst(null);
       const rect = element?.getBoundingClientRect();
       const frame = cardFrameRef.current;
       if (frame !== null && rect !== undefined) {
@@ -365,7 +364,9 @@ function CommanderCard({
         if (!canCast) nudge(nudgeRef.current);
         inspectObject(commander.id);
       }}
-      onDoubleClick={canCast ? () => dispatchAction(castAction) : undefined}
+      onDoubleClick={canCast && !interactionDisabled ? () => {
+        if (!gesture.consumeClick()) dispatchAction(castAction);
+      } : undefined}
       {...gesture.surface}
       whileDrag={carry.enabled
         ? { cursor: "grabbing", scale: 1 }
@@ -537,7 +538,6 @@ function CommanderCard({
       )}
       </motion.div>
       </motion.button>
-      <CommanderCastBurst burst={burst} onDone={clearBurst} />
     </div>
   );
 }

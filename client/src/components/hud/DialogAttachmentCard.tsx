@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import type { ObjectId } from "../../adapter/types.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
+import { submissionForPrompt } from "../../viewmodel/promptSubmission.ts";
 import { useCardHover } from "../../hooks/useCardHover.ts";
 import { isUnbounded, pillsOf, useCounterDisplay } from "../../hooks/useCounterDisplay.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
@@ -134,7 +135,8 @@ export function DialogAttachmentCard({ objectId, widthPx, onDismiss }: Props) {
       return;
     }
     if (isValidTarget) {
-      dispatchAction({ type: "ChooseTarget", data: { target: { Object: objectId } } });
+      const action = submissionForPrompt(waitingFor, { Object: objectId });
+      if (action) dispatchAction(action);
       // Auto-close on target select: the user's intent was decisive ("I
       // picked this target"). The engine moves to the next prompt; leaving
       // the dialog mounted would obscure that next prompt for no reason.

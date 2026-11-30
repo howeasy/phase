@@ -1,4 +1,8 @@
 {
+  "drag": {
+    "aim": "Arraste até uma opção destacada ou clique nela.",
+    "reorder": "Arraste {{card}} para mudar a ordem"
+  },
   "playerLatency": {
     "host": "Anfitrião",
     "waiting": "Aguardando",

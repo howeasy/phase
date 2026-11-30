@@ -81,6 +81,12 @@ describe("CommanderCastAffordance", () => {
     ).not.toHaveClass("commander-cast-rise");
   });
 
+  it("keeps the release line visible when an armed card uses reduced motion", () => {
+    const { getByTestId } = renderAffordance({ calm: true, armed: true });
+    expect(getByTestId("commander-cast-line").style.opacity).toBe("1");
+    expect(getByTestId("commander-cast-hint")).toHaveTextContent("Release to cast");
+  });
+
   it("keeps the signature motes still under reduced motion or speed 0", () => {
     const { container } = renderAffordance({ look: "signature", calm: true });
 

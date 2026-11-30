@@ -1,4 +1,4 @@
-import { useEffect, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
@@ -9,6 +9,10 @@ import {
 import type { ManaCost } from "../../adapter/types.ts";
 import { COMMANDER_ARM_PX } from "../../game/cardGesture/release.ts";
 import { ManaCostPips } from "../mana/ManaCostPips.tsx";
+import { useReducedMotion } from "framer-motion";
+import { useCommanderCastStore, type CommanderCastLook, type CommanderCastBurstState } from "../../stores/commanderCastStore.ts";
+import { useGameStore } from "../../stores/gameStore.ts";
+import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 
 /**
  * The command-zone cast identity, ported from
@@ -55,7 +59,6 @@ const VIOLET = {
 const SIGIL_MASK =
   "radial-gradient(circle, transparent 44%, #000 44.7%, #000 46.7%, transparent 47.3%, transparent 48%, #000 48.7%, transparent 49.3%)";
 
-export type CommanderCastLook = "commander" | "signature";
 
 export interface CommanderCastAffordanceProps {
   /** The pointer is holding the card (Lifting or Armed). */
@@ -82,6 +85,46 @@ export function CommanderCastAffordance({
   hintSide,
 }: CommanderCastAffordanceProps) {
   const { t } = useTranslation("game");
+  const hintRef = useRef<HTMLDivElement>(null);
+  // A side choice alone cannot bound a translated label at phone widths.
+  useLayoutEffect(() => {
+    const hint = hintRef.current;
+    const frame = hint?.parentElement;
+    if (!active || !hint || !frame) return;
+    const place = () => {
+      const rect = frame.getBoundingClientRect();
+      const viewport = window.visualViewport;
+      const left = (viewport?.offsetLeft ?? 0) + 8;
+      const top = (viewport?.offsetTop ?? 0) + 8;
+      const width = viewport?.width ?? window.innerWidth;
+      const height = viewport?.height ?? window.innerHeight;
+      hint.style.maxWidth = `${Math.max(0, width - 16)}px`;
+      const preferred = hintSide === "right" ? rect.right + HINT_SIDE_GAP_PX
+        : rect.left - HINT_SIDE_GAP_PX - hint.offsetWidth;
+      hint.style.left = `${Math.max(left, Math.min(preferred, left + width - 16 - hint.offsetWidth)) - rect.left}px`;
+      hint.style.right = "auto";
+      const grow = Number.parseFloat(getComputedStyle(frame).getPropertyValue("--commander-grow")) || 0;
+      hint.style.top = `${Math.max(top, Math.min(
+        rect.top - COMMANDER_ARM_PX - grow - HINT_LINE_GAP_PX,
+        top + height - 16 - hint.offsetHeight,
+      )) - rect.top}px`;
+    };
+    place();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    observer?.observe(frame);
+    observer?.observe(hint);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    window.visualViewport?.addEventListener("resize", place);
+    window.visualViewport?.addEventListener("scroll", place);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+      window.visualViewport?.removeEventListener("resize", place);
+      window.visualViewport?.removeEventListener("scroll", place);
+    };
+  }, [active, armed, hintSide, cost, tax, t]);
   // Nothing is on the table before the lift; mounting only while held also
   // keeps the hidden label out of the accessibility tree and out of the DOM
   // when the card is at rest.
@@ -127,7 +170,7 @@ export function CommanderCastAffordance({
         className="absolute left-1/2 w-[250%] -translate-x-1/2 border-t-2 border-dashed transition-opacity duration-150"
         style={{
           top: lineOffset,
-          opacity: armed ? 0 : 1,
+          opacity: armed && !calm ? 0 : 1,
           borderColor: `rgba(${palette.rgb},.75)`,
         }}
       />
@@ -178,8 +221,9 @@ export function CommanderCastAffordance({
       )}
 
       <div
+        ref={hintRef}
         data-testid="commander-cast-hint"
-        className="absolute z-20 whitespace-nowrap rounded-[9px] border px-3 py-1.5 text-[13px] font-semibold transition-all duration-150"
+        className="absolute z-20 w-max max-w-[calc(100vw-16px)] whitespace-normal break-words rounded-[9px] border px-3 py-1.5 text-[13px] font-semibold"
         style={{
           top: `calc(${lineOffset} - ${HINT_LINE_GAP_PX}px)`,
           ...(hintSide === "right"
@@ -222,15 +266,6 @@ export function CommanderCastAffordance({
   );
 }
 
-export interface CommanderCastBurstState {
-  readonly left: number;
-  readonly top: number;
-  readonly width: number;
-  readonly height: number;
-  readonly look: CommanderCastLook;
-  /** Monotonic key so a second cast restarts the animation. */
-  readonly key: number;
-}
 
 /**
  * The mock-up's release spark: a card-shaped gold ring, or the signature
@@ -243,13 +278,13 @@ export function CommanderCastBurst({
   onDone,
 }: {
   burst: CommanderCastBurstState | null;
-  onDone: () => void;
+  onDone: (key: number) => void;
 }) {
   useEffect(() => {
     if (burst === null) return;
     // `animationend` does not fire in every test/embedded renderer; the
     // timeout is the same length as the longest mock-up burst.
-    const timer = window.setTimeout(onDone, burst.look === "signature" ? 620 : 480);
+    const timer = window.setTimeout(() => onDone(burst.key), burst.look === "signature" ? 620 : 480);
     return () => window.clearTimeout(timer);
   }, [burst, onDone]);
 
@@ -264,7 +299,7 @@ export function CommanderCastBurst({
       data-testid="commander-cast-burst"
       data-look={burst.look}
       className={round ? "commander-cast-ripple" : "commander-cast-spark"}
-      onAnimationEnd={onDone}
+      onAnimationEnd={() => onDone(burst.key)}
       style={{
         position: "fixed",
         left: round ? burst.left + burst.width / 2 - 50 : burst.left,
@@ -280,4 +315,27 @@ export function CommanderCastBurst({
     />,
     document.body,
   );
+}
+
+/** Mounted with the board overlay, so a cast may remove its command-zone card
+ * before settlement without removing the release burst's owner. */
+export function CommanderCastBurstLayer() {
+  const bursts = useCommanderCastStore((s) => s.bursts);
+  const remove = useCommanderCastStore((s) => s.remove);
+  const clear = useCommanderCastStore((s) => s.clear);
+  const generation = useGameStore((s) => s.gameSessionGeneration);
+  const undo = useGameStore((s) => s.pendingUndoId);
+  const reduced = useReducedMotion();
+  const speed = usePreferencesStore((s) => s.animationSpeedMultiplier);
+  useEffect(() => {
+    clear();
+    return clear;
+  }, [generation, undo, clear]);
+  useEffect(() => {
+    if (bursts.length > 0 && (reduced || !(speed > 0))) clear();
+  }, [bursts, reduced, speed, clear]);
+  if (reduced || !(speed > 0)) return null;
+  return bursts.map((burst) => (
+    <CommanderCastBurst key={burst.key} burst={burst} onDone={remove} />
+  ));
 }

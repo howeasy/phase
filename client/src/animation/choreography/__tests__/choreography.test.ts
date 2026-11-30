@@ -21,6 +21,7 @@ import { FLIGHT_BATCH_MAX } from "../../../components/animation/cardVfx/cardFlig
 import { clearCounterFizzles } from "../../counterFizzle.ts";
 import { TOKEN_FADE_MS, TOKEN_STAGGER_MS } from "../../boardMotion.ts";
 import { clearTokenArrivals, peekTokenArrival } from "../../tokenArrival.ts";
+import { clearCardLandings, takeCardLanding } from "../../cardLanding.ts";
 import { createCardVfxPresenter } from "../../presenters/cardVfx.ts";
 import type { ChoreographyContext, ClassicPresenter } from "../../presenters/types.ts";
 import { presentEffect } from "../index.ts";
@@ -439,7 +440,7 @@ const cases: Case[] = [
     effect: zoneEntered,
     seed: () => seed(gameState(boardObject(X, "Stack")), gameState(boardObject(X))),
     specKinds: ["flight"],
-    none: ["reveal", "castArc:resolve-permanent"],
+    none: ["castArc:resolve-permanent"],
     accept: [],
   },
   {
@@ -488,6 +489,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   clearCounterFizzles();
   clearTokenArrivals();
+  clearCardLandings();
   useGameStore.getState().reset();
   useAnimationStore.getState().clearQueue();
   useAnimationStore.getState().setAnimationNewState(null);
@@ -496,6 +498,7 @@ beforeEach(() => {
 afterEach(() => {
   clearCounterFizzles();
   clearTokenArrivals();
+  clearCardLandings();
   useAnimationStore.getState().clearQueue();
   useAnimationStore.getState().setAnimationNewState(null);
   useGameStore.getState().reset();
@@ -1220,5 +1223,19 @@ describe("a step's mill batch", () => {
     expect(lastFlightDelay).toBeCloseTo((lastFlightIndex * (STEP_MS / 2)) / (count - 1), 8);
     expect(lastFlightDelay).toBeLessThanOrEqual(STEP_MS / 2);
     expect(timings[timings.length - 1]?.index).toBe(count - 1);
+  });
+});
+
+describe("permanent set-down identity", () => {
+  it.each(["none", "accept", "decline"] as const)("registers the same engine entry before the %s presenter", (mode) => {
+    seed(gameState(boardObject(X, "Stack")), gameState(boardObject(X)));
+    const effect = effectFor({
+      type: "ZoneChanged",
+      data: { object_id: X, from: "Stack", to: "Battlefield", record: { entered_incarnation: 12 } },
+    });
+    const { calls } = run(effect, mode);
+    expect(calls).not.toContain("reveal");
+    expect(takeCardLanding(X, 12, useGameStore.getState().gameSessionGeneration, 1)).toBe(true);
+    expect(takeCardLanding(X, 12, useGameStore.getState().gameSessionGeneration, 1)).toBe(false);
   });
 });

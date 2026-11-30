@@ -21,6 +21,7 @@ import { CardTextReference } from "../card/CardTextReference.tsx";
 import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
+import { submissionForPrompt } from "../../viewmodel/promptSubmission.ts";
 import { objectImageProps } from "../../services/cardImageLookup.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
@@ -274,7 +275,8 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   // offers it, otherwise inspect its source.
   const performEntryAction = () => {
     if (isValidTarget) {
-      dispatchAction({ type: "ChooseTarget", data: { target: { Object: choiceObjectId } } });
+      const action = submissionForPrompt(waitingFor, { Object: choiceObjectId });
+      if (action) dispatchAction(action);
     } else {
       inspectObject(entry.source_id);
     }
@@ -334,6 +336,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
       style={flightHidden ? { ...style, visibility: "hidden" } : style}
       data-stack-entry={entry.id}
       data-object-id={entry.id}
+      data-target-object-id={choiceObjectId}
       data-grouped-ids={groupedObjectIds && groupedObjectIds.length > 1 ? groupedObjectIds.join(" ") : undefined}
       data-card-hover
       role="button"

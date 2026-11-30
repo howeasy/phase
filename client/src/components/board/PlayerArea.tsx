@@ -453,6 +453,7 @@ export function PlayerArea({
         isEliminated ? "opacity-40 grayscale" : isPhasedOut ? "opacity-70" : ""
       }`}
       data-testid={`player-area-${playerId}`}
+      data-play-surface={playerId}
       data-phased-out={isPhasedOut ? "true" : undefined}
     >
       <div

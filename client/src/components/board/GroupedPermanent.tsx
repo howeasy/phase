@@ -12,6 +12,7 @@ import { useTranslation } from "react-i18next";
 
 import type { AttackerInfo, GameObject, ObjectId, WaitingFor } from "../../adapter/types.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
+import { submissionForPrompt } from "../../viewmodel/promptSubmission.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import type { GroupedPermanent as GroupedPermanentType } from "../../viewmodel/battlefieldProps";
@@ -613,13 +614,8 @@ function CollapsedGroupPicker({
         <ObjectChoiceList
           eligibleIds={context.eligibleIds}
           onChoose={(id) => {
-            dispatchAction({
-              type: "Equip",
-              data: {
-                equipment_id: waitingFor.data.equipment_id,
-                target_id: id,
-              },
-            });
+            const action = submissionForPrompt(waitingFor, { Object: id });
+            if (action) dispatchAction(action);
             onClose();
           }}
         />
@@ -628,7 +624,8 @@ function CollapsedGroupPicker({
         <ObjectChoiceList
           eligibleIds={context.eligibleIds}
           onChoose={(id) => {
-            dispatchAction({ type: "ChooseTarget", data: { target: { Object: id } } });
+            const action = submissionForPrompt(waitingFor, { Object: id });
+            if (action) dispatchAction(action);
             onClose();
           }}
         />

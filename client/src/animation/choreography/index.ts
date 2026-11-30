@@ -6,6 +6,7 @@
 import { cardVfxSpecFor } from "../../components/animation/cardVfx/cardVfxSpecs.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { rememberCardLanding } from "../cardLanding.ts";
 import { eventCategory } from "../types.ts";
 import type { AnimationEvent, StepEffect } from "../types.ts";
 import type { Choreography, ChoreographyContext } from "../presenters/types.ts";
@@ -71,6 +72,16 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
   // enqueue still presents, at pace 0.
   const effectPacing = effect.pacing ?? 1;
   if (!(effectPacing > 0) && eventCategory(event.type) === "effects") return;
+  // Register before either presenter consumes the flight. The permanent's
+  // committed surface owns the final set-down, in both animation styles.
+  if (event.type === "ZoneChanged" && event.data.to === "Battlefield" && event.data.from !== null) {
+    rememberCardLanding(
+      event.data.object_id,
+      event.data.record?.entered_incarnation,
+      useGameStore.getState().gameSessionGeneration,
+      context.snapshotSeq,
+    );
+  }
   // The Classic fallback can run later (the card VFX layer gives up on a face),
   // so its context carries how long ago the effect was offered and what is left
   // of the step at that moment, not the step's original duration. Step durations

@@ -21,6 +21,7 @@ import { getOpponentDisplayName, useMultiplayerStore } from "../../stores/multip
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { partitionByType } from "../../viewmodel/battlefieldProps.ts";
+import { submissionForPrompt } from "../../viewmodel/promptSubmission.ts";
 import {
   getAllOpponentIds,
   getOpponentIds,
@@ -213,9 +214,11 @@ export function OpponentHud({
 
   const handlePlayerTarget = useCallback(
     (targetPlayerId: number) => {
-      dispatch({ type: "ChooseTarget", data: { target: { Player: targetPlayerId } } });
+      if (!canActForWaitingState) return;
+      const action = submissionForPrompt(useGameStore.getState().waitingFor, { Player: targetPlayerId });
+      if (action) dispatch(action);
     },
-    [dispatch],
+    [canActForWaitingState, dispatch],
   );
   const handleSelectFocus = useCallback(
     (opId: PlayerId) => {

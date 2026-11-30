@@ -1,4 +1,8 @@
 {
+  "drag": {
+    "aim": "Auf eine markierte Auswahl ziehen oder sie anklicken.",
+    "reorder": "{{card}} zum Umsortieren ziehen"
+  },
   "playerLatency": {
     "host": "Host",
     "waiting": "Warten",

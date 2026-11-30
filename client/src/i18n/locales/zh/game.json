@@ -1,4 +1,8 @@
 {
+  "drag": {
+    "aim": "拖到高亮选项上，或点击它。",
+    "reorder": "拖动{{card}}来调整顺序"
+  },
   "abilityBlock": {
     "badge": "已阻止",
     "cantActivateDuring": "现在无法起动",

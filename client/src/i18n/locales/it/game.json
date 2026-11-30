@@ -1,4 +1,8 @@
 {
+  "drag": {
+    "aim": "Trascina su una scelta evidenziata o fai clic su di essa.",
+    "reorder": "Trascina {{card}} per cambiare l’ordine"
+  },
   "playerLatency": {
     "host": "Host",
     "waiting": "In attesa",

@@ -86,6 +86,7 @@ const CompanionFanCard = memo(function CompanionFanCard({
     // shake home, so the drag must be available whenever the board is.
     draggable: !interactionDisabled,
     disabled: interactionDisabled,
+    playable: canActivate,
     restY: () => restingY + arcOffset,
     decide: ({ offset }) => decideCardRelease({
       source: "companion",

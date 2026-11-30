@@ -20,6 +20,7 @@ import {
   isLibraryCardRevealedToViewer,
 } from "../../viewmodel/gameStateView.ts";
 import { TARGET_MARK } from "../../viewmodel/boardAffordance.ts";
+import { submissionForPrompt } from "../../viewmodel/promptSubmission.ts";
 import {
   collectObjectActions,
   isManaObjectAction,
@@ -225,7 +226,10 @@ export function ZoneViewer({
                       setPendingAbilityChoice({ objectId: obj.id, actions: delveActions });
                     }
                   }}
-                  onTarget={() => dispatchAction({ type: "ChooseTarget", data: { target: { Object: obj.id } } })}
+                  onTarget={() => {
+                    const action = submissionForPrompt(useGameStore.getState().waitingFor, { Object: obj.id });
+                    if (action) dispatchAction(action);
+                  }}
                   onCast={() => handleCast(obj, castActions)}
                 />
               );

@@ -11,6 +11,7 @@ import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { getPlayerDisplayName, useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { getWaitingForPlayerChoiceIds } from "../../viewmodel/gameStateView.ts";
+import { submissionForPrompt } from "../../viewmodel/promptSubmission.ts";
 import { ScoreBadge } from "../draft/ScoreBadge.tsx";
 import { ManualManaToggle } from "../board/ManualManaToggle.tsx";
 import { SandboxLifeCorrection } from "../board/SandboxLifeCorrection.tsx";
@@ -74,7 +75,8 @@ export function PlayerHud({ ref }: PlayerHudProps) {
 
   const handleTargetClick = useCallback(() => {
     if (isValidTarget) {
-      dispatch({ type: "ChooseTarget", data: { target: { Player: playerId } } });
+      const action = submissionForPrompt(useGameStore.getState().waitingFor, { Player: playerId });
+      if (action) dispatch(action);
     }
   }, [isValidTarget, dispatch, playerId]);
 

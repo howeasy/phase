@@ -1,4 +1,8 @@
 {
+  "drag": {
+    "aim": "Faites glisser vers un choix en surbrillance ou cliquez dessus.",
+    "reorder": "Faites glisser {{card}} pour changer l’ordre"
+  },
   "playerLatency": {
     "host": "Hôte",
     "waiting": "En attente",

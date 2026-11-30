@@ -64,13 +64,13 @@ export function ActionButton() {
   const selectedAttackers = useUiStore((s) => s.selectedAttackers);
   const selectAllAttackers = useUiStore((s) => s.selectAllAttackers);
   const blockerAssignments = useUiStore((s) => s.blockerAssignments);
-  const assignBlocker = useUiStore((s) => s.assignBlocker);
-  const removeBlockerAssignment = useUiStore((s) => s.removeBlockerAssignment);
+  const toggleBlockerAssignment = useUiStore((s) => s.toggleBlockerAssignment);
   const clearCombatSelection = useUiStore((s) => s.clearCombatSelection);
   const setCombatMode = useUiStore((s) => s.setCombatMode);
   const setCombatClickHandler = useUiStore((s) => s.setCombatClickHandler);
   const pendingBlocker = useUiStore((s) => s.pendingBlocker);
   const setPendingBlocker = useUiStore((s) => s.setPendingBlocker);
+  const attackTargetAssignments = useUiStore((s) => s.attackTargetAssignments);
 
   const blockerPairs = useMemo(
     () => blockerAssignmentPairs(blockerAssignments),
@@ -166,27 +166,13 @@ export function ActionButton() {
       if (pendingBlocker !== null) {
         const validTargetsForBlocker = validBlockTargets[pendingBlocker] ?? [];
         if (combatAttackerIds.includes(objectId) && validTargetsForBlocker.includes(objectId)) {
-          if (blockerAssignments.get(pendingBlocker)?.has(objectId)) {
-            removeBlockerAssignment(pendingBlocker, objectId);
-          } else {
-            assignBlocker(pendingBlocker, objectId);
-          }
+          toggleBlockerAssignment(pendingBlocker, objectId);
         }
       }
     },
-    [pendingBlocker, setPendingBlocker, validBlockerIds, validBlockTargets, combatAttackerIds, assignBlocker, blockerAssignments, removeBlockerAssignment],
+    [pendingBlocker, setPendingBlocker, validBlockerIds, validBlockTargets, combatAttackerIds, toggleBlockerAssignment],
   );
 
-  useEffect(() => {
-    if (mode === "combat-blockers") {
-      setCombatClickHandler(handleBlockerClick);
-    }
-    return () => {
-      if (mode === "combat-blockers") {
-        setCombatClickHandler(null);
-      }
-    };
-  }, [mode, handleBlockerClick, setCombatClickHandler]);
 
   // Reset pending blocker on mode change
   useEffect(() => {
@@ -224,8 +210,34 @@ export function ActionButton() {
     }
   }
 
+  // A refreshed declaration/session invalidates the unsubmitted draft.
+  const declarationPrompt = waitingFor?.type === "DeclareAttackers" || waitingFor?.type === "DeclareBlockers"
+    ? waitingFor : null;
+  const sessionGeneration = useGameStore((s) => s.gameSessionGeneration);
+  const seenDeclaration = useRef({ prompt: declarationPrompt, generation: sessionGeneration });
+  useEffect(() => {
+    if (seenDeclaration.current.prompt === declarationPrompt && seenDeclaration.current.generation === sessionGeneration) return;
+    seenDeclaration.current = { prompt: declarationPrompt, generation: sessionGeneration };
+    setShowTargetPicker(false);
+    clearCombatSelection();
+    if (declarationPrompt && canActForWaitingState) {
+      setCombatMode(declarationPrompt.type === "DeclareAttackers" ? "attackers" : "blockers");
+    }
+  }, [declarationPrompt, sessionGeneration, canActForWaitingState, clearCombatSelection, setCombatMode]);
+  useEffect(() => {
+    if (mode === "combat-blockers") {
+      setCombatClickHandler(handleBlockerClick);
+    }
+    return () => {
+      if (mode === "combat-blockers") {
+        setCombatClickHandler(null);
+      }
+    };
+  }, [mode, handleBlockerClick, setCombatClickHandler, blockerAssignments, declarationPrompt, sessionGeneration]);
   function handleConfirmAttackers() {
-    if (isMultiTarget) {
+    if (!canActForWaitingState) return;
+    const allAimed = selectedAttackers.every((id) => attackTargetAssignments.has(id));
+    if (isMultiTarget && !allAimed) {
       setShowTargetPicker(true);
       return;
     }
@@ -233,6 +245,7 @@ export function ActionButton() {
       selectedAttackers,
       validAttackTargetsByAttacker,
       validAttackTargets,
+      attackTargetAssignments,
     );
     if (attacks == null) {
       // A present support map can authoritatively give a selected candidate no
@@ -304,6 +317,7 @@ export function ActionButton() {
         validTargets={validAttackTargets}
         validTargetsByAttacker={validAttackTargetsByAttacker}
         selectedAttackers={selectedAttackers}
+        initialAssignments={attackTargetAssignments}
         onConfirm={handleTargetPickerConfirm}
         onCancel={() => setShowTargetPicker(false)}
       />
@@ -615,6 +629,7 @@ export function ActionButton() {
           validTargets={validAttackTargets}
           validTargetsByAttacker={validAttackTargetsByAttacker}
           selectedAttackers={selectedAttackers}
+          initialAssignments={attackTargetAssignments}
           onConfirm={handleTargetPickerConfirm}
           onCancel={() => setShowTargetPicker(false)}
         />
