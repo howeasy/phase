@@ -359,6 +359,12 @@ export const GameBoard = memo(function GameBoard({
                   gridTemplateColumns: splitSeats
                     .map((id) => (opponents.includes(id) ? "minmax(0, 1fr)" : SEAT_OUT_MARKER_WIDTH))
                     .join(" "),
+                  // One explicit full-height row. An implicit auto row relies on
+                  // `align-content` stretching to fill the band; stating it keeps
+                  // every seat pane flush to the band at large viewports, where
+                  // the pane content is short enough that a centred auto row
+                  // otherwise shows empty bands above and below the panes.
+                  gridTemplateRows: "minmax(0, 1fr)",
                 }}
               >
                 {splitSeats.map((opponentId) => (!opponents.includes(opponentId) ? (

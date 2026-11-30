@@ -476,6 +476,22 @@ describe("CardVfxLayer present contract", () => {
     expect(classic).not.toHaveBeenCalled();
   });
 
+  it.each([90, 17, 12])("remeasures a %i-degree source after its flight face loads", async angle => {
+    const { present } = await readyLayer();
+    const source = handCard(X);
+    const classic = present(spec(X, CAST, { startFace: face(X), endFace: face(X) }));
+    const r = angle * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+    source.style.transform = `matrix(${c}, ${s}, ${-s}, ${c}, 0, 0)`;
+    source.getBoundingClientRect = () => new DOMRect(300 - CARD_W / 2, 200 - CARD_H / 2, CARD_W, CARD_H);
+    await act(async () => { fireEvent.load(faceLoader()!); });
+    await frames(1);
+    const flight = last(flightRenders())!.children!.find(child => child.name === "card-flight")!;
+    expect(flight.position[0]).toBeCloseTo(300);
+    expect(flight.position[1]).toBeCloseTo(-200);
+    expect(flight.object.rotation.z).toBeCloseTo(-r);
+    expect(classic).not.toHaveBeenCalled();
+  });
+
   it("V3-1g (i): a second present for a flying object hands off from its pose with no unveil between", async () => {
     const { present } = await readyLayer();
     handCard(X);
@@ -795,6 +811,26 @@ describe("CardVfxLayer present contract", () => {
     await advance(DRAW_FLIGHT_MS + LAND_STATIONARY_WAIT_MAX_MS + 10 * FRAME_MS);
     expect(veiled(X)).toBe(false);
     expect(unveilSpy).toHaveBeenCalledWith(X);
+  });
+
+  it("loads the committed hand's responsive image eagerly, even inside the hidden GL loader", async () => {
+    vi.spyOn(classicPresenter, "measureHandSlot").mockReturnValue({
+      x: 250, y: 500, width: 135, height: 189, angleDeg: -14, facingDeg: 0,
+    });
+    const { present } = await readyLayer();
+    anchor({ "data-library-pile": "0" }, 40, 100);
+    const original = vi.mocked(useCardImage).getMockImplementation()!;
+    vi.mocked(useCardImage).mockImplementationOnce((...args) => ({
+      ...original(...args), rungs: { small: "/small.jpg", normal: "/normal.jpg" },
+    }));
+    present({
+      ...spec(X, { from: "Library", to: "Hand", ownerId: 0 }, { startFace: null, endFace: face(X) }),
+      drawSlot: { ownerId: 0, slotIndex: 0, drawCount: 1 },
+    });
+    const image = faceLoader()!;
+    expect(image.getAttribute("srcset")).toBe("/small.jpg 146w, /normal.jpg 488w");
+    expect(image.getAttribute("sizes")).toBe("135px");
+    expect(image.getAttribute("loading")).toBe("eager");
   });
 
   it.each([0, 1])("keeps player %s's draw in its predicted slot through later beats, then unveils in place", async (ownerId) => {

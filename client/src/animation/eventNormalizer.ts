@@ -482,6 +482,12 @@ function stepDuration(
         );
       }
     }
+    if (from === "Hand" && to === "Library") {
+      duration = Math.max(duration,
+        batchRunMs(CARD_DRAW_FLIGHT_STAGGER_MS, size,
+          presentation === "fade" ? CARD_DRAW_FADE_MS : CARD_DRAW_FLIGHT_MS) * batch.pacing
+          + (presentation === "new" ? CARD_VFX_FALLBACK_MAX_MS : 0));
+    }
     if (from === "Library" && to === "Graveyard") {
       duration = Math.max(
         duration,
@@ -685,6 +691,16 @@ export function normalizeEvents(
 
     if (MERGE_TYPES.has(event.type) && steps.length > 0) {
       const lastStep = steps[steps.length - 1];
+      // A return and shuffle must finish before the whole redraw starts,
+      // including when no new card reuses an old object id.
+      if (isCardDraw(event) && lastStep.effects.some(({ event: prior }) =>
+        libraryShuffle(prior) || (prior.type === "ZoneChanged" &&
+          prior.data.from === "Hand" && prior.data.to === "Library"))) {
+        const step = { effects: [effect], duration: effect.duration };
+        steps.push(step);
+        arrivals.set(event.data.object_id, { zone: "Hand", step });
+        continue;
+      }
       // A card cannot leave a zone it is still flying into. Do not hand
       // the second route to the layer in the first route's presentation.
       if (event.type === "ZoneChanged") {

@@ -31,6 +31,9 @@ export interface LiveRect {
  * seat plate before the rail tab that also carries `data-player-hud`.
  */
 export type AnchorSelectors = readonly string[];
+type AnchorTargets = readonly (string | Element)[];
+const elementKeys = new WeakMap<Element, number>();
+let nextElementKey = 0;
 
 const EMPTY: ReadonlyMap<string, LiveRect> = new Map();
 /** Frames of stillness after which the loop parks. Long enough that a CSS
@@ -65,17 +68,23 @@ function rectsDiffer(previous: LiveRect | undefined, next: LiveRect): boolean {
     || Math.abs(before.angleDeg - after.angleDeg) > 0.01;
 }
 
-function signatureOf(anchors: ReadonlyMap<string, AnchorSelectors>): string {
+function signatureOf(anchors: ReadonlyMap<string, AnchorTargets>): string {
   let signature = "";
   for (const [key, selectors] of anchors) {
-    signature += `${key}\u0001${selectors.join("\u0002")}\u0003`;
+    const targets = selectors.map(target => {
+      if (typeof target === "string") return target;
+      let id = elementKeys.get(target);
+      if (id === undefined) { id = ++nextElementKey; elementKeys.set(target, id); }
+      return `element:${id}`;
+    });
+    signature += `${key}\u0001${targets.join("\u0002")}\u0003`;
   }
   return signature;
 }
 
 function liveRectOf(element: Element, measure?: (element: Element) => LiveRect): LiveRect {
-  const rect = measure ? measure(element) : element.getBoundingClientRect();
-  const box = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+  const rect: LiveRect = measure ? measure(element) : element.getBoundingClientRect();
+  const box: LiveRect = { left: rect.left, top: rect.top, width: rect.width, height: rect.height, outline: rect.outline };
   return measure ? box : outlined(element, box);
 }
 
@@ -85,7 +94,7 @@ function liveRectOf(element: Element, measure?: (element: Element) => LiveRect):
  *  own turned box beside them; `trimArrowEndpoints` intersects the arrow with
  *  that outline. A quarter turn is therefore exact (its bounds *are* the
  *  card's visible edge), and an arbitrary tilt no longer stops short. */
-function outlined(element: Element, box: LiveRect): LiveRect {
+export function outlined(element: Element, box: LiveRect): LiveRect {
   if (!(element instanceof HTMLElement) || element.offsetWidth <= 0 || element.offsetHeight <= 0) {
     return box;
   }
@@ -182,7 +191,7 @@ function isOverlayEvent(event: Event): boolean {
  * entries to the visible band).
  */
 export function useLiveElementRects(
-  anchors: ReadonlyMap<string, AnchorSelectors>,
+  anchors: ReadonlyMap<string, AnchorTargets>,
   measure?: (element: Element) => LiveRect,
 ): ReadonlyMap<string, LiveRect> {
   const [rects, setRects] = useState<ReadonlyMap<string, LiveRect>>(EMPTY);
@@ -241,9 +250,9 @@ export function useLiveElementRects(
       // `measure` owns its own clipping and may legitimately report zero height
       // (a stack entry scrolled out of the pile's visible band); its width
       // remains non-zero, so the size test covers both.
-      function firstVisible(selectors: AnchorSelectors): LiveRect | null {
+      function firstVisible(selectors: AnchorTargets): LiveRect | null {
         for (const selector of selectors) {
-          for (const element of document.querySelectorAll(selector)) {
+          for (const element of typeof selector === "string" ? document.querySelectorAll(selector) : [selector]) {
             seen.add(element);
             observe(element);
             const rect = liveRectOf(element, measureRef.current);
@@ -314,6 +323,7 @@ export function useLiveElementRects(
 
     window.addEventListener("resize", wake);
     window.visualViewport?.addEventListener("resize", wake);
+    window.visualViewport?.addEventListener("scroll", wake);
     // Capture-phase `scroll` catches scrolling inside inner containers (the
     // crowded-creature overflow grid, the stack pile) where no window resize
     // ever fires.
@@ -351,6 +361,7 @@ export function useLiveElementRects(
       if (rafId !== 0) cancelAnimationFrame(rafId);
       window.removeEventListener("resize", wake);
       window.visualViewport?.removeEventListener("resize", wake);
+      window.visualViewport?.removeEventListener("scroll", wake);
       window.removeEventListener("scroll", wake, true);
       document.removeEventListener("transitionrun", onTransitionStart, true);
       document.removeEventListener("animationstart", onTransitionStart, true);

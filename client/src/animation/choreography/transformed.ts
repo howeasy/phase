@@ -2,6 +2,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { TRANSFORM_TOTAL_MS, momentScale } from "../gapsMotion.ts";
 import type { Choreography } from "../presenters/types.ts";
 import { visiblePostEventSnapshot, visiblePreEventSnapshot } from "./snapshots.ts";
+import { posedRect } from "../../components/animation/cardVfx/cardAnchors.ts";
 
 /**
  * CR 701.27a: a double-faced permanent transforms; CR 701.27b: a face-up
@@ -45,7 +46,7 @@ export const presentTransformed: Choreography = (effect, context) => {
   context.holdStepFor?.(TRANSFORM_TOTAL_MS * timeScale);
   classic.spawnCardTurn({
     objectId,
-    position: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+    position: posedRect(rect, classic.cardElement(objectId)),
     before,
     after,
     timeScale,

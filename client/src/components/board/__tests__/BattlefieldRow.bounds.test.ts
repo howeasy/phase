@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { creatureCardHeightBounds } from "../BattlefieldRow.tsx";
-import { fitBattlefieldLines } from "../boardSizing.ts";
+import { creatureHeightDemand, fitBattlefieldLines, getStackCardSize } from "../boardSizing.ts";
 
 /**
  * Upstream creature sizing (owner review 2026-11-29 reversed the slim bar's
@@ -29,6 +29,41 @@ describe("creatureCardHeightBounds", () => {
         expect(min).toBeLessThanOrEqual(max);
       }
     }
+  });
+});
+
+describe("creatureHeightDemand", () => {
+  it("never lets a larger preference shrink an opponent's request", () => {
+    const focused = [0.8, 1, 1.25].map(p =>
+      creatureHeightDemand(289, p, { opponent: true, splitOverview: false }));
+    expect(focused).toEqual([289, 289, 361.25]);
+    expect(focused[0]).toBeLessThanOrEqual(focused[1]);
+    expect(focused[1]).toBeLessThanOrEqual(focused[2]);
+
+    const split = [0.8, 1, 1.25].map(p =>
+      creatureHeightDemand(289, p, { opponent: true, splitOverview: true }));
+    expect(split[0]).toBeCloseTo(289);
+    expect(split[1]).toBeCloseTo(361.25);
+    expect(split[2]).toBeCloseTo(451.5625);
+  });
+
+  it("keeps the owner's board proportional to the preference", () => {
+    expect(creatureHeightDemand(150, 0.8, { opponent: false, splitOverview: false })).toBeCloseTo(120);
+    expect(creatureHeightDemand(150, 1, { opponent: false, splitOverview: false })).toBe(150);
+    expect(creatureHeightDemand(150, 1.25, { opponent: false, splitOverview: false })).toBe(187.5);
+  });
+});
+
+describe("getStackCardSize", () => {
+  it("scales the shipped 240×335 face instead of plateauing past 1080p", () => {
+    expect(getStackCardSize(1)).toMatchObject({ width: 240, height: 335 });
+    expect(getStackCardSize(1, 1400 / 1080)).toMatchObject({ width: 311, height: 434 });
+    expect(getStackCardSize(1, 2080 / 1080)).toMatchObject({ width: 462, height: 645 });
+    expect(getStackCardSize(1, 2)).toMatchObject({ width: 480, height: 670 });
+  });
+
+  it("keeps the shipped deep-stack shrink at widget scale 1", () => {
+    expect(getStackCardSize(2)).toMatchObject({ width: 204, height: 285 });
   });
 });
 

@@ -41,6 +41,8 @@ function mount(attribute: string, value: string | number, box: DOMRect): HTMLEle
   const element = document.createElement("div");
   element.setAttribute(attribute, String(value));
   element.getBoundingClientRect = () => box;
+  Object.defineProperty(element, "offsetWidth", { value: box.width });
+  Object.defineProperty(element, "offsetHeight", { value: box.height });
   document.body.append(element);
   return element;
 }

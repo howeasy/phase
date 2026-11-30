@@ -346,7 +346,7 @@ class CardVfxSceneRuntime implements CardVfxScene, EffectHost {
     const from =
       previous && !previous.isReleased()
         ? previous.currentState()
-        : request.from && restingState(request.from, request.flip);
+        : request.from && restingState(request.from, request.flip, request.route.from !== "Hand");
     if (!from) return false;
     if (previous) {
       // One object, one flight.

@@ -31,8 +31,8 @@ export function AbilityCopyAnimation({ copy, onComplete }: AbilityCopyAnimationP
   return (
     <motion.div
       data-ability-copy
-      initial={{ x: 0, y: 0 }}
-      animate={{ x: to.x - from.x, y: to.y - from.y }}
+      initial={{ x: 0, y: 0, rotate: copy.angleDeg ?? 0 }}
+      animate={{ x: to.x - from.x, y: to.y - from.y, rotate: 0 }}
       transition={{
         duration: (ACTIVATED_ABILITY_COPY_MS * copy.timeScale) / 1000,
         ease: MOMENT_EASE_OUT_CURVE,

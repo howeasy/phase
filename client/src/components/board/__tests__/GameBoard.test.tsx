@@ -155,6 +155,24 @@ describe("GameBoard multiplayer layout", () => {
     expect(screen.queryByTestId("player-area-3")).toBeNull();
   });
 
+  it.each([3, 4, 5, 6])("fills the split band with independently addressable seats in a %s-player game", (count) => {
+    const ids = Array.from({ length: count }, (_, id) => id);
+    useGameStore.setState({ gameState: buildGameState({
+      players: buildPlayers(ids.map(id => ({ id, life: 40 }))),
+      seat_order: ids,
+      eliminated_players: [],
+    }) });
+
+    const { container } = render(<GameBoard effectiveMultiplayerBoardLayout="split" />);
+
+    const seats = container.querySelector<HTMLElement>("[data-split-seats]");
+    expect(seats?.style.gridTemplateRows).toBe("minmax(0, 1fr)");
+    for (const id of ids.slice(1)) {
+      expect(screen.getByTestId(`opponent-seat-pane-${id}`)).toBeInTheDocument();
+      expect(screen.getByTestId(`player-area-${id}`)).toBeInTheDocument();
+    }
+  });
+
   it("renders each live opponent once plus local player in split mode", () => {
     usePreferencesStore.setState({ multiplayerBoardLayout: "split" });
 

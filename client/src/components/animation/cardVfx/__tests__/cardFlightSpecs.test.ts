@@ -133,6 +133,16 @@ describe("cardFlightSpecFor", () => {
     expect(cardFlightSpecFor(zoneChanged("Library", "Hand"), context(pre, stateWith()))).toBeNull();
   });
 
+  it("leaves another player's draw and return to the Classic flight beneath their plate", () => {
+    const pre = stateWith(hidden(card.params({ zone: "Library" }).build()));
+    const own = stateWith(visible(card.inHand().build()));
+    expect(cardVfxSpecFor(zoneChanged("Library", "Hand"), context(pre, own))).not.toBeNull();
+    const theirs = stateWith(hidden(gameObjectFactory.withId(X).named("Secret Draw").ownedBy(1).inHand().build()));
+    expect(cardVfxSpecFor(zoneChanged("Library", "Hand"), context(pre, theirs))).toBeNull();
+    const library = stateWith(hidden(gameObjectFactory.withId(X).ownedBy(1).params({ zone: "Library" }).build()));
+    expect(cardVfxSpecFor(zoneChanged("Hand", "Library"), context(theirs, library))).toBeNull();
+  });
+
   it.each([3, 7])("V5-2: %i draws in one step keep the full 90 ms between them", (count) => {
     const draws = Array.from({ length: count }, (_, i): AnimationEvent => ({
       type: "ZoneChanged",
@@ -211,6 +221,20 @@ describe("cardFlightSpecFor", () => {
 });
 
 describe("cardFlightSpecFor zone moves", () => {
+  it("returns a reused mulligan card face down, then draws it from a back, not its old hand face", () => {
+    const pre = stateWith(visible(card.inHand().build()));
+    const post = stateWith(visible(card.inHand().build()));
+    const returned = zoneChanged("Hand", "Library");
+    const drawn = zoneChanged("Library", "Hand");
+    const ctx = context(pre, post, 1, [returned, drawn]);
+    expect(cardFlightSpecFor(returned, ctx)).toMatchObject({
+      startFace: { cardName: "Llanowar Elves" }, endFace: null,
+    });
+    expect(cardFlightSpecFor(drawn, ctx)).toMatchObject({
+      startFace: null, endFace: { cardName: "Llanowar Elves" },
+    });
+  });
+
   const SOURCE = 3;
   const TOKEN = 50;
 

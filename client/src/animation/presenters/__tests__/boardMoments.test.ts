@@ -22,6 +22,7 @@ function card(id: number, x: number, members?: string) {
   if (members) el.dataset.groupedIds = members;
   el.getBoundingClientRect = () => new DOMRect(x, 20, 60, 80);
   Object.defineProperty(el, "offsetWidth", { value: 60 });
+  Object.defineProperty(el, "offsetHeight", { value: 80 });
   el.animate = vi.fn(() => ({ cancel: vi.fn() })) as unknown as HTMLElement["animate"];
   document.body.append(el);
   return el;
@@ -35,6 +36,26 @@ afterEach(() => {
 });
 
 describe("board effect presentation", () => {
+  it.each([90, 17, 12])("anchors counter cues in a %i-degree pile's own axes", angle => {
+    const rep = card(1, 40, "1 2");
+    const r = angle * Math.PI / 180;
+    const c = Math.cos(r), s = Math.sin(r);
+    const pile = document.createElement("div");
+    pile.style.transform = `matrix(${c}, ${s}, ${-s}, ${c}, 0, 0)`;
+    rep.before(pile);
+    pile.append(rep);
+    const [step] = normalizeEvents([{ type: "CounterAdded", data: { object_id: 2, count: 2, counter_type: "charge" } }]);
+    const cue = presentBoardMoments(step.effects, { ...context, reduceMotion: true });
+    const labels = [...document.querySelectorAll("span")];
+    const chip = labels.find(node => node.textContent === "+2")!;
+    const number = labels.find(node => node.textContent === "+2 charge")!;
+    // Own chip offset: (7, -10.6); number offset: (0, -8).
+    expect(parseFloat(chip.style.left)).toBeCloseTo(70 + 7 * c + 10.6 * s);
+    expect(parseFloat(chip.style.top)).toBeCloseTo(60 + 7 * s - 10.6 * c);
+    expect(parseFloat(number.style.left)).toBeCloseTo(70 + 8 * s);
+    expect(parseFloat(number.style.top)).toBeCloseTo(60 - 8 * c);
+    cue.dispose();
+  });
   it.each([
     ["CounterAdded", "P1P1", "+2/+2"], ["CounterRemoved", "P1P1", "−2/−2"],
     ["CounterRemoved", "M1M1", "+2/+2"], ["CounterAdded", "charge", "+2 charge"],

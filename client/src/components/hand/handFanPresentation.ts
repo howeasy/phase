@@ -9,9 +9,6 @@ import type { FanGeometry } from "../card/fanGeometry.ts";
  *  usable). Sharing one variable keeps the fan's card-size cap in step with the
  *  hand row's insets without duplicating the arithmetic here. */
 const HAND_FAN_WIDTH_BUDGET = "var(--hand-fan-width-budget, 92vw)";
-/** Card size is capped as today; the narrower budget above only tightens the
- *  overlap between cards. */
-const HAND_CARD_WIDTH_BUDGET = "var(--hand-card-width-budget, 92vw)";
 /** The most of one card the next may cover. */
 const HAND_MAX_OVERLAP = 0.8;
 
@@ -57,8 +54,7 @@ export function handFanGeometry(
   verticalScale = 1,
 ) {
   const geometry = fanGeometry(totalCards, cardWidthVar, "wide");
-  // The player's fan tightens until it fits between the piles and the corner
-  // buttons, instead of shrinking its cards.
+  // Tighten spacing within the same budget that caps the card widths.
   const overlap = cardWidthVar === "--hand-card-w" && totalCards > 1
     ? `calc(max(calc(var(${cardWidthVar}) * -${HAND_MAX_OVERLAP}), min(${geometry.overlap}, calc((${HAND_FAN_WIDTH_BUDGET} - var(${cardWidthVar})) / ${totalCards - 1} - var(${cardWidthVar})))))`
     : geometry.overlap;
@@ -72,7 +68,7 @@ export function handFanGeometry(
 /** Preserve the normal responsive hand-card size until the complete wide fan
  *  would exceed the width budget, then shrink cards just enough to fit. */
 export function playerHandFanSizingStyle(totalCards: number): CSSProperties {
-  const widthCap = `calc(${HAND_CARD_WIDTH_BUDGET} / ${spreadFactor(totalCards, "wide").toFixed(2)})`;
+  const widthCap = `calc(${HAND_FAN_WIDTH_BUDGET} / ${spreadFactor(totalCards, "wide").toFixed(2)})`;
   return {
     "--hand-card-w": `min(calc(var(--card-w) * var(--hand-card-scale)), ${widthCap})`,
     "--hand-card-h": `calc(var(--hand-card-w) * ${HAND_CARD_HEIGHT_SCALE})`,

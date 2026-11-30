@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { buildGameState, buildPlayers } from "../../../test/factories/gameStateFactory.ts";
 import { measureHandSlot } from "../classic.ts";
+import { useAnimationStore } from "../../../stores/animationStore.ts";
 
 const CARD_W = 80;
 const CARD_H = 112;
@@ -78,6 +79,7 @@ afterEach(() => {
   restoreLayout = null;
   useGameStore.setState({ gameMode: null, gameState: null });
   document.body.replaceChildren();
+  useAnimationStore.getState().setAnimationNewState(null);
 });
 
 /** The player's hand as it really renders: cards sit in a nested fan element,
@@ -97,6 +99,28 @@ function mountPlayerHand() {
 }
 
 describe("measureHandSlot", () => {
+  it("lands in the visible review rather than requiring a concealed board fan", () => {
+    const players = buildPlayers([0, 1]);
+    players[0].hand = [50, 51];
+    useAnimationStore.getState().setAnimationNewState(buildGameState({ players }));
+    const panel = document.createElement("div");
+    panel.dataset.mulliganPanel = "open";
+    const row = document.createElement("div");
+    row.dataset.mulliganHand = "0";
+    const card = laidOutNode({ "data-mulligan-card": "50" });
+    card.append(laidOutNode({ "data-card-face": "" }));
+    row.append(card);
+    panel.append(row);
+    document.body.append(panel);
+    const before = row.outerHTML;
+    expect(measureHandSlot(0, 1, 2, 51)).toEqual({
+      x: PROBE_X, y: PROBE_Y, width: CARD_W, height: CARD_H, angleDeg: 0, facingDeg: 0,
+    });
+    expect(row.outerHTML).toBe(before);
+    panel.dataset.mulliganPanel = "peeked";
+    expect(measureHandSlot(0, 1, 2, 51)).toBeNull();
+  });
+
   it("measures in an inert copy of the nested fan, never in the live row", () => {
     const { outer, fan } = mountPlayerHand();
     const insertIntoOuter = vi.spyOn(outer, "insertBefore");

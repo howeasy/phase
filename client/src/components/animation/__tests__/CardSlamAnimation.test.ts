@@ -36,6 +36,27 @@ afterEach(() => {
 });
 
 describe("applyCardSlam", () => {
+  it.each([90, 17, 12])("keeps the same swing bow and shadow scale at %i degrees", angle => {
+    const upright = card();
+    const turned = card();
+    upright.getBoundingClientRect = () => new DOMRect(200 - 63 / 2, 200 - 88 / 2, 63, 88);
+    const r = angle * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+    turned.style.transform = `matrix(${c}, ${s}, ${-s}, ${c}, 0, 0)`;
+    const width = 63 * Math.abs(c) + 88 * Math.abs(s);
+    const height = 63 * Math.abs(s) + 88 * Math.abs(c);
+    turned.getBoundingClientRect = () => new DOMRect(200 - width / 2, 200 - height / 2, width, height);
+    const start = performance.now();
+    applyCardSlam(upright, 450, 100, 1, vi.fn(), start);
+    applyCardSlam(turned, 450, 100, 1, vi.fn(), start);
+    vi.advanceTimersByTime(80);
+    expect(offset(turned)[0]).toBeCloseTo(offset(upright)[0]);
+    expect(offset(turned)[1]).toBeCloseTo(offset(upright)[1]);
+    // The same shadow, within floating-point noise from the turned measurement.
+    const numbers = (el: HTMLElement) => (el.style.filter.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
+    expect(numbers(turned)).toHaveLength(numbers(upright).length);
+    numbers(upright).forEach((n, i) => expect(numbers(turned)[i]).toBeCloseTo(n));
+    vi.advanceTimersByTime(600);
+  });
   it("adds a perspective pitch over the card's own transform and cancels it at rest", () => {
     const el = card();
     const cancel = vi.fn();

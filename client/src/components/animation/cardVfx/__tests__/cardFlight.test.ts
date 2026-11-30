@@ -330,6 +330,44 @@ describe("flightPose", () => {
 });
 
 describe("card flight effect", () => {
+  it("continues from a hand's HUD fallback rather than teleporting when its real surface mounts", () => {
+    const hud = { ...TO, x: 100, y: 100, w: CARD_W, h: CARD_H };
+    let aim: Aim = { kind: "provisional", el: document.createElement("div"), pose: hud };
+    const harness = fly({ from: "Library", to: "Hand", ownerId: 0 }, { aim: () => aim });
+    harness.frame(0);
+    harness.frame(1000);
+    expectPose(harness.flight.currentState(), hud);
+    aim = own({ ...hud, x: 500, y: 600 });
+    harness.frame(1016);
+    expectPose(harness.flight.currentState(), hud);
+    harness.frame(2000);
+    expect(harness.flight.currentState().x).toBeCloseTo(500);
+    expect(harness.flight.currentState().y).toBeCloseTo(600);
+  });
+
+  it("preserves the exact hand aspect and follows a moving face throughout the handoff", () => {
+    const slot = { ...TO, w: 200, h: 280, angleDeg: -14 };
+    const el = document.createElement("div");
+    let aim: Aim = { kind: "provisional", el: null, pose: slot };
+    const harness = fly({ from: "Library", to: "Hand", ownerId: 0 }, { aim: () => aim });
+    harness.frame(0);
+    harness.frame(1000);
+    expectPose(harness.flight.currentState(), slot);
+    const committedSlot = { ...slot, x: slot.x + 20 };
+    aim = { kind: "own", el, pose: committedSlot, opacity: 1, faceImagesSettled: true };
+    harness.frame(1016);
+    expectPose(harness.flight.currentState(), committedSlot);
+    expect(harness.flight.currentState().z).toBeCloseTo(0);
+    harness.frame(1032);
+    expect(harness.releases).toEqual(["land"]);
+    harness.frame(1048);
+    aim = { ...aim, pose: { ...committedSlot, x: committedSlot.x + 5 } };
+    harness.frame(1048 + LANDING_CROSSFADE_MS / 2);
+    expect(harness.flight.currentState().x).toBeCloseTo(committedSlot.x + 5);
+    expect(harness.alpha()).toBeCloseTo(0.5);
+    expect(harness.frame(1048 + LANDING_CROSSFADE_MS)).toBe(false);
+  });
+
   it("V3-6d (i): a new target element rebases from the current pose and lands only on the own node", () => {
     let aim: Aim = { kind: "hold" };
     const harness = fly({ from: "Stack", to: "Battlefield", ownerId: 0 }, { aim: () => aim });

@@ -58,6 +58,7 @@ import { QuietRemovalAnimation } from "./QuietRemovalAnimation.tsx";
 import { ResolvedAnimationImage } from "./ResolvedAnimationImage.tsx";
 import { CardVfxLayer, type CardVfxLayerHandle, cardVfxSupported } from "./cardVfx/CardVfxLayer.tsx";
 import { PendingCastHoldCard } from "../board/PendingCastHoldCard.tsx";
+import { faceImagesSettled } from "./cardVfx/cardAnchors.ts";
 
 type DeathReadinessOutcome =
   | { type: "ready"; image: HTMLImageElement }
@@ -728,23 +729,35 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       settled = true;
       stopWatching();
       if (mountDeadline !== null) clearTimeout(mountDeadline);
-      useAnimationStore.getState().unveilFlight(objectId);
-      onReleased();
+      // A redraw can take over the same id before the return's commit.
+      if (!handDrawsRef.current.some((other) => other.objectId === objectId && other.id > draw.id)) {
+        useAnimationStore.getState().unveilFlight(objectId);
+      }
+      // Cover the first unveiled paint too (image decode can trail `complete`).
+      frameRequest = requestAnimationFrame(() => {
+        frameRequest = null;
+        onReleased();
+      });
     };
     const waitForMount = () => {
       let frames = 0;
+      const faceDeadline = performance.now() + 400;
       const check = () => {
         if (settled) return;
         frameRequest = null;
-        const mounted = document.querySelector(
+        const mounted = document.querySelector<HTMLElement>(
+          `[data-mulligan-panel="open"] [data-mulligan-card="${objectId}"]`,
+        ) ?? document.querySelector<HTMLElement>(
           `[data-hand-card][data-object-id="${objectId}"], [data-opponent-hand-card="${objectId}"]`,
         );
-        // A hand that is not on screen (or a stalled render) must not hold the
-        // veil forever; `mountDeadline` is the same bound for a paused tab.
-        if (mounted || frames++ >= 60) finish();
+        const ready = mounted && (faceImagesSettled(mounted) ||
+          (!mounted.querySelector("img") && !mounted.querySelector(".animate-pulse")) ||
+          performance.now() >= faceDeadline);
+        // A return has no hand destination; a hidden/offscreen hand is bounded.
+        if (draw.destination === "Library" || ready || frames++ >= 60) finish();
         else frameRequest = requestAnimationFrame(check);
       };
-      check();
+      frameRequest = requestAnimationFrame(check);
     };
     const settle = () => {
       if (settled) return;
@@ -762,6 +775,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     // Registered before the first settle, so a hold that finishes at once still
     // leaves its owner a (now no-op) cancel to drop with the flight.
     registerCancel(() => {
+      if (frameRequest !== null) cancelAnimationFrame(frameRequest);
       if (settled) return;
       settled = true;
       stopWatching();
@@ -982,6 +996,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
                 top: clone.position.y,
                 width: clone.position.width,
                 height: clone.position.height,
+                rotate: `${clone.position.angleDeg ?? 0}deg`,
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
@@ -992,7 +1007,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
                 border: "1px solid rgba(239,68,68,0.4)",
               }}
             >
-              {clone.cardName}
+              <span style={{ rotate: `${-(clone.position.angleDeg ?? 0)}deg` }}>{clone.cardName}</span>
             </motion.div>
           ))}
         </AnimatePresence>
@@ -1076,6 +1091,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
           key={`arc-${arc.id}`}
           from={arc.from}
           to={arc.to}
+          destinationPose={arc.destinationPose}
           objectId={arc.objectId}
           snapshot={arc.snapshot}
           mode={arc.mode}
@@ -1091,6 +1107,10 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
           key={`hand-draw-${draw.id}`}
           from={draw.from}
           to={draw.to}
+          ownerId={draw.ownerId}
+          sourceImage={draw.sourceImage}
+          fromPose={draw.fromPose}
+          destination={draw.destination}
           snapshot={draw.snapshot}
           showBack={draw.showBack}
           timeScale={draw.timeScale}

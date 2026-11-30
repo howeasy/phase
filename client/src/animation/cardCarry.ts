@@ -26,7 +26,7 @@
  * scale, shadow or sheen); the surface keeps its old `whileDrag` scale, which is
  * why the components still read {@link cardCarryEnabled}.
  */
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { animate, useMotionValue, useReducedMotion, type MotionValue } from "framer-motion";
 
 import { usePreferencesStore } from "../stores/preferencesStore.ts";
@@ -583,6 +583,7 @@ function round3(value: number): number {
 export function useCardCarry(
   restRotation = 0,
   restRotationDelaySeconds = 0,
+  restRotationDurationSeconds = CARD_CARRY_REFAN_DURATION_S,
 ): CardCarry {
   const reduceMotion = useReducedMotion();
   const animationSpeedMultiplier = usePreferencesStore((s) => s.animationSpeedMultiplier);
@@ -784,15 +785,19 @@ export function useCardCarry(
   // follows a hand that re-fans (a card played, drawn or reordered) even though
   // no frames are running. A fresh angle tweens over the hand's own 250 ms (with
   // its per-card stagger), inside the one composed transform string.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled) return;
     const sim = simulationRef.current;
     if (sim === null || sim.held || !carryIsAtRest(sim)) return;
     const target = carryTransform(CARRY_REST_POSE, restRotation);
     if (target === transform.get()) return;
+    if (restRotationDurationSeconds === 0) {
+      transform.set(target);
+      return;
+    }
     const controls = animate(transform, target, {
-      duration: CARD_CARRY_REFAN_DURATION_S,
-      delay: restRotationDelayRef.current,
+      duration: restRotationDurationSeconds * animationSpeedMultiplier,
+      delay: restRotationDelayRef.current * animationSpeedMultiplier,
       ease: "easeInOut",
     });
     const handle = { stop: () => controls.stop() };
@@ -801,7 +806,7 @@ export function useCardCarry(
       handle.stop();
       if (refanTweenRef.current === handle) refanTweenRef.current = null;
     };
-  }, [enabled, restRotation, transform]);
+  }, [enabled, restRotation, transform, animationSpeedMultiplier, restRotationDurationSeconds]);
 
   useEffect(
     () => () => {

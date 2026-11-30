@@ -8,6 +8,7 @@ import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { stackEntryDescription } from "../../utils/stackEntryDescription.ts";
 import { whenCardsSettle } from "../../utils/whenCardsSettle.ts";
 import { RichLabel } from "../mana/RichLabel.tsx";
+import { useLiveElementRects } from "../../hooks/useLiveElementRects.ts";
 
 const TAG_WIDTH_PX = 160;
 const TAG_HEIGHT_PX = 40;
@@ -72,7 +73,7 @@ interface Frame {
 }
 
 function placement(
-  rect: DOMRect,
+  rect: Frame,
   stackIndex: number,
   frame: Frame,
 ): { left: number; top: number; width: number; rise: 1 | -1 } {
@@ -132,6 +133,9 @@ export function TriggerTagLayer() {
 
   const tagsRef = useRef<TriggerTag[]>(EMPTY_TAG_LIST);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const anchors = new Map<string, readonly Element[]>(tags.map(tag => [tag.key, [tag.anchor]]));
+  if (tags.length > 0 && rootRef.current) anchors.set("layer", [rootRef.current]);
+  const liveRects = useLiveElementRects(anchors);
   const taggedEntryIds = useRef<Set<ObjectId>>(new Set());
   const lastEvents = useRef(events);
   const lastGeneration = useRef(generation);
@@ -364,18 +368,23 @@ export function TriggerTagLayer() {
     <div
       ref={rootRef}
       data-trigger-tag-layer
+      data-arrow-overlay=""
       aria-hidden
       className={`pointer-events-none fixed inset-0 ${GAME_Z_LAYER.boardChoiceGrid}`}
     >
-      {tags.map((tag) => (
+      {tags.map((tag) => {
+        const anchor = liveRects.get(tag.key);
+        const frame = liveRects.get("layer") ?? { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+        const at = anchor ? placement(anchor, tag.depth, frame) : tag;
+        return (
         <motion.div
           key={tag.key}
           data-trigger-tag={String(tag.entryId)}
           className="pointer-events-none absolute line-clamp-2 rounded-[7px] border border-[#f2c14e] bg-[#2a2210] px-1.5 py-[5px] text-center text-xs font-semibold leading-[15px] text-[#ffe9b0] shadow-lg"
           style={{
-            left: tag.left,
-            top: tag.top,
-            width: tag.width,
+            left: at.left,
+            top: at.top,
+            width: at.width,
             maxHeight: TAG_HEIGHT_PX,
             overflow: "hidden",
           }}
@@ -400,7 +409,8 @@ export function TriggerTagLayer() {
           <RichLabel text={tag.text} size="xs" />
 
         </motion.div>
-      ))}
+        );
+      })}
     </div>
   );
 }

@@ -95,22 +95,44 @@ export function getCardSize(
   return { width, height, gap: Math.round(gap * scaleFactor) };
 }
 
-export function getStackCardSize(stackCount: number): CardSize {
-  const baseWidth = 240;
-  const minWidth = 140;
+/**
+ * Height a creature row asks `fitBattlefieldLines` for, before the measured
+ * lane caps it. One authority for the three role rules:
+ *  - the owner's board multiplies the Medium ceiling by the preference;
+ *  - a focused opponent anchors Small and Medium at the shipped ceiling and
+ *    grows only at Large (`max(1, p)`), so a larger setting can never shrink it;
+ *  - a split pane is a formerly preference-ignoring role: its shipped size is
+ *    the Small anchor, so it requests `ceiling * p / 0.8` (1 / 1.25 / 1.5625×),
+ *    capped by the pane's own lane.
+ */
+export function creatureHeightDemand(
+  ceiling: number,
+  preference: number,
+  roles: { opponent: boolean; splitOverview: boolean },
+): number {
+  if (roles.splitOverview) return ceiling * preference / 0.8;
+  if (roles.opponent) return ceiling * Math.max(1, preference);
+  return ceiling * preference;
+}
 
-  if (stackCount <= 1) {
-    return {
-      width: baseWidth,
-      height: Math.round(baseWidth / CARD_ASPECT_RATIO),
-      gap: 10,
-    };
-  }
-
-  // Shrink curve: exponential decay from 2+ items
-  const shrinkFactor = Math.max(minWidth / baseWidth, 1.2 / Math.sqrt(stackCount));
-  const width = Math.round(baseWidth * shrinkFactor);
-  const height = Math.round(width / CARD_ASPECT_RATIO);
-
-  return { width, height, gap: 6 };
+/**
+ * Demand for a stack's single-card face. `scale` is the resolved role demand
+ * (viewport breakpoints × `screenScale()` × the user's stack widget scale), so
+ * a 4K window asks for the shipped 240×335 enlarged with the rest of the table
+ * instead of plateauing at 1080p. The returned height follows the card aspect.
+ */
+export function getStackCardSize(stackCount: number, scale = 1): CardSize {
+  // Resolve the SHIPPED face first (240×335 for one card), then scale that
+  // pair. Deriving the height from a scaled width rounds differently from
+  // scaling the shipped 335px (646 vs 645 at the reference 2080px window).
+  const shrinkFactor = stackCount <= 1
+    ? 1
+    : Math.max(140 / 240, 1.2 / Math.sqrt(stackCount));
+  const shippedWidth = stackCount <= 1 ? 240 : Math.round(240 * shrinkFactor);
+  const shippedHeight = Math.round(shippedWidth / CARD_ASPECT_RATIO);
+  return {
+    width: Math.round(shippedWidth * scale),
+    height: Math.round(shippedHeight * scale),
+    gap: stackCount <= 1 ? 10 : 6,
+  };
 }

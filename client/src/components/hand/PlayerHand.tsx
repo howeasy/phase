@@ -319,6 +319,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
 
   const hoveredSlotRef = useRef<number | null>(null);
   const shouldReduceMotion = useReducedMotion();
+  const handMotionSpeed = usePreferencesStore(s => s.animationSpeedMultiplier);
 
   // Drop-position arrow (drag-to-rearrange). A single bouncing arrow marks the
   // gap the flanking cards open. Driven by MotionValues set imperatively in
@@ -723,7 +724,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
         data-hand-fan
         className="relative flex items-end justify-center"
         animate={{ top: expanded ? -50 : 0 }}
-        transition={{ duration: 0.25 }}
+        transition={{ duration: shouldReduceMotion ? 0 : 0.25 * handMotionSpeed }}
       >
         <AnimatePresence>
           {/* Exile wing (left): absolute fan positions 0 .. E-1. Cast-only —
@@ -1054,9 +1055,6 @@ const HandCard = memo(function HandCard({
   const isMobileDragged = mobileGesturePhase === "drag" || mobileGesturePhase === "return";
   const isMobileReturning = mobileGesturePhase === "return";
   const flightHidden = useFlightVeil(objectId);
-  // Speed 0 queues no presentation and effects pacing 0 drops the draw before
-  // its choreography takes a veil, so no flight will veil this card; it must
-  // mount at rest instead of playing its entrance on a draw.
   const atRest = useHandCardAtRest();
 
   // Slide-apart displacement: derive this card's signed x offset from the shared
@@ -1066,6 +1064,8 @@ const HandCard = memo(function HandCard({
   // current after a reorder. A gentle spring keeps cards from oscillating;
   // prefers-reduced-motion binds the raw target so the gap snaps open/closed.
   const shouldReduceMotion = useReducedMotion();
+  const speed = usePreferencesStore((s) => s.animationSpeedMultiplier);
+  const fanSeconds = shouldReduceMotion || flightHidden ? 0 : 0.25 * speed;
   const displaceTarget = useTransform(
     [insertionSlotMV, draggingIndexMV, gapPxMV],
     ([slot, draggingIndex, gapPx]: number[]) =>
@@ -1074,13 +1074,9 @@ const HandCard = memo(function HandCard({
   const displaceSpring = useSpring(displaceTarget, { stiffness: 550, damping: 70 });
   const displaceX = shouldReduceMotion ? displaceTarget : displaceSpring;
 
-  // Pick-up and carry (lift, trail, tilt, swing, sheen, shadow) lives on an
-  // inner wrapper while the outer element stays the measured drag target and
-  // the reorder anchor. The fan angle is passed so the held card can ease
-  // upright and restore it on return. Reduced motion / speed 0 keeps today's
-  // whileDrag scale. The fan's own 250 ms tween keeps the per-card stagger the
-  // outer motion transition used before the composed transform took over.
-  const carry = useCardCarry(rotation, index * 0.03);
+  // Carry owns the inner angle. Re-fan neighbours together; a veiled card
+  // takes its final angle before paint, so landing never replays that tween.
+  const carry = useCardCarry(rotation, 0, flightHidden ? 0 : 0.25);
 
   // Inner-edge highlights: when this card flanks the active slot, light up the
   // edge facing the gap. The card to the LEFT of the gap lights its RIGHT edge;
@@ -1196,8 +1192,9 @@ const HandCard = memo(function HandCard({
       data-hand-card
       data-hand-rotation={rotation}
       data-object-id={objectId}
-      layout
-      initial={flightHidden || atRest ? false : { opacity: 0, y: restingY + 10 }}
+      layout={!flightHidden}
+      // Only a flight-owned arrival (or disabled presentation) skips entrance.
+      initial={flightHidden || atRest || shouldReduceMotion ? false : { opacity: 0, y: restingY + 10 }}
       animate={{
         opacity: 1,
         y: isSelected && slimBar ? -arcOffset - 28 : restingY + arcOffset,
@@ -1207,7 +1204,7 @@ const HandCard = memo(function HandCard({
         ...(carry.enabled ? {} : { rotate: rotation }),
       }}
       exit={{ opacity: 0, scale: 0.8 }}
-      whileHover={{
+      whileHover={disabled || flightHidden || shouldReduceMotion ? undefined : {
         y: slimBar ? -arcOffset - 36 : hoverY + arcOffset,
         zIndex: slimBar ? GAME_Z.handActive : 30,
         ...(carrying ? {} : { scale: 1.08 }),
@@ -1220,9 +1217,8 @@ const HandCard = memo(function HandCard({
       transition={carrying
         ? { duration: 0, layout: { duration: 0.15, delay: 0 } }
         : {
-            delay: index * 0.03,
-            duration: 0.25,
-            layout: { duration: 0.15, delay: 0 },
+            duration: fanSeconds,
+            layout: { duration: fanSeconds, delay: 0 },
           }}
       {...gesture.surface}
       onClick={(e) => {

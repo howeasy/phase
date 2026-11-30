@@ -14,6 +14,8 @@ export interface MeldForgePiece {
   snapshot: AnimationImageSnapshot | null;
   /** The card's board center, relative to the forge point. */
   offset: { x: number; y: number };
+  size?: { width: number; height: number };
+  angleDeg?: number;
 }
 
 interface MeldForgeAnimationProps {
@@ -94,21 +96,25 @@ function ForgePiece({
   duration: number;
 }) {
   const pressX = side * cardSize.width * PRESS_OFFSET;
+  const size = piece.size ?? cardSize;
   const times = [0, gathered, fused - 0.06, fused, 1];
   return (
     <motion.div
-      initial={{ x: piece.offset.x, y: piece.offset.y, rotate: 0, opacity: 1 }}
+      initial={{ x: piece.offset.x, y: piece.offset.y, rotate: piece.angleDeg ?? 0, opacity: 1, width: size.width, height: size.height }}
       animate={{
         x: [piece.offset.x, pressX, pressX, 0, 0],
         y: [piece.offset.y, 0, 0, 0, 0],
-        rotate: [0, side * 5, side * 5, 0, 0],
+        rotate: [piece.angleDeg ?? 0, side * 5, side * 5, 0, 0],
+        width: [size.width, cardSize.width, cardSize.width, cardSize.width, cardSize.width],
+        height: [size.height, cardSize.height, cardSize.height, cardSize.height, cardSize.height],
         opacity: [1, 1, 1, 0, 0],
       }}
       transition={{ duration, times, ease: "easeInOut" }}
       style={{
         position: "absolute",
-        left: -cardSize.width / 2,
-        top: -cardSize.height / 2,
+        left: 0,
+        top: 0,
+        translate: "-50% -50%",
         width: cardSize.width,
         height: cardSize.height,
         borderRadius: RADIUS,

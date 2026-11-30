@@ -48,6 +48,24 @@ describe("resizeBand", () => {
     expect(next.pxCap).toBe(180);
   });
 
+  it.each([1, 4 / 3, 2])("round-trips reference caps while dragging at scale %s", (scale) => {
+    const viewportH = 1080 * scale;
+    const current = { pct: 12, pxCap: 100 };
+    const first = resizeBand(current, 48, viewportH, undefined, scale);
+    const paintedHeight = (track: typeof current) =>
+      Math.min(track.pct / 100 * viewportH, track.pxCap * scale);
+    expect(paintedHeight(first)).toBeCloseTo(Math.round(100 * scale + 48), 5);
+    // A second drag starts from the saved reference cap, not scaled pixels.
+    const second = resizeBand(first, 24, viewportH, undefined, scale);
+    expect(paintedHeight(second)).toBeCloseTo(Math.round(paintedHeight(first) + 24), 5);
+    expect(second.pxCap * scale).toBeCloseTo(Math.round(paintedHeight(first) + 24));
+  });
+
+  it("snaps to the scaled default instead of the unscaled pixel cap", () => {
+    const home = { pct: 18, pxCap: 150 };
+    expect(resizeBand({ pct: 20, pxCap: 200 }, -92, 2160, home, 2)).toEqual(home);
+  });
+
   it("is a no-op on a degenerate (zero/negative/NaN) viewport, never persisting a NaN track", () => {
     // window.innerHeight can be 0 / NaN transiently (collapsed or pre-layout
     // container); the result is written to the persisted preferences store, so a

@@ -345,9 +345,12 @@ export function cardFlightSpecFor(event: AnimationEvent, context: CardFlightSpec
   const batchIndexInStep = batchIndex(event, stepEvents);
   const { objectId } = routed;
   const endObject = post?.objects[objectId];
-  const endFace = visibleAnimationImageSnapshot(endObject);
+  // A return can be followed by a redraw in the same snapshot.
+  const endFace = routed.route.to === "Library" ? null : visibleAnimationImageSnapshot(endObject);
   // A token has no face before it exists; it comes out of its source already showing it.
-  const startFace = routed.sourceId === objectId ? visibleAnimationImageSnapshot(pre?.objects[objectId]) : endFace;
+  const before = pre?.objects[objectId];
+  const startFace = routed.sourceId !== objectId ? endFace
+    : before?.zone === routed.route.from ? visibleAnimationImageSnapshot(before) : null;
   const sweep = tsunamiOf(routed.route, context);
   const drawSlot = routed.route.from === "Library" && routed.route.to === "Hand"
     ? planCardDrawSlots(

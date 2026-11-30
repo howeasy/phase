@@ -73,6 +73,28 @@ describe("GameplayTooltip", () => {
     vi.restoreAllMocks();
   });
 
+  it("follows a transform after the open tooltip's anchor has settled", () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    try {
+      const { trigger, tooltip } = renderTooltip();
+      let left = 100;
+      trigger.getBoundingClientRect = () => new DOMRect(left, 100, 60, 84);
+      Object.defineProperty(tooltip, "offsetWidth", { value: 100 });
+      Object.defineProperty(tooltip, "offsetHeight", { value: 30 });
+      fireEvent.pointerMove(trigger, { pointerType: "mouse" });
+      act(() => vi.advanceTimersByTime(240));
+      expect(tooltip.style.left).toBe("60px");
+      left = 240;
+      fireEvent(trigger, new Event("transitionrun", { bubbles: true }));
+      act(() => vi.advanceTimersByTime(32));
+      expect(tooltip.style.left).toBe("200px");
+      expect(tooltip.style.top).toBe("62px");
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  });
+
   it.each(["mouse", "pen"])("opens when a %s pointer moves over its trigger", (pointerType) => {
     const { trigger, tooltip } = renderTooltip();
     expect(tooltip).not.toBeVisible();

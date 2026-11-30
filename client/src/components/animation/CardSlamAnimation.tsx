@@ -88,7 +88,8 @@ export function applyCardSlam(
   const dx = targetX - (rect.x + rect.width / 2);
   const dy = targetY - (rect.y + rect.height / 2);
   const distance = Math.hypot(dx, dy);
-  const unit = rect.height > 0 ? rect.height / DRAWN_CARD_HEIGHT_PX : 1;
+  const height = measureSurface(element, { left: 0, top: 0 } as DOMRectReadOnly).pose.h;
+  const unit = height > 0 ? height / DRAWN_CARD_HEIGHT_PX : 1;
   // Unit direction toward the target; the bow goes across it.
   const ux = distance > 0 ? dx / distance : 0;
   const uy = distance > 0 ? dy / distance : 0;

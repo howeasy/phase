@@ -4,6 +4,7 @@ import type { GameState } from "../../../../adapter/types.ts";
 import { useGameStore } from "../../../../stores/gameStore.ts";
 import { buildGameState } from "../../../../test/factories/gameStateFactory.ts";
 import { objectAnchorSelector } from "../../../../utils/objectAnchorSelector.ts";
+import { useAnimationStore } from "../../../../stores/animationStore.ts";
 import {
   faceImages,
   faceImagesSettled,
@@ -13,6 +14,8 @@ import {
   provisionalNode,
   resolveAim,
   sourceElement,
+  posedRect,
+  viewportVector,
 } from "../cardAnchors.ts";
 import type { CardFlightRoute } from "../cardFlightSpecs.ts";
 
@@ -52,6 +55,39 @@ afterEach(() => {
 });
 
 describe("zone-scoped anchors", () => {
+  it("measures the carried face's fan angle, not its unrotated reorder wrapper", () => {
+    const wrapper = mount({ "data-hand-card": "", "data-object-id": String(X) });
+    const face = mount({ "data-card-carry": "" }, undefined, wrapper);
+    face.style.transform = "rotate(-14deg)";
+    const route = { from: "Library", to: "Hand", ownerId: 0 } as const;
+    const aim = resolveAim(route, X, ORIGIN, null);
+    expect(aim.kind).toBe("own");
+    if (aim.kind !== "own") throw new Error("missing hand face");
+    expect(aim.el).toBe(face);
+    expect(aim.pose.angleDeg).toBeCloseTo(-14);
+    expect(sourceElement(CAST, X)).toBe(face);
+  });
+
+  it("does not land a redraw on the old hand instance before commit", () => {
+    const old = mount({ "data-hand-card": "", "data-object-id": String(X) });
+    const route = { from: "Library", to: "Hand", ownerId: 0 } as const;
+    const slot = { x: 600, y: 400, width: 200, height: 280, angleDeg: -12, facingDeg: 0 };
+    expect(resolveAim(route, X, ORIGIN, null, slot, false)).toMatchObject({
+      kind: "provisional", el: null, pose: { x: 700, y: 540, w: 200, h: 280, angleDeg: -12 },
+    });
+    expect(resolveAim(route, X, ORIGIN, null, slot, true)).toMatchObject({ kind: "own", el: old });
+  });
+
+  it("uses the visible review face, but never a peeked review, over the concealed fan", () => {
+    const hand = mount({ "data-hand-card": "", "data-object-id": String(X) });
+    const panel = mount({ "data-mulligan-panel": "open" });
+    const button = mount({ "data-mulligan-card": String(X) }, undefined, panel);
+    const face = mount({ "data-card-face": "" }, undefined, button);
+    expect(sourceElement(CAST, X)).toBe(face);
+    panel.dataset.mulliganPanel = "peeked";
+    expect(sourceElement(CAST, X)).toBe(hand);
+  });
+
   it("V3-5a: one id in four zones resolves to each route's own zone node", () => {
     const hand = mount({ "data-hand-card": "", "data-object-id": String(X) });
     const stack = mount({ "data-stack-entry": String(X), "data-object-id": String(X) });
@@ -323,5 +359,45 @@ describe("surface measurement", () => {
     second.remove();
     mountImg(node, 63, 88, true);
     expect(faceImagesSettled(node)).toBe(true);
+  });
+});
+
+describe("replacement poses and nested viewport motion", () => {
+  it.each([90, 17, 12])("captures a %i-degree token pile without stretching its replacements", angle => {
+    const pile = mount({ "data-group-visual": "" }, null);
+    const r = angle * Math.PI / 180;
+    const c = Math.cos(r), s = Math.sin(r);
+    pile.style.transform = `matrix(${c}, ${s}, ${-s}, ${c}, 0, 0)`;
+    const width = 60 * Math.abs(c) + 84 * Math.abs(s);
+    const height = 60 * Math.abs(s) + 84 * Math.abs(c);
+    const card = mount({ "data-object-id": "7", "data-permanent-card": "7", "data-grouped-ids": "7 8" },
+      { left: 200 - width / 2, top: 300 - height / 2, width: 60, height: 84 }, pile);
+    card.getBoundingClientRect = () => new DOMRect(200 - width / 2, 300 - height / 2, width, height);
+    const snapshot = useAnimationStore.getState().captureSnapshot();
+    card.remove();
+    expect(snapshot.get(7)?.width).toBeCloseTo(width);
+    expect(snapshot.get(8)?.pose?.angleDeg).toBeCloseTo(angle);
+    const replacement = posedRect(snapshot.get(8)!);
+    expect(replacement.x).toBeCloseTo(170);
+    expect(replacement.y).toBeCloseTo(258);
+    expect(replacement.width).toBeCloseTo(60);
+    expect(replacement.height).toBeCloseTo(84);
+    expect(replacement.angleDeg).toBeCloseTo(angle);
+  });
+
+  it.each([90, 17, 12])("inverts nested %i-degree ancestors, excluding the card's own tap", angle => {
+    const parent = mount({}, null);
+    const r = angle * Math.PI / 180;
+    const c = Math.cos(r), s = Math.sin(r);
+    parent.style.transform = `matrix(${2 * c}, ${2 * s}, ${-2 * s}, ${2 * c}, 0, 0)`;
+    const host = mount({}, null, parent);
+    host.style.transform = "matrix(0, 1, -1, 0, 0, 0)";
+    const card = mount({}, undefined, host);
+    card.style.transform = "matrix(0, 1, -1, 0, 0, 0)";
+    const local = viewportVector(card, 90, -26);
+    // Ancestors compose to 2 * R(angle + 90°), not the card's extra turn.
+    const a = r + Math.PI / 2;
+    expect(2 * (local.x * Math.cos(a) - local.y * Math.sin(a))).toBeCloseTo(90);
+    expect(2 * (local.x * Math.sin(a) + local.y * Math.cos(a))).toBeCloseTo(-26);
   });
 });

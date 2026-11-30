@@ -179,6 +179,19 @@ describe("GroupedPermanentDisplay collapsed creature groups", () => {
     cleanup();
   });
 
+  it("keeps an attachment's type badge inside its own turned surface, not its host", () => {
+    const host = buildGameObject({ ...makeObject(1), tapped: true, attachments: [2] });
+    const equipment = buildGameObject({
+      ...makeObject(2), tapped: true, attached_to: { type: "Object", data: 1 },
+      card_types: { core_types: ["Artifact"], subtypes: ["Equipment"], supertypes: [] },
+    });
+    useGameStore.setState({ gameState: buildGameState({
+      objects: buildObjectMap(host, equipment), battlefield: [1, 2],
+    }) });
+    renderGroup({ group: makeGroup([1]) });
+    expect(screen.getByText("⚒").closest("[data-permanent-card]")?.getAttribute("data-permanent-card")).toBe("2");
+  });
+
   it("renders five matching creatures as one representative with a prominent count badge", () => {
     const { container } = renderGroup();
 

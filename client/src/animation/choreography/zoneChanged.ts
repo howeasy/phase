@@ -9,13 +9,14 @@ import {
   isUncoveredExileMove,
   quietRemovalDelayMs,
 } from "../quietRemoval.ts";
-import { type AnimationEvent } from "../types.ts";
+import { CARD_DRAW_FLIGHT_STAGGER_MS, type AnimationEvent } from "../types.ts";
 import { clearCounterFizzle, isCounterFizzleMove } from "../counterFizzle.ts";
 import { takeReleaseOrigin } from "../releaseOrigin.ts";
 import { stackDeparturePoint } from "../stackAnchor.ts";
 import { getCardColors } from "../wubrgColors.ts";
 import type { CardRect, Choreography, Point } from "../presenters/types.ts";
 import { visiblePostEventSnapshot, visiblePreEventSnapshot } from "./snapshots.ts";
+import { faceImages, measureSurface, posedRect, sourceElement, type CardPose } from "../../components/animation/cardVfx/cardAnchors.ts";
 
 /** A card-sized box standing in for a card at `point`. */
 function cardBoxAt(point: Point): CardRect {
@@ -26,13 +27,12 @@ function cardBoxAt(point: Point): CardRect {
  *  (a collapsed pile's representative stands in for each member it covers).
  *  A hand card or stack entry carrying the same object id is where the card
  *  is leaving, never where it lands, so only a permanent counts. */
-function incomingBattlefieldPoint(objectId: number): Point | null {
+function incomingBattlefieldPoint(objectId: number): CardPose | null {
   const surface =
     document.querySelector<HTMLElement>(`[data-permanent-card="${objectId}"]`)
     ?? document.querySelector<HTMLElement>(`[data-permanent-card][data-grouped-ids~="${objectId}"]`);
-  const rect = surface?.getBoundingClientRect();
-  return rect && rect.width > 0
-    ? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+  return surface && surface.getBoundingClientRect().width > 0
+    ? measureSurface(surface, { left: 0, top: 0 } as DOMRectReadOnly).pose
     : null;
 }
 
@@ -117,11 +117,11 @@ export const presentZoneChanged: Choreography = (effect, context) => {
         : pile ? classic.center(pile) : classic.objectPosition(object_id);
       if (from) {
         const face = visiblePreEventSnapshot(object_id) ?? visiblePostEventSnapshot(object_id);
-        const fly = (to: Point) => classic.spawnCastArc(from, to, face,
-          fromZone === "Library" ? "fetch" : "resolve-permanent", flightPace, object_id, context.snapshotSeq);
+        const fly = (to: CardPose) => classic.spawnCastArc(from, { x: to.x, y: to.y }, face,
+          fromZone === "Library" ? "fetch" : "resolve-permanent", flightPace, object_id, context.snapshotSeq, to);
         if (pos) fly(pos);
         else if (!reduceMotion && flightPace > 0 && context.snapshotSeq > 0 && event.data.record?.entered_incarnation != null) {
-          deferLandingFlight(object_id, context.snapshotSeq, surface => fly(classic.center(surface.getBoundingClientRect())));
+          deferLandingFlight(object_id, context.snapshotSeq, surface => fly(measureSurface(surface, { left: 0, top: 0 } as DOMRectReadOnly).pose));
         }
       }
     }
@@ -188,6 +188,35 @@ export const presentZoneChanged: Choreography = (effect, context) => {
         context.snapshotSeq,
       );
     }
+  } else if (fromZone === "Hand" && toZone === "Library") {
+    if (!(effectPacing > 0)) return;
+    const surface = sourceElement({ from: "Hand", to: "Library", ownerId: moveOwnerId }, object_id);
+    const pile = classic.pileRect("library", resolvePileSeat(state, "library", moveOwnerId));
+    if (!surface || !pile) return;
+    const from = measureSurface(surface, { left: 0, top: 0 } as DOMRectReadOnly).pose;
+    const to = posedRect(pile,
+      sourceElement({ from: "Library", to: "Hand", ownerId: moveOwnerId }, object_id));
+    const returns = stepEffects.filter(({ event: other }) => other.type === "ZoneChanged"
+      && other.data.from === "Hand" && other.data.to === "Library");
+    const snapshot = visiblePreEventSnapshot(object_id);
+    const sourceImage = snapshot ? faceImages(surface)[0] : null;
+    classic.spawnHandDraw({
+      objectId: object_id,
+      ownerId: moveOwnerId,
+      from: { x: from.x, y: from.y },
+      fromPose: { x: from.x - from.w / 2, y: from.y - from.h / 2,
+        width: from.w, height: from.h, angleDeg: from.angleDeg,
+        facingDeg: surface.hasAttribute("data-opponent-hand-card") ? 180 : 0 },
+      to,
+      destination: "Library",
+      snapshot,
+      sourceImage: sourceImage ? sourceImage.currentSrc || sourceImage.src : undefined,
+      showBack: snapshot === null,
+      timeScale: flightPace,
+      delayMs: returns.indexOf(effect) * CARD_DRAW_FLIGHT_STAGGER_MS,
+      reduceMotion: reduceMotion === true,
+      snapshotSeq: context.snapshotSeq,
+    });
   } else if (fromZone === "Library" && toZone === "Hand") {
     // CR 121.1: the drawn card travels from its owner's library to their hand.
     // The step is already long enough for the last card of the batch to land
@@ -221,10 +250,14 @@ export const presentZoneChanged: Choreography = (effect, context) => {
       "library",
       resolvePileSeat(useGameStore.getState().gameState, "library", drawOwnerId),
     );
+    const library = libRect ? posedRect(libRect,
+      sourceElement({ from: "Library", to: "Hand", ownerId: drawOwnerId }, object_id)) : undefined;
     const from = libRect ? classic.center(libRect) : classic.playerHudPosition(drawOwnerId);
     classic.spawnHandDraw({
       objectId: object_id,
+      ownerId: drawOwnerId,
       from,
+      fromPose: library,
       to: classic.handSlotRect(drawOwnerId, flight.slotIndex, flight.drawCount, object_id),
       snapshot,
       // What is face up is the engine's call: a card it has not revealed to
@@ -288,7 +321,7 @@ export const presentZoneChanged: Choreography = (effect, context) => {
     );
     const hud = classic.playerHudRect(moveOwnerId);
     const box = source
-      ? { x: source.x, y: source.y, width: source.width, height: source.height }
+      ? posedRect(source, classic.cardElement(object_id))
       : pile
         ? cardBoxAt(classic.center(pile))
         : hud
@@ -322,7 +355,7 @@ export const presentZoneChanged: Choreography = (effect, context) => {
     const exilePile = classic.exilePileRect(moveOwnerId);
     const hud = classic.playerHudRect(moveOwnerId);
     const box = source
-      ? { x: source.x, y: source.y, width: source.width, height: source.height }
+      ? posedRect(source, classic.cardElement(object_id))
       : origin
         ? cardBoxAt(classic.center(origin))
         : fromZone === "Stack"

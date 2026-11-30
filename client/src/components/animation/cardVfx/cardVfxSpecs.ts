@@ -1,3 +1,4 @@
+import { getPerspectivePlayerId } from "../../../hooks/usePlayerId.ts";
 import type { GameState, ManaColor, ObjectId, PlayerId, TargetRef } from "../../../adapter/types.ts";
 import {
   type DamageCause,
@@ -286,6 +287,11 @@ function damageStrikeSpecFor(
  *  presents Classic). */
 export function cardVfxSpecFor(event: AnimationEvent, context: CardFlightSpecContext): CardVfxSpec | null {
   const flight = cardFlightSpecFor(event, context);
+  // The shared canvas cannot sit both above the review and under another
+  // seat's plate. Opponent library/hand flights use the Classic row layer.
+  if (flight?.kind === "flight" && flight.route.ownerId !== getPerspectivePlayerId()
+    && ((flight.route.from === "Library" && flight.route.to === "Hand")
+      || (flight.route.from === "Hand" && flight.route.to === "Library"))) return null;
   if (flight) return flight;
   const scaled = context.effectPacing === undefined || context.effectPacing === 1 ? context
     : { ...context, pace: context.pace * context.effectPacing };

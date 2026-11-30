@@ -44,6 +44,21 @@ describe("HandDrawAnimation layer", () => {
     expect(row.contains(flight())).toBe(true);
   });
 
+  it("flies an opponent's return inside the same below-plate row", () => {
+    const row = topRow(120);
+    render(
+      <HandDrawAnimation
+        from={{ x: 440, y: 66 }}
+        fromPose={{ x: 400, y: 10, width: 80, height: 112, facingDeg: 180 }}
+        to={{ x: 900, y: 400, width: 80, height: 112 }}
+        destination="Library"
+        snapshot={null} showBack timeScale={1} delayMs={0} reduceMotion={false}
+        onComplete={() => {}}
+      />,
+    );
+    expect(row.contains(flight())).toBe(true);
+  });
+
   it("keeps the viewer's own draw in the overlay", () => {
     const row = topRow(120);
     draw(0, 10);

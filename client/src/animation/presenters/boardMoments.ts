@@ -1,4 +1,4 @@
-import { faceImages, permanentSurface } from "../../components/animation/cardVfx/cardAnchors";
+import { faceImages, permanentSurface, posedRect, turnedOffset } from "../../components/animation/cardVfx/cardAnchors";
 import { useGameStore } from "../../stores/gameStore";
 import { useAnimationStore } from "../../stores/animationStore";
 import { visiblePreEventSnapshot } from "../choreography/snapshots";
@@ -24,6 +24,7 @@ export function cardSurfaceCopy(source: HTMLElement | null, rect: CardRect, name
   copy.inert = true;
   Object.assign(copy.style, {
     position: "fixed", left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px`,
+    rotate: `${rect.angleDeg ?? 0}deg`,
     zIndex: "64", pointerEvents: "none", overflow: "hidden", borderRadius: "6px", background: "#27272a", color: "white",
     display: "grid", placeItems: "center", textAlign: "center",
   });
@@ -35,7 +36,10 @@ export function cardSurfaceCopy(source: HTMLElement | null, rect: CardRect, name
     Object.assign(image.style, { width: "100%", height: "100%", objectFit: "cover" });
     copy.append(image);
   } else {
-    copy.textContent = name;
+    const label = document.createElement("span");
+    label.textContent = name;
+    label.style.rotate = `${-(rect.angleDeg ?? 0)}deg`;
+    copy.append(label);
   }
   document.body.append(copy);
   return copy;
@@ -45,8 +49,10 @@ function cueLabel(rect: CardRect, text: string, chip: boolean): HTMLElement {
   const label = document.createElement("span");
   label.ariaHidden = "true";
   label.textContent = text;
+  const offset = turnedOffset(chip ? rect.width / 2 - 23 : 0,
+    chip ? rect.width * .24 + 15 - rect.height / 2 : -rect.height * .1, rect.angleDeg ?? 0);
   Object.assign(label.style, {
-    position: "fixed", left: `${rect.x + (chip ? rect.width - 23 : rect.width * .5)}px`, top: `${rect.y + (chip ? rect.width * .24 + 15 : rect.height * .4)}px`,
+    position: "fixed", left: `${rect.x + rect.width / 2 + offset.x}px`, top: `${rect.y + rect.height / 2 + offset.y}px`,
     translate: "-50% -50%", zIndex: "66", pointerEvents: "none", whiteSpace: "nowrap", fontWeight: "bold",
     fontSize: chip ? "14px" : "24px", color: chip ? "white" : "#4ade80", textShadow: "0 0 5px black, 0 2px 8px black",
     ...(chip ? { display: "grid", placeItems: "center", minWidth: "30px", height: "30px", background: "#14532d", border: "2px solid #4ade80", borderRadius: "50%" } : {}),
@@ -101,7 +107,7 @@ export function presentBoardMoments(effects: readonly StepEffect[], ctx: MomentC
     members.forEach(({ id, surface, measured, rect }, i) => {
       if (!(wipePacing > 0)) return;
       ctx.classic.scheduleStepTimeout(() => {
-        const copy = cardSurfaceCopy(surface, rect, measured ? visiblePreEventSnapshot(id)?.cardName ?? null : null);
+        const copy = cardSurfaceCopy(surface, posedRect(rect, surface), measured ? visiblePreEventSnapshot(id)?.cardName ?? null : null);
         if (!measured) copy.style.background = "#fda4af";
         nodes.push(copy);
         const rep = surface?.dataset.permanentCard;
@@ -141,8 +147,9 @@ export function presentBoardMoments(effects: readonly StepEffect[], ctx: MomentC
     };
     const added = event.type === "CounterAdded";
     const label = counterLabel(counter_type, count, added);
-    const chip = cueLabel(rect, `${added ? "+" : "−"}${count}`, true);
-    const float = cueLabel(rect, label, false);
+    const box = posedRect(rect, card);
+    const chip = cueLabel(box, `${added ? "+" : "−"}${count}`, true);
+    const float = cueLabel(box, label, false);
     nodes.push(chip, float);
     if (label.startsWith("−")) float.style.color = "#fda4af";
     if (ctx.reduceMotion || !(scale > 0)) continue;

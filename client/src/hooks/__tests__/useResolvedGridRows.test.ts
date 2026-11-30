@@ -8,13 +8,14 @@ import {
   type FlexLayoutConfig,
 } from "../../stores/preferencesStore.ts";
 
-// The exact literals the board grid used before Flex Layout existed. Any drift
-// here is a visible layout regression for every user who never opens edit mode.
-const LEGACY_DESKTOP_ROWS = "minmax(0,min(12%,100px)) 1fr minmax(0,min(18%,150px))";
+// The board grid's caps at the reference viewport (screen-scale 1). The pixel
+// caps are reference pixels and scale with `--screen-scale` above 1080p; the
+// computed value at 1080p is the pre-Flex-Layout 100/150px.
+const LEGACY_DESKTOP_ROWS = "minmax(0,min(12%,calc(100px * var(--screen-scale, 1)))) 1fr minmax(0,min(18%,calc(150px * var(--screen-scale, 1))))";
 const LEGACY_COMPACT_ROWS = "minmax(0,12%) 1fr minmax(0,18%)";
 
 describe("resolveGridRows", () => {
-  it("reproduces the prior hardcoded desktop layout byte-for-byte", () => {
+  it("keeps the default desktop caps at the reference viewport", () => {
     expect(resolveGridRows(defaultFlexLayout().gridBands, false)).toBe(LEGACY_DESKTOP_ROWS);
   });
 
@@ -27,14 +28,14 @@ describe("resolveGridRows", () => {
       { top: { pct: 8, pxCap: 60 }, bottom: { pct: 30, pxCap: 240 } },
       false,
     );
-    expect(rows).toBe("minmax(0,min(8%,60px)) 1fr minmax(0,min(30%,240px))");
+    expect(rows).toBe("minmax(0,min(8%,calc(60px * var(--screen-scale, 1)))) 1fr minmax(0,min(30%,calc(240px * var(--screen-scale, 1))))");
   });
 });
 
 describe("resolveSplitGridRows", () => {
   it("collapses only the top opponent row and keeps the bottom band", () => {
     expect(resolveSplitGridRows(defaultFlexLayout().gridBands, false)).toBe(
-      "0px 1fr minmax(0,min(18%,150px))",
+      "0px 1fr minmax(0,min(18%,calc(150px * var(--screen-scale, 1))))",
     );
   });
 });
@@ -196,6 +197,23 @@ describe("preferencesStore v15→v16 migration", () => {
 describe("resolveGridRows with an unreadable saved track", () => {
   it("falls back to the stock rows instead of emitting invalid CSS", () => {
     const saved = { top: 12, bottom: { pct: 30, pxCap: 240 } } as unknown as Parameters<typeof resolveGridRows>[0];
-    expect(resolveGridRows(saved, false)).toBe("minmax(0,min(12%,100px)) 1fr minmax(0,min(30%,240px))");
+    expect(resolveGridRows(saved, false)).toBe("minmax(0,min(12%,calc(100px * var(--screen-scale, 1)))) 1fr minmax(0,min(30%,calc(240px * var(--screen-scale, 1))))");
+  });
+
+  it.each([
+    { pct: Number.NaN, pxCap: 100 },
+    { pct: 12, pxCap: Number.POSITIVE_INFINITY },
+    { pct: -1, pxCap: 100 },
+    { pct: 101, pxCap: 100 },
+    { pct: 12, pxCap: -1 },
+    null,
+  ])("falls back independently for invalid tracks: %j", (track) => {
+    const saved = { top: track, bottom: track } as unknown as Parameters<typeof resolveGridRows>[0];
+    expect(resolveGridRows(saved, false)).toBe(LEGACY_DESKTOP_ROWS);
+    expect(resolveGridRows(saved, true)).toBe(LEGACY_COMPACT_ROWS);
+    expect(resolveSplitGridRows(saved, false)).toBe(
+      "0px 1fr minmax(0,min(18%,calc(150px * var(--screen-scale, 1))))",
+    );
+    expect(resolveSplitGridRows(saved, true)).toBe("0px 1fr minmax(0,18%)");
   });
 });

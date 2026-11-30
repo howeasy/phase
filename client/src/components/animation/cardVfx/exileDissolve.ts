@@ -334,7 +334,8 @@ class ExileDissolve implements SceneEffect {
     const first = new Vector2(0, -1);
     const holder = link?.(host.canvasOrigin()).holder;
     if (holder && (holder.x !== pose.x || holder.y !== pose.y)) {
-      first.set(holder.x - pose.x, -(holder.y - pose.y)).normalize();
+      first.set(holder.x - pose.x, -(holder.y - pose.y))
+        .rotateAround(new Vector2(0, 0), MathUtils.degToRad(pose.angleDeg)).normalize();
     }
     this.card = new Mesh(this.plane, createCardMaterial(surface, w, h, radius, first));
     this.card.name = "exile-dissolve";
@@ -351,6 +352,7 @@ class ExileDissolve implements SceneEffect {
       this.vortex.name = "sacrifice-vortex";
       this.vortex.position.set(pose.x, -pose.y, 0);
       this.vortex.renderOrder = 1;
+      this.vortex.rotation.z = this.card.rotation.z;
       this.vortex.frustumCulled = false;
       host.scene.add(this.vortex);
     }

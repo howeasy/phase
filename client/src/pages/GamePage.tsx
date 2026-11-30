@@ -23,6 +23,7 @@ import type {
   ChallengeDeck,
   CompanionRevealChoice,
   DeckCardCount,
+  GameObject,
   FormatConfig,
   GameFormat,
   MatchConfig,
@@ -39,6 +40,8 @@ import {
   supportsMatchConcede,
   supportsTakeback,
 } from "../adapter/types";
+import { useFlightVeil } from "../hooks/useFlightVeil.ts";
+import { useAnimationStore } from "../stores/animationStore.ts";
 import type {
   InteractionManaRestriction,
   InteractionManaSpellProperty,
@@ -206,7 +209,7 @@ import {
 } from "../stores/gameStore.ts";
 import { PLAYER_ID } from "../constants/game";
 import { useUiStore } from "../stores/uiStore.ts";
-import { usePreferencesStore } from "../stores/preferencesStore.ts";
+import { cardSizeMultiplier, usePreferencesStore } from "../stores/preferencesStore.ts";
 import {
   FORMAT_DEFAULTS,
   getOpponentDisplayName,
@@ -1402,7 +1405,7 @@ function GamePageContent({
   const boardBackground = usePreferencesStore((s) => s.boardBackground);
   useEffect(() => {
     const root = document.documentElement;
-    const scale = cardSize === "small" ? 0.8 : cardSize === "large" ? 1.25 : 1;
+    const scale = cardSizeMultiplier(cardSize);
     root.style.setProperty("--card-size-scale", String(scale));
   }, [cardSize]);
 
@@ -2776,17 +2779,21 @@ function MulliganPanel({
   // mulligan modal out of the way to see the table — identical collapse
   // muscle-memory to engine dialogs, via the shared slide math + tab components.
   const { peeked, togglePeek, setPeeked, isNarrow, slideTransform } = useModalPeek();
+  const reduced = useReducedMotion();
+  const speed = usePreferencesStore(s => s.animationSpeedMultiplier);
+  const busy = useAnimationStore(s => s.isPlaying || s.flightVeiledObjectIds.size > 0);
 
   return (
     <>
     <div
+      data-mulligan-panel={peeked ? "peeked" : "open"}
       className="fixed inset-0 z-50 overflow-x-hidden overflow-y-auto px-2 py-2 lg:px-4 lg:py-6"
       style={{ pointerEvents: peeked ? "none" : undefined }}
     >
       <motion.div
         className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(31,41,55,0.55),rgba(2,6,23,0.92)_58%,rgba(2,6,23,0.98))]"
         animate={{ opacity: peeked ? 0 : 1 }}
-        transition={{ duration: 0.24, ease: "easeOut" }}
+        transition={{ duration: reduced ? 0 : 0.24 * speed, ease: "easeOut" }}
       />
       <div className="relative flex min-h-full items-center justify-center pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]">
         {/* Grow with the card row so a whole hand shows without scrolling when
@@ -2794,9 +2801,9 @@ function MulliganPanel({
             never wider than the viewport (the row scrolls again below that). */}
         <motion.div
           className="card-scale-reset pointer-events-auto relative z-10 w-fit min-w-[min(100%,72rem)] max-w-full"
-          initial={{ opacity: 0, y: 18, scale: 0.98 }}
+          initial={false}
           animate={{ opacity: 1, scale: 1, ...slideTransform }}
-          transition={{ duration: 0.24, ease: "easeOut" }}
+          transition={{ duration: reduced ? 0 : 0.24 * speed, ease: "easeOut" }}
         >
           <div className="flex w-full flex-col overflow-hidden rounded-[12px] border border-white/10 bg-[#0b1020] shadow-[0_18px_48px_rgba(0,0,0,0.48)]">
             <div className="modal-header-compact border-b border-white/10">
@@ -2816,7 +2823,7 @@ function MulliganPanel({
 
             {footer && (
               <div className="border-t border-white/10 bg-black/15 px-3 py-2 lg:px-6 lg:py-4">
-                {footer}
+                <fieldset disabled={busy}>{footer}</fieldset>
               </div>
             )}
           </div>
@@ -2839,6 +2846,47 @@ function MulliganPanel({
   );
 }
 
+/** The dialog and fan obey the same veil. The flight owns arrival; changing
+ *  prompts must not deal the same cards again or stagger selection feedback. */
+function MulliganCard({ object, index, selected = false, onSelect }: {
+  object: GameObject;
+  index: number;
+  selected?: boolean;
+  onSelect?: () => void;
+}) {
+  const hidden = useFlightVeil(object.id);
+  const hoverProps = useInspectHoverProps();
+  const reduced = useReducedMotion();
+  const speed = usePreferencesStore(s => s.animationSpeedMultiplier);
+  const busy = useAnimationStore(s => s.isPlaying);
+  return (
+    <motion.button
+      type="button"
+      data-mulligan-card={object.id}
+      aria-pressed={onSelect ? selected : undefined}
+      onClick={onSelect}
+      disabled={hidden || busy}
+      initial={false}
+      layout={hidden ? false : "position"}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      whileHover={hidden || reduced ? undefined : {
+        ...MULLIGAN_CARD_HOVER, transition: { duration: 0.12 * speed, ease: "easeOut" },
+      }}
+      transition={{ duration: hidden || reduced ? 0 : 0.12 * speed }}
+      style={{ marginLeft: index === 0 ? 0 : "0.25rem", visibility: hidden ? "hidden" : undefined }}
+      className={`cursor-pointer flex-shrink-0 rounded-[18px] transition-shadow duration-200 hover:z-50 ${
+        onSelect ? "p-1 lg:px-0" : ""
+      } ${selected ? "z-40 ring-2 ring-cyan-300" : "hover:shadow-[0_0_24px_rgba(56,189,248,0.22)]"}`}
+      {...hoverProps(object.id)}
+    >
+      <div data-card-face className="leading-[0]">
+        <CardImage cardName={object.name} ownerPrinting={object.printing}
+          ownerPrintedRef={object.printed_ref} size="normal" />
+      </div>
+    </motion.button>
+  );
+}
+
 function MulliganDecisionPrompt({
   playerId,
   mulliganCount,
@@ -2849,16 +2897,6 @@ function MulliganDecisionPrompt({
   const player = useGameStore((s) => s.gameState?.players[playerId]);
   const objects = useGameStore((s) => s.gameState?.objects);
   const legalActions = useGameStore((s) => s.legalActions);
-  const hoverProps = useInspectHoverProps();
-  const shouldReduceMotion = useReducedMotion();
-  // `animationDone` is the raw signal from Framer's `onAnimationComplete`
-  // on the last card. `buttonsVisible` is the derived predicate — buttons
-  // show once card-deal animations finish *or* immediately when the hand
-  // is empty and there's nothing to animate (mulligan-to-zero path), so the
-  // last-card callback never fires.
-  const [animationDone, setAnimationDone] = useState(false);
-  const handCount = player?.hand.length ?? 0;
-  const buttonsVisible = animationDone || handCount === 0;
 
   // Engine rule (CR 103.5 + 103.5c): bottom_count_on_keep = mulligan_count - (free_first ? 1 : 0).
   // The *next* mulligan is "free" iff applying that formula at mulligan_count + 1 yields 0.
@@ -2954,13 +2992,9 @@ function MulliganDecisionPrompt({
             : t("gamePage.mulligan.subtitleOpeningOne")
       }
       footer={
-        <AnimatePresence>
-          {buttonsVisible && (
             <motion.div
               className="flex w-full flex-row items-center justify-end gap-2 lg:gap-3"
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.22 }}
+              initial={false}
             >
               <button
                 onClick={() => onChoose("mulligan")}
@@ -3000,45 +3034,15 @@ function MulliganDecisionPrompt({
                 {t("gamePage.mulligan.keepHand")}
               </button>
             </motion.div>
-          )}
-        </AnimatePresence>
       }
     >
       <div
         className="modal-card-area mulligan-card-area flex min-h-0 flex-1 items-center justify-center"
       >
         <div className="w-full overflow-x-auto pb-4 pt-8">
-          <div className="mx-auto flex w-max min-w-full items-center justify-center px-2 sm:px-4">
+          <div data-mulligan-hand={playerId} className="mx-auto flex w-max min-w-full items-center justify-center px-2 sm:px-4">
             {handObjects.map((obj, index) => (
-              <motion.div
-                key={obj.id}
-                className="cursor-pointer flex-shrink-0 rounded-[18px] transition-shadow duration-200 hover:z-50 hover:shadow-[0_0_24px_rgba(56,189,248,0.22)]"
-                style={{
-                  // No overlap: a covered edge belonged to the next card, so
-                  // hovering it zoomed/previewed the wrong card. A small gap
-                  // keeps every card's whole face hoverable at every size.
-                  marginLeft: index === 0 ? 0 : "0.25rem",
-                }}
-                initial={{ opacity: 0, y: 80, scale: 0.8 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                transition={{
-                  delay: 0.1 + index * 0.08,
-                  duration: 0.4,
-                  ease: "easeOut",
-                }}
-                whileHover={shouldReduceMotion ? undefined : MULLIGAN_CARD_HOVER}
-                onAnimationComplete={() => {
-                  if (index === handObjects.length - 1) setAnimationDone(true);
-                }}
-                {...hoverProps(obj.id)}
-              >
-                <CardImage
-                  cardName={obj.name}
-                  ownerPrinting={obj.printing}
-                  ownerPrintedRef={obj.printed_ref}
-                  size="normal"
-                />
-              </motion.div>
+              <MulliganCard key={obj.id} object={obj} index={index} />
             ))}
           </div>
         </div>
@@ -3150,8 +3154,6 @@ function MulliganBottomCardsPrompt({
   const selectedCardIds = useUiStore((s) => s.selectedCardIds);
   const cycleSelectedCard = useUiStore((s) => s.cycleSelectedCard);
   const clearSelectedCards = useUiStore((s) => s.clearSelectedCards);
-  const hoverProps = useInspectHoverProps();
-  const shouldReduceMotion = useReducedMotion();
 
   // Issue #1546: `selectedCardIds` is a single store array shared with targeting,
   // convoke, and tap-for-mana overlays. If a prior overlay left a stale selection
@@ -3195,9 +3197,7 @@ function MulliganBottomCardsPrompt({
       footer={
         <motion.div
           className="flex w-full flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.12, duration: 0.22 }}
+          initial={false}
         >
           <div className="text-sm text-slate-400">
             {t("gamePage.bottomCards.selectedOf", {
@@ -3223,43 +3223,12 @@ function MulliganBottomCardsPrompt({
         className="modal-card-area mulligan-card-area flex min-h-0 flex-1 items-center justify-center"
       >
         <div className="w-full overflow-x-auto pb-4 pt-8">
-          <div className="mx-auto flex w-max min-w-full items-center justify-center px-2 sm:px-4">
-            {handObjects.map((obj, index) => {
-              const isSelected = selectedCardIds.includes(obj.id);
-              return (
-                <motion.button
-                  key={obj.id}
-                  onClick={() => cycleSelectedCard(obj.id, count)}
-                  className={`flex-shrink-0 rounded-[18px] p-1 lg:px-0 transition hover:z-50 ${
-                    isSelected
-                      ? "z-40 ring-2 ring-cyan-300 shadow-[0_0_0_1px_rgba(103,232,249,0.55)] opacity-75"
-                      : "hover:shadow-[0_0_24px_rgba(56,189,248,0.22)]"
-                  }`}
-                  style={{
-                    // No overlap: a covered edge belonged to the next card, so
-                    // hovering it zoomed/previewed the wrong card. A small gap
-                    // keeps every card's whole face hoverable at every size.
-                    marginLeft: index === 0 ? 0 : "0.25rem",
-                  }}
-                  initial={{ opacity: 0, y: 80, scale: 0.8 }}
-                  animate={{ opacity: isSelected ? 0.75 : 1, y: 0, scale: 1 }}
-                  transition={{
-                    delay: 0.1 + index * 0.08,
-                    duration: 0.4,
-                    ease: "easeOut",
-                  }}
-                  whileHover={shouldReduceMotion ? undefined : MULLIGAN_CARD_HOVER}
-                  {...hoverProps(obj.id)}
-                >
-                  <CardImage
-                    cardName={obj.name}
-                    ownerPrinting={obj.printing}
-                    ownerPrintedRef={obj.printed_ref}
-                    size="normal"
-                  />
-                </motion.button>
-              );
-            })}
+          <div data-mulligan-hand={playerId} className="mx-auto flex w-max min-w-full items-center justify-center px-2 sm:px-4">
+            {handObjects.map((obj, index) => (
+              <MulliganCard key={obj.id} object={obj} index={index}
+                selected={selectedCardIds.includes(obj.id)}
+                onSelect={() => cycleSelectedCard(obj.id, count)} />
+            ))}
           </div>
         </div>
       </div>

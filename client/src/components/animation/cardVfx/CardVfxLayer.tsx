@@ -115,6 +115,7 @@ interface FaceRequest {
   token: number;
   face: AnimationImageSnapshot;
   size: "normal" | "art_crop";
+  displayWidth?: number;
   deadline: ReturnType<typeof setTimeout>;
   loaded(image: HTMLImageElement): void;
   failed(): void;
@@ -140,6 +141,7 @@ interface PendingStart {
   spec: CardFlightSpec;
   from: CardPose | null;
   face: AnimationImageSnapshot;
+  handSlot: HandSlotRect | null;
   classics: (() => void)[];
   /** The board surface the card rests as while it waits to leave the
    *  battlefield: `undefined` while it loads, `null` to rest as the card. */
@@ -338,11 +340,12 @@ class CardVfxController {
     owningStepMs: number,
     loaded: (image: HTMLImageElement) => void,
     failed: () => void,
+    displayWidth?: number,
   ): number {
     const token = ++this.nextToken;
     const deadlineMs = Math.min(CARD_FLIGHT_FACE_READY_MAX_MS, FACE_READY_STEP_FRACTION * owningStepMs);
     const deadline = setTimeout(() => this.faceFailed(token), deadlineMs);
-    this.faceRequests.set(token, { token, face, size, deadline, loaded, failed });
+    this.faceRequests.set(token, { token, face, size, displayWidth, deadline, loaded, failed });
     this.publish();
     return token;
   }
@@ -441,12 +444,16 @@ class CardVfxController {
       this.start(scene, spec, presentedMs, from, null, null, [classic]);
       return;
     }
+    const draw = spec.drawSlot;
+    const handSlot = draw
+      ? measureHandSlot(draw.ownerId, draw.slotIndex, draw.drawCount, objectId) : null;
     const token = this.requestFace(
       face,
       "normal",
       spec.owningStepMs,
       (image) => this.finishPending(objectId, token, image),
       () => this.fallBack(objectId, token),
+      handSlot?.width,
     );
     // A card waiting to leave the battlefield rests as its tile until it goes.
     const tile = spec.route.from === "Battlefield" && spec.delayMs > 0 ? ownPermanentSurface(objectId) : null;
@@ -456,6 +463,7 @@ class CardVfxController {
       spec,
       from,
       face,
+      handSlot,
       classics: [classic],
       rest: tile ? undefined : null,
       image: null,
@@ -489,7 +497,6 @@ class CardVfxController {
       classic();
       return;
     }
-    const pose = measureCardPose(el, this.canvas.getBoundingClientRect());
     // The board shows art crops except for tokens, whose art-crop tiles use the full image.
     const artCrop = usePreferencesStore.getState().battlefieldCardDisplay === "art_crop" && !face.isToken;
     this.requestFace(
@@ -502,8 +509,14 @@ class CardVfxController {
           classic();
           return;
         }
-        const surface = scene.uploadFace(drawSurface(layout, image, pixelRatioFor(this.tier)));
-        ready(scene, { pose, surface, radius: layout.radius });
+        const liveLayout = measureSurfaceLayout(el);
+        if (!liveLayout || !this.canvas || !el.isConnected) {
+          classic();
+          return;
+        }
+        const pose = measureCardPose(el, this.canvas.getBoundingClientRect());
+        const surface = scene.uploadFace(drawSurface(liveLayout, image, pixelRatioFor(this.tier)));
+        ready(scene, { pose, surface, radius: liveLayout.radius });
       },
       classic,
     );
@@ -607,6 +620,8 @@ class CardVfxController {
         const holder = this.startBoardEffect(objectId);
         const impact = liveScene.startDamageStrike({
           ...strike,
+          from: source.isConnected && this.canvas ? measureCardPose(source, this.canvas.getBoundingClientRect()) : strike.from,
+          to: surface.pose,
           hit: { ...surface, objectId, atRest, onDone: () => this.release(objectId, "board", holder) },
           onImpact: () => {
             // A hit already replaced has no copy left to hold for.
@@ -803,8 +818,8 @@ class CardVfxController {
       runAll(pending.classics);
       return;
     }
-    const { spec, presentedMs, from, rest, classics } = pending;
-    this.start(this.scene, spec, presentedMs, from, this.scene.uploadFace(image), rest ?? null, classics);
+    const { spec, presentedMs, from, rest, classics, handSlot } = pending;
+    this.start(this.scene, spec, presentedMs, from, this.scene.uploadFace(image), rest ?? null, classics, handSlot);
   }
 
   private takePending(objectId: ObjectId, token: number): PendingStart | null {
@@ -823,16 +838,28 @@ class CardVfxController {
     front: Texture | null,
     rest: BoardSurface | null,
     classics: readonly (() => void)[],
+    predictedHandSlot: HandSlotRect | null = null,
   ) {
     const { objectId, route, snapshotSeq, wash } = spec;
+    // A review's flights replace its visible cards above the dialog, not the
+    // concealed fan. Opponent draws still take the below-nameplate Classic path.
+    if (this.canvas) this.canvas.style.zIndex =
+      (route.from === "Hand" || route.to === "Hand") &&
+      document.querySelector(`[data-mulligan-panel="open"] [data-mulligan-hand="${route.ownerId}"]`) ? "51" : "45";
     const holder = this.nextToken++;
     const now = performance.now();
+    // Refresh at handoff, not before an asynchronous face load. An active
+    // flight owns its own pose; measureSource also preserves drag release.
+    if (!scene.hasFlight(objectId)) {
+      from = this.measureSource(spec) ?? from;
+      if (rest && from) rest = { ...rest, pose: from };
+    }
     // Measure once, not once per card per frame: the incoming snapshot already
     // fixes the final fan's membership, size, order and resting rotation.
     const draw = spec.drawSlot;
-    const handSlot = draw
+    const handSlot = predictedHandSlot ?? (draw
       ? measureHandSlot(draw.ownerId, draw.slotIndex, draw.drawCount, objectId)
-      : null;
+      : null);
     // Even an empty stack has a dock anchor. Waiting stationary for its
     // first commit and only then starting the 260 ms cast skips the throw.
     const stackOrigin = route.to === "Stack" && !this.lastStackPose && from ? stackArrivalPoint() : null;
@@ -864,7 +891,7 @@ class CardVfxController {
       rest,
       tier: this.tier,
       aim: origin => {
-        const aim = this.aim(route, objectId, origin, handSlot);
+        const aim = this.aim(route, objectId, origin, handSlot, committed(snapshotSeq));
         return aim.kind === "hold" && stackOrigin && from
           ? { kind: "provisional", el: null, pose: { ...from, x: stackOrigin.x - origin.left, y: stackOrigin.y - origin.top } }
           : aim;
@@ -981,8 +1008,9 @@ class CardVfxController {
     objectId: ObjectId,
     origin: DOMRectReadOnly,
     handSlot: HandSlotRect | null,
+    destinationCommitted = true,
   ): Aim {
-    const aim = resolveAim(route, objectId, origin, this.lastStackPose, handSlot);
+    const aim = resolveAim(route, objectId, origin, this.lastStackPose, handSlot, destinationCommitted);
     if (route.to === "Stack" && aim.kind !== "hold" && aim.el) this.lastStackPose = aim.pose;
     return aim;
   }
@@ -1097,11 +1125,12 @@ export const CardVfxLayer = forwardRef<CardVfxLayerHandle, CardVfxLayerProps>(
         <canvas ref={canvasRef} data-card-vfx aria-hidden="true" style={CANVAS_STYLE} />
         <div hidden aria-hidden="true">
           <CardBackLoader onSettled={controller.backSettled} />
-          {faceRequests.map(({ token, face, size }) => (
+          {faceRequests.map(({ token, face, size, displayWidth }) => (
             <ResolvedAnimationImage
               key={token}
               snapshot={face}
               size={size}
+              displayWidth={displayWidth}
               alt=""
               fallback={null}
               crossOrigin="anonymous"

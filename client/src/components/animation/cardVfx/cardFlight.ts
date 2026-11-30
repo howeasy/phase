@@ -161,8 +161,8 @@ export function fitCardAspect(pose: CardPose): CardPose {
 }
 
 /** A card lying on `pose`, turned as `flip` starts. */
-export function restingState(pose: CardPose, flip: FlightFlip): FlightState {
-  return { ...fitCardAspect(pose), z: 0, bump: 0, flip: flipAngle(flip, false) };
+export function restingState(pose: CardPose, flip: FlightFlip, fit = true): FlightState {
+  return { ...(fit ? fitCardAspect(pose) : pose), z: 0, bump: 0, flip: flipAngle(flip, false) };
 }
 
 /** The pose `t` of the way along a leg from `from` to `to`. Pure, so every
@@ -479,7 +479,7 @@ interface Leg {
 type FlightPhase =
   | { kind: "flying" }
   | { kind: "settling"; startMs: number; frame: FlightFrame }
-  | { kind: "fading"; startMs: number; durationMs: number; frame: FlightFrame }
+  | { kind: "fading"; startMs: number; durationMs: number; frame: FlightFrame; follow?: boolean }
   // Released and unveiled, but still drawn opaque on the own node until its
   // face image has settled; `then` says how the card leaves.
   | { kind: "revealing"; sinceMs: number; then: "dispose" | "crossfade"; baseOpacity: number | null };
@@ -584,7 +584,14 @@ class CardFlightEffect implements CardFlight {
       case "fading": {
         const alpha = 1 - (nowMs - this.phase.startMs) / this.phase.durationMs;
         if (alpha <= 0) return false;
-        this.draw(this.phase.frame, 1, alpha);
+        let frame = this.phase.frame;
+        if (this.phase.follow) {
+          const aim = this.params.aim(this.host.canvasOrigin());
+          if (aim.kind !== "own") return false;
+          frame = flightPose(this.profile.curve, 1, this.state, aim.pose, this.targetFlip);
+          this.state = frame;
+        }
+        this.draw(frame, 1, alpha);
         return true;
       }
       case "settling": {
@@ -673,7 +680,8 @@ class CardFlightEffect implements CardFlight {
     const { pace } = this.params;
     const aim = this.params.aim(this.host.canvasOrigin());
     const key = aimKey(aim);
-    const target = aim.kind === "hold" ? this.holdPose : fitCardAspect(aim.pose);
+    const target = aim.kind === "hold" ? this.holdPose
+      : this.params.route.to === "Hand" ? aim.pose : fitCardAspect(aim.pose);
     const flightMs = this.params.flightMs ?? this.profile.durationMs;
     if (!this.leg) {
       this.leg = { start: this.state, startMs: nowMs, durationMs: flightMs * pace, aimKey: key };
@@ -683,8 +691,9 @@ class CardFlightEffect implements CardFlight {
       const predictedLanding = (this.params.route.to === "Hand" || this.params.route.to === "Stack")
         && this.previousAim !== null
         && aim.kind === "own"
-        && poseMoved(this.previousAim.pose, aim.pose) < LAND_STATIONARY_PX
-        && Math.abs(this.previousAim.pose.angleDeg - aim.pose.angleDeg) < 0.5;
+        && ((this.params.route.to === "Hand" && this.previousAim.key === "remembered") ||
+          (poseMoved(this.previousAim.pose, aim.pose) < LAND_STATIONARY_PX
+            && Math.abs(this.previousAim.pose.angleDeg - aim.pose.angleDeg) < 0.5));
       if (predictedLanding) {
         this.leg.aimKey = key;
       } else {
@@ -801,7 +810,8 @@ class CardFlightEffect implements CardFlight {
         return;
       case "panel":
         // Released now; the card stays drawn on the slot until it shows its face.
-        this.release("land", { kind: "revealing", sinceMs: nowMs, then: "dispose", baseOpacity: null });
+        this.release("land", { kind: "revealing", sinceMs: nowMs,
+          then: this.params.route.to === "Hand" ? "crossfade" : "dispose", baseOpacity: null });
         return;
     }
   }
@@ -817,7 +827,7 @@ class CardFlightEffect implements CardFlight {
       this.profile.curve,
       1,
       this.state,
-      fitCardAspect(aim.pose),
+      this.params.route.to === "Hand" ? aim.pose : fitCardAspect(aim.pose),
       this.targetFlip,
       this.params.flightLiftPx ?? null,
     );
@@ -841,6 +851,7 @@ class CardFlightEffect implements CardFlight {
           startMs: nowMs,
           durationMs: LANDING_CROSSFADE_MS * this.params.pace,
           frame,
+          follow: this.params.route.to === "Hand",
         };
         return true;
     }
@@ -858,7 +869,8 @@ class CardFlightEffect implements CardFlight {
     card.scale.set(pose.w * squash, pose.h * squashY, 1);
     const uniforms = card.material.uniforms;
     uniforms.uSize.value.set(pose.w, pose.h);
-    uniforms.uRadius.value = pose.w * RADIUS_FRACTION;
+    uniforms.uRadius.value = this.params.route.to === "Hand" || this.params.route.from === "Hand"
+      ? lerp(8, pose.w * RADIUS_FRACTION, smooth(0, 18, pose.z)) : pose.w * RADIUS_FRACTION;
     uniforms.uAlpha.value = alpha;
     if (!shadow) return;
     const blur = 2 + pose.z * 0.09;

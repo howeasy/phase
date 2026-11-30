@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { GameState, ObjectAction } from "../adapter/types";
 import type { AnimationStep, PositionSnapshot } from "../animation/types";
+import { measureSurface } from "../components/animation/cardVfx/cardAnchors.ts";
 
 /**
  * Life totals to show while an animation window is open.
@@ -202,11 +203,18 @@ export const useAnimationStore = create<AnimationStore>()((set, get) => ({
 
   captureSnapshot: () => {
     const snapshot: PositionSnapshot = new Map();
-    const elements = document.querySelectorAll("[data-object-id]");
+    const elements = document.querySelectorAll<HTMLElement>("[data-object-id], [data-permanent-card][data-grouped-ids]");
     for (const el of elements) {
-      const id = Number(el.getAttribute("data-object-id"));
+      const id = Number(el.getAttribute("data-object-id") ?? el.dataset.permanentCard);
       if (!Number.isNaN(id)) {
-        snapshot.set(id, el.getBoundingClientRect());
+        const rect = Object.assign(el.getBoundingClientRect(), {
+          pose: measureSurface(el, { left: 0, top: 0 } as DOMRectReadOnly).pose,
+        });
+        snapshot.set(id, rect);
+        for (const member of el.dataset.groupedIds?.split(/\s+/) ?? []) {
+          const memberId = Number(member);
+          if (member && !snapshot.has(memberId)) snapshot.set(memberId, rect);
+        }
       }
     }
     return snapshot;

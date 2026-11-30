@@ -135,6 +135,22 @@ afterEach(() => {
 });
 
 describe("TriggerTagLayer", () => {
+  it("keeps a live tag attached when its settled source moves without a new trigger", () => {
+    const entry = triggerEntry();
+    renderLayer();
+    measure(7, 400, 100);
+    commit(stateWith(entry), [push(entry.id)]);
+    act(() => vi.advanceTimersByTime(240));
+    const tag = document.querySelector<HTMLElement>('[data-trigger-tag="80"]')!;
+    const before = parseFloat(tag.style.left);
+    measure(7, 500, 160);
+    act(() => {
+      document.dispatchEvent(new Event("transitionrun"));
+      vi.advanceTimersByTime(32);
+    });
+    expect(parseFloat(tag.style.left)).toBeCloseTo(before + 100);
+    expect(tag.textContent).toBe(TEXT);
+  });
   it("tags an entering creature's triggered ability with the stack's own words", () => {
     const entry = triggerEntry();
     const state = stateWith(entry);

@@ -134,6 +134,38 @@ export function faceImagesSettled(el: HTMLElement): boolean {
  *  the cards it holds in exile render inside its own node. */
 const NESTED_SURFACES = "[data-permanent-card], [data-exile-ghost]";
 
+/** Bounds stay axis-aligned; replacement surfaces retain their own pose too. */
+export type SurfaceBounds = DOMRect & { pose?: CardPose };
+
+/** A replacement's own box, with rotation kept separate from effect motion. */
+export function posedRect(rect: { x: number; y: number; width: number; height: number; pose?: CardPose }, surface?: HTMLElement | null) {
+  const live = surface ? measureSurface(surface, { left: 0, top: 0 } as DOMRectReadOnly).pose : null;
+  const captured = rect.pose;
+  const pose = live && live.w > 0 && live.h > 0 ? live
+    : captured && captured.w > 0 && captured.h > 0 ? captured : null;
+  return pose
+    ? { x: pose.x - pose.w / 2, y: pose.y - pose.h / 2, width: pose.w, height: pose.h, angleDeg: pose.angleDeg }
+    : { x: rect.x, y: rect.y, width: rect.width, height: rect.height, angleDeg: 0 };
+}
+
+/** Convert a viewport displacement to the axes CSS translate uses on `el`.
+ * Its own transform is applied after translate; only ancestors are inverted. */
+export function viewportVector(el: HTMLElement, x: number, y: number) {
+  let a = 1, b = 0, c = 0, d = 1;
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    const m = nodeLinear(getComputedStyle(node));
+    if (m) [a, b, c, d] = [m.a * a + m.c * b, m.b * a + m.d * b, m.a * c + m.c * d, m.b * c + m.d * d];
+  }
+  const determinant = a * d - b * c;
+  return determinant === 0 ? { x: 0, y: 0 } : { x: (d * x - c * y) / determinant, y: (a * y - b * x) / determinant };
+}
+
+/** A point in a card's own axes, relative to its centre, in viewport axes. */
+export function turnedOffset(x: number, y: number, angleDeg: number) {
+  const angle = angleDeg * Math.PI / 180;
+  return { x: x * Math.cos(angle) - y * Math.sin(angle), y: x * Math.sin(angle) + y * Math.cos(angle) };
+}
+
 /** The face `<img>`s in `el`: those whose layout box covers at least
  *  `FACE_IMAGE_MIN_AREA_FRACTION` of `el`'s, in document order, excluding the
  *  faces of card surfaces nested inside it. */
@@ -185,7 +217,12 @@ const permanentSelectors = (id: ObjectId) => [
  *  A zone with none (the command zone) has no surface to fly from or to. A
  *  hidden library card shows as its pile (the holder's, in a shared-zone format). */
 const ZONE_SURFACES: Record<Zone, (id: ObjectId, ownerId: PlayerId) => readonly string[]> = {
-  Hand: (id) => [`[data-hand-card][data-object-id="${id}"]`, `[data-opponent-hand-card="${id}"]`],
+  Hand: (id) => [
+    `[data-mulligan-panel="open"] [data-mulligan-card="${id}"] [data-card-face]`,
+    `[data-hand-card][data-object-id="${id}"] [data-card-carry]`,
+    `[data-hand-card][data-object-id="${id}"]`,
+    `[data-opponent-hand-card="${id}"]`,
+  ],
   Library: (id, ownerId) => [
     `[data-library-pile] [data-grouped-ids~="${id}"]`,
     `[data-library-pile="${pileSeat("library", ownerId)}"]`,
@@ -276,8 +313,10 @@ export function resolveAim(
   origin: DOMRectReadOnly,
   lastStackPose: CardPose | null,
   handSlot: HandSlotRect | null = null,
+  destinationCommitted = true,
 ): Aim {
-  const own = ownNode(route, id);
+  // A redraw may reuse an id still mounted in the OLD hand.
+  const own = route.to === "Hand" && !destinationCommitted ? null : ownNode(route, id);
   if (own) return { kind: "own", el: own, ...measureSurface(own, origin), faceImagesSettled: faceImagesSettled(own) };
   if (route.to === "Hand" && handSlot) {
     return {

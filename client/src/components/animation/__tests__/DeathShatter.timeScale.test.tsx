@@ -20,6 +20,7 @@ function stubContext() {
     fillStyle: "",
   };
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as never);
+  return context;
 }
 
 function shatter(timeScale?: number) {
@@ -51,6 +52,26 @@ afterEach(() => {
 });
 
 describe("DeathShatter timeScale", () => {
+  it.each([90, 17, 12])("starts fragments at the %i-degree card pose but keeps gravity screen-down", angleDeg => {
+    const context = stubContext();
+    vi.spyOn(Math, "random").mockReturnValue(.5);
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) => frames.push(frame));
+    render(<DeathShatter position={{ ...POSITION, angleDeg }} image={document.createElement("img")} onComplete={vi.fn()} />);
+    act(() => frames.shift()!(0));
+    const initial = context.translate.mock.calls[0];
+    const extent = Math.hypot(POSITION.width, POSITION.height);
+    const dx = -POSITION.width / 3, dy = -3 * POSITION.height / 8;
+    const r = angleDeg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+    expect(initial[0]).toBeCloseTo(200 + extent / 2 + dx * c - dy * s);
+    expect(initial[1]).toBeCloseTo(200 + extent / 2 + dx * s + dy * c);
+    expect(context.rotate.mock.calls[0][0]).toBeCloseTo(r);
+    act(() => frames.shift()!(500));
+    const later = context.translate.mock.calls[12];
+    const speed = 225 / Math.hypot(dx, dy);
+    expect(later[0] - initial[0]).toBeCloseTo((dx * c - dy * s) * speed * .5);
+    expect(later[1] - initial[1]).toBeCloseTo((dx * s + dy * c) * speed * .5 + 25);
+  });
   it("finishes in half the wall time at timeScale 0.5, with the same picture", () => {
     const onComplete = shatter(0.5);
 

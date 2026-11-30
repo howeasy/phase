@@ -18,6 +18,7 @@ function setWaitingFor(waitingFor: WaitingFor | undefined) {
 function anchorEl(id: number) {
   const el = document.createElement("div");
   el.setAttribute("data-object-id", String(id));
+  el.getBoundingClientRect = () => new DOMRect(100, 100, 60, 84);
   document.body.appendChild(el);
 }
 
@@ -199,6 +200,27 @@ describe("useBlockRequirements", () => {
 });
 
 describe("AttackRequirementBadges source attribution (display-only)", () => {
+  it("anchors a collapsed member's requirement to the live representative", async () => {
+    const pile = document.createElement("div");
+    pile.dataset.groupedIds = "100 101";
+    let left = 100;
+    pile.getBoundingClientRect = () => new DOMRect(left, 100, 84, 60);
+    document.body.append(pile);
+    setWaitingFor({ type: "DeclareAttackers", data: {
+      player: 0, valid_attacker_ids: [101],
+      attacker_constraints: { "101": { kind: "MustAttack", defenders: [] } },
+    } });
+    const { unmount } = render(<AttackRequirementBadges />);
+    try {
+      await waitFor(() => expect((document.querySelector("span[title]")?.parentElement as HTMLElement)?.style.left).toBe("142px"));
+      left = 240;
+      document.dispatchEvent(new Event("transitionrun"));
+      await waitFor(() => expect((document.querySelector("span[title]")?.parentElement as HTMLElement)?.style.left).toBe("282px"));
+    } finally {
+      unmount();
+      pile.remove();
+    }
+  });
   beforeEach(() => {
     useUiStore.setState({ selectedAttackers: [], blockerAssignments: new Map() });
   });

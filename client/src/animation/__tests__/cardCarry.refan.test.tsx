@@ -3,8 +3,8 @@
  * A hand that re-fans (a draw, a play, a reorder) must tween that angle over
  * the hand's own 250 ms instead of snapping it.
  */
-import { renderHook } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 interface RefanOptions {
   duration?: number;
@@ -31,7 +31,31 @@ beforeEach(() => {
   usePreferencesStore.setState({ animationSpeedMultiplier: 1 });
 });
 
+// Unmount store subscribers before the next test resets animation speed;
+// otherwise its predecessor's unfinished re-fan starts another tween.
+afterEach(cleanup);
+
 describe("fan angle re-fan", () => {
+  it("takes the new angle before paint while veiled instead of replaying a re-fan", () => {
+    const { result, rerender } = renderHook(
+      ({ rotation }: { rotation: number }) => useCardCarry(rotation, 0, 0),
+      { initialProps: { rotation: 4 } },
+    );
+    rerender({ rotation: -12 });
+    expect(animateMock).not.toHaveBeenCalled();
+    expect(result.current.transform.get()).toContain("rotate(-12deg)");
+  });
+
+  it("scales the re-fan's duration and delay by the speed preference", () => {
+    usePreferencesStore.setState({ animationSpeedMultiplier: 2 });
+    const { rerender } = renderHook(
+      ({ rotation }: { rotation: number }) => useCardCarry(rotation, 0.09),
+      { initialProps: { rotation: 4 } },
+    );
+    rerender({ rotation: 8 });
+    expect(animateMock.mock.calls[0][2]).toMatchObject({ duration: 0.5, delay: 0.18 });
+  });
+
   it("tweens the composed transform over 250 ms when the fan angle changes", () => {
     const { rerender } = renderHook(
       ({ rotation }: { rotation: number }) => useCardCarry(rotation),

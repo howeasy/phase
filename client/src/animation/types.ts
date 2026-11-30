@@ -1,4 +1,5 @@
 import type { GameEvent, GameState, Zone } from "../adapter/types";
+import type { SurfaceBounds } from "../components/animation/cardVfx/cardAnchors.ts";
 import type { CombatStrikeBand } from "./combatStrike";
 import { damageCauseOf } from "./damageCause";
 import { COUNTER_FLOAT_MS, COUNTER_LAND_MS } from "./markerTiming";
@@ -98,7 +99,7 @@ export interface AnimationStep {
   duration: number;
 }
 
-export type PositionSnapshot = Map<number, DOMRect>;
+export type PositionSnapshot = Map<number, SurfaceBounds>;
 
 /** Combat pacing defaults (normal speed). */
 export const COMBAT_ENGAGEMENT_DURATION_MS = 900;

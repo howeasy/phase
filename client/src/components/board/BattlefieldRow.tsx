@@ -1,10 +1,10 @@
 import { Fragment, useRef, useState, useEffect, useLayoutEffect, useMemo, type ReactNode } from "react";
-import { fitBattlefieldLines } from "./boardSizing.ts";
+import { creatureHeightDemand, fitBattlefieldLines } from "./boardSizing.ts";
 import { attackSlidePx } from "../../animation/attackSlide.ts";
 import { useTranslation } from "react-i18next";
 
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
-import { usePreferencesStore } from "../../stores/preferencesStore.ts";
+import { cardSizeMultiplier, usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { observeViewportSize, screenScale } from "../../utils/screenScale.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -353,11 +353,13 @@ export function PresentedBattlefieldRow({
   const ar = isArtCrop ? isCreature ? ART_CROP_AR : 1 / .85 : FULL_CARD_AR;
   const angle = (isCompactHeight ? 12 : tapRotation === "mtga" ? 17 : 90) * Math.PI / 180;
   const bounds = creatureCardHeightBounds(isCompactHeight, splitOverview, lane?.scale);
-  const p = cardSize === "small" ? .8 : cardSize === "large" ? 1.25 : 1;
+  const p = cardSizeMultiplier(cardSize);
   const base = lane?.base ?? 0;
   // Before preferences, opponents requested Medium and fitted it to their
   // own lane. Preserve that demand; a ceiling isn't a minimum painted size.
-  const demand = isCreature ? bounds.max * (opponent ? Math.max(1, p) : p) : splitOverview ? base * p / .8 : base;
+  const demand = isCreature
+    ? creatureHeightDemand(bounds.max, p, { opponent, splitOverview })
+    : splitOverview ? base * p / .8 : base;
 
   // State stacks share a base, not ids or actions. Collect even nonadjacent
   // stacks, preserving first appearance and the support-row divider.

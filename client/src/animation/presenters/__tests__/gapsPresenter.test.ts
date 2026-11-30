@@ -15,6 +15,16 @@ function presenterFactory(getPosition: (objectId: number) => DOMRect | undefined
   const setAbilityCopies = vi.fn();
   const setAllTargetsFizzles = vi.fn();
   const setFloats = vi.fn();
+  // Registry-only fixtures still need live DOM geometry for viewport motion.
+  for (const el of document.querySelectorAll<HTMLElement>("[data-object-id], [data-permanent-card]")) {
+    const id = Number(el.dataset.objectId ?? el.dataset.permanentCard);
+    const box = getPosition(id);
+    if (box && el.getBoundingClientRect().width === 0) {
+      el.getBoundingClientRect = () => box;
+      el.style.width = `${box.width}px`;
+      el.style.height = `${box.height}px`;
+    }
+  }
   const presenter = createClassicPresenter({
     containerRef: { current: null },
     particleRef: { current: null },
@@ -570,8 +580,7 @@ it("puts reciprocal damage over the travelling attacker, not its remembered home
     stubAnimate(card);
     const { presenter, setFloats } = presenterFactory(() => new DOMRect(0, 0, 63, 88));
     applyCombatSlam(card, 1, 400, 200, 1, COMBAT_STRIKE_BANDS.light, () => {
-      const at = presenter.damageTargetPosition({ Object: 1 }, true);
-      presenter.landDamageHit(at, 2, { Object: 1 }, false, 1, true);
+      presenter.landDamageHit({ x: 31.5, y: 44 }, 2, { Object: 1 }, false, 1, true);
     });
     vi.advanceTimersByTime(300);
     const update = setFloats.mock.calls[0][0];
@@ -597,4 +606,30 @@ it("aims an off-screen permanent hit at its controller's HUD rather than screen 
   document.body.append(hud);
   const { presenter } = presenterFactory();
   expect(presenter.damageTargetPosition({ Object: 7 }, true)).toEqual({ x: 640, y: 60 });
+});
+
+it.each([90, 17, 12])("launches the ability copy from a %i-degree pile before its viewport-up dip", angle => {
+  document.body.innerHTML = '<div data-group-visual><div data-permanent-card="7" data-object-id="7" data-grouped-ids="7 8"></div></div>';
+  const pile = document.querySelector<HTMLElement>("[data-group-visual]")!;
+  const card = pile.firstElementChild as HTMLElement;
+  const r = angle * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+  pile.style.transform = `matrix(${c}, ${s}, ${-s}, ${c}, 0, 0)`;
+  card.style.width = "60px";
+  card.style.height = "80px";
+  const width = 60 * Math.abs(c) + 80 * Math.abs(s);
+  const height = 60 * Math.abs(s) + 80 * Math.abs(c);
+  card.getBoundingClientRect = () => new DOMRect(300 - width / 2, 200 - height / 2, width, height);
+  stubAnimate(card);
+  const { presenter, setAbilityCopies } = presenterFactory();
+  presenter.spawnAbilityCopy({ sourceId: 8, stackEntryId: 21, snapshot: null, timeScale: 2, snapshotSeq: 5 });
+  const [copy] = setAbilityCopies.mock.calls[0][0]([]);
+  expect(copy.from).toEqual({ x: 300, y: 200 });
+  expect(copy.size.width).toBeCloseTo(60);
+  expect(copy.size.height).toBeCloseTo(80);
+  expect(copy.angleDeg).toBeCloseTo(angle);
+  const [frames, timing] = animateOf(card).mock.calls[0] as [Keyframe[], KeyframeAnimationOptions];
+  const [x, y] = String(frames[1].translate).split(" ").map(parseFloat);
+  expect(x * c - y * s).toBeCloseTo(0);
+  expect(x * s + y * c).toBeCloseTo(-5);
+  expect(timing.duration).toBe(440);
 });
