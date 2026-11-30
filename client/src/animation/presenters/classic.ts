@@ -779,6 +779,33 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
     handSlotRect: (ownerId, slotIndex, drawCount, drawnObjectId) => {
       const measured = measureHandSlot(ownerId, slotIndex, drawCount, drawnObjectId);
       if (measured) return measured;
+      if (ownerId !== getPerspectivePlayerId()) {
+        const seat = resolvePileSeat(useGameStore.getState().gameState, "library", ownerId);
+        const library = document.querySelector<HTMLElement>(`[data-library-pile="${seat}"]`);
+        const rect = library?.getBoundingClientRect();
+        if (rect && rect.width > 0 && rect.height > 0) {
+          return { ...posedRect(rect, library), facingDeg: 180 };
+        }
+        const hud = playerHudRect(ownerId);
+        if (!hud || hud.width <= 0 || hud.height <= 0) return null;
+        const width = 24, height = 34, gap = 6;
+        const column = document.querySelector<HTMLElement>("[data-corner-column]")?.getBoundingClientRect();
+        const bounds = column && column.width > 0 && column.height > 0 ? column
+          : new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+        const plates = Array.from(document.querySelectorAll<HTMLElement>("[data-player-hud]"),
+          (element) => element.getBoundingClientRect());
+        const candidates = [
+          { x: hud.right + gap, y: hud.top + (hud.height - height) / 2 },
+          { x: hud.left + (hud.width - width) / 2, y: hud.bottom + gap },
+          { x: hud.left + (hud.width - width) / 2, y: hud.top - height - gap },
+          { x: hud.left - width - gap, y: hud.top + (hud.height - height) / 2 },
+        ];
+        const cue = candidates.find(({ x, y }) =>
+          x >= bounds.left && y >= bounds.top && x + width <= bounds.right && y + height <= bounds.bottom
+          && plates.every((plate) => plate.width <= 0 || plate.height <= 0
+            || x + width <= plate.left || x >= plate.right || y + height <= plate.top || y >= plate.bottom));
+        return cue ? { ...cue, width, height, angleDeg: 0, facingDeg: 180, cue: "seat" } : null;
+      }
       const hud = playerHudPosition(ownerId);
       return { x: hud.x - 40, y: hud.y - 56, width: 80, height: 112 };
     },

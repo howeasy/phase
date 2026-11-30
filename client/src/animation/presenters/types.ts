@@ -35,14 +35,15 @@ export interface Size {
 }
 
 /** A measured hand slot: its viewport box plus the rotations the settled card
- *  holds. A fallback (an unmeasured hand aims at its seat plate) omits the
- *  rotations and lands the card upright. */
+ *  holds. An unmounted opponent hand uses its visible library pile instead. */
 export interface HandSlotLanding extends CardRect {
   /** Resting fan rotation of the committed slot, in degrees. */
   angleDeg?: number;
   /** The settled face's own rotation. An opponent's hand thumbnail is drawn
    *  turned 180° inside its slot, so a revealed card lands facing that way. */
   facingDeg?: number;
+  /** A small, stationary card beside an offscreen seat's plate, never over life. */
+  cue?: "seat";
 }
 
 export interface ActiveFloat {
@@ -346,13 +347,14 @@ export interface ClassicPresenter {
    *  `drawnObjectId`, when given, identifies the card itself so its landing is
    *  the slot the organized hand will show it in; `slotIndex`/`drawCount` stay
    *  the fallback when the committed hand is unknown. A measured answer carries
-   *  the slot's resting tilt and facing so the flight lands as the card sits. */
+   *  the slot's resting tilt and facing so the flight lands as the card sits.
+   *  An unseen opponent uses its visible library; no visible surface means null. */
   handSlotRect(
     ownerId: number,
     slotIndex: number,
     drawCount: number,
     drawnObjectId?: ObjectId,
-  ): HandSlotLanding;
+  ): HandSlotLanding | null;
   spawnRippleReveal(cards: MillCard[], from: Point, timeScale: number, snapshotSeq: number): void;
   /** A countered spell's fizzle where it sits on the stack. */
   spawnFizzle(fizzle: FizzleRequest): void;

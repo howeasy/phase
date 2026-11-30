@@ -169,15 +169,13 @@ export const presentZoneChanged: Choreography = (effect, context) => {
       // library pile (the board motion's 260 ms fade-and-move).
       const snapshot = visiblePreEventSnapshot(object_id);
       const stackPos = stackDeparturePoint(object_id);
-      const target = toZone === "Hand"
-        ? classic.center(classic.handSlotRect(moveOwnerId, 0, 1, object_id))
-        : (() => {
-            const pile = classic.pileRect(
-              "library",
-              resolvePileSeat(state, "library", moveOwnerId),
-            );
-            return pile ? classic.center(pile) : stackPos;
-          })();
+      const hand = toZone === "Hand"
+        ? classic.handSlotRect(moveOwnerId, 0, 1, object_id)
+        : null;
+      const pile = toZone === "Library"
+        ? classic.pileRect("library", resolvePileSeat(state, "library", moveOwnerId))
+        : null;
+      const target = hand ? classic.center(hand) : pile ? classic.center(pile) : stackPos;
       classic.spawnCastArc(
         stackPos,
         target,
@@ -252,13 +250,16 @@ export const presentZoneChanged: Choreography = (effect, context) => {
     );
     const library = libRect ? posedRect(libRect,
       sourceElement({ from: "Library", to: "Hand", ownerId: drawOwnerId }, object_id)) : undefined;
-    const from = libRect ? classic.center(libRect) : classic.playerHudPosition(drawOwnerId);
+    const to = classic.handSlotRect(drawOwnerId, flight.slotIndex, flight.drawCount, object_id);
+    // An offscreen seat has no card surface to animate. Never substitute its life plate.
+    if (!to) return;
+    const from = libRect ? classic.center(libRect) : classic.center(to);
     classic.spawnHandDraw({
       objectId: object_id,
       ownerId: drawOwnerId,
       from,
       fromPose: library,
-      to: classic.handSlotRect(drawOwnerId, flight.slotIndex, flight.drawCount, object_id),
+      to,
       snapshot,
       // What is face up is the engine's call: a card it has not revealed to
       // this viewer (`display_visible_to_viewer`) flies face down, whatever

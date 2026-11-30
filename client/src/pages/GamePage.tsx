@@ -2864,8 +2864,9 @@ function MulliganCard({ object, index, selected = false, onSelect }: {
       type="button"
       data-mulligan-card={object.id}
       aria-pressed={onSelect ? selected : undefined}
-      onClick={onSelect}
-      disabled={hidden || busy}
+      onClick={() => { if (!hidden && !busy) onSelect?.(); }}
+      disabled={hidden}
+      aria-disabled={busy || undefined}
       initial={false}
       layout={hidden ? false : "position"}
       animate={{ opacity: 1, y: 0, scale: 1 }}

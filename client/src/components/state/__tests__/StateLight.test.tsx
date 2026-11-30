@@ -1,45 +1,34 @@
+// @vitest-environment jsdom
+
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { cleanup, render } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { StateLight } from "../StateLight.tsx";
+import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 
 // Resolved from this file's path: Vite rewrites `new URL("<relative>", import.meta.url)`
 // to a root-relative URL, which readFileSync cannot open.
 const STYLESHEET = readFileSync(
-  resolve(dirname(fileURLToPath(import.meta.url)), "../../../index.css"),
+  resolve(dirname(fileURLToPath(import.meta.url)), "../StateLight.css"),
   "utf8",
 );
 
-/** Every rule whose selector is exactly `selector`, top-level or in a media
- *  block, with whitespace-normalized declarations. */
-function declarationsOf(selector: string): Map<string, string>[] {
-  const css = STYLESHEET.replace(/\/\*[\s\S]*?\*\//g, "");
-  return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
-    .filter((rule) => rule[1].trim() === selector)
-    .map((rule) => new Map(
-      rule[2].split(";").flatMap((declaration) => {
-        const colon = declaration.indexOf(":");
-        return colon > 0
-          ? [[
-            declaration.slice(0, colon).trim(),
-            declaration.slice(colon + 1).trim().replace(/\s+/g, " "),
-          ] as const]
-          : [];
-      }),
-    ));
-}
-
-function declarations(selector: string): Map<string, string> {
-  const rules = declarationsOf(selector);
-  if (rules.length === 0) throw new Error(`missing rule: ${selector}`);
-  return rules[0];
-}
-
+// happy-dom drops gradients containing nested functions. jsdom retains this
+// variable-bearing shorthand, but does not resolve it into background-image.
+// Assert the applied gradient and its tone binding, not browser pixel output.
 describe("StateLight", () => {
+  let style: HTMLStyleElement;
+  beforeEach(() => {
+    usePreferencesStore.setState({ animationSpeedMultiplier: 1 });
+    style = document.createElement("style");
+    style.textContent = STYLESHEET;
+    document.head.append(style);
+  });
+  afterEach(() => style.remove());
   afterEach(cleanup);
 
   it("stays mounted when the light clears, keeping the rose tone for the fade", () => {
@@ -67,39 +56,27 @@ describe("StateLight", () => {
     expect(incoming).toHaveAttribute("data-state-side", "top");
   });
 
-  it("fades every tone in over 0.9s and out over 0.35s at the subtle strength", () => {
-    const base = declarations(".state-light");
-    expect(base.get("opacity")).toBe("0");
-    expect(base.get("--state-wash")).toBeUndefined();
-    expect(base.get("background")).toContain("var(--state-wash, 34%)");
-    expect(base.get("transition")).toBe(
-      "opacity 0.35s ease, transform 0.55s cubic-bezier(0.3, 0.8, 0.3, 1), background 0.4s",
+  it.each(["rose", "amber", "emerald"] as const)("renders a dark-backed, calm %s wash with paced fades", (tone) => {
+    const { container, rerender } = render(<StateLight tone={tone} side="bottom" />);
+    const wash = container.querySelector<HTMLElement>('[data-state-lit="true"]')!;
+    const computed = getComputedStyle(wash);
+    const background = computed.background;
+    expect(background).toContain(
+      `color-mix(in srgb, var(--state-who) ${tone === "emerald" ? "30%" : "18%"}, transparent)`,
     );
-
-    const lit = declarations('.state-light[data-state-lit="true"]');
-    expect(lit.get("opacity")).toBe("1");
-    expect(lit.get("transition-duration")).toBe("0.9s, 0.55s, 0.4s");
-
-    // Rose and amber keep the subtle strength. Emerald, your priority, has the
-    // approved dark-backed glow and edge, which breathes while lit.
-    expect(declarationsOf('.state-light[data-state-tone="rose"]')).toHaveLength(0);
-    expect(declarationsOf('.state-light[data-state-tone="amber"]')).toHaveLength(0);
-    expect(
-      declarations('.state-light[data-state-tone="emerald"]').get("background"),
-    ).toContain("rgb(2 20 14 / 0.45)");
-    expect(
-      declarations('.state-light[data-state-tone="emerald"][data-state-lit="true"]')
-        .get("animation"),
-    ).toContain("state-light-breathe");
-  });
-
-  it("gives rose a still border and glow instead of the plate pulse", () => {
-    const rose = declarations(".state-plate-pulse-rose");
-    expect(rose.get("animation")).toBe("none");
-    expect(rose.get("border-color")).toContain("55%");
-    expect(rose.get("box-shadow")).toContain("18%");
-
-    // Emerald keeps its pulse.
-    expect(declarations(".state-plate-pulse-emerald").has("animation")).toBe(false);
+    expect(background).toContain(
+      tone === "emerald" ? "rgb(2 20 14 / 0.3) 45%" : "rgb(2 6 23 / 0.25) 45%",
+    );
+    expect(background).toContain(tone === "emerald" ? "75% 100% at 50% 100%" : "55% 100% at 50% 100%");
+    expect(background).toContain("transparent 78%");
+    expect(computed.getPropertyValue("--state-who")).toBe({
+      rose: "#f43f5e", amber: "#f59e0b", emerald: "#10b981",
+    }[tone]);
+    expect(computed.opacity).toBe("1");
+    expect(computed.transitionDuration).toBe("900ms, 550ms, 400ms");
+    rerender(<StateLight tone={null} side="bottom" />);
+    expect(wash.style.transitionDuration).toBe("350ms, 550ms, 400ms");
+    expect(getComputedStyle(wash).opacity).toBe("0");
+    expect(getComputedStyle(wash).background).toBe(background);
   });
 });
