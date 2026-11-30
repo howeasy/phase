@@ -23,6 +23,7 @@ import {
 } from "three";
 
 import type { ObjectId } from "../../../adapter/types.ts";
+import { trackFlight } from "../../../animation/presentationTail.ts";
 import type { CardPose } from "./cardAnchors.ts";
 import {
   type CardFlight,
@@ -111,6 +112,7 @@ export interface CardFlightRequest extends Omit<CardFlightParams, "from" | "back
 /** The permanent a board effect happens to. */
 interface OnPermanent {
   objectId: ObjectId;
+  snapshotSeq?: number;
 }
 /** A shatter to start; the scene supplies the pixel ratio. */
 export type CardBurnRequest = CardBurnParams & OnPermanent;
@@ -121,7 +123,7 @@ export type ExileDissolveRequest = Omit<ExileDissolveParams, "pixelRatio"> & OnP
  *  board effect it replaces, so it shows the permanent until its impact. */
 type DamageHitRequest = DamageHitParams & OnPermanent & { atRest: boolean };
 /** A damage strike to start; a hit names the permanent it lands on. */
-export type DamageStrikeRequest = Omit<DamageStrikeParams, "hit"> & { hit: DamageHitRequest | null };
+export type DamageStrikeRequest = Omit<DamageStrikeParams, "hit"> & { hit: DamageHitRequest | null; snapshotSeq?: number };
 /** A slam's struck permanent to rock back; it names the permanent it copies. */
 export type DamageKnockbackRequest = DamageKnockbackParams & OnPermanent & { atRest: boolean };
 
@@ -192,6 +194,7 @@ class CardVfxSceneRuntime implements CardVfxScene, EffectHost {
   readonly backTexture: Texture | null;
   private readonly camera = new PerspectiveCamera(CAMERA_FOV_DEG, 1, 1, 10000);
   private readonly active = new Set<SceneEffect>();
+  private readonly tails = new Map<SceneEffect, () => void>();
   private readonly flights = new Map<ObjectId, CardFlight>();
   private readonly boardEffects = new Map<ObjectId, SceneEffect>();
   private readonly resizeObserver: ResizeObserver;
@@ -270,7 +273,7 @@ class CardVfxSceneRuntime implements CardVfxScene, EffectHost {
     for (const effect of this.active) {
       if (effect.update(nowMs)) continue;
       this.active.delete(effect);
-      effect.dispose(false);
+      this.disposeEffect(effect, false);
       forget(this.flights, effect);
       forget(this.boardEffects, effect);
     }
@@ -290,8 +293,14 @@ class CardVfxSceneRuntime implements CardVfxScene, EffectHost {
     this.sizeDirty = false;
   }
 
+  private disposeEffect(effect: SceneEffect, silent: boolean) {
+    effect.dispose(silent);
+    this.tails.get(effect)?.();
+    this.tails.delete(effect);
+  }
+
   private disposeEffects() {
-    for (const effect of this.active) effect.dispose(true);
+    for (const effect of this.active) this.disposeEffect(effect, true);
     this.active.clear();
     this.flights.clear();
     this.boardEffects.clear();
@@ -325,7 +334,7 @@ class CardVfxSceneRuntime implements CardVfxScene, EffectHost {
     if (!flight?.isReleased()) return;
     this.active.delete(flight);
     // Already released and unveiled: nothing to complete.
-    flight.dispose(true);
+    this.disposeEffect(flight, true);
     this.flights.delete(objectId);
   }
 
@@ -342,7 +351,7 @@ class CardVfxSceneRuntime implements CardVfxScene, EffectHost {
     if (previous) {
       // One object, one flight.
       this.active.delete(previous);
-      previous.dispose(true);
+      this.disposeEffect(previous, true);
     }
     const flight = createCardFlight(this, {
       ...request,
@@ -351,27 +360,27 @@ class CardVfxSceneRuntime implements CardVfxScene, EffectHost {
       onRelease: request.onRelease,
     });
     this.flights.set(objectId, flight);
-    this.add(flight);
+    this.add(flight, request.snapshotSeq);
     return true;
   }
 
   startShatter({ objectId, ...request }: CardShatterRequest) {
-    this.addBoardEffect(objectId, createCardShatter(this, { ...request, pixelRatio: this.pixelRatio }));
+    this.addBoardEffect(objectId, createCardShatter(this, { ...request, pixelRatio: this.pixelRatio }), request.snapshotSeq);
   }
 
   startBurn({ objectId, ...request }: CardBurnRequest) {
-    this.addBoardEffect(objectId, createCardBurn(this, request));
+    this.addBoardEffect(objectId, createCardBurn(this, request), request.snapshotSeq);
   }
 
   startDissolve({ objectId, ...request }: ExileDissolveRequest) {
-    this.addBoardEffect(objectId, createExileDissolve(this, { ...request, pixelRatio: this.pixelRatio }));
+    this.addBoardEffect(objectId, createExileDissolve(this, { ...request, pixelRatio: this.pixelRatio }), request.snapshotSeq);
   }
 
   startDamageStrike(request: DamageStrikeRequest) {
     const { strike, hit, impact } = createDamageStrike(this, request);
-    this.add(strike);
+    this.add(strike, request.snapshotSeq);
     if (hit && request.hit) {
-      this.addBoardEffect(request.hit.objectId, hit);
+      this.addBoardEffect(request.hit.objectId, hit, request.snapshotSeq);
       if (request.hit.atRest) hit.showAtRest();
     }
     return impact;
@@ -399,17 +408,18 @@ class CardVfxSceneRuntime implements CardVfxScene, EffectHost {
     this.add(createLifeChange(this, request));
   }
 
-  private addBoardEffect(objectId: ObjectId, effect: SceneEffect) {
+  private addBoardEffect(objectId: ObjectId, effect: SceneEffect, seq?: number) {
     const previous = this.boardEffects.get(objectId);
     if (previous) {
       this.active.delete(previous);
-      previous.dispose(true);
+      this.disposeEffect(previous, true);
     }
     this.boardEffects.set(objectId, effect);
-    this.add(effect);
+    this.add(effect, seq);
   }
 
-  add(effect: SceneEffect) {
+  add(effect: SceneEffect, seq?: number) {
+    if (seq) this.tails.set(effect, trackFlight(seq));
     this.active.add(effect);
     if (!this.raf && !this.contextLost) this.raf = requestAnimationFrame(this.frame);
   }

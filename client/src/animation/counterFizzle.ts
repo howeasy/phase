@@ -20,8 +20,12 @@ import type { AnimationEvent } from "./types.ts";
 export const COUNTER_FLICKER_MS = 220;
 /** The upward thin-out, before pace. */
 export const COUNTER_THIN_MS = 300;
-/** The fizzle's whole length, before pace. */
-export const COUNTER_FIZZLE_MS = COUNTER_FLICKER_MS + COUNTER_THIN_MS;
+export const COUNTER_MOTE_COUNT = 14;
+export const COUNTER_MOTE_MS = 420;
+export const COUNTER_MOTE_STAGGER_MS = 8;
+/** The card vanishes at 520 ms; the last ember finishes at 744 ms. */
+export const COUNTER_FIZZLE_MS =
+  COUNTER_FLICKER_MS + (COUNTER_MOTE_COUNT - 1) * COUNTER_MOTE_STAGGER_MS + COUNTER_MOTE_MS;
 /** How long a fizzled object's later zone move keeps standing down. */
 export const COUNTER_FIZZLE_RECENT_MS = 2000;
 

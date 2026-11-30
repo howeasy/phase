@@ -69,13 +69,13 @@ describe("FloatingNumber", () => {
   it("uses default speedMultiplier of 1.0", () => {
     render(<FloatingNumber {...baseProps} />);
     const el = screen.getByTestId("floating-number");
-    expect(el.dataset.transitionDuration).toBe("0.8");
+    expect(el.dataset.transitionDuration).toBe("0.9");
   });
 
   it("applies custom speedMultiplier to duration", () => {
     render(<FloatingNumber {...baseProps} speedMultiplier={0.5} />);
     const el = screen.getByTestId("floating-number");
-    expect(el.dataset.transitionDuration).toBe("0.4");
+    expect(el.dataset.transitionDuration).toBe("0.45");
   });
 
   it("calls onComplete when animation finishes", () => {

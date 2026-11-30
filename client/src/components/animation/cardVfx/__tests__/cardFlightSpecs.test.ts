@@ -143,11 +143,11 @@ describe("cardFlightSpecFor", () => {
     const post = stateWith(...draws.map((_, i) => visible(gameObjectFactory.withId(100 + i).inHand().build())));
     for (const pace of [1, 2]) {
       const delays = draws.map(
-        (draw) => cardFlightSpecFor(draw, context(null, post, pace, stepEvents))?.delayMs ?? Number.NaN,
+        (draw) => cardFlightSpecFor(draw, context(null, post, pace, stepEvents, 1.5))?.delayMs ?? Number.NaN,
       );
       expect(delays[0]).toBe(0);
       for (let i = 1; i < count; i += 1) expect(delays[i]).toBeGreaterThan(delays[i - 1]);
-      expect(delays[count - 1]).toBe((count - 1) * 90 * pace);
+      expect(delays[count - 1]).toBe((count - 1) * 90 * pace * 1.5);
     }
   });
 

@@ -51,14 +51,13 @@ export const presentStackResolved: Choreography = (effect, context) => {
   if (event.type !== "StackResolved" || event.data.outcome !== "AllTargetsIllegal") return;
   const { classic, reduceMotion } = context;
   if (reduceMotion) return;
-  // Presentation speed, the effect's category pacing, and the step's own
-  // budget in one clock, so the fizzle ends when its beat does.
-  const timeScale = momentScale(context, effect.pacing ?? 1, ALL_TARGETS_FIZZLE_TOTAL_MS);
+  const timeScale = momentScale(context, effect.pacing ?? 1);
   if (!(timeScale > 0)) return;
 
   const objectId = event.data.object_id;
   const rect = classic.objectRect(objectId);
   if (!rect) return;
+  context.holdStepFor?.(ALL_TARGETS_FIZZLE_TOTAL_MS * timeScale);
   // An ability's stack entry shows its source's face; a spell's shows itself.
   const stackEntry = useGameStore
     .getState()

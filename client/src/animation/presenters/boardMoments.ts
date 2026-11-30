@@ -149,7 +149,7 @@ export function presentBoardMoments(effects: readonly StepEffect[], ctx: MomentC
     const raised = { transform: "translateY(-70px) scale(1.8)", opacity: 0 };
     const landed = { transform: "translateY(0) scale(1)", opacity: 1 };
     run(chip, added ? [raised, landed] : [landed, raised], COUNTER_DROP_MS, scale, COUNTER_LEAD_MS, "cubic-bezier(.4,0,1,1)", "both");
-    if (card) run(card, [{ scale: "1" }, { scale: ".93" }, { scale: "1" }], 160, scale, COUNTER_LAND_MS);
+    if (card) run(card, [{ scale: "1" }, { scale: ".93" }, { scale: "1" }], 160, scale, COUNTER_LAND_MS, "linear");
     run(float, [{ translate: "-50% -50%", scale: ".6", opacity: 0 }, { translate: "-50% -60%", scale: "1.15", opacity: 1, offset: .2 }, { translate: "-50% -130%", scale: "1", opacity: 0 }], COUNTER_FLOAT_MS, scale, COUNTER_LAND_MS, "ease-out", "both");
   }
   return { handled, dispose() { for (const animation of animations) animation.cancel(); for (const node of nodes) node.remove(); } };

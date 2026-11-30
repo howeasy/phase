@@ -497,13 +497,13 @@ describe("PermanentCard committed-attacker lunge", () => {
     computed.mockRestore();
   });
 
-  it("never lengthens the lunge past the multiplier 1 duration", () => {
+  it("takes twice as long to declare the attack at the slower 2× duration", () => {
     usePreferencesStore.setState({ animationSpeedMultiplier: 2 });
     const { rerender } = render(view([]));
 
     rerender(view([OBJECT]));
 
-    expect(yTransition(lastCard()).duration).toBeCloseTo(ATTACK_LUNGE_BANDS[1].durationMs / 1000);
+    expect(yTransition(lastCard()).duration).toBeCloseTo(2 * ATTACK_LUNGE_BANDS[1].durationMs / 1000);
   });
 
   const choose = (ids: number[]) =>

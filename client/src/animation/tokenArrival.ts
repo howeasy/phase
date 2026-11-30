@@ -14,6 +14,7 @@
  */
 
 import type { ObjectId } from "../adapter/types.ts";
+import { trackMountedAnimation } from "./presentationTail.ts";
 
 export interface TokenArrivalGlow {
   /** One key per token batch, so the source glows once however many surfaces
@@ -35,6 +36,7 @@ export interface TokenArrival {
 
 interface TokenArrivalRecord {
   readonly arrival: TokenArrival;
+  readonly collapsedDelayMs: number;
   /** The snapshot whose commit produces the cards. */
   readonly snapshotSeq: number;
   /** When that snapshot committed; `null` until then. The mount grace starts
@@ -63,11 +65,13 @@ export function registerTokenArrival(
   fadeMs: number,
   snapshotSeq: number,
   glow?: TokenArrivalGlow,
+  collapsedDelayMs = delayMs,
 ): void {
   if (snapshotSeq > 0 && snapshotSeq < committedSeq) return;
   const arrival: TokenArrival = glow ? { delayMs, fadeMs, glow } : { delayMs, fadeMs };
   arrivals.set(objectId, {
     arrival,
+    collapsedDelayMs,
     snapshotSeq,
     committedAt: snapshotSeq === 0 ? performance.now() : snapshotSeq === committedSeq ? lastCommitTime : null,
   });
@@ -99,16 +103,33 @@ export function noteTokenArrivalCommit(
 export function peekTokenArrival(
   objectId: ObjectId,
   now = performance.now(),
+  collapsed = false,
 ): TokenArrival | null {
   const record = arrivals.get(objectId);
   if (!record) return null;
-  if (record.committedAt === null) return record.arrival;
-  if (now - record.committedAt > TOKEN_ARRIVAL_TTL_MS) {
+  if (record.committedAt !== null && now - record.committedAt > TOKEN_ARRIVAL_TTL_MS) {
     arrivals.delete(objectId);
     if (record.arrival.glow) claimedGlows.delete(record.arrival.glow.key);
     return null;
   }
-  return record.arrival;
+  return collapsed && record.collapsedDelayMs !== record.arrival.delayMs
+    ? { ...record.arrival, delayMs: record.collapsedDelayMs }
+    : record.arrival;
+}
+
+/** Remaining time before a committed token contributes to a pile badge.
+ * An unrelated render/remount cannot restart the count. */
+export function tokenBadgeDelay(id: ObjectId, seq: number, now: number, collapsed: boolean): number {
+  const record = arrivals.get(id);
+  if (!record || record.snapshotSeq !== seq) return 0;
+  return Math.max(0, (collapsed ? record.collapsedDelayMs : record.arrival.delayMs) - (record.committedAt === null ? 0 : now - record.committedAt));
+}
+
+/** A surface which actually mounted holds its snapshot through the WAAPI
+ * fade. Unmount cancellation settles the same promise. */
+export function trackTokenMount(id: ObjectId, animation: Animation | undefined): void {
+  const seq = arrivals.get(id)?.snapshotSeq;
+  if (seq) trackMountedAnimation(seq, animation);
 }
 
 /** Claim the batch's one source glow for the first surface that mounts. A

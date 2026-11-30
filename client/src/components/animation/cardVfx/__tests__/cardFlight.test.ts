@@ -12,7 +12,6 @@ import {
   ABSENT_FRAMES_AFTER_COMMIT,
   type BoardSurface,
   CARD_ASPECT,
-  CARD_FLIGHT_MAX_AWAIT_MS,
   createCardFlight,
   FLIGHT_PROFILES,
   flightPose,
@@ -76,7 +75,7 @@ function fly(
     aim,
     committed = () => false,
     pace = 1,
-    awaitCommitMs = 0,
+    abandoned,
     delayMs = 0,
     wash = null,
     drainMs = 0,
@@ -88,7 +87,7 @@ function fly(
     aim: () => Aim;
     committed?: () => boolean;
     pace?: number;
-    awaitCommitMs?: number;
+    abandoned?: () => boolean;
     delayMs?: number;
     wash?: FlightWash | null;
     drainMs?: number;
@@ -108,7 +107,7 @@ function fly(
     back: effectHost.backTexture,
     flip: "none",
     pace,
-    awaitCommitMs,
+    abandoned,
     delayMs,
     wash,
     drainMs,
@@ -397,7 +396,6 @@ describe("card flight effect", () => {
     let aim: Aim = { kind: "provisional", el: null, pose: slot };
     const harness = fly({ from: "Library", to: "Hand", ownerId }, {
       aim: () => aim,
-      awaitCommitMs: 10_000,
     });
     harness.frame(0);
     harness.frame(1000);
@@ -413,6 +411,23 @@ describe("card flight effect", () => {
     expectPose(harness.flight.currentState(), slot);
   });
 
+  it("takes the whole board glide to cross the table, including the lifted midpoint", () => {
+    const from = restingState(FROM, "none");
+    const mid = flightPose("land", 0.5, from, TO, 0, 16);
+    expect(mid.x).toBeCloseTo((from.x + TO.x) / 2);
+    expect(mid.y).toBeCloseTo((from.y + TO.y) / 2 - 16);
+    expect(mid.w).toBeCloseTo((from.w + TO.w) / 2 * 1.04);
+    expect(flightPose("land", 0.75, from, TO, 0, 16).x).toBeLessThan(TO.x);
+  });
+
+  it("uses the removal's eased horizontal progress for the 46 px arc without bowing sideways", () => {
+    const from = restingState(FROM, "none");
+    const pose = flightPose("panel", .25, from, TO, 0, null, "removal");
+    const q = 4 * .25 ** 3;
+    expect(pose.x).toBeCloseTo(from.x + (TO.x - from.x) * q);
+    expect(pose.y).toBeCloseTo(from.y + (TO.y - from.y) * q - 46 * Math.sin(Math.PI * q));
+  });
+
   it("V3-6d (i): a hold that reaches its end keeps hovering rather than landing", () => {
     const harness = fly({ from: "Stack", to: "Battlefield", ownerId: 0 }, { aim: () => ({ kind: "hold" }) });
     for (let ms = 0; ms <= RESOLVE_FLIGHT_MS + LAND_STATIONARY_WAIT_MAX_MS + 4 * FRAME_MS; ms += FRAME_MS) {
@@ -422,7 +437,7 @@ describe("card flight effect", () => {
     expect(harness.flight.currentState().y).toBeCloseTo(FROM.y - FROM.h * HOLD_RISE_FRACTION, 6);
   });
 
-  it("V3-6d (ii): after the commit, an own node missing for two frames abandons and fades out", () => {
+  it("finishes the paced leg before abandoning an absent destination after commit", () => {
     let committed = false;
     const pace = 1.5;
     const harness = fly({ from: "Stack", to: "Battlefield", ownerId: 0 }, { aim: () => ({ kind: "hold" }), committed: () => committed, pace });
@@ -431,7 +446,8 @@ describe("card flight effect", () => {
     expect(harness.releases).toEqual([]);
 
     committed = true;
-    let ms = FRAME_MS;
+    let ms = RESOLVE_FLIGHT_MS * pace - 1;
+    harness.frame(ms);
     for (let i = 1; i < ABSENT_FRAMES_AFTER_COMMIT; i += 1) {
       ms += FRAME_MS;
       harness.frame(ms);
@@ -448,13 +464,15 @@ describe("card flight effect", () => {
     expect(harness.releases).toEqual(["abandon"]);
   });
 
-  it("V3-6d (iii): with no commit, the flight abandons at the await bound", () => {
+  it("waits through a stalled commit and abandons only on an explicit boundary", () => {
+    let abandoned = false;
     const pace = 0.5;
-    const harness = fly({ from: "Stack", to: "Battlefield", ownerId: 0 }, { aim: () => ({ kind: "hold" }), pace });
+    const harness = fly({ from: "Stack", to: "Battlefield", ownerId: 0 }, { aim: () => ({ kind: "hold" }), pace, abandoned: () => abandoned });
     harness.frame(0);
-    harness.frame(CARD_FLIGHT_MAX_AWAIT_MS * pace - 1);
+    harness.frame(12_000);
     expect(harness.releases).toEqual([]);
-    harness.frame(CARD_FLIGHT_MAX_AWAIT_MS * pace);
+    abandoned = true;
+    harness.frame(12_016);
     expect(harness.releases).toEqual(["abandon"]);
   });
 

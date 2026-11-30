@@ -4,6 +4,7 @@ import { useAnimationStore, type AnimationStore } from "../stores/animationStore
 import { usePreferencesStore } from "../stores/preferencesStore";
 import { compileBeat } from "./compileStepsToBeats";
 import type { AnimationStep } from "./types";
+import { cancelPresentationTails } from "./presentationTail";
 
 /** One action's presentation, as the dispatcher hands it to the Director. */
 export interface DirectorInput {
@@ -44,6 +45,8 @@ export interface Director {
    * waits for nothing. Real milliseconds, already paced by the presenter.
    */
   presented(step: AnimationStep, heldMs?: number): void;
+  /** A deferred fallback started. Extend, never shorten, the current beat. */
+  holdFor(step: AnimationStep, ms: number): void;
   /** Session boundary: settle every in-flight `play()` and clear the presentation. */
   abandon(): void;
 }
@@ -65,17 +68,12 @@ export function directorPace(speedMultiplier: number): number {
  * presentation on a busy board. Direct `enqueueSteps` callers (tests, the
  * VFX gallery) still advance, but without SFX: only a `play()` run plays SFX.
  */
-/**
- * How long past its own duration a beat may wait for an attached presenter to
- * report it. Only a stalled or failed render gets this far; the watchdog keeps
- * `play()` (and the dispatch mutex behind it) from waiting forever.
- */
-export const PRESENT_GRACE_MS = 1000;
 
 let presenters = 0;
 let runSeq = 0;
 let scheduledGeneration = -1;
 let stepTimer: ReturnType<typeof setTimeout> | null = null;
+let stepDeadline = 0;
 
 function isDocumentHidden(): boolean {
   return typeof document !== "undefined" && document.hidden;
@@ -111,9 +109,9 @@ function handleStepChange(): void {
   const step = state.activeStep;
   if (!step) return;
 
-  // Armed first, so a cue that throws cannot leave the step stuck.
-  const grace = presenters > 0 ? PRESENT_GRACE_MS : 0;
-  armStepTimer(step.duration * effectivePace(state) + grace);
+  // An attached renderer starts the clock at presentation. A slow render
+  // must not lose a beat to a watchdog; detach/skip/hide release the wait.
+  if (!presenters) armStepTimer(step.duration * effectivePace(state));
   const beat = compileBeat(step);
   // Only a play() run is audible; a direct enqueue is a test or a preview.
   if (step.runId !== undefined && beat.sfx.length > 0) {
@@ -123,16 +121,26 @@ function handleStepChange(): void {
 
 function armStepTimer(delayMs: number): void {
   clearStepTimer();
+  stepDeadline = performance.now() + delayMs;
   stepTimer = setTimeout(() => {
     stepTimer = null;
     useAnimationStore.getState().advanceStep();
   }, Math.max(0, delayMs));
 }
 
+function holdFor(step: AnimationStep, ms: number): void {
+  if (step !== useAnimationStore.getState().activeStep || !Number.isFinite(ms)) return;
+  if (performance.now() + ms > stepDeadline) armStepTimer(ms);
+}
+
 function attachPresenter(): () => void {
   presenters += 1;
   return () => {
     presenters -= 1;
+    const state = useAnimationStore.getState();
+    if (!presenters && state.activeStep && stepTimer === null) {
+      armStepTimer(state.activeStep.duration * effectivePace(state));
+    }
   };
 }
 
@@ -150,6 +158,7 @@ function presented(step: AnimationStep, heldMs = 0): void {
 /** A hidden tab renders no frames and nobody hears it: settle the presentation at once. */
 function handleVisibilityChange(): void {
   if (!isDocumentHidden()) return;
+  cancelPresentationTails();
   // Only a presentation in progress is dropped: an idle store may still hold a
   // flight veil, or a landed life total waiting on its commit. A flight in the
   // air resumes when the tab returns, so its veil stays with it.
@@ -216,15 +225,17 @@ async function play(input: DirectorInput): Promise<void> {
 // Skip and abandon drop the steps while the overlay and the VFX layer may still
 // be drawing flights; un-veiling here would show a card beside its own flight.
 function skip(scope: "block" | "all"): void {
+  cancelPresentationTails();
   if (scope === "all") useAnimationStore.getState().clearQueue({ keepFlightVeils: true });
   else useAnimationStore.getState().advanceStep();
 }
 
 // An abandoned action never commits, so its flights must not wait for it.
 function abandon(): void {
+  cancelPresentationTails();
   const store = useAnimationStore.getState();
   store.abandonPendingSnapshotCommits();
   store.clearQueue({ keepFlightVeils: true });
 }
 
-export const director: Director = { play, skip, setPace, attachPresenter, presented, abandon };
+export const director: Director = { play, skip, setPace, attachPresenter, presented, holdFor, abandon };
