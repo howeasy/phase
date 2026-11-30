@@ -176,7 +176,11 @@ fn prompt_publishes_each_blockers_capacity() {
     };
     assert_eq!(*player, P1);
     assert_eq!(*block_capacities, capacities);
-    for (id, expected) in [(bear, vec![1]), (brigade, vec![2, 1]), (guard, vec![3, 2, 1])] {
+    for (id, expected) in [
+        (bear, vec![1]),
+        (brigade, vec![2, 1]),
+        (guard, vec![3, 2, 1]),
+    ] {
         let targets = &valid_block_targets[&id];
         assert_eq!(targets.len(), attackers.len());
         assert!(attackers.iter().all(|id| targets.contains(id)));

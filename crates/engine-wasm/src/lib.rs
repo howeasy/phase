@@ -4674,10 +4674,9 @@ fn decode_and_rehydrate_restored_game_state(
             // (Issue #8692); widening the format bounds would instead make
             // the saved config fail its own deserialization admission gate.
             rehydrate_restored_state_from_card_db(state)?;
-            // Block prompts are reminted at the shared persisted-restore boundary.
-            if matches!(state.waiting_for, WaitingFor::DeclareAttackers { .. }) {
-                engine::game::combat::refresh_combat_declaration_waiting_for(state);
-            }
+            // Combat declaration snapshots are display data derived from the rehydrated
+            // live board. Rebuild them before this external state becomes interactive.
+            engine::game::combat::refresh_combat_declaration_waiting_for(state);
             restore_runtime(state)?;
             Ok(())
         })

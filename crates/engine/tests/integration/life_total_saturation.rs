@@ -756,7 +756,15 @@ fn two_headed_giant_life_changes_cap_at_the_team_total() {
             i32::MIN,
             true,
         ),
-        (i32::MIN + 1, 100, false, 50, (i32::MIN, 51), i32::MIN + 51, true),
+        (
+            i32::MIN + 1,
+            100,
+            false,
+            50,
+            (i32::MIN, 51),
+            i32::MIN + 51,
+            true,
+        ),
         (15, 15, true, 5, (20, 15), 35, false),
     ];
     for (p0, p1, gain, amount, fields_after, new_total, team_lost) in rows {

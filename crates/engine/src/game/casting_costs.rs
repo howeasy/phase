@@ -26117,7 +26117,9 @@ mod tests {
             state.waiting_for
         );
         let spell_outcome = |event: &GameEvent| match event {
-            GameEvent::StackResolved { object_id, outcome } if *object_id == spell => Some(*outcome),
+            GameEvent::StackResolved { object_id, outcome } if *object_id == spell => {
+                Some(*outcome)
+            }
             _ => None,
         };
         assert_eq!(state.objects[&spell].zone, Zone::Stack);
@@ -26148,7 +26150,11 @@ mod tests {
         let delivered = apply_as_current(&mut state, GameAction::ChooseReplacement { index: 0 })
             .expect("replacement-ordering choice must be acceptable");
         assert_eq!(
-            delivered.events.iter().filter_map(spell_outcome).collect::<Vec<_>>(),
+            delivered
+                .events
+                .iter()
+                .filter_map(spell_outcome)
+                .collect::<Vec<_>>(),
             [StackResolutionOutcome::AllTargetsIllegal],
             "the action delivering the stack exit must report the fizzle exactly once"
         );
