@@ -23,6 +23,7 @@ function resolveLocalSeat(
   gameMode: GameMode | null,
   activePlayerId: PlayerId | null,
   spectatorSeat: PlayerId,
+  hotseatViewer: PlayerId | undefined,
 ): PlayerId {
   switch (seatSource(gameMode)) {
     case "wire-assigned":
@@ -31,6 +32,8 @@ function resolveLocalSeat(
       return activePlayerId ?? PLAYER_ID;
     case "no-seat":
       return spectatorSeat;
+    case "hotseat":
+      return hotseatViewer ?? PLAYER_ID;
     case "seat-zero":
       return PLAYER_ID;
   }
@@ -41,7 +44,12 @@ function currentLocalPlayerId(): PlayerId {
     useGameStore.getState().gameMode,
     useMultiplayerStore.getState().activePlayerId,
     SPECTATOR_PLAYER_ID,
+    hotseatSeat(useGameStore.getState()),
   );
+}
+
+function hotseatSeat({ gameMode, gameState }: { gameMode: GameMode | null; gameState: GameState | null }) {
+  return gameMode === "local" ? gameState?.hotseatViewer ?? gameState?.priority_player : undefined;
 }
 
 /** React hook: the seat this client occupies. Solo modes are seat 0 by
@@ -51,7 +59,8 @@ export function usePlayerId(): PlayerId {
   const gameMode = useGameStore((s) => s.gameMode);
   const activePlayerId = useMultiplayerStore((s) => s.activePlayerId);
 
-  return resolveLocalSeat(gameMode, activePlayerId, PLAYER_ID);
+  const viewer = useGameStore(hotseatSeat);
+  return resolveLocalSeat(gameMode, activePlayerId, PLAYER_ID, viewer);
 }
 
 /** Non-React getter for use in plain functions (autoPass, gameLoopController). */
@@ -160,6 +169,7 @@ export function getCanActForWaitingState(): boolean {
     gameStore.gameMode,
     multiplayerStore.activePlayerId,
     SPECTATOR_PLAYER_ID,
+    hotseatSeat(gameStore),
   );
 
   return canActForWaitingState(
@@ -199,6 +209,7 @@ export function getPerspectivePlayerId(): PlayerId {
     useGameStore.getState().gameMode,
     useMultiplayerStore.getState().activePlayerId,
     PLAYER_ID,
+    hotseatSeat(useGameStore.getState()),
   );
   return resolvePerspectiveSeat(displaySeat, useGameStore.getState().gameState);
 }

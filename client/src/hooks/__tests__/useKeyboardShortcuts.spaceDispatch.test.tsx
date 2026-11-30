@@ -71,6 +71,7 @@ function setGameStores(
     waitingFor,
     dispatch: legacyDispatch,
     stateHistory: [],
+    legalActions: waitingFor?.type === "Priority" ? [{ type: "PassPriority" }] : [],
   });
   useMultiplayerStore.setState({
     activePlayerId: options.activePlayerId ?? null,
@@ -157,9 +158,18 @@ describe("Space priority dispatch authorization", () => {
 
   it("does not submit even for the priority owner when the engine withholds pass", () => {
     const waitingFor = buildPriorityWaitingFor({ data: { player: 0 } });
-    seedGame("ai", waitingFor, { gameState: buildGameState({ waiting_for: waitingFor, derived: {} }) });
+    seedGame("ai", waitingFor, { gameState: buildGameState({ waiting_for: waitingFor, derived: { pass_destination: null } }) });
     mountKeyboard();
     pressSpace();
+    expect(dispatchActionMock).not.toHaveBeenCalled();
+  });
+
+  it("does not infer a pass from an older Priority prompt alone", () => {
+    const waitingFor = buildPriorityWaitingFor({ data: { player: 0 } });
+    seedGame("ai", waitingFor, { gameState: buildGameState({ waiting_for: waitingFor }) });
+    useGameStore.setState({ legalActions: [] });
+    mountKeyboard();
+    expect(dispatchSpaceKeydown().defaultPrevented).toBe(false);
     expect(dispatchActionMock).not.toHaveBeenCalled();
   });
 

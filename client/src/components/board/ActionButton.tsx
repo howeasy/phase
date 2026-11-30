@@ -8,6 +8,7 @@ import { canPickBlocker, currentBlockEdit, toggleBlock, useBlockDraft, usePrepar
 import { usePriorityAttentionClass } from "../../hooks/usePriorityAttention.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { manualPassOffered } from "../../viewmodel/passAdmission.ts";
 import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { blockerAssignmentPairs, useUiStore } from "../../stores/uiStore.ts";
 import { buildAttacks, hasMultipleAttackTargets, getValidAttackTargets, getValidAttackTargetsByAttacker } from "../../utils/combat.ts";
@@ -84,6 +85,7 @@ export function ActionButton() {
 
   const mode = getActionButtonMode(waitingFor, stackLength, canActForWaitingState);
   const destination = gameState?.derived?.pass_destination;
+  const canPass = useGameStore(manualPassOffered);
   const resolves = destination?.type === "Resolve";
   const attentionClass = usePriorityAttentionClass(canActForWaitingState);
 
@@ -483,16 +485,24 @@ export function ActionButton() {
                 </GameplayTooltip>
               </button>
             )}
-            {/* Unknown is a legal pass with no predictable destination.
-                Absence means this seat cannot pass this snapshot. */}
+            {/* Space is the board shortcut. On the focused Pass control Enter
+                and Space activate natively; F passes rather than changing mode. */}
             <button
-              disabled={actionBlocked || !destination}
+              disabled={actionBlocked || !canPass}
               onClick={() => dispatchAction({ type: "PassPriority" })}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+                if (event.key.toLowerCase() === "f") {
+                  event.stopPropagation();
+                  event.preventDefault();
+                  if (!event.repeat) event.currentTarget.click();
+                }
+              }}
               aria-describedby={priorityTooltipId}
-              aria-keyshortcuts="Space"
+              aria-keyshortcuts="Space Enter F"
               className={gameButtonClass({
                 tone: !destination || destination.type === "Unknown" || resolves ? "emerald" : destination.type === "NextTurn" ? "amber" : "blue",
-                size: "lg", solid: true, disabled: actionBlocked || !destination,
+                size: "lg", solid: true, disabled: actionBlocked || !canPass,
                 className: `${primaryButtonClass} group relative ${attentionClass}`,
               })}
             >

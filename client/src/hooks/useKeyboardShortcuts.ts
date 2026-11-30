@@ -5,6 +5,7 @@ import {
   isAuthorityRemote,
   useGameStore,
 } from "../stores/gameStore";
+import { manualPassOffered } from "../viewmodel/passAdmission";
 import { holdsFullControl, usePreferencesStore } from "../stores/preferencesStore";
 import { useUiStore } from "../stores/uiStore";
 import { dispatchAction, undoLastAction } from "../game/dispatch";
@@ -89,6 +90,7 @@ export function useKeyboardShortcuts({
         return;
       }
 
+      const store = useGameStore.getState();
       const {
         gameState,
         waitingFor,
@@ -96,7 +98,7 @@ export function useKeyboardShortcuts({
         gameMode,
         manaPaymentShortcutActions,
         adapter,
-      } = useGameStore.getState();
+      } = store;
       const uiState = useUiStore.getState();
 
       // The contest overlay is modal and owns the activation keys (Space / Enter click
@@ -126,7 +128,7 @@ export function useKeyboardShortcuts({
           break;
 
         case " ":
-          if (waitingFor?.type === "Priority" && gameState?.derived?.pass_destination && getCanActForWaitingState()) {
+          if (manualPassOffered(store) && getCanActForWaitingState()) {
             e.preventDefault();
             dispatchAction({ type: "PassPriority" });
           }

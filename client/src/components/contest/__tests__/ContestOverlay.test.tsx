@@ -8,13 +8,13 @@ import type {
   EngineAdapter,
   EngineSnapshot,
   GameEvent,
-  GameState,
 } from "../../../adapter/types.ts";
 import { isWaitingForHandled } from "../../../game/waitingForRegistry.ts";
 import { useContestStore } from "../../../stores/contestStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { useKeyboardShortcuts } from "../../../hooks/useKeyboardShortcuts.ts";
+import { gameStateFactory } from "../../../test/factories/gameStateFactory.ts";
 import { ContestOverlay } from "../ContestOverlay.tsx";
 import { STARE_FINALE_MS } from "../staring.ts";
 
@@ -538,7 +538,7 @@ describe("ContestOverlay staring eye", () => {
       </>,
     );
     expect(screen.getByTestId("staring-stage")).toHaveClass("pointer-events-none");
-    useGameStore.setState({ gameState: {} as GameState });
+    useGameStore.setState({ gameState: gameStateFactory.priority().build(), legalActions: [{ type: "PassPriority" }] });
 
     settle({ Outcome: { Decided: { winner: 0, loser: 1, reason: "Inactivity" } } });
     expect(screen.getByTestId("staring-stage")).toHaveClass("pointer-events-auto");
@@ -551,7 +551,7 @@ describe("ContestOverlay staring eye", () => {
     expect(screen.queryByTestId("staring-stage")).not.toBeInTheDocument();
     fireEvent.keyDown(document.body, { key: " " });
     expect(dispatchActionMock).toHaveBeenCalledWith({ type: "PassPriority" });
-    useGameStore.setState({ gameState: null });
+    useGameStore.setState({ gameState: null, legalActions: [] });
   });
 
   it("gives the keys to a breath-holding contest that starts during the blink", () => {

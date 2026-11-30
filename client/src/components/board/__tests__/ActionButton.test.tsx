@@ -750,7 +750,10 @@ describe("ActionButton", () => {
     });
 
     it("disables the primary pass when the decision offers no pass", () => {
-      useGameStore.setState(s => ({ gameState: { ...s.gameState!, derived: {} } }));
+      useGameStore.setState(s => ({
+        gameState: { ...s.gameState!, derived: { pass_destination: null } },
+        legalActions: [{ type: "PassPriority" }],
+      }));
       render(<ActionButton />);
       expect(screen.getByRole("button", { name: "Pass" })).toBeDisabled();
     });

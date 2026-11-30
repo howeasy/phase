@@ -516,6 +516,7 @@ describe("StackDisplay real grouped surfaces", () => {
 
   it.each(["{Enter}", " "])("keeps %s activation on the focused panel control", async (key) => {
     seed({ printings: [printingA], grouped: false });
+    useGameStore.setState({ legalActions: [{ type: "PassPriority" }] });
     const user = userEvent.setup();
     render(<><KeyboardHarness /><StackDisplay effectiveMultiplayerBoardLayout="focused" /></>);
 

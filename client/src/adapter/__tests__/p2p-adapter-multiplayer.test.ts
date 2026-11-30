@@ -6162,7 +6162,7 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
         waiting_for: { type: "Priority", data: { player: 2 } },
         turn_decision_controller: 1,
         priority_passing_modes: pid === 1 ? { "1": "AutoPass" } : {},
-        derived: pid === 1 ? { pass_destination: { type: "Step", data: "Draw" } } : {},
+        derived: { pass_destination: pid === 1 ? { type: "Step", data: "Draw" } : null },
       },
       actions: pid === 1 ? [{ type: "PassPriority" }] : [],
       autoPassRecommended: pid === 1,
@@ -6206,7 +6206,7 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
       expect(message.autoPassRecommended).toBe(false);
       expect(message.legalActions).toEqual([]);
       expect(message.state.priority_passing_modes).toEqual({});
-      expect(message.state.derived?.pass_destination).toBeUndefined();
+      expect(message.state.derived?.pass_destination).toBeNull();
     };
 
     const { adapter, emitConnection } = makeHost(3, 5_000);

@@ -84,6 +84,17 @@ describe("dispatchActionWithOutcome", () => {
       .resolves.toEqual({ status: "applied" });
   });
 
+  it("submits a manual hot-seat pass as the displayed head, not the parked holder", async () => {
+    const adapter = seed();
+    useGameStore.setState({
+      gameMode: "local",
+      gameState: { ...STATE, priority_player: 0, hotseatViewer: 1 },
+    });
+    await dispatchAction({ type: "PassPriority" });
+    expect(adapter.submitAction).toHaveBeenCalledExactlyOnceWith({ type: "PassPriority" }, 1);
+    expect(adapter.submitInteraction).not.toHaveBeenCalled();
+  });
+
   it("reports a stale revision-gate drop as superseded, never applied", async () => {
     seed({ lastCommittedSeq: Number.MAX_SAFE_INTEGER });
     const outcome = await dispatchActionWithOutcome({ type: "PassPriority" }, 0);

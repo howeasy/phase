@@ -26,6 +26,7 @@ import type {
   ViewerSnapshot,
   ViewerTransitionSnapshot,
 } from "./types";
+import type { LocalViewer } from "./localSnapshot";
 import {
   actionRejectionError,
   AdapterError,
@@ -463,7 +464,7 @@ export class EngineWorkerClient {
    * Same timeout class as `getState`. The caller (`WasmAdapter.getSnapshot`)
    * stamps the `seq` on arrival.
    */
-  async getSnapshot(viewerId: number): Promise<{ state: GameState; legalResult: LegalActionsResult }> {
+  async getSnapshot(viewerId: LocalViewer): Promise<{ state: GameState; legalResult: LegalActionsResult }> {
     return this.request<{ state: GameState; legalResult: LegalActionsResult }>(
       { type: "getSnapshot", viewerId },
       ENGINE_REQUEST_TIMEOUT_MS,
@@ -641,7 +642,7 @@ export class EngineWorkerClient {
     await this.request<null>({ type: "restoreState", stateJson });
   }
 
-  async resumeRestoredGameState(viewerId: number): Promise<RestoredWorkerResult> {
+  async resumeRestoredGameState(viewerId: LocalViewer): Promise<RestoredWorkerResult> {
     return this.request<RestoredWorkerResult>({ type: "resumeRestoredGameState", viewerId });
   }
 
@@ -774,7 +775,7 @@ export class EngineWorkerClient {
    * Seek the loaded replay to `target` (clamped to its length). Returns the
    * raw `{ state, derived }` wire envelope (or `null`) — same shape
    * `get_game_state` returns — so callers unwrap it the same way
-   * `wasm-adapter.ts`'s `unwrapClientGameState` does for live games.
+   * `unwrapClientGameState` does for live games.
    */
   async replaySeek(target: number): Promise<unknown> {
     return this.request<unknown>({ type: "replaySeek", target });
