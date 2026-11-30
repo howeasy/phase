@@ -829,7 +829,9 @@ fn vandal_with_no_artifact_has_one_placement_identity_but_no_resolving_trigger()
         [StackResolutionOutcome::NoLegalTarget]
     );
     assert!(runner.state().stack.is_empty() && runner.state().pending_trigger.is_none());
-    assert!(stack_outcomes(&runner.act(GameAction::PassPriority).unwrap().events, entry).is_empty());
+    assert!(
+        stack_outcomes(&runner.act(GameAction::PassPriority).unwrap().events, entry).is_empty()
+    );
 }
 
 #[test]
