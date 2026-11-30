@@ -3006,13 +3006,7 @@ function MulliganDecisionPrompt({
       }
     >
       <div
-        className="modal-card-area flex min-h-0 flex-1 items-center justify-center"
-        style={
-          {
-            "--card-w": "clamp(140px, 18vw, 257px)",
-            "--card-h": "clamp(196px, 25.2vw, 360px)",
-          } as React.CSSProperties
-        }
+        className="modal-card-area mulligan-card-area flex min-h-0 flex-1 items-center justify-center"
       >
         <div className="w-full overflow-x-auto pb-4 pt-8">
           <div className="mx-auto flex w-max min-w-full items-center justify-center px-2 sm:px-4">
@@ -3044,7 +3038,6 @@ function MulliganDecisionPrompt({
                   ownerPrinting={obj.printing}
                   ownerPrintedRef={obj.printed_ref}
                   size="normal"
-                  className="h-[clamp(200px,40vh,360px)] w-[clamp(143px,28.6vh,257px)]"
                 />
               </motion.div>
             ))}
@@ -3105,13 +3098,7 @@ function CompanionRevealPrompt({
       }
     >
       <div
-        className="modal-card-area flex min-h-0 flex-1 items-center justify-center"
-        style={
-          {
-            "--card-w": "clamp(140px, 18vw, 257px)",
-            "--card-h": "clamp(196px, 25.2vw, 360px)",
-          } as React.CSSProperties
-        }
+        className="modal-card-area mulligan-card-area flex min-h-0 flex-1 items-center justify-center"
       >
         <div className="w-full overflow-x-auto pb-4 pt-8">
           <div className="mx-auto flex w-max min-w-full items-center justify-center px-2 sm:px-4">
@@ -3141,7 +3128,6 @@ function CompanionRevealPrompt({
                 <CardImage
                   cardName={choice.name}
                   size="normal"
-                  className="h-[clamp(200px,40vh,360px)] w-[clamp(143px,28.6vh,257px)]"
                 />
               </motion.div>
             ))}
@@ -3235,13 +3221,7 @@ function MulliganBottomCardsPrompt({
       }
     >
       <div
-        className="modal-card-area flex min-h-0 flex-1 items-center justify-center"
-        style={
-          {
-            "--card-w": "clamp(140px, 18vw, 257px)",
-            "--card-h": "clamp(196px, 25.2vw, 360px)",
-          } as React.CSSProperties
-        }
+        className="modal-card-area mulligan-card-area flex min-h-0 flex-1 items-center justify-center"
       >
         <div className="w-full overflow-x-auto pb-4 pt-8">
           <div className="mx-auto flex w-max min-w-full items-center justify-center px-2 sm:px-4">
@@ -3251,7 +3231,7 @@ function MulliganBottomCardsPrompt({
                 <motion.button
                   key={obj.id}
                   onClick={() => cycleSelectedCard(obj.id, count)}
-                  className={`flex-shrink-0 rounded-[18px] p-1 transition hover:z-50 ${
+                  className={`flex-shrink-0 rounded-[18px] p-1 lg:px-0 transition hover:z-50 ${
                     isSelected
                       ? "z-40 ring-2 ring-cyan-300 shadow-[0_0_0_1px_rgba(103,232,249,0.55)] opacity-75"
                       : "hover:shadow-[0_0_24px_rgba(56,189,248,0.22)]"
@@ -3277,7 +3257,6 @@ function MulliganBottomCardsPrompt({
                     ownerPrinting={obj.printing}
                     ownerPrintedRef={obj.printed_ref}
                     size="normal"
-                    className="h-[clamp(200px,40vh,360px)] w-[clamp(143px,28.6vh,257px)]"
                   />
                 </motion.button>
               );

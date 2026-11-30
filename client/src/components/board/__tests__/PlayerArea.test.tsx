@@ -101,7 +101,6 @@ describe("PlayerArea", () => {
     vi.spyOn(creatures, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 460, 1920, 200));
     vi.spyOn(middle, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 700, 1920, 120));
     const rail = container.querySelector('[data-flex-zone="actionRail"]')!;
-    const railRect = vi.spyOn(rail, "getBoundingClientRect").mockReturnValue(new DOMRect(1604, 690, 300, 298));
     const controls = vi.spyOn(rail.lastElementChild!, "getBoundingClientRect")
       .mockReturnValue(new DOMRect(1604, 840, 300, 148));
     vi.spyOn(rail.firstElementChild!, "getBoundingClientRect").mockReturnValue(new DOMRect(1800, 690, 104, 146));
@@ -109,11 +108,24 @@ describe("PlayerArea", () => {
     expect(middle.style.getPropertyValue("--occupied-corner")).toBe("120px");
     expect(creatures).not.toHaveAttribute("data-corner-overlap");
 
-    railRect.mockReturnValue(new DOMRect(1454, 665, 450, 323));
     controls.mockReturnValue(new DOMRect(1454, 790, 450, 198));
     window.dispatchEvent(new Event("resize"));
-    expect(middle.style.getPropertyValue("--occupied-corner")).toBe("max(var(--corner-hand-reserve), 466px)");
+    expect(middle.style.getPropertyValue("--occupied-corner")).toBe("466px");
     expect(creatures).not.toHaveAttribute("data-corner-overlap");
+
+    // Inside the rail wrapper, but exactly between its painted children.
+    vi.mocked(middle.getBoundingClientRect).mockReturnValue(new DOMRect(0, 836, 1920, 4));
+    controls.mockReturnValue(new DOMRect(1454, 840, 450, 148));
+    window.dispatchEvent(new Event("resize"));
+    expect(middle).not.toHaveAttribute("data-corner-overlap");
+    expect(middle.style.getPropertyValue("--occupied-corner")).toBe("0px");
+
+    // A dragged control leaves the longer interval on the right. Neither
+    // the full rail nor the log outside the board is a trailing reserve.
+    controls.mockReturnValue(new DOMRect(100, 830, 300, 100));
+    window.dispatchEvent(new Event("resize"));
+    expect(middle.style.getPropertyValue("--occupied-left")).toBe("400px");
+    expect(middle.style.getPropertyValue("--occupied-corner")).toBe("0px");
   });
 
   it("centres the local plate on the hand by half the piles-minus-corner reserve", () => {

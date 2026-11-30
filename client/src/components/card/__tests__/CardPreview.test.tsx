@@ -82,25 +82,17 @@ describe("CardPreview chosen attributes", () => {
   });
 
   it("anchors a hand preview to the viewport bottom and grows from its source card", () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 5120 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 2160 });
     const object = battlefieldObject({ zone: "Hand" });
     useGameStore.setState({ gameState: gameStateWithObject(object), spellCosts: {} });
     const source = document.createElement("div");
     source.dataset.handCard = "";
     source.dataset.handRotation = "-4";
     source.dataset.objectId = "101";
-    Object.defineProperty(source, "offsetWidth", { configurable: true, value: 120 });
+    Object.defineProperty(source, "offsetWidth", { configurable: true, value: 325 });
     source.matches = vi.fn((selector) => selector === ":hover");
-    source.getBoundingClientRect = () => ({
-      bottom: 748,
-      height: 168,
-      left: 220,
-      right: 340,
-      top: 580,
-      width: 120,
-      x: 220,
-      y: 580,
-      toJSON: () => ({}),
-    });
+    source.getBoundingClientRect = () => new DOMRect(220, 1705, 325, 455);
     document.body.appendChild(source);
 
     const { container } = render(
@@ -111,9 +103,20 @@ describe("CardPreview chosen attributes", () => {
     expect(preview).not.toBeNull();
     expect(preview?.style.bottom).toBe("0px");
     expect(preview?.style.transformOrigin).toBe("50% 100%");
-    expect(screen.getByAltText("Pithing Needle").parentElement!).toHaveClass(
-      "w-[clamp(190px,18vw,300px)]",
-    );
+    const face = screen.getByAltText("Pithing Needle").parentElement!.parentElement!;
+    expect(face.style.width).toBe("600px");
+    act(() => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 2560 });
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: 1440 });
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(face.style.width).toBe("400px");
+    act(() => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(face.style.width).toBe("325px"); // 18vw is only 216; the resting face wins.
     source.remove();
   });
 

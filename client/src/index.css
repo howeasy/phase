@@ -588,6 +588,7 @@ select.select-dark option {
 }
 
 [data-corner-overlap]:not([data-middle-band]) {
+  margin-left: var(--occupied-left);
   margin-right: var(--occupied-corner);
 }
 
@@ -800,6 +801,19 @@ select.select-dark option {
     background: rgba(0, 0, 0, 0.18);
     border-radius: 22px;
     padding: 0.5rem;
+  }
+}
+
+/* Keep all seven faces independently hoverable. The remaining 11rem pays
+   for panel/strip padding, borders, the six gaps and the hover outsets. */
+.mulligan-card-area {
+  --card-w: clamp(143px, 28.6vh, 257px);
+  --card-h: clamp(200px, 40vh, 360px);
+}
+@media (min-width: 64rem) {
+  .mulligan-card-area {
+    --card-w: min(clamp(143px, 28.6vh, 257px), (100vw - 11rem) / 7);
+    --card-h: min(clamp(200px, 40vh, 360px), (100vw - 11rem) / 5);
   }
 }
 
