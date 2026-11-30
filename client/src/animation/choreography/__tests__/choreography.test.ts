@@ -134,16 +134,18 @@ function recordingClassic(
       ),
     spawnControlSlide: (objectId, controller, timeScale, showEdge) =>
       calls.push(`controlSlide:${objectId}:${controller}:${timeScale}:${showEdge}`),
-    spawnSeatClose: (playerId, timeScale) =>
-      calls.push(`seatClose:${playerId}:${timeScale}`),
+    spawnSeatClose: (playerId, timeScale) => {
+      calls.push(`seatClose:${playerId}:${timeScale}`);
+      return 0;
+    },
     spawnLibraryRiffle: (playerId, timeScale, mode) =>
       calls.push(`libraryRiffle:${playerId}:${timeScale}:${mode}`),
     spawnMeldForge: () => calls.push("meldForge"),
     queuePendingDeath: () => calls.push("pendingDeath"),
     showVignette: (amount) => calls.push(`vignette:${amount}`),
     clearVignette: () => calls.push("clearVignette"),
-    landDamageHit: (_position, amount, isPlayerTarget) =>
-      calls.push(`landDamageHit:${amount}:${isPlayerTarget}`),
+    landDamageHit: (_position, amount, target) =>
+      calls.push(`landDamageHit:${amount}:${"Player" in target}`),
     particles: {
       explosion: () => calls.push("particles.explosion"),
       spellImpact: () => calls.push("particles.spellImpact"),
@@ -341,7 +343,7 @@ const cases: Case[] = [
         gameState(damageSource, damageTarget),
       ),
     specKinds: ["damage"],
-    none: ["sfx:DamageDealt:1", "float:-3:#ef4444"],
+    none: ["landDamageHit:3:false"],
     accept: ["landDamageHit:3:false"],
   },
   {
@@ -406,7 +408,14 @@ const cases: Case[] = [
   {
     name: "ZoneChanged",
     effect: zoneEntered,
-    seed: () => seed(gameState(boardObject(X, "Stack")), gameState(boardObject(X))),
+    seed: () => {
+      seed(gameState(boardObject(X, "Stack")), gameState(boardObject(X)));
+      // The landing is flown to the permanent's own board surface.
+      const surface = document.createElement("div");
+      surface.setAttribute("data-permanent-card", String(X));
+      surface.getBoundingClientRect = () => rect();
+      document.body.append(surface);
+    },
     specKinds: ["flight"],
     none: ["reveal", "castArc:resolve-permanent"],
     accept: [],
@@ -463,6 +472,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  document.body.innerHTML = "";
   clearCounterFizzles();
   clearTokenArrivals();
   useAnimationStore.getState().clearQueue();
@@ -473,6 +483,11 @@ afterEach(() => {
 });
 
 describe("event choreographies under both presenters", () => {
+  it.each([[slamAtCreature, false], [slamAtPlayer, true]] as const)("retains the reduced-motion impact without ever starting a slam", (effect, player) => {
+    const { calls, specs } = run(effect, "accept", { cardElement: boardObjectElement, reduceMotion: true });
+    expect(specs).toEqual([]);
+    expect(calls).toEqual([`landDamageHit:3:${player}`]);
+  });
   for (const testCase of cases) {
     it(`${testCase.name}: a declining layer records the Classic calls`, () => {
       testCase.seed?.();
@@ -504,13 +519,14 @@ describe("a token's arrival", () => {
     const source = document.createElement("div");
     const animate = vi.fn();
     source.animate = animate as unknown as Element["animate"];
-    const first = effectFor({ type: "TokenCreated", data: { object_id: TOKEN, name: "Soldier", source_id: X } });
-    const second = effectFor({ type: "TokenCreated", data: { object_id: TOKEN + 1, name: "Soldier", source_id: X } });
-    seed(gameState(boardObject(X)), gameState(boardObject(TOKEN), boardObject(TOKEN + 1)));
+    const batch = Array.from({ length: 12 }, (_, i) => effectFor({
+      type: "TokenCreated", data: { object_id: TOKEN + i, name: "Soldier", source_id: X },
+    }));
+    seed(gameState(boardObject(X)), gameState(...batch.map((_, i) => boardObject(TOKEN + i))));
 
     const calls: string[] = [];
     const context: ChoreographyContext = {
-      stepEffects: [first, second],
+      stepEffects: batch,
       owningStepMs: 500,
       snapshotSeq: 1,
       pace: 1,
@@ -520,16 +536,15 @@ describe("a token's arrival", () => {
       cardVfx: createCardVfxPresenter(() => null),
     };
 
-    presentEffect(first, context);
-    presentEffect(second, context);
+    for (const effect of batch) presentEffect(effect, context);
 
     expect(peekTokenArrival(TOKEN)).toMatchObject({
       delayMs: 0,
       fadeMs: TOKEN_FADE_MS,
       glow: { sourceId: X, durationMs: expect.any(Number) },
     });
-    expect(peekTokenArrival(TOKEN + 1)).toMatchObject({
-      delayMs: TOKEN_STAGGER_MS,
+    expect(peekTokenArrival(TOKEN + 11)).toMatchObject({
+      delayMs: 11 * TOKEN_STAGGER_MS,
       fadeMs: TOKEN_FADE_MS,
       glow: { sourceId: X, durationMs: expect.any(Number) },
     });
@@ -784,7 +799,7 @@ describe("a combat pair's returning hit", () => {
     const afterSlamStart = calls.length;
     presentEffect(back, context);
     sfx.mockRestore();
-    const floats = () => calls.slice(afterSlamStart).filter((call) => call.startsWith("float"));
+    const floats = () => calls.slice(afterSlamStart).filter((call) => call.startsWith("landDamageHit"));
     return { calls, scheduled, floats };
   }
 
@@ -795,14 +810,14 @@ describe("a combat pair's returning hit", () => {
     // The heavy band flies 540 ms; at pace 0.5 the return lands at 270 ms.
     expect(scheduled.map((timer) => timer.delay)).toEqual([270]);
     scheduled[0].callback();
-    expect(floats()).toEqual(["float:-3:#ef4444"]);
+    expect(floats()).toEqual(["landDamageHit:3:false"]);
   });
 
   it("shows both numbers at once when no card can slam", () => {
     const { calls, scheduled } = present(() => null);
 
     expect(scheduled).toEqual([]);
-    expect(calls.filter((call) => call.startsWith("float"))).toHaveLength(2);
+    expect(calls.filter((call) => call.startsWith("landDamageHit"))).toHaveLength(2);
   });
 });
 

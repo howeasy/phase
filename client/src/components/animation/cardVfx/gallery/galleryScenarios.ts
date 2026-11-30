@@ -327,7 +327,7 @@ export const GALLERY_SCENARIOS: Record<string, GalleryScenario> = {
   },
   boardWipe: {
     title: "Board wipe (Wrath of God)",
-    description: "The opponent casts Wrath of God, and a wall of light breaks every creature it passes.",
+    description: "Wrath of God breaks every creature in order from left to right.",
     batches: [
       cast(WRATH, OPPONENT),
       (state) => [
@@ -339,7 +339,7 @@ export const GALLERY_SCENARIOS: Record<string, GalleryScenario> = {
   },
   blackWipe: {
     title: "Board wipe (Damnation)",
-    description: "The opponent casts Damnation, and smoke rolls over every creature.",
+    description: "Damnation breaks every creature in order from left to right.",
     batches: [
       cast(DAMNATION, OPPONENT),
       (state) => [
@@ -516,7 +516,7 @@ export const GALLERY_SCENARIOS: Record<string, GalleryScenario> = {
   },
   counters: {
     title: "Add and remove counters",
-    description: "Grizzly Bears gets two +1/+1 counters, then loses one.",
+    description: "Grizzly Bears gains two +1/+1 counters, loses one, then gains a shield counter.",
     batches: [
       (state) => {
         state.objects[BEARS] = { ...state.objects[BEARS], counters: { P1P1: 2 }, power: 4, toughness: 4 };
@@ -525,6 +525,11 @@ export const GALLERY_SCENARIOS: Record<string, GalleryScenario> = {
       (state) => {
         state.objects[BEARS] = { ...state.objects[BEARS], counters: { P1P1: 1 }, power: 3, toughness: 3 };
         return [{ type: "CounterRemoved", data: { object_id: BEARS, counter_type: "P1P1", count: 1 } }];
+      },
+      (state) => {
+        const bears = state.objects[BEARS];
+        state.objects[BEARS] = { ...bears, counters: { ...bears.counters, shield: 1 } };
+        return [{ type: "CounterAdded", data: { object_id: BEARS, counter_type: "shield", count: 1 } }];
       },
     ],
   },

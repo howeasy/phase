@@ -5,7 +5,6 @@ import { buildGameState, buildPlayers, buildStackEntry } from "../../test/factor
 import { buildGameObject, buildObjectMap } from "../../test/factories/gameObjectFactory";
 import { normalizeEvents } from "../eventNormalizer";
 import { DRAW_FLIGHT_MS, FLIGHT_STAGGER_MS } from "../cardFlightTiming";
-import { seatCloseTiming } from "../gapsMotion";
 import { ALL_TARGETS_FIZZLE_TOTAL_MS } from "../allTargetsFizzle";
 import { COUNTER_FIZZLE_MS } from "../counterFizzle";
 import {
@@ -242,19 +241,20 @@ describe("normalizeEvents", () => {
     const steps = normalizeEvents(events);
     expect(steps).toHaveLength(1);
     expect(steps[0].effects).toHaveLength(3);
-    expect(steps[0].duration).toBe(400);
+    expect(steps[0].duration).toBe(300 + 2 * 90 + 460);
   });
 
   it("V15-4: a board wipe in the engine's order, each move before its destruction, plays as one step", () => {
-    const events: GameEvent[] = [1, 2, 3].flatMap((object_id): GameEvent[] => [
+    const ids = Array.from({ length: 100 }, (_, i) => i + 1);
+    const events: GameEvent[] = ids.flatMap((object_id): GameEvent[] => [
       { type: "ZoneChanged", data: { object_id, from: "Battlefield", to: "Graveyard" } },
       { type: "CreatureDestroyed", data: { object_id, source_id: 9 } },
     ]);
 
     const steps = normalizeEvents(events);
     expect(steps).toHaveLength(1);
-    expect(steps[0].effects).toHaveLength(6);
-    expect(steps[0].duration).toBe(400);
+    expect(steps[0].effects.map(e => e.event)).toEqual(events);
+    expect(steps[0].duration).toBe(300 + 99 * 90 + 460);
   });
 
   it("V15-4: a destruction and its move do not join a step that holds anything else", () => {
@@ -583,7 +583,7 @@ describe("normalizeEvents", () => {
     expect(steps[0].duration).toBeGreaterThanOrEqual(classicLastLanding);
   });
 
-  it("follows the last lift of a wide board when a player leaves", () => {
+  it("budgets no stagger for a leaving player's board: the presenter holds the step for what it lifts", () => {
     const objects = Array.from({ length: 20 }, (_, index) =>
       buildGameObject({
         id: index + 1,
@@ -600,8 +600,13 @@ describe("normalizeEvents", () => {
     );
 
     expect(steps).toHaveLength(1);
-    expect(steps[0].duration).toBe(seatCloseTiming(1, 20).totalMs);
-    expect(steps[0].duration).toBe(1120);
+    // Twenty objects would have budgeted a 1120 ms stagger; the count of
+    // objects says nothing about how many surfaces are drawn to lift.
+    expect(steps[0].duration).toBe(EVENT_DURATIONS.PlayerLost);
+    expect(steps[0].duration).toBe(0);
+    expect(normalizeEvents(
+      [{ type: "PlayerLost", data: { player_id: 1, reasons: ["LifeTotal"] } }],
+    )[0]?.duration).toBe(steps[0].duration);
   });
 
   describe("PowerToughnessChanged", () => {

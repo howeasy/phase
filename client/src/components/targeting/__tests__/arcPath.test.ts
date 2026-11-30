@@ -63,4 +63,48 @@ describe("trimArrowEndpoints", () => {
       to: { x: 30, y: 50 },
     });
   });
+
+  it("meets a quarter-turned card's visible edge instead of its portrait box", () => {
+    // Tapped 90°: the measured bounds are 84×60, but the card itself is 60×84,
+    // so the arrow leaves through the turned card's 42 px half-height. The old
+    // portrait-box answer stopped at 30 px, short of the visible edge.
+    const tapped = {
+      left: 0,
+      top: 0,
+      width: 84,
+      height: 60,
+      outline: { width: 60, height: 84, angleDeg: 90 },
+    };
+    const target = { left: 200, top: 20, width: 20, height: 20 };
+
+    const endpoints = trimArrowEndpoints(tapped, target, 0);
+
+    expect(endpoints.from.x).toBeCloseTo(42 + 42, 6);
+    expect(endpoints.from.y).toBeCloseTo(30, 6);
+  });
+
+  it("intersects an arbitrarily tilted card's outline", () => {
+    // A 60×84 card turned 30°: its ray leaves at 30 / cos 30° ≈ 34.64 px from
+    // the centre, through the card's own turned edge. The bounding box alone
+    // would answer with its 46.98 px half-width and put the head inside the
+    // card.
+    const radians = Math.PI / 6;
+    const cos = Math.cos(radians);
+    const sin = Math.sin(radians);
+    const width = 60 * cos + 84 * sin;
+    const height = 60 * sin + 84 * cos;
+    const tilted = {
+      left: 100 - width / 2,
+      top: 100 - height / 2,
+      width,
+      height,
+      outline: { width: 60, height: 84, angleDeg: 30 },
+    };
+    const target = { left: 300, top: 90, width: 20, height: 20 };
+
+    const endpoints = trimArrowEndpoints(tilted, target, 0);
+
+    expect(endpoints.from.x).toBeCloseTo(100 + 30 / cos, 6);
+    expect(endpoints.from.y).toBeCloseTo(100, 6);
+  });
 });

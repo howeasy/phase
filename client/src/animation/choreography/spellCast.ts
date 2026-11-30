@@ -3,6 +3,7 @@ import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import type { Choreography } from "../presenters/types.ts";
 import { takeReleaseOrigin } from "../releaseOrigin.ts";
+import { stackArrivalPoint } from "../stackAnchor.ts";
 import { visiblePostEventSnapshot } from "./snapshots.ts";
 
 export const presentSpellCast: Choreography = (effect, context) => {
@@ -27,14 +28,18 @@ export const presentSpellCast: Choreography = (effect, context) => {
     if (vfxQuality !== "minimal") {
       // The mock-up adds no burst to a cast: the glide to the stack is the
       // whole effect.
-      if (!flown) {
-        const stackPos = { x: window.innerWidth * 0.75, y: window.innerHeight * 0.4 };
+      // The flight runs on the same paced clock as its beat (the presentation
+      // pace times this effect's category multiplier), so slowing animations
+      // slows the movement itself, not only the wait after it. Zero effects
+      // pacing leaves nothing to present.
+      const castPace = pace * (effect.pacing ?? 1);
+      if (!flown && castPace > 0) {
         classic.spawnCastArc(
           pos,
-          stackPos,
+          stackArrivalPoint(),
           snapshot,
           "cast",
-          Math.min(1, pace),
+          castPace,
           object_id,
           context.snapshotSeq,
         );

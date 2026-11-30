@@ -797,7 +797,7 @@ describe("CardVfxLayer present contract", () => {
 
   it.each([0, 1])("keeps player %s's draw in its predicted slot through later beats, then unveils in place", async (ownerId) => {
     const measure = vi.spyOn(classicPresenter, "measureHandSlot").mockReturnValue({
-      x: 250, y: 500, width: CARD_W, height: CARD_H, angleDeg: 0,
+      x: 250, y: 500, width: CARD_W, height: CARD_H, angleDeg: 0, facingDeg: 0,
     });
     const { present } = await readyLayer();
     anchor({ "data-library-pile": String(ownerId) }, 40, 100);
@@ -1685,41 +1685,36 @@ describe("CardVfxLayer damage strike", () => {
     expect(present(blow)).not.toHaveBeenCalled();
   });
 
-  it("V13-4: life and counter changes play over the HUD or the permanent now, veiling nothing", async () => {
+  it("V13-4: life changes play over the HUD, veiling nothing", async () => {
     const { present } = await readyLayer();
     anchor({ "data-player-hud": "1" }, 400, 40);
     anchor({ "data-permanent-card": String(Y) }, 300, 400);
 
     const life = present({ kind: "life", playerId: 1, amount: 3, pace: 1 });
-    const counter = present({ kind: "counter", objectId: Y, counterType: "P1P1", change: "added", count: 1, pace: 1 });
     await frames(1);
 
     expect(life).not.toHaveBeenCalled();
-    expect(counter).not.toHaveBeenCalled();
     const names = last(calls("render"))?.children?.map((child) => child.name);
-    expect(names).toEqual(expect.arrayContaining(["life-change", "counter-change"]));
+    expect(names).toContain("life-change");
     expect(veiled(Y)).toBe(false);
   });
 
-  it("V13-6: a counter or blow on a collapsed group's member plays over the group's representative", async () => {
+  it("V13-6: a blow on a collapsed group's member plays over the representative", async () => {
     const { present } = await readyLayer();
     anchor({ "data-permanent-card": String(X), "data-grouped-ids": `${X} ${Y}` }, 300, 400);
 
-    const counter = present({ kind: "counter", objectId: Y, counterType: "P1P1", change: "added", count: 1, pace: 1 });
     const blow = present({ kind: "blow", sourceId: null, target: { Object: Y }, amount: 3, pace: 1, startMs: performance.now(), impactDelayMs: 300 });
     await frames(1);
 
-    expect(counter).not.toHaveBeenCalled();
     expect(blow).not.toHaveBeenCalled();
     const names = last(calls("render"))?.children?.map((child) => child.name);
-    expect(names).toEqual(expect.arrayContaining(["counter-change", "damage-blow"]));
+    expect(names).toContain("damage-blow");
     expect(veiled(X)).toBe(false);
   });
 
-  it("V13-4: a life or counter change with nowhere to play, or at pace 0, presents Classic", async () => {
+  it("V13-4: a life change with nowhere to play, or at pace 0, presents Classic", async () => {
     const { present } = await readyLayer();
     expect(present({ kind: "life", playerId: 1, amount: 3, pace: 1 })).toHaveBeenCalledTimes(1);
-    expect(present({ kind: "counter", objectId: Y, counterType: "P1P1", change: "added", count: 1, pace: 1 })).toHaveBeenCalledTimes(1);
     anchor({ "data-player-hud": "1" }, 400, 40);
     expect(present({ kind: "life", playerId: 1, amount: 3, pace: 0 })).toHaveBeenCalledTimes(1);
   });

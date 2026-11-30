@@ -339,6 +339,9 @@ function committedRect(container: HTMLElement, selector: string) {
     width: node.offsetWidth,
     height: node.offsetHeight,
     angleDeg: Number(node.getAttribute("data-hand-rotation")),
+    // OpponentHand's thumbnail is turned 180° inside its slot; the local
+    // player's card face is not.
+    facingDeg: node.hasAttribute("data-opponent-hand-card") ? 180 : 0,
   };
 }
 

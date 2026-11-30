@@ -203,6 +203,39 @@ describe("director", () => {
     detach();
   });
 
+  it("holds a presented step for motion that outlives its nominal beat, and no longer", async () => {
+    const detach = director.attachPresenter();
+    const run = director.play({ steps: [step(0)], snapshotSeq: 1, state: stateWithStack() });
+    const settlement = track(run);
+    director.presented(useAnimationStore.getState().activeStep!, 700);
+
+    await vi.advanceTimersByTimeAsync(699);
+    expect(settlement.done()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await run;
+    expect(settlement.done()).toBe(true);
+    detach();
+  });
+
+  it("never holds a presented step shorter than its own duration, or at all by default", async () => {
+    const detach = director.attachPresenter();
+    const run = director.play({ steps: [step(300)], snapshotSeq: 1, state: stateWithStack() });
+    const settlement = track(run);
+    director.presented(useAnimationStore.getState().activeStep!, 100);
+
+    await vi.advanceTimersByTimeAsync(299);
+    expect(settlement.done()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await run;
+    expect(settlement.done()).toBe(true);
+
+    const idle = director.play({ steps: [step(0)], snapshotSeq: 2, state: stateWithStack() });
+    director.presented(useAnimationStore.getState().activeStep!);
+    await vi.advanceTimersByTimeAsync(0);
+    await idle;
+    detach();
+  });
+
   it("still settles when an attached presenter never reports the step", async () => {
     const detach = director.attachPresenter();
     const run = director.play({ steps: [step(300)], snapshotSeq: 1, state: stateWithStack() });

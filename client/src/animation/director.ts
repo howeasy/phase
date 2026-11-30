@@ -11,7 +11,7 @@ export interface DirectorInput {
   steps: readonly AnimationStep[];
   /** The engine snapshot this action animates; stamped on every queued step. */
   snapshotSeq: number;
-  /** Post-action state: supplies `stack.length` for pressure and the overlay's `animationNewState`. */
+  /** Post-action state exposed to the overlay as `animationNewState`. */
   state: GameState;
   /** The engine's legal result for that same snapshot. Presentation reads it
    *  for post-action legality (the store still holds pre-action actions). */
@@ -36,8 +36,14 @@ export interface Director {
    * promotes it. Returns the detach function.
    */
   attachPresenter(): () => void;
-  /** The presenter has scheduled `step`'s own cues: start the beat's clock now. */
-  presented(step: AnimationStep): void;
+  /**
+   * The presenter has scheduled `step`'s own cues: start the beat's clock now.
+   * `heldMs` is motion that really started and outlives the step's nominal
+   * duration (a seat closing around however many cards it actually lifts); the
+   * beat lasts until the later of the two, so a step whose motion did not run
+   * waits for nothing. Real milliseconds, already paced by the presenter.
+   */
+  presented(step: AnimationStep, heldMs?: number): void;
   /** Session boundary: settle every in-flight `play()` and clear the presentation. */
   abandon(): void;
 }
@@ -135,10 +141,10 @@ function attachPresenter(): () => void {
  * end fires before the step advances, and a slow render cannot eat into the
  * beat.
  */
-function presented(step: AnimationStep): void {
+function presented(step: AnimationStep, heldMs = 0): void {
   const state = useAnimationStore.getState();
   if (state.activeStep !== step) return;
-  armStepTimer(step.duration * effectivePace(state));
+  armStepTimer(Math.max(step.duration * effectivePace(state), Number.isFinite(heldMs) ? heldMs : 0));
 }
 
 /** A hidden tab renders no frames and nobody hears it: settle the presentation at once. */

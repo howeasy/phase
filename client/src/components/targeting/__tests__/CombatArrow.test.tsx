@@ -84,8 +84,12 @@ describe("CombatArrow", () => {
     expect(container.querySelector("[data-arrow-key]")).toHaveAttribute("opacity", "0.15");
   });
 
-  it("holds the head back and normalises the dash while the arrow grows", () => {
-    const container = renderArrow({ growing: true });
+  it("keeps the blocked assignment and arrowhead visible before growth reaches it", () => {
+    const container = renderArrow({ growing: true, blocked: true });
+    const assignment = container.querySelector("[data-arrow-assignment]");
+    expect(assignment).toHaveAttribute("marker-end", "url(#attack-head)");
+    expect(assignment).toHaveAttribute("stroke-dasharray", ARROW_BLOCKED_DASH);
+    expect(assignment).not.toHaveAttribute("data-arrow-grow");
     const line = container.querySelector("[data-arrow-line]");
     const under = container.querySelector("[data-arrow-under]");
 

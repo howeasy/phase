@@ -9,7 +9,12 @@ import type {
 } from "../../../adapter/generated/interaction";
 import { dispatchAction, dispatchInteraction } from "../../../game/dispatch.ts";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
-import { clearTokenArrivals, registerTokenArrival } from "../../../animation/tokenArrival.ts";
+import {
+  TOKEN_ARRIVAL_TTL_MS,
+  clearTokenArrivals,
+  noteTokenArrivalCommit,
+  registerTokenArrival,
+} from "../../../animation/tokenArrival.ts";
 import { TOKEN_SOURCE_GLOW_BRIGHTNESS } from "../../../animation/boardMotion.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
@@ -358,11 +363,23 @@ describe("PermanentCard", () => {
   });
 
   it("fades a token's card in from 92% after its batch delay", () => {
-    registerTokenArrival(1, 70, 200);
+    registerTokenArrival(1, 70, 200, 1);
     const { container } = renderPermanent();
 
     const card = container.querySelector('[data-permanent-card="1"]');
     expect(card).toHaveAttribute("data-token-arrival", "70");
+  });
+
+  it("does not replay a token entrance committed before its seat was shown", () => {
+    registerTokenArrival(1, 70, 200, 1);
+    // The token appeared while another seat was focused; by the time this
+    // card first mounts the producing commit is older than the grace.
+    noteTokenArrivalCommit(1, performance.now() - TOKEN_ARRIVAL_TTL_MS - 1);
+
+    const { container } = renderPermanent();
+
+    const card = container.querySelector('[data-permanent-card="1"]');
+    expect(card).not.toHaveAttribute("data-token-arrival");
   });
 
   it("leaves a card with no registered arrival at rest", () => {
@@ -375,7 +392,7 @@ describe("PermanentCard", () => {
   it("ends the token entrance after its delay and fade", () => {
     vi.useFakeTimers();
     try {
-      registerTokenArrival(1, 70, 200);
+      registerTokenArrival(1, 70, 200, 1);
       const { container } = renderPermanent();
 
       const card = container.querySelector('[data-permanent-card="1"]');
@@ -398,7 +415,7 @@ describe("PermanentCard", () => {
     source.animate = animate as unknown as Element["animate"];
     document.body.appendChild(source);
     try {
-      registerTokenArrival(1, 0, 200, {
+      registerTokenArrival(1, 0, 200, 1, {
         key: "token-glow:2:1",
         sourceId: 2,
         durationMs: 360,

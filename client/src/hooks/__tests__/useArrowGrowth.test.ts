@@ -109,6 +109,25 @@ describe("useArrowGrowth", () => {
     expect(delays).toEqual([0, 0, ARROW_GROW_STAGGER_MS, ARROW_GROW_STAGGER_MS]);
   });
 
+  it("does not accelerate the emphasis for a large declaration", () => {
+    const keys = Array.from({ length: 10 }, (_, index) => `k${index}`);
+    const svg = buildContainer(keys);
+    let declared: string[] = [];
+    const { result, rerender } = renderHook(() => {
+      const ref = useRef<SVGSVGElement | null>(svg);
+      return useArrowGrowth(ref, declared, true);
+    });
+
+    declared = keys;
+    rerender();
+
+    const delays = (animate.mock.calls as unknown[][]).map(
+      (call) => (call[1] as KeyframeAnimationOptions).delay,
+    );
+    expect(delays).toEqual(keys.flatMap((_, i) => [i * ARROW_GROW_STAGGER_MS, i * ARROW_GROW_STAGGER_MS]));
+    expect(result.current.size).toBe(keys.length);
+  });
+
   it("does not grow declarations carried across a session generation change", () => {
     const keys = ["a"];
     const { result } = render(() => keys);

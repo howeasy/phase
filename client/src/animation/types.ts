@@ -1,6 +1,7 @@
 import type { GameEvent, GameState, Zone } from "../adapter/types";
 import type { CombatStrikeBand } from "./combatStrike";
 import { damageCauseOf } from "./damageCause";
+import { COUNTER_FLOAT_MS, COUNTER_LAND_MS } from "./markerTiming";
 
 /** Visual effects tier.
  *  - `full`: New-style card flights with a drop shadow, and landing dust when
@@ -139,10 +140,8 @@ export const EVENT_DURATIONS: Record<string, number> = {
   CreatureDestroyed: 400,
   // The entrance plays on the card's mount, after the commit: no beat before it.
   TokenCreated: TOKEN_MOUNT_STEP_MS,
-  CounterAdded: 200,
-  CounterRemoved: 200,
-  PermanentTapped: 200,
-  PermanentUntapped: 200,
+  CounterAdded: COUNTER_LAND_MS + COUNTER_FLOAT_MS,
+  CounterRemoved: COUNTER_LAND_MS + COUNTER_FLOAT_MS,
   Melded: MELD_FORGE_DURATION_MS,
   // The boundary pump glow starts here and runs on (PT_GLOW_MS) while the new
   // numbers commit.
@@ -158,8 +157,8 @@ export const EVENT_DURATIONS: Record<string, number> = {
   // The creature slides to its new controller's board (240 ms), and that
   // board's rose edge starts at 180 ms and runs 420 ms.
   ControllerChanged: 600,
-  // Board dims, cards lift, the seat narrows and the others reflow.
-  PlayerLost: 380,
+  // Only the presenter knows which seat surfaces actually lift or reflow.
+  PlayerLost: 0,
 };
 
 export const DEFAULT_DURATION = 200;
