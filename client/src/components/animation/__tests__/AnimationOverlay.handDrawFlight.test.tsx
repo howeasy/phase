@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameEvent } from "../../../adapter/types";
 import { normalizeEvents } from "../../../animation/eventNormalizer";
-import { CARD_DRAW_FLIGHT_MS } from "../../../animation/types";
+import { CARD_DRAW_FADE_MS, CARD_DRAW_FLIGHT_MS } from "../../../animation/types";
 import { abandonPendingDispatches } from "../../../game/dispatch";
 import { useAnimationStore } from "../../../stores/animationStore";
 import { useGameStore } from "../../../stores/gameStore";
@@ -128,6 +128,8 @@ function seedDraws(
     el.setAttribute("data-hand-card", "");
     el.setAttribute("data-object-id", String(id));
     el.getBoundingClientRect = () => new DOMRect(100, 700, 80, 112);
+    Object.defineProperty(el, "offsetWidth", { configurable: true, value: 80 });
+    Object.defineProperty(el, "offsetHeight", { configurable: true, value: 112 });
     document.body.appendChild(el);
   }
   return steps;
@@ -258,7 +260,7 @@ describe("AnimationOverlay Classic hand draw reduced motion", () => {
     render(<AnimationOverlay containerRef={containerRef} />);
     expect(flights()).toBe(1);
 
-    await advancePainted(300);
+    await advancePainted(CARD_DRAW_FADE_MS + 4 * FRAME_MS);
     // A 450 ms flight would still be in the air here.
     expect(flights()).toBe(0);
   });
@@ -280,6 +282,48 @@ describe("AnimationOverlay Classic hand draw across the table", () => {
 });
 
 describe("AnimationOverlay Classic hand draw awaiting the commit", () => {
+  it("keeps the landed copy until the committed face finishes loading", async () => {
+    seedDraws([DRAWN]);
+    const node = document.querySelector<HTMLElement>(`[data-hand-card][data-object-id="${DRAWN}"]`)!;
+    const img = document.createElement("img");
+    let loaded = false;
+    Object.defineProperties(img, {
+      offsetWidth: { value: 80 }, offsetHeight: { value: 112 },
+      complete: { get: () => loaded },
+    });
+    node.append(img);
+    render(<AnimationOverlay containerRef={containerRef} />);
+    await advancePainted(520);
+    expect(veiled(DRAWN)).toBe(true);
+    expect(flights()).toBe(1);
+    loaded = true;
+    await advancePainted(32);
+    expect(veiled(DRAWN)).toBe(false);
+    expect(flights()).toBe(0);
+  });
+
+  it("does not let a returned card's commit unveil its in-flight redraw of the same id", async () => {
+    seedDraws([DRAWN], 1, { committed: false });
+    const state = useGameStore.getState().gameState!;
+    const events: GameEvent[] = [
+      { type: "ZoneChanged", data: { object_id: DRAWN, from: "Hand", to: "Library" } },
+      ...drawEvents([DRAWN]),
+    ];
+    act(() => {
+      useAnimationStore.getState().clearQueue();
+      useAnimationStore.getState().setAnimationNewState(state);
+      useAnimationStore.getState().enqueueSteps(normalizeEvents(events), 1);
+    });
+    render(<AnimationOverlay containerRef={containerRef} />);
+    await advancePainted(600);
+    act(() => useGameStore.setState({ lastCommittedSeq: 1 }));
+    await advancePainted(32);
+    expect(veiled(DRAWN)).toBe(true);
+    await advancePainted(500);
+    expect(veiled(DRAWN)).toBe(false);
+    expect(flights()).toBe(0);
+  });
+
   it("keeps a landed draw veiled while its commit is still pending past 5 s", async () => {
     const ids = Array.from({ length: 50 }, (_, index) => DRAWN + index);
     seedDraws(ids, 1, { committed: false });
@@ -301,8 +345,9 @@ describe("AnimationOverlay Classic hand draw awaiting the commit", () => {
     act(() => {
       useGameStore.setState({ lastCommittedSeq: 1 });
     });
+    await advancePainted(4 * FRAME_MS);
     expect(veiled(ids[0])).toBe(false);
-    expect(flights()).toBe(ids.length - 1);
+    expect(flights()).toBe(0);
   });
 
   it("releases a landed draw's veil on unmount while its commit is pending", async () => {

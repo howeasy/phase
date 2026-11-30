@@ -229,8 +229,14 @@ export type CardTurnRequest = Omit<ActiveCardTurn, "id">;
 export interface ActiveHandDraw {
   id: number;
   objectId: number;
+  ownerId?: PlayerId;
   from: Point;
   to: HandSlotLanding;
+  /** A return begins at the live face and uses the flight in reverse. */
+  fromPose?: HandSlotLanding;
+  destination?: "Hand" | "Library";
+  /** The source's already displayed face, for a gap-free Classic departure. */
+  sourceImage?: string;
   snapshot: AnimationImageSnapshot | null;
   showBack: boolean;
   /** Pace multiplier applied to the flight and its delay. */

@@ -253,6 +253,45 @@ export function measureHandSlot(
 ): HandSlotRect | null {
   let clone: HTMLElement | null = null;
   try {
+    // The visible review row owns a mulligan's landing, not the hidden fan.
+    const review = document.querySelector<HTMLElement>(
+      `[data-mulligan-panel="open"] [data-mulligan-hand="${ownerId}"]`,
+    );
+    const sample = review?.querySelector<HTMLElement>("[data-mulligan-card]");
+    const incoming = useAnimationStore.getState().animationNewState?.players[ownerId]?.hand;
+    if (review && sample && incoming?.length && sample.offsetWidth > 0) {
+      const row = review.cloneNode(false) as HTMLElement;
+      clone = row;
+      row.removeAttribute("data-mulligan-hand");
+      row.setAttribute("aria-hidden", "true");
+      const box = review.getBoundingClientRect();
+      Object.assign(row.style, {
+        position: "fixed", top: `${box.top}px`, left: `${box.left}px`,
+        width: "max-content", minWidth: `${review.parentElement?.clientWidth ?? 0}px`,
+        margin: "0", opacity: "0", pointerEvents: "none",
+      });
+      const index = Math.max(0, drawnObjectId === undefined
+        ? incoming.length - drawCount + slotIndex : incoming.indexOf(drawnObjectId));
+      for (let i = 0; i < incoming.length; i++) {
+        const card = sample.cloneNode(false) as HTMLElement;
+        card.removeAttribute("data-mulligan-card");
+        Object.assign(card.style, {
+          width: `${sample.offsetWidth}px`, height: `${sample.offsetHeight}px`,
+          transform: "none", marginLeft: i === 0 ? "0" : "0.25rem",
+        });
+        row.append(card);
+      }
+      document.body.append(row);
+      const target = row.children[index] as HTMLElement;
+      const rect = target.getBoundingClientRect();
+      const face = sample.querySelector<HTMLElement>("[data-card-face]");
+      // Bottom-card buttons have padding; the flight replaces only the face.
+      const insetX = ((sample.offsetWidth - (face?.offsetWidth ?? sample.offsetWidth)) / 2);
+      const insetY = ((sample.offsetHeight - (face?.offsetHeight ?? sample.offsetHeight)) / 2);
+      return { x: rect.x + insetX, y: rect.y + insetY,
+        width: rect.width - 2 * insetX, height: rect.height - 2 * insetY,
+        angleDeg: 0, facingDeg: 0 };
+    }
     const local = ownerId === getPerspectivePlayerId();
     const container = local
       ? document.querySelector<HTMLElement>("[data-player-hand]")

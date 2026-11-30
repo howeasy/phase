@@ -813,6 +813,26 @@ describe("CardVfxLayer present contract", () => {
     expect(unveilSpy).toHaveBeenCalledWith(X);
   });
 
+  it("loads the committed hand's responsive image eagerly, even inside the hidden GL loader", async () => {
+    vi.spyOn(classicPresenter, "measureHandSlot").mockReturnValue({
+      x: 250, y: 500, width: 135, height: 189, angleDeg: -14, facingDeg: 0,
+    });
+    const { present } = await readyLayer();
+    anchor({ "data-library-pile": "0" }, 40, 100);
+    const original = vi.mocked(useCardImage).getMockImplementation()!;
+    vi.mocked(useCardImage).mockImplementationOnce((...args) => ({
+      ...original(...args), rungs: { small: "/small.jpg", normal: "/normal.jpg" },
+    }));
+    present({
+      ...spec(X, { from: "Library", to: "Hand", ownerId: 0 }, { startFace: null, endFace: face(X) }),
+      drawSlot: { ownerId: 0, slotIndex: 0, drawCount: 1 },
+    });
+    const image = faceLoader()!;
+    expect(image.getAttribute("srcset")).toBe("/small.jpg 146w, /normal.jpg 488w");
+    expect(image.getAttribute("sizes")).toBe("135px");
+    expect(image.getAttribute("loading")).toBe("eager");
+  });
+
   it.each([0, 1])("keeps player %s's draw in its predicted slot through later beats, then unveils in place", async (ownerId) => {
     const measure = vi.spyOn(classicPresenter, "measureHandSlot").mockReturnValue({
       x: 250, y: 500, width: CARD_W, height: CARD_H, angleDeg: 0, facingDeg: 0,

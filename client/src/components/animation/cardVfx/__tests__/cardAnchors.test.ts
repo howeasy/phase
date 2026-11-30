@@ -55,6 +55,39 @@ afterEach(() => {
 });
 
 describe("zone-scoped anchors", () => {
+  it("measures the carried face's fan angle, not its unrotated reorder wrapper", () => {
+    const wrapper = mount({ "data-hand-card": "", "data-object-id": String(X) });
+    const face = mount({ "data-card-carry": "" }, undefined, wrapper);
+    face.style.transform = "rotate(-14deg)";
+    const route = { from: "Library", to: "Hand", ownerId: 0 } as const;
+    const aim = resolveAim(route, X, ORIGIN, null);
+    expect(aim.kind).toBe("own");
+    if (aim.kind !== "own") throw new Error("missing hand face");
+    expect(aim.el).toBe(face);
+    expect(aim.pose.angleDeg).toBeCloseTo(-14);
+    expect(sourceElement(CAST, X)).toBe(face);
+  });
+
+  it("does not land a redraw on the old hand instance before commit", () => {
+    const old = mount({ "data-hand-card": "", "data-object-id": String(X) });
+    const route = { from: "Library", to: "Hand", ownerId: 0 } as const;
+    const slot = { x: 600, y: 400, width: 200, height: 280, angleDeg: -12, facingDeg: 0 };
+    expect(resolveAim(route, X, ORIGIN, null, slot, false)).toMatchObject({
+      kind: "provisional", el: null, pose: { x: 700, y: 540, w: 200, h: 280, angleDeg: -12 },
+    });
+    expect(resolveAim(route, X, ORIGIN, null, slot, true)).toMatchObject({ kind: "own", el: old });
+  });
+
+  it("uses the visible review face, but never a peeked review, over the concealed fan", () => {
+    const hand = mount({ "data-hand-card": "", "data-object-id": String(X) });
+    const panel = mount({ "data-mulligan-panel": "open" });
+    const button = mount({ "data-mulligan-card": String(X) }, undefined, panel);
+    const face = mount({ "data-card-face": "" }, undefined, button);
+    expect(sourceElement(CAST, X)).toBe(face);
+    panel.dataset.mulliganPanel = "peeked";
+    expect(sourceElement(CAST, X)).toBe(hand);
+  });
+
   it("V3-5a: one id in four zones resolves to each route's own zone node", () => {
     const hand = mount({ "data-hand-card": "", "data-object-id": String(X) });
     const stack = mount({ "data-stack-entry": String(X), "data-object-id": String(X) });

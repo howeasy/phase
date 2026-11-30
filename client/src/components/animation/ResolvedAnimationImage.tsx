@@ -5,6 +5,7 @@ import type { CardPrinting, GameObject, TokenImageRef } from "../../adapter/type
 import { useCardImage } from "../../hooks/useCardImage.ts";
 import { objectImageProps } from "../../services/cardImageLookup.ts";
 import type { TokenSearchFilters } from "../../services/scryfall.ts";
+import { getCardImageSrcSetProps } from "../card/cardImageSrcSet.ts";
 
 export interface AnimationImageSnapshot {
   objectId: number;
@@ -57,6 +58,8 @@ interface ResolvedAnimationImageProps extends AnimationImageAttributes {
   size: "small" | "normal" | "art_crop";
   alt: string;
   fallback: ReactNode;
+  /** Explicit landing width for a hidden WebGL loader's responsive image. */
+  displayWidth?: number;
   onReady?: (image: HTMLImageElement, capturedSrc: string) => void;
   onExhausted?: () => void;
 }
@@ -68,9 +71,10 @@ export function ResolvedAnimationImage({
   fallback,
   onReady,
   onExhausted,
+  displayWidth,
   ...imageAttributes
 }: ResolvedAnimationImageProps) {
-  const { src, isLoading, advanceFailedSource } = useCardImage(snapshot.cardName, {
+  const { src, isLoading, advanceFailedSource, rungs } = useCardImage(snapshot.cardName, {
     size,
     faceIndex: snapshot.faceIndex,
     isToken: snapshot.isToken,
@@ -93,6 +97,8 @@ export function ResolvedAnimationImage({
   const capturedSrc = src;
   return (
     <img
+      {...(!onReady || displayWidth !== undefined ? getCardImageSrcSetProps(src, rungs) : undefined)}
+      {...(displayWidth !== undefined ? { sizes: `${displayWidth}px`, loading: "eager" as const } : undefined)}
       {...imageAttributes}
       src={capturedSrc}
       alt={alt}

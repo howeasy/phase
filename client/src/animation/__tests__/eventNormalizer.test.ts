@@ -48,6 +48,29 @@ function counterAdded(objectId: number): GameEvent {
 }
 
 describe("normalizeEvents", () => {
+  it.each(["new", "flight", "fade"] as const)(
+    "finishes a whole hand return and shuffle before redrawing (%s)", (presentation) => {
+      const returns: GameEvent[] = Array.from({ length: 7 }, (_, object_id) => ({
+        type: "ZoneChanged", data: { object_id, from: "Hand", to: "Library" },
+      }));
+      const shuffle: GameEvent = { type: "PlayerPerformedAction", data: { player_id: 0, action: "ShuffledLibrary" } };
+      const draws: GameEvent[] = [0, 20, 21, 22, 23, 24, 25].map(object_id => ({
+        type: "ZoneChanged", data: { object_id, from: "Library", to: "Hand" },
+      }));
+      const steps = normalizeEvents([...returns, shuffle, ...draws], { cardDrawPresentation: presentation });
+      expect(steps.map(step => step.effects.map(effect => effect.event))).toEqual([returns, [shuffle], draws]);
+      const returnMs = presentation === "fade" ? CARD_DRAW_FADE_MS : CARD_DRAW_FLIGHT_MS;
+      expect(steps[0].duration).toBeGreaterThanOrEqual(returnMs + 6 * CARD_DRAW_FLIGHT_STAGGER_MS);
+    },
+  );
+
+  it("never overlaps return and redraw even without a shuffle event or reused id", () => {
+    const returned: GameEvent = { type: "ZoneChanged", data: { object_id: 1, from: "Hand", to: "Library" } };
+    const drawn: GameEvent = { type: "ZoneChanged", data: { object_id: 2, from: "Library", to: "Hand" } };
+    expect(normalizeEvents([returned, drawn]).map(step => step.effects.map(effect => effect.event)))
+      .toEqual([[returned], [drawn]]);
+  });
+
   it("keeps the resolving token source until its cards mount, without delaying unrelated stack exits", () => {
     const steps = normalizeEvents([...tokenEtbPair(11), ...tokenEtbPair(12),
       { type: "ZoneChanged", data: { object_id: 99, from: "Stack", to: "Graveyard" } },

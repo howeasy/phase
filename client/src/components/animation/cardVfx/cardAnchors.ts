@@ -217,7 +217,12 @@ const permanentSelectors = (id: ObjectId) => [
  *  A zone with none (the command zone) has no surface to fly from or to. A
  *  hidden library card shows as its pile (the holder's, in a shared-zone format). */
 const ZONE_SURFACES: Record<Zone, (id: ObjectId, ownerId: PlayerId) => readonly string[]> = {
-  Hand: (id) => [`[data-hand-card][data-object-id="${id}"]`, `[data-opponent-hand-card="${id}"]`],
+  Hand: (id) => [
+    `[data-mulligan-panel="open"] [data-mulligan-card="${id}"] [data-card-face]`,
+    `[data-hand-card][data-object-id="${id}"] [data-card-carry]`,
+    `[data-hand-card][data-object-id="${id}"]`,
+    `[data-opponent-hand-card="${id}"]`,
+  ],
   Library: (id, ownerId) => [
     `[data-library-pile] [data-grouped-ids~="${id}"]`,
     `[data-library-pile="${pileSeat("library", ownerId)}"]`,
@@ -308,8 +313,10 @@ export function resolveAim(
   origin: DOMRectReadOnly,
   lastStackPose: CardPose | null,
   handSlot: HandSlotRect | null = null,
+  destinationCommitted = true,
 ): Aim {
-  const own = ownNode(route, id);
+  // A redraw may reuse an id still mounted in the OLD hand.
+  const own = route.to === "Hand" && !destinationCommitted ? null : ownNode(route, id);
   if (own) return { kind: "own", el: own, ...measureSurface(own, origin), faceImagesSettled: faceImagesSettled(own) };
   if (route.to === "Hand" && handSlot) {
     return {

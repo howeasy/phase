@@ -9,14 +9,14 @@ import {
   isUncoveredExileMove,
   quietRemovalDelayMs,
 } from "../quietRemoval.ts";
-import { type AnimationEvent } from "../types.ts";
+import { CARD_DRAW_FLIGHT_STAGGER_MS, type AnimationEvent } from "../types.ts";
 import { clearCounterFizzle, isCounterFizzleMove } from "../counterFizzle.ts";
 import { takeReleaseOrigin } from "../releaseOrigin.ts";
 import { stackDeparturePoint } from "../stackAnchor.ts";
 import { getCardColors } from "../wubrgColors.ts";
 import type { CardRect, Choreography, Point } from "../presenters/types.ts";
 import { visiblePostEventSnapshot, visiblePreEventSnapshot } from "./snapshots.ts";
-import { measureSurface, posedRect, type CardPose } from "../../components/animation/cardVfx/cardAnchors.ts";
+import { faceImages, measureSurface, posedRect, sourceElement, type CardPose } from "../../components/animation/cardVfx/cardAnchors.ts";
 
 /** A card-sized box standing in for a card at `point`. */
 function cardBoxAt(point: Point): CardRect {
@@ -188,6 +188,35 @@ export const presentZoneChanged: Choreography = (effect, context) => {
         context.snapshotSeq,
       );
     }
+  } else if (fromZone === "Hand" && toZone === "Library") {
+    if (!(effectPacing > 0)) return;
+    const surface = sourceElement({ from: "Hand", to: "Library", ownerId: moveOwnerId }, object_id);
+    const pile = classic.pileRect("library", resolvePileSeat(state, "library", moveOwnerId));
+    if (!surface || !pile) return;
+    const from = measureSurface(surface, { left: 0, top: 0 } as DOMRectReadOnly).pose;
+    const to = posedRect(pile,
+      sourceElement({ from: "Library", to: "Hand", ownerId: moveOwnerId }, object_id));
+    const returns = stepEffects.filter(({ event: other }) => other.type === "ZoneChanged"
+      && other.data.from === "Hand" && other.data.to === "Library");
+    const snapshot = visiblePreEventSnapshot(object_id);
+    const sourceImage = snapshot ? faceImages(surface)[0] : null;
+    classic.spawnHandDraw({
+      objectId: object_id,
+      ownerId: moveOwnerId,
+      from: { x: from.x, y: from.y },
+      fromPose: { x: from.x - from.w / 2, y: from.y - from.h / 2,
+        width: from.w, height: from.h, angleDeg: from.angleDeg,
+        facingDeg: surface.hasAttribute("data-opponent-hand-card") ? 180 : 0 },
+      to,
+      destination: "Library",
+      snapshot,
+      sourceImage: sourceImage ? sourceImage.currentSrc || sourceImage.src : undefined,
+      showBack: snapshot === null,
+      timeScale: flightPace,
+      delayMs: returns.indexOf(effect) * CARD_DRAW_FLIGHT_STAGGER_MS,
+      reduceMotion: reduceMotion === true,
+      snapshotSeq: context.snapshotSeq,
+    });
   } else if (fromZone === "Library" && toZone === "Hand") {
     // CR 121.1: the drawn card travels from its owner's library to their hand.
     // The step is already long enough for the last card of the batch to land
@@ -221,10 +250,14 @@ export const presentZoneChanged: Choreography = (effect, context) => {
       "library",
       resolvePileSeat(useGameStore.getState().gameState, "library", drawOwnerId),
     );
+    const library = libRect ? posedRect(libRect,
+      sourceElement({ from: "Library", to: "Hand", ownerId: drawOwnerId }, object_id)) : undefined;
     const from = libRect ? classic.center(libRect) : classic.playerHudPosition(drawOwnerId);
     classic.spawnHandDraw({
       objectId: object_id,
+      ownerId: drawOwnerId,
       from,
+      fromPose: library,
       to: classic.handSlotRect(drawOwnerId, flight.slotIndex, flight.drawCount, object_id),
       snapshot,
       // What is face up is the engine's call: a card it has not revealed to

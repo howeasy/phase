@@ -8,6 +8,8 @@ import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { gameStateFactory } from "../../test/factories/gameStateFactory.ts";
+import { buildGameObject } from "../../test/factories/gameObjectFactory.ts";
+import { useAnimationStore } from "../../stores/animationStore.ts";
 import { GamePage } from "../GamePage.tsx";
 
 const { dispatchMock } = vi.hoisted(() => ({ dispatchMock: vi.fn() }));
@@ -154,6 +156,7 @@ describe("GamePage free-reveal mulligan", () => {
 
   afterEach(() => {
     cleanup();
+    useAnimationStore.getState().clearQueue();
     act(() => {
       useGameStore.setState({
         gameId: null,
@@ -164,6 +167,24 @@ describe("GamePage free-reveal mulligan", () => {
       });
       useMultiplayerStore.setState({ activePlayerId: null, isSpectator: false });
     });
+  });
+
+  it("veils the visible review card during a flight without waiting for a second deal", async () => {
+    showMulligan(OPEN_ROUND, [KEEP, MULLIGAN]);
+    const state = useGameStore.getState().gameState!;
+    const object = buildGameObject({ id: 50, name: "Island", zone: "Hand", owner: 0, display_visible_to_viewer: true });
+    act(() => useGameStore.setState({ gameState: {
+      ...state, objects: { ...state.objects, 50: object },
+      players: state.players.map((player, index) => index === 0 ? { ...player, hand: [50] } : player),
+    } }));
+    renderGamePage();
+    expect(await screen.findByRole("button", { name: "Keep Hand" })).toBeInTheDocument();
+    const reviewCard = document.querySelector<HTMLElement>('[data-mulligan-card="50"]')!;
+    expect(reviewCard.style.visibility).not.toBe("hidden");
+    act(() => useAnimationStore.getState().veilFlight(50));
+    expect(reviewCard.style.visibility).toBe("hidden");
+    act(() => useAnimationStore.getState().unveilFlight(50));
+    expect(reviewCard.style.visibility).not.toBe("hidden");
   });
 
   it("shows the free-reveal button for an engine-issued action and dispatches it", async () => {
