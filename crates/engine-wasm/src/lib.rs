@@ -7766,9 +7766,8 @@ mod combat_prompt_restore_tests {
         ] {
             let mut scenario = GameScenario::new();
             scenario.at_phase(Phase::PreCombatMain);
-            let attackers = [(); 3].map(|_| {
-                scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, &db)
-            });
+            let attackers = [(); 3]
+                .map(|_| scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, &db));
             let blocker = scenario.add_real_card(P1, creature, Zone::Battlefield, &db);
             scenario.add_real_card(P1, enchantment, Zone::Battlefield, &db);
             let mut runner = scenario.build();
@@ -7801,8 +7800,14 @@ mod combat_prompt_restore_tests {
                 panic!("restore lost the parked declaration");
             };
             assert_eq!(*player, P1);
-            assert_eq!(block_capacities.get(&blocker), Some(&expected), "{creature}");
-            assert!(attackers.iter().all(|id| valid_block_targets[&blocker].contains(id)));
+            assert_eq!(
+                block_capacities.get(&blocker),
+                Some(&expected),
+                "{creature}"
+            );
+            assert!(attackers
+                .iter()
+                .all(|id| valid_block_targets[&blocker].contains(id)));
             let declare = |count| GameAction::DeclareBlockers {
                 assignments: attackers[..count].iter().map(|&id| (blocker, id)).collect(),
             };

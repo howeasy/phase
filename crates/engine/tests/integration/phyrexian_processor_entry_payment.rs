@@ -788,8 +788,7 @@ fn deferred_path_pins_boundary_then_completes() {
         panic!("entry payment must pin an ordinary delivery boundary");
     };
     assert_eq!(
-        boundary,
-        &pre_answer,
+        boundary, &pre_answer,
         "delivery boundary is the pre-payment proposal"
     );
     assert!(
