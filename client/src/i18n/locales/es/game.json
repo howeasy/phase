@@ -1,4 +1,8 @@
 {
+  "drag": {
+    "aim": "Arrastra hasta una opción resaltada o haz clic en ella.",
+    "reorder": "Arrastra {{card}} para cambiar el orden"
+  },
   "playerLatency": {
     "host": "Anfitrión",
     "waiting": "Esperando",
@@ -700,6 +704,10 @@
     "signatureSpellTitleTax": "Hechizo distintivo: {{name}} (Impuesto: +{{tax}})",
     "castSignatureSpell": "Lanza {{name}} — haz doble clic o arrastra para jugar",
     "castSignatureSpellTax": "Lanza {{name}} (Impuesto: +{{tax}}) — haz doble clic o arrastra para jugar",
+    "releaseToCast": "Suelta para lanzar",
+    "dragUpToCast": "Arrastra hacia arriba para lanzar",
+    "withCommanderTax": "con impuesto de comandante",
+    "withCommandTax": "con impuesto de mando",
     "tax": "Impuesto: +{{tax}}",
     "companion": "Compañero",
     "companionTitle": "Compañero: {{name}}",

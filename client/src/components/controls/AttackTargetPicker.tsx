@@ -8,7 +8,7 @@ import { getSeatColor } from "../../hooks/useSeatColor.ts";
 import { isUnbounded, pillsOf, useCounterDisplay } from "../../hooks/useCounterDisplay.ts";
 import { formatLifeReadout, lifeReadout } from "../../hooks/useDisplayedLife.ts";
 import { useInspectHoverProps } from "../../hooks/useInspectHoverProps.ts";
-import { usePlayerId } from "../../hooks/usePlayerId.ts";
+import { getCanActForWaitingState, useCanActForWaitingState, usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
@@ -25,6 +25,9 @@ import { gameButtonClass } from "../ui/buttonStyles.ts";
 import { PeekTab } from "../modal/DialogShell.tsx";
 import { CounterTooltip } from "../ui/CounterTooltip.tsx";
 import type { TooltipTouch } from "../ui/GameplayTooltip.tsx";
+import { useAimDrag } from "../../hooks/useAimDrag.ts";
+import { AimDragArrow } from "../targeting/AimDragArrow.tsx";
+import { targetRefAtPoint } from "../../game/targetRefAtPoint.ts";
 
 /** Internal assignment map: every attacker maps to its chosen target, or `null`
  *  while it sits in the Unassigned bucket. */
@@ -47,6 +50,7 @@ interface AttackTargetPickerProps {
    */
   validTargetsByAttacker?: Record<string, AttackTarget[]>;
   selectedAttackers: ObjectId[];
+  initialAssignments?: ReadonlyMap<ObjectId, AttackTarget>;
   onConfirm: (attacks: [ObjectId, AttackTarget][]) => void;
   onCancel: () => void;
 }
@@ -77,16 +81,23 @@ export function AttackTargetPicker({
   validTargets,
   validTargetsByAttacker,
   selectedAttackers,
+  initialAssignments,
   onConfirm,
   onCancel,
 }: AttackTargetPickerProps) {
   const { t } = useTranslation(["game", "common"]);
-  const [mode, setMode] = useState<"all" | "distribute">("all");
+  const [mode, setMode] = useState<"all" | "distribute">(
+    initialAssignments && initialAssignments.size > 0 ? "distribute" : "all",
+  );
   const [peeked, setPeeked] = useState(false);
-  // Every attacker starts in the Unassigned bucket (null). Keyed by attacker
-  // ObjectId so a stack's members can land on different targets.
+  // Seed the draft from board drags; use only still-offered defender choices.
   const [assignments, setAssignments] = useState<AssignmentMap>(
-    () => new Map(selectedAttackers.map((id) => [id, null] as const)),
+    () => new Map(selectedAttackers.map((id) => {
+      const chosen = initialAssignments?.get(id);
+      const target = chosen && attackTargetsForAttacker(id, validTargetsByAttacker, validTargets)
+        .find((offered) => attackTargetKey(offered) === attackTargetKey(chosen));
+      return [id, target || null] as const;
+    })),
   );
   const [expandedStack, setExpandedStack] = useState<string | null>(null);
   const shouldReduceMotion = useReducedMotion();
@@ -404,7 +415,32 @@ export function AttackTargetPicker({
                 `overflow-x-auto`); `overscroll-contain` stops a mobile scroll from
                 chaining to the board behind; `thin-scrollbar` keeps any needed
                 scrollbar unobtrusive. */}
-            <div className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain thin-scrollbar pb-2 pt-4 ${sidePadding}`}>
+            {/* Drag handles can edge-scroll this same body on small screens. */}
+            <div data-aim-scroll className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain thin-scrollbar pb-2 pt-4 ${sidePadding}`}>
+              {mode === "distribute" && (
+                <div className="mb-3 flex flex-col gap-2">
+                  <p className="text-xs text-lime-300">{t("drag.aim")}</p>
+                  <div className="flex flex-wrap gap-1">
+                    {selectedAttackers.map((id) => (
+                      <AttackerAimChip key={id} objectId={id}
+                        name={gameState?.objects[id]?.name ?? String(id)}
+                        targets={targetsFor(id)}
+                        onAssign={(target) => mutate((next) => { next.set(id, target); })}
+                      />
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {distributeColumns.map((target) => (
+                      <div key={attackTargetKey(target)}
+                        data-attack-drop-type={target.type} data-attack-drop-id={target.data}
+                        className="min-h-11 rounded border border-red-400/60 px-3 py-2 text-sm text-red-200">
+                        {getTargetLabel(target)}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {/* Each chip changes one draft entry; steppers below are its tap path. */}
               {mode === "all" ? (
                 /* Attack All mode: one button per target every selected attacker
                    can legally attack (the engine-provided intersection). */
@@ -708,6 +744,39 @@ export function AttackTargetPicker({
         </div>
       </motion.div>
       {peeked && <RestoreTab onClick={() => setPeeked(false)} />}
+    </>
+  );
+}
+
+function AttackerAimChip({ objectId, name, targets, onAssign }: {
+  objectId: ObjectId; name: string; targets: AttackTarget[]; onAssign: (target: AttackTarget) => void;
+}) {
+  const { t } = useTranslation("game");
+  const prompt = useGameStore((s) => s.waitingFor);
+  const canAct = useCanActForWaitingState();
+  const resolve = (point: { x: number; y: number }) => {
+    if (useGameStore.getState().waitingFor !== prompt || !getCanActForWaitingState()) return undefined;
+    const element = document.elementFromPoint(point.x, point.y);
+    const bucket = element?.closest("[data-attack-drop-type][data-attack-drop-id]");
+    if (bucket) return targets.find((target) =>
+      target.type === bucket.getAttribute("data-attack-drop-type")
+      && target.data === Number(bucket.getAttribute("data-attack-drop-id")));
+    const ref = targetRefAtPoint(point.x, point.y);
+    return targets.find((target) => ref && (target.type === "Player"
+      ? "Player" in ref && ref.Player === target.data : "Object" in ref && ref.Object === target.data));
+  };
+  const aim = useAimDrag({
+    enabled: canAct && prompt?.type === "DeclareAttackers",
+    identity: prompt,
+    accepts: (point) => resolve(point) !== undefined,
+    drop: (point) => { const target = resolve(point); if (target) onAssign(target); },
+  });
+  return (
+    <>
+      <button type="button" data-attacker-aim={objectId}
+        title={t("drag.aim")} className="min-h-11 touch-none rounded bg-slate-800 px-3 text-sm text-white"
+        onPointerDown={aim.onPointerDown} onClick={() => { aim.consumeClick(); }}>{name}</button>
+      <AimDragArrow line={aim.line} />
     </>
   );
 }

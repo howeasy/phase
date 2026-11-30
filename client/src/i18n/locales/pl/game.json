@@ -1,4 +1,8 @@
 {
+  "drag": {
+    "aim": "Przeciągnij na podświetloną opcję lub kliknij ją.",
+    "reorder": "Przeciągnij {{card}}, aby zmienić kolejność"
+  },
   "playerLatency": {
     "host": "Host",
     "waiting": "Oczekiwanie",
@@ -700,6 +704,10 @@
     "signatureSpellTitleTax": "Zaklęcie sygnaturowe: {{name}} (Podatek: +{{tax}})",
     "castSignatureSpell": "Rzuć {{name}} — kliknij dwukrotnie lub przeciągnij, aby zagrać",
     "castSignatureSpellTax": "Rzuć {{name}} (Podatek: +{{tax}}) — kliknij dwukrotnie lub przeciągnij, aby zagrać",
+    "releaseToCast": "Puść, aby rzucić",
+    "dragUpToCast": "Przeciągnij w górę, aby rzucić",
+    "withCommanderTax": "z podatkiem dowódcy",
+    "withCommandTax": "z podatkiem dowodzenia",
     "tax": "Podatek: +{{tax}}",
     "companion": "Towarzysz",
     "companionTitle": "Towarzysz: {{name}}",

@@ -13,6 +13,8 @@ import {
 } from "../../animation/presenters/quietRemovalVeil.ts";
 import { releaseFlightVeilOnCommit } from "../../animation/presenters/flightVeilHold.ts";
 import { clearTokenArrivals } from "../../animation/tokenArrival.ts";
+import { CommanderCastBurstLayer } from "./CommanderCastAffordance.tsx";
+import { clearCardLandings, commitCardLandings } from "../../animation/cardLanding.ts";
 import type {
   ActiveAbilityCopy,
   ActiveAllTargetsFizzle,
@@ -824,6 +826,13 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       discardCardTurns((turn) => turn.snapshotSeq <= state.abandonedSnapshotSeq);
     });
     const stopGame = useGameStore.subscribe((state, previous) => {
+      if (state.gameSessionGeneration !== previous.gameSessionGeneration
+        || (state.pendingUndoId !== previous.pendingUndoId && state.pendingUndoId !== null)) {
+        clearCardLandings();
+      }
+      if (state.lastCommittedSeq !== previous.lastCommittedSeq) {
+        commitCardLandings(state.lastCommittedSeq, state.gameSessionGeneration);
+      }
       if (state.gameSessionGeneration === previous.gameSessionGeneration) return;
       discardHandDraws(() => true);
       discardQuietRemovals(() => true);
@@ -910,6 +919,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
 
   return (
     <>
+      <CommanderCastBurstLayer />
       {/* Death clones overlay (z-45) */}
       <div
         style={{

@@ -23,6 +23,12 @@ import { renderDescription } from "../../utils/description.ts";
 import type { GameEvent, GameObject, TargetChoiceKind, TargetObjectCategory } from "../../adapter/types.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import { flattenRichLabel, RichLabel } from "../mana/RichLabel.tsx";
+import { useAimDrag } from "../../hooks/useAimDrag.ts";
+import { AimDragArrow } from "./AimDragArrow.tsx";
+import { targetRefAtPoint } from "../../game/targetRefAtPoint.ts";
+import { promptSourceId, submissionForPrompt } from "../../viewmodel/promptSubmission.ts";
+import { dispatchActionWithOutcome } from "../../game/dispatch.ts";
+import { getCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 
 /** Ties the disclosure button to the panel it opens (`aria-controls`). */
 const DESCRIPTION_PANEL_ID = "targeting-description-panel";
@@ -132,6 +138,20 @@ export function TargetingOverlay() {
   const allowsCancelCast = useGameStore((s) => s.gameState?.allows_cancel_cast);
   const selectedCardIds = useUiStore((s) => s.selectedCardIds);
   const clearSelectedCards = useUiStore((s) => s.clearSelectedCards);
+  const aim = useAimDrag({
+    enabled: canActForWaitingState,
+    identity: waitingFor,
+    accepts: (point) => {
+      const target = targetRefAtPoint(point.x, point.y);
+      return target !== null && submissionForPrompt(useGameStore.getState().waitingFor, target) !== null;
+    },
+    drop: (point) => {
+      if (!getCanActForWaitingState()) return;
+      const target = targetRefAtPoint(point.x, point.y);
+      const action = target ? submissionForPrompt(useGameStore.getState().waitingFor, target) : null;
+      if (action) return dispatchActionWithOutcome(action);
+    },
+  });
 
   const isTargetSelection = waitingFor?.type === "TargetSelection" || waitingFor?.type === "TriggerTargetSelection";
   const isCopyTargetChoice = waitingFor?.type === "CopyTargetChoice";
@@ -217,21 +237,7 @@ export function TargetingOverlay() {
       ),
     [isChooseObjectsSinglePick, selection, waitingFor],
   );
-  const sourceId = boardChoice?.sourceId ?? (
-    waitingFor?.type === "TriggerTargetSelection"
-      ? waitingFor.data.source_id
-      : waitingFor?.type === "TargetSelection"
-        ? waitingFor.data.pending_cast?.object_id
-        : waitingFor?.type === "ExploreChoice"
-          ? waitingFor.data.source_id
-        : waitingFor?.type === "PopulateChoice"
-          ? waitingFor.data.source_id
-        : waitingFor?.type === "ReturnAsAuraTarget"
-          ? waitingFor.data.source_id
-        : waitingFor?.type === "ChooseTokenHost"
-          ? waitingFor.data.source_id
-        : undefined
-  );
+  const sourceId = boardChoice?.sourceId ?? promptSourceId(waitingFor);
   const sourceName = sourceId != null ? objects?.[sourceId]?.name : undefined;
 
   const targetPrompt = buildTargetPrompt({
@@ -397,7 +403,8 @@ export function TargetingOverlay() {
 
   const handlePlayerTarget = useCallback(
     (targetPlayerId: number) => {
-      dispatch({ type: "ChooseTarget", data: { target: { Player: targetPlayerId } } });
+      const action = submissionForPrompt(useGameStore.getState().waitingFor, { Player: targetPlayerId });
+      if (action) dispatch(action);
     },
     [dispatch],
   );
@@ -512,6 +519,7 @@ export function TargetingOverlay() {
         exit={{ opacity: 0 }}
         transition={{ duration: 0.2 }}
       >
+        <AimDragArrow line={aim.line} />
         {/* Semi-transparent overlay (click-through so board cards remain clickable) */}
         <div className="absolute inset-0 bg-black/30" />
 
@@ -735,11 +743,22 @@ export function TargetingOverlay() {
           className="absolute left-0 right-0 flex flex-wrap justify-center gap-4 px-2"
           style={{ bottom: "var(--game-board-choice-bottom)" }}
         >
+            {!isBoardChoice && !isTapCreatureChoice && (
+              <button
+                type="button"
+                className="pointer-events-auto min-h-11 max-w-full touch-none rounded px-3 text-xs text-lime-300 ring-1 ring-lime-400/40"
+                onPointerDown={aim.onPointerDown}
+                onClick={() => { aim.consumeClick(); }}
+              >
+                {t("drag.aim")}
+              </button>
+            )}
           {legalPlayerTargets.map((targetPlayerId) => {
             const seatColor = getSeatColor(targetPlayerId, seatOrder);
             return (
               <button
                 key={targetPlayerId}
+                data-player-hud={targetPlayerId}
                 onClick={() => handlePlayerTarget(targetPlayerId)}
                 style={{ borderColor: seatColor, color: seatColor }}
                 className="pointer-events-auto rounded-lg border bg-gray-900/90 px-6 py-2 font-semibold shadow-lg transition hover:bg-gray-800"

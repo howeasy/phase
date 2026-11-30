@@ -13,6 +13,7 @@ import { useHordeDeckMeta } from "../../hooks/useHordeDeckMeta.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { getOpponentDisplayName, useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { getWaitingForPlayerChoiceIds } from "../../viewmodel/gameStateView.ts";
+import { submissionForPrompt } from "../../viewmodel/promptSubmission.ts";
 import { LifeBar } from "../controls/LifeBar.tsx";
 import { LifeTotal } from "../controls/LifeTotal.tsx";
 import {
@@ -80,7 +81,8 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
 
   const choosePlayerTarget = useCallback(() => {
     if (!isValidPlayerTarget) return;
-    dispatch({ type: "ChooseTarget", data: { target: { Player: playerId } } });
+    const action = submissionForPrompt(useGameStore.getState().waitingFor, { Player: playerId });
+    if (action) dispatch(action);
   }, [dispatch, isValidPlayerTarget, playerId]);
 
   if (!player) return null;
@@ -125,6 +127,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
       {isValidPlayerTarget ? (
         <button
           type="button"
+          data-hud-target=""
           className="absolute inset-0 z-0 cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-200/75 focus-visible:ring-offset-1 focus-visible:ring-offset-slate-950"
           onClick={choosePlayerTarget}
           aria-label={t("opponentHud.targetPlayer", { name: label })}

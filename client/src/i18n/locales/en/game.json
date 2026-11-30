@@ -1,4 +1,8 @@
 {
+  "drag": {
+    "aim": "Drag to a highlighted choice, or click it.",
+    "reorder": "Drag {{card}} to reorder"
+  },
   "playerLatency": {
     "host": "Host",
     "waiting": "Waiting",
@@ -736,6 +740,10 @@
     "signatureSpellTitleTax": "Signature spell: {{name}} (Tax: +{{tax}})",
     "castSignatureSpell": "Cast {{name}} — double-click or drag to play",
     "castSignatureSpellTax": "Cast {{name}} (Tax: +{{tax}}) — double-click or drag to play",
+    "releaseToCast": "Release to cast",
+    "dragUpToCast": "Drag up to cast",
+    "withCommanderTax": "with commander tax",
+    "withCommandTax": "with command tax",
     "tax": "Tax: +{{tax}}",
     "companion": "Companion",
     "companionTitle": "Companion: {{name}}",

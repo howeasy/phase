@@ -11,6 +11,10 @@ import {
   usePlayerId,
 } from "../../hooks/usePlayerId.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
+import { usePermanentAim } from "../../hooks/usePermanentAim.ts";
+import { AimDragArrow } from "../targeting/AimDragArrow.tsx";
+import { submissionForPrompt } from "../../viewmodel/promptSubmission.ts";
+import { playCardLanding, takeCardLanding } from "../../animation/cardLanding.ts";
 import {
   ATTACHMENT_CONTROL_ATTRIBUTE,
   retainTouchTracking,
@@ -351,6 +355,7 @@ export const PermanentCard = memo(function PermanentCard({
   const playerId = usePlayerId();
   const perspectivePlayerId = usePerspectivePlayerId();
   const canActForWaitingState = useCanActForWaitingState();
+  const aim = usePermanentAim(objectId, (coveredIds?.length ?? 0) > 1);
   const gameObjects = useGameStore((s) => s.gameState?.objects);
   const obj = useGameStore((s) => s.gameState?.objects[objectId]);
   const battlefieldKeywordBadges = useGameStore(
@@ -504,6 +509,8 @@ export const PermanentCard = memo(function PermanentCard({
   const setAttachmentFanHost = useUiStore((s) => s.setAttachmentFanHost);
   const dismissPreview = useUiStore((s) => s.dismissPreview);
   const cardRef = useRef<HTMLDivElement | null>(null);
+  const landingAnimation = useRef<Animation | null>(null);
+  useEffect(() => () => landingAnimation.current?.cancel(), []);
 
   // On compact-height (landscape phones), use a subtler 12° rotation:
   // 17° (MTGA) widens the card's bounding box by ~26px on a 70px-wide
@@ -518,12 +525,16 @@ export const PermanentCard = memo(function PermanentCard({
   const isUndoableTap = undoableTapObjectIds.has(objectId);
 
   const setPreviewSticky = useUiStore((s) => s.setPreviewSticky);
-  const { handlers: longPressHandlers, firedRef: longPressFired } = useLongPress(
+  const { handlers: longPressHandlers, firedRef: longPressFired, cancel: cancelInspectionHold } = useLongPress(
     useCallback(() => {
       inspectObject(objectId);
       setPreviewSticky(true);
     }, [inspectObject, setPreviewSticky, objectId]),
   );
+  const aiming = aim.line !== null;
+  useEffect(() => {
+    if (aiming) cancelInspectionHold();
+  }, [aiming, cancelInspectionHold]);
 
   // Gate on the event's own `pointerType`, not on a `(any-hover: hover)` media
   // query. The hazard is a touch-synthesized enter — it fires inspectObject on
@@ -681,6 +692,24 @@ export const PermanentCard = memo(function PermanentCard({
   const [lunge, setLunge] = useState<CardLunge | null>(null);
   const sessionGeneration = useGameStore((s) => s.gameSessionGeneration);
   const seenAttack = useRef<{ generation: number; attacking: boolean } | null>(null);
+  const committedSeq = useGameStore((s) => s.lastCommittedSeq);
+  useLayoutEffect(() => {
+    if (reduceMotion) landingAnimation.current?.cancel();
+    if (!obj || isVeiledByAnimation || flightHidden) return;
+    // A collapsed representative spends every covered entrant too, so
+    // expanding it later cannot replay that entry's set-down.
+    let landing = false;
+    for (const id of coveredIds ?? [objectId]) {
+      const entrant = gameObjects?.[id];
+      if (entrant && takeCardLanding(id, entrant.incarnation, sessionGeneration, committedSeq)) landing = true;
+    }
+    if (!landing) return;
+    const element = cardRef.current;
+    const pace = usePreferencesStore.getState().animationSpeedMultiplier;
+    if (!element || reduceMotion || tokenArrival) return;
+    landingAnimation.current?.cancel();
+    landingAnimation.current = playCardLanding(element, pace);
+  }, [objectId, obj, gameObjects, coveredIds, sessionGeneration, committedSeq, isVeiledByAnimation, flightHidden, reduceMotion, tokenArrival]);
 
   useLayoutEffect(() => {
     const isAttacker = (id: ObjectId) =>
@@ -967,6 +996,7 @@ export const PermanentCard = memo(function PermanentCard({
   const attackSlide = isAttacking ? (attacksUpward ? -attackSlideMagnitude : attackSlideMagnitude) : 0;
 
   const handleClick = (e: React.MouseEvent) => {
+    if (aim.consumeClick()) { e.stopPropagation(); return; }
     if (longPressFired.current) { longPressFired.current = false; return; }
     if (useUiStore.getState().debugInteractionMode) {
       e.stopPropagation();
@@ -1025,15 +1055,11 @@ export const PermanentCard = memo(function PermanentCard({
     } else if (combatMode === "blockers" && waitingFor?.type === "DeclareBlockers" && combatClickHandler) {
       combatClickHandler(objectId);
     } else if (equipTargetChoice?.valid_targets.includes(objectId)) {
-      dispatchAction({
-        type: "Equip",
-        data: {
-          equipment_id: equipTargetChoice.equipment_id,
-          target_id: objectId,
-        },
-      });
+      const action = submissionForPrompt(waitingFor, { Object: objectId });
+      if (action) dispatchAction(action);
     } else if (isValidTarget) {
-      dispatchAction({ type: "ChooseTarget", data: { target: { Object: objectId } } });
+      const action = submissionForPrompt(waitingFor, { Object: objectId });
+      if (action) dispatchAction(action);
     } else if (isActivatable) {
       // THE single authority for "what does a click on this bucket do"
       // (viewmodel/cardActionChoice.ts). Owns the CR 605.1a mana/non-mana
@@ -1144,6 +1170,7 @@ export const PermanentCard = memo(function PermanentCard({
         zIndex: attachmentsLifted ? HOVERED_ATTACHMENT_HOST_Z_INDEX : isHovered ? HOVERED_CARD_Z_INDEX : isAttacking ? 50 : undefined,
         visibility: isVeiledByAnimation || flightHidden ? "hidden" : undefined,
         transformOrigin: "center center",
+        touchAction: aim.enabled ? "none" : undefined,
         // Reserve space below for exile ghost cards
         marginBottom:
           visibleExileLinks.length > 0
@@ -1162,9 +1189,14 @@ export const PermanentCard = memo(function PermanentCard({
       transition={cardTransition}
       onClick={handleClick}
       {...longPressHandlers}
+      onPointerDown={(event) => {
+        aim.onPointerDown(event);
+        longPressHandlers.onPointerDown(event);
+      }}
       onPointerEnter={handlePointerEnter}
       onPointerLeave={handlePointerLeave}
     >
+      <AimDragArrow line={aim.line} />
       {isAttacking && <AttackArrow upward={attacksUpward} />}
       {isManaPaymentPreviewSource && (
         <div

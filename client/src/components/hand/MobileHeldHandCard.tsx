@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { motion, useReducedMotion } from "framer-motion";
 
 import { useCardCarry } from "../../animation/cardCarry.ts";
+import { markPlaySurface } from "../../animation/playSurface.ts";
 import {
   playUnplayableShake,
   UNPLAYABLE_GLIDE_EASE,
@@ -133,6 +134,13 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
       },
     );
   }, [carry.sample, gesture?.offsetX, gesture?.offsetY, gesture?.phase, gesture?.grabX, gesture?.grabY, gesture?.sourceOrigin]);
+  useLayoutEffect(() => {
+    if (gesture?.phase !== "drag") return;
+    return markPlaySurface(overlayRef.current, {
+      x: gesture.sourceOrigin.centerX + gesture.offsetX + gesture.grabX,
+      y: gesture.sourceOrigin.top + gesture.sourceOrigin.height / 2 + gesture.offsetY + gesture.grabY,
+    }, gesture.playable && gesture.castReady);
+  }, [gesture]);
 
   if (
     typeof document === "undefined"

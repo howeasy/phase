@@ -107,6 +107,15 @@ describe("AttackTargetPicker", () => {
     ]);
   });
 
+  it("keeps board-drag defender choices when the player confirms in the picker", () => {
+    const onConfirm = vi.fn();
+    render(<AttackTargetPicker validTargets={TARGETS} selectedAttackers={ATTACKERS}
+      initialAssignments={new Map([[101, P2], [102, P1], [103, P2]])}
+      onConfirm={onConfirm} onCancel={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /Declare 3 Attackers/ }));
+    expect(onConfirm).toHaveBeenCalledWith([[101, P2], [102, P1], [103, P2]]);
+  });
+
   it("updates player names after mount while preserving the live life total", () => {
     const planeswalker = buildGameObjectWithCoreTypes(["Planeswalker"], {
       id: 201,

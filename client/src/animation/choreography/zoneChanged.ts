@@ -76,9 +76,6 @@ export const presentZoneChanged: Choreography = (effect, context) => {
     const landingRelease = takeReleaseOrigin(object_id);
     const pos = classic.objectPosition(object_id);
     if (pos) {
-      const gameState = useGameStore.getState().gameState;
-      const colors = gameState?.objects[object_id]?.color ?? [];
-      classic.spawnReveal(pos, getCardColors(colors));
 
       if (vfxQuality !== "minimal") {
         // The landing is the set-down itself: the mock-up adds no burst, ring
