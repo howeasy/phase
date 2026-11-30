@@ -23,6 +23,7 @@ import {
   buildGameState,
   buildPlayers,
   buildPriorityWaitingFor,
+  recommendedPassView,
 } from "../../../test/factories/gameStateFactory.ts";
 import {
   buildCommanderGameObject,
@@ -55,6 +56,7 @@ describe("ActionRailColumn", () => {
     const waitingFor = buildPriorityWaitingFor({ data: { player: 0 } });
     useGameStore.setState({
       gameMode: "online",
+      viewerInteraction: recommendedPassView("pass"),
       gameState: buildGameState({
         players: buildPlayers([{ id: 0 }, { id: 1 }]),
         priority_player: 0,

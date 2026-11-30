@@ -136,22 +136,7 @@ pub(crate) fn handle_priority_pass_with_limit(
                     transition_deferred,
                 }
             } else if state.phase == crate::types::phase::Phase::Cleanup {
-                // CR 514.3a: Triggered abilities that triggered during the
-                // cleanup step (e.g. Stolen Uniform's "when you lose control
-                // of that Equipment this turn") have resolved and the stack is
-                // empty — "another cleanup step begins", repeating the
-                // CR 514.1/514.2 turn-based actions, rather than advancing to
-                // the next turn. Re-enter `auto_advance`, whose Cleanup arm
-                // re-runs `execute_cleanup`; once no further trigger fires it
-                // returns `None` and advances normally (the until-EOT control
-                // TCE is already pruned, so no new loss event re-fires — the
-                // one-shot trigger is gone, guaranteeing termination).
-                // CR 514.3a: "another cleanup step begins", re-running the cleanup arm
-                // directly rather than through the turn machine's step entry.
-                turns::record_step_begin(state, crate::types::phase::Phase::Cleanup);
-                events.push(GameEvent::PhaseChanged {
-                    phase: crate::types::phase::Phase::Cleanup,
-                });
+                turns::begin_repeated_cleanup(state, events);
                 let (waiting_for, transition_deferred) =
                     turns::auto_advance_reporting_deferral(state, events);
                 PriorityPassOutcome {

@@ -34,6 +34,7 @@ import { getOpponentDisplayName } from "../stores/multiplayerStore";
 import { holdsFullControl, usePreferencesStore } from "../stores/preferencesStore";
 import { isCardGestureHeld, useUiStore } from "../stores/uiStore";
 import { applySpellPaymentPreference } from "./castPaymentMode";
+import { currentPass, needsBoundPass } from "../viewmodel/passAdmission";
 
 /** Localized, upper-cased turn-banner headline. The whole template goes
  *  through i18n so a translated player name never lands inside an English
@@ -402,25 +403,14 @@ function waitingForActorMatches(
   );
 }
 
-function currentPass(actor: number): InteractionSubmission | undefined {
-  const { viewerInteraction } = useGameStore.getState();
-  if (!viewerInteraction?.canSubmit || !viewerInteraction.authorizedSubmitters.includes(actor)) return;
-  for (const slot of viewerInteraction.opportunities) {
-    if (slot.response.type !== "exactChoices") continue;
-    const pass = slot.response.data.choices.find(choice => choice.status.type === "available"
-      && choice.surfaces.some(s => s.type === "action" && s.data.code === "passPriority"));
-    if (pass) return { interactionId: slot.interactionId, response: { type: "choose", data: { choiceId: pass.id } } };
-  }
-}
-
 function passStillApplies(pass: PassBinding, actor: number, automated: boolean): boolean {
   const store = useGameStore.getState();
   if (automated && (!store.autoPassRecommended || !store.viewerInteraction?.autoPassRecommended
     || actor !== getPlayerId() || holdsFullControl(usePreferencesStore.getState())
     || isCardGestureHeld(useUiStore.getState()))) return false;
   if (store.waitingFor?.type !== "Priority" || store.gameState?.derived?.pass_destination === null) return false;
-  if ("seq" in pass) return store.lastCommittedSeq === pass.seq && store.waitingFor === pass.prompt;
-  const live = currentPass(actor);
+  if ("seq" in pass) return !needsBoundPass(store) && store.lastCommittedSeq === pass.seq && store.waitingFor === pass.prompt;
+  const live = currentPass(store, actor);
   return live?.interactionId === pass.interactionId && live.response.type === "choose"
     && pass.response.type === "choose" && live.response.data.choiceId === pass.response.data.choiceId;
 }
@@ -1012,8 +1002,8 @@ async function dispatchActionInternal(
   const currentWaitingFor = store.waitingFor;
   let pass: PassBinding | undefined;
   if (!proposal && action.type === "PassPriority" && currentWaitingFor?.type === "Priority") {
-    pass = store.viewerInteraction && store.adapter?.submitInteraction
-      ? currentPass(actor)
+    pass = needsBoundPass(store)
+      ? currentPass(store, actor)
       : { seq: store.lastCommittedSeq, prompt: currentWaitingFor };
     if (!pass || (automated && !("interactionId" in pass))) {
       return { status: "superseded", cause: "abandoned" };

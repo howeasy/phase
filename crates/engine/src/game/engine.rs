@@ -10384,7 +10384,7 @@ fn pass_priority_once_with_pipeline_for(
             // recorded.) The priority reducer's Cleanup arm records the
             // undeferred repeat.
             if phase_before_pass == Phase::Cleanup {
-                turns::record_step_begin(state, Phase::Cleanup);
+                turns::begin_repeated_cleanup(state, events);
             }
             true
         } else {
@@ -12833,19 +12833,7 @@ fn apply_action(
         }
         let player = &mut state.players[actor.0 as usize];
 
-        if order.len() != player.hand.len() {
-            return Err(EngineError::StaleAction);
-        }
-
-        // Permutation check: same multiset. Sort copies and compare — O(n log n)
-        // is fine for hand sizes (typically <= 7, capped well under any realistic
-        // limit by CR 402.2 and our zone semantics). ObjectId is not Ord, so
-        // sort by the inner u64 key directly.
-        let mut current: Vec<ObjectId> = player.hand.iter().copied().collect();
-        let mut requested = order.clone();
-        current.sort_unstable_by_key(|id| id.0);
-        requested.sort_unstable_by_key(|id| id.0);
-        if current != requested {
+        if !player.hand_matches(order) {
             return Err(EngineError::StaleAction);
         }
 

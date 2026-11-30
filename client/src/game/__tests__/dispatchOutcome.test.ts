@@ -14,6 +14,7 @@ import { useAppNotificationStore } from "../../stores/appToastStore";
 import { nextGameSessionGeneration, useGameStore } from "../../stores/gameStore";
 import { useUiStore } from "../../stores/uiStore";
 import { usePreferencesStore } from "../../stores/preferencesStore";
+import { manualPassOffered } from "../../viewmodel/passAdmission";
 import {
   buildGameState,
   buildLegalActionsResult,
@@ -224,6 +225,27 @@ describe("dispatchActionWithOutcome", () => {
     expect(adapter.submitAction).toHaveBeenCalledTimes(1);
     expect(adapter.submitInteraction).not.toHaveBeenCalled();
     useUiStore.getState().releaseCardGestureHold(hold);
+  });
+
+  it("submits the standalone manual pass when the full opportunity list is unavailable", async () => {
+    const adapter = seed();
+    const view = recommendedPassView("standalone");
+    const slot = view.opportunities[0];
+    if (slot.response.type !== "exactChoices") throw new Error("expected exact pass");
+    const submission = { interactionId: slot.interactionId,
+      response: { type: "choose" as const, data: { choiceId: slot.response.data.choices[0].id } } };
+    useGameStore.setState({ gameMode: "online", viewerInteraction: { ...view, opportunities: [] },
+      gameState: { ...STATE, derived: { pass_destination: { type: "Unknown" } } } });
+    expect(manualPassOffered(useGameStore.getState())).toBe(false);
+    await dispatchAction({ type: "PassPriority" }, 0);
+    expect(adapter.submitInteraction).not.toHaveBeenCalled();
+    useGameStore.setState({ gameState: { ...STATE, derived: {
+      pass_destination: { type: "Unknown" }, pass_submission: submission,
+    } } });
+    expect(manualPassOffered(useGameStore.getState())).toBe(true);
+    await dispatchAction({ type: "PassPriority" }, 0);
+    expect(adapter.submitInteraction).toHaveBeenCalledExactlyOnceWith(submission, 0);
+    expect(adapter.submitAction).not.toHaveBeenCalled();
   });
 
   it.each([

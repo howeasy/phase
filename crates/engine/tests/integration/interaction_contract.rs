@@ -301,6 +301,56 @@ fn bottom_card_opportunities_use_and_only_materialize_select_responses() {
 }
 
 #[test]
+fn oversized_priority_view_still_offers_a_bound_pass() {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let island = sc.add_real_card(P1, "Island", Zone::Battlefield, load_db().unwrap());
+    let seed = sc
+        .add_enchantment_from_oracle(
+            P1,
+            "Confiscate",
+            "Enchant permanent\nYou control enchanted permanent.",
+        )
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let mut runner = sc.build();
+    let state = runner.state_mut();
+    attach_and_assert_linked(state, seed, island);
+    bind(state, "oversized-priority");
+    for seat in [P0, P1] {
+        apply(
+            state,
+            seat,
+            GameAction::SetPriorityPassingMode {
+                mode: engine::types::game_state::PriorityPassingMode::FullControl,
+            },
+        )
+        .unwrap();
+    }
+    let mut tip = seed;
+    let mut next_id = next_object_id(state);
+    for _ in 1..150 {
+        tip = clone_attachment_onto(state, seed, tip, &mut next_id);
+    }
+    state.next_object_id = next_id;
+    let view = priority_view(state);
+    assert!(view.can_submit && view.opportunities.is_empty());
+    assert_eq!(
+        view.availability,
+        InteractionAvailability::Unsupported {
+            reason: InteractionReasonCode::PayloadTooLarge,
+        }
+    );
+    let filtered = filter_state_for_viewer(state, P0);
+    let derived = derive_filtered_views(state, &filtered, Some(P0));
+    assert!(derived.pass_destination.is_some());
+    let pass = derived.pass_submission.expect("standalone viewer capability");
+    assert!(submit_interaction(state, P1, pass.clone()).is_err());
+    submit_interaction(state, P0, pass).expect("pass despite the oversized projection");
+    assert_eq!(state.waiting_for, WaitingFor::Priority { player: P1 });
+}
+
+#[test]
 fn ankh_trigger_invalidates_the_land_players_queued_pass_but_not_a_fresh_pass() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
@@ -368,6 +418,25 @@ fn ankh_trigger_invalidates_the_land_players_queued_pass_but_not_a_fresh_pass() 
     assert!(!priority_view(state).auto_pass_recommended);
     let fresh = pass(state);
     assert!(submit_interaction(state, P0, queued).is_err());
+    let revision = state.state_revision;
+    apply(
+        state,
+        P0,
+        GameAction::SetPhaseStops {
+            stops: vec![engine::types::phase::PhaseStop {
+                phase: Phase::End,
+                scope: Default::default(),
+            }],
+        },
+    )
+    .unwrap();
+    assert_ne!(state.state_revision, revision);
+    assert_eq!(pass(state), fresh, "the queued pass still answers this Ankh trigger");
+    let filtered = filter_state_for_viewer(state, P0);
+    assert_eq!(
+        derive_filtered_views(state, &filtered, Some(P0)).pass_submission.as_ref(),
+        Some(&fresh)
+    );
     assert!(state.priority_passing_interrupted(P0));
     assert!(state.priority_passes.is_empty());
     submit_interaction(state, P0, fresh).expect("the player explicitly passes on the trigger");

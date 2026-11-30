@@ -14,6 +14,7 @@ import {
   buildPlayers,
   buildPriorityWaitingFor,
   buildStackEntry,
+  recommendedPassView,
 } from "../../../test/factories/gameStateFactory.ts";
 import { ActionButton } from "../ActionButton";
 import { seedBlockRooms } from "../../../test/helpers/gameStoreHelpers";
@@ -96,6 +97,7 @@ describe("ActionButton", () => {
       gameState: createGameState(waitingFor),
       waitingFor,
       legalActions: [],
+      viewerInteraction: recommendedPassView("pass"),
     });
     seedBlockRooms({ 100: [1] });
     useUiStore.setState({
@@ -192,6 +194,7 @@ describe("ActionButton", () => {
         derived: { pass_destination: { type: "Resolve" } },
       },
       waitingFor: priorityPrompt(),
+      viewerInteraction: recommendedPassView("controlled-pass", 1),
       legalActions: [],
     });
     useMultiplayerStore.setState({ activePlayerId: 1, actionPending: false });

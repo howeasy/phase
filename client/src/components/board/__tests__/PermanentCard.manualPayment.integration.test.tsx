@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import init, {
   export_game_state_json,
+  get_filtered_game_state,
   initialize_game,
   load_card_database,
   submit_action,
@@ -19,6 +20,7 @@ import { clearPromptOverlayState } from "../../../game/sessionCleanup.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
+import { ActionButton } from "../ActionButton.tsx";
 import { GameBoard } from "../GameBoard.tsx";
 
 /*
@@ -225,14 +227,18 @@ async function activateSpeakerAtBears(container: HTMLElement, board: SeatBoard):
   fireEvent.click(permanent(container, board.bears));
 }
 
-/** Resolve the top of the stack: the human passes through the store, the AI seat through dispatch. */
+/** Each seat passes with its own filtered offer; the local board stays on the human seat. */
 async function resolveTop(): Promise<void> {
   const depth = storeState().stack.length;
   await act(async () => {
     await useGameStore.getState().dispatch({ type: "PassPriority" });
   });
   await act(async () => {
-    await dispatchAction({ type: "PassPriority" }, OPPONENT);
+    const { adapter, commitEngineSnapshot } = useGameStore.getState();
+    const pass = get_filtered_game_state(OPPONENT).derived.pass_submission;
+    if (!pass || !adapter?.submitInteraction) throw new Error("opponent has no bound pass");
+    await adapter.submitInteraction(pass, OPPONENT);
+    commitEngineSnapshot(await adapter.getSnapshot());
   });
   await vi.waitFor(() => expect(storeState().stack.length).toBe(depth - 1));
 }
@@ -279,6 +285,30 @@ describe("PermanentCard activation under a saved Manual preference (real WASM)",
     localStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("a Pass click queued behind SetPhaseStops hands priority to the opponent", async () => {
+    seedBoard(HUMAN, HUMAN);
+    for (const seat of [HUMAN, OPPONENT]) {
+      expect(submit_action(seat, { type: "SetPriorityPassingMode", data: { mode: "FullControl" } }).status)
+        .toBe("applied");
+    }
+    const { adapter } = await installRealAdapter();
+    const submit = vi.spyOn(adapter, "submitInteraction");
+    const { getByText } = render(<ActionButton />);
+    const pass = getByText("Pass priority · Space").closest("button");
+    if (!pass) throw new Error("no primary Pass button");
+    expect(pass).toBeEnabled();
+    await act(async () => {
+      const preference = dispatchAction({ type: "SetPhaseStops", data: {
+        stops: [{ phase: "End", scope: "OwnTurn" }],
+      } });
+      fireEvent.click(pass);
+      await preference;
+    });
+    await waitForPrompt("Priority", OPPONENT);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(engineState().phase).toBe("PreCombatMain");
   });
 
   it("a saved Manual preference opens the Speaker's payment window after its target, and the player's own tap pays it", async () => {

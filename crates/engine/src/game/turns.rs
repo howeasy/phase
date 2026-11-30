@@ -1016,6 +1016,12 @@ fn enter_phase(
     }
 }
 
+/// CR 514.3a + CR 500.5: a repeated cleanup is a new step, including its
+/// mana drain (and any replacement choice) before the step-begin event.
+pub(super) fn begin_repeated_cleanup(state: &mut GameState, events: &mut Vec<GameEvent>) {
+    enter_phase(state, Phase::Cleanup, events, None);
+}
+
 /// CR 732.2a: the APNAP-first player (turn order) who still holds a non-empty deferred
 /// persistent-axis materialization stash (one or more `PersistentAxisMaterialization`
 /// items — tokens, counters or life), or `None`. Filters
@@ -3537,12 +3543,22 @@ pub(super) fn validate_cleanup_selection(
         return Err("incomplete selected cleanup hand".into());
     }
     let &(seat, count) = batch.choices.front().expect("nonempty");
-    let expected = if matches!(state.waiting_for, WaitingFor::NamedChoice { .. }) {
-        next_cleanup_prompt(state, &batch.choices)
-    } else {
-        cleanup_prompt(state, seat, count)
+    let matches = match &state.waiting_for {
+        WaitingFor::DiscardToHandSize {
+            player,
+            count: offered,
+            cards,
+        } => {
+            *player == seat
+                && *offered == count
+                && state.players.iter().any(|p| p.id == seat && p.hand_matches(cards))
+        }
+        WaitingFor::NamedChoice { .. } => {
+            next_cleanup_prompt(state, &batch.choices) == state.waiting_for
+        }
+        _ => false,
     };
-    if expected != state.waiting_for {
+    if !matches {
         return Err("cleanup prompt does not name the outstanding choice".into());
     }
     Ok(())

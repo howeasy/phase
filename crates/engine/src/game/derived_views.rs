@@ -51,7 +51,7 @@ use crate::types::game_state::{
     WaitingFor,
 };
 use crate::types::identifiers::ObjectId;
-use crate::types::interaction::InteractionId;
+use crate::types::interaction::{InteractionId, InteractionSubmission};
 use crate::types::keywords::Keyword;
 use crate::types::layers::Layer;
 use crate::types::mana::{ManaCost, ManaPipId, ManaPool, PaymentContext};
@@ -779,6 +779,9 @@ pub enum PassDestination {
 pub struct DerivedViews {
     #[serde(default)]
     pub pass_destination: Option<PassDestination>,
+    /// The same opaque pass as the exact choice, even if that list was omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pass_submission: Option<InteractionSubmission>,
     /// Chooser-private ranking for an unrestricted creature-type prompt.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub named_choice_suggestions: Vec<String>,
@@ -2002,6 +2005,9 @@ fn derive_views_with_authority(
         unique_authorized_submitter: unique_authorized_submitter(authority),
         priority_decision_bindings,
         pass_destination,
+        pass_submission: viewer
+            .filter(|_| pass_destination.is_some())
+            .and_then(|actor| super::interaction::pass_submission(authority, actor)),
         scry_prompt_id: viewer
             .and_then(|viewer| crate::game::interaction::scry_prompt_id_for_viewer(state, viewer)),
         blocker_assignment_pairs: blocker_assignment_pairs(state),

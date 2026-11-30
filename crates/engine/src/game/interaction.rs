@@ -5478,8 +5478,32 @@ fn interaction_choice_id(
     InteractionChoiceId(format!("{}.{}{}", interaction_id.0, namespace, index))
 }
 
-// A pass remains structurally legal after an opposing put. A client acting
-// on a recommendation must answer this revision's decision, not its successor.
+// CR 117.4: a pass can resolve the displayed top. Bind it to that entry and
+// the priority slot, which rotates on a new decision but not a preference write.
+fn pass_choice_id(interaction: &InteractionId, state: &GameState) -> InteractionChoiceId {
+    InteractionChoiceId(match state.stack.back() {
+        Some(top) => format!("{}.pass.{}", interaction.0, top.id.0),
+        None => format!("{}.pass", interaction.0),
+    })
+}
+
+/// The viewer's legal priority pass, independent of the bounded choice list.
+/// Called only for a viewer with a pass destination.
+pub(super) fn pass_submission(state: &GameState, viewer: PlayerId) -> Option<InteractionSubmission> {
+    let slot = state.active_interaction_slots.iter().find(|slot| {
+        let owner = PlayerId(slot.semantic_owner);
+        !state.priority_passes.contains(&owner)
+            && interaction_submitter_for_owner(state, owner) == viewer
+    })?;
+    slot_for_submission(state, viewer, &slot.interaction_id).ok()?;
+    Some(InteractionSubmission {
+        interaction_id: slot.interaction_id.clone(),
+        response: InteractionResponse::Choose {
+            choice_id: pass_choice_id(&slot.interaction_id, state),
+        },
+    })
+}
+
 fn exact_choice_id(
     interaction: &InteractionId,
     index: usize,
@@ -5487,7 +5511,7 @@ fn exact_choice_id(
     state: &GameState,
 ) -> InteractionChoiceId {
     if matches!(action, GameAction::PassPriority) {
-        InteractionChoiceId(format!("{}.pass.{}", interaction.0, state.state_revision))
+        pass_choice_id(interaction, state)
     } else {
         interaction_choice_id(interaction, 'c', index)
     }
@@ -11976,6 +12000,19 @@ fn materialize_response(
     let InteractionResponse::Choose { choice_id } = response else {
         return Err(InteractionReasonCode::MalformedResponse);
     };
+    // The standalone pass must work even when enumerating all candidates
+    // would exceed the payload budget. Slot and submitter are authenticated
+    // before materialization; recheck the pending owner's legality here.
+    if matches!(authoritative_state.waiting_for, WaitingFor::Priority { .. })
+        && *choice_id == pass_choice_id(interaction_id, authoritative_state)
+    {
+        if authoritative_state.priority_passes.contains(&semantic_owner)
+            || super::priority::pass_priority_legality(authoritative_state, semantic_owner).is_err()
+        {
+            return Err(InteractionReasonCode::ConstraintUnsatisfied);
+        }
+        return Ok((GameAction::PassPriority, InteractionProgress::default()));
+    }
     let candidates = actor_candidates(authoritative_state, semantic_owner)?;
     let action = candidates
         .iter()

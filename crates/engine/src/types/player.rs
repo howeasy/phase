@@ -320,6 +320,19 @@ fn default_contraption_crank_sprocket() -> u8 {
 }
 
 impl Player {
+    /// CR 402.3: hand order is a display preference. Every object must still
+    /// occur exactly once in a reordered hand or a saved hand-size prompt.
+    pub(crate) fn hand_matches(&self, cards: &[ObjectId]) -> bool {
+        if self.hand.len() != cards.len() {
+            return false;
+        }
+        if self.hand.iter().eq(cards) {
+            return true;
+        }
+        let mut remaining: HashSet<_> = self.hand.iter().copied().collect();
+        cards.iter().all(|id| remaining.remove(id))
+    }
+
     /// CR 101.4 + CR 608.2d: The number this player most recently chose for a
     /// per-player `Effect::Choose { ChoiceType::NumberRange }` ("each player
     /// secretly chooses a number 0 or greater"). `None` when this player has

@@ -4805,6 +4805,7 @@ export interface TurnView {
 export interface DerivedViews {
   /** A legal pass and its destination, null for no pass, absent on older snapshots. */
   pass_destination?: { type: "Resolve" } | { type: "Step"; data: Phase } | { type: "NextTurn" } | { type: "Unknown" } | null;
+  pass_submission?: InteractionSubmission;
   /** Chooser-private printed creature types, ranked by deck frequency. */
   named_choice_suggestions?: string[];
   unique_authorized_submitter?: PlayerId;

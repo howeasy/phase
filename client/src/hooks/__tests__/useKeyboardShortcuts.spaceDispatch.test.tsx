@@ -10,6 +10,7 @@ import {
   buildGameState,
   buildManaPaymentWaitingFor,
   buildPriorityWaitingFor,
+  recommendedPassView,
 } from "../../test/factories/gameStateFactory";
 import { useKeyboardShortcuts } from "../useKeyboardShortcuts";
 
@@ -72,6 +73,8 @@ function setGameStores(
     dispatch: legacyDispatch,
     stateHistory: [],
     legalActions: waitingFor?.type === "Priority" ? [{ type: "PassPriority" }] : [],
+    viewerInteraction: gameMode === "online" && waitingFor?.type === "Priority"
+      ? recommendedPassView("pass", gameState?.priority_player) : null,
   });
   useMultiplayerStore.setState({
     activePlayerId: options.activePlayerId ?? null,

@@ -68,7 +68,7 @@ fn check_discard(runner: &GameRunner, seat: PlayerId, hand: &[ObjectId], excess:
 #[test]
 fn shared_cleanup_uses_each_heads_maximum_and_waits_for_all_choices() {
     let db = crate::support::shared_card_db().unwrap();
-    for tower in [false, true] {
+    for (tower, legacy) in [(false, true), (false, false), (true, false)] {
         let mut sc = GameScenario::new_with_format(FormatConfig::two_headed_giant(), 4, 42);
         sc.at_phase(Phase::End);
         if tower {
@@ -99,18 +99,45 @@ fn shared_cleanup_uses_each_heads_maximum_and_waits_for_all_choices() {
         if !tower {
             choose_head(runner.state_mut(), P0);
             check_discard(&runner, P0, &first, 2);
-            let mut old =
+            let mut order = first.clone();
+            order.reverse();
+            apply(
+                runner.state_mut(),
+                P0,
+                GameAction::ReorderHand {
+                    order: order.clone(),
+                },
+            )
+            .expect("rearrange the hand without changing the offer");
+            check_discard(&runner, P0, &first, 2);
+            assert!(runner.state().players[0].hand.iter().eq(&order));
+            let mut wire =
                 serde_json::to_value(PersistedGameState::capture(runner.state().clone())).unwrap();
-            old["state"]["resolution_state_version"] = 17.into();
-            assert!(old["state"]
-                .as_object_mut()
-                .unwrap()
-                .remove("pending_cleanup_discards")
-                .is_some());
-            *runner.state_mut() = serde_json::from_value::<PersistedGameState>(old)
-                .unwrap()
-                .into_game_state()
-                .expect("previous representative-only cleanup prompt");
+            let restore = |value| {
+                serde_json::from_value::<PersistedGameState>(value)
+                    .expect("well-formed save")
+                    .into_game_state()
+            };
+            if legacy {
+                wire["state"]["resolution_state_version"] = 17.into();
+                assert!(wire["state"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("pending_cleanup_discards")
+                    .is_some());
+            }
+            let mut duplicate = wire.clone();
+            let cards = duplicate["state"]["waiting_for"]["data"]["cards"]
+                .as_array_mut()
+                .unwrap();
+            cards[0] = cards[1].clone();
+            assert!(
+                restore(duplicate).is_err(),
+                "a duplicate cannot stand in for a missing Island"
+            );
+            *runner.state_mut() = restore(wire).expect("reordered multi-hand cleanup save");
+            check_discard(&runner, P0, &first, 2);
+            assert!(runner.state().players[0].hand.iter().eq(&order));
             apply(
                 runner.state_mut(),
                 P0,
@@ -205,6 +232,57 @@ fn cleanup_sba_without_a_trigger_opens_priority_with_or_without_discard() {
         assert_eq!(runner.state().turn_number, turn + 1);
         assert_eq!(runner.state().active_player, P1);
     }
+}
+
+#[test]
+fn waylay_repeated_cleanup_drains_mana_before_the_second_exile_trigger() {
+    let db = crate::support::shared_card_db().unwrap();
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::End);
+    let first = sc.add_real_card(P0, "Waylay", Zone::Hand, db);
+    let second = sc.add_real_card(P0, "Waylay", Zone::Hand, db);
+    for _ in 0..7 {
+        sc.add_real_card(P0, "Plains", Zone::Battlefield, db);
+    }
+    let tap_plains = |runner: &mut GameRunner| {
+        let tap = engine::game::mana_sources::activatable_mana_actions_for_player(runner.state(), P0)
+            .into_iter()
+            .find(|action| matches!(action, GameAction::TapLandForMana { .. }))
+            .expect("an untapped Plains");
+        runner.act(tap).unwrap();
+    };
+    let mut runner = sc.build();
+    for seat in [P0, P1] {
+        passing_mode(&mut runner, seat, PriorityPassingMode::FullControl);
+    }
+    for _ in 0..3 {
+        tap_plains(&mut runner);
+    }
+    runner.cast(first).resolve();
+    let turn = runner.state().turn_number;
+    for seat in [P0, P1] {
+        apply(runner.state_mut(), seat, GameAction::PassPriority).unwrap();
+    }
+    assert_eq!(runner.state().phase, Phase::Cleanup);
+    assert_eq!(runner.state().stack.back().unwrap().source_id, first);
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.state().waiting_for, WaitingFor::Priority { player: P0 });
+    for _ in 0..3 {
+        tap_plains(&mut runner);
+    }
+    runner.cast(second).resolve();
+    assert!(runner.state().stack.is_empty());
+    tap_plains(&mut runner);
+    assert_eq!(runner.state().players[0].mana_pool.total(), 1);
+    for seat in [P0, P1] {
+        apply(runner.state_mut(), seat, GameAction::PassPriority).unwrap();
+    }
+    assert_eq!(runner.state().turn_number, turn);
+    assert_eq!(runner.state().phase, Phase::Cleanup);
+    assert_eq!(runner.state().stack.back().unwrap().source_id, second);
+    assert_eq!(runner.state().waiting_for, WaitingFor::Priority { player: P0 });
+    // CR 500.5 + CR 514.3a: the second exile trigger cannot be answered with the first step's mana.
+    assert_eq!(runner.state().players[0].mana_pool.total(), 0);
 }
 
 #[test]

@@ -10,6 +10,7 @@ import {
   buildLegalActionsResult,
   buildPlayer,
   buildPriorityWaitingFor,
+  recommendedPassView,
 } from "../../test/factories/gameStateFactory";
 import { dispatchAction, dispatchInteraction, isDispatchIdle } from "../dispatch";
 
@@ -114,17 +115,23 @@ describe("dispatchAction recovery on ENGINE_UNRESPONSIVE", () => {
       "The host did not answer this action in time",
       true,
     );
-    const submitAction = vi.fn<EngineAdapter["submitAction"]>().mockRejectedValue(timeout);
+    const submitInteraction = vi.fn<NonNullable<EngineAdapter["submitInteraction"]>>().mockRejectedValue(timeout);
+    const { viewerInteraction, waitingFor } = useGameStore.getState();
 
     useGameStore.setState({
-      adapter: buildEngineAdapterMock(emptyState, { submitAction }),
+      adapter: buildEngineAdapterMock(emptyState, { submitInteraction }),
+      viewerInteraction: recommendedPassView("guest-pass"),
+      waitingFor: buildPriorityWaitingFor({ data: { player: 0 } }),
       gameState: emptyState,
       gameMode: "online",
     });
 
-    await expect(dispatchAction({ type: "PassPriority", data: {} } as GameAction, 0)).rejects.toBe(
-      timeout,
-    );
+    try {
+      await expect(dispatchAction({ type: "PassPriority" }, 0)).rejects.toBe(timeout);
+      expect(submitInteraction).toHaveBeenCalledTimes(1);
+    } finally {
+      useGameStore.setState({ viewerInteraction, waitingFor });
+    }
 
     expect(isDispatchIdle()).toBe(true);
     // `P2P_ERROR`, not `ENGINE_UNRESPONSIVE`: the timeout must surface as a

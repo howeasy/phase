@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatchAction } from "../../../game/dispatch.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
-import { buildStackEntry, gameStateFactory } from "../../../test/factories/gameStateFactory.ts";
+import { buildStackEntry, gameStateFactory, recommendedPassView } from "../../../test/factories/gameStateFactory.ts";
 import { setGameStoreForTest } from "../../../test/helpers/gameStoreHelpers.ts";
 import { ActionButton } from "../ActionButton.tsx";
 
@@ -37,7 +37,7 @@ function showPriority(stackSize: number) {
   gameState.derived = {
     pass_destination: stackSize === 0 ? { type: "Step", data: "BeginCombat" } : { type: "Resolve" },
   };
-  setGameStoreForTest({ gameState, legalActions: [] });
+  setGameStoreForTest({ gameState, legalActions: [], viewerInteraction: recommendedPassView("pass") });
 }
 
 describe("issue #11118: the Resolve tooltip opens only for hover or keyboard focus", () => {

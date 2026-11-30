@@ -914,6 +914,7 @@ fn build_state_update_message(
     let mut viewer_interaction = derive_viewer_interaction(raw_state, &filtered, player);
     if source.decision.is_none() {
         derived.pass_destination = None;
+        derived.pass_submission = None;
         viewer_interaction.auto_pass_recommended = false;
     }
     let legal_actions = source
@@ -16175,6 +16176,7 @@ mod state_transport_derived_tests {
             panic!("expected an intermediate land-play frame")
         };
         assert!(derived.pass_destination.is_none());
+        assert!(derived.pass_submission.is_none());
         assert!(!auto_pass_recommended && !viewer_interaction.auto_pass_recommended);
         assert!(legal_actions.is_empty());
         let disconnected_at = Instant::now();
