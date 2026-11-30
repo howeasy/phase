@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -10,9 +9,6 @@ import { KEYWORD_ICONS, keywordIcon, keywordQualifier } from "../keywordIcons";
 const rust = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../../../../crates/phase-ast/src/types/keywords.rs"), "utf8");
 const body = rust.split("pub enum Keyword {")[1].split("\n}")[0];
 const variants = [...body.matchAll(/^ {4}([A-Z][A-Za-z0-9_]*)(?:,|\(| \{)/gm)].map((match) => match[1]);
-const require = createRequire(import.meta.url);
-const manaCss = readFileSync(require.resolve("mana-font/css/mana.css"), "utf8");
-
 describe("keyword icon wire coverage", () => {
   it("has an explicit icon for every engine Keyword variant, including payload variants", () => {
     // Deliberately reads the authority, not a duplicated snapshot of its names.
@@ -22,15 +18,12 @@ describe("keyword icon wire coverage", () => {
     }
   });
 
-  it("gives each wire variant its own silhouette or a marked family glyph", () => {
+  it("gives each wire variant its own silhouette on the wire", () => {
     const seen = new Map<string, string>();
     for (const [variant, spec] of Object.entries(KEYWORD_ICONS)) {
-      const signature = JSON.stringify([spec.font, spec.path, spec.mark]);
-      expect(seen.get(signature), `${variant} shares an unmarked icon with ${seen.get(signature)}`).toBeUndefined();
-      seen.set(signature, variant);
-      expect(Boolean(spec.font) !== Boolean(spec.path), variant).toBe(true);
-      if (spec.font) expect(manaCss, variant).toMatch(new RegExp(`\\.${spec.font}(?![\\w-])`));
-      if (spec.path) expect(spec.path, variant).toMatch(/^M|^m/);
+      expect(seen.get(spec.path), `${variant} shares an icon with ${seen.get(spec.path)}`).toBeUndefined();
+      seen.set(spec.path, variant);
+      expect(spec.path, variant).toMatch(/^[Mm]/);
     }
   });
 

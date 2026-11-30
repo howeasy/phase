@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import type { GameObject } from "../../adapter/types";
+import { MARKER_ART, type MarkerArt } from "../icons/markerArt";
 import { MarkerDetails } from "./MarkerDetails";
 
 interface PermanentStatusesProps {
@@ -9,23 +10,29 @@ interface PermanentStatusesProps {
   cantBeBlocked?: boolean;
 }
 
+/** Statuses with an approved filled silhouette; the rest are line drawings. */
+const STATUS_ART = {
+  goaded: MARKER_ART.Goaded,
+  suspected: MARKER_ART.Suspected,
+  solved: MARKER_ART.SolvedCase,
+  phased: MARKER_ART.PhasedOut,
+  ring: MARKER_ART.RingBearer,
+  paired: MARKER_ART.Paired,
+} as const;
+
 const STATUS_PATHS = {
-  goaded: "M3 21 18 6M11 6h7v7M3 3l5 5M16 16l5 5",
-  suspected: "M10 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16M16 16l6 6M10 6v5m0 3h.01",
-  solved: "M3 3h18v18H3ZM7 12l4 4 7-9",
   case: "M3 6h18v16H3ZM8 6V2h8v4M3 12h18",
-  phased: "M4 3h5m6 0h5v5m0 7v6h-5m-6 0H4v-6M4 9V6M10 8h4v8h-4",
-  ring: "M12 3a7 9 0 1 0 0 18 7 9 0 0 0 0-18M12 7a3 5 0 1 0 0 10 3 5 0 0 0 0-10",
   unblockable: "M2 12h20m-6-6 6 6-6 6M8 2v5m0 10v5",
-  paired: "M9 5H3v9h6M15 10h6v9h-6M7 12h10",
   level: "M3 21h6v-6h6V9h6M13 3h8v8",
 } as const;
+
+type StatusKey = keyof typeof STATUS_ART | keyof typeof STATUS_PATHS;
 
 /** Engine fields only. States the card already shows (tapped, face down,
  * transformed, summoning sickness, token/copy) get no second marker. */
 export function PermanentStatuses({ object, ringBearer, cantBeBlocked }: PermanentStatusesProps) {
   const { t } = useTranslation("game");
-  const statuses: { key: keyof typeof STATUS_PATHS; name: string; detail?: string }[] = [];
+  const statuses: { key: StatusKey; name: string; detail?: string }[] = [];
   if (object.goaded_by?.length) statuses.push({ key: "goaded", name: t("markers.goaded"), detail: t("markers.goadedBy", { players: object.goaded_by.join(", ") }) });
   if (object.is_suspected) statuses.push({ key: "suspected", name: t("markers.suspected") });
   if (object.case_state) statuses.push({ key: object.case_state.is_solved ? "solved" : "case", name: t(object.case_state.is_solved ? "markers.solved" : "markers.unsolved") });
@@ -36,7 +43,14 @@ export function PermanentStatuses({ object, ringBearer, cantBeBlocked }: Permane
   if (object.class_level != null) statuses.push({ key: "level", name: t("markers.classLevel", { level: object.class_level }) });
   if (statuses.length === 0) return null;
   const shown = statuses.length > 3 ? statuses.slice(0, 2) : statuses;
-  const icon = (key: keyof typeof STATUS_PATHS) => <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[1em] w-[1em] shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={STATUS_PATHS[key]} /></svg>;
+  const icon = (key: StatusKey) => {
+    const art: MarkerArt | undefined = key in STATUS_ART ? STATUS_ART[key as keyof typeof STATUS_ART] : undefined;
+    return (
+      <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[1em] w-[1em] shrink-0" fill={art ? "currentColor" : "none"} stroke={art ? "none" : "currentColor"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d={art ? art.path : STATUS_PATHS[key as keyof typeof STATUS_PATHS]} fillRule={art?.evenOdd ? "evenodd" : "nonzero"} />
+      </svg>
+    );
+  };
   return (
     <MarkerDetails
       label={t("markers.statuses")}
