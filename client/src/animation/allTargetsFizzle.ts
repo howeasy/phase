@@ -8,22 +8,22 @@
  * builds steps, so the move can stand down and the drop inherits the move's
  * destination. Abilities have no card and no move: they shake and fade in place.
  *
- * Numbers are `design/animation-gaps/gaps-mockup.html` (`failing("shake")`):
- * line fades 100 ms, shake 170 ms, drop 200 ms starting at 180 ms.
+ * Shapes are `design/animation-gaps/gaps-mockup.html` (`failing("shake")`),
+ * on a slower clock the owner asked for, matching the refused card.
  */
 
 import type { GameEvent, ObjectId, Zone } from "../adapter/types.ts";
 import { MOMENT_ROSE } from "./gapsMotion";
 import { UNPLAYABLE_SHAKE_MS, UNPLAYABLE_SHAKE_PX } from "./unplayableCard";
 
-/** The target line's fade from the mock-up. */
-export const ALL_TARGETS_FIZZLE_LINE_FADE_MS = 100;
+/** The target line's fade. */
+export const ALL_TARGETS_FIZZLE_LINE_FADE_MS = 140;
 /** The rose shake, the same number as an unplayable card's release. */
 export const ALL_TARGETS_FIZZLE_SHAKE_MS = UNPLAYABLE_SHAKE_MS;
 /** The drop's own length. */
-export const ALL_TARGETS_FIZZLE_DROP_MS = 200;
+export const ALL_TARGETS_FIZZLE_DROP_MS = 320;
 /** The drop starts after the shake has shown, not when it ends. */
-export const ALL_TARGETS_FIZZLE_DROP_DELAY_MS = 180;
+export const ALL_TARGETS_FIZZLE_DROP_DELAY_MS = 255;
 /** The whole beat: line and shake, then the drop finished. */
 export const ALL_TARGETS_FIZZLE_TOTAL_MS =
   ALL_TARGETS_FIZZLE_DROP_DELAY_MS + ALL_TARGETS_FIZZLE_DROP_MS;
@@ -69,7 +69,7 @@ export function allTargetsShakeFrames(): number[] {
 }
 
 /**
- * Fade the visible target arcs of `objectId` over the mock-up's 100 ms.
+ * Fade the visible target arcs of `objectId` over their fade length.
  * `pace` is the fixed presentation pace. Returns the animations so the caller
  * can cancel them if the presentation is abandoned before its commit.
  */

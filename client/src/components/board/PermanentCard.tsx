@@ -33,6 +33,7 @@ import { useSpectatorMode } from "../../hooks/useSpectatorMode.ts";
 import { isUnbounded, pillsOf, useCounterDisplay } from "../../hooks/useCounterDisplay.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { attackLungeBand, sampleLunge } from "../../animation/attackLunge.ts";
+import { attackSlidePx } from "../../animation/attackSlide.ts";
 import { TOKEN_ENTER_SCALE, TOKEN_SOURCE_GLOW_BRIGHTNESS } from "../../animation/boardMotion.ts";
 import {
   claimTokenArrivalGlow,
@@ -774,7 +775,7 @@ export const PermanentCard = memo(function PermanentCard({
       const band = attackLungeBand(obj.power);
       // Compact height uses its own smaller magnitude; an opponent's card mirrors
       // the direction because its slide already points the other way.
-      const magnitude = isCompactHeight ? 12 : 30;
+      const magnitude = attackSlidePx(isCompactHeight);
       const direction = obj.controller === perspectivePlayerId ? -1 : 1;
       const from = currentTranslateY(cardRef.current);
       // Wind-up pulls back from wherever the card sits; the thrust is measured
@@ -1019,7 +1020,7 @@ export const PermanentCard = memo(function PermanentCard({
 
   // Attacker slide-forward: player creatures slide up, opponent creatures slide down.
   // Reduced on compact-height where 30px would overflow the small creature row.
-  const attackSlideMagnitude = isCompactHeight ? 12 : 30;
+  const attackSlideMagnitude = attackSlidePx(isCompactHeight);
   const attacksUpward = obj.controller === perspectivePlayerId;
   const attackSlide = isAttacking ? (attacksUpward ? -attackSlideMagnitude : attackSlideMagnitude) : 0;
 
@@ -1170,13 +1171,6 @@ export const PermanentCard = memo(function PermanentCard({
   };
 
   const useArtCrop = battlefieldCardDisplay === "art_crop";
-  // Screen-space marker frame follows the rotated card's bounding box, including
-  // parent-owned token-stack tap rotation. Card art/animation is untouched.
-  const markerAngle = isRotatedFull ? tapAngle : 0;
-  const markerCos = Math.abs(Math.cos(markerAngle * Math.PI / 180)).toFixed(6);
-  const markerSin = Math.abs(Math.sin(markerAngle * Math.PI / 180)).toFixed(6);
-  const markerWidth = useArtCrop ? "var(--art-crop-w)" : "var(--card-w)";
-  const markerHeight = useArtCrop ? "var(--art-crop-h)" : "var(--card-h)";
   const highlightRadiusClass = useArtCrop ? "rounded-[6px]" : "rounded-lg";
 
   // ⧉ badge scales with the active card width var (same idiom as the keyword
@@ -1429,8 +1423,8 @@ export const PermanentCard = memo(function PermanentCard({
       )}
 
       {/* Keyword markers straddle the top-left edge; status pills sit below.
-          The counter-rotating frame is shared by art-crop and full-card modes
-          and lives outside the rounded, overflow-hidden art wrapper, so the
+          Markers sit on the card and turn with it when it
+          taps. They are shared by art-crop and full-card modes and live outside the rounded, overflow-hidden art wrapper, so the
           off-card markers and below-card status pills aren't clipped.
           Badge size scales off the active card width var.
 
@@ -1449,17 +1443,6 @@ export const PermanentCard = memo(function PermanentCard({
           documents the contract on `battlefield_keyword_badges` itself and pins
           both halves (`face_down_keyword_badges_carry_only_granted_keywords`,
           `a_face_down_profile_ward_is_badged_like_any_public_keyword`). */}
-      <motion.div
-        data-marker-frame=""
-        className="pointer-events-none absolute left-1/2 top-1/2 z-30 -translate-x-1/2 -translate-y-1/2"
-        style={{
-          width: `calc(${markerWidth} * ${markerCos} + ${markerHeight} * ${markerSin})`,
-          height: `calc(${markerHeight} * ${markerCos} + ${markerWidth} * ${markerSin})`,
-        }}
-        animate={{ rotate: -markerAngle }}
-        initial={false}
-        transition={cardTransition}
-      >
       {showKeywordStrip && battlefieldKeywordBadges.length > 0 && (
         <KeywordStrip
           keywords={battlefieldKeywordBadges}
@@ -1477,7 +1460,6 @@ export const PermanentCard = memo(function PermanentCard({
         ringBearer={isRingBearer}
         cantBeBlocked={cantBeBlocked || temporaryCantBeBlockedSourceId !== undefined}
       />
-      </motion.div>
 
       {hasSummoningSickness && (
         <SummoningSicknessOverlay variant={useArtCrop ? "artCrop" : "fullCard"} />

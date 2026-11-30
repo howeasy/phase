@@ -8,12 +8,9 @@ import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import {
   buildGameObject,
-  buildGameObjectWithCoreTypes,
   buildObjectMap,
 } from "../../../test/factories/gameObjectFactory.ts";
 import { buildGameState, buildPlayers, buildPriorityWaitingFor } from "../../../test/factories/gameStateFactory.ts";
-import { BattlefieldZoneOverflow } from "../../board/BattlefieldZoneOverflow.tsx";
-import { BoardInteractionContext } from "../../board/BoardInteractionContext.tsx";
 import { DayNightBadge } from "../../hud/HudBadges.tsx";
 import { TurnStatusLine } from "../../hud/TurnStatusLine.tsx";
 import { CommandZone } from "../../zone/CommandZone.tsx";

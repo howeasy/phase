@@ -49,13 +49,13 @@ describe("an all-targets fizzle", () => {
     ]).size).toBe(0);
   });
 
-  it("uses the mock-up's rose-shake positions and clocks", () => {
+  it("uses the mock-up's rose-shake positions on the slowed clock", () => {
     expect(allTargetsShakeFrames()).toEqual([0, -5, 5, -3, 0]);
-    expect(ALL_TARGETS_FIZZLE_LINE_FADE_MS).toBe(100);
-    expect(ALL_TARGETS_FIZZLE_SHAKE_MS).toBe(170);
-    expect(ALL_TARGETS_FIZZLE_DROP_DELAY_MS).toBe(180);
-    expect(ALL_TARGETS_FIZZLE_DROP_MS).toBe(200);
-    expect(ALL_TARGETS_FIZZLE_TOTAL_MS).toBe(380);
+    expect(ALL_TARGETS_FIZZLE_LINE_FADE_MS).toBe(140);
+    expect(ALL_TARGETS_FIZZLE_SHAKE_MS).toBe(240);
+    expect(ALL_TARGETS_FIZZLE_DROP_DELAY_MS).toBe(255);
+    expect(ALL_TARGETS_FIZZLE_DROP_MS).toBe(320);
+    expect(ALL_TARGETS_FIZZLE_TOTAL_MS).toBe(575);
   });
 
   it("fades only the failed entry's target arcs, at the paced clock", () => {
@@ -79,7 +79,7 @@ describe("an all-targets fizzle", () => {
     expect(started).toHaveLength(2);
     expect(animateMocks[0]).toHaveBeenCalledWith(
       [{ opacity: 1 }, { opacity: 0 }],
-      { duration: 200, easing: "ease-out", fill: "forwards" },
+      { duration: 280, easing: "ease-out", fill: "forwards" },
     );
     expect(animateMocks[2]).not.toHaveBeenCalled();
     expect(fadeTargetArcs(7, 0)).toEqual([]);

@@ -7,8 +7,8 @@
  *
  * - held above the play line it wears a rose edge (#e8a0a8, 2px ring + 14px
  *   soft glow);
- * - released above the line it shakes for 170ms (two cycles, up to 5px,
- *   fading) while still raised, then glides home in 280ms on a cubic ease-out;
+ * - released above the line it shakes briefly (two cycles, up to 5px,
+ *   fading) while still raised, then glides home on a cubic ease-out;
  * - clicked/tapped it hops 9px over 260ms with the same fading side shake and
  *   keeps the rose edge for 900ms;
  * - reduced motion or animation speed 0: no lift, tilt, hop or shake; the card
@@ -23,11 +23,11 @@
 export const UNPLAYABLE_ROSE_EDGE =
   "shadow-[0_0_0_2px_#e8a0a8,0_0_14px_3px_rgba(232,160,168,0.4)]";
 /** Release shake length, in milliseconds. */
-export const UNPLAYABLE_SHAKE_MS = 170;
+export const UNPLAYABLE_SHAKE_MS = 240;
 /** Click/tap hop length, in milliseconds. */
 export const UNPLAYABLE_HOP_MS = 260;
 /** The glide home after the shake, in milliseconds. */
-export const UNPLAYABLE_GLIDE_MS = 280;
+export const UNPLAYABLE_GLIDE_MS = 450;
 /** Side travel cap, in pixels. */
 export const UNPLAYABLE_SHAKE_PX = 5;
 /** Hop height, in pixels. */

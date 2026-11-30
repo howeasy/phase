@@ -418,7 +418,7 @@ describe("a spell whose every target is illegal", () => {
       state(boardObject(X, { zone: "Graveyard" })),
     );
     const calls: Calls = { values: [], slideEdges: [] };
-    const effect = effectFor(illegalFizzle, 380);
+    const effect = effectFor(illegalFizzle, 575);
     effect.fizzleDestination = "Graveyard";
 
     presentEffect(effect, contextFor(effect, calls));
@@ -428,7 +428,7 @@ describe("a spell whose every target is illegal", () => {
 
   it("shakes and fades an ability, which has no card to drop", () => {
     const calls: Calls = { values: [], slideEdges: [] };
-    const effect = effectFor(illegalFizzle, 380);
+    const effect = effectFor(illegalFizzle, 575);
     effect.fizzleDestination = null;
 
     presentEffect(effect, contextFor(effect, calls));
@@ -450,7 +450,7 @@ describe("a spell whose every target is illegal", () => {
 
   it("shows the committed result at once under reduced motion or speed 0", () => {
     const reduced: Calls = { values: [], slideEdges: [] };
-    const effect = effectFor(illegalFizzle, 380);
+    const effect = effectFor(illegalFizzle, 575);
     effect.fizzleDestination = "Graveyard";
     presentEffect(effect, contextFor(effect, reduced, { reduceMotion: true }));
 

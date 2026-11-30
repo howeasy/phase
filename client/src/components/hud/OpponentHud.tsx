@@ -806,11 +806,6 @@ function OpponentTab({
       >
         {label}
       </span>
-      {showTurnFill && turnMarker.tag === "yours" ? (
-        <span className="shrink-0 rounded bg-slate-950 px-1 py-px text-[7px] font-black uppercase tracking-[0.08em] text-white">
-          {t("turnMarker.yourTurn")}
-        </span>
-      ) : null}
     </span>
   );
 
