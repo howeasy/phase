@@ -3,12 +3,19 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   PRIORITY_PASSING_MODES,
+  cardSizeMultiplier,
   holdsFullControl,
   usePreferencesStore,
 } from "../preferencesStore";
 import { emptyPoolSelection } from "../../services/randomPoolSelection";
 
 describe("preferencesStore", () => {
+  it("maps the card-size preference to one multiplier authority", () => {
+    expect(cardSizeMultiplier("small")).toBe(0.8);
+    expect(cardSizeMultiplier("medium")).toBe(1);
+    expect(cardSizeMultiplier("large")).toBe(1.25);
+  });
+
   it.each([
     ["water_frozen_aurora", "water_moonlit_ocean_temple"],
     ["shadow_haunted_graveyard", "shadow_moon_coven_sanctum"],

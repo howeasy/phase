@@ -100,18 +100,18 @@ export function useDraggableWidget(target: DraggableTarget): DraggableWidgetProp
     const el = ref.current;
     if (!el || offset == null) return;
     const rect = el.getBoundingClientRect();
-    let cx = x.get();
-    let cy = y.get();
+    let dx = x.get();
+    let dy = y.get();
     if (rect.left > window.innerWidth - VIEWPORT_MARGIN) {
-      cx -= rect.left - (window.innerWidth - VIEWPORT_MARGIN);
+      dx -= rect.left - (window.innerWidth - VIEWPORT_MARGIN);
     }
     if (rect.top > window.innerHeight - VIEWPORT_MARGIN) {
-      cy -= rect.top - (window.innerHeight - VIEWPORT_MARGIN);
+      dy -= rect.top - (window.innerHeight - VIEWPORT_MARGIN);
     }
-    if (rect.right < VIEWPORT_MARGIN) cx += VIEWPORT_MARGIN - rect.right;
-    if (rect.bottom < VIEWPORT_MARGIN) cy += VIEWPORT_MARGIN - rect.bottom;
-    if (cx !== x.get()) x.set(cx);
-    if (cy !== y.get()) y.set(cy);
+    if (rect.right < VIEWPORT_MARGIN) dx += VIEWPORT_MARGIN - rect.right;
+    if (rect.bottom < VIEWPORT_MARGIN) dy += VIEWPORT_MARGIN - rect.bottom;
+    if (dx !== x.get()) x.set(dx);
+    if (dy !== y.get()) y.set(dy);
   }, [offset?.dx, offset?.dy, offset, x, y]);
 
   const persist = useCallback(
@@ -130,16 +130,16 @@ export function useDraggableWidget(target: DraggableTarget): DraggableWidgetProp
 
   const onDragEnd = useCallback(() => {
     setDragging(false);
-    const dx = Math.round(x.get());
-    const dy = Math.round(y.get());
+    const rawX = Math.round(x.get());
+    const rawY = Math.round(y.get());
     // Magnetic snap: released near the docked home → snap back to it exactly.
-    if (Math.abs(dx) <= SNAP_HOME_PX && Math.abs(dy) <= SNAP_HOME_PX) {
+    if (Math.abs(rawX) <= SNAP_HOME_PX && Math.abs(rawY) <= SNAP_HOME_PX) {
       x.set(0);
       y.set(0);
       persist({ dx: 0, dy: 0 });
       return;
     }
-    persist({ dx, dy });
+    persist({ dx: rawX, dy: rawY });
   }, [persist, x, y]);
 
   // In edit mode, a functional control (rail button, pile, stack/log) is

@@ -8,6 +8,7 @@ import type { PlayerId } from "../../adapter/types.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import {
   usePreferencesStore,
+  cardSizeMultiplier,
   DEFAULT_LAND_SUPPORT_RATIO,
   DEFAULT_CELL_ALIGN,
   DEFAULT_MIDDLE_ROW_ORDER,
@@ -42,6 +43,25 @@ const OTHER_BASE_SCALE = 0.92;
 const OTHER_BASE_SCALE_COMPACT = 0.42;
 /** Minimum scale floor */
 const MIN_ZONE_SCALE = 0.35;
+
+/**
+ * A focused opponent's board is measured against the lane its creature row
+ * leaves. The viewer's card-size preference scales the middle band in CSS, so
+ * letting that scale inherit into the opponent area made a larger preference
+ * consume the creature lane and shrink the opponent's creatures (4K measured
+ * Large 198 high against Medium 227). Opponent board rows therefore resolve at
+ * the preference-neutral scale; `BattlefieldRow` still applies the preference
+ * to creature *demand* through `max(1, p)`, so a larger setting can only grow
+ * them. Re-declare derived lengths here too: inherited custom properties do
+ * not recompute when only their scale input changes. Split panes retain .62.
+ */
+const FOCUSED_OPPONENT_SCALE_STYLE = {
+  "--card-size-scale": "1",
+  "--card-w": "calc(var(--card-base) * var(--card-viewport-scale))",
+  "--card-h": "calc(var(--card-w) * 1.4)",
+  "--art-crop-w": "calc(var(--art-crop-base) * var(--art-crop-viewport-scale))",
+  "--art-crop-h": "calc(var(--art-crop-w) * 0.75)",
+} as CSSProperties;
 
 /** Compute dynamic scale that shrinks as group count increases */
 function zoneScale(baseScale: number, groupCount: number): number {
@@ -214,6 +234,7 @@ export function PlayerArea({
   // User-chosen per-cell content alignment (read here, above any early return,
   // to satisfy rules-of-hooks; the derived justify classes live further down).
   const cellAlign = usePreferencesStore((s) => s.flexLayout.cellAlign);
+  const cardSize = usePreferencesStore((s) => s.cardSize);
   // Combined support cluster: artifacts/enchantments then planeswalkers, in ONE
   // wrapping row (like the lands column) so it stays a single line until crowded.
   // Keeping it one row keeps the middle-row band ~one card tall so the flex-1
@@ -376,7 +397,8 @@ export function PlayerArea({
   // stay tappable.
   // The corner column's command card floats over the right end of this row, so
   // the row stops short of it rather than putting permanents underneath.
-  const cornerDockCardPadding = `calc(var(--card-base) * var(--card-size-scale) * ${COMMAND_DOCK_INLINE_SCALE} + 1.25rem)`;
+  // The dock under the piles is outside this area's neutral scale context.
+  const cornerDockCardPadding = `calc(var(--card-base) * ${cardSizeMultiplier(cardSize)} * ${COMMAND_DOCK_INLINE_SCALE} + 1.25rem)`;
   const cornerDockReserve = commandZoneInCorner ? {
     paddingRight: "var(--occupied-corner, 0px)",
     paddingLeft: "var(--occupied-left, 0px)",
@@ -510,12 +532,15 @@ export function PlayerArea({
       // surfaces and keep their own classes.
       // In split view the enclosing `OpponentSeatPane` draws the frame around
       // the whole seat (header included); every other view frames its own area.
-      style={turnMarker.active && !splitOverview
-        ? {
-            boxShadow: `inset 0 0 34px 6px ${seatColor}40`,
-            borderRadius: "10px",
-          }
-        : undefined}
+      style={{
+        ...(mode === "focused" && !splitOverview ? FOCUSED_OPPONENT_SCALE_STYLE : null),
+        ...(turnMarker.active && !splitOverview
+          ? {
+              boxShadow: `inset 0 0 34px 6px ${seatColor}40`,
+              borderRadius: "10px",
+            }
+          : null),
+      }}
     >
       <div
         ref={boardColumn}

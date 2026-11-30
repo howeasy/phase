@@ -120,9 +120,7 @@ export function CommandDock({ playerId, isMirrored, splitOverview = false }: Com
         // The commander badge rides above the card: the opponent dock drops far
         // enough for it to clear their library pile.
         className={`flex max-w-none flex-col items-end gap-1 overflow-visible ${isMirrored && !splitOverview ? "mt-8" : ""}`}
-        style={dockStyle(
-          splitOverview ? SPLIT_INLINE_SCALE : isMirrored ? MIRRORED_INLINE_SCALE : COMMAND_DOCK_INLINE_SCALE,
-        )}
+        style={dockStyle(splitOverview ? SPLIT_INLINE_SCALE : isMirrored ? MIRRORED_INLINE_SCALE : COMMAND_DOCK_INLINE_SCALE)}
         data-debug-label="Command"
         data-command-dock={isMirrored ? "opponent" : "player"}
       >

@@ -18,6 +18,7 @@ import {
 } from "../../viewmodel/gameStateView.ts";
 import type { ObjectId, StackDisplayGroup, StackEntry as StackEntryType, StackEntryDisplay } from "../../adapter/types.ts";
 import { getStackCardSize } from "../board/boardSizing.ts";
+import { screenScale } from "../../utils/screenScale.ts";
 import { printingComparison } from "../../services/cardImageLookup.ts";
 import { DraggableWidget } from "../flexlayout/DraggableWidget.tsx";
 
@@ -388,16 +389,21 @@ export function StackDisplay({
   const activeStackEntryId = activeEntry === undefined
     ? null
     : stackEntryRepresentatives.get(activeEntry) ?? activeEntry;
-  const rawCardSize = getStackCardSize(displayStack.length);
   const widthScale =
     viewport.width < 640 ? 0.58 :
       viewport.width < 1024 ? 0.72 :
         viewport.width < 1440 ? 0.86 : 1;
   const heightScale = viewport.height < 820 ? 0.9 : 1;
-  const responsiveScale = widthScale * heightScale * userStackScale;
+  // The stack used to plateau at 1080p. Scale its demand with the table
+  // (`screenScale()` follows the tighter viewport axis), then the panel fit
+  // below caps it to the lane between the prompt and the action rail.
+  const rawCardSize = getStackCardSize(
+    displayStack.length,
+    widthScale * heightScale * userStackScale * screenScale(),
+  );
   const cardSize = {
-    width: Math.max(112, Math.round(rawCardSize.width * responsiveScale)),
-    height: Math.max(156, Math.round(rawCardSize.height * responsiveScale)),
+    width: Math.max(112, rawCardSize.width),
+    height: Math.max(156, rawCardSize.height),
   };
   const staggerX = viewport.width < 768 ? 5 : STAGGER_X;
   // The fan steps by the controller tag's own bottom edge: the next card must

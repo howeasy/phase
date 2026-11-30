@@ -82,6 +82,15 @@ export interface CardArtOverride {
 }
 
 export type CardSizePreference = "small" | "medium" | "large";
+
+/** The card-size preference as a multiplier of the neutral (medium) size.
+ *  Small 0.8×, Large 1.25×. Every consumer that needs the preference as a
+ *  number reads it here instead of repeating the ternary. */
+export function cardSizeMultiplier(size: CardSizePreference): number {
+  if (size === "small") return 0.8;
+  if (size === "large") return 1.25;
+  return 1;
+}
 /** How the hover card-preview behaves on desktop.
  *  "follow" = the preview tracks the cursor (prior fixed behavior, default).
  *  "side"   = the preview docks to the screen edge so it never covers the board.
@@ -168,8 +177,9 @@ export const DEFAULT_MIDDLE_ROW_ORDER: readonly MiddleCell[] = ["lands", "suppor
 /** Table sizes the opponent HUD position is keyed by: 1v1 renders a single pill,
  *  multiplayer a tab strip, so a shared offset wouldn't fit both. */
 export type FlexTableSize = "oneVsOne" | "multiplayer";
-/** A board grid row capped at `min(pct%, pxCap px)` — mirrors today's
- *  `minmax(0,min(12%,100px))` track. The middle (battlefield) row is always
+/** A board grid row capped at `min(pct%, pxCap × screenScale px)` — the stored
+ *  pixel cap is a reference-viewport value (today's `12%`/`100px` at 1080p) and
+ *  grows with `--screen-scale` above it. The middle (battlefield) row is always
  *  `1fr` and absorbs the remainder, so only the top/bottom bands are stored. */
 export interface CappedTrack {
   pct: number;

@@ -206,7 +206,7 @@ import {
 } from "../stores/gameStore.ts";
 import { PLAYER_ID } from "../constants/game";
 import { useUiStore } from "../stores/uiStore.ts";
-import { usePreferencesStore } from "../stores/preferencesStore.ts";
+import { cardSizeMultiplier, usePreferencesStore } from "../stores/preferencesStore.ts";
 import {
   FORMAT_DEFAULTS,
   getOpponentDisplayName,
@@ -1402,7 +1402,7 @@ function GamePageContent({
   const boardBackground = usePreferencesStore((s) => s.boardBackground);
   useEffect(() => {
     const root = document.documentElement;
-    const scale = cardSize === "small" ? 0.8 : cardSize === "large" ? 1.25 : 1;
+    const scale = cardSizeMultiplier(cardSize);
     root.style.setProperty("--card-size-scale", String(scale));
   }, [cardSize]);
 

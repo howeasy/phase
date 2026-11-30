@@ -2,6 +2,7 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useGameStore } from "../../../stores/gameStore.ts";
+import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import {
   buildCommanderGameObject,
   buildObjectMap,
@@ -45,7 +46,28 @@ describe("PlayerArea", () => {
   });
 
   afterEach(() => {
+    usePreferencesStore.setState({ cardSize: "medium" });
     cleanup();
+  });
+
+  it.each(["small", "medium", "large"] as const)("keeps a focused board neutral at %s without changing owner or split scales", (cardSize) => {
+    // The preference scales the middle band in CSS. If that scale reached the
+    // opponent area, a larger setting would eat the creature lane and make the
+    // opponent's creatures smaller (the 4K Large-below-Medium inversion).
+    usePreferencesStore.setState({ cardSize });
+    const focused = render(<PlayerArea playerId={1} mode="focused" />);
+    const opponent = focused.container.querySelector<HTMLElement>('[data-testid="player-area-1"]');
+    expect(opponent?.style.getPropertyValue("--card-size-scale")).toBe("1");
+    focused.unmount();
+    cleanup();
+
+    const own = render(<PlayerArea playerId={0} mode="full" />);
+    const ownArea = own.container.querySelector<HTMLElement>('[data-testid="player-area-0"]');
+    expect(ownArea?.style.getPropertyValue("--card-size-scale")).toBe("");
+    own.unmount();
+    const split = render(<PlayerArea playerId={1} mode="focused" splitOverview />);
+    expect(split.container.querySelector<HTMLElement>('[data-testid="player-area-1"]')
+      ?.style.getPropertyValue("--card-size-scale")).toBe("");
   });
 
   it("lights the active seat's board with its seat colour and dims the idle board", () => {

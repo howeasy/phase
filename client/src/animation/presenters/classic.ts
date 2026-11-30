@@ -159,7 +159,6 @@ const CARD_SIZE_VARIABLES = [
   "--card-h",
   "--hand-card-scale",
   "--hand-fan-width-budget",
-  "--hand-card-width-budget",
 ] as const;
 
 /** Castable wing cards currently rendered in one player's fan. */
