@@ -219,6 +219,14 @@
     }
   },
   "actionButton": {
+    "attackPreviewUnavailable": "Anteprima dell'attacco non disponibile. Le modifiche sono proposte; inviale al motore per la convalida o riprova.",
+    "attackPreviewPending": "Verifica della selezione degli attaccanti in corso.",
+    "retryAttackPreview": "Riprova l'anteprima dell'attacco",
+    "validateAttackers": "Invia attaccanti per la convalida",
+    "blockPreviewUnavailable": "Anteprima dei blocchi non disponibile. Invia la selezione al motore per la convalida o riprova.",
+    "blockPreviewPending": "Verifica della selezione dei bloccanti in corso. Puoi continuare a modificarla.",
+    "retryBlockPreview": "Riprova l'anteprima dei blocchi",
+    "validateBlockers": "Invia bloccanti per la convalida",
     "clearAttackers": "Cancella attaccanti",
     "attackWithAll": "Attacca con tutti",
     "confirmAttackers": "Conferma attaccanti ({{count}})",

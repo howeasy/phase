@@ -219,6 +219,14 @@
     }
   },
   "actionButton": {
+    "attackPreviewUnavailable": "Aperçu de l'attaque indisponible. Les modifications sont des propositions ; soumettez-les au moteur pour validation ou réessayez.",
+    "attackPreviewPending": "Vérification de la sélection des attaquants.",
+    "retryAttackPreview": "Réessayer l'aperçu de l'attaque",
+    "validateAttackers": "Soumettre les attaquants pour validation",
+    "blockPreviewUnavailable": "Aperçu des blocages indisponible. Soumettez la sélection au moteur pour validation ou réessayez.",
+    "blockPreviewPending": "Vérification de la sélection des bloqueurs. Vous pouvez continuer à la modifier.",
+    "retryBlockPreview": "Réessayer l'aperçu des blocages",
+    "validateBlockers": "Soumettre les bloqueurs pour validation",
     "clearAttackers": "Effacer les attaquants",
     "attackWithAll": "Attaquer avec tous",
     "confirmAttackers": "Confirmer les attaquants ({{count}})",

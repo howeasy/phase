@@ -340,6 +340,104 @@ fn end_step_destination_predicts_mandatory_discard_not_uneventful_cleanup() {
     }
 }
 
+/// CR 117.3d + CR 605.3: tapping a land for mana is not a meaningful priority
+/// decision, so it must not acknowledge an AutoPass interruption. An opposing
+/// Lightning Bolt interrupts P1's AutoPass; tapping the first Island to prepare
+/// Counterspell must leave P1's window standing so the second Island can pay.
+#[test]
+fn mana_preparation_does_not_acknowledge_an_autopass_interruption() {
+    let db = crate::support::shared_card_db().unwrap();
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let bolt = sc.add_real_card(P0, "Lightning Bolt", Zone::Hand, db);
+    let counterspell = sc.add_real_card(P1, "Counterspell", Zone::Hand, db);
+    for _ in 0..2 {
+        sc.add_real_card(P1, "Island", Zone::Battlefield, db);
+    }
+    sc.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![])],
+    );
+    let mut runner = sc.build();
+    passing_mode(&mut runner, P0, PriorityPassingMode::FullControl);
+    passing_mode(&mut runner, P1, PriorityPassingMode::AutoPass);
+
+    runner.cast(bolt).target_player(P1).commit();
+    runner.act(GameAction::PassPriority).unwrap();
+    assert_eq!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player: P1 }
+    );
+    assert!(
+        runner.state().priority_passing_interrupted(P1),
+        "the opposing Bolt interrupted P1's AutoPass"
+    );
+
+    let tap_island = |runner: &mut GameRunner| {
+        let tap =
+            engine::game::mana_sources::activatable_mana_actions_for_player(runner.state(), P1)
+                .into_iter()
+                .find(|action| matches!(action, GameAction::TapLandForMana { .. }))
+                .expect("an untapped Island");
+        runner.act(tap).unwrap();
+    };
+    tap_island(&mut runner);
+    assert!(
+        runner.state().priority_passing_interrupted(P1),
+        "preparing mana must not consent to pass the interrupted window"
+    );
+    assert_eq!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player: P1 },
+        "P1 still holds the window after the first mana ability"
+    );
+
+    tap_island(&mut runner);
+    runner.cast(counterspell).target_object(bolt).commit();
+    runner.resolve_top();
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.life(P1), 20, "the Bolt was countered");
+    assert_eq!(runner.state().objects[&bolt].zone, Zone::Graveyard);
+}
+
+/// CR 500.5 + CR 616.1: leaving End with unspent mana and two step-end mana
+/// handlers that order differently opens a replacement choice before cleanup,
+/// so a pass has no settled destination. Omnath, Locus of All makes the mana
+/// black instead and Horizon Stone makes it colorless instead; either order
+/// reaches a different pool, so the affected player chooses.
+#[test]
+fn end_step_destination_reports_unknown_when_step_end_mana_ordering_can_intervene() {
+    let db = crate::support::shared_card_db().unwrap();
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::End);
+    sc.add_real_card(P0, "Omnath, Locus of All", Zone::Battlefield, db);
+    sc.add_real_card(P0, "Horizon Stone", Zone::Battlefield, db);
+    sc.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(ManaType::Green, ObjectId(0), false, vec![])],
+    );
+    let mut runner = sc.build();
+    for seat in [P0, P1] {
+        passing_mode(&mut runner, seat, PriorityPassingMode::FullControl);
+    }
+    assert_eq!(
+        derive_views(runner.state(), Some(P0)).pass_destination,
+        Some(PassDestination::Unknown),
+        "the displayed destination must not promise a transition the choice interrupts"
+    );
+    for seat in [P0, P1] {
+        apply(runner.state_mut(), seat, GameAction::PassPriority).unwrap();
+    }
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::ReplacementChoice { player: P0, .. }
+        ),
+        "reach: the actual passes open the step-end mana ordering choice, found {:?}",
+        runner.state().waiting_for
+    );
+}
+
 fn announce(runner: &mut GameRunner, player: PlayerId, spell: ObjectId) {
     let card_id = runner.state().objects[&spell].card_id;
     apply(

@@ -12378,7 +12378,10 @@ pub fn preview_interaction(
         // CR 508.1h-j + CR 509.1d-f: structural draft proof never spends or
         // certifies payment. Do not enter the unbounded declaration validator
         // again through simulation after the bounded assessment.
-        if !matches!(assessment.verdict, InteractionDraftVerdict::Confirmable | InteractionDraftVerdict::PayableUnproved) {
+        if !matches!(
+            assessment.verdict,
+            InteractionDraftVerdict::Confirmable | InteractionDraftVerdict::PayableUnproved
+        ) {
             return rejected_draft(
                 if assessment.verdict == InteractionDraftVerdict::Unavailable {
                     InteractionReasonCode::UnsupportedResponse
@@ -12399,7 +12402,10 @@ pub fn preview_interaction(
             request_id: request.request_id.clone(),
             interaction_id: request.interaction_id.clone(),
             status: InteractionPreviewStatus::Confirmable,
-            progress: InteractionProgress { confirmable: true, ..InteractionProgress::default() },
+            progress: InteractionProgress {
+                confirmable: true,
+                ..InteractionProgress::default()
+            },
             outcome: InteractionOutcomeCode::Preserved,
             summaries: vec![InteractionSummaryCode::ConfirmAvailable],
             shortcut_preview: None,
@@ -12468,7 +12474,10 @@ pub fn preview_interaction_with_rejection(
         combat_draft_assessment(state, &filtered, &request.interaction_id, &request.response)
             .map_err(action_rejection_for_interaction_reason)?;
     if let Some(assessment) = &draft {
-        if !matches!(assessment.verdict, InteractionDraftVerdict::Confirmable | InteractionDraftVerdict::PayableUnproved) {
+        if !matches!(
+            assessment.verdict,
+            InteractionDraftVerdict::Confirmable | InteractionDraftVerdict::PayableUnproved
+        ) {
             return Ok(InteractionPreview {
                 request_id: request.request_id.clone(),
                 interaction_id: request.interaction_id.clone(),
@@ -12490,7 +12499,10 @@ pub fn preview_interaction_with_rejection(
             request_id: request.request_id.clone(),
             interaction_id: request.interaction_id.clone(),
             status: InteractionPreviewStatus::Confirmable,
-            progress: InteractionProgress { confirmable: true, ..InteractionProgress::default() },
+            progress: InteractionProgress {
+                confirmable: true,
+                ..InteractionProgress::default()
+            },
             outcome: InteractionOutcomeCode::Preserved,
             summaries: vec![InteractionSummaryCode::ConfirmAvailable],
             shortcut_preview: None,

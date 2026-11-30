@@ -302,10 +302,79 @@ fn cleanup_pass_destination(state: &GameState) -> PassDestination {
         || !state.delayed_triggers.is_empty()
         || !state.deferred_triggers.is_empty()
     {
-        PassDestination::Unknown
-    } else {
-        PassDestination::NextTurn
+        return PassDestination::Unknown;
     }
+    // CR 500.5 + CR 616.1: leaving the End step raises the step-end
+    // empty-mana event, and two step-end mana handlers that order differently
+    // open the affected player's replacement choice before cleanup. A pass
+    // cannot settle that transition without asking, so it has no destination.
+    if step_end_mana_settlement_may_prompt(state) {
+        return PassDestination::Unknown;
+    }
+    PassDestination::NextTurn
+}
+
+/// CR 500.5 + CR 616.1: whether the step-end empty-mana event raised on the
+/// way out of this step can open a player's replacement ordering choice. Mirrors
+/// `drain_pending_phase_transition_progress`'s candidate view: the same
+/// `None`-expiry units, the same step-end handler scan, and the replacement
+/// authority's own ordering-materiality test. Identification is read-only on a
+/// clone because `find_applicable_replacements` reads the pending handler list
+/// the drain installs on the state.
+fn step_end_mana_settlement_may_prompt(state: &GameState) -> bool {
+    use crate::types::mana::{UnitDecision, UnitDisposition};
+
+    let keep_for_infinite_mana = |player: PlayerId| {
+        state.debug_infinite_mana.contains(&player)
+            || super::horde::has_horde_infinite_mana(state, player)
+    };
+    let mut probe = None;
+    for player in super::players::apnap_order(state) {
+        if keep_for_infinite_mana(player) {
+            continue;
+        }
+        let Some(seat) = state.players.iter().find(|p| p.id == player) else {
+            continue;
+        };
+        let units: Vec<UnitDecision> = seat
+            .mana_pool
+            .units()
+            .enumerate()
+            .filter(|(_, unit)| unit.expiry.is_none())
+            .map(|(idx, unit)| UnitDecision {
+                pool_index: idx,
+                color: unit.color,
+                disposition: UnitDisposition::Drop,
+            })
+            .collect();
+        if units.is_empty() {
+            continue;
+        }
+        // One mandatory handler rewrites dispositions without a choice; only
+        // two or more competing candidates can make the order material.
+        let handlers = scan_step_end_mana_handlers(state, player);
+        if handlers.len() < 2 {
+            continue;
+        }
+        let probe = probe.get_or_insert_with(|| state.clone());
+        probe.pending_step_end_mana_handlers = handlers;
+        let proposed = ProposedEvent::EmptyManaPool {
+            player_id: player,
+            units,
+            applied: HashSet::new(),
+        };
+        let candidates = replacement::find_applicable_replacements(
+            probe,
+            &proposed,
+            replacement::replacement_registry(),
+        );
+        if candidates.len() >= 2
+            && replacement::replacement_ordering_is_material(probe, &candidates, &proposed)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// A replaced step can consume a one-shot skip or unwind a nested inserted

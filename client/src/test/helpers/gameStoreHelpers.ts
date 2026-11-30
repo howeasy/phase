@@ -4,7 +4,7 @@ import { vi } from "vitest";
 import type { AttackTarget, EngineAdapter, GameAction, GameState, InteractionPreview, InteractionPreviewRequest, WaitingFor, ViewerInteraction } from "../../adapter/types";
 import { useGameStore, type GameStore } from "../../stores/gameStore";
 import { buildGameState, recommendedPassView } from "../factories/gameStateFactory";
-import type { BlockDraftSupport, BlockRooms } from "../../game/choiceDraft";
+import type { AttackDraftSupport, BlockDraftSupport, BlockRooms } from "../../game/choiceDraft";
 import { useUiStore } from "../../stores/uiStore";
 import { getPlayerId } from "../../hooks/usePlayerId";
 import type { InteractionChoiceId, InteractionId } from "../../adapter/generated/interaction";
@@ -51,6 +51,9 @@ export function seedBlockDraftSupport(additions: [number, number][], verdict: "c
 export function seedBlockDraftScenario(
   declarations: readonly (readonly [number, number][])[],
   synchronous = true,
+  /** Exact declarations that require a CR 509.1d-f block payment (Archangel of
+   * Tithes). They read `payableUnproved` and stay out of the free frontier. */
+  payable: (declaration: readonly (readonly [number, number])[]) => boolean = () => false,
 ) {
   stopBlockDraftScenario?.();
   const ui = useUiStore.getState();
@@ -96,15 +99,21 @@ export function seedBlockDraftScenario(
   };
   const offer = { ...priorOffer, viewer };
   const key = (blocker: number, attacker: number) => `${blocker}:${attacker}`;
-  const complete = declarations.map((pairs) => new Set(pairs.map(([b, a]) => key(b, a))));
-  const assess = (base: Map<number, Set<number>>): BlockDraftSupport & { verdict: "confirmable" | "incomplete" | "impossible" } => {
+  const complete = declarations.map((pairs) => ({
+    set: new Set(pairs.map(([b, a]) => key(b, a))),
+    free: !payable(pairs),
+  }));
+  const assess = (base: Map<number, Set<number>>): BlockDraftSupport => {
     const pins = new Set([...base].flatMap(([b, targets]) => [...targets].map((a) => key(b, a))));
-    const completions = complete.filter((candidate) => [...pins].every((pin) => candidate.has(pin)));
-    const verdict = completions.some((candidate) => candidate.size === pins.size) ? "confirmable"
-      : completions.length > 0 ? "incomplete" : "impossible";
+    const completions = complete.filter((candidate) => [...pins].every((pin) => candidate.set.has(pin)));
+    const exact = completions.find((candidate) => candidate.set.size === pins.size);
+    const verdict: BlockDraftSupport["verdict"] = exact === undefined
+      ? (completions.length > 0 ? "incomplete" : "impossible")
+      : exact.free ? "confirmable" : "payableUnproved";
     return {
       key: [...pins].sort().join(","), offer, base, verdict, pending: false,
-      additions: new Set(completions.flatMap((candidate) => [...candidate].filter((edge) => !pins.has(edge)))),
+      additions: new Set(completions.filter((candidate) => candidate.free)
+        .flatMap((candidate) => [...candidate.set].filter((edge) => !pins.has(edge)))),
     };
   };
   const answer = (request: InteractionPreviewRequest): InteractionPreview => {
@@ -178,8 +187,13 @@ export function setGameStoreForTest({
 }
 
 /** Scripted complete declarations, not a TypeScript legality implementation.
- * Exercises the real client preview ingress and opaque-ID decoding. */
-export function seedAttackDraftScenario(declarations: readonly (readonly [number, AttackTarget][])[]) {
+ * Exercises the real client preview ingress and opaque-ID decoding. `payable`
+ * marks exact declarations whose printed attacker tax (Propaganda) the reducer
+ * must quote: they read `payableUnproved` and stay out of the free frontier. */
+export function seedAttackDraftScenario(
+  declarations: readonly (readonly [number, AttackTarget][])[],
+  payable: (declaration: readonly (readonly [number, AttackTarget])[]) => boolean = () => false,
+) {
   const game = useGameStore.getState();
   const prompt = game.waitingFor;
   if (prompt?.type !== "DeclareAttackers" || !game.gameState) throw new Error("Expected attacker prompt");
@@ -234,8 +248,13 @@ export function seedAttackDraftScenario(declarations: readonly (readonly [number
     const completions = declarations.filter((declaration) =>
       selected.every((id) => declaration.some(([attacker]) => attacker === id))
       && pins.every((pin) => declaration.some(([id, target]) => id === pin.id && targetKey(target) === targetKey(pin.target))));
-    const verdict = completions.some((declaration) => declaration.length === pins.length) ? "confirmable"
-      : completions.length ? "incomplete" : "impossible";
+    const freeCompletions = completions.filter((declaration) => !payable(declaration));
+    const exact = completions.find((declaration) => declaration.length === pins.length);
+    // CR 508.1h-j: a complete taxed declaration is payable, not confirmable;
+    // only the reducer may quote and collect the payment.
+    const verdict: AttackDraftSupport["verdict"] = exact === undefined
+      ? (completions.length ? "incomplete" : "impossible")
+      : payable(exact) ? "payableUnproved" : "confirmable";
     const confirmable = verdict === "confirmable";
     return {
       requestId: request.requestId, interactionId,
@@ -243,7 +262,7 @@ export function seedAttackDraftScenario(declarations: readonly (readonly [number
       progress: { selected: pins.length, minimum: 0, maximum: null, aggregate: null, confirmable },
       outcome: "preserved", summaries: [],
       draft: { verdict, additions: edges.filter((edge) => !pins.some((pin) => pin.id === edge.id)
-        && completions.some((declaration) => declaration.some(([id, target]) =>
+        && freeCompletions.some((declaration) => declaration.some(([id, target]) =>
           id === edge.id && targetKey(target) === targetKey(edge.target))))
         .map((edge) => ({ sourceId: source(edge.id), targetId: targetId(edge.target), group: null })) },
     };

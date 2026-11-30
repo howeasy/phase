@@ -16327,6 +16327,53 @@ mod state_transport_derived_tests {
                 SPECTATOR_PLAYER_ID,
                 false,
             );
+            // Positive/negative recommendation control on the private seat:
+            // reach P2's own quiet window through the ordinary pass pipeline.
+            // P2 is taken off AutoPass so the window stays observable; the
+            // engine must recommend passing when P2 has nothing to cast
+            // (`has_response == false`) and withhold it when P2's private hand
+            // holds the instant (`has_response == true`). An implementation
+            // that returns false for every recommendation fails the first leg.
+            let quiet_state = session.state.clone();
+            let quiet_revision = session.state_revision;
+            session
+                .handle_action(
+                    &tokens[2],
+                    GameAction::SetPriorityPassingMode {
+                        mode: PriorityPassingMode::Standard,
+                    },
+                )
+                .unwrap();
+            for _ in 0..2 {
+                session
+                    .handle_action(&tokens[0], GameAction::PassPriority)
+                    .unwrap();
+            }
+            assert!(
+                matches!(
+                    session.state.waiting_for,
+                    WaitingFor::Priority { player } if player == P2
+                ),
+                "the active team's passes reach P2, found {:?}",
+                session.state.waiting_for
+            );
+            let decision = DecisionSnapshot::from_state(&session.state);
+            let ServerMessage::GameStarted {
+                auto_pass_recommended,
+                viewer_interaction,
+                ..
+            } = build_game_started_message(&session, &decision, P2, None, vec![])
+            else {
+                panic!("expected a game frame");
+            };
+            assert_eq!(
+                auto_pass_recommended, !has_response,
+                "P2's own window: recommend passing only when its private hand \
+                 holds no answer"
+            );
+            assert_eq!(viewer_interaction.auto_pass_recommended, auto_pass_recommended);
+            session.state = quiet_state;
+            session.state_revision = quiet_revision;
             let card_id = session.state.objects[&land].card_id;
             let result = session
                 .handle_action(
@@ -16363,6 +16410,41 @@ mod state_transport_derived_tests {
                 SPECTATOR_PLAYER_ID,
                 true,
             );
+            // Interrupted-negative control: the same seat, now the actual
+            // priority owner over P0's Ankh trigger, must not be recommended to
+            // auto-pass the response window it interrupted.
+            let interrupted_state = session.state.clone();
+            let interrupted_revision = session.state_revision;
+            for _ in 0..2 {
+                session
+                    .handle_action(&tokens[0], GameAction::PassPriority)
+                    .unwrap();
+            }
+            assert!(
+                matches!(
+                    session.state.waiting_for,
+                    WaitingFor::Priority { player } if player == P2
+                ),
+                "the active team's passes reach P2's response window, found {:?}",
+                session.state.waiting_for
+            );
+            assert!(session.state.priority_passing_interrupted(P2));
+            let decision = DecisionSnapshot::from_state(&session.state);
+            let ServerMessage::GameStarted {
+                auto_pass_recommended,
+                viewer_interaction,
+                ..
+            } = build_game_started_message(&session, &decision, P2, None, vec![])
+            else {
+                panic!("expected a game frame");
+            };
+            assert!(
+                !auto_pass_recommended,
+                "an interrupted private response window must not recommend passing"
+            );
+            assert!(!viewer_interaction.auto_pass_recommended);
+            session.state = interrupted_state;
+            session.state_revision = interrupted_revision;
             for viewer in [P0, P1, P2, P3] {
                 let when = Instant::now();
                 session.mark_disconnected_at(viewer, when);

@@ -24,6 +24,7 @@ use engine::game::derived_views::{
 use engine::game::effects::life::apply_life_loss;
 use engine::game::engine::{apply, start_game};
 use engine::types::actions::GameAction;
+use engine::types::custom_format::CustomFormatDef;
 use engine::types::events::GameEvent;
 use engine::types::format::{ChallengeDeck, FormatConfig};
 use engine::types::game_state::WaitingFor;
@@ -96,6 +97,46 @@ fn individual_seats_publish_the_configured_life() {
 
     assert_eq!(views.starting_life.get(&PlayerId(0)), Some(&20));
     assert_eq!(views.starting_life.get(&PlayerId(1)), Some(&20));
+    assert_published_matches_seed(&state);
+}
+
+/// CR 119.1 + CR 810.4: a team_based custom format is not a Two-Headed Giant
+/// game, so its teams pool no life. A four-seat 2HG lobby saved as a custom
+/// format still deals each seat 15, and the published per-seat starting life
+/// must be that dealt share — never the 30-point bank the seats do not share.
+#[test]
+fn custom_team_format_publishes_the_seat_share_it_dealt() {
+    let source = FormatConfig::two_headed_giant();
+    let def = CustomFormatDef::from_lobby_config("House Two-Headed".to_string(), &source)
+        .expect("Two-Headed Giant is saveable as a custom format");
+    let config = FormatConfig::for_custom_rules(&def.rules);
+    assert!(config.team_based, "the saved configuration keeps its teams");
+
+    let state = GameState::new(config, 4, 42);
+    assert_eq!(
+        state.players.iter().map(|p| p.life).collect::<Vec<_>>(),
+        [15, 15, 15, 15],
+        "construction deals the 30-point team total across its two seats"
+    );
+    for seat in 0..4u8 {
+        assert_eq!(
+            state.starting_life_total(PlayerId(seat)),
+            15,
+            "seat {seat}: its own starting life total is the dealt share, not the team bank"
+        );
+    }
+    let views = derive_views(&state, None);
+    for seat in 0..4u8 {
+        assert_eq!(
+            views.starting_life.get(&PlayerId(seat)),
+            Some(&15),
+            "seat {seat}: the published denominator is the dealt share"
+        );
+    }
+    assert!(
+        views.shared_life.is_empty(),
+        "the seats pool no life, so there is no shared side to publish"
+    );
     assert_published_matches_seed(&state);
 }
 

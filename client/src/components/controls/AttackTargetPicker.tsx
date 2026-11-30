@@ -28,7 +28,7 @@ import type { TooltipTouch } from "../ui/GameplayTooltip.tsx";
 import { useAimDrag } from "../../hooks/useAimDrag.ts";
 import { AimDragArrow } from "../targeting/AimDragArrow.tsx";
 import { targetRefAtPoint } from "../../game/targetRefAtPoint.ts";
-import { attackSupportIsLive, draftCanRetain, draftCanSubmit, requestAttackDraftSupport, type AttackDraftSupport } from "../../game/choiceDraft";
+import { attackSupportIsLive, draftCanSubmit, requestAttackDraftSupport, type AttackDraftSupport } from "../../game/choiceDraft";
 
 /** Internal assignment map: every attacker maps to its chosen target, or `null`
  *  while it sits in the Unassigned bucket. */
@@ -136,12 +136,6 @@ export function AttackTargetPicker({
     return () => { cancelled = true; };
   }, [assignments, selectedAttackers, prompt, viewer, epoch, previewRevision]);
   const liveSupport = attackSupportIsLive(support) ? support : null;
-  const supportedTargets = (id: ObjectId) => liveSupport ? editTargets.get(id) ?? [] : [];
-  const canIncrement = (stack: AttackerStack, target: AttackTarget) => {
-    const id = lowestUnassigned(stack, assignments);
-    return id !== null && (liveSupport?.verdict === "unavailable"
-      || supportedTargets(id).some((offered) => attackTargetKey(offered) === attackTargetKey(target)));
-  };
 
   const gameState = useGameStore((s) => s.gameState);
   const playerNames = useMultiplayerStore((s) => s.playerNames);
@@ -176,6 +170,26 @@ export function AttackTargetPicker({
     (id: ObjectId) => sortTargets(attackTargetsForAttacker(id, validTargetsByAttacker, validTargets)),
     [sortTargets, validTargetsByAttacker, validTargets],
   );
+
+  // Editing candidates are the engine's own per-attacker targets. The free
+  // frontier only proves a placement needs no payment; a paid one (Propaganda)
+  // is still an editable proposal, and exact authoritative validation decides
+  // it on Confirm. Offering the frontier alone made every taxed target inert.
+  const supportedTargets = (id: ObjectId) => {
+    if (!liveSupport) return [];
+    const free = editTargets.get(id) ?? [];
+    const engine = targetsFor(id);
+    const seen = new Set(free.map(attackTargetKey));
+    return [...free, ...engine.filter((target) => !seen.has(attackTargetKey(target)))];
+  };
+  const canIncrement = (stack: AttackerStack, target: AttackTarget) => {
+    const id = lowestUnassigned(stack, assignments);
+    if (id === null) return false;
+    // CR 508.1b: the engine's map offers each attachable defender; an
+    // exhaustion verdict leaves the proposal editable for explicit validation.
+    return liveSupport?.verdict === "unavailable"
+      || supportedTargets(id).some((offered) => attackTargetKey(offered) === attackTargetKey(target));
+  };
 
   // This intersection supplies batch proposals, not joint legality. Each
   // button previews its entire pinned batch before placing or submitting it.
@@ -299,8 +313,10 @@ export function AttackTargetPicker({
     fn(next);
     const sequence = ++editSequence.current;
     void requestAttackDraftSupport(selectedAttackers, aimedAssignments(next)).then((answer) => {
+      // CR 508.1h-j: an exact taxed batch is a retained paid proposal; only an
+      // impossible batch is discarded. Confirm revalidates before dispatching.
       if (sequence !== editSequence.current || !attackSupportIsLive(answer)
-        || (!draftCanRetain(answer.verdict) && answer.verdict !== "unavailable")) return;
+        || answer.verdict === "impossible") return;
       setAssignments(next);
       setSupport(answer);
     }).catch(() => { /* Keep the last accepted placement. */ });

@@ -18,6 +18,7 @@ import {
   recommendedPassView,
 } from "../../../test/factories/gameStateFactory.ts";
 import { ActionButton } from "../ActionButton";
+import { canPickAttacker } from "../../../game/choiceDraft";
 import { seedAttackDraftScenario, seedBlockDraftScenario, seedBlockDraftSupport, seedBlockRooms } from "../../../test/helpers/gameStoreHelpers";
 
 vi.mock("../../../game/dispatch.ts", async (importOriginal) => ({
@@ -927,6 +928,35 @@ describe("combat preview admission through the real client ingress", () => {
     expect(useUiStore.getState().selectedAttackers).toEqual([100]);
     expect([...useUiStore.getState().attackTargetAssignments]).toEqual([[100, target]]);
     expect(dispatchAction).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Confirm Attackers (1)" })); });
+    expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({
+      type: "DeclareAttackers", data: { attacks: [[100, target]], bands: [] },
+    });
+  });
+
+  it("selects a taxed attacker and reaches payment for the legal one-creature attack", async () => {
+    const target = { type: "Player", data: 1 } as const;
+    const prompt: WaitingFor = { type: "DeclareAttackers", data: {
+      player: 0, valid_attacker_ids: [100, 101], valid_attack_targets: [target],
+      valid_attack_targets_by_attacker: { 100: [target], 101: [target] },
+    } };
+    useGameStore.setState({ gameMode: "local", waitingFor: prompt, pendingUndoId: null,
+      gameState: { ...createGameState(prompt), phase: "DeclareAttackers", active_player: 0, auto_pass: {} } });
+    // Propaganda: "Creatures can't attack you unless their controller pays {2}
+    // for each creature they control that's attacking you." Silent Arbiter:
+    // "No more than one creature can attack each combat." Each one-creature
+    // attack is legal but taxed; the empty draft is confirmable and free.
+    seedAttackDraftScenario([[], [[100, target]], [[101, target]]],
+      (declaration) => declaration.length > 0);
+    await act(async () => { render(<ActionButton />); });
+
+    // The empty draft's confirmable verdict contains no free addition, so the
+    // source gate must offer the engine's own candidates instead.
+    expect(canPickAttacker(100)).toBe(true);
+    expect(canPickAttacker(101)).toBe(true);
+
+    await act(async () => { useUiStore.getState().toggleAttacker(100); });
+    expect(useUiStore.getState().selectedAttackers).toEqual([100]);
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Confirm Attackers (1)" })); });
     expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({
       type: "DeclareAttackers", data: { attacks: [[100, target]], bands: [] },

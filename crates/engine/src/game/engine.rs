@@ -1613,9 +1613,16 @@ fn apply_action_boundary_core(
             mode: AutoPassRequest::ArmTurnBoundary { .. }
         }
     );
+    // CR 117.3d + CR 605.3: a mana ability is not a meaningful priority
+    // decision (`GameAction::is_mana_ability`), so preparing a response must
+    // not acknowledge the interruption it is responding to. Only a real
+    // priority choice clears the AutoPass interruption latch; otherwise the
+    // first tapped land would forfeit the window before the player can pay for
+    // the answer.
     if !arms_turn
         && ((matches!(state.waiting_for, WaitingFor::Priority { .. })
             && !action.is_submitter_scoped()
+            && !action.is_mana_ability()
             && !matches!(action, GameAction::RevokeResolveAllConsent { .. }))
             || matches!(
                 action,
@@ -9067,12 +9074,15 @@ pub(crate) fn apply_recorded_action(
                 )
             })?,
     };
+    // A recorded action is replayed inside an outer boundary that publishes the
+    // net result (a payment transaction's buffered events, or a probe that is
+    // discarded), so this replay owns no client-visible boundary of its own.
     apply_action_boundary_for_semantic_owner(
         state,
         authenticated_actor,
         semantic_owner,
         action,
-        PublicFinalizeMode::Immediate,
+        PublicFinalizeMode::RulesOnly,
     )
 }
 
@@ -9095,7 +9105,10 @@ pub(crate) fn apply_admitted_recorded_action(
         None,
         false,
     )?;
-    finish_action_boundary(state, raw, PublicFinalizeMode::Immediate)
+    // Nested transcript/speculative position: the outer boundary publishes the
+    // settled net change, so replaying an inner action must not emit its own
+    // presentation diff.
+    finish_action_boundary(state, raw, PublicFinalizeMode::RulesOnly)
 }
 
 /// Simulation-apply variant of [`apply_as_current`] for throwaway clones that
@@ -29083,6 +29096,124 @@ mod power_toughness_presentation_tests {
     fn a_decrease_wider_than_i32_is_exact() {
         let expected = -i64::from(i32::MAX) - 2;
         assert_eq!(presented_deltas(i32::MAX, -2), (expected, expected));
+    }
+
+    /// CR 732.2a: a recorded action is replayed inside an outer boundary that
+    /// publishes the settled result, so the replay itself must not emit the
+    /// per-action presentation diff. Shivan Dragon's `{R}: This creature gets
+    /// +1/+0 until end of turn.` changes power; the replay publishes nothing
+    /// even though the action's settled reading does change.
+    #[test]
+    fn a_recorded_action_replay_publishes_no_nested_presentation() {
+        use crate::database::card_db::CardDatabase;
+        use crate::game::scenario::{GameScenario, P0};
+        use crate::game::scenario_db::GameScenarioDbExt;
+        use crate::types::actions::CastPaymentMode;
+        use crate::types::mana::{ManaType, ManaUnit};
+        let db = CardDatabase::from_integration_fixture().unwrap();
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let dragon = scenario.add_real_card(P0, "Shivan Dragon", Zone::Battlefield, &db);
+        scenario.with_mana_pool(
+            P0,
+            vec![ManaUnit::new(ManaType::Red, ObjectId(0), false, Vec::new())],
+        );
+        let mut state = scenario.build().state().clone();
+        state.active_player = P0;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+        let index = state.objects[&dragon]
+            .abilities
+            .iter()
+            .position(|ability| ability.kind == crate::types::ability::AbilityKind::Activated)
+            .expect("Shivan Dragon's pump ability");
+        let result = apply_admitted_recorded_action(
+            &mut state,
+            P0,
+            P0,
+            GameAction::ActivateAbility {
+                source_id: dragon,
+                ability_index: index,
+                payment_mode: CastPaymentMode::Auto,
+            },
+        )
+        .expect("the recorded activation replays");
+        assert!(
+            !result.events.iter().any(|event| matches!(
+                event,
+                GameEvent::PowerToughnessChanged {
+                    kind: PowerToughnessChangeKind::BoundaryPresentation,
+                    ..
+                }
+            )),
+            "a nested replay must not publish a presentation diff: {:?}",
+            result.events
+        );
+        assert_eq!(state.objects[&dragon].power, Some(6));
+    }
+
+    /// CR 732.2a: the restored runner owns its own boundary, so when its
+    /// auto-pass drive resolves a P/T-changing spell it publishes the settled
+    /// delta. Both seats consent with `UntilStackEmpty`, which the runner
+    /// clears as the stack empties; the pump is still live at the boundary.
+    #[test]
+    fn the_restored_runner_publishes_the_pump_it_resolves() {
+        use crate::database::card_db::CardDatabase;
+        use crate::game::scenario::{GameScenario, P0, P1};
+        use crate::game::scenario_db::GameScenarioDbExt;
+        use crate::types::mana::{ManaType, ManaUnit};
+        let db = CardDatabase::from_integration_fixture().unwrap();
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, &db);
+        let growth = scenario.add_real_card(P0, "Giant Growth", Zone::Hand, &db);
+        scenario.with_mana_pool(
+            P0,
+            vec![ManaUnit::new(
+                ManaType::Green,
+                ObjectId(0),
+                false,
+                Vec::new(),
+            )],
+        );
+        let mut runner = scenario.build();
+        runner.cast(growth).target_object(bears).commit();
+        let mut state = runner.state().clone();
+        let depth = state.stack.len();
+        for seat in [P0, P1] {
+            state.auto_pass.insert(
+                seat,
+                AutoPassMode::UntilStackEmpty {
+                    initial_stack_len: depth,
+                    policy: StackResolutionPolicy::Committed,
+                },
+            );
+        }
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+        let result = resume_stack_resolution_session_runner(&mut state)
+            .expect("the consented drive resolves the pump");
+        assert!(state.stack.is_empty());
+        assert_eq!(state.objects[&bears].power, Some(5));
+        let presentations: Vec<(ObjectId, i64, i64)> = result
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                GameEvent::PowerToughnessChanged {
+                    object_id,
+                    power_delta,
+                    toughness_delta,
+                    kind: PowerToughnessChangeKind::BoundaryPresentation,
+                    ..
+                } => Some((*object_id, *power_delta, *toughness_delta)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            presentations,
+            [(bears, 3, 3)],
+            "the runner publishes exactly the settled pump: {:?}",
+            result.events
+        );
     }
 
     #[test]

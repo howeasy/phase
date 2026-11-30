@@ -56,8 +56,8 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
   const gestureObjectId = gesture?.objectId ?? null;
   const motionOff = shouldReduceMotion || animationSpeedMultiplier <= 0;
   const returnTransition = motionOff ? { duration: 0 } : CARD_RETURN_TRANSITION;
-  // Refused above the line: hold the lift through the shake, then glide home.
-  // Both beats use the selected speed; reduced motion keeps the plain return.
+  // Refused above the line: 170ms shake while still raised, then a 280ms
+  // cubic ease-out glide home. Reduced motion / speed 0 keeps the plain return.
   const refused = returning && gesture?.refused === true && !motionOff;
   const overlayRef = useRef<HTMLDivElement>(null);
   // The drag effect's cleanup must not lower a refused card's lift while it
@@ -75,32 +75,29 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
   // unavailable rAF) must not leave the overlay on screen forever.
   useEffect(() => {
     if (!returning) return undefined;
-    const duration = refused
-      ? (UNPLAYABLE_SHAKE_MS + UNPLAYABLE_GLIDE_MS + 100) * animationSpeedMultiplier
-      : 700 * animationSpeedMultiplier;
-    const timer = setTimeout(clearReturn, duration);
+    const timer = setTimeout(clearReturn, 700);
     return () => clearTimeout(timer);
-  }, [animationSpeedMultiplier, clearReturn, refused, returning]);
+  }, [clearReturn, returning]);
 
   // The refusal shake rides the independent `translate` property, so it
   // composes with the position/rotation return below.
   useEffect(() => {
     if (!refused) return undefined;
-    const shake = playUnplayableShake(overlayRef.current, false, animationSpeedMultiplier);
+    const shake = playUnplayableShake(overlayRef.current, false);
     return () => shake.stop();
-  }, [animationSpeedMultiplier, refused]);
+  }, [refused]);
 
-  // A refused card keeps its lift for the whole paced shake and lowers as it
+  // A refused card keeps its lift for the whole 170 ms shake and lowers as it
   // glides home; every other return lowers it immediately. The cleanup also
   // covers an unmount mid-shake, so the carry can never be left raised.
   useEffect(() => {
     if (!refused) return undefined;
-    const timer = setTimeout(() => carry.release(), UNPLAYABLE_SHAKE_MS * animationSpeedMultiplier);
+    const timer = setTimeout(() => carry.release(), UNPLAYABLE_SHAKE_MS);
     return () => {
       clearTimeout(timer);
       carry.release();
     };
-  }, [animationSpeedMultiplier, carry.release, refused]);
+  }, [carry.release, refused]);
 
   // Reduced motion or speed 0 keeps today's drag exactly: the released overlay
   // closes at once instead of flying home.
@@ -205,22 +202,22 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
         // glides home on the mock-up's cubic ease-out.
         x: refused
           ? {
-              delay: UNPLAYABLE_SHAKE_MS * animationSpeedMultiplier / 1000,
-              duration: UNPLAYABLE_GLIDE_MS * animationSpeedMultiplier / 1000,
+              delay: UNPLAYABLE_SHAKE_MS / 1000,
+              duration: UNPLAYABLE_GLIDE_MS / 1000,
               ease: UNPLAYABLE_GLIDE_EASE,
             }
           : returnTransition,
         y: refused
           ? {
-              delay: UNPLAYABLE_SHAKE_MS * animationSpeedMultiplier / 1000,
-              duration: UNPLAYABLE_GLIDE_MS * animationSpeedMultiplier / 1000,
+              delay: UNPLAYABLE_SHAKE_MS / 1000,
+              duration: UNPLAYABLE_GLIDE_MS / 1000,
               ease: UNPLAYABLE_GLIDE_EASE,
             }
           : returnTransition,
         rotate: refused
           ? {
-              delay: UNPLAYABLE_SHAKE_MS * animationSpeedMultiplier / 1000,
-              duration: UNPLAYABLE_GLIDE_MS * animationSpeedMultiplier / 1000,
+              delay: UNPLAYABLE_SHAKE_MS / 1000,
+              duration: UNPLAYABLE_GLIDE_MS / 1000,
               ease: UNPLAYABLE_GLIDE_EASE,
             }
           : returnTransition,

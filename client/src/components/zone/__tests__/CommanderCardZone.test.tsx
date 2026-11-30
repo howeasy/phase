@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GameAction, GameObject, PlayerId, WaitingFor } from "../../../adapter/types.ts";
 import { dispatchAction } from "../../../game/dispatch.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
-import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import {
   buildCommanderGameObject,
@@ -505,8 +504,7 @@ describe("ConspiracyCardZone", () => {
 });
 
 /**
- * 441 — the command-zone tile of the source ring, including a lone commander
- * ninjutsu action when `confirmActivations` is on.
+ * The command-zone source ring also identifies a pending commander-ninjutsu choice.
  *
  * The commander is Yuriko, the Tiger's Shadow with her real printed card data.
  * Her "Commander ninjutsu {U}{B}" (CR 702.49d) is offered once per unblocked
@@ -771,12 +769,10 @@ function seedYuriko(
 describe("CommanderCardZone pending ability choice ring (441)", () => {
   beforeEach(() => {
     vi.mocked(dispatchAction).mockClear();
-    usePreferencesStore.setState({ confirmActivations: false });
   });
 
   afterEach(() => {
     cleanup();
-    usePreferencesStore.setState({ confirmActivations: false });
     useUiStore.setState({ pendingAbilityChoice: null });
   });
 
@@ -790,7 +786,6 @@ describe("CommanderCardZone pending ability choice ring (441)", () => {
     // CR 702.49d: one ActivateNinjutsu per unblocked attacker the player
     // controls, so the click is a real choice.
     const actions = [ninjutsuAction(MERFOLK_ID), ninjutsuAction(WALKING_CORPSE_ID)];
-    usePreferencesStore.setState({ confirmActivations: true });
     seedYuriko(actions, { attackers: [merfolkOfThePearlTrident(), walkingCorpse()] });
 
     const { container } = render(<CommanderCardZone playerId={0} />);
@@ -860,32 +855,4 @@ describe("CommanderCardZone pending ability choice ring (441)", () => {
     expect(face.className).not.toContain("ring-cyan-300");
   });
 
-  it("opens the chooser without dispatching lone commander ninjutsu when confirmation is on", () => {
-    const action = ninjutsuAction(MERFOLK_ID);
-    usePreferencesStore.setState({ confirmActivations: true });
-    seedYuriko([action], { attackers: [merfolkOfThePearlTrident()] });
-
-    render(<CommanderCardZone playerId={0} />);
-    const tile = screen.getByRole("button");
-    fireEvent.click(tile);
-
-    expect(dispatchAction).not.toHaveBeenCalled();
-    expect(useUiStore.getState().pendingAbilityChoice).toEqual({
-      objectId: COMMANDER_ID,
-      actions: [action],
-    });
-    expect(commanderFace().className).toContain("ring-cyan-300");
-  });
-
-  it("dispatches the same lone commander ninjutsu when confirmation is off", () => {
-    const action = ninjutsuAction(MERFOLK_ID);
-    seedYuriko([action], { attackers: [merfolkOfThePearlTrident()] });
-
-    render(<CommanderCardZone playerId={0} />);
-    fireEvent.click(screen.getByRole("button"));
-
-    expect(dispatchAction).toHaveBeenCalledTimes(1);
-    expect(dispatchAction).toHaveBeenCalledWith(action);
-    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
-  });
 });

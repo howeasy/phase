@@ -292,6 +292,13 @@ fn mutate_is_reported_only_after_the_merge() {
     ));
     assert!(stack_outcomes(prompt.events(), spell).is_empty());
     use engine::game::merge::MergeSide;
+    // Upstream `03d825e78d` reported when it OPENED this prompt, so a save it
+    // wrote had already published this event. The historical prefix is that
+    // emission, and the restored suffix must not publish it a second time.
+    let historical_prefix = [GameEvent::StackResolved {
+        object_id: spell,
+        outcome: StackResolutionOutcome::Resolved,
+    }];
     let archive = serde_json::to_vec(&PersistedGameState::capture(runner.state().clone())).unwrap();
     let mut old: serde_json::Value = serde_json::from_slice(&archive).unwrap();
     let frame = old
@@ -317,9 +324,12 @@ fn mutate_is_reported_only_after_the_merge() {
     )
     .unwrap();
     assert_eq!(previous.objects[&host].merged_components, [host, spell]);
-    assert!(
-        stack_outcomes(&answer.events, spell).is_empty(),
-        "previous writer already reported"
+    let mut across_boundary = historical_prefix.to_vec();
+    across_boundary.extend(answer.events.iter().cloned());
+    assert_eq!(
+        stack_outcomes(&across_boundary, spell),
+        [StackResolutionOutcome::Resolved],
+        "the historical prefix plus the restored suffix reports exactly once"
     );
     for (side, expected) in [
         (MergeSide::Bottom, [host, spell]),
@@ -345,6 +355,13 @@ fn mutate_is_reported_only_after_the_merge() {
         assert_eq!(
             stack_outcomes(&merged.events[mutation + 1..], spell),
             [StackResolutionOutcome::Resolved]
+        );
+        let mut across_boundary = historical_prefix.to_vec();
+        across_boundary.extend(merged.events.iter().cloned());
+        assert_eq!(
+            stack_outcomes(&across_boundary, spell),
+            [StackResolutionOutcome::Resolved],
+            "the historical prefix plus the restored suffix reports exactly once"
         );
         assert!(runner
             .act(GameAction::ChooseMutateMergeSide { side })

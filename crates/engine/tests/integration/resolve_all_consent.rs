@@ -670,7 +670,11 @@ fn interrupted_ai_recheck_needs_a_new_pass_after_checked_restore() {
         },
     )
     .unwrap();
-    assert!(!auto_pass_recommended_for_viewer(&full_control, P1, &actions));
+    assert!(!auto_pass_recommended_for_viewer(
+        &full_control,
+        P1,
+        &actions
+    ));
     apply(
         &mut state,
         P1,

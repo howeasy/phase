@@ -219,6 +219,14 @@
     }
   },
   "actionButton": {
+    "attackPreviewUnavailable": "Podgląd ataku jest niedostępny. Zmiany są propozycjami; wyślij je do sprawdzenia przez silnik lub spróbuj ponownie.",
+    "attackPreviewPending": "Sprawdzanie wyboru atakujących.",
+    "retryAttackPreview": "Ponów podgląd ataku",
+    "validateAttackers": "Wyślij atakujących do sprawdzenia",
+    "blockPreviewUnavailable": "Podgląd bloków jest niedostępny. Wyślij wybór do sprawdzenia przez silnik lub spróbuj ponownie.",
+    "blockPreviewPending": "Sprawdzanie wyboru blokujących. Możesz dalej go edytować.",
+    "retryBlockPreview": "Ponów podgląd bloków",
+    "validateBlockers": "Wyślij blokujących do sprawdzenia",
     "clearAttackers": "Wyczyść atakujących",
     "attackWithAll": "Atakuj wszystkimi",
     "confirmAttackers": "Potwierdź atakujących ({{count}})",

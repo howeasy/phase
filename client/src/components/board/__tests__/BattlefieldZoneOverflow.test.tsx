@@ -251,18 +251,6 @@ describe("BattlefieldZoneOverflow", () => {
     expect(screen.queryByRole("button", { name: /open lands drawer/i })).toBeNull();
   });
 
-  it("keeps the row under explicit Off when it only fits below Auto's floor", () => {
-    const { container } = renderOverflow({ groups: makeGroups(1), collapseMode: "auto" });
-    // One face needs ~53px at auto's 45% floor, but ~24px at Off's 20% floor.
-    measurePane(container, { width: 40, height: 300 });
-    expect(screen.getByRole("button", { name: /open lands drawer/i })).toBeInTheDocument();
-
-    act(() => usePreferencesStore.setState({ collapseLands: "off" }));
-    measurePane(container, { width: 40, height: 300 });
-    expect(screen.queryByRole("button", { name: /open lands drawer/i })).toBeNull();
-    expect(container.querySelector("[data-permanent-card]")).not.toBeNull();
-  });
-
   it("summarizes available land mana with counted pips", () => {
     renderOverflow();
 

@@ -250,7 +250,10 @@ fn format_facts(state: &GameState, viewer: PlayerId) -> String {
     };
     // CR 103.4 / CR 810.4 / CR 904.5: Starting life is individual except
     // for a shared team total; the archenemy and heroes have different totals.
-    let life = config.starting_life_total_for_player(viewer, state.players.len());
+    // The game state is the single authority: it also carries the seat's dealt
+    // total for a restored game whose historical fixed-team deal dropped a
+    // remainder, which the bare config cannot see.
+    let life = state.starting_life_total(viewer);
     let starting_life = match config.topology() {
         FormatTopology::IndividualSeats => format!("{life} individual starting life"),
         FormatTopology::FixedTeams { .. } => format!("{life} shared team starting life"),
@@ -580,6 +583,36 @@ mod tests {
         assert!(brief.contains(COMMANDER_DRAFT), "{brief}");
         assert!(brief.contains(COMMANDER), "{brief}");
         assert!(!brief.contains(COMMANDER_SINGLETON), "{brief}");
+    }
+
+    /// CR 103.4 + CR 810.9a: the facts read the starting total the seat was
+    /// actually dealt. An older fixed-team save dropped an odd team total's
+    /// remainder, so a restored 31-point deal is a 30-point game and the prompt
+    /// must not report the configured 31.
+    #[test]
+    fn restored_legacy_odd_team_deal_reports_the_dealt_total() {
+        let mut config = FormatConfig::two_headed_giant();
+        config.starting_life = 31;
+        let state = GameState::new(config, 4, 7);
+        assert_eq!(state.starting_life_total(PlayerId(0)), 31);
+        assert!(format_facts(&state, PlayerId(0)).contains("31 shared team starting life"));
+
+        let mut wire =
+            serde_json::to_value(engine::types::game_state::PersistedGameState::capture(state))
+                .expect("the game serializes");
+        wire["state"]
+            .as_object_mut()
+            .expect("the game state is an object")
+            .remove("fixed_team_seed_remainder")
+            .expect("a current odd deal records its receipt");
+        let legacy = serde_json::from_value::<engine::types::game_state::PersistedGameState>(wire)
+            .expect("the legacy save decodes")
+            .into_game_state()
+            .expect("the legacy save satisfies the checked restore contract");
+        assert_eq!(legacy.starting_life_total(PlayerId(0)), 30);
+        let facts = format_facts(&legacy, PlayerId(0));
+        assert!(facts.contains("30 shared team starting life"), "{facts}");
+        assert!(!facts.contains("31"), "{facts}");
     }
 
     /// The brief is static, engine-authored text living outside the data fence, so

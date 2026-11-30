@@ -1,6 +1,8 @@
 //! Production action coverage for starting-life references on printed cards.
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::game::scenario_db::GameScenarioDbExt;
+use engine::types::custom_format::CustomFormatDef;
 use engine::types::format::FormatConfig;
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
@@ -55,6 +57,32 @@ fn elenda_full_oracle_reacts_to_life_actions_without_forced_layer_pass() {
     let outcome = runner.cast(lose_nine).resolve();
     outcome.assert_life_delta(P0, -9);
     assert_elenda(&runner, elenda, 4, false);
+}
+
+/// CR 119.1 + CR 810.4: a team_based custom format pools no life, so a seat's
+/// own starting life total is the 15 it was dealt. Elenda's "your life total is
+/// greater than your starting life total" threshold therefore flips at 15, not
+/// at the 30-point team bank the seats do not share.
+#[test]
+fn custom_team_format_elenda_reads_the_dealt_seat_start_not_the_team_bank() {
+    let db = crate::support::shared_card_db().unwrap();
+    let source = FormatConfig::two_headed_giant();
+    let def = CustomFormatDef::from_lobby_config("House Two-Headed".to_string(), &source)
+        .expect("Two-Headed Giant is saveable as a custom format");
+    let mut scenario =
+        GameScenario::new_with_format(FormatConfig::for_custom_rules(&def.rules), 4, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let elenda = scenario.add_real_card(P0, "Elenda, Saint of Dusk", Zone::Battlefield, db);
+    let gain_five = scenario
+        .add_spell_to_hand_from_oracle(P0, "Gain Five", false, "You gain 5 life.")
+        .id();
+    let mut runner = scenario.build();
+    assert_eq!(runner.life(P0), 15, "construction dealt the seat its share");
+
+    let outcome = runner.cast(gain_five).resolve();
+    outcome.assert_life_delta(P0, 5);
+    // 20 is above the dealt 15 but below the pool the seats never shared.
+    assert_elenda(&runner, elenda, 5, true);
 }
 
 #[test]

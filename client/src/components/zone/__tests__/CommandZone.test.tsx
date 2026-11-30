@@ -638,7 +638,6 @@ describe("CommandZone owner-printing groups", () => {
 
   describe("441 pending ability choice", () => {
     afterEach(() => {
-      usePreferencesStore.setState({ confirmActivations: false });
       useUiStore.setState({ pendingAbilityChoice: null });
     });
 
@@ -660,29 +659,5 @@ describe("CommandZone owner-printing groups", () => {
       expect(chip.className).not.toContain("ring-cyan-300");
     });
 
-    it("confirm setting sends a lone non-mana emblem ability to the chooser instead of dispatching", () => {
-      const action = abilityAction(EMBLEM_ID);
-      usePreferencesStore.setState({ confirmActivations: true });
-      seedGroupedPair({ [String(EMBLEM_ID)]: [action] });
-
-      fireEvent.click(screen.getByTestId("emblem-card"));
-
-      expect(dispatchAction).not.toHaveBeenCalled();
-      expect(useUiStore.getState().pendingAbilityChoice).toEqual({
-        objectId: EMBLEM_ID,
-        actions: [action],
-      });
-    });
-
-    it("dispatches the same lone emblem ability when the confirm setting is off", () => {
-      const action = abilityAction(EMBLEM_ID);
-      usePreferencesStore.setState({ confirmActivations: false });
-      seedGroupedPair({ [String(EMBLEM_ID)]: [action] });
-
-      fireEvent.click(screen.getByTestId("emblem-card"));
-
-      expect(dispatchAction).toHaveBeenCalledWith(action);
-      expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
-    });
   });
 });

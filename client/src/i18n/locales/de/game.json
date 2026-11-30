@@ -219,6 +219,14 @@
     }
   },
   "actionButton": {
+    "attackPreviewUnavailable": "Angriffsvorschau nicht verfügbar. Änderungen sind Vorschläge; reiche sie zur Prüfung durch die Engine ein oder versuche es erneut.",
+    "attackPreviewPending": "Angriffsauswahl wird geprüft.",
+    "retryAttackPreview": "Angriffsvorschau erneut versuchen",
+    "validateAttackers": "Angreifer zur Prüfung einreichen",
+    "blockPreviewUnavailable": "Blockvorschau nicht verfügbar. Reiche die Auswahl zur Prüfung durch die Engine ein oder versuche es erneut.",
+    "blockPreviewPending": "Blockauswahl wird geprüft. Du kannst sie weiter bearbeiten.",
+    "retryBlockPreview": "Blockvorschau erneut versuchen",
+    "validateBlockers": "Blocker zur Prüfung einreichen",
     "clearAttackers": "Angreifer löschen",
     "attackWithAll": "Mit allen angreifen",
     "confirmAttackers": "Angreifer bestätigen ({{count}})",

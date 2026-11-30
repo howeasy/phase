@@ -10,7 +10,6 @@ import type {
 } from "../../../adapter/generated/interaction";
 import { dispatchAction, dispatchInteraction } from "../../../game/dispatch.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
-import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildEngineAdapterMock } from "../../../test/factories/engineAdapterFactory.ts";
 import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
@@ -99,59 +98,36 @@ function makeObject(overrides: Partial<GameObject>): GameObject {
   });
 }
 
-function makeState(options: {
-  attachments?: number[];
-  freedName?: string;
-  freedAbilities?: unknown[];
-  freedOverrides?: Partial<GameObject>;
-  hostName?: string;
-  hostOverrides?: Partial<GameObject>;
-  bootsName?: string;
-} = {}): GameState {
+function makeState(options: { attachments?: number[]; freedAbilities?: unknown[] } = {}): GameState {
   const attachments = options.attachments ?? [FREED_ID];
   const host = makeObject({
     id: HOST_ID,
     card_id: 4010,
-    name: options.hostName ?? "Kilo, Apogee Mind",
+    name: "Kilo, Apogee Mind",
     attachments,
     card_types: { supertypes: ["Legendary"], core_types: ["Creature"], subtypes: ["Robot"] },
-    ...options.hostOverrides,
   });
   const freed = makeObject({
     id: FREED_ID,
     card_id: 4080,
-    name: options.freedName ?? "Freed from the Real",
+    name: "Freed from the Real",
     attached_to: { type: "Object", data: HOST_ID },
     card_types: { supertypes: [], core_types: ["Enchantment"], subtypes: ["Aura"] },
     abilities: (options.freedAbilities ?? [
       { effect: { type: "Tap" } },
       { effect: { type: "Untap" } },
     ]) as GameObject["abilities"],
-    ...options.freedOverrides,
   });
   const boots = makeObject({
     id: BOOTS_ID,
     card_id: 4090,
-    name: options.bootsName ?? "Swiftfoot Boots",
+    name: "Swiftfoot Boots",
     attached_to: { type: "Object", data: HOST_ID },
     card_types: { supertypes: [], core_types: ["Artifact"], subtypes: ["Equipment"] },
   });
 
   return buildGameState({
-    // Player 0 holds the colours the two printed Auras' activations cost:
-    // Ocular Halo's {W} ability in the 441 rows and Freed from the Real's {U}.
-    players: buildPlayers([
-      {
-        id: 0,
-        mana_pool: {
-          mana: [
-            { color: "White", source_id: 1, pip_id: 1, snow: false, restrictions: [] },
-            { color: "Blue", source_id: 2, pip_id: 2, snow: false, restrictions: [] },
-          ],
-        },
-      },
-      1,
-    ]),
+    players: buildPlayers([0, 1]),
     objects: buildObjectMap(host, freed, boots),
     battlefield: [HOST_ID, FREED_ID, BOOTS_ID],
     exile: [],
@@ -164,23 +140,13 @@ function seed(options: {
   legalActionsByObject?: Record<string, GameAction[]>;
   waitingFor?: WaitingFor;
   attachments?: number[];
-  freedName?: string;
   freedAbilities?: unknown[];
-  freedOverrides?: Partial<GameObject>;
-  hostName?: string;
-  hostOverrides?: Partial<GameObject>;
-  bootsName?: string;
   viewerInteraction?: ViewerInteraction | null;
 } = {}) {
   const attachments = options.attachments ?? [FREED_ID];
   const gameState = makeState({
     attachments,
-    freedName: options.freedName,
     freedAbilities: options.freedAbilities,
-    freedOverrides: options.freedOverrides,
-    hostName: options.hostName,
-    hostOverrides: options.hostOverrides,
-    bootsName: options.bootsName,
   });
   const waitingFor = options.waitingFor ?? gameState.waiting_for;
   gameState.waiting_for = waitingFor;
@@ -663,176 +629,5 @@ describe("AttachmentFan mode 2 — the permanent's own legal actions", () => {
     seed({ attachments: [FREED_ID, BOOTS_ID], viewerInteraction: null });
 
     expect(document.querySelector("[data-attachment-fan]")).toBeNull();
-  });
-});
-
-/**
- * 441 — the fan routes a lone non-mana `ActivateAbility` to the chooser while
- * `confirmActivations` is on, and dispatches it while off. The fan itself gets
- * no ring: opening the chooser closes it (spec §2).
- */
-describe("AttachmentFan activation confirm setting (441)", () => {
-  beforeEach(() => {
-    vi.mocked(dispatchAction).mockReset();
-    vi.mocked(dispatchAction).mockResolvedValue(undefined);
-    usePreferencesStore.setState({ confirmActivations: false });
-  });
-
-  afterEach(() => {
-    cleanup();
-    usePreferencesStore.setState({ confirmActivations: false });
-    useUiStore.setState({ attachmentFanHostId: null, pendingAbilityChoice: null });
-  });
-
-  // Ocular Halo (DIS) — a printed Aura with "Enchant creature". Its own
-  // activated ability is only "{W}: Enchanted creature gains vigilance until
-  // end of turn."; "{T}: Draw a card." is a static grant to the enchanted
-  // creature, so it lives in static_definitions and never in this Aura's
-  // ability list. Copied from card-data.json ("ocular halo").
-  const AURA_NAME = "Ocular Halo";
-  const AURA_KEYWORDS = [
-    { Enchant: { type: "Typed", type_filters: ["Creature"], controller: null, properties: [] } },
-  ];
-  const AURA_ABILITIES = [
-    {
-      kind: "Activated",
-      effect: {
-        type: "GenericEffect",
-        static_abilities: [
-          {
-            mode: "Continuous",
-            affected: {
-              type: "Typed",
-              type_filters: ["Creature"],
-              controller: null,
-              properties: [{ type: "EnchantedBy" }],
-            },
-            modifications: [{ type: "AddKeyword", keyword: "Vigilance" }],
-            condition: null,
-            affected_zone: null,
-            effect_zone: null,
-            active_zones: [],
-            characteristic_defining: false,
-            description: "gain vigilance",
-          },
-        ],
-        duration: "UntilEndOfTurn",
-        target: null,
-      },
-      cost: { type: "Mana", cost: { type: "Cost", shards: ["White"], generic: 0 } },
-      sub_ability: null,
-      duration: "UntilEndOfTurn",
-      description: "{W}: Enchanted creature gains vigilance until end of turn.",
-      target_prompt: null,
-      condition: null,
-      optional_targeting: false,
-      optional: false,
-      forward_result: false,
-    },
-  ];
-  const AURA_GRANT = [
-    {
-      mode: "Continuous",
-      affected: {
-        type: "Typed",
-        type_filters: ["Creature"],
-        controller: null,
-        properties: [{ type: "EnchantedBy" }],
-      },
-      modifications: [
-        {
-          type: "GrantAbility",
-          definition: {
-            kind: "Activated",
-            effect: {
-              type: "Draw",
-              count: { type: "Fixed", value: 1 },
-              target: { type: "Controller" },
-            },
-            cost: { type: "Tap" },
-            sub_ability: null,
-            duration: null,
-            description: "{T}: Draw a card.",
-            target_prompt: null,
-            condition: null,
-            optional_targeting: false,
-            optional: false,
-            forward_result: false,
-          },
-        },
-      ],
-      condition: null,
-      affected_zone: null,
-      effect_zone: null,
-      active_zones: [],
-      characteristic_defining: false,
-      description: 'Enchanted creature has "{T}: Draw a card."',
-    },
-  ];
-  const AURA_OVERRIDES = {
-    keywords: AURA_KEYWORDS,
-    mana_cost: { type: "Cost", shards: ["Blue"], generic: 3 },
-    color: ["Blue"],
-    base_color: ["Blue"],
-    static_definitions: AURA_GRANT,
-  } satisfies Partial<GameObject>;
-  // The single action the engine published for this Aura: ability index 0, its
-  // {W} vigilance activation. The fixture's White mana makes it payable.
-  const AURA_ACTIVATION: GameAction = {
-    type: "ActivateAbility",
-    data: { source_id: FREED_ID, ability_index: 0 },
-  };
-  // Grizzly Bears (printed 2/2 vanilla Creature — Bear) hosts the Aura, so the
-  // host carries no printed text or abilities this fixture could omit.
-  const HOST_NAME = "Grizzly Bears";
-  const HOST_OVERRIDES = {
-    card_types: { supertypes: [], core_types: ["Creature"], subtypes: ["Bear"] },
-    power: 2,
-    toughness: 2,
-    base_power: 2,
-    base_toughness: 2,
-    mana_cost: { type: "Cost", shards: ["Green"], generic: 1 },
-    color: ["Green"],
-    base_color: ["Green"],
-  } satisfies Partial<GameObject>;
-  // Synthetic sibling attachment: these rows only need its Equipment shape.
-  const BOOTS_NAME = "Test Fan Attachment";
-
-  it("on: a lone non-mana ability opens the chooser instead of dispatching", () => {
-    usePreferencesStore.setState({ confirmActivations: true });
-    seed({
-      freedName: AURA_NAME,
-      freedAbilities: AURA_ABILITIES,
-      freedOverrides: AURA_OVERRIDES,
-      hostName: HOST_NAME,
-      hostOverrides: HOST_OVERRIDES,
-      bootsName: BOOTS_NAME,
-      legalActionsByObject: { [String(FREED_ID)]: [AURA_ACTIVATION] },
-    });
-
-    fireEvent.click(fanCard(AURA_NAME));
-
-    expect(dispatchAction).not.toHaveBeenCalled();
-    expect(useUiStore.getState().pendingAbilityChoice).toEqual({
-      objectId: FREED_ID,
-      actions: [AURA_ACTIVATION],
-    });
-  });
-
-  it("off: the same lone ability dispatches", () => {
-    seed({
-      freedName: AURA_NAME,
-      freedAbilities: AURA_ABILITIES,
-      freedOverrides: AURA_OVERRIDES,
-      hostName: HOST_NAME,
-      hostOverrides: HOST_OVERRIDES,
-      bootsName: BOOTS_NAME,
-      legalActionsByObject: { [String(FREED_ID)]: [AURA_ACTIVATION] },
-    });
-
-    fireEvent.click(fanCard(AURA_NAME));
-
-    expect(dispatchAction).toHaveBeenCalledWith(AURA_ACTIVATION);
-    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
   });
 });

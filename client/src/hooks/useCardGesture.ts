@@ -288,11 +288,11 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
       return;
     }
     const target = { x: 0, y: optionsRef.current.restY() };
-    const animation = animate(element, target, motionOff() ? { duration: 0 } : CARD_RETURN_TRANSITION);
+    const animation = animate(element, target, CARD_RETURN_TRANSITION);
     gesture.returnAnimation = animation as unknown as { stop?: () => void };
     void Promise.resolve(animation)
       .then(() => finish(gesture), () => finish(gesture));
-  }, [animate, endHold, finish, motionOff, prepareHomeward, scope]);
+  }, [animate, endHold, finish, prepareHomeward, scope]);
 
   /**
    * The owner-approved refusal: keep the card raised, shake it briefly on
@@ -319,8 +319,7 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
     // claim above is what keeps the return unclipped.
     endHold(gesture.owner);
     setRefusing(true);
-    const pace = usePreferencesStore.getState().animationSpeedMultiplier;
-    const shake = playUnplayableShake(element, motionOff(), pace);
+    const shake = playUnplayableShake(element, motionOff());
     gesture.returnAnimation = shake;
     void shake.promise.then(() => {
       if (gestureRef.current !== gesture) {
@@ -331,7 +330,7 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
       optionsRef.current.onRefuseGlide?.();
       prepareHomeward(gesture);
       const glide = animate(element, { x: 0, y: optionsRef.current.restY() }, {
-        duration: UNPLAYABLE_GLIDE_MS * pace / 1000,
+        duration: UNPLAYABLE_GLIDE_MS / 1000,
         ease: UNPLAYABLE_GLIDE_EASE,
       });
       gesture.returnAnimation = glide as unknown as { stop?: () => void };

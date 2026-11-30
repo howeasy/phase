@@ -237,7 +237,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  usePreferencesStore.setState({ animationSpeedMultiplier: 1 });
   useCommanderCastStore.getState().clear();
   dragDouble.handlers.clear();
 });
@@ -290,8 +289,7 @@ describe("hand card surface", () => {
     expect(adapter.submitAction).toHaveBeenCalledWith(castSpell(HAND_CARD), 0);
   });
 
-  it("refuses a card without an engine offer through the paced shake and glide, without hover zoom", async () => {
-    usePreferencesStore.setState({ animationSpeedMultiplier: 2 });
+  it("refuses a card without an engine offer through the shake and glide, without hover zoom", async () => {
     const card = setup({ offered: false });
     let finishShake!: () => void;
     const finished = new Promise<void>((resolve) => { finishShake = resolve; });
@@ -302,16 +300,15 @@ describe("hand card surface", () => {
     expect(dragDouble.handlers.get(card)?.hover).toBeUndefined();
     act(() => handlers.onDrag(pointer("pointermove"), pan({ x: 0, y: -120 })));
     act(() => handlers.onDragEnd(pointer("pointerup"), pan({ x: 0, y: -120 })));
-    expect(shake).toHaveBeenCalledWith(expect.anything(), { duration: 480, easing: "linear" });
+    expect(shake).toHaveBeenCalledWith(expect.anything(), { duration: 240, easing: "linear" });
     expect(dragDouble.animate).not.toHaveBeenCalled();
     expect(dragDouble.handlers.get(card)?.hover).toBeUndefined();
     expect(adapter.submitAction).not.toHaveBeenCalled();
     await act(async () => { finishShake(); await finished; });
     await settle();
     expect(dragDouble.animate).toHaveBeenCalledWith(card, expect.objectContaining({ x: 0 }),
-      expect.objectContaining({ duration: 0.9 }));
+      expect.objectContaining({ duration: 0.45 }));
     expect(adapter.submitAction).not.toHaveBeenCalled();
-    usePreferencesStore.setState({ animationSpeedMultiplier: 1 });
   });
 
   it("keeps sideways reordering separate from an unplayable card's refusal", async () => {

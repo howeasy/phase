@@ -215,7 +215,7 @@ export type InteractionSubmission = { interactionId: InteractionId, response: In
 
 export type InteractionPreviewRequest = { requestId: PreviewRequestId, interactionId: InteractionId, response: InteractionResponse, };
 
-export type InteractionDraftVerdict = "confirmable" | "incomplete" | "impossible";
+export type InteractionDraftVerdict = "confirmable" | "incomplete" | "impossible" | "payableUnproved" | "unavailable";
 
 export type InteractionDraftAssessment = { verdict: InteractionDraftVerdict, additions: Array<InteractionRelation>, };
 
@@ -229,8 +229,8 @@ export type InteractionPreview = { requestId: PreviewRequestId, interactionId: I
  */
 shortcutPreview?: InteractionShortcutPreview | null, 
 /**
- * CR 508.1 / CR 509.1: the three-way draft verdict for a combat relation
- * preview. Present only when this request was a partial declaration draft;
- * `None` on every other preview.
+ * CR 508.1 / CR 509.1: structural combat-draft assessment, including
+ * explicit payment uncertainty and deterministic work unavailability.
+ * Absent for non-combat previews.
  */
 draft?: InteractionDraftAssessment | null, };

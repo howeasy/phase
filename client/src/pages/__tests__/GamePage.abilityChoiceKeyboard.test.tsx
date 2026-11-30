@@ -1,16 +1,14 @@
 /**
- * GamePage — ability-choice keyboard handoff.
+ * GamePage — ability-choice keyboard isolation.
  *
- * The ability chooser is the prompt the player is already answering, so it
- * takes keyboard focus when it opens and the real GamePage shortcut listener
- * (the mounted `useKeyboardShortcuts` instance) must leave Enter/Space to the
- * focused option rather than passing priority or toggling auto-pass.
+ * The chooser blocks background activation shortcuts without taking focus.
+ * A player can still focus an option explicitly and confirm with a fresh key.
  *
  * Heavy board/pane leaves are mocked so the suite exercises GamePage's own
  * module-private `AbilityChoiceModal` and the real `ChoiceModal`, but keeps the
  * real shortcut hook.
  */
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router";
@@ -226,12 +224,13 @@ function chooserOption(): HTMLElement {
   return option as HTMLElement;
 }
 
-async function focusedChooserOption(): Promise<HTMLElement> {
-  await waitFor(() => expect(chooserOption()).toHaveFocus());
-  return chooserOption();
+function focusChooserOption(): HTMLElement {
+  const option = chooserOption();
+  option.focus();
+  return option;
 }
 
-// Focus and dispatch are the observable; unmounted dialogs must not leak state.
+// Unmounted dialogs must not leak state.
 beforeEach(() => {
   dispatchMock.mockReset();
   dispatchActionMock.mockReset();
@@ -265,7 +264,6 @@ beforeEach(() => {
   });
   act(() => useUiStore.setState({ pendingAbilityChoice: null }));
   usePreferencesStore.setState({
-    confirmActivations: false,
     multiplayerBoardLayout: "focused",
     multiplayerSplitLayoutNudgeDismissed: true,
   });
@@ -282,88 +280,20 @@ afterEach(() => {
     dispatch: useGameStore.getInitialState().dispatch,
   });
   useUiStore.setState({ pendingAbilityChoice: null });
-  usePreferencesStore.setState({ confirmActivations: false });
 });
 
-describe("GamePage — ability chooser keyboard handoff", () => {
-  it("guards the named commander ninjutsu row and dispatches it on a fresh Enter", async () => {
-    const commander = gameObjectFactory
-      .commander()
-      .withId(ENGINE_ID)
-      .named("Test Ninja Commander")
-      .build({ keywords: [{ CommanderNinjutsu: { type: "Cost", shards: ["Blue", "Black"], generic: 0 } }] });
-    const attacker = gameObjectFactory.creature().withId(ENGINE_ID + 1)
-      .named("Test Unblocked Attacker")
-      .build();
-    const action: ObjectAction = {
-      type: "ActivateNinjutsu",
-      data: { ninjutsu_object_id: commander.id, creature_to_return: attacker.id },
-    };
-    const gameState = gameStateFactory.commander()
-      .withPlayers(0, 1)
-      .withObjects(commander, attacker)
-      .priority(0)
-      .build({ command_zone: [commander.id] });
-    setGameStoreForTest({ gameState, dispatch: dispatchMock });
-    useUiStore.getState().setPendingAbilityChoice({ objectId: commander.id, actions: [action] });
-    usePreferencesStore.setState({ confirmActivations: true });
-
-    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
-    try {
-      const user = userEvent.setup();
-      render(gamePageElement());
-      const option = screen.getByRole("button", { name: /Ninjutsu — return Test Unblocked Attacker/ });
-      await waitFor(() => expect(option).toHaveFocus());
-
-      fireEvent.click(option, { detail: 1 });
-      expect(dispatchMock).not.toHaveBeenCalled();
-
-      await user.keyboard("{Enter}");
-      expect(dispatchMock).toHaveBeenCalledTimes(1);
-      expect(dispatchMock).toHaveBeenCalledWith(action);
-      expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
-    } finally {
-      clock.mockRestore();
-    }
-  });
-
-  it("focuses the first option and confirms it with a fresh Enter without passing priority or arming auto-pass", async () => {
-    // The confirm guard is armed: keyboard activation must not be delayed by it.
-    usePreferencesStore.setState({ confirmActivations: true });
+describe("GamePage — ability chooser keyboard isolation", () => {
+  it.each(["Enter", " "] as const)("blocks background %j while the chooser is open", (key) => {
     seedChooser();
-    const user = userEvent.setup();
     render(gamePageElement());
+    const pass = screen.getByRole("button", { name: "Pass" });
+    expect(pass).toBeEnabled();
+    pass.focus();
 
-    await focusedChooserOption();
-    expect(screen.getByRole("button", { name: "Pass" })).toBeEnabled();
-    await user.keyboard("{Enter}");
-
-    expect(dispatchMock).toHaveBeenCalledTimes(1);
-    expect(dispatchMock).toHaveBeenCalledWith(ACTIVATION_ACTION);
-    expect(dispatchActionMock).not.toHaveBeenCalledWith({ type: "PassPriority" });
-    expect(dispatchActionMock).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: "SetAutoPass" }),
-    );
-    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
-  });
-
-  it("focuses the first option and confirms it with a fresh Space without passing priority or arming auto-pass", async () => {
-    usePreferencesStore.setState({ confirmActivations: true });
-    seedChooser();
-    const user = userEvent.setup();
-    render(gamePageElement());
-
-    await focusedChooserOption();
-    expect(screen.getByRole("button", { name: "Pass" })).toBeEnabled();
-    await user.keyboard(" ");
-
-    expect(dispatchMock).toHaveBeenCalledTimes(1);
-    expect(dispatchMock).toHaveBeenCalledWith(ACTIVATION_ACTION);
-    expect(dispatchActionMock).not.toHaveBeenCalledWith({ type: "PassPriority" });
-    expect(dispatchActionMock).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: "SetAutoPass" }),
-    );
-    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
+    expect(fireEvent.keyDown(pass, { key, code: key === " " ? "Space" : "Enter" })).toBe(false);
+    expect(dispatchActionMock).not.toHaveBeenCalled();
+    expect(dispatchMock).not.toHaveBeenCalled();
+    fireEvent.keyUp(pass, { key, code: key === " " ? "Space" : "Enter" });
   });
 
   it("leaves a held Enter to the focused option instead of confirming it or toggling auto-pass", async () => {
@@ -374,7 +304,7 @@ describe("GamePage — ability chooser keyboard handoff", () => {
     seedChooser();
     const user = userEvent.setup();
     render(gamePageElement());
-    const option = await focusedChooserOption();
+    const option = focusChooserOption();
 
     fireEvent.keyDown(option, { key: "Enter", code: "Enter" });
     fireEvent.keyDown(option, { key: "Enter", code: "Enter", repeat: true });
@@ -383,9 +313,7 @@ describe("GamePage — ability chooser keyboard handoff", () => {
     expect(dispatchMock).not.toHaveBeenCalled();
     expect(useUiStore.getState().pendingAbilityChoice).not.toBeNull();
 
-    // A repeat that lands outside the dialog (focus not yet handed over, or
-    // the row it started on is gone) reaches the window listener, not the
-    // FocusScope. It must still not toggle auto-pass while the chooser is open.
+    // A repeat outside the dialog must not toggle background auto-pass either.
     act(() => {
       window.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Enter", code: "Enter", repeat: true }),
@@ -412,7 +340,7 @@ describe("GamePage — ability chooser keyboard handoff", () => {
     seedChooser();
     const user = userEvent.setup();
     render(gamePageElement());
-    const option = await focusedChooserOption();
+    const option = focusChooserOption();
 
     fireEvent.keyDown(option, { key: " ", code: "Space" });
     fireEvent.keyDown(option, { key: " ", code: "Space", repeat: true });
@@ -445,7 +373,7 @@ describe("GamePage — ability chooser keyboard handoff", () => {
   it("clears a chooser whose object vanished, and Enter then reaches the shortcut", async () => {
     seedChooser();
     render(gamePageElement());
-    await focusedChooserOption();
+    chooserOption();
 
     // The prompt names an object the board no longer has — an undo or restore
     // replaced the game underneath it. Rendering the board without that object
@@ -472,7 +400,7 @@ describe("GamePage — ability chooser keyboard handoff", () => {
   it("cancels the chooser on Escape", async () => {
     seedChooser();
     render(gamePageElement());
-    await focusedChooserOption();
+    chooserOption();
 
     fireEvent.keyDown(window, { key: "Escape" });
 
@@ -480,33 +408,8 @@ describe("GamePage — ability chooser keyboard handoff", () => {
     expect(dispatchMock).not.toHaveBeenCalled();
   });
 
-  it("keeps Tab and Shift+Tab inside the chooser instead of reaching the real Pass Priority button", async () => {
-    seedChooser();
-    // The real, enabled board pass control must be a possible focus escape,
-    // not a disabled stand-in that could never pass priority.
-    const state = useGameStore.getState().gameState!;
-    act(() => useGameStore.setState({ gameState: { ...state, active_player: 1 } }));
-    render(gamePageElement());
-    await focusedChooserOption();
-
-    const passPriority = screen.getByRole("button", { name: "Pass" });
-    expect(passPriority).toBeEnabled();
-    const dialog = screen.getByRole("dialog");
-
-    // One more pass than there are tab stops proves the cycle wraps both ways
-    // without stepping onto the board control behind the dialog.
-    const stops = within(dialog).getAllByRole("button").length;
-    for (const shiftKey of [false, true]) {
-      for (let press = 0; press < stops + 1; press += 1) {
-        fireEvent.keyDown(document.activeElement ?? document.body, { key: "Tab", shiftKey });
-        expect(dialog.contains(document.activeElement as Node)).toBe(true);
-        expect(passPriority).not.toHaveFocus();
-      }
-    }
-  });
-
   it.each(["Enter", "Space"] as const)(
-    "does not natively activate restored Pass focus with a held %s",
+    "does not natively activate newly focused Pass with a held %s",
     async (key) => {
       seedChooser();
       act(() => useUiStore.getState().setPendingAbilityChoice(null));
@@ -519,7 +422,7 @@ describe("GamePage — ability chooser keyboard handoff", () => {
         objectId: ENGINE_ID,
         actions: [ACTIVATION_ACTION],
       }));
-      await focusedChooserOption();
+      focusChooserOption();
 
       await user.keyboard(`[${key}>]`);
       if (key === "Space") {
@@ -530,12 +433,12 @@ describe("GamePage — ability chooser keyboard handoff", () => {
         expect(dispatchMock).toHaveBeenCalledTimes(1);
         expect(dispatchMock).toHaveBeenCalledWith(ACTIVATION_ACTION);
       }
-      await waitFor(() => expect(passPriority).toHaveFocus());
+      passPriority.focus();
       expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
 
       // Enter repeats must cancel the native button default even if its own
       // keydown handler stops bubbling. Space release below uses userEvent's
-      // native-style keyup click, after focus has returned to the real button.
+      // native-style keyup click, after the player focuses the real button.
       if (key === "Enter") {
         expect(fireEvent.keyDown(passPriority, {
           key: "Enter", code: "Enter", repeat: true,

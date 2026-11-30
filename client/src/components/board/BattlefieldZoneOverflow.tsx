@@ -76,8 +76,8 @@ export function BattlefieldZoneOverflow({
     zone === "lands" ? collapseLands : zone === "support" ? collapseSupport : "auto";
   // Auto no longer guesses from a stack count: the row measures the pane and
   // only trades itself for the summary tile when even its shrink floor cannot
-  // fit (PresentedBattlefieldRow's `!fit` fallback). "on" forces the tile and
-  // "off" keeps shrinking past the auto floor before that same fallback.
+  // fit (PresentedBattlefieldRow's `!fit` fallback). "on" forces the tile;
+  // "off" leaves the full row to the existing measured fitter.
   const collapsed = zone !== "creatures" && collapseMode === "on";
   const creatureZone = zone === "creatures";
 
@@ -86,8 +86,7 @@ export function BattlefieldZoneOverflow({
     showCollapseControl={showCollapseControl} splitOverview={splitOverview} />;
   return collapsed ? launcher : <PresentedBattlefieldRow presentation={presentation}
     rowType={zone} className={className} dividerBeforeIndex={dividerBeforeIndex}
-    splitOverview={splitOverview} opponent={opponent} overflow={launcher}
-    neverCollapse={!creatureZone && collapseMode === "off"} />;
+    splitOverview={splitOverview} opponent={opponent} overflow={launcher} />;
 }
 
 function ZoneLauncher({ groups, zone, side, objectIds, className, dividerBeforeIndex,

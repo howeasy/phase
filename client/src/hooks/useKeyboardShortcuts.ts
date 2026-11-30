@@ -286,9 +286,7 @@ export function useKeyboardShortcuts({
       }
     };
 
-    // Record before FocusScope stops bubbling. Returning from the shortcut
-    // handler alone is not enough: a restored Pass button also activates
-    // natively on Enter repeats or Space release.
+    // Capture held activation keys before native button activation.
     const captureHeldKeyHandler = (e: KeyboardEvent) => {
       const choosing = useUiStore.getState().pendingAbilityChoice != null;
       if (e.key === " " || e.key === "Enter" || e.key === "Spacebar") {
@@ -300,19 +298,11 @@ export function useKeyboardShortcuts({
         }
         if (choosing) suppressedKeys.add(key);
       }
-      if (!choosing) return;
-      // Undo remains available from the focused chooser. FocusScope deliberately
-      // stops bubbling shortcuts, so route only plain Z through the existing
-      // authority before that boundary; preserve input and remote-mode gates.
-      if ((e.key === "z" || e.key === "Z") && !e.ctrlKey && !e.metaKey) {
-        handler(e);
-        if (e.defaultPrevented) e.stopPropagation();
-      }
     };
 
     // A fresh Space must still click its option on keyup. If the chooser has
     // closed instead, cancel that release before it can click restored focus.
-    // Capture is required even when another focus scope stops propagation.
+    // Capture also covers controls that stop bubbling.
     const keyupHandler = (e: KeyboardEvent) => {
       if (suppressedKeys.delete(e.code || e.key)
         && useUiStore.getState().pendingAbilityChoice == null) {

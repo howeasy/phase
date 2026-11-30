@@ -42414,9 +42414,27 @@ impl GameState {
         Ok(())
     }
 
+    /// CR 103.4 + CR 119.1 + CR 810.9a: The starting life total this seat was
+    /// actually dealt. A Two-Headed Giant side reads its shared total, and an
+    /// older save without the dealt-remainder receipt carried the floor total
+    /// because the old fixed-team deal dropped the remainder. A team_based
+    /// format that pools no life is not Two-Headed Giant: each seat's own total
+    /// is its dealt share, and a legacy save dealt that floor share to every
+    /// seat.
     pub fn starting_life_total(&self, player: PlayerId) -> i32 {
         let config = &self.format_config;
         let total = config.starting_life_total_for_player(player, self.players.len());
+        let non_pooled_fixed_teams = matches!(
+            config.topology(),
+            crate::types::format::FormatTopology::FixedTeams { .. }
+        ) && !config.format.is_two_headed_giant_family();
+        if non_pooled_fixed_teams {
+            return if self.fixed_team_seed_remainder.is_some() {
+                total
+            } else {
+                config.starting_life_for_seat()
+            };
+        }
         if self.fixed_team_seed_remainder.is_none() {
             total
                 - config

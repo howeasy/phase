@@ -43,7 +43,7 @@ import {
   TARGET_MARK,
 } from "../../viewmodel/boardAffordance.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
-import { blockEditTargets, canPickBlocker, canToggleBlock, replaceBlockGroup, useBlockDraft } from "../../game/choiceDraft";
+import { blockEditTargets, canPickBlocker, replaceBlockGroup, useBlockDraft } from "../../game/choiceDraft";
 import { blockTargetSelection, partitionBlockTargets } from "../../utils/combat.ts";
 import { useBoardInteractionState } from "./BoardInteractionContext.tsx";
 import { getFrameGradient } from "../card/cardFrame.ts";
@@ -160,7 +160,11 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
       const validTargetsForPending = new Set(blockEditTargets(offer, blockerAssignments, pendingBlocker));
       const held = blockerAssignments.get(pendingBlocker);
       const eligibleIds = group.ids.filter((id) => validTargetsForPending.has(id) || held?.has(id));
-      if (eligibleIds.some((id) => canToggleBlock(offer, blockerAssignments, pendingBlocker, id))) {
+      // CR 509.1d-f: an editable candidate is one the engine offers this
+      // blocker; a paid block is still a proposal, and the exact preview decides
+      // it. Requiring a proved free addition hid this picker under every block
+      // tax and while the frontier was still pending.
+      if (eligibleIds.length > 0) {
         return { mode: "blockTargets", eligibleIds, blockerId: pendingBlocker };
       }
     }
@@ -315,8 +319,8 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   const showStackControls = renderMode === "collapsed" && pickerContext != null && !fanOpen && !pickerOpen;
 
   useEffect(() => {
-    if (renderMode !== "collapsed") setFanOpen(false);
-  }, [renderMode]);
+    if (!canOpenPicker || renderMode !== "collapsed") setFanOpen(false);
+  }, [canOpenPicker, renderMode]);
 
   useEffect(() => {
     if (fanOpen) fanCloseRef.current?.focus();
@@ -498,6 +502,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
           </div>
         </div>
 
+        {(canOpenPicker || group.tokenFamily !== undefined) && (
           <button
             ref={fanTriggerRef}
             type="button"
@@ -524,6 +529,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
               <path d="M6 6 3 8l4 12 3-1M20 6l1 2-3 11" />
             </svg>
           </button>
+        )}
 
         {showStackControls && (
           <PileControls objectId={group.ids[0]}>
@@ -1153,9 +1159,11 @@ function BlockTargetGroupControls({
         {t("permanent.blockingWith", { name: blockerName })}
       </div>
       {stacks.map((candidate) => {
-        const ids = candidate.ids.filter((id) => canToggleBlock(offer, blockerAssignments, blockerId, id));
-        const stack = { ...candidate, ids,
-          maxAssignable: Math.min(candidate.maxAssignable, ids.length) };
+        // CR 509.1d-f: every stack member came from this blocker's engine offer
+        // (`blockEditTargets`). A count change is a proposal; the exact preview
+        // and submission revalidate it, so a paid block must not be filtered out
+        // here as though only free placements were editable.
+        const stack = candidate;
         const targetName =
           objects?.[stack.attackTarget.data]?.name
           ?? t("attackTargetPicker.objectFallback", { id: stack.attackTarget.data });

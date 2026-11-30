@@ -219,6 +219,14 @@
     }
   },
   "actionButton": {
+    "attackPreviewUnavailable": "Vista previa del ataque no disponible. Los cambios son propuestas; envíalos al motor para su validación o vuelve a intentarlo.",
+    "attackPreviewPending": "Comprobando la selección de atacantes.",
+    "retryAttackPreview": "Reintentar vista previa del ataque",
+    "validateAttackers": "Enviar atacantes para validación",
+    "blockPreviewUnavailable": "Vista previa del bloqueo no disponible. Envía la selección al motor para su validación o vuelve a intentarlo.",
+    "blockPreviewPending": "Comprobando la selección de bloqueadores. Puedes seguir editándola.",
+    "retryBlockPreview": "Reintentar vista previa del bloqueo",
+    "validateBlockers": "Enviar bloqueadores para validación",
     "clearAttackers": "Cancelar atacantes",
     "attackWithAll": "Atacar con todas",
     "confirmAttackers": "Confirmar atacantes ({{count}})",

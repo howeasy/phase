@@ -162,19 +162,11 @@ function affordanceHighlightClass(container: HTMLElement): string | undefined {
   return container.querySelector('[data-card-affordance-highlight="true"]')?.className;
 }
 
-/**
- * The host card's own ring overlay. A permanent with attachments recursively
- * renders each attachment as a full `PermanentCard` — including its own
- * always-mounted ring node — before the host's overlays in DOM order, so a bare
- * `querySelector` returns the attachment peek's ring instead of the host's.
- * Scope to the host's direct children: the host ring is a child of the
- * `[data-object-id="1"]` motion node, while an attachment's ring sits under the
- * nested card two levels deeper.
- */
-function pendingChoiceRingClass(container: HTMLElement): string | undefined {
+/** Scope the pending ring to the host, excluding recursively rendered attachments. */
+function pendingChoiceRing(container: HTMLElement): Element | null {
   return container.querySelector(
     '[data-object-id="1"] > [data-pending-choice-ring="true"]',
-  )?.className;
+  );
 }
 
 function renderPermanent(
@@ -3579,17 +3571,7 @@ describe("PermanentCard", () => {
   });
 
   describe("pending ability choice ring (441)", () => {
-    const PENDING_SHADOW = "shadow-[0_0_14px_4px_rgba(103,232,249,0.55)]";
-
-    beforeEach(() => {
-      usePreferencesStore.setState({
-        animationSpeedMultiplier: 1,
-        vfxQuality: "full",
-      });
-    });
-
     afterEach(() => {
-      usePreferencesStore.setState({ confirmActivations: false });
       act(() => useUiStore.setState({ pendingAbilityChoice: null }));
     });
 
@@ -3601,47 +3583,6 @@ describe("PermanentCard", () => {
         }),
       );
     }
-
-    function seedPinger(abilities: GameObject["abilities"]): GameAction {
-      const gameState = makeState();
-      gameState.objects[1] = {
-        ...gameState.objects[1],
-        attachments: [],
-        abilities,
-      };
-      const action: GameAction = {
-        type: "ActivateAbility",
-        data: { source_id: 1, ability_index: 0 },
-      };
-      useGameStore.setState({
-        gameState,
-        waitingFor: gameState.waiting_for,
-        legalActions: [action],
-        legalActionsByObject: { "1": [action] },
-        spellCosts: {},
-      });
-      return action;
-    }
-
-    // Synthetic ability, not a printed card: "Test Pinger" only labels this fixture.
-    const pingAbility: GameObject["abilities"] = [
-      {
-        kind: "Activated",
-        cost: { type: "Tap" },
-        description: "{T}: Test Pinger deals 1 damage to each opponent.",
-        effect: { type: "DealDamage" },
-      },
-    ];
-
-    const manaAbility: GameObject["abilities"] = [
-      {
-        kind: "Activated",
-        is_mana_ability: true,
-        cost: { type: "Tap" },
-        description: "{T}: Add {C}.",
-        effect: { type: "Mana", produced: { type: "Colorless" } },
-      },
-    ];
 
     function renderGroupRepresentative() {
       return render(
@@ -3667,61 +3608,23 @@ describe("PermanentCard", () => {
       );
     }
 
-    it("keeps an always-mounted ring overlay that fades in and out", () => {
+    it("marks only the pending source, suppresses its competing ring, and clears on close", () => {
       setChoice(1);
-
-      const { container } = renderPermanent();
-      expect(pendingChoiceRingClass(container)).toContain("ring-cyan-300");
-      expect(pendingChoiceRingClass(container)).toContain(PENDING_SHADOW);
-      expect(pendingChoiceRingClass(container)).toContain("opacity-100");
-      expect(pendingChoiceRingClass(container)).toContain("transition-opacity");
-      expect(pendingChoiceRingClass(container)).toContain("duration-150");
-
-      setChoice(null);
-      // Still mounted with the ring classes and only its opacity changed — a
-      // conditionally mounted (or class-swapped) node would pop, never fade.
-      expect(pendingChoiceRingClass(container)).toContain("opacity-0");
-      expect(pendingChoiceRingClass(container)).not.toContain("opacity-100");
-      expect(pendingChoiceRingClass(container)).toContain("ring-cyan-300");
-      expect(pendingChoiceRingClass(container)).toContain(PENDING_SHADOW);
-    });
-
-    it("does not show the ring opacity for any other card", () => {
-      setChoice(99);
-
-      const { container } = renderPermanent();
-
-      expect(pendingChoiceRingClass(container)).toContain("opacity-0");
-      expect(pendingChoiceRingClass(container)).not.toContain("opacity-100");
-      // The always-mounted overlay keeps the classes; only its opacity hides it.
-      expect(pendingChoiceRingClass(container)).toContain("ring-cyan-300");
-    });
-
-    it("drops the transition classes at animation speed 0", () => {
-      usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
-      setChoice(1);
-
-      const { container } = renderPermanent();
-
-      expect(pendingChoiceRingClass(container)).toContain("opacity-100");
-      expect(pendingChoiceRingClass(container)).toContain("ring-cyan-300");
-      expect(pendingChoiceRingClass(container)).not.toContain("transition-opacity");
-    });
-
-    it("omits the glow but keeps the ring classes under minimal vfx", () => {
-      usePreferencesStore.setState({ vfxQuality: "minimal" });
-      setChoice(1);
-
       const { container } = renderPermanent(new Set(), new Set(), new Set(), new Set([1]));
 
-      expect(pendingChoiceRingClass(container)).toContain("ring-2");
-      expect(pendingChoiceRingClass(container)).toContain("ring-cyan-300");
-      expect(pendingChoiceRingClass(container)).not.toContain(PENDING_SHADOW);
-      // Minimal VFX must not retain the ordinary activation glow underneath.
+      expect(pendingChoiceRing(container)).not.toBeNull();
       expect(affordanceHighlightClass(container)).toBeUndefined();
 
       setChoice(null);
+      expect(pendingChoiceRing(container)).toBeNull();
       expect(affordanceHighlightClass(container)).toContain("ring-cyan-400");
+    });
+
+    it("does not mark any other card", () => {
+      setChoice(99);
+      const { container } = renderPermanent();
+
+      expect(pendingChoiceRing(container)).toBeNull();
     });
 
     it("marks the representative when the source is a covered group member", () => {
@@ -3729,58 +3632,9 @@ describe("PermanentCard", () => {
 
       const { container } = renderGroupRepresentative();
 
-      expect(pendingChoiceRingClass(container)).toContain("ring-cyan-300");
-      expect(pendingChoiceRingClass(container)).toContain(PENDING_SHADOW);
-      expect(pendingChoiceRingClass(container)).toContain("opacity-100");
-      expect(
-        container.querySelectorAll('[data-pending-choice-ring="true"].opacity-100'),
-      ).toHaveLength(1);
+      expect(pendingChoiceRing(container)).not.toBeNull();
+      expect(container.querySelectorAll('[data-pending-choice-ring="true"]')).toHaveLength(1);
     });
 
-    it("confirm setting sends a lone non-mana ability to the chooser instead of dispatching", () => {
-      const action = seedPinger(pingAbility);
-      usePreferencesStore.setState({ confirmActivations: true });
-
-      renderPermanent(new Set(), new Set(), new Set(), new Set([1]));
-      fireEvent.click(screen.getByLabelText("Test Creature"));
-
-      expect(dispatchAction).not.toHaveBeenCalled();
-      expect(useUiStore.getState().pendingAbilityChoice).toEqual({
-        objectId: 1,
-        actions: [action],
-      });
-    });
-
-    it("dispatches the same lone ability when the confirm setting is off", () => {
-      const action = seedPinger(pingAbility);
-      usePreferencesStore.setState({ confirmActivations: false });
-
-      renderPermanent(new Set(), new Set(), new Set(), new Set([1]));
-      fireEvent.click(screen.getByLabelText("Test Creature"));
-
-      expect(dispatchAction).toHaveBeenCalledWith(action);
-      expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
-    });
-
-    it("never rings for a mana tap: no chooser, no pending ring", () => {
-      const action = seedPinger(manaAbility);
-      usePreferencesStore.setState({ confirmActivations: true });
-
-      const { container } = renderPermanent(
-        new Set(),
-        new Set(),
-        new Set(),
-        new Set(),
-        new Set(),
-        new Set([1]),
-      );
-      fireEvent.click(screen.getByLabelText("Test Creature"));
-
-      expect(dispatchAction).toHaveBeenCalledWith(action);
-      expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
-      // The overlay is always mounted; no chooser means it stays invisible.
-      expect(pendingChoiceRingClass(container)).toContain("opacity-0");
-      expect(pendingChoiceRingClass(container)).not.toContain("opacity-100");
-    });
   });
 });

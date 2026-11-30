@@ -84,14 +84,13 @@ function keyframesFor(translate: readonly string[]): Keyframe[] {
 export function playUnplayableShake(
   element: HTMLElement | null,
   still: boolean,
-  pace = 1,
 ): UnplayableShakeHandle {
-  if (still || !(pace > 0) || element === null || typeof element.animate !== "function") {
+  if (still || element === null || typeof element.animate !== "function") {
     return { promise: Promise.resolve(), stop: () => {} };
   }
   const animation = element.animate(
     keyframesFor(unplayableShakeFrames().map((x) => `${x}px 0px`)),
-    { duration: UNPLAYABLE_SHAKE_MS * pace, easing: "linear" },
+    { duration: UNPLAYABLE_SHAKE_MS, easing: "linear" },
   );
   return {
     promise: Promise.resolve(animation.finished).then(
@@ -103,10 +102,10 @@ export function playUnplayableShake(
 }
 
 /** Play the click/tap hop + side shake once. */
-export function animateUnplayableNudge(element: HTMLElement | null, still: boolean, pace = 1): void {
-  if (still || !(pace > 0) || element === null || typeof element.animate !== "function") return;
+export function animateUnplayableNudge(element: HTMLElement | null, still: boolean): void {
+  if (still || element === null || typeof element.animate !== "function") return;
   element.animate(keyframesFor(unplayableHopFrames().translate), {
-    duration: UNPLAYABLE_HOP_MS * pace,
+    duration: UNPLAYABLE_HOP_MS,
     easing: "linear",
   });
 }

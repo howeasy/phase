@@ -409,11 +409,11 @@ export function ActionButton() {
             {(!blockSupport || blockSupport.verdict === "unavailable") && (
               <div role="status" className="basis-full text-xs text-slate-200">
                 {blockPreviewState === "unavailable"
-                  ? t("actionButton.blockPreviewUnavailable", { defaultValue: "Block preview unavailable. Submit for engine validation, or retry." })
-                  : t("actionButton.blockPreviewPending", { defaultValue: "Checking block draft. You can keep editing." })}
+                  ? t("actionButton.blockPreviewUnavailable")
+                  : t("actionButton.blockPreviewPending")}
                 {blockPreviewState === "unavailable" && (
                   <button onClick={retryBlockDraftSupport} className="ml-2 underline">
-                    {t("actionButton.retryBlockPreview", { defaultValue: "Retry block preview" })}
+                    {t("actionButton.retryBlockPreview")}
                   </button>
                 )}
               </div>
@@ -435,7 +435,7 @@ export function ActionButton() {
                 className={gameButtonClass({ tone: "emerald", size: "lg", solid: true, disabled: blocksBlocked, className: primaryButtonClass })}
               >
                 {validateBlocksOnSubmit
-                  ? t("actionButton.validateBlockers", { defaultValue: "Submit Blockers for Validation" })
+                  ? t("actionButton.validateBlockers")
                   : t("actionButton.confirmBlockers", { count: blockerPairs.length })}
               </button>
             ) : (

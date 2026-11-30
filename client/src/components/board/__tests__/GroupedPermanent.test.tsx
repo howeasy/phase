@@ -19,6 +19,7 @@ import {
   buildTargetSelectionProgress,
   buildTargetSelectionSlot,
   buildTargetSelectionWaitingFor,
+  gameStateFactory,
 } from "../../../test/factories/gameStateFactory.ts";
 import { toCardProps } from "../../../viewmodel/cardProps.ts";
 import type { GroupedPermanent as GroupedPermanentType } from "../../../viewmodel/battlefieldProps.ts";
@@ -29,7 +30,7 @@ import { getGroupRenderMode } from "../groupRenderMode.ts";
 import { GroupedPermanentDisplay } from "../GroupedPermanent.tsx";
 import { attackLungeBand } from "../../../animation/attackLunge.ts";
 import { PermanentCard } from "../PermanentCard.tsx";
-import { seedBlockDraftScenario, seedBlockRooms } from "../../../test/helpers/gameStoreHelpers";
+import { seedAttackDraftScenario, seedBlockDraftScenario, seedBlockRooms } from "../../../test/helpers/gameStoreHelpers";
 
 vi.mock("../../../game/dispatch.ts", async (importOriginal) => ({
   ...await importOriginal<typeof DispatchModule>(),
@@ -144,14 +145,21 @@ function renderCreatureRow() {
 }
 
 describe("GroupedPermanentDisplay collapsed creature groups", () => {
+  const attackTarget = { type: "Player" as const, data: 1 };
+
   beforeEach(() => {
     const waitingFor: WaitingFor = {
       type: "DeclareAttackers",
-      data: { player: 0, valid_attacker_ids: [1, 2, 3, 4, 5] },
+      data: {
+        player: 0, valid_attacker_ids: [1, 2, 3, 4, 5],
+        valid_attack_targets: [attackTarget],
+      },
     };
     useGameStore.setState({
       gameState: makeState(waitingFor),
       waitingFor,
+      gameMode: "local",
+      pendingUndoId: null,
       legalActions: [],
       legalActionsByObject: {},
       manaPaymentPreviewSourceIds: [],
@@ -163,12 +171,20 @@ describe("GroupedPermanentDisplay collapsed creature groups", () => {
       inspectedObjectId: null,
       combatMode: null,
       selectedAttackers: [],
+      attackTargetAssignments: new Map(),
+      attackerBands: [],
+      attackDraftSupport: null,
+      attackDraftProposal: null,
       pendingBlocker: null,
       blockerAssignments: new Map(),
       combatClickHandler: null,
       selectedCardIds: [],
       pendingAbilityChoice: null,
     });
+    seedAttackDraftScenario(
+      [[], [1], [1, 2], [1, 2, 3], [1, 2, 3, 4], [1, 2, 3, 4, 5]]
+        .map((ids) => ids.map((id) => [id, attackTarget] as const)),
+    );
     usePreferencesStore.setState({
       battlefieldCardDisplay: "full_card",
       showKeywordStrip: false,
@@ -220,7 +236,7 @@ describe("GroupedPermanentDisplay collapsed creature groups", () => {
       top -= 18;
       container.querySelector<HTMLElement>("[data-group-visual]")!.style.transform = `translateY(-48px) rotate(${angle}deg)`;
       await waitFor(() => expect(parseFloat(controls.style.top)).toBeCloseTo(top + height - 300 + 4));
-      fireEvent.click(screen.getByRole("button", { name: "+1" }));
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "+1" })); });
       expect(useUiStore.getState().selectedAttackers).toEqual([1, 2]);
     } finally {
       measure.mockRestore();
@@ -255,6 +271,7 @@ describe("GroupedPermanentDisplay collapsed creature groups", () => {
     usePreferencesStore.setState({ tapRotation });
 
     const { container } = renderGroup({
+      group: { ...makeGroup(), tokenFamily: "Saproling" },
       committedAttackerIds: new Set([1]),
       validAttackerIds: new Set([1, 2, 3, 4, 5]),
     });
@@ -267,24 +284,22 @@ describe("GroupedPermanentDisplay collapsed creature groups", () => {
     expect(screen.queryByRole("dialog", { name: "5 × Saproling" })).toBeNull();
     const ring = container.querySelector('[data-pending-choice-ring="true"]');
     const pile = container.querySelector<HTMLElement>("[data-group-visual]");
-    expect(ring?.className).toContain("opacity-100");
-    expect(
-      document.querySelectorAll('[data-pending-choice-ring="true"].opacity-100'),
-    ).toHaveLength(1);
+    expect(ring).not.toBeNull();
+    expect(document.querySelectorAll('[data-pending-choice-ring="true"]')).toHaveLength(1);
     expect(pile).toContainElement(ring as HTMLElement);
     expect(pile?.style.transform).toContain(`rotate(${tapRotation === "classic" ? 90 : 17}deg)`);
     expect(container.querySelector('[data-group-attack-rim="true"]')).toBeNull();
     expect(container.querySelector('[class*="ring-orange-400"]')).toBeNull();
 
     act(() => useUiStore.getState().setPendingAbilityChoice(null));
-    expect(ring?.className).toContain("opacity-0");
+    expect(container.querySelector('[data-pending-choice-ring="true"]')).toBeNull();
     expect(container.querySelector('[data-group-attack-rim="true"]')).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Fan out Saproling" }));
     expect(screen.getByRole("dialog", { name: "5 × Saproling" })).toBeInTheDocument();
   });
 
   it("closes an inspection fan for another pile's confirmation and re-enables it after dismissal", () => {
-    renderGroup({ group: makeGroup([1, 2, 3, 4, 5]) });
+    renderGroup({ group: { ...makeGroup(), tokenFamily: "Saproling" } });
     const trigger = screen.getByRole("button", { name: "Fan out Saproling" });
     expect(trigger).toBeEnabled();
     fireEvent.click(trigger);
@@ -536,16 +551,26 @@ describe("GroupedPermanentDisplay collapsed creature groups", () => {
     }
   });
 
-  it("opens an attacker picker that replaces only this group's selected attackers", () => {
+  it("opens an attacker picker that replaces only this group's selected attackers", async () => {
+    const state = gameStateFactory.withPlayers(0, 1)
+      .withObjects(...[1, 2, 3, 4, 5, 99].map(makeObject))
+      .declareAttackers({
+        valid_attacker_ids: [1, 2, 3, 4, 5, 99], valid_attack_targets: [attackTarget],
+      }).build();
+    useGameStore.setState({ gameState: state, waitingFor: state.waiting_for });
     useUiStore.setState({ combatMode: "attackers", selectedAttackers: [99] });
+    seedAttackDraftScenario(
+      [[99], [99, 1], [99, 1, 2, 3, 4, 5]]
+        .map((ids) => ids.map((id) => [id, attackTarget] as const)),
+    );
     renderGroup({ validAttackerIds: new Set([1, 2, 3, 4, 5]) });
 
     // The count controls sit under the stack itself while the engine asks.
-    fireEvent.click(screen.getByRole("button", { name: "+1" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "+1" })); });
 
     expect(useUiStore.getState().selectedAttackers).toEqual([99, 1]);
 
-    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "All" })); });
 
     expect(useUiStore.getState().selectedAttackers).toEqual([99, 1, 2, 3, 4, 5]);
   });
@@ -567,7 +592,7 @@ describe("GroupedPermanentDisplay collapsed creature groups", () => {
     moving = true;
     top -= 10;
     fireEvent.click(within(picker).getByRole("button", { name: "+1" }));
-    expect(picker.style.top).toBe("83px");
+    await vi.waitFor(() => expect(picker.style.top).toBe("83px"));
     top -= 20;
     moving = false;
     await vi.waitFor(() => expect(picker.style.top).toBe("63px"));
@@ -963,7 +988,12 @@ describe("collapsed attacker pile blocker-assignment picker (integration)", () =
   }
 
   function renderBoard(waitingFor: WaitingFor, attackers: AttackerInfo[] = DEFAULT_ATTACKERS, groupBears = false,
-    rooms: Record<string, number[]> = { 100: [1], 101: [2, 1] }) {
+    rooms: Record<string, number[]> = { 100: [1], 101: [2, 1] },
+    options: {
+      payable?: (declaration: readonly (readonly [number, number])[]) => boolean;
+      synchronous?: boolean;
+      deferPreview?: Promise<void>;
+    } = {}) {
     const objects = buildObjectMap(
       ...PILE_IDS.map(attackerObject),
       blockerObject(100, "Grizzly Bears"),
@@ -990,7 +1020,22 @@ describe("collapsed attacker pile blocker-assignment picker (integration)", () =
     });
     useGameStore.setState({ gameState, waitingFor, legalActions: [] });
     seedBlockRooms(rooms);
-    if (declarations.length > 0) seedBlockDraftScenario(declarations);
+    if (declarations.length > 0) {
+      seedBlockDraftScenario(declarations, options.synchronous ?? true, options.payable);
+    }
+    if (options.deferPreview) {
+      const gate = options.deferPreview;
+      useGameStore.setState((state) => {
+        const adapter = state.adapter!;
+        const base = adapter.previewInteraction!;
+        return {
+          adapter: { ...adapter, previewInteraction: async (request, actor) => {
+            await gate;
+            return base(request, actor);
+          } },
+        };
+      });
+    }
 
     return render(
       <BoardInteractionContext.Provider
@@ -1056,7 +1101,63 @@ describe("collapsed attacker pile blocker-assignment picker (integration)", () =
     expect(screen.queryByRole("button", { name: "Choose Scute Swarm token" })).not.toBeInTheDocument();
   });
 
-  it("two grouped Grizzly Bears cannot block three attackers by mixing picker and card clicks", () => {
+  it("opens the collapsed block-target picker for a taxed block and submits the paid proposal", async () => {
+    // Archangel of Tithes: "As long as this creature is attacking, creatures
+    // can't block unless their controller pays {1} for each of those creatures."
+    // The only completion is legal but payable, so the free frontier is empty.
+    declarations = [[], [[100, 14]]];
+    const { container } = renderBoard(
+      blockersPrompt({
+        valid_block_targets: { 100: [14] },
+        block_capacities: { 100: 1 },
+        block_requirements: {},
+        must_be_blocked_targets: {},
+      }),
+      DEFAULT_ATTACKERS, false, { 100: [1] },
+      { payable: (pairs) => pairs.length > 0 },
+    );
+    clickPermanent(container, 100);
+    fireEvent.click(screen.getByRole("button", { name: "Choose Scute Swarm token" }));
+
+    const stack = groupWhere(() => true);
+    expect(within(stack).getByText("0 / 1")).toBeInTheDocument();
+    await act(async () => { fireEvent.click(within(stack).getByRole("button", { name: "+1" })); });
+
+    // A paid block stays a proposal, never an installed free placement.
+    expect(blockerAssignmentPairs(useUiStore.getState().blockerAssignments)).toEqual([]);
+    const submit = screen.getByRole("button", { name: "Submit Blockers for Validation" });
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+    expect(dispatchAction).toHaveBeenLastCalledWith({
+      type: "DeclareBlockers", data: { assignments: [[100, 14]] },
+    });
+  });
+
+  it("shows the block-target picker while the frontier reply is still pending", async () => {
+    declarations = [[], [[100, 14]]];
+    const release = Promise.withResolvers<void>();
+    const { container } = renderBoard(
+      blockersPrompt({
+        valid_block_targets: { 100: [14] },
+        block_capacities: { 100: 1 },
+        block_requirements: {},
+        must_be_blocked_targets: {},
+      }),
+      DEFAULT_ATTACKERS, false, { 100: [1] },
+      { synchronous: false, deferPreview: release.promise },
+    );
+    clickPermanent(container, 100);
+    // No synchronous support was injected: opening must not wait for the reply.
+    fireEvent.click(screen.getByRole("button", { name: "Choose Scute Swarm token" }));
+    const stack = groupWhere(() => true);
+    expect(within(stack).getByText("0 / 1")).toBeInTheDocument();
+
+    await act(async () => { release.resolve(); });
+    await act(async () => { fireEvent.click(within(stack).getByRole("button", { name: "+1" })); });
+    expect(blockerAssignmentPairs(useUiStore.getState().blockerAssignments)).toEqual([[100, 14]]);
+  });
+
+  it("two grouped Grizzly Bears cannot block three attackers by mixing picker and card clicks", async () => {
     declarations = [[], [[100, 11]], [[100, 11], [101, 12]], [[100, 11], [101, 18]]];
     const { container } = renderBoard(blockersPrompt({
       valid_block_targets: { 100: [11, 12, 18], 101: [11, 12, 18] },
@@ -1068,7 +1169,16 @@ describe("collapsed attacker pile blocker-assignment picker (integration)", () =
     fireEvent.click(within(groupWhere(() => true)).getByRole("button", { name: "+1" }));
     clickPermanent(container, 101);
     fireEvent.click(within(groupWhere((label) => label.includes("Unblocked"))).getByRole("button", { name: "+1" }));
-    clickPermanent(container, 18);
+    await act(async () => { clickPermanent(container, 18); });
+    // An unsupported click is an unproved proposal, not a third board block.
+    // Its exact rejection must gate submission without changing accepted edges.
+    expect(blockerAssignmentPairs(useUiStore.getState().blockerAssignments)).toEqual([[100, 11], [101, 12]]);
+    const rejected = screen.getByRole("button", { name: "Confirm Blockers (3)" });
+    expect(rejected).toBeDisabled();
+    fireEvent.click(rejected);
+    expect(dispatchAction).not.toHaveBeenCalled();
+    // Remove the rejected edge, then confirm the original accepted pair.
+    await act(async () => { clickPermanent(container, 18); });
     fireEvent.click(screen.getByRole("button", { name: "Confirm Blockers (2)" }));
     expect(dispatchAction).toHaveBeenLastCalledWith({
       type: "DeclareBlockers", data: { assignments: [[100, 11], [101, 12]] },
@@ -1081,7 +1191,7 @@ describe("collapsed attacker pile blocker-assignment picker (integration)", () =
     });
   });
 
-  it("assigns the must-be-blocked stack member, not the lowest legal id", () => {
+  it("assigns the must-be-blocked stack member, not the lowest legal id", async () => {
     declarations = [[[100, 15]]];
     const { container } = renderBoard(blockersPrompt());
 
@@ -1092,13 +1202,16 @@ describe("collapsed attacker pile blocker-assignment picker (integration)", () =
     // stack holds only 14.
     const plainYou = groupWhere((label) => label.startsWith("You") && !label.includes("Must be blocked"));
     // Ochran Assassin's "All creatures able to block this creature do so."
-    // CR 509.1c: capacity alone cannot offer a block that strands that duty.
-    expect(within(plainYou).getByText("0 / 0")).toBeInTheDocument();
-    expect(within(plainYou).getByRole("button", { name: "+1" })).toBeDisabled();
-    expect(within(plainYou).getByRole("button", { name: "All" })).toBeDisabled();
+    // CR 509.1c: the editable candidate is offered as a proposal, and the
+    // engine's exact answer refuses it — nothing is installed and Confirm stays
+    // gated, so a block that strands that duty is still impossible to declare.
+    expect(within(plainYou).getByText("0 / 1")).toBeInTheDocument();
+    await act(async () => { fireEvent.click(within(plainYou).getByRole("button", { name: "+1" })); });
+    expect(blockerAssignmentPairs(useUiStore.getState().blockerAssignments)).toEqual([]);
+    expect(screen.getByRole("button", { name: /Confirm Blockers/ })).toBeDisabled();
 
     const mustBeBlockedGroup = groupWhere((label) => label.includes("Must be blocked"));
-    fireEvent.click(within(mustBeBlockedGroup).getByRole("button", { name: "+1" }));
+    await act(async () => { fireEvent.click(within(mustBeBlockedGroup).getByRole("button", { name: "+1" })); });
     fireEvent.click(screen.getByRole("button", { name: "Confirm Blockers (1)" }));
 
     expect(dispatchAction).toHaveBeenLastCalledWith({
@@ -1477,9 +1590,10 @@ describe("collapsed attacker pile blocker-assignment picker (integration)", () =
     });
   });
 
-  it("does not advertise Stalking Tiger's occupied slot from capacity alone", () => {
+  it("rejects Stalking Tiger's occupied slot through the exact engine answer", async () => {
     // Stalking Tiger: "This creature can't be blocked by more than one
-    // creature." CR 509.1b. The scripted engine frontier excludes a second.
+    // creature." CR 509.1b. The occupied attacker stays an editable candidate;
+    // the scripted authority refuses the second block, so it is never installed.
     declarations = [[], [[100, 14]], [[101, 14]], [[101, 14], [100, 11]]];
     const { container } = renderBoard(blockersPrompt({
       valid_block_targets: { 100: [11, 14], 101: [14] },
@@ -1490,12 +1604,12 @@ describe("collapsed attacker pile blocker-assignment picker (integration)", () =
     fireEvent.click(within(groupWhere(() => true)).getByRole("button", { name: "+1" }));
     clickPermanent(container, 100);
     const occupied = groupWhere((label) => label.includes("Blocked by Runeclaw Bear"));
-    expect(within(occupied).getByText("0 / 0")).toBeInTheDocument();
-    expect(within(occupied).getByRole("button", { name: "+1" })).toBeDisabled();
-    expect(within(occupied).getByRole("button", { name: "All" })).toBeDisabled();
+    expect(within(occupied).getByText("0 / 1")).toBeInTheDocument();
+    expect(within(occupied).getByRole("button", { name: "+1" })).toBeEnabled();
     expect(within(groupWhere((label) => !label.includes("Blocked by"))).getByRole("button", { name: "+1" })).toBeEnabled();
-    fireEvent.click(within(occupied).getByRole("button", { name: "All" }));
+    await act(async () => { fireEvent.click(within(occupied).getByRole("button", { name: "All" })); });
     expect(useUiStore.getState().blockerAssignments.has(100)).toBe(false);
+    expect(useUiStore.getState().blockerAssignments.get(101)).toEqual(new Set([14]));
   });
 
   it("offers no picker on the pile when the prompt belongs to another player", () => {

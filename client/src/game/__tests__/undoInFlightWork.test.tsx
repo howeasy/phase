@@ -213,7 +213,7 @@ describe("work in flight when Undo is pressed", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     // A real animation window, which is where an in-flight play waits.
-    usePreferencesStore.setState({ animationSpeedMultiplier: 1, confirmActivations: false });
+    usePreferencesStore.setState({ animationSpeedMultiplier: 1 });
     useAppNotificationStore.getState().clearNotification();
     abandonPendingDispatches();
     useGameStore.getState().reset();
@@ -224,7 +224,6 @@ describe("work in flight when Undo is pressed", () => {
     cleanup();
     useGameStore.getState().reset();
     vi.restoreAllMocks();
-    usePreferencesStore.setState({ confirmActivations: false });
     vi.useRealTimers();
   });
 
@@ -313,9 +312,8 @@ describe("work in flight when Undo is pressed", () => {
     expect(useGameStore.getState().gameState).toEqual(BEFORE_FIRST_PASS);
   });
 
-  it.each([false, true])("Z from the focused chooser undoes its board (confirmation setting %s)", async (confirmActivations) => {
+  it("Z from a chooser undoes its board and clears the pending choice", async () => {
     const { applies } = await startGame();
-    usePreferencesStore.setState({ confirmActivations });
     applies(AFTER_FIRST_PASS, FIRST_PASS);
     await dispatchAction({ type: "PassPriority" }, HUMAN);
     expect(useGameStore.getState().stateHistory).toHaveLength(1);
@@ -334,13 +332,11 @@ describe("work in flight when Undo is pressed", () => {
           title="Test activation"
           options={[{ id: "0", label: "Test ability" }]}
           onChoose={vi.fn()}
-          autoFocusFirstOption
-          trapFocus
         />
       </>,
     );
     const option = screen.getByRole("button", { name: "Test ability" });
-    expect(option).toHaveFocus();
+    option.focus();
     fireEvent.keyDown(option, { key: "z", code: "KeyZ" });
     await vi.advanceTimersByTimeAsync(0);
 

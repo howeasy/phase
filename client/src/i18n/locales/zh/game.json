@@ -11,6 +11,14 @@
     "prohibited": "禁止起动此异能"
   },
   "actionButton": {
+    "attackPreviewUnavailable": "攻击预览不可用。更改仅为提案；请提交给引擎验证，或重试。",
+    "attackPreviewPending": "正在检查攻击者选择。",
+    "retryAttackPreview": "重试攻击预览",
+    "validateAttackers": "提交攻击者以供验证",
+    "blockPreviewUnavailable": "阻挡预览不可用。请提交给引擎验证，或重试。",
+    "blockPreviewPending": "正在检查阻挡者选择。你可以继续编辑。",
+    "retryBlockPreview": "重试阻挡预览",
+    "validateBlockers": "提交阻挡者以供验证",
     "attackWithAll": "全体攻击",
     "attackWithNone": "不攻击",
     "attackWithNoneConfirm": "再次点击：不攻击",

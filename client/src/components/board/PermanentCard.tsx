@@ -55,7 +55,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { renderDescription } from "../../utils/description.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
-import { usePendingChoiceRing } from "../../hooks/useIsPendingChoiceSource.ts";
+import { useIsPendingChoiceSource } from "../../hooks/useIsPendingChoiceSource.ts";
 import { ABILITY_BLOCK_REASON_KEY } from "../../viewmodel/abilityBlockReason.ts";
 import {
   ATTACK_MARK,
@@ -483,7 +483,7 @@ export const PermanentCard = memo(function PermanentCard({
   const canTapForMana = manaTappableObjectIds.has(objectId);
   const isActivatable = hasActivatableAbility || canTapForMana;
   // The collapsed representative also marks a pending choice for a covered member.
-  const pendingChoiceRing = usePendingChoiceRing(objectId, coveredIds);
+  const confirmingAbility = useIsPendingChoiceSource(objectId, coveredIds);
   const waitingFor = useGameStore((s) => s.waitingFor);
   // CR 723.1: under a turn-control effect the engine addresses the prompt to the
   // piloted seat, while the authorized submitter is this client's real seat.
@@ -1549,24 +1549,20 @@ export const PermanentCard = memo(function PermanentCard({
       )}
       </AnimatePresence>
 
-      {glowClass && !pendingChoiceRing.isSource && (
+      {confirmingAbility && (
+        <motion.div aria-hidden data-pending-choice-ring="true"
+          className={`pointer-events-none absolute inset-0 z-30 ${highlightRadiusClass}`}
+          initial={{ opacity: 0 }} animate={{ opacity: 1 }}
+          transition={{ duration: reduceMotion ? 0 : .15 * effectPace, ease: "easeOut" }}
+          style={{ boxShadow: "0 0 0 2px #67e8f9, 0 0 14px 4px rgb(103 232 249 / .55)" }} />
+      )}
+      {glowClass && !confirmingAbility && (
         <div
           aria-hidden
           data-card-affordance-highlight="true"
           className={`pointer-events-none absolute inset-0 z-30 ${highlightRadiusClass} ${glowClass}`}
         />
       )}
-
-      {/* 441: the source ring is its own always-mounted overlay, so it can fade
-          in/out instead of popping with a conditionally mounted node. It wins
-          over the affordance ring above while the chooser is open. */}
-      <div
-        aria-hidden
-        data-pending-choice-ring="true"
-        className={`pointer-events-none absolute inset-0 z-30 ${highlightRadiusClass} ${pendingChoiceRing.baseRingClass} ${
-          pendingChoiceRing.transition ? "transition-opacity duration-150" : ""
-        } ${pendingChoiceRing.isSource ? "opacity-100" : "opacity-0"}`}
-      />
 
       {isSelectableForBoardChoice && boardChoice && (
         // Selected cards get a checkmark + solid, white-ringed badge; eligible-

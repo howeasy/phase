@@ -36,10 +36,10 @@ export function useUnplayableNudge() {
       timerRef.current = setTimeout(() => {
         timerRef.current = null;
         setRose(false);
-      }, UNPLAYABLE_ROSE_MS * (animationSpeedMultiplier > 0 ? animationSpeedMultiplier : 1));
-      animateUnplayableNudge(element, still, animationSpeedMultiplier);
+      }, UNPLAYABLE_ROSE_MS);
+      animateUnplayableNudge(element, still);
     },
-    [still, animationSpeedMultiplier],
+    [still],
   );
 
   return { rose, nudge };

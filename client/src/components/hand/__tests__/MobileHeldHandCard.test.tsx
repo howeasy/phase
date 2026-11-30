@@ -94,9 +94,8 @@ describe("MobileHeldHandCard", () => {
     );
   });
 
-  it.each([1, 2])("keeps a refused card's lift through the paced shake at speed %s, then lowers it", (pace) => {
+  it("keeps a refused card's lift through the shake, then lowers it", () => {
     vi.useFakeTimers();
-    usePreferencesStore.setState({ animationSpeedMultiplier: pace });
     const acquire = vi.spyOn(useUiStore.getState(), "acquireCardCarrySettle");
     try {
       const view = render(<MobileHeldHandCard gesture={gesture} object={object} />);
@@ -108,7 +107,7 @@ describe("MobileHeldHandCard", () => {
       );
       // Lifting the carry settles nothing yet; the shake is still running.
       expect(acquire).not.toHaveBeenCalled();
-      act(() => vi.advanceTimersByTime(UNPLAYABLE_SHAKE_MS * pace - 1));
+      act(() => vi.advanceTimersByTime(UNPLAYABLE_SHAKE_MS - 1));
       expect(acquire).not.toHaveBeenCalled();
 
       // The shake ended, so the carry is lowered now.

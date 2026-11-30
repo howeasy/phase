@@ -9,11 +9,7 @@ import {
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 
-/**
- * 441 §2/§4 — the source ring's class composition. Amounts and colours come
- * from the approved spec; the neighbouring animation tests mock
- * `useReducedMotion` the same way (`AnimationOverlay.cardVfx.test.tsx`).
- */
+/** Source identity is shared by battlefield representatives and zone surfaces. */
 const motionState = vi.hoisted(() => ({ reduced: false }));
 
 vi.mock("framer-motion", async (importOriginal) => ({
@@ -34,8 +30,6 @@ beforeEach(() => {
   useUiStore.setState({ pendingAbilityChoice: null });
   usePreferencesStore.setState({
     animationSpeedMultiplier: 1,
-    vfxQuality: "full",
-    confirmActivations: false,
   });
 });
 
@@ -45,8 +39,6 @@ afterEach(() => {
   useUiStore.setState({ pendingAbilityChoice: null });
   usePreferencesStore.setState({
     animationSpeedMultiplier: 1,
-    vfxQuality: "full",
-    confirmActivations: false,
   });
 });
 
@@ -70,15 +62,11 @@ describe("useIsPendingChoiceSource", () => {
 });
 
 describe("usePendingChoiceRing", () => {
-  it("reports a non-source surface with an empty ring, its always-on base ring and the transition decision", () => {
+  it("reports an empty ring for a non-source surface", () => {
     const { result } = renderHook(() => usePendingChoiceRing(7));
 
     expect(result.current.isSource).toBe(false);
     expect(result.current.ringClass).toBe("");
-    // The always-mounted overlay paints this even while faded out, so its
-    // opacity can animate rather than the class popping in and out.
-    expect(result.current.baseRingClass).toContain("ring-cyan-300");
-    expect(result.current.baseRingClass).toContain(RING_SHADOW);
     expect(result.current.transition).toBe(true);
   });
 
@@ -90,11 +78,7 @@ describe("usePendingChoiceRing", () => {
     expect(result.current.isSource).toBe(true);
     expect(result.current.ringClass).toContain("ring-cyan-300");
     expect(result.current.ringClass).toContain(RING_SHADOW);
-    expect(result.current.baseRingClass).toBe(result.current.ringClass);
     expect(result.current.transition).toBe(true);
-    // The class string no longer carries the transition: the caller owns it so
-    // an always-mounted overlay can animate opacity instead.
-    expect(result.current.ringClass).not.toContain("transition-");
   });
 
   it("drops the transition decision under reduced motion or at speed 0", () => {
@@ -111,20 +95,6 @@ describe("usePendingChoiceRing", () => {
     ).toBe(false);
   });
 
-  it("keeps the ring but omits the glow under minimal vfx, source or not", () => {
-    usePreferencesStore.setState({ vfxQuality: "minimal" });
-    chooseFor(7);
-
-    const { result } = renderHook(() => usePendingChoiceRing(7));
-
-    expect(result.current.ringClass).toBe("ring-2 ring-cyan-300");
-    expect(result.current.baseRingClass).toBe("ring-2 ring-cyan-300");
-
-    act(() => useUiStore.setState({ pendingAbilityChoice: null }));
-    const offSource = renderHook(() => usePendingChoiceRing(7)).result.current;
-    expect(offSource.baseRingClass).toBe("ring-2 ring-cyan-300");
-    expect(offSource.ringClass).toBe("");
-  });
 });
 
 describe("usePendingChoiceRingClass", () => {
@@ -179,16 +149,6 @@ describe("usePendingChoiceRingClass", () => {
     expect(renderHook(() => usePendingChoiceRingClass(7)).result.current).toBe("");
   });
 
-  it("keeps the ring but drops the glow under minimal vfx", () => {
-    usePreferencesStore.setState({ vfxQuality: "minimal" });
-    chooseFor(7);
-
-    const { result } = renderHook(() => usePendingChoiceRingClass(7));
-
-    expect(result.current).toContain("ring-2");
-    expect(result.current).toContain("ring-cyan-300");
-    expect(result.current).not.toContain(RING_SHADOW);
-  });
 
   it("drops the ring but keeps the transition when the choice closes", () => {
     chooseFor(7);

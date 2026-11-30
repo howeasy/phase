@@ -3,20 +3,15 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CONFIRM_ACTIVATION_GUARD_MS } from "../../../constants/game.ts";
-import { pointerGuardMsFor } from "../../../viewmodel/cardActionChoice.ts";
 import { ChoiceModal } from "../ChoiceModal.tsx";
 
 /**
- * The confirm step is the `ChoiceModal` with `pointerGuardMs > 0` and exactly
- * one action. A fast double-click/double-tap fires a pointer click on the
+ * Every ability chooser uses `ChoiceModal` with `pointerGuardMs > 0`.
+ * A fast double-click/double-tap fires a pointer click on the
  * option immediately after the click that opened the chooser, so that click
  * must be swallowed for the guard window. Pointer/touch gestures are tracked
  * independently of click count; keyboard/assistive activation stays immediate.
  * Close, Escape and the backdrop stay immediate.
- *
- * A second suite covers held-key suppression, which rides on the focus handoff
- * (`autoFocusFirstOption`) rather than on that window: every ability chooser
- * autofocuses, so a held Enter/Space must not auto-repeat onto its first row.
  *
  * The fictional card name keeps these tests from being mistaken for a
  * card-specific behaviour.
@@ -27,11 +22,9 @@ const OPTION_LABEL = "Activate Test Mnemonic Barnacle";
 
 function renderModal({
   pointerGuardMs,
-  autoFocusFirstOption,
   onClose,
 }: {
   pointerGuardMs?: number;
-  autoFocusFirstOption?: boolean;
   onClose?: () => void;
 } = {}) {
   const onChoose = vi.fn();
@@ -42,7 +35,6 @@ function renderModal({
       onChoose={onChoose}
       onClose={onClose}
       pointerGuardMs={pointerGuardMs}
-      autoFocusFirstOption={autoFocusFirstOption}
     />,
   );
   return {
@@ -112,24 +104,23 @@ describe("ChoiceModal pointer guard for the confirm step", () => {
     expect(onChoose).toHaveBeenCalledWith("0");
   });
 
-  it("guards a lone ninjutsu row for the confirmation window", () => {
+  it("guards every row of a multi-option chooser for the confirmation window", () => {
     const onChoose = vi.fn();
-    const label = "Ninjutsu — return Test Attacker";
+    const label = "Cycle Test Mnemonic Barnacle";
     render(
       <ChoiceModal
-        title="Test Ninja"
-        options={[{ id: "0", label }]}
-        pointerGuardMs={pointerGuardMsFor(true, [{
-          type: "ActivateNinjutsu",
-          data: { ninjutsu_object_id: 1, creature_to_return: 2 },
-        }])}
+        title="Test Mnemonic Barnacle"
+        options={[{ id: "0", label }, { id: "1", label: "Channel Test Mnemonic Barnacle" }]}
+        pointerGuardMs={GUARD_MS}
         onChoose={onChoose}
       />,
     );
     const option = screen.getByRole("button", { name: label });
 
     nowMs = GUARD_MS - 1;
-    fireEvent.click(option, { detail: 1 });
+    for (const option of screen.getAllByRole("button", { name: /Test Mnemonic Barnacle/ })) {
+      fireEvent.click(option, { detail: 1 });
+    }
     expect(onChoose).not.toHaveBeenCalled();
 
     nowMs = GUARD_MS;
@@ -152,9 +143,8 @@ describe("ChoiceModal pointer guard for the confirm step", () => {
     const user = userEvent.setup();
     const { onChoose, option } = renderModal({
       pointerGuardMs: GUARD_MS,
-      autoFocusFirstOption: true,
     });
-    expect(option).toHaveFocus();
+    option.focus();
 
     await user.keyboard(keys);
 
@@ -310,70 +300,6 @@ describe("ChoiceModal pointer guard for the confirm step", () => {
     nowMs = GUARD_MS + 1;
     fireEvent.pointerDown(option);
     fireEvent.click(option);
-
-    expect(onChoose).toHaveBeenCalledTimes(1);
-    expect(onChoose).toHaveBeenCalledWith("0");
-  });
-});
-
-describe("ChoiceModal held-key suppression for the focus handoff", () => {
-  it("prevents a held Enter's repeat and drops its click with no pointer guard", () => {
-    const { onChoose, option } = renderModal({
-      pointerGuardMs: 0,
-      autoFocusFirstOption: true,
-    });
-
-    // The focus handoff landed on the option; the key that opened the chooser
-    // is still held and would otherwise auto-repeat straight into it.
-    expect(option).toHaveFocus();
-    // `fireEvent` returns false when the event was default-prevented.
-    expect(fireEvent.keyDown(option, { key: "Enter", repeat: true })).toBe(false);
-    fireEvent.click(option);
-
-    expect(onChoose).not.toHaveBeenCalled();
-  });
-
-  it("selects on a fresh Enter once the held key is released", () => {
-    const { onChoose, option } = renderModal({
-      pointerGuardMs: 0,
-      autoFocusFirstOption: true,
-    });
-
-    fireEvent.keyDown(option, { key: "Enter", repeat: true });
-    fireEvent.click(option);
-    expect(onChoose).not.toHaveBeenCalled();
-
-    // Releasing ends suppression; a new, non-repeat press activates.
-    fireEvent.keyUp(option, { key: "Enter" });
-    fireEvent.keyDown(option, { key: "Enter" });
-    fireEvent.click(option);
-
-    expect(onChoose).toHaveBeenCalledTimes(1);
-    expect(onChoose).toHaveBeenCalledWith("0");
-  });
-
-  it("leaves a repeat Enter immediate when nothing autofocuses and no pointer guard is set", () => {
-    const { onChoose, option } = renderModal({
-      pointerGuardMs: 0,
-      autoFocusFirstOption: false,
-    });
-
-    expect(fireEvent.keyDown(option, { key: "Enter", repeat: true })).toBe(true);
-    fireEvent.click(option);
-
-    expect(onChoose).toHaveBeenCalledTimes(1);
-    expect(onChoose).toHaveBeenCalledWith("0");
-  });
-
-  it("does not apply the pointer window just because the chooser autofocuses", () => {
-    const { onChoose, option } = renderModal({
-      pointerGuardMs: 0,
-      autoFocusFirstOption: true,
-    });
-
-    // The 500 ms window is `pointerGuardMs` alone; autofocus must not arm it.
-    fireEvent.pointerDown(option);
-    fireEvent.click(option, { detail: 1 });
 
     expect(onChoose).toHaveBeenCalledTimes(1);
     expect(onChoose).toHaveBeenCalledWith("0");

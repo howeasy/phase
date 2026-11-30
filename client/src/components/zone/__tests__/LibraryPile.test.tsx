@@ -10,7 +10,6 @@ import {
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
-import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildGameObjectWithCoreTypes, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
 import { buildGameState, buildPlayers, buildPriorityWaitingFor } from "../../../test/factories/gameStateFactory.ts";
@@ -114,25 +113,6 @@ function playLandAction(objectId: number): GameAction {
     data: { object_id: objectId, card_id: objectId },
   };
 }
-
-/**
- * Sol Ring's real printed mana ability (CR 605.1a): "{T}: Add {C}{C}."
- * `is_mana_ability` is the engine-derived flag. CR 702.170f plot-from-library
- * is appended after the printed abilities, so on Sol Ring it is
- * `ability_index: 1`.
- */
-const SOL_RING_ABILITIES: GameObject["abilities"] = [
-  {
-    kind: "Activated",
-    is_mana_ability: true,
-    cost: { type: "Tap" },
-    description: "{T}: Add {C}{C}.",
-    effect: {
-      type: "Mana",
-      produced: { type: "Colorless", count: { type: "Fixed", value: 2 } },
-    },
-  },
-];
 
 /**
  * Dust Animus's real printed abilities (card-data): its Plot {1}{W} as written
@@ -403,39 +383,18 @@ function makeFblthpLotr(id: number): GameObject {
   );
 }
 
-/** An untapped Plains with its printed mana ability. */
-function makePlains(id: number): GameObject {
-  return makeObject(
-    id,
-    "Plains",
-    {
-      zone: "Battlefield",
-      mana_cost: { type: "NoCost" },
-      card_types: { supertypes: ["Basic"], core_types: ["Land"], subtypes: ["Plains"] },
-      color: [],
-      base_color: [],
-      abilities: PLAINS_ABILITIES,
-    },
-    ["Land"],
-  );
-}
 
-/**
- * Legal CR 702.170f plot scene for a {1} top card (Sol Ring): the local player
- * controls Fblthp, Lost on the Range, and an untapped Plains pays the {1} plot
- * cost (equal to the mana cost).
- */
-function plotEnablers(): GameObject[] {
-  return [makeFblthpLotr(60), makePlains(62)];
-}
-
-// One activated ability on `objectId`. The CR 702.170f plot special action has
-// no entry in `abilities`, so plot fixtures append it past the printed list.
+// One activated ability on `objectId`; runtime-granted actions may lack a printed entry.
 function activateAction(objectId: number, abilityIndex: number): GameAction {
   return {
     type: "ActivateAbility",
     data: { source_id: objectId, ability_index: abilityIndex },
   };
+}
+
+// Runtime-granted plot is absent from the serialized ability list in this fixture.
+function plotAction(objectId: number): GameAction {
+  return { type: "ActivateAbility", data: { source_id: objectId, ability_index: 0 } };
 }
 
 function setOpponentLibraryTop(
@@ -582,21 +541,14 @@ describe("LibraryPile play/cast surfacing (#297)", () => {
     );
   });
 
-  it("dispatches an engine-surfaced plot activation on the top card (Fblthp, Lost on the Range)", () => {
-    // Sol Ring's printed ability keeps index 0; plot is appended at index 1.
-    const action = activateAction(42, 1);
-    setStore({
-      canPeek: true,
-      topOverrides: { abilities: SOL_RING_ABILITIES },
-      actions: [action],
-      battlefieldObjects: plotEnablers(),
-    });
+  it("dispatches an engine-surfaced plot activation on the top card (Fblthp)", () => {
+    setStore({ canPeek: true, actions: [plotAction(42)] });
     render(<LibraryPile playerId={0} />);
     const button = screen.getByRole("button", { name: /activate sol ring from top of library/i });
     expect(button).toHaveAttribute("data-library-top-cast", "true");
     fireEvent.click(button);
     expect(dispatchMock).toHaveBeenCalledTimes(1);
-    expect(dispatchMock).toHaveBeenCalledWith(action);
+    expect(dispatchMock).toHaveBeenCalledWith(plotAction(42));
   });
 
   it("routes multi-action top cards to the ability-choice modal", () => {
@@ -842,63 +794,15 @@ describe("LibraryPile flight veil", () => {
   });
 });
 
-/**
- * 441 — library top: the confirm setting routes a lone non-mana
- * `ActivateAbility` with a published `abilities` entry to the chooser instead
- * of dispatching it. The entry may carry no description. Play/cast actions are
- * untouched.
- *
- * A runtime-granted action with no entry at its index (the CR 702.170f plot
- * special action, appended after Sol Ring's printed ability) keeps
- * auto-dispatching: the client has no entry, kind, or cost to confirm.
- */
-describe("LibraryPile activation confirm setting (441)", () => {
+describe("LibraryPile pending ability choice ring", () => {
   beforeEach(() => {
     dispatchMock.mockClear();
-    usePreferencesStore.setState({ confirmActivations: false });
     useUiStore.setState({ pendingAbilityChoice: null });
   });
 
   afterEach(() => {
     cleanup();
-    usePreferencesStore.setState({ confirmActivations: false });
     useUiStore.setState({ pendingAbilityChoice: null });
-  });
-
-  it("on: an entry-less runtime-granted plot activation dispatches directly", () => {
-    // Plot is appended at index 1, past Sol Ring's printed ability, so there is
-    // no entry for the preference to gate. It must dispatch directly.
-    const action = activateAction(42, 1);
-    usePreferencesStore.setState({ confirmActivations: true });
-    setStore({
-      canPeek: true,
-      topOverrides: { abilities: SOL_RING_ABILITIES },
-      actions: [action],
-      battlefieldObjects: plotEnablers(),
-    });
-
-    render(<LibraryPile playerId={0} />);
-    fireEvent.click(screen.getByRole("button", { name: /activate sol ring from top of library/i }));
-
-    expect(dispatchMock).toHaveBeenCalledTimes(1);
-    expect(dispatchMock).toHaveBeenCalledWith(action);
-    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
-  });
-
-  it("off: the same plot activation dispatches", () => {
-    const action = activateAction(42, 1);
-    setStore({
-      canPeek: true,
-      topOverrides: { abilities: SOL_RING_ABILITIES },
-      actions: [action],
-      battlefieldObjects: plotEnablers(),
-    });
-
-    render(<LibraryPile playerId={0} />);
-    fireEvent.click(screen.getByRole("button", { name: /activate sol ring from top of library/i }));
-
-    expect(dispatchMock).toHaveBeenCalledWith(action);
-    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
   });
 
   it("rings exactly one visible top card, replacing the idle cyan affordance, when the library viewer hands a plot-and-cast bucket to the chooser", () => {

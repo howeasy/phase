@@ -7,7 +7,7 @@ import type {
   PreviewRequestId,
   ViewerInteraction,
 } from "../adapter/generated/interaction";
-import { previewInteractionResponse } from "./dispatch";
+import { previewInteractionResponse } from "./interactionPreview";
 import { getCanActForWaitingState, getPlayerId, useCanActForWaitingState, usePlayerId } from "../hooks/usePlayerId";
 import { useGameStore } from "../stores/gameStore";
 import { useUiStore, type BlockerAssignments } from "../stores/uiStore";
@@ -122,12 +122,13 @@ export function currentAttackSupport() {
 }
 
 export function canPickAttacker(id: ObjectId) {
-  const ui = useUiStore.getState();
-  const support = currentAttackSupport();
   const prompt = useGameStore.getState().waitingFor;
-  return ui.selectedAttackers.includes(id) || (support?.additions.get(id)?.length ?? 0) > 0
-    || (ui.attackDraftPreviewState === "unavailable" && prompt?.type === "DeclareAttackers"
-      && prompt.data.valid_attacker_ids.includes(id));
+  // CR 508.1a: choosing a source is an editing intent, so the engine's
+  // viewer-scoped candidate list is the gate — not the free-addition frontier.
+  // CR 508.1h-j: a taxed attack still owes payment on submission; requiring a
+  // proved free placement here made every taxed attacker unselectable.
+  return prompt?.type === "DeclareAttackers" && getCanActForWaitingState()
+    && prompt.data.valid_attacker_ids.includes(id);
 }
 
 export function attackDraftTargets(id: ObjectId): readonly AttackTarget[] {

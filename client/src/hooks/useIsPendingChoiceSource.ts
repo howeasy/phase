@@ -10,8 +10,6 @@ import { useUiStore } from "../stores/uiStore.ts";
  * values match the cyan ring `PermanentCard.tsx` already paints.
  */
 const RING = "ring-2 ring-cyan-300 shadow-[0_0_14px_4px_rgba(103,232,249,0.55)]";
-/** `vfxQuality === "minimal"`: the ring without the glow. */
-const RING_MINIMAL = "ring-2 ring-cyan-300";
 /** 150 ms fade in/out (framer reduced-motion / zero animation speed drop it). */
 const TRANSITION = "transition-shadow duration-150";
 
@@ -20,13 +18,6 @@ export interface PendingChoiceRing {
   isSource: boolean;
   /** Ring + glow classes, or `""` when this surface is not the source. */
   ringClass: string;
-  /**
-   * Ring + glow classes on every surface, source or not. An always-mounted
-   * overlay paints these permanently and toggles only its opacity; a
-   * conditionally mounted node cannot fade the shadow out when the source
-   * class disappears in the same render.
-   */
-  baseRingClass: string;
   /** Whether the surface should animate the ring in/out. */
   transition: boolean;
 }
@@ -50,12 +41,7 @@ export function useIsPendingChoiceSource(
 }
 
 /**
- * The pending-choice ring for one surface.
- *
- * Surfaces that can keep a persistent node (the ring is always mounted and
- * only its opacity changes) use `baseRingClass` + `transition` + `isSource`
- * directly (`PermanentCard`). `usePendingChoiceRingClass` composes the
- * class-swap variant for surfaces whose ring lives on an existing node.
+ * The pending-choice ring for surfaces that swap classes on an existing node.
  */
 export function usePendingChoiceRing(
   objectId: ObjectId | null | undefined,
@@ -64,11 +50,8 @@ export function usePendingChoiceRing(
   const isSource = useIsPendingChoiceSource(objectId, coveredIds);
   const reduceMotion = useReducedMotion();
   const animationSpeedMultiplier = usePreferencesStore((s) => s.animationSpeedMultiplier);
-  const vfxQuality = usePreferencesStore((s) => s.vfxQuality);
   const transition = !(reduceMotion === true || animationSpeedMultiplier === 0);
-  const baseRingClass = vfxQuality === "minimal" ? RING_MINIMAL : RING;
-  if (!isSource) return { isSource, ringClass: "", baseRingClass, transition };
-  return { isSource, ringClass: baseRingClass, baseRingClass, transition };
+  return { isSource, ringClass: isSource ? RING : "", transition };
 }
 
 /**
@@ -76,9 +59,8 @@ export function usePendingChoiceRing(
  * this card is the source, and (when motion is allowed) the shadow transition
  * even when it is not.
  *
- * The spec (441 §2) makes the ring static: no pulse, no lift. It only fades in
- * and out over 150 ms, and that transition is dropped entirely when the player
- * prefers reduced motion or has animation speed at 0.
+ * The ring is static: no pulse or lift. Reduced motion and animation speed 0
+ * disable the shadow transition.
  *
  * The shadow transition is returned even when this card is NOT the source: the
  * class-swap surfaces keep one class string, so the frame that drops the ring

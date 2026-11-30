@@ -207,7 +207,7 @@ import {
   seatSource,
   useGameStore,
 } from "../stores/gameStore.ts";
-import { PLAYER_ID } from "../constants/game";
+import { CONFIRM_ACTIVATION_GUARD_MS, PLAYER_ID } from "../constants/game";
 import { useUiStore } from "../stores/uiStore.ts";
 import { cardSizeMultiplier, usePreferencesStore } from "../stores/preferencesStore.ts";
 import {
@@ -226,7 +226,6 @@ import { useSpectatorMode } from "../hooks/useSpectatorMode.ts";
 import { GameProvider } from "../providers/GameProvider.tsx";
 import { useCanActForWaitingState, usePerspectivePlayerId, usePlayerId } from "../hooks/usePlayerId.ts";
 import { ABILITY_BLOCK_REASON_KEY } from "../viewmodel/abilityBlockReason.ts";
-import { pointerGuardMsFor } from "../viewmodel/cardActionChoice.ts";
 import {
   abilityChoiceLabel,
   abilityLabel,
@@ -3720,9 +3719,6 @@ function AbilityChoiceModal() {
   const dispatch = useGameDispatch();
   const pending = useUiStore((s) => s.pendingAbilityChoice);
   const setPending = useUiStore((s) => s.setPendingAbilityChoice);
-  // Read above the `pending` early return: the guard is part of the preference
-  // decision, and hooks must stay unconditional.
-  const confirmActivations = usePreferencesStore((s) => s.confirmActivations);
   const obj = useGameStore((s) =>
     pending ? s.gameState?.objects[pending.objectId] : undefined,
   );
@@ -3800,21 +3796,8 @@ function AbilityChoiceModal() {
       // window starts over rather than inheriting the previous prompt's.
       key={pending.objectId}
       title={localized?.name || obj.name}
-      // Keep the opening click from also accepting a lone activation
-      // confirmation. Multi-action choosers and other rows stay immediate.
-      pointerGuardMs={pointerGuardMsFor(confirmActivations, pending.actions)}
-      // The chooser is the prompt the player is already answering: land
-      // keyboard focus on its first offered row so Enter/Space confirms
-      // without a pointer. Every ability chooser does this, and with the focus
-      // handoff the chooser suppresses a held Enter/Space auto-repeat —
-      // independent of `confirmActivations` above, which arms only the pointer
-      // guard for the lone-confirm case.
-      autoFocusFirstOption
-      // While the chooser is up it owns the keyboard: Tab/Shift+Tab cycle its
-      // rows, close and peek controls instead of reaching the board's Pass
-      // Priority button behind it. Closing restores focus to the opener; a
-      // peek releases the trap so it never cycles over hidden content.
-      trapFocus
+      // The opening click must not accept any ability chooser.
+      pointerGuardMs={CONFIRM_ACTIVATION_GUARD_MS}
       footer={<CardTextReference text={localized?.oracle_text} />}
       subtitle={subtitle}
       previewCardName={obj.name}
@@ -3841,11 +3824,6 @@ function AbilityChoiceModal() {
           action.type === "ActivateAbility"
             ? obj.abilities[action.data.ability_index]
             : undefined;
-        // An undescribed runtime-granted ability (e.g. plot from the top of the
-        // library) never reaches this picker as a lone action:
-        // `requiresConfirmation` keeps it auto-dispatching. If a sibling action
-        // opens the picker, the engine text `abilityChoiceLabel` produced is the
-        // only label available — no kind or cost is inferred here.
         const badge = loyaltyBadge(ability?.cost);
         if (badge) {
           return {

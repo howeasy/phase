@@ -3818,6 +3818,9 @@ fn requirement_is_satisfied(
     }
 }
 
+/// The next declaration a search reaches, with its requirement score.
+type ScoredDeclaration<'a> = Option<(&'a [(ObjectId, ObjectId)], u32)>;
+
 /// CR 509.1a-c: depth-first direct-edge search. Storage is linear in the pair
 /// domain and current path, including for an unlimited-capacity Palace Guard.
 /// The explicit cursor avoids recursion proportional to the creature count.
@@ -3929,7 +3932,7 @@ impl<'a> BlockDeclarationSearch<'a> {
         state: &GameState,
         minimum: u32,
         shortest: Option<usize>,
-    ) -> Option<(&[(ObjectId, ObjectId)], u32)> {
+    ) -> ScoredDeclaration<'_> {
         self.next_bounded(state, minimum, shortest, &mut CombatDraftBudget(None))
             .expect("unrestricted declaration search")
     }
@@ -3940,20 +3943,31 @@ impl<'a> BlockDeclarationSearch<'a> {
         minimum: u32,
         shortest: Option<usize>,
         budget: &mut CombatDraftBudget,
-    ) -> Result<Option<(&[(ObjectId, ObjectId)], u32)>, ()> {
+    ) -> Result<ScoredDeclaration<'_>, ()> {
         loop {
             budget.spend(1)?;
             if self.pending {
-                budget.product(&[self.constraints.requirements.len(), self.chosen.len() + 1, state.battlefield.len() + 1])?;
+                budget.product(&[
+                    self.constraints.requirements.len(),
+                    self.chosen.len() + 1,
+                    state.battlefield.len() + 1,
+                ])?;
                 self.pending = false;
                 let score = self.constraints.score_with_state(state, &self.chosen);
                 if score >= minimum {
                     return Ok(Some((&self.chosen, score)));
                 }
             }
-            let Some(&index) = self.next_indices.last() else { return Ok(None); };
-            budget.product(&[self.constraints.requirements.len(), self.constraints.pairs.len() + 1])?;
-            let upper_bound = self.constraints.partial_score_upper_bound(state, index, self);
+            let Some(&index) = self.next_indices.last() else {
+                return Ok(None);
+            };
+            budget.product(&[
+                self.constraints.requirements.len(),
+                self.constraints.pairs.len() + 1,
+            ])?;
+            let upper_bound = self
+                .constraints
+                .partial_score_upper_bound(state, index, self);
             if index == self.constraints.pairs.len()
                 || upper_bound < minimum
                 || (upper_bound == minimum
@@ -4078,8 +4092,13 @@ impl CombatDraftBudget {
     }
 
     fn product(&mut self, dimensions: &[usize]) -> Result<(), ()> {
-        if self.0.is_none() { return Ok(()); }
-        let work = dimensions.iter().try_fold(1usize, |n, &size| n.checked_mul(size)).ok_or(())?;
+        if self.0.is_none() {
+            return Ok(());
+        }
+        let work = dimensions
+            .iter()
+            .try_fold(1usize, |n, &size| n.checked_mul(size))
+            .ok_or(())?;
         self.spend(work)
     }
 }
@@ -4094,7 +4113,11 @@ pub struct BlockDraftAssessment {
 
 impl BlockDraftAssessment {
     fn unavailable() -> Self {
-        Self { verdict: DraftVerdict::Unavailable, additions: Vec::new(), completion: None }
+        Self {
+            verdict: DraftVerdict::Unavailable,
+            additions: Vec::new(),
+            completion: None,
+        }
     }
 }
 
@@ -4107,16 +4130,35 @@ fn unless_all_block_cohort(
     restrictions: &BlockRestrictions<'_>,
 ) -> Option<Vec<ObjectId>> {
     if !block_restriction_statics_against_from_precomputed(state, attacker, &restrictions.statics)
-        .into_iter().any(|(def, _)| def.mode == StaticMode::CantBeBlockedUnlessAllBlock) {
+        .into_iter()
+        .any(|(def, _)| def.mode == StaticMode::CantBeBlockedUnlessAllBlock)
+    {
         return None;
     }
-    let defending = state.combat.as_ref()
-        .and_then(|combat| combat.attackers.iter().find(|info| info.object_id == attacker))
+    let defending = state
+        .combat
+        .as_ref()
+        .and_then(|combat| {
+            combat
+                .attackers
+                .iter()
+                .find(|info| info.object_id == attacker)
+        })
         .map_or(player, |info| info.defending_player);
-    Some(state.battlefield.iter().copied().filter(|id| state.objects.get(id).is_some_and(|obj| {
-        obj.controller == defending && obj.card_types.core_types.contains(&CoreType::Creature)
-            && !obj.is_phased_out()
-    })).collect())
+    Some(
+        state
+            .battlefield
+            .iter()
+            .copied()
+            .filter(|id| {
+                state.objects.get(id).is_some_and(|obj| {
+                    obj.controller == defending
+                        && obj.card_types.core_types.contains(&CoreType::Creature)
+                        && !obj.is_phased_out()
+                })
+            })
+            .collect(),
+    )
 }
 
 /// CR 509.1b-f: restrictions/requirements precede the voluntary payment
@@ -4137,15 +4179,29 @@ pub fn assess_blocker_draft(
         return Err("Duplicate block assignment in draft".into());
     }
     for &(blocker, attacker) in &normalized {
-        if !valid.get(&blocker).is_some_and(|targets| targets.contains(&attacker)) {
-            return Err(format!("{blocker:?} cannot legally block {attacker:?} in this draft"));
+        if !valid
+            .get(&blocker)
+            .is_some_and(|targets| targets.contains(&attacker))
+        {
+            return Err(format!(
+                "{blocker:?} cannot legally block {attacker:?} in this draft"
+            ));
         }
     }
     let mut budget = CombatDraftBudget(Some(COMBAT_DRAFT_WORK));
-    let edges = valid.values().try_fold(0usize, |n, targets| n.checked_add(targets.len()));
+    let edges = valid
+        .values()
+        .try_fold(0usize, |n, targets| n.checked_add(targets.len()));
     let static_count = super::functioning_abilities::game_functioning_statics(state).count();
     if edges.is_none_or(|n| n > COMBAT_DRAFT_DOMAIN)
-        || budget.product(&[edges.unwrap_or(0) + 1, edges.unwrap_or(0) + 1, static_count + 1]).is_err() {
+        || budget
+            .product(&[
+                edges.unwrap_or(0) + 1,
+                edges.unwrap_or(0) + 1,
+                static_count + 1,
+            ])
+            .is_err()
+    {
         return Ok(BlockDraftAssessment::unavailable());
     }
     let constraints = BlockDeclarationConstraints::from_valid(state, player, &valid);
@@ -4153,10 +4209,19 @@ pub fn assess_blocker_draft(
     // tapped creatures. Reject an impossible cohort before subset search.
     let restrictions = collect_block_restriction_statics(state);
     let mut forbidden = std::collections::BTreeSet::new();
-    let attackers: std::collections::BTreeSet<_> = constraints.pairs.iter().map(|&(_, attacker)| attacker).collect();
+    let attackers: std::collections::BTreeSet<_> = constraints
+        .pairs
+        .iter()
+        .map(|&(_, attacker)| attacker)
+        .collect();
     for attacker in attackers {
         if let Some(cohort) = unless_all_block_cohort(state, player, attacker, &restrictions) {
-            if cohort.iter().any(|&blocker| constraints.pairs.binary_search(&(blocker, attacker)).is_err()) {
+            if cohort.iter().any(|&blocker| {
+                constraints
+                    .pairs
+                    .binary_search(&(blocker, attacker))
+                    .is_err()
+            }) {
                 forbidden.insert(attacker);
             }
         }
@@ -4166,30 +4231,56 @@ pub fn assess_blocker_draft(
         let mut required = 0;
         if !constraints.requirements.is_empty() {
             let mut search = BlockDeclarationSearch::new(&constraints, &[]).ok_or(())?;
-            while let Some((chosen, score)) = search.next_bounded(state, required, None, &mut budget)? {
-                budget.product(&[state.battlefield.len() + 1, chosen.len() + 1, constraints.requirements.len() + 1])?;
-                if score > required && validate_blockers_core(state, player, chosen).is_ok()
-                    && compute_block_tax(state, chosen).is_none() {
+            while let Some((chosen, score)) =
+                search.next_bounded(state, required, None, &mut budget)?
+            {
+                budget.product(&[
+                    state.battlefield.len() + 1,
+                    chosen.len() + 1,
+                    constraints.requirements.len() + 1,
+                ])?;
+                if score > required
+                    && validate_blockers_core(state, player, chosen).is_ok()
+                    && compute_block_tax(state, chosen).is_none()
+                {
                     required = score;
-                    if required as usize == constraints.requirements.len() { break; }
+                    if required as usize == constraints.requirements.len() {
+                        break;
+                    }
                 }
             }
         }
         // Memoized failed pin sets also reject all supersets. The cache is
         // request-local and bounded by the same work allowance.
         let mut failed: Vec<Vec<(ObjectId, ObjectId)>> = Vec::new();
-        let mut complete = |trial: &[(ObjectId, ObjectId)], budget: &mut CombatDraftBudget, posture| {
-            block_draft_completion(state, player, trial, &constraints, required, &forbidden, &mut failed, budget, posture)
-        };
+        let mut complete =
+            |trial: &[(ObjectId, ObjectId)], budget: &mut CombatDraftBudget, posture| {
+                block_draft_completion(
+                    state,
+                    player,
+                    trial,
+                    &constraints,
+                    required,
+                    &forbidden,
+                    &mut failed,
+                    budget,
+                    posture,
+                )
+            };
         let completion = complete(&normalized, &mut budget, CombatTaxPosture::Accept)?;
         let verdict = if completion.is_none() {
             DraftVerdict::Impossible
         } else if validate_blockers_core(state, player, &normalized).is_ok()
-            && constraints.score_with_state(state, &normalized) >= required {
+            && constraints.score_with_state(state, &normalized) >= required
+        {
             if compute_block_tax(state, &normalized).is_some() {
                 DraftVerdict::PayableUnproved
-            } else { DraftVerdict::Confirmable }
-        } else { DraftVerdict::Incomplete };
+            } else {
+                DraftVerdict::Confirmable
+            }
+        } else {
+            DraftVerdict::Incomplete
+        };
         let mut additions = Vec::new();
         if let Some(witness) = &completion {
             let witness_is_free = compute_block_tax(state, witness).is_none();
@@ -4198,7 +4289,9 @@ pub fn assess_blocker_draft(
             trial.extend_from_slice(&normalized);
             for &edge in &constraints.pairs {
                 budget.spend(1)?;
-                if normalized.binary_search(&edge).is_ok() { continue; }
+                if normalized.binary_search(&edge).is_ok() {
+                    continue;
+                }
                 if witness_is_free && witness.contains(&edge) {
                     additions.push(edge);
                     continue;
@@ -4211,7 +4304,11 @@ pub fn assess_blocker_draft(
                 trial.remove(position);
             }
         }
-        Ok(BlockDraftAssessment { verdict, additions, completion })
+        Ok(BlockDraftAssessment {
+            verdict,
+            additions,
+            completion,
+        })
     })();
     // Avoid exposing a partial frontier when any query exhausted its budget.
     Ok(result.unwrap_or_else(|()| BlockDraftAssessment::unavailable()))
@@ -4233,16 +4330,28 @@ fn block_draft_completion(
     if posture == CombatTaxPosture::Refuse && compute_block_tax(state, pins).is_some() {
         return Ok(None);
     }
-    if pins.iter().any(|(_, attacker)| forbidden.contains(attacker))
-        || failed.iter().any(|set| set.iter().all(|edge| pins.binary_search(edge).is_ok())) {
+    if pins
+        .iter()
+        .any(|(_, attacker)| forbidden.contains(attacker))
+        || failed
+            .iter()
+            .any(|set| set.iter().all(|edge| pins.binary_search(edge).is_ok()))
+    {
         return Ok(None);
     }
-    let Some(mut search) = BlockDeclarationSearch::new(constraints, pins) else { return Ok(None); };
+    let Some(mut search) = BlockDeclarationSearch::new(constraints, pins) else {
+        return Ok(None);
+    };
     while let Some((chosen, _)) = search.next_bounded(state, required, None, budget)? {
-        budget.product(&[state.battlefield.len() + 1, chosen.len() + 1, constraints.requirements.len() + 1])?;
+        budget.product(&[
+            state.battlefield.len() + 1,
+            chosen.len() + 1,
+            constraints.requirements.len() + 1,
+        ])?;
         if validate_blockers_core(state, player, chosen).is_ok()
             && constraints.score_with_state(state, chosen) >= required
-            && (posture == CombatTaxPosture::Accept || compute_block_tax(state, chosen).is_none()) {
+            && (posture == CombatTaxPosture::Accept || compute_block_tax(state, chosen).is_none())
+        {
             return Ok(Some(chosen.to_vec()));
         }
     }
@@ -4259,7 +4368,11 @@ pub struct AttackDraftAssessment {
 
 impl AttackDraftAssessment {
     fn unavailable() -> Self {
-        Self { verdict: DraftVerdict::Unavailable, additions: Vec::new(), completion: None }
+        Self {
+            verdict: DraftVerdict::Unavailable,
+            additions: Vec::new(),
+            completion: None,
+        }
     }
 }
 
@@ -4281,10 +4394,18 @@ pub fn assess_attacker_draft(
         return Err("A creature can't attack more than one target in a draft".into());
     }
     let mut selected_set: std::collections::BTreeSet<_> = selected.iter().copied().collect();
-    if selected_set.len() != selected.len() { return Err("Duplicate selected attacker in draft".into()); }
-    for band in bands { selected_set.extend(band.iter().copied()); }
+    if selected_set.len() != selected.len() {
+        return Err("Duplicate selected attacker in draft".into());
+    }
+    for band in bands {
+        selected_set.extend(band.iter().copied());
+    }
     for &(attacker, target) in &normalized {
-        if !constraints.legal_targets.get(&attacker).is_some_and(|targets| targets.contains(&target)) {
+        if !constraints
+            .legal_targets
+            .get(&attacker)
+            .is_some_and(|targets| targets.contains(&target))
+        {
             return Err(format!("{attacker:?} cannot legally attack {target:?}"));
         }
         selected_set.insert(attacker);
@@ -4294,10 +4415,19 @@ pub fn assess_attacker_draft(
             return Err(format!("{attacker:?} is not an eligible attacker"));
         }
     }
-    let impossible = || AttackDraftAssessment { verdict: DraftVerdict::Impossible, additions: Vec::new(), completion: None };
-    if constraints.global_cap.is_some_and(|cap| selected_set.len() > cap as usize)
-        || selected_set.iter().any(|id| constraints.legal_targets.get(id).is_none_or(Vec::is_empty))
-        || !attack_draft_caps_fit(&constraints, &normalized) {
+    let impossible = || AttackDraftAssessment {
+        verdict: DraftVerdict::Impossible,
+        additions: Vec::new(),
+        completion: None,
+    };
+    if constraints
+        .global_cap
+        .is_some_and(|cap| selected_set.len() > cap as usize)
+        || selected_set
+            .iter()
+            .any(|id| constraints.legal_targets.get(id).is_none_or(Vec::is_empty))
+        || !attack_draft_caps_fit(&constraints, &normalized)
+    {
         return Ok(impossible());
     }
     let selected: Vec<_> = selected_set.into_iter().collect();
@@ -4306,37 +4436,90 @@ pub fn assess_attacker_draft(
         // Bound the existing memoized free-maximum DP BEFORE entering it.
         // Every reachable state/target transition fits this conservative
         // product; checked arithmetic rejects overflow as unavailable.
-        let target_count = constraints.legal_targets.values().map(Vec::len).max().unwrap_or(0);
+        let target_count = constraints
+            .legal_targets
+            .values()
+            .map(Vec::len)
+            .max()
+            .unwrap_or(0);
         if !constraints.requirements.is_empty() && constraints.is_coupled() {
             let mut dimensions = [
-                constraints.candidates.len() + 1, target_count + 1,
-                constraints.requirements.len() + 1, constraints.candidates.len() + 1,
-                constraints.global_cap.map_or(3, |cap| (cap as usize).min(constraints.candidates.len()) + 1),
-            ].into_iter()
-                .chain(constraints.per_defender_caps.iter().map(|(_, cap)| (*cap as usize).min(constraints.candidates.len()) + 1))
-                .chain(constraints.per_permanent_defender_caps.iter().map(|(_, cap)| (*cap as usize).min(constraints.candidates.len()) + 1));
-            let work = dimensions.try_fold(1usize, |n, size| n.checked_mul(size)).ok_or(())?;
+                constraints.candidates.len() + 1,
+                target_count + 1,
+                constraints.requirements.len() + 1,
+                constraints.candidates.len() + 1,
+                constraints.global_cap.map_or(3, |cap| {
+                    (cap as usize).min(constraints.candidates.len()) + 1
+                }),
+            ]
+            .into_iter()
+            .chain(
+                constraints
+                    .per_defender_caps
+                    .iter()
+                    .map(|(_, cap)| (*cap as usize).min(constraints.candidates.len()) + 1),
+            )
+            .chain(
+                constraints
+                    .per_permanent_defender_caps
+                    .iter()
+                    .map(|(_, cap)| (*cap as usize).min(constraints.candidates.len()) + 1),
+            );
+            let work = dimensions
+                .try_fold(1usize, |n, size| n.checked_mul(size))
+                .ok_or(())?;
             budget.spend(work)?;
         } else {
-            budget.product(&[constraints.candidates.len() + 1, target_count + 1, constraints.requirements.len() + 1])?;
+            budget.product(&[
+                constraints.candidates.len() + 1,
+                target_count + 1,
+                constraints.requirements.len() + 1,
+            ])?;
         }
         let required = max_no_payment(&constraints, state);
         let mut failed: Vec<AttackAssignment> = Vec::new();
-        let mut complete = |trial: &[(ObjectId, AttackTarget)], budget: &mut CombatDraftBudget, universe| -> Result<Option<AttackAssignment>, ()> {
+        let mut complete = |trial: &[(ObjectId, AttackTarget)],
+                            budget: &mut CombatDraftBudget,
+                            universe|
+         -> Result<Option<AttackAssignment>, ()> {
             budget.product(&[failed.len() + 1, trial.len() + 1])?;
-            if failed.iter().any(|set| set.iter().all(|edge| trial.contains(edge))) { return Ok(None); }
-            let answer = attacker_draft_completion(state, trial, &selected, bands, &constraints, required, budget, universe)?;
-            if answer.is_none() { failed.push(trial.to_vec()); }
+            if failed
+                .iter()
+                .any(|set| set.iter().all(|edge| trial.contains(edge)))
+            {
+                return Ok(None);
+            }
+            let answer = attacker_draft_completion(
+                state,
+                trial,
+                &selected,
+                bands,
+                &constraints,
+                required,
+                budget,
+                universe,
+            )?;
+            if answer.is_none() {
+                failed.push(trial.to_vec());
+            }
             Ok(answer)
         };
         let completion = complete(&normalized, &mut budget, AttackTargetUniverse::HardLegal)?;
-        let complete_now = selected.iter().all(|id| normalized.iter().any(|(a, _)| a == id))
+        let complete_now = selected
+            .iter()
+            .all(|id| normalized.iter().any(|(a, _)| a == id))
             && validate_declaration_core(state, &normalized, bands, &constraints, required).is_ok();
-        let verdict = if completion.is_none() { DraftVerdict::Impossible }
-            else if complete_now {
-                if compute_attack_tax(state, &normalized).is_some() { DraftVerdict::PayableUnproved }
-                else { DraftVerdict::Confirmable }
-            } else { DraftVerdict::Incomplete };
+        let verdict = if completion.is_none() {
+            DraftVerdict::Impossible
+        } else if complete_now {
+            if compute_attack_tax(state, &normalized).is_some() {
+                DraftVerdict::PayableUnproved
+            } else {
+                DraftVerdict::Confirmable
+            }
+        } else {
+            DraftVerdict::Incomplete
+        };
         let mut additions = Vec::new();
         if let Some(witness) = &completion {
             let witness_is_free = compute_attack_tax(state, witness).is_none();
@@ -4344,29 +4527,57 @@ pub fn assess_attacker_draft(
             let mut trial = Vec::with_capacity(normalized.len() + 1);
             trial.extend_from_slice(&normalized);
             for &attacker in &constraints.candidates {
-                if normalized.iter().any(|(id, _)| *id == attacker) { continue; }
-                for &target in constraints.legal_targets.get(&attacker).into_iter().flatten() {
+                if normalized.iter().any(|(id, _)| *id == attacker) {
+                    continue;
+                }
+                for &target in constraints
+                    .legal_targets
+                    .get(&attacker)
+                    .into_iter()
+                    .flatten()
+                {
                     budget.spend(1)?;
                     let edge = (attacker, target);
-                    if witness_is_free && witness.contains(&edge) { additions.push(edge); continue; }
+                    if witness_is_free && witness.contains(&edge) {
+                        additions.push(edge);
+                        continue;
+                    }
                     trial.push(edge);
-                    if complete(&trial, &mut budget, AttackTargetUniverse::Free)?.is_some() { additions.push(edge); }
+                    if complete(&trial, &mut budget, AttackTargetUniverse::Free)?.is_some() {
+                        additions.push(edge);
+                    }
                     trial.pop();
                 }
             }
         }
-        Ok(AttackDraftAssessment { verdict, additions, completion })
+        Ok(AttackDraftAssessment {
+            verdict,
+            additions,
+            completion,
+        })
     })();
     Ok(result.unwrap_or_else(|()| AttackDraftAssessment::unavailable()))
 }
 
 // CR 508.1c: monotone quotas may reject a prefix; companion requirements may
 // not, because later creatures can still join it.
-fn attack_draft_caps_fit(constraints: &AttackDeclarationConstraints, chosen: &[(ObjectId, AttackTarget)]) -> bool {
-    !constraints.global_cap.is_some_and(|cap| chosen.len() > cap as usize)
-        && (chosen.len() <= 1 || !chosen.iter().any(|(id, _)| constraints.must_be_sole.contains(id)))
-        && validate_per_defender_attacker_caps_with(chosen, &constraints.per_defender_caps,
-            &constraints.per_permanent_defender_caps).is_ok()
+fn attack_draft_caps_fit(
+    constraints: &AttackDeclarationConstraints,
+    chosen: &[(ObjectId, AttackTarget)],
+) -> bool {
+    !constraints
+        .global_cap
+        .is_some_and(|cap| chosen.len() > cap as usize)
+        && (chosen.len() <= 1
+            || !chosen
+                .iter()
+                .any(|(id, _)| constraints.must_be_sole.contains(id)))
+        && validate_per_defender_attacker_caps_with(
+            chosen,
+            &constraints.per_defender_caps,
+            &constraints.per_permanent_defender_caps,
+        )
+        .is_ok()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4380,7 +4591,9 @@ fn attacker_draft_completion(
     budget: &mut CombatDraftBudget,
     universe: AttackTargetUniverse,
 ) -> Result<Option<AttackAssignment>, ()> {
-    if !attack_draft_caps_fit(constraints, pins) { return Ok(None); }
+    if !attack_draft_caps_fit(constraints, pins) {
+        return Ok(None);
+    }
     // Explicit cursor: peer-controlled sources cannot cause recursive stack
     // growth. Each level consumes one candidate; each transition costs work.
     let mut options = vec![0usize; constraints.candidates.len() + 1];
@@ -4390,7 +4603,11 @@ fn attacker_draft_completion(
     loop {
         budget.spend(1)?;
         if index == constraints.candidates.len() {
-            budget.product(&[state.battlefield.len() + 1, chosen.len() + 1, constraints.requirements.len() + 1])?;
+            budget.product(&[
+                state.battlefield.len() + 1,
+                chosen.len() + 1,
+                constraints.requirements.len() + 1,
+            ])?;
             if validate_declaration_core(state, &chosen, bands, constraints, required).is_ok() {
                 return Ok(Some(chosen));
             }
@@ -4398,32 +4615,53 @@ fn attacker_draft_completion(
             let attacker = constraints.candidates[index];
             let pin = pins.iter().find(|(id, _)| *id == attacker).map(|(_, t)| *t);
             let mandatory = pin.is_some() || selected.contains(&attacker);
-            let targets = constraints.legal_targets.get(&attacker).map(Vec::as_slice).unwrap_or(&[]);
+            let targets = constraints
+                .legal_targets
+                .get(&attacker)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
             let option = options[index];
             options[index] += 1;
-            let count = if pin.is_some() { 1 } else { targets.len() + usize::from(!mandatory) };
+            let count = if pin.is_some() {
+                1
+            } else {
+                targets.len() + usize::from(!mandatory)
+            };
             if option < count {
-                let target = if let Some(target) = pin { Some(target) }
-                    else if !mandatory && option == 0 { None }
-                    else { Some(targets[option - usize::from(!mandatory)]) };
+                let target = if let Some(target) = pin {
+                    Some(target)
+                } else if !mandatory && option == 0 {
+                    None
+                } else {
+                    Some(targets[option - usize::from(!mandatory)])
+                };
                 if matches!(universe, AttackTargetUniverse::Free)
-                    && target.is_some_and(|target| attack_incurs_tax(state, attacker, target)) {
+                    && target.is_some_and(|target| attack_incurs_tax(state, attacker, target))
+                {
                     continue;
                 }
                 included[index] = target.is_some();
-                if let Some(target) = target { chosen.push((attacker, target)); }
+                if let Some(target) = target {
+                    chosen.push((attacker, target));
+                }
                 if attack_draft_caps_fit(constraints, &chosen) {
                     index += 1;
                     options[index] = 0;
                     continue;
                 }
-                if included[index] { chosen.pop(); }
+                if included[index] {
+                    chosen.pop();
+                }
                 continue;
             }
         }
-        if index == 0 { return Ok(None); }
+        if index == 0 {
+            return Ok(None);
+        }
         index -= 1;
-        if included[index] { chosen.pop(); }
+        if included[index] {
+            chosen.pop();
+        }
     }
 }
 
@@ -4793,7 +5031,8 @@ fn validate_blockers_core(
     // specific player this creature is attacking, not the whole defending team,
     // so the population is scoped to `AttackerInfo::defending_player`.
     for (attacker_id, blockers) in &blockers_per_attacker {
-        let Some(cohort) = unless_all_block_cohort(state, player, *attacker_id, &block_restriction) else {
+        let Some(cohort) = unless_all_block_cohort(state, player, *attacker_id, &block_restriction)
+        else {
             continue;
         };
         if cohort.iter().any(|id| !blockers.contains(id)) {
@@ -4967,10 +5206,8 @@ pub fn compute_combat_tax(
 
     // CR 118.5: absence and a voluntary {0} cost are different. Preserve
     // affected zero-cost creatures so the reducer still obtains consent.
-    let mut per_creature: Vec<(ObjectId, Option<ManaCost>)> = creatures
-        .iter()
-        .map(|&(id, _)| (id, None))
-        .collect();
+    let mut per_creature: Vec<(ObjectId, Option<ManaCost>)> =
+        creatures.iter().map(|&(id, _)| (id, None)).collect();
 
     // CR 113.6b + CR 114.3/114.4: command-zone sources contribute their
     // statics when they're an emblem (function unconditionally) or when a
@@ -5150,7 +5387,9 @@ pub fn compute_combat_tax(
                         // actually owes at the decision point.
                         let mut cost = base_cost.clone();
                         cost.concretize_x(n.max(0) as u32);
-                        let slot = per_creature[affected_idx].1.get_or_insert_with(ManaCost::zero);
+                        let slot = per_creature[affected_idx]
+                            .1
+                            .get_or_insert_with(ManaCost::zero);
                         *slot = slot.plus(&cost);
                     }
                     continue;
@@ -5158,13 +5397,16 @@ pub fn compute_combat_tax(
             };
 
             for &affected_idx in &affected_indices {
-                let slot = per_creature[affected_idx].1.get_or_insert_with(ManaCost::zero);
+                let slot = per_creature[affected_idx]
+                    .1
+                    .get_or_insert_with(ManaCost::zero);
                 *slot = slot.plus(&per_match_cost);
             }
         }
     }
 
-    let per_creature: Vec<_> = per_creature.into_iter()
+    let per_creature: Vec<_> = per_creature
+        .into_iter()
         .filter_map(|(id, cost)| cost.map(|cost| (id, cost)))
         .collect();
     if per_creature.is_empty() {

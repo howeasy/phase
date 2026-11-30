@@ -27,7 +27,10 @@ const ATTACKERS: ObjectId[] = [101, 102, 103];
 // Presentation fixtures contain unrestricted creatures. Script every complete
 // subset/assignment in their finite offered domain; coupled-card tests below
 // supply a smaller explicit declaration set instead.
-function render(element: ReactElement<ComponentProps<typeof AttackTargetPicker>>) {
+function render(
+  element: ReactElement<ComponentProps<typeof AttackTargetPicker>>,
+  payable?: (declaration: readonly (readonly [number, AttackTarget])[]) => boolean,
+) {
   const game = useGameStore.getState();
   if (game.waitingFor?.type === "DeclareAttackers") {
     const { selectedAttackers, validTargets, validTargetsByAttacker } = element.props;
@@ -44,7 +47,7 @@ function render(element: ReactElement<ComponentProps<typeof AttackTargetPicker>>
       declarations = declarations.flatMap((declaration) => [declaration,
         ...targets.map((target): [ObjectId, AttackTarget][] => [...declaration, [id, target]])]);
     }
-    seedAttackDraftScenario(declarations);
+    seedAttackDraftScenario(declarations, payable);
   }
   return renderComponent(element);
 }
@@ -653,6 +656,32 @@ describe("AttackTargetPicker", () => {
     ]);
   });
 
+  it("retains a taxed distributed batch as a paid proposal and confirms it", async () => {
+    // Propaganda: "Creatures can't attack you unless their controller pays {2}
+    // for each creature they control that's attacking you." Opp 2 controls it;
+    // Opp 3 is untaxed. The exact mixed batch is legal but payable, so it must
+    // stay a proposal the authority revalidates — never a silent free placement.
+    const byAttacker = { "101": TARGETS, "102": TARGETS };
+    const onConfirm = vi.fn();
+    render(
+      <AttackTargetPicker validTargets={TARGETS} validTargetsByAttacker={byAttacker}
+        selectedAttackers={[101, 102]} onConfirm={onConfirm} onCancel={vi.fn()} />,
+      (declaration) => declaration.some(([, target]) => target.type === "Player" && target.data === P1.data),
+    );
+    await act(async () => {});
+    enterDistribute();
+
+    const toPropaganda = screen.getByRole("button", { name: /Assign one to Opp 2/ });
+    expect(toPropaganda).toBeEnabled();
+    await act(async () => { fireEvent.click(toPropaganda); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 3/ })); });
+
+    const confirm = screen.getByRole("button", { name: "Declare 2 Attackers" });
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    expect(onConfirm).toHaveBeenCalledExactlyOnceWith([[101, P1], [102, P2]]);
+  });
+
   it("regroups live printing rows without losing per-object assignments on unchanged state", async () => {
     const state = makeState();
     for (const id of ATTACKERS) {
@@ -833,7 +862,7 @@ describe("AttackTargetPicker — joint engine draft admission", () => {
       fireEvent.click(screen.getByRole("button", { name: "Distribute" }));
     } else {
       const header = screen.getByRole("columnheader", { name: /The Eternal Wanderer/ });
-      await act(async () => { fireEvent.click(within(header).getByRole("button", { name: "All here" })); });
+      await act(async () => { fireEvent.click(within(header).getByRole("button", { name: "All Here" })); });
     }
     expect(onConfirm).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /Declare 2 Attackers/ }));

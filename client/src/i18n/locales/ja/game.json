@@ -219,6 +219,14 @@
     }
   },
   "actionButton": {
+    "attackPreviewUnavailable": "攻撃のプレビューを利用できません。変更は仮の選択です。送信してエンジンで検証するか、もう一度お試しください。",
+    "attackPreviewPending": "攻撃クリーチャーの選択を確認中。",
+    "retryAttackPreview": "攻撃のプレビューを再試行",
+    "validateAttackers": "攻撃クリーチャーを送信して検証",
+    "blockPreviewUnavailable": "ブロックのプレビューを利用できません。選択を送信してエンジンで検証するか、もう一度お試しください。",
+    "blockPreviewPending": "ブロッカーの選択を確認中。引き続き編集できます。",
+    "retryBlockPreview": "ブロックのプレビューを再試行",
+    "validateBlockers": "ブロッカーを送信して検証",
     "clearAttackers": "攻撃クリーチャーを解除",
     "attackWithAll": "すべてで攻撃",
     "confirmAttackers": "攻撃クリーチャーを確定（{{count}}）",

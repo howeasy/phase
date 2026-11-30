@@ -4303,13 +4303,17 @@ impl FormatConfig {
         std::num::NonZeroU8::new((self.starting_life % i32::from(team_size)) as u8)
     }
 
-    /// CR 103.4 + CR 810.4 + CR 904.5 + CR 904.13b: Starting-life quantities
-    /// read the format's rules baseline for the referenced player. Individual
-    /// formats use the configured total; FixedTeams use the configured shared
-    /// team total; OneVsMany uses the selected seat's individual total (40 for
-    /// the archenemy, 20 for each hero in default Archenemy) or, in Archenemy
-    /// Commander, 60 for the archenemy and the heroes' shared 60 for each
-    /// hero — the team total, not the per-seat split.
+    /// CR 103.4 + CR 119.1 + CR 810.4 + CR 810.9a + CR 904.5 + CR 904.13b:
+    /// Starting-life quantities read the format's rules baseline for the
+    /// referenced player. Individual formats use the configured total. A
+    /// Two-Headed Giant team's starting life total is its shared 30 (CR 119.1a)
+    /// or Commander-composed 60, so every seat reads the team total rather than
+    /// the per-seat split. A team_based format that is not Two-Headed Giant
+    /// pools no life, so each seat's own starting life total is the share it
+    /// was dealt — the same value `starting_life_for_player` seeds. OneVsMany
+    /// uses the selected seat's individual total (40 for the archenemy, 20 for
+    /// each hero in default Archenemy) or, in Archenemy Commander, 60 for the
+    /// archenemy and the heroes' shared 60 for each hero.
     pub fn starting_life_total_for_player(&self, player: PlayerId, player_count: usize) -> i32 {
         if self.format == GameFormat::Horde {
             let seats = self.horde_seat_range(player_count);
@@ -4324,8 +4328,12 @@ impl FormatConfig {
             };
         }
         match self.topology() {
-            FormatTopology::IndividualSeats | FormatTopology::FixedTeams { .. } => {
+            FormatTopology::IndividualSeats => self.starting_life,
+            FormatTopology::FixedTeams { .. } if self.format.is_two_headed_giant_family() => {
                 self.starting_life
+            }
+            FormatTopology::FixedTeams { .. } => {
+                self.starting_life_for_player(player, player_count)
             }
             FormatTopology::OneVsMany { .. } => {
                 if self.format == GameFormat::ArchenemyCommander {

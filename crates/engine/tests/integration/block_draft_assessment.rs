@@ -495,18 +495,58 @@ fn optional_zero_block_tax_is_not_certified_by_a_payment_pause() {
         .is_some_and(|targets| targets.contains(&a)));
     // CR 118.5: War Cadence's printed {0} still requires consent; this
     // cannot invalidate the empty declaration (CR 509.1a/c).
-    assert_eq!(assess_blocker_draft(runner.state(), P1, &[]).unwrap().verdict, DraftVerdict::Confirmable);
-    assert_eq!(assess_blocker_draft(runner.state(), P1, &[(blocker, a)]).unwrap().verdict, DraftVerdict::PayableUnproved);
-    runner.act(GameAction::DeclareBlockers { assignments: vec![(blocker, a)] }).unwrap();
-    assert!(matches!(runner.state().waiting_for, WaitingFor::CombatTaxPayment { player: P1, .. }));
+    assert_eq!(
+        assess_blocker_draft(runner.state(), P1, &[])
+            .unwrap()
+            .verdict,
+        DraftVerdict::Confirmable
+    );
+    assert_eq!(
+        assess_blocker_draft(runner.state(), P1, &[(blocker, a)])
+            .unwrap()
+            .verdict,
+        DraftVerdict::PayableUnproved
+    );
+    runner
+        .act(GameAction::DeclareBlockers {
+            assignments: vec![(blocker, a)],
+        })
+        .unwrap();
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::CombatTaxPayment { player: P1, .. }
+    ));
     let mut accepting = GameRunner::from_state(runner.state().clone());
-    accepting.act(GameAction::PayCombatTax { accept: true }).unwrap();
-    assert!(accepting.state().combat.as_ref().unwrap().blocker_assignments[&a].contains(&blocker));
-    assert!(matches!(accepting.state().waiting_for, WaitingFor::Priority { .. }));
-    runner.act(GameAction::PayCombatTax { accept: false }).unwrap();
-    assert!(matches!(runner.state().waiting_for, WaitingFor::DeclareBlockers { .. }));
-    runner.act(GameAction::DeclareBlockers { assignments: vec![] }).unwrap();
-    assert!(matches!(runner.state().waiting_for, WaitingFor::Priority { .. }));
+    accepting
+        .act(GameAction::PayCombatTax { accept: true })
+        .unwrap();
+    assert!(accepting
+        .state()
+        .combat
+        .as_ref()
+        .unwrap()
+        .blocker_assignments[&a]
+        .contains(&blocker));
+    assert!(matches!(
+        accepting.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
+    runner
+        .act(GameAction::PayCombatTax { accept: false })
+        .unwrap();
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::DeclareBlockers { .. }
+    ));
+    runner
+        .act(GameAction::DeclareBlockers {
+            assignments: vec![],
+        })
+        .unwrap();
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
 }
 
 #[test]
@@ -551,39 +591,78 @@ fn repeated_must_block_requirements_are_scored_as_occurrences() {
     );
 }
 
-fn combat_offer(runner: &mut GameRunner, actor: PlayerId) -> engine::types::interaction::InteractionOpportunity {
+fn combat_offer(
+    runner: &mut GameRunner,
+    actor: PlayerId,
+) -> engine::types::interaction::InteractionOpportunity {
     use engine::game::interaction::{bind_interaction_authority, derive_viewer_interaction};
     use engine::game::visibility::filter_state_for_viewer;
-    use engine::types::interaction::{InteractionOpportunityResponse, InteractionResponseSpec, InteractionSessionId};
-    bind_interaction_authority(runner.state_mut(), InteractionSessionId("combat-draft-test".into())).unwrap();
+    use engine::types::interaction::{
+        InteractionOpportunityResponse, InteractionResponseSpec, InteractionSessionId,
+    };
+    bind_interaction_authority(
+        runner.state_mut(),
+        InteractionSessionId("combat-draft-test".into()),
+    )
+    .unwrap();
     let filtered = filter_state_for_viewer(runner.state(), actor);
-    derive_viewer_interaction(runner.state(), &filtered, actor).opportunities.into_iter()
-        .find(|offer| matches!(&offer.response, InteractionOpportunityResponse::Schema {
-            spec: InteractionResponseSpec::Relations { .. }, ..
-        })).expect("live combat relation offer")
+    derive_viewer_interaction(runner.state(), &filtered, actor)
+        .opportunities
+        .into_iter()
+        .find(|offer| {
+            matches!(
+                &offer.response,
+                InteractionOpportunityResponse::Schema {
+                    spec: InteractionResponseSpec::Relations { .. },
+                    ..
+                }
+            )
+        })
+        .expect("live combat relation offer")
 }
 
-fn combat_choice(offer: &engine::types::interaction::InteractionOpportunity,
-    role: engine::types::interaction::InteractionRoleCode, id: ObjectId,
+fn combat_choice(
+    offer: &engine::types::interaction::InteractionOpportunity,
+    role: engine::types::interaction::InteractionRoleCode,
+    id: ObjectId,
 ) -> engine::types::interaction::InteractionChoiceId {
-    use engine::types::interaction::{InteractionOpportunityResponse, InteractionPresentationSurface};
-    let InteractionOpportunityResponse::Schema { candidates, .. } = &offer.response else { panic!("schema"); };
-    candidates.iter().find(|choice| choice.surfaces.iter().any(|surface| matches!(surface,
-        InteractionPresentationSurface::Object { role: found, reference, .. }
-            if *found == role && reference == &id.0.to_string()
-    ))).expect("opaque object choice").id.clone()
+    use engine::types::interaction::{
+        InteractionOpportunityResponse, InteractionPresentationSurface,
+    };
+    let InteractionOpportunityResponse::Schema { candidates, .. } = &offer.response else {
+        panic!("schema");
+    };
+    candidates
+        .iter()
+        .find(|choice| {
+            choice.surfaces.iter().any(|surface| {
+                matches!(surface,
+                    InteractionPresentationSurface::Object { role: found, reference, .. }
+                        if *found == role && reference == &id.0.to_string()
+                )
+            })
+        })
+        .expect("opaque object choice")
+        .id
+        .clone()
 }
 
 #[test]
 fn combat_preview_preserves_rejected_incomplete_frontier_and_submits_opaque_relations() {
-    use engine::game::interaction::{preview_interaction, preview_interaction_with_rejection, submit_interaction};
-    use engine::types::interaction::{InteractionDraftVerdict, InteractionPreviewRequest,
-        InteractionPreviewStatus, InteractionRelation, InteractionResponse, InteractionRoleCode,
-        InteractionSubmission, PreviewRequestId};
+    use engine::game::interaction::{
+        preview_interaction, preview_interaction_with_rejection, submit_interaction,
+    };
+    use engine::types::interaction::{
+        InteractionDraftVerdict, InteractionPreviewRequest, InteractionPreviewStatus,
+        InteractionRelation, InteractionResponse, InteractionRoleCode, InteractionSubmission,
+        PreviewRequestId,
+    };
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    let brute = scenario.add_creature(P0, "Boggart Brute", 3, 2)
-        .from_oracle_text_with_keywords(&["Menace"], BRUTE).id();
+    let brute = scenario
+        .add_creature(P0, "Boggart Brute", 3, 2)
+        .from_oracle_text_with_keywords(&["Menace"], BRUTE)
+        .id();
     let a = bear(&mut scenario, P1);
     let b = bear(&mut scenario, P1);
     let mut runner = scenario.build();
@@ -592,35 +671,66 @@ fn combat_preview_preserves_rejected_incomplete_frontier_and_submits_opaque_rela
     let target = combat_choice(&offer, InteractionRoleCode::Blocked, brute);
     let edge = |id| InteractionRelation {
         source_id: combat_choice(&offer, InteractionRoleCode::Blocker, id),
-        target_id: target.clone(), group: None,
+        target_id: target.clone(),
+        group: None,
     };
     let first = edge(a);
     let second = edge(b);
     let mut request = InteractionPreviewRequest {
-        request_id: PreviewRequestId("menace-preview".into()), interaction_id: offer.interaction_id.clone(),
-        response: InteractionResponse::Relations { relations: vec![first.clone()], sources: vec![] },
+        request_id: PreviewRequestId("menace-preview".into()),
+        interaction_id: offer.interaction_id.clone(),
+        response: InteractionResponse::Relations {
+            relations: vec![first.clone()],
+            sources: vec![],
+        },
     };
     let plain = preview_interaction(runner.state(), P1, &request);
     let rich = preview_interaction_with_rejection(runner.state(), P1, &request).unwrap();
     assert_eq!(plain, rich);
-    assert!(matches!(rich.status, InteractionPreviewStatus::Rejected { .. }));
-    let draft = rich.draft.expect("rejected partial preview must retain draft");
+    assert!(matches!(
+        rich.status,
+        InteractionPreviewStatus::Rejected { .. }
+    ));
+    let draft = rich
+        .draft
+        .expect("rejected partial preview must retain draft");
     // CR 509.1b + CR 702.111b: retain the first blocker; offer the second.
     assert_eq!(draft.verdict, InteractionDraftVerdict::Incomplete);
     assert_eq!(draft.additions, vec![second.clone()]);
-    assert!(submit_interaction(runner.state_mut(), P1, InteractionSubmission {
-        interaction_id: offer.interaction_id.clone(), response: request.response.clone(),
-    }).is_err());
-    request.response = InteractionResponse::Relations { relations: vec![first, second], sources: vec![] };
+    assert!(submit_interaction(
+        runner.state_mut(),
+        P1,
+        InteractionSubmission {
+            interaction_id: offer.interaction_id.clone(),
+            response: request.response.clone(),
+        }
+    )
+    .is_err());
+    request.response = InteractionResponse::Relations {
+        relations: vec![first, second],
+        sources: vec![],
+    };
     let ready = preview_interaction_with_rejection(runner.state(), P1, &request).unwrap();
     assert_eq!(ready.status, InteractionPreviewStatus::Confirmable);
-    assert_eq!(ready.draft.unwrap().verdict, InteractionDraftVerdict::Confirmable);
-    submit_interaction(runner.state_mut(), P1, InteractionSubmission {
-        interaction_id: offer.interaction_id, response: request.response,
-    }).unwrap();
+    assert_eq!(
+        ready.draft.unwrap().verdict,
+        InteractionDraftVerdict::Confirmable
+    );
+    submit_interaction(
+        runner.state_mut(),
+        P1,
+        InteractionSubmission {
+            interaction_id: offer.interaction_id,
+            response: request.response,
+        },
+    )
+    .unwrap();
     let assigned = &runner.state().combat.as_ref().unwrap().blocker_assignments[&brute];
     assert!(assigned.contains(&a) && assigned.contains(&b));
-    assert!(matches!(runner.state().waiting_for, WaitingFor::Priority { .. }));
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
 }
 
 #[test]
@@ -628,25 +738,59 @@ fn attacking_archangel_tax_keeps_empty_draft_and_payment_continuation_available(
     const ANGEL: &str = "Flying\nAs long as this creature is untapped, creatures can't attack you or planeswalkers you control unless their controller pays {1} for each of those creatures.\nAs long as this creature is attacking, creatures can't block unless their controller pays {1} for each of those creatures.";
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    let angel = scenario.add_creature(P0, "Archangel of Tithes", 3, 5)
-        .from_oracle_text_with_keywords(&["Flying"], ANGEL).id();
+    let angel = scenario
+        .add_creature(P0, "Archangel of Tithes", 3, 5)
+        .from_oracle_text_with_keywords(&["Flying"], ANGEL)
+        .id();
     let attacker = bear(&mut scenario, P0);
     let blocker = bear(&mut scenario, P1);
     scenario.add_basic_land(P1, ManaColor::Green);
     let mut runner = scenario.build();
-    reach_blockers(&mut runner, vec![(angel, AttackTarget::Player(P1)), (attacker, AttackTarget::Player(P1))]);
+    reach_blockers(
+        &mut runner,
+        vec![
+            (angel, AttackTarget::Player(P1)),
+            (attacker, AttackTarget::Player(P1)),
+        ],
+    );
     let empty = assess_blocker_draft(runner.state(), P1, &[]).unwrap();
     assert_eq!(empty.verdict, DraftVerdict::Confirmable);
-    assert!(!empty.additions.contains(&(blocker, attacker)), "unproved payment must not be offered as a free placement");
+    assert!(
+        !empty.additions.contains(&(blocker, attacker)),
+        "unproved payment must not be offered as a free placement"
+    );
     let pins = vec![(blocker, attacker)];
-    assert_eq!(assess_blocker_draft(runner.state(), P1, &pins).unwrap().verdict, DraftVerdict::PayableUnproved);
-    runner.act(GameAction::DeclareBlockers { assignments: pins }).unwrap();
+    assert_eq!(
+        assess_blocker_draft(runner.state(), P1, &pins)
+            .unwrap()
+            .verdict,
+        DraftVerdict::PayableUnproved
+    );
+    runner
+        .act(GameAction::DeclareBlockers { assignments: pins })
+        .unwrap();
     // CR 509.1d-f: a structurally legal declaration asks for payment before commit.
-    assert!(matches!(runner.state().waiting_for, WaitingFor::CombatTaxPayment { player: P1, .. }));
-    assert!(runner.state().combat.as_ref().unwrap().blocker_to_attacker.is_empty());
-    runner.act(GameAction::PayCombatTax { accept: true }).unwrap();
-    assert!(runner.state().combat.as_ref().unwrap().blocker_assignments[&attacker].contains(&blocker));
-    assert!(matches!(runner.state().waiting_for, WaitingFor::Priority { .. }));
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::CombatTaxPayment { player: P1, .. }
+    ));
+    assert!(runner
+        .state()
+        .combat
+        .as_ref()
+        .unwrap()
+        .blocker_to_attacker
+        .is_empty());
+    runner
+        .act(GameAction::PayCombatTax { accept: true })
+        .unwrap();
+    assert!(
+        runner.state().combat.as_ref().unwrap().blocker_assignments[&attacker].contains(&blocker)
+    );
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
 }
 
 #[test]
@@ -664,20 +808,36 @@ fn tromokratis_tapped_cohort_is_rejected_without_subset_enumeration() {
     assert_eq!(empty.verdict, DraftVerdict::Confirmable);
     assert!(empty.additions.is_empty());
     for blocker in blockers {
-        assert_eq!(assess_blocker_draft(runner.state(), P1, &[(blocker, attacker)]).unwrap().verdict, DraftVerdict::Impossible);
+        assert_eq!(
+            assess_blocker_draft(runner.state(), P1, &[(blocker, attacker)])
+                .unwrap()
+                .verdict,
+            DraftVerdict::Impossible
+        );
     }
-    runner.act(GameAction::DeclareBlockers { assignments: vec![] }).unwrap();
-    assert!(matches!(runner.state().waiting_for, WaitingFor::Priority { .. }));
+    runner
+        .act(GameAction::DeclareBlockers {
+            assignments: vec![],
+        })
+        .unwrap();
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
 }
 
 #[test]
 fn attacker_preview_decodes_selected_sources_and_joint_caps_in_four_player_game() {
     use engine::game::interaction::{preview_interaction_with_rejection, submit_interaction};
-    use engine::types::interaction::{InteractionDraftVerdict, InteractionPreviewRequest,
-        InteractionRelation, InteractionResponse, InteractionRoleCode, InteractionSubmission, PreviewRequestId};
+    use engine::types::interaction::{
+        InteractionDraftVerdict, InteractionPreviewRequest, InteractionRelation,
+        InteractionResponse, InteractionRoleCode, InteractionSubmission, PreviewRequestId,
+    };
     let mut scenario = GameScenario::new_n_player(4, 42);
     scenario.at_phase(Phase::PreCombatMain);
-    let wanderer = scenario.add_planeswalker_from_oracle(P1, "The Eternal Wanderer", "", 5, WANDERER).id();
+    let wanderer = scenario
+        .add_planeswalker_from_oracle(P1, "The Eternal Wanderer", "", 5, WANDERER)
+        .id();
     let a = bear(&mut scenario, P0);
     let b = bear(&mut scenario, P0);
     let mut runner = scenario.build();
@@ -689,55 +849,113 @@ fn attacker_preview_decodes_selected_sources_and_joint_caps_in_four_player_game(
         group: None,
     };
     let mut request = InteractionPreviewRequest {
-        request_id: PreviewRequestId("wanderer-joint".into()), interaction_id: offer.interaction_id.clone(),
+        request_id: PreviewRequestId("wanderer-joint".into()),
+        interaction_id: offer.interaction_id.clone(),
         response: InteractionResponse::Relations {
-            relations: vec![edge(a)], sources: vec![combat_choice(&offer, InteractionRoleCode::Attacker, b)],
+            relations: vec![edge(a)],
+            sources: vec![combat_choice(&offer, InteractionRoleCode::Attacker, b)],
         },
     };
-    let partial = preview_interaction_with_rejection(runner.state(), P0, &request).unwrap().draft.unwrap();
+    let partial = preview_interaction_with_rejection(runner.state(), P0, &request)
+        .unwrap()
+        .draft
+        .unwrap();
     assert_eq!(partial.verdict, InteractionDraftVerdict::Incomplete);
     assert!(!partial.additions.contains(&edge(b)));
-    assert!(!partial.additions.is_empty(), "the selected source can attack one of the players instead");
-    request.response = InteractionResponse::Relations { relations: vec![edge(a), edge(b)], sources: vec![] };
-    assert_eq!(preview_interaction_with_rejection(runner.state(), P0, &request).unwrap().draft.unwrap().verdict,
-        InteractionDraftVerdict::Impossible);
-    request.response = InteractionResponse::Relations { relations: vec![edge(a)], sources: vec![] };
-    assert_eq!(preview_interaction_with_rejection(runner.state(), P0, &request).unwrap().draft.unwrap().verdict,
-        InteractionDraftVerdict::Confirmable);
-    submit_interaction(runner.state_mut(), P0, InteractionSubmission {
-        interaction_id: offer.interaction_id, response: request.response,
-    }).unwrap();
-    assert_eq!(runner.state().combat.as_ref().unwrap().attackers[0].object_id, a);
+    assert!(
+        !partial.additions.is_empty(),
+        "the selected source can attack one of the players instead"
+    );
+    request.response = InteractionResponse::Relations {
+        relations: vec![edge(a), edge(b)],
+        sources: vec![],
+    };
+    assert_eq!(
+        preview_interaction_with_rejection(runner.state(), P0, &request)
+            .unwrap()
+            .draft
+            .unwrap()
+            .verdict,
+        InteractionDraftVerdict::Impossible
+    );
+    request.response = InteractionResponse::Relations {
+        relations: vec![edge(a)],
+        sources: vec![],
+    };
+    assert_eq!(
+        preview_interaction_with_rejection(runner.state(), P0, &request)
+            .unwrap()
+            .draft
+            .unwrap()
+            .verdict,
+        InteractionDraftVerdict::Confirmable
+    );
+    submit_interaction(
+        runner.state_mut(),
+        P0,
+        InteractionSubmission {
+            interaction_id: offer.interaction_id,
+            response: request.response,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        runner.state().combat.as_ref().unwrap().attackers[0].object_id,
+        a
+    );
 }
 
 #[test]
 fn unavailable_combat_preview_is_explicit_and_does_not_disable_authoritative_decline() {
     use engine::game::interaction::{preview_interaction_with_rejection, submit_interaction};
-    use engine::types::interaction::{InteractionDraftVerdict, InteractionPreviewRequest,
-        InteractionResponse, InteractionSubmission, PreviewRequestId};
+    use engine::types::interaction::{
+        InteractionDraftVerdict, InteractionPreviewRequest, InteractionResponse,
+        InteractionSubmission, PreviewRequestId,
+    };
     for block_step in [false, true] {
         let mut scenario = GameScenario::new();
         scenario.at_phase(Phase::PreCombatMain);
         let attacker = bear(&mut scenario, P0);
-        for _ in 0..513 { bear(&mut scenario, if block_step { P1 } else { P0 }); }
+        for _ in 0..513 {
+            bear(&mut scenario, if block_step { P1 } else { P0 });
+        }
         let mut runner = scenario.build();
-        if block_step { reach_blockers(&mut runner, vec![(attacker, AttackTarget::Player(P1))]); }
-        else { runner.advance_to_combat(); }
+        if block_step {
+            reach_blockers(&mut runner, vec![(attacker, AttackTarget::Player(P1))]);
+        } else {
+            runner.advance_to_combat();
+        }
         let actor = if block_step { P1 } else { P0 };
         let offer = combat_offer(&mut runner, actor);
         let request = InteractionPreviewRequest {
-            request_id: PreviewRequestId("bounded-combat".into()), interaction_id: offer.interaction_id.clone(),
-            response: InteractionResponse::Relations { relations: vec![], sources: vec![] },
+            request_id: PreviewRequestId("bounded-combat".into()),
+            interaction_id: offer.interaction_id.clone(),
+            response: InteractionResponse::Relations {
+                relations: vec![],
+                sources: vec![],
+            },
         };
         let first = preview_interaction_with_rejection(runner.state(), actor, &request).unwrap();
-        assert_eq!(first, preview_interaction_with_rejection(runner.state(), actor, &request).unwrap());
+        assert_eq!(
+            first,
+            preview_interaction_with_rejection(runner.state(), actor, &request).unwrap()
+        );
         let draft = first.draft.unwrap();
         assert_eq!(draft.verdict, InteractionDraftVerdict::Unavailable);
         assert!(draft.additions.is_empty());
-        submit_interaction(runner.state_mut(), actor, InteractionSubmission {
-            interaction_id: offer.interaction_id, response: request.response,
-        }).unwrap();
-        assert!(matches!(runner.state().waiting_for, WaitingFor::Priority { .. }));
+        submit_interaction(
+            runner.state_mut(),
+            actor,
+            InteractionSubmission {
+                interaction_id: offer.interaction_id,
+                response: request.response,
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { .. }
+        ));
     }
 }
 
@@ -745,8 +963,15 @@ fn unavailable_combat_preview_is_explicit_and_does_not_disable_authoritative_dec
 fn blocker_frontier_observes_per_attacker_maximum() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    let tiger = scenario.add_creature_from_oracle(P0, "Stalking Tiger", 3, 3,
-        "This creature can't be blocked by more than one creature.").id();
+    let tiger = scenario
+        .add_creature_from_oracle(
+            P0,
+            "Stalking Tiger",
+            3,
+            3,
+            "This creature can't be blocked by more than one creature.",
+        )
+        .id();
     let a = bear(&mut scenario, P1);
     let b = bear(&mut scenario, P1);
     let mut runner = scenario.build();
@@ -754,8 +979,17 @@ fn blocker_frontier_observes_per_attacker_maximum() {
     let first = assess_blocker_draft(runner.state(), P1, &[(a, tiger)]).unwrap();
     assert_eq!(first.verdict, DraftVerdict::Confirmable);
     assert!(!first.additions.contains(&(b, tiger)));
-    assert_eq!(assess_blocker_draft(runner.state(), P1, &[(a, tiger), (b, tiger)]).unwrap().verdict, DraftVerdict::Impossible);
-    runner.act(GameAction::DeclareBlockers { assignments: vec![(a, tiger)] }).unwrap();
+    assert_eq!(
+        assess_blocker_draft(runner.state(), P1, &[(a, tiger), (b, tiger)])
+            .unwrap()
+            .verdict,
+        DraftVerdict::Impossible
+    );
+    runner
+        .act(GameAction::DeclareBlockers {
+            assignments: vec![(a, tiger)],
+        })
+        .unwrap();
     assert!(runner.state().combat.as_ref().unwrap().blocker_assignments[&tiger].contains(&a));
 }
 
@@ -765,28 +999,65 @@ fn blocker_work_exhaustion_is_unavailable_not_impossible_and_decline_still_commi
     scenario.at_phase(Phase::PreCombatMain);
     scenario.add_enchantment_from_oracle(P0, "Goblin War Drums",
         "Creatures you control have menace. (They can't be blocked except by two or more creatures.)");
-    let attackers: Vec<_> = (0..10).map(|_| scenario.add_creature_from_oracle(P0, "Stalking Tiger", 3, 3,
-        "This creature can't be blocked by more than one creature.").id()).collect();
-    for _ in 0..10 { bear(&mut scenario, P1); }
+    let attackers: Vec<_> = (0..10)
+        .map(|_| {
+            scenario
+                .add_creature_from_oracle(
+                    P0,
+                    "Stalking Tiger",
+                    3,
+                    3,
+                    "This creature can't be blocked by more than one creature.",
+                )
+                .id()
+        })
+        .collect();
+    for _ in 0..10 {
+        bear(&mut scenario, P1);
+    }
     let mut runner = scenario.build();
-    reach_blockers(&mut runner, attackers.iter().map(|&id| (id, AttackTarget::Player(P1))).collect());
+    reach_blockers(
+        &mut runner,
+        attackers
+            .iter()
+            .map(|&id| (id, AttackTarget::Player(P1)))
+            .collect(),
+    );
     // Reach guard: the pair-only domain is nonempty, below the domain limit,
     // but CR 509.1b makes every nonempty complete declaration illegal.
-    assert_eq!(get_valid_block_targets_for_player(runner.state(), P1).values().map(Vec::len).sum::<usize>(), 100);
+    assert_eq!(
+        get_valid_block_targets_for_player(runner.state(), P1)
+            .values()
+            .map(Vec::len)
+            .sum::<usize>(),
+        100
+    );
     let proof = assess_blocker_draft(runner.state(), P1, &[]).unwrap();
     assert_eq!(proof.verdict, DraftVerdict::Unavailable);
     assert!(proof.additions.is_empty());
-    assert_eq!(proof, assess_blocker_draft(runner.state(), P1, &[]).unwrap());
-    runner.act(GameAction::DeclareBlockers { assignments: vec![] }).unwrap();
-    assert!(matches!(runner.state().waiting_for, WaitingFor::Priority { .. }));
+    assert_eq!(
+        proof,
+        assess_blocker_draft(runner.state(), P1, &[]).unwrap()
+    );
+    runner
+        .act(GameAction::DeclareBlockers {
+            assignments: vec![],
+        })
+        .unwrap();
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
 }
 
 #[test]
 fn attacker_work_exhaustion_through_preview_preserves_manual_validation() {
     use engine::game::interaction::{preview_interaction_with_rejection, submit_interaction};
-    use engine::types::interaction::{InteractionDraftVerdict, InteractionOpportunityResponse,
-        InteractionPresentationSurface, InteractionPreviewRequest, InteractionRelation,
-        InteractionResponse, InteractionRoleCode, InteractionSubmission, PreviewRequestId};
+    use engine::types::interaction::{
+        InteractionDraftVerdict, InteractionOpportunityResponse, InteractionPresentationSurface,
+        InteractionPreviewRequest, InteractionRelation, InteractionResponse, InteractionRoleCode,
+        InteractionSubmission, PreviewRequestId,
+    };
     let mut scenario = GameScenario::new_n_player(3, 42);
     scenario.at_phase(Phase::PreCombatMain);
     let attackers: Vec<_> = (0..10).map(|_| bear(&mut scenario, P0)).collect();
@@ -795,33 +1066,60 @@ fn attacker_work_exhaustion_through_preview_preserves_manual_validation() {
     let mut runner = scenario.build();
     for (source, &attacker) in sources.into_iter().zip(&attackers) {
         let outcome = runner.activate(source, 0).target_object(attacker).resolve();
-        assert!(matches!(outcome.final_waiting_for(), WaitingFor::Priority { .. }));
+        assert!(matches!(
+            outcome.final_waiting_for(),
+            WaitingFor::Priority { .. }
+        ));
     }
     runner.advance_to_combat();
     let offer = combat_offer(&mut runner, P0);
     let mut request = InteractionPreviewRequest {
-        request_id: PreviewRequestId("attack-work-budget".into()), interaction_id: offer.interaction_id.clone(),
-        response: InteractionResponse::Relations { relations: vec![], sources: vec![] },
+        request_id: PreviewRequestId("attack-work-budget".into()),
+        interaction_id: offer.interaction_id.clone(),
+        response: InteractionResponse::Relations {
+            relations: vec![],
+            sources: vec![],
+        },
     };
     let proof = preview_interaction_with_rejection(runner.state(), P0, &request).unwrap();
-    assert_eq!(proof, preview_interaction_with_rejection(runner.state(), P0, &request).unwrap());
+    assert_eq!(
+        proof,
+        preview_interaction_with_rejection(runner.state(), P0, &request).unwrap()
+    );
     let draft = proof.draft.unwrap();
     assert_eq!(draft.verdict, InteractionDraftVerdict::Unavailable);
     assert!(draft.additions.is_empty());
-    let InteractionOpportunityResponse::Schema { candidates, .. } = &offer.response else { panic!("schema"); };
+    let InteractionOpportunityResponse::Schema { candidates, .. } = &offer.response else {
+        panic!("schema");
+    };
     let target = candidates.iter().find(|choice| choice.surfaces.iter().any(|surface| matches!(surface,
         InteractionPresentationSurface::Player { role: InteractionRoleCode::AttackTarget, seat, .. } if *seat == P1.0
     ))).expect("player attack target").id.clone();
     request.response = InteractionResponse::Relations {
-        relations: attackers.iter().map(|&id| InteractionRelation {
-            source_id: combat_choice(&offer, InteractionRoleCode::Attacker, id), target_id: target.clone(), group: None,
-        }).collect(), sources: vec![],
+        relations: attackers
+            .iter()
+            .map(|&id| InteractionRelation {
+                source_id: combat_choice(&offer, InteractionRoleCode::Attacker, id),
+                target_id: target.clone(),
+                group: None,
+            })
+            .collect(),
+        sources: vec![],
     };
-    submit_interaction(runner.state_mut(), P0, InteractionSubmission {
-        interaction_id: offer.interaction_id, response: request.response,
-    }).unwrap();
+    submit_interaction(
+        runner.state_mut(),
+        P0,
+        InteractionSubmission {
+            interaction_id: offer.interaction_id,
+            response: request.response,
+        },
+    )
+    .unwrap();
     // CR 508.1d: manual validation obeys all ten printed free requirements;
     // unavailable preview work must neither waive them nor prevent submission.
     assert_eq!(runner.state().combat.as_ref().unwrap().attackers.len(), 10);
-    assert!(matches!(runner.state().waiting_for, WaitingFor::Priority { .. }));
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
 }

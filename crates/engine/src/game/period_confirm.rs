@@ -1264,8 +1264,11 @@ fn step(
     let outcomes = replay.rng.outcome_draws();
     let before = outcomes_admitted().then(|| BeforeStep::of(replay));
     let from = events.len();
+    // CR 732.2a: the replay is a nested performance inside the outer boundary
+    // that commits the take; only that boundary publishes the settled net
+    // change, so a replayed cycle must not emit its own presentation diff.
     events.extend(
-        apply_for_seat_with_mode(replay, seat, action, PublicFinalizeMode::Immediate)
+        apply_for_seat_with_mode(replay, seat, action, PublicFinalizeMode::RulesOnly)
             .map_err(|error| match error {
                 crate::game::engine::EngineError::LifeChangeUnrepresentable { player } => {
                     OfferRefusal::LifeChangeUnrepresentable { player }
@@ -1757,7 +1760,9 @@ fn decision_paths(prompt: &GameState, limit: usize) -> Option<(PromptKey, Vec<Ke
     for answer in answers {
         let mut next = prompt.clone();
         let action = answer_action(&next, &answer)?;
-        apply_for_seat_with_mode(&mut next, seat, action, PublicFinalizeMode::Immediate).ok()?;
+        // Speculative branch enumeration: its events are discarded, so no
+        // presentation diff may be produced for a position that never commits.
+        apply_for_seat_with_mode(&mut next, seat, action, PublicFinalizeMode::RulesOnly).ok()?;
         let tails = if next.waiting_for.option_point().is_some() {
             decision_paths(&next, limit)?.1
         } else {

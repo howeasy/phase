@@ -4199,9 +4199,9 @@ export type GameEvent =
   | { type: "CreatureExploited"; data: { exploiter: ObjectId; exploiter_incarnation?: number | null; sacrificed: ObjectId } }
   // CR 400.7: `incarnation` pins the reported object's storage-identity epoch;
   // `kind` distinguishes the SBA layer report (log only) from the action
-  // boundary's presentation diff (the pump glow). Older events omit both:
-  // `0` means unknown incarnation (id-only element lookup) and the kind
-  // defaults to the non-visual layer report.
+  // boundary's presentation diff (the pump glow). An absent incarnation means
+  // unknown; zero is a real epoch. An absent kind defaults to the nonvisual
+  // layer report.
   | {
       type: "PowerToughnessChanged";
       data: {

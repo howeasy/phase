@@ -34,7 +34,7 @@ use engine::types::ability::{
 };
 use engine::types::actions::{GameAction, ResolveAllConsentDecision, ResolveAllScope};
 use engine::types::counter::CounterType;
-use engine::types::events::{GameEvent, LossReason};
+use engine::types::events::{GameEvent, LossReason, PowerToughnessChangeKind};
 use engine::types::format::FormatConfig;
 use engine::types::game_state::{
     AutoMayChoice, CastPaymentMode, GameEnd, GameState, LoopDetectionMode, ManaChoice,
@@ -9093,6 +9093,87 @@ fn a_life_gaining_period_is_offered_within_the_representable_life_total() {
 
     let (_, uncapped, _) = offered_parts(&offered_at(20));
     assert!(uncapped > capacity, "{uncapped}");
+}
+
+/// CR 613.4c + CR 732.2a: a taken shortcut publishes the settled net
+/// power/toughness change once, not the intermediate shrink/growth of each
+/// replayed cycle. Each repetition removes and regains Spike Feeder's +1/+1
+/// counter (net unchanged) while Archangel of Thune gains one, so the take's
+/// only settled delta is Archangel's +1/+1 per repetition.
+#[test]
+fn a_replayed_take_publishes_only_the_settled_power_toughness_delta() {
+    let Some(db) = shared_card_db() else { return };
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let feeder = scenario.add_real_card(P0, "Spike Feeder", Zone::Battlefield, db);
+    let archangel = scenario.add_real_card(P0, "Archangel of Thune", Zone::Battlefield, db);
+    let mut runner = scenario.build();
+    let state = runner.state_mut();
+    state.loop_detection = LoopDetectionMode::Interactive;
+    // Leave room for the repetitions that reach the offer plus the taken ones.
+    state.players[0].life = i32::MAX - 200;
+    state
+        .objects
+        .get_mut(&feeder)
+        .expect("Spike Feeder")
+        .counters
+        .insert(CounterType::Plus1Plus1, 2);
+    let index = runner.state().objects[&feeder]
+        .abilities
+        .iter()
+        .position(|a| {
+            a.kind == AbilityKind::Activated && matches!(*a.effect, Effect::GainLife { .. })
+        })
+        .expect("Spike Feeder's life gain");
+    for _ in 0..8 {
+        activate(&mut runner, feeder, index);
+        settle(&mut runner, &|_| 0);
+        if is_offer(runner.state()) {
+            break;
+        }
+    }
+    assert!(is_offer(runner.state()), "reach: the period is offered");
+    let (_, capacity, _) = offered_parts(&runner);
+    let power_before = runner.state().objects[&archangel].power.expect("settled");
+    let toughness_before = runner.state().objects[&archangel]
+        .toughness
+        .expect("settled");
+    let events = take_recorded(runner.state_mut(), capacity).events;
+    let presentations: Vec<(ObjectId, i32, i32, i64, i64)> = events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::PowerToughnessChanged {
+                object_id,
+                power,
+                toughness,
+                power_delta,
+                toughness_delta,
+                kind,
+                ..
+            } if *kind == PowerToughnessChangeKind::BoundaryPresentation => Some((
+                *object_id,
+                *power,
+                *toughness,
+                *power_delta,
+                *toughness_delta,
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        presentations.len(),
+        1,
+        "only the outer settled delta, no per-cycle presentation: {presentations:?}"
+    );
+    let (object_id, power, toughness, power_delta, toughness_delta) = presentations[0];
+    assert_eq!(object_id, archangel);
+    assert_eq!(
+        (power_delta, toughness_delta),
+        (i64::from(capacity), i64::from(capacity)),
+        "Archangel gains one +1/+1 counter per repetition"
+    );
+    assert_eq!(power, power_before + capacity as i32);
+    assert_eq!(toughness, toughness_before + capacity as i32);
 }
 
 /// CR 701.17a + CR 701.17b + CR 121.1: beside Altar of the Brood and Moldervine Reclamation the
