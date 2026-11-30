@@ -345,7 +345,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
           <button
             type="button"
             onClick={onExpand}
-            className="absolute left-1 top-1 z-[60] flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-[10px] font-bold text-white ring-1 ring-gray-500 transition-colors hover:bg-black"
+            className="game-scaled-chrome absolute left-1 top-1 z-[60] flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-[10px] font-bold text-white ring-1 ring-gray-500 transition-colors hover:bg-black"
             aria-label={t("permanent.collapseGroup", { name: group.name })}
             title={t("permanent.collapseGroup", { name: group.name })}
           >
@@ -438,8 +438,8 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
               representativeObject?.loyalty != null ? "right-0" : "left-0"
             }`}
             style={{
-              fontSize: "clamp(8px, calc(var(--card-h, 88px) * 0.095), 12px)",
-              paddingBlock: "clamp(1px, calc(var(--card-h, 88px) * 0.012), 2px)",
+              fontSize: "clamp(8px, calc(var(--card-h, 88px) * 0.095), calc(12px * var(--screen-scale)))",
+              paddingBlock: "clamp(1px, calc(var(--card-h, 88px) * 0.012), calc(2px * var(--screen-scale)))",
             }}
             aria-label={t("permanent.expandGroup", { name: group.name })}
           >
@@ -449,6 +449,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
             <span
               aria-hidden
               data-group-attack-flag="true"
+              style={{ zoom: "var(--screen-scale)" }}
               className="absolute left-1/2 top-[-11px] z-30 grid h-[22px] w-[26px] -translate-x-1/2 place-items-center rounded-md bg-[#ff8a3d] shadow-[0_2px_6px_rgba(0,0,0,0.6)]"
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2a1000" strokeWidth="2.6">
@@ -462,6 +463,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
         {(canOpenPicker || group.tokenFamily !== undefined) && (
           <button
             ref={fanTriggerRef}
+            style={{ zoom: "var(--screen-scale)" }}
             type="button"
             onClick={(event) => {
               event.stopPropagation();

@@ -20,11 +20,8 @@ import { ActionRailStatusRow } from "./ActionRailStatusRow.tsx";
  *   primary button (56px, last row of `ActionButton`'s panel)
  * Tips and nudges are rendered by the page directly above this column.
  *
- * Rendered only for the desktop player rail (the page switches on
- * `useIsMobile`), so its width must stay in step with the CSS
- * `--corner-column-width` the hand fan reserves. The column is a Flex Layout
- * widget whose box scale can reach 2x; `GamePage` multiplies that 300px into
- * the same token, so the reserve follows the scaled rail.
+ * The dock keeps its existing card-size context. Only the fixed-metric
+ * controls zoom. The parent and the hand reserve use the same layout width.
  */
 export function ActionRailColumn({
   playerHud,
@@ -38,13 +35,15 @@ export function ActionRailColumn({
   return (
     <div
       data-testid="action-rail-column"
-      className="flex w-[300px] max-w-full flex-none flex-col items-end gap-2"
+      className="flex w-[var(--rail-layout-width)] max-w-full flex-none flex-col items-end gap-[calc(0.5rem*var(--screen-scale))]"
     >
       <CommandDock playerId={playerId} isMirrored={false} splitOverview={splitOverview} />
-      <ActionRailStatusRow playerHud={playerHud} hideTurnStatus />
-      <TurnStatusLine variant="panel" />
-      <PriorityControl className="w-full" />
-      <ActionButton />
+      <div data-corner-controls="" className="game-scaled-chrome flex w-full flex-col items-end gap-2">
+        <ActionRailStatusRow playerHud={playerHud} hideTurnStatus />
+        <TurnStatusLine variant="panel" />
+        <PriorityControl className="w-full" />
+        <ActionButton />
+      </div>
     </div>
   );
 }

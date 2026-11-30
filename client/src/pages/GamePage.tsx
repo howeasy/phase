@@ -3,6 +3,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -56,6 +57,7 @@ import { formatLifeReadout, lifeReadout } from "../hooks/useDisplayedLife.ts";
 import { useLocalizedCardContent } from "../hooks/useLocalizedCardContent.ts";
 import { CardTextReference } from "../components/card/CardTextReference.tsx";
 import { useGameViewportLock } from "../hooks/useGameViewportLock.ts";
+import { screenScale } from "../utils/screenScale.ts";
 import { FlexEditOverlay } from "../components/flexlayout/FlexEditOverlay.tsx";
 import { DraggableWidget } from "../components/flexlayout/DraggableWidget.tsx";
 import { BetweenGamesSideboardModal } from "../components/multiplayer/BetweenGamesSideboardModal.tsx";
@@ -1382,6 +1384,17 @@ function GamePageContent({
     return () => window.removeEventListener("keydown", handler);
   }, []);
 
+  useLayoutEffect(() => {
+    const style = document.documentElement.style;
+    const sync = () => style.setProperty("--screen-scale", String(screenScale()));
+    sync();
+    window.addEventListener("resize", sync);
+    return () => {
+      window.removeEventListener("resize", sync);
+      style.removeProperty("--screen-scale");
+    };
+  }, []);
+
   // Sync card size preference to CSS custom properties
   const cardSize = usePreferencesStore((s) => s.cardSize);
   // Keys BattlefieldBackground so a mode/seat change remounts it with a fresh
@@ -1524,10 +1537,7 @@ function GamePageContent({
 
 
 
-  // The action rail's Flex Layout box scale. The rail is a fixed 300px column
-  // scaled inward from its docked corner, so its on-screen width is
-  // 300 × scale; the hand reserve (and the plate shift and fan budget derived
-  // from it, see index.css) must follow it or a scaled-up rail covers the fan.
+  // Flex Layout's scale is independent of the screen-scaled layout width.
   const actionRailScale = usePreferencesStore((s) => s.flexLayout.scales?.actionRail ?? 1);
   // The bottom-left pile cluster's Flex Layout box scale, which widens it
   // inward from its docked corner. The hand's left reserve and the fan budget
@@ -1547,13 +1557,8 @@ function GamePageContent({
     "--game-targeting-prompt-top": splitBoardActive
       ? isMobile ? "4.25rem" : "4.75rem"
       : "0.25rem",
-    // The desktop corner column: its width follows the rail's stored box scale.
-    // Only the width is set here; index.css's `[data-corner-column]` desktop
-    // rule re-derives the reserve and the fan budget from it on this same
-    // element. Below `lg` the `:root` zeroes stand (the rail is not a column
-    // there), so a portrait phone keeps today's geometry. A rail the user
-    // dragged elsewhere keeps this reserve: the dock stays reserved, and the
-    // moved rail is their own placement.
+    // CSS composes the desktop layout width and widget scale on this element.
+    // The hand keeps its dock reservation even while the widget is dragged.
     //
     // A spectator has no corner column (no action buttons), so the hand does
     // not reserve its width on the right. It still shows the pile cluster, so
@@ -1578,7 +1583,7 @@ function GamePageContent({
         // desktop hand row and fan budget reserve it.
         ? { "--hand-piles-reserve": "0px" }
         : {
-            "--corner-column-width": `calc(300px * ${actionRailScale})`,
+            "--action-rail-widget-scale": String(actionRailScale),
             "--player-piles-widget-scale": `${playerPilesScale}`,
             // The desktop game log docks beside the board (`lg:w-80`), so the
             // fan's budget gives up its width too.
