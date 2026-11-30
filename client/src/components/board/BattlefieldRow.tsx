@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
+import { screenScale } from "../../utils/screenScale.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import type { GroupedPermanent } from "../../viewmodel/battlefieldProps";
 import { useBoardInteractionState } from "./BoardInteractionContext.tsx";
@@ -27,7 +28,7 @@ export function creatureCardHeightBounds(
 ): { min: number; max: number } {
   return {
     min: splitOverview ? 44 : isCompactHeight ? 56 : 80,
-    max: isCompactHeight ? 90 : 150,
+    max: isCompactHeight ? 90 : Math.round(150 * screenScale()),
   };
 }
 
