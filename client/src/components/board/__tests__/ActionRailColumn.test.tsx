@@ -9,6 +9,7 @@
  * and the classes that give the rows their size.
  */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useGameStore } from "../../../stores/gameStore.ts";
@@ -99,6 +100,26 @@ describe("ActionRailColumn", () => {
       expect(dispatchAction).toHaveBeenLastCalledWith({ type: "PassPriority" });
     } finally {
       usePreferencesStore.getState().setPriorityPassingMode(previous);
+    }
+  });
+
+  it("lets a hot-seat player activate the focused legacy Pass with Space, Enter or F", async () => {
+    const user = userEvent.setup();
+    const waitingFor = buildPriorityWaitingFor({ data: { player: 1 } });
+    useGameStore.setState({
+      gameMode: "local", waitingFor,
+      gameState: buildGameState({ waiting_for: waitingFor, priority_player: 1, hotseatViewer: 1 }),
+      legalActions: [{ type: "PassPriority" }],
+    });
+    render(<RailWithShortcuts />);
+    const pass = screen.getByRole("button", { name: "Pass" });
+    pass.focus();
+    const mode = usePreferencesStore.getState().priorityPassingMode;
+    for (const key of [" ", "{Enter}", "f"]) {
+      vi.mocked(dispatchAction).mockClear();
+      await user.keyboard(key);
+      expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({ type: "PassPriority" });
+      expect(usePreferencesStore.getState().priorityPassingMode).toBe(mode);
     }
   });
 

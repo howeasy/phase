@@ -78,7 +78,7 @@ import {
 } from "../services/gamePersistence";
 import type { DraftRunState } from "../services/quickDraftPersistence";
 import { draftSessionFormatConfig } from "../services/draftFormatConfig";
-import { SPECTATOR_PLAYER_ID } from "../constants/game";
+import { PLAYER_ID, SPECTATOR_PLAYER_ID } from "../constants/game";
 import { loadWsSession, saveWsSession } from "../services/multiplayerSession";
 import { recoverFullTerminal } from "../services/fullTerminalRecovery";
 import { detectServerUrl } from "../services/serverDetection";
@@ -1794,6 +1794,7 @@ export function GameProvider({
     const setupLocal = async (preparedDeckList?: DeckListPayload) => {
       if (cancelled) return;
       const adapter = getSharedAdapter();
+      adapter.snapshotViewer = mode === "local" ? "hotseat" : PLAYER_ID;
       const soloDraft = source === "draft" && !!draftId;
       const draftDeckKey = `phase:draft-deck:${gameId}`;
       const reportDraftError = (error: unknown) => {

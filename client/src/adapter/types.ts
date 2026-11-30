@@ -4803,8 +4803,8 @@ export interface TurnView {
 }
 
 export interface DerivedViews {
-  /** Result of successive passes, only for a viewer who still owns a pass. */
-  pass_destination?: { type: "Resolve" } | { type: "Step"; data: Phase } | { type: "NextTurn" } | { type: "Unknown" };
+  /** A legal pass and its destination, null for no pass, absent on older snapshots. */
+  pass_destination?: { type: "Resolve" } | { type: "Step"; data: Phase } | { type: "NextTurn" } | { type: "Unknown" } | null;
   /** Chooser-private printed creature types, ranked by deck frequency. */
   named_choice_suggestions?: string[];
   unique_authorized_submitter?: PlayerId;
@@ -5277,6 +5277,8 @@ export interface GameState {
    * synthesize grouped values client-side — that's a CLAUDE.md violation.
    */
   derived?: DerivedViews;
+  /** Attached locally to a hot-seat snapshot, never a network seat assignment. */
+  hotseatViewer?: PlayerId;
   pending_replacement: unknown | null;
   layers_dirty: boolean;
   next_timestamp: number;

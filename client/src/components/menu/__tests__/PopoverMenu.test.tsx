@@ -63,6 +63,7 @@ describe("PopoverMenu", () => {
       const { dispatch } = setGameStoreForTest({
         gameMode: "ai",
         gameState: gameStateFactory.priority().build(),
+        legalActions: [{ type: "PassPriority" }],
       });
       render(<KeyboardPopoverHarness />);
 
@@ -135,6 +136,7 @@ describe("PopoverMenu", () => {
       const { dispatch } = setGameStoreForTest({
         gameMode: "ai",
         gameState: gameStateFactory.priority().build(),
+        legalActions: [{ type: "PassPriority" }],
       });
       render(<KeyboardPopoverHarness variant="menu" />);
       fireEvent.click(screen.getByRole("button", { name: "Keyboard controls" }));

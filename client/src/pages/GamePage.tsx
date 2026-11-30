@@ -3338,7 +3338,8 @@ function GameOverScreen({
   // labelled from seat 0's perspective while the seat is unknown.
   const assignedSeat = useMultiplayerStore((s) => s.activePlayerId);
   const seatOrigin = seatSource(seatMode);
-  const localSeat = seatOrigin === "seat-zero" ? PLAYER_ID : assignedSeat;
+  const localSeat = seatOrigin === "hotseat" ? gameState?.hotseatViewer ?? PLAYER_ID
+    : seatOrigin === "seat-zero" ? PLAYER_ID : assignedSeat;
   const seatKnown = localSeat !== null;
   const activePlayerId = localSeat ?? PLAYER_ID;
 

@@ -9,7 +9,7 @@ import type {
   SubmitResult,
 } from "./types";
 import { EngineWorkerClient } from "./engine-worker-client";
-import { unwrapClientGameState } from "./wasm-adapter";
+import { unwrapClientGameState } from "./localSnapshot";
 
 /**
  * Read-only adapter for the Replay Viewer. Backed by its own dedicated

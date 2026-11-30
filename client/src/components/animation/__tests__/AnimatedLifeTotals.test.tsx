@@ -139,18 +139,19 @@ describe("life totals during a damage animation", () => {
     );
 
     playSteps(steps);
+    expect(screen.getByText("20")).toBeInTheDocument();
 
     // The hit has not landed yet, but a newer engine snapshot has. The delayed
     // impact still describes epoch 1 and must not be promoted into epoch 2.
     act(() => {
       setLife(1, 17);
       useGameStore.setState((state) => ({ engineCommitEpoch: state.engineCommitEpoch + 1 }));
-      vi.advanceTimersByTime(CARD_SLAM_FLIGHT_MS);
+      vi.advanceTimersByTime(steps[0].duration);
     });
 
     expect(screen.getByText("17")).toBeInTheDocument();
     expect(screen.queryByText("18")).not.toBeInTheDocument();
-    expect(useAnimationStore.getState().displayedLife?.epoch).toBe(1);
+    expect(useAnimationStore.getState().displayedLife).toBeNull();
   });
 
   it("keeps the snapshot value for an event carrying no engine total", () => {

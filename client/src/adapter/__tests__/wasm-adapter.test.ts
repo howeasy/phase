@@ -45,6 +45,7 @@ const initializeMultiplayerHostGameJs = vi.hoisted(() =>
 const getGameStateJs = vi.hoisted(() => vi.fn());
 const getLegalActionsJs = vi.hoisted(() => vi.fn());
 const getLegalActionsForViewerJs = vi.hoisted(() => vi.fn());
+const getViewerSnapshotJs = vi.hoisted(() => vi.fn());
 const getViewerTransitionSnapshotJs = vi.hoisted(() => vi.fn());
 const setMultiplayerModeJs = vi.hoisted(() => vi.fn());
 const clearGameStateJs = vi.hoisted(() => vi.fn());
@@ -72,6 +73,8 @@ vi.mock("@wasm/engine", () => ({
   get_game_state: getGameStateJs,
   get_legal_actions_js: getLegalActionsJs,
   get_legal_actions_for_viewer_js: getLegalActionsForViewerJs,
+  get_hotseat_actor_js: undefined, // Legacy WASM uses the actor on the current snapshot.
+  get_viewer_snapshot_js: getViewerSnapshotJs,
   get_viewer_transition_snapshot_js: getViewerTransitionSnapshotJs,
   set_multiplayer_mode: setMultiplayerModeJs,
   clear_game_state: clearGameStateJs,
@@ -1136,6 +1139,23 @@ describe("WasmAdapter", () => {
         expect.any(String),
         PLAYER_ID,
       );
+    });
+
+    it("hands a legacy hot-seat pass to seat one without reusing seat zero's action list", async () => {
+      mockWorkerClient.initialize.mockRejectedValueOnce(new Error("worker unavailable"));
+      const state = buildGameState({ waiting_for: { type: "Priority", data: { player: 1 } }, priority_player: 1 });
+      getGameStateJs.mockReturnValue({ state, derived: {} });
+      getLegalActionsForViewerJs.mockReturnValue({ actions: [], autoPassRecommended: false });
+      getViewerSnapshotJs.mockImplementation((viewer: number) => ({
+        state: { state, derived: {} },
+        actions: viewer === 1 ? [{ type: "PassPriority" }] : [],
+        autoPassRecommended: false,
+      }));
+      adapter.snapshotViewer = "hotseat";
+      await adapter.initialize();
+      const snapshot = await adapter.getSnapshot();
+      expect(snapshot.legalResult.actions).toEqual([{ type: "PassPriority" }]);
+      expect(snapshot.state.hotseatViewer).toBe(1);
     });
 
     it("main-thread fallback reads the viewer-scoped export, never the seat-agnostic one", async () => {
