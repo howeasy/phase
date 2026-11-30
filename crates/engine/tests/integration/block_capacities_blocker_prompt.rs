@@ -8,10 +8,10 @@
 //! creatures."), and High Ground ("Each creature you control can block an
 //! additional creature each combat.").
 
-use engine::game::combat::{validate_blockers_for_player, AttackTarget};
+use engine::game::combat::{block_draft_rooms, validate_blockers_for_player, AttackTarget};
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::{DebugAction, GameAction};
-use engine::types::game_state::WaitingFor;
+use engine::types::game_state::{PersistedGameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::phase::Phase;
 use std::collections::HashMap;
@@ -78,7 +78,7 @@ fn prompt_publishes_each_blockers_capacity() {
     let mut scenario = GameScenario::new_n_player(2, 42);
     scenario.at_phase(Phase::PreCombatMain);
     let attackers: Vec<ObjectId> = (0..3)
-        .map(|_| scenario.add_creature(P0, "Insect", 1, 1).id())
+        .map(|_| scenario.add_creature(P0, "Grizzly Bears", 2, 2).id())
         .collect();
     let brigade = scenario
         .add_creature_from_oracle(P1, "Foriysian Brigade", 2, 4, FORIYSIAN_BRIGADE)
@@ -86,7 +86,7 @@ fn prompt_publishes_each_blockers_capacity() {
     let guard = scenario
         .add_creature_from_oracle(P1, "Palace Guard", 1, 4, PALACE_GUARD)
         .id();
-    let bear = scenario.add_creature(P1, "Bear", 2, 2).id();
+    let bear = scenario.add_creature(P1, "Grizzly Bears", 2, 2).id();
 
     let mut runner = scenario.build();
     drive_to_declare_attackers(&mut runner);
@@ -154,6 +154,55 @@ fn prompt_publishes_each_blockers_capacity() {
         validate_blockers_for_player(s, P1, &[(bear, attackers[0]), (bear, attackers[1])]).is_err(),
         "Bear's published Some(1) capacity means only one attacker"
     );
+
+    // A legacy parked declaration predates the capacity map. Restoring it
+    // must reissue the offer, not give the Bears the Guard's permission.
+    let mut save = serde_json::to_value(PersistedGameState::capture(s.clone())).unwrap();
+    assert!(save["state"]["waiting_for"]["data"]
+        .as_object_mut()
+        .unwrap()
+        .remove("block_capacities")
+        .is_some());
+    let saved: PersistedGameState = serde_json::from_value(save).unwrap();
+    let mut restored = GameRunner::from_state(saved.into_game_state().unwrap());
+    let WaitingFor::DeclareBlockers {
+        player,
+        block_capacities,
+        valid_block_targets,
+        ..
+    } = &restored.state().waiting_for
+    else {
+        panic!("expected a restored block offer")
+    };
+    assert_eq!(*player, P1);
+    assert_eq!(*block_capacities, capacities);
+    for (id, expected) in [(bear, vec![1]), (brigade, vec![2, 1]), (guard, vec![3, 2, 1])] {
+        let targets = &valid_block_targets[&id];
+        assert_eq!(targets.len(), attackers.len());
+        assert!(attackers.iter().all(|id| targets.contains(id)));
+        assert_eq!(block_draft_rooms(block_capacities[&id], 3), expected);
+    }
+    for (id, rejected) in [(bear, &attackers[..2]), (brigade, &attackers[..])] {
+        assert!(restored
+            .act(GameAction::DeclareBlockers {
+                assignments: rejected.iter().map(|&attacker| (id, attacker)).collect(),
+            })
+            .is_err());
+    }
+    let declared = [(bear, 1), (brigade, 2), (guard, 3)];
+    restored
+        .act(GameAction::DeclareBlockers {
+            assignments: declared
+                .into_iter()
+                .flat_map(|(id, n)| attackers[..n].iter().map(move |&attacker| (id, attacker)))
+                .collect(),
+        })
+        .expect("the exact in-capacity direct declaration must commit");
+    let combat = restored.state().combat.as_ref().unwrap();
+    assert!(combat.blockers_declared_by.contains(&P1));
+    for (id, n) in declared {
+        assert_eq!(combat.blocker_to_attacker[&id], attackers[..n]);
+    }
 }
 
 /// A mid-prompt debug refresh (producer:

@@ -52,6 +52,17 @@ interface EngineQuery {
 }
 
 export const ENGINE_QUERIES = {
+  blockDraftRooms: {
+    needsCardDb: false,
+    run: (engine: EngineModule, capacities: Record<string, number | null>, targets: Record<string, number>) => {
+      const rows: Record<string, Uint32Array> = {};
+      for (const [id, count] of Object.entries(targets)) {
+        const capacity = capacities[id];
+        if (capacity !== undefined) rows[id] = engine.blockDraftRooms(capacity, count);
+      }
+      return rows;
+    },
+  },
   searchCards: {
     needsCardDb: true,
     run: (engine: EngineModule, query: unknown) => engine.search_cards_js(query),

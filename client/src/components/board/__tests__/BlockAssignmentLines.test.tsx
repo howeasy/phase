@@ -15,6 +15,9 @@ import {
   buildPlayers,
 } from "../../../test/factories/gameStateFactory.ts";
 import { BlockAssignmentLines } from "../BlockAssignmentLines.tsx";
+import { seedBlockRooms } from "../../../test/helpers/gameStoreHelpers";
+import { toggleBlock } from "../../../game/choiceDraft";
+import { gameStateFactory } from "../../../test/factories/gameStateFactory";
 
 describe("BlockAssignmentLines", () => {
   let rafCallbacks: FrameRequestCallback[];
@@ -102,6 +105,30 @@ describe("BlockAssignmentLines", () => {
     // One head per arrow, on its foreground line only (the under-stroke is
     // wider, so a marker there would draw a larger duplicate head).
     expect(document.querySelectorAll('path[marker-end="url(#block-arrow-head)"]')).toHaveLength(2);
+  });
+
+  it("draws only the accepted direct Bear edge, and expires it on a fresh offer", () => {
+    const gameState = gameStateFactory.withPlayers(0, 1).declareBlockers({
+      valid_blocker_ids: [20], valid_block_targets: { 20: [100, 101] }, block_capacities: { 20: 1 },
+    }).build();
+    useGameStore.setState({ gameState, waitingFor: gameState.waiting_for, pendingUndoId: null });
+    const offer = seedBlockRooms({ 20: [1] });
+    useUiStore.setState({ combatMode: "blockers" });
+    const edit = (id: number) => toggleBlock(offer, useUiStore.getState().blockerAssignments, 20, id);
+    expect(edit(100)).toBe(true);
+    expect(edit(101)).toBe(false);
+    for (const id of [20, 100, 101]) {
+      const anchor = document.createElement("div");
+      anchor.dataset.objectId = String(id);
+      document.body.append(anchor);
+    }
+    render(<BlockAssignmentLines />);
+    act(() => { rafCallbacks.shift()?.(0); });
+    expect(document.querySelector("[data-arrow-key='20:100']")).not.toBeNull();
+    expect(document.querySelector("[data-arrow-key='20:101']")).toBeNull();
+    act(() => useGameStore.setState({ waitingFor: { ...offer.prompt } }));
+    act(() => { rafCallbacks.splice(0).forEach((frame) => frame(16)); });
+    expect(document.querySelector("[data-arrow-key='20:100']")).toBeNull();
   });
 
   it("draws an off-screen blocker's block from its seat plate", () => {

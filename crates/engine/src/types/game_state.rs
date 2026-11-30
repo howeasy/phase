@@ -23389,10 +23389,8 @@ pub enum WaitingFor {
         )]
         must_be_blocked_targets: HashMap<ObjectId, Vec<ObjectId>>,
         /// CR 509.1a + CR 101.1: per creature able to block, how many
-        /// attackers it may block — `None` for any number. Display-only —
-        /// computed by `combat::block_capacity`; the declaration validator's
-        /// own authority is `combat::extra_block_limit`, the same function's
-        /// numeric form.
+        /// attackers it may block. An explicit `None` allows any number;
+        /// an absent row grants no draft additions. Reminted on restore.
         #[serde(
             default,
             skip_serializing_if = "HashMap::is_empty",

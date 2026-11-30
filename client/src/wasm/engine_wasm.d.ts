@@ -50,6 +50,8 @@ export function apply_seat_mutation(state_json: string, mutation_json: string): 
  */
 export function bestOfThreeCeilingForFormat(format: any): any;
 
+export function blockDraftRooms(capacity: number | null | undefined, candidates: number): Uint32Array;
+
 /**
  * Build the HTTP request for one LLM-driven AI decision.
  *
@@ -930,6 +932,7 @@ export interface InitOutput {
     readonly __wbg_statecodechandle_free: (a: number, b: number) => void;
     readonly apply_seat_mutation: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly bestOfThreeCeilingForFormat: (a: any) => any;
+    readonly blockDraftRooms: (a: unknown, b: number) => [number, number];
     readonly buildLlmDecisionRequest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number];
     readonly buildLlmProbeRequest: (a: number, b: number) => [number, number, number];
     readonly build_ai_card_subset: () => [number, number, number, number];

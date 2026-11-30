@@ -6,7 +6,8 @@ import type { PlayerId } from "../../adapter/types.ts";
 import { type MultiplayerBoardLayout, usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
-import { useCanActForWaitingState, usePerspectivePlayerId, usePlayerId } from "../../hooks/usePlayerId.ts";
+import { blockEditTargets, useBlockDraft } from "../../game/choiceDraft";
+import { usePerspectivePlayerId, usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { seatAttentionTone } from "../../viewmodel/stateDisplay.ts";
 import type { LightSide, LightTone } from "../../viewmodel/stateDisplay.ts";
@@ -69,10 +70,10 @@ export const GameBoard = memo(function GameBoard({
   const waitingFor = useGameStore((s) => s.waitingFor);
   const legalActionsByObject = useGameStore((s) => s.legalActionsByObject);
   const showOwnerPrintings = usePreferencesStore((s) => s.showOwnerPrintings);
-  const blockerAssignments = useUiStore((s) => s.blockerAssignments);
+  const { offer, assignments: blockerAssignments, canAct: canActForWaitingState } = useBlockDraft();
+  const pendingBlocker = useUiStore((s) => s.pendingBlocker);
   const localPlayerId = usePlayerId();
   const myId = usePerspectivePlayerId();
-  const canActForWaitingState = useCanActForWaitingState();
   const stateDisplay = useStateDisplay();
 
   // Track which opponent is focused (expanded) in multiplayer
@@ -183,13 +184,10 @@ export const GameBoard = memo(function GameBoard({
       }
     }
 
-    // CR 509.1a: combat.rs::get_valid_block_targets_for_player keeps only
-    // attackers this defender's blockers may legally block, so the union of
-    // every value here is already seat-scoped — an attacker aimed at another
-    // opponent never appears in this player's own DeclareBlockers prompt.
-    if (waitingFor?.type === "DeclareBlockers") {
-      for (const attackerIds of Object.values(waitingFor.data.valid_block_targets)) {
-        for (const objectId of attackerIds) {
+    if (offer) {
+      const sources = pendingBlocker === null ? offer.prompt.data.valid_blocker_ids : [pendingBlocker];
+      for (const blocker of sources) {
+        for (const objectId of blockEditTargets(offer, blockerAssignments, blocker)) {
           blockableAttackerIds.add(objectId);
         }
       }
@@ -254,7 +252,7 @@ export const GameBoard = memo(function GameBoard({
       validAttackerIds,
       validTargetObjectIds,
     };
-  }, [canActForWaitingState, gameState, legalActionsByObject, localPlayerId, waitingFor]);
+  }, [canActForWaitingState, gameState, legalActionsByObject, localPlayerId, waitingFor, offer, pendingBlocker, blockerAssignments]);
 
   if (!gameState) {
     return (

@@ -79,6 +79,22 @@ use phase_ai::pod_selection::{
 };
 use seat_reducer::types::{DeckChoice, DeckResolver, ReducerCtx, SeatMutation, SeatState};
 
+#[wasm_bindgen(js_name = blockDraftRooms)]
+pub fn block_draft_rooms(
+    #[wasm_bindgen(unchecked_param_type = "number | null | undefined")] capacity: JsValue,
+    candidates: u32,
+) -> Vec<u32> {
+    // An Option<u32> argument would coerce both JS undefined and null to None.
+    let capacity = if capacity.is_null() {
+        None
+    } else if let Ok(limit) = serde_wasm_bindgen::from_value::<u32>(capacity) {
+        Some(limit)
+    } else {
+        return Vec::new();
+    };
+    engine::game::combat::block_draft_rooms(capacity, candidates)
+}
+
 /// Enrich local diagnostic receipts with names already known to the engine.
 /// This remains at the WASM boundary: AI ranking stays state-agnostic, while
 /// the display receives the exact card/permanent an action refers to.
@@ -4658,9 +4674,10 @@ fn decode_and_rehydrate_restored_game_state(
             // (Issue #8692); widening the format bounds would instead make
             // the saved config fail its own deserialization admission gate.
             rehydrate_restored_state_from_card_db(state)?;
-            // Combat declaration snapshots are display data derived from the rehydrated
-            // live board. Rebuild them before this external state becomes interactive.
-            engine::game::combat::refresh_combat_declaration_waiting_for(state);
+            // Block prompts are reminted at the shared persisted-restore boundary.
+            if matches!(state.waiting_for, WaitingFor::DeclareAttackers { .. }) {
+                engine::game::combat::refresh_combat_declaration_waiting_for(state);
+            }
             restore_runtime(state)?;
             Ok(())
         })

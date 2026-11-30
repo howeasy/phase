@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { BlockOffer } from "../game/choiceDraft";
 import type {
   AttackTarget,
   ObjectAction,
@@ -283,6 +284,7 @@ interface UiStoreState {
    *  band of attacker ids). Empty when no bands are declared. */
   attackerBands: ObjectId[][];
   blockerAssignments: BlockerAssignments;
+  blockOffer: BlockOffer | null;
   combatClickHandler: ((id: ObjectId) => void) | null;
   previewSticky: boolean;
   /** Desktop drags hide the hover preview; a mobile held card must keep its
@@ -434,14 +436,6 @@ interface UiStoreActions {
   selectAllAttackers: (ids: ObjectId[]) => void;
   setAttackerBands: (bands: ObjectId[][]) => void;
   setPendingBlocker: (id: ObjectId | null) => void;
-  assignBlocker: (blockerId: ObjectId, attackerId: ObjectId) => void;
-  toggleBlockerAssignment: (blockerId: ObjectId, attackerId: ObjectId) => void;
-  removeBlockerAssignment: (blockerId: ObjectId, attackerId?: ObjectId) => void;
-  /** Replace one blocker's assignments that lie within `groupIds` with
-   *  `attackerIds`, keeping its assignments outside the group untouched, and
-   *  dropping the blocker's key entirely when the result is empty. Mirrors
-   *  `setGroupSelectedAttackers`'s group-scoped replace. */
-  setGroupBlockerAssignments: (blockerId: ObjectId, groupIds: ObjectId[], attackerIds: ObjectId[]) => void;
   clearCombatSelection: () => void;
   setCombatClickHandler: (handler: ((id: ObjectId) => void) | null) => void;
   setPreviewSticky: (sticky: boolean) => void;
@@ -556,6 +550,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   pendingBlocker: null,
   attackerBands: [],
   blockerAssignments: new Map(),
+  blockOffer: null,
   combatClickHandler: null,
   previewSticky: false,
   isDragging: false,
@@ -833,61 +828,6 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   setAttackerBands: (bands) => set({ attackerBands: bands }),
 
   setPendingBlocker: (id) => set({ pendingBlocker: id }),
-
-  assignBlocker: (blockerId, attackerId) =>
-    set((state) => {
-      const next = new Map(state.blockerAssignments);
-      const attackerIds = new Set(next.get(blockerId));
-      attackerIds.add(attackerId);
-      next.set(blockerId, attackerIds);
-      return { blockerAssignments: next };
-    }),
-
-  toggleBlockerAssignment: (blockerId, attackerId) =>
-    set((state) => {
-      const next = new Map(state.blockerAssignments);
-      const targets = new Set(next.get(blockerId));
-      if (targets.has(attackerId)) targets.delete(attackerId);
-      else targets.add(attackerId);
-      if (targets.size === 0) next.delete(blockerId);
-      else next.set(blockerId, targets);
-      return { blockerAssignments: next };
-    }),
-
-  removeBlockerAssignment: (blockerId, attackerId) =>
-    set((state) => {
-      const next = new Map(state.blockerAssignments);
-      if (attackerId === undefined) {
-        next.delete(blockerId);
-      } else {
-        const attackerIds = new Set(next.get(blockerId));
-        attackerIds.delete(attackerId);
-        if (attackerIds.size === 0) {
-          next.delete(blockerId);
-        } else {
-          next.set(blockerId, attackerIds);
-        }
-      }
-      return { blockerAssignments: next };
-    }),
-
-  setGroupBlockerAssignments: (blockerId, groupIds, attackerIds) =>
-    set((state) => {
-      const groupIdSet = new Set(groupIds);
-      const outsideGroup = new Set(
-        Array.from(state.blockerAssignments.get(blockerId) ?? []).filter(
-          (id) => !groupIdSet.has(id),
-        ),
-      );
-      const next = new Map(state.blockerAssignments);
-      const merged = new Set([...outsideGroup, ...attackerIds]);
-      if (merged.size === 0) {
-        next.delete(blockerId);
-      } else {
-        next.set(blockerId, merged);
-      }
-      return { blockerAssignments: next };
-    }),
 
   clearCombatSelection: () =>
     set({

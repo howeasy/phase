@@ -27,6 +27,7 @@ import { BoardInteractionContext } from "../BoardInteractionContext.tsx";
 import { getGroupRenderMode } from "../groupRenderMode.ts";
 import { GroupedPermanentDisplay } from "../GroupedPermanent.tsx";
 import { PermanentCard } from "../PermanentCard.tsx";
+import { seedBlockRooms } from "../../../test/helpers/gameStoreHelpers";
 
 vi.mock("../../../game/dispatch.ts", () => ({
   dispatchAction: vi.fn(),
@@ -222,9 +223,11 @@ describe("GroupedPermanentDisplay collapsed creature groups", () => {
         player: 0,
         valid_blocker_ids: [1, 2, 3, 4, 5],
         valid_block_targets: { 1: [10], 2: [10], 3: [10], 4: [10], 5: [10] },
+        block_capacities: { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1 },
       },
     };
     useGameStore.setState({ gameState: makeState(waitingFor), waitingFor });
+    seedBlockRooms({ 1: [1], 2: [1], 3: [1], 4: [1], 5: [1] });
     useUiStore.setState({
       combatMode: "blockers",
       pendingBlocker: 1,
@@ -825,15 +828,17 @@ describe("collapsed attacker pile blocker-assignment picker (integration)", () =
     };
   }
 
-  function renderBoard(waitingFor: WaitingFor, attackers: AttackerInfo[] = DEFAULT_ATTACKERS) {
+  function renderBoard(waitingFor: WaitingFor, attackers: AttackerInfo[] = DEFAULT_ATTACKERS, groupBears = false,
+    rooms: Record<string, number[]> = { 100: [1], 101: [2, 1] }) {
     const objects = buildObjectMap(
       ...PILE_IDS.map(attackerObject),
       blockerObject(100, "Grizzly Bears"),
-      blockerObject(101, "Runeclaw Bear"),
+      blockerObject(101, groupBears ? "Grizzly Bears" : "Runeclaw Bear"),
+      ...(groupBears ? [{ ...blockerObject(18, "Runeclaw Bear"), owner: 1, controller: 1 }] : []),
     );
     const gameState = buildGameState({
       objects,
-      battlefield: [...PILE_IDS, 100, 101],
+      battlefield: Object.values(objects).map((object) => object.id),
       players: buildPlayers([{ id: 0 }, { id: 1 }]),
       waiting_for: waitingFor,
       combat: {
@@ -850,6 +855,7 @@ describe("collapsed attacker pile blocker-assignment picker (integration)", () =
       },
     });
     useGameStore.setState({ gameState, waitingFor, legalActions: [] });
+    seedBlockRooms(rooms);
 
     return render(
       <BoardInteractionContext.Provider
@@ -871,8 +877,16 @@ describe("collapsed attacker pile blocker-assignment picker (integration)", () =
       >
         <ActionButton />
         <BattlefieldRow groups={[pileGroup()]} rowType="creatures" />
-        <PermanentCard objectId={100} />
-        <PermanentCard objectId={101} />
+        {groupBears ? <>
+          <BattlefieldRow groups={[{
+            name: "Grizzly Bears", ids: [100, 101], count: 2,
+            representative: toCardProps(objects[100]), isUnboundedPile: false,
+          }]} rowType="creatures" />
+          <PermanentCard objectId={18} />
+        </> : <>
+          <PermanentCard objectId={100} />
+          <PermanentCard objectId={101} />
+        </>}
       </BoardInteractionContext.Provider>,
     );
   }
@@ -904,6 +918,30 @@ describe("collapsed attacker pile blocker-assignment picker (integration)", () =
     renderBoard(blockersPrompt());
 
     expect(screen.queryByRole("button", { name: "Choose Scute Swarm token" })).not.toBeInTheDocument();
+  });
+
+  it("two grouped Grizzly Bears cannot block three attackers by mixing picker and card clicks", () => {
+    const { container } = renderBoard(blockersPrompt({
+      valid_block_targets: { 100: [11, 12, 18], 101: [11, 12, 18] },
+      block_capacities: { 100: 1, 101: 1 }, block_requirements: {}, must_be_blocked_targets: {},
+    }), [...DEFAULT_ATTACKERS, { ...DEFAULT_ATTACKERS[0], object_id: 18 }], true, { 100: [1], 101: [1] });
+    expect(screen.getByRole("button", { name: "Expand Grizzly Bears group" })).toBeInTheDocument();
+    clickPermanent(container, 100);
+    fireEvent.click(screen.getByRole("button", { name: "Choose Scute Swarm token" }));
+    fireEvent.click(within(groupWhere(() => true)).getByRole("button", { name: "+1" }));
+    clickPermanent(container, 101);
+    fireEvent.click(within(groupWhere((label) => label.includes("Unblocked"))).getByRole("button", { name: "+1" }));
+    clickPermanent(container, 18);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Blockers (2)" }));
+    expect(dispatchAction).toHaveBeenLastCalledWith({
+      type: "DeclareBlockers", data: { assignments: [[100, 11], [101, 12]] },
+    });
+    fireEvent.click(within(groupWhere((label) => !label.includes("Blocked by"))).getByRole("button", { name: "-1" }));
+    clickPermanent(container, 18);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Blockers (2)" }));
+    expect(dispatchAction).toHaveBeenLastCalledWith({
+      type: "DeclareBlockers", data: { assignments: [[100, 11], [101, 18]] },
+    });
   });
 
   it("assigns the must-be-blocked stack member, not the lowest legal id", () => {
@@ -1169,6 +1207,7 @@ describe("collapsed attacker pile blocker-assignment picker (integration)", () =
   it("clamps 'All' to an ordinary blocker's published capacity", () => {
     const { container } = renderBoard(
       blockersPrompt({ block_capacities: { 100: 1, 101: 1 } }),
+      DEFAULT_ATTACKERS, false, { 100: [1], 101: [1] },
     );
     clickPermanent(container, 101);
     fireEvent.click(screen.getByRole("button", { name: "Choose Scute Swarm token" }));
@@ -1312,6 +1351,7 @@ describe("collapsed attacker pile blocker-assignment picker (integration)", () =
         gameState: { ...gameState, turn_decision_controller: 0, active_player: 1 },
         waitingFor,
       });
+      seedBlockRooms({ 100: [1], 101: [2, 1] });
     });
     // Selected after turn control is in place, so the combat setup that runs
     // on the state change cannot clear the pick.

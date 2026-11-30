@@ -2,11 +2,9 @@ import { createContext, useContext } from "react";
 
 interface BoardInteractionState {
   activatableObjectIds: Set<number>;
-  /** Attackers this defender's blockers may legally block: the union of the
-   *  current `DeclareBlockers` prompt's `valid_block_targets` values
-   *  (CR 509.1a; already seat-scoped by
-   *  `combat.rs::get_valid_block_targets_for_player`).
-   *  Empty outside a `DeclareBlockers` prompt. */
+  /** Targets of direct blocker draft edits (including removals), for the
+   *  pending blocker or the union across selectable blockers when none is
+   *  pending. Empty without a bound offer. */
   blockableAttackerIds: Set<number>;
   boardChoiceObjectIds: Set<number>;
   committedAttackerIds: Set<number>;
