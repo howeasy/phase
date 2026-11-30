@@ -19973,6 +19973,20 @@ pub(crate) fn validate_trigger_firing_coherence(state: &GameState) -> Result<(),
 /// spell (CR 608.3: its resolution is not the instant/sorcery path) is rejected
 /// rather than published.
 pub(crate) fn validate_owed_spell_final_part_coherence(state: &GameState) -> Result<(), String> {
+    if let Some(outcome) = state.resolving_stack_outcome {
+        use crate::types::events::StackResolutionOutcome;
+        if !matches!(
+            outcome,
+            StackResolutionOutcome::Resolved | StackResolutionOutcome::AllTargetsIllegal
+        ) || state.resolving_spell_final_part.is_some()
+            || !state
+                .resolving_stack_entry
+                .as_ref()
+                .is_some_and(|entry| matches!(entry.kind, StackEntryKind::Spell { .. }))
+        {
+            return Err("a parked stack outcome must belong to a spell finishing its move".into());
+        }
+    }
     let Some(owed) = state.resolving_spell_final_part else {
         return Ok(());
     };
@@ -32840,6 +32854,10 @@ declare_game_state! {
     /// `resolving_stack_entry` like `resolving_trigger_firing`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) resolving_spell_final_part: Option<OwedSpellFinalPart>,
+    /// Outcome of the resolving spell whose final zone change is waiting for
+    /// a decision. The carrier owns the report, not a copy of its ability.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) resolving_stack_outcome: Option<crate::types::events::StackResolutionOutcome>,
     /// CR 400.7 + CR 608.2h: the exact object — storage id and incarnation —
     /// the resolution carrier (`resolving_stack_entry`) resolves, pinned by
     /// `stack::begin_resolving_stack_entry` while it is still on the stack and
@@ -42584,6 +42602,7 @@ impl GameState {
             resolving_stack_entry: None,
             resolving_trigger_firing: None,
             resolving_spell_final_part: None,
+            resolving_stack_outcome: None,
             resolving_stack_object: None,
             pending_resolution_completion: None,
             resolution_source_relatch: None,
@@ -46719,6 +46738,7 @@ impl GameState {
             turn_up_paid_cost_source: _,
             resolving_trigger_firing: _,
             resolving_spell_final_part: _,
+            resolving_stack_outcome: _,
             resolving_stack_object: _,
             pending_resolution_completion: _,
             lki_copiable_values: _,
@@ -48405,6 +48425,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         resolving_stack_entry: _,
         resolving_trigger_firing: _,
         resolving_spell_final_part: _,
+        resolving_stack_outcome: _,
         // `resolving_stack_object` (CR 400.7 resolution-object pin): EXCLUDED, like the
         // carrier `resolving_stack_entry` it is derived from — a pure function of that
         // carrier and its object's incarnation at install, cleared with it. Comparing an
@@ -49047,6 +49068,7 @@ impl PartialEq for GameState {
             && self.spell_cast_reversal == other.spell_cast_reversal
             && self.pending_resolution_completion == other.pending_resolution_completion
             && self.resolving_spell_final_part == other.resolving_spell_final_part
+            && self.resolving_stack_outcome == other.resolving_stack_outcome
             && self.resolution_coin_flip == other.resolution_coin_flip
             && self.pending_player_scope_sacrifice_choice
                 == other.pending_player_scope_sacrifice_choice

@@ -2001,7 +2001,7 @@ fn settled_entry_batch_is_due(state: &mut GameState, result: &ActionResult) -> b
 /// synchronized first.
 fn owed_spell_final_part_is_due(state: &mut GameState, result: &ActionResult) -> bool {
     let owes_spell_final_part = matches!(result.waiting_for, WaitingFor::Priority { .. })
-        && super::stack::resolving_spell_owes_final_part(state);
+        && super::stack::resolving_spell_owes_completion(state);
     if owes_spell_final_part {
         sync_waiting_for(state, &result.waiting_for);
     }
@@ -2944,7 +2944,7 @@ fn reject_or_publish_departure(
     if matches!(mode, PublicFinalizeMode::Immediate) {
         finalize_display_state(state);
     }
-    result.log_entries = super::log::resolve_log_entries(&result.events, &snapshot, state);
+    publish_applied_boundary(&snapshot, state, &mut result);
     let InteractionHandoff {
         previous_waiting,
         previous_slots,
@@ -3006,6 +3006,11 @@ fn finalize_action_rules_state(state: &mut GameState, events: &mut Vec<GameEvent
         state.layer_control_changes.is_empty() && state.announced_control_changes.is_empty(),
         "layer-derived and announced control changes must be settled at the action boundary"
     );
+}
+
+fn publish_applied_boundary(before: &GameState, after: &GameState, result: &mut ActionResult) {
+    result.log_entries = super::log::resolve_log_entries(&result.events, before, after);
+    emit_power_toughness_presentation(before, after, &mut result.events);
 }
 
 /// Emits the action-boundary presentation diff for the client's power/toughness
@@ -3245,15 +3250,10 @@ fn finish_action_boundary_with_lifecycle(
     if matches!(mode, PublicFinalizeMode::Immediate) {
         finalize_display_state(state);
     }
-    result.log_entries = if reversed {
-        Vec::new()
+    if reversed {
+        result.log_entries.clear();
     } else {
-        super::log::resolve_log_entries(&result.events, &boundary_snapshot, state)
-    };
-    // Appended after the log derivation so the glow adds no log entry. A
-    // reversed activation restored the pre-action state, so nothing changed.
-    if !reversed {
-        emit_power_toughness_presentation(&boundary_snapshot, state, &mut result.events);
+        publish_applied_boundary(&boundary_snapshot, state, &mut result);
     }
     if preserve_interaction && !auto_pass_advanced {
         interaction::preserve_interaction_slots(state, previous_interaction_slots.clone());
@@ -9661,7 +9661,7 @@ pub(super) fn settle_resolving_stack_entry_before_trigger_selection(state: &mut 
 /// resolving; its carrier may settle only after `run_spell_final_part_if_due`,
 /// which owns the event stream, has run that part.
 fn resolving_stack_entry_can_settle(state: &GameState) -> bool {
-    resolution_instructions_are_done(state) && !super::stack::resolving_spell_owes_final_part(state)
+    resolution_instructions_are_done(state) && !super::stack::resolving_spell_owes_completion(state)
 }
 
 /// CR 608.2c + CR 608.2m: An object that has left the stack keeps resolving
@@ -9826,10 +9826,22 @@ pub(super) fn run_spell_final_part_if_due(
     events: &mut Vec<GameEvent>,
 ) -> bool {
     if !matches!(state.waiting_for, WaitingFor::Priority { .. })
-        || !super::stack::resolving_spell_owes_final_part(state)
+        || !super::stack::resolving_spell_owes_completion(state)
         || !resolution_instructions_are_done(state)
     {
         return false;
+    }
+    // CR 608.2b / CR 608.3: the replacement continuation already
+    // delivered the move. Only its report and carrier retirement are owed.
+    if let Some(outcome) = state.resolving_stack_outcome.take() {
+        let object_id = state
+            .resolving_stack_entry
+            .as_ref()
+            .expect("checked resolving carrier")
+            .id;
+        events.push(GameEvent::StackResolved { object_id, outcome });
+        settle_resolving_stack_entry_after_continuation_resume(state);
+        return true;
     }
     let carrier = state.resolving_stack_entry.as_ref().map(|entry| entry.id);
     let owed = state.resolving_spell_final_part;
@@ -10212,7 +10224,7 @@ fn pass_priority_once_with_pipeline_for(
 
     let stack_was_empty = state.stack.is_empty();
     let phase_before_pass = state.phase;
-    let final_part_owed_before_pass = super::stack::resolving_spell_owes_final_part(state);
+    let final_part_owed_before_pass = super::stack::resolving_spell_owes_completion(state);
     let priority_outcome = priority::handle_priority_pass_with_limit(
         current_seat,
         state,
@@ -10273,7 +10285,7 @@ fn pass_priority_once_with_pipeline_for(
     // pass, the resolution is over, so its batch goes on the stack above any
     // spell still below it before another object begins resolving.
     let final_part_ran_in_pass =
-        final_part_owed_before_pass && !super::stack::resolving_spell_owes_final_part(state);
+        final_part_owed_before_pass && !super::stack::resolving_spell_owes_completion(state);
     let pass_wf = state.waiting_for.clone();
     let pipeline = if final_part_ran_in_pass {
         engine_priority::run_post_action_pipeline_after_spell_final_part(
@@ -11396,10 +11408,7 @@ pub(crate) fn resume_auto_pass_after_resolve_all(
                 reconcile_terminal_sba
             };
         reconcile_terminal_result_completing_resolution(state, &mut result, reconcile)?;
-        let log_entries = super::log::resolve_log_entries(&result.events, &before, state);
-        // After the log derivation, before the batch absorbs the events: the
-        // glow adds no log entry.
-        emit_power_toughness_presentation(&before, state, &mut result.events);
+        publish_applied_boundary(&before, state, &mut result);
         batch.items_resolved = batch.items_resolved.saturating_add(
             result
                 .events
@@ -11408,7 +11417,7 @@ pub(crate) fn resume_auto_pass_after_resolve_all(
                 .count() as u32,
         );
         batch.events.extend(result.events);
-        batch.log_entries.extend(log_entries);
+        batch.log_entries.extend(result.log_entries);
         batch.waiting_for = state.waiting_for.clone();
         Ok(())
     })();
