@@ -95,7 +95,7 @@ export type TableCompany = "solo" | "remote-humans";
  * `"no-seat"` — a spectator holds no seat at all. The two seat resolvers in
  * `usePlayerId.ts` deliberately answer this case differently; see the comment
  * there for the contract `HudBadges.tsx` depends on. */
-export type SeatSource = "seat-zero" | "wire-assigned" | "hotseat" | "no-seat";
+export type SeatSource = "seat-zero" | "wire-assigned" | "no-seat";
 
 interface GameModeTraits {
   readonly authority: EngineAuthority;
@@ -118,7 +118,7 @@ interface GameModeTraits {
  */
 export const GAME_MODE_TRAITS: Record<GameMode, GameModeTraits> = {
   "ai": { authority: "client", company: "solo", seat: "seat-zero", mayExportAuthoritativeState: true },
-  "local": { authority: "client", company: "solo", seat: "hotseat", mayExportAuthoritativeState: true },
+  "local": { authority: "client", company: "solo", seat: "seat-zero", mayExportAuthoritativeState: true },
   "native-ai": { authority: "wire", company: "solo", seat: "seat-zero", mayExportAuthoritativeState: true },
   "online": { authority: "wire", company: "remote-humans", seat: "wire-assigned", mayExportAuthoritativeState: false },
   "p2p-host": { authority: "wire", company: "remote-humans", seat: "seat-zero", mayExportAuthoritativeState: true },

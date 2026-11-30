@@ -84,14 +84,14 @@ describe("dispatchActionWithOutcome", () => {
       .resolves.toEqual({ status: "applied" });
   });
 
-  it("submits a manual hot-seat pass as the displayed head, not the parked holder", async () => {
+  it("submits a manual local pass as seat zero on the opponent's turn", async () => {
     const adapter = seed();
     useGameStore.setState({
       gameMode: "local",
-      gameState: { ...STATE, priority_player: 0, hotseatViewer: 1 },
+      gameState: { ...STATE, active_player: 1, priority_player: 0 },
     });
     await dispatchAction({ type: "PassPriority" });
-    expect(adapter.submitAction).toHaveBeenCalledExactlyOnceWith({ type: "PassPriority" }, 1);
+    expect(adapter.submitAction).toHaveBeenCalledExactlyOnceWith({ type: "PassPriority" }, 0);
     expect(adapter.submitInteraction).not.toHaveBeenCalled();
   });
 

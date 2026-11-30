@@ -73,7 +73,6 @@ vi.mock("@wasm/engine", () => ({
   get_game_state: getGameStateJs,
   get_legal_actions_js: getLegalActionsJs,
   get_legal_actions_for_viewer_js: getLegalActionsForViewerJs,
-  get_hotseat_actor_js: undefined, // Legacy WASM uses the actor on the current snapshot.
   get_viewer_snapshot_js: getViewerSnapshotJs,
   get_viewer_transition_snapshot_js: getViewerTransitionSnapshotJs,
   set_multiplayer_mode: setMultiplayerModeJs,
@@ -1141,21 +1140,20 @@ describe("WasmAdapter", () => {
       );
     });
 
-    it("hands a legacy hot-seat pass to seat one without reusing seat zero's action list", async () => {
+    it("keeps the local snapshot and its action list on seat zero when seat one has priority", async () => {
       mockWorkerClient.initialize.mockRejectedValueOnce(new Error("worker unavailable"));
       const state = buildGameState({ waiting_for: { type: "Priority", data: { player: 1 } }, priority_player: 1 });
       getGameStateJs.mockReturnValue({ state, derived: {} });
-      getLegalActionsForViewerJs.mockReturnValue({ actions: [], autoPassRecommended: false });
-      getViewerSnapshotJs.mockImplementation((viewer: number) => ({
-        state: { state, derived: {} },
+      getLegalActionsForViewerJs.mockImplementation((viewer: number) => ({
         actions: viewer === 1 ? [{ type: "PassPriority" }] : [],
         autoPassRecommended: false,
       }));
-      adapter.snapshotViewer = "hotseat";
       await adapter.initialize();
       const snapshot = await adapter.getSnapshot();
-      expect(snapshot.legalResult.actions).toEqual([{ type: "PassPriority" }]);
-      expect(snapshot.state.hotseatViewer).toBe(1);
+      expect(snapshot.state.priority_player).toBe(1);
+      expect(snapshot.legalResult.actions).toEqual([]);
+      expect(getLegalActionsForViewerJs).toHaveBeenCalledWith(PLAYER_ID);
+      expect(getViewerSnapshotJs).not.toHaveBeenCalled();
     });
 
     it("main-thread fallback reads the viewer-scoped export, never the seat-agnostic one", async () => {

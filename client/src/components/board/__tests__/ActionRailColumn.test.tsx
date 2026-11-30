@@ -103,17 +103,20 @@ describe("ActionRailColumn", () => {
     }
   });
 
-  it("lets a hot-seat player activate the focused legacy Pass with Space, Enter or F", async () => {
+  it("passes from the local seat with a click, Space, Enter or F on the legacy Pass button", async () => {
     const user = userEvent.setup();
-    const waitingFor = buildPriorityWaitingFor({ data: { player: 1 } });
+    const waitingFor = buildPriorityWaitingFor({ data: { player: 0 } });
     useGameStore.setState({
       gameMode: "local", waitingFor,
-      gameState: buildGameState({ waiting_for: waitingFor, priority_player: 1, hotseatViewer: 1 }),
+      gameState: buildGameState({ waiting_for: waitingFor, active_player: 1, priority_player: 0 }),
       legalActions: [{ type: "PassPriority" }],
     });
     render(<RailWithShortcuts />);
     const pass = screen.getByRole("button", { name: "Pass" });
-    pass.focus();
+    vi.mocked(dispatchAction).mockClear();
+    await user.click(pass);
+    expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({ type: "PassPriority" });
+    expect(pass).toHaveFocus();
     const mode = usePreferencesStore.getState().priorityPassingMode;
     for (const key of [" ", "{Enter}", "f"]) {
       vi.mocked(dispatchAction).mockClear();

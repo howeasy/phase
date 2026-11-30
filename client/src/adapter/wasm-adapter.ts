@@ -1,5 +1,4 @@
 import { PLAYER_ID } from "../constants/game";
-import { readLocalSnapshot, unwrapClientGameState, type LocalViewer } from "./localSnapshot";
 import { boundedDiagnosticProbe, recordDiagnostic, registerEngineDiagnostics } from "../services/troubleshooting";
 import type { EngineDiagnosticSnapshot } from "../services/troubleshooting";
 import { trackEvent } from "../services/telemetry";
@@ -126,6 +125,22 @@ class AiPoolScoreTimeoutError extends Error {
   }
 }
 
+/**
+ * Flatten the `ClientGameState { state, derived }` wire envelope produced
+ * by the engine's WASM getters into the store-side `GameState` shape with
+ * `derived` attached as an optional field. When the runtime returns a
+ * plain `GameState` (older WASM build, post-state-loss sentinel), the
+ * wrapped shape is absent and we pass through untouched.
+ *
+ * See `crates/engine/src/game/derived_views.rs`.
+ */
+export function unwrapClientGameState(raw: unknown): GameState {
+  if (raw != null && typeof raw === "object" && "state" in raw) {
+    const wrapped = raw as { state: GameState; derived?: GameState["derived"] };
+    return { ...wrapped.state, derived: wrapped.derived ?? wrapped.state.derived };
+  }
+  return raw as GameState;
+}
 
 /**
  * Classify an unknown error thrown by the engine worker or main-thread
@@ -260,9 +275,7 @@ export function getSharedAdapter(): WasmAdapter {
  * devices rather than spending a second resident allocation.
  */
 export function getHostAdapter(): WasmAdapter {
-  const adapter = isMemoryConstrainedDevice() ? getSharedAdapter() : new WasmAdapter();
-  adapter.snapshotViewer = PLAYER_ID;
-  return adapter;
+  return isMemoryConstrainedDevice() ? getSharedAdapter() : new WasmAdapter();
 }
 
 /**
@@ -293,7 +306,6 @@ function describeCardDbError(err: unknown): string {
 export class WasmAdapter
   implements EngineAdapter, AiDecisionDiagnosticsCapability, DebugHandRevealCapability
 {
-  snapshotViewer: LocalViewer = PLAYER_ID;
   private initialized = false;
   private disposed = false;
   private unregisterDiagnostics: (() => void) | null = null;
@@ -672,7 +684,6 @@ export class WasmAdapter
   async getState(): Promise<GameState> {
     this.assertInitialized("getState");
     try {
-      if (this.snapshotViewer === "hotseat") return (await this.getSnapshot()).state;
       // WASM `get_game_state` now returns ClientGameState { state, derived }.
       // Flatten to the store's GameState shape by attaching `derived` as an
       // optional field on the state object. Components that don't consume
@@ -722,7 +733,6 @@ export class WasmAdapter
   async getLegalActions(): Promise<LegalActionsResult> {
     this.assertInitialized("getLegalActions");
     try {
-      if (this.snapshotViewer === "hotseat") return (await this.getSnapshot()).legalResult;
       if (this.engine) return await this.engine.getLegalActions(PLAYER_ID);
       return await this.fallback!.getLegalActions(PLAYER_ID);
     } catch (err) {
@@ -754,8 +764,8 @@ export class WasmAdapter
     this.assertInitialized("getSnapshot");
     try {
       const raw = this.engine
-        ? await this.engine.getSnapshot(this.snapshotViewer)
-        : await this.fallback!.getSnapshot(this.snapshotViewer);
+        ? await this.engine.getSnapshot(PLAYER_ID)
+        : await this.fallback!.getSnapshot(PLAYER_ID);
       return {
         state: unwrapClientGameState(raw.state),
         legalResult: raw.legalResult,
@@ -1150,8 +1160,8 @@ export class WasmAdapter
     this.assertInitialized("resumeRestoredGameState");
     try {
       const resumed = this.engine
-        ? await this.engine.resumeRestoredGameState(this.snapshotViewer)
-        : await this.fallback!.resumeRestoredGameState(this.snapshotViewer);
+        ? await this.engine.resumeRestoredGameState(PLAYER_ID)
+        : await this.fallback!.resumeRestoredGameState(PLAYER_ID);
       this.invalidateAiDecisionDiagnostics();
       return {
         presentation: resumed.presentation,
@@ -1741,7 +1751,7 @@ interface MainThreadFallback {
   setDebugHandReveal(enabled: boolean): Promise<void>;
   getFilteredState(viewerId: number): Promise<GameState>;
   getLegalActions(viewerId: number): Promise<LegalActionsResult>;
-  getSnapshot(viewerId: LocalViewer): Promise<{ state: GameState; legalResult: LegalActionsResult }>;
+  getSnapshot(viewerId: number): Promise<{ state: GameState; legalResult: LegalActionsResult }>;
   getLegalActionsForViewer(viewerId: number): Promise<LegalActionsResult>;
   getViewerSnapshot(viewerId: number): Promise<ViewerSnapshot>;
   getViewerTransitionSnapshot(
@@ -1775,7 +1785,7 @@ interface MainThreadFallback {
   llmProviderCatalog(): Promise<unknown>;
   exportState(): Promise<string>;
   restoreState(stateJson: string): Promise<void>;
-  resumeRestoredGameState(viewerId: LocalViewer): Promise<RestoredFallbackResult>;
+  resumeRestoredGameState(viewerId: number): Promise<RestoredFallbackResult>;
   resumeMultiplayerHostState(
     stateJson: string,
     viewerId: number,
@@ -1957,7 +1967,15 @@ async function createMainThreadFallback(): Promise<MainThreadFallback> {
     // exports are synchronous and run back-to-back inside ONE `enqueue`
     // callback, so no other queued operation (notably `submit_action`) can
     // interleave between them.
-    getSnapshot: (viewerId) => enqueue(() => readLocalSnapshot(wasm, viewerId)),
+    getSnapshot: (viewerId: number) =>
+      enqueue(() => {
+        const s = wasm.get_game_state();
+        const r = wasm.get_legal_actions_for_viewer_js(viewerId);
+        if (s === null || r === null) {
+          throw new Error("NOT_INITIALIZED: get_game_state/get_legal_actions_for_viewer_js returned null");
+        }
+        return { state: s as GameState, legalResult: r as LegalActionsResult };
+      }),
 
     getLegalActionsForViewer: (viewerId: number) =>
       enqueue(() => {
@@ -2053,10 +2071,13 @@ async function createMainThreadFallback(): Promise<MainThreadFallback> {
     restoreState: (stateJson: string) =>
       enqueue(() => wasm.restore_game_state(stateJson)),
 
-    resumeRestoredGameState: (viewerId) =>
+    resumeRestoredGameState: (viewerId: number) =>
       enqueue(() => ({
         presentation: wasm.resume_restored_game_state() as RestoredStackAutomationPresentation,
-        snapshot: readLocalSnapshot(wasm, viewerId),
+        snapshot: {
+          state: wasm.get_game_state() as GameState,
+          legalResult: wasm.get_legal_actions_for_viewer_js(viewerId) as LegalActionsResult,
+        },
       })),
 
     resumeMultiplayerHostState: (stateJson: string, viewerId: number, owner?: HostSessionOwner) =>

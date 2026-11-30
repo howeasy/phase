@@ -5277,8 +5277,6 @@ export interface GameState {
    * synthesize grouped values client-side — that's a CLAUDE.md violation.
    */
   derived?: DerivedViews;
-  /** Attached locally to a hot-seat snapshot, never a network seat assignment. */
-  hotseatViewer?: PlayerId;
   pending_replacement: unknown | null;
   layers_dirty: boolean;
   next_timestamp: number;
