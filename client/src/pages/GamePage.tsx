@@ -57,7 +57,7 @@ import { formatLifeReadout, lifeReadout } from "../hooks/useDisplayedLife.ts";
 import { useLocalizedCardContent } from "../hooks/useLocalizedCardContent.ts";
 import { CardTextReference } from "../components/card/CardTextReference.tsx";
 import { useGameViewportLock } from "../hooks/useGameViewportLock.ts";
-import { screenScale } from "../utils/screenScale.ts";
+import { observeViewportSize, screenScale } from "../utils/screenScale.ts";
 import { FlexEditOverlay } from "../components/flexlayout/FlexEditOverlay.tsx";
 import { DraggableWidget } from "../components/flexlayout/DraggableWidget.tsx";
 import { BetweenGamesSideboardModal } from "../components/multiplayer/BetweenGamesSideboardModal.tsx";
@@ -1388,10 +1388,9 @@ function GamePageContent({
   useLayoutEffect(() => {
     const style = document.documentElement.style;
     const sync = () => style.setProperty("--screen-scale", String(screenScale()));
-    sync();
-    window.addEventListener("resize", sync);
+    const stop = observeViewportSize(sync);
     return () => {
-      window.removeEventListener("resize", sync);
+      stop();
       style.removeProperty("--screen-scale");
     };
   }, []);

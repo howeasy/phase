@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
-import { screenScale } from "../../utils/screenScale.ts";
+import { observeViewportSize, screenScale } from "../../utils/screenScale.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import type { GroupedPermanent } from "../../viewmodel/battlefieldProps";
 import { useBoardInteractionState } from "./BoardInteractionContext.tsx";
@@ -25,10 +25,11 @@ import {
 export function creatureCardHeightBounds(
   isCompactHeight: boolean,
   splitOverview: boolean,
+  scale = screenScale(),
 ): { min: number; max: number } {
   return {
     min: splitOverview ? 44 : isCompactHeight ? 56 : 80,
-    max: isCompactHeight ? 90 : Math.round(150 * screenScale()),
+    max: isCompactHeight ? 90 : Math.round(150 * scale),
   };
 }
 
@@ -86,16 +87,20 @@ function useGroupOutsets(probe: React.RefObject<HTMLSpanElement | null>, entries
         if (!faces.length) continue;
         const left = Math.min(...faces.map(f => f.left)), right = Math.max(...faces.map(f => f.right));
         const top = Math.min(...faces.map(f => f.top)), bottom = Math.max(...faces.map(f => f.bottom));
+        // The stagger spacer and count button stay in layout while Framer
+        // projects the faces. Their distance from a moving face isn't ink.
+        const stack = unit.querySelector("[data-staggered-group]")?.getBoundingClientRect();
         const out = { ...NO_OUTSETS };
         for (const el of unit.querySelectorAll<HTMLElement>(".absolute, button, [data-permanent-card]")) {
           if (el.closest('[role="dialog"],[role="tooltip"]')) continue;
           if (unit.contains(el.parentElement?.closest(".overflow-hidden, .overflow-clip") ?? null)) continue;
           const rect = el.getBoundingClientRect();
           if (!rect.width || !rect.height) continue;
-          out.left = Math.max(out.left, Math.ceil(left - rect.left));
-          out.right = Math.max(out.right, Math.ceil(rect.right - right));
-          out.top = Math.max(out.top, Math.ceil(top - rect.top));
-          out.bottom = Math.max(out.bottom, Math.ceil(rect.bottom - bottom));
+          const reference = stack && !el.closest("[data-permanent-card]") ? stack : null;
+          out.left = Math.max(out.left, Math.ceil((reference?.left ?? left) - rect.left));
+          out.right = Math.max(out.right, Math.ceil(rect.right - (reference?.right ?? right)));
+          out.top = Math.max(out.top, Math.ceil((reference?.top ?? top) - rect.top));
+          out.bottom = Math.max(out.bottom, Math.ceil(rect.bottom - (reference?.bottom ?? bottom)));
         }
         if (out.left || out.right || out.top || out.bottom) next.set(Number(unit.dataset.rowUnit), out);
       }
@@ -127,7 +132,6 @@ interface RowEntry {
 
 export interface RowPresentation {
   renderedGroups: RowEntry[];
-  totalVisibleCardSlots: number;
   canRegroup: boolean;
   regroup(): void;
   toggle(id: number): void;
@@ -167,12 +171,8 @@ export function useRowPresentation(groups: GroupedPermanent[], rowType: Battlefi
       || (combatMode === "attackers" && selected.includes(id)));
     return { group, renderMode: getGroupRenderMode(group, { manualExpanded, containsBlockableAttackerDuringBlockers }), attacking };
   }), [blockableAttackerIds, committedAttackerIds, selected, combatMode, expandedGroupIds, groups, rowType]);
-  const totalVisibleCardSlots = renderedGroups.reduce(
-    (total, { group, renderMode }) => total + visibleCardSlotCount(renderMode, group),
-    0,
-  );
   return {
-    renderedGroups, totalVisibleCardSlots,
+    renderedGroups,
     canRegroup: renderedGroups.some(({ renderMode }) => renderMode === "expanded"),
     regroup: () => setExpandedGroupIds(new Set()),
     toggle: (id) => setExpandedGroupIds((previous) => {
@@ -192,7 +192,7 @@ export function BattlefieldRow({ groups, ...props }: BattlefieldRowProps) {
 export function PresentedBattlefieldRow({
   presentation, rowType, className, dividerBeforeIndex, splitOverview = false, opponent = false, overflow,
 }: Omit<BattlefieldRowProps, "groups"> & { presentation: RowPresentation }) {
-  const { renderedGroups, totalVisibleCardSlots } = presentation;
+  const { renderedGroups } = presentation;
   const battlefieldCardDisplay = usePreferencesStore((s) => s.battlefieldCardDisplay);
   const cardSize = usePreferencesStore(s => s.cardSize);
   const tapRotation = usePreferencesStore(s => s.tapRotation);
@@ -265,7 +265,6 @@ export function PresentedBattlefieldRow({
       setLane(prev => prev?.width === width && prev.height === height && prev.base === base && prev.scale === scale && prev.gutter === gutter
         ? prev : { width, height, base, scale, gutter });
     };
-    measure();
     const observer = new ResizeObserver(measure);
     observer.observe(cell);
     observer.observe(ruler);
@@ -277,11 +276,11 @@ export function PresentedBattlefieldRow({
       observer.observe(column);
       for (const child of column.children) observer.observe(child);
     }
-    window.addEventListener("resize", measure);
+    const stop = observeViewportSize(measure);
     return () => {
       observer.disconnect();
       frontChanges.disconnect();
-      window.removeEventListener("resize", measure);
+      stop();
       if (!isCreature) cell.style.removeProperty("min-width");
     };
   }, [bounded, hasGroups, isCreature, isCompactHeight, splitOverview]);
@@ -292,10 +291,12 @@ export function PresentedBattlefieldRow({
 
   const ar = isArtCrop ? isCreature ? ART_CROP_AR : 1 / .85 : FULL_CARD_AR;
   const angle = (isCompactHeight ? 12 : tapRotation === "mtga" ? 17 : 90) * Math.PI / 180;
-  const bounds = creatureCardHeightBounds(isCompactHeight, splitOverview);
+  const bounds = creatureCardHeightBounds(isCompactHeight, splitOverview, lane?.scale);
   const p = cardSize === "small" ? .8 : cardSize === "large" ? 1.25 : 1;
   const base = lane?.base ?? 0;
-  const demand = isCreature ? bounds.max * p : splitOverview ? base * p / .8 : base;
+  // Before preferences, opponents requested Medium and fitted it to their
+  // own lane. Preserve that demand; a ceiling isn't a minimum painted size.
+  const demand = isCreature ? bounds.max * (opponent ? Math.max(1, p) : p) : splitOverview ? base * p / .8 : base;
 
   // State stacks share a base, not ids or actions. Collect even nonadjacent
   // stacks, preserving first appearance and the support-row divider.
@@ -361,33 +362,45 @@ export function PresentedBattlefieldRow({
       className={isArtCrop ? "block h-[var(--art-crop-h)] w-[var(--art-crop-w)]" : "block h-[var(--card-h)] w-[var(--card-w)]"} />
   </span>;
   const measured = bounded && lane && lane.base > 0;
-  let floor = base;
-  if (isCreature && lane) {
-    const slots = renderedGroups.reduce((n, e) => n + visibleCardSlotWidth(e.renderMode, e.group), 0);
-    const stagger = renderedGroups.reduce((n, e) => n + visibleStaggerCount(e.renderMode, e.group) * groupStaggerPx(rowType), 0);
-    const tallest = Math.max(...renderedGroups.map(e => groupCardScale(e.group)));
-    const single = Math.min(bounds.max, lane.height / tallest,
-      (lane.width - (totalVisibleCardSlots - 1) * 8 - stagger) / (slots * ar));
-    // Preserve the shipped opponent height, including its old wrap result,
-    // as a comparison floor only. Never use its average widths as breaks.
-    let shipped = single;
-    if (opponent && single < bounds.min) {
-      for (let rows = 2; rows <= totalVisibleCardSlots; rows++) {
-        const count = Math.ceil(totalVisibleCardSlots / rows);
-        shipped = Math.max(shipped, Math.min(bounds.max,
-          (lane.height - (rows - 1) * 12) / rows / tallest,
-          (lane.width - (count - 1) * 8 - stagger / rows) / ((count + slots - totalVisibleCardSlots) * ar)));
-      }
-    }
-    floor = Math.max(Math.min(bounds.min, lane.height, demand), opponent ? shipped : 0, 32);
-  }
+  const singleFront = renderedGroups.length === 1
+    && visibleCardSlotCount(renderedGroups[0].renderMode, renderedGroups[0].group) === 1;
+  // The attack-side gutter can yield in a short pane. Never turn a positive
+  // physical height into a zero budget just because it is all padding.
+  const bodyRoom = lane && opponent && isCreature
+    ? Math.max(lane.height, Math.min(bounds.min, lane.height + lane.gutter))
+    : lane?.height;
+  const heightLimit = isCreature && bodyRoom !== undefined ? Math.min(demand, bodyRoom) : demand;
+  // 80/56/44 were wrap thresholds, not minimum opponent face sizes. Retain
+  // the shipped 32px dense cutoff; one sparse front need not wrap at all.
+  const floor = isCreature
+    ? Math.min(heightLimit, opponent ? singleFront ? 0 : 32 : bounds.min)
+    : base;
   const gapY = isCreature ? 12 : 8;
   // Spend the real attack-side padding once. A turned front can use it
   // while stationary; a committed/picked attacker reserves its advance.
   const tiltRoom = isCreature ? lane?.gutter ?? 0 : 0;
-  const heightLimit = isCreature && lane ? Math.min(Math.max(demand, floor), lane.height) : demand;
-  const fit = measured && heightLimit >= floor ? fitBattlefieldLines(units, lane.width, lane.height + tiltRoom,
+  const fit = measured && heightLimit > 0 && heightLimit >= floor ? fitBattlefieldLines(units, lane.width, lane.height + tiltRoom,
     heightLimit, floor, 8, gapY) : null;
+  if (measured && !fit && opponent && isCreature) {
+    // A genuinely crowded pane keeps a real, interactive front next to the
+    // drawer for all IDs. The button takes its intrinsic width; the card fits
+    // the remaining cell, not an estimate of the translated button label.
+    const entry = { ...renderedGroups[0], renderMode: "single" as const };
+    const m = geometry(entry);
+    const frontH = `min(${demand}px, calc((100cqw - ${m.extraWidth}px) / ${m.widthFactor}), calc((100cqh - ${m.extraHeight}px) / ${m.heightFactor}))`;
+    return <>{ruler}<div className="flex w-full min-w-0 items-center gap-2"
+      style={{ height: lane.height + lane.gutter, marginBottom: -lane.gutter }}>
+      <div className="flex h-full min-w-0 flex-1 items-center justify-center [container-type:size]">
+        <div style={{
+          "--art-crop-h": frontH, "--art-crop-w": `calc(var(--art-crop-h) * ${ART_CROP_AR})`,
+          "--card-h": frontH, "--card-w": `calc(var(--card-h) * ${FULL_CARD_AR})`,
+          paddingLeft: m.extra.left, paddingRight: m.extra.right,
+          display: "flex", paddingTop: m.extra.top, paddingBottom: m.extra.bottom + advance,
+        } as React.CSSProperties}>{display(entry)}</div>
+      </div>
+      <div className="relative min-w-0 max-w-[50%]">{overflow}<RegroupCreatures presentation={presentation} /></div>
+    </div></>;
+  }
   if (measured && !fit) return <>{ruler}<div className="relative min-w-0 max-w-full">
     {overflow}{isCreature && <RegroupCreatures presentation={presentation} />}
   </div></>;
@@ -420,10 +433,14 @@ export function PresentedBattlefieldRow({
           const first = entries[0].group;
           const cards = entries.map((e, j) => {
             const m = units[start + i].members[j];
-            return <div key={e.group.ids[0]} data-row-unit={e.group.ids[0]} className={`flex items-end ${fit ? "shrink-0" : "max-w-full"}`} style={fit ? {
-              paddingLeft: h * m.dx + m.extra.left, paddingRight: h * m.dx + m.extra.right,
-              paddingTop: h * m.dy + m.extra.top + (opponent ? 0 : advance),
-              paddingBottom: h * m.dy + m.extra.bottom + (opponent ? advance : 0),
+            // The CSS face changes even before observers are delivered. Keep
+            // the turned slot in the same layout pass, including first paint.
+            const faceHeight = isArtCrop ? "var(--art-crop-h)" : "var(--card-h)";
+            const pad = (factor: number, extra: number) => factor ? `calc(${faceHeight} * ${factor} + ${extra}px)` : extra;
+            return <div key={e.group.ids[0]} data-row-unit={e.group.ids[0]} className={`flex items-end ${fit ? "shrink-0" : "max-w-full"}`} style={bounded ? {
+              paddingLeft: pad(m.dx, m.extra.left), paddingRight: pad(m.dx, m.extra.right),
+              paddingTop: pad(m.dy, m.extra.top + (opponent ? 0 : advance)),
+              paddingBottom: pad(m.dy, m.extra.bottom + (opponent ? advance : 0)),
             } : undefined}>{display(e)}</div>;
           });
           return (

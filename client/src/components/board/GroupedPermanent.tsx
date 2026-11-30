@@ -666,6 +666,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   return (
     <div
       className="relative"
+      data-staggered-group=""
       data-token-sheen-ms={sheen && 2600 * pace}
       style={{
         ...sheen,
@@ -677,7 +678,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
       {group.ids.map((id, i) => (
         <div
           key={id}
-          className="absolute top-0"
+          className="absolute top-0 flex"
           style={{
             left: `${i * staggerPx}px`,
             // A preview source must rise above unselected cards in this local

@@ -118,6 +118,56 @@ test("resizing the live board preserves focused opponent fronts and contains a t
   }
 });
 
+test("a docked log, staggered opponent creatures and a turned land survive reload and live resize", async ({ page }) => {
+  const creatures = Array.from({ length: 3 }, () => gameObjectFactory.creature(6, 6).ownedBy(1).onBattlefield().named("Colossal Dreadmaw").build());
+  const land = gameObjectFactory.land().ownedBy(1).onBattlefield().tapped().build();
+  const local = ["A", "B"].map(name => gameObjectFactory.creature().onBattlefield().named(name).tapped().build());
+  await page.setViewportSize({ width: 3840, height: 2080 });
+  await joinTable(page, gameStateFactory.withPlayers(0, 1).withObjects(...creatures, land, ...local).priority(0).build());
+  const opponent = page.getByTestId("player-area-1");
+  const lane = opponent.locator("[data-creature-lane]");
+  for (const [width, height, localH] of [[3840, 2080, 289], [2560, 1400, 194], [3840, 2080, 289], [1920, 1000, 150]]) {
+    await page.setViewportSize({ width, height });
+    await expect(lane.locator("[data-permanent-card]")).toHaveCount(3);
+    await expect.poll(() => lane.evaluate((node, ceiling) => {
+      const front = node.querySelector<HTMLElement>("[data-permanent-card]")!;
+      return Math.abs(front.offsetHeight - Math.min(ceiling, node.clientHeight - parseFloat(getComputedStyle(node).paddingBottom)));
+    }, localH)).toBeLessThanOrEqual(1);
+    await expect.poll(() => page.locator(`[data-permanent-card="${local[0].id}"]`).evaluate((el, h) => {
+      const card = el as HTMLElement;
+      const angle = Number(card.dataset.tapAngle) * Math.PI / 180;
+      const expectedPaint = h * (Math.cos(angle) + 4 / 3 * Math.sin(angle));
+      return Math.max(Math.abs(card.offsetHeight - h), Math.abs(card.getBoundingClientRect().height - expectedPaint));
+    }, localH)).toBeLessThanOrEqual(1);
+    await expect.poll(() => opponent.locator(`[data-permanent-card="${land.id}"]`).evaluate(el => {
+      const frame = el.closest("[data-play-surface]")!.getBoundingClientRect(), box = el.getBoundingClientRect();
+      return Math.min(box.top - frame.top, box.left - frame.left, frame.bottom - box.bottom, frame.right - box.right);
+    })).toBeGreaterThanOrEqual(3);
+    if (height === 1400) {
+      // CSS dimensions can change before the next ResizeObserver delivery.
+      // Check containment in that same layout pass, not after an arbitrary wait.
+      const inset = await opponent.locator(`[data-permanent-card="${land.id}"]`).evaluate(el => {
+        const cell = el.closest<HTMLElement>('[data-debug-label="Lands"]')!;
+        cell.style.setProperty("--art-crop-base", "308.256px");
+        try {
+          return el.getBoundingClientRect().top - el.closest("[data-play-surface]")!.getBoundingClientRect().top;
+        } finally {
+          cell.style.removeProperty("--art-crop-base");
+        }
+      });
+      expect(inset).toBeGreaterThanOrEqual(3);
+    }
+  }
+  await page.setViewportSize({ width: 3840, height: 2080 });
+  await page.reload();
+  // Pin the allocation, not the front or ruler. A spacious synthetic board
+  // alone misses the failure at the play-tester's exact lane height.
+  await page.addStyleTag({ content: '[data-play-surface="1"] [data-creature-lane] { flex: 0 0 231px; }' });
+  await expect.poll(() => lane.evaluate(el => [el.clientWidth, el.clientHeight])).toEqual([3512, 231]);
+  await expect(lane.locator("[data-permanent-card]")).toHaveCount(3);
+  await expect.poll(() => lane.locator("[data-permanent-card]").first().evaluate(el => [(el as HTMLElement).offsetWidth, (el as HTMLElement).offsetHeight])).toEqual([239, 179]);
+});
+
 test("the painted hand preview grows beyond its 2160p source and follows the resized fan", async ({ page }) => {
   const card = gameObjectFactory.inHand().named("Resting card").build();
   await joinTable(page, gameStateFactory.withPlayers({ id: 0, hand: [card.id] }, 1).withObjects(card).priority().build());

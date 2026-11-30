@@ -380,6 +380,70 @@ describe("BattlefieldZoneOverflow", () => {
       }
     });
 
+    it.each([
+      { width: 3512, height: 231, gutter: 52, splitOverview: false, viewport: [3840, 2080] },
+      { width: 680, height: 231, gutter: 52, splitOverview: true, viewport: [3840, 2080] },
+      { width: 360, height: 90, gutter: 16, splitOverview: false, viewport: [844, 390] },
+    ])("fits the three staggered faces in a $width×$height opponent lane", async ({ width, height, gutter, splitOverview, viewport }) => {
+      Object.defineProperties(window, { innerWidth: { configurable: true, value: viewport[0] }, innerHeight: { configurable: true, value: viewport[1] } });
+      const objects = [1, 2, 3].map(id => ({ ...makeCreature(id, 6, 6), name: "Colossal Dreadmaw" }));
+      const groups = groupByName(objects, undefined, undefined, undefined, false);
+      const { container } = renderOverflow({ zone: "creatures", opponent: true, splitOverview, groups, objects: buildObjectMap(...objects) });
+      container.style.paddingBottom = `${gutter}px`;
+      Object.defineProperties(container, { clientWidth: { value: width }, clientHeight: { value: height } });
+      vi.spyOn(container.querySelector("[data-row-ruler]")!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 308, 231));
+      const h = height - gutter;
+      const w = h * 4 / 3;
+      // During a shared-layout move the faces can still be painted at their
+      // previous position. The group's count button is already at rest.
+      const badge = screen.getByRole("button", { name: /expand colossal dreadmaw/i });
+      vi.spyOn(badge.parentElement!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, w + 40, h));
+      vi.spyOn(badge, "getBoundingClientRect").mockReturnValue(new DOMRect(4, 4, 20, 20));
+      container.querySelectorAll("[data-permanent-card]").forEach((face, i) => {
+        vi.spyOn(face, "getBoundingClientRect").mockReturnValue(new DOMRect(i * 20, 100, w, h));
+      });
+      await act(async () => {
+        window.dispatchEvent(new Event("resize"));
+        badge.parentElement!.setAttribute("data-tap-angle", "0");
+      });
+      expect(container.querySelectorAll("[data-permanent-card]")).toHaveLength(3);
+      expect(screen.queryByRole("button", { name: /open creatures drawer/i })).toBeNull();
+      expect(container.querySelector<HTMLElement>('[style*="--art-crop-h:"]')?.style.getPropertyValue("--art-crop-h")).toBe(`${h}px`);
+    });
+
+    it("resamples the local ceiling on return without a resize notification or game update", () => {
+      const { container } = renderCreatures(2);
+      Object.defineProperties(container, { clientWidth: { value: 2000 }, clientHeight: { value: 450 } });
+      vi.spyOn(container.querySelector("[data-row-ruler]")!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 150));
+      const resizeTo = (width: number, height: number) => Object.defineProperties(window, {
+        innerWidth: { configurable: true, value: width }, innerHeight: { configurable: true, value: height },
+      });
+      const h = () => container.querySelector<HTMLElement>('[style*="--card-h:"]')?.style.getPropertyValue("--card-h");
+      resizeTo(2560, 1400);
+      act(() => { window.dispatchEvent(new Event("resize")); });
+      expect(h()).toBe("194px");
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+      try {
+        for (const [width, height, expected] of [[3840, 2080, 289], [2560, 1400, 194]]) {
+          resizeTo(width, height);
+          act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+          expect(h()).toBe(`${expected}px`);
+        }
+      } finally {
+        hidden.mockRestore();
+      }
+    });
+
+    it("keeps an interactive front and all drawer targets when a split pane really is crowded", () => {
+      const { container } = renderOverflow({ zone: "creatures", opponent: true, splitOverview: true, groups: makeGroups(8) });
+      Object.defineProperties(container, { clientWidth: { value: 180 }, clientHeight: { value: 80 } });
+      vi.spyOn(container.querySelector("[data-row-ruler]")!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 75));
+      act(() => { window.dispatchEvent(new Event("resize")); });
+      expect(container.querySelector('[data-permanent-card="1"]')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /open creatures drawer/i }));
+      expect(screen.getByRole("dialog").querySelectorAll("[data-permanent-card]")).toHaveLength(8);
+    });
+
     it("opens every target in a too-small lane and restores the inline fronts when space returns", () => {
       const { container } = renderCreatures(3);
       vi.spyOn(container.querySelector("[data-row-ruler]")!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 75));
