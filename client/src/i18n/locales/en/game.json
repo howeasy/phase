@@ -219,6 +219,10 @@
     }
   },
   "actionButton": {
+    "attackPreviewUnavailable": "Attack preview unavailable. Edits are proposals; submit for engine validation or retry.",
+    "attackPreviewPending": "Checking attack draft.",
+    "retryAttackPreview": "Retry attack preview",
+    "validateAttackers": "Submit Attackers for Validation",
     "clearAttackers": "Clear Attackers",
     "attackWithAll": "Attack with All",
     "confirmAttackers": "Confirm Attackers ({{count}})",

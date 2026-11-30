@@ -403,11 +403,16 @@ pub(super) fn handle_declare_blockers(
     assignments: &[(ObjectId, ObjectId)],
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
+    // CR 802.4a + CR 805.10d: on a shared team turn the combined block may
+    // contain creatures controlled by any defending teammate, so membership in
+    // the declaration group — not equality with the representative — is the
+    // authorization test.
+    let declaration_members = super::combat::block_declaration_members(state, player);
     for (blocker_id, _) in assignments {
         let blocker = state.objects.get(blocker_id).ok_or_else(|| {
             EngineError::InvalidAction(format!("Blocker {:?} not found", blocker_id))
         })?;
-        if blocker.controller != player {
+        if !declaration_members.contains(&blocker.controller) {
             return Err(EngineError::WrongPlayer);
         }
     }
@@ -417,11 +422,22 @@ pub(super) fn handle_declare_blockers(
     super::combat::validate_blockers_for_player(state, player, assignments)
         .map_err(EngineError::InvalidAction)?;
 
-    // CR 509.1c + CR 509.1d: Enumerate UnlessPay block-tax static abilities after
-    // finalizing the blocker declaration. Defending player pays or declines the
-    // locked-in total; on decline, taxed blockers are dropped from the assignment
-    // list (CR 509.1c: "that player is not required to pay that cost").
+    // CR 509.1c-d: quote the whole declaration. Declining discards the whole
+    // proposal; it does not silently commit an untaxed subset.
     if let Some((total_cost, per_creature)) = super::combat::compute_block_tax(state, assignments) {
+        // Shared-team declaration ownership does not transfer a creature's
+        // printed payment obligation to the representative. Do not spend the
+        // wrong player's mana while multi-payer quotes are unsupported.
+        if per_creature.iter().any(|(creature, _)| {
+            state
+                .objects
+                .get(creature)
+                .is_none_or(|object| object.controller != player)
+        }) {
+            return Err(EngineError::InvalidAction(
+                "Multi-controller block-tax payment is unavailable".to_string(),
+            ));
+        }
         return Ok(WaitingFor::CombatTaxPayment {
             player,
             context: CombatTaxContext::Blocking,

@@ -1633,6 +1633,7 @@ mod tests {
             outcome: InteractionOutcomeCode::Advanced,
             summaries: vec![InteractionSummaryCode::ConfirmAvailable],
             shortcut_preview: None,
+            draft: None,
         };
 
         let json = serde_json::to_string(&ServerMessage::InteractionPreview {

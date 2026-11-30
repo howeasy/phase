@@ -1,8 +1,9 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { GameState, WaitingFor } from "../../../adapter/types";
+import type { GameState, InteractionPreview, InteractionPreviewRequest, WaitingFor } from "../../../adapter/types";
 import { dispatchAction, dispatchResolveAll } from "../../../game/dispatch.ts";
+import type * as DispatchModule from "../../../game/dispatch.ts";
 import { useGameStore } from "../../../stores/gameStore";
 import { useMultiplayerDraftStore } from "../../../stores/multiplayerDraftStore";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore";
@@ -17,9 +18,10 @@ import {
   recommendedPassView,
 } from "../../../test/factories/gameStateFactory.ts";
 import { ActionButton } from "../ActionButton";
-import { seedBlockRooms } from "../../../test/helpers/gameStoreHelpers";
+import { seedAttackDraftScenario, seedBlockDraftScenario, seedBlockDraftSupport, seedBlockRooms } from "../../../test/helpers/gameStoreHelpers";
 
-vi.mock("../../../game/dispatch.ts", () => ({
+vi.mock("../../../game/dispatch.ts", async (importOriginal) => ({
+  ...await importOriginal<typeof DispatchModule>(),
   dispatchAction: vi.fn().mockResolvedValue(undefined),
   dispatchResolveAll: vi.fn(),
 }));
@@ -99,7 +101,6 @@ describe("ActionButton", () => {
       legalActions: [],
       viewerInteraction: recommendedPassView("pass"),
     });
-    seedBlockRooms({ 100: [1] });
     useUiStore.setState({
       combatMode: null,
       selectedAttackers: [],
@@ -107,6 +108,7 @@ describe("ActionButton", () => {
       blockerAssignments: new Map(),
       combatClickHandler: null,
     });
+    seedBlockRooms({ 100: [1] });
     useMultiplayerStore.setState({ actionPending: false });
     useMultiplayerDraftStore.setState({ matchPairing: null });
   });
@@ -415,7 +417,7 @@ describe("ActionButton", () => {
     expect(screen.queryByRole("button", { name: "Resolving Stack..." })).not.toBeInTheDocument();
   });
 
-  it("no longer client-gates Confirm/Skip on a must-attack creature (engine is the authority)", () => {
+  it("uses the engine's maximum-requirement verdict for Confirm and Skip", async () => {
     const target = { type: "Player", data: 1 } as const;
     const wf: WaitingFor = {
       type: "DeclareAttackers",
@@ -434,27 +436,22 @@ describe("ActionButton", () => {
     });
     useUiStore.setState({ selectedAttackers: [], blockerAssignments: new Map() });
 
-    render(<ActionButton />);
-    // Discriminating: the old build DISABLED "Attack with None" whenever a
-    // must-attack creature was unselected. The engine now rejects illegal
-    // submissions, so the client must NOT veto — the button stays enabled.
-    expect(screen.getByRole("button", { name: "Attack with None" })).toBeEnabled();
-
-    // Selecting the creature enables Confirm, which dispatches the exact engine
-    // action shape with the engine-provided target (no client default target).
-    act(() => {
-      useUiStore.setState({ selectedAttackers: [100] });
-    });
+    // Juggernaut: "This creature attacks each combat if able." CR 508.1d
+    // forbids declining this free attack. The client reads the verdict only.
+    seedAttackDraftScenario([[[100, target]]]);
+    await act(async () => { render(<ActionButton />); });
+    expect(screen.getByRole("button", { name: "Attack with None" })).toBeDisabled();
+    await act(async () => { useUiStore.getState().toggleAttacker(100); });
     const confirm = screen.getByRole("button", { name: "Confirm Attackers (1)" });
     expect(confirm).toBeEnabled();
-    fireEvent.click(confirm);
+    await act(async () => { fireEvent.click(confirm); });
     expect(vi.mocked(dispatchAction)).toHaveBeenCalledWith({
       type: "DeclareAttackers",
-      data: { attacks: [[100, target]] },
+      data: { attacks: [[100, target]], bands: [] },
     });
   });
 
-  it("keeps a selected attacker with empty engine support unsubmitted", () => {
+  it("keeps a selected attacker with empty engine support unsubmitted", async () => {
     const target = { type: "Player", data: 1 } as const;
     const wf: WaitingFor = {
       type: "DeclareAttackers",
@@ -473,16 +470,18 @@ describe("ActionButton", () => {
     useUiStore.setState({ selectedAttackers: [100, 101], blockerAssignments: new Map() });
     vi.mocked(dispatchAction).mockClear();
 
-    render(<ActionButton />);
-    fireEvent.click(screen.getByRole("button", { name: "Confirm Attackers (2)" }));
-
+    // Sea Monster: "This creature can't attack unless defending player
+    // controls an Island." CR 508.1b/c: a missing destination cannot be
+    // papered over by selecting some other attacker.
+    seedAttackDraftScenario([[], [[100, target]]]);
+    await act(async () => { render(<ActionButton />); });
+    const confirm = screen.getByRole("button", { name: "Confirm Attackers (2)" });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
     expect(vi.mocked(dispatchAction)).not.toHaveBeenCalled();
-    expect(screen.getByText("No shared target — switch to Distribute to aim each attacker.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Distribute" }));
-    expect(screen.getByRole("button", { name: "Assign 2 more" })).toBeDisabled();
   });
 
-  it("does not client-gate Block with None on an unassigned must-block creature", () => {
+  it("disables Block with None when the engine says the empty draft is incomplete", () => {
     const wf: WaitingFor = {
       type: "DeclareBlockers",
       data: {
@@ -494,12 +493,14 @@ describe("ActionButton", () => {
     };
     useGameStore.setState({ gameState: createGameState(wf), waitingFor: wf, legalActions: [] });
     useUiStore.setState({ selectedAttackers: [], blockerAssignments: new Map() });
+    seedBlockRooms({ 100: [1] });
+    seedBlockDraftSupport([[100, 200]], "incomplete");
 
     render(<ActionButton />);
-    expect(screen.getByRole("button", { name: "Block with None" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Block with None" })).toBeDisabled();
   });
 
-  it("submits every selected blocker pair without client-side requirement gating", () => {
+  it("submits every selected blocker pair when the exact engine verdict is confirmable", () => {
     const wf: WaitingFor = {
       type: "DeclareBlockers",
       data: {
@@ -511,11 +512,11 @@ describe("ActionButton", () => {
       },
     };
     useGameStore.setState({ gameState: createGameState(wf), waitingFor: wf, legalActions: [] });
-    seedBlockRooms({ 100: [2, 1] });
     useUiStore.setState({
       selectedAttackers: [],
       blockerAssignments: new Map([[100, new Set([200, 201])]]),
     });
+    seedBlockRooms({ 100: [2, 1] });
 
     render(<ActionButton />);
     const confirm = screen.getByRole("button", { name: "Confirm Blockers (2)" });
@@ -541,12 +542,14 @@ describe("ActionButton", () => {
         waitingFor: nextPrompt,
       });
       seedBlockRooms({ 100: [1] });
+      seedBlockDraftScenario([[], [[100, 200]]]);
     });
 
     expect(screen.queryByText("Select the attacker this blocker should defend against")).not.toBeInTheDocument();
     expect(useUiStore.getState().pendingBlocker).toBeNull();
     act(() => useUiStore.getState().combatClickHandler?.(100));
     act(() => useUiStore.getState().combatClickHandler?.(200));
+    act(() => seedBlockDraftSupport([]));
     fireEvent.click(screen.getByRole("button", { name: "Confirm Blockers (1)" }));
     expect(dispatchAction).toHaveBeenCalledWith({
       type: "DeclareBlockers", data: { assignments: [[100, 200]] },
@@ -566,8 +569,10 @@ describe("ActionButton", () => {
     expect(screen.queryByText("Select the attacker this blocker should defend against")).not.toBeInTheDocument();
     expect(useUiStore.getState().pendingBlocker).toBeNull();
     expect(useUiStore.getState().blockerAssignments.size).toBe(0);
+    act(() => seedBlockDraftSupport([[100, 200]]));
     act(() => useUiStore.getState().combatClickHandler?.(100));
     act(() => useUiStore.getState().combatClickHandler?.(200));
+    act(() => seedBlockDraftSupport([]));
     fireEvent.click(screen.getByRole("button", { name: "Confirm Blockers (1)" }));
     expect(dispatchAction).toHaveBeenCalledWith({
       type: "DeclareBlockers", data: { assignments: [[100, 200]] },
@@ -791,6 +796,188 @@ describe("ActionButton", () => {
       act(() => usePriorityAttentionStore.getState().publish({ cue: "none", chimeCount: 1 }));
       expect(primary).not.toHaveClass("priority-attention-glow");
       expect(primary).not.toHaveClass("priority-attention-glow-escalated");
+    });
+  });
+});
+
+describe("blocker preview lifecycle", () => {
+  beforeEach(() => {
+    const waitingFor = blockerPrompt();
+    useGameStore.setState({
+      gameMode: "local", gameState: createGameState(waitingFor), waitingFor,
+      legalActions: [], pendingUndoId: null,
+    });
+    useMultiplayerStore.setState({ isSpectator: false, actionPending: false });
+    useUiStore.getState().clearCombatSelection();
+    seedBlockRooms({ 100: [1] });
+    vi.mocked(dispatchAction).mockClear();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it("keeps editing during a delayed reply and accepts only the latest exact proposal", async () => {
+    const prompt: WaitingFor = { type: "DeclareBlockers", data: {
+      player: 0, valid_blocker_ids: [100], valid_block_targets: { 100: [200, 201] },
+      block_capacities: { 100: 2 },
+    } };
+    useGameStore.setState({ waitingFor: prompt, gameState: createGameState(prompt) });
+    seedBlockRooms({ 100: [2, 1] });
+    const scenario = seedBlockDraftScenario([[[100, 200], [100, 201]]], false);
+    const pending: { request: InteractionPreviewRequest; resolve: (answer: InteractionPreview) => void }[] = [];
+    scenario.previewInteraction.mockImplementation((request) => {
+      const reply = Promise.withResolvers<InteractionPreview>();
+      pending.push({ request, resolve: reply.resolve });
+      return reply.promise;
+    });
+    render(<ActionButton />);
+    act(() => useUiStore.getState().combatClickHandler?.(100));
+    act(() => useUiStore.getState().combatClickHandler?.(200));
+    act(() => useUiStore.getState().combatClickHandler?.(201));
+    expect(useUiStore.getState().blockDraftProposal?.get(100)).toEqual(new Set([200, 201]));
+    expect(useUiStore.getState().blockerAssignments.size).toBe(0);
+    expect(screen.getByRole("button", { name: "Confirm Blockers (2)" })).toBeDisabled();
+
+    const latest = pending.at(-1)!;
+    await act(async () => latest.resolve(scenario.answer(latest.request)));
+    expect(screen.getByRole("button", { name: "Confirm Blockers (2)" })).toBeEnabled();
+    await act(async () => {
+      for (const earlier of pending.slice(0, -1)) earlier.resolve(scenario.answer(earlier.request));
+    });
+    expect(useUiStore.getState().blockerAssignments.get(100)).toEqual(new Set([200, 201]));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Blockers (2)" }));
+    expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({
+      type: "DeclareBlockers", data: { assignments: [[100, 200], [100, 201]] },
+    });
+  });
+
+  it.each(["unsupported", "no-draft", "refused", "timeout"] as const)(
+    "%s preview leaves an explicit authoritative submission and a working retry",
+    async (failure) => {
+      if (failure === "timeout") vi.useFakeTimers();
+      const scenario = seedBlockDraftScenario([[], [[100, 200]]], false);
+      if (failure === "unsupported") {
+        useGameStore.setState((s) => ({ adapter: { ...s.adapter!, previewInteraction: undefined } }));
+      } else if (failure === "no-draft") {
+        scenario.previewInteraction.mockImplementation(async (request) => ({
+          ...scenario.answer(request), draft: null,
+          status: { type: "rejected", data: { reason: "constraintUnsatisfied" } },
+          outcome: "rejected", summaries: ["confirmUnavailable"],
+          progress: { selected: 0, minimum: 0, maximum: null, aggregate: null, confirmable: false },
+        }));
+      } else if (failure === "refused") {
+        scenario.previewInteraction.mockRejectedValue(new Error("Preview refused"));
+      } else {
+        scenario.previewInteraction.mockImplementation(() => Promise.withResolvers<InteractionPreview>().promise);
+      }
+      render(<ActionButton />);
+      act(() => useUiStore.getState().combatClickHandler?.(100));
+      act(() => useUiStore.getState().combatClickHandler?.(200));
+      await act(async () => {
+        if (failure === "timeout") vi.advanceTimersByTime(5000);
+      });
+      expect(useUiStore.getState().blockerAssignments.size).toBe(0);
+      const submit = screen.getByRole("button", { name: "Submit Blockers for Validation" });
+      expect(submit).toBeEnabled();
+      fireEvent.click(submit);
+      expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({
+        type: "DeclareBlockers", data: { assignments: [[100, 200]] },
+      });
+
+      scenario.previewInteraction.mockImplementation(async (request) => scenario.answer(request));
+      useGameStore.setState((s) => ({ adapter: { ...s.adapter!, previewInteraction: scenario.previewInteraction } }));
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Retry block preview" })));
+      expect(screen.getByRole("button", { name: "Confirm Blockers (1)" })).toBeEnabled();
+      expect(useUiStore.getState().blockDraftProposal).toBeNull();
+      expect(useUiStore.getState().blockerAssignments.get(100)).toEqual(new Set([200]));
+    },
+  );
+});
+
+describe("combat preview admission through the real client ingress", () => {
+  beforeEach(() => {
+    useUiStore.setState(useUiStore.getInitialState());
+    useMultiplayerStore.setState({ isSpectator: false, actionPending: false });
+    vi.mocked(dispatchAction).mockClear();
+  });
+  afterEach(cleanup);
+
+  it.each(["all", "group", "drag"] as const)("does not install Silent Arbiter's illegal %s batch", async (path) => {
+    const target = { type: "Player", data: 1 } as const;
+    const prompt: WaitingFor = { type: "DeclareAttackers", data: {
+      player: 0, valid_attacker_ids: [100, 101], valid_attack_targets: [target],
+      valid_attack_targets_by_attacker: { 100: [target], 101: [target] },
+    } };
+    useGameStore.setState({ gameMode: "local", waitingFor: prompt, pendingUndoId: null,
+      gameState: { ...createGameState(prompt), phase: "DeclareAttackers", active_player: 0, auto_pass: {} } });
+    // Silent Arbiter: "No more than one creature can attack each combat."
+    const scenario = seedAttackDraftScenario([[], [[100, target]], [[101, target]]]);
+    await act(async () => { render(<ActionButton />); });
+    await act(async () => { useUiStore.getState().stageAttacker(100, target); });
+    expect(useUiStore.getState().attackTargetAssignments.get(100)).toEqual(target);
+    await act(async () => {
+      const ui = useUiStore.getState();
+      if (path === "all") ui.selectAllAttackers([100, 101]);
+      else if (path === "group") ui.setGroupSelectedAttackers([100, 101], [100, 101]);
+      else ui.stageAttacker(101, target);
+    });
+    expect(scenario.previewInteraction).toHaveBeenCalled();
+    expect(useUiStore.getState().selectedAttackers).toEqual([100]);
+    expect([...useUiStore.getState().attackTargetAssignments]).toEqual([[100, target]]);
+    expect(dispatchAction).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Confirm Attackers (1)" })); });
+    expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({
+      type: "DeclareAttackers", data: { attacks: [[100, target]], bands: [] },
+    });
+  });
+
+  it("keeps an unavailable attack edit off-board and permits explicit validation and retry", async () => {
+    const prompt = attackerPrompt();
+    const target = { type: "Player", data: 1 } as const;
+    useGameStore.setState({ gameMode: "local", waitingFor: prompt, pendingUndoId: null,
+      gameState: { ...createGameState(prompt), phase: "DeclareAttackers", active_player: 0, auto_pass: {} } });
+    const scenario = seedAttackDraftScenario([[], [[100, target]]]);
+    useGameStore.setState((s) => ({ adapter: { ...s.adapter!, previewInteraction: undefined } }));
+    await act(async () => { render(<ActionButton />); });
+    await act(async () => { useUiStore.getState().toggleAttacker(100); });
+    expect(useUiStore.getState().selectedAttackers).toEqual([]);
+    expect(useUiStore.getState().attackDraftProposal?.selected).toEqual([100]);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Submit Attackers for Validation" })); });
+    expect(dispatchAction).toHaveBeenCalledWith({
+      type: "DeclareAttackers", data: { attacks: [[100, target]], bands: [] },
+    });
+    useGameStore.setState((s) => ({ adapter: { ...s.adapter!, previewInteraction: scenario.previewInteraction } }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry attack preview" })); });
+    expect(useUiStore.getState().attackDraftProposal).toBeNull();
+    expect(useUiStore.getState().selectedAttackers).toEqual([100]);
+  });
+
+  it("retains a rejected Menace draft's frontier without installing an illegal completed block", async () => {
+    const prompt: WaitingFor = { type: "DeclareBlockers", data: {
+      player: 0, valid_blocker_ids: [100, 101], valid_block_targets: { 100: [200], 101: [200] },
+      block_capacities: { 100: 1, 101: 1 },
+    } };
+    useGameStore.setState({ gameMode: "local", waitingFor: prompt, pendingUndoId: null,
+      gameState: { ...createGameState(prompt), auto_pass: {} } });
+    seedBlockRooms({ 100: [1], 101: [1] });
+    seedBlockDraftScenario([[], [[100, 200], [101, 200]]], false);
+    await act(async () => { render(<ActionButton />); });
+    await act(async () => {
+      useUiStore.getState().combatClickHandler?.(100);
+      useUiStore.getState().combatClickHandler?.(200);
+    });
+    expect(screen.getByRole("button", { name: "Confirm Blockers (1)" })).toBeDisabled();
+    await act(async () => {
+      useUiStore.getState().combatClickHandler?.(101);
+      useUiStore.getState().combatClickHandler?.(200);
+    });
+    const confirm = screen.getByRole("button", { name: "Confirm Blockers (2)" });
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({
+      type: "DeclareBlockers", data: { assignments: [[100, 200], [101, 200]] },
     });
   });
 });

@@ -41,15 +41,16 @@ use crate::types::interaction::{
     InteractionActionCode, InteractionActionId, InteractionAggregateFunction,
     InteractionAttachmentFan, InteractionAttachmentFanChild, InteractionAttachmentView,
     InteractionAttachmentViewCard, InteractionAvailability, InteractionChoice, InteractionChoiceId,
-    InteractionChoiceStatus, InteractionDamageAssignmentMode, InteractionGroupConstraint,
-    InteractionId, InteractionIntentCode, InteractionManaAbilityActivationScope,
-    InteractionManaColor, InteractionManaComparator, InteractionManaRestriction,
-    InteractionManaSpecialAction, InteractionManaSpellCostCriterion, InteractionManaSpellProperty,
-    InteractionManaZoneSpendPolarity, InteractionObjectProperty, InteractionOpportunity,
-    InteractionOpportunityResponse, InteractionOutcomeCode, InteractionPresentationSurface,
-    InteractionPreview, InteractionPreviewRequest, InteractionPreviewStatus, InteractionProgress,
-    InteractionReasonCode, InteractionRelationConstraint, InteractionRelationSourceConstraint,
-    InteractionResponse, InteractionResponseSpec, InteractionRoleCode, InteractionSessionId,
+    InteractionChoiceStatus, InteractionDamageAssignmentMode, InteractionDraftAssessment,
+    InteractionDraftVerdict, InteractionGroupConstraint, InteractionId, InteractionIntentCode,
+    InteractionManaAbilityActivationScope, InteractionManaColor, InteractionManaComparator,
+    InteractionManaRestriction, InteractionManaSpecialAction, InteractionManaSpellCostCriterion,
+    InteractionManaSpellProperty, InteractionManaZoneSpendPolarity, InteractionObjectProperty,
+    InteractionOpportunity, InteractionOpportunityResponse, InteractionOutcomeCode,
+    InteractionPresentationSurface, InteractionPreview, InteractionPreviewRequest,
+    InteractionPreviewStatus, InteractionProgress, InteractionReasonCode, InteractionRelation,
+    InteractionRelationConstraint, InteractionRelationSourceConstraint, InteractionResponse,
+    InteractionResponseSpec, InteractionRoleCode, InteractionSessionId,
     InteractionShortcutCountSpec, InteractionShortcutDecision, InteractionShortcutPin,
     InteractionShortcutPoint, InteractionShortcutPointKind, InteractionShortcutPreview,
     InteractionShortcutPreviewEntry, InteractionShortcutPreviewFamily, InteractionShortcutReply,
@@ -66,7 +67,7 @@ use crate::types::match_config::DeckCardCount;
 use crate::types::player::PlayerId;
 use crate::types::zones::Zone;
 
-use super::combat::AttackTarget;
+use super::combat::{assess_attacker_draft, assess_blocker_draft, AttackTarget, DraftVerdict};
 use super::derived_views::{family_of, payload_seat, UnboundedFamily};
 use super::dungeon::DungeonId;
 use super::engine::{
@@ -1790,6 +1791,203 @@ fn combat_relation_projection(
         return Err(InteractionReasonCode::PayloadTooLarge);
     }
     Ok(Some(projection))
+}
+
+/// CR 508.1 / CR 509.1: answer the three-way draft question for a combat
+/// relation preview. Returns `Ok(None)` for any non-combat prompt or a response
+/// that is not a relation draft, so the ordinary preview path is unchanged.
+fn combat_draft_assessment(
+    state: &GameState,
+    filtered: &GameState,
+    interaction_id: &InteractionId,
+    response: &InteractionResponse,
+) -> Result<Option<InteractionDraftAssessment>, InteractionReasonCode> {
+    let InteractionResponse::Relations {
+        relations,
+        sources: selected_sources,
+    } = response
+    else {
+        return Ok(None);
+    };
+    let expected_action = match &filtered.waiting_for {
+        WaitingFor::DeclareAttackers { .. } => CombatRelationAction::Attackers,
+        WaitingFor::DeclareBlockers { .. } => CombatRelationAction::Blockers,
+        _ => return Ok(None),
+    };
+    let Some(projection) = combat_relation_projection(&filtered.waiting_for, expected_action)?
+    else {
+        return Ok(None);
+    };
+    let source_indices = (0..projection.sources.len())
+        .map(|index| (interaction_choice_id(interaction_id, 'r', index), index))
+        .collect::<HashMap<_, _>>();
+    let target_indices = (0..projection.targets.len())
+        .map(|index| (interaction_choice_id(interaction_id, 'd', index), index))
+        .collect::<HashMap<_, _>>();
+    let mut decoded = Vec::with_capacity(relations.len());
+    let mut seen_relations = HashSet::with_capacity(relations.len());
+    for relation in relations {
+        let source_index = *source_indices
+            .get(&relation.source_id)
+            .ok_or(InteractionReasonCode::UnknownChoice)?;
+        let target_index = *target_indices
+            .get(&relation.target_id)
+            .ok_or(InteractionReasonCode::UnknownChoice)?;
+        if !projection.legal_target_indices[source_index].contains(&target_index)
+            || !seen_relations.insert((source_index, target_index))
+        {
+            return Err(InteractionReasonCode::ConstraintUnsatisfied);
+        }
+        if expected_action == CombatRelationAction::Blockers && relation.group.is_some() {
+            return Err(InteractionReasonCode::ConstraintUnsatisfied);
+        }
+        decoded.push((source_index, target_index, relation.group));
+    }
+    let mut selected = Vec::with_capacity(selected_sources.len());
+    for source in selected_sources {
+        let source_index = *source_indices
+            .get(source)
+            .ok_or(InteractionReasonCode::UnknownChoice)?;
+        if selected.contains(&source_index) {
+            return Err(InteractionReasonCode::ConstraintUnsatisfied);
+        }
+        selected.push(source_index);
+    }
+
+    let additions = match expected_action {
+        CombatRelationAction::Blockers => {
+            let WaitingFor::DeclareBlockers { player, .. } = &filtered.waiting_for else {
+                return Ok(None);
+            };
+            if !selected.is_empty() {
+                return Err(InteractionReasonCode::ConstraintUnsatisfied);
+            }
+            let pins: Vec<(ObjectId, ObjectId)> = decoded
+                .iter()
+                .map(|(source_index, target_index, _)| {
+                    let CombatRelationTarget::Object(attacker) = projection.targets[*target_index]
+                    else {
+                        return Err(InteractionReasonCode::MalformedResponse);
+                    };
+                    Ok((projection.sources[*source_index], attacker))
+                })
+                .collect::<Result<_, _>>()?;
+            let assessment = assess_blocker_draft(state, *player, &pins)
+                .map_err(|_| InteractionReasonCode::ConstraintUnsatisfied)?;
+            (
+                assessment.verdict,
+                assessment
+                    .additions
+                    .into_iter()
+                    .filter_map(|(blocker, attacker)| {
+                        relation_edge_ids(
+                            interaction_id,
+                            &projection,
+                            CombatRelationEdge::Blockers { blocker, attacker },
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        }
+        CombatRelationAction::Attackers => {
+            let mut bands = BTreeMap::<u32, Vec<ObjectId>>::new();
+            for &(source_index, _, group) in &decoded {
+                if let Some(group) = group {
+                    bands
+                        .entry(group)
+                        .or_default()
+                        .push(projection.sources[source_index]);
+                }
+            }
+            let bands: Vec<_> = bands.into_values().collect();
+            let pins: Vec<(ObjectId, AttackTarget)> = decoded
+                .iter()
+                .map(|(source_index, target_index, _)| {
+                    let CombatRelationTarget::Attack(target) = projection.targets[*target_index]
+                    else {
+                        return Err(InteractionReasonCode::MalformedResponse);
+                    };
+                    Ok((projection.sources[*source_index], target))
+                })
+                .collect::<Result<_, _>>()?;
+            let selected_ids: Vec<ObjectId> = selected
+                .iter()
+                .map(|index| projection.sources[*index])
+                .collect();
+            let assessment = assess_attacker_draft(state, &pins, &selected_ids, &bands)
+                .map_err(|_| InteractionReasonCode::ConstraintUnsatisfied)?;
+            (
+                assessment.verdict,
+                assessment
+                    .additions
+                    .into_iter()
+                    .filter_map(|(attacker, target)| {
+                        relation_edge_ids(
+                            interaction_id,
+                            &projection,
+                            CombatRelationEdge::Attackers { attacker, target },
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        }
+    };
+    if additions.1.len() > MAX_INTERACTION_LIST_LEN {
+        return Err(InteractionReasonCode::PayloadTooLarge);
+    }
+    Ok(Some(InteractionDraftAssessment {
+        verdict: match additions.0 {
+            DraftVerdict::Confirmable => InteractionDraftVerdict::Confirmable,
+            DraftVerdict::Incomplete => InteractionDraftVerdict::Incomplete,
+            DraftVerdict::Impossible => InteractionDraftVerdict::Impossible,
+            DraftVerdict::PayableUnproved => InteractionDraftVerdict::PayableUnproved,
+            DraftVerdict::Unavailable => InteractionDraftVerdict::Unavailable,
+        },
+        additions: additions.1,
+    }))
+}
+
+enum CombatRelationEdge {
+    Attackers {
+        attacker: ObjectId,
+        target: AttackTarget,
+    },
+    Blockers {
+        blocker: ObjectId,
+        attacker: ObjectId,
+    },
+}
+
+fn relation_edge_ids(
+    interaction_id: &InteractionId,
+    projection: &CombatRelationProjection,
+    edge: CombatRelationEdge,
+) -> Option<InteractionRelation> {
+    let (source_index, target_index) = match edge {
+        CombatRelationEdge::Attackers { attacker, target } => (
+            projection
+                .sources
+                .iter()
+                .position(|id| *id == attacker)?,
+            projection.targets.iter().position(|candidate| {
+                matches!(candidate, CombatRelationTarget::Attack(found) if *found == target)
+            })?,
+        ),
+        CombatRelationEdge::Blockers { blocker, attacker } => (
+            projection
+                .sources
+                .iter()
+                .position(|id| *id == blocker)?,
+            projection.targets.iter().position(|candidate| {
+                matches!(candidate, CombatRelationTarget::Object(found) if *found == attacker)
+            })?,
+        ),
+    };
+    Some(InteractionRelation {
+        source_id: interaction_choice_id(interaction_id, 'r', source_index),
+        target_id: interaction_choice_id(interaction_id, 'd', target_index),
+        group: None,
+    })
 }
 
 fn mana_route_projection(
@@ -10260,11 +10458,15 @@ fn bound_outbound_response(
                 budget.string(assignment.choice_id.as_str())?;
             }
         }
-        InteractionResponse::Relations { relations } => {
+        InteractionResponse::Relations { relations, sources } => {
             budget.list(relations.len())?;
             for relation in relations {
                 budget.string(relation.source_id.as_str())?;
                 budget.string(relation.target_id.as_str())?;
+            }
+            budget.list(sources.len())?;
+            for source in sources {
+                budget.string(source.as_str())?;
             }
         }
         InteractionResponse::Shortcut { pins, .. } => {
@@ -10381,13 +10583,18 @@ fn validate_response_bounds(response: &InteractionResponse) -> Result<(), Intera
         }
         InteractionResponse::Sequence { choice_ids }
         | InteractionResponse::ManaGroups { choice_ids, .. } => bound_ids(choice_ids),
-        InteractionResponse::Relations { relations } => {
-            if relations.len() > MAX_INTERACTION_LIST_LEN {
+        InteractionResponse::Relations { relations, sources } => {
+            if relations.len() > MAX_INTERACTION_LIST_LEN
+                || sources.len() > MAX_INTERACTION_LIST_LEN
+            {
                 return Err(InteractionReasonCode::PayloadTooLarge);
             }
             for relation in relations {
                 bound_string(relation.source_id.as_str())?;
                 bound_string(relation.target_id.as_str())?;
+            }
+            for source in sources {
+                bound_string(source.as_str())?;
             }
             Ok(())
         }
@@ -10696,7 +10903,11 @@ fn materialize_combat_relation_response(
     projection: &CombatRelationProjection,
     response: &InteractionResponse,
 ) -> Result<(GameAction, InteractionProgress), InteractionReasonCode> {
-    let InteractionResponse::Relations { relations } = response else {
+    let InteractionResponse::Relations {
+        relations,
+        sources: selected_sources,
+    } = response
+    else {
         return Err(InteractionReasonCode::MalformedResponse);
     };
     if relations.len() > projection.max {
@@ -10732,6 +10943,33 @@ fn materialize_combat_relation_response(
             return Err(InteractionReasonCode::ConstraintUnsatisfied);
         }
         decoded.push((source_index, target_index, relation.group));
+    }
+    // CR 508.1a: a selected attacker must be assigned a target in a submitted
+    // declaration; selected-and-unassigned is a draft-only state. A block
+    // declaration has no separate selected-source concept.
+    let mut selected_indices = HashSet::with_capacity(selected_sources.len());
+    for source in selected_sources {
+        let source_index = *source_indices
+            .get(source)
+            .ok_or(InteractionReasonCode::UnknownChoice)?;
+        if !selected_indices.insert(source_index) {
+            return Err(InteractionReasonCode::ConstraintUnsatisfied);
+        }
+    }
+    match projection.action {
+        CombatRelationAction::Attackers => {
+            if selected_indices
+                .iter()
+                .any(|source_index| !seen_sources.contains(source_index))
+            {
+                return Err(InteractionReasonCode::ConstraintUnsatisfied);
+            }
+        }
+        CombatRelationAction::Blockers => {
+            if !selected_indices.is_empty() {
+                return Err(InteractionReasonCode::ConstraintUnsatisfied);
+            }
+        }
     }
     let action = match projection.action {
         CombatRelationAction::Attackers => {
@@ -12102,6 +12340,17 @@ pub fn preview_interaction(
         outcome: InteractionOutcomeCode::Rejected,
         summaries: vec![InteractionSummaryCode::ConfirmUnavailable],
         shortcut_preview: None,
+        draft: None,
+    };
+    let rejected_draft = |reason, progress, draft| InteractionPreview {
+        request_id: request.request_id.clone(),
+        interaction_id: request.interaction_id.clone(),
+        status: InteractionPreviewStatus::Rejected { reason },
+        progress,
+        outcome: InteractionOutcomeCode::Rejected,
+        summaries: vec![InteractionSummaryCode::ConfirmUnavailable],
+        shortcut_preview: None,
+        draft: Some(draft),
     };
 
     if bound_string(request.request_id.as_str())
@@ -12119,6 +12368,44 @@ pub fn preview_interaction(
         Err(reason) => return rejected(reason, InteractionProgress::default()),
     };
     let filtered = visibility::filter_state_for_viewer(state, actor);
+    let draft =
+        match combat_draft_assessment(state, &filtered, &request.interaction_id, &request.response)
+        {
+            Ok(draft) => draft,
+            Err(reason) => return rejected(reason, InteractionProgress::default()),
+        };
+    if let Some(assessment) = &draft {
+        // CR 508.1h-j + CR 509.1d-f: structural draft proof never spends or
+        // certifies payment. Do not enter the unbounded declaration validator
+        // again through simulation after the bounded assessment.
+        if !matches!(assessment.verdict, InteractionDraftVerdict::Confirmable | InteractionDraftVerdict::PayableUnproved) {
+            return rejected_draft(
+                if assessment.verdict == InteractionDraftVerdict::Unavailable {
+                    InteractionReasonCode::UnsupportedResponse
+                } else {
+                    InteractionReasonCode::ConstraintUnsatisfied
+                },
+                InteractionProgress {
+                    selected: 0,
+                    minimum: 0,
+                    maximum: None,
+                    aggregate: None,
+                    confirmable: false,
+                },
+                assessment.clone(),
+            );
+        }
+        return InteractionPreview {
+            request_id: request.request_id.clone(),
+            interaction_id: request.interaction_id.clone(),
+            status: InteractionPreviewStatus::Confirmable,
+            progress: InteractionProgress { confirmable: true, ..InteractionProgress::default() },
+            outcome: InteractionOutcomeCode::Preserved,
+            summaries: vec![InteractionSummaryCode::ConfirmAvailable],
+            shortcut_preview: None,
+            draft,
+        };
+    }
     let (action, progress) = match materialize_response(
         state,
         &filtered,
@@ -12154,6 +12441,7 @@ pub fn preview_interaction(
                 &request.interaction_id,
                 &request.response,
             ),
+            draft,
         },
         Err(_) => rejected(InteractionReasonCode::ReducerRejected, progress),
     }
@@ -12176,6 +12464,39 @@ pub fn preview_interaction_with_rejection(
         .map_err(action_rejection_for_interaction_reason)?
         .semantic_owner;
     let filtered = visibility::filter_state_for_viewer(state, actor);
+    let draft =
+        combat_draft_assessment(state, &filtered, &request.interaction_id, &request.response)
+            .map_err(action_rejection_for_interaction_reason)?;
+    if let Some(assessment) = &draft {
+        if !matches!(assessment.verdict, InteractionDraftVerdict::Confirmable | InteractionDraftVerdict::PayableUnproved) {
+            return Ok(InteractionPreview {
+                request_id: request.request_id.clone(),
+                interaction_id: request.interaction_id.clone(),
+                status: InteractionPreviewStatus::Rejected {
+                    reason: if assessment.verdict == InteractionDraftVerdict::Unavailable {
+                        InteractionReasonCode::UnsupportedResponse
+                    } else {
+                        InteractionReasonCode::ConstraintUnsatisfied
+                    },
+                },
+                progress: InteractionProgress::default(),
+                outcome: InteractionOutcomeCode::Rejected,
+                summaries: vec![InteractionSummaryCode::ConfirmUnavailable],
+                shortcut_preview: None,
+                draft: Some(assessment.clone()),
+            });
+        }
+        return Ok(InteractionPreview {
+            request_id: request.request_id.clone(),
+            interaction_id: request.interaction_id.clone(),
+            status: InteractionPreviewStatus::Confirmable,
+            progress: InteractionProgress { confirmable: true, ..InteractionProgress::default() },
+            outcome: InteractionOutcomeCode::Preserved,
+            summaries: vec![InteractionSummaryCode::ConfirmAvailable],
+            shortcut_preview: None,
+            draft,
+        });
+    }
     let (action, progress) = materialize_response(
         state,
         &filtered,
@@ -12217,6 +12538,7 @@ pub fn preview_interaction_with_rejection(
             &request.interaction_id,
             &request.response,
         ),
+        draft,
     })
 }
 

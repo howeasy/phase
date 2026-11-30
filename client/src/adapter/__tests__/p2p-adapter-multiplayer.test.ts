@@ -10685,6 +10685,16 @@ describe("P2P interaction preview", () => {
     return adapter;
   }
 
+  it("settles an interaction preview when sending fails without disconnecting", async () => {
+    const conn = new FakeDataConnection();
+    const adapter = await authenticatedGuest(conn);
+    vi.spyOn(adapter as unknown as { send: (message: unknown) => Promise<boolean> }, "send")
+      .mockResolvedValueOnce(false);
+
+    await expect(adapter.previewInteraction(request("unsent") as never, 1))
+      .rejects.toMatchObject({ message: "Failed to send interaction preview" });
+  });
+
   // Row 8, guest leg: the guest sends the authored request VERBATIM.
   it("sends the guest's authored request verbatim", async () => {
     const conn = new FakeDataConnection();

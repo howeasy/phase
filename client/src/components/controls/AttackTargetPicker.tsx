@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { Trans, useTranslation } from "react-i18next";
 
@@ -28,6 +28,7 @@ import type { TooltipTouch } from "../ui/GameplayTooltip.tsx";
 import { useAimDrag } from "../../hooks/useAimDrag.ts";
 import { AimDragArrow } from "../targeting/AimDragArrow.tsx";
 import { targetRefAtPoint } from "../../game/targetRefAtPoint.ts";
+import { attackSupportIsLive, draftCanRetain, draftCanSubmit, requestAttackDraftSupport, type AttackDraftSupport } from "../../game/choiceDraft";
 
 /** Internal assignment map: every attacker maps to its chosen target, or `null`
  *  while it sits in the Unassigned bucket. */
@@ -102,6 +103,45 @@ export function AttackTargetPicker({
   const [expandedStack, setExpandedStack] = useState<string | null>(null);
   const [aimedAttacker, setAimedAttacker] = useState<ObjectId | null>(null);
   const shouldReduceMotion = useReducedMotion();
+  const [support, setSupport] = useState<AttackDraftSupport | null>(null);
+  const editSequence = useRef(0);
+  const prompt = useGameStore((s) => s.waitingFor);
+  const viewer = useGameStore((s) => s.viewerInteraction);
+  const epoch = useGameStore((s) => s.engineCommitEpoch);
+  const [previewRevision, setPreviewRevision] = useState(0);
+  const [editTargets, setEditTargets] = useState<ReadonlyMap<ObjectId, AttackTarget[]>>(new Map());
+  useEffect(() => () => { editSequence.current += 1; }, []);
+  useEffect(() => {
+    let cancelled = false;
+    const aimed = aimedAssignments(assignments);
+    setSupport(null);
+    setEditTargets(new Map());
+    void Promise.all([
+      requestAttackDraftSupport(selectedAttackers, aimed),
+      ...[...aimed.keys()].map(async (id) => {
+        const unpinned = new Map(aimed);
+        unpinned.delete(id);
+        return { id, answer: await requestAttackDraftSupport(selectedAttackers, unpinned) };
+      }),
+    ] as const).then(([answer, ...replacements]) => {
+      if (cancelled) return;
+      setSupport(answer);
+      const targets = new Map(answer?.additions);
+      for (const replacement of replacements) {
+        const row = replacement.answer?.additions.get(replacement.id);
+        if (row) targets.set(replacement.id, row);
+      }
+      setEditTargets(targets);
+    }).catch(() => { if (!cancelled) setSupport(null); });
+    return () => { cancelled = true; };
+  }, [assignments, selectedAttackers, prompt, viewer, epoch, previewRevision]);
+  const liveSupport = attackSupportIsLive(support) ? support : null;
+  const supportedTargets = (id: ObjectId) => liveSupport ? editTargets.get(id) ?? [] : [];
+  const canIncrement = (stack: AttackerStack, target: AttackTarget) => {
+    const id = lowestUnassigned(stack, assignments);
+    return id !== null && (liveSupport?.verdict === "unavailable"
+      || supportedTargets(id).some((offered) => attackTargetKey(offered) === attackTargetKey(target)));
+  };
 
   const gameState = useGameStore((s) => s.gameState);
   const playerNames = useMultiplayerStore((s) => s.playerNames);
@@ -137,8 +177,8 @@ export function AttackTargetPicker({
     [sortTargets, validTargetsByAttacker, validTargets],
   );
 
-  // "Attack All" offers only targets EVERY selected attacker may legally attack
-  // (the intersection of their engine-provided legal sets, CR 508.1c).
+  // This intersection supplies batch proposals, not joint legality. Each
+  // button previews its entire pinned batch before placing or submitting it.
   const attackAllTargets = useMemo(
     () => sortTargets(commonAttackTargets(selectedAttackers, validTargetsByAttacker, validTargets)),
     [sortTargets, selectedAttackers, validTargetsByAttacker, validTargets],
@@ -243,22 +283,27 @@ export function AttackTargetPicker({
     return obj ? getSeatColor(obj.controller, seatOrder) : undefined;
   }
 
-  function handleAttackAll(target: AttackTarget) {
-    // `attackAllTargets` is already the intersection of every selected
-    // attacker's engine-provided legal set, so any offered target is legal for
-    // all of them (CR 508.1c). No client legality re-check.
-    onConfirm(selectedAttackers.map((id) => [id, target]));
+  async function handleAttackAll(target: AttackTarget) {
+    const sequence = ++editSequence.current;
+    const attacks = selectedAttackers.map((id): [ObjectId, AttackTarget] => [id, target]);
+    const answer = await requestAttackDraftSupport(selectedAttackers, new Map(attacks));
+    if (sequence === editSequence.current && attackSupportIsLive(answer)
+      && (draftCanSubmit(answer.verdict) || answer.verdict === "unavailable")) onConfirm(attacks);
   }
 
   // --- Distribute-mode assignment mutations (all clone-then-mutate; pure
   // transforms live at module scope for deterministic, testable moves). ---
 
   function mutate(fn: (next: AssignmentMap) => void) {
-    setAssignments((prev) => {
-      const next = new Map(prev);
-      fn(next);
-      return next;
-    });
+    const next = new Map(assignments);
+    fn(next);
+    const sequence = ++editSequence.current;
+    void requestAttackDraftSupport(selectedAttackers, aimedAssignments(next)).then((answer) => {
+      if (sequence !== editSequence.current || !attackSupportIsLive(answer)
+        || (!draftCanRetain(answer.verdict) && answer.verdict !== "unavailable")) return;
+      setAssignments(next);
+      setSupport(answer);
+    }).catch(() => { /* Keep the last accepted placement. */ });
   }
 
   /** +1: claim the lowest-id Unassigned member of the stack for this target. */
@@ -340,11 +385,7 @@ export function AttackTargetPicker({
   }
 
   function handleDistributeConfirm() {
-    // The button is disabled while anything is unassigned; guard here too so a
-    // stray call can't submit an incomplete set. Target legality is the engine's
-    // job — every stepper only offered engine-provided targets (CR 508.1c).
-    if (unassignedTotal > 0) return;
-    // The gate guarantees no nulls, but flatMap also makes the types sound.
+    if (unassignedTotal > 0 || (!draftCanSubmit(liveSupport?.verdict) && liveSupport?.verdict !== "unavailable")) return;
     const attacks = selectedAttackers.flatMap((id): [ObjectId, AttackTarget][] => {
       const target = assignments.get(id);
       return target ? [[id, target]] : [];
@@ -358,7 +399,7 @@ export function AttackTargetPicker({
 
   const sidePadding = mode === "all" ? "px-8" : "px-4 sm:px-6";
   const aimedTargets = aimedAttacker !== null && selectedAttackers.includes(aimedAttacker)
-    ? targetsFor(aimedAttacker)
+    ? supportedTargets(aimedAttacker)
     : [];
 
   return (
@@ -429,7 +470,8 @@ export function AttackTargetPicker({
                     {selectedAttackers.map((id) => (
                       <AttackerAimChip key={id} objectId={id}
                         name={gameState?.objects[id]?.name ?? String(id)}
-                        targets={targetsFor(id)}
+                        targets={supportedTargets(id)}
+                        identity={assignments}
                         selected={aimedAttacker === id}
                         onSelect={() => setAimedAttacker((current) => current === id ? null : id)}
                         onAssign={(target) => {
@@ -627,7 +669,7 @@ export function AttackTargetPicker({
                                       count={count}
                                       color={getTargetSeatColor(target)}
                                       canDec={count > 0}
-                                      canInc={unassigned > 0}
+                                      canInc={canIncrement(stack, target)}
                                       onDec={() => decFromTarget(stack, target)}
                                       onInc={() => incOnTarget(stack, target)}
                                       onAll={() => allOfStackToTarget(stack, target)}
@@ -712,7 +754,7 @@ export function AttackTargetPicker({
                                       count={count}
                                       color={color}
                                       canDec={count > 0}
-                                      canInc={unassigned > 0}
+                                      canInc={canIncrement(stack, target)}
                                       onDec={() => decFromTarget(stack, target)}
                                       onInc={() => incOnTarget(stack, target)}
                                       onAll={() => allOfStackToTarget(stack, target)}
@@ -735,16 +777,25 @@ export function AttackTargetPicker({
 
             {/* Footer — pinned actions, so Confirm/Cancel never scroll away */}
             <div className={`shrink-0 border-t border-white/10 pb-5 pt-3 ${sidePadding}`}>
+              {liveSupport?.verdict === "unavailable" && (
+                <div role="status" className="mb-2 text-xs text-amber-300">
+                  {t("actionButton.attackPreviewUnavailable")}
+                  <button onClick={() => setPreviewRevision((value) => value + 1)} className="ml-2 underline">
+                    {t("actionButton.retryAttackPreview")}
+                  </button>
+                </div>
+              )}
               {mode === "distribute" && (
                 <>
                   <button
                     onClick={handleDistributeConfirm}
-                    disabled={unassignedTotal > 0}
-                    className={`w-full ${gameButtonClass({ tone: "emerald", size: "md", disabled: unassignedTotal > 0 })}`}
+                    disabled={unassignedTotal > 0 || (!draftCanSubmit(liveSupport?.verdict) && liveSupport?.verdict !== "unavailable")}
+                    className={`w-full ${gameButtonClass({ tone: "emerald", size: "md", disabled: unassignedTotal > 0 || (!draftCanSubmit(liveSupport?.verdict) && liveSupport?.verdict !== "unavailable") })}`}
                   >
                     {unassignedTotal > 0
                       ? t("attackTargetPicker.assignRemaining", { count: unassignedTotal })
-                      : t("attackTargetPicker.confirmDistribute", { count: selectedAttackers.length })}
+                      : liveSupport?.verdict === "unavailable" ? t("actionButton.validateAttackers")
+                        : t("attackTargetPicker.confirmDistribute", { count: selectedAttackers.length })}
                   </button>
                 </>
               )}
@@ -764,9 +815,9 @@ export function AttackTargetPicker({
   );
 }
 
-function AttackerAimChip({ objectId, name, targets, selected, onSelect, onAssign }: {
+function AttackerAimChip({ objectId, name, targets, selected, onSelect, onAssign, identity }: {
   objectId: ObjectId; name: string; targets: AttackTarget[]; selected: boolean;
-  onSelect: () => void; onAssign: (target: AttackTarget) => void;
+  onSelect: () => void; onAssign: (target: AttackTarget) => void; identity: object;
 }) {
   const { t } = useTranslation("game");
   const prompt = useGameStore((s) => s.waitingFor);
@@ -785,7 +836,7 @@ function AttackerAimChip({ objectId, name, targets, selected, onSelect, onAssign
   };
   const aim = useAimDrag({
     enabled,
-    identity: prompt,
+    identity,
     accepts: (point) => resolve(point) !== undefined,
     drop: (point) => { const target = resolve(point); if (target) onAssign(target); },
   });
@@ -850,6 +901,10 @@ function RestoreTab({ onClick }: { onClick: () => void }) {
 }
 
 // --- Pure assignment transforms (deterministic; mutate the passed map). ---
+
+function aimedAssignments(assignments: AssignmentMap): Map<ObjectId, AttackTarget> {
+  return new Map([...assignments].flatMap(([id, target]) => target ? [[id, target] as const] : []));
+}
 
 /** Lowest-id member of the stack currently in the Unassigned bucket, or null. */
 function lowestUnassigned(stack: AttackerStack, map: AssignmentMap): ObjectId | null {

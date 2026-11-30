@@ -160,6 +160,7 @@ mod black_cat_exile_two_face_down;
 mod blessed_orator_other_anthem;
 mod blight_cost_payloads;
 mod block_capacities_blocker_prompt;
+mod block_draft_assessment;
 mod block_pairing_relations;
 mod block_trigger_cardinality;
 mod blocked_by_at_least_threshold;

@@ -202,11 +202,22 @@ export type AmountAssignment = { choiceId: InteractionChoiceId, amount: number, 
 
 export type InteractionRelation = { sourceId: InteractionChoiceId, targetId: InteractionChoiceId, group: number | null, };
 
-export type InteractionResponse = { "type": "choose", "data": { choiceId: InteractionChoiceId, } } | { "type": "select", "data": { choiceIds: Array<InteractionChoiceId>, } } | { "type": "assignAmounts", "data": { assignments: Array<AmountAssignment>, } } | { "type": "assignDamage", "data": { mode: InteractionDamageAssignmentMode, assignments: Array<AmountAssignment>, } } | { "type": "sequence", "data": { choiceIds: Array<InteractionChoiceId>, } } | { "type": "relations", "data": { relations: Array<InteractionRelation>, } } | { "type": "manaGroups", "data": { choiceIds: Array<InteractionChoiceId>, count: number, } } | { "type": "text", "data": { values: Array<string>, } } | { "type": "deckPartition", "data": { main: Array<AmountAssignment>, } } | { "type": "number", "data": { value: number, } } | { "type": "shortcut", "data": { decision: InteractionShortcutDecision, pins: Array<InteractionShortcutPin>, } } | { "type": "shortcutReply", "data": { reply: InteractionShortcutReply, } };
+export type InteractionResponse = { "type": "choose", "data": { choiceId: InteractionChoiceId, } } | { "type": "select", "data": { choiceIds: Array<InteractionChoiceId>, } } | { "type": "assignAmounts", "data": { assignments: Array<AmountAssignment>, } } | { "type": "assignDamage", "data": { mode: InteractionDamageAssignmentMode, assignments: Array<AmountAssignment>, } } | { "type": "sequence", "data": { choiceIds: Array<InteractionChoiceId>, } } | { "type": "relations", "data": { relations: Array<InteractionRelation>, 
+/**
+ * CR 508.1a: attacker sources the player has selected that are not yet
+ * assigned to a target. Every one must attack somewhere in any
+ * completion, so a draft preview cannot treat it as undecided. Empty
+ * for a completed declaration and for block declarations.
+ */
+sources?: Array<InteractionChoiceId>, } } | { "type": "manaGroups", "data": { choiceIds: Array<InteractionChoiceId>, count: number, } } | { "type": "text", "data": { values: Array<string>, } } | { "type": "deckPartition", "data": { main: Array<AmountAssignment>, } } | { "type": "number", "data": { value: number, } } | { "type": "shortcut", "data": { decision: InteractionShortcutDecision, pins: Array<InteractionShortcutPin>, } } | { "type": "shortcutReply", "data": { reply: InteractionShortcutReply, } };
 
 export type InteractionSubmission = { interactionId: InteractionId, response: InteractionResponse, };
 
 export type InteractionPreviewRequest = { requestId: PreviewRequestId, interactionId: InteractionId, response: InteractionResponse, };
+
+export type InteractionDraftVerdict = "confirmable" | "incomplete" | "impossible";
+
+export type InteractionDraftAssessment = { verdict: InteractionDraftVerdict, additions: Array<InteractionRelation>, };
 
 export type InteractionPreviewStatus = { "type": "confirmable" } | { "type": "rejected", "data": { reason: InteractionReasonCode, } };
 
@@ -216,4 +227,10 @@ export type InteractionPreview = { requestId: PreviewRequestId, interactionId: I
  * previewed element in the same shape and vocabulary as an element of the offer's published
  * list, minted by the same producer. Absent unless the request declares a shortcut split.
  */
-shortcutPreview?: InteractionShortcutPreview | null, };
+shortcutPreview?: InteractionShortcutPreview | null, 
+/**
+ * CR 508.1 / CR 509.1: the three-way draft verdict for a combat relation
+ * preview. Present only when this request was a partial declaration draft;
+ * `None` on every other preview.
+ */
+draft?: InteractionDraftAssessment | null, };

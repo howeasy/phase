@@ -13880,20 +13880,27 @@ fn apply_continuous_effect_filtered(
                 if static_mode_carries_directing_source(&resolved_mode) {
                     def = def.source_object(effect.source_id);
                 }
-                // CR 611.2c + CR 509.1c: Idempotency is keyed on the FULL grafted
-                // definition, not just `mode`. Two different casters can install
-                // the same controller-relative lure mode on one permanent with
-                // distinct `source_controller` anchors (each a separate CR 509.1c
-                // requirement — one per opponent-set); a mode-only guard would
-                // silently drop the second caster's requirement. Full-def equality
-                // still collapses the same effect re-applied across layer passes
-                // (identical anchor), so no grant is multiplied.
                 // CR 611.2 + CR 611.2c: A transient rule effect grafted
                 // onto this object does not become one of its abilities.
                 if effect.transient_id.is_some() {
                     def.origin = DefinitionOrigin::Resolution;
                 }
-                if !obj.static_definitions.iter_all().any(|sd| sd == &def) {
+                // CR 509.1c + CR 611.2: separately resolved block requirements
+                // count separately, even with identical bodies and the same
+                // source. Each transient is applied once in layer 6; reseeding
+                // static_definitions from base removes these projections before
+                // the next pass. Structural deduplication loses occurrences.
+                let independent_requirement = effect.transient_id.is_some()
+                    && matches!(
+                        resolved_mode,
+                        StaticMode::MustBlock
+                            | StaticMode::MustBlockAttacker { .. }
+                            | StaticMode::MustBeBlocked { .. }
+                            | StaticMode::MustBeBlockedByAll { .. }
+                    );
+                if independent_requirement
+                    || !obj.static_definitions.iter_all().any(|sd| sd == &def)
+                {
                     obj.static_definitions.push(def);
                 }
             }

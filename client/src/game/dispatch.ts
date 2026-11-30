@@ -1222,14 +1222,16 @@ export async function previewInteractionResponse(
   request: InteractionPreviewRequest,
   actor: number = getPlayerId(),
 ): Promise<InteractionPreview | null> {
-  const { adapter, gameState, gameMode } = useGameStore.getState();
-  if (!adapter || !gameState || gameMode === "spectate" || actor === SPECTATOR_PLAYER_ID) {
+  const { adapter, gameState, gameMode, gameSessionGeneration, pendingUndoId } = useGameStore.getState();
+  if (!adapter || !gameState || pendingUndoId !== null || gameMode === "spectate" || actor === SPECTATOR_PLAYER_ID) {
     return null;
   }
   if (!adapter.previewInteraction) return null;
   const previewEpoch = useGameStore.getState().engineCommitEpoch;
   const preview = await adapter.previewInteraction(request, actor);
-  return useGameStore.getState().engineCommitEpoch === previewEpoch ? preview : null;
+  const live = useGameStore.getState();
+  return live.adapter === adapter && live.gameSessionGeneration === gameSessionGeneration
+    && live.engineCommitEpoch === previewEpoch && live.pendingUndoId === null ? preview : null;
 }
 
 /** Dispatch a standing preference only while its captured game lifecycle is

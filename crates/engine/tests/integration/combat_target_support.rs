@@ -3,8 +3,6 @@
 //! declaration accepted at the unchanged CR 508.1d free threshold; strict
 //! declaration validation remains the authority for the submitted assignment.
 
-use std::collections::HashSet;
-
 use engine::game::combat::{build_declare_attackers_waiting_for, AttackTarget};
 use engine::game::scenario::{GameScenario, P0, P1};
 use engine::game::triggers::drain_order_triggers_with_identity;
@@ -38,9 +36,10 @@ fn declare_attackers_targets(
 
 /// The forced-pair solver must not fall back to the empty declaration. This
 /// exercises the interaction of a global cap with both CombatAlone directions:
-/// the companion-dependent attacker has no selectable pair, while the sole-only
-/// attacker still has its one-attacker witnesses. Every candidate remains a map
-/// key, and the aggregate is exactly the sorted union of support values.
+/// the companion-dependent attacker has no selectable pair, while the
+/// sole-only attacker still has its one-attacker witnesses. The aggregate is
+/// exactly the sorted union of support values; creature-level eligibility is
+/// a separate query from this complete-declaration support map.
 #[test]
 fn selectable_target_support_respects_caps_and_combat_alone_without_empty_fallback() {
     let mut scenario = GameScenario::new_n_player(3, 42);
@@ -69,16 +68,10 @@ fn selectable_target_support_respects_caps_and_combat_alone_without_empty_fallba
         .id();
     let mut runner = scenario.build();
 
-    let (candidates, aggregate, by_attacker) = declare_attackers_targets(runner.state());
-    assert_eq!(
-        by_attacker.keys().copied().collect::<HashSet<_>>(),
-        candidates.into_iter().collect(),
-        "every eligible candidate has an authoritative support entry, including empty support"
-    );
-    assert_eq!(
-        by_attacker.get(&needs_companion),
-        Some(&Vec::new()),
-        "a forced companion-dependent pair has no complete witness under the one-attacker cap"
+    let (_, aggregate, by_attacker) = declare_attackers_targets(runner.state());
+    assert!(
+        !by_attacker.contains_key(&needs_companion),
+        "a source with no complete witness under the one-attacker cap has no supported destination"
     );
     assert_eq!(
         aggregate,

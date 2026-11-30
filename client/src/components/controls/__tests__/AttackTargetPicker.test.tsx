@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render as renderComponent, screen, within } from "@testing-library/react";
 import i18n from "i18next";
-import { act } from "react";
+import { act, type ComponentProps, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AttackTarget, ObjectId, UnblockedAttackPreview } from "../../../adapter/types.ts";
@@ -15,13 +15,39 @@ import {
   gameObjectFactory,
 } from "../../../test/factories/gameObjectFactory.ts";
 import { buildGameState, buildPlayers, gameStateFactory } from "../../../test/factories/gameStateFactory.ts";
-import { setGameStoreForTest } from "../../../test/helpers/gameStoreHelpers.ts";
+import { seedAttackDraftScenario, setGameStoreForTest } from "../../../test/helpers/gameStoreHelpers.ts";
+import { useUiStore } from "../../../stores/uiStore.ts";
 
 const P1: AttackTarget = { type: "Player", data: 1 };
 const P2: AttackTarget = { type: "Player", data: 2 };
 const TARGETS: AttackTarget[] = [P1, P2];
 const ATTACKERS: ObjectId[] = [101, 102, 103];
 
+
+// Presentation fixtures contain unrestricted creatures. Script every complete
+// subset/assignment in their finite offered domain; coupled-card tests below
+// supply a smaller explicit declaration set instead.
+function render(element: ReactElement<ComponentProps<typeof AttackTargetPicker>>) {
+  const game = useGameStore.getState();
+  if (game.waitingFor?.type === "DeclareAttackers") {
+    const { selectedAttackers, validTargets, validTargetsByAttacker } = element.props;
+    const prompt = gameStateFactory.declareAttackers({
+      valid_attacker_ids: selectedAttackers, valid_attack_targets: validTargets,
+      valid_attack_targets_by_attacker: validTargetsByAttacker
+        ?? Object.fromEntries(selectedAttackers.map((id) => [id, validTargets])),
+    }).build().waiting_for;
+    if (game.gameState) game.gameState.waiting_for = prompt;
+    useGameStore.setState({ waitingFor: prompt });
+    let declarations: [ObjectId, AttackTarget][][] = [[]];
+    for (const id of selectedAttackers) {
+      const targets = validTargetsByAttacker ? validTargetsByAttacker[id] ?? [] : validTargets;
+      declarations = declarations.flatMap((declaration) => [declaration,
+        ...targets.map((target): [ObjectId, AttackTarget][] => [...declaration, [id, target]])]);
+    }
+    seedAttackDraftScenario(declarations);
+  }
+  return renderComponent(element);
+}
 function makeCreature(id: ObjectId, name: string) {
   return buildGameObjectWithCoreTypes(["Creature"], {
     id,
@@ -59,7 +85,7 @@ function makeMixedState() {
   });
 }
 
-function renderPicker() {
+async function renderPicker() {
   const onConfirm = vi.fn();
   const onCancel = vi.fn();
   render(
@@ -70,6 +96,7 @@ function renderPicker() {
       onCancel={onCancel}
     />,
   );
+  await act(async () => {});
   return { onConfirm, onCancel };
 }
 
@@ -90,7 +117,9 @@ describe("AttackTargetPicker", () => {
   beforeEach(() => {
     // Opponents fall back to "Opp N" labels with an empty name map.
     useMultiplayerStore.setState({ activePlayerId: 0, playerNames: new Map() });
-    useGameStore.setState({ gameState: makeState() });
+    useUiStore.setState(useUiStore.getInitialState());
+    useGameStore.setState({ gameState: makeState(), gameMode: "local", pendingUndoId: null,
+      waitingFor: gameStateFactory.declareAttackers().build().waiting_for });
     usePreferencesStore.setState({ showOwnerPrintings: true });
   });
 
@@ -101,9 +130,9 @@ describe("AttackTargetPicker", () => {
     usePreferencesStore.setState(usePreferencesStore.getInitialState());
   });
 
-  it("keeps Attack All mode working (one click sends every attacker to a target)", () => {
-    const { onConfirm } = renderPicker();
-    fireEvent.click(screen.getByRole("button", { name: /Attack Opp 2 \(Player — 20 life\) with 3 creatures/ }));
+  it("keeps Attack All mode working (one click sends every attacker to a target)", async () => {
+    const { onConfirm } = await renderPicker();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Attack Opp 2 \(Player — 20 life\) with 3 creatures/ })); });
     expect(onConfirm).toHaveBeenCalledWith([
       [101, P1],
       [102, P1],
@@ -111,16 +140,17 @@ describe("AttackTargetPicker", () => {
     ]);
   });
 
-  it("keeps board-drag defender choices when the player confirms in the picker", () => {
+  it("keeps board-drag defender choices when the player confirms in the picker", async () => {
     const onConfirm = vi.fn();
     render(<AttackTargetPicker validTargets={TARGETS} selectedAttackers={ATTACKERS}
       initialAssignments={new Map([[101, P2], [102, P1], [103, P2]])}
       onConfirm={onConfirm} onCancel={vi.fn()} />);
+    await act(async () => {});
     fireEvent.click(screen.getByRole("button", { name: /Declare 3 Attackers/ }));
     expect(onConfirm).toHaveBeenCalledWith([[101, P2], [102, P1], [103, P2]]);
   });
 
-  it.each(["click", "drag"] as const)("assigns a specific attacker by %s without changing its identical stack mates", (interaction) => {
+  it.each(["click", "drag"] as const)("assigns a specific attacker by %s without changing its identical stack mates", async (interaction) => {
     const creatures = ATTACKERS.map((id) =>
       gameObjectFactory.creature(1, 1).withId(id).named("Goblin").onBattlefield().build(),
     );
@@ -134,19 +164,20 @@ describe("AttackTargetPicker", () => {
         initialAssignments={new Map(ATTACKERS.map((id) => [id, P1] as const))}
         onConfirm={onConfirm} onCancel={vi.fn()} />,
     );
+    await act(async () => {});
 
     const chip = screen.getByRole("button", { name: "Goblin #103" });
     const target = screen.getByRole("button", { name: "Opp 3 (Player — 20 life)" });
     if (interaction === "click") {
       fireEvent.click(chip);
-      fireEvent.click(target);
+      await act(async () => { fireEvent.click(target); });
     } else {
       const hitTest = vi.spyOn(document, "elementFromPoint").mockReturnValue(target);
       const pointer = { pointerId: 1, isPrimary: true, button: 0, clientX: 100, clientY: 200 };
       try {
         fireEvent.pointerDown(chip, pointer);
         fireEvent.pointerMove(window, { ...pointer, clientX: 200, clientY: 100 });
-        fireEvent.pointerUp(window, { ...pointer, clientX: 200, clientY: 100 });
+        await act(async () => { fireEvent.pointerUp(window, { ...pointer, clientX: 200, clientY: 100 }); });
         fireEvent.click(chip);
       } finally {
         hitTest.mockRestore();
@@ -159,7 +190,7 @@ describe("AttackTargetPicker", () => {
     expect(onConfirm).toHaveBeenCalledExactlyOnceWith([[101, P1], [102, P1], [103, P2]]);
   });
 
-  it("offers only the selected chip's engine-provided defenders on the click path", () => {
+  it("offers only the selected chip's engine-provided defenders on the click path", async () => {
     const creatures = [101, 103].map((id) =>
       gameObjectFactory.creature(1, 1).withId(id).named("Goblin").onBattlefield().build(),
     );
@@ -173,6 +204,7 @@ describe("AttackTargetPicker", () => {
       <AttackTargetPicker validTargets={TARGETS} validTargetsByAttacker={byAttacker}
         selectedAttackers={[101, 103]} onConfirm={onConfirm} onCancel={vi.fn()} />,
     );
+    await act(async () => {});
     enterDistribute();
 
     fireEvent.click(screen.getByRole("button", { name: "Goblin #103" }));
@@ -180,10 +212,10 @@ describe("AttackTargetPicker", () => {
     expect(otherDefender).toBeDisabled();
     fireEvent.click(otherDefender);
     expect(onConfirm).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Opp 3 (Player — 20 life)" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Opp 3 (Player — 20 life)" })); });
     fireEvent.click(screen.getByRole("button", { name: "Goblin #101" }));
     expect(otherDefender).toBeEnabled();
-    fireEvent.click(otherDefender);
+    await act(async () => { fireEvent.click(otherDefender); });
     fireEvent.click(screen.getByRole("button", { name: /Declare 2 Attackers/ }));
 
     expect(onConfirm).toHaveBeenCalledExactlyOnceWith([[101, P1], [103, P2]]);
@@ -253,8 +285,8 @@ describe("AttackTargetPicker", () => {
     expect(screen.getByRole("button", { name: /Jace \(Player — 12 life\)/ })).toBeInTheDocument();
   });
 
-  it("disables Confirm until Unassigned is empty, then even-splits across targets", () => {
-    const { onConfirm } = renderPicker();
+  it("disables Confirm until Unassigned is empty, then even-splits across targets", async () => {
+    const { onConfirm } = await renderPicker();
     enterDistribute();
 
     // Everything starts Unassigned → Confirm is gated.
@@ -262,7 +294,7 @@ describe("AttackTargetPicker", () => {
     expect(gated).toBeDisabled();
 
     // Even split of 3 across 2 targets → 2 to the first, 1 to the second.
-    fireEvent.click(screen.getByRole("button", { name: "Even Split All" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Even Split All" })); });
 
     const confirm = screen.getByRole("button", { name: /Declare 3 Attackers/ });
     expect(confirm).not.toBeDisabled();
@@ -276,12 +308,12 @@ describe("AttackTargetPicker", () => {
     ]);
   });
 
-  it("even-splits all attackers globally instead of front-loading each singleton stack", () => {
+  it("even-splits all attackers globally instead of front-loading each singleton stack", async () => {
     useGameStore.setState({ gameState: makeMixedState() });
-    const { onConfirm } = renderPicker();
+    const { onConfirm } = await renderPicker();
     enterDistribute();
 
-    fireEvent.click(screen.getByRole("button", { name: "Even Split All" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Even Split All" })); });
     fireEvent.click(screen.getByRole("button", { name: /Declare 3 Attackers/ }));
 
     expect(onConfirm).toHaveBeenCalledWith([
@@ -424,13 +456,13 @@ describe("AttackTargetPicker", () => {
     expect(screen.getAllByText("charge x1").length).toBeGreaterThan(0);
   });
 
-  it("steppers claim the lowest-id unassigned member deterministically", () => {
-    const { onConfirm } = renderPicker();
+  it("steppers claim the lowest-id unassigned member deterministically", async () => {
+    const { onConfirm } = await renderPicker();
     enterDistribute();
 
-    fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 2/ }));
-    fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 2/ }));
-    fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 3/ }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 2/ })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 2/ })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 3/ })); });
 
     fireEvent.click(screen.getByRole("button", { name: /Declare 3 Attackers/ }));
     expect(onConfirm).toHaveBeenCalledWith([
@@ -440,7 +472,7 @@ describe("AttackTargetPicker", () => {
     ]);
   });
 
-  it("shows a compact life projection and lethal state for each assigned opponent", () => {
+  it("shows a compact life projection and lethal state for each assigned opponent", async () => {
     const state = makeState();
     state.players = state.players.map((player) =>
       player.id === 1 ? { ...player, life: 2 } : player,
@@ -451,17 +483,17 @@ describe("AttackTargetPicker", () => {
         derived: { unblocked_attack_previews: previewsFor({ damage: 1, life_loss: 1 }) },
       },
     });
-    renderPicker();
+    await renderPicker();
     enterDistribute();
 
-    fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 2/ }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 2/ })); });
     expect(screen.getAllByText("Opp 2 (Player — 2 → 1)").length).toBeGreaterThan(0);
 
-    fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 2/ }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 2/ })); });
     expect(screen.getAllByText("Opp 2 (Player — 2 → 0 · Lethal)").length).toBeGreaterThan(0);
   });
 
-  it("shows the engine's unbounded life as ∞ with no projection or lethal state", () => {
+  it("shows the engine's unbounded life as ∞ with no projection or lethal state", async () => {
     const state = makeState();
     state.players = state.players.map((player) =>
       player.id === 1 ? { ...player, life: 2 } : player,
@@ -475,11 +507,11 @@ describe("AttackTargetPicker", () => {
         },
       },
     });
-    renderPicker();
+    await renderPicker();
     enterDistribute();
 
-    fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 2/ }));
-    fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 2/ }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 2/ })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 2/ })); });
 
     expect(screen.getAllByText("Opp 2 (Player — ∞ life)").length).toBeGreaterThan(0);
     // The totals still show without a life projection.
@@ -488,7 +520,7 @@ describe("AttackTargetPicker", () => {
     expect(screen.getAllByText("Opp 3 (Player — 20 life)").length).toBeGreaterThan(0);
   });
 
-  it("totals each target's assigned attackers and engine-projected damage", () => {
+  it("totals each target's assigned attackers and engine-projected damage", async () => {
     const state = makeState();
     useGameStore.setState({
       gameState: {
@@ -496,11 +528,11 @@ describe("AttackTargetPicker", () => {
         derived: { unblocked_attack_previews: previewsFor({ damage: 3, life_loss: 3 }) },
       },
     });
-    renderPicker();
+    await renderPicker();
     enterDistribute();
 
-    fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 2/ }));
-    fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 2/ }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 2/ })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 2/ })); });
 
     const totals = attackTotals().getAllByRole("listitem");
     expect(totals).toHaveLength(2);
@@ -510,7 +542,7 @@ describe("AttackTargetPicker", () => {
     expect(within(totals[1]).getByText("0 attackers · 0 damage")).toBeInTheDocument();
   });
 
-  it("projects life from the engine's life loss, not from damage or power (CR 120.3b)", () => {
+  it("projects life from the engine's life loss, not from damage or power (CR 120.3b)", async () => {
     // Infect-shaped preview: the attacker deals damage but causes no life loss.
     const state = makeState();
     state.players = state.players.map((player) =>
@@ -522,10 +554,10 @@ describe("AttackTargetPicker", () => {
         derived: { unblocked_attack_previews: previewsFor({ damage: 1, life_loss: 0 }) },
       },
     });
-    renderPicker();
+    await renderPicker();
     enterDistribute();
 
-    fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 2/ }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 2/ })); });
 
     // Reach guard: the attacker is counted toward Opp 2 with its damage.
     expect(attackTotals().getByText("1 attacker · 1 damage")).toBeInTheDocument();
@@ -533,7 +565,7 @@ describe("AttackTargetPicker", () => {
     expect(screen.queryAllByText(/→/)).toHaveLength(0);
   });
 
-  it("totals planeswalker targets without a life projection", () => {
+  it("totals planeswalker targets without a life projection", async () => {
     const planeswalker = buildGameObjectWithCoreTypes(["Planeswalker"], {
       id: 201,
       name: "Jace Beleren",
@@ -557,9 +589,10 @@ describe("AttackTargetPicker", () => {
         onCancel={vi.fn()}
       />,
     );
+    await act(async () => {});
     enterDistribute();
 
-    fireEvent.click(screen.getByRole("button", { name: /Assign one to Jace Beleren/ }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Assign one to Jace Beleren/ })); });
 
     const jace = attackTotals().getByText("Jace Beleren (Planeswalker)").closest("li");
     expect(jace).not.toBeNull();
@@ -568,7 +601,7 @@ describe("AttackTargetPicker", () => {
     expect(attackTotals().getByText("Opp 2 (Player — 20 life)")).toBeInTheDocument();
   });
 
-  it("keeps the desktop column header unprojected and moves the projection to the totals", () => {
+  it("keeps the desktop column header unprojected and moves the projection to the totals", async () => {
     const state = makeState();
     state.players = state.players.map((player) =>
       player.id === 1 ? { ...player, life: 2 } : player,
@@ -579,24 +612,24 @@ describe("AttackTargetPicker", () => {
         derived: { unblocked_attack_previews: previewsFor({ damage: 1, life_loss: 1 }) },
       },
     });
-    renderPicker();
+    await renderPicker();
     enterDistribute();
 
-    fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 2/ }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 2/ })); });
 
     const header = screen.getByRole("columnheader", { name: /Opp 2/ });
     expect(within(header).getByText("Opp 2 (Player — 2 life)")).toBeInTheDocument();
     expect(attackTotals().getByText("Opp 2 (Player — 2 → 1)")).toBeInTheDocument();
   });
 
-  it("'-1' releases the highest-id member back to Unassigned", () => {
-    const { onConfirm } = renderPicker();
+  it("'-1' releases the highest-id member back to Unassigned", async () => {
+    const { onConfirm } = await renderPicker();
     enterDistribute();
 
     // Send the whole stack to Opp 2, then pull one back and place it on Opp 3.
-    fireEvent.click(screen.getByRole("button", { name: /Send all to Opp 2/ }));
-    fireEvent.click(screen.getByRole("button", { name: /Remove one from Opp 2/ }));
-    fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 3/ }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Send all to Opp 2/ })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Remove one from Opp 2/ })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 3/ })); });
 
     fireEvent.click(screen.getByRole("button", { name: /Declare 3 Attackers/ }));
     expect(onConfirm).toHaveBeenCalledWith([
@@ -606,11 +639,11 @@ describe("AttackTargetPicker", () => {
     ]);
   });
 
-  it("'send all to target' assigns the whole stack at once", () => {
-    const { onConfirm } = renderPicker();
+  it("'send all to target' assigns the whole stack at once", async () => {
+    const { onConfirm } = await renderPicker();
     enterDistribute();
 
-    fireEvent.click(screen.getByRole("button", { name: /Send all to Opp 2/ }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Send all to Opp 2/ })); });
     fireEvent.click(screen.getByRole("button", { name: /Declare 3 Attackers/ }));
 
     expect(onConfirm).toHaveBeenCalledWith([
@@ -620,19 +653,19 @@ describe("AttackTargetPicker", () => {
     ]);
   });
 
-  it("regroups live printing rows without losing per-object assignments on unchanged state", () => {
+  it("regroups live printing rows without losing per-object assignments on unchanged state", async () => {
     const state = makeState();
     for (const id of ATTACKERS) {
       state.objects[id].printing = { set_code: "own", collector_number: id === 103 ? "2" : "1" };
       state.objects[id].printed_ref = { oracle_id: "oracle-a", face_name: state.objects[id].name };
     }
     useGameStore.setState({ gameState: state });
-    const { onConfirm } = renderPicker();
+    const { onConfirm } = await renderPicker();
     enterDistribute();
     expect(document.querySelectorAll("tbody > tr")).toHaveLength(2);
     // First A member (101) goes to P1; B (103) goes to P2 before regrouping.
-    fireEvent.click(screen.getAllByRole("button", { name: /Assign one to Opp 2/ })[0]);
-    fireEvent.click(screen.getAllByRole("button", { name: /Assign one to Opp 3/ })[1]);
+    await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: /Assign one to Opp 2/ })[0]); });
+    await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: /Assign one to Opp 3/ })[1]); });
     act(() => usePreferencesStore.getState().setShowOwnerPrintings(false));
     expect(document.querySelectorAll("tbody > tr")).toHaveLength(1);
     expect(screen.getAllByText("×3")).toHaveLength(2);
@@ -640,7 +673,7 @@ describe("AttackTargetPicker", () => {
     expect(document.querySelectorAll("tbody > tr")).toHaveLength(2);
     expect(screen.getAllByText("×2")).toHaveLength(2);
     // The remaining A member (102) goes to P2; all three original IDs must survive.
-    fireEvent.click(screen.getAllByRole("button", { name: /Assign one to Opp 3/ })[0]);
+    await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: /Assign one to Opp 3/ })[0]); });
     fireEvent.click(screen.getByRole("button", { name: /Declare 3 Attackers/ }));
     expect(onConfirm).toHaveBeenCalledExactlyOnceWith([[101, P1], [102, P2], [103, P2]]);
     expect(useGameStore.getState().gameState).toBe(state);
@@ -652,7 +685,7 @@ describe("AttackTargetPicker", () => {
 // only engine-provided legal targets and does NO client-side legality. `P1` =
 // player id 1 (labeled "Opp 2"); `P2` = player id 2 (labeled "Opp 3").
 describe("AttackTargetPicker — per-attacker legal targets", () => {
-  function renderWithMap(
+  async function renderWithMap(
     selected: ObjectId[],
     byAttacker: Record<string, AttackTarget[]>,
     aggregate: AttackTarget[] = TARGETS,
@@ -668,20 +701,23 @@ describe("AttackTargetPicker — per-attacker legal targets", () => {
         onCancel={onCancel}
       />,
     );
+    await act(async () => {});
     return { onConfirm, onCancel };
   }
 
   beforeEach(() => {
     useMultiplayerStore.setState({ activePlayerId: 0, playerNames: new Map() });
-    useGameStore.setState({ gameState: makeState() });
+    useUiStore.setState(useUiStore.getInitialState());
+    useGameStore.setState({ gameState: makeState(), gameMode: "local", pendingUndoId: null,
+      waitingFor: gameStateFactory.declareAttackers().build().waiting_for });
   });
 
   afterEach(() => cleanup());
 
-  it("Attack All offers only targets EVERY selected attacker can legally attack (intersection)", () => {
+  it("Attack All offers only targets EVERY selected attacker can legally attack (intersection)", async () => {
     // 101 may attack both players; 102 only Opp 2 (player 1). The intersection
     // is {Opp 2}, so Opp 3 must NOT be offered as an attack-all target.
-    const { onConfirm } = renderWithMap([101, 102], { "101": [P1, P2], "102": [P1] });
+    const { onConfirm } = await renderWithMap([101, 102], { "101": [P1, P2], "102": [P1] });
 
     const common = screen.getByRole("button", { name: /Attack Opp 2 \(Player — 20 life\) with 2 creatures/ });
     expect(common).toBeInTheDocument();
@@ -689,23 +725,23 @@ describe("AttackTargetPicker — per-attacker legal targets", () => {
     // intersection hides it. Reverting to aggregate would render this button.
     expect(screen.queryByRole("button", { name: /Attack Opp 3 \(Player — 20 life\) with 2 creatures/ })).toBeNull();
 
-    fireEvent.click(common);
+    await act(async () => { fireEvent.click(common); });
     expect(onConfirm).toHaveBeenCalledWith([[101, P1], [102, P1]]);
   });
 
-  it("Attack All shows the no-common-target hint when the selected attackers share no target", () => {
+  it("Attack All shows the no-common-target hint when the selected attackers share no target", async () => {
     // Disjoint legal sets → empty intersection.
-    renderWithMap([101, 102], { "101": [P1], "102": [P2] });
+    await renderWithMap([101, 102], { "101": [P1], "102": [P2] });
     expect(screen.getByText("No shared target — switch to Distribute to aim each attacker.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Attack Opp 2 .* with 2 creatures/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Attack Opp 3 .* with 2 creatures/ })).toBeNull();
   });
 
-  it("distribute: an attacker's illegal target column exposes no stepper (splits incompatible same-name stacks)", () => {
+  it("distribute: an attacker's illegal target column exposes no stepper (splits incompatible same-name stacks)", async () => {
     // Three Goblins. 101/102 may attack both; 103 only Opp 2 (player 1). 103's
     // differing legal set must split it into its own stack, and Opp 3's stepper
     // must appear only for the {101,102} stack — never for 103.
-    renderWithMap([101, 102, 103], { "101": [P1, P2], "102": [P1, P2], "103": [P1] });
+    await renderWithMap([101, 102, 103], { "101": [P1, P2], "102": [P1, P2], "103": [P1] });
     enterDistribute();
 
     // Opp 2 (P1) is legal for both stacks → two steppers (desktop matrix only;
@@ -716,14 +752,14 @@ describe("AttackTargetPicker — per-attacker legal targets", () => {
     expect(screen.getAllByRole("button", { name: /Assign one to Opp 3/ }).length).toBe(1);
   });
 
-  it("distribute: even-split respects each attacker's own bucket, never assigning an illegal target", () => {
+  it("distribute: even-split respects each attacker's own bucket, never assigning an illegal target", async () => {
     // 101 may attack both; 102 only Opp 3 (player 2). A global even split would
     // put 101→Opp 2 and 102→Opp 2, but Opp 2 is illegal for 102 — per-bucket
     // splitting must instead land 102 on its only legal target (Opp 3).
-    const { onConfirm } = renderWithMap([101, 102], { "101": [P1, P2], "102": [P2] });
+    const { onConfirm } = await renderWithMap([101, 102], { "101": [P1, P2], "102": [P2] });
     enterDistribute();
 
-    fireEvent.click(screen.getByRole("button", { name: "Even Split All" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Even Split All" })); });
     const confirm = screen.getByRole("button", { name: /Declare 2 Attackers/ });
     expect(confirm).not.toBeDisabled();
     fireEvent.click(confirm);
@@ -762,5 +798,45 @@ describe("AttackTargetPicker — Polish target totals", () => {
       "2 atakujących · obrażenia: 3",
       "5 atakujących · obrażenia: 3",
     ]);
+  });
+});
+
+describe("AttackTargetPicker — joint engine draft admission", () => {
+  afterEach(cleanup);
+  it.each(["all", "all-here"] as const)("does not place or submit the Wanderer's illegal %s batch", async (path) => {
+    useUiStore.setState(useUiStore.getInitialState());
+    useMultiplayerStore.setState({ isSpectator: false, activePlayerId: 0, playerNames: new Map() });
+    const target: AttackTarget = { type: "Planeswalker", data: 201 };
+    const creatures = [101, 102].map((id) => gameObjectFactory.creature(2, 2)
+      .withId(id).named("Grizzly Bears").onBattlefield().build());
+    const wanderer = buildGameObjectWithCoreTypes(["Planeswalker"], {
+      id: 201, name: "The Eternal Wanderer", controller: 1, owner: 1,
+    });
+    const gameState = gameStateFactory.withPlayers(0, 1, 2).withObjects(...creatures, wanderer)
+      .declareAttackers({ valid_attacker_ids: [101, 102], valid_attack_targets: [P1, target],
+        valid_attack_targets_by_attacker: { 101: [P1, target], 102: [P1, target] } }).build();
+    setGameStoreForTest({ gameState, gameMode: "local", pendingUndoId: null });
+    // The Eternal Wanderer: "No more than one creature can attack The
+    // Eternal Wanderer each combat." CR 508.1c: individual pairs don't compose.
+    seedAttackDraftScenario([
+      [], [[101, P1]], [[102, P1]], [[101, target]], [[102, target]],
+      [[101, P1], [102, P1]], [[101, target], [102, P1]], [[101, P1], [102, target]],
+    ]);
+    const onConfirm = vi.fn();
+    await act(async () => { renderComponent(<AttackTargetPicker
+      validTargets={[P1, target]} validTargetsByAttacker={{ 101: [P1, target], 102: [P1, target] }}
+      selectedAttackers={[101, 102]} initialAssignments={new Map([[101, P1], [102, P1]])}
+      onConfirm={onConfirm} onCancel={vi.fn()} />); });
+    if (path === "all") {
+      fireEvent.click(screen.getByRole("button", { name: "Attack All" }));
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Attack The Eternal Wanderer/ })); });
+      fireEvent.click(screen.getByRole("button", { name: "Distribute" }));
+    } else {
+      const header = screen.getByRole("columnheader", { name: /The Eternal Wanderer/ });
+      await act(async () => { fireEvent.click(within(header).getByRole("button", { name: "All here" })); });
+    }
+    expect(onConfirm).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /Declare 2 Attackers/ }));
+    expect(onConfirm).toHaveBeenCalledExactlyOnceWith([[101, P1], [102, P1]]);
   });
 });
