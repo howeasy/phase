@@ -116,6 +116,7 @@ describe("measureHandSlot", () => {
       width: CARD_W,
       height: CARD_H,
       angleDeg: 0,
+      facingDeg: 0,
     });
     // The fan keeps exactly its two live cards.
     expect(fan.children).toHaveLength(2);
@@ -222,11 +223,15 @@ describe("measureHandSlot under turn control (CR 723.1)", () => {
     const cloneLocal = vi.spyOn(localFan, "cloneNode");
     const cloneOpponent = vi.spyOn(opponent, "cloneNode");
 
-    measureHandSlot(1, 0, 1);
+    const localSlot = measureHandSlot(1, 0, 1);
     expect(cloneLocal).toHaveBeenCalledTimes(1);
     expect(cloneOpponent).not.toHaveBeenCalled();
 
-    measureHandSlot(0, 0, 1);
+    const opponentSlot = measureHandSlot(0, 0, 1);
     expect(cloneOpponent).toHaveBeenCalledTimes(1);
+    // The opponent's settled thumbnail is turned 180° inside its slot; the
+    // board's own hand face is not turned.
+    expect(localSlot?.facingDeg).toBe(0);
+    expect(opponentSlot?.facingDeg).toBe(180);
   });
 });

@@ -1,10 +1,11 @@
 import { motion, type Transition } from "framer-motion";
 
-import type { CardRect, Point } from "../../animation/presenters/types.ts";
+import type { HandSlotLanding, Point } from "../../animation/presenters/types.ts";
 import {
   CARD_DRAW_FADE_MS,
   CARD_DRAW_FLIGHT_MS,
 } from "../../animation/types.ts";
+import { GAME_Z } from "../../constants/ui.ts";
 import { useCardBackImage } from "../../hooks/useCardImage.ts";
 import { CARD_BACK_URL } from "../../services/scryfall.ts";
 import {
@@ -14,11 +15,13 @@ import {
 
 /** The lift above the straight line at the flight's midpoint, in px. */
 const DRAW_ARC_LIFT_PX = 34;
+/** Above the battlefield rows, below the nameplate layer. */
+const OPPONENT_DRAW_Z = GAME_Z.hudRail - 1;
 const DRAW_EASE: [number, number, number, number] = [0.3, 0.7, 0.3, 1];
 
 interface HandDrawAnimationProps {
   from: Point;
-  to: CardRect;
+  to: HandSlotLanding;
   snapshot: AnimationImageSnapshot | null;
   /** A card the engine has not revealed to this viewer stays face down. */
   showBack: boolean;
@@ -97,6 +100,8 @@ export function HandDrawAnimation({
     ((reduceMotion ? CARD_DRAW_FADE_MS : CARD_DRAW_FLIGHT_MS) * timeScale) / 1000;
   const dx = from.x - (to.x + to.width / 2);
   const dy = from.y - (to.y + to.height / 2);
+  // The opponent's settled thumbnail is itself turned inside the fan slot.
+  const landingDeg = (to.angleDeg ?? 0) + (to.facingDeg ?? 0);
   const transition: Transition = reduceMotion
     ? { duration: durationSeconds, delay: delaySeconds, ease: "easeOut" }
     : {
@@ -111,17 +116,17 @@ export function HandDrawAnimation({
       data-hand-draw-flight
       initial={
         reduceMotion
-          ? { opacity: 0 }
+          ? { opacity: 0, rotate: landingDeg }
           : { x: dx, y: dy, scale: 0.9, rotate: 8 }
       }
       animate={
         reduceMotion
-          ? { opacity: 1 }
+          ? { opacity: 1, rotate: landingDeg }
           : {
               x: [dx, dx * 0.45, 0],
               y: [dy, dy * 0.45 - DRAW_ARC_LIFT_PX, 0],
               scale: [0.9, 1.14, 1],
-              rotate: [8, 2, 0],
+              rotate: [8, 2, landingDeg],
             }
       }
       transition={transition}
@@ -133,7 +138,9 @@ export function HandDrawAnimation({
         width: to.width,
         height: to.height,
         pointerEvents: "none",
-        zIndex: 45,
+        // An opponent's hand sits behind their nameplate, so their draw passes
+        // under it rather than across their life total.
+        zIndex: to.facingDeg ? OPPONENT_DRAW_Z : GAME_Z.handDrag,
         borderRadius: 6,
         overflow: "hidden",
         boxShadow: "0 8px 20px rgba(2, 6, 23, 0.5)",

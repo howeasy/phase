@@ -1,4 +1,8 @@
 {
+  "drag": {
+    "aim": "Auf eine markierte Auswahl ziehen oder sie anklicken.",
+    "reorder": "{{card}} zum Umsortieren ziehen"
+  },
   "playerLatency": {
     "host": "Host",
     "waiting": "Warten",
@@ -341,8 +345,7 @@
     }
   },
   "turnMarker": {
-    "yourTurn": "Du bist dran",
-    "theirTurn": "Gegner am Zug"
+    "yourTurn": "Du bist dran"
   },
   "permanent": {
     "expandGroup": "{{name}}-Gruppe aufklappen",
@@ -465,6 +468,7 @@
     "targetTotal_other": "{{count}} Angreifer · {{damage}} Schaden"
   },
   "priorityControl": {
+    "info": "Was die Prioritätsmodi tun",
     "label": "Prioritätssteuerung",
     "FullControl": "Volle Kontrolle",
     "Standard": "Normal",
@@ -717,6 +721,10 @@
     "signatureSpellTitleTax": "Signaturzauber: {{name}} (Steuer: +{{tax}})",
     "castSignatureSpell": "{{name}} wirken — Doppelklick oder ziehen zum Spielen",
     "castSignatureSpellTax": "{{name}} wirken (Steuer: +{{tax}}) — Doppelklick oder ziehen zum Spielen",
+    "releaseToCast": "Zum Wirken loslassen",
+    "dragUpToCast": "Nach oben ziehen zum Wirken",
+    "withCommanderTax": "mit Kommandantensteuer",
+    "withCommandTax": "mit Kommandosteuer",
     "tax": "Steuer: +{{tax}}",
     "companion": "Gefährte",
     "companionTitle": "Gefährte: {{name}}",
@@ -2785,24 +2793,78 @@
       "playerDecisionReason": "{{player}} — {{decision}} — {{reason}}"
     },
     "decision": {
-      "priority": { "you": "Priorität", "seat": "Priorität" },
-      "attackers": { "you": "Angreifer wählen", "seat": "Wählt Angreifer" },
-      "blockers": { "you": "Blocker wählen", "seat": "Wählt Blocker" },
-      "assignDamage": { "you": "Schaden zuweisen", "seat": "Weist Schaden zu" },
-      "targets": { "you": "Ziele wählen", "seat": "Wählt Ziele" },
-      "payCost": { "you": "Kosten zahlen", "seat": "Zahlt Kosten" },
-      "mulligan": { "you": "Starthände", "seat": "Mulligan" },
-      "bottomCards": { "you": "Karten nach unten", "seat": "Legt Karten nach unten" },
-      "discard": { "you": "Karte abwerfen", "seat": "Wirft ab" },
-      "chooseCards": { "you": "Karten wählen", "seat": "Wählt Karten" },
-      "choosePermanents": { "you": "Permanents wählen", "seat": "Wählt Permanents" },
-      "choosePlayers": { "you": "Spieler wählen", "seat": "Wählt Spieler" },
-      "order": { "you": "Sortieren", "seat": "Sortiert" },
-      "castOrEnter": { "you": "Zauberoption wählen", "seat": "Wählt Zauberoption" },
-      "voteOrPiles": { "you": "Stimme oder Stapel wählen", "seat": "Wählt Stimme oder Stapel" },
-      "matchSetup": { "you": "Match einrichten", "seat": "Richtet Match ein" },
-      "contest": { "you": "Wettstreit", "seat": "Wettstreitet" },
-      "decide": { "you": "Wahl treffen", "seat": "Wählt" }
+      "priority": {
+        "you": "Priorität",
+        "seat": "Priorität"
+      },
+      "attackers": {
+        "you": "Angreifer wählen",
+        "seat": "Wählt Angreifer"
+      },
+      "blockers": {
+        "you": "Blocker wählen",
+        "seat": "Wählt Blocker"
+      },
+      "assignDamage": {
+        "you": "Schaden zuweisen",
+        "seat": "Weist Schaden zu"
+      },
+      "targets": {
+        "you": "Ziele wählen",
+        "seat": "Wählt Ziele"
+      },
+      "payCost": {
+        "you": "Kosten zahlen",
+        "seat": "Zahlt Kosten"
+      },
+      "mulligan": {
+        "you": "Starthände",
+        "seat": "Mulligan"
+      },
+      "bottomCards": {
+        "you": "Karten nach unten",
+        "seat": "Legt Karten nach unten"
+      },
+      "discard": {
+        "you": "Karte abwerfen",
+        "seat": "Wirft ab"
+      },
+      "chooseCards": {
+        "you": "Karten wählen",
+        "seat": "Wählt Karten"
+      },
+      "choosePermanents": {
+        "you": "Permanents wählen",
+        "seat": "Wählt Permanents"
+      },
+      "choosePlayers": {
+        "you": "Spieler wählen",
+        "seat": "Wählt Spieler"
+      },
+      "order": {
+        "you": "Sortieren",
+        "seat": "Sortiert"
+      },
+      "castOrEnter": {
+        "you": "Zauberoption wählen",
+        "seat": "Wählt Zauberoption"
+      },
+      "voteOrPiles": {
+        "you": "Stimme oder Stapel wählen",
+        "seat": "Wählt Stimme oder Stapel"
+      },
+      "matchSetup": {
+        "you": "Match einrichten",
+        "seat": "Richtet Match ein"
+      },
+      "contest": {
+        "you": "Wettstreit",
+        "seat": "Wettstreitet"
+      },
+      "decide": {
+        "you": "Wahl treffen",
+        "seat": "Wählt"
+      }
     }
   },
   "outsideGame": {
@@ -3213,7 +3275,33 @@
       "flickCards": "thwip thwip!"
     }
   },
-  "triggerTag": {
-    "more": "+{{n}} weitere"
+  "markers": {
+    "keywords": "Schlüsselwörter",
+    "statuses": "Status",
+    "close": "Schließen",
+    "printed": "Aufgedruckt",
+    "granted": "Verliehen",
+    "goaded": "Angestachelt",
+    "goadedBy": "Angestachelt von Spielern {{players}}",
+    "suspected": "Verdächtigt",
+    "solved": "Fall gelöst",
+    "unsolved": "Fall ungelöst",
+    "phasedOut": "Destabilisiert",
+    "ringBearer": "Ringträger",
+    "unblockable": "Kann nicht geblockt werden",
+    "paired": "Gebunden",
+    "classLevel": "Klassenstufe {{level}}",
+    "protectionFrom": "vor {{quality}}",
+    "payLife": "{{amount}} Lebenspunkte bezahlen",
+    "sacrifice_one": "eine bleibende Karte opfern",
+    "sacrifice_other": "{{count}} bleibende Karten opfern",
+    "sacrifice_few": "{{count}} bleibende Karten opfern",
+    "sacrifice_many": "{{count}} bleibende Karten opfern",
+    "entersCounters_one": "kommt mit {{count}} {{counter}}-Marke ins Spiel",
+    "entersCounters_other": "kommt mit {{count}} {{counter}}-Marken ins Spiel",
+    "entersCounters_few": "kommt mit {{count}} {{counter}}-Marken ins Spiel",
+    "entersCounters_many": "kommt mit {{count}} {{counter}}-Marken ins Spiel",
+    "partnerWith": "mit {{name}}",
+    "waterbend": "Wasserbändigen {{cost}}"
   }
 }

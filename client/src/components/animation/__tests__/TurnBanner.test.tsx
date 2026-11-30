@@ -120,4 +120,18 @@ describe("TurnBanner", () => {
     expect(parseFloat(title.style.fontSize)).toBeCloseTo((48 * 386) / 600);
     expect(title.parentElement).toHaveClass("w-full", SIDE_GUTTERS);
   });
+
+  it("stays off the first-player roll so it never covers its result", () => {
+    render(<TurnBanner />);
+    act(() => {
+      useUiStore.setState({
+        diceRoll: { context: "startingPlayer" } as ReturnType<typeof useUiStore.getState>["diceRoll"],
+      });
+    });
+    showBanner(LONG_TITLE);
+    expect(screen.queryByText(LONG_TITLE)).toBeNull();
+
+    act(() => useUiStore.setState({ diceRoll: null }));
+    expect(screen.getByText(LONG_TITLE)).toBeInTheDocument();
+  });
 });

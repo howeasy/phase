@@ -1,10 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import {
-  AnimatePresence,
-  motion,
-  useAnimationControls,
-  useReducedMotion,
-} from "framer-motion";
+import { AnimatePresence, motion, useAnimationControls, useReducedMotion, useIsPresent } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
 import type { AttackTarget, ChosenAttribute, GameObject, Keyword, ManaCost, PlayerId, Zone } from "../../adapter/types.ts";
@@ -41,9 +36,9 @@ import { CounterTooltip } from "../ui/CounterTooltip.tsx";
 import { computePTDisplay, formatCounterType, formatTypeLine, toRoman } from "../../viewmodel/cardProps.ts";
 import {
   getKeywordDisplayText,
-  getKeywordName,
+  keywordIdentity,
   getKeywordReminderText,
-  isGrantedKeyword,
+  getGrantedKeywordFlags,
   sortKeywords,
 } from "../../viewmodel/keywordProps.ts";
 import {
@@ -114,7 +109,7 @@ interface CardPreviewProps {
    *  floating card that auto-dismisses on the next tap or scroll — used by the
    *  deck builder, where you browse many cards quickly and a full-screen
    *  takeover requiring a separate dismiss tap is too heavy. */
-  mobileLayout?: "modal" | "compact";
+  mobileLayout?: "modal" | "compact" | "hover";
   /** Object id of the originating player-hand card. When its DOM marker is
    *  present, desktop follow-mode previews grow out of that card and stay
    *  bottom-anchored like Arena instead of following the pointer. */
@@ -244,7 +239,10 @@ export function CardPreview({
   // across adjacent cards prevents AnimatePresence from leaving a trail of
   // full-size previews that shrink onto previously scrubbed hand slots. The
   // initial appearance and final dismissal still mount/unmount normally.
-  const previewKey = handSourceObjectId != null
+  // Only a preview growing out of the resting fan is one continuous session. A
+  // hand card previewed elsewhere (the opening hand) keys by card, so hovering
+  // along it never revives a preview that is already fading out.
+  const previewKey = handOrigin != null
     ? "hand-preview"
     : `${objectId ?? cardName}:${faceIndex ?? 0}:${scryfallId ?? ""}`;
 
@@ -303,10 +301,11 @@ function CardPreviewInner({
   dockSide?: boolean;
   dockPosition?: CardPreviewDockPosition;
   onDismiss?: () => void;
-  mobileLayout?: "modal" | "compact";
+  mobileLayout?: CardPreviewProps["mobileLayout"];
   handOrigin: HandPreviewOrigin | null;
   mobileHandGesture: MobileHandGesture | null;
 }) {
+  const isPresent = useIsPresent();
   const { t } = useTranslation("game");
   const inspectedObjectId = useUiStore((s) => s.inspectedObjectId);
   const previewObjectId = objectId === undefined ? inspectedObjectId : objectId;
@@ -405,7 +404,8 @@ function CardPreviewInner({
   const frameRef = useRef<number | null>(null);
   const altHeld = useUiStore((s) => s.altHeld);
   const [ctrlHeld, setCtrlHeld] = useState(false);
-  const isMobile = useIsMobile();
+  const narrowViewport = useIsMobile();
+  const isMobile = narrowViewport && mobileLayout !== "hover";
   const shouldReduceMotion = useReducedMotion();
   const animationSpeedMultiplier = usePreferencesStore((s) => s.animationSpeedMultiplier);
   const showCardPreviewFooter = usePreferencesStore((s) => s.showCardPreviewFooter) ?? true;
@@ -751,6 +751,8 @@ function CardPreviewInner({
     && !shouldReduceMotion;
 
   useLayoutEffect(() => {
+    // A leaving preview belongs to its exit animation.
+    if (!isPresent) return;
     if (activeMobileHandDragObjectId != null) {
       const duration = (
         shouldReduceMotion ? 0.06 : 0.12
@@ -811,6 +813,8 @@ function CardPreviewInner({
   }, [
     activeMobileHandDragObjectId,
     animationSpeedMultiplier,
+    // A preview brought back while still fading out must fade in again.
+    isPresent,
     handOrigin,
     handPreview,
     handPreviewLeft,
@@ -833,7 +837,7 @@ function CardPreviewInner({
         fallback={artFallback}
         reloadOtherSurfaces={reloadOtherSurfaces}
         onDismiss={onDismiss ?? dismissPreview}
-        layout={mobileLayout ?? "modal"}
+        layout={mobileLayout === "compact" ? "compact" : "modal"}
         report={reportContext}
       />
     );
@@ -1570,6 +1574,7 @@ function CardInfoPanel({
   const { t } = useTranslation("game");
   const ptDisplay = computePTDisplay(obj);
   const keywords = sortKeywords(obj.keywords);
+  const grantedKeywordFlags = getGrantedKeywordFlags(keywords, obj.base_keywords);
   const colorsChanged =
     obj.color.length !== obj.base_color.length ||
     obj.color.some((c, i) => c !== obj.base_color[i]);
@@ -1766,8 +1771,8 @@ function CardInfoPanel({
       {keywords.length > 0 && (
         <div className="pointer-events-auto mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
           {keywords.map((kw, i) => {
-            const granted = isGrantedKeyword(kw, obj.base_keywords);
-            const source = keywordSources.get(getKeywordName(kw));
+            const granted = grantedKeywordFlags[i];
+            const source = granted ? keywordSources.get(keywordIdentity(kw)) : undefined;
             const reminder = getKeywordReminderText(kw);
             const tooltipId = reminder ? `card-preview-keyword-${obj.id}-${i}` : undefined;
             return (

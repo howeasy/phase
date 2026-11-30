@@ -1,3 +1,6 @@
+import { COMMAND_DOCK_INLINE_SCALE } from "../zone/CommandDock.tsx";
+import { commandZoneLeaders } from "../../viewmodel/commanderColumn.ts";
+import { attackRoomPx } from "../../animation/attackSlide.ts";
 import type { ParseKeys } from "i18next";
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { Reorder, useDragControls } from "framer-motion";
@@ -178,6 +181,7 @@ export function PlayerArea({
 }: PlayerAreaProps) {
   const { t } = useTranslation("game");
   const gameState = useGameStore((s) => s.gameState);
+  const hasCommandCard = gameState != null && commandZoneLeaders(gameState, playerId).length > 0;
   const isCompactHeight = useIsCompactHeight();
   const stateDisplay = useStateDisplay();
   const seatColor = useSeatColor(playerId);
@@ -361,6 +365,13 @@ export function PlayerArea({
   // resulting order persists globally and applies to every area (incl. plain
   // render below). Framer's Reorder distinguishes a drag from a tap, so cards
   // stay tappable.
+  // The corner column's command card floats over the right end of this row, so
+  // the row stops short of it rather than putting permanents underneath.
+  const cornerDockReserve = commandZoneInCorner && hasCommandCard
+    ? {
+        paddingRight: `calc(var(--card-base) * var(--card-size-scale) * ${COMMAND_DOCK_INLINE_SCALE} + 1.25rem)`,
+      }
+    : undefined;
   const middleRow =
     isOwnArea && flexEditMode ? (
       <Reorder.Group
@@ -388,7 +399,11 @@ export function PlayerArea({
         ))}
       </Reorder.Group>
     ) : (
-      <div className={middleRowClass} data-debug-label="Middle Row">
+      <div
+        className={middleRowClass}
+        style={cornerDockReserve}
+        data-debug-label="Middle Row"
+      >
         {middleOrder.map((key) => {
           const cell = middleCells[key];
           return (
@@ -470,8 +485,9 @@ export function PlayerArea({
       }`}
       data-testid={`player-area-${playerId}`}
       data-turn-active={turnMarker.active ? "true" : undefined}
+      data-play-surface={playerId}
       data-phased-out={isPhasedOut ? "true" : undefined}
-      // Turn mark style 1: a 4px inset frame in the seat's own colour, with an
+      // Turn mark style 1: a 3px inset frame in the seat's own colour, with an
       // inner glow. Shadow-only, so the frame never eats a card click; the
       // priority light (`StateLight`) and the priority plate pulse are separate
       // surfaces and keep their own classes.
@@ -479,7 +495,7 @@ export function PlayerArea({
       // the whole seat (header included); every other view frames its own area.
       style={turnMarker.active && !splitOverview
         ? {
-            boxShadow: `inset 0 0 0 4px ${seatColor}, inset 0 0 42px 10px ${seatColor}55`,
+            boxShadow: `inset 0 0 0 3px ${seatColor}b3, inset 0 0 34px 6px ${seatColor}2e`,
             borderRadius: "10px",
           }
         : undefined}
@@ -496,6 +512,7 @@ export function PlayerArea({
             </div>
             <div
               className={`flex min-h-0 flex-1 ${mirroredCreatureAlign} px-2`}
+              style={{ paddingBottom: attackRoomPx(isCompactHeight) }}
               data-debug-label="Opp Creatures"
             >
               <BattlefieldZoneOverflow
@@ -509,7 +526,11 @@ export function PlayerArea({
           </>
         ) : (
           <>
-            <div className="min-h-0 flex-1 px-2" data-debug-label="Creatures">
+            <div
+              className="min-h-0 flex-1 px-2"
+              style={{ paddingTop: attackRoomPx(isCompactHeight) }}
+              data-debug-label="Creatures"
+            >
               <BattlefieldZoneOverflow
                 groups={creatures}
                 zone="creatures"

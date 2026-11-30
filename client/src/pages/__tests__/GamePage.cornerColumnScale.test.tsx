@@ -176,6 +176,8 @@ describe("GamePage corner column", () => {
     expect(band?.style.getPropertyValue("height")).toBe("var(--game-player-row-height)");
     expect(band?.style.getPropertyValue("clip-path")).toBe("");
     expect(band?.style.getPropertyValue("z-index")).toBe("");
+    expect(band).not.toHaveClass("z-[31]");
+    expect(row).toHaveClass("pointer-events-none");
 
     // The HUD is one content-sized Flex Layout widget in the bar layer, which
     // sits above resting hand cards and below a hovered/selected/carried one.

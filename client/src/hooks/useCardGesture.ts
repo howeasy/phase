@@ -36,6 +36,7 @@ import {
   rememberReleaseFromElement,
 } from "../animation/releaseOrigin.ts";
 import type { ObjectId } from "../adapter/types.ts";
+import { markPlaySurface } from "../animation/playSurface.ts";
 import type { DispatchOutcome } from "../game/dispatch.ts";
 import {
   CARD_GESTURE_IDLE,
@@ -84,6 +85,8 @@ export interface CardGestureOptions<T extends HTMLElement = HTMLElement> {
   readonly draggable: boolean;
   /** An overlay owns the board; a gesture already active must not send. */
   readonly disabled?: boolean;
+  /** Engine-offered action; decoration only, never a dispatch gate. */
+  readonly playable?: boolean;
   /** The card's resting transform y, read at release for the owned return. */
   readonly restY: () => number;
   /** The surface's once-per-release decision. */
@@ -108,7 +111,7 @@ export interface CardGestureOptions<T extends HTMLElement = HTMLElement> {
    *  its carry immediately. */
   readonly onRelease?: (aboveLine: boolean) => void;
   /** A non-playing release is settling: lower the surface's carry lift here.
-   *  On a refusal this fires after the 170ms shake, so the card stays raised
+   *  On a refusal this fires after the shake, so the card stays raised
    *  while it shakes; on a cancel/reorder/plain return it fires immediately. */
   readonly onRefuseGlide?: () => void;
   /** The gesture was taken away before its release: clear whatever the lift
@@ -204,6 +207,7 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
   /** Every owner id this hook acquired and has not released yet. */
   const heldOwnersRef = useRef<Set<string>>(new Set());
   const mountedRef = useRef(true);
+  const clearPlaySurface = useRef<() => void>(() => {});
   /** Latest option callbacks, so effects never re-subscribe per render. */
   const optionsRef = useRef(options);
   optionsRef.current = options;
@@ -291,8 +295,8 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
   }, [animate, endHold, finish, prepareHomeward, scope]);
 
   /**
-   * The owner-approved refusal: keep the card raised, shake it for 170 ms on
-   * the independent `translate` property, then glide it home in 280 ms on the
+   * The owner-approved refusal: keep the card raised, shake it briefly on
+   * the independent `translate` property, then glide it home on the
    * mock-up's cubic ease-out. A newer pointer stops the shake and owns the
    * card; only the current gesture may start the glide.
    */
@@ -311,7 +315,7 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
     // already dropped its drag state, and the card is still raised.
     claimSettle(gesture);
     // A refusal is not a play: the card stops holding gameplay at once, so an
-    // automatic pass is never delayed by the 170 ms shake. The carry-settle
+    // automatic pass is never delayed by the shake. The carry-settle
     // claim above is what keeps the return unclipped.
     endHold(gesture.owner);
     setRefusing(true);
@@ -331,6 +335,7 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
       });
       gesture.returnAnimation = glide as unknown as { stop?: () => void };
       const settle = () => {
+        useUiStore.getState().inspectObject(null);
         if (mountedRef.current) setRefusing(false);
         finish(gesture);
       };
@@ -358,6 +363,7 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
     if (!liveRef.current || gesture === null) return;
     if (!isCardGestureActive(stateRef.current.phase)) return;
     gesture.cancelled = true;
+    clearPlaySurface.current();
     liveRef.current = false;
     // Not this pointer's gesture any more: its release acts on nothing, and a
     // click that follows is not the cancelled drag's to swallow.
@@ -446,15 +452,21 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
       }
       if (movedPastPanStart(info.offset)) movedRef.current = true;
       apply({ type: "sample", armed: isCardArmed(optionsRef.current.source, info.offset) });
+      clearPlaySurface.current();
+      clearPlaySurface.current = markPlaySurface(
+        scope.current, info.point,
+        optionsRef.current.playable === true && stateRef.current.armed,
+      );
       optionsRef.current.onSample?.(info);
     },
-    [apply, cancelGesture],
+    [apply, cancelGesture, scope],
   );
 
   const onDragEnd = useCallback(
     (event: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
       const gesture = gestureRef.current;
       if (!liveRef.current || gesture === null) return;
+      clearPlaySurface.current();
       liveRef.current = false;
       // The release decision needs "did this gesture move", which a click that
       // beat Framer's deferred `onDragEnd` may already have consumed from the
@@ -462,6 +474,9 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
       // is what swallowed the next real click.
       const moved = movedRef.current || movedPastPanStart(info.offset);
       optionsRef.current.onRelease?.(stateRef.current.armed);
+      // The pointer crossed cards while dragging; a drag leaves nothing to
+      // inspect. (A click keeps whatever it is inspecting.)
+      if (moved) useUiStore.getState().inspectObject(null);
 
       if (gesture.cancelled || isGestureCancelEvent(event) || !moved) {
         // `pointercancel` never acts; a gesture that never passed the pan
@@ -528,6 +543,7 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      clearPlaySurface.current();
       liveRef.current = false;
       const gesture = gestureRef.current;
       if (gesture !== null && gesture.settleOwner !== null) {

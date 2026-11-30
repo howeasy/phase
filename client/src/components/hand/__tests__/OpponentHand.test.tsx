@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -24,7 +24,7 @@ import { OpponentHand } from "../OpponentHand.tsx";
 
 vi.mock("../../../hooks/useCardImage.ts", () => ({
   useCardImage: (cardName: string) => ({
-    src: cardName ? `${cardName}.png` : null,
+    src: cardName && cardName !== "Missing art" ? `${cardName}.png` : null,
     isLoading: false,
   }),
   useCardBackImage: () => ({
@@ -189,6 +189,26 @@ describe("OpponentHand", () => {
     render(<OpponentHand playerId={2} />);
 
     expect(screen.getByAltText("Explicit Opponent Card")).toBeInTheDocument();
+  });
+
+  it("lets the split fan inspect a revealed card's text fallback but not its hidden neighbor", () => {
+    const shown = { ...cardObject(11, 1, "Missing art"), display_visible_to_viewer: true };
+    const hidden = { ...cardObject(12, 1, "Secret"), display_visible_to_viewer: false };
+    usePreferencesStore.setState({ cardPreviewHoverDelayMs: 0 });
+    useUiStore.getState().dismissPreview();
+    useGameStore.setState({
+      gameState: buildGameState({
+        players: buildPlayers([0, { id: 1, hand: [11, 12] }]),
+        objects: buildObjectMap(shown, hidden),
+      }),
+    });
+    const { container } = render(<OpponentHand layout="split" playerId={1} />);
+    const face = screen.getByRole("img", { name: "Missing art" });
+    expect(face.closest("[data-card-hover]")).toHaveClass("pointer-events-auto");
+    expect(container.querySelector('[data-opponent-hand-card="12"] [data-card-hover]')).toBeNull();
+    fireEvent.pointerEnter(face, { pointerType: "pen" });
+    expect(useUiStore.getState().inspectedObjectId).toBe(11);
+    useUiStore.getState().dismissPreview();
   });
 
   it("does not reconstruct visibility from a private-look payload", () => {

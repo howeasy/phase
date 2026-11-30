@@ -1,15 +1,16 @@
 /**
  * A new token's entrance, registered by its `TokenCreated` presentation and
  * read when the token's battlefield card mounts. The card fades in from 92%
- * and grows to full size over 200 ms, each token 70 ms after the last (45 ms
- * for a batch of eight or more), as the board-motion mock-up shows.
+ * and grows to full size over 200 ms, each token 70 ms after the last.
  *
  * The engine commits the token's state before its card mounts, and it commits
  * only after every step of the action has played. The entrance therefore
  * starts at the mount, not at the presentation: the registration carries the
- * batch's relative schedule, and the mount reads the clock. The entry lives
- * for a short grace after the first mount so a duplicate (split/tabbed) surface
- * can share the entrance; it is not expired by how long the presentation took.
+ * batch's relative schedule, and the mount reads the clock. Its grace starts
+ * at the producing snapshot's commit, so a token whose seat was never on
+ * screen cannot replay its entrance minutes later when a viewer first opens
+ * that seat; a duplicate (split/tabbed) surface mounting with the same commit
+ * still shares it.
  */
 
 import type { ObjectId } from "../adapter/types.ts";
@@ -34,44 +35,77 @@ export interface TokenArrival {
 
 interface TokenArrivalRecord {
   readonly arrival: TokenArrival;
-  /** When a surface first read this entry; `null` until then. */
-  firstPeekAt: number | null;
+  /** The snapshot whose commit produces the cards. */
+  readonly snapshotSeq: number;
+  /** When that snapshot committed; `null` until then. The mount grace starts
+   *  here, not at an arbitrary later first mount. */
+  committedAt: number | null;
 }
 
 const arrivals = new Map<ObjectId, TokenArrivalRecord>();
 const claimedGlows = new Set<string>();
+/** Highest committed snapshot seen by {@link noteTokenArrivalCommit}. */
+let committedSeq = 0;
+let lastCommitTime = 0;
 
 /** A mounted surface reads the entrance at once. A duplicate surface may do so
  *  too, but only inside this grace; after it, a later remount must not replay
- *  the entrance. Measured from the first mount, never from the presentation. */
+ *  the entrance. The grace starts at the producing snapshot's commit, never at
+ *  a later first read: a token created while its seat was not on screen must
+ *  not play its entrance minutes later. */
 export const TOKEN_ARRIVAL_TTL_MS = 2_000;
 
-/** Register `objectId`'s fade-in, replacing an earlier one. */
+/** Register `objectId`'s fade-in against the snapshot that will produce it,
+ *  replacing an earlier one. */
 export function registerTokenArrival(
   objectId: ObjectId,
   delayMs: number,
   fadeMs: number,
+  snapshotSeq: number,
   glow?: TokenArrivalGlow,
 ): void {
+  if (snapshotSeq > 0 && snapshotSeq < committedSeq) return;
   const arrival: TokenArrival = glow ? { delayMs, fadeMs, glow } : { delayMs, fadeMs };
-  arrivals.set(objectId, { arrival, firstPeekAt: null });
+  arrivals.set(objectId, {
+    arrival,
+    snapshotSeq,
+    committedAt: snapshotSeq === 0 ? performance.now() : snapshotSeq === committedSeq ? lastCommitTime : null,
+  });
+}
+
+/** Commit handoff: the engine accepted `committedSeq`'s snapshot, so every
+ *  registered entrance whose snapshot it covers starts its grace now. */
+export function noteTokenArrivalCommit(
+  committed: number,
+  now = performance.now(),
+): void {
+  if (committed > committedSeq) {
+    committedSeq = committed;
+    lastCommitTime = now;
+  }
+  for (const [id, record] of arrivals) {
+    if (record.committedAt === null && committed >= record.snapshotSeq) record.committedAt = now;
+    if (record.committedAt !== null && now - record.committedAt > TOKEN_ARRIVAL_TTL_MS) {
+      arrivals.delete(id);
+      if (record.arrival.glow) claimedGlows.delete(record.arrival.glow.key);
+    }
+  }
 }
 
 /** `objectId`'s entrance, if a surface still mounts within its grace.
- *  The first read starts the grace and does not consume the entry, so a
- *  duplicate surface mounting with the same commit may animate too. */
+ *  The first read does not consume the entry, so a duplicate surface mounting
+ *  with the same commit may animate too. Before the commit the entrance is
+ *  always available: the cards it belongs to do not exist yet. */
 export function peekTokenArrival(
   objectId: ObjectId,
   now = performance.now(),
 ): TokenArrival | null {
   const record = arrivals.get(objectId);
   if (!record) return null;
-  if (record.firstPeekAt === null) {
-    record.firstPeekAt = now;
-    return record.arrival;
-  }
-  if (now - record.firstPeekAt > TOKEN_ARRIVAL_TTL_MS) {
+  if (record.committedAt === null) return record.arrival;
+  if (now - record.committedAt > TOKEN_ARRIVAL_TTL_MS) {
     arrivals.delete(objectId);
+    if (record.arrival.glow) claimedGlows.delete(record.arrival.glow.key);
     return null;
   }
   return record.arrival;
@@ -79,13 +113,19 @@ export function peekTokenArrival(
 
 /** Claim the batch's one source glow for the first surface that mounts. A
  *  collapsed group's representative passes every id it covers, so a batch
- *  whose own id is not the visible one still glows. */
+ *  whose own id is not the visible one still glows. An entrance whose grace
+ *  has expired cannot replay its glow. */
 export function claimTokenArrivalGlow(
   objectIds: readonly ObjectId[],
+  now = performance.now(),
 ): TokenArrivalGlow | null {
   for (const objectId of objectIds) {
-    const glow = arrivals.get(objectId)?.arrival.glow;
-    if (!glow || claimedGlows.has(glow.key)) continue;
+    const record = arrivals.get(objectId);
+    const glow = record?.arrival.glow;
+    if (!record || !glow || claimedGlows.has(glow.key)) continue;
+    if (record.committedAt !== null && now - record.committedAt > TOKEN_ARRIVAL_TTL_MS) {
+      continue;
+    }
     claimedGlows.add(glow.key);
     return glow;
   }
@@ -96,4 +136,6 @@ export function claimTokenArrivalGlow(
 export function clearTokenArrivals(): void {
   arrivals.clear();
   claimedGlows.clear();
+  committedSeq = 0;
+  lastCommitTime = 0;
 }

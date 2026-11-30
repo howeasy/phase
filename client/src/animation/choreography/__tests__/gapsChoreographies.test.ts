@@ -39,6 +39,12 @@ function rect(x = 10, y = 20): DOMRect {
 interface Calls {
   values: string[];
   slideEdges: boolean[];
+  /** The `departing` set each seat close was handed. */
+  departing?: Array<readonly number[] | undefined>;
+  /** What each seat close reports back as the motion it started, in order. */
+  closeMs?: number[];
+  /** What the choreography asked the host to hold the step for. */
+  held?: number[];
 }
 
 function recordingClassic(
@@ -82,8 +88,10 @@ function recordingClassic(
       calls.values.push(`controlSlide:${objectId}:${controller}:${timeScale}`);
       calls.slideEdges.push(showEdge);
     },
-    spawnSeatClose: (playerId, timeScale) => {
+    spawnSeatClose: (playerId, timeScale, _snapshotSeq, departing) => {
       calls.values.push(`seatClose:${playerId}:${timeScale}`);
+      calls.departing?.push(departing);
+      return calls.closeMs?.shift() ?? 0;
     },
     spawnLibraryRiffle: (playerId, timeScale, mode) => {
       calls.values.push(`libraryRiffle:${playerId}:${timeScale}:${mode}`);
@@ -140,6 +148,7 @@ function contextFor(
     stepEffects: options.stepEffects ?? [effect],
     owningStepMs,
     snapshotSeq: 5,
+    holdStepFor: (ms) => calls.held?.push(ms),
     pace: options.speed ?? 1,
     vfxQuality: "full",
     reduceMotion: options.reduceMotion ?? false,
@@ -347,13 +356,53 @@ describe("a player leaving", () => {
     expect(calls.values).toEqual(["seatClose:1:1", "seatClose:2:1"]);
   });
 
-  it("shows the committed board at once under reduced motion", () => {
-    const calls: Calls = { values: [], slideEdges: [] };
-    const effect = effectFor({ type: "PlayerLost", data: { player_id: 1, reasons: ["Conceded"] } }, 380);
+  it("shows the committed board at once under reduced motion, and holds nothing", () => {
+    const calls: Calls = { values: [], slideEdges: [], held: [] };
+    const effect = effectFor({ type: "PlayerLost", data: { player_id: 1, reasons: ["Conceded"] } }, 0);
 
     presentEffect(effect, contextFor(effect, calls, { reduceMotion: true }));
 
     expect(calls.values).toEqual([]);
+    expect(calls.held).toEqual([]);
+  });
+
+  it("hands every seat the whole departing set, so the grid can reflow once", () => {
+    const effects = [
+      effectFor({ type: "PlayerLost", data: { player_id: 1, reasons: ["LifeTotal"] } }, 0),
+      effectFor({ type: "PlayerLost", data: { player_id: 2, reasons: ["Poison"] } }, 0),
+    ];
+    const calls: Calls = { values: [], slideEdges: [], departing: [] };
+    for (const effect of effects) {
+      presentEffect(effect, contextFor(effect, calls, { stepEffects: effects }));
+    }
+
+    expect(calls.departing).toEqual([[1, 2], [1, 2]]);
+  });
+
+  it("holds the step for the motion the presenter actually started, longest seat winning", () => {
+    const effects = [
+      effectFor({ type: "PlayerLost", data: { player_id: 1, reasons: ["LifeTotal"] } }, 0),
+      effectFor({ type: "PlayerLost", data: { player_id: 2, reasons: ["Poison"] } }, 0),
+    ];
+    const calls: Calls = { values: [], slideEdges: [], closeMs: [380, 0], held: [] };
+    for (const effect of effects) {
+      presentEffect(effect, contextFor(effect, calls, { stepEffects: effects, owningStepMs: 0 }));
+    }
+
+    // The seat with nothing on screen to animate reports nothing to wait for.
+    expect(calls.held).toEqual([380]);
+  });
+
+  it("plays at the paced clock, not squeezed into a step that carries no duration", () => {
+    const effect = {
+      ...effectFor({ type: "PlayerLost", data: { player_id: 1, reasons: ["Conceded"] } }, 0),
+      pacing: 2,
+    };
+    const calls: Calls = { values: [], slideEdges: [] };
+
+    presentEffect(effect, contextFor(effect, calls, { speed: 1.5, owningStepMs: 0 }));
+
+    expect(calls.values).toEqual(["seatClose:1:3"]);
   });
 });
 
@@ -369,7 +418,7 @@ describe("a spell whose every target is illegal", () => {
       state(boardObject(X, { zone: "Graveyard" })),
     );
     const calls: Calls = { values: [], slideEdges: [] };
-    const effect = effectFor(illegalFizzle, 380);
+    const effect = effectFor(illegalFizzle, 575);
     effect.fizzleDestination = "Graveyard";
 
     presentEffect(effect, contextFor(effect, calls));
@@ -379,7 +428,7 @@ describe("a spell whose every target is illegal", () => {
 
   it("shakes and fades an ability, which has no card to drop", () => {
     const calls: Calls = { values: [], slideEdges: [] };
-    const effect = effectFor(illegalFizzle, 380);
+    const effect = effectFor(illegalFizzle, 575);
     effect.fizzleDestination = null;
 
     presentEffect(effect, contextFor(effect, calls));
@@ -401,7 +450,7 @@ describe("a spell whose every target is illegal", () => {
 
   it("shows the committed result at once under reduced motion or speed 0", () => {
     const reduced: Calls = { values: [], slideEdges: [] };
-    const effect = effectFor(illegalFizzle, 380);
+    const effect = effectFor(illegalFizzle, 575);
     effect.fizzleDestination = "Graveyard";
     presentEffect(effect, contextFor(effect, reduced, { reduceMotion: true }));
 

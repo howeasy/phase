@@ -174,14 +174,18 @@ export function useArrowGrowth(
   useLayoutEffect(() => {
     const svg = containerRef.current;
     if (!enabled || !svg || growing.size === 0) return;
-    let stage = 0;
+    const pending: { key: string; paths: NodeListOf<SVGPathElement> }[] = [];
     for (const key of growing) {
       if (animatedRef.current.has(key)) continue;
       const paths = svg.querySelectorAll<SVGPathElement>(`[data-arrow-grow="${key}"]`);
       if (paths.length === 0) continue;
+      pending.push({ key, paths });
+    }
+    if (pending.length === 0) return;
+    // Only the emphasis waits; the whole assignment is already readable.
+    pending.forEach(({ key, paths }, index) => {
       animatedRef.current.add(key);
-      const delay = stage * ARROW_GROW_STAGGER_MS;
-      stage += 1;
+      const delay = index * ARROW_GROW_STAGGER_MS;
       for (const path of paths) {
         if (typeof path.animate !== "function") continue;
         path.animate(
@@ -204,7 +208,7 @@ export function useArrowGrowth(
         });
       }, ARROW_GROW_MS + delay);
       timersRef.current.add(timer);
-    }
+    });
   });
 
   useEffect(() => () => {

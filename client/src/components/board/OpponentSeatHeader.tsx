@@ -1,3 +1,4 @@
+import { turnPlateStyle } from "../hud/turnPlate.ts";
 import { useCallback, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -13,6 +14,7 @@ import { useHordeDeckMeta } from "../../hooks/useHordeDeckMeta.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { getOpponentDisplayName, useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { getWaitingForPlayerChoiceIds } from "../../viewmodel/gameStateView.ts";
+import { submissionForPrompt } from "../../viewmodel/promptSubmission.ts";
 import { LifeBar } from "../controls/LifeBar.tsx";
 import { LifeTotal } from "../controls/LifeTotal.tsx";
 import {
@@ -80,7 +82,8 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
 
   const choosePlayerTarget = useCallback(() => {
     if (!isValidPlayerTarget) return;
-    dispatch({ type: "ChooseTarget", data: { target: { Player: playerId } } });
+    const action = submissionForPrompt(useGameStore.getState().waitingFor, { Player: playerId });
+    if (action) dispatch(action);
   }, [dispatch, isValidPlayerTarget, playerId]);
 
   if (!player) return null;
@@ -125,6 +128,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
       {isValidPlayerTarget ? (
         <button
           type="button"
+          data-hud-target=""
           className="absolute inset-0 z-0 cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-200/75 focus-visible:ring-offset-1 focus-visible:ring-offset-slate-950"
           onClick={choosePlayerTarget}
           aria-label={t("opponentHud.targetPlayer", { name: label })}
@@ -134,13 +138,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
       <div
         className={`pointer-events-none absolute left-1/2 top-1/2 z-10 flex min-w-0 ${identityWidth} -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-lg ${compact ? "gap-1" : "gap-1.5"} ${turnMarker.active ? "px-1.5 py-0.5" : ""}`}
         data-turn-active={turnMarker.active ? "true" : undefined}
-        style={showTurnFill
-          ? {
-              backgroundColor: seatColor,
-              color: "#06101c",
-              boxShadow: `inset 0 0 0 1px rgba(255,255,255,0.35), 0 0 14px ${seatColor}59`,
-            }
-          : undefined}
+        style={showTurnFill ? turnPlateStyle(seatColor) : undefined}
       >
         {activeAvatarSrc ? (
           // Portrait-preview on hover, matching the 1v1 OpponentHud avatar. The
@@ -185,15 +183,10 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
               <span
                 className={`min-w-0 truncate text-center font-bold uppercase tracking-[0.16em] ${showTurnFill ? "text-[11px]" : "text-[10px]"} ${labelWidth}`}
                 title={label}
-                style={{ color: showTurnFill ? "#06101c" : seatColor }}
+                style={{ color: showTurnFill ? "#f8fafc" : seatColor }}
               >
                 {label}
               </span>
-              {showTurnFill && turnMarker.tag ? (
-                <span className="shrink-0 rounded bg-slate-950 px-1 py-px text-[7px] font-black uppercase tracking-[0.08em] text-white">
-                  {t(turnMarker.tag === "yours" ? "turnMarker.yourTurn" : "turnMarker.theirTurn")}
-                </span>
-              ) : null}
               {isOnline && (
                 <span
                   className={`h-1.5 w-1.5 shrink-0 rounded-full ${disconnected ? "bg-red-500" : "bg-emerald-400"}`}

@@ -3,10 +3,6 @@ import { describe, expect, it } from "vitest";
 
 import type { EffectHost } from "../cardVfxScene.ts";
 import {
-  COUNTER_CHANGE_S,
-  type CounterChangeParams,
-  counterTint,
-  createCounterChange,
   createLifeChange,
   LIFE_CHANGE_S,
 } from "../tallyEffects.ts";
@@ -21,7 +17,6 @@ function host(): EffectHost {
 }
 
 const HUD = { x: 400, y: 40, w: 220, h: 48, angleDeg: 0 };
-const CARD = { x: 300, y: 400, w: 63, h: 88, angleDeg: 0 };
 
 function meshes(scene: Scene): Mesh[] {
   const found: Mesh[] = [];
@@ -67,48 +62,5 @@ describe("life change", () => {
     expect(effect.update(1000)).toBe(true);
     expect(effect.update(1000 + LIFE_CHANGE_S * 2000 - 10)).toBe(true);
     expect(effect.update(1000 + LIFE_CHANGE_S * 2000)).toBe(false);
-  });
-});
-
-describe("counter change", () => {
-  function counter(overrides: Partial<CounterChangeParams> = {}): CounterChangeParams {
-    return { at: CARD, counterType: "P1P1", change: "added", count: 1, tier: "full", pace: 1, ...overrides };
-  }
-
-  function ringScale(scene: Scene) {
-    const ring = meshes(scene).find((mesh) => "RING" in ((mesh.material as ShaderMaterial).defines ?? {}));
-    return ring?.scale.x ?? Number.NaN;
-  }
-
-  it("V13-2: an added counter's ring closes onto the card; a removed one's opens off it", () => {
-    const added = host();
-    const onto = createCounterChange(added, counter());
-    onto.update(1000);
-    onto.update(1100);
-    const early = ringScale(added.scene);
-    onto.update(1300);
-    expect(ringScale(added.scene)).toBeLessThan(early);
-
-    const removed = host();
-    const off = createCounterChange(removed, counter({ change: "removed" }));
-    off.update(1000);
-    off.update(1100);
-    const start = ringScale(removed.scene);
-    off.update(1300);
-    expect(ringScale(removed.scene)).toBeGreaterThan(start);
-    expect(off.update(1000 + COUNTER_CHANGE_S * 1000)).toBe(false);
-  });
-
-  it("V13-2: the tint follows the counter's kind, with a neutral for any other", () => {
-    const tintOf = (counterType: string) => {
-      const effectHost = host();
-      createCounterChange(effectHost, counter({ counterType }));
-      const smoke = meshes(effectHost.scene).find((mesh) => "SMOKE" in ((mesh.material as ShaderMaterial).defines ?? {}));
-      return (smoke?.material as ShaderMaterial).uniforms.uTint.value.toArray();
-    };
-    expect(tintOf("P1P1")).toEqual(counterTint("P1P1"));
-    expect(tintOf("M1M1")).toEqual(counterTint("M1M1"));
-    expect(counterTint("P1P1")).not.toEqual(counterTint("M1M1"));
-    expect(counterTint("charge")).toEqual(counterTint("stun"));
   });
 });

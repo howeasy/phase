@@ -2,7 +2,7 @@ import type { GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
 import { MELDED_CARD_SCALE } from "./boardSizing.ts";
 
 export type BattlefieldRowType = "creatures" | "lands" | "support" | "planeswalkers" | "other";
-export type GroupRenderMode = "single" | "staggered" | "expanded" | "collapsed";
+export type GroupRenderMode = "single" | "staggered" | "expanded" | "forcedExpanded" | "collapsed";
 
 export const GROUP_COLLAPSE_THRESHOLD = 5;
 
@@ -28,21 +28,19 @@ export function getGroupRenderMode(
   { manualExpanded, containsBlockableAttackerDuringBlockers }: GroupRenderOptions,
 ): GroupRenderMode {
   if (group.count <= 1) return "single";
+  const countedStack = group.tokenFamily !== undefined || group.count >= GROUP_COLLAPSE_THRESHOLD;
+  // Counted stacks offer individual block targets through their picker.
+  // Staggered cards need independent hit areas while assigning blockers.
+  if (!countedStack && containsBlockableAttackerDuringBlockers) return "forcedExpanded";
   if (manualExpanded) return "expanded";
-  // A pile at or above the threshold stays collapsed even while it contains a
-  // blockable attacker: its members are reached through the collapsed-group
-  // picker (GroupedPermanent.tsx::BlockTargetGroupControls) instead of a
-  // mount per member.
-  if (group.count >= GROUP_COLLAPSE_THRESHOLD) return "collapsed";
-  if (containsBlockableAttackerDuringBlockers) return "expanded";
-  return "staggered";
+  return countedStack ? "collapsed" : "staggered";
 }
 
 export function visibleCardSlotCount(
   renderMode: GroupRenderMode,
   group: GroupedPermanent,
 ): number {
-  return renderMode === "expanded" ? group.count : 1;
+  return renderMode === "expanded" || renderMode === "forcedExpanded" ? group.count : 1;
 }
 
 /** Size of a group's cards as a multiple of the row's card size. */

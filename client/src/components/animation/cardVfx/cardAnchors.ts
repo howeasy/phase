@@ -34,12 +34,16 @@ export const FACE_IMAGE_MIN_AREA_FRACTION = 0.25;
 /** The 2D linear part of a node's own transforms: its `rotate` and `scale`
  *  properties, applied after its `transform` (CSS Transforms 2), or `null`
  *  when it has none. A 3D `rotate` (an axis and an angle) is left out. */
-function nodeLinear(style: CSSStyleDeclaration): DOMMatrixReadOnly | null {
+function nodeLinear(style: CSSStyleDeclaration): Pick<DOMMatrixReadOnly, "a" | "b" | "c" | "d"> | null {
   const { transform } = style;
   const rotate = style.getPropertyValue("rotate");
   const scale = style.getPropertyValue("scale");
   const has = (value: string) => value !== "" && value !== "none";
   if (!has(transform) && !has(rotate) && !has(scale)) return null;
+  if (!has(rotate) && !has(scale) && transform.startsWith("matrix(")) {
+    const [a, b, c, d] = transform.slice(7, -1).split(",").map(Number);
+    return { a, b, c, d };
+  }
   let m = new DOMMatrix();
   if (has(rotate) && /^-?[\d.]+deg$/.test(rotate)) m = m.rotate(parseFloat(rotate));
   if (has(scale)) {
@@ -49,17 +53,9 @@ function nodeLinear(style: CSSStyleDeclaration): DOMMatrixReadOnly | null {
   return has(transform) ? m.multiply(new DOMMatrixReadOnly(transform)) : m;
 }
 
-/** Measures `el` relative to `origin` (the overlay canvas rect). The centre
- *  comes from the viewport rect; size and angle come from layout size and the
- *  2D linear part of every transform from `el` up to the root, so a fanned,
- *  tapped, scaled or slamming card reports its own geometry rather than its
- *  bounding box.
- *  `opacity` is the product of every node's computed opacity from `el` up. */
-export function measureSurface(
-  el: HTMLElement,
-  origin: DOMRectReadOnly,
-): { pose: CardPose; opacity: number } {
-  const rect = el.getBoundingClientRect();
+/** Full transformed size/orientation, including the tap rotation on a pile's
+ * ancestor. Shared by the WebGL camera and the arrow-outline intersection. */
+export function measureSurfaceGeometry(el: HTMLElement) {
   // Accumulated 2D linear map [[a c], [b d]]; an ancestor applies after its descendant.
   let a = 1;
   let b = 0;
@@ -105,15 +101,18 @@ export function measureSurface(
     }
   }
   return {
-    pose: {
-      x: rect.left + rect.width / 2 - origin.left,
-      y: rect.top + rect.height / 2 - origin.top,
-      w: layoutW * Math.hypot(a, b),
-      h: layoutH * Math.hypot(c, d),
-      angleDeg: (Math.atan2(b, a) * 180) / Math.PI,
-    },
+    w: layoutW * Math.hypot(a, b),
+    h: layoutH * Math.hypot(c, d),
+    angleDeg: (Math.atan2(b, a) * 180) / Math.PI,
     opacity,
   };
+}
+
+/** Viewport centre relative to the overlay origin and accumulated opacity. */
+export function measureSurface(el: HTMLElement, origin: DOMRectReadOnly): { pose: CardPose; opacity: number } {
+  const rect = el.getBoundingClientRect();
+  const { w, h, angleDeg, opacity } = measureSurfaceGeometry(el);
+  return { pose: { x: rect.left + rect.width / 2 - origin.left, y: rect.top + rect.height / 2 - origin.top, w, h, angleDeg }, opacity };
 }
 
 export function measureCardPose(el: HTMLElement, origin: DOMRectReadOnly): CardPose {

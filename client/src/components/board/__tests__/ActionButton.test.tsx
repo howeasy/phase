@@ -536,6 +536,12 @@ describe("ActionButton", () => {
 
     expect(screen.queryByText("Select the attacker this blocker should defend against")).not.toBeInTheDocument();
     expect(useUiStore.getState().pendingBlocker).toBeNull();
+    act(() => useUiStore.getState().combatClickHandler?.(100));
+    act(() => useUiStore.getState().combatClickHandler?.(200));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Blockers (1)" }));
+    expect(dispatchAction).toHaveBeenCalledWith({
+      type: "DeclareBlockers", data: { assignments: [[100, 200]] },
+    });
   });
 
   it("Reset Blocks also drops a pending blocker", () => {
@@ -551,6 +557,12 @@ describe("ActionButton", () => {
     expect(screen.queryByText("Select the attacker this blocker should defend against")).not.toBeInTheDocument();
     expect(useUiStore.getState().pendingBlocker).toBeNull();
     expect(useUiStore.getState().blockerAssignments.size).toBe(0);
+    act(() => useUiStore.getState().combatClickHandler?.(100));
+    act(() => useUiStore.getState().combatClickHandler?.(200));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Blockers (1)" }));
+    expect(dispatchAction).toHaveBeenCalledWith({
+      type: "DeclareBlockers", data: { assignments: [[100, 200]] },
+    });
   });
 
   it("shows blocker controls when turn decision controller differs from blocking player (issue #1199)", () => {

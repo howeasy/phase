@@ -17,7 +17,6 @@ import {
   type SweepLook,
   type SweepSpec,
 } from "./cardFlightSpecs.ts";
-import type { CounterChange } from "./tallyEffects.ts";
 
 /** A permanent broken apart where it lies. */
 export interface CardShatterSpec {
@@ -127,16 +126,6 @@ export interface LifeChangeSpec {
   pace: number;
 }
 
-/** Counters put on a permanent or removed from it. */
-export interface CounterChangeSpec {
-  kind: "counter";
-  objectId: ObjectId;
-  counterType: string;
-  change: CounterChange;
-  count: number;
-  pace: number;
-}
-
 /** A destruction or sacrifice a replacement sent elsewhere: its earlier zone
  *  change shows the move, and it presents Classic only if that did not. */
 export interface CoveredSpec {
@@ -153,7 +142,6 @@ export type CardVfxSpec =
   | DamageKnockbackSpec
   | CounterRippleSpec
   | LifeChangeSpec
-  | CounterChangeSpec
   | CoveredSpec;
 
 /** The pre-event state `damageCauseOf` reads, when a card VFX layer presents
@@ -294,22 +282,6 @@ function damageStrikeSpecFor(
 // (`choreography/spellCountered`); its GL ripple and wash were removed with
 // the old counter effect so nothing plays on top of the fizzle.
 
-// CR 122.1: a counter is a marker placed on an object; it plays where the
-// permanent it is put on or removed from lies.
-function counterChangeSpecFor(event: AnimationEvent, { pace }: CardFlightSpecContext): CounterChangeSpec | null {
-  if (pace <= 0) return null;
-  switch (event.type) {
-    case "CounterAdded":
-    case "CounterRemoved": {
-      const { object_id: objectId, counter_type: counterType, count } = event.data;
-      const change = event.type === "CounterAdded" ? "added" : "removed";
-      return { kind: "counter", objectId, counterType, change, count, pace };
-    }
-    default:
-      return null;
-  }
-}
-
 /** The card VFX presentation of `event`, or `null` when it has none (it then
  *  presents Classic). */
 export function cardVfxSpecFor(event: AnimationEvent, context: CardFlightSpecContext): CardVfxSpec | null {
@@ -319,7 +291,6 @@ export function cardVfxSpecFor(event: AnimationEvent, context: CardFlightSpecCon
     sacrificeSpecFor(event, context) ??
     cardShatterSpecFor(event, context) ??
     exileDissolveSpecFor(event, context) ??
-    damageStrikeSpecFor(event, context) ??
-    counterChangeSpecFor(event, context)
+    damageStrikeSpecFor(event, context)
   );
 }

@@ -1,6 +1,7 @@
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
+import { useGameStore } from "../../stores/gameStore";
 import { useUiStore } from "../../stores/uiStore";
 import { BANNER_TITLE_GUTTERS, useBannerTitleFit } from "./bannerTitle";
 
@@ -16,7 +17,14 @@ const TITLE_MINIMUM_REM = 1.75;
  */
 export function TurnBanner() {
   const { t } = useTranslation();
-  const showTurnBanner = useUiStore((s) => s.showTurnBanner);
+  // The opening screens own the centre of the table: a banner drawn through the
+  // first-player roll or the opening hand covers their result and controls.
+  const rolling = useUiStore((s) => s.diceRoll?.context === "startingPlayer");
+  const choosingHand = useGameStore(
+    (s) => /Mulligan|^OpeningHand/.test(s.waitingFor?.type ?? ""),
+  );
+  const requested = useUiStore((s) => s.showTurnBanner);
+  const showTurnBanner = requested && !rolling && !choosingHand;
   const turnBannerText = useUiStore((s) => s.turnBannerText);
   const turnBannerNumber = useUiStore((s) => s.turnBannerNumber);
   const isYourTurn = useUiStore((s) => s.turnBannerIsYours);

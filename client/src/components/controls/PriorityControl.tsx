@@ -1,4 +1,4 @@
-import { useId, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { PriorityPassingMode } from "../../adapter/types.ts";
@@ -26,32 +26,62 @@ function keepActivationKeys(event: KeyboardEvent<HTMLElement>): void {
 
 /**
  * The four-way Priority control: Full Control, Standard, Skip low-use windows
- * and Auto-pass, with the selected mode's explanation underneath.
+ * and Auto-pass, with what each does behind an info button.
  *
  * The selection is the persisted `priorityPassingMode` preference — the same
  * value the engine is told through `SetPriorityPassingMode` and the Settings
  * checkbox edits — so there is no separate local flag to drift from it. All four
- * modes sit inline (no popover): the explanation is visible text, not a hover
- * tooltip, because touch screens have no hover. Auto-pass here is a standing
- * mode, distinct from the `SetAutoPass` sessions the Enter shortcut arms.
+ * modes sit inline. The explanations stay off the page until asked for: hover
+ * or focus the info button, or tap it (touch screens have no hover) to keep
+ * them open. The selected mode's text stays available to screen readers.
+ * Auto-pass here is a standing mode, distinct from the `SetAutoPass` sessions
+ * the Enter shortcut arms.
  */
 export function PriorityControl({ className }: { className?: string } = {}) {
   const { t } = useTranslation("game");
   const descriptionId = useId();
   const mode = usePreferencesStore((s) => s.priorityPassingMode);
   const setMode = usePreferencesStore((s) => s.setPriorityPassingMode);
+  const [hovered, setHovered] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const infoRef = useRef<HTMLDivElement>(null);
+  const panelId = useId();
+  const open = hovered || pinned;
+
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = () => {
+      setHovered(false);
+      setPinned(false);
+    };
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !infoRef.current?.contains(event.target)) dismiss();
+    };
+    // Captured so Escape closes the explanations before it cancels a game action.
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      dismiss();
+    };
+    document.addEventListener("pointerdown", outside, true);
+    window.addEventListener("keydown", escape, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("keydown", escape, true);
+    };
+  }, [open]);
 
   return (
     <div
       data-testid="priority-control"
-      className={`pointer-events-auto flex w-[19rem] max-w-full flex-col gap-1 rounded-[14px] border border-white/10 bg-slate-950/82 p-1.5 max-lg:portrait:w-full ${className ?? ""}`}
+      className={`pointer-events-auto relative flex w-[19rem] max-w-full items-center gap-1 rounded-[14px] border border-white/10 bg-slate-950/82 p-1.5 max-lg:portrait:w-full ${className ?? ""}`}
     >
       <div
         role="group"
         aria-label={t("priorityControl.label")}
         aria-describedby={descriptionId}
         onKeyDown={keepActivationKeys}
-        className="grid grid-cols-4 gap-0.5 rounded-[10px] border border-white/10 bg-black/30 p-[3px]"
+        className="grid min-w-0 flex-1 grid-cols-4 gap-0.5 rounded-[10px] border border-white/10 bg-black/30 p-[3px]"
       >
         {PRIORITY_PASSING_MODES.map((option) => (
           <button
@@ -65,13 +95,47 @@ export function PriorityControl({ className }: { className?: string } = {}) {
           </button>
         ))}
       </div>
-      <p
-        id={descriptionId}
-        aria-live="polite"
-        className="m-0 min-h-[3em] px-1 text-[10px] leading-snug text-slate-300 max-lg:landscape:min-h-0 lg:text-[11px]"
-      >
+      <p id={descriptionId} aria-live="polite" className="sr-only">
         {t(`priorityControl.description.${mode}`)}
       </p>
+      <div
+        ref={infoRef}
+        className="shrink-0"
+        onPointerEnter={(event) => { if (event.pointerType !== "touch") setHovered(true); }}
+        onPointerLeave={() => setHovered(false)}
+        onKeyDown={keepActivationKeys}
+      >
+        <button
+          type="button"
+          aria-label={t("priorityControl.info")}
+          aria-expanded={open}
+          aria-controls={open ? panelId : undefined}
+          onClick={() => {
+            setPinned((previous) => !previous);
+            setHovered(false);
+          }}
+          onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) setHovered(true); }}
+          onBlur={() => setHovered(false)}
+          className="flex h-6 w-6 items-center justify-center rounded-full border border-white/30 font-serif text-xs font-bold italic text-slate-200 hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-300"
+        >
+          i
+        </button>
+        {open && (
+          // The padding bridges the gap, so the pointer can reach the panel.
+          <div id={panelId} data-testid="priority-control-info" className="absolute inset-x-0 bottom-full z-50 pb-1">
+            <dl className="m-0 grid gap-1.5 rounded-[14px] border border-white/15 bg-slate-950 p-3 text-[11px] leading-snug shadow-xl">
+              {PRIORITY_PASSING_MODES.map((option) => (
+                <div key={option}>
+                  <dt className={`font-bold ${option === mode ? "text-cyan-200" : "text-white"}`}>
+                    {t(`priorityControl.${option}`)}
+                  </dt>
+                  <dd className="m-0 text-slate-300">{t(`priorityControl.description.${option}`)}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

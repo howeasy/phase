@@ -191,7 +191,7 @@ describe("useCardGesture", () => {
 
       act(() => result.current.surface.onDragEnd(pointerEvent("pointerup"), pan({ x: 0, y: -90 })));
       // The refusal has started its shake, and the gameplay hold is gone: an
-      // automatic pass is never delayed by the 170 ms nudge.
+      // automatic pass is never delayed by the refusal nudge.
       expect(shakeAnimate).toHaveBeenCalledTimes(1);
       expect(isCardGestureHeld(useUiStore.getState())).toBe(false);
       // The carry-settle claim keeps the board column unclipped through it.

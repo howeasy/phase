@@ -25,8 +25,9 @@ import {
   combatStrikeBandForEvent,
   combatStrikeStepMs,
 } from "./combatStrike";
-import { seatCloseTiming, shuffleRiffleTiming } from "./gapsMotion";
+import { shuffleRiffleTiming } from "./gapsMotion";
 import { batchRunMs } from "./batchTiming";
+import { boardWipeIds, WIPE_BREAK_MS, wipeDelayMs } from "./markerTiming";
 import {
   DRAW_FLIGHT_MS,
   FLIGHT_STAGGER_MS,
@@ -383,18 +384,6 @@ function toEffect(
   return effect;
 }
 
-/** How many permanents a player controls on the battlefield in `state`. The
- *  seat-close plan counts the cards it lifts, and those are fixed before the
- *  action commits. */
-function battlefieldPermanentCount(state: GameState | null, playerId: number): number {
-  if (!state) return 0;
-  let count = 0;
-  for (const object of Object.values(state.objects)) {
-    if (object.zone === "Battlefield" && object.controller === playerId) count++;
-  }
-  return count;
-}
-
 /** How long after its step starts a quiet removal's effect ends, at the resolved
  *  presentation and its own category pacing. Zero when the effect is not a
  *  quiet removal, or when its pacing leaves nothing to present. */
@@ -432,9 +421,13 @@ function stepDuration(
   effects: StepEffect[],
   ownerOf: (objectId: number) => number = () => 0,
   presentation: CardDrawPresentation = "flight",
-  preEventState: GameState | null = null,
 ): number {
-  let duration = Math.max(...effects.map((e) => e.duration));
+  let duration = effects.reduce((ms, effect) => Math.max(ms, effect.duration), 0);
+  const wipe = boardWipeIds(effects);
+  if (wipe.length > 1) {
+    const pace = effects.find(effect => effect.event.type === "CreatureDestroyed")?.pacing ?? 1;
+    duration = Math.max(duration, (wipeDelayMs(wipe.length - 1) + WIPE_BREAK_MS) * pace);
+  }
   // Every hand is its own fan, so draws into different hands leave at once:
   // the step must outlast only the last flight of each hand, from the same
   // plan the presentation launches (cardDrawFlights). A New-style draw can
@@ -507,19 +500,9 @@ function stepDuration(
   for (const effect of effects) {
     duration = Math.max(duration, quietRemovalDurationMs(effect, quiet, presentation));
   }
-  // A player leaving lifts their whole board 40 ms apart; the step follows the
-  // last card on a wide board instead of shortening the stagger.
-  const boardCounts = new Map<number, number>();
-  for (const effect of effects) {
-    if (effect.event.type !== "PlayerLost") continue;
-    const playerId = effect.event.data.player_id;
-    let count = boardCounts.get(playerId);
-    if (count === undefined) {
-      count = battlefieldPermanentCount(preEventState, playerId);
-      boardCounts.set(playerId, count);
-    }
-    duration = Math.max(duration, seatCloseTiming(effect.pacing ?? 1, count).totalMs);
-  }
+  // A player leaving adds no budget here: how long the seat closes depends on
+  // the surfaces actually drawn, so the presenter reports the motion it started
+  // and the step is held for exactly that (`holdStepFor`).
   // A countered spell's fizzle outlives its own event's beat.
   if (effects.some((effect) => effect.event.type === "SpellCountered")) {
     duration = Math.max(duration, COUNTER_FIZZLE_MS);
@@ -575,7 +558,7 @@ function findTokenCreationRun(
 
   return {
     nextIndex: index,
-    step: { effects, duration: stepDuration(effects) },
+    step: { effects, duration: 0 }, // Budget once, after grouping.
   };
 }
 
@@ -665,12 +648,6 @@ export function normalizeEvents(
 
     if (destructionTail && index <= destructionTail.until) {
       destructionTail.step.effects.push(effect);
-      destructionTail.step.duration = stepDuration(
-        destructionTail.step.effects,
-        ownerOfDraw,
-        cardDrawPresentation,
-        options?.preEventState,
-      );
       continue;
     }
     destructionTail = null;
@@ -688,12 +665,6 @@ export function normalizeEvents(
         && lastStep.effects.every(({ event: other }) => other.type === destruction.type || leavesBattlefield(other) || libraryShuffle(other));
       if (lastStep && run) {
         lastStep.effects.push(effect);
-        lastStep.duration = stepDuration(
-          lastStep.effects,
-          ownerOfDraw,
-          cardDrawPresentation,
-          options?.preEventState,
-        );
       } else {
         steps.push({ effects: [effect], duration: effect.duration });
       }
@@ -704,12 +675,6 @@ export function normalizeEvents(
     if (MERGE_TYPES.has(event.type) && steps.length > 0) {
       const lastStep = steps[steps.length - 1];
       lastStep.effects.push(effect);
-      lastStep.duration = stepDuration(
-        lastStep.effects,
-        ownerOfDraw,
-        cardDrawPresentation,
-        options?.preEventState,
-      );
       continue;
     }
 
@@ -723,12 +688,6 @@ export function normalizeEvents(
       else delete effect.strikeBand;
       effect.duration = pair.slamming.duration;
       pair.step.effects.push(effect);
-      pair.step.duration = stepDuration(
-        pair.step.effects,
-        ownerOfDraw,
-        cardDrawPresentation,
-        options?.preEventState,
-      );
       continue;
     }
 
@@ -736,23 +695,13 @@ export function normalizeEvents(
     if (grouping && steps.length > 0 && grouping(effect, steps[steps.length - 1])) {
       const lastStep = steps[steps.length - 1];
       lastStep.effects.push(effect);
-      lastStep.duration = stepDuration(
-        lastStep.effects,
-        ownerOfDraw,
-        cardDrawPresentation,
-        options?.preEventState,
-      );
       continue;
     }
 
-    // A lone quiet removal can still outlive its ZoneChanged beat (the Classic
-    // box, or the New flight), so its own step takes the same coverage the
-    // merge paths above use. Every other single effect keeps its duration.
-    steps.push({
-      effects: [effect],
-      duration: stepDuration([effect], ownerOfDraw, cardDrawPresentation, options?.preEventState),
-    });
+    steps.push({ effects: [effect], duration: effect.duration });
   }
 
+  // Budget complete batches once, not each growing prefix of a wipe.
+  for (const step of steps) step.duration = stepDuration(step.effects, ownerOfDraw, cardDrawPresentation);
   return steps;
 }
