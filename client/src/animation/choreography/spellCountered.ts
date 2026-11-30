@@ -10,7 +10,8 @@ import { visiblePreEventSnapshot } from "./snapshots.ts";
 export const presentSpellCountered: Choreography = (effect, context) => {
   const { event } = effect;
   if (event.type !== "SpellCountered") return;
-  const { classic, pace, reduceMotion } = context;
+  const { classic, reduceMotion } = context;
+  const pace = context.pace * (effect.pacing ?? 1);
 
   const { object_id } = event.data;
   // Marked even when nothing is drawn (reduced motion, instant speed): the

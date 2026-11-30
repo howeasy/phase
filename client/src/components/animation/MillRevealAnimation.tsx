@@ -1,5 +1,5 @@
-import { motion } from "framer-motion";
-import { useEffect, useRef } from "react";
+import { useCallback } from "react";
+import { revealPose, useRevealBatch, type RevealCardPlayback } from "./useRevealBatch.ts";
 
 import { batchGapMs, type BatchTiming } from "../../animation/batchTiming.ts";
 import { MILL_REVEAL_FLIGHT_MS, MILL_REVEAL_STAGGER_MS } from "../../animation/types.ts";
@@ -22,62 +22,21 @@ interface MillRevealAnimationProps {
   to: { x: number; y: number };
   /** Scales the flight, and the stagger's base, when presentation runs faster than 1. */
   timeScale?: number;
+  snapshotSeq?: number;
   onComplete: () => void;
 }
 
 const CARD_WIDTH = 80;
 const CARD_HEIGHT = 112;
 
-function MillCardElement({
-  card,
-  from,
-  to,
-  delayMs,
-  flightMs,
-  isLast,
-  onComplete,
-}: {
-  card: MillCard;
-  from: { x: number; y: number };
-  to: { x: number; y: number };
-  delayMs: number;
-  flightMs: number;
-  isLast: boolean;
-  onComplete: () => void;
-}) {
+function MillCardElement({ card }: { card: MillCard }) {
   // `normal`, not `small`: this renders a bare image element with no ladder at
   // CARD_WIDTH 80 (160 device px at DPR 2), so the real 146px asset would
   // upscale. Requesting `normal` keeps this overlay byte-identical to before
   // `small` became a distinct asset.
-  const glowColor = card.colors.length > 0
-    ? card.colors[0]
-    : "#6366f1";
-  const delay = delayMs / 1000;
-
-  const midX = (from.x + to.x) / 2;
-  const midY = Math.min(from.y, to.y) - 60;
 
   return (
-    <motion.div
-      initial={{
-        x: from.x - CARD_WIDTH / 2,
-        y: from.y - CARD_HEIGHT / 2,
-        scale: 0.6,
-        opacity: 0,
-      }}
-      animate={{
-        x: [from.x - CARD_WIDTH / 2, midX - CARD_WIDTH / 2, to.x - CARD_WIDTH / 2],
-        y: [from.y - CARD_HEIGHT / 2, midY - CARD_HEIGHT / 2, to.y - CARD_HEIGHT / 2],
-        scale: [0.6, 1, 0.8],
-        opacity: [0, 1, 0],
-      }}
-      transition={{
-        duration: flightMs / 1000,
-        delay,
-        ease: "easeInOut",
-        times: [0, 0.4, 1],
-      }}
-      onAnimationComplete={isLast ? onComplete : undefined}
+    <div
       style={{
         position: "fixed",
         left: 0,
@@ -132,16 +91,7 @@ function MillCardElement({
         >
         </div>
       )}
-      <motion.div
-        initial={{ boxShadow: `0 0 4px ${glowColor}33` }}
-        animate={{
-          boxShadow: [
-            `0 0 4px ${glowColor}33`,
-            `0 0 16px ${glowColor}99`,
-            `0 0 8px ${glowColor}66`,
-          ],
-        }}
-        transition={{ duration: flightMs / 1000, delay, times: [0, 0.4, 1] }}
+      <div
         style={{
           position: "absolute",
           inset: 0,
@@ -149,7 +99,7 @@ function MillCardElement({
           pointerEvents: "none",
         }}
       />
-    </motion.div>
+    </div>
   );
 }
 
@@ -159,57 +109,38 @@ export function MillRevealAnimation({
   from,
   to,
   timeScale = 1,
+  snapshotSeq,
   onComplete,
 }: MillRevealAnimationProps) {
-  const completedRef = useRef(false);
   // One gap for the batch: every card keeps the base 80 ms, and the step
   // lasts until the last card lands. Nothing is compressed to fit.
   const gapMs = batchGapMs(MILL_REVEAL_STAGGER_MS, timeScale);
-  const lastIndex = Math.max(0, timing.index + cards.length - 1);
   // Departures count from the step's start. A card presented after its turn
   // leaves at once but still flies its whole length; the step covers the delay.
   const elapsedMs = timing.elapsedMs ?? 0;
-  const movementOf = (index: number) => {
-    const departureMs = Math.max(index * gapMs, elapsedMs);
-    return {
-      delayMs: departureMs - elapsedMs,
-      flightMs: MILL_REVEAL_FLIGHT_MS * timeScale,
-    };
-  };
-  const last = movementOf(lastIndex);
-  const expectedMs = last.delayMs + last.flightMs + 500;
-
-  // Safety timeout: if onAnimationComplete never fires, clean up after expected duration + buffer
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      if (!completedRef.current) {
-        completedRef.current = true;
-        onComplete();
-      }
-    }, expectedMs);
-    return () => clearTimeout(timer);
-  }, [onComplete, expectedMs]);
-
-  const handleComplete = () => {
-    if (!completedRef.current) {
-      completedRef.current = true;
-      onComplete();
-    }
-  };
+  const playCard = useCallback<RevealCardPlayback>((element, i, start) => {
+    const delay = Math.max(0, (timing.index + i) * gapMs - elapsedMs);
+    const duration = MILL_REVEAL_FLIGHT_MS * timeScale;
+    const options = { delay, duration, fill: "both" as const };
+    const halfW = CARD_WIDTH / 2, halfH = CARD_HEIGHT / 2;
+    start(element, [
+      revealPose(from.x - halfW, from.y - halfH, 0.6, 0, 0),
+      revealPose((from.x + to.x) / 2 - halfW, Math.min(from.y, to.y) - 60 - halfH, 1, 1, 0.4),
+      revealPose(to.x - halfW, to.y - halfH, 0.8, 0, 1),
+    ], options);
+    const color = cards[i].colors[0] ?? "#6366f1";
+    start(element.lastElementChild!, [
+      { boxShadow: `0 0 4px ${color}33`, offset: 0 },
+      { boxShadow: `0 0 16px ${color}99`, offset: 0.4 },
+      { boxShadow: `0 0 8px ${color}66`, offset: 1 },
+    ], options);
+  }, [cards, from.x, from.y, to.x, to.y, timing.index, gapMs, elapsedMs, timeScale]);
+  const root = useRevealBatch(playCard, cards.length, snapshotSeq, onComplete);
+  if (timeScale <= 0 || !cards.length) return null;
 
   return (
-    <>
-      {cards.map((card, i) => (
-        <MillCardElement
-          key={`mill-${card.objectId}`}
-          card={card}
-          from={from}
-          to={to}
-          {...movementOf(timing.index + i)}
-          isLast={i === cards.length - 1}
-          onComplete={handleComplete}
-        />
-      ))}
-    </>
+    <div ref={root} style={{ display: "contents" }}>
+      {cards.map(card => <MillCardElement key={card.objectId} card={card} />)}
+    </div>
   );
 }

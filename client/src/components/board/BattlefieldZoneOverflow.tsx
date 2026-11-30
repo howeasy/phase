@@ -36,6 +36,7 @@ interface BattlefieldZoneOverflowProps {
    *  width, so the summary tile wraps its mana pips into a squarish block
    *  instead of one long strip. Shape-only — collapse thresholds unchanged. */
   splitOverview?: boolean;
+  opponent?: boolean;
 }
 
 const ZONE_COLLAPSE_MODES: ZoneCollapseMode[] = ["auto", "on", "off"];
@@ -76,9 +77,8 @@ export function BattlefieldZoneOverflow({
   dividerBeforeIndex,
   showCollapseControl = false,
   splitOverview = false,
+  opponent = false,
 }: BattlefieldZoneOverflowProps) {
-  const [open, setOpen] = useState(false);
-  const panelRef = useRef<HTMLDivElement | null>(null);
   const isMobile = useIsMobile();
   const isCompactHeight = useIsCompactHeight();
   const compact = isMobile || isCompactHeight;
@@ -87,8 +87,6 @@ export function BattlefieldZoneOverflow({
     : (compact ? MOBILE_COLLAPSE_GROUPS : DESKTOP_COLLAPSE_GROUPS);
   const objectIds = useMemo(() => groups.flatMap((group) => group.ids), [groups]);
   const presentation = useRowPresentation(groups, zone);
-  // Per-row user override (lands/support). Creatures never collapse: their row
-  // shrinks to fit the band instead.
   const collapseLands = usePreferencesStore((s) => s.collapseLands);
   const collapseSupport = usePreferencesStore((s) => s.collapseSupport);
   const collapseMode: ZoneCollapseMode =
@@ -97,10 +95,21 @@ export function BattlefieldZoneOverflow({
     zone !== "creatures"
     && (collapseMode === "on" || (collapseMode !== "off" && groups.length > threshold));
 
-  // Discard the drawer request when its launcher disappears. On the next
-  // threshold crossing the tile starts closed, with no stale body scroll lock.
-  if (!collapsed && open) setOpen(false);
+  const launcher = <ZoneLauncher compactLabel={!collapsed} groups={groups} zone={zone} side={side} objectIds={objectIds}
+    className={className} dividerBeforeIndex={dividerBeforeIndex}
+    showCollapseControl={showCollapseControl} splitOverview={splitOverview} />;
+  return collapsed ? launcher : <PresentedBattlefieldRow presentation={presentation}
+    rowType={zone} className={className} dividerBeforeIndex={dividerBeforeIndex}
+    splitOverview={splitOverview} opponent={opponent} overflow={launcher} />;
+}
 
+function ZoneLauncher({ groups, zone, side, objectIds, className, dividerBeforeIndex,
+  showCollapseControl = false, splitOverview, compactLabel }: BattlefieldZoneOverflowProps & {
+    objectIds: ObjectId[]; compactLabel: boolean;
+  }) {
+  const { t } = useTranslation("game");
+  const [open, setOpen] = useState(false);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!open) return;
 
@@ -126,28 +135,23 @@ export function BattlefieldZoneOverflow({
     panelRef.current?.focus();
   }, [open]);
 
-  if (!collapsed) {
-    return (
-      <PresentedBattlefieldRow
-        presentation={presentation}
-        rowType={zone}
-        dividerBeforeIndex={dividerBeforeIndex}
-        className={className}
-        splitOverview={splitOverview}
-      />
-    );
-  }
-
   return (
     <>
-      <ZoneSummaryTile
+      {compactLabel ? (
+        <button type="button" data-grouped-ids={objectIds.join(" ")}
+          className="max-w-full truncate rounded border border-white/30 bg-slate-950 px-1 text-xs text-white"
+          aria-label={t(`battlefieldOverflow.${zone}.open`, { count: objectIds.length })}
+          onClick={() => setOpen(true)}>
+          {t(`battlefieldOverflow.${zone}.label`)} · {objectIds.length}
+        </button>
+      ) : <ZoneSummaryTile
         groups={groups}
         objectIds={objectIds}
         zone={zone}
         showCollapseControl={showCollapseControl}
         splitOverview={splitOverview}
         onOpen={() => setOpen(true)}
-      />
+      />}
       {open && createPortal(
         <BattlefieldZoneDrawer
           panelRef={panelRef}
@@ -422,9 +426,9 @@ function ZoneSummaryTile({
                 {t("battlefieldOverflow.noAvailablePips")}
               </span>
             )
-          ) : (
+          ) : zone === "support" ? (
             <SupportCounts counts={supportCounts} />
-          )}
+          ) : null}
         </span>
         <InteractionBadges interaction={interaction} />
         {idSet.size > 0 && (

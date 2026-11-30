@@ -320,7 +320,8 @@ function quietGraveyardFlight(
  *  flight (it then presents Classic). A zero or negative pace has no flight,
  *  matching the step timers' instant mode. */
 export function cardFlightSpecFor(event: AnimationEvent, context: CardFlightSpecContext): CardFlightSpec | null {
-  const { pre, post, pace, owningStepMs, snapshotSeq, stepEvents } = context;
+  const { pre, post, owningStepMs, snapshotSeq, stepEvents } = context;
+  const pace = context.pace * (context.effectPacing ?? 1);
   if (pace <= 0) return null;
   // A countered spell fizzles where it sits (the Classic fizzle); its move must
   // not fly and play over the fizzle. The same-step event and the short registry

@@ -74,7 +74,7 @@ function beatImpactMs(step: AnimationStep): number {
     const event = effect.event;
     const delay = event.type === "LifeChanged"
       ? lifeChangeImpactDelayMs(step.effects, event.data.player_id)
-      : impactDelayMsForAnimationEvent(event, null, effect.strikeBand);
+      : impactDelayMsForAnimationEvent(event, null, effect.strikeBand) * (effect.pacing ?? 1);
     if (delay > impact) impact = delay;
   }
   return Math.min(impact, step.duration);

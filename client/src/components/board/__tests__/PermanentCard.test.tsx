@@ -429,7 +429,7 @@ describe("PermanentCard", () => {
           { filter: `brightness(${TOKEN_SOURCE_GLOW_BRIGHTNESS})`, offset: 0.5 },
           { filter: "brightness(1)" },
         ],
-        { duration: 360, easing: "ease-in-out" },
+        { duration: 360, easing: "cubic-bezier(.3,.7,.25,1)" },
       );
     } finally {
       source.remove();

@@ -78,21 +78,16 @@ describe("DeathShatter timeScale", () => {
     expect(onComplete).toHaveBeenCalledTimes(1);
   });
 
-  it("still completes from its scaled safety timer when frames never advance the shatter", () => {
-    // A tab that never paints: only the safety timer can settle the effect.
-    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 0));
-    const onComplete = shatter(0.25);
-
-    // Just short of the scaled safety deadline (0.25 × 1100 ms); the unscaled
-    // 1100 ms timer would not fire here at all.
-    act(() => {
-      vi.advanceTimersByTime(260);
-    });
+  it("doesn't spend the shatter's flight time waiting for a visible first frame", () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) => frames.push(frame));
+    const onComplete = shatter(2);
+    act(() => { vi.advanceTimersByTime(3000); });
     expect(onComplete).not.toHaveBeenCalled();
-
-    act(() => {
-      vi.advanceTimersByTime(20);
-    });
-    expect(onComplete).toHaveBeenCalledTimes(1);
+    act(() => frames.shift()!(3000));
+    act(() => frames.shift()!(4199));
+    expect(onComplete).not.toHaveBeenCalled();
+    act(() => frames.shift()!(4200));
+    expect(onComplete).toHaveBeenCalledOnce();
   });
 });

@@ -104,6 +104,7 @@ export function DiceRollOverlay() {
   const diceRollStalled = useUiStore((s) => s.diceRollStalled);
   const skipDiceRoll = useUiStore((s) => s.skipDiceRoll);
   const shouldReduceMotion = useReducedMotion();
+  const pace = usePreferencesStore(s => s.animationSpeedMultiplier);
   const { t } = useTranslation();
   // A roll whose landing never arrived shows its static result, as one whose
   // renderer threw does (the boundary's fallback).
@@ -170,7 +171,7 @@ export function DiceRollOverlay() {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.25 }}
+          transition={{ duration: 0.25 * pace }}
         >
           {/* Vignette backdrop: darker at the edges, focusing the eye centrally.
               Clickable (pointer-events re-enabled) to skip the roll — the overlay
@@ -205,7 +206,7 @@ export function DiceRollOverlay() {
                 className="pointer-events-none select-none text-center text-[clamp(1rem,1.6vmin+0.5rem,2rem)] font-medium uppercase tracking-[0.2em] text-slate-300/80"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
-                transition={{ delay: 1, duration: 0.5 }}
+                transition={{ delay: pace, duration: 0.5 * pace }}
               >
                 {dismissHint}
               </motion.span>
@@ -372,7 +373,7 @@ function CoinFlip({
             className="rounded-full border px-5 py-2 text-center text-balance text-2xl font-extrabold uppercase tracking-wide"
             initial={{ opacity: 0, scale: 0.82, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            transition={{ type: "spring", stiffness: 260, damping: 20 }}
+            transition={speedMultiplier > 0 ? { type: "spring", stiffness: 260 / speedMultiplier ** 2, damping: 20 / speedMultiplier } : { duration: 0 }}
             style={{
               color: `rgb(${resultAccent})`,
               borderColor: `rgba(${resultAccent},0.7)`,
@@ -456,7 +457,7 @@ function ContestDice({
         className="text-sm font-semibold uppercase tracking-[0.25em] text-slate-400"
         initial={{ opacity: 0, y: -8 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4 }}
+        transition={{ duration: 0.4 * speedMultiplier }}
       >
         {roundIndex === 0 ? t("diceRoll.rollingForFirst") : t("diceRoll.tieReroll")}
       </motion.span>
@@ -528,7 +529,7 @@ function ContestDice({
               }}
               initial={{ opacity: 0, scale: 0.85, y: 6 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+              transition={{ duration: 0.4 * speedMultiplier, ease: [0.22, 1, 0.36, 1] }}
             >
               {caption}
             </motion.span>
@@ -626,6 +627,7 @@ function DieFace({
   onSettle?: () => void;
 }) {
   const { t } = useTranslation();
+  const pace = usePreferencesStore(s => s.animationSpeedMultiplier);
   // Static fallbacks never fire a 3D `onSettle`, so they start settled.
   const [settled, setSettled] = useState(!animate);
   const handleSettle = useCallback(() => {
@@ -643,7 +645,7 @@ function DieFace({
     <motion.div
       className="relative flex flex-col items-center gap-2"
       animate={settled ? { scale: [1, 1.14, 1] } : { scale: 1 }}
-      transition={{ duration: 0.36, ease: [0.34, 1.56, 0.64, 1] }}
+      transition={{ duration: 0.36 * pace, ease: [0.34, 1.56, 0.64, 1] }}
     >
       <div
         className={`relative rounded-2xl${ignored ? " opacity-60 saturate-50" : ""}`}
@@ -656,7 +658,7 @@ function DieFace({
             className="absolute -inset-1 rounded-2xl pointer-events-none"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            transition={{ duration: 0.4 }}
+            transition={{ duration: 0.4 * pace }}
             style={{
               boxShadow: `0 0 30px 6px rgba(${accent},0.55)`,
               outline: `2px solid rgba(${accent},0.7)`,
@@ -671,14 +673,14 @@ function DieFace({
               className="absolute inset-0 rounded-2xl pointer-events-none"
               initial={{ opacity: 0.85, scale: 0.65 }}
               animate={{ opacity: 0, scale: 1.7 }}
-              transition={{ duration: 0.6, ease: "easeOut" }}
+              transition={{ duration: 0.6 * pace, ease: "easeOut" }}
               style={{ border: `2px solid rgba(${accent},0.8)` }}
             />
             <motion.div
               className="absolute inset-0 rounded-2xl pointer-events-none"
               initial={{ opacity: 0.55, scale: 0.8 }}
               animate={{ opacity: 0, scale: 1.35 }}
-              transition={{ duration: 0.45, ease: "easeOut" }}
+              transition={{ duration: 0.45 * pace, ease: "easeOut" }}
               style={{ background: `radial-gradient(circle, rgba(${accent},0.5), transparent 70%)` }}
             />
           </>
@@ -701,7 +703,7 @@ function DieFace({
               initial={{ opacity: 0, scale: 0.6, y: -4 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0 }}
-              transition={{ type: "spring", stiffness: 320, damping: 18 }}
+              transition={pace > 0 ? { type: "spring", stiffness: 320 / pace ** 2, damping: 18 / pace } : { duration: 0 }}
               style={{
                 color: `rgb(${accent})`,
                 backgroundColor: `rgba(${accent},0.12)`,

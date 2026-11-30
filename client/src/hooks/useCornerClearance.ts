@@ -11,31 +11,59 @@ export function useCornerClearance(enabled: boolean, hasOtherRow: boolean) {
     const controls = rail.querySelector<HTMLElement>("[data-corner-controls]");
     if (!controls) return;
     const lanes = Array.from(board.children) as HTMLElement[];
+    const partSelector = [
+      "[data-command-dock]:empty", "[data-command-dock] [data-object-id]",
+      "[data-command-dock] button", "[data-command-dock] .absolute",
+      "[data-command-dock] > div > :not(:has([data-object-id]))",
+      "[data-corner-controls] > :not([data-rail-toolbar])", "[data-corner-controls]:empty",
+      "[data-rail-toolbar] > *",
+      "[data-corner-controls] .absolute", "[role=slider]",
+      "[data-mobile-action-right] > :not([data-testid=action-rail-column])",
+    ].join(",");
+    let parts: NodeListOf<HTMLElement>;
     const measure = () => {
-      const corner = rail.getBoundingClientRect();
-      const tools = controls.getBoundingClientRect();
-      const dock = rail.querySelector("[data-command-dock]")?.getBoundingClientRect();
-      const right = board.getBoundingClientRect().right;
+      const boxes = Array.from(parts)
+        .filter(el => el.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) !== false)
+        .map(el => el.getBoundingClientRect())
+        .filter(box => box.width > 0 && box.height > 0)
+        .sort((a, b) => a.left - b.left);
+      const boardBox = board.getBoundingClientRect();
+      const css = getComputedStyle(board);
+      const left = boardBox.left + (parseFloat(css.paddingLeft) || 0);
+      const right = boardBox.right - (parseFloat(css.paddingRight) || 0);
       const reserves = lanes.map(lane => {
         const { top, bottom } = lane.getBoundingClientRect();
-        if (bottom <= corner.top || top >= corner.bottom || corner.height === 0) return "";
-        // Above the toolbar, a lone commander needs only its own width.
-        // A nudge above the dock or the tools themselves need the whole rail.
-        if (dock && bottom <= tools.top && (top >= dock.top || corner.top >= dock.top)) {
-          return `${Math.max(0, right - dock.left)}px`;
+        // Merge occupied intervals while finding the longest contiguous free
+        // run. A rail dragged to the left must not blank the whole row.
+        let cursor = left, start = left, end = left;
+        for (const box of boxes) {
+          if (box.bottom <= top || box.top >= bottom || box.right <= left || box.left >= right) continue;
+          if (box.left - cursor > end - start) { start = cursor; end = box.left; }
+          cursor = Math.max(cursor, Math.min(right, box.right));
         }
-        return `max(var(--corner-hand-reserve), ${Math.max(0, right - corner.left)}px)`;
+        if (right - cursor > end - start) { start = cursor; end = right; }
+        return [start - left, right - end];
       });
       lanes.forEach((lane, i) => {
-        lane.style.setProperty("--occupied-corner", reserves[i]);
-        lane.toggleAttribute("data-corner-overlap", Boolean(reserves[i]));
+        const [left, right] = reserves[i];
+        lane.style.setProperty("--occupied-left", `${left}px`);
+        lane.style.setProperty("--occupied-corner", `${right}px`);
+        lane.toggleAttribute("data-corner-overlap", left > 0 || right > 0);
       });
     };
-    measure();
     const observer = new ResizeObserver(measure);
-    for (const node of [rail, controls, board, ...lanes]) observer.observe(node);
-    const moves = new MutationObserver(measure);
-    moves.observe(rail, { attributes: true, attributeFilter: ["style"] });
+    const bind = () => {
+      parts = rail.querySelectorAll<HTMLElement>(partSelector);
+      observer.disconnect();
+      for (const node of [rail, controls, board, ...lanes, ...parts]) observer.observe(node);
+      measure();
+    };
+    bind();
+    const moves = new MutationObserver(records => {
+      if (records.some(r => r.type === "childList")) bind();
+      else measure();
+    });
+    moves.observe(rail, { attributes: true, childList: true, subtree: true, attributeFilter: ["style", "class", "hidden"] });
     window.addEventListener("resize", measure);
     return () => {
       observer.disconnect();
@@ -44,6 +72,7 @@ export function useCornerClearance(enabled: boolean, hasOtherRow: boolean) {
       lanes.forEach(lane => {
         lane.removeAttribute("data-corner-overlap");
         lane.style.removeProperty("--occupied-corner");
+        lane.style.removeProperty("--occupied-left");
       });
     };
   }, [enabled, hasOtherRow]);

@@ -166,7 +166,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
       ? pendingCast.cost
       : sourceObj?.mana_cost;
   const isTriggered = entry.kind.type === "TriggeredAbility";
-  const animationSpeed = usePreferencesStore((s) => s.animationSpeedMultiplier);
+  const animationSpeed = usePreferencesStore((s) => s.animationSpeedMultiplier * s.pacingMultipliers.effects);
   const reduceMotion = useReducedMotion();
   // Cards already on the stack slide down to make room in the board motion's
   // 180 ms, scaled by the same pace as the entry's own beat.
@@ -317,12 +317,13 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
         // A triggered ability arrives a beat after the tag on its card.
         isTriggered
           ? {
-              ...triggerArrival(index, animationSpeed),
-              layout: { duration: stackSlideMs, ease: "easeOut" as const },
+              ...triggerArrival(index, reduceMotion ? 0 : animationSpeed),
+              layout: { duration: stackSlideMs, ease: [0.3, 0.7, 0.25, 1] },
             }
           : {
-              delay: index * 0.03,
-              layout: { duration: stackSlideMs, ease: "easeOut" as const },
+              delay: reduceMotion ? 0 : index * 0.03 * animationSpeed,
+              duration: stackSlideMs,
+              layout: { duration: stackSlideMs, ease: [0.3, 0.7, 0.25, 1] },
             }
       }
       style={flightHidden ? { ...style, visibility: "hidden" } : style}

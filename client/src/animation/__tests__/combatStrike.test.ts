@@ -118,7 +118,7 @@ describe("normalizeEvents combat strike timing", () => {
       pacingMultipliers: { effects: 1, combat: 0.25, banners: 1 },
     });
 
-    expect(step.duration).toBe(band.flightMs + band.returnMs);
+    expect(step.duration).toBe(durationFor(band) * 0.25);
   });
 
   it.each([0, 0.1, 0.25, 1, 2])("covers every strike's return at combat pacing %s", (combat) => {
@@ -129,7 +129,7 @@ describe("normalizeEvents combat strike timing", () => {
       });
 
       const band = step.effects[0].strikeBand!;
-      expect(step.duration).toBeGreaterThanOrEqual(band.flightMs + band.returnMs);
+      expect(step.duration).toBeGreaterThanOrEqual(Math.round((band.flightMs + band.returnMs) * combat));
     }
   });
 
@@ -176,23 +176,23 @@ describe("normalizeEvents combat strike timing", () => {
     expect(compileStepsToBeats(steps)[0].impactAtMs).toBe(CARD_SLAM_FLIGHT_MS);
   });
 
-  it.each([false, true])("covers the fixed swing without a strike band (combat=%s)", (isCombat) => {
+  it.each([false, true])("does not reserve a swing when combat pacing is off (combat=%s)", (isCombat) => {
     const [step] = normalizeEvents([combatHit(ATTACKER, { Player: PLAYER }, isCombat)], {
       pacingMultipliers: { effects: 1, combat: 0, banners: 1 },
     });
-    expect(step.duration).toBe(CARD_SLAM_TOTAL_MS);
+    expect(step.duration).toBe(0);
     expect(step.effects[0].strikeBand).toBeUndefined();
   });
 
   it("makes the life change land with the strike it follows", () => {
     const steps = normalizeEvents(
       [combatHit(ATTACKER, { Player: PLAYER }), lifeChanged()],
-      { preEventState: preState(8) },
+      { preEventState: preState(8), pacingMultipliers: { effects: 1, combat: 2, banners: 1 } },
     );
 
     const effects = steps[0].effects;
     const lifeEffect = effects.find((effect) => effect.event.type === "LifeChanged");
     expect(lifeEffect).toBeDefined();
-    expect(lifeChangeImpactDelayMs(effects, PLAYER)).toBe(COMBAT_STRIKE_BANDS.colossal.flightMs);
+    expect(lifeChangeImpactDelayMs(effects, PLAYER)).toBe(COMBAT_STRIKE_BANDS.colossal.flightMs * 2);
   });
 });

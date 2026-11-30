@@ -35,11 +35,11 @@ export function FloatingNumber({
       />
     )}
     <motion.div
-      initial={damage?.still ? { opacity: 1 } : { opacity: tier ? 0 : 1, y: 0, scale: tier ? .6 : 1.2 }}
+      initial={damage?.still ? { opacity: 1 } : { opacity: tier ? 0 : 1, y: 0, scale: tier ? .6 : 1 }}
       animate={damage?.still ? { opacity: [1, 1, 0] } : tier
         ? { opacity: [0, 1, 0], y: ["0%", "-10%", "-80%"], scale: [.6, 1.15, 1] }
-        : { opacity: 0, y: -60, scale: 1 }}
-      transition={{ duration: (tier ? 1 : .8) * speedMultiplier, times: tier ? [0, .2, 1] : undefined, ease: "easeOut" }}
+        : { opacity: 0, y: -26 }}
+      transition={{ duration: (tier ? 1 : .9) * speedMultiplier, times: tier ? [0, .2, 1] : undefined, ease: tier ? "easeOut" : [.3,.7,.3,1] }}
       onAnimationComplete={onComplete}
       style={{
         position: "fixed",
