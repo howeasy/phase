@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { blockerAssignmentPairs, useUiStore } from "../../stores/uiStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { useBlockDraft } from "../../game/choiceDraft";
 import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { useRafPositions, type ArrowLine } from "../../hooks/useRafPositions.ts";
 import { useArrowFocusTarget } from "../../hooks/useArrowFocusTarget.ts";
@@ -27,7 +28,7 @@ const EMPTY_BLOCKER_ASSIGNMENT_PAIRS: readonly BlockerAssignmentPair[] = [];
  *  off-screen seat — or a block on an attacker whose card is off screen — still
  *  draws instead of silently disappearing. */
 export function BlockAssignmentLines() {
-  const blockerAssignments = useUiStore((s) => s.blockerAssignments);
+  const { assignments: blockerAssignments } = useBlockDraft();
   const combatMode = useUiStore((s) => s.combatMode);
   const combat = useGameStore((s) => s.gameState?.combat ?? null);
   const enginePairs = useGameStore(

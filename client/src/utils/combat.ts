@@ -8,6 +8,7 @@ import type {
   ObjectId,
 } from "../adapter/types";
 import { groupByName } from "../viewmodel/battlefieldProps";
+import { blockGroupLimit, type BlockRooms } from "../game/choiceDraft";
 
 /**
  * Assemble the `[attacker, chosen-target]` pairs the engine expects, using only
@@ -330,11 +331,7 @@ export interface BlockTargetStack {
    *  ascending — kept in their stack rather than split out, so growing or
    *  shrinking the count can find them. */
   assignedIds: ObjectId[];
-  /** The most of this stack's members the pending blocker may hold directly,
-   *  from its published block capacity minus its direct assignments outside
-   *  this stack (`partitionBlockTargets`'s `blockCapacities` option); `ids.length`
-   *  when its capacity is absent or `null` (any number). Bounds the stepper's
-   *  `max`. No band-specific ceiling. */
+  /** Offered direct slots in this stack with its outside assignments retained. */
   maxAssignable: number;
 }
 
@@ -378,14 +375,14 @@ export function partitionBlockTargets(
     blockRequirements,
     blockerConstraints,
     mustBeBlockedTargets,
-    blockCapacities,
+    blockRooms,
   }: {
     attackers: AttackerInfo[] | undefined;
     blockerAssignments: ReadonlyMap<ObjectId, ReadonlySet<ObjectId>>;
     blockRequirements: Record<string, BlockRequirementInfo> | undefined;
     blockerConstraints: Record<string, CombatRequirement> | undefined;
     mustBeBlockedTargets: Record<string, ObjectId[]> | undefined;
-    blockCapacities: Record<string, number | null> | undefined;
+    blockRooms?: BlockRooms;
   },
 ): BlockTargetStack[] {
   const attackTargetById = new Map<ObjectId, AttackTarget>();
@@ -401,7 +398,6 @@ export function partitionBlockTargets(
   );
   const mustBeBlockedIds = new Set(mustBeBlockedTargets?.[pendingBlocker] ?? []);
   const pendingAssignments = blockerAssignments.get(pendingBlocker);
-  const capacity = blockCapacities?.[pendingBlocker];
 
   interface Bucket {
     ids: ObjectId[];
@@ -460,12 +456,8 @@ export function partitionBlockTargets(
 
   return Array.from(buckets.values())
     .map((bucket) => {
-      // The most of this stack the pending blocker may hold directly: its
-      // published capacity (`null`/absent = any number) minus its direct
-      // assignments OUTSIDE this stack. No band-specific ceiling.
       const outside = (pendingAssignments?.size ?? 0) - bucket.assignedIds.length;
-      const maxAssignable =
-        capacity == null ? bucket.ids.length : Math.min(bucket.ids.length, Math.max(0, capacity - outside));
+      const maxAssignable = blockGroupLimit(blockRooms, pendingBlocker, outside, bucket.ids.length);
       return {
         key: String(bucket.ids[0]),
         ids: bucket.ids,

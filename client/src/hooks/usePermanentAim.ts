@@ -1,5 +1,6 @@
 import type { AttackTarget, ObjectId } from "../adapter/types.ts";
 import { dispatchActionWithOutcome } from "../game/dispatch.ts";
+import { canPickBlocker, canToggleBlock, currentBlockEdit, toggleBlock, type BlockDraft } from "../game/choiceDraft";
 import { isEmptyPlaySurfaceAtPoint, targetRefAtPoint } from "../game/targetRefAtPoint.ts";
 import { HAND_PLAY_THRESHOLD_PX } from "../game/cardGesture/release.ts";
 import { useGameStore } from "../stores/gameStore.ts";
@@ -7,18 +8,16 @@ import { useUiStore } from "../stores/uiStore.ts";
 import { attackTargetsForAttacker } from "../utils/combat.ts";
 import { promptSourceId, submissionForPrompt } from "../viewmodel/promptSubmission.ts";
 import { useAimDrag, type AimPoint } from "./useAimDrag.ts";
-import { getCanActForWaitingState, useCanActForWaitingState } from "./usePlayerId.ts";
-
+import { getCanActForWaitingState } from "./usePlayerId.ts";
 
 /** Stages the same selections as clicks. The existing Confirm controls submit
  * complete declarations; only the engine validates declaration-wide rules. */
-export function usePermanentAim(objectId: ObjectId, grouped: boolean) {
+export function usePermanentAim(objectId: ObjectId, grouped: boolean, { offer, assignments, canAct }: BlockDraft) {
   const prompt = useGameStore((s) => s.waitingFor);
-  const canAct = useCanActForWaitingState();
   const blocked = useUiStore((s) => s.boardChoiceLayerActive);
   const combatMode = useUiStore((s) => s.combatMode);
   const enabled = canAct && !blocked && !grouped && (
-    (combatMode === "blockers" && prompt?.type === "DeclareBlockers" && prompt.data.valid_blocker_ids.includes(objectId))
+    (combatMode === "blockers" && canPickBlocker(offer, assignments, objectId))
     || (combatMode === "attackers" && prompt?.type === "DeclareAttackers" && prompt.data.valid_attacker_ids.includes(objectId))
     || promptSourceId(prompt) === objectId
   );
@@ -27,8 +26,8 @@ export function usePermanentAim(objectId: ObjectId, grouped: boolean) {
     if (live !== prompt || !getCanActForWaitingState()) return null;
     const target = targetRefAtPoint(point.x, point.y);
     if (live?.type === "DeclareBlockers") {
-      if (useUiStore.getState().combatMode !== "blockers") return null;
-      return target && "Object" in target && live.data.valid_block_targets[objectId]?.includes(target.Object)
+      return currentBlockEdit(offer, assignments) && target && "Object" in target
+        && canToggleBlock(offer, assignments, objectId, target.Object)
         ? { kind: "block" as const, attacker: target.Object } : null;
     }
     if (live?.type === "DeclareAttackers") {
@@ -50,7 +49,7 @@ export function usePermanentAim(objectId: ObjectId, grouped: boolean) {
   };
   const gesture = useAimDrag({
     enabled,
-    identity: prompt,
+    identity: prompt?.type === "DeclareBlockers" ? assignments : prompt,
     accepts: (point, offset) => resolve(point, offset) !== null,
     drop: (point, offset) => {
       const result = resolve(point, offset);
@@ -58,8 +57,7 @@ export function usePermanentAim(objectId: ObjectId, grouped: boolean) {
       const ui = useUiStore.getState();
       switch (result.kind) {
         case "block":
-          ui.toggleBlockerAssignment(objectId, result.attacker);
-          ui.setPendingBlocker(null);
+          if (toggleBlock(offer, assignments, objectId, result.attacker)) ui.setPendingBlocker(null);
           return;
         case "attack":
           ui.stageAttacker(objectId, result.target);

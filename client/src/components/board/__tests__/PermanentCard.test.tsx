@@ -20,6 +20,7 @@ import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
+import { seedBlockRooms } from "../../../test/helpers/gameStoreHelpers";
 import {
   buildGameState,
   buildPendingCast,
@@ -152,6 +153,7 @@ function declareBlockersWaitingFor(): WaitingFor {
       player: 0,
       valid_blocker_ids: [1],
       valid_block_targets: { "1": [99] },
+      block_capacities: { 1: 1 },
     },
   };
 }
@@ -733,6 +735,7 @@ describe("PermanentCard", () => {
     const waitingFor = declareBlockersWaitingFor();
     const gameState = { ...makeState(), waiting_for: waitingFor };
     useGameStore.setState({ gameState, waitingFor });
+    seedBlockRooms({ 1: [1] });
     useUiStore.setState({ combatMode: "blockers" });
 
     const { container } = renderPermanent();
@@ -747,6 +750,7 @@ describe("PermanentCard", () => {
     const waitingFor = declareBlockersWaitingFor();
     const gameState = { ...makeState(), waiting_for: waitingFor };
     useGameStore.setState({ gameState, waitingFor });
+    seedBlockRooms({ 1: [1] });
     useUiStore.setState({ combatMode: "blockers", pendingBlocker: 1 });
 
     const { container } = renderPermanent();

@@ -2,8 +2,9 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next";
 
 import type { AttackTarget, ObjectId, WaitingFor } from "../../adapter/types.ts";
-import { usePlayerId, useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
+import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { dispatchAction, dispatchResolveAll } from "../../game/dispatch.ts";
+import { canPickBlocker, currentBlockEdit, toggleBlock, useBlockDraft, usePrepareBlockOffer } from "../../game/choiceDraft";
 import { usePriorityAttentionClass } from "../../hooks/usePriorityAttention.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -48,26 +49,17 @@ export function ActionButton() {
   const resolveAllTooltipId = useId();
   const passToEndTooltipId = useId();
   const playerId = usePlayerId();
-  const canActForWaitingState = useCanActForWaitingState();
+  const { offer, assignments: blockerAssignments, canAct: canActForWaitingState } = useBlockDraft();
   const gameState = useGameStore((s) => s.gameState);
   const waitingFor = useGameStore((s) => s.waitingFor);
   const stackLength = useGameStore((s) => s.gameState?.stack.length ?? 0);
-  const combatAttackers = useGameStore(
-    (s) => s.gameState?.combat?.attackers,
-  );
-  const combatAttackerIds = useMemo(
-    () => combatAttackers?.map((a) => a.object_id) ?? [],
-    [combatAttackers],
-  );
 
   const selectedAttackers = useUiStore((s) => s.selectedAttackers);
   const selectAllAttackers = useUiStore((s) => s.selectAllAttackers);
-  const blockerAssignments = useUiStore((s) => s.blockerAssignments);
-  const toggleBlockerAssignment = useUiStore((s) => s.toggleBlockerAssignment);
   const clearCombatSelection = useUiStore((s) => s.clearCombatSelection);
   const setCombatMode = useUiStore((s) => s.setCombatMode);
   const setCombatClickHandler = useUiStore((s) => s.setCombatClickHandler);
-  const pendingBlocker = useUiStore((s) => s.pendingBlocker);
+  const pendingBlocker = useUiStore((s) => offer ? s.pendingBlocker : null);
   const setPendingBlocker = useUiStore((s) => s.setPendingBlocker);
   const attackTargetAssignments = useUiStore((s) => s.attackTargetAssignments);
 
@@ -128,27 +120,10 @@ export function ActionButton() {
     };
   }, [mode, setCombatMode, clearCombatSelection]);
 
-  // Valid blocker IDs from engine
-  const validBlockerIds = useMemo(
-    () =>
-      waitingFor?.type === "DeclareBlockers"
-        ? (waitingFor.data.valid_blocker_ids ?? [])
-        : [],
-    [waitingFor],
-  );
-
-  // Per-blocker valid attacker targets from engine
-  const validBlockTargets = useMemo(
-    () =>
-      waitingFor?.type === "DeclareBlockers"
-        ? (waitingFor.data.valid_block_targets ?? {})
-        : {},
-    [waitingFor],
-  );
-
   // A new declaration prompt invalidates a partially selected blocker from the
   // prior prompt, even though both prompts share the same combat mode.
   const blockerPrompt = waitingFor?.type === "DeclareBlockers" ? waitingFor : null;
+  usePrepareBlockOffer(canActForWaitingState ? blockerPrompt : null);
   useEffect(() => {
     setPendingBlocker(null);
   }, [blockerPrompt, setPendingBlocker]);
@@ -156,22 +131,18 @@ export function ActionButton() {
   // Blocker click handler
   const handleBlockerClick = useCallback(
     (objectId: ObjectId) => {
-      // Selecting a blocker never clears its other assignments: one blocker can
-      // be assigned to multiple attackers. A second click on an attacker toggles
-      // only that pair, using the engine-provided candidate list.
-      if (validBlockerIds.includes(objectId) && validBlockTargets[objectId]?.length > 0) {
-        setPendingBlocker(pendingBlocker === objectId ? null : objectId);
+      if (!currentBlockEdit(offer, blockerAssignments)) return;
+      const pending = useUiStore.getState().pendingBlocker;
+      if (canPickBlocker(offer, blockerAssignments, objectId)) {
+        setPendingBlocker(pending === objectId ? null : objectId);
         return;
       }
 
-      if (pendingBlocker !== null) {
-        const validTargetsForBlocker = validBlockTargets[pendingBlocker] ?? [];
-        if (combatAttackerIds.includes(objectId) && validTargetsForBlocker.includes(objectId)) {
-          toggleBlockerAssignment(pendingBlocker, objectId);
-        }
+      if (pending !== null) {
+        toggleBlock(offer, blockerAssignments, pending, objectId);
       }
     },
-    [pendingBlocker, setPendingBlocker, validBlockerIds, validBlockTargets, combatAttackerIds, toggleBlockerAssignment],
+    [setPendingBlocker, offer, blockerAssignments],
   );
 
 
@@ -268,6 +239,7 @@ export function ActionButton() {
   }
 
   function handleConfirmBlockers() {
+    if (!currentBlockEdit(offer, blockerAssignments)) return;
     dispatchAction({
       type: "DeclareBlockers",
       data: { assignments: blockerPairs },

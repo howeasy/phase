@@ -1,3 +1,4 @@
+import { useBlockDraft } from "../../game/choiceDraft";
 import type { CSSProperties, RefObject } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -223,7 +224,7 @@ function ZoneSummaryTile({
       ? SUPPORT_TILE_MIN
       : LANDS_TILE_MIN;
   const selectedAttackers = useUiStore((s) => s.selectedAttackers);
-  const blockerAssignments = useUiStore((s) => s.blockerAssignments);
+  const { assignments: blockerAssignments } = useBlockDraft();
   const selectedCardIds = useUiStore((s) => s.selectedCardIds);
   const combatMode = useUiStore((s) => s.combatMode);
   const {

@@ -7,6 +7,8 @@ import init, {
   get_game_state,
   get_legal_actions_js,
 } from "@wasm/engine";
+import * as engine from "@wasm/engine";
+import { runEngineQuery } from "../../adapter/engine-queries";
 
 /**
  * Integration test using the real WASM binary.
@@ -26,6 +28,16 @@ async function initWasm() {
 describe("WASM legal actions integration", () => {
   beforeAll(async () => {
     await initWasm();
+  });
+
+  it("projects Grizzly Bears, Foriysian Brigade and Palace Guard without granting an absent fourth row", () => {
+    const rows = runEngineQuery(engine, "blockDraftRooms", [{ 1: 1, 2: 2, 3: null }, { 1: 3, 2: 3, 3: 3, 4: 3 }]);
+    expect(rows).toEqual({
+      1: Uint32Array.of(1),
+      2: Uint32Array.of(2, 1),
+      3: Uint32Array.of(3, 2, 1),
+    });
+    expect(engine.blockDraftRooms(undefined, 3)).toEqual(new Uint32Array());
   });
 
   it("get_legal_actions_js returns actions with correct shape after game init", () => {

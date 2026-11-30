@@ -6,12 +6,12 @@ import { useTranslation } from "react-i18next";
 import type { GameObject, Keyword, ObjectId } from "../../adapter/types.ts";
 import { cardImageLookup, tokenFiltersForObject } from "../../services/cardImageLookup.ts";
 import {
-  useCanActForWaitingState,
   usePerspectivePlayerId,
   usePlayerId,
 } from "../../hooks/usePlayerId.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
 import { usePermanentAim } from "../../hooks/usePermanentAim.ts";
+import { canPickBlocker, useBlockDraft } from "../../game/choiceDraft";
 import { AimDragArrow } from "../targeting/AimDragArrow.tsx";
 import { submissionForPrompt } from "../../viewmodel/promptSubmission.ts";
 import { playCardLanding, takeCardLanding } from "../../animation/cardLanding.ts";
@@ -357,8 +357,9 @@ export const PermanentCard = memo(function PermanentCard({
   // creatures slide up. Under a CR 723 turn-control effect they differ.
   const playerId = usePlayerId();
   const perspectivePlayerId = usePerspectivePlayerId();
-  const canActForWaitingState = useCanActForWaitingState();
-  const aim = usePermanentAim(objectId, (coveredIds?.length ?? 0) > 1);
+  const draft = useBlockDraft();
+  const { offer: blockOffer, assignments: blockerAssignments, canAct: canActForWaitingState } = draft;
+  const aim = usePermanentAim(objectId, (coveredIds?.length ?? 0) > 1, draft);
   const gameObjects = useGameStore((s) => s.gameState?.objects);
   const obj = useGameStore((s) => s.gameState?.objects[objectId]);
   const battlefieldKeywordBadges = useGameStore(
@@ -446,8 +447,7 @@ export const PermanentCard = memo(function PermanentCard({
   const combatMode = useUiStore((s) => s.combatMode);
   const selectedAttackers = useUiStore((s) => s.selectedAttackers);
   const toggleAttacker = useUiStore((s) => s.toggleAttacker);
-  const blockerAssignments = useUiStore((s) => s.blockerAssignments);
-  const pendingBlocker = useUiStore((s) => s.pendingBlocker);
+  const pendingBlocker = useUiStore((s) => blockOffer ? s.pendingBlocker : null);
   const combatClickHandler = useUiStore((s) => s.combatClickHandler);
   const selectedCardIds = useUiStore((s) => s.selectedCardIds);
   const toggleSelectedCard = useUiStore((s) => s.toggleSelectedCard);
@@ -929,11 +929,7 @@ export const PermanentCard = memo(function PermanentCard({
   // step this client is answering; the engine's legal set is the authority for
   // the individual creature (as it already is for the click).
   const canAttackNow = combatMode === "attackers" && isValidAttacker;
-  const canBlockNow =
-    combatMode === "blockers"
-    && waitingFor?.type === "DeclareBlockers"
-    && (waitingFor.data.valid_blocker_ids ?? []).includes(objectId)
-    && (waitingFor.data.valid_block_targets?.[objectId]?.length ?? 0) > 0;
+  const canBlockNow = combatMode === "blockers" && canPickBlocker(blockOffer, blockerAssignments, objectId);
   // A solid sky ring means "picked or committed": the blocker awaiting its
   // assignment, the UI's staged assignment, or the engine's committed block.
   const isBlocking =

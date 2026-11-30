@@ -271,7 +271,6 @@ describe("partitionBlockTargets", () => {
       blockRequirements: undefined,
       blockerConstraints: undefined,
       mustBeBlockedTargets: undefined,
-      blockCapacities: undefined,
     });
 
     expect(stacks).toHaveLength(2);
@@ -290,7 +289,6 @@ describe("partitionBlockTargets", () => {
       blockRequirements: undefined,
       blockerConstraints: undefined,
       mustBeBlockedTargets: undefined,
-      blockCapacities: undefined,
     });
 
     expect(stacks).toHaveLength(2);
@@ -305,7 +303,6 @@ describe("partitionBlockTargets", () => {
       blockRequirements: { 12: { count: 2 } },
       blockerConstraints: undefined,
       mustBeBlockedTargets: undefined,
-      blockCapacities: undefined,
     });
 
     expect(stacks).toHaveLength(2);
@@ -321,7 +318,6 @@ describe("partitionBlockTargets", () => {
       blockRequirements: undefined,
       blockerConstraints,
       mustBeBlockedTargets: undefined,
-      blockCapacities: undefined,
     });
 
     expect(stacks).toHaveLength(2);
@@ -337,7 +333,6 @@ describe("partitionBlockTargets", () => {
       blockRequirements: undefined,
       blockerConstraints,
       mustBeBlockedTargets: undefined,
-      blockCapacities: undefined,
     });
 
     expect(stacks).toHaveLength(1);
@@ -352,7 +347,6 @@ describe("partitionBlockTargets", () => {
       blockRequirements: undefined,
       blockerConstraints: undefined,
       mustBeBlockedTargets,
-      blockCapacities: undefined,
     });
     expect(forPending).toHaveLength(2);
     expect(forPending.find((s) => s.ids.includes(11))).toMatchObject({ mustBeBlocked: false });
@@ -364,7 +358,6 @@ describe("partitionBlockTargets", () => {
       blockRequirements: undefined,
       blockerConstraints: undefined,
       mustBeBlockedTargets,
-      blockCapacities: undefined,
     });
     expect(forOtherBlocker).toHaveLength(1);
     expect(forOtherBlocker[0]).toMatchObject({ ids: [11, 12], mustBeBlocked: false });
@@ -382,7 +375,6 @@ describe("partitionBlockTargets", () => {
       blockRequirements: undefined,
       blockerConstraints: undefined,
       mustBeBlockedTargets: undefined,
-      blockCapacities: undefined,
     });
 
     expect(stacks).toHaveLength(3);
@@ -399,7 +391,6 @@ describe("partitionBlockTargets", () => {
       blockRequirements: undefined,
       blockerConstraints: undefined,
       mustBeBlockedTargets: undefined,
-      blockCapacities: undefined,
     });
 
     expect(stacks).toHaveLength(1);
@@ -413,7 +404,6 @@ describe("partitionBlockTargets", () => {
       blockRequirements: undefined,
       blockerConstraints: undefined,
       mustBeBlockedTargets: undefined,
-      blockCapacities: undefined,
     });
 
     expect(stacks).toHaveLength(1);
@@ -427,7 +417,6 @@ describe("partitionBlockTargets", () => {
       blockRequirements: undefined,
       blockerConstraints: undefined,
       mustBeBlockedTargets: undefined,
-      blockCapacities: undefined,
     });
 
     expect(stacks).toHaveLength(1);
@@ -442,7 +431,6 @@ describe("partitionBlockTargets", () => {
       blockRequirements: undefined,
       blockerConstraints: undefined,
       mustBeBlockedTargets: undefined,
-      blockCapacities: undefined,
     });
 
     expect(stacks).toHaveLength(2);
@@ -467,7 +455,6 @@ describe("partitionBlockTargets", () => {
       blockRequirements: undefined,
       blockerConstraints: undefined,
       mustBeBlockedTargets: undefined,
-      blockCapacities: undefined,
     });
 
     expect(stacks).toHaveLength(2);
@@ -484,7 +471,7 @@ describe("partitionBlockTargets", () => {
       blockerConstraints: undefined,
       mustBeBlockedTargets: undefined,
     };
-    const capped = partitionBlockTargets([15, 16], 100, { ...board, blockCapacities: { 100: 1 } });
+    const capped = partitionBlockTargets([15, 16], 100, { ...board, blockRooms: { 100: [1] } });
     expect(capped).toHaveLength(1);
     expect(capped[0]).toMatchObject({
       ids: [15, 16],
@@ -494,7 +481,7 @@ describe("partitionBlockTargets", () => {
       maxAssignable: 0,
     });
 
-    const unlimited = partitionBlockTargets([15, 16], 100, { ...board, blockCapacities: { 100: null } });
+    const unlimited = partitionBlockTargets([15, 16], 100, { ...board, blockRooms: { 100: [3, 2, 1] } });
     expect(unlimited[0]).toMatchObject({
       maxAssignable: 2,
     });
@@ -508,7 +495,7 @@ describe("partitionBlockTargets", () => {
       blockRequirements: undefined,
       blockerConstraints: undefined,
       mustBeBlockedTargets: undefined,
-      blockCapacities: { 100: null },
+      blockRooms: { 100: [3, 2, 1] },
     });
 
     expect(stacks).toHaveLength(1);
@@ -526,7 +513,7 @@ describe("partitionBlockTargets", () => {
       blockRequirements: undefined,
       blockerConstraints: undefined,
       mustBeBlockedTargets: { 100: [14, 15, 16] },
-      blockCapacities: { 100: 2 },
+      blockRooms: { 100: [2, 1] },
     };
 
     const none = partitionBlockTargets([14, 15, 16], 100, {
@@ -561,7 +548,7 @@ describe("partitionBlockTargets", () => {
         blockRequirements: undefined,
         blockerConstraints: undefined,
         mustBeBlockedTargets: undefined,
-        blockCapacities: { 100: 1 },
+        blockRooms: { 100: [1] },
       });
       expect(stack).toMatchObject({ maxAssignable: 1 });
     });
@@ -574,7 +561,7 @@ describe("partitionBlockTargets", () => {
         blockRequirements: undefined,
         blockerConstraints: undefined,
         mustBeBlockedTargets: undefined,
-        blockCapacities: { 100: 2 },
+        blockRooms: { 100: [2, 1] },
       });
       expect(stack).toMatchObject({ maxAssignable: 1 });
     });
@@ -587,19 +574,19 @@ describe("partitionBlockTargets", () => {
         blockRequirements: undefined,
         blockerConstraints: undefined,
         mustBeBlockedTargets: undefined,
-        blockCapacities: { 100: 2 },
+        blockRooms: { 100: [2, 1] },
       });
       expect(stack).toMatchObject({ maxAssignable: 2 });
     });
 
-    it("imposes no ceiling for a null capacity or an absent capacities map", () => {
+    it("distinguishes Palace Guard's explicit unlimited offer from a missing row", () => {
       const forNull = partitionBlockTargets([11, 12, 13, 14], 100, {
         attackers: [attacker(11, P1), attacker(12, P1), attacker(13, P1), attacker(14, P1)],
         blockerAssignments: noAssignments,
         blockRequirements: undefined,
         blockerConstraints: undefined,
         mustBeBlockedTargets: undefined,
-        blockCapacities: { 100: null },
+        blockRooms: { 100: [4, 3, 2, 1] },
       });
       expect(forNull[0]).toMatchObject({ maxAssignable: 4 });
 
@@ -609,9 +596,9 @@ describe("partitionBlockTargets", () => {
         blockRequirements: undefined,
         blockerConstraints: undefined,
         mustBeBlockedTargets: undefined,
-        blockCapacities: undefined,
+        blockRooms: {},
       });
-      expect(forUndefined[0]).toMatchObject({ maxAssignable: 4 });
+      expect(forUndefined[0]).toMatchObject({ maxAssignable: 0 });
     });
 
     it("sizes a banded stack's ceiling by stack size alone under an unlimited capacity — no band-specific cap", () => {
@@ -621,7 +608,7 @@ describe("partitionBlockTargets", () => {
         blockRequirements: undefined,
         blockerConstraints: undefined,
         mustBeBlockedTargets: undefined,
-        blockCapacities: { 100: null },
+        blockRooms: { 100: [3, 2, 1] },
       });
       expect(stack).toMatchObject({ maxAssignable: 3 });
     });
@@ -634,7 +621,7 @@ describe("partitionBlockTargets", () => {
         blockRequirements: undefined,
         blockerConstraints: undefined,
         mustBeBlockedTargets: undefined,
-        blockCapacities: { 100: 1 },
+        blockRooms: { 100: [1] },
       });
       expect(stack).toMatchObject({ maxAssignable: 1, assignedIds: [11, 12] });
     });

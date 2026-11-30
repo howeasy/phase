@@ -16,6 +16,7 @@ import {
   buildStackEntry,
 } from "../../../test/factories/gameStateFactory.ts";
 import { ActionButton } from "../ActionButton";
+import { seedBlockRooms } from "../../../test/helpers/gameStoreHelpers";
 
 vi.mock("../../../game/dispatch.ts", () => ({
   dispatchAction: vi.fn(),
@@ -29,6 +30,7 @@ function blockerPrompt(): WaitingFor {
       player: 0,
       valid_blocker_ids: [100],
       valid_block_targets: { "100": [200] },
+      block_capacities: { 100: 1 },
     },
   };
 }
@@ -95,6 +97,7 @@ describe("ActionButton", () => {
       waitingFor,
       legalActions: [],
     });
+    seedBlockRooms({ 100: [1] });
     useUiStore.setState({
       combatMode: null,
       selectedAttackers: [],
@@ -500,10 +503,12 @@ describe("ActionButton", () => {
         player: 0,
         valid_blocker_ids: [100],
         valid_block_targets: { "100": [200, 201] },
+        block_capacities: { 100: 2 },
         blocker_constraints: { "100": { kind: "MustBlock" } },
       },
     };
     useGameStore.setState({ gameState: createGameState(wf), waitingFor: wf, legalActions: [] });
+    seedBlockRooms({ 100: [2, 1] });
     useUiStore.setState({
       selectedAttackers: [],
       blockerAssignments: new Map([[100, new Set([200, 201])]]),
@@ -532,6 +537,7 @@ describe("ActionButton", () => {
         gameState: createGameState(nextPrompt),
         waitingFor: nextPrompt,
       });
+      seedBlockRooms({ 100: [1] });
     });
 
     expect(screen.queryByText("Select the attacker this blocker should defend against")).not.toBeInTheDocument();

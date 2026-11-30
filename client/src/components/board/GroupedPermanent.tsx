@@ -15,7 +15,7 @@ import { useTranslation } from "react-i18next";
 import type { AttackerInfo, GameObject, ObjectId, WaitingFor } from "../../adapter/types.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
-import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
+import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { submissionForPrompt } from "../../viewmodel/promptSubmission.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import type { GroupedPermanent as GroupedPermanentType } from "../../viewmodel/battlefieldProps";
@@ -37,7 +37,8 @@ import {
   BLOCK_RING,
   TARGET_MARK,
 } from "../../viewmodel/boardAffordance.ts";
-import { type BlockerAssignments, useUiStore } from "../../stores/uiStore.ts";
+import { useUiStore } from "../../stores/uiStore.ts";
+import { canPickBlocker, canToggleBlock, replaceBlockGroup, useBlockDraft } from "../../game/choiceDraft";
 import { blockTargetSelection, partitionBlockTargets } from "../../utils/combat.ts";
 import { useBoardInteractionState } from "./BoardInteractionContext.tsx";
 import { getFrameGradient } from "../card/cardFrame.ts";
@@ -81,15 +82,13 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   const collapsedAnchorRef = useRef<HTMLDivElement | null>(null);
   const fanTriggerRef = useRef<HTMLButtonElement | null>(null);
   const fanCloseRef = useRef<HTMLButtonElement | null>(null);
-  const canActForWaitingState = useCanActForWaitingState();
+  const { offer, assignments: blockerAssignments, canAct: canActForWaitingState } = useBlockDraft();
   const battlefieldCardDisplay = usePreferencesStore((s) => s.battlefieldCardDisplay);
   const tapRotation = usePreferencesStore((s) => s.tapRotation);
   const combatMode = useUiStore((s) => s.combatMode);
   const selectedAttackers = useUiStore((s) => s.selectedAttackers);
   const setGroupSelectedAttackers = useUiStore((s) => s.setGroupSelectedAttackers);
-  const blockerAssignments = useUiStore((s) => s.blockerAssignments);
-  const pendingBlocker = useUiStore((s) => s.pendingBlocker);
-  const setGroupBlockerAssignments = useUiStore((s) => s.setGroupBlockerAssignments);
+  const pendingBlocker = useUiStore((s) => offer ? s.pendingBlocker : null);
   const combatClickHandler = useUiStore((s) => s.combatClickHandler);
   const selectedCardIds = useUiStore((s) => s.selectedCardIds);
   const setGroupSelectedCards = useUiStore((s) => s.setGroupSelectedCards);
@@ -136,18 +135,15 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
       // per controller, and attackers and this defender's blockers belong to
       // different controllers.
       const validTargetsForPending = new Set(waitingFor.data.valid_block_targets[pendingBlocker] ?? []);
-      const eligibleIds = group.ids.filter((id) => validTargetsForPending.has(id));
-      if (eligibleIds.length > 0) {
+      const held = blockerAssignments.get(pendingBlocker);
+      const eligibleIds = group.ids.filter((id) => validTargetsForPending.has(id) || held?.has(id));
+      if (eligibleIds.some((id) => canToggleBlock(offer, blockerAssignments, pendingBlocker, id))) {
         return { mode: "blockTargets", eligibleIds, blockerId: pendingBlocker };
       }
     }
 
     if (combatMode === "blockers" && waitingFor?.type === "DeclareBlockers" && combatClickHandler) {
-      const validBlockerIds = new Set(waitingFor.data.valid_blocker_ids);
-      const eligibleIds = group.ids.filter((id) =>
-        validBlockerIds.has(id)
-        && (waitingFor.data.valid_block_targets[id]?.length ?? 0) > 0,
-      );
+      const eligibleIds = group.ids.filter((id) => canPickBlocker(offer, blockerAssignments, id));
       return eligibleIds.length > 0 ? { mode: "blockers", eligibleIds } : null;
     }
 
@@ -176,6 +172,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
     return null;
   }, [
     blockerAssignments,
+    offer,
     boardChoiceObjectIds,
     canActForWaitingState,
     combatClickHandler,
@@ -558,8 +555,6 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
             setGroupSelectedCards={setGroupSelectedCards}
             waitingFor={waitingFor}
             combatAttackers={combatAttackers}
-            blockerAssignments={blockerAssignments}
-            setGroupBlockerAssignments={setGroupBlockerAssignments}
             combatClickHandler={combatClickHandler}
             onClose={() => setPickerOpen(false)}
           />
@@ -703,8 +698,6 @@ interface CollapsedGroupPickerProps {
   setGroupSelectedCards: (groupIds: ObjectId[], selectedIds: ObjectId[]) => void;
   waitingFor: WaitingFor | null | undefined;
   combatAttackers: AttackerInfo[] | undefined;
-  blockerAssignments: BlockerAssignments;
-  setGroupBlockerAssignments: (blockerId: ObjectId, groupIds: ObjectId[], attackerIds: ObjectId[]) => void;
   combatClickHandler: ((id: ObjectId) => void) | null;
   onClose: () => void;
 }
@@ -720,8 +713,6 @@ function CollapsedGroupPicker({
   setGroupSelectedCards,
   waitingFor,
   combatAttackers,
-  blockerAssignments,
-  setGroupBlockerAssignments,
   combatClickHandler,
   onClose,
 }: CollapsedGroupPickerProps) {
@@ -858,8 +849,6 @@ function CollapsedGroupPicker({
           blockerId={context.blockerId}
           waitingFor={waitingFor}
           combatAttackers={combatAttackers}
-          blockerAssignments={blockerAssignments}
-          setGroupBlockerAssignments={setGroupBlockerAssignments}
           objects={objects}
         />
       )}
@@ -1014,8 +1003,6 @@ interface BlockTargetGroupControlsProps {
   blockerId: ObjectId;
   waitingFor: Extract<WaitingFor, { type: "DeclareBlockers" }>;
   combatAttackers: AttackerInfo[] | undefined;
-  blockerAssignments: BlockerAssignments;
-  setGroupBlockerAssignments: (blockerId: ObjectId, groupIds: ObjectId[], attackerIds: ObjectId[]) => void;
   objects: Record<ObjectId, GameObject> | undefined;
 }
 
@@ -1032,11 +1019,10 @@ function BlockTargetGroupControls({
   blockerId,
   waitingFor,
   combatAttackers,
-  blockerAssignments,
-  setGroupBlockerAssignments,
   objects,
 }: BlockTargetGroupControlsProps) {
   const { t } = useTranslation("game");
+  const { offer, assignments: blockerAssignments } = useBlockDraft();
 
   const stacks = useMemo(
     () =>
@@ -1046,9 +1032,9 @@ function BlockTargetGroupControls({
         blockRequirements: waitingFor.data.block_requirements,
         blockerConstraints: waitingFor.data.blocker_constraints,
         mustBeBlockedTargets: waitingFor.data.must_be_blocked_targets,
-        blockCapacities: waitingFor.data.block_capacities,
+        blockRooms: offer?.rooms,
       }),
-    [eligibleIds, blockerId, combatAttackers, blockerAssignments, waitingFor],
+    [eligibleIds, blockerId, combatAttackers, blockerAssignments, waitingFor, offer],
   );
 
   // CR 702.22c: label bands by a stable 1-based ordinal over the distinct
@@ -1126,7 +1112,7 @@ function BlockTargetGroupControls({
               count={stack.assignedIds.length}
               max={stack.maxAssignable}
               onChange={(n) =>
-                setGroupBlockerAssignments(blockerId, stack.ids, blockTargetSelection(stack, n))
+                replaceBlockGroup(offer, blockerAssignments, blockerId, stack.ids, blockTargetSelection(stack, n))
               }
             />
           </div>

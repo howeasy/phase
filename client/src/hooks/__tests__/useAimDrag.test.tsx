@@ -1,22 +1,25 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { usePermanentAim } from "../usePermanentAim.ts";
+import { useBlockDraft } from "../../game/choiceDraft";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { gameObjectFactory } from "../../test/factories/gameObjectFactory.ts";
 import { gameStateFactory, buildTargetSelectionProgress, buildPendingCast } from "../../test/factories/gameStateFactory.ts";
-import { setGameStoreForTest } from "../../test/helpers/gameStoreHelpers.ts";
+import { seedBlockRooms, setGameStoreForTest } from "../../test/helpers/gameStoreHelpers.ts";
 import { dispatchActionWithOutcome } from "../../game/dispatch.ts";
 import { AimDragArrow } from "../../components/targeting/AimDragArrow.tsx";
 
 vi.mock("../../game/dispatch.ts", () => ({ dispatchActionWithOutcome: vi.fn(async () => ({ status: "applied" })) }));
 
 function Source() {
-  const aim = usePermanentAim(7, false);
+  const aim = usePermanentAim(7, false, useBlockDraft());
   return <>
     <button data-permanent-card="7" data-object-id="7" onPointerDown={aim.onPointerDown}
       onClick={() => { aim.consumeClick(); }}>Source</button>
+    <div data-object-id="8">First attacker</div>
+    <div data-object-id="10">Third attacker</div>
     <div data-object-id="9">Object</div>
     <div data-player-hud="3">Seat</div>
     <AimDragArrow line={aim.line} />
@@ -94,17 +97,40 @@ describe("live prompt aiming", () => {
 });
 
 describe("combat aiming stages, never submits a declaration", () => {
-  it("toggles one block pair and keeps the blocker's other assignments", () => {
-    act(() => {
-      useUiStore.setState({ combatMode: "blockers" });
-      useGameStore.setState({ waitingFor: gameStateFactory.declareBlockers({ valid_blocker_ids: [7], valid_block_targets: { 7: [9] } }).build().waiting_for });
-      useUiStore.getState().assignBlocker(7, 8);
-    });
+  it.each([
+    { name: "Grizzly Bears", power: 2, toughness: 2, capacity: 1, rooms: [1], acceptsSecond: false, acceptsThird: false },
+    { name: "Foriysian Brigade", power: 2, toughness: 4, capacity: 2, rooms: [2, 1], acceptsSecond: true, acceptsThird: false },
+    { name: "Palace Guard", power: 1, toughness: 4, capacity: null, rooms: [3, 2, 1], acceptsSecond: true, acceptsThird: true },
+  ])("$name uses the same direct slots for the aim and the drop", ({ name, power, toughness, capacity, rooms, acceptsSecond, acceptsThird }) => {
+    const source = gameObjectFactory.creature(power, toughness).named(name).withId(7).onBattlefield().build();
+    const attackers = [8, 9, 10].map((id) => gameObjectFactory.creature(2, 2).named("Grizzly Bears").withId(id).controlledBy(1).onBattlefield().build());
+    const gameState = gameStateFactory.withPlayers(0, 1).withObjects(source, ...attackers).declareBlockers({
+      valid_blocker_ids: [7], valid_block_targets: { 7: [8, 9, 10] }, block_capacities: { 7: capacity },
+    }).build();
+    setGameStoreForTest({ gameState, gameMode: "local" });
+    seedBlockRooms({ 7: rooms });
+    useUiStore.setState({ combatMode: "blockers" });
     render(<Source />);
-    dragTo(screen.getByText("Object"));
-    expect(useUiStore.getState().blockerAssignments.get(7)).toEqual(new Set([8, 9]));
-    dragTo(screen.getByText("Object"));
-    expect(useUiStore.getState().blockerAssignments.get(7)).toEqual(new Set([8]));
+    const aim = (label: string, allowed: boolean) => {
+      vi.spyOn(document, "elementFromPoint").mockReturnValue(screen.getByText(label));
+      fireEvent.pointerDown(screen.getByRole("button", { name: "Source" }), pointer);
+      fireEvent.pointerMove(window, { ...pointer, clientY: 100 });
+      expect(document.querySelector("[data-aim-drag-arrow] line")).toHaveAttribute("stroke", allowed ? "#a3e635" : "#94a3b8");
+      fireEvent.pointerUp(window, { ...pointer, clientY: 100 });
+    };
+    aim("First attacker", true);
+    aim("Object", acceptsSecond);
+    aim("Third attacker", acceptsThird);
+    const held = () => useUiStore.getState().blockerAssignments.get(7);
+    expect(held()).toEqual(new Set([8, ...(acceptsSecond ? [9] : []), ...(acceptsThird ? [10] : [])]));
+    aim("First attacker", true);
+    expect(held()?.has(8) ?? false).toBe(false);
+    // A new prompt has no authority until its own rows arrive, even with the same ids.
+    act(() => useGameStore.setState({ waitingFor: gameStateFactory.declareBlockers({
+      valid_blocker_ids: [7], valid_block_targets: { 7: [8, 9, 10] },
+    }).build().waiting_for }));
+    dragTo(screen.getByText("First attacker"));
+    expect(held()?.has(8) ?? false).toBe(false);
     expect(dispatchActionWithOutcome).not.toHaveBeenCalled();
   });
 

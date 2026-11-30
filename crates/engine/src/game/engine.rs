@@ -2736,6 +2736,24 @@ pub(crate) fn finalize_persisted_restore(
     // publishing it itself. Synchronize that wait before the one display
     // finalization below.
     finalize_rules_state(state);
+    // CR 509.1a: a block offer saved before capacities were published has no row
+    // for its blockers, and an absent row grants nothing. Reissue only those; a
+    // complete offer is restored exactly as saved.
+    if let WaitingFor::DeclareBlockers {
+        player,
+        valid_block_targets,
+        block_capacities,
+        ..
+    } = &state.waiting_for
+    {
+        if valid_block_targets
+            .keys()
+            .any(|blocker| !block_capacities.contains_key(blocker))
+        {
+            let player = *player;
+            state.waiting_for = super::combat::build_declare_blockers_waiting_for(state, player);
+        }
+    }
     finalize_display_state(state);
     Ok(())
 }
