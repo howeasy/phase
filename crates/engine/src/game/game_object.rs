@@ -2707,13 +2707,6 @@ impl GameObject {
         use crate::types::ability::{
             PerpetualGrantModification, PerpetualModification, QuantityExpr,
         };
-        // CR 208.3a: keep pure P/T edits recorded even if they cannot affect
-        // the object yet. Outside a layer pass, install on a face with base
-        // P/T or an object that is already a creature. Become itself adds
-        // Creature and supplies both base values, so it needs no gate.
-        let face_has_pt = self.base_power.is_some() || self.base_toughness.is_some();
-        let can_install_pt =
-            face_has_pt || self.card_types.core_types.contains(&CoreType::Creature);
         match modification {
             PerpetualModification::SetBaseStats { power, toughness } => {
                 let Some((power, toughness)) =
@@ -2721,7 +2714,11 @@ impl GameObject {
                 else {
                     return false;
                 };
-                if can_install_pt {
+                // A copy, animation, or face-down profile can supply live
+                // P/T without changing the card's own face (CR 613.2a +
+                // CR 208.3a + CR 708.2). Keep the set recorded in either
+                // case; only an intrinsic P/T baseline may store it.
+                if !self.face_down && (self.base_power.is_some() || self.base_toughness.is_some()) {
                     if let Some(power) = power {
                         self.base_power = Some(power);
                         self.layer_base_power = Some(power);
@@ -2758,6 +2755,9 @@ impl GameObject {
                     );
                     return false;
                 };
+                let can_install_pt = self.base_power.is_some()
+                    || self.base_toughness.is_some()
+                    || self.card_types.core_types.contains(&CoreType::Creature);
                 if can_install_pt {
                     let base_power = self
                         .base_power
@@ -3135,6 +3135,20 @@ impl GameObject {
             }
         }
         (power, toughness)
+    }
+
+    /// Apply the journal's set axes to the current creature baseline, without
+    /// changing the stored face. Callers determine whether this form is eligible.
+    pub(crate) fn apply_perpetual_base_pt_override(&mut self) {
+        let (power, toughness) = self.perpetual_base_pt_override();
+        if let Some(power) = power {
+            self.power = Some(power);
+            self.layer_base_power = Some(power);
+        }
+        if let Some(toughness) = toughness {
+            self.toughness = Some(toughness);
+            self.layer_base_toughness = Some(toughness);
+        }
     }
 
     pub fn instance_payment_count(&self, origin: AdditionalCostOrigin) -> u32 {

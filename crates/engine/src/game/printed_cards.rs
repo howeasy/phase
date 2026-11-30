@@ -1274,6 +1274,9 @@ pub(crate) fn edit_stashed_face_with_scratch(
     let mut scratch = obj.clone();
     scratch.back_face = None;
     apply_back_face_to_object(&mut scratch, stashed);
+    // The caller attributed the stash to this card, and the scratch now
+    // holds that real face's characteristics, not the face-down profile.
+    scratch.face_down = false;
     edit(&mut scratch);
     let mut snapshot = snapshot_object_base_face(&scratch);
     snapshot.layout_kind = layout_kind;
@@ -2079,7 +2082,7 @@ pub(crate) fn perpetual_stash_is_own_face(obj: &GameObject, stashed: &BackFaceDa
     ) {
         return false;
     }
-    if obj.face_down {
+    if obj.is_face_down_component() {
         return true;
     }
     match stashed.layout_kind {
@@ -2113,9 +2116,8 @@ pub(crate) fn incoming_face_is_printed(obj: &GameObject) -> bool {
 /// half, flipped, face-down, specialize, prepare copy, melded/merged — is not a
 /// face the edit was made to, and a replay there would grant it characteristics
 /// it never had in play. The list stays recorded either way; only application is
-/// gated. The install itself writes P/T only to a face that prints P/T
-/// (CR 208.3/208.3a), so admitting a modal spell/land back face below never
-/// materializes power/toughness there.
+/// gated. A recorded P/T set only writes to a face with stored intrinsic P/T,
+/// so admitting a modal spell or land back does not create a stored axis.
 ///
 /// The `Single` marker is written while an Adventure/Omen spell is on the stack
 /// (`casting::swap_to_alternative_spell_face`); legacy saves keep the
@@ -2132,13 +2134,19 @@ pub(crate) fn incoming_face_is_printed(obj: &GameObject) -> bool {
 ///   modal, or split card's other half) are covered by
 ///   [`perpetual_stash_is_own_face`] on the apply and restore paths.
 pub(crate) fn perpetual_replay_target_is_own_face(obj: &GameObject) -> bool {
+    !obj.face_down && obj.merge_kind.is_none() && perpetual_pt_face_passes_shared_vetoes(obj)
+}
+
+/// Live 7b may overlay a face-down or merged battlefield body without
+/// replaying into that body's characteristics. The shared vetoes still apply.
+pub(crate) fn perpetual_live_pt_face_is_eligible(obj: &GameObject) -> bool {
+    (obj.zone == Zone::Battlefield || (!obj.face_down && obj.merge_kind.is_none()))
+        && perpetual_pt_face_passes_shared_vetoes(obj)
+}
+
+fn perpetual_pt_face_passes_shared_vetoes(obj: &GameObject) -> bool {
     use crate::types::proposed_event::CopiedFaceUp;
-    if obj.face_down
-        || obj.flipped
-        || obj.specialized_color.is_some()
-        || obj.merge_kind.is_some()
-        || obj.prepared_copy_source.is_some()
-    {
+    if obj.flipped || obj.specialized_color.is_some() || obj.prepared_copy_source.is_some() {
         return false;
     }
     let Some(back) = obj.back_face.as_ref() else {
@@ -2164,13 +2172,12 @@ pub(crate) fn perpetual_replay_target_is_own_face(obj: &GameObject) -> bool {
             back.is_swap_snapshot && back.layout_kind == Some(LayoutKind::Transform)
         }
         // CR 712.8a: Outside the stack and battlefield, only the front face
-        // supplies characteristics. The install still checks for printed P/T
-        // (CR 208.3/208.3a) before applying a P/T edit.
+        // supplies characteristics. Installation gates stored P/T separately.
         CopiedFaceUp::ModalBack => matches!(obj.zone, Zone::Stack | Zone::Battlefield),
     }
 }
 
-/// Re-apply printed faces from `db` to every object that carries a `printed_ref`.
+/// Re-apply database faces using each object's own printed identity.
 /// Does not finalize public state or flush layers.
 fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) -> (bool, bool) {
     let object_ids: Vec<_> = state.objects.keys().copied().collect();
@@ -2182,19 +2189,17 @@ fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) 
     let mut changed_battlefield = false;
 
     for object_id in object_ids {
-        let Some(printed_ref) = state
-            .objects
-            .get(&object_id)
-            .and_then(|obj| obj.printed_ref.clone())
-        else {
-            continue;
-        };
-
-        let Some(card_face) = db.get_face_by_printed_ref(&printed_ref).cloned() else {
-            continue;
-        };
-
         let object = &state.objects[&object_id];
+        // CR 613.2a + CR 730.2a: Layer 1 may display another object's face.
+        // Never fall back to that reference if the recipient has no own one.
+        let printed_ref = if object.layer1_copy_effect.is_some() || object.merge_kind.is_some() {
+            object.base_printed_ref.as_ref()
+        } else {
+            object.printed_ref.as_ref()
+        };
+        let Some(card_face) = printed_ref.and_then(|r| db.get_face_by_printed_ref(r)) else {
+            continue;
+        };
         let zone = object.zone;
         let canonical = StaticDefinition::new(StaticMode::CantBeCountered);
         // CR 112.1 + CR 611.2c: the paid rules modification belongs to this
@@ -2214,17 +2219,19 @@ fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) 
         let in_prototype_lifetime = matches!(zone, Zone::Stack | Zone::Battlefield)
             || crate::game::casting::is_spell_being_cast(state, object_id);
         if let Some(obj) = state.objects.get_mut(&object_id) {
-            let is_face_down_battlefield = obj.face_down && obj.zone == Zone::Battlefield;
+            // CR 730.2d + CR 730.2e: the survivor's intrinsic form can differ
+            // from the merged permanent's topmost-derived form.
+            let intrinsic_face_down = obj.is_face_down_component();
+            let is_face_down_battlefield = intrinsic_face_down && zone == Zone::Battlefield;
+            let is_intrinsic_token = obj.pre_merge_is_token.unwrap_or(obj.is_token);
 
-            // True only when the branch below actually reset the DISPLAYED face
-            // from the database; a token's or a face-down object's displayed
-            // state is synthesized and must not receive a perpetual replay.
-            let refreshed_displayed_face = if is_face_down_battlefield {
+            let refreshed_own_face = if is_face_down_battlefield {
+                // This persisted profile is not a printed face.
                 if obj.back_face.is_none() {
                     obj.back_face = Some(snapshot_object_face(obj));
                 }
                 false
-            } else if obj.is_token {
+            } else if is_intrinsic_token {
                 // CR 111.1 + CR 707.2: A token's characteristics are synthesized
                 // at creation (e.g. a copy token created with "isn't legendary",
                 // or a non-legendary token copy of a legendary creature) and are
@@ -2238,11 +2245,11 @@ fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) 
                 // the legend rule (CR 704.5j) on load. Restore only the display
                 // pointer the DB lookup confirmed; leave game characteristics
                 // untouched.
-                obj.printed_ref = printed_ref_from_face(&card_face);
+                obj.printed_ref = printed_ref_from_face(card_face);
                 obj.base_printed_ref = obj.printed_ref.clone();
                 false
             } else {
-                apply_card_face_to_object(obj, &card_face);
+                apply_card_face_to_object(obj, card_face);
                 if in_prototype_lifetime {
                     refreshed_ids.push(object_id);
                 } else if obj.prototype_form.is_some() {
@@ -2270,7 +2277,7 @@ fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) 
             if let Some(mut back_face) = obj.back_face.take() {
                 if let Some(back_ref) = back_face.printed_ref.clone() {
                     if let Some(back_card_face) = db.get_face_by_printed_ref(&back_ref) {
-                        if obj.is_token {
+                        if is_intrinsic_token {
                             // CR 111.1 + CR 707.2: token back-face
                             // characteristics are serialized copiable values,
                             // not values to re-derive from the printed card.
@@ -2279,12 +2286,12 @@ fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) 
                             apply_card_face_to_back_face(&mut back_face, back_card_face);
                             stash_base_refreshed = true;
                         }
-                    } else if is_face_down_battlefield && !obj.is_token {
-                        apply_card_face_to_back_face(&mut back_face, &card_face);
+                    } else if is_face_down_battlefield && !is_intrinsic_token {
+                        apply_card_face_to_back_face(&mut back_face, card_face);
                         stash_base_refreshed = true;
                     }
-                } else if is_face_down_battlefield && !obj.is_token {
-                    apply_card_face_to_back_face(&mut back_face, &card_face);
+                } else if is_face_down_battlefield && !is_intrinsic_token {
+                    apply_card_face_to_back_face(&mut back_face, card_face);
                     stash_base_refreshed = true;
                 }
                 // CR 712.12: Restore layout_kind if it was cleared (e.g. after MDFC
@@ -2295,7 +2302,7 @@ fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) 
                 // reference names whatever the token copies (Encouraging Aviator under
                 // Mirrorweave), so inferring from it would make a double-faced token
                 // single-faced.
-                if !obj.is_token && back_face.layout_kind.is_none() {
+                if !is_intrinsic_token && back_face.layout_kind.is_none() {
                     back_face.layout_kind = db
                         .get_by_name(&card_face.name)
                         .and_then(|rules| match &rules.layout {
@@ -2327,7 +2334,7 @@ fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) 
             // above rewrote the stashed face from printed data. When that stash
             // is one of the same object's own faces, replay the full list onto
             // it exactly once, because the DB write reset it.
-            if stash_base_refreshed && !obj.is_token && !obj.perpetual_mods.is_empty() {
+            if stash_base_refreshed && !is_intrinsic_token && !obj.perpetual_mods.is_empty() {
                 let stash_is_own_face = obj
                     .back_face
                     .as_ref()
@@ -2355,12 +2362,9 @@ fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) 
             crate::game::flip::restore_normal_cost_and_color_if_flipped(obj);
 
             if is_face_down_battlefield {
-                // CR 708.2a: This reload path only runs while `printed_ref` is
-                // still set (see the `obj.printed_ref.clone()` guard above);
-                // effect-driven face-down entries (Cyber-Controller) clear
-                // `printed_ref` and carry their `FaceDownProfile` characteristics
-                // directly, so they never reach here. The vanilla 2/2 default
-                // reproduces the morph/manifest reload behavior.
+                // CR 708.2a: legacy manifest/morph saves retained a printed
+                // reference on the face-down body. Modern profiles carry
+                // their synthetic characteristics without that reference.
                 apply_face_down_creature_characteristics(
                     obj,
                     &crate::types::ability::FaceDownProfile::vanilla_2_2(),
@@ -2380,7 +2384,9 @@ fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) 
                 }
             }
 
-            populate_back_face_if_dfc(obj, db, &card_face);
+            if !is_intrinsic_token {
+                populate_back_face_if_dfc(obj, db, card_face);
+            }
             if let Some(prohibition) = cast_prohibition {
                 if !obj
                     .static_definitions
@@ -2391,13 +2397,19 @@ fn reapply_printed_faces_from_card_db(state: &mut GameState, db: &CardDatabase) 
                 }
             }
 
-            // Digital-only (no CR entry for "perpetually"): the displayed face
-            // was just reset from printed data. Replay the recorded edits only
-            // when that face is one of this object's own faces; alternative
-            // faces keep the list recorded but must not inherit it. Last in the
-            // body so no earlier step can overwrite the replayed base.
-            if refreshed_displayed_face && perpetual_replay_target_is_own_face(obj) {
-                obj.replay_perpetual_mods(all_creature_types);
+            // Digital-only: replay once onto the verified own face, not onto
+            // the saved Layer-1 payload. Layers will rederive the live body.
+            if refreshed_own_face && !obj.perpetual_mods.is_empty() {
+                let replay = if obj.merge_kind.is_some() {
+                    !intrinsic_face_down && perpetual_pt_face_passes_shared_vetoes(obj)
+                } else {
+                    perpetual_replay_target_is_own_face(obj)
+                };
+                if replay {
+                    let shown_face_down = std::mem::replace(&mut obj.face_down, intrinsic_face_down);
+                    obj.replay_perpetual_mods(all_creature_types);
+                    obj.face_down = shown_face_down;
+                }
             }
         }
 

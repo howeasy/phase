@@ -8154,48 +8154,36 @@ pub(crate) fn apply_prototype_characteristics(
 /// layer 7b). Ordering inside
 /// layer 7b is a modelling choice, not a rule: a perpetual edit has no
 /// timestamp, so it is treated as the earliest 7b setter, before P/T stickers
-/// and ordinary set effects — those still win. The recorded set value is
-/// written to live and layer-base P/T, never to `base_*` (which already holds
-/// the installed edit and is the reset source).
+/// and ordinary set effects, which still win. The recorded set value is
+/// written to live and layer-base P/T, never to the stored face.
 ///
-/// Face attribution: an object whose own characteristics are not in force (face
-/// down, merged/melded, phased out, or displaying an alternative face) must
-/// keep the characteristics that authority produced. A layer-1 copy receives
-/// its own set only if it is a creature after layers 1a (CR 613.2a) and 4
-/// (CR 613.1d); the printed face's P/T does not decide eligibility.
-/// A delta-only edit yields no value to write (see
-/// `perpetual_base_pt_override`), the documented residual shared with the
-/// pre-replay behavior.
+/// Copy and type effects have already set the current types (CR 613.2a +
+/// CR 613.1d). A face-down creature can receive the live overlay without
+/// changing its stored profile (CR 708.2). A merged creature (including Augment)
+/// uses only the survivor's journal: it is the same object (CR 730.2c).
+/// Phased-out permanents and absorbed components aren't independent
+/// recipients (CR 702.26b + CR 730.2).
 fn apply_perpetual_base_pt_overrides(
     state: &mut GameState,
     ids: impl IntoIterator<Item = ObjectId>,
 ) {
     for id in ids {
-        let Some(obj) = state.objects.get_mut(&id) else {
+        let Some(obj) = state.objects.get(&id) else {
             continue;
         };
         if obj.perpetual_mods.is_empty()
-            || obj.face_down
-            || obj.merge_kind.is_some()
             || !obj.phase_status.is_phased_in()
-            || !crate::game::printed_cards::perpetual_replay_target_is_own_face(obj)
+            || !obj.card_types.core_types.contains(&CoreType::Creature)
+            || !crate::game::printed_cards::perpetual_live_pt_face_is_eligible(obj)
+            || state.is_absorbed_merge_component(id)
         {
             continue;
         }
-        // CR 208.3a + CR 613.4b: a recorded set only applies to a creature.
-        // Copy and type-changing effects have already established its types.
-        if !obj.card_types.core_types.contains(&CoreType::Creature) {
-            continue;
-        }
-        let (power, toughness) = obj.perpetual_base_pt_override();
-        if let Some(power) = power {
-            obj.power = Some(power);
-            obj.layer_base_power = Some(power);
-        }
-        if let Some(toughness) = toughness {
-            obj.toughness = Some(toughness);
-            obj.layer_base_toughness = Some(toughness);
-        }
+        state
+            .objects
+            .get_mut(&id)
+            .expect("the eligible layer recipient still exists")
+            .apply_perpetual_base_pt_override();
     }
 }
 

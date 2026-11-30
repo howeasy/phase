@@ -10,28 +10,28 @@
 //! "perpetually"; the stored base-stat set is CR 208.4a and the layer that
 //! consumes it is CR 613.4b.
 //!
-//! Real cards absent from the integration fixture, including Shaile // Embrose,
-//! use `build_oracle_face` with verbatim text and oracle ids from
-//! `data/card-data.json` (MTGJSON `5.3.0+20261127`). The other real cards are
-//! loaded unchanged from the committed fixture. Printed pairs carry
-//! `layout`/`face_index` so the production loader reconstructs the other face.
+//! The casting witnesses load intact production-export fixtures. Older replay
+//! witnesses also build single faces from verbatim MTGJSON Oracle text.
 
 use std::collections::HashSet;
 
 use engine::database::mtgjson::{AtomicCard, AtomicIdentifiers, SetRelatedCards};
 use engine::database::synthesis::build_oracle_face;
 use engine::database::CardDatabase;
+use engine::game::casting::can_cast_object_now;
 use engine::game::combat::{has_summoning_sickness, AttackTarget};
 use engine::game::effects::prepare::prepare_object;
 use engine::game::layers::evaluate_layers;
+use engine::game::merge::MergeSide;
 use engine::game::perf_counters;
 use engine::game::printed_cards::{
-    printed_ref_from_face, rehydrate_game_from_card_db_with_finalization,
+    printed_ref_from_face, rehydrate_game_from_card_db, rehydrate_game_from_card_db_with_finalization,
     CardDbRehydrationFinalization,
 };
 use engine::game::sba::check_state_based_actions;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
+use engine::game::targeting::find_legal_targets;
 use engine::game::transform::{
     apply_resolved_transform, transform_permanent_with_cause, TransformCause,
 };
@@ -42,20 +42,23 @@ use engine::types::ability::{
 };
 use engine::types::actions::{AlternativeCastDecision, GameAction};
 use engine::types::card::{CardFace, LayoutKind};
-use engine::types::card_type::CoreType;
+use engine::types::card_type::{CoreType, Supertype};
+use engine::types::events::GameEvent;
+use engine::types::format::FormatConfig;
 use engine::types::game_state::{
     CastPaymentMode, CastingVariant, DayNight, GameState, PersistedGameState,
     PersistedRestoreFinalization, StackEntryKind, WaitingFor,
 };
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
-use engine::types::mana::{ManaType, ManaUnit};
+use engine::types::mana::{parse_mtgjson_mana_cost, ManaColor, ManaCost, ManaType, ManaUnit};
 use engine::types::object_data::BackFaceData;
 use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
 use engine::types::resolved_commands::ResolvedRulesCommand;
 use engine::types::statics::StaticMode;
 use engine::types::zones::Zone;
-use engine::types::PtValue;
+use engine::types::{PtValue, TargetRef};
 
 use crate::support::shared_card_db;
 
@@ -63,14 +66,12 @@ use crate::support::shared_card_db;
 const BAFFLING_DEFENSES: &str = "Target creature's base power perpetually becomes 0.";
 const TEYO_AGIS_ADEPT: &str = "[+1]: Up to one target creature's base power perpetually becomes equal to its toughness. It perpetually gains \"This creature can attack as though it didn't have defender.\"\n[−2]: Conjure a card named Lumbering Lightshield onto the battlefield.\n[−6]: You get an emblem with \"At the beginning of your end step, return target white creature card from your graveyard to the battlefield. You gain life equal to its toughness.\"";
 const FORGEFIRE_AUTOMATON: &str = "Prototype {2}{B} — 3/2\nAt the beginning of your upkeep, return target creature card with power less than this creature's power from your graveyard to the battlefield. Its base power perpetually becomes equal to this creature's power.";
-const SHAILE: &str = "Flying, vigilance\n{T}: Put a +1/+1 counter on each creature that entered the battlefield under your control this turn.";
-const EMBROSE: &str = "{T}: Put a +1/+1 counter on another target creature, then Embrose deals 2 damage to that creature.\nWhenever a creature you control with a +1/+1 counter on it dies, draw a card.";
-const VETERAN_CHARGER: &str = "When Veteran Charger enters the battlefield, choose a creature card in your hand. It perpetually gets +2/+2.";
-const STERN_SCOLDING: &str = "Counter target creature spell with power or toughness 2 or less.";
 const BLOODSPROUT_TALISMAN: &str = "Bloodsprout Talisman enters tapped.\n{T}, Pay 1 life: Choose a nonland card in your hand. It perpetually gains \"This spell costs {1} less to cast.\"";
 
-const SHAILE_NAME: &str = "Shaile, Dean of Radiance";
-const EMBROSE_NAME: &str = "Embrose, Dean of Shadow";
+const VALENTIN: &str = "Valentin, Dean of the Vein";
+const LISETTE: &str = "Lisette, Dean of the Root";
+const BOULDERBRANCH_GOLEM: &str = "Boulderbranch Golem";
+const COMBAT_THRESHER: &str = "Combat Thresher";
 
 const BAFFLING_ORACLE_ID: &str = "108c6fc6-6a6a-4f73-ba2b-ac8803f9801c";
 const TEYO_ORACLE_ID: &str = "9febfc66-2c2d-4a53-89eb-9650026abeed";
@@ -173,46 +174,6 @@ fn forgefire_automaton_face() -> CardFace {
     build_oracle_face(&card, Some(FORGEFIRE_ORACLE_ID.to_string()))
 }
 
-fn veteran_charger_face() -> CardFace {
-    let mut card = atomic(
-        "Veteran Charger",
-        "Creature — Centaur Soldier",
-        &["Creature"],
-        &["Centaur", "Soldier"],
-        &[],
-        VETERAN_CHARGER,
-    );
-    card.mana_cost = Some("{2}{G}".to_string());
-    card.colors = strings(&["G"]);
-    card.color_identity = strings(&["G"]);
-    card.power = Some("2".to_string());
-    card.toughness = Some("2".to_string());
-    card.mana_value = 3.0;
-    build_oracle_face(
-        &card,
-        Some("28a92014-c911-4e64-9072-7f7d9c3d7544".to_string()),
-    )
-}
-
-fn stern_scolding_face() -> CardFace {
-    let mut card = atomic(
-        "Stern Scolding",
-        "Instant",
-        &["Instant"],
-        &[],
-        &[],
-        STERN_SCOLDING,
-    );
-    card.mana_cost = Some("{U}".to_string());
-    card.colors = strings(&["U"]);
-    card.color_identity = strings(&["U"]);
-    card.mana_value = 1.0;
-    build_oracle_face(
-        &card,
-        Some("3bc8a406-3ae7-4f56-a33c-b4a2c115b917".to_string()),
-    )
-}
-
 fn bloodsprout_talisman_face() -> CardFace {
     let mut card = atomic(
         "Bloodsprout Talisman",
@@ -238,11 +199,10 @@ fn bloodsprout_talisman_face() -> CardFace {
 /// Variables) are added as whole pairs by [`card_db_with_layouts`], because the
 /// production loader needs the pair's `layout`/`face_index` metadata to
 /// reconstruct the other face.
-const FIXTURE_CARDS: [&str; 6] = [
+const FIXTURE_CARDS: [&str; 5] = [
     "Grizzly Bears",
     "Wall of Stone",
     "Runeclaw Bear",
-    "Heir to Dragonfire",
     "Tarmogoyf",
     "Lightning Bolt",
 ];
@@ -358,67 +318,6 @@ fn fixture_entries(fixture: &CardDatabase) -> Vec<DbEntry> {
         .iter()
         .map(|name| DbEntry::single(fixture_face(fixture, name)))
         .collect()
-}
-
-fn shaile_card_db(extra: Vec<CardFace>) -> CardDatabase {
-    let fixture = shared_card_db().expect("the committed integration fixture must load");
-    let mut entries = fixture_entries(fixture);
-    entries.extend(extra.into_iter().map(DbEntry::single));
-    let faces = [
-        (
-            SHAILE_NAME,
-            "Bird",
-            "Cleric",
-            "W",
-            "{1}{W}",
-            1,
-            2,
-            "a",
-            SHAILE,
-        ),
-        (
-            EMBROSE_NAME,
-            "Human",
-            "Warlock",
-            "B",
-            "{2}{B}{B}",
-            4,
-            4,
-            "b",
-            EMBROSE,
-        ),
-    ];
-    for (index, (name, species, class, color, cost, pt, mv, side, text)) in
-        faces.into_iter().enumerate()
-    {
-        let mut card = atomic(
-            "Shaile, Dean of Radiance // Embrose, Dean of Shadow",
-            &format!("Legendary Creature — {species} {class}"),
-            &["Creature"],
-            &[species, class],
-            &["Legendary"],
-            text,
-        );
-        card.layout = "modal_dfc".to_string();
-        card.side = Some(side.to_string());
-        card.face_name = Some(name.to_string());
-        card.mana_cost = Some(cost.to_string());
-        card.colors = strings(&[color]);
-        card.color_identity = strings(&["W", "B"]);
-        card.power = Some(pt.to_string());
-        card.toughness = Some(pt.to_string());
-        card.mana_value = f64::from(mv);
-        entries.push(DbEntry {
-            key: name.to_lowercase(),
-            face: build_oracle_face(
-                &card,
-                Some("b0907441-30fe-436a-b29c-585b57eabfc3".to_string()),
-            ),
-            layout: Some("modal_dfc"),
-            face_index: Some(index),
-        });
-    }
-    build_card_db(entries)
 }
 
 fn printed_power(db: &CardDatabase, name: &str) -> i32 {
@@ -566,16 +465,14 @@ fn restore_raw(state: &GameState, db: &CardDatabase) -> GameState {
 }
 
 fn restore_wire(persisted: PersistedGameState, db: &CardDatabase) -> GameState {
-    let mut restored = restore_wire_before_layers(persisted, db);
+    let mut restored = restore_wire_finalized(persisted, db);
     restored.layers_dirty.mark_full();
     evaluate_layers(&mut restored);
     restored
 }
 
-/// The production wire restore up to the rehydration boundary, before the
-/// final layer flush. A test uses this to observe exactly what the replay
-/// authority itself writes onto a freshly installed printed face.
-fn restore_wire_before_layers(persisted: PersistedGameState, db: &CardDatabase) -> GameState {
+/// Complete production restore without forcing an extra layer pass.
+fn restore_wire_finalized(persisted: PersistedGameState, db: &CardDatabase) -> GameState {
     let json = serde_json::to_string(&persisted).expect("a persisted state serializes");
     serde_json::from_str::<PersistedGameState>(&json)
         .expect("a persisted state decodes")
@@ -590,6 +487,61 @@ fn restore_wire_before_layers(persisted: PersistedGameState, db: &CardDatabase) 
             Ok(())
         })
         .expect("a persisted state finalizes after rehydration")
+}
+
+fn live_and_wire_branches(state: &GameState, db: &CardDatabase) -> [GameRunner; 3] {
+    [
+        GameRunner::from_state(state.clone()),
+        GameRunner::from_state(restore_wire_finalized(
+            PersistedGameState::capture(state.clone()),
+            db,
+        )),
+        GameRunner::from_state(restore_wire_finalized(
+            PersistedGameState::Raw(Box::new(state.clone())),
+            db,
+        )),
+    ]
+}
+
+fn assert_priority(runner: &GameRunner, expected: PlayerId) {
+    assert!(runner.state().stack.is_empty());
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player } if player == expected
+    ));
+}
+
+fn advance_to_next_main(runner: &mut GameRunner, next: PlayerId) {
+    let turn = runner.state().turn_number + 1;
+    for _ in 0..32 {
+        if (runner.state().turn_number, runner.state().phase) == (turn, Phase::PreCombatMain) {
+            assert_eq!(runner.state().active_player, next);
+            assert_priority(runner, next);
+            return;
+        }
+        match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass priority");
+            }
+            WaitingFor::DeclareAttackers { .. } => {
+                runner.declare_attackers(&[]).expect("attack with nobody");
+            }
+            other => panic!("unexpected turn-advance prompt: {other:?}"),
+        }
+    }
+    panic!("did not reach the next precombat main");
+}
+
+fn assert_no_pt(state: &GameState, id: ObjectId, zone: Zone, core_type: CoreType) {
+    let object = &state.objects[&id];
+    assert_eq!(object.zone, zone);
+    assert_eq!(object.card_types.core_types.as_slice(), &[core_type]);
+    assert_eq!((object.base_power, object.base_toughness), (None, None));
+    assert_eq!(
+        (object.layer_base_power, object.layer_base_toughness),
+        (None, None)
+    );
+    assert_eq!((object.power, object.toughness), (None, None));
 }
 
 /// Capture the rehydrated state before restore finalization can reapply layers.
@@ -703,62 +655,821 @@ fn baffling_defenses_restore_both_wire_shapes() {
     }
 }
 
-/// CR 613.2a + CR 613.4b: the recorded base-power set reads the current copy's
-/// Creature type, not the P/T of the card underneath it.
+/// CR 613.2a + CR 613.4b: the edit acts on Mind Stone's copied creature body,
+/// not on the artifact face that Unsummon returns to hand (CR 400.7).
 #[test]
-fn perpetual_base_power_uses_current_copy_type_live_and_after_restore() {
+fn perpetual_copy_on_mind_stone_has_no_power_after_bounce() {
     let db = card_db(&[
-        baffling_defenses_face(),
-        extra_fixture_face("Sol Ring"),
+        extra_fixture_face("Baffling Defenses"),
+        extra_fixture_face("Mind Stone"),
         extra_fixture_face("True Polymorph"),
+        extra_fixture_face("Unsummon"),
     ]);
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    let ring = scenario.add_real_card(P0, "Sol Ring", Zone::Battlefield, &db);
-    let donor_ring = scenario.add_real_card(P0, "Sol Ring", Zone::Battlefield, &db);
+    let stone = scenario.add_real_card(P0, "Mind Stone", Zone::Battlefield, &db);
+    let artifact_donor = scenario.add_real_card(P0, "Mind Stone", Zone::Battlefield, &db);
     let bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, &db);
-    let copy_bears = scenario.add_real_card(P0, "True Polymorph", Zone::Hand, &db);
-    let copy_ring = scenario.add_real_card(P0, "True Polymorph", Zone::Hand, &db);
-    let edit_ring = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, &db);
-    let edit_bears = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, &db);
-    let mut pool = mana(ManaType::Blue, 4);
+    let inverse = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, &db);
+    let copy = scenario.add_real_card(P0, "True Polymorph", Zone::Hand, &db);
+    let recopy = scenario.add_real_card(P0, "True Polymorph", Zone::Hand, &db);
+    let copy_artifact = scenario.add_real_card(P0, "True Polymorph", Zone::Hand, &db);
+    let edit = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, &db);
+    let edit_inverse = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, &db);
+    let bounce = scenario.add_real_card(P0, "Unsummon", Zone::Hand, &db);
+    let mut pool = mana(ManaType::Blue, 7);
     pool.extend(mana(ManaType::White, 2));
-    pool.extend(mana(ManaType::Colorless, 10));
+    pool.extend(mana(ManaType::Colorless, 16));
     scenario.with_mana_pool(P0, pool);
 
     let mut runner = scenario.build();
-    runner
-        .cast(copy_bears)
-        .target_objects(&[ring, bears])
-        .resolve();
-    let copied = &runner.state().objects[&ring];
-    assert!(copied.card_types.core_types.contains(&CoreType::Creature));
-    assert_eq!((copied.base_power, copied.base_toughness), (None, None));
+    runner.cast(copy).target_objects(&[stone, bears]).resolve();
+    let copied = &runner.state().objects[&stone];
+    assert_eq!(copied.name, "Grizzly Bears");
     assert_eq!((copied.power, copied.toughness), (Some(2), Some(2)));
+    runner.cast(edit).target_object(stone).resolve();
 
-    runner.cast(edit_ring).target_object(ring).resolve();
-    assert_eq!(runner.state().objects[&ring].base_power, Some(0));
-
-    runner.cast(edit_bears).target_object(bears).resolve();
+    runner.cast(edit_inverse).target_object(inverse).resolve();
     runner
-        .cast(copy_ring)
-        .target_objects(&[bears, donor_ring])
+        .cast(copy_artifact)
+        .target_objects(&[inverse, artifact_donor])
         .resolve();
+    assert_priority(&runner, P0);
 
     let assert_copies = |state: &GameState| {
-        let creature = &state.objects[&ring];
-        assert!(creature.card_types.core_types.contains(&CoreType::Creature));
-        assert_eq!(set_base_power(state, ring), Some(0));
+        let creature = &state.objects[&stone];
+        assert_eq!(
+            (creature.zone, creature.name.as_str()),
+            (Zone::Battlefield, "Grizzly Bears")
+        );
+        assert!(creature.layer1_copy_effect.is_some());
+        assert_eq!(
+            creature.card_types.core_types.as_slice(),
+            &[CoreType::Creature]
+        );
+        assert_eq!((creature.base_power, creature.base_toughness), (None, None));
+        assert_eq!(
+            (creature.layer_base_power, creature.layer_base_toughness),
+            (Some(0), Some(2))
+        );
         assert_eq!((creature.power, creature.toughness), (Some(0), Some(2)));
+        assert_eq!(set_base_power(state, stone), Some(0));
 
-        let artifact = &state.objects[&bears];
-        assert!(artifact.card_types.core_types.contains(&CoreType::Artifact));
-        assert!(!artifact.card_types.core_types.contains(&CoreType::Creature));
-        assert_eq!(set_base_power(state, bears), Some(0));
+        let artifact = &state.objects[&inverse];
+        assert_eq!(artifact.name, "Mind Stone");
+        assert_eq!(
+            artifact.card_types.core_types.as_slice(),
+            &[CoreType::Artifact]
+        );
         assert_eq!((artifact.power, artifact.toughness), (None, None));
+        assert_eq!(set_base_power(state, inverse), Some(0));
+
+        let donor = &state.objects[&bears];
+        assert_eq!((donor.power, donor.toughness), (Some(2), Some(2)));
+        assert!(donor.perpetual_mods.is_empty());
     };
-    assert_copies(runner.state());
-    assert_copies(&restore(runner.state(), &db));
+    let assert_stone = |state: &GameState, zone| {
+        assert_no_pt(state, stone, zone, CoreType::Artifact);
+        assert_eq!(state.objects[&stone].name, "Mind Stone");
+        assert_eq!(set_base_power(state, stone), Some(0));
+    };
+    for mut branch in live_and_wire_branches(runner.state(), &db) {
+        assert_copies(branch.state());
+        branch.cast(bounce).target_object(stone).resolve();
+        assert_priority(&branch, P0);
+        for mut bounced in live_and_wire_branches(branch.state(), &db) {
+            assert_stone(bounced.state(), Zone::Hand);
+            bounced.cast(stone).resolve();
+            assert_stone(bounced.state(), Zone::Battlefield);
+            bounced.cast(recopy).target_objects(&[stone, bears]).resolve();
+            assert_priority(&bounced, P0);
+            assert_copies(bounced.state());
+        }
+    }
+}
+
+const PARCELBEAST: &str = "Parcelbeast";
+const BEARS: &str = "Grizzly Bears";
+const GISELA: &str = "Gisela, the Broken Blade";
+const BRUNA: &str = "Bruna, the Fading Light";
+const BRISELA: &str = "Brisela, Voice of Nightmares";
+
+fn commit_parcelbeast(runner: &mut GameRunner, guest: ObjectId, host: ObjectId) {
+    assert_priority(runner, P0);
+    let committed = runner
+        .cast(guest)
+        .alternative_cast(AlternativeCastDecision::Alternative)
+        .casting_variant(CastingVariant::Mutate)
+        .target_object(host)
+        .commit();
+    // CR 702.140a/c: the actual alternate-cost spell targets the host.
+    assert_eq!(
+        stack_casting_variant(committed.state(), guest),
+        Some(CastingVariant::Mutate)
+    );
+    let spell = committed.state().stack.last().expect("mutate spell");
+    assert_eq!((spell.source_id, spell.controller), (guest, P0));
+    runner.advance_until_stack_empty();
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::MutateMergeChoice {
+            player: P0,
+            merging_id,
+            target_id,
+        } if (merging_id, target_id) == (guest, host)
+    ));
+}
+
+fn choose_parcelbeast_side(
+    runner: &mut GameRunner,
+    guest: ObjectId,
+    host: ObjectId,
+    side: MergeSide,
+) {
+    runner
+        .act(GameAction::ChooseMutateMergeSide { side })
+        .expect("choose Parcelbeast's position");
+    runner.advance_until_stack_empty();
+    assert_priority(runner, P0);
+    // CR 730.2a/c: either order keeps the target's identity.
+    let order = match side {
+        MergeSide::Top => [guest, host],
+        MergeSide::Bottom => [host, guest],
+    };
+    assert_eq!(runner.state().objects[&host].merged_components, order);
+    assert!(runner.state().battlefield.contains(&host));
+    assert!(runner.state().is_absorbed_merge_component(guest));
+}
+
+fn assert_printed_body(
+    state: &GameState,
+    id: ObjectId,
+    zone: Zone,
+    name: &str,
+    (power, toughness): (i32, i32),
+) {
+    let obj = &state.objects[&id];
+    assert_eq!((obj.zone, obj.name.as_str()), (zone, name));
+    assert_eq!(obj.base_name, name);
+    assert_eq!(
+        obj.base_printed_ref.as_ref().map(|r| r.face_name.as_str()),
+        Some(name)
+    );
+    assert_eq!(obj.printed_ref, obj.base_printed_ref);
+    assert_eq!((obj.power, obj.toughness), (Some(power), Some(toughness)));
+    assert_eq!(
+        (obj.base_power, obj.base_toughness),
+        (Some(power), Some(toughness))
+    );
+}
+
+fn assert_unblocked_damage(runner: &mut GameRunner, attacker: ObjectId, power: i32) {
+    drive_to_declare_attackers(runner);
+    assert!(valid_attackers(runner).contains(&attacker));
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P1))])
+        .expect("the mutated permanent can attack");
+    for _ in 0..8 {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareBlockers { player: P1, .. }
+        ) {
+            runner.declare_blockers(&[]).expect("leave it unblocked");
+            break;
+        }
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { .. }
+        ));
+        if runner.state().phase != Phase::DeclareAttackers {
+            // No legal blockers; declared automatically.
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("pass to blocks");
+    }
+    let damage = runner.combat_damage();
+    assert!(matches!(damage.state().phase, Phase::EndCombat | Phase::PostCombatMain));
+    // CR 510.1a/b: the unblocked attacker deals its power, or none at zero.
+    damage.assert_life_delta(P1, -power);
+}
+
+#[derive(Clone, Copy)]
+enum ParcelbeastEdit {
+    None,
+    Baffling,
+    Teyo,
+    Forgefire,
+}
+
+/// The unchanged merge and the three printed producers use the same survivor.
+/// In particular, Teyo reads the composite's 4 toughness, not the Bear's 2.
+#[test]
+fn perpetual_parcelbeast_survivor_uses_recorded_power() {
+    for edit in [
+        ParcelbeastEdit::None,
+        ParcelbeastEdit::Baffling,
+        ParcelbeastEdit::Teyo,
+        ParcelbeastEdit::Forgefire,
+    ] {
+        witness_parcelbeast_survivor(edit);
+    }
+}
+
+fn witness_parcelbeast_survivor(edit: ParcelbeastEdit) {
+    let db = shared_card_db().expect("the integration fixture must load");
+    let mut scenario = GameScenario::new();
+    let returns_at_upkeep = matches!(edit, ParcelbeastEdit::Forgefire);
+    let (phase, host_zone) = if returns_at_upkeep {
+        (Phase::Untap, Zone::Graveyard)
+    } else {
+        (Phase::PreCombatMain, Zone::Battlefield)
+    };
+    scenario.at_phase(phase);
+    let host = scenario.add_real_card(P0, BEARS, host_zone, db);
+    let guest = scenario.add_real_card(P0, PARCELBEAST, Zone::Hand, db);
+    let bounce = scenario.add_real_card(P0, "Unsummon", Zone::Hand, db);
+    let producer = match edit {
+        ParcelbeastEdit::None => None,
+        ParcelbeastEdit::Baffling => {
+            Some(scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, db))
+        }
+        ParcelbeastEdit::Teyo => {
+            Some(scenario.add_real_card(P0, "Teyo, Aegis Adept", Zone::Battlefield, db))
+        }
+        ParcelbeastEdit::Forgefire => {
+            Some(scenario.add_real_card(P0, "Forgefire Automaton", Zone::Battlefield, db))
+        }
+    };
+    let mut lands = Vec::new();
+    if returns_at_upkeep {
+        for name in ["Forest", "Island"] {
+            for _ in 0..4 {
+                lands.push(scenario.add_real_card(P0, name, Zone::Battlefield, db));
+            }
+        }
+        for player in [P0, P1, P0] {
+            scenario.add_real_card(player, BEARS, Zone::Library, db);
+        }
+    } else {
+        let mut pool = mana(ManaType::Green, 3);
+        pool.extend(mana(ManaType::Blue, 3));
+        pool.extend(mana(ManaType::White, 1));
+        pool.extend(mana(ManaType::Colorless, 2));
+        scenario.with_mana_pool(P0, pool);
+    }
+
+    let mut runner = scenario.build();
+    if returns_at_upkeep {
+        let automaton = producer.expect("Forgefire Automaton");
+        runner.advance_to_upkeep();
+        assert_eq!(runner.state().phase, Phase::Upkeep);
+        wait_for_automaton_trigger(&mut runner, automaton);
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::TriggerTargetSelection { .. }
+        ) {
+            runner
+                .act(GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(host)),
+                })
+                .expect("choose the Bear in the graveyard");
+        }
+        runner.advance_until_stack_empty();
+        assert_priority(&runner, P0);
+        assert_printed_body(runner.state(), host, Zone::Battlefield, BEARS, (8, 2));
+        assert_eq!(set_base_power(runner.state(), host), Some(8));
+        runner.advance_to_phase(Phase::PreCombatMain);
+        for land in lands {
+            runner.activate(land, 0).resolve();
+        }
+    }
+
+    commit_parcelbeast(&mut runner, guest, host);
+    choose_parcelbeast_side(&mut runner, guest, host, MergeSide::Top);
+    let before = snapshot(runner.state(), host);
+    let pre_edit_power = if returns_at_upkeep { 8 } else { 2 };
+    assert_eq!((before.power, before.toughness), (Some(pre_edit_power), Some(4)));
+    let (power, set, grants) = match edit {
+        ParcelbeastEdit::None => (2, None, 0),
+        ParcelbeastEdit::Baffling => {
+            runner.cast(producer.unwrap()).target_object(host).resolve();
+            (0, Some(0), 0)
+        }
+        ParcelbeastEdit::Teyo => {
+            let teyo = producer.unwrap();
+            let plus_one = loyalty_ability_index(&runner, teyo, 1);
+            runner.activate(teyo, plus_one).target_object(host).resolve();
+            (4, Some(4), 1)
+        }
+        ParcelbeastEdit::Forgefire => (8, Some(8), 0),
+    };
+    assert_priority(&runner, P0);
+
+    let assert_merged = |state: &GameState| {
+        let obj = &state.objects[&host];
+        assert_eq!((obj.zone, obj.name.as_str()), (Zone::Battlefield, PARCELBEAST));
+        assert_eq!(obj.base_name, BEARS);
+        assert_eq!((obj.base_power, obj.base_toughness), (Some(power), Some(2)));
+        assert_eq!((obj.power, obj.toughness), (Some(power), Some(4)));
+        assert_eq!(obj.merged_components, [guest, host]);
+        assert_eq!(recorded_set_base_power(state, host), set);
+        assert_eq!(obj.perpetual_mods.len(), usize::from(set.is_some()) + grants);
+        let (live_grants, base_grants) = attack_static_counts(state, host);
+        assert_eq!(base_grants, grants);
+        assert_eq!(live_grants > 0, grants > 0);
+        assert!(state.objects[&guest].perpetual_mods.is_empty());
+        let creatures = TargetFilter::Typed(TypedFilter::new(TypeFilter::Creature));
+        let legal = find_legal_targets(state, &creatures, P0, bounce);
+        assert!(legal.contains(&TargetRef::Object(host)));
+        assert!(!legal.contains(&TargetRef::Object(guest)));
+    };
+
+    for mut branch in live_and_wire_branches(runner.state(), db) {
+        assert_merged(branch.state());
+        assert_eq!(attack_static_counts(branch.state(), host), (grants, grants));
+        let mut combat = GameRunner::from_state(branch.state().clone());
+        if returns_at_upkeep {
+            // CR 508.1a: the returned Bear can't attack until P0's next turn.
+            assert!(has_summoning_sickness(&combat.state().objects[&host]));
+            advance_to_next_main(&mut combat, P1);
+            advance_to_next_main(&mut combat, P0);
+        }
+        assert_unblocked_damage(&mut combat, host, power);
+
+        // CR 730.3: split into the two own faces, including on restore.
+        branch.cast(bounce).target_object(host).resolve();
+        assert_priority(&branch, P0);
+        for hand in live_and_wire_branches(branch.state(), db) {
+            let state = hand.state();
+            assert_printed_body(state, host, Zone::Hand, BEARS, (power, 2));
+            assert_printed_body(state, guest, Zone::Hand, PARCELBEAST, (2, 4));
+            assert_eq!(recorded_set_base_power(state, host), set);
+            assert!(state.objects[&guest].perpetual_mods.is_empty());
+        }
+        branch.cast(host).resolve();
+        assert_priority(&branch, P0);
+        commit_parcelbeast(&mut branch, guest, host);
+        choose_parcelbeast_side(&mut branch, guest, host, MergeSide::Top);
+        for remerged in live_and_wire_branches(branch.state(), db) {
+            assert_merged(remerged.state());
+        }
+    }
+}
+
+/// The guest's journal stays with the guest under either top-card choice.
+#[test]
+fn perpetual_absorbed_parcelbeast_edit_retained_until_split() {
+    let db = shared_card_db().expect("the integration fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let host = scenario.add_real_card(P0, BEARS, Zone::Battlefield, db);
+    let guest = scenario.add_real_card(P0, PARCELBEAST, Zone::Battlefield, db);
+    let baffling = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, db);
+    let unmerge = scenario.add_real_card(P0, "Unsummon", Zone::Hand, db);
+    let bounce = scenario.add_real_card(P0, "Unsummon", Zone::Hand, db);
+    let mut pool = mana(ManaType::Blue, 3);
+    pool.extend(mana(ManaType::White, 1));
+    pool.extend(mana(ManaType::Green, 1));
+    pool.extend(mana(ManaType::Colorless, 1));
+    scenario.with_mana_pool(P0, pool);
+
+    let mut runner = scenario.build();
+    runner.cast(baffling).target_object(guest).resolve();
+    assert_printed_body(runner.state(), guest, Zone::Battlefield, PARCELBEAST, (0, 4));
+    runner.cast(bounce).target_object(guest).resolve();
+    assert_printed_body(runner.state(), guest, Zone::Hand, PARCELBEAST, (0, 4));
+    commit_parcelbeast(&mut runner, guest, host);
+    for side in [MergeSide::Top, MergeSide::Bottom] {
+        let mut merged = GameRunner::from_state(runner.state().clone());
+        choose_parcelbeast_side(&mut merged, guest, host, side);
+        for mut branch in live_and_wire_branches(merged.state(), db) {
+            let state = branch.state();
+            let survivor = &state.objects[&host];
+            assert!(state.battlefield.contains(&host));
+            assert!(state.is_absorbed_merge_component(guest));
+            assert!(survivor.perpetual_mods.is_empty());
+            assert_eq!(set_base_power(state, guest), Some(0));
+            assert_eq!(survivor.base_name, BEARS);
+            match side {
+                MergeSide::Top => {
+                    assert_eq!(survivor.name, PARCELBEAST);
+                    assert_eq!(survivor.toughness, Some(4));
+                    // Diagnostic only: Layer 1 can import the guest's stored power.
+                    eprintln!("edited Parcelbeast on top: {:?}", survivor.power);
+                }
+                MergeSide::Bottom => {
+                    assert_eq!(survivor.name, BEARS);
+                    assert_eq!((survivor.power, survivor.toughness), (Some(2), Some(2)));
+                }
+            }
+            branch.cast(unmerge).target_object(host).resolve();
+            assert_priority(&branch, P0);
+            for hand in live_and_wire_branches(branch.state(), db) {
+                let state = hand.state();
+                assert_printed_body(state, host, Zone::Hand, BEARS, (2, 2));
+                assert_printed_body(state, guest, Zone::Hand, PARCELBEAST, (0, 4));
+                assert!(state.objects[&host].perpetual_mods.is_empty());
+                assert_eq!(set_base_power(state, guest), Some(0));
+            }
+        }
+    }
+}
+
+#[test]
+fn perpetual_brisela_meld_survivor_keeps_edit() {
+    let db = shared_card_db().expect("the integration fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let gisela = scenario.add_real_card(P0, GISELA, Zone::Battlefield, db);
+    let bruna = scenario.add_real_card(P0, BRUNA, Zone::Battlefield, db);
+    let baffling = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, db);
+    let bounce = scenario.add_real_card(P0, "Unsummon", Zone::Hand, db);
+    let opposing_bounce = scenario.add_real_card(P1, "Unsummon", Zone::Hand, db);
+    let opposing_bear = scenario.add_real_card(P1, BEARS, Zone::Battlefield, db);
+    let opposing_island = scenario.add_real_card(P1, "Island", Zone::Battlefield, db);
+    let lands = ["Plains", "Island", "Island"]
+        .map(|name| scenario.add_real_card(P0, name, Zone::Battlefield, db));
+
+    let mut runner = scenario.build();
+    rehydrate_game_from_card_db(runner.state_mut(), db);
+    runner.advance_to_end_step();
+    assert_eq!(runner.state().phase, Phase::End);
+    // CR 603.2b + CR 701.42a: Gisela's end-step ability initiates this meld.
+    assert!(runner.state().stack.iter().any(|entry| {
+        entry.source_id == gisela && entry.controller == P0
+    }));
+    runner.advance_until_stack_empty();
+    assert_priority(&runner, P0);
+    let melded = &runner.state().objects[&gisela];
+    assert_eq!((melded.zone, melded.name.as_str()), (Zone::Battlefield, BRISELA));
+    assert_eq!((melded.power, melded.toughness), (Some(9), Some(10)));
+    assert_eq!(melded.merged_components, [gisela, bruna]);
+
+    for land in lands {
+        runner.activate(land, 0).resolve();
+    }
+    runner.cast(baffling).target_object(gisela).resolve();
+    assert_priority(&runner, P0);
+    for mut branch in live_and_wire_branches(runner.state(), db) {
+        let obj = &branch.state().objects[&gisela];
+        assert_eq!((obj.zone, obj.name.as_str()), (Zone::Battlefield, BRISELA));
+        assert_eq!((obj.power, obj.toughness), (Some(0), Some(10)));
+        assert_eq!((obj.base_name.as_str(), obj.base_toughness), (GISELA, Some(3)));
+        assert_eq!(obj.merged_components, [gisela, bruna]);
+        assert_eq!(set_base_power(branch.state(), gisela), Some(0));
+        // CR 601.3: Brisela bars the opponent's Unsummon in their priority window.
+        let mut opponent = GameRunner::from_state(branch.state().clone());
+        pass_to_p1(&mut opponent);
+        opponent.activate(opposing_island, 0).resolve();
+        assert_priority(&opponent, P1);
+        assert!(!can_cast_object_now(opponent.state(), P1, opposing_bounce));
+
+        branch.cast(bounce).target_object(gisela).resolve();
+        assert_priority(&branch, P0);
+        // CR 712.21: the two fronts go to hand, not a Brisela card.
+        for mut hand in live_and_wire_branches(branch.state(), db) {
+            assert_printed_body(hand.state(), gisela, Zone::Hand, GISELA, (0, 3));
+            assert_printed_body(hand.state(), bruna, Zone::Hand, BRUNA, (5, 7));
+            assert_eq!(set_base_power(hand.state(), gisela), Some(0));
+            assert!(hand.state().objects[&bruna].perpetual_mods.is_empty());
+            pass_to_p1(&mut hand);
+            hand.activate(opposing_island, 0).resolve();
+            assert_priority(&hand, P1);
+            assert!(can_cast_object_now(hand.state(), P1, opposing_bounce));
+            hand.cast(opposing_bounce).target_object(opposing_bear).resolve();
+            assert_eq!(hand.state().objects[&opposing_bear].zone, Zone::Hand);
+        }
+    }
+}
+
+/// CR 111.3 + CR 707.9b: art matching a printed card must not reprint a token.
+#[test]
+fn perpetual_restore_does_not_reprint_unedited_copy_token() {
+    let db = shared_card_db().expect("the integration fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let beast = scenario.add_real_card(P0, "Questing Beast", Zone::Battlefield, db);
+    let helm = scenario.add_real_card(P0, "Helm of the Host", Zone::Battlefield, db);
+    scenario.with_mana_pool(P0, mana(ManaType::Colorless, 5));
+    let mut runner = scenario.build();
+    // CR 702.6a: the real equip activation attaches the Helm before combat.
+    runner.activate(helm, 0).target_object(beast).resolve();
+    assert_eq!(
+        runner.state().objects[&helm].attached_to,
+        Some(engine::game::game_object::AttachTarget::Object(beast))
+    );
+    runner.advance_to_phase(Phase::BeginCombat);
+    assert_eq!(runner.state().phase, Phase::BeginCombat);
+    runner.advance_until_stack_empty();
+    assert_priority(&runner, P0);
+    let [token]: [ObjectId; 1] = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| runner.state().objects[id].is_token)
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("the Helm created exactly one copy token");
+    for branch in live_and_wire_branches(runner.state(), db) {
+        let state = branch.state();
+        let obj = &state.objects[&token];
+        assert_eq!((obj.zone, obj.name.as_str()), (Zone::Battlefield, "Questing Beast"));
+        assert!(obj.is_token);
+        assert!(obj.perpetual_mods.is_empty());
+        assert_eq!((obj.power, obj.toughness), (Some(4), Some(4)));
+        assert_eq!(obj.base_printed_ref, state.objects[&beast].base_printed_ref);
+        assert!(obj.base_printed_ref.is_some());
+        assert!(state.objects[&beast].card_types.supertypes.contains(&Supertype::Legendary));
+        assert!(!obj.card_types.supertypes.contains(&Supertype::Legendary));
+        assert!(!obj.base_card_types.supertypes.contains(&Supertype::Legendary));
+    }
+}
+
+/// CR 710.1b: the flip uses Tomoya's own printed characteristics.
+/// The recorded set survives without overlaying this vetoed alternate body.
+#[test]
+fn perpetual_flipped_body_retains_veto() {
+    let db = shared_card_db().expect("the integration fixture must load");
+    let mut scenario = GameScenario::new_with_format(FormatConfig::standard().with_sandbox(), 2, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let jushi = scenario.add_real_card(P0, "Jushi Apprentice", Zone::Battlefield, db);
+    let baffling = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, db);
+    for _ in 0..8 {
+        scenario.add_real_card(P0, BEARS, Zone::Hand, db);
+    }
+    scenario.add_real_card(P0, BEARS, Zone::Library, db);
+    let mut pool = mana(ManaType::Colorless, 3);
+    pool.extend(mana(ManaType::Blue, 1));
+    pool.extend(mana(ManaType::White, 1));
+    scenario.with_mana_pool(P0, pool);
+
+    let mut runner = scenario.build();
+    runner.cast(baffling).target_object(jushi).resolve();
+    assert_printed_body(runner.state(), jushi, Zone::Battlefield, "Jushi Apprentice", (0, 2));
+    assert_eq!(set_base_power(runner.state(), jushi), Some(0));
+    assert_eq!(runner.state().players[0].hand.len(), 8);
+    runner.activate(jushi, 0).resolve().assert_hand_drawn(P0, 1);
+    assert_priority(&runner, P0);
+
+    for branch in live_and_wire_branches(runner.state(), db) {
+        let state = branch.state();
+        assert_eq!(state.players[0].hand.len(), 9);
+        assert!(state.objects[&jushi].flipped);
+        assert_printed_body(state, jushi, Zone::Battlefield, "Tomoya the Revealer", (2, 3));
+        assert_eq!(set_base_power(state, jushi), Some(0));
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum CloneDonorProbe {
+    EditedBear,
+    EditedSoldier,
+    EditedLisette,
+    UneditedLisette,
+    TeyoWall,
+    DeltaBear,
+}
+
+/// Diagnostic only: do not make donor P/T or the copied static a contract.
+/// The stored-delta leg probes the same copy boundary as the new set legs.
+#[test]
+#[ignore = "diagnostic: record donor leakage without asserting copied values"]
+fn perpetual_clone_donor_diagnostic() {
+    let db = shared_card_db().expect("the integration fixture must load");
+    for probe in [
+        CloneDonorProbe::EditedBear,
+        CloneDonorProbe::EditedSoldier,
+        CloneDonorProbe::EditedLisette,
+        CloneDonorProbe::UneditedLisette,
+        CloneDonorProbe::TeyoWall,
+        CloneDonorProbe::DeltaBear,
+    ] {
+        probe_clone_donor(db, probe);
+    }
+}
+
+fn probe_clone_donor(db: &CardDatabase, probe: CloneDonorProbe) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let clone = scenario.add_real_card(P0, "Clone", Zone::Hand, db);
+    let (source_name, source_zone) = match probe {
+        CloneDonorProbe::EditedBear | CloneDonorProbe::DeltaBear => (BEARS, Zone::Battlefield),
+        CloneDonorProbe::EditedSoldier => ("Raise the Alarm", Zone::Hand),
+        CloneDonorProbe::EditedLisette => (VALENTIN, Zone::Battlefield),
+        CloneDonorProbe::UneditedLisette => (VALENTIN, Zone::Hand),
+        CloneDonorProbe::TeyoWall => ("Wall of Stone", Zone::Battlefield),
+    };
+    let source = scenario.add_real_card(P0, source_name, source_zone, db);
+    let (edit_name, edit_zone) = match probe {
+        CloneDonorProbe::TeyoWall => ("Teyo, Aegis Adept", Zone::Battlefield),
+        CloneDonorProbe::DeltaBear => ("Valiant Emberkin", Zone::Hand),
+        CloneDonorProbe::EditedBear
+        | CloneDonorProbe::EditedSoldier
+        | CloneDonorProbe::EditedLisette
+        | CloneDonorProbe::UneditedLisette => ("Baffling Defenses", Zone::Hand),
+    };
+    let edit = scenario.add_real_card(P0, edit_name, edit_zone, db);
+    let bounce = scenario.add_real_card(P0, "Unsummon", Zone::Hand, db);
+    let mut pool = mana(ManaType::Colorless, 8);
+    pool.extend(mana(ManaType::White, 2));
+    pool.extend(mana(ManaType::Blue, 2));
+    pool.extend(mana(ManaType::Green, 2));
+    pool.extend(mana(ManaType::Red, 1));
+    scenario.with_mana_pool(P0, pool);
+
+    let mut runner = scenario.build();
+    let (donor, donor_name, donor_pt, records) = match probe {
+        CloneDonorProbe::EditedBear => {
+            runner.cast(edit).target_object(source).resolve();
+            assert_eq!(set_base_power(runner.state(), source), Some(0));
+            (source, BEARS, (0, 2), 1)
+        }
+        CloneDonorProbe::EditedSoldier => {
+            runner.cast(source).resolve();
+            let soldiers: Vec<_> = runner
+                .state()
+                .battlefield
+                .iter()
+                .copied()
+                .filter(|id| {
+                    let obj = &runner.state().objects[id];
+                    obj.is_token && obj.controller == P0 && obj.name == "Soldier"
+                })
+                .collect();
+            assert_eq!(soldiers.len(), 2, "Raise the Alarm made both Soldiers");
+            let donor = soldiers[0];
+            runner.cast(edit).target_object(donor).resolve();
+            assert_eq!(set_base_power(runner.state(), donor), Some(0));
+            (donor, "Soldier", (0, 1), 1)
+        }
+        CloneDonorProbe::EditedLisette => {
+            runner.cast(edit).target_object(source).resolve();
+            runner.cast(bounce).target_object(source).resolve();
+            assert_printed_body(runner.state(), source, Zone::Hand, VALENTIN, (0, 1));
+            runner.cast(source).modal_face(true).resolve();
+            assert_eq!(set_base_power(runner.state(), source), Some(0));
+            (source, LISETTE, (0, 4), 1)
+        }
+        CloneDonorProbe::UneditedLisette => {
+            runner.cast(source).modal_face(true).resolve();
+            (source, LISETTE, (4, 4), 0)
+        }
+        CloneDonorProbe::TeyoWall => {
+            let plus_one = loyalty_ability_index(&runner, edit, 1);
+            runner.activate(edit, plus_one).target_object(source).resolve();
+            assert_eq!(recorded_set_base_power(runner.state(), source), Some(8));
+            assert_eq!(attack_static_counts(runner.state(), source), (1, 1));
+            (source, "Wall of Stone", (8, 8), 2)
+        }
+        CloneDonorProbe::DeltaBear => {
+            cast_and_drive_enters_trigger(&mut runner, edit, source);
+            (source, BEARS, (3, 2), 1)
+        }
+    };
+    assert_priority(&runner, P0);
+    let donor_state = &runner.state().objects[&donor];
+    assert_eq!((donor_state.zone, donor_state.name.as_str()), (Zone::Battlefield, donor_name));
+    assert_eq!((donor_state.power, donor_state.toughness), (Some(donor_pt.0), Some(donor_pt.1)));
+    assert_eq!(donor_state.perpetual_mods.len(), records);
+    runner
+        .cast(clone)
+        .replacement_choice(0)
+        .copy_target(donor)
+        .resolve();
+    assert_priority(&runner, P0);
+    for (wire, branch) in ["live", "trusted", "raw"]
+        .into_iter()
+        .zip(live_and_wire_branches(runner.state(), db))
+    {
+        let state = branch.state();
+        let copy = &state.objects[&clone];
+        assert_eq!((copy.zone, copy.name.as_str()), (Zone::Battlefield, donor_name));
+        assert!(copy.layer1_copy_effect.is_some());
+        assert!(copy.perpetual_mods.is_empty(), "a copy does not take the donor's journal");
+        eprintln!(
+            "{probe:?} {wire}: {donor_name} {donor:?} {:?} -> Clone {clone:?} {:?}",
+            snapshot(state, donor),
+            snapshot(state, clone)
+        );
+    }
+}
+
+enum MutavaultEdit {
+    Baffling,
+    Teyo,
+}
+
+#[test]
+fn perpetual_mutavault_baffling_does_not_install_power() {
+    witness_mutavault_perpetual(MutavaultEdit::Baffling);
+}
+
+#[test]
+fn perpetual_mutavault_teyo_freezes_two_without_printed_power() {
+    witness_mutavault_perpetual(MutavaultEdit::Teyo);
+}
+
+fn witness_mutavault_perpetual(edit: MutavaultEdit) {
+    let (producer, zone, frozen, grants) = match edit {
+        MutavaultEdit::Baffling => ("Baffling Defenses", Zone::Hand, 0, 0),
+        MutavaultEdit::Teyo => ("Teyo, Aegis Adept", Zone::Battlefield, 2, 1),
+    };
+    let db = card_db(&[
+        extra_fixture_face(producer),
+        extra_fixture_face("Mutavault"),
+        extra_fixture_face("Unsummon"),
+    ]);
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let vault = scenario.add_real_card(P0, "Mutavault", Zone::Battlefield, &db);
+    let producer = scenario.add_real_card(P0, producer, zone, &db);
+    let bounce = scenario.add_real_card(P0, "Unsummon", Zone::Hand, &db);
+    for player in [P0, P1] {
+        scenario.add_real_card(player, "Grizzly Bears", Zone::Library, &db);
+    }
+    let mut pool = mana(ManaType::White, 1);
+    pool.extend(mana(ManaType::Blue, 1));
+    pool.extend(mana(ManaType::Colorless, 2));
+    scenario.with_mana_pool(P0, pool);
+
+    let mut runner = scenario.build();
+    assert_no_pt(runner.state(), vault, Zone::Battlefield, CoreType::Land);
+    let animate = runner.state().objects[&vault]
+        .abilities
+        .iter()
+        .position(|ability| {
+            ability.cost
+                == Some(AbilityCost::Mana {
+                    cost: ManaCost::generic(1),
+                })
+        })
+        .expect("Mutavault's {1} animation");
+    let assert_animated = |state: &GameState| {
+        let object = &state.objects[&vault];
+        assert_eq!(
+            (object.zone, object.name.as_str()),
+            (Zone::Battlefield, "Mutavault")
+        );
+        let types = &object.card_types.core_types;
+        assert_eq!(types.len(), 2);
+        assert!(types.contains(&CoreType::Land));
+        assert!(types.contains(&CoreType::Creature));
+        assert_eq!((object.base_power, object.base_toughness), (None, None));
+        // CR 613.4b: the ordinary animation setter runs after the journal overlay.
+        assert_eq!((object.power, object.toughness), (Some(2), Some(2)));
+        assert_eq!(
+            (object.layer_base_power, object.layer_base_toughness),
+            (Some(2), Some(2))
+        );
+    };
+    let assert_records = |state: &GameState| {
+        assert_eq!(recorded_set_base_power(state, vault), Some(frozen));
+        assert_eq!(state.objects[&vault].perpetual_mods.len(), 1 + grants);
+        assert_eq!(attack_static_counts(state, vault), (grants, grants));
+    };
+
+    runner.activate(vault, animate).resolve();
+    assert_animated(runner.state());
+    assert!(!has_summoning_sickness(&runner.state().objects[&vault]));
+    match edit {
+        MutavaultEdit::Baffling => {
+            runner.cast(producer).target_object(vault).resolve();
+        }
+        MutavaultEdit::Teyo => {
+            let plus_one = loyalty_ability_index(&runner, producer, 1);
+            runner
+                .activate(producer, plus_one)
+                .target_object(vault)
+                .resolve();
+        }
+    }
+    assert_priority(&runner, P0);
+
+    for mut branch in live_and_wire_branches(runner.state(), &db) {
+        assert_animated(branch.state());
+        assert_records(branch.state());
+
+        let mut bounced = GameRunner::from_state(branch.state().clone());
+        bounced.cast(bounce).target_object(vault).resolve();
+        assert_priority(&bounced, P0);
+        for hand in live_and_wire_branches(bounced.state(), &db) {
+            assert_no_pt(hand.state(), vault, Zone::Hand, CoreType::Land);
+            assert_records(hand.state());
+        }
+
+        // CR 514.2: cleanup expires the animation without moving the land.
+        advance_to_next_main(&mut branch, P1);
+        for mut expired in live_and_wire_branches(branch.state(), &db) {
+            assert_no_pt(expired.state(), vault, Zone::Battlefield, CoreType::Land);
+            assert_records(expired.state());
+            expired.act(GameAction::PassPriority).expect("P1 passes to P0");
+            expired.activate(vault, 0).resolve();
+            expired.activate(vault, animate).resolve();
+            assert_animated(expired.state());
+            assert_records(expired.state());
+        }
+    }
 }
 
 /// Synthetic spell exercising `PerpetualModification::Become` on the printed
@@ -994,9 +1705,9 @@ fn forgefire_returned_card_keeps_base_power_after_restore() {
 }
 
 /// `ModifyPowerToughness` is not additive across a restore: Valiant Emberkin's
-/// real enters trigger installs its printed `+1/+0` once on Heir to Dragonfire,
-/// the database reset prints the Heir back at 2/2, and the recorded delta must
-/// install once more — never on top of its own previous result (4/2).
+/// real enters trigger installs its printed `+1/+0` once on Runeclaw Bear.
+/// The database reset produces the Bear's printed 2/2, then installs the
+/// recorded delta once — never on top of its own previous result (4/2).
 ///
 /// Printed card provenance: Valiant Emberkin's `EntersOrAttacks` trigger parses
 /// to `ApplyPerpetual` with a `ModifyPowerToughness { +1/+0 }` modification in
@@ -1004,52 +1715,35 @@ fn forgefire_returned_card_keeps_base_power_after_restore() {
 /// real trigger resolver, not a hand-applied `GameObject` call.
 #[test]
 fn modify_pt_restore_is_not_double_applied() {
-    let db = card_db(&[extra_fixture_face("Valiant Emberkin")]);
+    let db = shared_card_db().expect("the integration fixture must load");
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    let heir = scenario.add_real_card(P0, "Heir to Dragonfire", Zone::Battlefield, &db);
-    let emberkin = scenario.add_real_card(P0, "Valiant Emberkin", Zone::Hand, &db);
+    let bear = scenario.add_real_card(P0, "Runeclaw Bear", Zone::Battlefield, db);
+    let emberkin = scenario.add_real_card(P0, "Valiant Emberkin", Zone::Hand, db);
     let mut pool = mana(ManaType::Red, 1);
     pool.extend(mana(ManaType::White, 1));
     pool.extend(mana(ManaType::Colorless, 1));
     scenario.with_mana_pool(P0, pool);
 
     let mut runner = scenario.build();
-    cast_and_drive_enters_trigger(&mut runner, emberkin, heir);
-    flush_layers(&mut runner);
+    cast_and_drive_enters_trigger(&mut runner, emberkin, bear);
+    assert_priority(&runner, P0);
 
     assert_eq!(
         runner.state().objects[&emberkin].power,
         Some(1),
-        "the enters trigger must target the declared Heir, not its own source"
+        "the enters trigger must target the declared Bear, not its own source"
     );
-    let printed = printed_power(&db, "Heir to Dragonfire");
-    assert_eq!(printed, 2);
-    let pre = snapshot(runner.state(), heir);
+    assert_eq!(printed_power(db, "Runeclaw Bear"), 2);
+    let pre = snapshot(runner.state(), bear);
     assert_eq!((pre.base_power, pre.power), (Some(3), Some(3)));
     assert_eq!((pre.base_toughness, pre.toughness), (Some(2), Some(2)));
-    assert_eq!(
-        pre.mods, 1,
-        "one recorded ModifyPowerToughness, got {:?}",
-        pre.mods
-    );
-    assert_ne!(pre.base_power, Some(printed));
-    assert_ne!(
-        pre.base_power,
-        Some(printed + 2),
-        "the +1 delta must not have been applied twice before the restore"
-    );
+    assert_eq!(pre.mods, 1);
 
-    let state = runner.state().clone();
-    let first = restore(&state, &db);
-    assert_eq!(snapshot(&first, heir), pre);
-    assert_ne!(
-        snapshot(&first, heir).base_power,
-        Some(printed + 2),
-        "the restore must not add the recorded delta on top of its previous result"
-    );
-    let second = restore(&first, &db);
-    assert_eq!(snapshot(&second, heir), snapshot(&first, heir));
+    let first = restore_wire_finalized(PersistedGameState::capture(runner.state().clone()), db);
+    assert_eq!(snapshot(&first, bear), pre);
+    let second = restore_wire_finalized(PersistedGameState::capture(first), db);
+    assert_eq!(snapshot(&second, bear), pre);
 }
 
 /// Cast `spell` and answer its enters-trigger target prompt with `prefer`,
@@ -1362,91 +2056,344 @@ fn prototype_set_reasserted_on_incremental_entry() {
     assert_eq!(entered.mods, 1);
 }
 
-/// Stack spell: the recorded set must also win over a prototyped spell's
-/// alternative characteristics BEFORE it resolves. CR 718.3b gives the spell
-/// only the prototype's 3/2; the perpetual set is layer 7b (CR 208.4a +
-/// CR 613.4b), so the spell on the stack reads power 0 and toughness 2 (the
-/// prototype's toughness remains the live body). The full-pass SetPT step must
-/// therefore scan objects outside the battlefield; a card-database restore
-/// while the spell is on the stack must agree after the same ordering
-/// (prototype installed, then the layer step re-asserts the set).
-///
-/// Discriminating: restricting the full-pass SetPT scan to battlefield/remote
-/// ids leaves the live power at the prototype's 3, and the `Some(0)` assertion
-/// fails.
+fn assert_printed_prototype(db: &CardDatabase, name: &str, cost: &str, pt: (i32, i32)) {
+    let face = db.get_face_by_name(name).expect("printed prototype card");
+    assert!(face.keywords.contains(&Keyword::Prototype {
+        cost: parse_mtgjson_mana_cost(cost),
+        power: Some(pt.0),
+        toughness: Some(pt.1),
+    }));
+}
+
+fn assert_prototype_stack(
+    state: &GameState,
+    id: ObjectId,
+    name: &str,
+    (power, toughness): (i32, i32),
+) {
+    let spell = &state.objects[&id];
+    assert_eq!((spell.zone, spell.name.as_str()), (Zone::Stack, name));
+    assert_eq!(spell.cast_origin_zone(), Some(Zone::Hand));
+    assert_eq!(
+        state.stack.last().map(|entry| (entry.id, entry.controller)),
+        Some((id, P0))
+    );
+    assert_eq!(
+        stack_casting_variant(state, id),
+        Some(CastingVariant::Prototype)
+    );
+    assert!(spell.prototype_form.is_some());
+    assert_eq!((spell.power, spell.toughness), (Some(power), Some(toughness)));
+}
+
+/// CR 718.3b: Prototype supplies the 3/3 baseline; only recorded power
+/// changes. Both untreated forms are beyond Stern Scolding's target range.
 #[test]
-fn prototype_spell_on_stack_reasserts_set_live_and_after_restore() {
+fn perpetual_boulderbranch_prototype_allows_stern_scolding() {
+    let db = shared_card_db().expect("the integration fixture must load");
+    assert_printed_prototype(db, BOULDERBRANCH_GOLEM, "{3}{G}", (3, 3));
+    for (variant, edited, pt, life_gain) in [
+        (CastingVariant::Normal, false, (6, 5), 6),
+        (CastingVariant::Prototype, false, (3, 3), 3),
+        (CastingVariant::Prototype, true, (0, 3), 0),
+    ] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let golem = scenario.add_real_card(
+            P0,
+            BOULDERBRANCH_GOLEM,
+            if edited { Zone::Battlefield } else { Zone::Hand },
+            db,
+        );
+        let scolding = scenario.add_real_card(P1, "Stern Scolding", Zone::Hand, db);
+        let mut pool = if variant == CastingVariant::Normal {
+            mana(ManaType::Colorless, 7)
+        } else {
+            let mut pool = mana(ManaType::Colorless, 3);
+            pool.extend(mana(ManaType::Green, 1));
+            pool
+        };
+        let editing_spells = if edited {
+            pool.extend(mana(ManaType::Colorless, 1));
+            pool.extend(mana(ManaType::White, 1));
+            Some((
+                scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, db),
+                scenario.add_real_card(P1, "Unsummon", Zone::Hand, db),
+            ))
+        } else {
+            None
+        };
+        scenario.with_mana_pool(P0, pool);
+        scenario.with_mana_pool(P1, mana(ManaType::Blue, if edited { 2 } else { 1 }));
+        let mut runner = scenario.build();
+        assert!(!runner.state().objects[&golem].has_unimplemented_mechanics());
+        if let Some((baffling, unsummon)) = editing_spells {
+            runner.cast(baffling).target_object(golem).resolve();
+            assert_eq!(set_base_power(runner.state(), golem), Some(0));
+            pass_to_p1(&mut runner);
+            runner.cast(unsummon).target_object(golem).resolve();
+            assert_printed_body(runner.state(), golem, Zone::Hand, BOULDERBRANCH_GOLEM, (0, 5));
+        }
+
+        let life_before = runner.life(P0);
+        let decision = if variant == CastingVariant::Normal {
+            AlternativeCastDecision::Normal
+        } else {
+            AlternativeCastDecision::Alternative
+        };
+        runner
+            .cast(golem)
+            .casting_variant(variant)
+            .alternative_cast(decision)
+            .commit();
+        pass_to_p1(&mut runner);
+        if variant == CastingVariant::Normal {
+            assert_printed_body(runner.state(), golem, Zone::Stack, BOULDERBRANCH_GOLEM, pt);
+            assert_eq!(
+                stack_casting_variant(runner.state(), golem),
+                Some(CastingVariant::Normal)
+            );
+        } else {
+            assert_prototype_stack(runner.state(), golem, BOULDERBRANCH_GOLEM, pt);
+        }
+
+        if edited {
+            // Each branch gets the same unused counter and saved P1 priority.
+            for mut branch in live_and_wire_branches(runner.state(), db) {
+                assert_prototype_stack(branch.state(), golem, BOULDERBRANCH_GOLEM, pt);
+                resolve_stern_scolding(&mut branch, scolding, golem);
+                assert_printed_body(
+                    branch.state(),
+                    golem,
+                    Zone::Graveyard,
+                    BOULDERBRANCH_GOLEM,
+                    (0, 5),
+                );
+                assert_eq!(set_base_power(branch.state(), golem), Some(0));
+                assert!(branch.state().objects[&golem].prototype_form.is_none());
+                assert_eq!(branch.life(P0), life_before);
+            }
+        } else {
+            assert_stern_scolding_rejected(&mut runner, scolding, golem);
+        }
+        // Let the original creature spell resolve to exercise the real ETB.
+        runner.advance_until_stack_empty();
+        assert_priority(&runner, P0);
+        let permanent = &runner.state().objects[&golem];
+        assert_eq!(
+            (permanent.zone, permanent.power, permanent.toughness),
+            (Zone::Battlefield, Some(pt.0), Some(pt.1))
+        );
+        assert_eq!(runner.life(P0) - life_before, life_gain);
+    }
+}
+
+/// CR 718.3b: the return rider is 8 from the normal Automaton, not the
+/// returned Thresher's 3 or the raw prototype power of 1.
+#[test]
+fn perpetual_forgefire_returned_prototype_keeps_set() {
+    let db = shared_card_db().expect("the integration fixture must load");
+    assert_printed_prototype(db, "Forgefire Automaton", "{2}{B}", (3, 2));
+    assert_printed_prototype(db, COMBAT_THRESHER, "{2}{W}", (1, 1));
+
+    let mut control = GameScenario::new();
+    control.at_phase(Phase::PreCombatMain);
+    let bare_thresher = control.add_real_card(P0, COMBAT_THRESHER, Zone::Hand, db);
+    let control_draw = control.add_real_card(P0, "Grizzly Bears", Zone::Library, db);
+    let mut pool = mana(ManaType::Colorless, 2);
+    pool.extend(mana(ManaType::White, 1));
+    control.with_mana_pool(P0, pool);
+    let mut control = control.build();
+    let bare_cast = control
+        .cast(bare_thresher)
+        .casting_variant(CastingVariant::Prototype)
+        .alternative_cast(AlternativeCastDecision::Alternative)
+        .commit();
+    assert_prototype_stack(bare_cast.state(), bare_thresher, COMBAT_THRESHER, (1, 1));
+    bare_cast.resolve().assert_hand_drawn(P0, 1);
+    assert_eq!(control.state().objects[&control_draw].zone, Zone::Hand);
+    assert_priority(&control, P0);
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let forgefire = scenario.add_real_card(P0, "Forgefire Automaton", Zone::Hand, db);
+    let thresher = scenario.add_real_card(P0, COMBAT_THRESHER, Zone::Graveyard, db);
+    let bear = scenario.add_real_card(P0, "Runeclaw Bear", Zone::Graveyard, db);
+    let unsummon = scenario.add_real_card(P1, "Unsummon", Zone::Hand, db);
+    let drawn = scenario.add_real_card(P0, "Grizzly Bears", Zone::Library, db);
+    let turn_draw = scenario.add_real_card(P0, "Grizzly Bears", Zone::Library, db);
+    let recast_draw = scenario.add_real_card(P0, "Grizzly Bears", Zone::Library, db);
+    scenario.add_real_card(P1, "Grizzly Bears", Zone::Library, db);
+    for _ in 0..3 {
+        scenario.add_basic_land(P0, ManaColor::White);
+    }
+    scenario.add_basic_land(P1, ManaColor::Blue);
+    scenario.with_mana_pool(P0, mana(ManaType::Colorless, 7));
+    let mut runner = scenario.build();
+    assert!(!runner.state().objects[&forgefire].has_unimplemented_mechanics());
+    assert!(!runner.state().objects[&thresher].has_unimplemented_mechanics());
+    assert_printed_body(runner.state(), thresher, Zone::Graveyard, COMBAT_THRESHER, (3, 3));
+    let cast = runner
+        .cast(forgefire)
+        .casting_variant(CastingVariant::Normal)
+        .alternative_cast(AlternativeCastDecision::Normal)
+        .commit();
+    assert_eq!(
+        stack_casting_variant(cast.state(), forgefire),
+        Some(CastingVariant::Normal)
+    );
+    cast.resolve();
+    assert_printed_body(
+        runner.state(),
+        forgefire,
+        Zone::Battlefield,
+        "Forgefire Automaton",
+        (8, 5),
+    );
+
+    advance_to_next_main(&mut runner, P1);
+    runner.advance_to_combat();
+    runner.declare_attackers(&[]).expect("P1 attacks with nobody");
+    runner.advance_to_end_step();
+    runner.advance_to_upkeep();
+    assert_eq!(
+        (runner.state().active_player, runner.state().phase),
+        (P0, Phase::Upkeep)
+    );
+    assert!(matches!(
+        &runner.state().waiting_for,
+        WaitingFor::TriggerTargetSelection {
+            player, source_id: Some(source), target_slots, selection, ..
+        } if *player == P0 && *source == forgefire
+            && target_slots[selection.current_slot].legal_targets.contains(&TargetRef::Object(thresher))
+            && target_slots[selection.current_slot].legal_targets.contains(&TargetRef::Object(bear))
+    ));
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(thresher)),
+        })
+        .expect("choose Combat Thresher for the upkeep return");
+    runner.advance_until_stack_empty();
+    assert_priority(&runner, P0);
+    assert_printed_body(runner.state(), thresher, Zone::Battlefield, COMBAT_THRESHER, (8, 3));
+    assert_eq!(set_base_power(runner.state(), thresher), Some(8));
+    assert!(runner.state().objects[&forgefire].perpetual_mods.is_empty());
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&drawn].zone, Zone::Hand);
+    assert_eq!(runner.state().objects[&turn_draw].zone, Zone::Library);
+
+    runner.advance_to_phase(Phase::PreCombatMain);
+    assert_priority(&runner, P0);
+    assert_eq!(runner.state().objects[&turn_draw].zone, Zone::Hand);
+    pass_to_p1(&mut runner);
+    runner.cast(unsummon).target_object(thresher).resolve();
+    assert_printed_body(runner.state(), thresher, Zone::Hand, COMBAT_THRESHER, (8, 3));
+    runner
+        .cast(thresher)
+        .casting_variant(CastingVariant::Prototype)
+        .alternative_cast(AlternativeCastDecision::Alternative)
+        .commit();
+    pass_to_p1(&mut runner);
+    for mut branch in live_and_wire_branches(runner.state(), db) {
+        assert_prototype_stack(branch.state(), thresher, COMBAT_THRESHER, (8, 1));
+        assert_eq!(set_base_power(branch.state(), thresher), Some(8));
+        assert_eq!(branch.state().objects[&thresher].base_toughness, Some(3));
+        assert_eq!(branch.state().objects[&recast_draw].zone, Zone::Library);
+        branch.advance_until_stack_empty();
+        assert_priority(&branch, P0);
+        let permanent = &branch.state().objects[&thresher];
+        assert_eq!(
+            (permanent.zone, permanent.power, permanent.toughness),
+            (Zone::Battlefield, Some(8), Some(1))
+        );
+        assert_eq!(branch.state().objects[&recast_draw].zone, Zone::Hand);
+    }
+}
+
+/// CR 604.3 + CR 613.4a: Tarmogoyf's printed variable axes are present even
+/// though its unmodified 2/3 comes from the CDA rather than its stored 0/0.
+#[test]
+fn perpetual_tarmogoyf_star_is_printed_pt() {
     let db = card_db(&[
-        baffling_defenses_face(),
-        forgefire_automaton_face(),
+        extra_fixture_face("Teyo, Aegis Adept"),
+        extra_fixture_face("Veteran Charger"),
         extra_fixture_face("Unsummon"),
     ]);
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    let forgefire = scenario.add_real_card(P0, "Forgefire Automaton", Zone::Hand, &db);
-    let baffling = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, &db);
-    let unsummon = scenario.add_real_card(P1, "Unsummon", Zone::Hand, &db);
-    let mut pool = mana(ManaType::Black, 2);
-    pool.extend(mana(ManaType::White, 1));
-    pool.extend(mana(ManaType::Colorless, 5));
+    let goyf = scenario.add_real_card(P0, "Tarmogoyf", Zone::Hand, &db);
+    let charger = scenario.add_real_card(P0, "Veteran Charger", Zone::Hand, &db);
+    let teyo = scenario.add_real_card(P0, "Teyo, Aegis Adept", Zone::Battlefield, &db);
+    let bounce = scenario.add_real_card(P0, "Unsummon", Zone::Hand, &db);
+    scenario.add_real_card(P0, "Grizzly Bears", Zone::Graveyard, &db);
+    scenario.add_real_card(P1, "Lightning Bolt", Zone::Graveyard, &db);
+    let mut pool = mana(ManaType::Green, 2);
+    pool.extend(mana(ManaType::Blue, 1));
+    pool.extend(mana(ManaType::Colorless, 3));
     scenario.with_mana_pool(P0, pool);
-    scenario.with_mana_pool(P1, mana(ManaType::Blue, 1));
 
     let mut runner = scenario.build();
-    runner
-        .cast(forgefire)
-        .casting_variant(CastingVariant::Prototype)
-        .alternative_cast(AlternativeCastDecision::Alternative)
-        .resolve();
-    flush_layers(&mut runner);
-    runner.cast(baffling).target_object(forgefire).resolve();
-    flush_layers(&mut runner);
-    assert_eq!(set_base_power(runner.state(), forgefire), Some(0));
-
-    pass_to_p1(&mut runner);
-    runner.cast(unsummon).target_object(forgefire).resolve();
-    assert_eq!(runner.state().objects[&forgefire].zone, Zone::Hand);
-
-    let mid_stack = {
-        let mut commit = runner
-            .cast(forgefire)
-            .casting_variant(CastingVariant::Prototype)
-            .alternative_cast(AlternativeCastDecision::Alternative)
-            .commit();
-        {
-            let spell = &commit.state().objects[&forgefire];
-            assert_eq!(
-                spell.zone,
-                Zone::Stack,
-                "reach guard: the spell is on the stack"
-            );
-            assert!(
-                spell.prototype_form.is_some(),
-                "reach guard: the recast really took the prototype cost"
-            );
-        }
-        commit.state_mut().layers_dirty.mark_full();
-        evaluate_layers(commit.state_mut());
-        let spell = &commit.state().objects[&forgefire];
-        assert_eq!(
-            (spell.power, spell.toughness),
-            (Some(0), Some(2)),
-            "the full-pass SetPT step must re-assert the set over the prototype's 3/2"
-        );
-        assert_eq!(spell.base_power, Some(0));
-        commit.state().clone()
-    };
-
-    let restored = restore(&mid_stack, &db);
-    let spell = &restored.objects[&forgefire];
-    assert_eq!(spell.zone, Zone::Stack);
+    let printed = snapshot(runner.state(), goyf);
     assert_eq!(
-        (spell.power, spell.toughness),
-        (Some(0), Some(2)),
-        "the restore must apply the prototype first and the layer step after it"
+        (printed.base_power, printed.base_toughness),
+        (Some(0), Some(0))
     );
-    assert_eq!(spell.base_power, Some(0));
-    assert_eq!(set_base_power(&restored, forgefire), Some(0));
+    assert_eq!(printed.mods, 0);
+
+    let mut delta = GameRunner::from_state(runner.state().clone());
+    delta.cast(charger).resolve();
+    choose_perpetual_hand_card(&mut delta, charger, goyf);
+    assert_priority(&delta, P0);
+    let edited = snapshot(delta.state(), goyf);
+    assert_eq!((edited.base_power, edited.base_toughness), (Some(2), Some(2)));
+    assert_eq!(edited.mods, 1);
+    delta.cast(goyf).resolve();
+    assert_eq!(delta.state().objects[&goyf].zone, Zone::Battlefield);
+    let settled = snapshot(delta.state(), goyf);
+    // Keep the existing delta-only behavior over a CDA; no 7b set exists.
+    assert_eq!((settled.power, settled.toughness), (Some(2), Some(3)));
+    delta.cast(bounce).target_object(goyf).resolve();
+    assert_priority(&delta, P0);
+    for branch in live_and_wire_branches(delta.state(), &db) {
+        let again = restore_rehydrated_only(branch.state(), &db);
+        for state in [branch.state(), &again] {
+            let card = &state.objects[&goyf];
+            assert_eq!(card.zone, Zone::Hand);
+            assert_eq!((card.base_power, card.base_toughness), (Some(2), Some(2)));
+            assert_eq!(card.perpetual_mods.len(), 1);
+        }
+    }
+
+    runner.cast(goyf).resolve();
+    assert_eq!(runner.state().objects[&goyf].zone, Zone::Battlefield);
+    let control = snapshot(runner.state(), goyf);
+    assert_eq!((control.power, control.toughness), (Some(2), Some(3)));
+    let plus_one = loyalty_ability_index(&runner, teyo, 1);
+    runner.activate(teyo, plus_one).target_object(goyf).resolve();
+    assert_priority(&runner, P0);
+    for mut branch in live_and_wire_branches(runner.state(), &db) {
+        let settled = snapshot(branch.state(), goyf);
+        assert_eq!(
+            (settled.base_power, settled.base_toughness),
+            (Some(3), Some(0))
+        );
+        assert_eq!((settled.power, settled.toughness), (Some(3), Some(3)));
+        assert_eq!(recorded_set_base_power(branch.state(), goyf), Some(3));
+        assert_eq!(settled.mods, 2);
+        branch.cast(bounce).target_object(goyf).resolve();
+        assert_priority(&branch, P0);
+        let early = restore_rehydrated_only(branch.state(), &db);
+        let card = &early.objects[&goyf];
+        assert_eq!(card.zone, Zone::Hand);
+        assert_eq!((card.base_power, card.power), (Some(3), Some(3)));
+        assert_eq!(card.perpetual_mods.len(), 2);
+        for hand in live_and_wire_branches(branch.state(), &db) {
+            let card = &hand.state().objects[&goyf];
+            assert_eq!(card.zone, Zone::Hand);
+            assert_eq!(card.base_power, Some(3));
+            assert_eq!(recorded_set_base_power(hand.state(), goyf), Some(3));
+        }
+    }
 }
 
 /// CDA: Tarmogoyf's printed `*`/`1+*` is a characteristic-defining ability
@@ -2280,14 +3227,20 @@ fn assert_swapped_face_in_hand<'a>(
     stash
 }
 
-fn assert_embrose_spell(
+fn assert_lisette_spell(
     state: &GameState,
     card: ObjectId,
     (base_power, power, toughness): (i32, i32, i32),
     mods: usize,
     statics: (usize, usize),
 ) {
-    assert_back_face_spell(state, card, EMBROSE_NAME);
+    assert_back_face_spell(state, card, LISETTE);
+    assert_eq!(state.stack.last().map(|entry| entry.controller), Some(P0));
+    assert_eq!(
+        stack_casting_variant(state, card),
+        Some(CastingVariant::Normal)
+    );
+    assert_eq!(state.objects[&card].cast_origin_zone(), Some(Zone::Hand));
     let spell = &state.objects[&card];
     assert_eq!(
         (spell.base_power, spell.power, spell.toughness),
@@ -2314,75 +3267,121 @@ fn choose_perpetual_hand_card(runner: &mut GameRunner, source: ObjectId, card: O
     assert!(runner.state().stack.is_empty());
 }
 
-/// CR 712.11b: Embrose is the announced face; Baffling Defenses makes that
-/// printed 4/4 spell a legal target for Stern Scolding, including at restore.
-#[test]
-fn embrose_stack_power_allows_stern_scolding_and_survives_restore() {
-    let db = shaile_card_db(vec![
-        baffling_defenses_face(),
-        stern_scolding_face(),
-        extra_fixture_face("Unsummon"),
-    ]);
-    let mut scenario = GameScenario::new();
-    scenario.at_phase(Phase::PreCombatMain);
-    let shaile = scenario.add_real_card(P0, SHAILE_NAME, Zone::Battlefield, &db);
-    let baffling = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, &db);
-    let unsummon = scenario.add_real_card(P1, "Unsummon", Zone::Hand, &db);
-    let scolding = scenario.add_real_card(P1, "Stern Scolding", Zone::Hand, &db);
-    let mut pool = mana(ManaType::Colorless, 3);
-    pool.extend(mana(ManaType::White, 1));
-    pool.extend(mana(ManaType::Black, 2));
-    scenario.with_mana_pool(P0, pool);
-    scenario.with_mana_pool(P1, mana(ManaType::Blue, 2));
-
-    let mut runner = scenario.build();
-    runner.cast(baffling).target_object(shaile).resolve();
-    assert_eq!(set_base_power(runner.state(), shaile), Some(0));
-    pass_to_p1(&mut runner);
-    runner.cast(unsummon).target_object(shaile).resolve();
-    let card = &runner.state().objects[&shaile];
-    assert_eq!((card.zone, card.name.as_str()), (Zone::Hand, SHAILE_NAME));
-    let back = card.back_face.as_ref().expect("printed Embrose face");
-    assert_eq!(back.name, EMBROSE_NAME);
-    assert_eq!((back.power, back.toughness), (Some(4), Some(4)));
-    assert!(!back.is_swap_snapshot);
-
-    runner.cast(shaile).modal_face(true).commit();
-    pass_to_p1(&mut runner);
-    assert_embrose_spell(runner.state(), shaile, (0, 0, 4), 1, (0, 0));
-    let saved = runner.state().clone();
-
-    runner.cast(scolding).target_object(shaile).resolve();
-    assert!(runner.state().stack.is_empty());
-    assert_eq!(runner.state().objects[&shaile].zone, Zone::Graveyard);
-
-    let restored = GameRunner::from_state(restore(&saved, &db));
-    assert_embrose_spell(restored.state(), shaile, (0, 0, 4), 1, (0, 0));
+fn assert_p1_response_window(runner: &GameRunner, scolding: ObjectId, target: ObjectId) {
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player } if player == P1
+    ));
+    let card = &runner.state().objects[&scolding];
+    assert_eq!((card.zone, card.owner), (Zone::Hand, P1));
+    assert_eq!(runner.state().objects[&target].zone, Zone::Stack);
 }
 
-/// Veteran Charger's delta makes Shaile a 3/3 before Teyo freezes its power
-/// at 3. Remand then leaves Embrose's already edited face stashed in hand.
-fn remanded_embrose() -> (CardDatabase, GameRunner, ObjectId, ObjectId) {
-    let db = shaile_card_db(vec![
-        veteran_charger_face(),
-        teyo_agis_adept_face(),
-        extra_fixture_face("Unsummon"),
-        extra_fixture_face("Remand"),
-    ]);
+fn assert_stern_scolding_rejected(runner: &mut GameRunner, scolding: ObjectId, target: ObjectId) {
+    assert_p1_response_window(runner, scolding, target);
+    assert!(!can_cast_object_now(runner.state(), P1, scolding));
+    assert!(runner
+        .cast(scolding)
+        .target_object(target)
+        .try_resolve()
+        .is_err());
+    assert_p1_response_window(runner, scolding, target);
+}
+
+fn resolve_stern_scolding(runner: &mut GameRunner, scolding: ObjectId, target: ObjectId) {
+    assert_p1_response_window(runner, scolding, target);
+    assert!(can_cast_object_now(runner.state(), P1, scolding));
+    let cast = runner.cast(scolding).target_object(target).commit();
+    let top = cast.state().stack.last().expect("Scolding is on the stack");
+    assert_eq!((top.id, top.controller), (scolding, P1));
+    assert_eq!(
+        top.ability()
+            .expect("Scolding's counter effect")
+            .live_object_targets(cast.state()),
+        [TargetRef::Object(target)]
+    );
+    let outcome = cast.resolve();
+    outcome.assert_zone(&[scolding, target], Zone::Graveyard);
+    assert!(outcome.events().iter().any(|event| matches!(
+        event,
+        GameEvent::SpellCountered { object_id, countered_by, countered_by_controller }
+            if (*object_id, *countered_by, *countered_by_controller) == (target, scolding, P1)
+    )));
+    assert_priority(runner, P0);
+}
+
+/// CR 712.11b: Lisette is the elected face. Baffling Defenses makes the
+/// printed 4/4 a legal Scolding target in the live and saved priority window.
+#[test]
+fn perpetual_lisette_allows_stern_scolding_live_and_restored() {
+    let db = shared_card_db().expect("the integration fixture must load");
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    let shaile = scenario.add_real_card(P0, SHAILE_NAME, Zone::Hand, &db);
-    let charger = scenario.add_real_card(P0, "Veteran Charger", Zone::Hand, &db);
-    let second_charger = scenario.add_real_card(P0, "Veteran Charger", Zone::Hand, &db);
-    let teyo = scenario.add_real_card(P0, "Teyo, Aegis Adept", Zone::Battlefield, &db);
-    let unsummon = scenario.add_real_card(P1, "Unsummon", Zone::Hand, &db);
-    let remand = scenario.add_real_card(P1, "Remand", Zone::Hand, &db);
-    let drawn = scenario.add_real_card(P1, "Grizzly Bears", Zone::Library, &db);
-    // Both Charger casts, Shaile, and two casts of Embrose.
-    let mut pool = mana(ManaType::Colorless, 9);
-    pool.extend(mana(ManaType::Green, 2));
+    let valentin = scenario.add_real_card(P0, VALENTIN, Zone::Battlefield, db);
+    let baffling = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, db);
+    let unsummon = scenario.add_real_card(P1, "Unsummon", Zone::Hand, db);
+    let scolding = scenario.add_real_card(P1, "Stern Scolding", Zone::Hand, db);
+    let mut pool = mana(ManaType::Colorless, 3);
     pool.extend(mana(ManaType::White, 1));
-    pool.extend(mana(ManaType::Black, 4));
+    pool.extend(mana(ManaType::Green, 2));
+    scenario.with_mana_pool(P0, pool);
+    scenario.with_mana_pool(P1, mana(ManaType::Blue, 2));
+    let initial = scenario.build();
+    assert!(!initial.state().objects[&valentin].has_unimplemented_mechanics());
+
+    for edited in [false, true] {
+        let mut runner = GameRunner::from_state(initial.state().clone());
+        if edited {
+            runner.cast(baffling).target_object(valentin).resolve();
+            assert_eq!(set_base_power(runner.state(), valentin), Some(0));
+        }
+        pass_to_p1(&mut runner);
+        runner.cast(unsummon).target_object(valentin).resolve();
+        let card = &runner.state().objects[&valentin];
+        assert_eq!((card.zone, card.name.as_str()), (Zone::Hand, VALENTIN));
+        let back = card.back_face.as_ref().expect("printed Lisette face");
+        assert_eq!(back.name, LISETTE);
+        assert_eq!((back.power, back.toughness), (Some(4), Some(4)));
+        assert!(!back.is_swap_snapshot);
+
+        runner.cast(valentin).modal_face(true).commit();
+        pass_to_p1(&mut runner);
+        assert!(!runner.state().objects[&valentin].has_unimplemented_mechanics());
+        if !edited {
+            assert_lisette_spell(runner.state(), valentin, (4, 4, 4), 0, (0, 0));
+            assert_stern_scolding_rejected(&mut runner, scolding, valentin);
+            runner.advance_until_stack_empty();
+            assert_priority(&runner, P0);
+            assert_printed_body(runner.state(), valentin, Zone::Battlefield, LISETTE, (4, 4));
+            continue;
+        }
+
+        for mut branch in live_and_wire_branches(runner.state(), db) {
+            assert_lisette_spell(branch.state(), valentin, (0, 0, 4), 1, (0, 0));
+            resolve_stern_scolding(&mut branch, scolding, valentin);
+            assert_printed_body(branch.state(), valentin, Zone::Graveyard, VALENTIN, (0, 1));
+            assert_eq!(set_base_power(branch.state(), valentin), Some(0));
+        }
+    }
+}
+
+/// Veteran Charger's delta makes Valentin a 3/3 before Teyo freezes its power
+/// at 3. Remand then leaves Lisette's already edited face stashed in hand.
+fn remanded_lisette() -> (GameRunner, ObjectId, ObjectId) {
+    let db = shared_card_db().expect("the integration fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let valentin = scenario.add_real_card(P0, VALENTIN, Zone::Hand, db);
+    let charger = scenario.add_real_card(P0, "Veteran Charger", Zone::Hand, db);
+    let second_charger = scenario.add_real_card(P0, "Veteran Charger", Zone::Hand, db);
+    let teyo = scenario.add_real_card(P0, "Teyo, Aegis Adept", Zone::Battlefield, db);
+    let unsummon = scenario.add_real_card(P1, "Unsummon", Zone::Hand, db);
+    let remand = scenario.add_real_card(P1, "Remand", Zone::Hand, db);
+    let drawn = scenario.add_real_card(P1, "Grizzly Bears", Zone::Library, db);
+    // Both Charger casts, Valentin, and two casts of Lisette.
+    let mut pool = mana(ManaType::Colorless, 8);
+    pool.extend(mana(ManaType::Green, 6));
+    pool.extend(mana(ManaType::Black, 1));
     scenario.with_mana_pool(P0, pool);
     let mut response_pool = mana(ManaType::Colorless, 1);
     response_pool.extend(mana(ManaType::Blue, 2));
@@ -2390,9 +3389,9 @@ fn remanded_embrose() -> (CardDatabase, GameRunner, ObjectId, ObjectId) {
 
     let mut runner = scenario.build();
     runner.cast(charger).resolve();
-    choose_perpetual_hand_card(&mut runner, charger, shaile);
+    choose_perpetual_hand_card(&mut runner, charger, valentin);
     assert!(matches!(
-        runner.state().objects[&shaile].perpetual_mods.as_slice(),
+        runner.state().objects[&valentin].perpetual_mods.as_slice(),
         [PerpetualModification::ModifyPowerToughness {
             power: QuantityExpr::Fixed { value: 2 },
             toughness: QuantityExpr::Fixed { value: 2 },
@@ -2400,72 +3399,62 @@ fn remanded_embrose() -> (CardDatabase, GameRunner, ObjectId, ObjectId) {
         }]
     ));
 
-    runner.cast(shaile).modal_face(false).resolve();
-    let card = &runner.state().objects[&shaile];
-    assert_eq!(
-        (card.zone, card.name.as_str()),
-        (Zone::Battlefield, SHAILE_NAME)
-    );
-    assert_eq!((card.power, card.toughness), (Some(3), Some(3)));
+    runner.cast(valentin).modal_face(false).resolve();
+    assert_printed_body(runner.state(), valentin, Zone::Battlefield, VALENTIN, (3, 3));
     let plus_one = loyalty_ability_index(&runner, teyo, 1);
-    runner
-        .activate(teyo, plus_one)
-        .target_object(shaile)
-        .resolve();
-    assert_eq!(recorded_set_base_power(runner.state(), shaile), Some(3));
+    runner.activate(teyo, plus_one).target_object(valentin).resolve();
+    assert_eq!(recorded_set_base_power(runner.state(), valentin), Some(3));
     pass_to_p1(&mut runner);
-    runner.cast(unsummon).target_object(shaile).resolve();
-    assert_eq!(runner.state().objects[&shaile].zone, Zone::Hand);
+    runner.cast(unsummon).target_object(valentin).resolve();
+    assert_eq!(runner.state().objects[&valentin].zone, Zone::Hand);
 
-    runner.cast(shaile).modal_face(true).commit();
+    runner.cast(valentin).modal_face(true).commit();
     pass_to_p1(&mut runner);
-    assert_embrose_spell(runner.state(), shaile, (3, 3, 6), 3, (1, 1));
-    runner.cast(remand).target_object(shaile).resolve();
-    assert!(runner.state().stack.is_empty());
+    assert_lisette_spell(runner.state(), valentin, (3, 3, 6), 3, (1, 1));
+    runner.cast(remand).target_object(valentin).resolve();
+    assert_priority(&runner, P0);
     assert_eq!(runner.state().objects[&drawn].zone, Zone::Hand);
-    assert_swapped_face_in_hand(
-        runner.state(),
-        shaile,
-        SHAILE_NAME,
-        EMBROSE_NAME,
-        LayoutKind::Modal,
-    );
+    assert_swapped_face_in_hand(runner.state(), valentin, VALENTIN, LISETTE, LayoutKind::Modal);
 
-    (db, runner, shaile, second_charger)
+    (runner, valentin, second_charger)
 }
 
 #[test]
-fn remanded_embrose_recast_does_not_double_apply() {
-    let (_, mut runner, shaile, _) = remanded_embrose();
-    runner.cast(shaile).modal_face(true).commit();
-    assert_embrose_spell(runner.state(), shaile, (3, 3, 6), 3, (1, 1));
+fn remanded_lisette_recast_does_not_double_apply() {
+    let (mut runner, valentin, _) = remanded_lisette();
+    runner.cast(valentin).modal_face(true).commit();
+    assert_lisette_spell(runner.state(), valentin, (3, 3, 6), 3, (1, 1));
 }
 
 #[test]
-fn remanded_embrose_recast_keeps_new_hand_edit_once() {
-    let (_, mut runner, shaile, charger) = remanded_embrose();
+fn remanded_lisette_recast_keeps_new_hand_edit_once() {
+    let (mut runner, valentin, charger) = remanded_lisette();
     runner.cast(charger).resolve();
-    choose_perpetual_hand_card(&mut runner, charger, shaile);
-    assert_eq!(runner.state().objects[&shaile].perpetual_mods.len(), 4);
+    choose_perpetual_hand_card(&mut runner, charger, valentin);
+    assert_eq!(runner.state().objects[&valentin].perpetual_mods.len(), 4);
 
-    runner.cast(shaile).modal_face(true).commit();
-    assert_embrose_spell(runner.state(), shaile, (5, 5, 8), 4, (1, 1));
+    runner.cast(valentin).modal_face(true).commit();
+    assert_lisette_spell(runner.state(), valentin, (5, 5, 8), 4, (1, 1));
 }
 
 #[test]
-fn remanded_embrose_recast_after_hand_restore_keeps_edits_once() {
-    let (db, runner, shaile, _) = remanded_embrose();
-    let mut restored = GameRunner::from_state(restore(runner.state(), &db));
+fn remanded_lisette_recast_after_hand_restore_keeps_edits_once() {
+    let (runner, valentin, _) = remanded_lisette();
+    let db = shared_card_db().expect("the integration fixture must load");
+    let mut restored = GameRunner::from_state(restore_wire_finalized(
+        PersistedGameState::capture(runner.state().clone()),
+        db,
+    ));
+    assert_priority(&restored, P0);
     assert_swapped_face_in_hand(
         restored.state(),
-        shaile,
-        SHAILE_NAME,
-        EMBROSE_NAME,
+        valentin,
+        VALENTIN,
+        LISETTE,
         LayoutKind::Modal,
     );
-
-    restored.cast(shaile).modal_face(true).commit();
-    assert_embrose_spell(restored.state(), shaile, (3, 3, 6), 3, (1, 1));
+    restored.cast(valentin).modal_face(true).commit();
+    assert_lisette_spell(restored.state(), valentin, (3, 3, 6), 3, (1, 1));
 }
 
 fn assert_reduced_death_cast(runner: &mut GameRunner, split: ObjectId, bears: ObjectId) {
@@ -2859,19 +3848,10 @@ fn mdfc_land_face_restore_has_no_pt() {
     );
 }
 
-/// Face-down gate: a manifest's CR 708.2a 2/2 is not overwritten by a recorded
-/// perpetual base-power set. Grizzly Bears really takes Baffling Defenses, is
-/// really bounced by Unsummon, and is then really manifested face down by Scroll
-/// of Fate's `{T}` ability. The live 2/2 must survive the next layer pass even
-/// though the base-power set to 0 is still recorded on the card.
-///
-/// Discriminating: the face-down exclusion is duplicated — `obj.face_down` in
-/// `apply_perpetual_base_pt_overrides` and the first term of
-/// `perpetual_replay_target_is_own_face`. Removing either one alone changes
-/// nothing (the other still skips); removing BOTH makes the layer-7b step write
-/// live power 0 over the face-down 2/2, and the `(2, 2)` assertion fails.
+/// An edit made before manifesting still overlays the face-down creature
+/// without changing the synthetic 2/2 profile (CR 708.2 + CR 613.4b).
 #[test]
-fn face_down_2_2_survives_recorded_set() {
+fn face_down_2_2_profile_is_unchanged_by_recorded_set() {
     let db = card_db(&[
         baffling_defenses_face(),
         extra_fixture_face("Unsummon"),
@@ -2914,10 +3894,135 @@ fn face_down_2_2_survives_recorded_set() {
     );
     assert_eq!(set_base_power(runner.state(), bears), Some(0));
     assert_eq!(
-        (manifested.power, manifested.toughness),
-        (Some(2), Some(2)),
-        "CR 708.2a: the face-down profile wins over the recorded 7b set"
+        (manifested.base_power, manifested.base_toughness),
+        (Some(2), Some(2))
     );
+    assert_eq!((manifested.power, manifested.toughness), (Some(0), Some(2)));
+}
+
+/// CR 701.62a + CR 701.40b: an edit made while manifested changes the creature
+/// at 7b and patches its concealed own face, not the synthetic 2/2 baseline.
+#[test]
+fn perpetual_manifest_and_phase_in_rederive_set() {
+    let db = card_db(&[
+        extra_fixture_face("Baffling Defenses"),
+        extra_fixture_face("Manifest Dread"),
+        extra_fixture_face("Mind Stone"),
+        extra_fixture_face("Slip Out the Back"),
+        extra_fixture_face("Unsummon"),
+    ]);
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let manifest = scenario.add_real_card(P0, "Manifest Dread", Zone::Hand, &db);
+    let edit = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, &db);
+    let slip = scenario.add_real_card(P0, "Slip Out the Back", Zone::Hand, &db);
+    let bounce = scenario.add_real_card(P0, "Unsummon", Zone::Hand, &db);
+    let bear = scenario.add_real_card(P0, "Grizzly Bears", Zone::Library, &db);
+    let stone = scenario.add_real_card(P0, "Mind Stone", Zone::Library, &db);
+    scenario.add_real_card(P0, "Grizzly Bears", Zone::Library, &db);
+    scenario.add_real_card(P1, "Grizzly Bears", Zone::Library, &db);
+    let control = scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, &db);
+    let mut pool = mana(ManaType::Green, 2);
+    pool.extend(mana(ManaType::White, 1));
+    pool.extend(mana(ManaType::Blue, 1));
+    pool.extend(mana(ManaType::Colorless, 3));
+    scenario.with_mana_pool(P0, pool);
+
+    let mut runner = scenario.build();
+    runner.cast(manifest).resolve();
+    let WaitingFor::ManifestDreadChoice {
+        player,
+        cards,
+        source_id,
+    } = &runner.state().waiting_for
+    else {
+        panic!("Manifest Dread must offer a card to manifest");
+    };
+    assert_eq!(*player, P0);
+    assert_eq!(*source_id, manifest);
+    assert_eq!(cards.as_slice(), &[bear, stone]);
+    let manifest_then_edit = |branch: &mut GameRunner, chosen, other| {
+        branch
+            .act(GameAction::SelectCards { cards: vec![chosen] })
+            .expect("choose the card to manifest");
+        branch.advance_until_stack_empty();
+        assert_priority(branch, P0);
+        assert_eq!(branch.state().objects[&other].zone, Zone::Graveyard);
+        let before = &branch.state().objects[&chosen];
+        assert_eq!(before.zone, Zone::Battlefield);
+        assert!(before.face_down);
+        assert_eq!((before.power, before.toughness), (Some(2), Some(2)));
+        branch.cast(edit).target_object(chosen).resolve();
+        assert_priority(branch, P0);
+    };
+    let assert_manifest = |state: &GameState, chosen, name, stashed_pt| {
+        let object = &state.objects[&chosen];
+        assert_eq!(object.zone, Zone::Battlefield);
+        assert!(object.face_down);
+        assert_eq!(
+            (object.base_power, object.base_toughness),
+            (Some(2), Some(2))
+        );
+        assert_eq!((object.power, object.toughness), (Some(0), Some(2)));
+        assert_eq!(set_base_power(state, chosen), Some(0));
+        let stash = object.back_face.as_ref().expect("the own face is stashed");
+        assert_eq!(stash.name, name);
+        assert_eq!((stash.power, stash.toughness), stashed_pt);
+    };
+
+    let mut noncreature = GameRunner::from_state(runner.state().clone());
+    manifest_then_edit(&mut noncreature, stone, bear);
+    for mut branch in live_and_wire_branches(noncreature.state(), &db) {
+        assert_manifest(branch.state(), stone, "Mind Stone", (None, None));
+        branch.cast(bounce).target_object(stone).resolve();
+        assert_priority(&branch, P0);
+        assert_no_pt(branch.state(), stone, Zone::Hand, CoreType::Artifact);
+        assert_eq!(set_base_power(branch.state(), stone), Some(0));
+    }
+
+    manifest_then_edit(&mut runner, bear, stone);
+    for mut branch in live_and_wire_branches(runner.state(), &db) {
+        assert_manifest(branch.state(), bear, "Grizzly Bears", (Some(0), Some(2)));
+        branch
+            .act(GameAction::TurnFaceUp {
+                object_id: bear,
+                x: 0,
+            })
+            .expect("pay Grizzly Bears' mana cost to turn it face up");
+        if matches!(branch.state().waiting_for, WaitingFor::ManaPayment { .. }) {
+            branch
+                .act(GameAction::PassPriority)
+                .expect("pay the face-up cost");
+        }
+        assert_priority(&branch, P0);
+        let revealed = &branch.state().objects[&bear];
+        assert!(!revealed.face_down);
+        assert_eq!(revealed.name, "Grizzly Bears");
+        assert_eq!(
+            (revealed.base_power, revealed.base_toughness),
+            (Some(0), Some(2))
+        );
+        assert_eq!((revealed.power, revealed.toughness), (Some(0), Some(2)));
+        assert_eq!(set_base_power(branch.state(), bear), Some(0));
+
+        branch.cast(slip).target_object(bear).resolve();
+        assert_priority(&branch, P0);
+        // CR 702.26b: the phased-out Bear is not a legal creature target.
+        assert!(!branch.state().objects[&bear].phase_status.is_phased_in());
+        let filter = TargetFilter::Typed(TypedFilter::new(TypeFilter::Creature));
+        assert_eq!(
+            find_legal_targets(branch.state(), &filter, P0, bounce),
+            vec![TargetRef::Object(control)]
+        );
+        advance_to_next_main(&mut branch, P1);
+        assert!(!branch.state().objects[&bear].phase_status.is_phased_in());
+        advance_to_next_main(&mut branch, P0);
+        let returned = &branch.state().objects[&bear];
+        assert!(returned.phase_status.is_phased_in());
+        assert_eq!(returned.zone, Zone::Battlefield);
+        assert_eq!((returned.power, returned.toughness), (Some(1), Some(3)));
+        assert_eq!(set_base_power(branch.state(), bear), Some(0));
+    }
 }
 
 /// Face-down stash attribution: a manifested Wall of Stone really takes Teyo's
@@ -3043,6 +4148,7 @@ fn layer1_copy_receives_recorded_set_without_touching_donor() {
         Some(0),
         "the Clone received its own base-power set to 0"
     );
+    // Clone has an intrinsic 0/0, not an absent P/T baseline.
     assert_eq!(copied.base_power, Some(0));
     assert_eq!(
         (copied.power, copied.toughness),

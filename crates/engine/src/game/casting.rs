@@ -17856,10 +17856,9 @@ fn prototype_colors_from_cost(cost: &ManaCost) -> Vec<ManaColor> {
         .collect()
 }
 
-/// CR 702.160a: Apply the prototype alternative characteristics to the object
-/// once the player chooses to cast it prototyped. This mutates only live
-/// characteristics plus the typed marker; printed base characteristics remain
-/// unchanged so zone cleanup and normal future casts can restore them.
+/// CR 601.3e + CR 718.3a-b: Seed alternative characteristics before cast
+/// eligibility reads them, including effects that apply to the proposed form.
+/// Keep the raw form and ordinary stored characteristics for later reseeds.
 fn apply_prototype_form(obj: &mut crate::game::game_object::GameObject) -> bool {
     let Some(form) = prototype_form_from_object(obj) else {
         return false;
@@ -17867,19 +17866,25 @@ fn apply_prototype_form(obj: &mut crate::game::game_object::GameObject) -> bool 
     obj.mana_cost = form.mana_cost.clone();
     obj.power = Some(form.power);
     obj.toughness = Some(form.toughness);
+    obj.layer_base_power = obj.power;
+    obj.layer_base_toughness = obj.toughness;
     obj.color = form.colors.clone();
     obj.prototype_form = Some(form);
+    // Digital-only: a recorded base-stat set overlays the prototype baseline
+    // at the same precedence as earliest layer 7b (CR 613.4b).
+    obj.apply_perpetual_base_pt_override();
     true
 }
 
-/// CR 702.160a + CR 400.7: Restore printed characteristics when a prototyped
-/// cast is backed out before the object reaches a live Prototype zone, or when
-/// zone cleanup turns it into a new object.
+/// CR 718.4: Rollback or departure from the prototype form restores the
+/// ordinary stored characteristics, including installed perpetual edits.
 pub(crate) fn clear_prototype_form(obj: &mut crate::game::game_object::GameObject) {
     obj.prototype_form = None;
     obj.mana_cost = obj.base_mana_cost.clone();
     obj.power = obj.base_power;
     obj.toughness = obj.base_toughness;
+    obj.layer_base_power = obj.base_power;
+    obj.layer_base_toughness = obj.base_toughness;
     obj.color = obj.base_color.clone();
 }
 
@@ -35299,8 +35304,8 @@ pub fn handle_cancel_cast(
     }
 
     if pending.casting_variant == CastingVariant::Prototype {
-        // CR 601.2 + CR 733.1 + CR 702.160a: backing out of a prototyped cast before
-        // costs are committed restores the printed characteristics in hand.
+        // CR 601.2 + CR 733.1 + CR 718.4: backing out of a prototyped cast
+        // before costs are committed restores the ordinary hand characteristics.
         if let Some(obj) = state.objects.get_mut(&pending.object_id) {
             clear_prototype_form(obj);
         }
@@ -39767,6 +39772,78 @@ fn is_blocked_by_per_turn_cast_limit_for(
 #[cfg(test)]
 #[path = "casting_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod prototype_perpetual_proposal_tests {
+    use super::{clear_prototype_form, prepare_casting_variant, CastingMode, InstanceElection};
+    use crate::game::scenario::{GameScenario, P0};
+    use crate::game::scenario_db::GameScenarioDbExt;
+    use crate::test_support::shared_card_db;
+    use crate::types::game_state::CastingVariant;
+    use crate::types::mana::{parse_mtgjson_mana_cost, ManaColor};
+    use crate::types::phase::Phase;
+    use crate::types::zones::Zone;
+
+    #[test]
+    fn perpetual_prototype_proposal_overlays_recorded_set_before_layers() {
+        let db = shared_card_db();
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let golem = scenario.add_real_card(P0, "Boulderbranch Golem", Zone::Battlefield, db);
+        let baffling = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, db);
+        let unsummon = scenario.add_real_card(P0, "Unsummon", Zone::Hand, db);
+        for _ in 0..5 {
+            scenario.add_basic_land(P0, ManaColor::White);
+        }
+        scenario.add_basic_land(P0, ManaColor::Blue);
+        scenario.add_basic_land(P0, ManaColor::Green);
+        let mut runner = scenario.build();
+        runner.cast(baffling).target_object(golem).resolve();
+        runner.cast(unsummon).target_object(golem).resolve();
+
+        let hand = &runner.state().objects[&golem];
+        assert_eq!(
+            (hand.zone, hand.power, hand.toughness),
+            (Zone::Hand, Some(0), Some(5))
+        );
+        let mut proposal = prepare_casting_variant(
+            runner.state(),
+            P0,
+            golem,
+            CastingVariant::Prototype,
+            CastingMode::Actual,
+            None,
+            InstanceElection::Announced(None),
+        )
+        .expect("prepare the detached prototype");
+        assert_eq!(proposal.prepared.origin_zone, Zone::Hand);
+        assert_eq!(
+            proposal.prepared.mana_cost,
+            parse_mtgjson_mana_cost("{3}{G}")
+        );
+        let object = proposal.transformed_state.objects.get_mut(&golem).unwrap();
+        let raw = object.prototype_form.as_ref().expect("raw prototype form");
+        assert_eq!((raw.power, raw.toughness), (3, 3));
+        assert_eq!(object.color, [ManaColor::Green]);
+        assert_eq!((object.base_power, object.base_toughness), (Some(0), Some(5)));
+        assert_eq!((object.power, object.toughness), (Some(0), Some(3)));
+        assert_eq!(
+            (object.layer_base_power, object.layer_base_toughness),
+            (Some(0), Some(3))
+        );
+        assert_eq!(object.perpetual_mods, hand.perpetual_mods);
+
+        clear_prototype_form(object);
+        assert!(object.prototype_form.is_none() && hand.prototype_form.is_none());
+        assert_eq!(object.mana_cost, parse_mtgjson_mana_cost("{7}"));
+        assert!(object.color.is_empty());
+        assert_eq!((object.power, object.toughness), (Some(0), Some(5)));
+        assert_eq!(
+            (object.layer_base_power, object.layer_base_toughness),
+            (Some(0), Some(5))
+        );
+    }
+}
 
 #[cfg(test)]
 mod half_life_activation_verdict_tests {

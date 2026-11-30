@@ -20,6 +20,7 @@
 
 use engine::game::layers::evaluate_layers;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::game::scenario_db::GameScenarioDbExt;
 use engine::game::triggers::drain_order_triggers_with_identity;
 use engine::types::ability::{
     AbilityCost, AbilityDefinition, Effect, PerpetualGrantModification, PerpetualModification,
@@ -36,10 +37,11 @@ use engine::types::phase::Phase;
 use engine::types::statics::StaticMode;
 use engine::types::zones::Zone;
 
+use crate::support::shared_card_db;
+
 // AtomicCards-verbatim Oracle text (see the module docs for provenance).
 const BAFFLING_DEFENSES: &str = "Target creature's base power perpetually becomes 0.";
 const TEYO_AGIS_ADEPT: &str = "[+1]: Up to one target creature's base power perpetually becomes equal to its toughness. It perpetually gains \"This creature can attack as though it didn't have defender.\"\n[−2]: Conjure a card named Lumbering Lightshield onto the battlefield.\n[−6]: You get an emblem with \"At the beginning of your end step, return target white creature card from your graveyard to the battlefield. You gain life equal to its toughness.\"";
-const FORGEFIRE_AUTOMATON: &str = "Prototype {2}{B} — 3/2\nAt the beginning of your upkeep, return target creature card with power less than this creature's power from your graveyard to the battlefield. Its base power perpetually becomes equal to this creature's power.";
 const WALL_OF_STONE: &str = "Defender (This creature can't attack.)";
 const GIANT_GROWTH: &str = "Target creature gets +3/+3 until end of turn.";
 const ARGIVIAN_WELCOME: &str =
@@ -548,23 +550,15 @@ fn teyo_whole_card_loyalty_abilities_parse_without_gap() {
 /// reaches the same resolution.
 #[test]
 fn forgefire_automaton_rider_binds_the_returned_card() {
+    let db = shared_card_db().expect("the integration fixture must load");
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::Untap);
 
-    let automaton = scenario
-        .add_creature_from_oracle(P0, "Forgefire Automaton", 8, 5, FORGEFIRE_AUTOMATON)
-        .as_artifact_creature()
-        .with_subtypes(vec!["Construct"])
-        .with_mana_cost(parse_mtgjson_mana_cost("{7}"))
-        .id();
-    let bear = scenario
-        .add_creature_to_graveyard(P0, "Runeclaw Bear", 2, 2)
-        .with_mana_cost(parse_mtgjson_mana_cost("{1}{G}"))
-        .with_subtypes(vec!["Bear"])
-        .id();
+    let automaton = scenario.add_real_card(P0, "Forgefire Automaton", Zone::Battlefield, db);
+    let bear = scenario.add_real_card(P0, "Runeclaw Bear", Zone::Graveyard, db);
 
     let mut runner = scenario.build();
-    flush_layers(&mut runner);
+    assert!(!runner.state().objects[&automaton].has_unimplemented_mechanics());
 
     // Reach guard: the source is the printed 8-power artifact creature.
     assert_eq!(runner.state().objects[&automaton].power, Some(8));
@@ -626,7 +620,6 @@ fn forgefire_automaton_rider_binds_the_returned_card() {
     }
 
     runner.advance_until_stack_empty();
-    flush_layers(&mut runner);
 
     let returned = &runner.state().objects[&bear];
     assert_eq!(returned.zone, Zone::Battlefield);
