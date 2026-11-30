@@ -101,4 +101,35 @@ describe("PriorityControl", () => {
     }
   });
 
+  it("keeps the explanations off the page until the info button is used", () => {
+    render(<PriorityControl />);
+    const info = screen.getByRole("button", { name: "What the priority modes do" });
+    expect(screen.queryByTestId("priority-control-info")).toBeNull();
+    expect(description()).toHaveClass("sr-only");
+
+    // A tap pins them open, listing all four modes.
+    fireEvent.click(info);
+    const panel = screen.getByTestId("priority-control-info");
+    expect(within(panel).getAllByRole("term").map((term) => term.textContent)).toEqual([
+      "Full control", "Normal", "Fewer stops", "Auto-pass",
+    ]);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("priority-control-info")).toBeNull();
+
+    fireEvent.click(info);
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByTestId("priority-control-info")).toBeNull();
+  });
+
+  it("shows the explanations while a mouse rests on the info button", () => {
+    render(<PriorityControl />);
+    const wrapper = screen.getByRole("button", { name: "What the priority modes do" }).parentElement!;
+
+    fireEvent.pointerEnter(wrapper, { pointerType: "mouse" });
+    expect(screen.getByTestId("priority-control-info")).toBeVisible();
+
+    fireEvent.pointerLeave(wrapper, { pointerType: "mouse" });
+    expect(screen.queryByTestId("priority-control-info")).toBeNull();
+  });
 });

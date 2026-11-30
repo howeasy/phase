@@ -465,6 +465,7 @@
     "targetTotal_other": "{{count}} atakujących · obrażenia: {{damage}}"
   },
   "priorityControl": {
+    "info": "Co robią tryby priorytetu",
     "label": "Przekazywanie priorytetu",
     "FullControl": "Pełna kontrola",
     "Standard": "Normalnie",

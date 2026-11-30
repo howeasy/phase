@@ -465,6 +465,7 @@
     "targetTotal_other": "{{count}} atacantes · {{damage}} de daño"
   },
   "priorityControl": {
+    "info": "Qué hace cada modo de prioridad",
     "label": "Control de prioridad",
     "FullControl": "Control total",
     "Standard": "Normal",

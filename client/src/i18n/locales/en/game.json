@@ -501,6 +501,7 @@
     "targetTotal_other": "{{count}} attackers · {{damage}} damage"
   },
   "priorityControl": {
+    "info": "What the priority modes do",
     "label": "Priority control",
     "FullControl": "Full control",
     "Standard": "Normal",

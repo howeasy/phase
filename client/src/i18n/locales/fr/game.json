@@ -465,6 +465,7 @@
     "targetTotal_other": "{{count}} attaquants · {{damage}} blessures"
   },
   "priorityControl": {
+    "info": "Rôle des modes de priorité",
     "label": "Gestion de la priorité",
     "FullControl": "Contrôle total",
     "Standard": "Normal",

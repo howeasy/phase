@@ -501,6 +501,7 @@
     "targetTotal_other": "攻撃クリーチャー{{count}}体 · {{damage}}点"
   },
   "priorityControl": {
+    "info": "各優先権モードの説明",
     "label": "優先権の設定",
     "FullControl": "フル操作",
     "Standard": "通常",
