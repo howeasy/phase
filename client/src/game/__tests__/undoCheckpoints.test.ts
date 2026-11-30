@@ -58,7 +58,11 @@ describe("undo checkpoints", () => {
     const exportPersistenceState = vi.fn().mockResolvedValue("{}");
     const adapter = buildEngineAdapterMock(state, { exportPersistenceState });
     seedStore(state, adapter);
-    useGameStore.setState({ autoPassRecommended: true, viewerInteraction: recommendedPassView("before") });
+    useGameStore.setState({
+      waitingFor: state.waiting_for,
+      autoPassRecommended: true,
+      viewerInteraction: recommendedPassView("before"),
+    });
 
     await dispatchAction({ type: "PassPriority" }, 0, { automated: true });
 

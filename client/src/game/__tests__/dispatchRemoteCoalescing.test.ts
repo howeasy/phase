@@ -393,17 +393,20 @@ describe("processRemoteUpdate queue coalescing", () => {
       waitingFor: buildPriorityWaitingFor({ data: { player: 0 } }),
       legalActions: [PASS],
     });
+    // r1 replaces the displayed snapshot before the local action can submit.
+    // Queue a standing preference, not a click bound to the pre-r1 prompt.
+    const local: GameAction = { type: "SetPhaseStops", data: { stops: [] } };
 
     const calls = [
       processRemoteUpdate(r1, lifeEvent(), [logEntry("r1")]), // in flight (animating)
-      dispatchAction(PASS, 0), // queued local
+      dispatchAction(local, 0), // queued local
       processRemoteUpdate(r2, lifeEvent(), [logEntry("r2")]), // queued after the local
       processRemoteUpdate(r3, lifeEvent(), [logEntry("r3")]),
     ];
     await vi.runAllTimersAsync();
     await Promise.all(calls);
 
-    expect(adapter.submitAction).toHaveBeenCalledTimes(1);
+    expect(adapter.submitAction).toHaveBeenCalledExactlyOnceWith(local, 0);
     expect(commits).toEqual([1, 2, 3, 4]);
     expect(logLabels()).toEqual(["r1", "local", "r2", "r3"]);
     expect(useGameStore.getState().gameState?.turn_number).toBe(4);
