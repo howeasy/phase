@@ -27,6 +27,22 @@ afterEach(() => {
 });
 
 describe("a Classic quiet removal box", () => {
+  it.each([90, 17, 12])("keeps a %i-degree plate and its glow turned, with an upright name", angleDeg => {
+    const { container } = render(
+      <QuietRemovalAnimation
+        box={box({ look: "exile", reduceMotion: true, position: { x: 10, y: 20, width: 63, height: 88, angleDeg } })}
+        onStart={vi.fn()} onComplete={vi.fn()} />,
+    );
+    const outer = shown(container) as HTMLElement;
+    const plate = outer.firstElementChild as HTMLElement;
+    const name = plate.firstElementChild as HTMLElement;
+    expect(outer.style.left).toBe("10px");
+    expect(plate.style.width).toBe("63px");
+    expect(plate.style.height).toBe("88px");
+    expect(plate.style.rotate).toBe(`${angleDeg}deg`);
+    expect(name.style.rotate).toBe(`${-angleDeg}deg`);
+    expect(name.textContent).toBe("Grizzly Bears");
+  });
   it("V18-27: does not exist until its stagger turn", () => {
     vi.useFakeTimers();
     const { container } = render(

@@ -32,10 +32,11 @@ import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { stackArrivalPoint } from "../stackAnchor.ts";
 import { cardSurfaceCopy } from "./boardMoments.ts";
-import { measureSurface } from "../../components/animation/cardVfx/cardAnchors.ts";
+import { measureSurface, posedRect, viewportVector } from "../../components/animation/cardVfx/cardAnchors.ts";
 import { visiblePreEventSnapshot } from "../choreography/snapshots";
 import {
   ACTIVATED_ABILITY_COPY_MS,
+  ACTIVATED_ABILITY_DIP_PX,
   ATTACH_TUCK_MS,
   CONTROL_EDGE_DELAY_MS,
   CONTROL_EDGE_MS,
@@ -675,7 +676,7 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
       deps.setReveals((prev) => [...prev, { id, position, colors }]);
     },
 
-    spawnCastArc: (from, to, snapshot, mode, timeScale, objectId, snapshotSeq) => {
+    spawnCastArc: (from, to, snapshot, mode, timeScale, objectId, snapshotSeq, destinationPose) => {
       const id = ++castArcIdCounter;
       // The arc carries the card itself: hide its surfaces (hand, stack entry,
       // destination) until the arc lands, so no frame shows two copies.
@@ -683,7 +684,7 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
       useAnimationStore.getState().veilFlight(objectId);
       deps.setCastArcs((previous) => [
         ...previous,
-        { id, objectId, from, to, snapshot, mode, timeScale, snapshotSeq },
+        { id, objectId, from, to, snapshot, mode, timeScale, snapshotSeq, destinationPose },
       ]);
     },
 
@@ -701,8 +702,10 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
       // Off screen there is no card to dip or measure: the committed entry
       // shows the result without a flight.
       if (!element || !source) return;
+      const box = posedRect(source, element);
+      const dip = viewportVector(element, 0, -ACTIVATED_ABILITY_DIP_PX);
       if (typeof element.animate === "function") {
-        element.animate(activatedAbilityDipKeyframes(), {
+        element.animate(activatedAbilityDipKeyframes(`${dip.x === 0 ? "0" : `${dip.x}px`} ${dip.y}px`), {
           duration: pacedMs(ACTIVATED_ABILITY_COPY_MS, copy.timeScale),
           easing: MOMENT_EASE_OUT,
           fill: "none",
@@ -717,10 +720,11 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
         {
           id,
           ...copy,
-          from: { x: source.x + source.width / 2, y: source.y + source.height / 2 },
+          from: { x: box.x + box.width / 2, y: box.y + box.height / 2 },
           // The real entry mounts only at the commit, under the flight's veil.
           to: stackArrivalPoint(),
-          size: { width: source.width, height: source.height },
+          size: { width: box.width, height: box.height },
+          angleDeg: box.angleDeg,
         },
       ]);
     },
@@ -766,16 +770,15 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
 
     spawnAttachmentTuck: (attachmentId, target, timeScale, snapshotSeq) => {
       const attachment = findCardElement(attachmentId);
-      const attachmentRect = objectRect(attachmentId);
+      const attachmentRect = attachment?.getBoundingClientRect();
       const hostRect =
-        "Object" in target ? objectRect(target.Object) : playerHudRect(target.Player);
+        "Object" in target ? findCardElement(target.Object)?.getBoundingClientRect() : playerHudRect(target.Player);
       if (!attachment || !attachmentRect || !hostRect) return;
       if (typeof attachment.animate !== "function") return;
 
       const from = { x: attachmentRect.x + attachmentRect.width / 2, y: attachmentRect.y + attachmentRect.height / 2 };
       const to = { x: hostRect.x + hostRect.width / 2, y: hostRect.y + hostRect.height / 2 };
-      const dx = to.x - from.x;
-      const dy = to.y - from.y;
+      const { x: dx, y: dy } = viewportVector(attachment, to.x - from.x, to.y - from.y);
 
       // The attachment ends under the host visually, not over its face. A host
       // card carries `z-60` while hovered and `z-50` while attacking; one
@@ -816,7 +819,7 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
 
     spawnControlSlide: (objectId, newController, timeScale, showEdge, snapshotSeq) => {
       const surface = findCardElement(objectId);
-      const start = objectRect(objectId);
+      const start = surface?.getBoundingClientRect();
       const board = playerBoardElement(newController);
       if (!surface || !start || !board) return;
       // A collapsed pile's one rendered card stands in for every identical
@@ -824,16 +827,17 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
       // the old controller's remaining permanents away too, so the moving
       // permanent slides as a display-only copy and the pile stays put.
       const copy = sharesSurfaceWithStaying(surface, newController)
-        ? cardSurfaceCopy(surface, start, visiblePreEventSnapshot(objectId)?.cardName ?? null)
+        ? cardSurfaceCopy(surface, posedRect(start, surface), visiblePreEventSnapshot(objectId)?.cardName ?? null)
         : null;
-      const element = copy ?? surface;
+      const element = copy ?? surface.closest<HTMLElement>("[data-group-visual]") ?? surface;
       if (typeof element.animate !== "function") {
         copy?.remove();
         return;
       }
       const end = board.getBoundingClientRect();
-      const dx = end.x + end.width / 2 - (start.x + start.width / 2);
-      const dy = end.y + end.height / 2 - (start.y + start.height / 2);
+      const { x: dx, y: dy } = viewportVector(element,
+        end.x + end.width / 2 - (start.x + start.width / 2),
+        end.y + end.height / 2 - (start.y + start.height / 2));
 
       const animations: Array<Pick<Animation, "cancel">> = [
         element.animate(
@@ -921,11 +925,12 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
       cards.forEach((card, index) => {
         if (typeof card.animate !== "function") return;
         const delay = timing.liftDelaysMs[index] ?? 0;
+        const lift = viewportVector(card, 0, -SEAT_LIFT_PX);
         started(
           card.animate(
             [
               { opacity: "1", translate: "0 0" },
-              { opacity: "0", translate: `0 -${SEAT_LIFT_PX}px` },
+              { opacity: "0", translate: `${lift.x}px ${lift.y}px` },
             ],
             {
               duration: timing.liftMs,
@@ -1123,13 +1128,17 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
       // go around a tapped or turned card.
       const pose = travelling ?? (surface ? measureSurface(surface, { left: 0, top: 0 } as DOMRectReadOnly).pose : null);
       const { nudge, shakeMs } = damageTier(amount);
+      const translate = (x: number, y: number) => {
+        const local = surface ? viewportVector(surface, x, y) : { x, y };
+        return `${local.x}px ${local.y === 0 ? "0" : `${local.y}px`}`;
+      };
       if (!still && !combat) surface?.animate?.([
-        { translate: "0" }, { translate: `${-nudge}px 0` }, { translate: `${nudge}px 2px` },
-        { translate: `${-nudge / 2}px 0` }, { translate: "0" },
+        { translate: "0" }, { translate: translate(-nudge, 0) }, { translate: translate(nudge, 2) },
+        { translate: translate(-nudge / 2, 0) }, { translate: "0" },
       ], { duration: shakeMs * pace });
       deps.setFloats((prev) => [
         ...prev,
-        { id, value: -amount, position, color: "#fb7185", pace, damage: { width: pose?.w || 64, height: pose?.h || 88, angleDeg: pose?.angleDeg ?? 0, still } },
+        { id, value: -amount, position: pose && pose.w > 0 && pose.h > 0 ? { x: pose.x, y: pose.y } : position, color: "#fb7185", pace, damage: { width: pose?.w || 64, height: pose?.h || 88, angleDeg: pose?.angleDeg ?? 0, still } },
       ]);
 
       if (isPlayerTarget && !still && amount >= 7) {

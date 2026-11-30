@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import { useLongPress } from "../../hooks/useLongPress";
+import { useLiveElementRects } from "../../hooks/useLiveElementRects";
 
 interface MarkerDetailsProps {
   label: string;
@@ -26,6 +27,10 @@ export function MarkerDetails({ label, children, details, className, style }: Ma
   const [pinned, setPinned] = useState(false);
   const [position, setPosition] = useState({ left: 8, top: 8, maxWidth: 352, maxHeight: 448 });
   const open = hover || pinned;
+  const liveRects = useLiveElementRects(new Map(
+    open && trigger.current ? [["trigger", [trigger.current]]] : [],
+  ));
+  const liveAnchor = liveRects.get("trigger");
   const cancelClose = useCallback(() => {
     window.clearTimeout(closeTimer.current);
     closeTimer.current = undefined;
@@ -71,7 +76,7 @@ export function MarkerDetails({ label, children, details, className, style }: Ma
     if (!open) return;
     const place = () => {
       if (!trigger.current || !panel.current) return;
-      const anchor = trigger.current.getBoundingClientRect();
+      const anchor = liveAnchor ?? trigger.current.getBoundingClientRect();
       const box = panel.current.getBoundingClientRect();
       const viewport = window.visualViewport;
       const leftEdge = (viewport?.offsetLeft ?? 0) + 8;
@@ -84,7 +89,7 @@ export function MarkerDetails({ label, children, details, className, style }: Ma
       const height = Math.min(box.height, maxHeight);
       const left = Math.max(leftEdge, Math.min(anchor.left, right - width));
       const above = anchor.top - height - 8;
-      const top = Math.max(topEdge, Math.min(above >= topEdge ? above : anchor.bottom + 8, bottom - height));
+      const top = Math.max(topEdge, Math.min(above >= topEdge ? above : anchor.top + anchor.height + 8, bottom - height));
       setPosition((previous) => previous.left === left && previous.top === top && previous.maxWidth === maxWidth && previous.maxHeight === maxHeight ? previous : { left, top, maxWidth, maxHeight });
     };
     place();
@@ -101,7 +106,7 @@ export function MarkerDetails({ label, children, details, className, style }: Ma
       window.visualViewport?.removeEventListener("scroll", place);
       observer?.disconnect();
     };
-  }, [open, details]);
+  }, [open, details, liveAnchor]);
 
   return (
     <>
@@ -144,6 +149,7 @@ export function MarkerDetails({ label, children, details, className, style }: Ma
       </button>
       {open && createPortal(
         <div
+          data-arrow-overlay=""
           ref={panel}
           id={id}
           tabIndex={-1}

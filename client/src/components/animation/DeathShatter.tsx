@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { trackFlight } from "../../animation/presentationTail.ts";
+import { turnedOffset } from "./cardVfx/cardAnchors.ts";
 
 interface Fragment {
   // Source region on the card image
@@ -20,7 +21,7 @@ interface Fragment {
 import { DEATH_SHATTER_MS } from "../../animation/types.ts";
 
 interface DeathShatterProps {
-  position: { x: number; y: number; width: number; height: number };
+  position: { x: number; y: number; width: number; height: number; angleDeg?: number };
   image: HTMLImageElement;
   /** Presentation speed times category pacing, captured before image loading. */
   timeScale?: number;
@@ -114,8 +115,9 @@ export function DeathShatter({ position, image, timeScale = 1, snapshotSeq, onCo
 
     // Canvas covers the card area with generous padding for scattered fragments
     const padding = 200;
-    canvas.width = position.width + padding * 2;
-    canvas.height = position.height + padding * 2;
+    const extent = Math.hypot(position.width, position.height);
+    canvas.width = extent + padding * 2;
+    canvas.height = extent + padding * 2;
 
     // The coordinator supplies an already-loaded image. Drawing it into the
     // offscreen canvas is the only image operation here; this effect never
@@ -131,6 +133,16 @@ export function DeathShatter({ position, image, timeScale = 1, snapshotSeq, onCo
     offCtx.drawImage(image, 0, 0, position.width, position.height);
 
     const fragments = generateFragments(position.width, position.height);
+    for (const frag of fragments) {
+      const offset = turnedOffset(frag.x + frag.sw / 2 - position.width / 2,
+        frag.y + frag.sh / 2 - position.height / 2, position.angleDeg ?? 0);
+      const velocity = turnedOffset(frag.vx, frag.vy, position.angleDeg ?? 0);
+      frag.x = extent / 2 + offset.x - frag.sw / 2;
+      frag.y = extent / 2 + offset.y - frag.sh / 2;
+      frag.vx = velocity.x;
+      frag.vy = velocity.y;
+      frag.rotation = position.angleDeg ?? 0;
+    }
     let startTime: number | undefined;
 
     const tick = (now: number) => {
@@ -199,16 +211,17 @@ export function DeathShatter({ position, image, timeScale = 1, snapshotSeq, onCo
   }, [image, position, timeScale]);
 
   const padding = 200;
+  const extent = Math.hypot(position.width, position.height);
 
   return (
     <canvas
       ref={canvasRef}
       style={{
         position: "fixed",
-        left: position.x - padding,
-        top: position.y - padding,
-        width: position.width + padding * 2,
-        height: position.height + padding * 2,
+        left: position.x + position.width / 2 - extent / 2 - padding,
+        top: position.y + position.height / 2 - extent / 2 - padding,
+        width: extent + padding * 2,
+        height: extent + padding * 2,
         pointerEvents: "none",
         zIndex: 46,
       }}

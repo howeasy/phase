@@ -1281,6 +1281,7 @@ export const PermanentCard = memo(function PermanentCard({
       onPointerLeave={handlePointerLeave}
     >
       <AimDragArrow line={aim.line} />
+      {attachmentRenderPath.length > 0 && <AttachmentTypeBadge attachId={objectId} />}
       {isAttacking && <AttackArrow upward={attacksUpward} />}
       {isManaPaymentPreviewSource && (
         <div
@@ -1318,7 +1319,6 @@ export const PermanentCard = memo(function PermanentCard({
               attachmentsLiftedByAncestor={attachmentsLifted}
               attachmentRenderPath={[...attachmentRenderPath, objectId]}
             />
-            <AttachmentTypeBadge attachId={attachId} />
           </div>
         );
       })}

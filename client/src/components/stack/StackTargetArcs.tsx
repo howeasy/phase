@@ -10,6 +10,7 @@ import {
 import { useArrowFocusTarget } from "../../hooks/useArrowFocusTarget.ts";
 import { useArrowGrowth, useArrowMotionScale } from "../../hooks/useArrowGrowth.ts";
 import {
+  outlined,
   useLiveElementRects,
   type AnchorSelectors,
   type LiveRect,
@@ -59,7 +60,7 @@ type ArcPosition = { from: Point; to: Point };
 function visibleRect(element: Element): LiveRect {
   const rect = element.getBoundingClientRect();
   const pile = element.closest("[data-stack-pile-scroller]");
-  if (!pile) return rect;
+  if (!pile) return outlined(element, rect);
   const band = pile.getBoundingClientRect();
   const top = Math.min(Math.max(rect.top, band.top), band.bottom);
   const bottom = Math.max(Math.min(rect.bottom, band.bottom), band.top);

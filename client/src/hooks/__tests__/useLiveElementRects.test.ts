@@ -2,8 +2,52 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useLiveElementRects } from "../useLiveElementRects.ts";
+import { outlined } from "../useLiveElementRects.ts";
 
 describe("useLiveElementRects", () => {
+  it("preserves a custom outline but not a clipped stack band's outline", () => {
+    const card = document.createElement("div");
+    Object.defineProperty(card, "offsetWidth", { value: 60 });
+    Object.defineProperty(card, "offsetHeight", { value: 84 });
+    card.style.transform = "matrix(0, 1, -1, 0, 0, 0)";
+    card.getBoundingClientRect = () => new DOMRect(100, 100, 84, 60);
+    document.body.append(card);
+    const anchors = new Map([["card", [card]]]);
+    const { result, rerender } = renderHook(({ clipped }) =>
+      useLiveElementRects(anchors, element => clipped
+        ? { left: 100, top: 110, width: 84, height: 20 }
+        : outlined(element, element.getBoundingClientRect())), { initialProps: { clipped: false } });
+    act(() => flushFrames(1));
+    expect(result.current.get("card")?.outline).toEqual({ width: 60, height: 84, angleDeg: 90 });
+    card.dataset.stackPileScroller = "";
+    rerender({ clipped: true });
+    act(() => { document.dispatchEvent(new Event("transitionrun")); flushFrames(1); });
+    expect(result.current.get("card")).toMatchObject({ top: 110, height: 20 });
+    expect(result.current.get("card")?.outline).toBeUndefined();
+  });
+
+  it("keeps a reference anchor attached through a long, initially stationary native move", () => {
+    const card = document.createElement("div");
+    let left = 20;
+    card.getBoundingClientRect = () => new DOMRect(left, 100, 60, 84);
+    document.body.append(card);
+    let running = true;
+    const previous = document.getAnimations;
+    document.getAnimations = () => running
+      ? [{ playState: "running", effect: { getComputedTiming: () => ({ endTime: 6000 }) } } as Animation] : [];
+    try {
+      const { result } = renderHook(() => useLiveElementRects(new Map([["trigger", [card]]])));
+      act(() => flushFrames(60));
+      left = 240;
+      act(() => flushFrames(1));
+      expect(result.current.get("trigger")?.left).toBe(240);
+      running = false;
+      act(() => flushFrames(6));
+      expect(frames.size).toBe(0);
+    } finally {
+      document.getAnimations = previous;
+    }
+  });
   let frames: Map<number, FrameRequestCallback>;
   let nextFrameId: number;
 

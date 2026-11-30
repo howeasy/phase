@@ -4,6 +4,7 @@ import { trackFlight } from "../../animation/presentationTail.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import type { CastArcMode } from "../../animation/presenters/types.ts";
+import type { CardPose } from "./cardVfx/cardAnchors.ts";
 
 import {
   BOARD_CAST_ARC_LIFT_PX,
@@ -31,6 +32,7 @@ import {
 interface CastArcAnimationProps {
   from: { x: number; y: number };
   to: { x: number; y: number };
+  destinationPose?: CardPose;
   snapshot: AnimationImageSnapshot | null;
   mode: CastArcMode;
   objectId?: number;
@@ -86,6 +88,7 @@ function CastCardImage({ snapshot }: { snapshot: AnimationImageSnapshot | null }
 export function CastArcAnimation({
   from,
   to,
+  destinationPose,
   snapshot,
   mode,
   timeScale = 1,
@@ -151,6 +154,9 @@ export function CastArcAnimation({
     tilt: landing ? BOARD_LAND_ARC_TILT_DEG : BOARD_CAST_ARC_TILT_DEG,
   });
   const flightMs = fetched ? FETCH_TRAVEL_MS : landing ? BOARD_LAND_MS : BOARD_CAST_MS;
+  const endWidth = destinationPose?.w ?? CARD_WIDTH;
+  const endHeight = destinationPose?.h ?? CARD_HEIGHT;
+  const endAngle = destinationPose?.angleDeg ?? 0;
 
   // A landed permanent takes the mock-up's barely visible press before the
   // overlay leaves; the real card now stands in its place.
@@ -181,19 +187,22 @@ export function CastArcAnimation({
   return (
     <>
     {landing && <motion.div aria-hidden
-      initial={{ x: 8, y: 12, opacity: 0 }}
-      animate={{ x: [8, 5, 0], y: [12, 8, 0], opacity: [0, .3, 0] }}
+      initial={{ x: 8, y: 12, opacity: 0, rotate: endAngle }}
+      animate={{ x: [8, 5, 0], y: [12, 8, 0], opacity: [0, .3, 0], rotate: endAngle }}
       transition={{ duration: flightMs * timeScale / 1000, times: [0, .6, 1], ease: "linear" }}
-      style={{ position: "fixed", left: to.x - CARD_WIDTH / 2, top: to.y - CARD_HEIGHT / 2,
-        width: CARD_WIDTH, height: CARD_HEIGHT, borderRadius: 7, background: "#000",
+      style={{ position: "fixed", left: to.x - endWidth / 2, top: to.y - endHeight / 2,
+        width: endWidth, height: endHeight, borderRadius: 7, background: "#000",
         filter: "blur(8px)", pointerEvents: "none", zIndex: 44 }} />}
     <motion.div
       ref={cardRef}
-      initial={{ x: 0, y: 0, rotate: 0, scale: 1, opacity: 1 }}
-      animate={fetched ? { x: to.x - from.x, y: to.y - from.y } : {
-        x: samples.map((sample) => sample.x - from.x),
-        y: samples.map((sample) => sample.y - from.y),
-        rotate: samples.map((sample) => sample.rotateDeg),
+      initial={{ x: 0, y: 0, rotate: 0, scale: 1, opacity: 1, width: CARD_WIDTH, height: CARD_HEIGHT }}
+      animate={fetched ? { x: to.x - from.x + (CARD_WIDTH - endWidth) / 2, y: to.y - from.y + (CARD_HEIGHT - endHeight) / 2,
+        rotate: endAngle, width: endWidth, height: endHeight } : {
+        x: samples.map((sample, i) => sample.x - from.x + (CARD_WIDTH - endWidth) / 2 * i / (samples.length - 1)),
+        y: samples.map((sample, i) => sample.y - from.y + (CARD_HEIGHT - endHeight) / 2 * i / (samples.length - 1)),
+        rotate: samples.map((sample, i) => sample.rotateDeg + endAngle * i / (samples.length - 1)),
+        width: endWidth,
+        height: endHeight,
         scale: samples.map((sample) => sample.scale),
       }}
       transition={{

@@ -6,6 +6,7 @@
 import type { ObjectId } from "../../../adapter/types.ts";
 import type { CardPose } from "./cardAnchors.ts";
 import type { Vec2 } from "./vfxParticles.ts";
+import { turnedOffset } from "./cardAnchors.ts";
 
 /** The front crosses from before its first card to past its last in this long,
  *  in seconds before pace, however far apart the cards lie. */
@@ -53,7 +54,8 @@ export function sweepPath(hud: CardPose | null, members: ReadonlyMap<ObjectId, C
   const along = poses.map(([objectId, pose]) => {
     const offset: Vec2 = [pose.x - centroid[0], pose.y - centroid[1]];
     // How far the card reaches along the front's travel from its centre.
-    const reach = (Math.abs(dir[0]) * pose.w + Math.abs(dir[1]) * pose.h) / 2;
+    const local = turnedOffset(dir[0], dir[1], -pose.angleDeg);
+    const reach = (Math.abs(local.x) * pose.w + Math.abs(local.y) * pose.h) / 2;
     return { objectId, pose, s: dot(offset, dir), reach, side: Math.abs(dot(offset, across)) + Math.hypot(pose.w, pose.h) / 2 };
   });
   const start = Math.min(...along.map(({ s, reach }) => s - reach)) - LEAD_PX;

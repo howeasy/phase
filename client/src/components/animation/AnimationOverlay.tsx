@@ -982,6 +982,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
                 top: clone.position.y,
                 width: clone.position.width,
                 height: clone.position.height,
+                rotate: `${clone.position.angleDeg ?? 0}deg`,
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
@@ -992,7 +993,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
                 border: "1px solid rgba(239,68,68,0.4)",
               }}
             >
-              {clone.cardName}
+              <span style={{ rotate: `${-(clone.position.angleDeg ?? 0)}deg` }}>{clone.cardName}</span>
             </motion.div>
           ))}
         </AnimatePresence>
@@ -1076,6 +1077,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
           key={`arc-${arc.id}`}
           from={arc.from}
           to={arc.to}
+          destinationPose={arc.destinationPose}
           objectId={arc.objectId}
           snapshot={arc.snapshot}
           mode={arc.mode}

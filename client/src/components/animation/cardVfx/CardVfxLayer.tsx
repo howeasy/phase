@@ -489,7 +489,6 @@ class CardVfxController {
       classic();
       return;
     }
-    const pose = measureCardPose(el, this.canvas.getBoundingClientRect());
     // The board shows art crops except for tokens, whose art-crop tiles use the full image.
     const artCrop = usePreferencesStore.getState().battlefieldCardDisplay === "art_crop" && !face.isToken;
     this.requestFace(
@@ -502,8 +501,14 @@ class CardVfxController {
           classic();
           return;
         }
-        const surface = scene.uploadFace(drawSurface(layout, image, pixelRatioFor(this.tier)));
-        ready(scene, { pose, surface, radius: layout.radius });
+        const liveLayout = measureSurfaceLayout(el);
+        if (!liveLayout || !this.canvas || !el.isConnected) {
+          classic();
+          return;
+        }
+        const pose = measureCardPose(el, this.canvas.getBoundingClientRect());
+        const surface = scene.uploadFace(drawSurface(liveLayout, image, pixelRatioFor(this.tier)));
+        ready(scene, { pose, surface, radius: liveLayout.radius });
       },
       classic,
     );
@@ -607,6 +612,8 @@ class CardVfxController {
         const holder = this.startBoardEffect(objectId);
         const impact = liveScene.startDamageStrike({
           ...strike,
+          from: source.isConnected && this.canvas ? measureCardPose(source, this.canvas.getBoundingClientRect()) : strike.from,
+          to: surface.pose,
           hit: { ...surface, objectId, atRest, onDone: () => this.release(objectId, "board", holder) },
           onImpact: () => {
             // A hit already replaced has no copy left to hold for.
@@ -827,6 +834,12 @@ class CardVfxController {
     const { objectId, route, snapshotSeq, wash } = spec;
     const holder = this.nextToken++;
     const now = performance.now();
+    // Refresh at handoff, not before an asynchronous face load. An active
+    // flight owns its own pose; measureSource also preserves drag release.
+    if (!scene.hasFlight(objectId)) {
+      from = this.measureSource(spec) ?? from;
+      if (rest && from) rest = { ...rest, pose: from };
+    }
     // Measure once, not once per card per frame: the incoming snapshot already
     // fixes the final fan's membership, size, order and resting rotation.
     const draw = spec.drawSlot;

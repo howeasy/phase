@@ -85,9 +85,12 @@ export function QuietRemovalAnimation({
       transition={{ duration, times: [0, HOLD, 1], ease: "linear",
         y: { duration, ease: (t: number) => t < .5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2 } }}
       onAnimationComplete={onComplete}
-      style={{ ...base, ...look }}
+      style={{ position: "fixed", left: box.position.x, top: box.position.y,
+        width: box.position.width, height: box.position.height, zIndex: 45, pointerEvents: "none" }}
     >
-      {box.cardName}
+      <div style={{ ...base, ...look, position: "absolute", left: 0, top: 0, rotate: `${box.position.angleDeg ?? 0}deg` }}>
+        <span style={{ rotate: `${-(box.position.angleDeg ?? 0)}deg` }}>{box.cardName}</span>
+      </div>
     </motion.div>
   );
 }

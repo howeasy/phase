@@ -16,6 +16,7 @@ import { stackDeparturePoint } from "../stackAnchor.ts";
 import { getCardColors } from "../wubrgColors.ts";
 import type { CardRect, Choreography, Point } from "../presenters/types.ts";
 import { visiblePostEventSnapshot, visiblePreEventSnapshot } from "./snapshots.ts";
+import { measureSurface, posedRect, type CardPose } from "../../components/animation/cardVfx/cardAnchors.ts";
 
 /** A card-sized box standing in for a card at `point`. */
 function cardBoxAt(point: Point): CardRect {
@@ -26,13 +27,12 @@ function cardBoxAt(point: Point): CardRect {
  *  (a collapsed pile's representative stands in for each member it covers).
  *  A hand card or stack entry carrying the same object id is where the card
  *  is leaving, never where it lands, so only a permanent counts. */
-function incomingBattlefieldPoint(objectId: number): Point | null {
+function incomingBattlefieldPoint(objectId: number): CardPose | null {
   const surface =
     document.querySelector<HTMLElement>(`[data-permanent-card="${objectId}"]`)
     ?? document.querySelector<HTMLElement>(`[data-permanent-card][data-grouped-ids~="${objectId}"]`);
-  const rect = surface?.getBoundingClientRect();
-  return rect && rect.width > 0
-    ? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+  return surface && surface.getBoundingClientRect().width > 0
+    ? measureSurface(surface, { left: 0, top: 0 } as DOMRectReadOnly).pose
     : null;
 }
 
@@ -117,11 +117,11 @@ export const presentZoneChanged: Choreography = (effect, context) => {
         : pile ? classic.center(pile) : classic.objectPosition(object_id);
       if (from) {
         const face = visiblePreEventSnapshot(object_id) ?? visiblePostEventSnapshot(object_id);
-        const fly = (to: Point) => classic.spawnCastArc(from, to, face,
-          fromZone === "Library" ? "fetch" : "resolve-permanent", flightPace, object_id, context.snapshotSeq);
+        const fly = (to: CardPose) => classic.spawnCastArc(from, { x: to.x, y: to.y }, face,
+          fromZone === "Library" ? "fetch" : "resolve-permanent", flightPace, object_id, context.snapshotSeq, to);
         if (pos) fly(pos);
         else if (!reduceMotion && flightPace > 0 && context.snapshotSeq > 0 && event.data.record?.entered_incarnation != null) {
-          deferLandingFlight(object_id, context.snapshotSeq, surface => fly(classic.center(surface.getBoundingClientRect())));
+          deferLandingFlight(object_id, context.snapshotSeq, surface => fly(measureSurface(surface, { left: 0, top: 0 } as DOMRectReadOnly).pose));
         }
       }
     }
@@ -288,7 +288,7 @@ export const presentZoneChanged: Choreography = (effect, context) => {
     );
     const hud = classic.playerHudRect(moveOwnerId);
     const box = source
-      ? { x: source.x, y: source.y, width: source.width, height: source.height }
+      ? posedRect(source, classic.cardElement(object_id))
       : pile
         ? cardBoxAt(classic.center(pile))
         : hud
@@ -322,7 +322,7 @@ export const presentZoneChanged: Choreography = (effect, context) => {
     const exilePile = classic.exilePileRect(moveOwnerId);
     const hud = classic.playerHudRect(moveOwnerId);
     const box = source
-      ? { x: source.x, y: source.y, width: source.width, height: source.height }
+      ? posedRect(source, classic.cardElement(object_id))
       : origin
         ? cardBoxAt(classic.center(origin))
         : fromZone === "Stack"

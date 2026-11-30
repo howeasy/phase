@@ -42,6 +42,20 @@ const flakeUniforms = (scene: Scene) =>
   (scene.getObjectByName("exile-dissolve-flakes") as Points<never, ShaderMaterial>).material.uniforms;
 
 describe("exile dissolve", () => {
+  it.each([90, 17, 12])("dissolves toward the holder and turns the sacrifice vortex at %i degrees", angleDeg => {
+    const effectHost = host();
+    const holder = { ...POSE, x: POSE.x + 100 };
+    const dissolve = createExileDissolve(effectHost, params({
+      look: "sacrifice", pose: { ...POSE, angleDeg }, link: () => ({ ghost: null, holder }),
+    }));
+    const first = flakeUniforms(effectHost.scene).uFirst.value;
+    const r = angleDeg * Math.PI / 180;
+    // Rotate the local shader direction back to world space: toward the holder.
+    expect(first.x * Math.cos(-r) - first.y * Math.sin(-r)).toBeCloseTo(1);
+    expect(first.x * Math.sin(-r) + first.y * Math.cos(-r)).toBeCloseTo(0);
+    expect(effectHost.scene.getObjectByName("sacrifice-vortex")!.rotation.z).toBeCloseTo(-r);
+    dissolve.dispose(true);
+  });
   it("sacrifice sinks and consumes the card inward, then releases its veil and resources", () => {
     const effectHost = host();
     const onArrive = vi.fn();
@@ -93,7 +107,8 @@ describe("exile dissolve", () => {
     const uniforms = flakeUniforms(effectHost.scene);
     expect(uniforms.uHeld.value).toBe(1);
     // The side facing the holder dissolves first.
-    expect(uniforms.uFirst.value.toArray()).toEqual([1, -0]);
+    expect(uniforms.uFirst.value.x).toBeCloseTo(1);
+    expect(uniforms.uFirst.value.y).toBeCloseTo(0);
 
     dissolve.update(0);
     expect(uniforms.uGhostPos.value.toArray()).toEqual([500, -400, 0]);

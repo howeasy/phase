@@ -171,10 +171,10 @@ export function momentScale(clock: { pace: number }, effectPacing: number): numb
 
 /** The source's dip while its ability's copy sets out: still, 5 px up, still,
  *  with no fill so the committed card's own tap owns its final pose. */
-export function activatedAbilityDipKeyframes(): Keyframe[] {
+export function activatedAbilityDipKeyframes(dip = `0 -${ACTIVATED_ABILITY_DIP_PX}px`): Keyframe[] {
   return [
     { translate: "0 0" },
-    { translate: `0 -${ACTIVATED_ABILITY_DIP_PX}px` },
+    { translate: dip },
     { translate: "0 0" },
   ];
 }

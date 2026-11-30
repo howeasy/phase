@@ -7,6 +7,15 @@ const pose = (x: number, y: number): CardPose => ({ x, y, w: 63, h: 88, angleDeg
 const HUD_BELOW = pose(400, 700);
 
 describe("sweepPath", () => {
+  it.each([90, 17, 12])("crosses the full visible extent of a %i-degree card", angle => {
+    const card = { ...pose(300, 200), angleDeg: angle };
+    const path = sweepPath(null, new Map([[1, card]]));
+    const r = angle * Math.PI / 180;
+    const reach = (Math.abs(Math.sin(r)) * card.w + Math.abs(Math.cos(r)) * card.h) / 2;
+    expect(path.from[1]).toBeCloseTo(card.y + reach + 60);
+    expect(path.to[1]).toBeCloseTo(card.y - reach - 60);
+    expect(path.hits[0].atS).toBeCloseTo(SWEEP_TRAVEL_S / 2);
+  });
   it("V15-3: the front heads away from the caster's HUD, reaching the nearer row first and a row's cards together", () => {
     const members = new Map([
       [1, pose(300, 250)],

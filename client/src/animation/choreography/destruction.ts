@@ -5,6 +5,7 @@ import { getCardColors } from "../wubrgColors.ts";
 import type { Choreography } from "../presenters/types.ts";
 import { DEATH_SHATTER_MS } from "../types.ts";
 import { visiblePreEventSnapshot } from "./snapshots.ts";
+import { posedRect } from "../../components/animation/cardVfx/cardAnchors.ts";
 
 /** Between a death's presentation and its shatter, its face may still load. */
 const DEATH_IMAGE_READY_MAX_MS = 250;
@@ -29,7 +30,7 @@ export const presentDestruction: Choreography = (effect, context) => {
   const registryRect = classic.registryRect(object_id);
   const rect = snapshotRect ?? registryRect;
   if (rect) {
-    const position = { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+    const position = posedRect(rect, classic.cardElement(object_id));
     if (
       vfxQuality !== "minimal" &&
       event.type === "CreatureDestroyed" &&

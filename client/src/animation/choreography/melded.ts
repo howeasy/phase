@@ -5,6 +5,7 @@ import { useAnimationStore } from "../../stores/animationStore.ts";
 import { MELD_FORGE_PHASES } from "../types.ts";
 import type { Choreography } from "../presenters/types.ts";
 import { visiblePostEventSnapshot, visiblePreEventSnapshot } from "./snapshots.ts";
+import { posedRect } from "../../components/animation/cardVfx/cardAnchors.ts";
 
 /** Card size used when neither meld card has a measured board position. */
 const MELD_FALLBACK_CARD_SIZE = { width: 80, height: 112 };
@@ -28,17 +29,16 @@ export const presentMelded: Choreography = (effect, context) => {
         y: centers.reduce((sum, point) => sum + point.y, 0) / centers.length,
       }
     : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
-  // A tapped card's rect is landscape; the forge works in portrait.
-  const cardSize = measured.length > 0
-    ? {
-        width: Math.min(measured[0].width, measured[0].height),
-        height: Math.max(measured[0].width, measured[0].height),
-      }
-    : MELD_FALLBACK_CARD_SIZE;
+  const first = sourceRect ? posedRect(sourceRect, classic.cardElement(object_id))
+    : partnerRect ? posedRect(partnerRect, classic.cardElement(partner_id)) : null;
+  const cardSize = first ? { width: first.width, height: first.height } : MELD_FALLBACK_CARD_SIZE;
   const piece = (objectId: number, rect: DOMRect | null, side: -1 | 1): MeldForgePiece => {
-    const at = rect ? classic.center(rect) : null;
+    const box = rect ? posedRect(rect, classic.cardElement(objectId)) : null;
+    const at = box ? classic.center(box) : null;
     return {
       snapshot: visiblePreEventSnapshot(objectId),
+      size: box ? { width: box.width, height: box.height } : cardSize,
+      angleDeg: box?.angleDeg ?? 0,
       offset: at
         ? { x: at.x - center.x, y: at.y - center.y }
         : { x: side * cardSize.width * 1.5, y: 0 },

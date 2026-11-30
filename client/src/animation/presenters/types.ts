@@ -16,6 +16,7 @@ import type {
   DamageKnockbackSpec,
 } from "../../components/animation/cardVfx/cardVfxSpecs.ts";
 import type { StepEffect, VfxQuality } from "../types.ts";
+import type { CardPose } from "../../components/animation/cardVfx/cardAnchors.ts";
 
 export interface Point {
   x: number;
@@ -25,6 +26,7 @@ export interface Point {
 export interface CardRect extends Point {
   width: number;
   height: number;
+  angleDeg?: number;
 }
 
 export interface Size {
@@ -117,6 +119,7 @@ export interface ActiveCastArc {
   /** The snapshot the presentation animates; the veil releases once its
    *  commit has mounted the destination surface. */
   snapshotSeq: number;
+  destinationPose?: CardPose;
 }
 
 export interface ActiveMillReveal {
@@ -148,6 +151,7 @@ export interface ActiveAbilityCopy {
   to: Point;
   /** The source card's laid-out size; the copy is card-sized. */
   size: Size;
+  angleDeg?: number;
   /** The face the viewer may see on the source; `null` shows a card back. */
   snapshot: AnimationImageSnapshot | null;
   /** Fixed when the copy spawns, so a later pace change cannot retime it. */
@@ -159,7 +163,7 @@ export interface ActiveAbilityCopy {
 
 /** What a choreography asks for; the presenter measures the source and the
  *  stack slot at presentation time. */
-export type AbilityCopyRequest = Omit<ActiveAbilityCopy, "id" | "from" | "to" | "size">;
+export type AbilityCopyRequest = Omit<ActiveAbilityCopy, "id" | "from" | "to" | "size" | "angleDeg">;
 
 /** A countered spell's fizzle where it sits on the stack. */
 export interface ActiveFizzle {
@@ -316,6 +320,7 @@ export interface ClassicPresenter {
     timeScale: number,
     objectId: ObjectId,
     snapshotSeq: number,
+    destinationPose?: CardPose,
   ): void;
   spawnMillReveal(
     cards: MillCard[],

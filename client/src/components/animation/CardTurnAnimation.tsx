@@ -38,6 +38,7 @@ export function CardTurnAnimation({ turn, onComplete }: CardTurnAnimationProps) 
     top: position.y,
     width: position.width,
     height: position.height,
+    rotate: `${position.angleDeg ?? 0}deg`,
     pointerEvents: "none" as const,
     zIndex: 46,
     perspective: `${TRANSFORM_PERSPECTIVE_PX}px`,
