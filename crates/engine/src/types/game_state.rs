@@ -7291,6 +7291,14 @@ pub struct PendingPlayerScopeChoice {
     pub selections: Vec<(PlayerId, ObjectIncarnationRef)>,
 }
 
+/// CR 805.6 + CR 514.1: all required hand choices precede the team's discards.
+/// An empty chooser queue on a parked batch means delivery paused on a replacement.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PendingCleanupDiscards {
+    pub choices: VecDeque<(PlayerId, usize)>,
+    pub selected: VecDeque<(PlayerId, ObjectIncarnationRef)>,
+}
+
 /// CR 101.4: the choices of a choose-all-then-act scoped unless poll
 /// (Rottenmouth Viper: "Then for each blight counter on it, each opponent loses
 /// 4 life unless that player sacrifices a nonland permanent of their choice or
@@ -31059,9 +31067,9 @@ declare_game_state! {
     /// Actors whose [`PriorityPassingMode::AutoPass`] window is interrupted: a
     /// new object controlled by an opponent was put onto (or copied onto) the
     /// stack while they held the mode. The mode itself is untouched, so it stays
-    /// the single persisted preference. Cleared when the actor takes any real
-    /// game action or changes mode. An unchanged preference sync, reconnect
-    /// or subsequent change to the stack does not acknowledge that activity.
+    /// the single persisted preference. Cleared when the actor answers priority,
+    /// explicitly authorizes passes, or changes mode. A required pre-priority
+    /// choice or unchanged preference sync does not acknowledge that activity.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub priority_passing_interrupted: BTreeSet<PlayerId>,
 
@@ -32120,6 +32128,8 @@ declare_game_state! {
     /// has moved yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_player_scope_choice: Option<PendingPlayerScopeChoice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pending_cleanup_discards: Option<Box<PendingCleanupDiscards>>,
     /// CR 101.4 + CR 118.12a: player-scoped unless-payment poll retained
     /// across one-seat sacrifice choices and replacement pauses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -42514,6 +42524,7 @@ impl GameState {
             repeat_process_requested: None,
             pending_player_scope_sacrifice_choice: None,
             pending_player_scope_choice: None,
+            pending_cleanup_discards: None,
             pending_player_scope_unless_payment: None,
             pending_simultaneous_unless: None,
             pending_player_scope_unless_punishment: None,
@@ -46788,6 +46799,7 @@ impl GameState {
             last_discover_value: _,
             pending_player_scope_sacrifice_choice: _,
             pending_player_scope_choice: _,
+            pending_cleanup_discards: _,
             pending_player_scope_unless_payment: _,
             pending_player_scope_unless_punishment: _,
             pending_discard_batch: _,
@@ -46952,6 +46964,7 @@ impl GameState {
             && self.pending_player_scope_sacrifice_choice.is_none()
             && self.pending_simultaneous_unless.is_none()
             && self.pending_discard_batch.is_none()
+            && self.pending_cleanup_discards.is_none()
             && self.pending_hero_event.is_none()
             && self.pending_combat_lifelink.is_none()
             && self.pending_simultaneous_token_clause.is_none()
@@ -48526,6 +48539,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         //     COMPARING it can never suppress a legitimate loop's detection.
         pending_player_scope_sacrifice_choice: _,
         pending_player_scope_choice: _,
+        pending_cleanup_discards: _,
         pending_player_scope_unless_payment: _,
         //   - `pending_simultaneous_unless`: COMPARED (hand-written `impl PartialEq` conjunct) —
         //     a paused choose-all-then-act unless poll, classified like
@@ -49073,6 +49087,7 @@ impl PartialEq for GameState {
             && self.pending_player_scope_sacrifice_choice
                 == other.pending_player_scope_sacrifice_choice
             && self.pending_player_scope_choice == other.pending_player_scope_choice
+            && self.pending_cleanup_discards == other.pending_cleanup_discards
             && self.pending_player_scope_unless_payment
                 == other.pending_player_scope_unless_payment
             && self.pending_simultaneous_unless == other.pending_simultaneous_unless

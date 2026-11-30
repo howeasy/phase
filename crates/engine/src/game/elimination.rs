@@ -3055,6 +3055,7 @@ pub(super) fn end_game(
     super::conspiracy::reveal_face_down_conspiracies_at_game_end(state, events);
     events.push(GameEvent::GameOver { winner });
     state.waiting_for = WaitingFor::GameOver { winner };
+    state.pending_cleanup_discards = None;
 
     // CR 104.1: this is the game-layer instant at which the game ends, so player
     // control ends here too. CR 800.4a's leave-game teardown covers only the

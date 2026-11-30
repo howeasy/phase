@@ -970,15 +970,24 @@ pub(crate) fn discard_caused_by_effect_with_source(
     // and park `PendingDiscardBatch` themselves, so they never reach this
     // install and the two carriers cannot coexist.
     if matches!(outcome, DiscardOutcome::NeedsReplacementChoice(_)) {
-        debug_assert!(state.pending_single_discard.is_none());
-        state.pending_single_discard =
-            Some(Box::new(crate::types::game_state::PendingSingleDiscard {
-                paused_card: pin_paused_occurrence(state, object_id),
-                player,
-                source_id,
-            }));
+        let card = pin_paused_occurrence(state, object_id);
+        park_single_discard(state, card, player, source_id);
     }
     outcome
+}
+
+pub(crate) fn park_single_discard(
+    state: &mut GameState,
+    paused_card: ObjectIncarnationRef,
+    player: PlayerId,
+    source_id: Option<ObjectId>,
+) {
+    debug_assert!(state.pending_single_discard.is_none());
+    state.pending_single_discard = Some(Box::new(crate::types::game_state::PendingSingleDiscard {
+        paused_card,
+        player,
+        source_id,
+    }));
 }
 
 /// One game-selected discard batch: who, how many, from what pool, and why.

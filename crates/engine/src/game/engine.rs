@@ -1603,12 +1603,21 @@ fn apply_action_boundary_core(
             follow_up_failure: None,
         });
     }
-    // CR 117.3d: an authorized, non-preference action by the actor is their own
-    // answer to an interrupted AutoPass window. The latch is dropped before the
-    // action resolves, so the mode (never cleared here) resumes passing once the
-    // actor has responded. Preference re-sends and reconnects are
-    // actor-scoped preferences and leave the window interrupted.
-    if !is_actor_scoped_preference {
+    // CR 117.5 + CR 603.3b: constructing and ordering triggers comes before
+    // priority. Only an actual priority decision or explicit consent to pass
+    // acknowledges the opposing object; required choices don't answer it.
+    if (matches!(state.waiting_for, WaitingFor::Priority { .. })
+        && !action.is_submitter_scoped()
+        && !matches!(action, GameAction::RevokeResolveAllConsent { .. }))
+        || matches!(
+            action,
+            GameAction::SetAutoPass { .. }
+                | GameAction::RespondResolveAllConsent {
+                    decision: ResolveAllConsentDecision::Grant,
+                    ..
+                }
+        )
+    {
         state
             .priority_passing_interrupted
             .remove(&authenticated_actor);

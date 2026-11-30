@@ -524,8 +524,8 @@ fn kharn_reversion_with_discard_stacks_once_after_the_discard() {
     );
     assert_eq!(
         controller(&runner, kharn),
-        P0,
-        "REACH: the reversion was already published"
+        P1,
+        "CR 514.1 precedes CR 514.2: control has not reverted during selection"
     );
 
     runner

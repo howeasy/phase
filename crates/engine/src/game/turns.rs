@@ -2,6 +2,7 @@ use std::collections::{HashSet, VecDeque};
 
 use crate::analysis::resource::ResourceAxis;
 use crate::game::filter::{matches_target_filter_including_phased_out, FilterContext};
+use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::game::replacement::{self, ReplacementResult};
 use crate::types::ability::{
     ControlWindow, DelayedTriggerCondition, Duration, EffectKind, GameRestriction,
@@ -12,8 +13,9 @@ use crate::types::events::GameEvent;
 use crate::types::format::GameFormat;
 use crate::types::game_state::{
     AutoPassMode, EmptyPoolLifeLossCause, ExtraPhase, ExtraTurn, GameState, InsertedPhaseResume,
-    LoopCollapseAxis, PayableResource, PendingCounterAddition, PendingEffectResolved,
-    PendingEmptyPoolLifeLoss, StepEntryResume, TurnBoundary, UntapStepProgress, WaitingFor,
+    LoopCollapseAxis, PayableResource, PendingCleanupDiscards, PendingCounterAddition,
+    PendingEffectResolved, PendingEmptyPoolLifeLoss, StepEntryResume, TurnBoundary,
+    UntapStepProgress, WaitingFor,
 };
 use crate::types::identifiers::{ExtraTurnId, ObjectId};
 use crate::types::phase::{Phase, PhaseGroup, TurnSegment};
@@ -283,7 +285,7 @@ pub(super) fn projected_pass_step(state: &GameState) -> Option<Phase> {
             if added || !state.extra_phases.is_empty() || !state.extra_phase_resume.is_empty() {
                 return projected_replaced_step(state);
             }
-            return None;
+            return cleanup_discard_requirements(state).next().map(|_| next);
         }
         return Some(next);
     }
@@ -315,7 +317,10 @@ fn projected_replaced_step(state: &GameState) -> Option<Phase> {
         {
             continue;
         }
-        if next != Phase::Cleanup || in_added_unit(&cursor) {
+        if next != Phase::Cleanup
+            || in_added_unit(&cursor)
+            || cleanup_discard_requirements(&cursor).next().is_some()
+        {
             return Some(next);
         }
         // Natural cleanup normally names the turn boundary. An inserted unit
@@ -3428,6 +3433,31 @@ fn clear_cleanup_damage(state: &mut GameState, events: &mut Vec<GameEvent>) {
     }
 }
 
+/// CR 810.2 + CR 805.4a + CR 810.5 + CR 514.1: a shared turn, but
+/// separate hands and maxima. Projection reads counts without copying cards.
+fn cleanup_discard_requirements(state: &GameState) -> impl Iterator<Item = (PlayerId, usize)> + '_ {
+    super::players::turn_players(state)
+        .into_iter()
+        .filter_map(move |id| {
+            let hand = &state.players.iter().find(|p| p.id == id)?.hand;
+            let excess = hand.len().saturating_sub(maximum_hand_size(state, id)?);
+            (excess != 0).then_some((id, excess))
+        })
+}
+
+fn cleanup_prompt(state: &GameState, player: PlayerId, count: usize) -> WaitingFor {
+    let seat = state
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .expect("turn player");
+    WaitingFor::DiscardToHandSize {
+        player,
+        count,
+        cards: seat.hand.iter().copied().collect(),
+    }
+}
+
 /// Execute the cleanup step. Returns `Some(WaitingFor)` if the player must
 /// choose which cards to discard down to maximum hand size, or `None` if
 /// cleanup completes immediately.
@@ -3439,6 +3469,33 @@ fn clear_cleanup_damage(state: &mut GameState, events: &mut Vec<GameEvent>) {
 /// waiting for this cleanup step (collected with them), and any batch parked
 /// before cleanup, settled together at the tail of this function.
 pub fn execute_cleanup(state: &mut GameState, events: &mut Vec<GameEvent>) -> Option<WaitingFor> {
+    let first = {
+        let mut owed = cleanup_discard_requirements(state);
+        owed.next()
+            .map(|first| (first, owed.collect::<VecDeque<_>>()))
+    };
+    if let Some(((player, count), mut rest)) = first {
+        if !rest.is_empty() {
+            rest.push_front((player, count));
+            state.pending_cleanup_discards = Some(Box::new(PendingCleanupDiscards {
+                choices: rest,
+                selected: VecDeque::new(),
+            }));
+        }
+        // The step-begin event will no longer be in the discard answer's buffer.
+        if let Some(start) = events.iter().rposition(|event| {
+            matches!(event, GameEvent::PhaseChanged { phase: Phase::Cleanup })
+        }) {
+            defer_cleanup_observers(state, events, start);
+        }
+        return Some(cleanup_prompt(state, player, count));
+    }
+    finish_cleanup_actions(state, events);
+    stack_cleanup_triggers(state, events)
+}
+
+/// CR 514.2: run once per cleanup, after every required discard.
+fn finish_cleanup_actions(state: &mut GameState, events: &mut Vec<GameEvent>) {
     // Snapshot this turn's attacks so "attacked you during their last
     // turn" (Avenge / O-Kagachi / Weathered Sentinels) can query each player's
     // most recent completed turn. CR 508.6 supplies the SEMANTICS — a player has
@@ -3603,10 +3660,8 @@ pub fn execute_cleanup(state: &mut GameState, events: &mut Vec<GameEvent>) -> Op
         // gain-side abilities come from the reverted board. The delayed "when you
         // lose control ... this turn" abilities still exist here, because the
         // CR 514.2 "this turn" prune below has not run yet. CR 514.3a + CR 603.3b:
-        // they are put on the stack only "at this point", after the rest of
-        // CR 514.2 and the CR 514.1 discard, as one batch: by the deferred drain
-        // at the tail of this function, or, when cleanup pauses for the discard,
-        // by the pipeline that settles the discard answer.
+        // they are put on the stack only after the rest of CR 514.2, together
+        // with any triggers from the preceding CR 514.1 discards.
         super::triggers::collect_unclaimed_triggers_into_deferred(
             state,
             events,
@@ -3712,36 +3767,11 @@ pub fn execute_cleanup(state: &mut GameState, events: &mut Vec<GameEvent>) -> Op
         );
     }
 
-    let active = state.active_player;
-
-    // CR 514.1 + CR 402.2: Only the *active* player discards down to maximum hand size.
-    // Non-active players keep their cards regardless of hand size until their own cleanup.
-    if let Some(max_hand_size) = maximum_hand_size(state, active) {
-        let player = state
-            .players
-            .iter()
-            .find(|p| p.id == active)
-            .expect("active player exists");
-
-        let hand_size = player.hand.len();
-        if hand_size > max_hand_size {
-            let count = hand_size - max_hand_size;
-            let cards = player.hand.iter().copied().collect();
-            return Some(WaitingFor::DiscardToHandSize {
-                player: active,
-                count,
-                cards,
-            });
-        }
-    }
-
-    // CR 514.2: Remove cleanup damage, preserving any permanent protected by a
-    // "Damage isn't removed during cleanup steps" static (shared with the
-    // deferred discard path so the protection holds regardless of discard).
     clear_cleanup_damage(state, events);
-
     clear_saddled_designations(state);
+}
 
+fn stack_cleanup_triggers(state: &mut GameState, events: &mut Vec<GameEvent>) -> Option<WaitingFor> {
     // CR 514.3a: "At this point, the game checks to see if any state-based
     // actions would be performed and/or ANY TRIGGERED ABILITIES ARE WAITING TO
     // BE PUT ONTO THE STACK (including those that trigger 'at the beginning of
@@ -3967,35 +3997,72 @@ fn compute_maximum_hand_size(state: &GameState, player: PlayerId) -> usize {
     }
 }
 
-/// Complete the cleanup step after the player has chosen cards to discard.
-/// Discards the selected cards and clears damage (the parts of cleanup that
-/// were deferred while waiting for player input).
-/// CR 514.1: Discard down to maximum hand size at cleanup.
-/// Routes through the replacement pipeline so Madness (CR 702.35) etc. can intercept.
-/// Returns `true` if a replacement choice interrupted the discard loop.
+/// CR 805.6: accept each head's choice before moving any card. Returns true
+/// when another chooser or a discard replacement owns the next action.
 pub fn finish_cleanup_discard(
     state: &mut GameState,
     player: PlayerId,
-    chosen: &[crate::types::identifiers::ObjectId],
+    chosen: &[ObjectId],
     events: &mut Vec<GameEvent>,
 ) -> bool {
-    for &card_id in chosen {
+    let mut batch = state
+        .pending_cleanup_discards
+        .take()
+        .map(|batch| *batch)
+        .unwrap_or_default();
+    if let Some((expected, _)) = batch.choices.pop_front() {
+        debug_assert_eq!(expected, player);
+    }
+    batch.selected.extend(chosen.iter().map(|&id| {
+        let card = super::effects::discard::pin_paused_occurrence(state, id);
+        (player, card)
+    }));
+    while let Some(&(next, count)) = batch.choices.front() {
+        if super::players::is_alive(state, next) {
+            state.waiting_for = cleanup_prompt(state, next, count);
+            state.pending_cleanup_discards = Some(Box::new(batch));
+            return true;
+        }
+        batch.choices.pop_front();
+    }
+    deliver_cleanup_discards(state, batch, events.len(), events)
+}
+
+/// CR 603.2 + CR 514.3a: observe the discards while their watchers still exist,
+/// but don't stack any triggers between replacements or before cleanup ends.
+fn defer_cleanup_observers(state: &mut GameState, events: &[GameEvent], start: usize) {
+    if start < events.len() {
+        super::triggers::collect_unclaimed_triggers_into_deferred(state, events, start, None);
+        super::triggers::claim_events_for_ordinary_collection(state, events, start);
+    }
+}
+
+pub(super) fn deliver_cleanup_discards(
+    state: &mut GameState,
+    mut batch: PendingCleanupDiscards,
+    start: usize,
+    events: &mut Vec<GameEvent>,
+) -> bool {
+    while let Some((player, card)) = batch.selected.pop_front() {
+        // CR 400.7: a replacement must not discard a new incarnation of a pick.
+        if !card.is_current(state) {
+            continue;
+        }
         if let super::effects::discard::DiscardOutcome::NeedsReplacementChoice(choice_player) =
-            super::effects::discard::discard_as_cost(state, card_id, player, events)
+            super::effects::discard::discard_as_cost(state, card.object_id, player, events)
         {
+            // CR 701.9c: a replaced discard can move the card outside the graveyard.
+            super::effects::discard::park_single_discard(state, card, player, None);
             state.waiting_for =
                 super::replacement::replacement_choice_waiting_for(choice_player, state);
-            // Known limitation: remaining discards and damage clearing (CR 514.2)
-            // are skipped when a replacement choice interrupts mid-cleanup.
+            state.pending_cleanup_discards = Some(Box::new(batch));
+            defer_cleanup_observers(state, events, start);
             return true;
         }
     }
 
-    // CR 514.2: Clear cleanup damage deferred from execute_cleanup — through the
-    // same shared helper so a "Damage isn't removed during cleanup steps" static
-    // (Patient Zero, Ancient Adamantoise, …) still preserves protected marked
-    // damage even when the active player had to discard to maximum hand size.
-    clear_cleanup_damage(state, events);
+    defer_cleanup_observers(state, events, start);
+    finish_cleanup_actions(state, events);
     false
 }
 
