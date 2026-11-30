@@ -3,6 +3,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -56,6 +57,7 @@ import { formatLifeReadout, lifeReadout } from "../hooks/useDisplayedLife.ts";
 import { useLocalizedCardContent } from "../hooks/useLocalizedCardContent.ts";
 import { CardTextReference } from "../components/card/CardTextReference.tsx";
 import { useGameViewportLock } from "../hooks/useGameViewportLock.ts";
+import { observeViewportSize, screenScale } from "../utils/screenScale.ts";
 import { FlexEditOverlay } from "../components/flexlayout/FlexEditOverlay.tsx";
 import { DraggableWidget } from "../components/flexlayout/DraggableWidget.tsx";
 import { BetweenGamesSideboardModal } from "../components/multiplayer/BetweenGamesSideboardModal.tsx";
@@ -163,6 +165,7 @@ import { TurnStatusLine } from "../components/hud/TurnStatusLine.tsx";
 import { DayNightBadge } from "../components/hud/HudBadges.tsx";
 import { GraveyardPile } from "../components/zone/GraveyardPile.tsx";
 import { LibraryPile } from "../components/zone/LibraryPile.tsx";
+import { CommandDock } from "../components/zone/CommandDock.tsx";
 import { ExilePile } from "../components/zone/ExilePile.tsx";
 import { ZoneViewer } from "../components/zone/ZoneViewer.tsx";
 import {
@@ -1382,6 +1385,16 @@ function GamePageContent({
     return () => window.removeEventListener("keydown", handler);
   }, []);
 
+  useLayoutEffect(() => {
+    const style = document.documentElement.style;
+    const sync = () => style.setProperty("--screen-scale", String(screenScale()));
+    const stop = observeViewportSize(sync);
+    return () => {
+      stop();
+      style.removeProperty("--screen-scale");
+    };
+  }, []);
+
   // Sync card size preference to CSS custom properties
   const cardSize = usePreferencesStore((s) => s.cardSize);
   // Keys BattlefieldBackground so a mode/seat change remounts it with a fresh
@@ -1524,10 +1537,7 @@ function GamePageContent({
 
 
 
-  // The action rail's Flex Layout box scale. The rail is a fixed 300px column
-  // scaled inward from its docked corner, so its on-screen width is
-  // 300 × scale; the hand reserve (and the plate shift and fan budget derived
-  // from it, see index.css) must follow it or a scaled-up rail covers the fan.
+  // Flex Layout's scale is independent of the screen-scaled layout width.
   const actionRailScale = usePreferencesStore((s) => s.flexLayout.scales?.actionRail ?? 1);
   // The bottom-left pile cluster's Flex Layout box scale, which widens it
   // inward from its docked corner. The hand's left reserve and the fan budget
@@ -1547,13 +1557,8 @@ function GamePageContent({
     "--game-targeting-prompt-top": splitBoardActive
       ? isMobile ? "4.25rem" : "4.75rem"
       : "0.25rem",
-    // The desktop corner column: its width follows the rail's stored box scale.
-    // Only the width is set here; index.css's `[data-corner-column]` desktop
-    // rule re-derives the reserve and the fan budget from it on this same
-    // element. Below `lg` the `:root` zeroes stand (the rail is not a column
-    // there), so a portrait phone keeps today's geometry. A rail the user
-    // dragged elsewhere keeps this reserve: the dock stays reserved, and the
-    // moved rail is their own placement.
+    // CSS composes the desktop layout width and widget scale on this element.
+    // The hand keeps its dock reservation even while the widget is dragged.
     //
     // A spectator has no corner column (no action buttons), so the hand does
     // not reserve its width on the right. It still shows the pile cluster, so
@@ -1578,7 +1583,7 @@ function GamePageContent({
         // desktop hand row and fan budget reserve it.
         ? { "--hand-piles-reserve": "0px" }
         : {
-            "--corner-column-width": `calc(300px * ${actionRailScale})`,
+            "--action-rail-widget-scale": String(actionRailScale),
             "--player-piles-widget-scale": `${playerPilesScale}`,
             // The desktop game log docks beside the board (`lg:w-80`), so the
             // fan's budget gives up its width too.
@@ -1587,10 +1592,10 @@ function GamePageContent({
   } as CSSProperties & Record<`--${string}`, string>;
   const playerZoneRailStyle: ZoneRailStyle = isMobile
     ? { "--card-w": "28px", "--card-h": "39px" }
-    : { "--card-w": "clamp(45px, 4.5vw, 70px)", "--card-h": "clamp(63px, 6.3vw, 98px)" };
+    : { "--card-w": "max(clamp(45px, 4.5vw, 70px), min(6.48vh, 3.65vw))", "--card-h": "max(clamp(63px, 6.3vw, 98px), min(9.07vh, 5.11vw))" };
   const pileSize = isMobile
     ? { width: "38px", height: "53px" }
-    : { width: "clamp(45px, 4.5vw, 70px)", height: "clamp(63px, 6.3vw, 98px)" };
+    : { width: "max(clamp(45px, 4.5vw, 70px), min(6.48vh, 3.65vw))", height: "max(clamp(63px, 6.3vw, 98px), min(9.07vh, 5.11vw))" };
   const handleViewZone = useCallback(
     (
       zone: "graveyard" | "exile" | "library",
@@ -1790,11 +1795,12 @@ function GamePageContent({
               <DraggableWidget
                 target={{ kind: "widget", key: "opponentPiles" }}
                 flexZone="opponentPiles"
-                className="flex items-start justify-self-end gap-1.5 px-1 py-1"
+                className="flex flex-col items-end justify-self-end gap-1 px-1 py-1"
                 style={playerZoneRailStyle}
               >
                 {activeOpponentId != null ? (
                   <>
+                  <div className="flex items-start gap-1.5">
                     <ExilePile
                       playerId={activeOpponentId}
                       size={pileSize}
@@ -1820,6 +1826,12 @@ function GamePageContent({
                         }
                       />
                     )}
+                  </div>
+                  {/* Mirrors the viewer's corner: their command card sits back
+                      by their piles, not out beside their permanents. */}
+                  {slimBar && (
+                    <CommandDock playerId={activeOpponentId} isMirrored={false} splitOverview={false} />
+                  )}
                   </>
                 ) : null}
               </DraggableWidget>
@@ -1834,6 +1846,7 @@ function GamePageContent({
             oppHud={oppHud}
             playerHud={slimBar ? undefined : playerHud}
             commandZoneInCorner={!isSpectatorMode && !isMobile}
+            commandUnderPiles={renderFocusedOpponentTopRow && slimBar}
             onKickPlayer={isP2PHost ? handleKickPlayer : undefined}
             onViewZone={handleViewZone}
             tableWashHost={tableWashHost}
@@ -2992,13 +3005,7 @@ function MulliganDecisionPrompt({
       }
     >
       <div
-        className="modal-card-area flex min-h-0 flex-1 items-center justify-center"
-        style={
-          {
-            "--card-w": "clamp(140px, 18vw, 257px)",
-            "--card-h": "clamp(196px, 25.2vw, 360px)",
-          } as React.CSSProperties
-        }
+        className="modal-card-area mulligan-card-area flex min-h-0 flex-1 items-center justify-center"
       >
         <div className="w-full overflow-x-auto pb-4 pt-8">
           <div className="mx-auto flex w-max min-w-full items-center justify-center px-2 sm:px-4">
@@ -3030,7 +3037,6 @@ function MulliganDecisionPrompt({
                   ownerPrinting={obj.printing}
                   ownerPrintedRef={obj.printed_ref}
                   size="normal"
-                  className="h-[clamp(200px,40vh,360px)] w-[clamp(143px,28.6vh,257px)]"
                 />
               </motion.div>
             ))}
@@ -3091,13 +3097,7 @@ function CompanionRevealPrompt({
       }
     >
       <div
-        className="modal-card-area flex min-h-0 flex-1 items-center justify-center"
-        style={
-          {
-            "--card-w": "clamp(140px, 18vw, 257px)",
-            "--card-h": "clamp(196px, 25.2vw, 360px)",
-          } as React.CSSProperties
-        }
+        className="modal-card-area mulligan-card-area flex min-h-0 flex-1 items-center justify-center"
       >
         <div className="w-full overflow-x-auto pb-4 pt-8">
           <div className="mx-auto flex w-max min-w-full items-center justify-center px-2 sm:px-4">
@@ -3127,7 +3127,6 @@ function CompanionRevealPrompt({
                 <CardImage
                   cardName={choice.name}
                   size="normal"
-                  className="h-[clamp(200px,40vh,360px)] w-[clamp(143px,28.6vh,257px)]"
                 />
               </motion.div>
             ))}
@@ -3221,13 +3220,7 @@ function MulliganBottomCardsPrompt({
       }
     >
       <div
-        className="modal-card-area flex min-h-0 flex-1 items-center justify-center"
-        style={
-          {
-            "--card-w": "clamp(140px, 18vw, 257px)",
-            "--card-h": "clamp(196px, 25.2vw, 360px)",
-          } as React.CSSProperties
-        }
+        className="modal-card-area mulligan-card-area flex min-h-0 flex-1 items-center justify-center"
       >
         <div className="w-full overflow-x-auto pb-4 pt-8">
           <div className="mx-auto flex w-max min-w-full items-center justify-center px-2 sm:px-4">
@@ -3237,7 +3230,7 @@ function MulliganBottomCardsPrompt({
                 <motion.button
                   key={obj.id}
                   onClick={() => cycleSelectedCard(obj.id, count)}
-                  className={`flex-shrink-0 rounded-[18px] p-1 transition hover:z-50 ${
+                  className={`flex-shrink-0 rounded-[18px] p-1 lg:px-0 transition hover:z-50 ${
                     isSelected
                       ? "z-40 ring-2 ring-cyan-300 shadow-[0_0_0_1px_rgba(103,232,249,0.55)] opacity-75"
                       : "hover:shadow-[0_0_24px_rgba(56,189,248,0.22)]"
@@ -3263,7 +3256,6 @@ function MulliganBottomCardsPrompt({
                     ownerPrinting={obj.printing}
                     ownerPrintedRef={obj.printed_ref}
                     size="normal"
-                    className="h-[clamp(200px,40vh,360px)] w-[clamp(143px,28.6vh,257px)]"
                   />
                 </motion.button>
               );

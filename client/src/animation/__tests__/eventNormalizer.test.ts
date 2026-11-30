@@ -4,7 +4,6 @@ import type { GameObject, GameEvent, GameState, StackEntry } from "../../adapter
 import { buildGameState, buildPlayers, buildStackEntry } from "../../test/factories/gameStateFactory";
 import { buildGameObject, buildObjectMap } from "../../test/factories/gameObjectFactory";
 import { normalizeEvents } from "../eventNormalizer";
-import { DRAW_FLIGHT_MS, FLIGHT_STAGGER_MS } from "../cardFlightTiming";
 import { ALL_TARGETS_FIZZLE_TOTAL_MS } from "../allTargetsFizzle";
 import { COUNTER_FIZZLE_MS } from "../counterFizzle";
 import {
@@ -49,6 +48,14 @@ function counterAdded(objectId: number): GameEvent {
 }
 
 describe("normalizeEvents", () => {
+  it("keeps the resolving token source until its cards mount, without delaying unrelated stack exits", () => {
+    const steps = normalizeEvents([...tokenEtbPair(11), ...tokenEtbPair(12),
+      { type: "ZoneChanged", data: { object_id: 99, from: "Stack", to: "Graveyard" } },
+      { type: "ZoneChanged", data: { object_id: 73, from: "Stack", to: "Graveyard" } },
+    ]);
+    const departures = steps.flatMap(step => step.effects).filter(e => e.event.type === "ZoneChanged" && e.event.data.from === "Stack");
+    expect(departures.map(e => e.leavesAfterTokens === true)).toEqual([true, false]);
+  });
   it("returns empty array for empty events", () => {
     expect(normalizeEvents([])).toEqual([]);
   });
@@ -303,16 +310,14 @@ describe("normalizeEvents", () => {
     expect(steps[0].effects.map(({ event }) => event)).toEqual(events);
   });
 
-  it("ZoneChanged groups with preceding cause (SpellCast)", () => {
-    const events: GameEvent[] = [
-      { type: "SpellCast", data: { card_id: 1, controller: 0, object_id: 1 } },
-      { type: "ZoneChanged", data: { object_id: 1, from: "Stack", to: "Battlefield" } },
-    ];
 
-    const steps = normalizeEvents(events);
-    expect(steps).toHaveLength(1);
-    expect(steps[0].effects).toHaveLength(2);
-    expect(steps[0].duration).toBe(500); // max(500, 400) = 500
+  it("reads the fetched permanent for 260 ms before shuffling, at the same pace as the flight", () => {
+    const events: GameEvent[] = [
+      { type: "ZoneChanged", data: { object_id: 1, from: "Library", to: "Battlefield" } },
+      { type: "PlayerPerformedAction", data: { player_id: 0, action: "ShuffledLibrary" } },
+    ];
+    expect(normalizeEvents(events, { pacingMultipliers: { combat: 1, banners: 1, effects: 2 } })
+      .map(step => step.duration)).toEqual([1000, 616]);
   });
 
   it("LifeChanged groups with concurrent DamageDealt step", () => {
@@ -474,6 +479,12 @@ describe("normalizeEvents", () => {
 
     expect(steps).toHaveLength(1);
     expect(steps[0].effects[0]?.event.type).toBe("ZoneChanged");
+  });
+  it("finishes the incoming cast before starting that card's outgoing resolution", () => {
+    const cast: GameEvent = { type: "SpellCast", data: { card_id: 1, controller: 0, object_id: 1 } };
+    const resolve: GameEvent = { type: "ZoneChanged", data: { object_id: 1, from: "Stack", to: "Battlefield" } };
+    expect(normalizeEvents([cast, resolve]).map(step => step.effects.map(effect => effect.event)))
+      .toEqual([[cast], [resolve]]);
   });
 
   it("animates every counter in its own step, dropping none", () => {
@@ -801,7 +812,7 @@ describe("normalizeEvents", () => {
       // The New flight leaves at its own 90 ms gap (340 + 90), and a draw the
       // layer hands back late still gets the whole 450 ms Classic flight after
       // its face-readiness wait.
-      expect(steps[0].duration).toBe(CARD_VFX_FALLBACK_MAX_MS + CARD_DRAW_FLIGHT_MS);
+      expect(steps[0].duration).toBe(CARD_VFX_FALLBACK_MAX_MS + CARD_DRAW_FLIGHT_MS + CARD_DRAW_FLIGHT_STAGGER_MS);
     });
 
     it("covers a large New-style drawing batch's last flight in full", () => {
@@ -809,7 +820,7 @@ describe("normalizeEvents", () => {
       const steps = normalizeEvents(ids.map(draw), { cardDrawPresentation: "new" });
 
       expect(steps).toHaveLength(1);
-      expect(steps[0].duration).toBeGreaterThanOrEqual(340 + 19 * 90);
+      expect(steps[0].duration).toBe(CARD_VFX_FALLBACK_MAX_MS + CARD_DRAW_FLIGHT_MS + 19 * CARD_DRAW_FLIGHT_STAGGER_MS);
     });
 
     it("covers New-style draws per hand instead of queueing the table", () => {
@@ -819,7 +830,7 @@ describe("normalizeEvents", () => {
           postEventState: state,
           cardDrawPresentation: "new",
         });
-        expect(step.duration).toBe(DRAW_FLIGHT_MS + 19 * FLIGHT_STAGGER_MS);
+        expect(step.duration).toBe(CARD_VFX_FALLBACK_MAX_MS + CARD_DRAW_FLIGHT_MS + 19 * CARD_DRAW_FLIGHT_STAGGER_MS);
       }
     });
 

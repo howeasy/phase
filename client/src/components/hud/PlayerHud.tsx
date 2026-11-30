@@ -177,6 +177,7 @@ export function PlayerHud({ ref }: PlayerHudProps) {
   return (
     <div
       ref={ref}
+      style={{ zoom: "var(--screen-scale)" }}
       data-player-hud={playerId}
       data-phased-out={isPhasedOut ? "true" : undefined}
       className={slimBar

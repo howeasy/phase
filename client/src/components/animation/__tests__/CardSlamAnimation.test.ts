@@ -138,7 +138,8 @@ describe("applyCardSlam", () => {
     vi.advanceTimersByTime((band.flightMs + band.returnMs) * 2);
   });
 
-  it("cleans up an expired slam without replaying its damage feedback", () => {
+  it.each(["visible", "hidden"] as const)("delivers an overdue impact only with a visible board (%s)", visibility => {
+    const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue(visibility);
     const frames: FrameRequestCallback[] = [];
     const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
       frames.push(callback);
@@ -149,9 +150,10 @@ describe("applyCardSlam", () => {
     const start = performance.now();
     applyCardSlam(el, 400, 0, 1, impact, start);
     frames.shift()!(start + 1000);
-    expect(impact).not.toHaveBeenCalled();
+    expect(impact).toHaveBeenCalledTimes(visibility === "visible" ? 1 : 0);
     expect(el.style.translate).toBe("");
     raf.mockRestore();
+    state.mockRestore();
   });
 });
 

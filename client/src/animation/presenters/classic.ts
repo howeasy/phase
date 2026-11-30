@@ -8,6 +8,7 @@
 import { audioManager } from "../../audio/AudioManager.ts";
 import { applyScreenShake } from "../../components/animation/ScreenShake.tsx";
 import { damageTier } from "../markerTiming";
+import { flightOwnsLanding } from "../cardLanding.ts";
 import type { ParticleCanvasHandle } from "../../components/animation/ParticleCanvas.tsx";
 import {
   OPPONENT_HAND_VERTICAL_SCALE,
@@ -650,9 +651,9 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
   };
 
   return {
-    spawnFloat: (position, value, color) => {
+    spawnFloat: (position, value, color, pace) => {
       const id = ++floatIdCounter;
-      deps.setFloats((prev) => [...prev, { id, value, position, color }]);
+      deps.setFloats((prev) => [...prev, { id, value, position, color, pace }]);
     },
 
     spawnDeathClone: (position, cardName) => {
@@ -677,6 +678,7 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
       const id = ++castArcIdCounter;
       // The arc carries the card itself: hide its surfaces (hand, stack entry,
       // destination) until the arc lands, so no frame shows two copies.
+      if (mode === "resolve-permanent" || mode === "fetch") flightOwnsLanding(objectId, snapshotSeq);
       useAnimationStore.getState().veilFlight(objectId);
       deps.setCastArcs((previous) => [
         ...previous,
@@ -684,11 +686,11 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
       ]);
     },
 
-    spawnMillReveal: (cards, timing, from, to, timeScale) => {
+    spawnMillReveal: (cards, timing, from, to, timeScale, snapshotSeq) => {
       const id = ++millRevealIdCounter;
       deps.setMillReveals((prev) => [
         ...prev,
-        { id, cards, timing, from, to, timeScale },
+        { id, cards, timing, from, to, timeScale, snapshotSeq },
       ]);
     },
 
@@ -737,9 +739,9 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
       return { x: hud.x - 40, y: hud.y - 56, width: 80, height: 112 };
     },
 
-    spawnRippleReveal: (cards, from, timeScale) => {
+    spawnRippleReveal: (cards, from, timeScale, snapshotSeq) => {
       const id = ++rippleRevealIdCounter;
-      deps.setRippleReveals((prev) => [...prev, { id, cards, from, timeScale }]);
+      deps.setRippleReveals((prev) => [...prev, { id, cards, from, timeScale, snapshotSeq }]);
     },
 
     spawnFizzle: (fizzle: FizzleRequest) => {
@@ -1099,11 +1101,7 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
     queuePendingDeath: (request: PendingDeathRequest) => {
       deps.addPendingDeath({
         id: ++shatterIdCounter,
-        generation: request.generation,
-        snapshot: request.snapshot,
-        position: request.position,
-        readinessDeadlineMs: request.readinessDeadlineMs,
-        timeScale: request.timeScale,
+        ...request,
       });
     },
 
@@ -1112,7 +1110,7 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
 
     /** A damage hit landing: its sound, number and shake, and for a player the
      *  vignette. The presenter adds its own particles. */
-    landDamageHit: (position, amount, target, still) => {
+    landDamageHit: (position, amount, target, still, pace) => {
       audioManager.playSfx("DamageDealt");
       const id = ++floatIdCounter;
       const isPlayerTarget = "Player" in target;
@@ -1124,15 +1122,15 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
       if (!still) surface?.animate?.([
         { translate: "0" }, { translate: `${-nudge}px 0` }, { translate: `${nudge}px 2px` },
         { translate: `${-nudge / 2}px 0` }, { translate: "0" },
-      ], { duration: shakeMs * deps.pace });
+      ], { duration: shakeMs * pace });
       deps.setFloats((prev) => [
         ...prev,
-        { id, value: -amount, position, color: "#fb7185", damage: { width: rect?.width || 64, height: rect?.height || 88, still } },
+        { id, value: -amount, position, color: "#fb7185", pace, damage: { width: rect?.width || 64, height: rect?.height || 88, still } },
       ]);
 
       if (isPlayerTarget && !still && amount >= 7) {
         deps.setVignette({ damageAmount: amount });
-        setTimeout(() => deps.setVignette(null), 500 * deps.pace);
+        setTimeout(() => deps.setVignette(null), 500 * pace);
       }
     },
 

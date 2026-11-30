@@ -51,6 +51,7 @@ export function CommanderDamage({ playerId, compact = false }: CommanderDamagePr
 
   return (
     <div
+      style={{ zoom: "var(--screen-scale)" }}
       className={compact ? "flex flex-col gap-0.5" : "flex flex-col gap-1"}
       data-testid={`commander-damage-${playerId}`}
     >

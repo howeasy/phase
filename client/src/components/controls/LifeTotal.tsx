@@ -1,5 +1,5 @@
-import { motion } from "framer-motion";
-import { useEffect, useRef, useState } from "react";
+import { useReducedMotion } from "framer-motion";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { lifeChangeImpactDelayMs } from "../../animation/types.ts";
@@ -12,6 +12,7 @@ import { useLifeBarModel } from "../../hooks/useLifeBar.ts";
 import { usePresentationPace } from "../../hooks/usePresentationPace.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { damageCauseState } from "../animation/cardVfx/cardVfxSpecs.ts";
 
 interface LifeTotalProps {
@@ -37,6 +38,21 @@ export function LifeTotal({ playerId, size = "default", hideLabel = false }: Lif
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const pace = usePresentationPace();
+  const effectMultiplier = usePreferencesStore(s => s.pacingMultipliers.effects);
+  const effectPace = pace * effectMultiplier;
+  const reduced = useReducedMotion();
+  const number = useRef<HTMLSpanElement>(null);
+  const value = hasNoLifeTotal ? libraryCount : life;
+  const previous = useRef(value);
+  useLayoutEffect(() => {
+    if (previous.current === value) return;
+    previous.current = value;
+    if (!effectPace || reduced) return;
+    const pop = number.current?.animate?.([{ transform: "scale(1.3)" }, { transform: "none" }],
+      { duration: 200 * effectPace, easing: "linear" });
+    return () => pop?.cancel();
+  }, [effectPace, reduced, value]);
+  useEffect(() => () => { if (flashTimerRef.current) clearTimeout(flashTimerRef.current); }, []);
   const impactTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Engine-supplied totals are the sole authority for the displayed number —
@@ -56,7 +72,7 @@ export function LifeTotal({ playerId, size = "default", hideLabel = false }: Lif
       const flashLifeChange = () => {
         setFlashColor(lifeEvent.data.amount < 0 ? "red" : "green");
         if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
-        flashTimerRef.current = setTimeout(() => setFlashColor(null), 400);
+        flashTimerRef.current = setTimeout(() => setFlashColor(null), 400 * effectPace);
       };
 
       // Same delay the overlay records the new total on, so the flash and the
@@ -76,7 +92,7 @@ export function LifeTotal({ playerId, size = "default", hideLabel = false }: Lif
         impactTimerRef.current = null;
       }
     };
-  }, [activeStep, playerId, pace]);
+  }, [activeStep, playerId, pace, effectPace]);
 
   const colorClass = model?.numberColorHex ? "" : lifeTierClass(readout);
   const numberColor = model?.numberColorHex ?? null;
@@ -122,15 +138,13 @@ export function LifeTotal({ playerId, size = "default", hideLabel = false }: Lif
         {!hideLabel && (
           <span className="text-xs text-slate-400">{t("lifeTotal.libraryLabel")}</span>
         )}
-        <motion.span
-          key={libraryCount}
-          initial={{ scale: 1.3 }}
-          animate={{ scale: 1 }}
-          transition={{ duration: 0.2 }}
-          className={`rounded-md px-1 py-0.5 font-bold tabular-nums transition-colors duration-400 ${size === "sm" ? "" : "lg:px-1.5"} ${sizeClass} ${libraryColor}`}
+        <span
+          ref={number}
+          style={{ transition: `color ${300 * effectPace}ms ease` }}
+          className={`rounded-md px-1 py-0.5 font-bold tabular-nums ${size === "sm" ? "" : "lg:px-1.5"} ${sizeClass} ${libraryColor}`}
         >
           {libraryCount}
-        </motion.span>
+        </span>
       </div>
     );
   }
@@ -138,20 +152,15 @@ export function LifeTotal({ playerId, size = "default", hideLabel = false }: Lif
   return (
     <div className={`flex items-baseline ${size === "sm" ? "gap-1" : "gap-2"}`}>
       {!hideLabel && <span className="text-xs text-slate-400">{t("lifeTotal.playerLabel", { seat: playerId + 1 })}</span>}
-      <motion.span
-        key={life}
-        initial={{ scale: 1.3 }}
-        animate={{ scale: 1 }}
-        transition={{ duration: 0.2 }}
+      <span ref={number}
         title={surplusLabel ?? title}
         aria-label={surplusLabel ?? title}
-        style={
-          numberColor ? { color: numberColor } : undefined
-        }
-        className={`rounded-md px-1 py-0.5 font-bold tabular-nums transition-colors duration-400 ${size === "sm" ? "" : "lg:px-1.5"} ${sizeClass} ${colorClass} ${flashBg}`}
+        style={{ color: numberColor ?? undefined,
+          transition: `color ${300 * effectPace}ms ease, background-color ${400 * effectPace}ms ease` }}
+        className={`rounded-md px-1 py-0.5 font-bold tabular-nums ${size === "sm" ? "" : "lg:px-1.5"} ${sizeClass} ${colorClass} ${flashBg}`}
       >
         {life}
-      </motion.span>
+      </span>
     </div>
   );
 }

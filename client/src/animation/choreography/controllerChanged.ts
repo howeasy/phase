@@ -14,7 +14,7 @@ export const presentControllerChanged: Choreography = (effect, context) => {
   const { classic, reduceMotion, stepEffects } = context;
   if (reduceMotion) return;
 
-  const timeScale = momentScale(context, effect.pacing ?? 1, CONTROL_MOMENT_MS);
+  const timeScale = momentScale(context, effect.pacing ?? 1);
   if (!(timeScale > 0)) return;
 
   const { object_id: objectId, new_controller: newController } = event.data;
@@ -27,6 +27,7 @@ export const presentControllerChanged: Choreography = (effect, context) => {
       stepEffect.event.type === "ControllerChanged"
       && stepEffect.event.data.new_controller === newController,
   );
+  context.holdStepFor?.(CONTROL_MOMENT_MS * timeScale);
   classic.spawnControlSlide(
     objectId,
     newController,

@@ -27,7 +27,7 @@ export const presentTransformed: Choreography = (effect, context) => {
   // Reduced motion shows the committed face at once; instant speed never
   // reaches a presentation at all.
   if (reduceMotion) return;
-  const timeScale = momentScale(context, effect.pacing ?? 1, TRANSFORM_TOTAL_MS);
+  const timeScale = momentScale(context, effect.pacing ?? 1);
   if (!(timeScale > 0)) return;
 
   // Only a battlefield permanent turns where it lies. A double-faced card in
@@ -42,6 +42,7 @@ export const presentTransformed: Choreography = (effect, context) => {
   // turn between two identical backs would be motion for nothing.
   if (!before && !after) return;
 
+  context.holdStepFor?.(TRANSFORM_TOTAL_MS * timeScale);
   classic.spawnCardTurn({
     objectId,
     position: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },

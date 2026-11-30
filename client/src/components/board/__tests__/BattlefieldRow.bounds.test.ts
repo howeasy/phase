@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { creatureCardHeightBounds } from "../BattlefieldRow.tsx";
+import { fitBattlefieldLines } from "../boardSizing.ts";
 
 /**
  * Upstream creature sizing (owner review 2026-11-29 reversed the slim bar's
@@ -28,5 +29,22 @@ describe("creatureCardHeightBounds", () => {
         expect(min).toBeLessThanOrEqual(max);
       }
     }
+  });
+});
+
+describe("fitBattlefieldLines", () => {
+  it("breaks before two tall groups instead of averaging them across two lines", () => {
+    const items = [0.25, 1, 1].map(heightFactor => ({
+      heightFactor, widthFactor: 1, extraHeight: 0, extraWidth: 0,
+    }));
+    expect(fitBattlefieldLines(items, 168, 112, 80, 80, 8, 12))
+      .toEqual({ height: 80, paintedHeight: 112, ends: [1, 3] });
+  });
+
+  it("does not fit a stagger or a badge by shrinking through the opponent floor", () => {
+    const pile = [{ widthFactor: 1, heightFactor: 1, extraWidth: 20, extraHeight: 8 }];
+    expect(fitBattlefieldLines(pile, 99, 88, 100, 80, 8, 12)).toBeNull();
+    expect(fitBattlefieldLines(pile, 100, 87, 100, 80, 8, 12)).toBeNull();
+    expect(fitBattlefieldLines(pile, 100, 88, 100, 80, 8, 12)?.height).toBe(80);
   });
 });

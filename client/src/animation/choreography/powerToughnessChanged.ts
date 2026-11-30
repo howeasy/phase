@@ -107,7 +107,7 @@ export const presentPowerToughnessChanged: Choreography = (effect, context) => {
   // The glow outlasts its step so it is still lit when the new numbers land.
   // A step with no length of its own presents only the minimum flash.
   const duration = context.owningStepMs > 0
-    ? Math.max(MIN_DURATION_MS, PT_GLOW_MS * context.pace)
+    ? Math.max(MIN_DURATION_MS, PT_GLOW_MS * context.pace * (effect.pacing ?? 1))
     : MIN_DURATION_MS;
   const decreases = power_delta + toughness_delta < 0;
   showDeltaFloat(

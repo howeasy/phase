@@ -49,6 +49,8 @@ interface GameBoardProps {
   /** Layout B: the local command dock renders in the desktop corner column
    *  instead of this board's middle row. */
   commandZoneInCorner?: boolean;
+  /** The page draws the focused opponent's command dock under their piles. */
+  commandUnderPiles?: boolean;
   /** The page's background layer that the table wash is painted into, so the
    *  wash sits behind the hand, the slim bar and every control (the board row
    *  itself stacks above the hand row). Absent — a bare board in a test or a
@@ -63,6 +65,7 @@ export const GameBoard = memo(function GameBoard({
   onKickPlayer,
   onViewZone = () => {},
   commandZoneInCorner = false,
+  commandUnderPiles = false,
   tableWashHost = null,
 }: GameBoardProps) {
   const { t } = useTranslation("game");
@@ -334,6 +337,7 @@ export const GameBoard = memo(function GameBoard({
                 // on the local slim bar now; the shown board keeps the rose
                 // outline while they are the active player.
                 hud={oppHud}
+                commandUnderPiles={commandUnderPiles}
               />
             </>
           ) : (
@@ -344,7 +348,9 @@ export const GameBoard = memo(function GameBoard({
             <div className="flex flex-1 items-center justify-center" />
           )
         ) : splitBoardActive ? (
-          <div className="flex min-h-0 basis-[60%] flex-col overflow-visible pt-[var(--game-split-safe-top,0px)]">
+          <div
+            className="split-seat-band flex min-h-0 flex-col overflow-visible pt-[var(--game-split-safe-top,0px)]"
+          >
             {opponents.length > 0 ? (
               <div
                 className="grid min-h-0 min-w-0 flex-1 items-stretch gap-1 overflow-visible px-1"
@@ -385,7 +391,11 @@ export const GameBoard = memo(function GameBoard({
             )}
           </div>
         ) : (
-          <div className="relative flex min-h-0 flex-1 flex-col">
+          <div
+            data-focused-opponent=""
+            className="relative flex min-h-0 flex-1 flex-col"
+            style={{ flexBasis: "calc(2 * var(--opponent-tabs-height, 0px) * (var(--screen-scale) - 1))" }}
+          >
             {/* Keep opponent controls above overflowing command-zone cards.
                 The multiplayer opponent HUD is the table-size-keyed widget —
                 repositioning it stores under the "multiplayer" slot, distinct
@@ -405,6 +415,7 @@ export const GameBoard = memo(function GameBoard({
                 battlefieldView={focusedBattlefieldView ?? undefined}
                 playerId={focusedId}
                 mode="focused"
+                commandUnderPiles={commandUnderPiles}
               />
             ) : (
               <div className="flex flex-1 items-center justify-center">

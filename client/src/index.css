@@ -128,6 +128,8 @@
 }
 
 :root {
+  --screen-scale: 1;
+  --rail-layout-width: calc(300px * var(--screen-scale));
   --card-size-scale: 1;
   --card-viewport-scale: 1;
   --art-crop-viewport-scale: 1;
@@ -536,10 +538,10 @@ select.select-dark option {
    the hand reserves its width, and the fan's budget is the remaining viewport. */
 @media (min-width: 64rem) {
   :root {
-    --corner-column-width: 300px;
+    --corner-column-width: var(--rail-layout-width);
     --corner-hand-reserve: calc(var(--corner-column-width) + 1rem);
     --hand-fan-width-budget: calc(100vw - var(--corner-hand-reserve) - 1rem);
-    --player-bar-height: 50px;
+    --player-bar-height: calc(50px * var(--screen-scale));
     --player-bar-bottom: 6px;
     /* Bar height + the gap to the bottom edge: the band's bottom edge lands on
        the bar's top edge, so the hand is lifted exactly as far as the bar
@@ -549,22 +551,16 @@ select.select-dark option {
     --player-bar-clearance: calc(var(--player-bar-height) + var(--player-bar-bottom));
   }
 
-  /* `GamePage` declares the column's width on the game container as
-     `calc(300px * scales.actionRail)`, because the rail's Flex Layout box scale
-     grows it inward from its docked corner — at 2x it would cover the right of
-     the fan. The derived tokens are declared HERE, on the same element, because
-     a custom property's `var()`s resolve where it is declared: the `:root`
-     copies above would keep computing from the 300px default and inherit down
-     unchanged. A rail the user dragged elsewhere keeps this reserve — the
-     column's dock is still reserved, and a moved rail is their own placement. */
+  /* Resolve derived lengths on the element that owns the widget preference,
+     not on :root. The Flex Layout transform scales the visible rail once. */
   [data-corner-column] {
-    --corner-column-width: 300px;
+    --corner-column-width: calc(var(--rail-layout-width) * var(--action-rail-widget-scale, 1));
     --corner-hand-reserve: calc(var(--corner-column-width) + 1rem);
     /* Three piles (`clamp(45px, 4.5vw, 70px)` each), two 0.5rem gaps, and the
        0.75rem padding on both sides of the cluster, at the widget's box scale.
        A constant three piles keeps the fan still when one pile is empty. */
     --hand-piles-reserve: calc(
-      (3 * clamp(45px, 4.5vw, 70px) + 2.5rem) * var(--player-piles-widget-scale, 1)
+      (3 * max(clamp(45px, 4.5vw, 70px), min(6.48vh, 3.65vw)) + 2.5rem) * var(--player-piles-widget-scale, 1)
     );
     /* The 12rem floor keeps the fan usable at 1024px with the 20rem log docked:
        that viewport leaves about 194px after the corner column and the piles,
@@ -579,11 +575,31 @@ select.select-dark option {
   }
 }
 
+/* Layout zoom only on chrome with fixed metrics. Never zoom a card, a
+   battlefield, or the rail widget: their dimensions already follow the viewport. */
+.game-scaled-chrome {
+  zoom: var(--screen-scale);
+}
+
+.split-seat-band {
+  --seat-header-base: 3.5rem;
+  --game-seat-header-height: calc(var(--seat-header-base) * var(--screen-scale));
+  flex-basis: calc(60% + var(--game-seat-header-height) - var(--seat-header-base));
+}
+
+[data-corner-overlap]:not([data-middle-band]) {
+  margin-left: var(--occupied-left);
+  margin-right: var(--occupied-corner);
+}
+
 @media (min-width: 1200px) {
   :root {
-    --card-base: clamp(4.5rem, calc((5.9vw + 12vh) / 2), 7.25rem);
+    /* The clamp stops growing at 1920x1080. Past that, cards keep the share of
+       the screen they have there (116px and 160px of 1080), following whichever
+       of height or width is tighter, so 1440p and 4K are not tiny. */
+    --card-base: max(clamp(4.5rem, calc((5.9vw + 12vh) / 2), 7.25rem), min(10.74vh, 6.04vw));
     --card-radius: 8px;
-    --art-crop-base: clamp(6.5rem, calc((8.2vw + 15.5vh) / 2), 10rem);
+    --art-crop-base: max(clamp(6.5rem, calc((8.2vw + 15.5vh) / 2), 10rem), min(14.82vh, 8.33vw));
   }
 }
 
@@ -785,6 +801,19 @@ select.select-dark option {
     background: rgba(0, 0, 0, 0.18);
     border-radius: 22px;
     padding: 0.5rem;
+  }
+}
+
+/* Keep all seven faces independently hoverable. The remaining 11rem pays
+   for panel/strip padding, borders, the six gaps and the hover outsets. */
+.mulligan-card-area {
+  --card-w: clamp(143px, 28.6vh, 257px);
+  --card-h: clamp(200px, 40vh, 360px);
+}
+@media (min-width: 64rem) {
+  .mulligan-card-area {
+    --card-w: min(clamp(143px, 28.6vh, 257px), (100vw - 11rem) / 7);
+    --card-h: min(clamp(200px, 40vh, 360px), (100vw - 11rem) / 5);
   }
 }
 
@@ -1034,6 +1063,27 @@ select.select-dark option {
 .summoning-sickness-underwater--artCrop {
   inset: 8% 10%;
 }
+
+/* Grouped fresh tokens use the linear pass from token-groups, not the
+   pulsing underwater rings on individual permanents. */
+[data-token-sheen-ms] .summoning-sickness-underwater {
+  inset: 0;
+  clip-path: none;
+  border-radius: inherit;
+  opacity: 1;
+  background: linear-gradient(115deg, transparent 30%, rgb(124 196 255 / .75) 48%, transparent 66%) 0 0 / 260% 100%, rgb(60 130 220 / .28);
+  animation: token-group-sheen var(--token-group-sheen, 2600ms) linear infinite;
+}
+[data-token-sheen-ms] .summoning-sickness-underwater::before,
+[data-token-sheen-ms] .summoning-sickness-underwater::after { content: none; }
+@keyframes token-group-sheen {
+  from { background-position: 130% 0; }
+  to { background-position: -130% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-token-sheen-ms] .summoning-sickness-underwater { animation: none; }
+}
+[data-token-sheen-ms="0"] .summoning-sickness-underwater { animation: none; }
 
 @keyframes summoning-sickness-underwater {
   0% {
@@ -1311,9 +1361,6 @@ select.select-dark option {
   border-radius: 2px;
   background: #fcd34d;
   pointer-events: none;
-  /* 420ms is the mock-up's hop between two step tiles. */
-  transition: left 0.42s cubic-bezier(0.3, 0.8, 0.3, 1),
-    top 0.42s cubic-bezier(0.3, 0.8, 0.3, 1);
 }
 
 /* A phase tile that has just become current flashes once (mock-up `.flash`). */

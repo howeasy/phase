@@ -13,6 +13,7 @@ import {
   boardFlightLiftPx,
   boardFlightMs,
   landPressFrame,
+  stackSlideCue,
 } from "../boardMotion.ts";
 
 describe("board motion timings", () => {
@@ -22,6 +23,13 @@ describe("board motion timings", () => {
     expect(BOARD_LAND_MS).toBe(280);
     expect(BOARD_LAND_PRESS_MS).toBe(110);
     expect(BOARD_SPELL_FADE_MS).toBe(260);
+  });
+
+  it("uses the counter's post-flicker reflow instead of an earlier stack bookkeeping cue", () => {
+    const push = { event: { type: "StackPushed" as const, data: { object_id: 5 } }, duration: 0, pacing: 2 };
+    expect(stackSlideCue([push])).toEqual({ delta: 1, delay: 160, pacing: 2 });
+    expect(stackSlideCue([push, { event: { type: "SpellCountered", data: { object_id: 5, countered_by: 7 } }, duration: 744 }]))
+      .toEqual({ delta: -1, delay: 440, pacing: 1 });
   });
 
   it("gives each board route its mock-up duration and leaves other flights alone", () => {

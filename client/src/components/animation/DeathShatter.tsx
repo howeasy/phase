@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { trackFlight } from "../../animation/presentationTail.ts";
 
 interface Fragment {
   // Source region on the card image
@@ -16,20 +17,22 @@ interface Fragment {
   alpha: number;
 }
 
+import { DEATH_SHATTER_MS } from "../../animation/types.ts";
+
 interface DeathShatterProps {
   position: { x: number; y: number; width: number; height: number };
   image: HTMLImageElement;
-  /** Compresses the shatter with its step when presentation runs faster than 1. */
+  /** Presentation speed times category pacing, captured before image loading. */
   timeScale?: number;
+  snapshotSeq?: number;
   onComplete: () => void;
 }
 
-const DURATION = 0.6; // seconds
+const DURATION = DEATH_SHATTER_MS / 1000;
 const GRAVITY = 200; // px/s^2
 const FRAGMENT_COLS = 3;
 const FRAGMENT_ROWS = 4;
 const RED_FLASH_DURATION = 0.1; // seconds
-const RAF_SAFETY_TIMEOUT_MS = 1100;
 
 function generateFragments(width: number, height: number): Fragment[] {
   const fragments: Fragment[] = [];
@@ -74,7 +77,8 @@ function generateFragments(width: number, height: number): Fragment[] {
   return fragments;
 }
 
-export function DeathShatter({ position, image, timeScale = 1, onComplete }: DeathShatterProps) {
+export function DeathShatter({ position, image, timeScale = 1, snapshotSeq, onComplete }: DeathShatterProps) {
+  useLayoutEffect(() => snapshotSeq ? trackFlight(snapshotSeq) : undefined, [snapshotSeq]);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
@@ -82,12 +86,10 @@ export function DeathShatter({ position, image, timeScale = 1, onComplete }: Dea
   useEffect(() => {
     let completed = false;
     let animationFrame: number | null = null;
-    let safetyTimer: ReturnType<typeof setTimeout> | null = null;
     const completeOnce = () => {
       if (completed) return;
       completed = true;
       if (animationFrame !== null) cancelAnimationFrame(animationFrame);
-      if (safetyTimer !== null) clearTimeout(safetyTimer);
       onCompleteRef.current();
     };
 
@@ -129,10 +131,11 @@ export function DeathShatter({ position, image, timeScale = 1, onComplete }: Dea
     offCtx.drawImage(image, 0, 0, position.width, position.height);
 
     const fragments = generateFragments(position.width, position.height);
-    const startTime = performance.now();
+    let startTime: number | undefined;
 
     const tick = (now: number) => {
       if (completed) return;
+      startTime ??= now; // Loading or waiting for the first paint is not flight time.
 
       // Presentation time divided by the scale is the effect's own clock: the
       // same picture as at pace 1, only sooner (or later) in wall time.
@@ -184,13 +187,14 @@ export function DeathShatter({ position, image, timeScale = 1, onComplete }: Dea
       animationFrame = requestAnimationFrame(tick);
     };
 
-    safetyTimer = setTimeout(completeOnce, RAF_SAFETY_TIMEOUT_MS * timeScale);
+    const visibility = () => { if (document.hidden) completeOnce(); };
+    document.addEventListener("visibilitychange", visibility);
     animationFrame = requestAnimationFrame(tick);
 
     return () => {
       completed = true;
       if (animationFrame !== null) cancelAnimationFrame(animationFrame);
-      if (safetyTimer !== null) clearTimeout(safetyTimer);
+      document.removeEventListener("visibilitychange", visibility);
     };
   }, [image, position, timeScale]);
 

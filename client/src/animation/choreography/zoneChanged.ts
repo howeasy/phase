@@ -3,6 +3,7 @@ import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { resolvePileSeat } from "../../viewmodel/gameStateView.ts";
 import { planCardDrawFlights } from "../cardDrawFlights.ts";
+import { deferLandingFlight } from "../cardLanding.ts";
 import {
   isQuietGraveyardMove,
   isUncoveredExileMove,
@@ -108,41 +109,19 @@ export const presentZoneChanged: Choreography = (effect, context) => {
       classic.spawnReveal(revealPos, getCardColors(colors));
     }
 
-    if (pos && vfxQuality !== "minimal" && effectPacing > 0) {
-      // The landing is the set-down itself: the mock-up adds no burst, ring
-      // or spark to a permanent arriving on the battlefield.
-      if (fromZone === "Stack") {
-        const snapshot = visiblePreEventSnapshot(object_id);
-        classic.spawnCastArc(
-          stackDeparturePoint(object_id),
-          pos,
-          snapshot,
-          "resolve-permanent",
-          flightPace,
-          object_id,
-          context.snapshotSeq,
-        );
-      } else if (
-        // Reduced motion shows this newer route's result at once.
-        reduceMotion !== true &&
-        (fromZone === "Hand" || fromZone === "Graveyard" || fromZone === "Exile")
-      ) {
-        // A permanent played or put onto the battlefield without the stack
-        // sets down from where the card was: the release point of a drag,
-        // else its hand/wing slot.
-        const fromPoint = landingRelease
-          ? { x: landingRelease.centerX, y: landingRelease.centerY }
-          : classic.objectPosition(object_id);
-        if (fromPoint) {
-          classic.spawnCastArc(
-            fromPoint,
-            pos,
-            visiblePreEventSnapshot(object_id),
-            "resolve-permanent",
-            flightPace,
-            object_id,
-            context.snapshotSeq,
-          );
+    if (vfxQuality !== "minimal" && effectPacing > 0 &&
+        (fromZone === "Stack" || (!reduceMotion && (fromZone === "Hand" || fromZone === "Graveyard" || fromZone === "Exile" || fromZone === "Library")))) {
+      const pile = fromZone === "Library" ? classic.pileRect("library", resolvePileSeat(state, "library", moveOwnerId)) : null;
+      const from = fromZone === "Stack" ? stackDeparturePoint(object_id)
+        : landingRelease ? { x: landingRelease.centerX, y: landingRelease.centerY }
+        : pile ? classic.center(pile) : classic.objectPosition(object_id);
+      if (from) {
+        const face = visiblePreEventSnapshot(object_id) ?? visiblePostEventSnapshot(object_id);
+        const fly = (to: Point) => classic.spawnCastArc(from, to, face,
+          fromZone === "Library" ? "fetch" : "resolve-permanent", flightPace, object_id, context.snapshotSeq);
+        if (pos) fly(pos);
+        else if (!reduceMotion && flightPace > 0 && context.snapshotSeq > 0 && event.data.record?.entered_incarnation != null) {
+          deferLandingFlight(object_id, context.snapshotSeq, surface => fly(classic.center(surface.getBoundingClientRect())));
         }
       }
     }
@@ -161,7 +140,7 @@ export const presentZoneChanged: Choreography = (effect, context) => {
         stackPos,
         pile ? classic.center(pile) : stackPos,
         snapshot,
-        "resolve-spell",
+        effect.leavesAfterTokens && !reduceMotion ? "token-source" : "resolve-spell",
         flightPace,
         object_id,
         context.snapshotSeq,
@@ -292,7 +271,8 @@ export const presentZoneChanged: Choreography = (effect, context) => {
         },
         libRect ? classic.center(libRect) : hudFallback,
         gyRect ? classic.center(gyRect) : hudFallback,
-        Math.min(1, pace),
+        flightPace,
+        context.snapshotSeq,
       );
     }
   } else if (isQuietGraveyardMove(event, stepEvents)) {

@@ -285,12 +285,15 @@ function damageStrikeSpecFor(
 /** The card VFX presentation of `event`, or `null` when it has none (it then
  *  presents Classic). */
 export function cardVfxSpecFor(event: AnimationEvent, context: CardFlightSpecContext): CardVfxSpec | null {
+  const flight = cardFlightSpecFor(event, context);
+  if (flight) return flight;
+  const scaled = context.effectPacing === undefined || context.effectPacing === 1 ? context
+    : { ...context, pace: context.pace * context.effectPacing };
   return (
-    cardFlightSpecFor(event, context) ??
-    coveredSpecFor(event, context) ??
-    sacrificeSpecFor(event, context) ??
-    cardShatterSpecFor(event, context) ??
-    exileDissolveSpecFor(event, context) ??
-    damageStrikeSpecFor(event, context)
+    coveredSpecFor(event, scaled) ??
+    sacrificeSpecFor(event, scaled) ??
+    cardShatterSpecFor(event, scaled) ??
+    exileDissolveSpecFor(event, scaled) ??
+    damageStrikeSpecFor(event, scaled)
   );
 }

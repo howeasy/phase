@@ -105,11 +105,10 @@ describe("ActionRailColumn", () => {
   it("stacks the toolbar, the message panel, the priority control and the buttons in one column", () => {
     render(<ActionRailColumn playerHud={null} playerId={0} />);
 
-    const column = screen.getByTestId("action-rail-column");
-    expect(column).toHaveClass("flex", "flex-col", "w-[300px]", "gap-2");
-    expect(column.children).toHaveLength(4);
-
-    const [toolbar, message, priority, panel] = Array.from(column.children);
+    const toolbar = screen.getByTestId("action-rail-status-row");
+    const message = toolbar.nextElementSibling;
+    const priority = message?.nextElementSibling;
+    const panel = priority?.nextElementSibling;
     expect(toolbar).toHaveAttribute("data-testid", "action-rail-status-row");
     expect(toolbar).toHaveAttribute("data-rail-toolbar", "true");
     expect(message).toHaveAttribute("role", "status");

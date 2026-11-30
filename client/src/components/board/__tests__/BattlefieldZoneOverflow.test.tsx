@@ -80,6 +80,8 @@ function renderOverflow(options: {
   validTargetObjectIds?: Set<number>;
   committedAttackerIds?: Set<number>;
   zone?: "lands" | "support" | "creatures";
+  opponent?: boolean;
+  splitOverview?: boolean;
 } = {}) {
   const groups = options.groups ?? makeGroups(9);
   const objects = options.objects ?? buildObjectMap(
@@ -107,6 +109,8 @@ function renderOverflow(options: {
       <BattlefieldZoneOverflow
         groups={groups}
         zone={options.zone ?? "lands"}
+        opponent={options.opponent}
+        splitOverview={options.splitOverview}
         side="left"
       />
       {options.includePreview ? <GameCardPreview /> : null}
@@ -143,6 +147,31 @@ describe("BattlefieldZoneOverflow", () => {
     cleanup();
     useGameStore.setState({ gameState: null, spellCosts: {} });
     useUiStore.setState({ inspectedObjectId: null, inspectedFaceIndex: 0, previewSticky: false });
+  });
+
+  it("a split land can grow with demand but cannot shrink below the pane's shipped front", () => {
+    const { cardSize, battlefieldCardDisplay } = usePreferencesStore.getState();
+    try {
+      usePreferencesStore.setState({ cardSize: "small", battlefieldCardDisplay: "art_crop" });
+      const { container } = renderOverflow({ groups: makeGroups(1), opponent: true, splitOverview: true });
+      vi.spyOn(container.querySelector("[data-row-ruler]")!, "getBoundingClientRect")
+        .mockReturnValue(new DOMRect(0, 0, 100, 85));
+      Object.defineProperties(container, { clientWidth: { configurable: true, value: 400 }, clientHeight: { value: 200 } });
+      act(() => { window.dispatchEvent(new Event("resize")); });
+      const width = () => Number.parseFloat(container.querySelector<HTMLElement>('[style*="--art-crop-w:"]')!.style.getPropertyValue("--art-crop-w"));
+      expect(width()).toBeCloseTo(100);
+      act(() => usePreferencesStore.getState().setCardSize("medium"));
+      expect(width()).toBeCloseTo(125);
+      act(() => usePreferencesStore.getState().setCardSize("large"));
+      expect(width()).toBeCloseTo(156.25);
+      Object.defineProperty(container, "clientWidth", { value: 105 });
+      act(() => { window.dispatchEvent(new Event("resize")); });
+      expect(width()).toBeGreaterThanOrEqual(100);
+      expect(width()).toBeLessThanOrEqual(105);
+    } finally {
+      cleanup();
+      usePreferencesStore.setState({ cardSize, battlefieldCardDisplay });
+    }
   });
 
   it("collapses crowded zones into a summary tile with animation anchor ids", () => {
@@ -317,11 +346,119 @@ describe("BattlefieldZoneOverflow", () => {
       return renderOverflow({ groups, objects, zone: "creatures" });
     }
 
-    it("shows every creature on the board, however many, with nothing to scroll", () => {
-      const { container } = renderCreatures(40);
-      expect(container.querySelectorAll("[data-object-id]")).toHaveLength(40);
-      expect(container.querySelector(".overflow-y-auto, .overflow-auto, .overflow-x-auto")).toBeNull();
+    it("uses the allocated lane, honors demand on resize, and never shrinks a sparse opponent for Small", () => {
+      const previous = usePreferencesStore.getState().cardSize;
+      const { container } = renderCreatures(1);
+      const ruler = container.querySelector<HTMLElement>("[data-row-ruler]")!;
+      vi.spyOn(ruler, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 150, 100));
+      Object.defineProperties(container, {
+        clientWidth: { configurable: true, value: 800 },
+        clientHeight: { configurable: true, value: 320 },
+      });
+      const height = () => container.querySelector<HTMLElement>('[style*="--card-h:"]')?.style.getPropertyValue("--card-h");
+      try {
+        act(() => { window.dispatchEvent(new Event("resize")); });
+        for (const [setting, px] of [["small", 120], ["medium", 150], ["large", 187.5]] as const) {
+          act(() => usePreferencesStore.getState().setCardSize(setting));
+          expect(height()).toBe(`${px}px`);
+        }
+        act(() => {
+          Object.defineProperty(window, "innerWidth", { configurable: true, value: 2560 });
+          Object.defineProperty(window, "innerHeight", { configurable: true, value: 1440 });
+          window.dispatchEvent(new Event("resize"));
+        });
+        expect(height()).toBe("250px");
+        cleanup();
+        act(() => usePreferencesStore.getState().setCardSize("small"));
+        const opp = renderOverflow({ zone: "creatures", groups: makeGroups(1), opponent: true }).container;
+        vi.spyOn(opp.querySelector("[data-row-ruler]")!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 80));
+        Object.defineProperties(opp, { clientWidth: { value: 800 }, clientHeight: { value: 320 } });
+        act(() => { window.dispatchEvent(new Event("resize")); });
+        expect(opp.querySelector<HTMLElement>('[style*="--card-h:"]')?.style.getPropertyValue("--card-h")).toBe("200px");
+      } finally {
+        act(() => usePreferencesStore.getState().setCardSize(previous));
+      }
+    });
+
+    it.each([
+      { width: 3512, height: 231, gutter: 52, splitOverview: false, viewport: [3840, 2080] },
+      { width: 680, height: 231, gutter: 52, splitOverview: true, viewport: [3840, 2080] },
+      { width: 360, height: 90, gutter: 16, splitOverview: false, viewport: [844, 390] },
+    ])("fits the three staggered faces in a $width×$height opponent lane", async ({ width, height, gutter, splitOverview, viewport }) => {
+      Object.defineProperties(window, { innerWidth: { configurable: true, value: viewport[0] }, innerHeight: { configurable: true, value: viewport[1] } });
+      const objects = [1, 2, 3].map(id => ({ ...makeCreature(id, 6, 6), name: "Colossal Dreadmaw" }));
+      const groups = groupByName(objects, undefined, undefined, undefined, false);
+      const { container } = renderOverflow({ zone: "creatures", opponent: true, splitOverview, groups, objects: buildObjectMap(...objects) });
+      container.style.paddingBottom = `${gutter}px`;
+      Object.defineProperties(container, { clientWidth: { value: width }, clientHeight: { value: height } });
+      vi.spyOn(container.querySelector("[data-row-ruler]")!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 308, 231));
+      const h = height - gutter;
+      const w = h * 4 / 3;
+      // During a shared-layout move the faces can still be painted at their
+      // previous position. The group's count button is already at rest.
+      const badge = screen.getByRole("button", { name: /expand colossal dreadmaw/i });
+      vi.spyOn(badge.parentElement!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, w + 40, h));
+      vi.spyOn(badge, "getBoundingClientRect").mockReturnValue(new DOMRect(4, 4, 20, 20));
+      container.querySelectorAll("[data-permanent-card]").forEach((face, i) => {
+        vi.spyOn(face, "getBoundingClientRect").mockReturnValue(new DOMRect(i * 20, 100, w, h));
+      });
+      await act(async () => {
+        window.dispatchEvent(new Event("resize"));
+        badge.parentElement!.setAttribute("data-tap-angle", "0");
+      });
+      expect(container.querySelectorAll("[data-permanent-card]")).toHaveLength(3);
       expect(screen.queryByRole("button", { name: /open creatures drawer/i })).toBeNull();
+      expect(container.querySelector<HTMLElement>('[style*="--art-crop-h:"]')?.style.getPropertyValue("--art-crop-h")).toBe(`${h}px`);
+    });
+
+    it("resamples the local ceiling on return without a resize notification or game update", () => {
+      const { container } = renderCreatures(2);
+      Object.defineProperties(container, { clientWidth: { value: 2000 }, clientHeight: { value: 450 } });
+      vi.spyOn(container.querySelector("[data-row-ruler]")!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 150));
+      const resizeTo = (width: number, height: number) => Object.defineProperties(window, {
+        innerWidth: { configurable: true, value: width }, innerHeight: { configurable: true, value: height },
+      });
+      const h = () => container.querySelector<HTMLElement>('[style*="--card-h:"]')?.style.getPropertyValue("--card-h");
+      resizeTo(2560, 1400);
+      act(() => { window.dispatchEvent(new Event("resize")); });
+      expect(h()).toBe("194px");
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+      try {
+        for (const [width, height, expected] of [[3840, 2080, 289], [2560, 1400, 194]]) {
+          resizeTo(width, height);
+          act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+          expect(h()).toBe(`${expected}px`);
+        }
+      } finally {
+        hidden.mockRestore();
+      }
+    });
+
+    it("keeps an interactive front and all drawer targets when a split pane really is crowded", () => {
+      const { container } = renderOverflow({ zone: "creatures", opponent: true, splitOverview: true, groups: makeGroups(8) });
+      Object.defineProperties(container, { clientWidth: { value: 180 }, clientHeight: { value: 80 } });
+      vi.spyOn(container.querySelector("[data-row-ruler]")!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 75));
+      act(() => { window.dispatchEvent(new Event("resize")); });
+      expect(container.querySelector('[data-permanent-card="1"]')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /open creatures drawer/i }));
+      expect(screen.getByRole("dialog").querySelectorAll("[data-permanent-card]")).toHaveLength(8);
+    });
+
+    it("opens every target in a too-small lane and restores the inline fronts when space returns", () => {
+      const { container } = renderCreatures(3);
+      vi.spyOn(container.querySelector("[data-row-ruler]")!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 75));
+      Object.defineProperties(container, {
+        clientWidth: { configurable: true, value: 100 }, clientHeight: { value: 95 },
+      });
+      act(() => { window.dispatchEvent(new Event("resize")); });
+      const launcher = screen.getByRole("button", { name: /open creatures drawer/i });
+      expect(launcher).toHaveAttribute("data-grouped-ids", "1 2 3");
+      fireEvent.click(launcher);
+      expect(screen.getByRole("dialog").querySelector('[data-permanent-card="3"]')).not.toBeNull();
+      Object.defineProperty(container, "clientWidth", { value: 900 });
+      act(() => { window.dispatchEvent(new Event("resize")); });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(container.querySelectorAll("[data-permanent-card]")).toHaveLength(3);
     });
 
     it("shows expanded members without a scroll container and regroups them", () => {

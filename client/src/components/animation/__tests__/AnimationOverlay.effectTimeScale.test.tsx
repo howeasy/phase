@@ -88,8 +88,8 @@ afterEach(() => {
 });
 
 describe("AnimationOverlay effect timeScale", () => {
-  it("keeps the pace a death was presented at when its image resolves after a pace change", () => {
-    usePreferencesStore.setState({ animationSpeedMultiplier: 0.4 });
+  it.each([0.4, 2])("keeps the death's presentation pace %s while its image loads", (pace) => {
+    usePreferencesStore.setState({ animationSpeedMultiplier: pace });
     seed({ type: "CreatureDestroyed", data: { object_id: X, source_id: null } });
     render(<AnimationOverlay containerRef={containerRef} />);
     expect(ready.pending).toHaveLength(1);
@@ -101,7 +101,7 @@ describe("AnimationOverlay effect timeScale", () => {
       for (const settle of ready.pending.splice(0)) settle();
     });
 
-    expect(vi.mocked(DeathShatter).mock.calls[0]?.[0].timeScale).toBe(0.4);
+    expect(vi.mocked(DeathShatter).mock.calls[0]?.[0].timeScale).toBe(pace);
   });
 
   it("stretches a ripple reveal with a slower speed preference", () => {

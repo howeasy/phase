@@ -2,6 +2,7 @@ import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
 import { useGameStore } from "../../stores/gameStore";
+import { usePreferencesStore } from "../../stores/preferencesStore";
 import { useUiStore } from "../../stores/uiStore";
 import { BANNER_TITLE_GUTTERS, useBannerTitleFit } from "./bannerTitle";
 
@@ -29,6 +30,7 @@ export function TurnBanner() {
   const turnBannerNumber = useUiStore((s) => s.turnBannerNumber);
   const isYourTurn = useUiStore((s) => s.turnBannerIsYours);
   const shouldReduceMotion = useReducedMotion();
+  const pace = usePreferencesStore(s => s.animationSpeedMultiplier * s.pacingMultipliers.banners);
   const titleRef = useBannerTitleFit(turnBannerText, TITLE_MINIMUM_REM);
 
   const colors = isYourTurn
@@ -62,7 +64,7 @@ export function TurnBanner() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
+            transition={{ duration: 0.2 * pace }}
           >
             <div className="absolute inset-0 bg-black/50" />
             <div className={`relative flex w-full flex-col items-center select-none gap-8 ${BANNER_TITLE_GUTTERS}`}>
@@ -98,7 +100,7 @@ export function TurnBanner() {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.25 }}
+          transition={{ duration: 0.25 * pace }}
         >
           {/* Dark overlay */}
           <motion.div
@@ -106,7 +108,7 @@ export function TurnBanner() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
+            transition={{ duration: 0.2 * pace }}
           />
 
           {/* Horizontal light ray burst from center */}
@@ -118,7 +120,7 @@ export function TurnBanner() {
             initial={{ opacity: 0, scaleX: 0.3 }}
             animate={{ opacity: [0, 1, 0.7], scaleX: [0.3, 1.2, 1] }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.6, ease: "easeOut" }}
+            transition={{ duration: 0.6 * pace, ease: "easeOut" }}
           />
 
           {/* Banner band: spans the screen and is as tall as the title, so the
@@ -138,7 +140,7 @@ export function TurnBanner() {
               initial={{ scaleX: 0, opacity: 0 }}
               animate={{ scaleX: 1, opacity: 1 }}
               exit={{ scaleX: 0, opacity: 0 }}
-              transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+              transition={{ duration: 0.35 * pace, ease: [0.22, 1, 0.36, 1] }}
             />
 
             {/* Top decorative line */}
@@ -151,7 +153,7 @@ export function TurnBanner() {
               initial={{ scaleX: 0, opacity: 0 }}
               animate={{ scaleX: 1, opacity: 1 }}
               exit={{ scaleX: 0, opacity: 0 }}
-              transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1], delay: 0.05 }}
+              transition={{ duration: 0.4 * pace, ease: [0.22, 1, 0.36, 1], delay: 0.05 * pace }}
             />
 
             {/* Bottom decorative line */}
@@ -164,7 +166,7 @@ export function TurnBanner() {
               initial={{ scaleX: 0, opacity: 0 }}
               animate={{ scaleX: 1, opacity: 1 }}
               exit={{ scaleX: 0, opacity: 0 }}
-              transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1], delay: 0.05 }}
+              transition={{ duration: 0.4 * pace, ease: [0.22, 1, 0.36, 1], delay: 0.05 * pace }}
             />
 
             {/* Diamond accent — left */}
@@ -182,7 +184,7 @@ export function TurnBanner() {
               initial={{ opacity: 0, scale: 0 }}
               animate={{ opacity: [0, 1, 0.8], scale: [0, 1.2, 1] }}
               exit={{ opacity: 0, scale: 0 }}
-              transition={{ duration: 0.3, delay: 0.2 }}
+              transition={{ duration: 0.3 * pace, delay: 0.2 * pace }}
             />
 
             {/* Diamond accent — right */}
@@ -200,7 +202,7 @@ export function TurnBanner() {
               initial={{ opacity: 0, scale: 0 }}
               animate={{ opacity: [0, 1, 0.8], scale: [0, 1.2, 1] }}
               exit={{ opacity: 0, scale: 0 }}
-              transition={{ duration: 0.3, delay: 0.2 }}
+              transition={{ duration: 0.3 * pace, delay: 0.2 * pace }}
             />
 
             {/* Turn N subtitle: rides 38px above the band, so it stays clear of
@@ -216,7 +218,7 @@ export function TurnBanner() {
                 initial={{ opacity: 0, y: -16, scale: 0.9 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -16, scale: 0.95 }}
-                transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1], delay: 0.18 }}
+                transition={{ duration: 0.4 * pace, ease: [0.22, 1, 0.36, 1], delay: 0.18 * pace }}
               >
                 {t("turnBanner.turn", { number: turnBannerNumber })}
               </motion.span>
@@ -234,9 +236,9 @@ export function TurnBanner() {
               animate={{ opacity: [0, 1, 1], scale: [1.6, 0.95, 1], y: 0 }}
               exit={{ opacity: 0, scale: 0.9, y: 10 }}
               transition={{
-                duration: 0.45,
+                duration: 0.45 * pace,
                 ease: [0.22, 1, 0.36, 1],
-                delay: 0.08,
+                delay: 0.08 * pace,
               }}
             >
               {turnBannerText}
@@ -257,7 +259,7 @@ export function TurnBanner() {
               initial={{ opacity: 0 }}
               animate={{ opacity: [0, 0.6, 0.3, 0.5] }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 1.2, ease: "easeOut" }}
+              transition={{ duration: 1.2 * pace, ease: "easeOut" }}
             />
           </div>
         </motion.div>

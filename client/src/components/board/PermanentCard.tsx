@@ -1,4 +1,4 @@
-import { motion, useReducedMotion, type Easing } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion, type Easing } from "framer-motion";
 import type React from "react";
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -15,6 +15,7 @@ import { canPickBlocker, useBlockDraft } from "../../game/choiceDraft";
 import { AimDragArrow } from "../targeting/AimDragArrow.tsx";
 import { submissionForPrompt } from "../../viewmodel/promptSubmission.ts";
 import { playCardLanding, takeCardLanding } from "../../animation/cardLanding.ts";
+import { trackFlight, trackMountedAnimation } from "../../animation/presentationTail.ts";
 import {
   ATTACHMENT_CONTROL_ATTRIBUTE,
   retainTouchTracking,
@@ -39,6 +40,7 @@ import { TOKEN_ENTER_SCALE, TOKEN_SOURCE_GLOW_BRIGHTNESS } from "../../animation
 import {
   claimTokenArrivalGlow,
   peekTokenArrival,
+  trackTokenMount,
   type TokenArrival,
 } from "../../animation/tokenArrival.ts";
 import {
@@ -169,6 +171,7 @@ function BlockedAbilitiesBadge({ obj }: { obj: GameObject }) {
   return (
     <span className="group absolute left-1/2 top-1 z-30 inline-flex -translate-x-1/2">
       <span
+        style={{ zoom: "var(--screen-scale)" }}
         className="flex items-center gap-0.5 rounded bg-amber-600/90 px-1 py-0.5 text-[10px] font-bold text-amber-50 shadow ring-1 ring-amber-200/60"
         aria-label={t("abilityBlock.badge")}
       >
@@ -212,6 +215,7 @@ function CantBeBlockedBadge({ sourceName }: { sourceName?: string }) {
   return (
     <span className="group absolute bottom-1 left-1/2 z-30 inline-flex -translate-x-1/2">
       <span
+        style={{ zoom: "var(--screen-scale)" }}
         className="flex items-center rounded bg-cyan-600/90 px-1 py-0.5 text-[10px] font-bold text-cyan-50 shadow ring-1 ring-cyan-200/60"
         aria-label={t("permanent.cantBeBlocked")}
       >
@@ -394,6 +398,7 @@ export const PermanentCard = memo(function PermanentCard({
   });
   const battlefieldCardDisplay = usePreferencesStore((s) => s.battlefieldCardDisplay);
   const tapRotation = usePreferencesStore((s) => s.tapRotation);
+  const effectPace = usePreferencesStore(s => s.animationSpeedMultiplier * s.pacingMultipliers.effects);
   const isCompactHeight = useIsCompactHeight();
   const showKeywordStrip = usePreferencesStore((s) => s.showKeywordStrip) ?? true;
   // Narrow subscriptions so a non-attribution state change (mana pool, phase,
@@ -509,6 +514,7 @@ export const PermanentCard = memo(function PermanentCard({
     : [];
 
   const setPendingAbilityChoice = useUiStore((s) => s.setPendingAbilityChoice);
+  const confirmingAbility = useUiStore(s => s.pendingAbilityChoice?.objectId === objectId);
   const setAttachmentFanHost = useUiStore((s) => s.setAttachmentFanHost);
   const dismissPreview = useUiStore((s) => s.dismissPreview);
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -635,13 +641,16 @@ export const PermanentCard = memo(function PermanentCard({
         ], timing)
       : card.animate?.([{ rotate: `${-tapAngle}deg` }, { rotate: "5deg", offset: .7 }, { rotate: "0deg" }], timing);
     const flash = tapFlash.current?.animate?.([{ opacity: .75 }, { opacity: 0 }], { duration: 300 * pace });
+    const seq = useGameStore.getState().lastCommittedSeq;
+    trackMountedAnimation(seq, turn);
+    trackMountedAnimation(seq, flash);
     return () => { turn?.cancel(); flash?.cancel(); };
   }, [objectId, tapped, tapAngle, tapRotationHandledByParent, reduceMotion, fanPreview]);
   // A token's first mount fades in from 92% (the board-motion mock-up); the
   // arrival's schedule was registered when the engine's TokenCreated
   // presented, but its clock starts here, at the mount the commit produces.
   const [tokenArrival, setTokenArrival] = useState<TokenArrival | null>(() =>
-    reduceMotion ? null : peekTokenArrival(objectId),
+    reduceMotion ? null : peekTokenArrival(objectId, performance.now(), !!coveredIds?.length),
   );
   // The entrance is an entrance, not a state: after its delay and fade the
   // card must obey its ordinary opacity and scale (tap/phasing, attack lunge).
@@ -668,6 +677,7 @@ export const PermanentCard = memo(function PermanentCard({
       ],
       { duration: arrival.fadeMs, delay: arrival.delayMs, easing: "ease-out", fill: "backwards" },
     );
+    trackTokenMount(objectId, entrance);
     return () => entrance.cancel();
   }, []);
   // The source glows once per batch as the tokens land. Tokens mount only at
@@ -678,7 +688,7 @@ export const PermanentCard = memo(function PermanentCard({
     const glow = claimTokenArrivalGlow(
       coveredIds && coveredIds.length > 0 ? coveredIds : [objectId],
     );
-    if (!glow) return;
+    if (!glow || document.querySelector(`[data-token-source-copy="${glow.sourceId}"]`)) return;
     const source =
       document.querySelector<HTMLElement>(`[data-object-id="${glow.sourceId}"]`)
       ?? document.querySelector<HTMLElement>(`[data-grouped-ids~="${glow.sourceId}"]`);
@@ -689,7 +699,7 @@ export const PermanentCard = memo(function PermanentCard({
         { filter: `brightness(${TOKEN_SOURCE_GLOW_BRIGHTNESS})`, offset: 0.5 },
         { filter: "brightness(1)" },
       ],
-      { duration: glow.durationMs, easing: "ease-in-out" },
+      { duration: glow.durationMs, easing: "cubic-bezier(.3,.7,.25,1)" },
     );
   }, [coveredIds, objectId, obj, reduceMotion]);
   // A token joining a stack that is already on the board mounts no card of its
@@ -709,15 +719,15 @@ export const PermanentCard = memo(function PermanentCard({
     const covered = coveredIds ?? [];
     const seen = joinedRef.current;
     joinedRef.current = new Set(covered);
-    if (seen === null || reduceMotion) return;
+    if (reduceMotion) return;
     const arrivals = covered
-      .filter((id) => id !== objectId && !seen.has(id))
-      .map((id) => peekTokenArrival(id))
-      .filter((arrival): arrival is TokenArrival => arrival !== null);
+      .filter((id) => id !== objectId && !seen?.has(id))
+      .map((id) => ({ id, arrival: peekTokenArrival(id, performance.now(), true) }));
     if (arrivals.length === 0) return;
     const card = document.querySelector<HTMLElement>(`[data-object-id="${objectId}"]`);
     if (!card || typeof card.animate !== "function") return;
-    for (const arrival of arrivals) {
+    for (const { id, arrival } of arrivals) {
+      if (!arrival) continue;
       const animation = card.animate(
         [
           { opacity: 0.35, scale: String(TOKEN_ENTER_SCALE) },
@@ -727,6 +737,7 @@ export const PermanentCard = memo(function PermanentCard({
       );
       joinedAnimations.current.add(animation);
       animation.onfinish = animation.oncancel = () => joinedAnimations.current.delete(animation);
+      trackTokenMount(id, animation);
     }
   }, [coveredIds, objectId, reduceMotion, rewind]);
   const attackingNow =
@@ -744,14 +755,16 @@ export const PermanentCard = memo(function PermanentCard({
     let landing = false;
     for (const id of coveredIds ?? [objectId]) {
       const entrant = gameObjects?.[id];
-      if (entrant && takeCardLanding(id, entrant.incarnation, sessionGeneration, committedSeq)) landing = true;
+      if (entrant && takeCardLanding(id, entrant.incarnation, sessionGeneration, committedSeq, performance.now(), reduceMotion ? null : cardRef.current)) landing = true;
     }
     if (!landing) return;
     const element = cardRef.current;
-    const pace = usePreferencesStore.getState().animationSpeedMultiplier;
+    const prefs = usePreferencesStore.getState();
+    const pace = prefs.animationSpeedMultiplier * prefs.pacingMultipliers.effects;
     if (!element || reduceMotion || tokenArrival) return;
     landingAnimation.current?.cancel();
     landingAnimation.current = playCardLanding(element, pace);
+    trackMountedAnimation(committedSeq, landingAnimation.current);
   }, [objectId, obj, gameObjects, coveredIds, sessionGeneration, committedSeq, isVeiledByAnimation, flightHidden, reduceMotion, tokenArrival]);
 
   useLayoutEffect(() => {
@@ -768,7 +781,8 @@ export const PermanentCard = memo(function PermanentCard({
         return;
       }
       if (seen?.attacking) return;
-      const multiplier = usePreferencesStore.getState().animationSpeedMultiplier;
+      const prefs = usePreferencesStore.getState();
+      const multiplier = prefs.animationSpeedMultiplier * prefs.pacingMultipliers.combat;
       const still = reduceMotion || !(multiplier > 0);
       const played = lungeRecord(objectId, sessionGeneration);
       if (played) {
@@ -817,7 +831,7 @@ export const PermanentCard = memo(function PermanentCard({
               ...sampleLunge([from, windUp, thrust, rest], [1, band.windUpScale, band.peakScale, 1]),
               ease: "linear" as const,
             }),
-        durationMs: band.durationMs * Math.min(multiplier, 1),
+        durationMs: band.durationMs * multiplier,
         elapsedMs: 0,
       };
       recordLunge(objectId, { generation: sessionGeneration, startedAt: performance.now(), lunge: next });
@@ -835,16 +849,19 @@ export const PermanentCard = memo(function PermanentCard({
   }, [attackingNow, combatMode, committedAttackerIds, coveredIds, objectId, obj, isCompactHeight, perspectivePlayerId, reduceMotion, selectedAttackers, sessionGeneration]);
 
   // The lunge is a finite keyframe run; after it, y is the resting slide again.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!lunge) return;
-    const timer = window.setTimeout(() => setLunge(null), lunge.durationMs - lunge.elapsedMs);
-    return () => window.clearTimeout(timer);
-  }, [lunge]);
+    const seq = useGameStore.getState().lastCommittedSeq;
+    const done = seq && declaredNow(objectId) ? trackFlight(seq) : undefined;
+    const timer = window.setTimeout(() => { setLunge(null); done?.(); }, lunge.durationMs - lunge.elapsedMs);
+    return () => { window.clearTimeout(timer); done?.(); };
+  }, [lunge, objectId]);
 
   const lungeY = lunge?.yKeyframes ?? null;
   const lungeScale = lunge?.scaleKeyframes ?? null;
   const cardTransition = useMemo(() => {
-    const spring = { type: "spring" as const, stiffness: 300, damping: 20 };
+    const spring = !effectPace || reduceMotion ? { duration: 0 } :
+      { type: "spring" as const, stiffness: 300 / (effectPace * effectPace), damping: 20 / effectPace };
     const rotate = tapped || reduceMotion ? { duration: 0 } : spring;
     if (!lunge) return { rotate, opacity: spring, y: spring, scale: spring };
     const keyframes = {
@@ -855,7 +872,7 @@ export const PermanentCard = memo(function PermanentCard({
       delay: -lunge.elapsedMs / 1000,
     };
     return { rotate, opacity: spring, y: keyframes, scale: keyframes };
-  }, [lunge, tapped, reduceMotion]);
+  }, [lunge, tapped, reduceMotion, effectPace]);
 
   if (!obj) return null;
 
@@ -1186,11 +1203,11 @@ export const PermanentCard = memo(function PermanentCard({
   // strip / tap glyph) so it stays a corner affordance instead of covering
   // half of a small battlefield card.
   const attachmentBadgeSize = useArtCrop
-    ? "clamp(20px, calc(var(--art-crop-w) * 0.24), 26px)"
-    : "clamp(20px, calc(var(--card-w) * 0.22), 28px)";
+    ? "clamp(20px, calc(var(--art-crop-w) * 0.24), calc(26px * var(--screen-scale)))"
+    : "clamp(20px, calc(var(--card-w) * 0.22), calc(28px * var(--screen-scale)))";
   const attachmentBadgeFontSize = useArtCrop
-    ? "clamp(12px, calc(var(--art-crop-w) * 0.13), 14px)"
-    : "clamp(12px, calc(var(--card-w) * 0.12), 15px)";
+    ? "clamp(12px, calc(var(--art-crop-w) * 0.13), calc(14px * var(--screen-scale)))"
+    : "clamp(12px, calc(var(--card-w) * 0.12), calc(15px * var(--screen-scale)))";
 
   return (
     <motion.div
@@ -1267,7 +1284,7 @@ export const PermanentCard = memo(function PermanentCard({
             className="absolute top-0"
             style={{
               left: "100%",
-              transform: `translateX(calc(-100% + ${peekPx}px))`,
+              transform: `translateX(calc(-100% + ${peekPx}px * var(--screen-scale)))`,
               zIndex: 5 - i,
             }}
           >
@@ -1284,6 +1301,7 @@ export const PermanentCard = memo(function PermanentCard({
         <button
           type="button"
           {...{ [ATTACHMENT_CONTROL_ATTRIBUTE]: "true" }}
+          style={{ zoom: "var(--screen-scale)" }}
           className="absolute -right-3 top-6 z-30 flex h-6 min-w-6 items-center justify-center rounded-full bg-amber-300 px-1.5 text-[11px] font-black leading-none text-amber-950 ring-2 ring-amber-950/80 shadow transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
           title={t("permanent.hiddenAttachmentsAria", { count: hiddenAttachmentCount })}
           aria-label={t("permanent.hiddenAttachmentsAria", { count: hiddenAttachmentCount })}
@@ -1305,7 +1323,7 @@ export const PermanentCard = memo(function PermanentCard({
       {hiddenExileCount > 0 && (
         <div
           className="pointer-events-none absolute left-8 z-30 flex h-6 min-w-6 items-center justify-center rounded-full bg-purple-300 px-1.5 text-[11px] font-black leading-none text-purple-950 ring-2 ring-purple-950/80 shadow"
-          style={{ bottom: `-${(visibleExileLinks.length + 1) * EXILE_GHOST_OFFSET_PX}px` }}
+          style={{ bottom: `-${(visibleExileLinks.length + 1) * EXILE_GHOST_OFFSET_PX}px`, zoom: "var(--screen-scale)" }}
           title={t("permanent.hiddenExileCards", { count: hiddenExileCount })}
           aria-label={t("permanent.hiddenExileCards", { count: hiddenExileCount })}
         >
@@ -1354,7 +1372,7 @@ export const PermanentCard = memo(function PermanentCard({
 
           {/* Damage overlay for non-creatures only (creatures use P/T box) */}
           {!ptDisplay && obj.damage_marked > 0 && (
-            <div className="absolute inset-x-0 bottom-0 z-20 flex h-6 items-center justify-center rounded-b-lg bg-red-600/60 text-xs font-bold text-white">
+            <div className="game-scaled-chrome absolute inset-x-0 bottom-0 z-20 flex h-6 items-center justify-center rounded-b-lg bg-red-600/60 text-xs font-bold text-white">
               -{obj.damage_marked}
             </div>
           )}
@@ -1365,14 +1383,14 @@ export const PermanentCard = memo(function PermanentCard({
               kind="total"
               isUnbounded={isUnbounded(counterDisplay.loyalty)}
               size="battlefield"
-              className="absolute bottom-0 right-0 z-30"
+              className="game-scaled-chrome absolute bottom-0 right-0 z-30"
               style={{ position: "absolute" }}
             />
           )}
 
           {/* Class level badge (CR 716) — gold-leaf bookmark */}
           {obj.class_level != null && (
-            <div className="absolute -bottom-[3px] -left-[3px] z-20">
+            <div className="game-scaled-chrome absolute -bottom-[3px] -left-[3px] z-20">
               <div className="rounded-t-[3px] rounded-b-none bg-gradient-to-b from-amber-950 to-stone-900 px-1.5 pt-[3px] pb-[5px] border border-amber-800/60 shadow-md clip-bookmark">
                 <span className="font-serif text-[10px] font-bold text-amber-300 drop-shadow-[0_1px_1px_rgba(0,0,0,0.8)]">
                   {toRoman(obj.class_level)}
@@ -1388,6 +1406,7 @@ export const PermanentCard = memo(function PermanentCard({
           {isUnderAttack && (
             <div
               className="absolute left-1 top-1 z-20 flex items-center gap-0.5 rounded bg-red-700/85 px-1 py-0.5 text-[10px] font-bold text-white shadow"
+              style={{ zoom: "var(--screen-scale)" }}
               title={t("permanent.underAttack", { count: incomingAttackerCount })}
             >
               <span aria-hidden>⚔</span>
@@ -1400,7 +1419,7 @@ export const PermanentCard = memo(function PermanentCard({
 
           {/* Top-right overlay stack: counter badges kept clear of the
               bottom-right P/T box. */}
-          <div className="absolute right-0.5 top-0.5 z-[60] flex flex-col items-end gap-0.5">
+          <div className="game-scaled-chrome absolute right-0.5 top-0.5 z-[60] flex flex-col items-end gap-0.5">
             {counters.map((row) => {
               const type = row.counter;
               const iconClass = counterIconClass(type);
@@ -1462,8 +1481,8 @@ export const PermanentCard = memo(function PermanentCard({
           sourceByKeyword={keywordSourceMap}
           badgeSize={
             useArtCrop
-              ? "clamp(11px, calc(var(--art-crop-w) * 0.22), 22px)"
-              : "clamp(11px, calc(var(--card-w) * 0.2), 24px)"
+              ? "clamp(11px, calc(var(--art-crop-w) * 0.22), calc(22px * var(--screen-scale)))"
+              : "clamp(11px, calc(var(--card-w) * 0.2), calc(24px * var(--screen-scale)))"
           }
         />
       )}
@@ -1482,8 +1501,10 @@ export const PermanentCard = memo(function PermanentCard({
       {/* Tapped indicator: a light wash + a centered tap glyph. The glyph
           counter-rotates by the card's tap angle so it reads upright even when
           the whole card is turned 90°. */}
+      <AnimatePresence initial={false}>
       {obj.tapped && !obj.face_down && (
-        <div
+        <motion.div key="tap-indicator" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+          transition={{ duration: reduceMotion ? 0 : .16 * effectPace, ease: "easeOut" }}
           aria-hidden
           className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-lg bg-white/20"
         >
@@ -1493,14 +1514,21 @@ export const PermanentCard = memo(function PermanentCard({
             className="text-white/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]"
             style={{
               fontSize: useArtCrop
-                ? "clamp(16px, calc(var(--art-crop-w) * 0.42), 40px)"
-                : "clamp(20px, calc(var(--card-w) * 0.4), 56px)",
+                ? "clamp(16px, calc(var(--art-crop-w) * 0.42), calc(40px * var(--screen-scale)))"
+                : "clamp(20px, calc(var(--card-w) * 0.4), calc(56px * var(--screen-scale)))",
               transform: `rotate(${-tapAngle}deg)`,
             }}
           />
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
+      {confirmingAbility && (
+        <motion.div aria-hidden className={`pointer-events-none absolute inset-0 z-30 ${highlightRadiusClass}`}
+          initial={{ opacity: 0 }} animate={{ opacity: 1 }}
+          transition={{ duration: reduceMotion ? 0 : .15 * effectPace, ease: "easeOut" }}
+          style={{ boxShadow: "0 0 0 2px #67e8f9, 0 0 14px 4px rgb(103 232 249 / .55)" }} />
+      )}
       {glowClass && (
         <div
           aria-hidden
@@ -1514,6 +1542,7 @@ export const PermanentCard = memo(function PermanentCard({
         // but-unselected cards get the same opaque label, so the current
         // selection is unambiguous and the badge reads as a toggle.
         <div
+          style={{ zoom: "var(--screen-scale)" }}
           className={`pointer-events-none absolute ${isUnderAttack ? "right-1 top-7" : "right-1 top-1"} z-40 rounded ${boardChoiceBadgeClass(boardChoice.intent)} px-1.5 py-0.5 text-[9px] font-black uppercase leading-none tracking-normal shadow-[0_1px_4px_rgba(0,0,0,0.75)] ${isSelectedForBoardChoice ? "ring-1 ring-white/90" : "ring-1 ring-black/70"}`}
         >
           {isSelectedForBoardChoice ? `✓ ${t(`permanent.boardChoiceBadges.${boardChoice.intent}`)}` : t(`permanent.boardChoiceBadges.${boardChoice.intent}`)}
@@ -1526,6 +1555,7 @@ export const PermanentCard = memo(function PermanentCard({
           attack to clear the ⚔ badge. */}
       {(isTokenCopy || isNontokenCopy) && (
         <div
+          style={{ zoom: "var(--screen-scale)" }}
           className={`pointer-events-none absolute left-1 ${isUnderAttack ? "top-7" : "top-1"} z-20 rounded bg-indigo-600/90 px-1 py-0.5 text-[9px] font-black uppercase leading-none tracking-wide text-white ring-1 ring-black/60 shadow-[0_1px_4px_rgba(0,0,0,0.6)]`}
           title={t(isTokenCopy ? "permanent.tokenTooltip" : "permanent.copyTooltip")}
         >
@@ -1640,6 +1670,7 @@ const AttachmentTypeBadge = memo(function AttachmentTypeBadge({ attachId }: { at
   return (
     <span
       aria-hidden
+      style={{ zoom: "var(--screen-scale)" }}
       // pointer-events-none so the badge doesn't intercept clicks/hovers on
       // the underlying PermanentCard — events must continue to reach the
       // card's own handlers for targeting/selection/preview.

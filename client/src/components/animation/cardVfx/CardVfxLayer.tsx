@@ -2,8 +2,8 @@
 // The React side of the shared WebGL overlay: the canvas, the hidden image
 // loaders, and the `present` handle through which AnimationOverlay offers each
 // event with a card VFX spec. Every `present` ends in exactly one presentation —
-// a GL effect, or the Classic effect it was handed — and the animation queue
-// never waits on either.
+// a GL effect or the Classic effect it was handed. Commit can mount a
+// destination while the effect is live; the next action waits for its tail.
 //
 // Only types come from three.js and the scene here; the scene module is
 // fetched by dynamic import on mount, so three stays out of the entry chunk.
@@ -20,6 +20,8 @@ import type { Texture } from "three";
 
 import type { ObjectId } from "../../../adapter/types.ts";
 import { clearReleaseOrigin, peekReleaseOrigin } from "../../../animation/releaseOrigin.ts";
+import { stackArrivalPoint } from "../../../animation/stackAnchor.ts";
+import { trackMountedAnimation } from "../../../animation/presentationTail.ts";
 import { type HandSlotRect, measureHandSlot } from "../../../animation/presenters/classic.ts";
 import { CARD_VFX_FALLBACK_MAX_MS } from "../../../animation/types.ts";
 import { useCardBackImage } from "../../../hooks/useCardImage.ts";
@@ -66,17 +68,18 @@ export const QUIET_REMOVAL_PULSE_MS = 260;
 /** The pale pulse a landing quiet removal leaves on the pile it reached. A DOM
  *  glow on the pile's own node: the WebGL scene draws nothing outside the
  *  canvas. */
-function pulseGraveyardPile(route: CardFlightRoute, objectId: ObjectId, pace: number) {
+function pulseGraveyardPile(route: CardFlightRoute, objectId: ObjectId, pace: number, seq: number) {
   if (route.to !== "Graveyard") return;
   const target = ownNode(route, objectId) ?? provisionalNode(route);
   if (!target || typeof target.animate !== "function") return;
-  target.animate(
+  const pulse = target.animate(
     [
       { boxShadow: "0 0 18px 5px rgba(199,204,214,0.6)" },
       { boxShadow: "0 0 0 0 rgba(199,204,214,0)" },
     ],
     { duration: QUIET_REMOVAL_PULSE_MS * pace, easing: "ease-out" },
   );
+  trackMountedAnimation(seq, pulse);
 }
 
 /** An effect whose face has not loaded by this deadline presents Classic. */
@@ -526,7 +529,7 @@ class CardVfxController {
       spec.owningStepMs,
       (scene, surface) => {
         settle();
-        const board = { ...surface, objectId, tier: this.tier, pace: spec.pace };
+        const board = { ...surface, objectId, snapshotSeq: spec.snapshotSeq, tier: this.tier, pace: spec.pace };
         const holder = this.startBoardEffect(objectId);
         const release = () => this.releaseAfterCommit(objectId, "board", holder, spec.snapshotSeq);
         switch (spec.kind) {
@@ -585,6 +588,7 @@ class CardVfxController {
       amount: spec.amount,
       tier: this.tier,
       pace: spec.pace,
+      snapshotSeq: spec.snapshotSeq,
     };
     if (target.kind === "player") {
       scene.startDamageStrike({ ...strike, hit: null, onImpact });
@@ -829,16 +833,19 @@ class CardVfxController {
     const handSlot = draw
       ? measureHandSlot(draw.ownerId, draw.slotIndex, draw.drawCount, objectId)
       : null;
-    // The engine commits after every beat of this snapshot, not just this one.
-    // An early draw must remain visible through a later long presentation.
-    const animation = useAnimationStore.getState();
-    const pace = animation.pace ?? usePreferencesStore.getState().animationSpeedMultiplier;
-    let awaitCommitMs = spec.owningStepMs;
-    for (const step of animation.queue) {
-      if (step.snapshotSeq === snapshotSeq) awaitCommitMs += step.duration * pace;
-    }
+    // Even an empty stack has a dock anchor. Waiting stationary for its
+    // first commit and only then starting the 260 ms cast skips the throw.
+    const stackOrigin = route.to === "Stack" && !this.lastStackPose && from ? stackArrivalPoint() : null;
+    // Loading art may consume idle time before a cue, never its visible
+    // drain, wash or pause between contact and release.
+    const cueAt = wash?.atMs ?? spec.drainDelayMs;
+    const cueDelay = Math.max(0, presentedMs + cueAt - now);
+    const remainingDelay = wash || spec.drainMs > 0
+      ? cueDelay + Math.max(0, spec.delayMs - cueAt)
+      : Math.max(0, presentedMs + spec.delayMs - now);
     const started = scene.startCardFlight({
       objectId,
+      snapshotSeq,
       route,
       from,
       front,
@@ -847,25 +854,28 @@ class CardVfxController {
       flightMs: spec.flightMs,
       fadeOut: spec.fadeOut,
       flightLiftPx: spec.flightLiftPx,
-      delayMs: Math.max(0, presentedMs + spec.delayMs - now),
-      wash: wash && { startMs: presentedMs + wash.atMs, durationMs: wash.durationMs, look: wash.look },
+      delayMs: remainingDelay,
+      wash: wash && { startMs: now + cueDelay, durationMs: wash.durationMs, look: wash.look },
       drainMs: spec.drainMs,
-      // The drain keeps its place on the presentation's clock, like the delay:
-      // a slow face load shortens the wait instead of pushing the card's turn.
-      drainDelayMs: Math.max(0, presentedMs + spec.drainDelayMs - now),
+      drainDelayMs: spec.drainMs > 0 ? cueDelay : 0,
       lift: spec.lift,
       landProvisional: spec.landProvisional,
-      awaitCommitMs,
+      abandoned: () => snapshotSeq > 0 && useAnimationStore.getState().abandonedSnapshotSeq >= snapshotSeq,
       rest,
       tier: this.tier,
-      aim: (origin) => this.aim(route, objectId, origin, handSlot),
+      aim: origin => {
+        const aim = this.aim(route, objectId, origin, handSlot);
+        return aim.kind === "hold" && stackOrigin && from
+          ? { kind: "provisional", el: null, pose: { ...from, x: stackOrigin.x - origin.left, y: stackOrigin.y - origin.top } }
+          : aim;
+      },
       committed: () => committed(snapshotSeq),
       // A pile stands in for its card before the commit moves it there, so
       // the card's old surface stays veiled until then.
       onRelease: (reason) => {
         // A quiet removal's pile pulses pale where the card landed.
         if (reason === "land" && spec.drainMs > 0) {
-          pulseGraveyardPile(route, objectId, spec.pace);
+          pulseGraveyardPile(route, objectId, spec.pace, snapshotSeq);
         }
         this.releaseAfterCommit(objectId, "flight", holder, snapshotSeq);
       },

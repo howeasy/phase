@@ -166,7 +166,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
       ? pendingCast.cost
       : sourceObj?.mana_cost;
   const isTriggered = entry.kind.type === "TriggeredAbility";
-  const animationSpeed = usePreferencesStore((s) => s.animationSpeedMultiplier);
+  const animationSpeed = usePreferencesStore((s) => s.animationSpeedMultiplier * s.pacingMultipliers.effects);
   const reduceMotion = useReducedMotion();
   // Cards already on the stack slide down to make room in the board motion's
   // 180 ms, scaled by the same pace as the entry's own beat.
@@ -317,12 +317,13 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
         // A triggered ability arrives a beat after the tag on its card.
         isTriggered
           ? {
-              ...triggerArrival(index, animationSpeed),
-              layout: { duration: stackSlideMs, ease: "easeOut" as const },
+              ...triggerArrival(index, reduceMotion ? 0 : animationSpeed),
+              layout: { duration: stackSlideMs, ease: [0.3, 0.7, 0.25, 1] },
             }
           : {
-              delay: index * 0.03,
-              layout: { duration: stackSlideMs, ease: "easeOut" as const },
+              delay: reduceMotion ? 0 : index * 0.03 * animationSpeed,
+              duration: stackSlideMs,
+              layout: { duration: stackSlideMs, ease: [0.3, 0.7, 0.25, 1] },
             }
       }
       style={flightHidden ? { ...style, visibility: "hidden" } : style}
@@ -408,7 +409,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
 
       {/* Badge: ×N coalesce count for engine-grouped mass triggers. */}
       {groupCount > 1 && (
-        <span className="absolute -left-1.5 -top-2 rounded-full bg-purple-600 px-2 py-0.5 text-[11px] font-bold leading-none text-white shadow-md">
+        <span className="game-scaled-chrome absolute -left-1.5 -top-2 rounded-full bg-purple-600 px-2 py-0.5 text-[11px] font-bold leading-none text-white shadow-md">
           ×{groupCount}
         </span>
       )}
@@ -419,6 +420,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
           share one corner) and the name line below them stays clear. */}
       {xValue !== undefined && (
         <span
+          style={{ zoom: "var(--screen-scale)" }}
           className="absolute -left-1.5 top-[10px] z-10 rounded-full bg-purple-600 px-2 py-0.5 text-[10px] font-bold leading-none text-white shadow-md"
           title={t("stack.paidXValue", { value: xValue })}
         >
@@ -428,11 +430,11 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
 
       {/* Badge: "Casting..." for pending spells, "Next" for top of stack */}
       {isPending ? (
-        <span className="absolute -right-1 -top-2 animate-pulse rounded-full bg-cyan-500 px-2 py-0.5 text-[10px] font-bold text-black shadow-md">
+        <span className="game-scaled-chrome absolute -right-1 -top-2 animate-pulse rounded-full bg-cyan-500 px-2 py-0.5 text-[10px] font-bold text-black shadow-md">
           {t("stack.casting")}
         </span>
       ) : isTop && (
-        <span className="absolute -right-1 -top-2 rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-black shadow-md">
+        <span className="game-scaled-chrome absolute -right-1 -top-2 rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-black shadow-md">
           {t("stack.next")}
         </span>
       )}
@@ -440,7 +442,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
       {/* Ability badge overlay (non-spell entries: triggered/activated) */}
       {!isSpell && (
         <div
-          className="absolute inset-x-0 bottom-0 rounded-b-lg border-t border-white/10 bg-gray-900/95 px-1.5 py-1 backdrop-blur-sm"
+          className="game-scaled-chrome absolute inset-x-0 bottom-0 rounded-b-lg border-t border-white/10 bg-gray-900/95 px-1.5 py-1 backdrop-blur-sm"
           title={stackEntryTitle(abilityLabel, triggerDescription, targetLabels, paidLabels, contextLabels, t)}
         >
           <RichLabel
@@ -514,7 +516,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
       {selectedModeLabels.length > 0 && (
         <section
           aria-label={t("stack.selectedModes")}
-          className="absolute inset-x-0 bottom-0 rounded-b-lg border-t border-white/10 bg-gray-900/95 px-1.5 py-1 backdrop-blur-sm"
+          className="game-scaled-chrome absolute inset-x-0 bottom-0 rounded-b-lg border-t border-white/10 bg-gray-900/95 px-1.5 py-1 backdrop-blur-sm"
         >
           <span className="block text-[9px] font-semibold uppercase tracking-wide text-purple-300">
             {t("stack.selectedModes")}
@@ -531,7 +533,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
         <div
           // Keep the chip row clear of the yield control's 44px tap area; that
           // control sits on the card's right middle.
-          className={`absolute left-1 right-1 flex flex-wrap gap-1 ${isTriggered ? "pr-11" : ""}`}
+          className={`game-scaled-chrome absolute left-1 right-1 flex flex-wrap gap-1 ${isTriggered ? "pr-11" : ""}`}
           // One 18px line under the name tag, which itself grows with the card
           // so the title-bar pips and the fixed-px badges stay clear at any
           // player-set stack scale.
@@ -668,6 +670,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
             return (
               <button
                 ref={ref}
+                style={{ zoom: "var(--screen-scale)" }}
                 type="button"
                 aria-haspopup="menu"
                 aria-expanded={open}
@@ -787,7 +790,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
         }}
         onKeyDown={(event) => event.stopPropagation()}
         onBlur={() => setShowControllerName(false)}
-        className="absolute left-[7px] z-20 max-w-[65%] truncate rounded-full px-1.5 text-[10px] font-bold leading-4 text-black shadow"
+        className="game-scaled-chrome absolute left-[7px] z-20 max-w-[65%] truncate rounded-full px-1.5 text-[10px] font-bold leading-4 text-black shadow"
         // Under the printed title and clear of both the fixed-px count badges
         // (bottom 24px) and the card-scaled cost pips (bottom ~9.3% height).
         // StackDisplay steps the fan from this same top so the next card never
@@ -799,7 +802,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
       {showControllerName && (
         <span
           role="tooltip"
-          className="pointer-events-none absolute bottom-2 left-2 z-40 max-w-[calc(100%-8px)] break-words rounded-md bg-slate-950/95 px-2 py-1 text-[10px] font-semibold text-white shadow-lg ring-1 ring-white/20"
+          className="game-scaled-chrome pointer-events-none absolute bottom-2 left-2 z-40 max-w-[calc(100%-8px)] break-words rounded-md bg-slate-950/95 px-2 py-1 text-[10px] font-semibold text-white shadow-lg ring-1 ring-white/20"
         >
           {controllerName}
         </span>
