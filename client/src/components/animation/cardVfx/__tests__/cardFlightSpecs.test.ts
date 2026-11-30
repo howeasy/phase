@@ -133,6 +133,14 @@ describe("cardFlightSpecFor", () => {
     expect(cardFlightSpecFor(zoneChanged("Library", "Hand"), context(pre, stateWith()))).toBeNull();
   });
 
+  it("leaves another player's draw to the Classic flight, which passes under their plate", () => {
+    const pre = stateWith(hidden(card.params({ zone: "Library" }).build()));
+    const own = stateWith(visible(card.inHand().build()));
+    expect(cardVfxSpecFor(zoneChanged("Library", "Hand"), context(pre, own))).not.toBeNull();
+    const theirs = stateWith(hidden(gameObjectFactory.withId(X).named("Secret Draw").ownedBy(1).inHand().build()));
+    expect(cardVfxSpecFor(zoneChanged("Library", "Hand"), context(pre, theirs))).toBeNull();
+  });
+
   it.each([3, 7])("V5-2: %i draws in one step keep the full 90 ms between them", (count) => {
     const draws = Array.from({ length: count }, (_, i): AnimationEvent => ({
       type: "ZoneChanged",

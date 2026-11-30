@@ -1,3 +1,4 @@
+import { getPerspectivePlayerId } from "../../../hooks/usePlayerId.ts";
 import type { GameState, ManaColor, ObjectId, PlayerId, TargetRef } from "../../../adapter/types.ts";
 import {
   type DamageCause,
@@ -286,6 +287,10 @@ function damageStrikeSpecFor(
  *  presents Classic). */
 export function cardVfxSpecFor(event: AnimationEvent, context: CardFlightSpecContext): CardVfxSpec | null {
   const flight = cardFlightSpecFor(event, context);
+  // The shared canvas paints over the whole board, so another player's draw
+  // would cross their plate. The Classic draw flies in the board, under it.
+  if (flight?.kind === "flight" && flight.route.from === "Library" && flight.route.to === "Hand"
+    && flight.route.ownerId !== getPerspectivePlayerId()) return null;
   if (flight) return flight;
   const scaled = context.effectPacing === undefined || context.effectPacing === 1 ? context
     : { ...context, pace: context.pace * context.effectPacing };
