@@ -46767,6 +46767,7 @@ impl GameState {
             current_combat_attacker_restriction_source: _,
             seat_order: _,
             format_config: _,
+            fixed_team_seed_remainder: _,
             eliminated_players: _,
             commander_damage: _,
             priority_passes: _,
@@ -48415,6 +48416,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         current_combat_attacker_restriction_source: _,
         seat_order: _,
         format_config: _,
+        fixed_team_seed_remainder: _,
         eliminated_players: _,
         commander_damage: _,
         priority_passes: _,
@@ -49155,6 +49157,7 @@ impl PartialEq for GameState {
                 == other.current_combat_attacker_restriction_source
             && self.seat_order == other.seat_order
             && self.format_config == other.format_config
+            && self.fixed_team_seed_remainder == other.fixed_team_seed_remainder
             && self.eliminated_players == other.eliminated_players
             && self.commander_damage == other.commander_damage
             && self.priority_passes == other.priority_passes
@@ -67513,6 +67516,20 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             loop_states_equal(&a, &b),
             "loop_states_equal (CR 104.4b/732.2a) must exclude pending_trigger_abandons"
         );
+    }
+
+    #[test]
+    fn loop_equality_distinguishes_starting_life_at_the_same_current_life() {
+        let mut config = FormatConfig::two_headed_giant();
+        config.starting_life = 31;
+        let current = GameState::new(config, 4, 7).normalize_for_loop();
+        let mut legacy = current.clone();
+        assert!(loop_states_equal(&current, &legacy));
+        legacy.fixed_team_seed_remainder = None;
+        assert_eq!(current.starting_life_total(PlayerId(0)), 31);
+        assert_eq!(legacy.starting_life_total(PlayerId(0)), 30);
+        assert_ne!(current, legacy);
+        assert!(!loop_states_equal(&current, &legacy));
     }
 
     /// CR 104.4b confirmation: two states reached at different times (advancing

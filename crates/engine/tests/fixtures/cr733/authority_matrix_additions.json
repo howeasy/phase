@@ -26,5 +26,10 @@
     "final_authority": "crate::game::turns::finish_cleanup_discard",
     "command_scopes": [{"family":"Turn transition","scope":"Track required hands and exact selected occurrences; hand off the completed selection to staged zone delivery."}],
     "composition_policy": "Collect without moving; consume only once, after all heads select. Elimination removes departed choosers and client projection removes the private selection."
+  },
+  {
+    "field": "fixed_team_seed_remainder",
+    "classification": "out_of_reachable_closure",
+    "reason": "Set at the initial deal and cleared during legacy replay reconstruction before actions run. Casting and reversal do not change the starting-life baseline."
   }
 ]

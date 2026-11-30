@@ -7808,7 +7808,7 @@ mod combat_prompt_restore_tests {
             assert!(attackers
                 .iter()
                 .all(|id| valid_block_targets[&blocker].contains(id)));
-            let declare = |count| GameAction::DeclareBlockers {
+            let declare = |count: usize| GameAction::DeclareBlockers {
                 assignments: attackers[..count].iter().map(|&id| (blocker, id)).collect(),
             };
             assert!(apply(&mut state, P1, declare(limit + 1)).is_err());

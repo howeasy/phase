@@ -4683,9 +4683,8 @@ mod tests {
                 "Whenever a land enters, this artifact deals 2 damage to that land's controller.",
             )
             .id();
-        let pools = std::mem::take(&mut session.state.deck_pools);
         session.state = scenario.build().state().clone();
-        session.state.deck_pools = pools;
+        seed_deck_pools(&mut session);
         session.state.match_config.match_type = MatchType::Bo3;
         session.state.active_player = P1;
         session.state.priority_player = P1;
