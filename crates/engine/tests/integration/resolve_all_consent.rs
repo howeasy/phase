@@ -462,6 +462,108 @@ fn arming_a_team_turn_stop_uses_the_nonrepresentative_heads_scope() {
 }
 
 #[test]
+fn standard_resync_after_restore_releases_an_interrupted_lone_mana_window() {
+    use engine::ai_support::{auto_pass_recommended_for_viewer, legal_actions_full};
+
+    let db = shared_card_db().expect("integration card fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    // Gemhide Sliver: All Slivers have "{T}: Add one mana of any color."
+    let sliver = scenario.add_real_card(P1, "Gemhide Sliver", Zone::Hand, db);
+    scenario.add_real_card(P0, "Grizzly Bears", Zone::Hand, db);
+    let forests = [
+        scenario.add_real_card(P0, "Forest", Zone::Battlefield, db),
+        scenario.add_real_card(P0, "Forest", Zone::Battlefield, db),
+    ];
+    scenario.add_real_card(P1, "Forest", Zone::Battlefield, db);
+    scenario.add_real_card(P1, "Forest", Zone::Battlefield, db);
+    let mut runner = scenario.build();
+    {
+        let state = runner.state_mut();
+        state.active_player = P1;
+        state.priority_player = P1;
+        state.waiting_for = WaitingFor::Priority { player: P1 };
+        bind_interaction_authority(state, InteractionSessionId("lone-mana-resync".into())).unwrap();
+        apply(
+            state,
+            P0,
+            GameAction::SetPriorityPassingMode {
+                mode: PriorityPassingMode::AutoPass,
+            },
+        )
+        .unwrap();
+    }
+    runner.cast(sliver).commit();
+    let mut state = runner.state().clone();
+    apply(&mut state, P1, GameAction::PassPriority).unwrap();
+    assert_eq!(state.waiting_for, WaitingFor::Priority { player: P0 });
+    assert_eq!(state.stack.back().unwrap().source_id, sliver);
+    assert_eq!(state.priority_passes, BTreeSet::from([P1]));
+    assert!(state.priority_passing_interrupted(P0));
+    assert!(state.stack_resolution_session.is_none());
+
+    // The captured build also had this legacy request without a live fence.
+    // Fixture metadata only: casting and the interruption above use production.
+    state.auto_pass.insert(
+        P0,
+        AutoPassMode::UntilStackEmpty {
+            initial_stack_len: 1,
+            policy: StackResolutionPolicy::RecheckNoMeaningfulPriorityAction,
+        },
+    );
+    let saved = serde_json::to_vec(&PersistedGameState::capture(state.clone())).unwrap();
+    let mut restored = serde_json::from_slice::<PersistedGameState>(&saved)
+        .unwrap()
+        .into_game_state()
+        .unwrap();
+    for board in [&mut state, &mut restored] {
+        // An unchanged startup sync must not acknowledge the opponent's spell.
+        apply(
+            board,
+            P0,
+            GameAction::SetPriorityPassingMode {
+                mode: PriorityPassingMode::AutoPass,
+            },
+        )
+        .unwrap();
+        let (actions, _, _) = legal_actions_full(board);
+        assert_eq!(actions, vec![GameAction::PassPriority]);
+        assert!(board.priority_passing_interrupted(P0));
+        assert!(!auto_pass_recommended_for_viewer(board, P0, &actions));
+
+        // The corner control and preference sync send this same action.
+        apply(
+            board,
+            P0,
+            GameAction::SetPriorityPassingMode {
+                mode: PriorityPassingMode::Standard,
+            },
+        )
+        .unwrap();
+        assert_eq!(board.priority_passing_mode(P0), PriorityPassingMode::Standard);
+        assert!(!board.priority_passing_interrupted(P0));
+        let (actions, _, grouped) = legal_actions_full(board);
+        assert_eq!(actions, vec![GameAction::PassPriority]);
+        for forest in forests {
+            assert!(!board.objects[&forest].tapped);
+            assert!(!grouped[&forest].is_empty(), "mana is genuinely available");
+        }
+        // CR 117.1a + CR 117.3d: the creature in hand cannot be cast here;
+        // mana alone does not hold Standard's ordinary priority window.
+        assert!(auto_pass_recommended_for_viewer(board, P0, &actions));
+        assert!(
+            derive_viewer_interaction(board, &filter_state_for_viewer(board, P0), P0)
+                .auto_pass_recommended
+        );
+        apply(board, P0, GameAction::PassPriority).unwrap();
+        // CR 117.4: P1 already passed; P0's pass resolves the creature.
+        assert_eq!(board.objects[&sliver].zone, Zone::Battlefield);
+        assert!(board.stack.is_empty());
+        assert_eq!(board.waiting_for, WaitingFor::Priority { player: P1 });
+    }
+}
+
+#[test]
 fn standing_pass_does_not_override_a_turn_request_paused_on_an_existing_feeder() {
     use engine::ai_support::{auto_pass_recommended_for_viewer, legal_actions_full};
     use engine::types::game_state::AutoPassRequest;
@@ -495,23 +597,49 @@ fn standing_pass_does_not_override_a_turn_request_paused_on_an_existing_feeder()
     assert_eq!(state.players[0].life, 22);
     assert_eq!(state.stack.len(), 1);
     apply(&mut state, P0, GameAction::PassPriority).unwrap();
-    apply(
-        &mut state,
-        P1,
-        GameAction::SetPriorityPassingMode {
-            mode: PriorityPassingMode::AutoPass,
-        },
-    )
-    .unwrap();
-    assert!(!state.priority_passing_interrupted(P1));
-    assert_eq!(state.waiting_for, WaitingFor::Priority { player: P1 });
-    assert_eq!(state.stack.len(), 1);
-    let (actions, _, _) = legal_actions_full(&state);
-    assert!(!auto_pass_recommended_for_viewer(&state, P1, &actions));
-    assert!(
-        !derive_viewer_interaction(&state, &filter_state_for_viewer(&state, P1), P1)
-            .auto_pass_recommended
-    );
+    for (mode, recommends_pass) in [
+        (PriorityPassingMode::AutoPass, false),
+        (PriorityPassingMode::Standard, true),
+        (PriorityPassingMode::SkipLowUseWindows, true),
+        (PriorityPassingMode::FullControl, false),
+    ] {
+        apply(
+            &mut state,
+            P1,
+            GameAction::SetPriorityPassingMode { mode },
+        )
+        .unwrap();
+        assert!(!state.priority_passing_interrupted(P1));
+        assert_eq!(state.waiting_for, WaitingFor::Priority { player: P1 });
+        assert_eq!(state.stack.len(), 1);
+        assert!(state.stack_resolution_session.is_none());
+        assert!(matches!(
+            state.auto_pass.get(&P1),
+            Some(AutoPassMode::UntilTurnBoundary { .. })
+        ));
+        let saved = serde_json::to_vec(&PersistedGameState::capture(state.clone())).unwrap();
+        let restored = serde_json::from_slice::<PersistedGameState>(&saved)
+            .unwrap()
+            .into_game_state()
+            .unwrap();
+        for board in [&state, &restored] {
+            let (actions, _, _) = legal_actions_full(board);
+            assert_eq!(actions, vec![GameAction::PassPriority]);
+            // CR 117.3d: stopping the bounded runner is not itself a refusal
+            // of Standard's ordinary pass in a window with no meaningful action.
+            assert_eq!(
+                auto_pass_recommended_for_viewer(board, P1, &actions),
+                recommends_pass,
+                "{mode:?}: ordinary recommendation, including checked restore"
+            );
+            assert_eq!(
+                derive_viewer_interaction(board, &filter_state_for_viewer(board, P1), P1)
+                    .auto_pass_recommended,
+                recommends_pass,
+                "{mode:?}: the production viewer projection must agree"
+            );
+        }
+    }
     apply(&mut state, P1, GameAction::PassPriority).unwrap();
     assert_eq!(state.players[0].life, 24);
 }
@@ -525,6 +653,15 @@ fn interrupted_ai_recheck_needs_a_new_pass_after_checked_restore() {
     apply_verified_ai_priority_pass(&mut state, P0, &contract, GameAction::PassPriority).unwrap();
     assert_eq!(state.waiting_for, WaitingFor::Priority { player: P1 });
     assert_eq!(state.stack.len(), 1);
+    // A live rechecking fence still requires fresh consent in Standard, even
+    // with no meaningful action. It must not fall through to the normal ladder.
+    let (actions, _, _) = legal_actions_full(&state);
+    assert_eq!(actions, vec![GameAction::PassPriority]);
+    assert!(!auto_pass_recommended_for_viewer(&state, P1, &actions));
+    assert!(
+        !derive_viewer_interaction(&state, &filter_state_for_viewer(&state, P1), P1)
+            .auto_pass_recommended
+    );
     apply(
         &mut state,
         P1,

@@ -10724,7 +10724,9 @@ fn inspect_stack_resolution_session(
 }
 
 /// A fence, a bounded session or a standing mode can decide a window
-/// before the ordinary client recommendation ladder is consulted.
+/// before the ordinary client recommendation ladder is consulted. A paused or
+/// finished bounded request alone does not veto that ladder: Standard can still
+/// recommend an ordinary pass when there is nothing meaningful to do.
 pub(crate) fn automatic_pass_authorization(state: &GameState, owner: PlayerId) -> Option<bool> {
     if priority::pass_priority_legality(state, owner).is_err()
         || state.priority_passes.contains(&owner)
@@ -10742,7 +10744,19 @@ pub(crate) fn automatic_pass_authorization(state: &GameState, owner: PlayerId) -
         Some(StackResolutionSessionPriorityDecision::NotActive) => {
             match priority_auto_pass_decision(state, owner) {
                 AutoPassDecision::Pass => Some(true),
-                AutoPassDecision::Finish | AutoPassDecision::Break => Some(false),
+                AutoPassDecision::Finish | AutoPassDecision::Break => {
+                    // CR 117.1 + CR 117.3d: Full Control and an interrupted or
+                    // paused AutoPass keep the window for the player's answer.
+                    // Other modes still use their ordinary recommendation;
+                    // stopping a bounded runner is not a refusal of that pass.
+                    if priority::holds_full_control(state, owner)
+                        || priority::holds_auto_pass(state, owner)
+                    {
+                        Some(false)
+                    } else {
+                        None
+                    }
+                }
                 AutoPassDecision::Exit => None,
             }
         }
