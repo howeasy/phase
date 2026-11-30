@@ -2668,6 +2668,39 @@ impl GameObject {
         definitions
     }
 
+    /// CR 718.3b + CR 708.2: Prototype supplies the alternative characteristics
+    /// of this component, but not through its own face-down profile.
+    pub(crate) fn intrinsic_prototype_form(&self) -> Option<&PrototypeFormState> {
+        self.prototype_form
+            .as_ref()
+            .filter(|_| !self.is_face_down_component())
+    }
+
+    /// Seed both live and layer-base axes before copy and P/T effects.
+    pub(crate) fn reseed_prototype_characteristics(&mut self) -> bool {
+        let Some(form) = self.intrinsic_prototype_form() else {
+            return false;
+        };
+        let (cost, colors, power, toughness) = (
+            form.mana_cost.clone(),
+            form.colors.clone(),
+            Some(form.power),
+            Some(form.toughness),
+        );
+        self.mana_cost = cost;
+        self.color = colors;
+        self.power = power;
+        self.toughness = toughness;
+        self.layer_base_power = power;
+        self.layer_base_toughness = toughness;
+        true
+    }
+
+    /// Digital-only: these alternate faces have no face-local edit journal.
+    pub(crate) fn has_perpetual_alternate_face_veto(&self) -> bool {
+        self.flipped || self.specialized_color.is_some()
+    }
+
     /// Validate both optional axes before the caller changes either one.
     fn frozen_perpetual_base_stats(
         power: Option<&crate::types::ability::QuantityExpr>,
@@ -2718,7 +2751,9 @@ impl GameObject {
                 // P/T without changing the card's own face (CR 613.2a +
                 // CR 208.3a + CR 708.2). Keep the set recorded in either
                 // case; only an intrinsic P/T baseline may store it.
-                if !self.face_down && (self.base_power.is_some() || self.base_toughness.is_some()) {
+                if !self.is_face_down_component()
+                    && (self.base_power.is_some() || self.base_toughness.is_some())
+                {
                     if let Some(power) = power {
                         self.base_power = Some(power);
                         self.layer_base_power = Some(power);
@@ -2976,6 +3011,18 @@ impl GameObject {
         modification: &crate::types::ability::PerpetualModification,
         all_creature_types: &[String],
     ) {
+        // Reject new sets on these faces rather than record a card-wide
+        // edit that restore cannot attribute to the displayed face.
+        if matches!(
+            modification,
+            crate::types::ability::PerpetualModification::SetBaseStats {
+                power: _,
+                toughness: _,
+            }
+        ) && self.has_perpetual_alternate_face_veto()
+        {
+            return;
+        }
         if !self.install_perpetual_modification(modification, all_creature_types) {
             // An uninstallable edit must never be recorded: it would replay as
             // a no-op at best and a partial install at worst.

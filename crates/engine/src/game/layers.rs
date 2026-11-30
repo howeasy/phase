@@ -3677,15 +3677,19 @@ fn seed_live_characteristics_from_base(obj: &mut crate::game::game_object::GameO
     // CR 707.9b: restore the persistent base origin (materialized exception
     // names); a Layer-1 copy application overwrites it within the pass.
     obj.layer1_name_origin = obj.base_name_origin;
-    obj.power = obj.base_power;
-    obj.toughness = obj.base_toughness;
-    // CR 208.4b + CR 613.4b: layer 7b starts from the printed/copiable base;
-    // later 7b setters update this carrier while 7c leaves it unchanged.
-    obj.layer_base_power = obj.base_power;
-    obj.layer_base_toughness = obj.base_toughness;
+    // CR 208.4b + CR 613.4b + CR 718.3b: the printed or prototype
+    // baseline seeds both live and layer-base P/T, before Layer 1 can
+    // replace it and before later P/T layers operate on it.
+    if !obj.reseed_prototype_characteristics() {
+        obj.power = obj.base_power;
+        obj.toughness = obj.base_toughness;
+        obj.layer_base_power = obj.base_power;
+        obj.layer_base_toughness = obj.base_toughness;
+        obj.mana_cost = obj.base_mana_cost.clone();
+        obj.color = obj.base_color.clone();
+    }
     obj.loyalty = obj.base_loyalty;
     obj.card_types = obj.base_card_types.clone();
-    obj.mana_cost = obj.base_mana_cost.clone();
     obj.reset_keywords_to_base();
     // CR 613.1: Reset live ability fields to the printed-card baseline.
     // Post Commit 2 of Arc-share migration: both sides are `Arc<Vec<T>>`
@@ -3712,7 +3716,6 @@ fn seed_live_characteristics_from_base(obj: &mut crate::game::game_object::GameO
             &obj.base_replacement_definitions,
         );
     obj.static_definitions = Arc::clone(&obj.base_static_definitions).into();
-    obj.color = obj.base_color.clone();
     // Reset the display-identity pointer to its baseline; the Copy layer
     // re-applies the copied source's `printed_ref` below for objects
     // under a copy effect, so a temporary copy's art reverts on expiry.
@@ -4273,7 +4276,6 @@ fn derive_layer_characteristics(state: &mut GameState) -> Vec<ObjectId> {
 
         if *layer == Layer::Type {
             // A pass step before layer 6; `LateGrantPassSteps` counts its writes.
-            apply_prototype_characteristics(state, bf_ids.iter().copied());
             apply_intrinsic_basic_land_mana_abilities(state, &bf_ids);
         }
         if matches!(*layer, Layer::Control | Layer::Type) {
@@ -7109,13 +7111,8 @@ fn active_effects_force_incremental_escalation(
             let you = active_effect_condition_controller(state, e);
             if entered_ids.iter().any(|id| {
                 state.objects.get(id).is_some_and(|obj| {
-                    // CR 718.3b: saved prototype colors are intrinsic and reapplied after reset.
                     crate::game::keywords::is_controlled_color_contributor(obj, you)
-                        && (!obj.color.is_empty()
-                            || obj
-                                .prototype_form
-                                .as_ref()
-                                .is_some_and(|form| !form.colors.is_empty()))
+                        && !obj.color.is_empty()
                 })
             }) {
                 return true;
@@ -8020,7 +8017,6 @@ fn apply_layers_incremental(
         }
         if *layer == Layer::Type {
             // A pass step before layer 6; `LateGrantPassSteps` counts its writes.
-            apply_prototype_characteristics(state, recipient_ids.iter().copied());
             apply_intrinsic_basic_land_mana_abilities(state, &recipient_vec);
         }
     }
@@ -8134,13 +8130,7 @@ pub(crate) fn apply_prototype_characteristics(
         let Some(obj) = state.objects.get_mut(&id) else {
             continue;
         };
-        let Some(form) = obj.prototype_form.clone() else {
-            continue;
-        };
-        obj.mana_cost = form.mana_cost;
-        obj.power = Some(form.power);
-        obj.toughness = Some(form.toughness);
-        obj.color = form.colors;
+        obj.reseed_prototype_characteristics();
     }
 }
 
@@ -9331,8 +9321,6 @@ fn granted_static_host_matches<'a>(
 /// window must be added here (see `late_grant_writable_kinds`).
 #[derive(Default)]
 struct LateGrantPassSteps {
-    /// Some object has a prototype form (`apply_prototype_characteristics`).
-    prototype: bool,
     /// Some object is a land (`apply_intrinsic_basic_land_mana_abilities`).
     land: bool,
     /// Full pass only: some object is paired (`pairing::cleanup_invalid_pairs`).
@@ -9352,7 +9340,6 @@ impl LateGrantPassSteps {
         };
         let mut steps = Self::default();
         for obj in ids.filter_map(|id| state.objects.get(id)) {
-            steps.prototype |= obj.prototype_form.is_some();
             steps.land |= obj.card_types.core_types.contains(&CoreType::Land);
             if restrict_to.is_none() {
                 steps.paired |= obj.paired_with.is_some();
@@ -9376,14 +9363,6 @@ impl LateGrantPassSteps {
         let mut kinds = CharacteristicKinds::EMPTY;
         // The `Layer::Type` hooks run at the end of that layer's iteration.
         if start > Layer::Type {
-            // CR 718.3b: a prototyped permanent has only its alternative mana cost
-            // and power/toughness, and is that cost's colors.
-            if self.prototype {
-                kinds = kinds
-                    .union(CharacteristicKinds::MANA_COST)
-                    .union(CharacteristicKinds::POWER_TOUGHNESS)
-                    .union(CharacteristicKinds::COLOR);
-            }
             // CR 305.6: a land with a basic land type has that type's intrinsic
             // mana ability. The hook can add it to a land at collection, or to an
             // object a layer-4 effect makes a land.
@@ -32841,18 +32820,6 @@ mod tests {
         )
     }
 
-    fn red_prototype_form() -> crate::game::game_object::PrototypeFormState {
-        crate::game::game_object::PrototypeFormState {
-            mana_cost: ManaCost::Cost {
-                shards: vec![ManaCostShard::Red],
-                generic: 1,
-            },
-            power: 1,
-            toughness: 1,
-            colors: vec![ManaColor::Red],
-        }
-    }
-
     /// Structural guard for the layer-pass collector: a granted static's
     /// candidates cover every battlefield object whenever something before the
     /// group's first layer can write a kind the host filter reads, and only the
@@ -32903,16 +32870,6 @@ mod tests {
             granted_children(&state, None),
             HashMap::new(),
             "power host, no writer"
-        );
-
-        // 5. Clause 3: the CR 718.3b prototype hook writes power at layer 4.
-        let (mut state, host, recipient, artifact) = late_grant_board();
-        push_static_def(&mut state, host, grant_of(power_at_least_three(), &inner));
-        state.objects.get_mut(&artifact).unwrap().prototype_form = Some(red_prototype_form());
-        assert_eq!(
-            granted_children(&state, None),
-            [(host, 2), (recipient, 2), (artifact, 2)].into(),
-            "prototype hook"
         );
 
         // 6. CR 613.6: the group's own layer-4 part cannot change its own set
@@ -33068,14 +33025,6 @@ mod tests {
                 granted_children(&state, Some(&recipients)),
                 expected,
                 "{inner_filter:?}"
-            );
-            state.objects.get_mut(&recipient).unwrap().prototype_form = Some(red_prototype_form());
-            let mut with_recipient = expected;
-            with_recipient.insert(recipient, 2);
-            assert_eq!(
-                granted_children(&state, Some(&recipients)),
-                with_recipient,
-                "prototyped recipient, {inner_filter:?}"
             );
         }
     }

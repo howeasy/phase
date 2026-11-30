@@ -17916,13 +17916,8 @@ fn apply_prototype_form(obj: &mut crate::game::game_object::GameObject) -> bool 
     let Some(form) = prototype_form_from_object(obj) else {
         return false;
     };
-    obj.mana_cost = form.mana_cost.clone();
-    obj.power = Some(form.power);
-    obj.toughness = Some(form.toughness);
-    obj.layer_base_power = obj.power;
-    obj.layer_base_toughness = obj.toughness;
-    obj.color = form.colors.clone();
     obj.prototype_form = Some(form);
+    obj.reseed_prototype_characteristics();
     // Digital-only: a recorded base-stat set overlays the prototype baseline
     // at the same precedence as earliest layer 7b (CR 613.4b).
     obj.apply_perpetual_base_pt_override();

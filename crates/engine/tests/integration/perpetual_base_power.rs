@@ -481,17 +481,15 @@ fn teyo_plus_one_with_no_target_edits_nothing() {
     }
 }
 
-/// Teyo, Aegis Adept whole card: all three loyalty abilities parse into real
-/// effects, none of them lowering to `Effect::Unimplemented`, and the card
-/// carries no unimplemented mechanic at all (the engine's own
-/// `GameObject::has_unimplemented_mechanics` authority, which also walks the
-/// `[−6]` emblem's trigger body).
+/// Parser witness for Teyo's three printed loyalty abilities, including the
+/// nested `[−6]` trigger body. This does not resolve `[−2]`; gameplay
+/// coverage for it needs the exported Lumbering Lightshield face.
 ///
 /// Discriminating: a regression in the `[+1]` perpetual grammar, the `[−2]`
 /// Conjure grammar, or the `[−6]` emblem wrapper turns the corresponding
 /// ability into a gap and this test names the offending effect.
 #[test]
-fn teyo_whole_card_loyalty_abilities_parse_without_gap() {
+fn teyo_loyalty_abilities_parse_without_gap() {
     fn collect_unimplemented<'a>(ability: &'a AbilityDefinition, gaps: &mut Vec<&'a Effect>) {
         if matches!(&*ability.effect, Effect::Unimplemented { .. }) {
             gaps.push(&*ability.effect);
@@ -532,7 +530,7 @@ fn teyo_whole_card_loyalty_abilities_parse_without_gap() {
     );
     assert!(
         !runner.state().objects[&teyo].has_unimplemented_mechanics(),
-        "the whole printed card must be implementable; the engine reports an unimplemented part"
+        "the parsed face reports an unimplemented mechanic"
     );
 }
 

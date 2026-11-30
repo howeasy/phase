@@ -666,13 +666,29 @@ pub fn intrinsic_copiable_values(obj: &GameObject) -> CopiableValues {
             Arc::clone(&obj.base_static_definitions),
         ),
     };
+    // CR 718.3b + CR 613.2a: an exposed prototype supplies its alternative
+    // characteristics before copy effects, including the mutate top selection.
+    let (mana_cost, color, power, toughness) = match obj.intrinsic_prototype_form() {
+        Some(form) => (
+            form.mana_cost.clone(),
+            form.colors.clone(),
+            Some(form.power),
+            Some(form.toughness),
+        ),
+        None => (
+            obj.base_mana_cost.clone(),
+            obj.base_color.clone(),
+            obj.base_power,
+            obj.base_toughness,
+        ),
+    };
     CopiableValues {
         name: obj.base_name.clone(),
-        mana_cost: obj.base_mana_cost.clone(),
-        color: obj.base_color.clone(),
+        mana_cost,
+        color,
         card_types: obj.base_card_types.clone(),
-        power: obj.base_power,
-        toughness: obj.base_toughness,
+        power,
+        toughness,
         loyalty: obj.base_loyalty,
         printed_loyalty: obj.base_printed_loyalty,
         keywords: obj.base_keywords.clone(),
@@ -1277,6 +1293,7 @@ pub(crate) fn edit_stashed_face_with_scratch(
     // The caller attributed the stash to this card, and the scratch now
     // holds that real face's characteristics, not the face-down profile.
     scratch.face_down = false;
+    scratch.component_face_down = None;
     edit(&mut scratch);
     let mut snapshot = snapshot_object_base_face(&scratch);
     snapshot.layout_kind = layout_kind;
@@ -2127,8 +2144,8 @@ pub(crate) fn incoming_face_is_printed(obj: &GameObject) -> bool {
 /// real transform's incoming face is handled by `transform.rs` instead.
 ///
 /// Documented limitations (digital-only, no rules authority):
-/// - An edit applied while a specialized face is displayed is lost on restore
-///   (`specialize.rs` has no replay); pre-existing gap.
+/// - Base-stat sets on displayed flipped and specialized faces are fenced at
+///   installation. Other edits on these faces still have no face-local replay.
 /// - This gate covers only the displayed face. Hidden own faces (a face-down
 ///   object's real face, an Adventure/Omen in-use normal face, or a transform,
 ///   modal, or split card's other half) are covered by
@@ -2146,7 +2163,7 @@ pub(crate) fn perpetual_live_pt_face_is_eligible(obj: &GameObject) -> bool {
 
 fn perpetual_pt_face_passes_shared_vetoes(obj: &GameObject) -> bool {
     use crate::types::proposed_event::CopiedFaceUp;
-    if obj.flipped || obj.specialized_color.is_some() || obj.prepared_copy_source.is_some() {
+    if obj.has_perpetual_alternate_face_veto() || obj.prepared_copy_source.is_some() {
         return false;
     }
     let Some(back) = obj.back_face.as_ref() else {

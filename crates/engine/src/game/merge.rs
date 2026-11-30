@@ -179,7 +179,7 @@ pub fn merge_object_onto(
     // base values rather than the prior merged form.
     remove_merge_layer_effect(state, target_id);
 
-    let Some((values, display)) = merged_copiable_values(state, &ordered, topmost_id) else {
+    let Some((values, display)) = merged_copiable_values(state, &ordered, target_id) else {
         return;
     };
 
@@ -230,18 +230,20 @@ pub fn merge_object_onto(
 fn merged_copiable_values(
     state: &GameState,
     ordered: &[ObjectId],
-    topmost_id: ObjectId,
+    survivor_id: ObjectId,
 ) -> Option<(CopiableValues, DisplayIdentity)> {
+    let &topmost_id = ordered.first()?;
     let topmost = state.objects.get(&topmost_id)?;
     let values = crate::game::layers::compute_current_copiable_values(state, topmost_id)
         .unwrap_or_else(|| intrinsic_copiable_values(topmost));
-    merged_copiable_values_from(state, ordered, topmost_id, values)
+    merged_copiable_values_from(state, ordered, topmost_id, survivor_id, values)
 }
 
 fn merged_copiable_values_from(
     state: &GameState,
     ordered: &[ObjectId],
     topmost_id: ObjectId,
+    survivor_id: ObjectId,
     mut values: CopiableValues,
 ) -> Option<(CopiableValues, DisplayIdentity)> {
     let topmost = state.objects.get(&topmost_id)?;
@@ -298,7 +300,21 @@ fn merged_copiable_values_from(
                 .iter()
                 .cloned(),
         );
+        let component_static_start = statics.len();
         statics.extend(stat.iter().cloned());
+        // The survivor's recorded grants are restored after Layer 1 replaces
+        // its statics. Leave one out of its payload for each recorded grant,
+        // not all equal definitions: other occurrences are independent.
+        if component_id == survivor_id {
+            for grant in obj.perpetual_granted_static_definitions() {
+                if let Some(slot) = statics[component_static_start..]
+                    .iter()
+                    .rposition(|definition| *definition == grant)
+                {
+                    statics.remove(component_static_start + slot);
+                }
+            }
+        }
         // CR 707.2 / CR 611.2b: merged copiable values are printed/defining
         // characteristics, not runtime locks or target-bound die-exile riders
         // another effect installed on a component. Those defs live in base only
@@ -361,7 +377,8 @@ pub(crate) fn rederive_merge_layer_effect(state: &mut GameState, survivor_id: Ob
     ) else {
         return;
     };
-    let Some((values, display)) = merged_copiable_values_from(state, &ordered, topmost_id, values)
+    let Some((values, display)) =
+        merged_copiable_values_from(state, &ordered, topmost_id, survivor_id, values)
     else {
         return;
     };
@@ -653,6 +670,8 @@ pub(crate) fn plan_merged_component_moves(
 }
 
 /// Non-arranged component delivery keeps the existing serial split path.
+/// CR 708.9: Revealing a buried face-down survivor on split still requires
+/// restoring its component status at the leave boundary, after merged LKI.
 pub(super) fn detach_merge_for_serial_delivery(state: &mut GameState, merged_id: ObjectId) {
     let survivor = &state.objects[&merged_id];
     let successor = leave_successor(survivor);

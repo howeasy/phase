@@ -12,6 +12,7 @@
 //!
 //! The casting witnesses load intact production-export fixtures. Older replay
 //! witnesses also build single faces from verbatim MTGJSON Oracle text.
+//! The `isolated_` tests pin primitives and are not gameplay witnesses.
 
 use std::collections::HashSet;
 
@@ -43,6 +44,7 @@ use engine::types::ability::{
 use engine::types::actions::{AlternativeCastDecision, GameAction};
 use engine::types::card::{CardFace, LayoutKind};
 use engine::types::card_type::{CoreType, Supertype};
+use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
 use engine::types::format::FormatConfig;
 use engine::types::game_state::{
@@ -489,18 +491,29 @@ fn restore_wire_finalized(persisted: PersistedGameState, db: &CardDatabase) -> G
         .expect("a persisted state finalizes after rehydration")
 }
 
+#[derive(Clone, Copy)]
+enum ReplayBranch {
+    Live,
+    Trusted,
+    Raw,
+}
+
+impl ReplayBranch {
+    const ALL: [Self; 3] = [Self::Live, Self::Trusted, Self::Raw];
+
+    fn open(self, state: &GameState, db: &CardDatabase) -> GameRunner {
+        GameRunner::from_state(match self {
+            Self::Live => state.clone(),
+            Self::Trusted => restore_wire_finalized(PersistedGameState::capture(state.clone()), db),
+            Self::Raw => {
+                restore_wire_finalized(PersistedGameState::Raw(Box::new(state.clone())), db)
+            }
+        })
+    }
+}
+
 fn live_and_wire_branches(state: &GameState, db: &CardDatabase) -> [GameRunner; 3] {
-    [
-        GameRunner::from_state(state.clone()),
-        GameRunner::from_state(restore_wire_finalized(
-            PersistedGameState::capture(state.clone()),
-            db,
-        )),
-        GameRunner::from_state(restore_wire_finalized(
-            PersistedGameState::Raw(Box::new(state.clone())),
-            db,
-        )),
-    ]
+    ReplayBranch::ALL.map(|shape| shape.open(state, db))
 }
 
 fn assert_priority(runner: &GameRunner, expected: PlayerId) {
@@ -999,7 +1012,7 @@ fn witness_parcelbeast_survivor(edit: ParcelbeastEdit) {
         );
         let (live_grants, base_grants) = attack_static_counts(state, host);
         assert_eq!(base_grants, grants);
-        assert_eq!(live_grants > 0, grants > 0);
+        assert_eq!(live_grants, grants);
         assert!(state.objects[&guest].perpetual_mods.is_empty());
         let creatures = TargetFilter::Typed(TypedFilter::new(TypeFilter::Creature));
         let legal = find_legal_targets(state, &creatures, P0, bounce);
@@ -1007,34 +1020,86 @@ fn witness_parcelbeast_survivor(edit: ParcelbeastEdit) {
         assert!(!legal.contains(&TargetRef::Object(guest)));
     };
 
-    for mut branch in live_and_wire_branches(runner.state(), db) {
+    for shape in ReplayBranch::ALL {
+        let mut branch = shape.open(runner.state(), db);
         assert_merged(branch.state());
-        assert_eq!(attack_static_counts(branch.state(), host), (grants, grants));
-        let mut combat = GameRunner::from_state(branch.state().clone());
-        if returns_at_upkeep {
-            // CR 508.1a: the returned Bear can't attack until P0's next turn.
-            assert!(has_summoning_sickness(&combat.state().objects[&host]));
-            advance_to_next_main(&mut combat, P1);
-            advance_to_next_main(&mut combat, P0);
-        }
-        assert_unblocked_damage(&mut combat, host, power);
+        assert_parcelbeast_combat(branch.state(), host, returns_at_upkeep, power);
 
         // CR 730.3: split into the two own faces, including on restore.
         branch.cast(bounce).target_object(host).resolve();
         assert_priority(&branch, P0);
-        for hand in live_and_wire_branches(branch.state(), db) {
-            let state = hand.state();
-            assert_printed_body(state, host, Zone::Hand, BEARS, (power, 2));
-            assert_printed_body(state, guest, Zone::Hand, PARCELBEAST, (2, 4));
-            assert_eq!(recorded_set_base_power(state, host), set);
-            assert!(state.objects[&guest].perpetual_mods.is_empty());
-        }
+        assert_parcelbeast_split(branch.state(), db, host, guest, power, set);
         branch.cast(host).resolve();
         assert_priority(&branch, P0);
         commit_parcelbeast(&mut branch, guest, host);
         choose_parcelbeast_side(&mut branch, guest, host, MergeSide::Top);
-        for remerged in live_and_wire_branches(branch.state(), db) {
-            assert_merged(remerged.state());
+        for shape in ReplayBranch::ALL {
+            assert_merged(shape.open(branch.state(), db).state());
+        }
+    }
+}
+
+fn assert_parcelbeast_combat(
+    state: &GameState,
+    host: ObjectId,
+    returned_at_upkeep: bool,
+    power: i32,
+) {
+    let mut combat = GameRunner::from_state(state.clone());
+    if returned_at_upkeep {
+        // CR 508.1a: the returned Bear can't attack until P0's next turn.
+        assert!(has_summoning_sickness(&combat.state().objects[&host]));
+        advance_to_next_main(&mut combat, P1);
+        advance_to_next_main(&mut combat, P0);
+    }
+    assert_unblocked_damage(&mut combat, host, power);
+}
+
+fn assert_parcelbeast_split(
+    state: &GameState,
+    db: &CardDatabase,
+    host: ObjectId,
+    guest: ObjectId,
+    power: i32,
+    set: Option<i32>,
+) {
+    for shape in ReplayBranch::ALL {
+        let hand = shape.open(state, db);
+        let state = hand.state();
+        assert_printed_body(state, host, Zone::Hand, BEARS, (power, 2));
+        assert_printed_body(state, guest, Zone::Hand, PARCELBEAST, (2, 4));
+        assert_eq!(recorded_set_base_power(state, host), set);
+        assert!(state.objects[&guest].perpetual_mods.is_empty());
+    }
+}
+
+#[test]
+fn teyo_defender_grant_is_not_duplicated_by_mutate() {
+    let db = shared_card_db().expect("the integration fixture must load");
+    for side in [MergeSide::Top, MergeSide::Bottom] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let wall = scenario.add_real_card(P0, "Wall of Stone", Zone::Battlefield, db);
+        let teyo = scenario.add_real_card(P0, "Teyo, Aegis Adept", Zone::Battlefield, db);
+        let guest = scenario.add_real_card(P0, PARCELBEAST, Zone::Hand, db);
+        let mut pool = mana(ManaType::Green, 1);
+        pool.extend(mana(ManaType::Blue, 1));
+        scenario.with_mana_pool(P0, pool);
+        let mut runner = scenario.build();
+
+        let plus_one = loyalty_ability_index(&runner, teyo, 1);
+        runner
+            .activate(teyo, plus_one)
+            .target_object(wall)
+            .resolve();
+        assert_eq!(attack_static_counts(runner.state(), wall), (1, 1));
+        commit_parcelbeast(&mut runner, guest, wall);
+        choose_parcelbeast_side(&mut runner, guest, wall, side);
+        for shape in ReplayBranch::ALL {
+            let branch = shape.open(runner.state(), db);
+            assert_eq!(recorded_set_base_power(branch.state(), wall), Some(8));
+            assert_eq!(branch.state().objects[&wall].perpetual_mods.len(), 2);
+            assert_eq!(attack_static_counts(branch.state(), wall), (1, 1));
         }
     }
 }
@@ -1280,6 +1345,46 @@ fn perpetual_flipped_body_retains_veto() {
             (2, 3),
         );
         assert_eq!(set_base_power(state, jushi), Some(0));
+    }
+}
+
+/// CR 710.1b: the flipped face is showing. Without face-local edit
+/// attribution, fence the set at application rather than lose it on load.
+#[test]
+fn perpetual_base_set_on_already_flipped_face_is_fenced_live_and_on_restore() {
+    let db = shared_card_db().expect("the integration fixture must load");
+    let mut scenario =
+        GameScenario::new_with_format(FormatConfig::standard().with_sandbox(), 2, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let jushi = scenario.add_real_card(P0, "Jushi Apprentice", Zone::Battlefield, db);
+    let baffling = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, db);
+    for _ in 0..7 {
+        scenario.add_real_card(P0, BEARS, Zone::Hand, db);
+    }
+    scenario.add_real_card(P0, BEARS, Zone::Library, db);
+    let mut pool = mana(ManaType::Colorless, 3);
+    pool.extend(mana(ManaType::Blue, 1));
+    pool.extend(mana(ManaType::White, 1));
+    scenario.with_mana_pool(P0, pool);
+    let mut runner = scenario.build();
+
+    runner.activate(jushi, 0).resolve().assert_hand_drawn(P0, 1);
+    assert!(runner.state().objects[&jushi].flipped);
+    assert_eq!(runner.state().objects[&jushi].name, "Tomoya the Revealer");
+    runner.cast(baffling).target_object(jushi).resolve();
+    assert_eq!(runner.state().objects[&baffling].zone, Zone::Graveyard);
+    for shape in ReplayBranch::ALL {
+        let branch = shape.open(runner.state(), db);
+        let state = branch.state();
+        assert!(state.objects[&jushi].flipped);
+        assert_printed_body(
+            state,
+            jushi,
+            Zone::Battlefield,
+            "Tomoya the Revealer",
+            (2, 3),
+        );
+        assert!(state.objects[&jushi].perpetual_mods.is_empty());
     }
 }
 
@@ -1537,21 +1642,16 @@ fn witness_mutavault_perpetual(edit: MutavaultEdit) {
     }
     assert_priority(&runner, P0);
 
-    for mut branch in live_and_wire_branches(runner.state(), &db) {
+    for shape in ReplayBranch::ALL {
+        let mut branch = shape.open(runner.state(), &db);
         assert_animated(branch.state());
         assert_records(branch.state());
-
-        let mut bounced = GameRunner::from_state(branch.state().clone());
-        bounced.cast(bounce).target_object(vault).resolve();
-        assert_priority(&bounced, P0);
-        for hand in live_and_wire_branches(bounced.state(), &db) {
-            assert_no_pt(hand.state(), vault, Zone::Hand, CoreType::Land);
-            assert_records(hand.state());
-        }
+        assert_mutavault_bounce(branch.state(), &db, vault, bounce, &assert_records);
 
         // CR 514.2: cleanup expires the animation without moving the land.
         advance_to_next_main(&mut branch, P1);
-        for mut expired in live_and_wire_branches(branch.state(), &db) {
+        for shape in ReplayBranch::ALL {
+            let mut expired = shape.open(branch.state(), &db);
             assert_no_pt(expired.state(), vault, Zone::Battlefield, CoreType::Land);
             assert_records(expired.state());
             expired
@@ -1565,11 +1665,28 @@ fn witness_mutavault_perpetual(edit: MutavaultEdit) {
     }
 }
 
-/// Synthetic spell exercising `PerpetualModification::Become` on the printed
-/// Sol Ring fixture. CR 208.3a + CR 208.4a: Become adds Creature and supplies
-/// both base axes even though the artifact has no printed P/T.
+fn assert_mutavault_bounce(
+    state: &GameState,
+    db: &CardDatabase,
+    vault: ObjectId,
+    bounce: ObjectId,
+    assert_records: &impl Fn(&GameState),
+) {
+    let mut bounced = GameRunner::from_state(state.clone());
+    bounced.cast(bounce).target_object(vault).resolve();
+    assert_priority(&bounced, P0);
+    for shape in ReplayBranch::ALL {
+        let hand = shape.open(bounced.state(), db);
+        assert_no_pt(hand.state(), vault, Zone::Hand, CoreType::Land);
+        assert_records(hand.state());
+    }
+}
+
+/// Isolated unit-style replay probe; the synthetic spell injects `Become`
+/// directly and does not establish that any printed card produces it.
+/// CR 208.3a + CR 208.4a: Become adds Creature and both base axes to Sol Ring.
 #[test]
-fn synthetic_animator_animates_sol_ring_live_and_after_restore() {
+fn isolated_become_perpetual_replays_on_artifact() {
     let name = "Synthetic Animator";
     let mut card = atomic(
         name,
@@ -1806,6 +1923,8 @@ fn forgefire_returned_card_keeps_base_power_after_restore() {
 /// to `ApplyPerpetual` with a `ModifyPowerToughness { +1/+0 }` modification in
 /// the committed integration fixture (`v.jsonl`), so this edit comes from the
 /// real trigger resolver, not a hand-applied `GameObject` call.
+/// This is a delta-only control; it does not exercise the separate
+/// extra-target static (marked `condition_wrong` in the export).
 #[test]
 fn modify_pt_restore_is_not_double_applied() {
     let db = shared_card_db().expect("the integration fixture must load");
@@ -2042,9 +2161,8 @@ fn prototype_set_survives_restore() {
 /// base-power set to 0 is bounced by Unsummon, then recast prototyped. The
 /// Stack -> Battlefield entry marks `EnteredObjects` (no CDA, no counters, no
 /// attachments, no zone-membership static on the empty board), so
-/// `apply_layers_incremental` reseeds the entrant from its base, the
-/// Type-layer `apply_prototype_characteristics` writes 3/2 over it, and only
-/// the incremental SetPT step re-asserts the recorded 0.
+/// `apply_layers_incremental` seeds the entrant from its prototype 3/2
+/// baseline, and only the incremental SetPT step re-asserts the recorded 0.
 ///
 /// Discriminating: delete `apply_perpetual_base_pt_overrides` from
 /// `apply_layers_incremental` and the live power is the prototype's 3 (the
@@ -2156,6 +2274,113 @@ fn assert_printed_prototype(db: &CardDatabase, name: &str, cost: &str, pt: (i32,
         power: Some(pt.0),
         toughness: Some(pt.1),
     }));
+}
+
+/// CR 718.3b + CR 208.4b: Bess must see the untouched prototype toughness
+/// alongside Teyo's recorded power when her printed attack trigger resolves.
+#[test]
+fn teyo_edited_combat_thresher_still_qualifies_for_bess_attack_pump() {
+    let db = shared_card_db().expect("the integration fixture must load");
+    assert_printed_prototype(db, COMBAT_THRESHER, "{2}{W}", (1, 1));
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let thresher = scenario.add_real_card(P0, COMBAT_THRESHER, Zone::Hand, db);
+    let teyo = scenario.add_real_card(P0, "Teyo, Aegis Adept", Zone::Battlefield, db);
+    let bess = scenario.add_real_card(P0, "Bess, Soul Nourisher", Zone::Battlefield, db);
+    let bear = scenario.add_real_card(P0, BEARS, Zone::Battlefield, db);
+    scenario.with_counter(bess, CounterType::Plus1Plus1, 1);
+    scenario.add_real_card(P0, BEARS, Zone::Library, db);
+    let mut pool = mana(ManaType::White, 1);
+    pool.extend(mana(ManaType::Colorless, 2));
+    scenario.with_mana_pool(P0, pool);
+    let mut runner = scenario.build();
+
+    runner
+        .cast(thresher)
+        .alternative_cast(AlternativeCastDecision::Alternative)
+        .casting_variant(CastingVariant::Prototype)
+        .resolve();
+    runner.advance_until_stack_empty();
+    let plus_one = loyalty_ability_index(&runner, teyo, 1);
+    runner
+        .activate(teyo, plus_one)
+        .target_object(thresher)
+        .resolve();
+    assert_priority(&runner, P0);
+    assert_eq!(recorded_set_base_power(runner.state(), thresher), Some(1));
+
+    for shape in ReplayBranch::ALL {
+        let mut branch = shape.open(runner.state(), db);
+        let state = branch.state();
+        let creature = &state.objects[&thresher];
+        assert_eq!(creature.zone, Zone::Battlefield);
+        assert!(creature.prototype_form.is_some());
+        assert_eq!((creature.power, creature.toughness), (Some(1), Some(1)));
+        let counters = state.objects[&bess].counters[&CounterType::Plus1Plus1];
+        let pumped = Some(1 + i32::try_from(counters).expect("small counter count"));
+        drive_to_declare_attackers(&mut branch);
+        branch
+            .declare_attackers(&[(bess, AttackTarget::Player(P1))])
+            .expect("Bess attacks");
+        assert_eq!(
+            branch.state().stack.len(),
+            1,
+            "Bess's printed attack trigger"
+        );
+        branch.advance_until_stack_empty();
+        let creature = &branch.state().objects[&thresher];
+        assert_eq!((creature.power, creature.toughness), (pumped, pumped));
+        assert_eq!(
+            (creature.layer_base_power, creature.layer_base_toughness),
+            (Some(1), Some(1))
+        );
+        let bear = &branch.state().objects[&bear];
+        assert_eq!((bear.power, bear.toughness), (Some(2), Some(2)));
+    }
+}
+
+/// CR 613.2a + CR 730.2a: the top component supplies both prototype or
+/// ordinary baseline axes before the survivor's recorded set overlays power.
+#[test]
+fn perpetual_edited_prototype_mutate_uses_top_components_baseline() {
+    let db = shared_card_db().expect("the integration fixture must load");
+    for (side, name, toughness) in [
+        (MergeSide::Top, PARCELBEAST, 4),
+        (MergeSide::Bottom, BOULDERBRANCH_GOLEM, 3),
+    ] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let golem = scenario.add_real_card(P0, BOULDERBRANCH_GOLEM, Zone::Hand, db);
+        let guest = scenario.add_real_card(P0, PARCELBEAST, Zone::Hand, db);
+        let baffling = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, db);
+        let mut pool = mana(ManaType::Green, 2);
+        pool.extend(mana(ManaType::Blue, 1));
+        pool.extend(mana(ManaType::White, 1));
+        pool.extend(mana(ManaType::Colorless, 4));
+        scenario.with_mana_pool(P0, pool);
+        let mut runner = scenario.build();
+        runner
+            .cast(golem)
+            .alternative_cast(AlternativeCastDecision::Alternative)
+            .casting_variant(CastingVariant::Prototype)
+            .resolve();
+        assert!(runner.state().objects[&golem].prototype_form.is_some());
+        runner.cast(baffling).target_object(golem).resolve();
+        assert_eq!(set_base_power(runner.state(), golem), Some(0));
+        commit_parcelbeast(&mut runner, guest, golem);
+        choose_parcelbeast_side(&mut runner, guest, golem, side);
+
+        for shape in ReplayBranch::ALL {
+            let branch = shape.open(runner.state(), db);
+            let object = &branch.state().objects[&golem];
+            assert_eq!(object.name, name);
+            assert_eq!((object.power, object.toughness), (Some(0), Some(toughness)));
+            assert_eq!(
+                (object.layer_base_power, object.layer_base_toughness),
+                (Some(0), Some(toughness))
+            );
+        }
+    }
 }
 
 fn assert_prototype_stack(
@@ -2921,10 +3146,9 @@ fn zombify_returned_cda_set_live_power_after_entry_and_restore() {
     assert_eq!(snapshot(&second, goyf), card);
 }
 
-/// Transform: Brutal Cathar // Moonrage Brute carries Baffling Defenses' set
-/// through a real daybound/nightbound transform (CR 701.27a + CR 702.145b), a
-/// restore while transformed, a second real edit (Teyo `[+1]`, a set equal to
-/// the Brute's toughness plus its sibling grant), and a transform back to day.
+/// Isolated unit-style transform/restore probe using the printed Cathar faces.
+/// It forces day/night and invokes the swap directly (CR 701.27a + CR 702.145b);
+/// it does not witness natural day/night transitions.
 ///
 /// The second edit is applied while the front face is stashed, so the
 /// apply-time stash patch must install it on the hidden Brutal Cathar as well;
@@ -2934,7 +3158,7 @@ fn zombify_returned_cda_set_live_power_after_entry_and_restore() {
 /// object loses the set; without the apply-time stash patch the front returns
 /// with only the first set (base 0, live 0/2).
 #[test]
-fn brutal_cathar_transform_restore_and_second_edit() {
+fn isolated_brutal_cathar_transform_restore_and_second_edit() {
     let db = card_db_with_layouts(
         &[baffling_defenses_face(), teyo_agis_adept_face()],
         &[("Brutal Cathar", "transform")],
@@ -3055,6 +3279,9 @@ fn brutal_cathar_transform_restore_and_second_edit() {
     );
 }
 
+/// Isolated unit-style journal probe; its forced transform is not a natural
+/// day/night gameplay witness.
+///
 /// Journal replay: the transform is recorded as an exact resolved command and
 /// re-applying it with `apply_resolved_transform` rebuilds the same face, live
 /// and base P/T, and the recorded edit exactly once (CR 701.27a; the journal is
@@ -3072,7 +3299,7 @@ fn brutal_cathar_transform_restore_and_second_edit() {
 /// assertions alone would still agree; the absolute values pin which state the
 /// replay produced.
 #[test]
-fn transform_journal_replay_is_deterministic() {
+fn isolated_transform_journal_replay_is_deterministic() {
     let db = card_db_with_layouts(
         &[baffling_defenses_face()],
         &[("Brutal Cathar", "transform")],
@@ -4041,6 +4268,43 @@ fn face_down_2_2_profile_is_unchanged_by_recorded_set() {
         (Some(2), Some(2))
     );
     assert_eq!((manifested.power, manifested.toughness), (Some(0), Some(2)));
+}
+
+/// CR 708.2 + CR 730.2e: the layer-7b set can affect the face-up pile
+/// without rewriting the face-down survivor's stored manifest profile.
+#[test]
+fn perpetual_base_set_does_not_write_buried_manifest_profile() {
+    let db = shared_card_db().expect("the integration fixture must load");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let scroll = scenario.add_real_card(P0, "Scroll of Fate", Zone::Battlefield, db);
+    let stone = scenario.add_real_card(P0, "Mind Stone", Zone::Hand, db);
+    let guest = scenario.add_real_card(P0, PARCELBEAST, Zone::Hand, db);
+    let baffling = scenario.add_real_card(P0, "Baffling Defenses", Zone::Hand, db);
+    let mut pool = mana(ManaType::Green, 1);
+    pool.extend(mana(ManaType::Blue, 1));
+    pool.extend(mana(ManaType::White, 1));
+    pool.extend(mana(ManaType::Colorless, 1));
+    scenario.with_mana_pool(P0, pool);
+    let mut runner = scenario.build();
+    manifest_with_scroll_of_fate(&mut runner, scroll, stone);
+    commit_parcelbeast(&mut runner, guest, stone);
+    choose_parcelbeast_side(&mut runner, guest, stone, MergeSide::Top);
+    runner.cast(baffling).target_object(stone).resolve();
+    assert_eq!(set_base_power(runner.state(), stone), Some(0));
+    let survivor = &runner.state().objects[&stone];
+    assert!(!survivor.face_down && survivor.is_face_down_component());
+    assert_eq!((survivor.power, survivor.toughness), (Some(0), Some(4)));
+    assert_eq!(
+        (survivor.base_power, survivor.base_toughness),
+        (Some(2), Some(2))
+    );
+    let stash = survivor
+        .back_face
+        .as_ref()
+        .expect("the manifested card is stashed");
+    assert_eq!(stash.name, "Mind Stone");
+    assert_eq!((stash.power, stash.toughness), (None, None));
 }
 
 /// CR 701.62a + CR 701.40b: an edit made while manifested changes the creature
