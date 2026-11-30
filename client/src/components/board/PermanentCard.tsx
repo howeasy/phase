@@ -33,7 +33,7 @@ import { useSpectatorMode } from "../../hooks/useSpectatorMode.ts";
 import { isUnbounded, pillsOf, useCounterDisplay } from "../../hooks/useCounterDisplay.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { attackLungeBand, sampleLunge } from "../../animation/attackLunge.ts";
-import { attackSlidePx } from "../../animation/attackSlide.ts";
+import { attackSlidePx, tapAngleDeg } from "../../animation/attackSlide.ts";
 import { TOKEN_ENTER_SCALE, TOKEN_SOURCE_GLOW_BRIGHTNESS } from "../../animation/boardMotion.ts";
 import {
   claimTokenArrivalGlow,
@@ -518,7 +518,7 @@ export const PermanentCard = memo(function PermanentCard({
   // 17° (MTGA) widens the card's bounding box by ~26px on a 70px-wide
   // creature, which crowds tightly-packed attacker rows. 12° widens by
   // ~18px while still clearly reading as rotated.
-  const tapAngle = isCompactHeight ? 12 : tapRotation === "mtga" ? 17 : 90;
+  const tapAngle = tapAngleDeg(isCompactHeight, tapRotation);
 
   const exileLinks = useGameStore(
     (s) => s.gameState?.derived?.linked_exile_ids?.[String(objectId)] ?? EMPTY_LINKED_EXILE_IDS,

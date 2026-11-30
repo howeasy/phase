@@ -20,11 +20,8 @@ import { ActionRailStatusRow } from "./ActionRailStatusRow.tsx";
  *   primary button (56px, last row of `ActionButton`'s panel)
  * Tips and nudges are rendered by the page directly above this column.
  *
- * Rendered only for the desktop player rail (the page switches on
- * `useIsMobile`), so its width must stay in step with the CSS
- * `--corner-column-width` the hand fan reserves. The column is a Flex Layout
- * widget whose box scale can reach 2x; `GamePage` multiplies that 300px into
- * the same token, so the reserve follows the scaled rail.
+ * GamePage reserves the rendered column and its dock in board coordinates.
+ * Children wider than the toolbar (notably partners) count at widget scale.
  */
 export function ActionRailColumn({
   playerHud,
