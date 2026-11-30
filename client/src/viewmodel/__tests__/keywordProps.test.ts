@@ -119,6 +119,149 @@ describe("getKeywordDetail", () => {
     expect(getKeywordDetail({ Protection: "ChosenColor" })).toBe("from chosen color");
     expect(getKeywordDetail({ Protection: { CardType: "Instant" } })).toBe("from instants");
     expect(getKeywordDetail({ Protection: { Quality: "Dragons" } })).toBe("from Dragons");
+    // A typed quality prints as the noun phrase it was lowered from.
+    const typed = (properties: unknown[], type_filters: unknown[], controller: unknown = null) => ({
+      Protection: { Filter: { type: "Typed", type_filters, controller, properties } },
+    });
+    expect(getKeywordDetail(typed([], ["Creature", { Non: { Subtype: "Spirit" } }]))).toBe(
+      "from non-Spirit creatures",
+    );
+    expect(getKeywordDetail(typed([], ["Creature", { Subtype: "God" }]))).toBe(
+      "from God creatures",
+    );
+    expect(
+      getKeywordDetail(typed([{ type: "HasSupertype", value: "Legendary" }], ["Creature"])),
+    ).toBe("from legendary creatures");
+    expect(getKeywordDetail(typed([{ type: "HasSupertype", value: "Snow" }], []))).toBe(
+      "from snow",
+    );
+    // CR 105: colors, negated colors, and negated supertypes print as words.
+    expect(
+      getKeywordDetail(typed([{ type: "HasColor", color: "White" }], ["Creature"])),
+    ).toBe("from white creatures");
+    expect(
+      getKeywordDetail(
+        typed(
+          [
+            { type: "NotColor", color: "White" },
+            { type: "NotSupertype", value: "Legendary" },
+          ],
+          ["Creature"],
+        ),
+      ),
+    ).toBe("from nonwhite nonlegendary creatures");
+    expect(
+      getKeywordDetail(typed([{ type: "Not", prop: { type: "HasSupertype", value: "Legendary" } }], ["Creature"])),
+    ).toBe("from nonlegendary creatures");
+    expect(
+      getKeywordDetail(typed([{ type: "Not", prop: { type: "HasColor", color: "Black" } }], ["Creature"])),
+    ).toBe("from nonblack creatures");
+    // A disjunction prints its members' words.
+    expect(
+      getKeywordDetail(
+        typed(
+          [
+            {
+              type: "AnyOf",
+              props: [
+                { type: "HasColor", color: "White" },
+                { type: "HasColor", color: "Blue" },
+              ],
+            },
+          ],
+          ["Creature"],
+        ),
+      ),
+    ).toBe("from white or blue creatures");
+    // CR 105: color-count props print as the color-set-size words the parser lowers.
+    expect(
+      getKeywordDetail(typed([{ type: "ColorCount", comparator: "GE", count: 1 }], ["Creature"])),
+    ).toBe("from colored creatures");
+    expect(
+      getKeywordDetail(typed([{ type: "ColorCount", comparator: "GE", count: 2 }], ["Creature"])),
+    ).toBe("from multicolored creatures");
+    expect(
+      getKeywordDetail(typed([{ type: "ColorCount", comparator: "EQ", count: 1 }], ["Creature"])),
+    ).toBe("from monocolored creatures");
+    expect(
+      getKeywordDetail(typed([{ type: "ColorCount", comparator: "EQ", count: 0 }], ["Creature"])),
+    ).toBe("from colorless creatures");
+    expect(
+      getKeywordDetail(typed([{ type: "ColorCount", comparator: "EQ", count: 3 }], ["Creature"])),
+    ).toBe("from 3-colored creatures");
+    expect(getKeywordDetail(typed([], ["Creature"], "Opponent"))).toBe(
+      "from creatures your opponents control",
+    );
+    // A mana-value filter has no printed form here.
+    expect(
+      getKeywordDetail(
+        typed([{ type: "Cmc", comparator: "LE", value: { type: "Fixed", value: 3 } }], []),
+      ),
+    ).toBe("");
+    // An unprintable property makes the whole filter print nothing.
+    expect(
+      getKeywordDetail(
+        typed(
+          [
+            { type: "HasColor", color: "White" },
+            { type: "Cmc", comparator: "LE", value: { type: "Fixed", value: 3 } },
+          ],
+          ["Creature"],
+        ),
+      ),
+    ).toBe("");
+    // Negation only has a printed form over a supertype or color.
+    expect(
+      getKeywordDetail(
+        typed(
+          [
+            {
+              type: "Not",
+              prop: { type: "Cmc", comparator: "LE", value: { type: "Fixed", value: 3 } },
+            },
+          ],
+          ["Creature"],
+        ),
+      ),
+    ).toBe("");
+    // A disjunction with one unprintable member has no printed form.
+    expect(
+      getKeywordDetail(
+        typed(
+          [
+            {
+              type: "AnyOf",
+              props: [
+                { type: "HasColor", color: "White" },
+                { type: "Cmc", comparator: "LE", value: { type: "Fixed", value: 3 } },
+              ],
+            },
+          ],
+          ["Creature"],
+        ),
+      ),
+    ).toBe("");
+    // A type line with no single printed word (an AnyOf member) is not dropped:
+    // the Rust renderer prints the bare keyword for the same filter.
+    expect(
+      getKeywordDetail(
+        typed([{ type: "HasSupertype", value: "Legendary" }], [{ AnyOf: ["Artifact", "Creature"] }]),
+      ),
+    ).toBe("");
+    // A malformed type-filter entry prints nothing instead of throwing.
+    expect(getKeywordDetail(typed([], [null]))).toBe("");
+    // An empty AnyOf property has no word.
+    expect(getKeywordDetail(typed([{ type: "AnyOf", props: [] }], ["Creature"]))).toBe("");
+    // Only the color-count shapes the parser lowers have a printed form.
+    expect(
+      getKeywordDetail(typed([{ type: "ColorCount", comparator: "LE", count: 1 }], ["Creature"])),
+    ).toBe("");
+    expect(
+      getKeywordDetail(typed([{ type: "ColorCount", comparator: "EQ", count: 5 }], ["Creature"])),
+    ).toBe("from 5-colored creatures");
+    expect(
+      getKeywordDetail(typed([{ type: "ColorCount", comparator: "NE", count: 0 }], ["Creature"])),
+    ).toBe("");
   });
 
   it("formats Ward variants (adjacently-tagged serde)", () => {
