@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { AttackTarget, ObjectId, WaitingFor } from "../../adapter/types.ts";
 import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { dispatchAction, dispatchResolveAll } from "../../game/dispatch.ts";
-import { canPickBlocker, currentBlockEdit, toggleBlock, useBlockDraft, usePrepareBlockOffer } from "../../game/choiceDraft";
+import { attackSupportIsLive, currentAttackSupport, draftCanRetain, draftCanSubmit, requestAttackDraftSupport, retryAttackDraftSupport, usePrepareAttackDraft, canPickBlocker, currentBlockEdit, retryBlockDraftSupport, toggleBlock, useBlockDraft, usePrepareBlockOffer } from "../../game/choiceDraft";
 import { usePriorityAttentionClass } from "../../hooks/usePriorityAttention.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -50,19 +50,33 @@ export function ActionButton() {
   const resolveAllTooltipId = useId();
   const passToEndTooltipId = useId();
   const playerId = usePlayerId();
-  const { offer, assignments: blockerAssignments, canAct: canActForWaitingState } = useBlockDraft();
+  const { offer, assignments: blockerAssignments, support: blockSupport, canAct: canActForWaitingState } = useBlockDraft(true);
   const gameState = useGameStore((s) => s.gameState);
   const waitingFor = useGameStore((s) => s.waitingFor);
   const stackLength = useGameStore((s) => s.gameState?.stack.length ?? 0);
 
-  const selectedAttackers = useUiStore((s) => s.selectedAttackers);
+  const acceptedAttackers = useUiStore((s) => s.selectedAttackers);
   const selectAllAttackers = useUiStore((s) => s.selectAllAttackers);
   const clearCombatSelection = useUiStore((s) => s.clearCombatSelection);
   const setCombatMode = useUiStore((s) => s.setCombatMode);
   const setCombatClickHandler = useUiStore((s) => s.setCombatClickHandler);
   const pendingBlocker = useUiStore((s) => offer ? s.pendingBlocker : null);
   const setPendingBlocker = useUiStore((s) => s.setPendingBlocker);
-  const attackTargetAssignments = useUiStore((s) => s.attackTargetAssignments);
+  const blockPreviewState = useUiStore((s) => s.blockDraftPreviewState);
+  // Explicit authoritative validation, not a client claim of legality.
+  const validateBlocksOnSubmit = blockSupport?.verdict === "payableUnproved"
+    || blockSupport?.verdict === "unavailable" || (!blockSupport && blockPreviewState === "unavailable");
+  const acceptedAttackTargets = useUiStore((s) => s.attackTargetAssignments);
+  const attackSupport = useUiStore((s) => s.attackDraftSupport);
+  const attackPreviewState = useUiStore((s) => s.attackDraftPreviewState);
+  const acceptedBands = useUiStore((s) => s.attackerBands);
+  const attackProposal = useUiStore((s) => s.attackDraftProposal);
+  const liveAttackProposal = attackSupportIsLive(attackProposal) ? attackProposal : null;
+  const selectedAttackers = liveAttackProposal?.selected ?? acceptedAttackers;
+  const attackTargetAssignments = liveAttackProposal?.assignments ?? acceptedAttackTargets;
+  const attackerBands = liveAttackProposal?.bands ?? acceptedBands;
+  const validateAttacksOnSubmit = attackSupport?.verdict === "unavailable"
+    || attackSupport?.verdict === "payableUnproved" || attackPreviewState === "unavailable";
 
   const blockerPairs = useMemo(
     () => blockerAssignmentPairs(blockerAssignments),
@@ -84,6 +98,7 @@ export function ActionButton() {
   const dock = stateDisplay.dock;
 
   const mode = getActionButtonMode(waitingFor, stackLength, canActForWaitingState);
+  usePrepareAttackDraft(mode === "combat-attackers");
   const destination = gameState?.derived?.pass_destination;
   const canPass = useGameStore(manualPassOffered);
   const resolves = destination?.type === "Resolve";
@@ -161,7 +176,13 @@ export function ActionButton() {
 
   // -- Handlers --
 
-  function handleSkipConfirm(skipType: "attackers" | "blockers") {
+  async function handleSkipConfirm(skipType: "attackers" | "blockers") {
+    if (skipType === "blockers" && (!currentBlockEdit(offer, blockerAssignments)
+      || (!validateBlocksOnSubmit && (!draftCanSubmit(blockSupport?.verdict) || blockSupport?.pending)))) return;
+    if (skipType === "attackers") {
+      const answer = await requestAttackDraftSupport([], new Map(), []);
+      if (!attackSupportIsLive(answer) || (!draftCanSubmit(answer.verdict) && answer.verdict !== "unavailable")) return;
+    }
     if (skipArmed === skipType) {
       // Second tap: dispatch
       if (skipTimerRef.current) {
@@ -208,7 +229,7 @@ export function ActionButton() {
       }
     };
   }, [mode, handleBlockerClick, setCombatClickHandler, blockerAssignments, declarationPrompt, sessionGeneration]);
-  function handleConfirmAttackers() {
+  async function handleConfirmAttackers() {
     if (!canActForWaitingState) return;
     const allAimed = selectedAttackers.every((id) => attackTargetAssignments.has(id));
     if (isMultiTarget && !allAimed) {
@@ -229,19 +250,25 @@ export function ActionButton() {
       setShowTargetPicker(true);
       return;
     }
-    dispatchAction({
-      type: "DeclareAttackers",
-      data: { attacks },
-    });
+    const answer = await requestAttackDraftSupport(selectedAttackers, new Map(attacks), attackerBands);
+    const ui = useUiStore.getState();
+    if ((ui.attackDraftProposal?.selected ?? ui.selectedAttackers) !== selectedAttackers
+      || !attackSupportIsLive(answer) || (!draftCanSubmit(answer.verdict) && answer.verdict !== "unavailable")) return;
+    dispatchAction({ type: "DeclareAttackers", data: { attacks, bands: attackerBands } });
   }
 
-  function handleTargetPickerConfirm(attacks: [ObjectId, AttackTarget][]) {
+  async function handleTargetPickerConfirm(attacks: [ObjectId, AttackTarget][]) {
+    const answer = await requestAttackDraftSupport(selectedAttackers, new Map(attacks), attackerBands);
+    const ui = useUiStore.getState();
+    if ((ui.attackDraftProposal?.selected ?? ui.selectedAttackers) !== selectedAttackers
+      || !attackSupportIsLive(answer) || (!draftCanSubmit(answer.verdict) && answer.verdict !== "unavailable")) return;
     setShowTargetPicker(false);
-    dispatchAction({ type: "DeclareAttackers", data: { attacks } });
+    dispatchAction({ type: "DeclareAttackers", data: { attacks, bands: attackerBands } });
   }
 
   function handleConfirmBlockers() {
-    if (!currentBlockEdit(offer, blockerAssignments)) return;
+    if (!currentBlockEdit(offer, blockerAssignments)
+      || (!validateBlocksOnSubmit && (!draftCanSubmit(blockSupport?.verdict) || blockSupport?.pending))) return;
     dispatchAction({
       type: "DeclareBlockers",
       data: { assignments: blockerPairs },
@@ -260,6 +287,10 @@ export function ActionButton() {
 
   const actionPending = useMultiplayerStore((s) => s.actionPending);
   const actionBlocked = actionPending;
+  const blocksBlocked = actionBlocked || !offer
+    || (!validateBlocksOnSubmit && (!draftCanSubmit(blockSupport?.verdict) || blockSupport?.pending));
+  const attacksBlocked = actionBlocked || (!validateAttacksOnSubmit
+    && (currentAttackSupport() !== attackSupport || !draftCanRetain(attackSupport?.verdict)));
   const hasAutoPass = stateDisplay.autoPass !== "none";
   const panelClassName =
     "flex max-w-[min(32rem,calc(100vw-1.25rem))] flex-row flex-wrap items-center justify-end gap-1.5 rounded-[10px] border border-white/10 bg-slate-950/92 p-2 shadow-[0_12px_32px_rgba(15,23,42,0.45)] max-lg:portrait:w-full max-lg:portrait:max-w-none max-lg:portrait:flex-col max-lg:portrait:flex-nowrap max-lg:portrait:gap-1 max-lg:portrait:p-1.5 lg:w-full lg:max-w-none lg:gap-2 [@media(max-height:500px)]:gap-1 [@media(max-height:500px)]:p-1 [@media(max-height:500px)]:rounded-[8px] [@media(max-height:500px)]:border-transparent [@media(max-height:500px)]:bg-transparent [@media(max-height:500px)]:shadow-none";
@@ -304,6 +335,16 @@ export function ActionButton() {
       <div className={panelClassName} data-action-button-panel>
         {dock.kind === "attackers" && dock.mine && (
           <>
+            {(!attackSupport || attackSupport.verdict === "unavailable") && (
+              <div role="status" className="basis-full text-xs text-slate-200">
+                {attackPreviewState === "unavailable"
+                  ? t("actionButton.attackPreviewUnavailable")
+                  : t("actionButton.attackPreviewPending")}
+                <button onClick={retryAttackDraftSupport} className="ml-2 underline">
+                  {t("actionButton.retryAttackPreview")}
+                </button>
+              </div>
+            )}
             {selectedAttackers.length > 0 && (
               <button
                 disabled={actionBlocked}
@@ -315,7 +356,7 @@ export function ActionButton() {
             )}
             {selectedAttackers.length === 0 && !hasAutoPass && (
               <button
-                disabled={actionBlocked}
+                disabled={attacksBlocked || (!validateAttacksOnSubmit && !draftCanSubmit(attackSupport?.verdict))}
                 onClick={() => handleSkipConfirm("attackers")}
                 className={gameButtonClass({ tone: "slate", size: "md", solid: true, disabled: actionBlocked, className: secondaryButtonClass })}
               >
@@ -330,11 +371,12 @@ export function ActionButton() {
             {hasAutoPass && stopPassingButton}
             {selectedAttackers.length > 0 ? (
               <button
-                disabled={actionBlocked}
+                disabled={attacksBlocked}
                 onClick={handleConfirmAttackers}
-                className={gameButtonClass({ tone: "emerald", size: "lg", solid: true, disabled: actionBlocked, className: primaryButtonClass })}
+                className={gameButtonClass({ tone: "emerald", size: "lg", solid: true, disabled: attacksBlocked, className: primaryButtonClass })}
               >
-                {t("actionButton.confirmAttackers", { count: selectedAttackers.length })}
+                {validateAttacksOnSubmit ? t("actionButton.validateAttackers")
+                  : t("actionButton.confirmAttackers", { count: selectedAttackers.length })}
               </button>
             ) : (
               <button
@@ -364,6 +406,18 @@ export function ActionButton() {
 
         {dock.kind === "blockers" && dock.mine && (
           <>
+            {(!blockSupport || blockSupport.verdict === "unavailable") && (
+              <div role="status" className="basis-full text-xs text-slate-200">
+                {blockPreviewState === "unavailable"
+                  ? t("actionButton.blockPreviewUnavailable", { defaultValue: "Block preview unavailable. Submit for engine validation, or retry." })
+                  : t("actionButton.blockPreviewPending", { defaultValue: "Checking block draft. You can keep editing." })}
+                {blockPreviewState === "unavailable" && (
+                  <button onClick={retryBlockDraftSupport} className="ml-2 underline">
+                    {t("actionButton.retryBlockPreview", { defaultValue: "Retry block preview" })}
+                  </button>
+                )}
+              </div>
+            )}
             {blockerPairs.length > 0 && (
               <button
                 disabled={actionBlocked}
@@ -376,17 +430,19 @@ export function ActionButton() {
             {hasAutoPass && stopPassingButton}
             {blockerPairs.length > 0 ? (
               <button
-                disabled={actionBlocked}
+                disabled={blocksBlocked}
                 onClick={handleConfirmBlockers}
-                className={gameButtonClass({ tone: "emerald", size: "lg", solid: true, disabled: actionBlocked, className: primaryButtonClass })}
+                className={gameButtonClass({ tone: "emerald", size: "lg", solid: true, disabled: blocksBlocked, className: primaryButtonClass })}
               >
-                {t("actionButton.confirmBlockers", { count: blockerPairs.length })}
+                {validateBlocksOnSubmit
+                  ? t("actionButton.validateBlockers", { defaultValue: "Submit Blockers for Validation" })
+                  : t("actionButton.confirmBlockers", { count: blockerPairs.length })}
               </button>
             ) : (
               <button
-                disabled={actionBlocked}
+                disabled={blocksBlocked}
                 onClick={() => handleSkipConfirm("blockers")}
-                className={gameButtonClass({ tone: "slate", size: "lg", solid: true, disabled: actionBlocked, className: primaryButtonClass })}
+                className={gameButtonClass({ tone: "slate", size: "lg", solid: true, disabled: blocksBlocked, className: primaryButtonClass })}
               >
                 {skipArmed === "blockers"
                   ? t("actionButton.blockWithNoneConfirm")

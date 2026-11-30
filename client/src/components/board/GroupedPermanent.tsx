@@ -40,7 +40,7 @@ import {
   TARGET_MARK,
 } from "../../viewmodel/boardAffordance.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
-import { canPickBlocker, canToggleBlock, replaceBlockGroup, useBlockDraft } from "../../game/choiceDraft";
+import { blockEditTargets, canPickBlocker, canToggleBlock, replaceBlockGroup, useBlockDraft } from "../../game/choiceDraft";
 import { blockTargetSelection, partitionBlockTargets } from "../../utils/combat.ts";
 import { useBoardInteractionState } from "./BoardInteractionContext.tsx";
 import { getFrameGradient } from "../card/cardFrame.ts";
@@ -154,7 +154,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
       // matches the same group as the own-blockers branch below — a group is
       // per controller, and attackers and this defender's blockers belong to
       // different controllers.
-      const validTargetsForPending = new Set(waitingFor.data.valid_block_targets[pendingBlocker] ?? []);
+      const validTargetsForPending = new Set(blockEditTargets(offer, blockerAssignments, pendingBlocker));
       const held = blockerAssignments.get(pendingBlocker);
       const eligibleIds = group.ids.filter((id) => validTargetsForPending.has(id) || held?.has(id));
       if (eligibleIds.some((id) => canToggleBlock(offer, blockerAssignments, pendingBlocker, id))) {
@@ -1062,6 +1062,7 @@ function BlockTargetGroupControls({
 }: BlockTargetGroupControlsProps) {
   const { t } = useTranslation("game");
   const { offer, assignments: blockerAssignments } = useBlockDraft();
+  const perspective = usePerspectivePlayerId();
 
   const stacks = useMemo(
     () =>
@@ -1099,17 +1100,17 @@ function BlockTargetGroupControls({
       <div className="truncate text-center text-[11px] font-semibold text-slate-200">
         {t("permanent.blockingWith", { name: blockerName })}
       </div>
-      {stacks.map((stack) => {
+      {stacks.map((candidate) => {
+        const ids = candidate.ids.filter((id) => canToggleBlock(offer, blockerAssignments, blockerId, id));
+        const stack = { ...candidate, ids,
+          maxAssignable: Math.min(candidate.maxAssignable, ids.length) };
         const targetName =
           objects?.[stack.attackTarget.data]?.name
           ?? t("attackTargetPicker.objectFallback", { id: stack.attackTarget.data });
-        // Every candidate comes from `valid_block_targets[pendingBlocker]`,
-        // which the picker only opens for the local player's own prompt
-        // (`GroupedPermanentDisplay`'s `pickerContext` gate) — so a Player
-        // target here is always this defender. No other-player name fallback.
+        // A shared-team declaration may defend a teammate's pane.
         const targetLabel =
           stack.attackTarget.type === "Player"
-            ? t("attackTargetPicker.you")
+            ? stack.attackTarget.data === perspective ? t("attackTargetPicker.you") : String(stack.attackTarget.data)
             : stack.attackTarget.type === "Planeswalker"
               ? t("attackTargetPicker.planeswalkerTarget", { name: targetName })
               : t("attackTargetPicker.battleTarget", { name: targetName });

@@ -826,18 +826,28 @@ fn a_remaining_defender_declares_blockers_after_a_defender_leaves_at_its_prompt(
         ));
         if leaves {
             concede(&mut runner, P1);
-        } else {
-            declare_blocks(&mut runner, vec![]);
+            assert!(
+                matches!(
+                    runner.state().waiting_for,
+                    WaitingFor::DeclareBlockers { player: P2, .. }
+                ),
+                "leaves={leaves}: {:?}",
+                runner.state().waiting_for
+            );
         }
+        // Grizzly Bears is a printed 2/2 with no rules text.
+        // CR 904.2 uses shared team turns; CR 805.10d says "The defending
+        // team has one combined block". P1 declares P2's Bear too unless P1
+        // leaves, in which case P2 submits that same combined declaration.
+        declare_blocks(&mut runner, vec![(blocker, at_p2)]);
         assert!(
             matches!(
                 runner.state().waiting_for,
-                WaitingFor::DeclareBlockers { player: P2, .. }
+                WaitingFor::Priority { player: P0 }
             ),
             "leaves={leaves}: {:?}",
             runner.state().waiting_for
         );
-        declare_blocks(&mut runner, vec![(blocker, at_p2)]);
         walk(&mut runner, |state| state.turn_number == 3);
         assert_eq!(runner.state().players[2].life, 20);
         assert!(!runner.state().battlefield.contains(&at_p2));

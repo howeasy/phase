@@ -1,19 +1,24 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { usePermanentAim } from "../usePermanentAim.ts";
-import { useBlockDraft } from "../../game/choiceDraft";
+import { useBlockDraft, usePrepareAttackDraft } from "../../game/choiceDraft";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { gameObjectFactory } from "../../test/factories/gameObjectFactory.ts";
 import { gameStateFactory, buildTargetSelectionProgress, buildPendingCast } from "../../test/factories/gameStateFactory.ts";
-import { seedBlockRooms, setGameStoreForTest } from "../../test/helpers/gameStoreHelpers.ts";
+import { seedAttackDraftScenario, seedBlockDraftSupport, seedBlockRooms, setGameStoreForTest } from "../../test/helpers/gameStoreHelpers.ts";
 import { dispatchActionWithOutcome } from "../../game/dispatch.ts";
 import { AimDragArrow } from "../../components/targeting/AimDragArrow.tsx";
+import type * as DispatchModule from "../../game/dispatch.ts";
 
-vi.mock("../../game/dispatch.ts", () => ({ dispatchActionWithOutcome: vi.fn(async () => ({ status: "applied" })) }));
+vi.mock("../../game/dispatch.ts", async (importOriginal) => ({
+  ...await importOriginal<typeof DispatchModule>(),
+  dispatchActionWithOutcome: vi.fn(async () => ({ status: "applied" })),
+}));
 
 function Source() {
+  usePrepareAttackDraft(true);
   const aim = usePermanentAim(7, false, useBlockDraft());
   return <>
     <button data-permanent-card="7" data-object-id="7" onPointerDown={aim.onPointerDown}
@@ -112,6 +117,9 @@ describe("combat aiming stages, never submits a declaration", () => {
     useUiStore.setState({ combatMode: "blockers" });
     render(<Source />);
     const aim = (label: string, allowed: boolean) => {
+      act(() => seedBlockDraftSupport(
+        allowed ? [[7, label === "First attacker" ? 8 : label === "Object" ? 9 : 10]] : [],
+      ));
       vi.spyOn(document, "elementFromPoint").mockReturnValue(screen.getByText(label));
       fireEvent.pointerDown(screen.getByRole("button", { name: "Source" }), pointer);
       fireEvent.pointerMove(window, { ...pointer, clientY: 100 });
@@ -134,7 +142,7 @@ describe("combat aiming stages, never submits a declaration", () => {
     expect(dispatchActionWithOutcome).not.toHaveBeenCalled();
   });
 
-  it("selects upward on empty table but not through a rejected target surface", () => {
+  it("selects upward on empty table but not through a rejected target surface", async () => {
     const target = { type: "Player" as const, data: 3 };
     act(() => {
       useUiStore.setState({ combatMode: "attackers" });
@@ -142,16 +150,17 @@ describe("combat aiming stages, never submits a declaration", () => {
         valid_attacker_ids: [7], valid_attack_targets: [target], valid_attack_targets_by_attacker: { 7: [target] },
       }).build().waiting_for });
     });
-    render(<Source />);
+    seedAttackDraftScenario([[], [[7, target]]]);
+    await act(async () => { render(<Source />); });
     const table = document.createElement("div");
     table.dataset.playSurface = "0";
     document.body.append(table);
-    dragTo(table);
+    await act(async () => { dragTo(table); });
     expect(useUiStore.getState().selectedAttackers).toEqual([7]);
-    act(() => {
+    await act(async () => {
       useUiStore.getState().stageAttacker(7, target);
     });
-    dragTo(table);
+    await act(async () => { dragTo(table); });
     expect(useUiStore.getState().attackTargetAssignments.get(7)).toEqual(target);
     act(() => {
       useUiStore.getState().clearCombatSelection();
@@ -166,7 +175,7 @@ describe("combat aiming stages, never submits a declaration", () => {
     table.remove();
   });
 
-  it("stages an engine-offered defender for this attacker only", () => {
+  it("stages an engine-offered defender for this attacker only", async () => {
     const target = { type: "Player" as const, data: 3 };
     act(() => {
       useUiStore.setState({ combatMode: "attackers" });
@@ -174,8 +183,9 @@ describe("combat aiming stages, never submits a declaration", () => {
         valid_attacker_ids: [7], valid_attack_targets: [target], valid_attack_targets_by_attacker: { 7: [target] },
       }).build().waiting_for });
     });
-    render(<Source />);
-    dragTo(screen.getByText("Seat"));
+    seedAttackDraftScenario([[], [[7, target]]]);
+    await act(async () => { render(<Source />); });
+    await act(async () => { dragTo(screen.getByText("Seat")); });
     expect(useUiStore.getState().selectedAttackers).toEqual([7]);
     expect(useUiStore.getState().attackTargetAssignments.get(7)).toEqual(target);
     expect(dispatchActionWithOutcome).not.toHaveBeenCalled();

@@ -6,7 +6,7 @@ import type { PlayerId } from "../../adapter/types.ts";
 import { type MultiplayerBoardLayout, usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
-import { blockEditTargets, useBlockDraft } from "../../game/choiceDraft";
+import { blockEditTargets, canPickAttacker, useBlockDraft } from "../../game/choiceDraft";
 import { usePerspectivePlayerId, usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { seatAttentionTone } from "../../viewmodel/stateDisplay.ts";
@@ -72,6 +72,7 @@ export const GameBoard = memo(function GameBoard({
   const gameState = useGameStore((s) => s.gameState);
   const waitingFor = useGameStore((s) => s.waitingFor);
   const legalActionsByObject = useGameStore((s) => s.legalActionsByObject);
+  const attackDraftSupport = useUiStore((s) => s.attackDraftSupport);
   const showOwnerPrintings = usePreferencesStore((s) => s.showOwnerPrintings);
   const { offer, assignments: blockerAssignments, canAct: canActForWaitingState } = useBlockDraft();
   const pendingBlocker = useUiStore((s) => s.pendingBlocker);
@@ -183,7 +184,7 @@ export const GameBoard = memo(function GameBoard({
 
     if (waitingFor?.type === "DeclareAttackers") {
       for (const objectId of waitingFor.data.valid_attacker_ids ?? []) {
-        validAttackerIds.add(objectId);
+        if (canPickAttacker(objectId)) validAttackerIds.add(objectId);
       }
     }
 
@@ -255,7 +256,7 @@ export const GameBoard = memo(function GameBoard({
       validAttackerIds,
       validTargetObjectIds,
     };
-  }, [canActForWaitingState, gameState, legalActionsByObject, localPlayerId, waitingFor, offer, pendingBlocker, blockerAssignments]);
+  }, [canActForWaitingState, gameState, legalActionsByObject, localPlayerId, waitingFor, offer, pendingBlocker, blockerAssignments, attackDraftSupport]);
 
   if (!gameState) {
     return (

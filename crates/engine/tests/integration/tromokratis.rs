@@ -156,11 +156,15 @@ fn unblocked_is_legal() {
     assert!(result.is_ok(), "unblocked should be legal: {result:?}");
 }
 
-/// CR 509.1b: tapped creatures are unable to block, so they are excluded from
-/// the "all creatures" requirement. If the only non-blocking creature is tapped,
-/// a partial block is legal.
+/// CR 509.1b: the condition is over every creature the defending player
+/// controls, and a tapped one cannot block. The official Tromokratis ruling
+/// says exactly this: "The defending player may block Tromokratis with each
+/// creature they control. If that player can't, perhaps because one of those
+/// creatures is tapped, or chooses not to, Tromokratis can't be blocked." A
+/// declaration with any blocker is therefore illegal while a tapped creature
+/// remains.
 #[test]
-fn tapped_creature_excluded_from_all_requirement() {
+fn tapped_creature_makes_any_block_illegal() {
     let mut state = GameState::new(FormatConfig::standard(), 2, 42);
     state.turn_number = 2;
     state.active_player = PlayerId(0);
@@ -186,12 +190,15 @@ fn tapped_creature_excluded_from_all_requirement() {
         ..Default::default()
     });
 
-    // Two untapped creatures both block → legal (tapped creature excluded).
+    // The tapped creature is still a creature the defending player controls and
+    // cannot block, so no declaration with a blocker can satisfy "all".
     let result = validate_blockers(&state, &[(b1, tromokratis), (b2, tromokratis)]);
     assert!(
-        result.is_ok(),
-        "block with all untapped creatures should be legal: {result:?}"
+        result.is_err(),
+        "a tapped creature must make Tromokratis unblockable: {result:?}"
     );
+    // Declaring no blockers remains legal.
+    assert!(validate_blockers(&state, &[]).is_ok());
 }
 
 /// End-to-end: Tromokratis parsed from oracle text gets both abilities.

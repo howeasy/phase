@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { usePreferencesStore } from "../preferencesStore";
 import { blockerAssignmentPairs, useUiStore } from "../uiStore";
 import { replaceBlockGroup, toggleBlock } from "../../game/choiceDraft";
-import { seedBlockRooms, setGameStoreForTest } from "../../test/helpers/gameStoreHelpers";
+import { seedBlockDraftSupport, seedBlockRooms, setGameStoreForTest } from "../../test/helpers/gameStoreHelpers";
 import { gameStateFactory } from "../../test/factories/gameStateFactory";
 
 describe("uiStore", () => {
@@ -133,7 +133,7 @@ describe("uiStore", () => {
     expect(useUiStore.getState()).not.toHaveProperty("toggleFullControl");
   });
 
-  it("Foriysian Brigade keeps an outside pin and refuses a whole oversized replacement", () => {
+  it("retains outside pins and requires a joint proof before replacing a group", () => {
     const gameState = gameStateFactory.declareBlockers({
       valid_blocker_ids: [10], valid_block_targets: { 10: [100, 101, 200] }, block_capacities: { 10: 2 },
     }).build();
@@ -141,20 +141,24 @@ describe("uiStore", () => {
     const offer = seedBlockRooms({ 10: [2, 1] });
     useUiStore.setState({ combatMode: "blockers" });
     const draft = () => useUiStore.getState().blockerAssignments;
+    seedBlockDraftSupport([[10, 200]]);
     expect(toggleBlock(offer, draft(), 10, 200)).toBe(true);
     expect(toggleBlock(offer, draft(), 10, 999)).toBe(false);
     expect(replaceBlockGroup(offer, draft(), 10, [100, 101], [100, 100])).toBe(false);
     expect(replaceBlockGroup(offer, draft(), 10, [100, 101], [100, 101])).toBe(false);
     expect(blockerAssignmentPairs(draft())).toEqual([[10, 200]]);
+    seedBlockDraftSupport([[10, 100]]);
     expect(replaceBlockGroup(offer, draft(), 10, [100, 101], [100])).toBe(true);
-    expect(replaceBlockGroup(offer, draft(), 10, [100, 101], [101])).toBe(true);
-    expect(blockerAssignmentPairs(draft())).toEqual([[10, 200], [10, 101]]);
-    expect(toggleBlock(offer, draft(), 10, 101)).toBe(true);
+    expect(replaceBlockGroup(offer, draft(), 10, [100, 101], [101])).toBe(false);
+    expect(blockerAssignmentPairs(draft())).toEqual([[10, 200], [10, 100]]);
+    // Supply an answer for the retained draft, cancelling the unproved replacement.
+    seedBlockDraftSupport([]);
+    expect(toggleBlock(offer, draft(), 10, 100)).toBe(true);
     expect(toggleBlock(offer, draft(), 10, 200)).toBe(true);
     expect(draft().has(10)).toBe(false);
   });
 
-  it("a missing capacity row permits removing a held edge but never putting it back", () => {
+  it("without a preview, missing rows permit removals but never approve additions", () => {
     const gameState = gameStateFactory.declareBlockers({
       valid_blocker_ids: [10], valid_block_targets: { 10: [100, 101] }, block_capacities: {},
     }).build();
@@ -163,9 +167,27 @@ describe("uiStore", () => {
     useUiStore.setState({ combatMode: "blockers", blockerAssignments: new Map([[10, new Set([100])]]) });
     const draft = () => useUiStore.getState().blockerAssignments;
     expect(toggleBlock(offer, draft(), 10, 101)).toBe(false);
+    expect(useUiStore.getState().blockDraftProposal?.get(10)).toEqual(new Set([100, 101]));
+    seedBlockDraftSupport([], "incomplete");
     expect(toggleBlock(offer, draft(), 10, 100)).toBe(true);
+    seedBlockDraftSupport([]);
     expect(toggleBlock(offer, draft(), 10, 100)).toBe(false);
     expect(blockerAssignmentPairs(draft())).toEqual([]);
+  });
+
+  it("never promotes capacity data to a proof when draft preview is absent", () => {
+    const gameState = gameStateFactory.declareBlockers({
+      valid_blocker_ids: [10], valid_block_targets: { 10: [100] }, block_capacities: { 10: null },
+    }).build();
+    setGameStoreForTest({ gameState, gameMode: "local", pendingUndoId: null });
+    const offer = seedBlockRooms({ 10: [1] });
+    const base = useUiStore.getState().blockerAssignments;
+    useUiStore.setState({ combatMode: "blockers", blockDraftSupport: null });
+    expect(toggleBlock(offer, base, 10, 100)).toBe(false);
+    expect(useUiStore.getState().blockerAssignments).toBe(base);
+    seedBlockDraftSupport([[10, 100]], "incomplete");
+    expect(toggleBlock(offer, base, 10, 100)).toBe(true);
+    expect(blockerAssignmentPairs(useUiStore.getState().blockerAssignments)).toEqual([[10, 100]]);
   });
 
   it("clearCombatSelection resets pendingBlocker", () => {

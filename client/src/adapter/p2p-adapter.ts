@@ -6371,11 +6371,22 @@ export class P2PGuestAdapter implements EngineAdapter {
   ): Promise<InteractionPreview> {
     this.requireAuthenticatedSession();
 
-    return new Promise<InteractionPreview>((resolve, reject) => {
-      this.pendingInteractionPreviews.set(request.requestId, { resolve, reject });
-      // `request` is forwarded VERBATIM — no field is read, reshaped or rebuilt.
-      this.send({ type: "preview_interaction", request });
+    const { promise, resolve, reject } = Promise.withResolvers<InteractionPreview>();
+    this.pendingInteractionPreviews.set(request.requestId, { resolve, reject });
+    // A failed send need not close the session. Settle this request now.
+    void this.send({ type: "preview_interaction", request }).then((sent) => {
+      if (sent) return;
+      const pending = this.pendingInteractionPreviews.get(request.requestId);
+      if (!pending) return;
+      this.pendingInteractionPreviews.delete(request.requestId);
+      pending.reject(new AdapterError("P2P_ERROR", "Failed to send interaction preview", true));
+    }).catch((error: unknown) => {
+      const pending = this.pendingInteractionPreviews.get(request.requestId);
+      if (!pending) return;
+      this.pendingInteractionPreviews.delete(request.requestId);
+      pending.reject(error instanceof Error ? error : new Error(String(error)));
     });
+    return promise;
   }
 
   async getState(): Promise<GameState> {

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { BlockOffer } from "../game/choiceDraft";
+import { replaceAttackDraft, type AttackDraftSupport, type BlockDraftSupport, type BlockOffer } from "../game/choiceDraft";
 import type {
   AttackTarget,
   ObjectAction,
@@ -275,6 +275,11 @@ interface UiStoreState {
   selectedAttackers: ObjectId[];
   /** Unsubmitted defender choices made by drag; omitted entries use the picker. */
   attackTargetAssignments: ReadonlyMap<ObjectId, AttackTarget>;
+  attackDraftSupport: AttackDraftSupport | null;
+  /** Explicit validation input; never drawn as an accepted board placement. */
+  attackDraftProposal: AttackDraftSupport | null;
+  attackDraftPreviewState: "pending" | "ready" | "unavailable";
+  attackDraftRevision: number;
   /** The blocker awaiting its next assignment (two-click assignment flow).
    *  Lifted out of `ActionButton`'s local state so the collapsed-pile picker
    *  can also read it (`GroupedPermanent.tsx::pickerContext`), which local
@@ -285,6 +290,12 @@ interface UiStoreState {
   attackerBands: ObjectId[][];
   blockerAssignments: BlockerAssignments;
   blockOffer: BlockOffer | null;
+  /** Engine-authored verdict for the exact accepted draft or visible proposal. */
+  blockDraftSupport: BlockDraftSupport | null;
+  /** Visible, unverified editing intent; never an engine-approved assignment. */
+  blockDraftProposal: BlockerAssignments | null;
+  blockDraftPreviewState: "pending" | "ready" | "unavailable";
+  blockDraftRevision: number;
   combatClickHandler: ((id: ObjectId) => void) | null;
   previewSticky: boolean;
   /** Desktop drags hide the hover preview; a mobile held card must keep its
@@ -545,10 +556,18 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   combatMode: null,
   selectedAttackers: [],
   attackTargetAssignments: new Map(),
+  attackDraftSupport: null,
+  attackDraftProposal: null,
+  attackDraftPreviewState: "pending",
+  attackDraftRevision: 0,
   pendingBlocker: null,
   attackerBands: [],
   blockerAssignments: new Map(),
   blockOffer: null,
+  blockDraftSupport: null,
+  blockDraftProposal: null,
+  blockDraftPreviewState: "pending",
+  blockDraftRevision: 0,
   combatClickHandler: null,
   previewSticky: false,
   isDragging: false,
@@ -781,46 +800,39 @@ export const useUiStore = create<UiStore>()((set, get) => ({
 
   setCombatMode: (mode) => set({ combatMode: mode }),
 
-  toggleAttacker: (id) =>
-    set((state) => {
-      const targets = new Map(state.attackTargetAssignments);
-      targets.delete(id);
-      return {
-        selectedAttackers: state.selectedAttackers.includes(id)
-          ? state.selectedAttackers.filter((a) => a !== id)
-          : [...state.selectedAttackers, id],
-        attackTargetAssignments: targets,
-      };
-    }),
+  toggleAttacker: (id) => {
+    const state = useUiStore.getState();
+    const base = state.attackDraftProposal;
+    const selected = base?.selected ?? state.selectedAttackers;
+    const targets = new Map(base?.assignments ?? state.attackTargetAssignments);
+    targets.delete(id);
+    replaceAttackDraft(selected.includes(id)
+      ? selected.filter((a) => a !== id) : [...selected, id], targets);
+  },
 
-  stageAttacker: (id, target) =>
-    set((state) => {
-      const next = new Map(state.attackTargetAssignments);
-      if (target) next.set(id, target);
-      return {
-        selectedAttackers: state.selectedAttackers.includes(id)
-          ? state.selectedAttackers : [...state.selectedAttackers, id],
-        attackTargetAssignments: next,
-      };
-    }),
+  stageAttacker: (id, target) => {
+    const state = useUiStore.getState();
+    const selected = state.attackDraftProposal?.selected ?? state.selectedAttackers;
+    const next = new Map(state.attackDraftProposal?.assignments ?? state.attackTargetAssignments);
+    if (target) next.set(id, target);
+    replaceAttackDraft(selected.includes(id) ? [...selected] : [...selected, id], next);
+  },
 
-  setGroupSelectedAttackers: (groupIds, selectedIds) =>
-    set((state) => {
-      const groupIdSet = new Set(groupIds);
-      const targets = new Map(state.attackTargetAssignments);
-      for (const id of groupIds) targets.delete(id);
-      return {
-        selectedAttackers: [
-          ...state.selectedAttackers.filter((id) => !groupIdSet.has(id)),
-          ...selectedIds,
-        ],
-        attackTargetAssignments: targets,
-      };
-    }),
+  setGroupSelectedAttackers: (groupIds, selectedIds) => {
+    const state = useUiStore.getState();
+    const group = new Set(groupIds);
+    const selected = state.attackDraftProposal?.selected ?? state.selectedAttackers;
+    const targets = new Map(state.attackDraftProposal?.assignments ?? state.attackTargetAssignments);
+    for (const id of groupIds) targets.delete(id);
+    replaceAttackDraft([...selected.filter((id) => !group.has(id)), ...selectedIds], targets);
+  },
 
-  selectAllAttackers: (ids) => set({ selectedAttackers: ids, attackTargetAssignments: new Map() }),
+  selectAllAttackers: (ids) => replaceAttackDraft(ids, new Map()),
 
-  setAttackerBands: (bands) => set({ attackerBands: bands }),
+  setAttackerBands: (bands) => {
+    const state = useUiStore.getState();
+    replaceAttackDraft([...state.selectedAttackers], state.attackTargetAssignments, bands);
+  },
 
   setPendingBlocker: (id) => set({ pendingBlocker: id }),
 
@@ -829,9 +841,15 @@ export const useUiStore = create<UiStore>()((set, get) => ({
       combatMode: null,
       selectedAttackers: [],
       attackTargetAssignments: new Map(),
+      attackDraftSupport: null,
+      attackDraftProposal: null,
+      attackDraftPreviewState: "pending",
       pendingBlocker: null,
       attackerBands: [],
       blockerAssignments: new Map(),
+      blockDraftSupport: null,
+      blockDraftProposal: null,
+      blockDraftPreviewState: "pending",
       combatClickHandler: null,
     }),
 

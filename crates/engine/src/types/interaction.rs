@@ -1502,6 +1502,12 @@ pub enum InteractionResponse {
     },
     Relations {
         relations: Vec<InteractionRelation>,
+        /// CR 508.1a: attacker sources the player has selected that are not yet
+        /// assigned to a target. Every one must attack somewhere in any
+        /// completion, so a draft preview cannot treat it as undecided. Empty
+        /// for a completed declaration and for block declarations.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sources: Vec<InteractionChoiceId>,
     },
     ManaGroups {
         choice_ids: Vec<InteractionChoiceId>,
@@ -1544,6 +1550,37 @@ pub struct InteractionPreviewRequest {
     pub response: InteractionResponse,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "interaction-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "interaction-bindings", ts(rename_all = "camelCase"))]
+pub enum InteractionDraftVerdict {
+    /// A complete declaration that requires no combat-tax payment.
+    Confirmable,
+    /// Not complete, but some completion retains every pin.
+    Incomplete,
+    /// No completion retains every pin.
+    Impossible,
+    /// Restrictions/requirements hold; submission must obtain payment consent.
+    PayableUnproved,
+    /// The deterministic preview work allowance was exhausted. Not impossible.
+    Unavailable,
+}
+
+/// CR 508.1 / CR 509.1: the engine's answer to "can this exact partial
+/// declaration still be completed without retracting anything in it?".
+/// `additions` carries only opaque edges with a free retaining completion.
+/// Paid exact declarations use `PayableUnproved`; only the reducer can obtain
+/// consent and spend. `Unavailable` never claims impossibility or completeness.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "interaction-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "interaction-bindings", ts(rename_all = "camelCase"))]
+pub struct InteractionDraftAssessment {
+    pub verdict: InteractionDraftVerdict,
+    pub additions: Vec<InteractionRelation>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "interaction-bindings", derive(ts_rs::TS))]
 #[serde(
@@ -1577,4 +1614,9 @@ pub struct InteractionPreview {
     /// list, minted by the same producer. Absent unless the request declares a shortcut split.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shortcut_preview: Option<InteractionShortcutPreview>,
+    /// CR 508.1 / CR 509.1: structural combat-draft assessment, including
+    /// explicit payment uncertainty and deterministic work unavailability.
+    /// Absent for non-combat previews.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<InteractionDraftAssessment>,
 }

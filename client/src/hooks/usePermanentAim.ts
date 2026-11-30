@@ -1,24 +1,23 @@
 import type { AttackTarget, ObjectId } from "../adapter/types.ts";
 import { dispatchActionWithOutcome } from "../game/dispatch.ts";
-import { canPickBlocker, canToggleBlock, currentBlockEdit, toggleBlock, type BlockDraft } from "../game/choiceDraft";
+import { attackDraftTargets, canPickAttacker, canPickBlocker, canToggleBlock, currentBlockEdit, toggleBlock, type BlockDraft } from "../game/choiceDraft";
 import { isEmptyPlaySurfaceAtPoint, targetRefAtPoint } from "../game/targetRefAtPoint.ts";
 import { HAND_PLAY_THRESHOLD_PX } from "../game/cardGesture/release.ts";
 import { useGameStore } from "../stores/gameStore.ts";
 import { useUiStore } from "../stores/uiStore.ts";
-import { attackTargetsForAttacker } from "../utils/combat.ts";
 import { promptSourceId, submissionForPrompt } from "../viewmodel/promptSubmission.ts";
 import { useAimDrag, type AimPoint } from "./useAimDrag.ts";
 import { getCanActForWaitingState } from "./usePlayerId.ts";
 
-/** Stages the same selections as clicks. The existing Confirm controls submit
- * complete declarations; only the engine validates declaration-wide rules. */
+/** Click and drag share engine draft admission. Gestures never submit a
+ * declaration; Confirm still enters authoritative revalidation. */
 export function usePermanentAim(objectId: ObjectId, grouped: boolean, { offer, assignments, canAct }: BlockDraft) {
   const prompt = useGameStore((s) => s.waitingFor);
   const blocked = useUiStore((s) => s.boardChoiceLayerActive);
   const combatMode = useUiStore((s) => s.combatMode);
   const enabled = canAct && !blocked && !grouped && (
     (combatMode === "blockers" && canPickBlocker(offer, assignments, objectId))
-    || (combatMode === "attackers" && prompt?.type === "DeclareAttackers" && prompt.data.valid_attacker_ids.includes(objectId))
+    || (combatMode === "attackers" && prompt?.type === "DeclareAttackers" && canPickAttacker(objectId))
     || promptSourceId(prompt) === objectId
   );
   const resolve = (point: AimPoint, offset: AimPoint) => {
@@ -32,7 +31,7 @@ export function usePermanentAim(objectId: ObjectId, grouped: boolean, { offer, a
     }
     if (live?.type === "DeclareAttackers") {
       if (useUiStore.getState().combatMode !== "attackers") return null;
-      const offered = attackTargetsForAttacker(objectId, live.data.valid_attack_targets_by_attacker, live.data.valid_attack_targets ?? []);
+      const offered = attackDraftTargets(objectId);
       const chosen: AttackTarget | undefined = offered.find((choice) => target && (
         choice.type === "Player" ? "Player" in target && target.Player === choice.data
           : "Object" in target && target.Object === choice.data
