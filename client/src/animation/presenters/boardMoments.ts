@@ -84,9 +84,12 @@ export function presentBoardMoments(effects: readonly StepEffect[], ctx: MomentC
       return { id, surface, rect: bounds(id, surface) };
     }).sort((a, b) => (a.rect.x + a.rect.width / 2) - (b.rect.x + b.rect.width / 2));
     const last = new Map(members.map(({ surface, id }) => [surface, id]));
-    const scale = ctx.pace * (effects.find(e => e.event.type === "CreatureDestroyed")?.pacing ?? 1);
+    // Category pacing 0 disables the cue; global speed 0 still presents its
+    // zero-duration Classic equivalent, just like a directly queued cast.
+    const wipePacing = effects.find(e => e.event.type === "CreatureDestroyed")?.pacing ?? 1;
+    const scale = ctx.pace * wipePacing;
     members.forEach(({ id, surface, rect }, i) => {
-      if (!(scale > 0)) return;
+      if (!(wipePacing > 0)) return;
       ctx.classic.scheduleStepTimeout(() => {
         const copy = cardSurfaceCopy(surface, rect, visiblePreEventSnapshot(id)?.cardName ?? null);
         nodes.push(copy);
@@ -97,7 +100,7 @@ export function presentBoardMoments(effects: readonly StepEffect[], ctx: MomentC
             releaseFlightVeilOnCommit(Number(rep), ctx.snapshotSeq);
           } else useAnimationStore.getState().veilObjects([Number(rep)]);
         }
-        if (ctx.reduceMotion) {
+        if (ctx.reduceMotion || !(scale > 0)) {
           copy.style.filter = "grayscale(1)";
           copy.style.outline = "2px solid #fda4af";
         } else run(copy, [
@@ -115,7 +118,7 @@ export function presentBoardMoments(effects: readonly StepEffect[], ctx: MomentC
     if (event.type !== "CounterAdded" && event.type !== "CounterRemoved") continue;
     handled.add(effect);
     const scale = ctx.pace * (effect.pacing ?? 1);
-    if (!(scale > 0)) continue;
+    if (!((effect.pacing ?? 1) > 0)) continue;
     const { object_id, count, counter_type } = event.data;
     const card = permanentSurface(object_id);
     const rect = bounds(object_id, card);
@@ -125,7 +128,7 @@ export function presentBoardMoments(effects: readonly StepEffect[], ctx: MomentC
     const float = cueLabel(rect, label, false);
     nodes.push(chip, float);
     if (label.startsWith("−")) float.style.color = "#fda4af";
-    if (ctx.reduceMotion) continue;
+    if (ctx.reduceMotion || !(scale > 0)) continue;
     const raised = { transform: "translateY(-70px) scale(1.8)", opacity: 0 };
     const landed = { transform: "translateY(0) scale(1)", opacity: 1 };
     run(chip, added ? [raised, landed] : [landed, raised], COUNTER_DROP_MS, scale, COUNTER_LEAD_MS, "cubic-bezier(.4,0,1,1)", "both");

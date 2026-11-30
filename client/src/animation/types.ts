@@ -20,9 +20,11 @@ export type VfxQuality = "full" | "reduced" | "minimal";
  *  back to when WebGL is unavailable. */
 export type CardAnimationStyle = "webgl" | "classic";
 
-/** Continuous animation-speed multiplier. `0` short-circuits the wait entirely
- *  (the legacy "instant" mode). Values above 1 slow things down; below 1 speed
- *  things up. The slider in settings exposes this directly. */
+/** Continuous animation-speed multiplier. `0` short-circuits the Director's
+ *  queue entirely (the legacy "instant" mode); a directly enqueued step can
+ *  still present Classic at zero duration. Category pacing 0 instead disables
+ *  that category. Values above 1 slow things down; below 1 speed things up.
+ *  The slider in settings exposes this directly. */
 export const ANIMATION_SPEED_DEFAULT = 1.0;
 export const ANIMATION_SPEED_MIN = 0;
 export const ANIMATION_SPEED_MAX = 2;

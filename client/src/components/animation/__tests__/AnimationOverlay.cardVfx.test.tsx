@@ -105,10 +105,12 @@ function castArcs() {
   return vi.mocked(CastArcAnimation).mock.calls.map(([props]) => props);
 }
 
-const hardcodedStackPoint = () => ({ x: window.innerWidth * 0.75, y: window.innerHeight * 0.4 });
-
-function expectClassicCast() {
-  expect(castArcs()).toEqual([expect.objectContaining({ mode: "cast", to: hardcodedStackPoint() })]);
+function expectClassicCast(timeScale = 1) {
+  // The displayed stack can dock, collapse and move; its measured surface,
+  // not a viewport fraction, owns the cast's destination.
+  expect(castArcs()).toEqual([
+    expect.objectContaining({ mode: "cast", to: { x: 220, y: 216 }, timeScale }),
+  ]);
   // The board motion adds no burst to a cast: the glide is the whole effect.
   expect(particles.spellImpact).not.toHaveBeenCalled();
 }
@@ -124,10 +126,15 @@ beforeEach(() => {
     vfxQuality: "full",
     animationSpeedMultiplier: 1,
   });
+  const stack = document.createElement("div");
+  stack.setAttribute("data-stack-entry", "99");
+  stack.getBoundingClientRect = () => new DOMRect(180, 160, 80, 112);
+  document.body.append(stack);
 });
 
 afterEach(() => {
   cleanup();
+  document.body.replaceChildren();
   useAnimationStore.getState().setCardVfxReady(false);
   layer.present.mockReset();
   useAnimationStore.getState().clearQueue();
@@ -138,7 +145,7 @@ afterEach(() => {
 });
 
 describe("AnimationOverlay card VFX seam", () => {
-  it("V3-2a: the Classic style runs today's cast arc to the hardcoded point and never offers the layer", () => {
+  it("V3-2a: the Classic style casts to the measured stack and never offers the layer", () => {
     usePreferencesStore.setState({ cardAnimationStyle: "classic" });
     layer.supported = true;
     seedCast();
@@ -164,6 +171,31 @@ describe("AnimationOverlay card VFX seam", () => {
     expect(overlayCanvas()).toBeNull();
     expect(layer.present).not.toHaveBeenCalled();
     expect(CardRevealBurst).toHaveBeenCalled();
+    expect(vi.mocked(CardRevealBurst).mock.calls[0][0]).toMatchObject({
+      position: { x: 71.5, y: 644 },
+    });
+    expect(castArcs()).toEqual([]);
+  });
+
+  it.each(["reduced motion", "speed 0"] as const)("keeps the reveal without a mounted destination under %s", (fallback) => {
+    motion.reduced = fallback === "reduced motion";
+    layer.supported = true;
+    usePreferencesStore.setState({ animationSpeedMultiplier: fallback === "speed 0" ? 0 : 1 });
+    seed(
+      { type: "ZoneChanged", data: { object_id: X, from: "Stack", to: "Battlefield" } },
+      elves.params({ zone: "Stack" }).build(),
+      elves.onBattlefield().build(),
+    );
+
+    renderOverlay();
+
+    expect(layer.present).not.toHaveBeenCalled();
+    expect(vi.mocked(CardRevealBurst).mock.calls[0][0]).toMatchObject({
+      position: { x: 71.5, y: 644 },
+    });
+    // No measured battlefield destination: a cue, never a flight back to
+    // the source surface.
+    expect(castArcs()).toEqual([]);
   });
 
   it("V3-2c: reduced motion under the New style runs the Classic cast arc and mounts no layer", () => {
@@ -223,7 +255,7 @@ describe("AnimationOverlay card VFX seam", () => {
     seedCast();
     renderOverlay();
     expect(layer.present).not.toHaveBeenCalled();
-    expectClassicCast();
+    expectClassicCast(0);
   });
 });
 

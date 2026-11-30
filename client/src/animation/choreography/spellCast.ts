@@ -30,10 +30,11 @@ export const presentSpellCast: Choreography = (effect, context) => {
       // whole effect.
       // The flight runs on the same paced clock as its beat (the presentation
       // pace times this effect's category multiplier), so slowing animations
-      // slows the movement itself, not only the wait after it. Zero effects
-      // pacing leaves nothing to present.
+      // slows the movement itself, not only the wait after it. The registry
+      // handles disabled category pacing; a directly queued speed-0 step
+      // still presents Classic with a zero-duration clock.
       const castPace = pace * (effect.pacing ?? 1);
-      if (!flown && castPace > 0) {
+      if (!flown) {
         classic.spawnCastArc(
           pos,
           stackArrivalPoint(),

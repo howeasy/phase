@@ -45,7 +45,11 @@ function mount(attribute: string, value: string | number, box: DOMRect): HTMLEle
   return element;
 }
 
-function present(effect: StepEffect, pace = 1) {
+function present(
+  effect: StepEffect,
+  pace = 1,
+  options: Partial<Pick<ChoreographyContext, "vfxQuality" | "reduceMotion">> = {},
+) {
   const arcs: ArcCall[] = [];
   const reveals: Point[] = [];
   const classic = {
@@ -59,6 +63,7 @@ function present(effect: StepEffect, pace = 1) {
     }),
     pileRect: () => null,
     exilePileRect: () => null,
+    handSlotRect: () => ({ x: 10, y: 20, width: 60, height: 80 }),
     playerHudRect: () => null,
     objectRect: () => null,
   } as unknown as ClassicPresenter;
@@ -69,6 +74,7 @@ function present(effect: StepEffect, pace = 1) {
     pace,
     vfxQuality: "full",
     reduceMotion: false,
+    ...options,
     classic,
     cardVfx: createCardVfxPresenter(() => null),
   };
@@ -84,7 +90,7 @@ const cast = (pacing?: number): StepEffect => ({
 
 const move = (
   from: "Hand" | "Stack",
-  to: "Battlefield" | "Graveyard",
+  to: "Battlefield" | "Graveyard" | "Exile" | "Hand" | "Library",
   pacing?: number,
 ): StepEffect => ({
   event: { type: "ZoneChanged", data: { object_id: CARD, from, to } },
@@ -163,6 +169,15 @@ describe("a cast's flight", () => {
     expect(present(cast(2), 0.5).arcs[0]?.timeScale).toBe(1);
   });
 
+  it("keeps a directly queued speed-0 cast, with no duration", () => {
+    seed("Hand", "Stack");
+    mount("data-stack-entry", 21, new DOMRect(100, 100, 60, 80));
+
+    expect(present(cast(), 0).arcs).toEqual([
+      { from: SOURCE, to: { x: 130, y: 140 }, mode: "cast", timeScale: 0 },
+    ]);
+  });
+
   it("shows nothing for a zero-paced effect", () => {
     seed("Hand", "Stack");
 
@@ -195,8 +210,45 @@ describe("a permanent's landing", () => {
     const { arcs, reveals } = present(move("Hand", "Battlefield"));
 
     expect(arcs).toEqual([]);
-    expect(reveals).toEqual([]);
+    // The non-flight reveal survives; it does not make the source a landing.
+    expect(reveals).toEqual([SOURCE]);
   });
+
+  it.each([
+    { vfxQuality: "minimal" as const },
+    { reduceMotion: true },
+  ])("keeps the reveal without a mounted destination under %j", (options) => {
+    seed("Stack", "Battlefield");
+
+    expect(present(move("Stack", "Battlefield"), 1, options)).toEqual({
+      arcs: [],
+      reveals: [SOURCE],
+    });
+  });
+
+  it.each(["Battlefield", "Graveyard", "Exile", "Hand", "Library"] as const)(
+    "keeps a directly queued speed-0 resolution to %s",
+    (destination) => {
+      seed("Stack", destination);
+      mount("data-stack-entry", CARD, new DOMRect(700, 100, 60, 80));
+      if (destination === "Battlefield") {
+        mount("data-permanent-card", CARD, new DOMRect(200, 300, 60, 80));
+      }
+
+      const result = present(move("Stack", destination), 0);
+
+      expect(result.arcs).toEqual([{
+        from: { x: 730, y: 140 },
+        to: destination === "Battlefield"
+          ? { x: 230, y: 340 }
+          : destination === "Hand" ? { x: 40, y: 60 } : { x: 730, y: 140 },
+        mode: destination === "Battlefield" ? "resolve-permanent" : "resolve-spell",
+        timeScale: 0,
+      }]);
+      expect(result.reveals).toEqual(destination === "Battlefield" ? [{ x: 230, y: 340 }] : []);
+      expect(present(move("Stack", destination, 0), 0)).toEqual({ arcs: [], reveals: [] });
+    },
+  );
 
   it("flies a card played from the hand to the board surface that mounts for it", () => {
     seed("Hand", "Battlefield");

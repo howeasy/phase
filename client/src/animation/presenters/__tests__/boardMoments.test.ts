@@ -58,6 +58,61 @@ describe("board effect presentation", () => {
     cue.dispose();
   });
 
+  it("keeps a directly queued speed-0 counter cue still and cleans it up", () => {
+    const el = card(1, 100);
+    const [step] = normalizeEvents([
+      { type: "CounterAdded", data: { object_id: 1, count: 3, counter_type: "P1P1" } },
+    ]);
+
+    const cue = presentBoardMoments(step.effects, { ...context, pace: 0 });
+
+    expect(document.body.textContent).toContain("+3/+3");
+    expect(el.animate).not.toHaveBeenCalled();
+    cue.dispose();
+    expect(document.querySelector("span")).toBeNull();
+  });
+
+  it("keeps speed-0 wipe cues instead of swallowing the destructions", () => {
+    card(1, 40);
+    card(2, 300);
+    const events: GameEvent[] = [1, 2].map(object_id => ({
+      type: "CreatureDestroyed", data: { object_id, source_id: null },
+    }));
+    const [step] = normalizeEvents(events);
+    const starts: (() => void)[] = [];
+    const cue = presentBoardMoments(step.effects, {
+      ...context,
+      pace: 0,
+      classic: {
+        ...context.classic,
+        scheduleStepTimeout: (fn) => { starts.push(fn); },
+      },
+    });
+
+    // Run the two zero-delay starts, before their zero-duration removals.
+    starts[0]();
+    starts[1]();
+    const copies = Array.from(document.body.querySelectorAll("div"));
+    expect(copies.map(copy => copy.style.left)).toEqual(["40px", "300px"]);
+    expect(copies.every(copy => copy.style.filter === "grayscale(1)")).toBe(true);
+    expect(useAnimationStore.getState().veiledObjectIds).toEqual(new Set([1, 2]));
+    cue.dispose();
+    expect(document.querySelector("div")).toBeNull();
+  });
+
+  it("still disables counter cues when category pacing is 0", () => {
+    const el = card(1, 100);
+    const [step] = normalizeEvents([
+      { type: "CounterAdded", data: { object_id: 1, count: 3, counter_type: "P1P1" } },
+    ], { pacingMultipliers: { effects: 0, banners: 1, combat: 1 } });
+
+    const cue = presentBoardMoments(step.effects, context);
+
+    expect(document.querySelector("span")).toBeNull();
+    expect(el.animate).not.toHaveBeenCalled();
+    cue.dispose();
+  });
+
   it("breaks left first, then each grouped member separately without hiding a surviving member", () => {
     card(1, 300, "1 2 3");
     card(4, 40);

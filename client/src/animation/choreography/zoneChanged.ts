@@ -86,8 +86,8 @@ export const presentZoneChanged: Choreography = (effect, context) => {
     ?? 0;
   // A flight runs on its beat's own paced clock (the presentation pace times
   // this effect's category multiplier), so slowing animations slows the
-  // movement itself, not only the wait after it. Zero effects pacing leaves
-  // nothing to fly.
+  // movement itself, not only the wait after it. Disabled category pacing
+  // skips a flight; global speed 0 still presents it at zero duration.
   const flightPace = pace * effectPacing;
   if (toZone === "Battlefield") {
     // The landing may be skipped (reduced motion, minimal VFX, or no measured
@@ -99,52 +99,56 @@ export const presentZoneChanged: Choreography = (effect, context) => {
     // its hand slot or stack entry, so it can never name the landing; with no
     // incoming surface to measure there is nothing to fly to.
     const pos = incomingBattlefieldPoint(object_id);
-    if (pos) {
+    // The reveal is a non-flight cue: it must survive an unmounted destination
+    // (including minimal/reduced-motion fallbacks). Only the flight requires
+    // the permanent's own measured landing point.
+    const revealPos = pos ?? classic.objectPosition(object_id);
+    if (revealPos) {
       const gameState = useGameStore.getState().gameState;
       const colors = gameState?.objects[object_id]?.color ?? [];
-      classic.spawnReveal(pos, getCardColors(colors));
+      classic.spawnReveal(revealPos, getCardColors(colors));
+    }
 
-      if (vfxQuality !== "minimal" && flightPace > 0) {
-        // The landing is the set-down itself: the mock-up adds no burst, ring
-        // or spark to a permanent arriving on the battlefield.
-        if (fromZone === "Stack") {
-          const snapshot = visiblePreEventSnapshot(object_id);
+    if (pos && vfxQuality !== "minimal" && effectPacing > 0) {
+      // The landing is the set-down itself: the mock-up adds no burst, ring
+      // or spark to a permanent arriving on the battlefield.
+      if (fromZone === "Stack") {
+        const snapshot = visiblePreEventSnapshot(object_id);
+        classic.spawnCastArc(
+          stackDeparturePoint(object_id),
+          pos,
+          snapshot,
+          "resolve-permanent",
+          flightPace,
+          object_id,
+          context.snapshotSeq,
+        );
+      } else if (
+        // Reduced motion shows this newer route's result at once.
+        reduceMotion !== true &&
+        (fromZone === "Hand" || fromZone === "Graveyard" || fromZone === "Exile")
+      ) {
+        // A permanent played or put onto the battlefield without the stack
+        // sets down from where the card was: the release point of a drag,
+        // else its hand/wing slot.
+        const fromPoint = landingRelease
+          ? { x: landingRelease.centerX, y: landingRelease.centerY }
+          : classic.objectPosition(object_id);
+        if (fromPoint) {
           classic.spawnCastArc(
-            stackDeparturePoint(object_id),
+            fromPoint,
             pos,
-            snapshot,
+            visiblePreEventSnapshot(object_id),
             "resolve-permanent",
             flightPace,
             object_id,
             context.snapshotSeq,
           );
-        } else if (
-          // Reduced motion shows this newer route's result at once.
-          reduceMotion !== true &&
-          (fromZone === "Hand" || fromZone === "Graveyard" || fromZone === "Exile")
-        ) {
-          // A permanent played or put onto the battlefield without the stack
-          // sets down from where the card was: the release point of a drag,
-          // else its hand/wing slot.
-          const fromPoint = landingRelease
-            ? { x: landingRelease.centerX, y: landingRelease.centerY }
-            : classic.objectPosition(object_id);
-          if (fromPoint) {
-            classic.spawnCastArc(
-              fromPoint,
-              pos,
-              visiblePreEventSnapshot(object_id),
-              "resolve-permanent",
-              flightPace,
-              object_id,
-              context.snapshotSeq,
-            );
-          }
         }
       }
     }
   } else if (fromZone === "Stack" && toZone === "Graveyard") {
-    if (vfxQuality !== "minimal" && flightPace > 0) {
+    if (vfxQuality !== "minimal" && effectPacing > 0) {
       const snapshot = visiblePreEventSnapshot(object_id);
       const stackPos = stackDeparturePoint(object_id);
       // The spell fades on its way to its owner's graveyard pile (the board
@@ -165,7 +169,7 @@ export const presentZoneChanged: Choreography = (effect, context) => {
       );
     }
   } else if (fromZone === "Stack" && toZone === "Exile") {
-    if (vfxQuality !== "minimal" && reduceMotion !== true && flightPace > 0) {
+    if (vfxQuality !== "minimal" && reduceMotion !== true && effectPacing > 0) {
       // A spell the engine sends to exile fades the same way, toward its
       // owner's exile pile (or in place when that pile is not on screen).
       const snapshot = visiblePreEventSnapshot(object_id);
@@ -182,7 +186,7 @@ export const presentZoneChanged: Choreography = (effect, context) => {
       );
     }
   } else if (fromZone === "Stack" && (toZone === "Hand" || toZone === "Library")) {
-    if (vfxQuality !== "minimal" && reduceMotion !== true && flightPace > 0) {
+    if (vfxQuality !== "minimal" && reduceMotion !== true && effectPacing > 0) {
       // A spell returned from the stack fades to its owner's hand slot or
       // library pile (the board motion's 260 ms fade-and-move).
       const snapshot = visiblePreEventSnapshot(object_id);
