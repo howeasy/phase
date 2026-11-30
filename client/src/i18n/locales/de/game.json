@@ -341,8 +341,15 @@
       "off": "Immer aus"
     }
   },
+  "turnMarker": {
+    "yourTurn": "Du bist dran",
+    "theirTurn": "Gegner am Zug"
+  },
   "permanent": {
     "expandGroup": "{{name}}-Gruppe aufklappen",
+    "fanOpen": "{{name}} auffächern",
+    "fanTitle": "{{total}} × {{name}}",
+    "fanMember": "{{name}} {{index}}",
     "collapseGroup": "{{name}}-Gruppe zuklappen",
     "chooseToken": "{{name}}-Spielstein wählen",
     "pick": "Wählen",

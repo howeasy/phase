@@ -341,8 +341,15 @@
       "off": "Zawsze wył."
     }
   },
+  "turnMarker": {
+    "yourTurn": "Twoja tura",
+    "theirTurn": "Ich tura"
+  },
   "permanent": {
     "expandGroup": "Rozwiń grupę {{name}}",
+    "fanOpen": "Rozłóż {{name}}",
+    "fanTitle": "{{total}} × {{name}}",
+    "fanMember": "{{name}} {{index}}",
     "collapseGroup": "Zwiń grupę {{name}}",
     "chooseToken": "Wybierz token {{name}}",
     "pick": "Wybierz",

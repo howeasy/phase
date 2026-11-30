@@ -642,6 +642,43 @@ export function priorityPauseThreshold(
   return display.mine ? OWN_PRIORITY_PAUSE_MS : PRIORITY_PAUSE_MS;
 }
 
+/** Which turn tag a seat's plate and board carry, resolved against the same
+ *  engine-authored `turnSeats` the status surfaces already use. */
+export type TurnMarkerTag = "yours" | "theirs";
+
+export interface TurnMarker {
+  /** The seat shares the engine's current turn (every seat of a team turn). */
+  active: boolean;
+  /**
+   * `"yours"` on the perspective's own seat and on a teammate sharing the
+   * turn; `"theirs"` on an opposing active seat. `null` while spectating or
+   * outside a live owned turn.
+   */
+  tag: TurnMarkerTag | null;
+}
+
+/**
+ * One authority for the "lit board / big name" turn marker (style 1).
+ *
+ * Derived from the engine-published `turnSeats`/`turnOwner` through
+ * `stateDisplayFor`, never from raw `active_player`, so a Two-Headed Giant
+ * team turn lights every teammate seat and nothing else. `turnIsTeammate`
+ * makes a teammate's shared turn read as the team's ("yours"), while an
+ * opposing active seat reads "theirs".
+ */
+export function turnMarkerFor(
+  display: Pick<StateDisplay, "turn" | "turnSeats" | "turnIsTeammate" | "spectating">,
+  perspective: PlayerId,
+  playerId: PlayerId,
+): TurnMarker {
+  // `beforeGame` can still carry a seeded `active_player`; it is not a turn.
+  const active = display.turn !== "beforeGame" && display.turnSeats.includes(playerId);
+  if (!active) return { active: false, tag: null };
+  if (display.spectating) return { active: true, tag: null };
+  const yours = playerId === perspective || display.turnIsTeammate;
+  return { active: true, tag: yours ? "yours" : "theirs" };
+}
+
 /**
  * Pulse tone for one rendered seat: emerald when the bottom seat is the actor,
  * rose when an opponent acts, amber when the decision is shared or the bottom

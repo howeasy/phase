@@ -6,6 +6,8 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -35,8 +37,9 @@ import {
   TARGET_MARK,
 } from "../../viewmodel/boardAffordance.ts";
 import { type BlockerAssignments, useUiStore } from "../../stores/uiStore.ts";
-import { blockersByAttacker, blockTargetSelection, partitionBlockTargets } from "../../utils/combat.ts";
+import { blockTargetSelection, partitionBlockTargets } from "../../utils/combat.ts";
 import { useBoardInteractionState } from "./BoardInteractionContext.tsx";
+import { getFrameGradient } from "../card/cardFrame.ts";
 import { MeldedCardFrame } from "./MeldedCardFrame.tsx";
 import { PermanentCard } from "./PermanentCard.tsx";
 import { type GroupRenderMode, groupStaggerPx, type BattlefieldRowType } from "./groupRenderMode.ts";
@@ -73,9 +76,13 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
 }: GroupedPermanentProps) {
   const { t } = useTranslation("game");
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [fanOpen, setFanOpen] = useState(false);
   const collapsedAnchorRef = useRef<HTMLDivElement | null>(null);
+  const fanTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const fanCloseRef = useRef<HTMLButtonElement | null>(null);
   const canActForWaitingState = useCanActForWaitingState();
   const battlefieldCardDisplay = usePreferencesStore((s) => s.battlefieldCardDisplay);
+  const tapRotation = usePreferencesStore((s) => s.tapRotation);
   const combatMode = useUiStore((s) => s.combatMode);
   const selectedAttackers = useUiStore((s) => s.selectedAttackers);
   const setGroupSelectedAttackers = useUiStore((s) => s.setGroupSelectedAttackers);
@@ -200,15 +207,6 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   // CR 509.1a: the engine's committed blocks survive the UI's own
   // `blockerAssignments` reset, so a pile of committed blockers keeps its mark.
   const committedBlockerCount = group.ids.filter((id) => committedBlockerIds.has(id)).length;
-  const directBlockers = useMemo(
-    () => blockersByAttacker(blockerAssignments),
-    [blockerAssignments],
-  );
-  // Distinct pile members with a direct blocker selection. A band-mate can
-  // also be blocked by the engine without a direct selection here (CR 702.22h).
-  const directBlockTargetCount = combatMode === "blockers"
-    ? group.ids.filter((id) => directBlockers.has(id)).length
-    : 0;
   const canOpenPicker = pickerContext != null;
 
   // One colour per meaning for the pile too. Solid orange/sky are picked or
@@ -225,9 +223,91 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
             ? ATTACK_MARK
             : pickerContext?.mode === "blockers"
               ? BLOCK_MARK
-              : canOpenPicker
-                ? TARGET_MARK
-                : "";
+                : canOpenPicker
+                  ? TARGET_MARK
+                  : "";
+
+  const attacking = selectedAttackerCount > 0 || committedAttackerCount > 0;
+  const representativeObject = gameObjects?.[group.ids[0]];
+  const isStackTapped = representativeObject?.tapped ?? false;
+  const stackTapAngle = isCompactHeight ? 12 : tapRotation === "mtga" ? 17 : 90;
+  const stackFrame = getFrameGradient(representativeObject?.color ?? []);
+
+  // Inline (− n / max + All) controls: every mode the pile can answer by
+  // quantity. Modes whose answer is a specific member (target, equip, blockers,
+  // block-target stacks, an immediate board action) keep the detailed picker
+  // button, because "first N" cannot express them.
+  const inlinePicker: { count: number; max: number; onChange: (count: number) => void } | null = (() => {
+    if (!pickerContext || renderMode !== "collapsed") return null;
+    const eligible = pickerContext.eligibleIds;
+    if (pickerContext.mode === "attackers") {
+      return {
+        count: eligible.filter((id) => selectedAttackers.includes(id)).length,
+        max: eligible.length,
+        onChange: (count) => setGroupSelectedAttackers(group.ids, eligible.slice(0, count)),
+      };
+    }
+    if (pickerContext.mode === "tap"
+      && waitingFor?.type === "PayCost"
+      && waitingFor.data.kind.type === "TapCreatures") {
+      const groupIdSet = new Set(group.ids);
+      const selectedOutsideGroup = selectedCardIds.filter((id) => !groupIdSet.has(id)).length;
+      const max = Math.min(
+        eligible.length,
+        Math.max(0, waitingFor.data.count - selectedOutsideGroup),
+      );
+      return {
+        count: Math.min(
+          eligible.filter((id) => selectedCardIds.includes(id)).length,
+          max,
+        ),
+        max,
+        onChange: (count) => setGroupSelectedCards(group.ids, eligible.slice(0, count)),
+      };
+    }
+    if (pickerContext.mode === "boardChoice" && !isBoardChoiceImmediate(pickerContext.choice)) {
+      const choice = pickerContext.choice;
+      const selectedForChoice = selectedCardIds.filter((id) => choice.objectIds.includes(id));
+      const selectedInGroup = eligible.filter((id) => selectedCardIds.includes(id));
+      const selectedOutsideGroup = Math.max(0, selectedForChoice.length - selectedInGroup.length);
+      const maxSelection = boardChoiceMaxSelection(choice);
+      const max = Math.min(
+        eligible.length,
+        maxSelection == null ? eligible.length : Math.max(0, maxSelection - selectedOutsideGroup),
+      );
+      return {
+        count: Math.min(selectedInGroup.length, max),
+        max,
+        onChange: (count) => setGroupSelectedCards(group.ids, eligible.slice(0, count)),
+      };
+    }
+    return null;
+  })();
+  const showStackControls = renderMode === "collapsed" && pickerContext != null && !fanOpen && !pickerOpen;
+
+  useEffect(() => {
+    if (!pickerContext) {
+      setFanOpen(false);
+      setPickerOpen(false);
+    }
+  }, [pickerContext]);
+
+  useEffect(() => {
+    if (fanOpen) fanCloseRef.current?.focus();
+  }, [fanOpen]);
+
+  useEffect(() => {
+    if (!fanOpen) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setFanOpen(false);
+      fanTriggerRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [fanOpen]);
 
   if (renderMode === "single") {
     // SHOULD-FIX #1 (singleton trap): getGroupRenderMode returns "single" for
@@ -277,63 +357,202 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   }
 
   if (renderMode === "collapsed") {
-    const attacking = selectedAttackerCount > 0 || committedAttackerCount > 0;
     const stepPx = isCompactHeight ? 12 : 30;
-    const upward = gameObjects?.[group.ids[0]]?.controller === perspectivePlayerId;
+    const upward = representativeObject?.controller === perspectivePlayerId;
+    const stackTransform = [
+      attacking ? `translateY(${upward ? -stepPx : stepPx}px)` : "",
+      isStackTapped ? `rotate(${stackTapAngle}deg)` : "",
+    ].filter(Boolean).join(" ");
+    const countLabel = group.isUnboundedPile ? "∞" : `×${group.count}`;
+    const closeFan = () => {
+      setFanOpen(false);
+      fanTriggerRef.current?.focus();
+    };
     return (
       <div
         ref={collapsedAnchorRef}
-        className={`relative transition-transform duration-200 ease-out motion-reduce:transition-none ${canOpenPicker || attacking ? "z-40" : ""}`}
-        style={attacking ? { transform: `translateY(${upward ? -stepPx : stepPx}px)` } : undefined}
+        data-group-stack="true"
+        data-group-tapped={isStackTapped ? "true" : undefined}
+        data-group-attacking={attacking ? "true" : undefined}
+        className={`group/stack relative inline-flex flex-col items-center ${canOpenPicker || attacking ? "z-40" : ""}`}
       >
-        <div className={`relative rounded-lg ${aggregateRingClass}`}>
-          <PermanentCard
-            objectId={group.ids[0]}
-            coveredIds={group.ids}
-            movesWithPile
-            onPrimaryClickOverride={canOpenPicker ? () => setPickerOpen(true) : undefined}
-          />
-          {aggregateRingClass && (
+        {/* Soft shared base: reads the stack as one token pile on the board.
+            It stays put while the pile turns or steps. */}
+        <div
+          aria-hidden
+          className="pointer-events-none absolute -bottom-2 left-1/2 z-0 h-[38%] w-[118%] -translate-x-1/2 rounded-b-xl border-b border-white/15 bg-gradient-to-t from-black/55 to-transparent"
+        />
+        {/* Only the pile turns/steps; the fan trigger and the picking controls
+            stay upright and readable beside it. */}
+        <div
+          data-group-visual="true"
+          className="relative inline-flex flex-col items-center transition-[transform,filter] duration-200 ease-out motion-reduce:transition-none"
+          style={{
+            transform: stackTransform || undefined,
+            filter: isStackTapped ? "saturate(0.55) brightness(0.72)" : undefined,
+          }}
+        >
+          <div className="relative inline-flex">
+          {group.count > 2 && (
             <div
               aria-hidden
-              className={`pointer-events-none absolute inset-[-3px] z-30 rounded-xl ${aggregateRingClass}`}
+              data-group-under-card="2"
+              className="absolute inset-0 rounded-lg border border-black/80 shadow-sm transition-transform duration-150 motion-reduce:transition-none translate-x-[8px] -translate-y-[8px] group-hover/stack:translate-x-[14px] group-hover/stack:-translate-y-[14px]"
+              style={{ background: stackFrame, filter: "brightness(0.4)" }}
             />
           )}
-        </div>
-        <button
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation();
-            onExpand();
-          }}
-          className="absolute -left-3 -top-3 z-[60] flex h-8 min-w-8 items-center justify-center rounded-full bg-black px-1.5 text-sm font-extrabold text-white ring-2 ring-white/80 shadow-[0_2px_8px_rgba(0,0,0,0.65)] transition-transform hover:scale-105"
-          aria-label={t("permanent.expandGroup", { name: group.name })}
-        >
-          {group.isUnboundedPile ? "∞" : `×${group.count}`}
-        </button>
-        {canOpenPicker && (
+          {group.count > 1 && (
+            <div
+              aria-hidden
+              data-group-under-card="1"
+              className="absolute inset-0 rounded-lg border border-black/80 shadow-sm transition-transform duration-150 motion-reduce:transition-none translate-x-[4px] -translate-y-[4px] group-hover/stack:translate-x-[7px] group-hover/stack:-translate-y-[7px]"
+              style={{ background: stackFrame, filter: "brightness(0.55)" }}
+            />
+          )}
+          <div className={`relative z-10 rounded-lg ${aggregateRingClass}`}>
+            <PermanentCard
+              objectId={group.ids[0]}
+              coveredIds={group.ids}
+              movesWithPile
+              tapRotationHandledByParent
+              onPrimaryClickOverride={canOpenPicker ? () => setPickerOpen(true) : undefined}
+            />
+            {aggregateRingClass && (
+              <div
+                aria-hidden
+                className={`pointer-events-none absolute inset-[-3px] z-30 rounded-xl ${aggregateRingClass}`}
+              />
+            )}
+            {attacking && (
+              <div
+                aria-hidden
+                data-group-attack-rim="true"
+                className="pointer-events-none absolute inset-0 z-20 rounded-lg"
+                style={{ boxShadow: "0 0 0 3px #ff8a3d, 0 0 22px 4px rgba(255,138,61,0.55)" }}
+              />
+            )}
+          </div>
+          {/* Gold ×N, twinning the P/T box. Clicking it expands, exactly where
+              the black corner badge used to be the expand control. */}
           <button
             type="button"
             onClick={(event) => {
               event.stopPropagation();
-              setPickerOpen((open) => !open);
+              onExpand();
             }}
-            className="absolute -bottom-2 left-1/2 z-[60] -translate-x-1/2 rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold uppercase leading-none text-black ring-1 ring-black/40 shadow-[0_2px_8px_rgba(0,0,0,0.55)] transition-transform hover:scale-105 hover:bg-amber-300"
-            aria-label={t("permanent.chooseToken", { name: group.name })}
-            aria-expanded={pickerOpen}
+            className={`absolute bottom-0 z-30 flex min-w-[calc(var(--card-w, 64px)*0.27)] items-center justify-center rounded-md border border-black bg-gradient-to-b from-[#26304f] to-[#0a0f20] px-1 font-bold leading-none text-amber-300 shadow-[0_0_0_1px_#f6c453,0_3px_6px_rgba(0,0,0,0.55)] transition-transform hover:scale-105 motion-reduce:transition-none ${
+              representativeObject?.loyalty != null ? "right-0" : "left-0"
+            }`}
+            style={{
+              fontSize: "clamp(8px, calc(var(--card-h, 88px) * 0.095), 12px)",
+              paddingBlock: "clamp(1px, calc(var(--card-h, 88px) * 0.012), 2px)",
+            }}
+            aria-label={t("permanent.expandGroup", { name: group.name })}
           >
-            {t("permanent.pick")}
+            {countLabel}
+          </button>
+          {attacking && (
+            <span
+              aria-hidden
+              data-group-attack-flag="true"
+              className="absolute left-1/2 top-[-11px] z-30 grid h-[22px] w-[26px] -translate-x-1/2 place-items-center rounded-md bg-[#ff8a3d] shadow-[0_2px_6px_rgba(0,0,0,0.6)]"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2a1000" strokeWidth="2.6">
+                <path d="M20 4 8 16M20 4h-6M20 4v6M5 13l6 6M4 20l3-3" />
+              </svg>
+            </span>
+          )}
+          </div>
+        </div>
+
+        {canOpenPicker && (
+          <button
+            ref={fanTriggerRef}
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              setPickerOpen(false);
+              setFanOpen(true);
+            }}
+            className="absolute -right-3 -top-3 z-40 flex h-7 w-7 items-center justify-center rounded-lg border border-slate-500 bg-slate-950 text-slate-200 opacity-0 shadow-[0_2px_8px_rgba(0,0,0,0.65)] transition-opacity duration-150 group-hover/stack:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 motion-reduce:transition-none"
+            aria-label={t("permanent.fanOpen", { name: group.name })}
+            title={t("permanent.fanOpen", { name: group.name })}
+            aria-haspopup="dialog"
+            aria-expanded={fanOpen}
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+              <rect x="9" y="4" width="8" height="14" rx="2" />
+              <path d="M6 6 3 8l4 12 3-1M20 6l1 2-3 11" />
+            </svg>
           </button>
         )}
-        <CollapsedGroupBadges
-          assignedBlockerCount={assignedBlockerCount}
-          directBlockTargetCount={directBlockTargetCount}
-          committedAttackerCount={committedAttackerCount}
-          eligibleCount={pickerContext?.eligibleIds.length ?? 0}
-          selectedAttackerCount={selectedAttackerCount}
-          selectedTapCount={selectedTapCount}
-        />
-        {pickerOpen && pickerContext && (
+
+        {showStackControls && (
+          <div className="absolute left-1/2 top-full z-[75] mt-1 flex -translate-x-1/2 items-center gap-1">
+            {inlinePicker && (
+              <div
+                role="group"
+                aria-label={t("permanent.chooseToken", { name: group.name })}
+                className="flex items-center overflow-hidden whitespace-nowrap rounded-lg border border-amber-300 bg-slate-950/95 text-white shadow-[0_6px_14px_rgba(0,0,0,0.55)]"
+              >
+                <button
+                  type="button"
+                  aria-label="-1"
+                  disabled={inlinePicker.count <= 0}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    inlinePicker?.onChange(inlinePicker.count - 1);
+                  }}
+                  className="h-7 min-w-7 px-1 text-sm font-bold hover:bg-slate-800 disabled:opacity-40"
+                >
+                  −
+                </button>
+                <b className="min-w-11 px-1 text-center text-[11px] tabular-nums text-amber-100">
+                  {inlinePicker.count} / {inlinePicker.max}
+                </b>
+                <button
+                  type="button"
+                  aria-label="+1"
+                  disabled={inlinePicker.count >= inlinePicker.max}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    inlinePicker?.onChange(inlinePicker.count + 1);
+                  }}
+                  className="h-7 min-w-7 px-1 text-sm font-bold hover:bg-slate-800 disabled:opacity-40"
+                >
+                  +
+                </button>
+                <button
+                  type="button"
+                  disabled={inlinePicker.count >= inlinePicker.max}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    inlinePicker?.onChange(inlinePicker.max);
+                  }}
+                  className="h-7 border-l border-slate-600 px-2 text-[10px] font-bold hover:bg-slate-800 disabled:opacity-40"
+                >
+                  {t("permanent.pickAll")}
+                </button>
+              </div>
+            )}
+            {(!inlinePicker || pickerContext?.mode === "boardChoice") && (
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setPickerOpen(true);
+                }}
+                className="rounded-full border border-amber-300 bg-slate-950/95 px-2 py-1 text-[10px] font-extrabold uppercase leading-none text-amber-200 shadow-[0_4px_10px_rgba(0,0,0,0.55)] hover:bg-slate-800"
+                aria-label={t("permanent.chooseToken", { name: group.name })}
+                aria-expanded={pickerOpen}
+              >
+                {t("permanent.pick")}
+              </button>
+            )}
+          </div>
+        )}
+
+        {pickerOpen && pickerContext && !fanOpen && (
           <CollapsedGroupPicker
             anchorEl={collapsedAnchorRef.current}
             context={pickerContext}
@@ -349,6 +568,76 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
             combatClickHandler={combatClickHandler}
             onClose={() => setPickerOpen(false)}
           />
+        )}
+
+        {fanOpen && pickerContext && createPortal(
+          <div
+            className="fixed inset-0 z-[95] flex flex-col items-center justify-end gap-3 bg-[rgba(4,7,18,0.82)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("permanent.fanTitle", { total: group.count, name: group.name })}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex max-h-[85vh] w-full max-w-5xl flex-col gap-2 rounded-xl border border-slate-600 bg-slate-950/96 p-3 shadow-2xl">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="min-w-0 truncate font-bold text-white">
+                  {group.isUnboundedPile ? "∞" : group.ids.length} × {group.name}
+                </h3>
+                <button
+                  ref={fanCloseRef}
+                  type="button"
+                  onClick={closeFan}
+                  className="shrink-0 rounded-lg border border-slate-500 bg-slate-800 px-3 py-1 text-xs font-bold uppercase text-white hover:bg-slate-700"
+                >
+                  {t("permanent.close")}
+                </button>
+              </div>
+              <div
+                data-testid="group-fan-grid"
+                className="grid max-h-[62vh] grid-cols-[repeat(auto-fill,minmax(58px,1fr))] gap-2 overflow-y-auto overscroll-contain p-1"
+                style={{
+                  "--card-w": "clamp(54px, 7vw, 104px)",
+                  "--card-h": "calc(clamp(54px, 7vw, 104px) * 1.4)",
+                  "--art-crop-w": "clamp(54px, 7vw, 104px)",
+                  "--art-crop-h": "calc(clamp(54px, 7vw, 104px) * 0.75)",
+                } as CSSProperties}
+              >
+                {group.ids.map((id, index) => (
+                  <div
+                    key={id}
+                    role="button"
+                    tabIndex={0}
+                    data-fan-member={id}
+                    aria-label={t("permanent.fanMember", { name: group.name, index: index + 1 })}
+                    className="relative rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+                    onKeyDown={(event: ReactKeyboardEvent<HTMLDivElement>) => {
+                      if (event.key !== "Enter" && event.key !== " ") return;
+                      event.preventDefault();
+                      event.currentTarget
+                        .querySelector<HTMLElement>("[data-card-hover]")
+                        ?.click();
+                    }}
+                  >
+                    <PermanentCard objectId={id} fanPreview />
+                  </div>
+                ))}
+              </div>
+              {inlinePicker && (
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    disabled={inlinePicker.count >= inlinePicker.max}
+                    onClick={() => inlinePicker?.onChange(inlinePicker.max)}
+                    className="rounded-lg border border-amber-300 bg-slate-900 px-3 py-1 text-xs font-bold text-amber-100 hover:bg-slate-800 disabled:opacity-40"
+                  >
+                    {t("permanent.pickAll")}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body,
         )}
       </div>
     );
@@ -407,51 +696,6 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
     </div>
   );
 });
-
-interface CollapsedGroupBadgesProps {
-  assignedBlockerCount: number;
-  directBlockTargetCount: number;
-  committedAttackerCount: number;
-  eligibleCount: number;
-  selectedAttackerCount: number;
-  selectedTapCount: number;
-}
-
-function CollapsedGroupBadges({
-  assignedBlockerCount,
-  directBlockTargetCount,
-  committedAttackerCount,
-  eligibleCount,
-  selectedAttackerCount,
-  selectedTapCount,
-}: CollapsedGroupBadgesProps) {
-  const { t } = useTranslation("game");
-  const actionCount = selectedAttackerCount || assignedBlockerCount || selectedTapCount;
-  return (
-    <div className="pointer-events-none absolute -right-2 top-1 z-[60] flex flex-col items-end gap-1">
-      {eligibleCount > 0 && (
-        <span className="rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-black shadow">
-          {t("permanent.eligibleCount", { count: eligibleCount })}
-        </span>
-      )}
-      {committedAttackerCount > 0 && (
-        <span className="rounded bg-orange-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow">
-          {t("permanent.attackingCount", { count: committedAttackerCount })}
-        </span>
-      )}
-      {directBlockTargetCount > 0 && (
-        <span className="rounded bg-sky-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow">
-          {t("permanent.directBlockTargetCount", { count: directBlockTargetCount })}
-        </span>
-      )}
-      {actionCount > 0 && (
-        <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-bold leading-none text-black shadow">
-          {t("permanent.selectedCount", { count: actionCount })}
-        </span>
-      )}
-    </div>
-  );
-}
 
 interface CollapsedGroupPickerProps {
   anchorEl: HTMLElement | null;

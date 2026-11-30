@@ -48,6 +48,19 @@ describe("PlayerArea", () => {
     cleanup();
   });
 
+  it("lights the active seat's board with its seat colour and dims the idle board", () => {
+    const active = render(<PlayerArea playerId={0} mode="full" />);
+    const activeBoard = active.container.querySelector<HTMLElement>('[data-testid="player-area-0"]');
+    expect(activeBoard).toHaveAttribute("data-turn-active", "true");
+    active.unmount();
+
+    cleanup();
+    const idle = render(<PlayerArea playerId={1} mode="focused" />);
+    const idleBoard = idle.container.querySelector<HTMLElement>('[data-testid="player-area-1"]');
+    expect(idleBoard).not.toHaveAttribute("data-turn-active");
+    expect(idleBoard?.className).toContain("opacity-[0.82]");
+  });
+
   it("renders an opponent commander as a command-zone card", () => {
     const { container } = render(<PlayerArea playerId={1} mode="focused" />);
 

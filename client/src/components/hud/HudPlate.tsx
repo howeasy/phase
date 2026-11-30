@@ -34,6 +34,13 @@ interface HudPlateProps {
   density?: "default" | "compact";
   /** Gentle 1.6 s "this seat must act" pulse, in the light's colour. */
   attentionTone?: "emerald" | "rose" | "amber";
+  /** Turn mark style 1: this seat shares the engine's current turn. Fills the
+   *  plate with `turnSeatColor` and shows the YOUR/THEIR TURN tag. */
+  turnActive?: boolean;
+  /** The tag word for an active seat; `null` while spectating. */
+  turnTag?: "yours" | "theirs" | null;
+  /** The seat's own colour, used for the active-turn fill. */
+  turnSeatColor?: string;
   /** The seat's life readout, rendered on the name's row. */
   life?: ReactNode;
   /** The life bar, rendered directly under the name row. */
@@ -76,6 +83,9 @@ export function HudPlate({
   playerId,
   density = "default",
   attentionTone,
+  turnActive = false,
+  turnTag = null,
+  turnSeatColor,
   life,
   lifeBar,
 }: HudPlateProps) {
@@ -88,12 +98,23 @@ export function HudPlate({
     (s) => playerId != null && s.debugHighlightedPlayerId === playerId,
   );
   const compact = density === "compact";
-  const plateChrome = compact
-    ? "gap-1 rounded-lg px-1 py-0.5"
-    : "gap-2 rounded-[10px] px-1.5 py-1 lg:gap-2.5 lg:px-2.5 lg:py-1.5";
-  const labelClass = compact
-    ? "min-w-0 truncate text-[8px] font-semibold uppercase tracking-[0.12em]"
-    : "min-w-0 truncate text-[9px] font-semibold uppercase tracking-[0.18em]";
+  // A legal-target plate keeps its dashed lime affordance even on the active
+  // turn; the fill is a turn mark, not a replacement for "you could pick this".
+  const turnFill = turnActive && tone !== "lime";
+  const plateChrome = turnFill
+    ? compact
+      ? "gap-1 rounded-lg px-1.5 py-1"
+      : "gap-2 rounded-[10px] px-2 py-1.5 lg:gap-2.5 lg:px-3 lg:py-2"
+    : compact
+      ? "gap-1 rounded-lg px-1 py-0.5"
+      : "gap-2 rounded-[10px] px-1.5 py-1 lg:gap-2.5 lg:px-2.5 lg:py-1.5";
+  const labelClass = turnFill
+    ? compact
+      ? "min-w-0 truncate text-[9px] font-bold uppercase tracking-[0.12em]"
+      : "min-w-0 truncate text-[11px] font-bold uppercase tracking-[0.16em]"
+    : compact
+      ? "min-w-0 truncate text-[8px] font-semibold uppercase tracking-[0.12em]"
+      : "min-w-0 truncate text-[9px] font-semibold uppercase tracking-[0.18em]";
   const contentGap = compact ? "gap-0.5" : "gap-1";
   const childGap = compact ? "gap-1" : "gap-2";
   const trailingClass = compact
@@ -106,11 +127,23 @@ export function HudPlate({
       onClick={onClick}
       data-hud-plate=""
       data-hud-target=""
+      data-turn-active={turnActive ? "true" : undefined}
       className={`group relative inline-flex max-w-full items-center border transition-[border-color,background-color,box-shadow] duration-150 ${plateChrome} ${HUD_TONE_CLASSES[tone]}${activeChrome} ${
         attentionTone ? ` state-plate-pulse state-plate-pulse-${attentionTone}` : ""
       } ${
-        onClick ? "cursor-pointer hover:border-white/30 hover:bg-slate-900/92" : ""
+        onClick && !turnFill ? "cursor-pointer hover:border-white/30 hover:bg-slate-900/92" : ""
       }`}
+      style={turnFill && turnSeatColor
+        ? {
+            // Style 1: the name plate fills with the seat colour, with a
+            // darker edge and an inner glow so it reads as a lit plate rather
+            // than a selection ring.
+            backgroundColor: turnSeatColor,
+            borderColor: turnSeatColor,
+            color: "#06101c",
+            boxShadow: `inset 0 0 0 1px rgba(255,255,255,0.35), inset 0 0 22px 2px rgba(6,16,28,0.25), 0 0 16px ${turnSeatColor}66`,
+          }
+        : undefined}
     >
       {underAttack && (
         <>
@@ -156,11 +189,21 @@ export function HudPlate({
           <span
             className={labelClass}
             title={label}
-            style={seatColor ? { color: seatColor } : { color: "rgba(255,255,255,0.68)" }}
+            style={turnFill
+              ? { color: "#06101c" }
+              : seatColor ? { color: seatColor } : { color: "rgba(255,255,255,0.68)" }}
           >
             {label}
           </span>
           {life ? <div className="shrink-0">{life}</div> : null}
+          {turnActive && turnTag ? (
+            <span
+              data-testid="turn-marker-tag"
+              className="shrink-0 rounded bg-slate-950 px-1 py-0.5 text-[8px] font-black uppercase tracking-[0.1em] text-white"
+            >
+              {t(turnTag === "yours" ? "turnMarker.yourTurn" : "turnMarker.theirTurn")}
+            </span>
+          ) : null}
         </div>
         {/* One fixed bar length per density, independent of the name above. */}
         {lifeBar ? (

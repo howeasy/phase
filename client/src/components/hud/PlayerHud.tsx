@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
-import { seatAttentionTone } from "../../viewmodel/stateDisplay.ts";
+import { seatAttentionTone, turnMarkerFor } from "../../viewmodel/stateDisplay.ts";
 import { usePlayerDesignations } from "../../hooks/usePlayerDesignations.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
@@ -38,7 +38,11 @@ interface PlayerHudProps {
 export function PlayerHud({ ref }: PlayerHudProps) {
   const { t } = useTranslation("game");
   const playerId = usePerspectivePlayerId();
-  const isMyTurn = useGameStore((s) => s.gameState?.active_player === playerId);
+  // Turn mark style 1 reads the engine-published turn seats, not raw
+  // `active_player`: on a shared team turn every teammate's plate is lit.
+  const stateDisplay = useStateDisplay();
+  const turnMarker = turnMarkerFor(stateDisplay, stateDisplay.perspective, playerId);
+  const isMyTurn = turnMarker.active;
   const speed = useGameStore((s) => s.gameState?.players[playerId]?.speed ?? 0);
   const poisonCounters = useGameStore((s) => s.gameState?.players[playerId]?.poison_counters ?? 0);
   const radCounters = useGameStore((s) => s.gameState?.players[playerId]?.player_counters?.Rad ?? 0);
@@ -85,7 +89,6 @@ export function PlayerHud({ ref }: PlayerHudProps) {
   const badgeTouch = isValidTarget ? "ignore" : "toggle";
   const seatColor = useSeatColor(playerId);
   const avatarIdentity = useMultiplayerStore((s) => s.playerAvatars.get(playerId) ?? null);
-  const stateDisplay = useStateDisplay();
   const attentionTone = seatAttentionTone(stateDisplay, playerId);
   const stepText = useTurnStepText();
   // Below `lg`, and on a compact-height desktop, the stacked HUD is unchanged.
@@ -196,6 +199,8 @@ export function PlayerHud({ ref }: PlayerHudProps) {
             mana={mana}
             trailing={badges}
             nextUp={nextUp}
+            turnActive={turnMarker.active}
+            turnTag={turnMarker.tag}
           />
           {sideControls}
         </>
@@ -229,6 +234,9 @@ export function PlayerHud({ ref }: PlayerHudProps) {
             underAttack={isUnderAttack}
             avatarIdentity={avatarIdentity}
             playerId={playerId}
+            turnActive={turnMarker.active}
+            turnTag={turnMarker.tag}
+            turnSeatColor={seatColor}
             density={compact ? "compact" : "default"}
             onClick={targetClick}
             cornerBadge={nextUp}

@@ -341,8 +341,15 @@
       "off": "Toujours désactivé"
     }
   },
+  "turnMarker": {
+    "yourTurn": "À vous",
+    "theirTurn": "Leur tour"
+  },
   "permanent": {
     "expandGroup": "Développer le groupe {{name}}",
+    "fanOpen": "Déployer {{name}}",
+    "fanTitle": "{{total}} × {{name}}",
+    "fanMember": "{{name}} {{index}}",
     "collapseGroup": "Réduire le groupe {{name}}",
     "chooseToken": "Choisir le jeton {{name}}",
     "pick": "Choisir",

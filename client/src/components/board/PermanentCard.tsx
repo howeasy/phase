@@ -89,6 +89,13 @@ interface PermanentCardProps {
   /** The pile around this card steps forward for an attack, so the card
    *  itself stays put. */
   movesWithPile?: boolean;
+  /** The collapsed-group wrapper owns the tap rotation (it turns the whole
+   *  stack, under-cards included), so this card must not rotate a second time. */
+  tapRotationHandledByParent?: boolean;
+  /** Rendered inside the group fan overlay. The board's representative keeps
+   *  the object's anchor attributes and `layoutId`; a fan copy must not
+   *  duplicate them (invalid duplicate ids, competing layout animation). */
+  fanPreview?: boolean;
 }
 
 const EXILE_GHOST_OFFSET_PX = 20;
@@ -333,6 +340,8 @@ export const PermanentCard = memo(function PermanentCard({
   onPrimaryClickOverride,
   coveredIds,
   movesWithPile = false,
+  tapRotationHandledByParent = false,
+  fanPreview = false,
 }: PermanentCardProps) {
   const { t } = useTranslation("game");
   const isMobile = useIsMobile();
@@ -944,7 +953,11 @@ export const PermanentCard = memo(function PermanentCard({
   // CR 702.26: Phased-out permanents render at 70% opacity (matching the
   // player-area phasing treatment in PlayerArea.tsx commit 4d6cfb506) so the
   // sky-blue tint reads as "ethereal" rather than overpowering the art.
-  const tapOpacity = isPhasedOut ? Math.min(tapBaseOpacity, 0.7) : tapBaseOpacity;
+  // A collapsed pile dims and turns as one stack; the card keeps its tap wash
+  // and glyph so the state stays readable, but not a second rotation/dim.
+  const tapOpacity = tapRotationHandledByParent
+    ? isPhasedOut ? 0.7 : 1
+    : isPhasedOut ? Math.min(tapBaseOpacity, 0.7) : tapBaseOpacity;
   const isRotatedFull = obj.tapped;
 
   // Attacker slide-forward: player creatures slide up, opponent creatures slide down.
@@ -1117,15 +1130,15 @@ export const PermanentCard = memo(function PermanentCard({
   return (
     <motion.div
       ref={cardRef}
-      data-object-id={objectId}
-      data-permanent-card={objectId}
-      data-object-incarnation={obj?.incarnation ?? 0}
+      data-object-id={fanPreview ? undefined : objectId}
+      data-permanent-card={fanPreview ? undefined : objectId}
+      data-object-incarnation={fanPreview ? undefined : (obj?.incarnation ?? 0)}
       data-tap-angle={isRotatedFull ? tapAngle : undefined}
-      {...(touchableRef ? { [UN_TOUCH_ATTRIBUTE]: objectId, [UN_TOUCH_INCARNATION_ATTRIBUTE]: touchableRef.incarnation } : {})}
-      data-grouped-ids={coveredIds && coveredIds.length > 1 ? coveredIds.join(" ") : undefined}
+      {...(touchableRef && !fanPreview ? { [UN_TOUCH_ATTRIBUTE]: objectId, [UN_TOUCH_INCARNATION_ATTRIBUTE]: touchableRef.incarnation } : {})}
+      data-grouped-ids={!fanPreview && coveredIds && coveredIds.length > 1 ? coveredIds.join(" ") : undefined}
       data-card-hover
       data-token-arrival={tokenArrival ? Math.round(tokenArrival.delayMs) : undefined}
-      layoutId={`permanent-${objectId}`}
+      layoutId={fanPreview ? undefined : `permanent-${objectId}`}
       className="relative inline-flex w-fit cursor-pointer overflow-visible rounded-lg self-end select-none"
       style={{
         zIndex: attachmentsLifted ? HOVERED_ATTACHMENT_HOST_Z_INDEX : isHovered ? HOVERED_CARD_Z_INDEX : isAttacking ? 50 : undefined,
@@ -1138,7 +1151,7 @@ export const PermanentCard = memo(function PermanentCard({
             : undefined,
       }}
       animate={{
-        rotate: isRotatedFull ? tapAngle : 0,
+        rotate: isRotatedFull && !tapRotationHandledByParent ? tapAngle : 0,
         opacity: tapOpacity,
         y: movesWithPile ? 0 : lungeY ?? attackSlide,
         ...(lungeScale && !movesWithPile ? { scale: lungeScale } : {}),

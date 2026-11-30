@@ -175,7 +175,7 @@ describe("GameBoard multiplayer layout", () => {
     expect(document.querySelector('[data-player-hud="3"]')).toBeTruthy();
   });
 
-  it("marks the acting split opponent with the rose border only, without phase tiles", () => {
+  it("frames the acting split opponent's pane in its seat colour, without phase tiles", () => {
     const state = createFourPlayerState();
     state.active_player = 1;
     state.phase = "DeclareAttackers";
@@ -191,9 +191,9 @@ describe("GameBoard multiplayer layout", () => {
     );
 
     const activePane = screen.getByTestId("opponent-seat-pane-1");
-    expect(activePane.style.borderColor).toMatch(/253,\s*164,\s*175/);
-    expect(activePane.className).not.toContain("bg-rose-950/30");
-    expect(activePane.style.boxShadow).not.toMatch(/244,\s*63,\s*94/);
+    expect(activePane).toHaveAttribute("data-turn-active", "true");
+    // Seat 1's palette colour (#F43F5E) is the style-1 turn frame.
+    expect(activePane.getAttribute("data-turn-seat-color")).toBe("#F43F5E");
 
     // No phase tiles on any opponent board, at every width.
     expect(screen.queryByTestId("opponent-step-strip-1")).toBeNull();

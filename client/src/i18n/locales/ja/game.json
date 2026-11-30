@@ -341,8 +341,15 @@
       "off": "常にオフ"
     }
   },
+  "turnMarker": {
+    "yourTurn": "あなたのターン",
+    "theirTurn": "相手のターン"
+  },
   "permanent": {
     "expandGroup": "{{name}}グループを展開",
+    "fanOpen": "{{name}}を扇状に開く",
+    "fanTitle": "{{total}} × {{name}}",
+    "fanMember": "{{name}} {{index}}",
     "collapseGroup": "{{name}}グループを折りたたむ",
     "chooseToken": "{{name}}トークンを選択",
     "pick": "選択",

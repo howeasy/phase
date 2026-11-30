@@ -45,12 +45,11 @@ export function OpponentSeatPane({
   const seatColor = useSeatColor(playerId);
   const stateDisplay = useStateDisplay();
   const lightTone = seatAttentionTone(stateDisplay, playerId);
-  const { activePlayerId, waitingSeatId, reason } = useTurnStatus();
-  // CR 805.4a: a teammate's shared turn is the team's, so their pane keeps the
-  // ally tint instead of the rose opponent turn treatment.
-  const isTeammateTurn = stateDisplay.turnIsTeammate
+  const { waitingSeatId, reason } = useTurnStatus();
+  // Engine-published turn seats, not raw `active_player`: a shared team turn
+  // lights every teammate pane (CR 805.4a).
+  const isActiveTurn = stateDisplay.turn !== "beforeGame"
     && stateDisplay.turnSeats.includes(playerId);
-  const isActiveTurn = activePlayerId === playerId && !isTeammateTurn;
   const isWaitingOnThisPlayer = waitingSeatId === playerId;
   const waitingReasonText = isWaitingOnThisPlayer
     ? t(`status.seat.${reason?.id ?? "thinking"}`, reason?.params)
@@ -61,11 +60,13 @@ export function OpponentSeatPane({
     "--card-h": "clamp(42px, 3.8vw, 81px)",
     "--game-seat-header-height": "3.5rem",
     "--game-seat-hand-peek": "calc(var(--card-h) * 0.56)",
-    // Turn mark (mock-up `tm-outline`): the rose border only. The rose
-    // background tint and inset/outer glow are gone, so rose no longer means
-    // both "their turn" and "they are deciding".
-    borderColor: isActiveTurn ? "rgba(253,164,175,0.7)" : `${seatColor}55`,
-    boxShadow: `inset 0 0 0 1px ${seatColor}22, inset 0 -18px 28px rgba(0,0,0,0.35), 0 0 18px ${seatColor}12`,
+    // Turn mark style 1: the active seat's pane carries its own seat colour as
+    // a 4px inset frame plus an inner glow. The separate priority pulse
+    // (`state-plate-pulse`) and the priority light are untouched.
+    borderColor: isActiveTurn ? `${seatColor}cc` : `${seatColor}55`,
+    boxShadow: isActiveTurn
+      ? `inset 0 0 0 4px ${seatColor}, inset 0 0 42px 10px ${seatColor}55, inset 0 -18px 28px rgba(0,0,0,0.35)`
+      : `inset 0 0 0 1px ${seatColor}22, inset 0 -18px 28px rgba(0,0,0,0.35), 0 0 18px ${seatColor}12`,
   } as CSSProperties;
   const laneTintStyle = {
     background: `linear-gradient(180deg, ${seatColor}24 0%, ${seatColor}0f 38%, transparent 100%)`,
@@ -78,6 +79,8 @@ export function OpponentSeatPane({
         isWaitingOnThisPlayer ? "ring-1 ring-amber-300/40" : ""
       }`}
       data-testid={`opponent-seat-pane-${playerId}`}
+      data-turn-active={isActiveTurn ? "true" : undefined}
+      data-turn-seat-color={isActiveTurn ? seatColor : undefined}
       style={seatStyle}
     >
       <div

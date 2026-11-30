@@ -341,8 +341,15 @@
       "off": "Sempre disattivato"
     }
   },
+  "turnMarker": {
+    "yourTurn": "Il tuo turno",
+    "theirTurn": "Il loro turno"
+  },
   "permanent": {
     "expandGroup": "Espandi gruppo {{name}}",
+    "fanOpen": "Ventaglia {{name}}",
+    "fanTitle": "{{total}} × {{name}}",
+    "fanMember": "{{name}} {{index}}",
     "collapseGroup": "Comprimi gruppo {{name}}",
     "chooseToken": "Scegli pedina {{name}}",
     "pick": "Scegli",
