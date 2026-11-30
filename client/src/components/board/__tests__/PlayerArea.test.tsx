@@ -84,6 +84,38 @@ describe("PlayerArea", () => {
     expect(container.querySelector('[data-debug-label="Command"]')).not.toBeNull();
   });
 
+  it("reserves a commander, then the wider controls, only on intersecting owner bands", () => {
+    const { container } = render(
+      <div data-corner-column="">
+        <div data-flex-zone="actionRail">
+          <div data-command-dock="player" />
+          <div data-corner-controls="" />
+        </div>
+        <PlayerArea playerId={1} mode="full" commandZoneInCorner />
+      </div>,
+    );
+    const middle = container.querySelector<HTMLElement>("[data-middle-band]")!;
+    const board = middle.parentElement!;
+    const creatures = middle.previousElementSibling!;
+    vi.spyOn(board, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 460, 1920, 390));
+    vi.spyOn(creatures, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 460, 1920, 200));
+    vi.spyOn(middle, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 700, 1920, 120));
+    const rail = container.querySelector('[data-flex-zone="actionRail"]')!;
+    const railRect = vi.spyOn(rail, "getBoundingClientRect").mockReturnValue(new DOMRect(1604, 690, 300, 298));
+    const controls = vi.spyOn(rail.lastElementChild!, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(1604, 840, 300, 148));
+    vi.spyOn(rail.firstElementChild!, "getBoundingClientRect").mockReturnValue(new DOMRect(1800, 690, 104, 146));
+    window.dispatchEvent(new Event("resize"));
+    expect(middle.style.getPropertyValue("--occupied-corner")).toBe("120px");
+    expect(creatures).not.toHaveAttribute("data-corner-overlap");
+
+    railRect.mockReturnValue(new DOMRect(1454, 665, 450, 323));
+    controls.mockReturnValue(new DOMRect(1454, 790, 450, 198));
+    window.dispatchEvent(new Event("resize"));
+    expect(middle.style.getPropertyValue("--occupied-corner")).toBe("max(var(--corner-hand-reserve), 466px)");
+    expect(creatures).not.toHaveAttribute("data-corner-overlap");
+  });
+
   it("centres the local plate on the hand by half the piles-minus-corner reserve", () => {
     const { container } = render(
       <PlayerArea playerId={1} mode="full" hud={<div data-testid="hud-stub" />} />,

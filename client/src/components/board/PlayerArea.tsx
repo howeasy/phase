@@ -18,6 +18,7 @@ import {
 } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
+import { useCornerClearance } from "../../hooks/useCornerClearance.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import type { GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
@@ -218,6 +219,8 @@ export function PlayerArea({
     () => [...(battlefieldView?.support ?? []), ...(battlefieldView?.planeswalkers ?? [])],
     [battlefieldView?.support, battlefieldView?.planeswalkers],
   );
+  const hasOtherRow = Boolean(battlefieldView?.other.length);
+  const boardColumn = useCornerClearance(Boolean(gameState) && commandZoneInCorner, hasOtherRow);
 
   if (!gameState) return null;
 
@@ -367,11 +370,11 @@ export function PlayerArea({
   // stay tappable.
   // The corner column's command card floats over the right end of this row, so
   // the row stops short of it rather than putting permanents underneath.
-  const cornerDockReserve = commandZoneInCorner && hasCommandCard
-    ? {
-        paddingRight: `calc(var(--card-base) * var(--card-size-scale) * ${COMMAND_DOCK_INLINE_SCALE} + 1.25rem)`,
-      }
-    : undefined;
+  const cornerDockReserve = commandZoneInCorner ? {
+    paddingRight: hasCommandCard
+      ? `max(var(--occupied-corner, 0px), calc(var(--card-base) * var(--card-size-scale) * ${COMMAND_DOCK_INLINE_SCALE} + 1.25rem))`
+      : "var(--occupied-corner, 0px)",
+  } : undefined;
   const middleRow =
     isOwnArea && flexEditMode ? (
       <Reorder.Group
@@ -380,6 +383,7 @@ export function PlayerArea({
         values={middleOrder}
         onReorder={setFlexMiddleRowOrder}
         className={middleRowClass}
+        style={cornerDockReserve}
         data-debug-label="Middle Row"
       >
         {middleOrder.map((key) => (
@@ -501,6 +505,7 @@ export function PlayerArea({
         : undefined}
     >
       <div
+        ref={boardColumn}
         className={`flex min-w-0 flex-1 flex-col px-1 ${areaGap} ${verticalPlacement}`}
       >
         {isMirrored ? (
@@ -537,11 +542,15 @@ export function PlayerArea({
                 side="left"
               />
             </div>
-            <div className={`relative ${isCompactHeight ? "min-h-0 max-h-[40%]" : "shrink-0"}`}>
+            <div data-middle-band="" className={`relative ${isCompactHeight ? "min-h-0 max-h-[40%]" : "shrink-0"}`}>
               {middleRow}
               {hudBand}
             </div>
-            <BattlefieldRow groups={partitioned?.other ?? []} rowType="other" />
+            {hasOtherRow && (
+              <div className="flex flex-col">
+                <BattlefieldRow groups={partitioned?.other ?? []} rowType="other" />
+              </div>
+            )}
           </>
         )}
       </div>

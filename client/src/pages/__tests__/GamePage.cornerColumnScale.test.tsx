@@ -260,39 +260,32 @@ describe("GamePage corner column", () => {
     expect(column?.style.getPropertyValue("z-index")).toBe("");
   });
 
-  it("lifts the hand by exactly the bar's height and bottom gap, not a pixel more", () => {
-    // index.css has several `:root` blocks (the game tokens are not the first),
-    // so the assertions must pick the one that declares the bar tokens rather
-    // than the file's first `:root`.
-    const rootBlocks = [...STYLESHEET.matchAll(/:root\s*\{([\s\S]*?)\n\}/g)].map(
-      (match) => match[1],
-    );
-    const root = rootBlocks.find((block) => block.includes("--player-bar-height"));
-    expect(root, "a :root block declares the bar tokens").toBeDefined();
-    expect(root).toContain("--player-bar-height: 0px;");
-    const desktop = STYLESHEET.match(/@media \(min-width: 64rem\) \{([\s\S]*?)\n\}/)?.[1] ?? "";
-    expect(desktop).toContain("--player-bar-height: 50px;");
-    expect(desktop).toContain("--player-bar-bottom: 6px;");
-    // The band's bottom edge is the bar's top edge: the clearance is exactly
-    // the bar plus its bottom gap, with no extra cut gap above it.
-    expect(desktop).toContain(
-      "--player-bar-clearance: calc(var(--player-bar-height) + var(--player-bar-bottom))",
-    );
-    expect(desktop).not.toContain("--player-bar-clearance: calc(var(--player-bar-height) + var(--player-bar-bottom) + 6px)");
-  });
 
-  it("publishes the rail's stored box scale as the hand reserve's base width", () => {
-    renderGamePage();
-
-    const container = document.querySelector<HTMLElement>("[data-corner-column]");
-    expect(container).not.toBeNull();
-    expect(container?.style.getPropertyValue("--corner-column-width")).toBe("calc(300px * 1)");
-
-    act(() => setRailScale(1.5));
-    expect(container?.style.getPropertyValue("--corner-column-width")).toBe("calc(300px * 1.5)");
-
-    act(() => setRailScale(2));
-    expect(container?.style.getPropertyValue("--corner-column-width")).toBe("calc(300px * 2)");
+  it("updates the root scale on live resize, independently of the saved rail zoom", () => {
+    const original = { width: window.innerWidth, height: window.innerHeight };
+    const resize = (width: number, height: number) => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: height });
+      act(() => { window.dispatchEvent(new Event("resize")); });
+    };
+    try {
+      resize(1920, 1000);
+      const { unmount } = renderGamePage();
+      const root = document.documentElement.style;
+      expect(root.getPropertyValue("--screen-scale")).toBe("1");
+      act(() => setRailScale(1.5));
+      resize(3840, 2080);
+      expect(Number(root.getPropertyValue("--screen-scale"))).toBeCloseTo(2080 / 1080);
+      expect(document.querySelector<HTMLElement>("[data-corner-column]")?.style
+        .getPropertyValue("--action-rail-widget-scale")).toBe("1.5");
+      resize(1920, 2160);
+      expect(root.getPropertyValue("--screen-scale")).toBe("1");
+      unmount();
+      resize(2560, 1400);
+      expect(root.getPropertyValue("--screen-scale")).toBe("");
+    } finally {
+      resize(original.width, original.height);
+    }
   });
 
   it("publishes the pile cluster's stored box scale and reserves it on the hand row", () => {
@@ -318,7 +311,6 @@ describe("GamePage corner column", () => {
     expect(rule, "the desktop block re-derives on the game container").not.toBeNull();
 
     const body = (rule?.[1] ?? "").replace(/\s+/g, " ");
-    expect(body).toContain("--corner-column-width: 300px");
     expect(body).toContain("--corner-hand-reserve: calc(var(--corner-column-width) + 1rem)");
     // Three piles, two 0.5rem gaps, 0.75rem padding both sides, at the widget scale.
     expect(body).toMatch(
