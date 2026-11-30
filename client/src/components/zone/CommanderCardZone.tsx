@@ -1,10 +1,17 @@
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
 import type { GameObject, PlayerId } from "../../adapter/types.ts";
 import { dispatchAction, dispatchActionWithOutcome } from "../../game/dispatch.ts";
-import { decideCardRelease } from "../../game/cardGesture/release.ts";
+import { COMMANDER_ARM_PX, decideCardRelease } from "../../game/cardGesture/release.ts";
+import {
+  COMMANDER_CAST_GROW_RATIO,
+  CommanderCastAffordance,
+  CommanderCastBurst,
+  type CommanderCastBurstState,
+  type CommanderCastLook,
+} from "../animation/CommanderCastAffordance.tsx";
 import { previewAutomaticManaPayment } from "../../game/manaPaymentPreview.ts";
 import { useCardCarry } from "../../animation/cardCarry.ts";
 import { UNPLAYABLE_ROSE_EDGE } from "../../animation/unplayableCard.ts";
@@ -205,6 +212,15 @@ function CommanderCard({
   // The commander wears the same carry as the hand fan: it grows, trails,
   // tilts and springs home, with the separate shadow, wherever the column sits.
   const carry = useCardCarry();
+  const castLook: CommanderCastLook = isSignatureSpell ? "signature" : "commander";
+  // Static frame around the moving card: the mock-up's column, line, chevrons
+  // and label stay on the table while the card is dragged over them.
+  const cardFrameRef = useRef<HTMLDivElement>(null);
+  const cardElementRef = useRef<HTMLButtonElement | null>(null);
+  const [hintSide, setHintSide] = useState<"left" | "right">("right");
+  const [burst, setBurst] = useState<CommanderCastBurstState | null>(null);
+  const burstKeyRef = useRef(0);
+  const clearBurst = useCallback(() => setBurst(null), []);
   // One gesture: upward and vertically dominant only (80 px), re-read at
   // release, so a drag that returns below the band casts nothing. The click
   // path (inspect / ninjutsu) and double-click cast are untouched.
@@ -225,14 +241,66 @@ function CommanderCard({
       disabled: interactionDisabled,
       livePrompt: false,
     }),
-    commitPlay: () => castAction
-      ? dispatchActionWithOutcome(castAction)
-      : Promise.resolve({ status: "superseded", cause: "abandoned" } as const),
+    commitPlay: () => {
+      if (!castAction) {
+        return Promise.resolve({ status: "superseded", cause: "abandoned" } as const);
+      }
+      // The mock-up's release spark, measured at the card's carried pose. A
+      // refused or superseded submission plays nothing, so the spark waits for
+      // `applied`. The flight itself is the engine-event VFX, which reads the
+      // release origin the hook recorded before this ran.
+      const rect = carry.enabled
+        ? cardElementRef.current?.getBoundingClientRect()
+        : undefined;
+      return dispatchActionWithOutcome(castAction).then((outcome) => {
+        if (
+          outcome.status === "applied"
+          && rect !== undefined
+          && rect.width > 0
+        ) {
+          burstKeyRef.current += 1;
+          setBurst({
+            left: rect.left,
+            top: rect.top,
+            width: rect.width,
+            height: rect.height,
+            look: castLook,
+            key: burstKeyRef.current,
+          });
+        }
+        return outcome;
+      });
+    },
     onLift: (_event, element) => {
       carry.begin(element);
+      cardElementRef.current = element;
       if (canCast) startManaPaymentPreview();
+      setBurst(null);
+      const rect = element?.getBoundingClientRect();
+      const frame = cardFrameRef.current;
+      if (frame !== null && rect !== undefined) {
+        // The line sits on the held card's real top edge, including the
+        // carried card's growth around its centre.
+        frame.style.setProperty(
+          "--commander-grow",
+          `${rect.height * COMMANDER_CAST_GROW_RATIO}px`,
+        );
+        frame.style.setProperty("--commander-cast-progress", "0");
+        if (rect.width > 0 && typeof window !== "undefined") {
+          setHintSide(
+            rect.left + rect.width / 2 > window.innerWidth / 2 ? "left" : "right",
+          );
+        }
+      }
     },
-    onSample: (info) => carry.sample(info.offset, info.point),
+    onSample: (info) => {
+      carry.sample(info.offset, info.point);
+      const frame = cardFrameRef.current;
+      if (frame !== null) {
+        const progress = Math.min(1, Math.max(0, -info.offset.y / COMMANDER_ARM_PX));
+        frame.style.setProperty("--commander-cast-progress", String(progress));
+      }
+    },
     onRelease: (aboveLine) => {
       if (canCast || !aboveLine) carry.release();
       stopManaPaymentPreview();
@@ -241,16 +309,38 @@ function CommanderCard({
     onCancel: () => {
       carry.release();
       stopManaPaymentPreview();
+      cardFrameRef.current?.style.setProperty("--commander-cast-progress", "0");
+    },
+    onGestureEnd: () => {
+      cardFrameRef.current?.style.setProperty("--commander-cast-progress", "0");
     },
   });
   // Same affordance pair as the commander's own glow: castable or ninjutsu.
   const roseEdge =
     !(canCast || canNinjutsu) && (gesture.armed || gesture.refusing || refusalRose);
+  // The gold/violet identity belongs to a card the engine is actually
+  // offering; an ineligible lift keeps only the rose refusal edge.
+  const castArmed = canCast && gesture.armed;
 
   return (
-    <motion.button
-      ref={gesture.scope}
-      {...hoverHandlers}
+    <div
+      ref={cardFrameRef}
+      className="relative"
+      style={{ width: "var(--card-w)", height: "var(--card-h)" }}
+      data-commander-cast-frame={commander.id}
+    >
+      <CommanderCastAffordance
+        active={canCast && (gesture.phase === "Lifting" || gesture.phase === "Armed")}
+        armed={castArmed}
+        look={castLook}
+        cost={displayCost}
+        tax={tax}
+        calm={!carry.enabled}
+        hintSide={hintSide}
+      />
+      <motion.button
+        ref={gesture.scope}
+        {...hoverHandlers}
       onClick={(e: React.MouseEvent) => {
         if (gesture.consumeClick()) return;
         if (firedRef.current) return;
@@ -305,8 +395,8 @@ function CommanderCard({
                 : t("zone.commanderTitle", { name: displayName })
       }
       style={{
-        width: "var(--card-w)",
-        height: "var(--card-h)",
+        width: "100%",
+        height: "100%",
         visibility: pendingCast || flightHidden ? "hidden" : undefined,
       }}
     >
@@ -335,7 +425,24 @@ function CommanderCard({
           : undefined}
       >
       {/* Card image */}
-      <div className="relative h-full w-full overflow-hidden rounded-lg border border-amber-400/60 shadow-md">
+      <div
+        className={`relative h-full w-full overflow-hidden rounded-lg border shadow-md transition-shadow duration-150 ${
+          castArmed
+            ? isSignatureSpell
+              ? "border-violet-200"
+              : "border-amber-200"
+            : isSignatureSpell
+              ? "border-violet-400/60"
+              : "border-amber-400/60"
+        }`}
+        style={castArmed
+          ? {
+              boxShadow: isSignatureSpell
+                ? "0 0 26px rgba(192,132,252,.75)"
+                : "0 0 26px rgba(251,191,36,.75)",
+            }
+          : undefined}
+      >
         {/* Three-state art contract, mirroring StackEntry: a pulsing skeleton
             while resolution is in flight, the shared name tile only once we know
             there is no art, then the image. Collapsing the first two — the bare
@@ -364,7 +471,9 @@ function CommanderCard({
         <div
           className={`absolute inset-0 transition-colors ${
             canCast || canNinjutsu
-              ? "bg-amber-600/20 group-hover:bg-amber-600/5"
+              ? isSignatureSpell
+                ? "bg-violet-600/20 group-hover:bg-violet-600/5"
+                : "bg-amber-600/20 group-hover:bg-amber-600/5"
               : "bg-gray-900/50"
           }`}
         />
@@ -373,7 +482,13 @@ function CommanderCard({
       {/* Commander badge — omitted in split panes where it would blanket the
           card and hide the cost pips. */}
       {!splitOverview && (
-        <div className="absolute -top-1 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-sm bg-amber-700 px-1.5 py-px text-[8px] font-bold text-amber-100 shadow">
+        <div
+          className={`absolute -top-1 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-sm px-1.5 py-px text-[8px] font-bold shadow ${
+            isSignatureSpell
+              ? "bg-violet-800 text-violet-100"
+              : "bg-amber-700 text-amber-100"
+          }`}
+        >
           {isSignatureSpell ? t("zone.signatureSpell") : t("zone.commander")}
         </div>
       )}
@@ -388,9 +503,11 @@ function CommanderCard({
           into two lines; centered overhang beats a wrapped pill. */}
       {tax > 0 && (
         <div
-          className={`absolute -bottom-1 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-sm bg-amber-900 py-px font-bold text-amber-200 shadow ${
-            splitOverview ? "px-1 text-[7px]" : "px-1.5 text-[8px]"
-          }`}
+          className={`absolute -bottom-1 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-sm py-px font-bold shadow ${
+            isSignatureSpell
+              ? "bg-violet-950 text-violet-200"
+              : "bg-amber-900 text-amber-200"
+          } ${splitOverview ? "px-1 text-[7px]" : "px-1.5 text-[8px]"}`}
         >
           {t("zone.tax", { tax })}
         </div>
@@ -419,7 +536,9 @@ function CommanderCard({
         />
       )}
       </motion.div>
-    </motion.button>
+      </motion.button>
+      <CommanderCastBurst burst={burst} onDone={clearBurst} />
+    </div>
   );
 }
 

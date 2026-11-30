@@ -8,7 +8,7 @@
  * the adapter (`buildEngineAdapterMock`). Assertions read that adapter, so a
  * gesture that sends twice or sends on a cancel is observable.
  */
-import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { PanInfo } from "framer-motion";
 import { createElement, forwardRef, useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -607,6 +607,50 @@ describe("commander surface", () => {
     drive(card, { x: 0, y: -80 });
     await waitFor(() => expect(adapter.submitAction).toHaveBeenCalledTimes(1));
     expect(adapter.submitAction).toHaveBeenCalledWith(castSpell(COMMANDER_ID), 0);
+  });
+
+  it("shows the gold column while held and fades its line once armed", () => {
+    const card = setup();
+    const handlers = handlersFor(card);
+    act(() => handlers.onDragStart(pointer("pointerdown"), pan({ x: 0, y: 0 })));
+    act(() => handlers.onDrag(pointer("pointermove"), pan({ x: 0, y: -40 })));
+
+    expect(screen.getByTestId("commander-cast-column")).toBeInTheDocument();
+    expect(screen.getByTestId("commander-cast-line").style.opacity).toBe("1");
+    const hint = screen.getByTestId("commander-cast-hint");
+    expect(hint).toHaveTextContent("Drag up to cast");
+    expect(hint).toHaveTextContent("Commander");
+
+    act(() => handlers.onDrag(pointer("pointermove"), pan({ x: 0, y: -80 })));
+    expect(screen.getByTestId("commander-cast-line").style.opacity).toBe("0");
+    expect(screen.getByTestId("commander-cast-hint")).toHaveTextContent("Release to cast");
+  });
+
+  it("wears the violet signature look for an Oathbreaker spell", () => {
+    const spell = gameObjectFactory
+      .signatureSpell()
+      .sorcery()
+      .withId(COMMANDER_ID)
+      .named("Scheming Symmetry")
+      .build();
+    const state = gameStateFactory.withPlayers(0, 1).withObjects(spell).build();
+    state.command_zone = [COMMANDER_ID];
+    state.battlefield = [];
+    seed({
+      state,
+      legalActions: [castSpell(COMMANDER_ID)],
+      legalActionsByObject: { [String(COMMANDER_ID)]: [castSpell(COMMANDER_ID)] },
+    });
+    const { container } = render(<CommanderCardZone playerId={0} />);
+    const card = container.querySelector(`[data-object-id="${COMMANDER_ID}"]`)!;
+    const handlers = handlersFor(card);
+    act(() => handlers.onDragStart(pointer("pointerdown"), pan({ x: 0, y: 0 })));
+    act(() => handlers.onDrag(pointer("pointermove"), pan({ x: 0, y: -40 })));
+
+    expect(screen.getByTestId("commander-cast-sigil")).toBeInTheDocument();
+    expect(container.querySelector('[data-testid="commander-cast-column"]')).toBeNull();
+    expect(container.querySelectorAll('[data-testid="commander-cast-mote"]')).toHaveLength(9);
+    expect(screen.getByTestId("commander-cast-hint")).toHaveTextContent("Signature Spell");
   });
 
   it("sends nothing while the board choice overlay is up", async () => {
