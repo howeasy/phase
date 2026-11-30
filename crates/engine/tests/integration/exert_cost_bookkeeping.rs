@@ -1336,7 +1336,6 @@ fn restore_copy_json_with_real_db(json: serde_json::Value) -> GameRunner {
                 CardDbRehydrationFinalization::Defer,
             );
             install_card_db(state, Arc::clone(&db));
-            engine::game::combat::refresh_combat_declaration_waiting_for(state);
             Ok(())
         })
         .expect("finalize actual DB-backed restore");

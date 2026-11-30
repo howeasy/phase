@@ -749,11 +749,11 @@ fn speculative_growth_does_not_scan_or_publish_but_the_live_pass_does() {
     let mut probe = live.clone();
     perf_counters::reset();
     let simulated = apply_for_simulation(&mut probe, P1, GameAction::PassPriority).unwrap();
-    assert_eq!(perf_counters::snapshot().pt_publication_scans, 0);
+    assert_eq!(perf_counters::pt_publication_scans(), 0);
     assert!(presentations(&simulated.events).is_empty());
     assert_eq!(probe.objects[&bears].power, Some(5));
     let committed = apply(&mut live, P1, GameAction::PassPriority).unwrap();
-    assert_eq!(perf_counters::snapshot().pt_publication_scans, 1);
+    assert_eq!(perf_counters::pt_publication_scans(), 1);
     only_presentation(&committed.events, &live, bears, (5, 5, 3, 3));
 }
 

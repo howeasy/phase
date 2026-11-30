@@ -11,7 +11,9 @@ use engine::types::ability::{
 };
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
-use engine::types::game_state::{CastPaymentMode, PayableResource, PendingReplacement, WaitingFor};
+use engine::types::game_state::{
+    CastPaymentMode, PayableResource, PendingReplacement, ReplacementBoundary, WaitingFor,
+};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
@@ -782,12 +784,11 @@ fn deferred_path_pins_boundary_then_completes() {
         other => panic!("expected the inner ordering prompt, got {other:?}"),
     };
     // V2d boundary assertions: pinned pre-payment; the latched proposal differs.
-    let boundary = stashed
-        .delivery_boundary
-        .as_ref()
-        .expect("boundary was pinned");
+    let Some(ReplacementBoundary::Event(boundary)) = stashed.delivery_boundary.as_deref() else {
+        panic!("entry payment must pin an ordinary delivery boundary");
+    };
     assert_eq!(
-        boundary.as_ref(),
+        boundary,
         &pre_answer,
         "delivery boundary is the pre-payment proposal"
     );

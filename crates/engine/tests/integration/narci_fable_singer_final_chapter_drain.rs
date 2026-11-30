@@ -424,16 +424,17 @@ fn final_chapter_does_not_trigger_narci_at_its_search_prompt() {
     scenario.at_phase(Phase::Draw);
     let narci = scenario.add_real_card(P0, "Narci, Fable Singer", Zone::Battlefield, db);
     let saga = scenario.add_real_card(P0, "Urza's Saga", Zone::Battlefield, db);
-    let counters = scenario.state.objects[&saga]
-        .counters
-        .get(&CounterType::Lore)
-        .copied()
-        .unwrap_or(0);
-    scenario.with_counter(saga, CounterType::Lore, 2 - counters);
     let ring = scenario.add_real_card(P0, "Sol Ring", Zone::Library, db);
     scenario.add_real_card(P0, "Shuko", Zone::Library, db);
     let mut runner = scenario.build();
-    runner.advance_to_phase(Phase::PreCombatMain);
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&saga)
+        .unwrap()
+        .counters
+        .insert(CounterType::Lore, 2);
+    runner.pass_both_players();
     let chapter = runner.state().stack.back().unwrap();
     assert_eq!(chapter.source_id, saga);
     let entry = chapter.id;
@@ -462,9 +463,11 @@ fn final_chapter_does_not_trigger_narci_at_its_search_prompt() {
             .filter(|e| matches!(
                 e,
                 GameEvent::SagaChapterAbilityResolved {
-                    final_chapter: true,
+                    saga: source,
+                    chapter: 3,
+                    final_chapter: 3,
                     ..
-                }
+                } if source.identity.reference.object_id == saga
             ))
             .count(),
         1

@@ -4674,9 +4674,6 @@ fn decode_and_rehydrate_restored_game_state(
             // (Issue #8692); widening the format bounds would instead make
             // the saved config fail its own deserialization admission gate.
             rehydrate_restored_state_from_card_db(state)?;
-            // Combat declaration snapshots are display data derived from the rehydrated
-            // live board. Rebuild them before this external state becomes interactive.
-            engine::game::combat::refresh_combat_declaration_waiting_for(state);
             restore_runtime(state)?;
             Ok(())
         })
@@ -7754,6 +7751,69 @@ mod combat_prompt_restore_tests {
         .expect("restored state remains available")
         .expect("restored blocker choices reach the declaration reducer");
         clear_game_state();
+    }
+
+    #[test]
+    fn restored_block_capacity_agrees_with_submission_after_layers() {
+        use engine::game::scenario_db::GameScenarioDbExt;
+        use engine::types::zones::Zone;
+
+        let db = Arc::new(CardDatabase::from_integration_fixture_cached().unwrap());
+        let previous_db = CARD_DB.with(|cell| cell.replace(Some(Arc::clone(&db))));
+        for (creature, enchantment, printed, limit) in [
+            ("Grizzly Bears", "High Ground", Some(1), 2usize),
+            ("Palace Guard", "Humility", None, 1),
+        ] {
+            let mut scenario = GameScenario::new();
+            scenario.at_phase(Phase::PreCombatMain);
+            let attackers = [(); 3].map(|_| {
+                scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, &db)
+            });
+            let blocker = scenario.add_real_card(P1, creature, Zone::Battlefield, &db);
+            scenario.add_real_card(P1, enchantment, Zone::Battlefield, &db);
+            let mut runner = scenario.build();
+            runner.advance_to_combat();
+            runner
+                .declare_attackers(&attackers.map(|id| (id, AttackTarget::Player(P1))))
+                .unwrap();
+            runner.pass_both_players();
+            let WaitingFor::DeclareBlockers {
+                block_capacities, ..
+            } = &mut runner.state_mut().waiting_for
+            else {
+                panic!("expected a parked declaration against {creature}");
+            };
+            // Reproduce a save from a host that published before layers: the
+            // row exists and only its value is stale, in opposite directions.
+            let expected = Some(limit as u32);
+            assert_eq!(block_capacities.insert(blocker, printed), Some(expected));
+            let json = serde_json::to_string(runner.state()).unwrap();
+            let mut state = decode_and_rehydrate_restored_game_state(&json, |_| Ok(()))
+                .unwrap()
+                .state;
+            let WaitingFor::DeclareBlockers {
+                player,
+                valid_block_targets,
+                block_capacities,
+                ..
+            } = &state.waiting_for
+            else {
+                panic!("restore lost the parked declaration");
+            };
+            assert_eq!(*player, P1);
+            assert_eq!(block_capacities.get(&blocker), Some(&expected), "{creature}");
+            assert!(attackers.iter().all(|id| valid_block_targets[&blocker].contains(id)));
+            let declare = |count| GameAction::DeclareBlockers {
+                assignments: attackers[..count].iter().map(|&id| (blocker, id)).collect(),
+            };
+            assert!(apply(&mut state, P1, declare(limit + 1)).is_err());
+            apply(&mut state, P1, declare(limit)).expect("the published limit is legal");
+            assert_eq!(
+                state.combat.as_ref().unwrap().blocker_to_attacker[&blocker],
+                attackers[..limit]
+            );
+        }
+        CARD_DB.with(|cell| *cell.borrow_mut() = previous_db);
     }
 }
 

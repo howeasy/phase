@@ -2737,23 +2737,25 @@ pub(crate) fn finalize_persisted_restore(
     // publishing it itself. Synchronize that wait before the one display
     // finalization below.
     finalize_rules_state(state);
-    // CR 509.1a: a block offer saved before capacities were published has no row
-    // for its blockers, and an absent row grants nothing. Reissue only those; a
-    // complete offer is restored exactly as saved.
-    if let WaitingFor::DeclareBlockers {
-        player,
-        valid_block_targets,
-        block_capacities,
-        ..
-    } = &state.waiting_for
-    {
-        if valid_block_targets
-            .keys()
-            .any(|blocker| !block_capacities.contains_key(blocker))
-        {
-            let player = *player;
-            state.waiting_for = super::combat::build_declare_blockers_waiting_for(state, player);
+    // A complete saved offer may reflect printed abilities rather than the
+    // final layers. Rebuild live declarations here, not in a rehydration hook.
+    // Preserve standalone complete offers when there is no combat to query.
+    let refresh_declaration = match &state.waiting_for {
+        WaitingFor::DeclareAttackers { .. } => state.phase == Phase::DeclareAttackers,
+        WaitingFor::DeclareBlockers {
+            valid_block_targets,
+            block_capacities,
+            ..
+        } => {
+            super::combat::has_attackers_in_play(state)
+                || valid_block_targets
+                    .keys()
+                    .any(|blocker| !block_capacities.contains_key(blocker))
         }
+        _ => false,
+    };
+    if refresh_declaration {
+        super::combat::refresh_combat_declaration_waiting_for(state);
     }
     finalize_display_state(state);
     Ok(())

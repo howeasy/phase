@@ -19,7 +19,6 @@ pub struct PerfCounterSnapshot {
     pub post_apply_auto_payment_core_calls: u64,
     pub post_apply_uncached_source_collections: u64,
     pub static_full_scans: u64,
-    pub pt_publication_scans: u64,
     pub spell_keyword_grant_scans: u64,
     pub layers_full_eval: u64,
     pub layers_incremental: u64,
@@ -601,7 +600,6 @@ thread_local! {
         post_apply_auto_payment_core_calls: 0,
         post_apply_uncached_source_collections: 0,
         static_full_scans: 0,
-        pt_publication_scans: 0,
         spell_keyword_grant_scans: 0,
         layers_full_eval: 0,
         layers_incremental: 0,
@@ -633,6 +631,9 @@ thread_local! {
         sba_battlefield_snapshot_builds: 0,
         sba_empty_battlefield_short_circuits: 0,
     }) };
+    // Presentation-only test instrumentation, not an AI perf-report field.
+    #[cfg(feature = "test-support")]
+    static PT_PUBLICATION_SCANS: Cell<u64> = const { Cell::new(0) };
     #[cfg(feature = "test-support")]
     static HOMOGENEOUS_TARGET_WALK_CACHE_COUNTERS: Cell<HomogeneousTargetWalkCacheCounters> = const {
         Cell::new(HomogeneousTargetWalkCacheCounters {
@@ -1030,7 +1031,12 @@ pub fn record_static_full_scan() {
 
 #[cfg(feature = "test-support")]
 pub(super) fn record_pt_publication_scan() {
-    with_mut(|s| s.pt_publication_scans += 1);
+    PT_PUBLICATION_SCANS.with(|count| count.set(count.get() + 1));
+}
+
+#[cfg(feature = "test-support")]
+pub fn pt_publication_scans() -> u64 {
+    PT_PUBLICATION_SCANS.with(Cell::get)
 }
 
 /// Counts full `game_active_statics` scans for `CastWithKeyword` and `CastWithFlash` spell grants.
@@ -1580,6 +1586,8 @@ impl TakeCostRecorder {
 
 pub fn reset() {
     COUNTERS.with(|c| c.set(PerfCounterSnapshot::default()));
+    #[cfg(feature = "test-support")]
+    PT_PUBLICATION_SCANS.with(|count| count.set(0));
     #[cfg(feature = "test-support")]
     HOMOGENEOUS_TARGET_WALK_CACHE_COUNTERS
         .with(|counters| counters.set(HomogeneousTargetWalkCacheCounters::default()));

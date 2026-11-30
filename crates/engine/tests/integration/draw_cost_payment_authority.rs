@@ -25,8 +25,8 @@ use engine::types::actions::{DebugAction, GameAction};
 use engine::types::events::GameEvent;
 use engine::types::game_state::{
     AutoPassMode, CastPaymentMode, GameState, PayCostKind, PendingCostMoveResume,
-    PersistedGameState, PersistedRestoreError, StackEntry, StackEntryKind, UnpaidCostRemainder,
-    UnpaidCostSuffix, WaitingFor,
+    PersistedGameState, PersistedRestoreError, ReplacementBoundary, StackEntry, StackEntryKind,
+    UnpaidCostRemainder, UnpaidCostSuffix, WaitingFor,
 };
 use engine::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use engine::types::mana::{ManaType, ManaUnit};
@@ -2619,7 +2619,7 @@ fn checked_restore_refuses_merge_authority_in_a_recovery_checkpoint() {
         unreachable!()
     };
     *merged_departure = Some(ObjectIncarnationRef::of(source, 0));
-    pending.delivery_boundary = Some(Box::new(boundary));
+    pending.delivery_boundary = Some(Box::new(ReplacementBoundary::Event(boundary)));
     let refusal = checked_round_trip(&state);
     assert!(
         matches!(
