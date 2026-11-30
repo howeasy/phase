@@ -737,6 +737,7 @@ describe("ActionButton", () => {
       [{ type: "Step", data: "BeginCombat" }, "To Beginning of Combat"],
       [{ type: "Step", data: "End" }, "To End Step"],
       [{ type: "NextTurn" }, "To Next Turn"],
+      [{ type: "Unknown" }, "Pass"],
     ] as const)("renders the projected destination without advancing locally: %j", (destination, label) => {
       useGameStore.setState((state) => ({
         gameState: { ...state.gameState!, derived: { ...state.gameState!.derived, pass_destination: destination } },
@@ -746,6 +747,12 @@ describe("ActionButton", () => {
       expect(pass).toHaveTextContent("Pass priority · Space");
       fireEvent.click(pass);
       expect(dispatchAction).toHaveBeenCalledWith({ type: "PassPriority" });
+    });
+
+    it("disables the primary pass when the decision offers no pass", () => {
+      useGameStore.setState(s => ({ gameState: { ...s.gameState!, derived: {} } }));
+      render(<ActionButton />);
+      expect(screen.getByRole("button", { name: "Pass" })).toBeDisabled();
     });
 
     it.each(["empty", "stack"] as const)("cues only the primary %s-stack action and tracks alert state", (stackMode) => {

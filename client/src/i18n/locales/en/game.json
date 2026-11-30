@@ -237,7 +237,7 @@
     "resolveAllTooltip": "Keep passing priority while the stack resolves. A required choice or stop can interrupt it.",
     "priorityTooltip": "Pass priority. If the stack is empty, this advances through the current priority window. Shortcut: Space.",
     "pass": "Pass",
-    "passToEndTooltip": "Keep passing priority until your next turn unless a choice, stop, or Full Control interrupts. Shortcut: Enter.",
+    "passToEndTooltip": "Keep passing priority until the current turn ends unless a choice, stop, or Full Control interrupts. Shortcut: Enter.",
     "passTurn": "Pass turn",
     "stopPassing": "Stop passing",
     "waiting": "Waiting",

@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, createElement } from "react";
+import { render } from "@testing-library/react";
+import { formatLifeReadout, useDisplayedLife } from "../../../hooks/useDisplayedLife.ts";
 
 import type { GameObject, GameState } from "../../../adapter/types.ts";
 import { COMBAT_STRIKE_BANDS } from "../../combatStrike.ts";
@@ -18,7 +21,7 @@ import type { AnimationEvent, StepEffect } from "../../types.ts";
 import { EVENT_DURATIONS } from "../../types.ts";
 import type { BatchTiming } from "../../batchTiming.ts";
 import { clearCounterFizzles } from "../../counterFizzle.ts";
-import { TOKEN_FADE_MS, TOKEN_STAGGER_MS } from "../../boardMotion.ts";
+import { TOKEN_FADE_MS } from "../../boardMotion.ts";
 import { clearTokenArrivals, peekTokenArrival } from "../../tokenArrival.ts";
 import { clearCardLandings, takeCardLanding } from "../../cardLanding.ts";
 import { createCardVfxPresenter } from "../../presenters/cardVfx.ts";
@@ -518,7 +521,7 @@ describe("event choreographies under both presenters", () => {
 });
 
 describe("a token's arrival", () => {
-  it("registers the 200 ms fade-in 70 ms apart and one batch glow for the mount", () => {
+  it("starts the first fade after the source glow and keeps every swarm arrival", () => {
     const source = document.createElement("div");
     const animate = vi.fn();
     source.animate = animate as unknown as Element["animate"];
@@ -542,12 +545,14 @@ describe("a token's arrival", () => {
     for (const effect of batch) presentEffect(effect, context);
 
     expect(peekTokenArrival(TOKEN)).toMatchObject({
-      delayMs: 0,
+      delayMs: 120,
       fadeMs: TOKEN_FADE_MS,
       glow: { sourceId: X, durationMs: expect.any(Number) },
     });
-    expect(peekTokenArrival(TOKEN + 11)).toMatchObject({
-      delayMs: 11 * TOKEN_STAGGER_MS,
+    // Twelve independently displayed tokens keep the normal spacing.
+    expect(peekTokenArrival(TOKEN + 11)?.delayMs).toBe(120 + 11 * 70);
+    expect(peekTokenArrival(TOKEN + 11, performance.now(), true)).toMatchObject({
+      delayMs: 120 + 11 * 45,
       fadeMs: TOKEN_FADE_MS,
       glow: { sourceId: X, durationMs: expect.any(Number) },
     });
@@ -833,14 +838,21 @@ describe("a shared-life side's landed total", () => {
         players: buildPlayers([
           { id: 0, life: 15 },
           { id: 1, life: 15 },
+          { id: 2, life: 15 }, { id: 3, life: 15 },
         ]),
         derived: {
-          shared_life: [{ current: 27, starting: 30, members: [0, 1] }],
+          shared_life: [{ current: 30, starting: 30, members: [0, 1] }, { current: 30, starting: 30, members: [2, 3] }],
         },
       }),
       engineCommitEpoch: 3,
     });
 
+    function Seat({ id }: { id: number }) {
+      return createElement("span", null, formatLifeReadout(useDisplayedLife(id)));
+    }
+    const mounted = render(createElement("div", null, ...[0, 1, 2, 3].map(id => createElement(Seat, { key: id, id }))));
+    const readings = () => [...mounted.container.querySelectorAll("span")].map(node => node.textContent);
+    expect(readings()).toEqual(["30", "30", "30", "30"]);
     const effect = effectFor({
       type: "LifeChanged",
       data: { player_id: 0, amount: -3, new_total: 27 },
@@ -863,11 +875,27 @@ describe("a shared-life side's landed total", () => {
     };
 
     presentEffect(effect, context);
-    for (const callback of scheduled) callback();
+    act(() => scheduled.forEach(callback => callback()));
+    expect(readings()).toEqual(["27", "27", "30", "30"]);
 
     const totals = useAnimationStore.getState().displayedLife?.totals;
     expect(totals?.get(0)).toBe(27);
     expect(totals?.get(1)).toBe(27);
+    act(() => useGameStore.setState({
+      gameState: buildGameState({
+        players: buildPlayers([{id: 0, life: 12}, {id: 1, life: 15}, {id: 2, life: 15}, {id: 3, life: 15}]),
+        derived: { shared_life: [{current: 27, starting: 30, members: [0,1]}, {current: 30, starting: 30, members: [2,3]}] },
+      }), engineCommitEpoch: 4,
+    }));
+    expect(readings()).toEqual(["27", "27", "30", "30"]);
+    act(() => useAnimationStore.getState().recordDisplayedLife([0,1], 26, 4));
+    act(() => scheduled.forEach(callback => callback()));
+    expect(readings()).toEqual(["26", "26", "30", "30"]);
+    const legacy = effectFor({type: "LifeChanged", data: {player_id: 0, amount: -1}});
+    const pending = scheduled.length;
+    presentEffect(legacy, { ...context, stepEffects: [legacy] });
+    expect(scheduled).toHaveLength(pending);
+    mounted.unmount();
   });
 });
 

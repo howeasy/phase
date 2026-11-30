@@ -6,6 +6,8 @@ import { StackEntry } from "./StackEntry.tsx";
 import { stackFanStepPx } from "./stackLayout.ts";
 import { StackTargetArcs } from "./StackTargetArcs.tsx";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { useAnimationStore } from "../../stores/animationStore.ts";
+import { BOARD_STACK_SLIDE_MS, stackSlideCue } from "../../animation/boardMotion.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import type { MultiplayerBoardLayout } from "../../stores/preferencesStore.ts";
 import { useTargetingPromptStore } from "../../stores/targetingPromptStore.ts";
@@ -215,6 +217,12 @@ export function StackDisplay({
 }) {
   const { t } = useTranslation("game");
   const shouldReduceMotion = useReducedMotion() === true;
+  const speed = usePreferencesStore(s => s.animationSpeedMultiplier);
+  const effectPace = usePreferencesStore(s => s.animationSpeedMultiplier * s.pacingMultipliers.effects);
+  const step = useAnimationStore(s => s.activeStep);
+  const abandonedSeq = useAnimationStore(s => s.abandonedSnapshotSeq);
+  const committedSeq = useGameStore(s => s.lastCommittedSeq);
+  const [reserved, reserve] = useState<{ seq: number; depth: number; pace: number } | null>(null);
   const gameState = useGameStore((s) => s.gameState);
   const stack = gameState?.stack ?? EMPTY_STACK;
   // Engine-authored stack grouping rides on the same state snapshot that
@@ -325,6 +333,27 @@ export function StackDisplay({
     }
   }
   const displayStack = groupedStack.map((g) => g.entry);
+  // Reserve only the space, not the future entry or its hit area. The old
+  // cards move with the real dock geometry, including viewport clamps. Keep
+  // the reservation across subsequent beats until the matching commit.
+  useLayoutEffect(() => {
+    if (!step || step.snapshotSeq <= committedSeq || shouldReduceMotion || isCollapsed || !displayStack.length) return;
+    const cue = stackSlideCue(step.effects);
+    const next = useAnimationStore.getState().animationNewState;
+    if (!cue || !next || !(speed * cue.pacing > 0)) return;
+    const nextGroups = next.derived?.stack_display_groups;
+    const choices = getWaitingForObjectChoiceIds(next.waiting_for);
+    const depth = nextGroups?.length ? nextGroups.reduce((n, group) => n +
+      (group.count > 1 && shouldSplitStackGroup(group, group.member_ids.filter(id => choices.includes(id)),
+        next.derived?.stack_entry_details ?? EMPTY_DETAILS, showOwnerPrintings) ? group.member_ids.length : 1), 0) : next.stack.length;
+    if (depth < 1 || Math.sign(depth - displayStack.length) !== cue.delta) return;
+    const timer = setTimeout(() => reserve({ seq: step.snapshotSeq, depth, pace: speed * cue.pacing }), cue.delay * speed * cue.pacing);
+    return () => clearTimeout(timer);
+  }, [step, committedSeq, shouldReduceMotion, speed, isCollapsed, displayStack.length, showOwnerPrintings]);
+  const reservation = reserved && reserved.seq > Math.max(committedSeq, abandonedSeq) &&
+    (!step || step.snapshotSeq === reserved.seq) ? reserved : null;
+  const layoutDepth = reservation?.depth ?? displayStack.length;
+  const slide = reservation ? `${BOARD_STACK_SLIDE_MS * reservation.pace}ms cubic-bezier(.3,.7,.25,1)` : null;
   const handleStackEntryTap = useCallback((entryId: ObjectId) => {
     setPinnedStackEntryId(entryId);
   }, []);
@@ -390,8 +419,8 @@ export function StackDisplay({
     ? viewport.width < 640 ? 0.52 : viewport.width < 1024 ? 0.58 : 0.66
     : viewport.width < 640 ? 0.38 :
       viewport.width < 1024 ? 0.43 : 0.5;
-  const pileWidth = cardSize.width + staggerX * (displayStack.length - 1);
-  const pileHeight = cardSize.height + staggerY * (displayStack.length - 1);
+  const pileWidth = cardSize.width + staggerX * (layoutDepth - 1);
+  const pileHeight = cardSize.height + staggerY * (layoutDepth - 1);
   const panelWidth = pileWidth + panelPaddingX * 2;
   // The height that shows the whole pile.
   const fullPanelHeight = pileHeight + panelPaddingY * 2 + PANEL_HEADER_HEIGHT;
@@ -518,7 +547,7 @@ export function StackDisplay({
       target={{ kind: "widget", key: "stackPanel" }}
       flexZone={STACK_PANEL_ZONE}
       className="pointer-events-none fixed z-[35]"
-      style={panelPositionStyle}
+      style={slide ? { ...panelPositionStyle, transition: `top ${slide}` } : panelPositionStyle}
       scaleKey="stack"
       resizeCorner={dockedLeft ? "br" : "bl"}
     >
@@ -532,12 +561,12 @@ export function StackDisplay({
           exit={shouldReduceMotion
             ? { opacity: 0, transition: { duration: 0 } }
             : { opacity: 0, x: dockedLeft ? -60 : 60 }}
-          transition={{ type: "spring", stiffness: 300, damping: 30 }}
+          transition={shouldReduceMotion || !effectPace ? { duration: 0 } : { type: "spring", stiffness: 300 / effectPace ** 2, damping: 30 / effectPace }}
           className="pointer-events-none"
         >
           <motion.div
           animate={{ x: isCollapsed ? collapsedX : 0 }}
-          transition={{ type: "spring", stiffness: 340, damping: 34 }}
+          transition={shouldReduceMotion || !effectPace ? { duration: 0 } : { type: "spring", stiffness: 340 / effectPace ** 2, damping: 34 / effectPace }}
           data-testid="stack-panel"
           onKeyDown={(event) => {
             // Panel controls own activation; other game shortcuts still bubble.
@@ -546,7 +575,7 @@ export function StackDisplay({
             }
           }}
           className="relative"
-          style={{ width: panelWidth, height: panelHeight }}
+          style={{ width: panelWidth, height: panelHeight, transition: slide ? `width ${slide}, height ${slide}` : undefined }}
         >
           {isCollapsed ? (
             <button

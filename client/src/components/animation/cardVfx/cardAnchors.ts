@@ -1,6 +1,7 @@
 import type { ObjectId, PlayerId, Zone } from "../../../adapter/types.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { resolvePileSeat } from "../../../viewmodel/gameStateView.ts";
+import { stackArrivalPoint } from "../../../animation/stackAnchor.ts";
 import type { CardFlightRoute } from "./cardFlightSpecs.ts";
 import type { FlightDestination } from "../../../animation/cardFlightTiming.ts";
 import type { HandSlotRect } from "../../../animation/presenters/classic.ts";
@@ -293,7 +294,13 @@ export function resolveAim(
   }
   const provisional = provisionalNode(route);
   if (provisional) {
-    return { kind: "provisional", el: provisional, pose: measureCardPose(provisional, origin) };
+    const pose = measureCardPose(provisional, origin);
+    if (route.to === "Stack") {
+      const arrival = stackArrivalPoint();
+      pose.x = arrival.x - origin.left;
+      pose.y = arrival.y - origin.top;
+    }
+    return { kind: "provisional", el: provisional, pose };
   }
   if (route.to === "Stack" && lastStackPose) {
     return { kind: "provisional", el: null, pose: lastStackPose };

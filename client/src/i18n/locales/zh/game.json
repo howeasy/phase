@@ -22,7 +22,7 @@
     "confirmBlockers": "确认阻挡者（{{count}}）",
     "endContinuousEffect": "结束{{source}}的效应 ——",
     "pass": "让过",
-    "passToEndTooltip": "持续让过优先权直到你的下一个回合，除非被选择、停止点或完全操控中断。快捷键：Enter。",
+    "passToEndTooltip": "持续让过优先权直到当前回合结束，除非被选择、停止点或完全操控中断。快捷键：Enter。",
     "passTurn": "让过回合",
     "stopPassing": "停止自动让过",
     "waiting": "等待中",

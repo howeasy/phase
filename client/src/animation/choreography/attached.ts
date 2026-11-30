@@ -15,7 +15,7 @@ export const presentAttached: Choreography = (effect, context) => {
   const { classic, reduceMotion } = context;
   if (reduceMotion) return;
 
-  const timeScale = momentScale(context, effect.pacing ?? 1, ATTACH_TUCK_MS);
+  const timeScale = momentScale(context, effect.pacing ?? 1);
   if (!(timeScale > 0)) return;
 
   const { attachment_id: attachmentId, target } = event.data;
@@ -26,5 +26,6 @@ export const presentAttached: Choreography = (effect, context) => {
   const before = useGameStore.getState().gameState?.objects[attachmentId];
   if (before?.zone !== "Battlefield") return;
   if (!classic.objectRect(attachmentId)) return;
+  context.holdStepFor?.(ATTACH_TUCK_MS * timeScale);
   classic.spawnAttachmentTuck(attachmentId, target, timeScale, context.snapshotSeq);
 };

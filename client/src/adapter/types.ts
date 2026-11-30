@@ -4796,15 +4796,15 @@ export interface TurnView {
   /**
    * That seat, the whole side on a shared team turn, or `null` while the turn
    * continues without an active player (CR 800.4j). An explicit `null` (on a
-   * present view) is the engine's no-owner signal; an absent `turn` view is a
-   * legacy wire path.
+   * present view) is the engine's no-owner signal; absence means pregame or
+   * a legacy wire path.
    */
   owner: TurnOwner | null;
 }
 
 export interface DerivedViews {
   /** Result of successive passes, only for a viewer who still owns a pass. */
-  pass_destination?: { type: "Resolve" } | { type: "Step"; data: Phase } | { type: "NextTurn" };
+  pass_destination?: { type: "Resolve" } | { type: "Step"; data: Phase } | { type: "NextTurn" } | { type: "Unknown" };
   /** Chooser-private printed creature types, ranked by deck frequency. */
   named_choice_suggestions?: string[];
   unique_authorized_submitter?: PlayerId;
@@ -4933,7 +4933,7 @@ export interface DerivedViews {
   /**
    * CR 805.4a: the live turn's owner — an individual seat, a shared team, or
    * `null` when the turn continues without an active player (CR 800.4j).
-   * Absent on legacy wire paths, where a label falls back to `active_player`.
+   * Absent before the first turn, and on legacy wire paths.
    * Mirrors `engine::game::derived_views::DerivedViews::turn`.
    */
   turn?: TurnView;

@@ -1,29 +1,14 @@
 import { act, cleanup, render } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 
 import type { BatchTiming } from "../../../animation/batchTiming.ts";
 import { type MillCard, MillRevealAnimation } from "../MillRevealAnimation.tsx";
 
-interface CardMotion {
-  children?: ReactNode;
-  transition?: { duration: number; delay: number; times: number[] };
+let playback: MockInstance<Element["animate"]>;
+
+function timings() {
+  return playback.mock.calls.map(([, options]) => options as KeyframeAnimationOptions);
 }
-
-/** Every motion.div transition, recorded instead of animated. */
-const motions = vi.hoisted(() => ({ cards: [] as CardMotion[] }));
-
-vi.mock("framer-motion", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("framer-motion")>();
-  // The factory is hoisted above this file's imports, so React can only be
-  // reached through a dynamic import here.
-  const { createElement } = await import("react");
-  function MockMotionDiv(props: CardMotion) {
-    motions.cards.push(props);
-    return createElement("div", null, props.children);
-  }
-  return { ...actual, motion: { div: MockMotionDiv } };
-});
 
 vi.mock("../ResolvedAnimationImage.tsx", () => ({
   ResolvedAnimationImage: () => null,
@@ -50,12 +35,12 @@ function reveal(timing: BatchTiming) {
 }
 
 function delays(): number[] {
-  return motions.cards.map((motion) => motion.transition!.delay);
+  return timings().map(timing => Number(timing.delay));
 }
 
 beforeEach(() => {
   vi.useFakeTimers();
-  motions.cards.length = 0;
+  playback = vi.spyOn(Element.prototype, "animate");
 });
 
 afterEach(() => {
@@ -69,60 +54,54 @@ describe("MillRevealAnimation batch timing", () => {
     reveal({ index: 23 });
 
     // 23 gaps of 80 ms, then the whole 350 ms flight; never compressed.
-    expect(delays()[0]).toBeCloseTo(1.84, 8);
-    expect(delays()[1]).toBeCloseTo(1.84, 8);
-    expect(motions.cards[0]?.transition?.duration).toBeCloseTo(0.35, 8);
+    expect(delays()).toEqual([1840, 1840]);
+    expect(timings()[0].duration).toBe(350);
   });
 
   it("keeps a lone card's flight as it was", () => {
     reveal({ index: 0 });
 
     expect(delays()[0]).toBe(0);
-    expect(motions.cards[0]?.transition?.duration).toBeCloseTo(0.35, 8);
+    expect(timings()[0].duration).toBe(350);
   });
 
   it("waits only the rest of its turn when a fallback starts late", () => {
     reveal({ index: 11, elapsedMs: 120 });
 
-    const { delay, duration } = motions.cards[0]!.transition!;
-    expect(delay).toBeCloseTo(0.76, 8);
+    const { delay, duration } = timings()[0];
+    expect(delay).toBe(760);
     // The whole flight still plays.
-    expect(duration).toBeCloseTo(0.35, 8);
+    expect(duration).toBe(350);
   });
 
   it("starts at once but still flies in full when its turn has passed", () => {
     reveal({ index: 23, elapsedMs: 2_000 });
 
-    const { delay, duration } = motions.cards[0]!.transition!;
+    const { delay, duration } = timings()[0];
     expect(delay).toBe(0);
-    expect(duration).toBeCloseTo(0.35, 8);
+    expect(duration).toBe(350);
   });
 
   it("places each card by its own index in the batch", () => {
     reveal({ index: 11 });
 
     // 11 gaps of 80 ms.
-    expect(delays()[0]).toBeCloseTo(0.88, 8);
+    expect(delays()[0]).toBe(880);
   });
 
   it("leaves a small batch on the same stagger as before", () => {
     reveal({ index: 2 });
 
-    expect(delays()).toEqual([0.16, 0.16]);
+    expect(delays()).toEqual([160, 160]);
   });
 
-  it("finishes the safety deadline at the full delay, not a compressed one", () => {
-    const onComplete = reveal({ index: 23 });
-
-    // 1840 ms delay + 350 ms flight + 500 ms buffer, plus rounding slack.
-    act(() => {
-      vi.advanceTimersByTime(2_689);
-    });
-    expect(onComplete).not.toHaveBeenCalled();
-
-    act(() => {
-      vi.advanceTimersByTime(2);
-    });
-    expect(onComplete).toHaveBeenCalledTimes(1);
+  it("keeps the reveal mounted through a late final frame", async () => {
+    const done = reveal({ index: 23 });
+    const animations = playback.mock.results.map(({ value }) => value as Animation);
+    for (const animation of animations) animation.pause();
+    act(() => { vi.advanceTimersByTime(4000); });
+    expect(done).not.toHaveBeenCalled();
+    await act(async () => { for (const animation of animations) animation.finish(); });
+    expect(done).toHaveBeenCalledOnce();
   });
 });

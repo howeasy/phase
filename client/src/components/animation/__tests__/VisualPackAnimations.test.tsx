@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameObject, GameState } from "../../../adapter/types.ts";
 import type { AnimationStep } from "../../../animation/types.ts";
+import { waitForPresentationTail } from "../../../animation/presentationTail.ts";
 import { audioManager } from "../../../audio/AudioManager.ts";
 import { useCardImage } from "../../../hooks/useCardImage.ts";
 import { currentSnapshot } from "../../../hooks/useGameDispatch.ts";
@@ -377,7 +378,7 @@ describe("visual-pack animation consumers", () => {
     );
   });
 
-  it("keeps same-name mill printings and token provenance distinct in event order", () => {
+  it("keeps same-name mill printings and token provenance distinct in event order", async () => {
     vi.useFakeTimers();
     const first = visibleObject({
       id: 50,
@@ -411,6 +412,7 @@ describe("visual-pack animation consumers", () => {
       isFlip: false,
     });
     const complete = vi.fn();
+    const animate = vi.spyOn(Element.prototype, "animate");
     const direct = render(
       <MillRevealAnimation
         cards={[
@@ -437,7 +439,17 @@ describe("visual-pack animation consumers", () => {
       isToken: true,
       tokenImageRef: expect.objectContaining({ scryfall_id: "mill-token-printing" }),
     }));
-    act(() => vi.advanceTimersByTime(1000));
+    const lastCard = screen.getAllByAltText("Shared Name")[1].parentElement;
+    const finalFlight = animate.mock.results[animate.mock.contexts.indexOf(lastCard!)].value as Animation;
+    finalFlight.pause();
+    await act(async () => {
+      for (const result of animate.mock.results) {
+        if (result.type === "return" && result.value !== finalFlight) result.value.finish();
+      }
+      vi.advanceTimersByTime(1000);
+    });
+    expect(complete).not.toHaveBeenCalled();
+    await act(async () => finalFlight.finish());
     expect(complete).toHaveBeenCalledTimes(1);
 
     direct.unmount();
@@ -478,7 +490,7 @@ describe("visual-pack animation consumers", () => {
     ]);
   });
 
-  it("fans a Ripple reveal and completes after the hold", () => {
+  it("fans a Ripple reveal and completes after the hold", async () => {
     vi.useFakeTimers();
     const cards = [70, 71, 72].map((id) =>
       visibleObject({
@@ -497,6 +509,7 @@ describe("visual-pack animation consumers", () => {
       });
     }
     const complete = vi.fn();
+    const animate = vi.spyOn(Element.prototype, "animate");
     render(
       <RippleRevealAnimation
         cards={cards.map((card) => ({
@@ -515,8 +528,66 @@ describe("visual-pack animation consumers", () => {
         .map((image) => image.getAttribute("src")),
     ).toEqual(["ripple-70.png", "ripple-71.png", "ripple-72.png"]);
 
-    act(() => vi.advanceTimersByTime(4000));
+    const flights = animate.mock.results.map(({ value }) => value as Animation);
+    expect(flights).toHaveLength(cards.length);
+    flights[2].pause();
+    await act(async () => {
+      flights[0].finish();
+      flights[1].finish();
+      vi.advanceTimersByTime(4000);
+    });
+    expect(complete).not.toHaveBeenCalled();
+    await act(async () => flights[2].finish());
     expect(complete).toHaveBeenCalledTimes(1);
+  });
+
+  describe.each(["Mill", "Ripple"] as const)("%s presentation tail", (kind) => {
+    const seq = 17;
+    function mount(onComplete: () => void) {
+      const props = { cards: [{ objectId: 9, snapshot: null, colors: [] }], from: { x: 0, y: 0 }, snapshotSeq: seq, onComplete };
+      return render(kind === "Mill"
+        ? <MillRevealAnimation {...props} timing={{ index: 0 }} to={{ x: 50, y: 50 }} />
+        : <RippleRevealAnimation {...props} />);
+    }
+
+    it.each(["cancel", "hide", "unmount"] as const)("releases a pending dispatch on %s", async (reason) => {
+      const animate = vi.spyOn(Element.prototype, "animate");
+      const complete = vi.fn();
+      const view = mount(complete);
+      const tail = waitForPresentationTail(seq);
+      expect(tail).toBeInstanceOf(Promise);
+      expect(complete).not.toHaveBeenCalled();
+      await act(async () => {
+        switch (reason) {
+          case "cancel":
+            for (const result of animate.mock.results) {
+              if (result.type === "return") result.value.cancel();
+            }
+            break;
+          case "hide":
+            vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+            document.dispatchEvent(new Event("visibilitychange"));
+            break;
+          case "unmount":
+            view.unmount();
+            break;
+        }
+        await tail;
+      });
+      view.unmount();
+      expect(complete).toHaveBeenCalledTimes(reason === "unmount" ? 0 : 1);
+    });
+
+    it("completes once when keyframe animation is unavailable", () => {
+      vi.spyOn(Element.prototype, "animate").mockImplementation(() => {
+        throw new DOMException("Unsupported keyframes", "NotSupportedError");
+      });
+      const complete = vi.fn();
+      const view = mount(complete);
+      expect(waitForPresentationTail(seq)).toBeUndefined();
+      view.unmount();
+      expect(complete).toHaveBeenCalledOnce();
+    });
   });
 
   it("drives a Ripple fan from a CardsRevealed step effect", () => {

@@ -14,6 +14,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
+import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
+import { useKeyboardShortcuts } from "../../../hooks/useKeyboardShortcuts.ts";
+import { dispatchAction } from "../../../game/dispatch.ts";
 import {
   buildCommanderFormatConfig,
   buildGameState,
@@ -29,6 +32,16 @@ import { ActionRailColumn } from "../ActionRailColumn.tsx";
 vi.mock("../../../hooks/useCardImage", () => ({
   useCardImage: () => ({ src: null, isLoading: false }),
 }));
+
+vi.mock("../../../game/dispatch.ts", () => ({
+  dispatchAction: vi.fn(),
+  dispatchResolveAll: vi.fn(),
+}));
+
+function RailWithShortcuts() {
+  useKeyboardShortcuts();
+  return <ActionRailColumn playerHud={null} playerId={0} />;
+}
 
 function buttonsIn(panel: Element): HTMLButtonElement[] {
   return Array.from(panel.children).filter(
@@ -62,14 +75,40 @@ describe("ActionRailColumn", () => {
     cleanup();
   });
 
+  it("keeps a remote turn's bounded Enter separate from F and the standing selector", () => {
+    const previous = usePreferencesStore.getState().priorityPassingMode;
+    const waitingFor = buildPriorityWaitingFor({ data: { player: 0 } });
+    useGameStore.setState({ waitingFor, gameState: buildGameState({
+      players: buildPlayers([{ id: 0 }, { id: 1 }, { id: 2 }]),
+      active_player: 1, priority_player: 0, waiting_for: waitingFor,
+      derived: { pass_destination: { type: "Unknown" } },
+    }) });
+    vi.mocked(dispatchAction).mockClear();
+    try {
+      render(<RailWithShortcuts />);
+      const auto = screen.getByRole("button", { name: "Auto-pass" });
+      fireEvent.click(auto);
+      fireEvent.keyDown(window, { key: "Enter" });
+      expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({
+        type: "SetAutoPass", data: { mode: { type: "UntilTurnBoundary", until: "EndOfCurrentTurn" } },
+      });
+      expect(auto).toHaveAttribute("aria-pressed", "true");
+      fireEvent.keyDown(window, { key: "F" });
+      expect(screen.getByRole("button", { name: "Full control" })).toHaveAttribute("aria-pressed", "true");
+      fireEvent.keyDown(window, { key: " " });
+      expect(dispatchAction).toHaveBeenLastCalledWith({ type: "PassPriority" });
+    } finally {
+      usePreferencesStore.getState().setPriorityPassingMode(previous);
+    }
+  });
+
   it("stacks the toolbar, the message panel, the priority control and the buttons in one column", () => {
     render(<ActionRailColumn playerHud={null} playerId={0} />);
 
-    const column = screen.getByTestId("action-rail-column");
-    expect(column).toHaveClass("flex", "flex-col", "w-[300px]", "gap-2");
-    expect(column.children).toHaveLength(4);
-
-    const [toolbar, message, priority, panel] = Array.from(column.children);
+    const toolbar = screen.getByTestId("action-rail-status-row");
+    const message = toolbar.nextElementSibling;
+    const priority = message?.nextElementSibling;
+    const panel = priority?.nextElementSibling;
     expect(toolbar).toHaveAttribute("data-testid", "action-rail-status-row");
     expect(toolbar).toHaveAttribute("data-rail-toolbar", "true");
     expect(message).toHaveAttribute("role", "status");

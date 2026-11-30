@@ -25,7 +25,7 @@ export const presentActivatedAbility: Choreography = (effect, context) => {
   const stackEntryId = event.data.stack_entry;
   if (typeof stackEntryId !== "number") return;
 
-  const timeScale = momentScale(context, effect.pacing ?? 1, ACTIVATED_ABILITY_COPY_MS);
+  const timeScale = momentScale(context, effect.pacing ?? 1);
   if (!(timeScale > 0)) return;
 
   const sourceId = event.data.source_id;
@@ -33,6 +33,7 @@ export const presentActivatedAbility: Choreography = (effect, context) => {
   // the result without a flight.
   if (!classic.objectRect(sourceId)) return;
 
+  context.holdStepFor?.(ACTIVATED_ABILITY_COPY_MS * timeScale);
   classic.spawnAbilityCopy({
     sourceId,
     stackEntryId,

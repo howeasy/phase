@@ -72,7 +72,7 @@ export function QuietRemovalAnimation({
           color: "#eef2f8",
         };
   const travel = box.look === "exile" && !box.reduceMotion
-    ? { y: [0, -QUIET_REMOVAL_RISE_PX * HOLD, -QUIET_REMOVAL_RISE_PX] }
+    ? { y: [0, -QUIET_REMOVAL_RISE_PX] }
     : {};
   const scale = box.look === "graveyard" && !box.reduceMotion ? { scale: [1, 1, 0.8] } : {};
 
@@ -82,7 +82,8 @@ export function QuietRemovalAnimation({
       aria-hidden="true"
       initial={{ opacity: 1 }}
       animate={{ opacity: [1, 1, 0], ...scale, ...travel }}
-      transition={{ duration, times: [0, HOLD, 1], ease: "easeInOut" }}
+      transition={{ duration, times: [0, HOLD, 1], ease: "linear",
+        y: { duration, ease: (t: number) => t < .5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2 } }}
       onAnimationComplete={onComplete}
       style={{ ...base, ...look }}
     >

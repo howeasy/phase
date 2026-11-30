@@ -3,6 +3,9 @@ import { useEffect, useRef, useState } from "react";
 
 import {
   COUNTER_FLICKER_MS,
+  COUNTER_MOTE_COUNT,
+  COUNTER_MOTE_MS,
+  COUNTER_MOTE_STAGGER_MS,
   COUNTER_THIN_MS,
 } from "../../animation/counterFizzle.ts";
 import type { ActiveFizzle } from "../../animation/presenters/types.ts";
@@ -76,13 +79,12 @@ export function FizzleAnimation({ fizzle, onStart, onComplete }: FizzleAnimation
           : { duration: thinSeconds, ease: "easeIn" }}
         onAnimationComplete={() => {
           if (phase === "flicker") setPhase("thin");
-          else onComplete();
         }}
         style={style}
       >
         <FizzleFace snapshot={fizzle.snapshot} />
       </motion.div>
-      {phase === "thin" && <FizzleMotes position={position} pace={pace} />}
+      {phase === "thin" && <FizzleMotes position={position} pace={pace} onComplete={onComplete} />}
     </>
   );
 }
@@ -114,13 +116,15 @@ function FizzleFace({ snapshot }: { snapshot: ActiveFizzle["snapshot"] }) {
 function FizzleMotes({
   position,
   pace,
+  onComplete,
 }: {
   position: ActiveFizzle["position"];
   pace: number;
+  onComplete: () => void;
 }) {
   return (
     <>
-      {Array.from({ length: 14 }, (_, index) => {
+      {Array.from({ length: COUNTER_MOTE_COUNT }, (_, index) => {
         const smoke = index % 3 === 0;
         const left = position.x + 8 + ((index * 29) % Math.max(1, position.width - 16));
         const top = position.y + 14 + ((index * 37) % Math.max(1, position.height - 28));
@@ -137,11 +141,12 @@ function FizzleMotes({
               scale: [1, smoke ? 1.4 : 0.6, smoke ? 1.9 : 0.3],
             }}
             transition={{
-              duration: 0.42 * pace,
-              delay: (index * 0.008) * pace,
+              duration: COUNTER_MOTE_MS * pace / 1000,
+              delay: index * COUNTER_MOTE_STAGGER_MS * pace / 1000,
               ease: "easeOut",
               times: [0, 0.25, 1],
             }}
+            onAnimationComplete={index === COUNTER_MOTE_COUNT - 1 ? onComplete : undefined}
             style={{
               position: "fixed",
               left,

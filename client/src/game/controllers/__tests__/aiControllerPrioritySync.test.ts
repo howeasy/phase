@@ -7,7 +7,7 @@ import { nextSnapshotSeq } from "../../../adapter/types";
 import { useGameStore } from "../../../stores/gameStore";
 import { buildEngineAdapterMock } from "../../../test/factories/engineAdapterFactory";
 import { gameObjectFactory } from "../../../test/factories/gameObjectFactory";
-import { buildLegalActionsResult, gameStateFactory } from "../../../test/factories/gameStateFactory";
+import { buildLegalActionsResult, gameStateFactory, recommendedPassView } from "../../../test/factories/gameStateFactory";
 import { usePreferencesStore } from "../../../stores/preferencesStore";
 import { dispatchActionForGameSession, isDispatchIdle, processRemoteUpdate } from "../../dispatch";
 import { notifyEngineLost } from "../../engineRecovery";
@@ -136,7 +136,7 @@ describe("AI priority snapshot handoff", () => {
     const adapter = buildEngineAdapterMock(live, {
       getAiActionProposal: vi.fn().mockResolvedValue(proposal(0)),
       getLegalActions: vi.fn()
-        .mockResolvedValueOnce(buildLegalActionsResult({ autoPassRecommended: true }))
+        .mockResolvedValueOnce(buildLegalActionsResult({ autoPassRecommended: true, viewerInteraction: recommendedPassView("current") }))
         .mockResolvedValue(buildLegalActionsResult()),
     });
     await processRemoteUpdate(snapshotOf(displayed), []);
@@ -147,7 +147,9 @@ describe("AI priority snapshot handoff", () => {
     await vi.advanceTimersByTimeAsync(1_500);
 
     expect(useGameStore.getState().waitingFor).toEqual(live.waiting_for);
-    expect(adapter.submitAction).toHaveBeenCalledExactlyOnceWith({ type: "PassPriority" }, 0);
+    expect(adapter.submitInteraction).toHaveBeenCalledExactlyOnceWith({
+      interactionId: "priority", response: { type: "choose", data: { choiceId: "current" } },
+    }, 0);
     expect(adapter.submitAiActionProposal).not.toHaveBeenCalled();
     expect(notifyEngineLost).not.toHaveBeenCalled();
     expect(useGameStore.getState().autoPassRecommended).toBe(false);

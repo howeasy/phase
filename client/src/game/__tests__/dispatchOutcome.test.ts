@@ -17,6 +17,7 @@ import {
   buildGameState,
   buildLegalActionsResult,
   buildPriorityWaitingFor,
+  recommendedPassView,
 } from "../../test/factories/gameStateFactory";
 
 const PRIORITY = buildPriorityWaitingFor({ data: { player: 0 } });
@@ -38,6 +39,7 @@ function seed(overrides: {
     initialize: vi.fn(async () => undefined),
     initializeGame: vi.fn(async () => ({ events: [] } as SubmitResult)),
     submitAction: overrides.submitAction ?? vi.fn(async () => ({ events: [], log_entries: [] })),
+    submitInteraction: vi.fn(async () => ({ events: [], log_entries: [] })),
     getSnapshot: overrides.getSnapshot ?? vi.fn(async () => snapshot()),
     getState: vi.fn(async () => STATE),
     getLegalActions: vi.fn(async () => LEGAL),
@@ -184,10 +186,12 @@ describe("dispatchActionWithOutcome", () => {
 
   it("does not submit an automated pass under a held card, and drops one queued behind the mutex", async () => {
     const adapter = seed();
+    useGameStore.setState({ autoPassRecommended: true, viewerInteraction: recommendedPassView("old") });
     const hold = "dispatch-test-hold";
     useUiStore.getState().acquireCardGestureHold(hold, { hidesPreview: true });
     await dispatchAction({ type: "PassPriority" }, 0, { automated: true });
     expect(adapter.submitAction).not.toHaveBeenCalled();
+    expect(adapter.submitInteraction).not.toHaveBeenCalled();
 
     // A pass queued before the lift is dropped at dequeue, once the mutex frees.
     useUiStore.getState().releaseCardGestureHold(hold);
@@ -205,6 +209,29 @@ describe("dispatchActionWithOutcome", () => {
     await queuedPass;
     // Only the in-flight action reached the adapter; the pass was dropped.
     expect(adapter.submitAction).toHaveBeenCalledTimes(1);
+    expect(adapter.submitInteraction).not.toHaveBeenCalled();
     useUiStore.getState().releaseCardGestureHold(hold);
+  });
+
+  it.each([false, true])("binds the queued pass to its published decision (replaced=%s)", async replaced => {
+    let release!: (result: SubmitResult) => void;
+    const gate = new Promise<SubmitResult>((resolve) => { release = resolve; });
+    const adapter = seed({
+      submitAction: () => gate,
+      getSnapshot: async () => ({
+        ...snapshot(),
+        legalResult: { ...LEGAL, autoPassRecommended: !replaced,
+          viewerInteraction: recommendedPassView(replaced ? "new" : "old") },
+      }),
+    });
+    useGameStore.setState({ autoPassRecommended: true, viewerInteraction: recommendedPassView("old") });
+    const inFlight = dispatchActionWithOutcome({ type: "ReorderHand", data: { order: [1] } }, 0);
+    const queued = dispatchAction({ type: "PassPriority" }, 0, { automated: true });
+    release({ events: [], log_entries: [] });
+    await Promise.all([inFlight, queued]);
+    if (replaced) expect(adapter.submitInteraction).not.toHaveBeenCalled();
+    else expect(adapter.submitInteraction).toHaveBeenCalledExactlyOnceWith({
+      interactionId: "priority", response: { type: "choose", data: { choiceId: "old" } },
+    }, 0);
   });
 });

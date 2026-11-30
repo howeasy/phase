@@ -12,6 +12,8 @@ import {
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
+import { useReducedMotion } from "framer-motion";
+import { tokenBadgeDelay } from "../../animation/tokenArrival.ts";
 import type { AttackerInfo, GameObject, ObjectId, WaitingFor } from "../../adapter/types.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
@@ -85,6 +87,20 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   const { offer, assignments: blockerAssignments, canAct: canActForWaitingState } = useBlockDraft();
   const battlefieldCardDisplay = usePreferencesStore((s) => s.battlefieldCardDisplay);
   const tapRotation = usePreferencesStore((s) => s.tapRotation);
+  const pace = usePreferencesStore(s => s.animationSpeedMultiplier * s.pacingMultipliers.effects);
+  const reduceMotion = useReducedMotion();
+  const sheen = group.tokenFamily === undefined ? undefined : { "--token-group-sheen": `${2600 * pace}ms` } as CSSProperties;
+  const seq = useGameStore(s => s.lastCommittedSeq);
+  const [pendingTokens, setPendingTokens] = useState(0);
+  useLayoutEffect(() => {
+    const now = performance.now();
+    const delays = pace > 0 && !reduceMotion
+      ? group.ids.map(id => tokenBadgeDelay(id, seq, now, renderMode === "collapsed")).filter(delay => delay > 0)
+      : [];
+    setPendingTokens(delays.length);
+    const timers = delays.map(delay => setTimeout(() => setPendingTokens(pending => pending - 1), delay));
+    return () => timers.forEach(clearTimeout);
+  }, [group.ids, pace, reduceMotion, seq, renderMode]);
   const combatMode = useUiStore((s) => s.combatMode);
   const selectedAttackers = useUiStore((s) => s.selectedAttackers);
   const setGroupSelectedAttackers = useUiStore((s) => s.setGroupSelectedAttackers);
@@ -331,7 +347,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
 
   if (renderMode === "expanded" || renderMode === "forcedExpanded") {
     return (
-      <div className="relative flex flex-wrap items-end gap-1">
+      <div className="relative flex flex-wrap items-end gap-1" data-token-sheen-ms={sheen && 2600 * pace} style={sheen}>
         {group.ids.map((id) => (
           <PermanentCard key={id} objectId={id} />
         ))}
@@ -342,11 +358,11 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
           <button
             type="button"
             onClick={onExpand}
-            className="absolute left-1 top-1 z-[60] flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-[10px] font-bold text-white ring-1 ring-gray-500 transition-colors hover:bg-black"
+            className="game-scaled-chrome absolute left-1 top-1 z-[60] flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-[10px] font-bold text-white ring-1 ring-gray-500 transition-colors hover:bg-black"
             aria-label={t("permanent.collapseGroup", { name: group.name })}
             title={t("permanent.collapseGroup", { name: group.name })}
           >
-            {group.isUnboundedPile ? "∞" : group.count}
+            {group.isUnboundedPile ? "∞" : group.count - pendingTokens}
           </button>
         )}
       </div>
@@ -360,7 +376,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
       attacking ? `translateY(${upward ? -stepPx : stepPx}px)` : "",
       isStackTapped ? `rotate(${stackTapAngle}deg)` : "",
     ].filter(Boolean).join(" ");
-    const countLabel = group.isUnboundedPile ? "∞" : `×${group.count}`;
+    const countLabel = group.isUnboundedPile ? "∞" : `×${group.count - pendingTokens}`;
     const closeFan = () => {
       setFanOpen(false);
       fanTriggerRef.current?.focus();
@@ -368,6 +384,8 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
     return (
       <div
         data-group-stack="true"
+        data-token-sheen-ms={sheen && 2600 * pace}
+        style={sheen}
         data-group-tapped={isStackTapped ? "true" : undefined}
         data-group-attacking={attacking ? "true" : undefined}
         className={`group/stack relative inline-flex flex-col items-center ${canOpenPicker || attacking ? "z-40" : ""}`}
@@ -377,8 +395,10 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
         <div
           ref={collapsedAnchorRef}
           data-group-visual="true"
-          className="relative inline-flex flex-col items-center transition-[transform,filter] duration-200 ease-out motion-reduce:transition-none"
+          className="relative inline-flex flex-col items-center transition-[transform,filter] motion-reduce:transition-none"
           style={{
+            transitionDuration: `${220 * pace}ms`,
+            transitionTimingFunction: "cubic-bezier(.3,.8,.3,1)",
             transform: stackTransform || undefined,
             filter: isStackTapped ? "saturate(0.55) brightness(0.72)" : undefined,
           }}
@@ -388,16 +408,16 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
             <div
               aria-hidden
               data-group-under-card="2"
-              className="absolute inset-0 rounded-lg border border-black/80 shadow-sm transition-transform duration-150 motion-reduce:transition-none translate-x-[8px] -translate-y-[8px] group-hover/stack:translate-x-[14px] group-hover/stack:-translate-y-[14px]"
-              style={{ background: stackFrame, filter: "brightness(0.4)" }}
+              className="absolute inset-0 rounded-lg border border-black/80 shadow-sm transition-transform motion-reduce:transition-none translate-x-[8px] -translate-y-[8px] group-hover/stack:translate-x-[14px] group-hover/stack:-translate-y-[14px]"
+              style={{ background: stackFrame, filter: "brightness(0.4)", transitionDuration: `${180 * pace}ms`, transitionTimingFunction: "ease" }}
             />
           )}
           {group.count > 1 && (
             <div
               aria-hidden
               data-group-under-card="1"
-              className="absolute inset-0 rounded-lg border border-black/80 shadow-sm transition-transform duration-150 motion-reduce:transition-none translate-x-[4px] -translate-y-[4px] group-hover/stack:translate-x-[7px] group-hover/stack:-translate-y-[7px]"
-              style={{ background: stackFrame, filter: "brightness(0.55)" }}
+              className="absolute inset-0 rounded-lg border border-black/80 shadow-sm transition-transform motion-reduce:transition-none translate-x-[4px] -translate-y-[4px] group-hover/stack:translate-x-[7px] group-hover/stack:-translate-y-[7px]"
+              style={{ background: stackFrame, filter: "brightness(0.55)", transitionDuration: `${180 * pace}ms`, transitionTimingFunction: "ease" }}
             />
           )}
           <div className={`relative z-10 rounded-lg ${aggregateRingClass}`}>
@@ -435,8 +455,9 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
               representativeObject?.loyalty != null ? "right-0" : "left-0"
             }`}
             style={{
-              fontSize: "clamp(8px, calc(var(--card-h, 88px) * 0.095), 12px)",
-              paddingBlock: "clamp(1px, calc(var(--card-h, 88px) * 0.012), 2px)",
+              transitionDuration: `${180 * pace}ms`,
+              fontSize: "clamp(8px, calc(var(--card-h, 88px) * 0.095), calc(12px * var(--screen-scale)))",
+              paddingBlock: "clamp(1px, calc(var(--card-h, 88px) * 0.012), calc(2px * var(--screen-scale)))",
             }}
             aria-label={t("permanent.expandGroup", { name: group.name })}
           >
@@ -446,6 +467,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
             <span
               aria-hidden
               data-group-attack-flag="true"
+              style={{ zoom: "var(--screen-scale)" }}
               className="absolute left-1/2 top-[-11px] z-30 grid h-[22px] w-[26px] -translate-x-1/2 place-items-center rounded-md bg-[#ff8a3d] shadow-[0_2px_6px_rgba(0,0,0,0.6)]"
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2a1000" strokeWidth="2.6">
@@ -466,6 +488,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
               setFanOpen(true);
             }}
             className="absolute -right-3 -top-3 z-40 flex h-7 w-7 items-center justify-center rounded-lg border border-slate-500 bg-slate-950 text-slate-200 opacity-0 shadow-[0_2px_8px_rgba(0,0,0,0.65)] transition-opacity duration-150 group-hover/stack:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 motion-reduce:transition-none"
+            style={{ zoom: "var(--screen-scale)", transitionDuration: `${150 * pace}ms` }}
             aria-label={t("permanent.fanOpen", { name: group.name })}
             title={t("permanent.fanOpen", { name: group.name })}
             aria-haspopup="dialog"
@@ -638,7 +661,10 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   return (
     <div
       className="relative"
+      data-staggered-group=""
+      data-token-sheen-ms={sheen && 2600 * pace}
       style={{
+        ...sheen,
         // Reserve width for staggered cards beyond the first
         paddingRight: `${(group.count - 1) * staggerPx}px`,
       }}
@@ -647,7 +673,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
       {group.ids.map((id, i) => (
         <div
           key={id}
-          className="absolute top-0"
+          className="absolute top-0 flex"
           style={{
             left: `${i * staggerPx}px`,
             // A preview source must rise above unselected cards in this local
@@ -681,7 +707,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
         }`}
         aria-label={`Expand ${group.name} group`}
       >
-        {group.isUnboundedPile ? "∞" : group.count}
+        {group.isUnboundedPile ? "∞" : group.count - pendingTokens}
       </button>
     </div>
   );

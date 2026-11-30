@@ -18,6 +18,18 @@ const PT_FLOAT_RISE_PX = 50;
 
 const signed = (delta: number): string => (delta < 0 ? `−${-delta}` : `+${delta}`);
 
+function ownAnimation(animation: Animation, signal?: AbortSignal, dispose?: () => void): void {
+  const finish = () => {
+    signal?.removeEventListener("abort", cancel);
+    dispose?.();
+  };
+  const cancel = () => { animation.cancel(); finish(); };
+  animation.onfinish = finish;
+  animation.oncancel = finish;
+  if (signal?.aborted) cancel();
+  else signal?.addEventListener("abort", cancel, { once: true });
+}
+
 /** A one-shot number over the card. It owns its element and removes it when
  *  its animation ends; reduced motion holds it still for the same time. */
 function showDeltaFloat(
@@ -26,6 +38,7 @@ function showDeltaFloat(
   decreases: boolean,
   durationMs: number,
   still: boolean,
+  lifetime?: AbortSignal,
 ): void {
   const rect = card.getBoundingClientRect();
   const label = document.createElement("span");
@@ -55,36 +68,17 @@ function showDeltaFloat(
     ],
     { duration: durationMs, easing: "ease-out", fill: "forwards" },
   );
-  const remove = () => label.remove();
-  animation.onfinish = remove;
-  animation.oncancel = remove;
+  ownAnimation(animation, lifetime, () => label.remove());
 }
 
-/**
- * Resolve the rendered card for one reported object. Collapsed identical-
- * permanent groups render only their representative, which carries
- * `data-grouped-ids`; the fallback reaches it when the reported member has no
- * element of its own.
- *
- * An unknown incarnation (`0`, a legacy event) has no attribute to compare, so
- * it uses the id-only lookup. A known incarnation requires the rendered
- * element's own epoch to match, so a card that left and returned to the
- * battlefield at the same id cannot glow for the departed object.
- */
+/** A collapsed member is represented by its own stamped occurrence, not the representative's epoch. */
 function findPermanentElement(
   objectId: number,
   incarnation: number,
 ): HTMLElement | null {
-  const byId =
-    incarnation === 0
-      ? `[data-permanent-card][data-object-id="${objectId}"]`
-      : `[data-permanent-card][data-object-id="${objectId}"][data-object-incarnation="${incarnation}"]`;
-  return (
-    document.querySelector<HTMLElement>(byId) ??
-    document.querySelector<HTMLElement>(
-      `[data-permanent-card][data-grouped-ids~="${objectId}"]`,
-    )
-  );
+  const direct = document.querySelector<HTMLElement>(`[data-permanent-card][data-object-id="${objectId}"]`);
+  if (direct) return direct.dataset.objectIncarnation === String(incarnation) ? direct : null;
+  return document.querySelector<HTMLElement>(`[data-permanent-card][data-grouped-occurrences~="${objectId}:${incarnation}"]`);
 }
 
 /**
@@ -101,15 +95,11 @@ function findPermanentElement(
 export const presentPowerToughnessChanged: Choreography = (effect, context) => {
   const { event } = effect;
   if (event.type !== "PowerToughnessChanged") return;
-  const { object_id, incarnation = 0, power_delta, toughness_delta } = event.data;
-
-  // CR 400.7: compare the event's known epoch with the pre-snapshot object
-  // before either selector. The grouped fallback must also pass this check on
-  // the member it represents, not on the representative that renders.
-  if (incarnation !== 0) {
-    const before = useGameStore.getState().gameState?.objects[object_id];
-    if (!before || (before.incarnation ?? 0) !== incarnation) return;
-  }
+  const { object_id, incarnation, power_delta, toughness_delta, kind } = event.data;
+  if (kind !== "BoundaryPresentation" || incarnation === undefined || !Number.isSafeInteger(incarnation)
+      || incarnation < 0 || !Number.isSafeInteger(object_id)) return;
+  const before = useGameStore.getState().gameState?.objects[object_id];
+  if (!before || (before.incarnation ?? 0) !== incarnation) return;
 
   const element = findPermanentElement(object_id, incarnation);
   if (!element || typeof element.animate !== "function") return;
@@ -117,7 +107,7 @@ export const presentPowerToughnessChanged: Choreography = (effect, context) => {
   // The glow outlasts its step so it is still lit when the new numbers land.
   // A step with no length of its own presents only the minimum flash.
   const duration = context.owningStepMs > 0
-    ? Math.max(MIN_DURATION_MS, PT_GLOW_MS * context.pace)
+    ? Math.max(MIN_DURATION_MS, PT_GLOW_MS * context.pace * (effect.pacing ?? 1))
     : MIN_DURATION_MS;
   const decreases = power_delta + toughness_delta < 0;
   showDeltaFloat(
@@ -125,7 +115,8 @@ export const presentPowerToughnessChanged: Choreography = (effect, context) => {
     `${signed(power_delta)}/${signed(toughness_delta)}`,
     decreases,
     duration * (PT_FLOAT_MS / PT_GLOW_MS),
-    context.reduceMotion === true,
+    context.reduceMotion === true || context.vfxQuality === "minimal",
+    context.presentationLifetime,
   );
 
   if (context.reduceMotion === true || context.vfxQuality === "minimal") {
@@ -134,16 +125,16 @@ export const presentPowerToughnessChanged: Choreography = (effect, context) => {
     // Both ends are given: a single keyframe would fade in from the card's own
     // outline instead of holding still.
     const outline = decreases ? DECREASE_OUTLINE : INCREASE_OUTLINE;
-    element.animate([{ outline }, { outline }], { duration });
+    ownAnimation(element.animate([{ outline }, { outline }], { duration }), context.presentationLifetime);
     return;
   }
 
-  element.animate(
+  ownAnimation(element.animate(
     [
       { boxShadow: NO_SHADOW },
       { boxShadow: decreases ? DECREASE_SHADOW : INCREASE_SHADOW },
       { boxShadow: NO_SHADOW },
     ],
     { duration, easing: "ease-out" },
-  );
+  ), context.presentationLifetime);
 };

@@ -28,9 +28,8 @@ export const presentLifeChanged: Choreography = (effect, context) => {
     const seats = members && members.length > 0 ? members : [player_id];
     classic.scheduleStepTimeout(
       () => {
-        for (const seat of seats) {
-          useAnimationStore.getState().recordDisplayedLife(seat, new_total, impactEpoch);
-        }
+        if (useGameStore.getState().engineCommitEpoch !== impactEpoch) return;
+        useAnimationStore.getState().recordDisplayedLife(seats, new_total, impactEpoch);
       },
       lifeChangeImpactDelayMs(stepEffects, player_id, damageCauseState()) * pace,
     );
@@ -44,7 +43,7 @@ export const presentLifeChanged: Choreography = (effect, context) => {
   const showLifeChange = () => {
     const { x, y } = classic.playerHudPosition(player_id);
     if (!hasDamageDealt) {
-      classic.spawnFloat({ x, y }, amount, amount > 0 ? "#22c55e" : "#ef4444");
+      classic.spawnFloat({ x, y }, amount, amount > 0 ? "#22c55e" : "#ef4444", pace * (effect.pacing ?? 1));
     }
 
     const heal = () => {
@@ -56,7 +55,7 @@ export const presentLifeChanged: Choreography = (effect, context) => {
     // damage's, so it always shows.
     const lossShownByDamage = amount < 0 && hasDamageDealt;
     if (cardVfx.available && !lossShownByDamage) {
-      cardVfx.present({ kind: "life", playerId: player_id, amount, pace }, heal);
+      cardVfx.present({ kind: "life", playerId: player_id, amount, pace: pace * (effect.pacing ?? 1) }, heal);
     } else {
       heal();
     }

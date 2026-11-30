@@ -282,8 +282,8 @@ describe("P2P host softlock — engine advance during the animation window", () 
     );
 
     releaseOldSubmit({ events: [], log_entries: [] });
-    await oldDispatch;
-    await newDispatch;
+    expect(await oldDispatch).toBe(false);
+    expect(await newDispatch).toBe(true);
 
     expect(oldGetSnapshot).not.toHaveBeenCalled();
     expect(newAdapter.submitAction).toHaveBeenCalledTimes(1);

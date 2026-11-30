@@ -3,6 +3,7 @@ import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { getCardColors } from "../wubrgColors.ts";
 import type { Choreography } from "../presenters/types.ts";
+import { DEATH_SHATTER_MS } from "../types.ts";
 import { visiblePreEventSnapshot } from "./snapshots.ts";
 
 /** Between a death's presentation and its shatter, its face may still load. */
@@ -35,15 +36,16 @@ export const presentDestruction: Choreography = (effect, context) => {
       imageSnapshot
     ) {
       const generation = useAnimationStore.getState().activeGeneration;
+      const readinessDeadlineMs = Math.min(DEATH_IMAGE_READY_MAX_MS, owningStepMs * 0.75);
+      const timeScale = pace * (effect.pacing ?? 1);
+      context.holdStepFor?.(readinessDeadlineMs + DEATH_SHATTER_MS * timeScale);
       classic.queuePendingDeath({
         generation,
+        snapshotSeq: context.snapshotSeq,
         snapshot: imageSnapshot,
         position,
-        readinessDeadlineMs: Math.min(
-          DEATH_IMAGE_READY_MAX_MS,
-          owningStepMs * 0.75,
-        ),
-        timeScale: Math.min(1, pace),
+        readinessDeadlineMs,
+        timeScale,
       });
     } else {
       classic.spawnDeathClone(position, imageSnapshot?.cardName ?? null);

@@ -9,6 +9,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 import type { ObjectId } from "../../adapter/types.ts";
+import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useInspectHoverProps } from "../../hooks/useInspectHoverProps.ts";
 import { useOptionalDialogPeek } from "./dialogPeekContext.ts";
 import { useIsNarrowViewport } from "./DialogHost.tsx";
@@ -97,6 +98,9 @@ export function DialogShell({
   const { t } = useTranslation("game");
   const titleId = useId();
   const peek = useOptionalDialogPeek();
+  const reduceMotion = useReducedMotion();
+  const pace = usePreferencesStore(s => s.animationSpeedMultiplier * s.pacingMultipliers.effects);
+  const entrance = { duration: reduceMotion ? 0 : .2 * pace, ease: "easeOut" as const };
   const isNarrow = useIsNarrowViewport();
   const inspectHoverProps = useInspectHoverProps();
   const resolvedEyebrow = eyebrow ?? t("dialogShell.eyebrow");
@@ -141,7 +145,7 @@ export function DialogShell({
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        transition={{ duration: 0.2 }}
+        transition={entrance}
       >
         <div
           className="absolute inset-0 bg-black/60"
@@ -156,7 +160,7 @@ export function DialogShell({
           initial={{ scale: 0.95, opacity: 0, y: 10 }}
           animate={{ scale: 1, opacity: 1, y: 0 }}
           exit={{ scale: 0.95, opacity: 0, y: 10 }}
-          transition={{ duration: 0.2, ease: "easeOut" }}
+          transition={entrance}
           drag
           dragListener={false}
           dragControls={dragControls}

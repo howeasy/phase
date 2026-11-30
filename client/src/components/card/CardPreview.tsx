@@ -1,3 +1,4 @@
+import { screenScale } from "../../utils/screenScale.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useAnimationControls, useReducedMotion, useIsPresent } from "framer-motion";
 import { useTranslation } from "react-i18next";
@@ -188,18 +189,28 @@ export function CardPreview({
       return;
     }
 
-    const rect = source.getBoundingClientRect();
-    const rotation = Number(source.dataset.handRotation);
-    setMeasuredHandOrigin({
-      objectId: handSourceObjectId,
-      origin: {
+    const measure = () => {
+      const rect = source.getBoundingClientRect();
+      const rotation = Number(source.dataset.handRotation);
+      setMeasuredHandOrigin({
         objectId: handSourceObjectId,
-        bottom: rect.bottom,
-        centerX: rect.left + rect.width / 2,
-        rotation: Number.isFinite(rotation) ? rotation : 0,
-        width: source.offsetWidth || rect.width,
-      },
-    });
+        origin: {
+          objectId: handSourceObjectId,
+          bottom: rect.bottom,
+          centerX: rect.left + rect.width / 2,
+          rotation: Number.isFinite(rotation) ? rotation : 0,
+          width: source.offsetWidth || rect.width,
+        },
+      });
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    const observer = new ResizeObserver(measure);
+    observer.observe(source);
+    return () => {
+      window.removeEventListener("resize", measure);
+      observer.disconnect();
+    };
   }, [cardName, handSourceObjectId, heldSourceOrigin]);
 
   useEffect(() => {
@@ -519,22 +530,46 @@ function CardPreviewInner({
     ? activeArt.reload
     : undefined;
   const infoPanelHeight = showCardPreviewFooter && showInfoPanel ? 120 : 0;
+  const fittedHand = handPreview && !narrowViewport;
+  const [handChrome, setHandChrome] = useState(0);
+  const viewportWidth = typeof window === "undefined" ? 1440 : window.innerWidth;
+  const viewportHeight = typeof window === "undefined" ? 900 : window.innerHeight;
+  const aspect = activeRotated ? 680 / 488 : 488 / 680;
+  const handWidth = fittedHand ? Math.max(1, Math.min(
+    viewportWidth - 32, (viewportHeight - 16 - handChrome) * aspect,
+    Math.max(handOrigin.width, Math.min(
+      Math.min(Math.max(190, viewportWidth * .18), 300 * screenScale()) * (activeRotated ? aspect : 1),
+      .36 * viewportWidth, .66 * viewportHeight * aspect,
+    )),
+  )) : null;
+  // With an exceptionally short viewport or tall footer even the resting
+  // face may not fit. Use the dismissible detail view, never a smaller hover.
+  const needsDetailView = handWidth != null && handOrigin != null && handWidth < handOrigin.width;
+  useLayoutEffect(() => {
+    const preview = previewRef.current;
+    const frame = preview?.querySelector<HTMLElement>("[data-hand-preview-frame]");
+    if (!fittedHand || needsDetailView || !frame || !preview) return;
+    const measure = () => setHandChrome(Math.max(0, preview.offsetHeight - frame.offsetHeight));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(preview);
+    observer.observe(frame);
+    return () => observer.disconnect();
+  }, [fittedHand, needsDetailView, altHeld]);
   const portraitPreviewWidth =
     typeof window === "undefined"
       ? handPreview ? 300 : 472
       : handPreview
         ? Math.min(Math.max(window.innerWidth * 0.18, 190), 300)
-        : Math.min(Math.max(window.innerWidth * 0.26, 220), 472);
-  const previewWidth = activeRotated ? portraitPreviewWidth * 1.4 : portraitPreviewWidth;
-  const previewHeight =
+        : Math.min(Math.max(window.innerWidth * 0.26, 220), 472 * screenScale());
+  const previewWidth = handWidth ?? (activeRotated ? portraitPreviewWidth * 1.4 : portraitPreviewWidth);
+  const previewHeight = handWidth != null ? handWidth / aspect + handChrome :
     (activeRotated
       ? portraitPreviewWidth
       : typeof window === "undefined"
         ? 661
         : Math.min(window.innerHeight * 0.8, portraitPreviewWidth * (7 / 5)))
     + infoPanelHeight;
-  const viewportWidth = typeof window === "undefined" ? 1440 : window.innerWidth;
-  const viewportHeight = typeof window === "undefined" ? 900 : window.innerHeight;
   const gap = 20;
   const margin = 16;
   const defaultDesktopStyle: React.CSSProperties =
@@ -829,7 +864,7 @@ function CardPreviewInner({
   // Generic mobile inspections use the blocking modal. A held hand card is the
   // exception: it uses the same bottom-anchored Arena animation as desktop so
   // the player can keep their finger down and scrub the stable fan beneath it.
-  if (isMobile && !handPreview) {
+  if ((isMobile && !handPreview) || needsDetailView) {
     return (
       <MobilePreviewOverlay
         cardName={cardName}
@@ -837,7 +872,7 @@ function CardPreviewInner({
         fallback={artFallback}
         reloadOtherSurfaces={reloadOtherSurfaces}
         onDismiss={onDismiss ?? dismissPreview}
-        layout={mobileLayout === "compact" ? "compact" : "modal"}
+        layout={!needsDetailView && mobileLayout === "compact" ? "compact" : "modal"}
         report={reportContext}
       />
     );
@@ -915,6 +950,7 @@ function CardPreviewInner({
             showInfoPanel={showInfoPanel}
             showFooter={showCardPreviewFooter}
             compactDesktop={handPreview}
+            fittedWidth={handWidth}
             obj={obj}
             showOtherFace={showOtherFace}
             otherFaceCost={showOtherFace ? obj?.back_face?.mana_cost ?? null : null}
@@ -1184,6 +1220,7 @@ function CardImagePreview({
   showInfoPanel,
   showFooter,
   compactDesktop,
+  fittedWidth,
   obj,
   showOtherFace,
   otherFaceCost,
@@ -1199,6 +1236,7 @@ function CardImagePreview({
   showInfoPanel?: boolean;
   showFooter?: boolean;
   compactDesktop?: boolean;
+  fittedWidth?: number | null;
   obj: GameObject | null;
   showOtherFace?: boolean;
   otherFaceCost?: ManaCost | null;
@@ -1213,7 +1251,9 @@ function CardImagePreview({
   const src = art.kind === "face" ? art.src : null;
   const isLoading = art.kind === "face" && art.isLoading;
   const isRotated = art.kind === "face" && art.isRotated;
-  const frameClass = mobileMode
+  const frameClass = fittedWidth != null
+    ? isRotated ? "aspect-[680/488] w-full" : "aspect-[488/680] w-full"
+    : mobileMode
     ? isRotated
       ? "h-[min(40vw,300px)] w-[min(56vw,420px)] max-h-[75vh] max-w-[84vw]"
       : "max-h-[75vh] w-[40vw] max-w-[300px]"
@@ -1222,8 +1262,8 @@ function CardImagePreview({
         ? "h-[clamp(190px,18vw,300px)] w-[clamp(266px,25.2vw,420px)] max-h-[36vw] max-w-[66vh]"
         : "max-h-[66vh] max-w-[36vw] w-[clamp(190px,18vw,300px)]"
       : isRotated
-        ? "h-[clamp(220px,26vw,472px)] w-[clamp(308px,36.4vw,661px)] max-h-[45vw] max-w-[80vh]"
-        : "max-h-[80vh] max-w-[42vw] w-[clamp(220px,26vw,472px)] md:max-w-[45vw]";
+        ? "h-[max(clamp(220px,26vw,472px),min(43.7vh,24.6vw))] w-[max(clamp(308px,36.4vw,661px),min(61.2vh,34.4vw))] max-h-[45vw] max-w-[80vh]"
+        : "max-h-[80vh] max-w-[42vw] w-[max(clamp(220px,26vw,472px),min(43.7vh,24.6vw))] md:max-w-[45vw]";
   const renderInfoPanel = showFooter && showInfoPanel;
   const containerClass = renderInfoPanel
     ? mobileMode
@@ -1235,15 +1275,15 @@ function CardImagePreview({
           ? "w-[clamp(266px,25.2vw,420px)] max-w-[66vh]"
           : "max-w-[36vw] w-[clamp(190px,18vw,300px)]"
         : isRotated
-          ? "w-[clamp(308px,36.4vw,661px)] max-w-[80vh]"
-          : "max-w-[42vw] w-[clamp(220px,26vw,472px)] md:max-w-[45vw]"
+          ? "w-[max(clamp(308px,36.4vw,661px),min(61.2vh,34.4vw))] max-w-[80vh]"
+          : "max-w-[42vw] w-[max(clamp(220px,26vw,472px),min(43.7vh,24.6vw))] md:max-w-[45vw]"
     : frameClass;
   const imageClass = isRotated
-    ? mobileMode
+    ? fittedWidth != null ? MOBILE_PREVIEW_ROTATED_IMAGE_CLASS : mobileMode
       ? "absolute left-1/2 top-1/2 h-[min(56vw,420px)] w-[min(40vw,300px)] -translate-x-1/2 -translate-y-1/2 rotate-90 object-cover"
       : compactDesktop
         ? "absolute left-1/2 top-1/2 h-[clamp(266px,25.2vw,420px)] w-[clamp(190px,18vw,300px)] max-h-[66vh] max-w-[36vw] -translate-x-1/2 -translate-y-1/2 rotate-90 object-cover"
-        : "absolute left-1/2 top-1/2 h-[clamp(308px,36.4vw,661px)] w-[clamp(220px,26vw,472px)] max-h-[80vh] max-w-[42vw] -translate-x-1/2 -translate-y-1/2 rotate-90 object-cover"
+        : "absolute left-1/2 top-1/2 h-[max(clamp(308px,36.4vw,661px),min(61.2vh,34.4vw))] w-[max(clamp(220px,26vw,472px),min(43.7vh,24.6vw))] max-h-[80vh] max-w-[42vw] -translate-x-1/2 -translate-y-1/2 rotate-90 object-cover"
     : `h-full w-full object-cover transition-transform duration-200${flip180 ? " rotate-180" : ""}`;
 
   // Use effective spell cost from engine if available (reflects alt costs, reductions),
@@ -1296,8 +1336,8 @@ function CardImagePreview({
   const displayBackFace = showOtherFace || castCostDisplay == null ? undefined : backFaceCost;
 
   return (
-    <div className={`${containerClass} border border-gray-600 overflow-hidden shadow-2xl ${renderInfoPanel ? "rounded-t-[4%] rounded-b-lg bg-gray-900" : "rounded-[4%]"}`}>
-      <div className={`${frameClass} ${isRotated ? "" : "aspect-[488/680]"} relative rounded-[4%] overflow-hidden`}>
+    <div style={fittedWidth != null ? { width: fittedWidth } : undefined} className={`${fittedWidth != null ? "ring-1 ring-inset ring-gray-600" : `${containerClass} border border-gray-600`} overflow-hidden shadow-2xl ${renderInfoPanel ? "rounded-t-[4%] rounded-b-lg bg-gray-900" : "rounded-[4%]"}`}>
+      <div data-hand-preview-frame={fittedWidth != null ? "" : undefined} className={`${frameClass} ${isRotated ? "" : "aspect-[488/680]"} relative rounded-[4%] overflow-hidden`}>
         {art.kind === "back" ? (
           <CardBackFallback className={`${frameClass} rounded-[4%] border border-gray-600 shadow-2xl`} />
         ) : isLoading ? (
@@ -1506,7 +1546,7 @@ function ParsedAbilitiesPanel({
 
   return (
     <div
-      className="w-[clamp(220px,26vw,472px)] overflow-y-auto pointer-events-auto rounded-[3.5%] border border-gray-600 bg-gray-950/95 shadow-2xl backdrop-blur-sm"
+      className="w-[max(clamp(220px,26vw,472px),min(43.7vh,24.6vw))] overflow-y-auto pointer-events-auto rounded-[3.5%] border border-gray-600 bg-gray-950/95 shadow-2xl backdrop-blur-sm"
       style={{ maxHeight: maxHeight ?? "80vh" }}
       data-card-hover
     >

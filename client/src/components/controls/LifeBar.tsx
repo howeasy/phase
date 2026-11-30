@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 
 import type { PlayerId } from "../../adapter/types.ts";
 import { useLifeBarModel } from "../../hooks/useLifeBar.ts";
+import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import type { LifeBarModel } from "../../viewmodel/lifeBar.ts";
 
 interface LifeBarTrackProps {
@@ -22,6 +23,7 @@ interface LifeBarTrackProps {
  * before it empties.
  */
 export function LifeBarTrack({ model, className = "" }: LifeBarTrackProps) {
+  const pace = usePreferencesStore(s => s.animationSpeedMultiplier * s.pacingMultipliers.effects);
   const overRef = useRef<HTMLElement>(null);
   const previousLayer = useRef(model.layer);
   const previousOverColor = useRef<string | null>(model.overColor);
@@ -56,11 +58,11 @@ export function LifeBarTrack({ model, className = "" }: LifeBarTrackProps) {
     <div aria-hidden className={`life-bar ${className}`} data-life-bar="">
       <i
         className="life-bar-ghost"
-        style={{ width: `${model.ghostPercent}%` }}
+        style={{ width: `${model.ghostPercent}%`, transitionDelay: `${350 * pace}ms`, transitionDuration: `${600 * pace}ms` }}
       />
       <i
         className={`life-bar-now ${model.baseClass}`}
-        style={{ width: `${model.fillPercent}%` }}
+        style={{ width: `${model.fillPercent}%`, transitionDuration: `${250 * pace}ms, ${300 * pace}ms` }}
       />
       <i
         className="life-bar-under"
@@ -74,6 +76,7 @@ export function LifeBarTrack({ model, className = "" }: LifeBarTrackProps) {
         className="life-bar-over"
         style={{
           width: `${model.overPercent}%`,
+          transitionDuration: `${350 * pace}ms`,
           backgroundColor: overColor ?? undefined,
           boxShadow: overColor ? `0 0 8px ${overColor}` : undefined,
         }}

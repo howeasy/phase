@@ -81,8 +81,10 @@ function castArcMountedSelector(
   switch (mode) {
     case "cast":
       return `[data-stack-entry="${objectId}"]`;
+    case "fetch":
     case "resolve-permanent":
       return `[data-permanent-card="${objectId}"]`;
+    case "token-source":
     case "resolve-spell":
       return undefined;
   }
@@ -298,6 +300,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
         ...previous,
         {
           id: nextDeathCloneId(),
+          snapshotSeq: pending.snapshotSeq,
           position: pending.position,
           image: outcome.image,
           timeScale: pending.timeScale,
@@ -377,6 +380,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     [],
   );
 
+  const presentationLifetime = useRef<AbortController | null>(null);
   const context = useMemo<ChoreographyContext>(
     () => ({
       stepEffects: activeStep?.effects ?? NO_STEP_EFFECTS,
@@ -407,12 +411,18 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     if (!activeStep) return;
 
     let heldMs = 0;
-    const playback = { ...context, holdStepFor: (ms: number) => { heldMs = Math.max(heldMs, ms); } };
+    presentationLifetime.current ??= new AbortController();
+    let presented = false;
+    const playback = { ...context, presentationLifetime: presentationLifetime.current.signal, holdStepFor: (ms: number) => {
+      if (presented) director.holdFor(activeStep, ms);
+      else heldMs = Math.max(heldMs, ms);
+    } };
     const board = presentBoardMoments(activeStep.effects, playback);
     for (const effect of activeStep.effects) {
       if (!board.handled.has(effect)) presentEffect(effect, playback);
     }
     director.presented(activeStep, heldMs);
+    presented = true;
     return () => {
       for (const stepTimeout of stepTimeoutsRef.current) clearTimeout(stepTimeout);
       board.dispose();
@@ -814,6 +824,8 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   useEffect(() => {
     const stopAnimation = useAnimationStore.subscribe((state, previous) => {
       if (state.abandonedSnapshotSeq === previous.abandonedSnapshotSeq) return;
+      presentationLifetime.current?.abort();
+      presentationLifetime.current = null;
       // A finished game keeps its presentation (`abandonPendingSnapshotCommits`)
       // rather than going through `director.abandon`, so the flights it strands
       // are discarded here too.
@@ -827,6 +839,8 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     const stopGame = useGameStore.subscribe((state, previous) => {
       if (state.gameSessionGeneration !== previous.gameSessionGeneration
         || (state.pendingUndoId !== previous.pendingUndoId && state.pendingUndoId !== null)) {
+        presentationLifetime.current?.abort();
+        presentationLifetime.current = null;
         clearCardLandings();
       }
       if (state.lastCommittedSeq !== previous.lastCommittedSeq) {
@@ -863,6 +877,8 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       clearTokenArrivals();
     });
     return () => {
+      presentationLifetime.current?.abort();
+      presentationLifetime.current = null;
       stopAnimation();
       stopGame();
     };
@@ -1007,6 +1023,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
           key={`shatter-${shatter.id}`}
           position={shatter.position}
           image={shatter.image}
+          snapshotSeq={shatter.snapshotSeq}
           timeScale={shatter.timeScale}
           onComplete={() => handleShatterComplete(shatter.id)}
         />
@@ -1059,9 +1076,11 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
           key={`arc-${arc.id}`}
           from={arc.from}
           to={arc.to}
+          objectId={arc.objectId}
           snapshot={arc.snapshot}
           mode={arc.mode}
           timeScale={arc.timeScale}
+          snapshotSeq={arc.snapshotSeq}
           onComplete={() => handleCastArcComplete(arc.id, arc.objectId, arc.snapshotSeq, arc.mode)}
         />
       ))}
@@ -1076,6 +1095,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
           showBack={draw.showBack}
           timeScale={draw.timeScale}
           delayMs={draw.delayMs}
+          snapshotSeq={draw.snapshotSeq}
           reduceMotion={draw.reduceMotion}
           onComplete={() => handleHandDrawComplete(draw)}
         />
@@ -1089,6 +1109,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
         <MillRevealAnimation
           key={`mill-${mill.id}`}
           cards={mill.cards}
+          snapshotSeq={mill.snapshotSeq}
           timing={mill.timing}
           timeScale={mill.timeScale}
           from={mill.from}
@@ -1102,6 +1123,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
         <RippleRevealAnimation
           key={`ripple-${ripple.id}`}
           cards={ripple.cards}
+          snapshotSeq={ripple.snapshotSeq}
           from={ripple.from}
           timeScale={ripple.timeScale}
           onComplete={() => handleRippleRevealComplete(ripple.id)}
@@ -1155,7 +1177,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
             color={f.color}
             damage={f.damage}
             onComplete={() => handleFloatComplete(f.id)}
-            speedMultiplier={speedMultiplier}
+            speedMultiplier={f.pace}
           />
         ))}
       </AnimatePresence>

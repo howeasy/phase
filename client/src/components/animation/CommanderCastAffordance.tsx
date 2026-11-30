@@ -84,6 +84,7 @@ export function CommanderCastAffordance({
   calm,
   hintSide,
 }: CommanderCastAffordanceProps) {
+  const pace = usePreferencesStore(s => s.animationSpeedMultiplier * s.pacingMultipliers.effects);
   const { t } = useTranslation("game");
   const hintRef = useRef<HTMLDivElement>(null);
   // A side choice alone cannot bound a translated label at phone widths.
@@ -169,6 +170,7 @@ export function CommanderCastAffordance({
         data-testid="commander-cast-line"
         className="absolute left-1/2 w-[250%] -translate-x-1/2 border-t-2 border-dashed transition-opacity duration-150"
         style={{
+          transitionDuration: `${150 * pace}ms`,
           top: lineOffset,
           opacity: armed && !calm ? 0 : 1,
           borderColor: `rgba(${palette.rgb},.75)`,
@@ -180,6 +182,7 @@ export function CommanderCastAffordance({
           data-testid="commander-cast-chevrons"
           className="absolute left-1/2 w-8 -translate-x-1/2 transition-opacity duration-150"
           style={{
+            transitionDuration: `${150 * pace}ms`,
             top: -CHEVRON_TOP_PX,
             opacity: armed ? 0 : 1,
           }}
@@ -192,7 +195,8 @@ export function CommanderCastAffordance({
               }`}
               style={{
                 borderColor: palette.solid,
-                animationDelay: `${index * 0.12}s`,
+                animationDuration: `${pace}s`,
+                animationDelay: `${index * 0.12 * pace}s`,
               }}
             />
           ))}
@@ -213,7 +217,8 @@ export function CommanderCastAffordance({
                 background: palette.pale,
                 boxShadow: `0 0 9px 2px ${palette.solid}`,
                 opacity: 0,
-                animationDelay: `${(index * 0.13).toFixed(2)}s`,
+                animationDuration: `${(armed ? 600 : 1100) * pace}ms`,
+                animationDelay: `${index * 130 * pace}ms`,
               } as CSSProperties}
             />
           ))}
@@ -280,13 +285,15 @@ export function CommanderCastBurst({
   burst: CommanderCastBurstState | null;
   onDone: (key: number) => void;
 }) {
+  const pace = usePreferencesStore(s => s.animationSpeedMultiplier * s.pacingMultipliers.effects);
+  const durationMs = (burst?.look === "signature" ? 560 : 420) * pace;
   useEffect(() => {
     if (burst === null) return;
     // `animationend` does not fire in every test/embedded renderer; the
-    // timeout is the same length as the longest mock-up burst.
-    const timer = window.setTimeout(() => onDone(burst.key), burst.look === "signature" ? 620 : 480);
+    // watchdog follows the visual clock, including slower settings.
+    const timer = window.setTimeout(() => onDone(burst.key), durationMs + 60);
     return () => window.clearTimeout(timer);
-  }, [burst, onDone]);
+  }, [burst, onDone, durationMs]);
 
   if (burst === null || typeof document === "undefined") return null;
   const palette = burst.look === "signature" ? VIOLET : GOLD;
@@ -301,6 +308,7 @@ export function CommanderCastBurst({
       className={round ? "commander-cast-ripple" : "commander-cast-spark"}
       onAnimationEnd={() => onDone(burst.key)}
       style={{
+        animationDuration: `${durationMs}ms`,
         position: "fixed",
         left: round ? burst.left + burst.width / 2 - 50 : burst.left,
         top: round ? burst.top + burst.height / 2 - 50 : burst.top,

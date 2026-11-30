@@ -62,7 +62,7 @@ function setGameStores(
 ): LegacyDispatch {
   const legacyDispatch = options.legacyDispatch ?? vi.fn<LegacyDispatch>().mockResolvedValue([]);
   const gameState = options.gameState === undefined
-    ? waitingFor ? buildGameState({ waiting_for: waitingFor }) : null
+    ? waitingFor ? buildGameState({ waiting_for: waitingFor, derived: { pass_destination: { type: "Unknown" } } }) : null
     : options.gameState;
 
   useGameStore.setState({
@@ -140,6 +140,7 @@ describe("Space priority dispatch authorization", () => {
       active_player: 0,
       priority_player: 1,
       turn_decision_controller: 1,
+      derived: { pass_destination: { type: "Resolve" } },
     });
     const legacyDispatch = seedGame("online", waitingFor, {
       activePlayerId: 1,
@@ -152,6 +153,14 @@ describe("Space priority dispatch authorization", () => {
     expect(dispatchActionMock).toHaveBeenCalledOnce();
     expect(dispatchActionMock).toHaveBeenCalledWith({ type: "PassPriority" });
     expect(legacyDispatch).not.toHaveBeenCalled();
+  });
+
+  it("does not submit even for the priority owner when the engine withholds pass", () => {
+    const waitingFor = buildPriorityWaitingFor({ data: { player: 0 } });
+    seedGame("ai", waitingFor, { gameState: buildGameState({ waiting_for: waitingFor, derived: {} }) });
+    mountKeyboard();
+    pressSpace();
+    expect(dispatchActionMock).not.toHaveBeenCalled();
   });
 
   it.each([

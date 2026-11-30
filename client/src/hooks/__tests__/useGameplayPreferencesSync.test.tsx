@@ -18,7 +18,7 @@ const gameState = {} as GameState;
 
 describe("useGameplayPreferencesSync", () => {
   beforeEach(() => {
-    vi.mocked(dispatchActionForGameSession).mockClear();
+    vi.mocked(dispatchActionForGameSession).mockReset().mockResolvedValue(true);
     usePreferencesStore.setState({
       phaseStops: [],
       priorityPassingMode: "Standard",
@@ -121,7 +121,7 @@ describe("useGameplayPreferencesSync", () => {
   it("retries rejected sends without duplicating successful preferences", async () => {
     vi.mocked(dispatchActionForGameSession)
       .mockRejectedValueOnce(new Error("transient"))
-      .mockResolvedValue(undefined);
+      .mockResolvedValue(true);
     useGameStore.setState({ adapter, gameState, engineCommitEpoch: 1 });
     renderHook(() => useGameplayPreferencesSync());
 
@@ -150,6 +150,22 @@ describe("useGameplayPreferencesSync", () => {
 
     act(() => usePreferencesStore.getState().setPhaseStops([]));
     await waitFor(() => expect(dispatchActionForGameSession).toHaveBeenCalledTimes(4));
+  });
+
+  it("retries a superseded mode on the same adapter and adopts the next game's snapshot", async () => {
+    useGameStore.setState({ adapter, gameState: { ...gameState, game_number: 1 }, gameMode: "ai" });
+    renderHook(() => useGameplayPreferencesSync());
+    await waitFor(() => expect(dispatchActionForGameSession).toHaveBeenCalledTimes(3));
+    vi.mocked(dispatchActionForGameSession).mockResolvedValueOnce(false);
+    act(() => usePreferencesStore.getState().setPriorityPassingMode("AutoPass"));
+    await waitFor(() => expect(dispatchActionForGameSession).toHaveBeenCalledTimes(4));
+    act(() => useGameStore.setState({ engineCommitEpoch: 1 }));
+    await waitFor(() => expect(dispatchActionForGameSession).toHaveBeenCalledTimes(5));
+    const retry = vi.mocked(dispatchActionForGameSession).mock.calls[4];
+    expect(retry[0]).toEqual({ type: "SetPriorityPassingMode", data: { mode: "AutoPass" } });
+    act(() => useGameStore.setState({ gameState: { ...gameState, game_number: 2 }, engineCommitEpoch: 2 }));
+    await waitFor(() => expect(dispatchActionForGameSession).toHaveBeenCalledTimes(6));
+    expect(vi.mocked(dispatchActionForGameSession).mock.calls[5]).toEqual(retry);
   });
 
   it("holds preferences while the engine freezes them, and sends them once it stops", async () => {

@@ -81,7 +81,7 @@ export function PriorityControl({ className }: { className?: string } = {}) {
         aria-label={t("priorityControl.label")}
         aria-describedby={descriptionId}
         onKeyDown={keepActivationKeys}
-        className="grid min-w-0 flex-1 grid-cols-4 gap-0.5 rounded-[10px] border border-white/10 bg-black/30 p-[3px]"
+        className="grid min-w-0 flex-1 grid-cols-2 gap-0.5 sm:grid-cols-4 rounded-[10px] border border-white/10 bg-black/30 p-[3px]"
       >
         {PRIORITY_PASSING_MODES.map((option) => (
           <button
@@ -89,7 +89,7 @@ export function PriorityControl({ className }: { className?: string } = {}) {
             type="button"
             aria-pressed={option === mode}
             onClick={() => setMode(option)}
-            className={`min-h-8 min-w-0 rounded-[7px] px-0.5 py-1 text-[10px] font-semibold leading-tight [overflow-wrap:anywhere] transition-colors duration-150 lg:text-[11px] ${segmentClass(option, option === mode)}`}
+            className={`min-h-8 min-w-0 rounded-[7px] px-0.5 py-1 text-[10px] font-semibold leading-tight break-words transition-colors duration-150 lg:text-[11px] ${segmentClass(option, option === mode)}`}
           >
             {t(`priorityControl.${option}`)}
           </button>

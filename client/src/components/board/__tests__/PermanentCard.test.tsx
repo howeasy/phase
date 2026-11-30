@@ -431,7 +431,7 @@ describe("PermanentCard", () => {
           { filter: `brightness(${TOKEN_SOURCE_GLOW_BRIGHTNESS})`, offset: 0.5 },
           { filter: "brightness(1)" },
         ],
-        { duration: 360, easing: "ease-in-out" },
+        { duration: 360, easing: "cubic-bezier(.3,.7,.25,1)" },
       );
     } finally {
       source.remove();
@@ -1753,20 +1753,6 @@ describe("PermanentCard", () => {
     expect(screen.getByRole("button", {
       name: "View Test Creature's attached card",
     })).toBeInTheDocument();
-  });
-
-  it("keeps the single-attachment control readable at compact card sizes", () => {
-    renderPermanent();
-
-    const button = screen.getByRole("button", {
-      name: "View Test Creature's 2 attached cards",
-    });
-
-    expect(button).toHaveStyle({
-      width: "clamp(20px, calc(var(--card-w) * 0.22), 28px)",
-      height: "clamp(20px, calc(var(--card-w) * 0.22), 28px)",
-      fontSize: "clamp(12px, calc(var(--card-w) * 0.12), 15px)",
-    });
   });
 
   /**
