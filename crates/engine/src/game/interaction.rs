@@ -5489,7 +5489,10 @@ fn pass_choice_id(interaction: &InteractionId, state: &GameState) -> Interaction
 
 /// The viewer's legal priority pass, independent of the bounded choice list.
 /// Called only for a viewer with a pass destination.
-pub(super) fn pass_submission(state: &GameState, viewer: PlayerId) -> Option<InteractionSubmission> {
+pub(super) fn pass_submission(
+    state: &GameState,
+    viewer: PlayerId,
+) -> Option<InteractionSubmission> {
     let slot = state.active_interaction_slots.iter().find(|slot| {
         let owner = PlayerId(slot.semantic_owner);
         !state.priority_passes.contains(&owner)
@@ -12006,7 +12009,9 @@ fn materialize_response(
     if matches!(authoritative_state.waiting_for, WaitingFor::Priority { .. })
         && *choice_id == pass_choice_id(interaction_id, authoritative_state)
     {
-        if authoritative_state.priority_passes.contains(&semantic_owner)
+        if authoritative_state
+            .priority_passes
+            .contains(&semantic_owner)
             || super::priority::pass_priority_legality(authoritative_state, semantic_owner).is_err()
         {
             return Err(InteractionReasonCode::ConstraintUnsatisfied);

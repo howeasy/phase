@@ -344,7 +344,9 @@ fn oversized_priority_view_still_offers_a_bound_pass() {
     let filtered = filter_state_for_viewer(state, P0);
     let derived = derive_filtered_views(state, &filtered, Some(P0));
     assert!(derived.pass_destination.is_some());
-    let pass = derived.pass_submission.expect("standalone viewer capability");
+    let pass = derived
+        .pass_submission
+        .expect("standalone viewer capability");
     assert!(submit_interaction(state, P1, pass.clone()).is_err());
     submit_interaction(state, P0, pass).expect("pass despite the oversized projection");
     assert_eq!(state.waiting_for, WaitingFor::Priority { player: P1 });
@@ -431,10 +433,16 @@ fn ankh_trigger_invalidates_the_land_players_queued_pass_but_not_a_fresh_pass() 
     )
     .unwrap();
     assert_ne!(state.state_revision, revision);
-    assert_eq!(pass(state), fresh, "the queued pass still answers this Ankh trigger");
+    assert_eq!(
+        pass(state),
+        fresh,
+        "the queued pass still answers this Ankh trigger"
+    );
     let filtered = filter_state_for_viewer(state, P0);
     assert_eq!(
-        derive_filtered_views(state, &filtered, Some(P0)).pass_submission.as_ref(),
+        derive_filtered_views(state, &filtered, Some(P0))
+            .pass_submission
+            .as_ref(),
         Some(&fresh)
     );
     assert!(state.priority_passing_interrupted(P0));

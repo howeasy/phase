@@ -245,10 +245,11 @@ fn waylay_repeated_cleanup_drains_mana_before_the_second_exile_trigger() {
         sc.add_real_card(P0, "Plains", Zone::Battlefield, db);
     }
     let tap_plains = |runner: &mut GameRunner| {
-        let tap = engine::game::mana_sources::activatable_mana_actions_for_player(runner.state(), P0)
-            .into_iter()
-            .find(|action| matches!(action, GameAction::TapLandForMana { .. }))
-            .expect("an untapped Plains");
+        let tap =
+            engine::game::mana_sources::activatable_mana_actions_for_player(runner.state(), P0)
+                .into_iter()
+                .find(|action| matches!(action, GameAction::TapLandForMana { .. }))
+                .expect("an untapped Plains");
         runner.act(tap).unwrap();
     };
     let mut runner = sc.build();
@@ -266,7 +267,10 @@ fn waylay_repeated_cleanup_drains_mana_before_the_second_exile_trigger() {
     assert_eq!(runner.state().phase, Phase::Cleanup);
     assert_eq!(runner.state().stack.back().unwrap().source_id, first);
     runner.advance_until_stack_empty();
-    assert_eq!(runner.state().waiting_for, WaitingFor::Priority { player: P0 });
+    assert_eq!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player: P0 }
+    );
     for _ in 0..3 {
         tap_plains(&mut runner);
     }
@@ -280,7 +284,10 @@ fn waylay_repeated_cleanup_drains_mana_before_the_second_exile_trigger() {
     assert_eq!(runner.state().turn_number, turn);
     assert_eq!(runner.state().phase, Phase::Cleanup);
     assert_eq!(runner.state().stack.back().unwrap().source_id, second);
-    assert_eq!(runner.state().waiting_for, WaitingFor::Priority { player: P0 });
+    assert_eq!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player: P0 }
+    );
     // CR 500.5 + CR 514.3a: the second exile trigger cannot be answered with the first step's mana.
     assert_eq!(runner.state().players[0].mana_pool.total(), 0);
 }

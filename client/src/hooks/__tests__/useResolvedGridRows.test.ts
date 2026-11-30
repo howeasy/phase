@@ -192,3 +192,10 @@ describe("preferencesStore v15→v16 migration", () => {
     expect(resolveGridRows(state.flexLayout.gridBands, false)).toBe(LEGACY_DESKTOP_ROWS);
   });
 });
+
+describe("resolveGridRows with an unreadable saved track", () => {
+  it("falls back to the stock rows instead of emitting invalid CSS", () => {
+    const saved = { top: 12, bottom: { pct: 30, pxCap: 240 } } as unknown as Parameters<typeof resolveGridRows>[0];
+    expect(resolveGridRows(saved, false)).toBe("minmax(0,min(12%,100px)) 1fr minmax(0,min(30%,240px))");
+  });
+});

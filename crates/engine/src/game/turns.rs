@@ -3551,7 +3551,10 @@ pub(super) fn validate_cleanup_selection(
         } => {
             *player == seat
                 && *offered == count
-                && state.players.iter().any(|p| p.id == seat && p.hand_matches(cards))
+                && state
+                    .players
+                    .iter()
+                    .any(|p| p.id == seat && p.hand_matches(cards))
         }
         WaitingFor::NamedChoice { .. } => {
             next_cleanup_prompt(state, &batch.choices) == state.waiting_for
