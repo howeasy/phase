@@ -364,7 +364,7 @@ export function ActionButton() {
           <>
             <button
               disabled
-              className={gameButtonClass({ tone: "slate", size: "lg", disabled: true, className: primaryButtonClass })}
+              className={gameButtonClass({ tone: "slate", size: "lg", solid: true, disabled: true, className: primaryButtonClass })}
             >
               {t("actionButton.waiting")}
             </button>
@@ -417,7 +417,7 @@ export function ActionButton() {
           <>
             <button
               disabled
-              className={gameButtonClass({ tone: "slate", size: "lg", disabled: true, className: primaryButtonClass })}
+              className={gameButtonClass({ tone: "slate", size: "lg", solid: true, disabled: true, className: primaryButtonClass })}
             >
               {t("actionButton.waiting")}
             </button>
@@ -497,21 +497,25 @@ export function ActionButton() {
                 </GameplayTooltip>
               </button>
             )}
-            {destination && <button
+            {/* The button never disappears: without a destination it passes under
+                its plain name. */}
+            <button
               disabled={actionBlocked}
               onClick={() => dispatchAction({ type: "PassPriority" })}
               aria-describedby={priorityTooltipId}
               aria-keyshortcuts="Space"
               className={gameButtonClass({
-                tone: resolves ? "emerald" : destination.type === "NextTurn" ? "amber" : "blue",
+                tone: !destination || resolves ? "emerald" : destination.type === "NextTurn" ? "amber" : "blue",
                 size: "lg", solid: true, disabled: actionBlocked,
                 className: `${primaryButtonClass} group relative ${attentionClass}`,
               })}
             >
               <span className="flex flex-col items-center">
-                <span>{destination.type === "Resolve"
-                  ? t("actionButton.resolve")
-                  : t(`passDestination.${destination.type === "Step" ? destination.data : "NextTurn"}`)}</span>
+                <span>{!destination
+                  ? t("actionButton.pass")
+                  : destination.type === "Resolve"
+                    ? t("actionButton.resolve")
+                    : t(`passDestination.${destination.type === "Step" ? destination.data : "NextTurn"}`)}</span>
                 <span aria-hidden className="text-[10px] font-medium opacity-80">
                   {t("actionButton.passHint")}
                 </span>
@@ -519,14 +523,14 @@ export function ActionButton() {
               <GameplayTooltip id={priorityTooltipId}>
                 {resolves ? t("actionButton.resolveTooltip") : t("actionButton.priorityTooltip")}
               </GameplayTooltip>
-            </button>}
+            </button>
           </>
         )}
 
         {dock.kind === "priority" && !dock.mine && (
           <button
             disabled
-            className={gameButtonClass({ tone: "slate", size: "lg", disabled: true, className: primaryButtonClass })}
+            className={gameButtonClass({ tone: "slate", size: "lg", solid: true, disabled: true, className: primaryButtonClass })}
           >
             {t("actionButton.waiting")}
           </button>
@@ -536,7 +540,7 @@ export function ActionButton() {
           <>
             <button
               disabled
-              className={gameButtonClass({ tone: "slate", size: "lg", disabled: true, className: primaryButtonClass })}
+              className={gameButtonClass({ tone: "slate", size: "lg", solid: true, disabled: true, className: primaryButtonClass })}
             >
               {dock.mine ? (
                 <span className="flex flex-col items-center">
@@ -567,7 +571,7 @@ export function ActionButton() {
           <>
             <button
               disabled
-              className={gameButtonClass({ tone: "slate", size: "lg", disabled: true, className: primaryButtonClass })}
+              className={gameButtonClass({ tone: "slate", size: "lg", solid: true, disabled: true, className: primaryButtonClass })}
             >
               <span className="flex flex-col items-center">
                 <span>{t("actionButton.resolveAll")}</span>
@@ -586,7 +590,7 @@ export function ActionButton() {
           <>
             <button
               disabled
-              className={gameButtonClass({ tone: "slate", size: "lg", disabled: true, className: primaryButtonClass })}
+              className={gameButtonClass({ tone: "slate", size: "lg", solid: true, disabled: true, className: primaryButtonClass })}
             >
               {dock.mine ? (
                 <span className="flex flex-col items-center">
