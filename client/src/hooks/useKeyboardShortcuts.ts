@@ -68,6 +68,12 @@ export function useKeyboardShortcuts({
   }, []);
 
   useEffect(() => {
+    // `e.code`s of Space/Enter presses the ability chooser swallowed while it
+    // was open. The player may still be holding the key when the chooser
+    // closes (the press confirmed the choice), so the key's auto-repeats must
+    // not fall through to the game shortcuts. Cleared only by that key's
+    // keyup or by window blur.
+    const suppressedKeys = new Set<string>();
     const handler = (e: KeyboardEvent) => {
       // Don't fire shortcuts when typing in input fields
       const target = e.target as HTMLElement;
@@ -79,6 +85,9 @@ export function useKeyboardShortcuts({
       ) {
         return;
       }
+
+      // Capture already cancelled any native activation of a held key.
+      if (suppressedKeys.has(e.code || e.key)) return;
 
       // A dialog and a stack entry own their activation keys: they must never
       // fall through to the priority pass behind them.
@@ -118,6 +127,19 @@ export function useKeyboardShortcuts({
           e.preventDefault();
           uiState.setHelpSheetOpen(false);
         }
+        return;
+      }
+
+      // An open ability chooser owns Space / Enter: the focused option button
+      // must activate natively (a fresh press confirms the choice), so these
+      // keys must neither pass priority nor toggle auto-pass behind it.
+      // Escape still falls through to its own handling below.
+      // The capture-phase recorder below already marks these keys, so this
+      // branch is the second line of defence if that recorder is bypassed.
+      if (uiState.pendingAbilityChoice != null && (e.key === " " || e.key === "Enter")) {
+        // Remember the physical key: if it is still down when the chooser
+        // closes, its repeats must stay inert.
+        suppressedKeys.add(e.code || e.key);
         return;
       }
 
@@ -264,9 +286,50 @@ export function useKeyboardShortcuts({
       }
     };
 
+    // Record before FocusScope stops bubbling. Returning from the shortcut
+    // handler alone is not enough: a restored Pass button also activates
+    // natively on Enter repeats or Space release.
+    const captureHeldKeyHandler = (e: KeyboardEvent) => {
+      const choosing = useUiStore.getState().pendingAbilityChoice != null;
+      if (e.key === " " || e.key === "Enter" || e.key === "Spacebar") {
+        const key = e.code || e.key;
+        const inDialog = e.target instanceof Element
+          && e.target.closest("dialog, [role=dialog]") !== null;
+        if (suppressedKeys.has(key) || (choosing && (e.repeat || !inDialog))) {
+          e.preventDefault();
+        }
+        if (choosing) suppressedKeys.add(key);
+      }
+      if (!choosing) return;
+      // Undo remains available from the focused chooser. FocusScope deliberately
+      // stops bubbling shortcuts, so route only plain Z through the existing
+      // authority before that boundary; preserve input and remote-mode gates.
+      if ((e.key === "z" || e.key === "Z") && !e.ctrlKey && !e.metaKey) {
+        handler(e);
+        if (e.defaultPrevented) e.stopPropagation();
+      }
+    };
+
+    // A fresh Space must still click its option on keyup. If the chooser has
+    // closed instead, cancel that release before it can click restored focus.
+    // Capture is required even when another focus scope stops propagation.
+    const keyupHandler = (e: KeyboardEvent) => {
+      if (suppressedKeys.delete(e.code || e.key)
+        && useUiStore.getState().pendingAbilityChoice == null) {
+        e.preventDefault();
+      }
+    };
+    const blurHandler = () => suppressedKeys.clear();
+
+    window.addEventListener("keydown", captureHeldKeyHandler, true);
     window.addEventListener("keydown", handler);
+    window.addEventListener("keyup", keyupHandler, true);
+    window.addEventListener("blur", blurHandler);
     return () => {
+      window.removeEventListener("keydown", captureHeldKeyHandler, true);
       window.removeEventListener("keydown", handler);
+      window.removeEventListener("keyup", keyupHandler, true);
+      window.removeEventListener("blur", blurHandler);
     };
   }, [sandboxToolsAvailable]);
 }

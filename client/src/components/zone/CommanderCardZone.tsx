@@ -18,6 +18,10 @@ import { useUnplayableNudge } from "../../hooks/useUnplayableNudge.ts";
 import { useCardHover } from "../../hooks/useCardHover.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
 import { useFlightVeil } from "../../hooks/useFlightVeil.ts";
+import {
+  useIsPendingChoiceSource,
+  usePendingChoiceRingClass,
+} from "../../hooks/useIsPendingChoiceSource.ts";
 import { useLocalizedCardName } from "../../hooks/useEngineCardData.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { getPlayerId, useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
@@ -90,6 +94,9 @@ function CommanderCard({
   );
   const inspectObject = useUiStore((s) => s.inspectObject);
   const setPendingAbilityChoice = useUiStore((s) => s.setPendingAbilityChoice);
+  // 441: the ability chooser marks its source with a steady cyan ring.
+  const isPendingChoiceSource = useIsPendingChoiceSource(commander.id);
+  const pendingChoiceRingClass = usePendingChoiceRingClass(commander.id);
   // Canonical art path (services/cardImageLookup): resolve by the engine's
   // `printed_ref.oracle_id` + face name, exactly as every other object surface
   // (PermanentCard, StackEntry, GraveyardPile, CardPreview) does. The bare
@@ -157,8 +164,8 @@ function CommanderCard({
   // CR 702.49d: commander ninjutsu returns an unblocked attacker and puts this
   // commander onto the battlefield tapped and attacking. The engine emits one
   // ActivateNinjutsu per returnable attacker; route through the shared dispatch
-  // authority so a lone option fires immediately and multiple options surface
-  // the choice modal — mirroring hand-zone ninjutsu (PlayerHand.playCard).
+  // authority so a lone option fires only when confirmation is off, mirroring
+  // hand-zone ninjutsu (PlayerHand.playCard).
   const activateNinjutsu = () => {
     const auto = resolveSingleActionDispatch(ninjutsuActions, commander);
     if (auto) {
@@ -426,7 +433,7 @@ function CommanderCard({
       <motion.div
         ref={nudgeRef}
         data-card-carry
-        className={`relative h-full w-full rounded-lg transition-shadow duration-150 ${roseEdge ? UNPLAYABLE_ROSE_EDGE : ""}`}
+        className={`relative h-full w-full rounded-lg ${pendingChoiceRingClass} ${!isPendingChoiceSource && roseEdge ? UNPLAYABLE_ROSE_EDGE : ""}`}
         style={carry.enabled
           ? {
               transform: carry.transform,
@@ -504,8 +511,10 @@ function CommanderCard({
         </div>
       )}
 
-      {/* Actionable glow ring — castable or commander-ninjutsu available */}
-      {(canCast || canNinjutsu) && (
+      {/* Actionable glow ring — castable or commander-ninjutsu available. The
+          pending-choice ring on this carried face replaces the ordinary cyan
+          affordance while the chooser is open. */}
+      {(canCast || canNinjutsu) && !isPendingChoiceSource && (
         <div className={`absolute inset-0 rounded-lg ${CASTABLE_AFFORDANCE_ACTIVE}`} />
       )}
 

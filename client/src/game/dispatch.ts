@@ -1440,6 +1440,11 @@ function enqueueRemoteUpdate(
 /**
  * Restore a previously captured game-state snapshot or trusted persistence envelope.
  * Returns null on success, or an error message string on failure.
+ *
+ * A restore replaces the board, so an open ability-choice prompt
+ * (`pendingAbilityChoice`) is dropped with it: the restored state may no longer
+ * contain the object the prompt named, and a prompt with nothing to show would
+ * still block pointer input and the Enter/Space shortcuts.
  */
 export async function restoreGameState(
   state: PersistedGameState,
@@ -1448,6 +1453,11 @@ export async function restoreGameState(
   const { adapter, gameId } = useGameStore.getState();
   if (!adapter) return "No adapter available";
 
+  // A restore replaces the board wholesale, so any choice prompt that referred
+  // to it is gone with it. Leaving it set would keep `DialogHost`'s overlay
+  // intercepting pointer input and `useKeyboardShortcuts` swallowing
+  // Enter/Space with no modal left to answer (441).
+  useUiStore.getState().setPendingAbilityChoice(null);
   abandonPendingDispatches();
   try {
     await adapter.restoreState(state);
@@ -1517,6 +1527,10 @@ let latestUndoId = 0;
  * Nothing is abandoned when there is nothing to undo, or during an undo, so
  * such a press leaves the work in flight alone. Nothing is rethrown: the Undo
  * controls fire and forget.
+ *
+ * The player's ability-choice prompt is the one thing dropped on every undo:
+ * the restored state may no longer contain its object, and a prompt with
+ * nothing to show would still block pointer input and the Enter/Space shortcuts.
  */
 export async function undoLastAction(): Promise<void> {
   const store = useGameStore.getState();
@@ -1546,6 +1560,8 @@ export async function undoLastAction(): Promise<void> {
   };
 
   abandonPendingDispatches({ cause: "undo" });
+  // The chooser belongs to the board being undone, not the restored timeline.
+  useUiStore.getState().setPendingAbilityChoice(null);
   // Before the first await: from the restore on, the engine may hold the
   // restored state while the store still shows the one being undone.
   latestUndoId += 1;

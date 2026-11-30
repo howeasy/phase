@@ -1,17 +1,28 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { GameObject } from "../../../adapter/types.ts";
+import type { GameAction, GameObject } from "../../../adapter/types.ts";
+import { dispatchAction } from "../../../game/dispatch.ts";
 import { useCardBackImage, useCardImage } from "../../../hooks/useCardImage.ts";
 import { useCardHover } from "../../../hooks/useCardHover.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
+import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
-import { buildGameState, buildPlayers } from "../../../test/factories/gameStateFactory.ts";
+import {
+  buildGameState,
+  buildPlayers,
+  buildPriorityWaitingFor,
+} from "../../../test/factories/gameStateFactory.ts";
 import { ZONE_THEME } from "../../../viewmodel/zoneAffordance.ts";
 import { CompanionFanCard } from "../CompanionFanCard.tsx";
 import { MobileHandDrawer } from "../MobileHandDrawer.tsx";
 import { OpponentHand } from "../OpponentHand.tsx";
+
+vi.mock("../../../game/dispatch.ts", () => ({
+  dispatchAction: vi.fn(),
+  dispatchInteraction: vi.fn(),
+}));
 
 vi.mock("../../../hooks/useCardImage.ts", () => ({
   useCardBackImage: vi.fn(() => ({ src: "installed-back.png", isLoading: false })),
@@ -283,5 +294,202 @@ describe("visual-pack owned hand surfaces", () => {
     expect(screen.queryByRole("img", { name: "Mobile Hand Card" })).not.toBeInTheDocument();
     expect(useUiStore.getState().mobileHandOpen).toBe(false);
     expect(useUiStore.getState().inspectedObjectId).toBeNull();
+  });
+});
+
+/**
+ * 441 — the mobile drawer routes a lone non-mana `ActivateAbility` to the
+ * chooser while `confirmActivations` is on, and dispatches it while off.
+ * The drawer itself gets no ring (spec §2: it closes when the chooser opens).
+ * Fixture: Pride of the Clouds, copied from its printed card-data entry. Its
+ * Forecast ability (CR 702.57a-b: activated from hand, revealing the card,
+ * only during its controller's upkeep and once each turn) names Hand as its
+ * activation zone (CR 113.6), so the engine publishes it for the card in
+ * hand. The game is in the local player's upkeep with priority, and the
+ * seeded pool pays the printed {2}{W}{U}.
+ */
+describe("mobile hand drawer activation confirm setting (441)", () => {
+  function seedDrawerForecast(confirm: boolean) {
+    const card = buildGameObject({
+      id: 33,
+      owner: 0,
+      controller: 0,
+      zone: "Hand",
+      name: "Pride of the Clouds",
+      card_types: { core_types: ["Creature"], supertypes: [], subtypes: ["Elemental", "Cat"] },
+      mana_cost: { type: "Cost", shards: ["White", "Blue"], generic: 0 },
+      power: 1,
+      toughness: 1,
+      base_power: 1,
+      base_toughness: 1,
+      color: ["White", "Blue"],
+      base_color: ["White", "Blue"],
+      keywords: ["Flying"],
+      base_keywords: ["Flying"],
+      abilities: [
+        {
+          kind: "Activated",
+          effect: {
+            type: "Token",
+            name: "Bird",
+            power: { type: "Fixed", value: 1 },
+            toughness: { type: "Fixed", value: 1 },
+            types: ["Creature", "Bird"],
+            colors: ["White", "Blue"],
+            keywords: ["Flying"],
+            tapped: false,
+            count: { type: "Fixed", value: 1 },
+            owner: { type: "Controller" },
+            enters_attacking: false,
+          },
+          cost: {
+            type: "Composite",
+            costs: [
+              {
+                type: "Mana",
+                cost: { type: "Cost", shards: ["White", "Blue"], generic: 2 },
+              },
+              { type: "Reveal", count: { type: "Fixed", value: 1 } },
+            ],
+          },
+          sub_ability: null,
+          duration: null,
+          description:
+            "Forecast \u2014 {2}{W}{U}, Reveal ~ from your hand: Create a 1/1 white and blue Bird creature token with flying.",
+          target_prompt: null,
+          activation_restrictions: [{ type: "DuringYourUpkeep" }, { type: "OnlyOnceEachTurn" }],
+          activation_zone: "Hand",
+          condition: null,
+          optional_targeting: false,
+          optional: false,
+          forward_result: false,
+        },
+      ] as unknown as GameObject["abilities"],
+      static_definitions: [
+        {
+          mode: "Continuous",
+          affected: { type: "SelfRef" },
+          modifications: [
+            {
+              type: "AddDynamicPower",
+              value: {
+                type: "Ref",
+                qty: {
+                  type: "ObjectCount",
+                  filter: {
+                    type: "Typed",
+                    type_filters: ["Creature"],
+                    controller: null,
+                    properties: [{ type: "Another" }, { type: "WithKeyword", value: "Flying" }],
+                  },
+                },
+              },
+            },
+            {
+              type: "AddDynamicToughness",
+              value: {
+                type: "Ref",
+                qty: {
+                  type: "ObjectCount",
+                  filter: {
+                    type: "Typed",
+                    type_filters: ["Creature"],
+                    controller: null,
+                    properties: [{ type: "Another" }, { type: "WithKeyword", value: "Flying" }],
+                  },
+                },
+              },
+            },
+          ],
+          condition: null,
+          affected_zone: null,
+          effect_zone: null,
+          active_zones: [],
+          characteristic_defining: false,
+          description: "~ gets +1/+1 for each other creature on the battlefield with flying.",
+        },
+      ],
+    });
+    const action: GameAction = {
+      type: "ActivateAbility",
+      data: { source_id: card.id, ability_index: 0 },
+    };
+    const waitingFor = buildPriorityWaitingFor();
+    useGameStore.setState({
+      gameMode: "local",
+      gameState: buildGameState({
+        players: buildPlayers([
+          {
+            id: 0,
+            hand: [card.id],
+            // Payable: {W}{U} plus two more mana covers the printed {2}{W}{U}.
+            mana_pool: {
+              mana: [
+                { color: "White", source_id: 1, pip_id: 1, snow: false, restrictions: [] },
+                { color: "Blue", source_id: 2, pip_id: 2, snow: false, restrictions: [] },
+                { color: "Colorless", source_id: 3, pip_id: 3, snow: false, restrictions: [] },
+                { color: "Colorless", source_id: 4, pip_id: 4, snow: false, restrictions: [] },
+              ],
+            },
+          },
+          1,
+        ]),
+        objects: buildObjectMap(card),
+        seat_order: [0, 1],
+        // CR 702.57b: Forecast is activated only during its controller's upkeep.
+        phase: "Upkeep",
+        active_player: 0,
+        priority_player: 0,
+        waiting_for: waitingFor,
+      }),
+      waitingFor,
+      legalActions: [action],
+      legalActionsByObject: { [String(card.id)]: [action] },
+      spellCosts: {},
+    });
+    useUiStore.setState({ mobileHandOpen: true, pendingAbilityChoice: null });
+    usePreferencesStore.setState({ confirmActivations: confirm });
+    mockUseCardImage.mockReturnValue({
+      src: "drawer-card.png",
+      isLoading: false,
+      isRotated: false,
+      isFlip: false,
+    });
+    return { card, action };
+  }
+
+  beforeEach(() => {
+    vi.mocked(dispatchAction).mockClear();
+    usePreferencesStore.setState({ confirmActivations: false });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    usePreferencesStore.setState({ confirmActivations: false });
+    useUiStore.setState({ mobileHandOpen: false, pendingAbilityChoice: null });
+  });
+
+  it("on: a lone non-mana ability opens the chooser instead of dispatching", () => {
+    const { card, action } = seedDrawerForecast(true);
+
+    const { container } = render(<MobileHandDrawer />);
+    fireEvent.click(container.querySelector(`[data-object-id="${card.id}"]`) as HTMLElement);
+
+    expect(dispatchAction).not.toHaveBeenCalled();
+    expect(useUiStore.getState().pendingAbilityChoice).toEqual({
+      objectId: card.id,
+      actions: [action],
+    });
+  });
+
+  it("off: the same lone ability dispatches", () => {
+    const { card, action } = seedDrawerForecast(false);
+
+    const { container } = render(<MobileHandDrawer />);
+    fireEvent.click(container.querySelector(`[data-object-id="${card.id}"]`) as HTMLElement);
+
+    expect(dispatchAction).toHaveBeenCalledWith(action);
+    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
   });
 });

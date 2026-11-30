@@ -14,6 +14,10 @@ import { useUiStore } from "../../stores/uiStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useLongPress } from "../../hooks/useLongPress.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
+import {
+  useIsPendingChoiceSource,
+  usePendingChoiceRingClass,
+} from "../../hooks/useIsPendingChoiceSource.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { getPlayerId, useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
@@ -1122,6 +1126,16 @@ const HandCard = memo(function HandCard({
       ? "shadow-[0_0_16px_4px_rgba(34,211,238,0.6)] ring-2 ring-cyan-400"
       : ""
     : "";
+  // 441: the ability chooser marks its source. No carry/play motion — the ring
+  // is the whole treatment.
+  const isPendingChoiceSource = useIsPendingChoiceSource(objectId);
+  const pendingChoiceRingClass = usePendingChoiceRingClass(objectId);
+  // The ring class is always non-empty (it carries the shadow transition even
+  // when this card is not the source), so the playable/selected treatment is
+  // gated on `isPendingChoiceSource`, never on the class string.
+  const faceRingClass = isPendingChoiceSource
+    ? pendingChoiceRingClass
+    : `${pendingChoiceRingClass} ${glowClass} ${isSelected ? "ring-2 ring-cyan-400" : ""}`;
 
   // One gesture, owned here: the release decision comes from the pointer, the
   // click that follows a moved drag is swallowed, and a refused or superseded
@@ -1287,7 +1301,7 @@ const HandCard = memo(function HandCard({
           // transform, so the playable glow and the selected ring must live
           // here too. On the outer wrapper they stayed axis-aligned while the
           // card was fanned (the blue outline missed the card).
-          className={`relative rounded-lg transition-shadow duration-150 ${glowClass} ${isSelected ? "ring-2 ring-cyan-400" : ""} ${roseEdge ? UNPLAYABLE_ROSE_EDGE : ""}`}
+          className={`relative rounded-lg ${faceRingClass} ${!isPendingChoiceSource && roseEdge ? UNPLAYABLE_ROSE_EDGE : ""}`}
           style={carry.enabled
             ? {
                 transform: carry.transform,
@@ -1430,6 +1444,10 @@ const ZoneFanCard = memo(function ZoneFanCard({
     setPreviewSticky(true);
   });
   const flightHidden = useFlightVeil(objectId);
+  // 441: a castable wing can open the chooser too (Unearth / Encore); the hand
+  // fan stays visible, so the source ring belongs on this face as well.
+  const isPendingChoiceSource = useIsPendingChoiceSource(objectId);
+  const pendingChoiceRingClass = usePendingChoiceRingClass(objectId);
 
   const effectiveCost = useGameStore((s) => s.spellCosts[String(objectId)]);
   const { displayCost, isReduced } = spellCostDisplay(effectiveCost, manaCost);
@@ -1561,7 +1579,7 @@ const ZoneFanCard = memo(function ZoneFanCard({
       <motion.div
         ref={nudgeRef}
         data-card-carry
-        className={`relative rounded-lg transition-shadow duration-150 ${roseEdge ? UNPLAYABLE_ROSE_EDGE : ""}`}
+        className={`relative rounded-lg ${pendingChoiceRingClass} ${!isPendingChoiceSource && isSelected ? "ring-2 ring-cyan-400" : ""} ${!isPendingChoiceSource && roseEdge ? UNPLAYABLE_ROSE_EDGE : ""}`}
         style={carry.enabled
           ? {
               transform: carry.transform,
@@ -1570,9 +1588,7 @@ const ZoneFanCard = memo(function ZoneFanCard({
           : undefined}
       >
       <div
-        className={`relative overflow-hidden rounded-lg border ${theme.cardBorder} ${
-          isSelected ? "ring-2 ring-cyan-400" : ""
-        }`}
+        className={`relative overflow-hidden rounded-lg border ${theme.cardBorder}`}
       >
         <CardImage
           cardName={cardName}
@@ -1585,8 +1601,12 @@ const ZoneFanCard = memo(function ZoneFanCard({
         {/* Per-zone translucent wash marking "castable from elsewhere". */}
         <div className={`pointer-events-none absolute inset-0 transition-colors ${theme.overlayCard}`} />
       </div>
-      {/* Per-zone castable glow ring (sibling of the clipped image so it isn't cropped). */}
-      <div className={`pointer-events-none absolute inset-0 rounded-lg ${theme.ring}`} />
+      {/* Per-zone castable glow ring (sibling of the clipped image so it isn't
+          cropped). Suppressed while the chooser marks this card: the pending
+          ring wins over the zone affordance. */}
+      {!isPendingChoiceSource && (
+        <div className={`pointer-events-none absolute inset-0 rounded-lg ${theme.ring}`} />
+      )}
       {/* @container overlay sized to the card so the pips scale in cqi with
           --hand-card-w (see the hand-card render above). */}
       <div className="pointer-events-none absolute inset-0 @container">

@@ -13,10 +13,12 @@ import type {
 } from "../../adapter/types";
 import { AdapterError, AdapterErrorCode, persistedGameStateView } from "../../adapter/types";
 import { UndoButton } from "../../components/board/UndoButton";
+import { ChoiceModal } from "../../components/modal/ChoiceModal";
 import { useKeyboardShortcuts } from "../../hooks/useKeyboardShortcuts";
 import { useAppNotificationStore } from "../../stores/appToastStore";
 import { useGameStore } from "../../stores/gameStore";
 import { usePreferencesStore } from "../../stores/preferencesStore";
+import { useUiStore } from "../../stores/uiStore";
 import { buildEngineAdapterMock } from "../../test/factories/engineAdapterFactory";
 import { gameStateFactory } from "../../test/factories/gameStateFactory";
 import {
@@ -211,16 +213,18 @@ describe("work in flight when Undo is pressed", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     // A real animation window, which is where an in-flight play waits.
-    usePreferencesStore.setState({ animationSpeedMultiplier: 1 });
+    usePreferencesStore.setState({ animationSpeedMultiplier: 1, confirmActivations: false });
     useAppNotificationStore.getState().clearNotification();
     abandonPendingDispatches();
     useGameStore.getState().reset();
+    useUiStore.setState({ pendingAbilityChoice: null });
   });
 
   afterEach(() => {
     cleanup();
     useGameStore.getState().reset();
     vi.restoreAllMocks();
+    usePreferencesStore.setState({ confirmActivations: false });
     vi.useRealTimers();
   });
 
@@ -307,6 +311,41 @@ describe("work in flight when Undo is pressed", () => {
     expect(loggedLines()).toEqual(EARLIER_LINES);
     expect(useGameStore.getState().stateHistory).toEqual([]);
     expect(useGameStore.getState().gameState).toEqual(BEFORE_FIRST_PASS);
+  });
+
+  it.each([false, true])("Z from the focused chooser undoes its board (confirmation setting %s)", async (confirmActivations) => {
+    const { applies } = await startGame();
+    usePreferencesStore.setState({ confirmActivations });
+    applies(AFTER_FIRST_PASS, FIRST_PASS);
+    await dispatchAction({ type: "PassPriority" }, HUMAN);
+    expect(useGameStore.getState().stateHistory).toHaveLength(1);
+
+    // The chooser is open on an object of the board about to be replaced: with
+    // the prompt still set, DialogHost keeps intercepting input and Enter/Space
+    // stay swallowed while no modal can render.
+    act(() => useUiStore.setState({
+      pendingAbilityChoice: { objectId: 77, actions: [] },
+    }));
+
+    render(
+      <>
+        <KeyboardHarness />
+        <ChoiceModal
+          title="Test activation"
+          options={[{ id: "0", label: "Test ability" }]}
+          onChoose={vi.fn()}
+          autoFocusFirstOption
+          trapFocus
+        />
+      </>,
+    );
+    const option = screen.getByRole("button", { name: "Test ability" });
+    expect(option).toHaveFocus();
+    fireEvent.keyDown(option, { key: "z", code: "KeyZ" });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(useGameStore.getState().gameState).toEqual(BEFORE_FIRST_PASS);
+    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
   });
 
   it("leaves a play in flight to commit when there is nothing to undo", async () => {

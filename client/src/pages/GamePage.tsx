@@ -226,6 +226,7 @@ import { useSpectatorMode } from "../hooks/useSpectatorMode.ts";
 import { GameProvider } from "../providers/GameProvider.tsx";
 import { useCanActForWaitingState, usePerspectivePlayerId, usePlayerId } from "../hooks/usePlayerId.ts";
 import { ABILITY_BLOCK_REASON_KEY } from "../viewmodel/abilityBlockReason.ts";
+import { pointerGuardMsFor } from "../viewmodel/cardActionChoice.ts";
 import {
   abilityChoiceLabel,
   abilityLabel,
@@ -3718,6 +3719,9 @@ function AbilityChoiceModal() {
   const dispatch = useGameDispatch();
   const pending = useUiStore((s) => s.pendingAbilityChoice);
   const setPending = useUiStore((s) => s.setPendingAbilityChoice);
+  // Read above the `pending` early return: the guard is part of the preference
+  // decision, and hooks must stay unconditional.
+  const confirmActivations = usePreferencesStore((s) => s.confirmActivations);
   const obj = useGameStore((s) =>
     pending ? s.gameState?.objects[pending.objectId] : undefined,
   );
@@ -3742,6 +3746,20 @@ function AbilityChoiceModal() {
   // page for a display-only feature. Mirrors `legalResultState`'s own
   // `result.activationBlockReasons ?? {}` default.
   const activationBlockReasons = useGameStore((s) => s.activationBlockReasons) ?? {};
+
+  // Self-heal a prompt whose object is gone. An undo or restore can replace the
+  // board while the chooser is open; the modal then renders nothing, but the
+  // set prompt keeps `DialogHost`'s overlay intercepting pointer input and
+  // `useKeyboardShortcuts` swallowing Enter/Space, so every click and
+  // confirmation behind it dies with no visible dialog. The store below is the
+  // prompt's own source of truth, so drop the stale prompt as soon as the
+  // current board says the object does not exist. While `gameState` is absent
+  // (loading, torn down) there is nothing to judge against, so keep it.
+  useEffect(() => {
+    if (!pending || !objects) return;
+    if (objects[pending.objectId] != null) return;
+    setPending(null);
+  }, [pending, objects, setPending]);
 
   if (!pending || !obj) return null;
 
@@ -3777,7 +3795,25 @@ function AbilityChoiceModal() {
 
   return (
     <ChoiceModal
+      // A prompt for a different object remounts the chooser, so its guard
+      // window starts over rather than inheriting the previous prompt's.
+      key={pending.objectId}
       title={localized?.name || obj.name}
+      // Keep the opening click from also accepting a lone activation
+      // confirmation. Multi-action choosers and other rows stay immediate.
+      pointerGuardMs={pointerGuardMsFor(confirmActivations, pending.actions)}
+      // The chooser is the prompt the player is already answering: land
+      // keyboard focus on its first offered row so Enter/Space confirms
+      // without a pointer. Every ability chooser does this, and with the focus
+      // handoff the chooser suppresses a held Enter/Space auto-repeat —
+      // independent of `confirmActivations` above, which arms only the pointer
+      // guard for the lone-confirm case.
+      autoFocusFirstOption
+      // While the chooser is up it owns the keyboard: Tab/Shift+Tab cycle its
+      // rows, close and peek controls instead of reaching the board's Pass
+      // Priority button behind it. Closing restores focus to the opener; a
+      // peek releases the trap so it never cycles over hidden content.
+      trapFocus
       footer={<CardTextReference text={localized?.oracle_text} />}
       subtitle={subtitle}
       previewCardName={obj.name}
@@ -3804,6 +3840,11 @@ function AbilityChoiceModal() {
           action.type === "ActivateAbility"
             ? obj.abilities[action.data.ability_index]
             : undefined;
+        // An undescribed runtime-granted ability (e.g. plot from the top of the
+        // library) never reaches this picker as a lone action:
+        // `requiresConfirmation` keeps it auto-dispatching. If a sibling action
+        // opens the picker, the engine text `abilityChoiceLabel` produced is the
+        // only label available — no kind or cost is inferred here.
         const badge = loyaltyBadge(ability?.cost);
         if (badge) {
           return {

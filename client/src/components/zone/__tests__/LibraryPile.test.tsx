@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -9,10 +10,12 @@ import {
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
+import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildGameObjectWithCoreTypes, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
 import { buildGameState, buildPlayers, buildPriorityWaitingFor } from "../../../test/factories/gameStateFactory.ts";
 import { LibraryPile } from "../LibraryPile.tsx";
+import { ZoneViewer } from "../ZoneViewer.tsx";
 
 vi.mock("../../../hooks/useCardImage", () => ({
   useCardBackImage: () => ({ src: "/test-card-back.png", isLoading: false }),
@@ -25,8 +28,13 @@ vi.mock("../../../hooks/useGameDispatch.ts", () => ({
   useGameDispatch: () => dispatchMock,
 }));
 
-function makeObject(id: number, name: string): GameObject {
-  return buildGameObjectWithCoreTypes(["Artifact"], {
+function makeObject(
+  id: number,
+  name: string,
+  overrides: Partial<GameObject> = {},
+  coreTypes: string[] = ["Artifact"],
+): GameObject {
+  return buildGameObjectWithCoreTypes(coreTypes, {
     id,
     card_id: id,
     zone: "Library",
@@ -34,25 +42,32 @@ function makeObject(id: number, name: string): GameObject {
     mana_cost: { type: "Cost", shards: [], generic: 1 },
     timestamp: 1,
     entered_battlefield_turn: null,
+    ...overrides,
   });
 }
 
 function setStore({
   topCardId = 42,
   topCardName = "Sol Ring",
+  topOverrides,
+  topCoreTypes,
   canPeek,
   actions,
+  battlefieldObjects = [],
 }: {
   topCardId?: number;
   topCardName?: string;
+  topOverrides?: Partial<GameObject>;
+  topCoreTypes?: string[];
   canPeek: boolean;
   actions: GameAction[];
+  battlefieldObjects?: GameObject[];
 }) {
-  const top = makeObject(topCardId, topCardName);
+  const top = makeObject(topCardId, topCardName, topOverrides, topCoreTypes);
   top.display_visible_to_viewer = canPeek;
   const gameState = buildGameState({
     active_player: 0,
-    objects: buildObjectMap(top),
+    objects: buildObjectMap(top, ...battlefieldObjects),
     players: buildPlayers([
       {
         id: 0,
@@ -64,7 +79,7 @@ function setStore({
         can_look_at_top_of_library: false,
       },
     ]),
-    battlefield: [],
+    battlefield: battlefieldObjects.map((object) => object.id),
     exile: [],
     stack: [],
     revealed_cards: [],
@@ -100,12 +115,326 @@ function playLandAction(objectId: number): GameAction {
   };
 }
 
-// CR 702.170f: the plot special action Fblthp, Lost on the Range grants to the
-// top card — a runtime-granted ability, so it is absent from `abilities`.
-function plotAction(objectId: number): GameAction {
+/**
+ * Sol Ring's real printed mana ability (CR 605.1a): "{T}: Add {C}{C}."
+ * `is_mana_ability` is the engine-derived flag. CR 702.170f plot-from-library
+ * is appended after the printed abilities, so on Sol Ring it is
+ * `ability_index: 1`.
+ */
+const SOL_RING_ABILITIES: GameObject["abilities"] = [
+  {
+    kind: "Activated",
+    is_mana_ability: true,
+    cost: { type: "Tap" },
+    description: "{T}: Add {C}{C}.",
+    effect: {
+      type: "Mana",
+      produced: { type: "Colorless", count: { type: "Fixed", value: 2 } },
+    },
+  },
+];
+
+/**
+ * Dust Animus's real printed abilities (card-data): its Plot {1}{W} as written
+ * on the card, an activated sorcery-speed hand-zone special action that exiles
+ * the card as part of its cost. The runtime library plot is appended after it.
+ */
+const DUST_ANIMUS_ABILITIES: GameObject["abilities"] = [
+  {
+    kind: "Activated",
+    effect: {
+      type: "GrantCastingPermission",
+      permission: { type: "Plotted", turn_plotted: 0 },
+      target: { type: "SelfRef" },
+    },
+    cost: {
+      type: "Composite",
+      costs: [
+        { type: "Mana", cost: { type: "Cost", shards: ["White"], generic: 1 } },
+        { type: "Exile", count: 1, zone: "Hand", filter: { type: "SelfRef" } },
+      ],
+    },
+    sub_ability: null,
+    duration: null,
+    target_prompt: null,
+    activation_restrictions: [{ type: "AsSorcery" }],
+    activation_zone: "Hand",
+    condition: null,
+    optional_targeting: false,
+    optional: false,
+    forward_result: false,
+  },
+];
+
+/** Dust Animus printed entry replacement (jsonl): enters with counters if five untapped lands. */
+const DUST_ANIMUS_REPLACEMENTS: GameObject["replacement_definitions"] = [
+  {
+    event: "Moved",
+    execute: {
+      kind: "Spell",
+      effect: {
+        type: "PutCounter",
+        counter_type: "P1P1",
+        count: {
+          type: "Fixed",
+          value: 2
+        },
+        target: {
+          type: "SelfRef"
+        }
+      },
+      cost: null,
+      sub_ability: {
+        kind: "Spell",
+        effect: {
+          type: "PutCounter",
+          counter_type: "lifelink",
+          count: {
+            type: "Fixed",
+            value: 1
+          },
+          target: {
+            type: "SelfRef"
+          }
+        },
+        cost: null,
+        sub_ability: null,
+        duration: null,
+        description: null,
+        target_prompt: null,
+        condition: null,
+        optional_targeting: false,
+        optional: false,
+        forward_result: false
+      },
+      duration: null,
+      description: null,
+      target_prompt: null,
+      condition: null,
+      optional_targeting: false,
+      optional: false,
+      forward_result: false
+    },
+    mode: {
+      type: "Mandatory"
+    },
+    valid_card: {
+      type: "SelfRef"
+    },
+    description: "If you control five or more untapped lands, ~ enters with two +1/+1 counters and a lifelink counter on it.",
+    condition: {
+      type: "OnlyIfQuantity",
+      lhs: {
+        type: "Ref",
+        qty: {
+          type: "ObjectCount",
+          filter: {
+            type: "Typed",
+            type_filters: [
+              "Land"
+            ],
+            controller: "You",
+            properties: [
+              {
+                type: "Untapped"
+              },
+              {
+                type: "InZone",
+                zone: "Battlefield"
+              }
+            ]
+          }
+        }
+      },
+      comparator: "GE",
+      rhs: {
+        type: "Fixed",
+        value: 5
+      }
+    },
+    destination_zone: "Battlefield"
+  }
+];
+
+/**
+ * Fblthp, Lost on the Range printed statics (jsonl): look at the top card, the
+ * top card has plot (cost = its mana cost), and nonland cards may be plotted
+ * from the top of the library (CR 702.170f).
+ */
+const FBLTHP_LOTR_STATICS: GameObject["static_definitions"] = [
+  {
+    mode: "MayLookAtTopOfLibrary",
+    affected: {
+      type: "Typed",
+      type_filters: [],
+      controller: "You",
+      properties: []
+    },
+    modifications: [],
+    condition: null,
+    affected_zone: null,
+    effect_zone: null,
+    active_zones: [],
+    characteristic_defining: false,
+    description: "You may look at the top card of your library any time."
+  },
+  {
+    mode: "TopOfLibraryHasPlot",
+    affected: {
+      type: "Any"
+    },
+    modifications: [],
+    condition: null,
+    affected_zone: null,
+    effect_zone: null,
+    active_zones: [],
+    characteristic_defining: false,
+    description: "The top card of your library has plot. The plot cost is equal to its mana cost."
+  },
+  {
+    mode: "TopOfLibraryPlotPermission",
+    affected: {
+      type: "Typed",
+      type_filters: [
+        {
+          Non: "Land"
+        }
+      ],
+      controller: null,
+      properties: []
+    },
+    modifications: [],
+    condition: null,
+    affected_zone: null,
+    effect_zone: null,
+    active_zones: [],
+    characteristic_defining: false,
+    description: "You may plot nonland cards from the top of your library."
+  }
+];
+
+/** Future Sight printed statics (jsonl): reveal top, play lands and cast spells from the top of the library. */
+const FUTURE_SIGHT_STATICS: GameObject["static_definitions"] = [
+  {
+    mode: {
+      RevealTopOfLibrary: {
+        all_players: false
+      }
+    },
+    affected: {
+      type: "SelfRef"
+    },
+    modifications: [],
+    condition: null,
+    affected_zone: null,
+    effect_zone: null,
+    active_zones: [],
+    characteristic_defining: false,
+    description: "Play with the top card of your library revealed."
+  },
+  {
+    mode: {
+      TopOfLibraryCastPermission: {
+        play_mode: "Play",
+        frequency: "Unlimited",
+        alt_cost: null
+      }
+    },
+    affected: {
+      type: "Any"
+    },
+    modifications: [],
+    condition: null,
+    affected_zone: null,
+    effect_zone: null,
+    active_zones: [],
+    characteristic_defining: false,
+    description: "You may play lands and cast spells from the top of your library."
+  }
+];
+
+/** Plains printed mana ability (jsonl). */
+const PLAINS_ABILITIES: GameObject["abilities"] = [
+  {
+    kind: "Activated",
+    effect: {
+      type: "Mana",
+      produced: {
+        type: "Fixed",
+        colors: [
+          "White"
+        ]
+      }
+    },
+    cost: {
+      type: "Tap"
+    },
+    sub_ability: null,
+    duration: null,
+    target_prompt: null,
+    condition: null,
+    optional_targeting: false,
+    optional: false,
+    forward_result: false,
+    is_mana_ability: true
+  }
+];
+
+/** The local player's Fblthp, Lost on the Range with its printed type, cost, Ward and statics. */
+function makeFblthpLotr(id: number): GameObject {
+  return makeObject(
+    id,
+    "Fblthp, Lost on the Range",
+    {
+      zone: "Battlefield",
+      mana_cost: { type: "Cost", shards: ["Blue", "Blue"], generic: 1 },
+      card_types: { supertypes: ["Legendary"], core_types: ["Creature"], subtypes: ["Homunculus"] },
+      power: 1,
+      toughness: 1,
+      base_power: 1,
+      base_toughness: 1,
+      color: ["Blue"],
+      base_color: ["Blue"],
+      keywords: [{ Ward: { type: "Mana", data: { type: "Cost", shards: [], generic: 2 } } }],
+      base_keywords: [{ Ward: { type: "Mana", data: { type: "Cost", shards: [], generic: 2 } } }],
+      static_definitions: FBLTHP_LOTR_STATICS,
+    },
+    ["Creature"],
+  );
+}
+
+/** An untapped Plains with its printed mana ability. */
+function makePlains(id: number): GameObject {
+  return makeObject(
+    id,
+    "Plains",
+    {
+      zone: "Battlefield",
+      mana_cost: { type: "NoCost" },
+      card_types: { supertypes: ["Basic"], core_types: ["Land"], subtypes: ["Plains"] },
+      color: [],
+      base_color: [],
+      abilities: PLAINS_ABILITIES,
+    },
+    ["Land"],
+  );
+}
+
+/**
+ * Legal CR 702.170f plot scene for a {1} top card (Sol Ring): the local player
+ * controls Fblthp, Lost on the Range, and an untapped Plains pays the {1} plot
+ * cost (equal to the mana cost).
+ */
+function plotEnablers(): GameObject[] {
+  return [makeFblthpLotr(60), makePlains(62)];
+}
+
+// One activated ability on `objectId`. The CR 702.170f plot special action has
+// no entry in `abilities`, so plot fixtures append it past the printed list.
+function activateAction(objectId: number, abilityIndex: number): GameAction {
   return {
     type: "ActivateAbility",
-    data: { source_id: objectId, ability_index: 0 },
+    data: { source_id: objectId, ability_index: abilityIndex },
   };
 }
 
@@ -253,14 +582,21 @@ describe("LibraryPile play/cast surfacing (#297)", () => {
     );
   });
 
-  it("dispatches an engine-surfaced plot activation on the top card (Fblthp)", () => {
-    setStore({ canPeek: true, actions: [plotAction(42)] });
+  it("dispatches an engine-surfaced plot activation on the top card (Fblthp, Lost on the Range)", () => {
+    // Sol Ring's printed ability keeps index 0; plot is appended at index 1.
+    const action = activateAction(42, 1);
+    setStore({
+      canPeek: true,
+      topOverrides: { abilities: SOL_RING_ABILITIES },
+      actions: [action],
+      battlefieldObjects: plotEnablers(),
+    });
     render(<LibraryPile playerId={0} />);
     const button = screen.getByRole("button", { name: /activate sol ring from top of library/i });
     expect(button).toHaveAttribute("data-library-top-cast", "true");
     fireEvent.click(button);
     expect(dispatchMock).toHaveBeenCalledTimes(1);
-    expect(dispatchMock).toHaveBeenCalledWith(plotAction(42));
+    expect(dispatchMock).toHaveBeenCalledWith(action);
   });
 
   it("routes multi-action top cards to the ability-choice modal", () => {
@@ -503,5 +839,179 @@ describe("LibraryPile flight veil", () => {
 
     expect(screen.getByText("2")).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Sol Ring" })).toBeInTheDocument();
+  });
+});
+
+/**
+ * 441 — library top: the confirm setting routes a lone non-mana
+ * `ActivateAbility` with a published `abilities` entry to the chooser instead
+ * of dispatching it. The entry may carry no description. Play/cast actions are
+ * untouched.
+ *
+ * A runtime-granted action with no entry at its index (the CR 702.170f plot
+ * special action, appended after Sol Ring's printed ability) keeps
+ * auto-dispatching: the client has no entry, kind, or cost to confirm.
+ */
+describe("LibraryPile activation confirm setting (441)", () => {
+  beforeEach(() => {
+    dispatchMock.mockClear();
+    usePreferencesStore.setState({ confirmActivations: false });
+    useUiStore.setState({ pendingAbilityChoice: null });
+  });
+
+  afterEach(() => {
+    cleanup();
+    usePreferencesStore.setState({ confirmActivations: false });
+    useUiStore.setState({ pendingAbilityChoice: null });
+  });
+
+  it("on: an entry-less runtime-granted plot activation dispatches directly", () => {
+    // Plot is appended at index 1, past Sol Ring's printed ability, so there is
+    // no entry for the preference to gate. It must dispatch directly.
+    const action = activateAction(42, 1);
+    usePreferencesStore.setState({ confirmActivations: true });
+    setStore({
+      canPeek: true,
+      topOverrides: { abilities: SOL_RING_ABILITIES },
+      actions: [action],
+      battlefieldObjects: plotEnablers(),
+    });
+
+    render(<LibraryPile playerId={0} />);
+    fireEvent.click(screen.getByRole("button", { name: /activate sol ring from top of library/i }));
+
+    expect(dispatchMock).toHaveBeenCalledTimes(1);
+    expect(dispatchMock).toHaveBeenCalledWith(action);
+    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
+  });
+
+  it("off: the same plot activation dispatches", () => {
+    const action = activateAction(42, 1);
+    setStore({
+      canPeek: true,
+      topOverrides: { abilities: SOL_RING_ABILITIES },
+      actions: [action],
+      battlefieldObjects: plotEnablers(),
+    });
+
+    render(<LibraryPile playerId={0} />);
+    fireEvent.click(screen.getByRole("button", { name: /activate sol ring from top of library/i }));
+
+    expect(dispatchMock).toHaveBeenCalledWith(action);
+    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
+  });
+
+  it("rings exactly one visible top card, replacing the idle cyan affordance, when the library viewer hands a plot-and-cast bucket to the chooser", () => {
+    // Real printed Dust Animus (card-data): {1}{W} Creature - Spirit 2/3 with
+    // Flying and "Plot {1}{W}". Its printed Plot is an activated ability whose
+    // `activation_zone` is Hand, kept at `abilities[0]`. A printed card does
+    // not plot or cast itself from the library: that needs outside effects.
+    // Fblthp, Lost on the Range (CR 702.170f) lets its controller plot the top
+    // card, and a play-from-top effect (Future Sight style) lets them cast it.
+    // The engine appends the plot special action after the printed abilities,
+    // so it is `ability_index: 1`. Two actions is the reachable gesture, so
+    // the lone-action authority cannot auto-dispatch and the chooser opens.
+    const cast = castAction(42);
+    const plot = activateAction(42, 1);
+    const actions = [cast, plot];
+    // The scene legally offers both rows: the local player controls Fblthp
+    // (Lost on the Range: plot the top card) and Future Sight (play lands and cast spells from the
+    // top of the library), plus four untapped Plains, which pay the printed
+    // {1}{W} for either the cast or the plot.
+    const battlefieldObjects = [
+      makeFblthpLotr(60),
+      makeObject(
+        61,
+        "Future Sight",
+        {
+          zone: "Battlefield",
+          mana_cost: { type: "Cost", shards: ["Blue", "Blue", "Blue"], generic: 2 },
+          card_types: { supertypes: [], core_types: ["Enchantment"], subtypes: [] },
+          color: ["Blue"],
+          base_color: ["Blue"],
+          static_definitions: FUTURE_SIGHT_STATICS,
+        },
+        ["Enchantment"],
+      ),
+      ...[62, 63, 64, 65].map((id) =>
+        makeObject(
+          id,
+          "Plains",
+          {
+            zone: "Battlefield",
+            mana_cost: { type: "NoCost" },
+            card_types: { supertypes: ["Basic"], core_types: ["Land"], subtypes: ["Plains"] },
+            color: [],
+            base_color: [],
+            abilities: PLAINS_ABILITIES,
+          },
+          ["Land"],
+        ),
+      ),
+    ];
+    setStore({
+      topCardName: "Dust Animus",
+      topCoreTypes: ["Creature"],
+      topOverrides: {
+        mana_cost: { type: "Cost", shards: ["White"], generic: 1 },
+        card_types: { supertypes: [], core_types: ["Creature"], subtypes: ["Spirit"] },
+        power: 2,
+        toughness: 3,
+        base_power: 2,
+        base_toughness: 3,
+        color: ["White"],
+        base_color: ["White"],
+        keywords: ["Flying", { Plot: { type: "Cost", shards: ["White"], generic: 1 } }],
+        base_keywords: ["Flying", { Plot: { type: "Cost", shards: ["White"], generic: 1 } }],
+        abilities: DUST_ANIMUS_ABILITIES,
+        replacement_definitions: DUST_ANIMUS_REPLACEMENTS,
+      },
+      canPeek: true,
+      actions,
+      battlefieldObjects,
+    });
+
+    // The same wiring GamePage uses: the pile's `onView` opens the ZoneViewer
+    // for the library, and the viewer's own cast gesture closes it again.
+    function GamePageLibraryHarness() {
+      const [viewing, setViewing] = useState(false);
+      return (
+        <>
+          <LibraryPile playerId={0} onView={() => setViewing(true)} />
+          {viewing && (
+            <ZoneViewer zone="library" playerId={0} onClose={() => setViewing(false)} />
+          )}
+        </>
+      );
+    }
+
+    const { container } = render(<GamePageLibraryHarness />);
+    const button = screen.getByRole("button", {
+      name: /activate dust animus from top of library/i,
+    });
+    expect(button.className).toContain("ring-1 ring-cyan-400/60");
+
+    // Click 1: the visible pile opens the viewer, it does not dispatch or choose.
+    fireEvent.click(button);
+    expect(dispatchMock).not.toHaveBeenCalled();
+    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
+
+    // Click 2: the viewer tile owns the cast/plot gesture and hands the whole
+    // bucket to the chooser, then closes.
+    fireEvent.click(screen.getByTitle("Activate from Library: Dust Animus"));
+    expect(screen.queryByTitle("Activate from Library: Dust Animus")).toBeNull();
+
+    expect(dispatchMock).not.toHaveBeenCalled();
+    expect(useUiStore.getState().pendingAbilityChoice).toEqual({
+      objectId: 42,
+      actions,
+    });
+    const cyanRings = container.querySelectorAll('[class*="ring-cyan-300"]');
+    expect(cyanRings).toHaveLength(1);
+    expect(cyanRings[0]).toBe(button);
+    expect(container.querySelector('[class*="ring-amber"]')).toBeNull();
+    expect(button.className).not.toContain("ring-cyan-400/60");
+    expect(button.className).toContain("ring-2 ring-cyan-300");
+    expect(button.className).toContain("transition-shadow");
   });
 });

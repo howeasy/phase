@@ -17,6 +17,7 @@ import { tokenBadgeDelay } from "../../animation/tokenArrival.ts";
 import type { AttackerInfo, GameObject, ObjectId, WaitingFor } from "../../adapter/types.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
+import { useIsPendingChoiceSource } from "../../hooks/useIsPendingChoiceSource.ts";
 import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { submissionForPrompt } from "../../viewmodel/promptSubmission.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -227,11 +228,19 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   const committedBlockerCount = group.ids.filter((id) => committedBlockerIds.has(id)).length;
   const canOpenPicker = pickerContext != null;
 
+  const isPendingChoiceSource = useIsPendingChoiceSource(group.ids[0], group.ids);
+  const hasPendingAbilityChoice = useUiStore((s) => s.pendingAbilityChoice != null);
+  // The full-screen fan covers confirmations, even for another pile. Close
+  // before paint and refuse reopening until the chooser is dismissed; for
+  // this pile's chooser that also leaves exactly one source-ring surface.
+  useLayoutEffect(() => {
+    if (fanOpen && hasPendingAbilityChoice) setFanOpen(false);
+  }, [fanOpen, hasPendingAbilityChoice]);
   // One colour per meaning for the pile too. Solid orange/sky are picked or
   // committed attackers/blockers; dashed orange/sky are the same declaration
   // step offering a member; dashed lime is every other pick the pile can answer.
   const aggregateRingClass =
-    selectedAttackerCount > 0 || committedAttackerCount > 0
+    isPendingChoiceSource ? "" : selectedAttackerCount > 0 || committedAttackerCount > 0
       ? ATTACK_RING
       : assignedBlockerCount > 0 || committedBlockerCount > 0 || hasPendingBlocker
         ? BLOCK_RING
@@ -304,8 +313,8 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   const showStackControls = renderMode === "collapsed" && pickerContext != null && !fanOpen && !pickerOpen;
 
   useEffect(() => {
-    if (!canOpenPicker || renderMode !== "collapsed") setFanOpen(false);
-  }, [canOpenPicker, renderMode]);
+    if (renderMode !== "collapsed") setFanOpen(false);
+  }, [renderMode]);
 
   useEffect(() => {
     if (fanOpen) fanCloseRef.current?.focus();
@@ -440,7 +449,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
                 className={`pointer-events-none absolute inset-[-3px] z-30 rounded-xl ${aggregateRingClass}`}
               />
             )}
-            {attacking && (
+            {attacking && !isPendingChoiceSource && (
               <div
                 aria-hidden
                 data-group-attack-rim="true"
@@ -485,15 +494,16 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
           </div>
         </div>
 
-        {(canOpenPicker || group.tokenFamily !== undefined) && (
           <button
             ref={fanTriggerRef}
             type="button"
+            disabled={hasPendingAbilityChoice}
             // The pile's card preview opens beside the pointer, over this
             // button; reaching for the button puts it away.
             onPointerEnter={dismissPreview}
             onClick={(event) => {
               event.stopPropagation();
+              if (hasPendingAbilityChoice) return;
               dismissPreview();
               setPickerOpen(false);
               setFanOpen(true);
@@ -510,7 +520,6 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
               <path d="M6 6 3 8l4 12 3-1M20 6l1 2-3 11" />
             </svg>
           </button>
-        )}
 
         {showStackControls && (
           <div data-row-overlay="" className="absolute left-1/2 top-full z-[75] mt-1 flex -translate-x-1/2 items-center gap-1">
@@ -594,7 +603,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
           />
         )}
 
-        {fanOpen && createPortal(
+        {fanOpen && !hasPendingAbilityChoice && createPortal(
           <div
             className="fixed inset-0 z-[95] flex flex-col items-center justify-center gap-3 bg-[rgba(4,7,18,0.82)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
             role="dialog"

@@ -219,6 +219,61 @@ describe("GroupedPermanentDisplay collapsed creature groups", () => {
     expect(pileRing?.className).toContain("ring-orange-400");
     expect(pileRing?.className).not.toContain("outline-orange-400");
   });
+  it.each(["classic", "mtga"] as const)("keeps only the pending-source ring inside a turned %s pile", (tapRotation) => {
+    const waitingFor = useGameStore.getState().waitingFor!;
+    const state = makeState(waitingFor);
+    state.objects[1].tapped = true;
+    useGameStore.setState({ gameState: state });
+    usePreferencesStore.setState({ tapRotation });
+
+    const { container } = renderGroup({
+      committedAttackerIds: new Set([1]),
+      validAttackerIds: new Set([1, 2, 3, 4, 5]),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Fan out Saproling" }));
+    expect(screen.getByRole("dialog", { name: "5 × Saproling" })).toBeInTheDocument();
+    act(() => useUiStore.setState({ pendingAbilityChoice: { objectId: 3, actions: [] } }));
+    expect(screen.queryByRole("dialog", { name: "5 × Saproling" })).toBeNull();
+    // Peeking the chooser must not let its source fan reopen over it either.
+    fireEvent.click(screen.getByRole("button", { name: "Fan out Saproling" }));
+    expect(screen.queryByRole("dialog", { name: "5 × Saproling" })).toBeNull();
+    const ring = container.querySelector('[data-pending-choice-ring="true"]');
+    const pile = container.querySelector<HTMLElement>("[data-group-visual]");
+    expect(ring?.className).toContain("opacity-100");
+    expect(
+      document.querySelectorAll('[data-pending-choice-ring="true"].opacity-100'),
+    ).toHaveLength(1);
+    expect(pile).toContainElement(ring as HTMLElement);
+    expect(pile?.style.transform).toContain(`rotate(${tapRotation === "classic" ? 90 : 17}deg)`);
+    expect(container.querySelector('[data-group-attack-rim="true"]')).toBeNull();
+    expect(container.querySelector('[class*="ring-orange-400"]')).toBeNull();
+
+    act(() => useUiStore.getState().setPendingAbilityChoice(null));
+    expect(ring?.className).toContain("opacity-0");
+    expect(container.querySelector('[data-group-attack-rim="true"]')).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Fan out Saproling" }));
+    expect(screen.getByRole("dialog", { name: "5 × Saproling" })).toBeInTheDocument();
+  });
+
+  it("closes an inspection fan for another pile's confirmation and re-enables it after dismissal", () => {
+    renderGroup({ group: makeGroup([1, 2, 3, 4, 5]) });
+    const trigger = screen.getByRole("button", { name: "Fan out Saproling" });
+    expect(trigger).toBeEnabled();
+    fireEvent.click(trigger);
+    expect(screen.getByRole("dialog", { name: "5 × Saproling" })).toBeInTheDocument();
+
+    act(() => useUiStore.setState({ pendingAbilityChoice: { objectId: 99, actions: [] } }));
+    expect(trigger).toBeDisabled();
+    expect(screen.queryByRole("dialog", { name: "5 × Saproling" })).toBeNull();
+    fireEvent.click(trigger);
+    expect(screen.queryByRole("dialog", { name: "5 × Saproling" })).toBeNull();
+
+    act(() => useUiStore.getState().setPendingAbilityChoice(null));
+    expect(trigger).toBeEnabled();
+    fireEvent.click(trigger);
+    expect(screen.getByRole("dialog", { name: "5 × Saproling" })).toBeInTheDocument();
+  });
+
 
   it("keeps the solid sky ring on a pile of committed blockers", () => {
     // Submitted blockers are engine facts: the UI's assignment map is already

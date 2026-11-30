@@ -5,6 +5,10 @@ import type { GameObject, ObjectId } from "../../adapter/types.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
 import { useInspectHoverProps } from "../../hooks/useInspectHoverProps.ts";
+import {
+  useIsPendingChoiceSource,
+  usePendingChoiceRingClass,
+} from "../../hooks/useIsPendingChoiceSource.ts";
 import { useCanActForWaitingState, usePlayerId } from "../../hooks/usePlayerId.ts";
 import { objectImageProps } from "../../services/cardImageLookup.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
@@ -89,6 +93,8 @@ export function LibraryPile({ playerId, size, onView }: LibraryPileProps) {
     // library[0] = top of library (engine convention from zones.rs)
     return lib[0];
   });
+  const isPendingChoiceSource = useIsPendingChoiceSource(topObjectId ?? undefined);
+  const pendingChoiceRingClass = usePendingChoiceRingClass(topObjectId ?? undefined);
   // A card flight or the pending-cast hold is presenting the top card itself,
   // so the pile shows a back in its place.
   const topInFlight = useAnimationStore(
@@ -211,13 +217,13 @@ export function LibraryPile({ playerId, size, onView }: LibraryPileProps) {
         {...topHoverProps}
         className={`relative block h-full w-full overflow-hidden rounded-lg border shadow-md ${
           canPlay
-            ? `border-cyan-400 ${CASTABLE_AFFORDANCE_IDLE} cursor-pointer`
+            ? `border-cyan-400 ${isPendingChoiceSource ? "" : CASTABLE_AFFORDANCE_IDLE} cursor-pointer`
             : isRevealed
               ? `border-amber-500 ${canView ? "cursor-pointer" : "cursor-default"}`
               : isPeeking
                 ? `border-cyan-600 ${canView ? "cursor-pointer" : "cursor-default"}`
                 : "border-gray-600 cursor-default"
-        }`}
+        } ${pendingChoiceRingClass}`}
       >
         {visibleTopObject && !topInFlight ? (
           <VisibleTopCard object={visibleTopObject} />

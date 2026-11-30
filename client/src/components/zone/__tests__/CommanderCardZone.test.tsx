@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameAction, GameObject, PlayerId, WaitingFor } from "../../../adapter/types.ts";
 import { dispatchAction } from "../../../game/dispatch.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
+import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import {
   buildCommanderGameObject,
@@ -12,6 +13,7 @@ import {
   gameObjectFactory,
 } from "../../../test/factories/gameObjectFactory.ts";
 import {
+  buildCommanderFormatConfig,
   buildGameState,
   buildPlayers,
   buildPriorityWaitingFor,
@@ -500,4 +502,390 @@ describe("ConspiracyCardZone", () => {
       expect(screen.getByRole("img", { name: "Hidden Card" })).toBeInTheDocument();
     },
   );
+});
+
+/**
+ * 441 — the command-zone tile of the source ring, including a lone commander
+ * ninjutsu action when `confirmActivations` is on.
+ *
+ * The commander is Yuriko, the Tiger's Shadow with her real printed card data.
+ * Her "Commander ninjutsu {U}{B}" (CR 702.49d) is offered once per unblocked
+ * attacker the player controls, in the declare blockers step, while {U}{B} is
+ * payable. The scene is built to be exactly that.
+ */
+const YURIKO_TRIGGER_TEXT =
+  "Whenever a Ninja you control deals combat damage to a player, reveal the top card of your library and put that card into your hand. Each opponent loses life equal to that card's mana value.";
+
+const YURIKO_NINJUTSU_COST = { type: "Cost", shards: ["Blue", "Black"], generic: 0 } as const;
+
+const YURIKO_TRIGGERS: GameObject["trigger_definitions"] = [
+  {
+    mode: "DamageDone",
+    execute: {
+      kind: "Spell",
+      effect: { type: "RevealTop", player: { type: "Controller" }, count: 1 },
+      cost: null,
+      sub_ability: {
+        kind: "Spell",
+        effect: {
+          type: "ChangeZone",
+          origin: null,
+          destination: "Hand",
+          target: { type: "ParentTarget" },
+          owner_library: false,
+          enter_transformed: false,
+          enter_tapped: false,
+          enters_attacking: false,
+        },
+        cost: null,
+        sub_ability: {
+          kind: "Spell",
+          effect: {
+            type: "LoseLife",
+            amount: {
+              type: "Ref",
+              qty: { type: "ObjectManaValue", scope: { type: "Demonstrative" } },
+            },
+          },
+          cost: null,
+          sub_ability: null,
+          duration: null,
+          description: null,
+          target_prompt: null,
+          condition: null,
+          optional_targeting: false,
+          optional: false,
+          forward_result: false,
+          player_scope: { type: "Opponent" },
+          sub_link: "SequentialSibling",
+        },
+        duration: null,
+        description: null,
+        target_prompt: null,
+        condition: null,
+        optional_targeting: false,
+        optional: false,
+        forward_result: false,
+      },
+      duration: null,
+      description: null,
+      target_prompt: null,
+      condition: null,
+      optional_targeting: false,
+      optional: false,
+      forward_result: false,
+    },
+    valid_card: null,
+    origin: null,
+    destination: null,
+    trigger_zones: ["Battlefield"],
+    phase: null,
+    optional: false,
+    damage_kind: "CombatOnly",
+    secondary: false,
+    valid_target: { type: "Player" },
+    valid_source: {
+      type: "Typed",
+      type_filters: [{ Subtype: "Ninja" }],
+      controller: "You",
+      properties: [],
+    },
+    description: YURIKO_TRIGGER_TEXT,
+    constraint: null,
+    condition: null,
+    batched: false,
+  },
+];
+
+function yurikoCommander(): GameObject {
+  return buildCommanderGameObject({
+    id: COMMANDER_ID,
+    name: "Yuriko, the Tiger's Shadow",
+    owner: 0,
+    controller: 0,
+    card_types: { supertypes: ["Legendary"], core_types: ["Creature"], subtypes: ["Human", "Ninja"] },
+    mana_cost: { type: "Cost", shards: ["Blue", "Black"], generic: 1 },
+    color: ["Blue", "Black"],
+    base_color: ["Blue", "Black"],
+    power: 1,
+    toughness: 3,
+    base_power: 1,
+    base_toughness: 3,
+    keywords: [{ CommanderNinjutsu: YURIKO_NINJUTSU_COST }],
+    base_keywords: [{ CommanderNinjutsu: YURIKO_NINJUTSU_COST }],
+    abilities: [
+      {
+        kind: "Activated",
+        effect: { type: "RuntimeHandled", handler: "NinjutsuFamily" },
+        cost: { type: "NinjutsuFamily", variant: "CommanderNinjutsu", mana_cost: YURIKO_NINJUTSU_COST },
+        sub_ability: null,
+        duration: null,
+        target_prompt: null,
+        condition: null,
+        optional_targeting: false,
+        optional: false,
+        forward_result: false,
+      },
+    ],
+    trigger_definitions: YURIKO_TRIGGERS,
+  });
+}
+
+// Printed vanilla creatures in Yuriko's color identity.
+const MERFOLK_ID = 9;
+const WALKING_CORPSE_ID = 12;
+const ISLAND_ID = 21;
+const SWAMP_ID = 22;
+const SWAMP_TWO_ID = 23;
+
+function merfolkOfThePearlTrident(): GameObject {
+  return buildGameObject({
+    id: MERFOLK_ID,
+    card_id: MERFOLK_ID,
+    name: "Merfolk of the Pearl Trident",
+    card_types: { supertypes: [], core_types: ["Creature"], subtypes: ["Merfolk"] },
+    mana_cost: { type: "Cost", shards: ["Blue"], generic: 0 },
+    color: ["Blue"],
+    base_color: ["Blue"],
+    power: 1,
+    toughness: 1,
+    base_power: 1,
+    base_toughness: 1,
+    tapped: true,
+  });
+}
+
+function walkingCorpse(): GameObject {
+  return buildGameObject({
+    id: WALKING_CORPSE_ID,
+    card_id: WALKING_CORPSE_ID,
+    name: "Walking Corpse",
+    card_types: { supertypes: [], core_types: ["Creature"], subtypes: ["Zombie"] },
+    mana_cost: { type: "Cost", shards: ["Black"], generic: 1 },
+    color: ["Black"],
+    base_color: ["Black"],
+    power: 2,
+    toughness: 2,
+    base_power: 2,
+    base_toughness: 2,
+    tapped: true,
+  });
+}
+
+// Real basic lands, printed "({T}: Add {U}.)" / "({T}: Add {B}.)".
+function basicLand(id: number, name: "Island" | "Swamp"): GameObject {
+  const color = name === "Island" ? "Blue" : "Black";
+  return buildGameObject({
+    id,
+    card_id: id,
+    name,
+    card_types: { supertypes: ["Basic"], core_types: ["Land"], subtypes: [name] },
+    abilities: [
+      {
+        kind: "Activated",
+        effect: { type: "Mana", produced: { type: "Fixed", colors: [color] } },
+        cost: { type: "Tap" },
+        sub_ability: null,
+        duration: null,
+        target_prompt: null,
+        condition: null,
+        optional_targeting: false,
+        optional: false,
+        forward_result: false,
+        is_mana_ability: true,
+      },
+    ],
+  });
+}
+
+/**
+ * Seed a coherent commander-ninjutsu scene. `combat` (default): declare blockers
+ * step, the player's `attackers` are declared, tapped and unblocked, and an
+ * untapped Island + Swamp pay {U}{B}; the caller supplies one ActivateNinjutsu
+ * per returnable attacker. `main`: the player's precombat main phase with three
+ * untapped lands paying Yuriko's {1}{U}{B}, no combat, so a cast is the legal
+ * action.
+ */
+function seedYuriko(
+  actions: GameAction[],
+  options: { scene?: "combat" | "main"; attackers?: GameObject[] } = {},
+) {
+  const scene = options.scene ?? "combat";
+  const commander = yurikoCommander();
+  const attackers = scene === "combat" ? (options.attackers ?? []) : [];
+  const lands = [
+    basicLand(ISLAND_ID, "Island"),
+    basicLand(SWAMP_ID, "Swamp"),
+    ...(scene === "main" ? [basicLand(SWAMP_TWO_ID, "Swamp")] : []),
+  ];
+  const permanents = [...attackers, ...lands];
+  const gameState = buildGameState({
+    format_config: buildCommanderFormatConfig(),
+    turn_number: 5,
+    active_player: 0,
+    priority_player: 0,
+    phase: scene === "combat" ? "DeclareBlockers" : "PreCombatMain",
+    turn_decision_controller: null,
+    players: buildPlayers([{ id: 0, life: 40 }, { id: 1, life: 40 }]),
+    objects: buildObjectMap(commander, ...permanents),
+    command_zone: [commander.id],
+    battlefield: permanents.map((object) => object.id),
+    exile: [],
+    stack: [],
+    combat:
+      scene === "combat"
+        ? {
+            attackers: attackers.map((attacker) => ({
+              object_id: attacker.id,
+              defending_player: 1,
+              attack_target: { type: "Player", data: 1 },
+            })),
+            blocker_assignments: {},
+            blocker_to_attacker: {},
+            blockers_declared_by: [1],
+            pending_blocker_declaration_events: [],
+            damage_assignments: {},
+            first_strike_done: false,
+            damage_step_index: null,
+            pending_damage: [],
+            regular_damage_done: false,
+          }
+        : null,
+    waiting_for: buildPriorityWaitingFor({ data: { player: 0 } }),
+  });
+  useGameStore.setState({
+    gameMode: "local",
+    gameState,
+    waitingFor: gameState.waiting_for,
+    legalActions: actions,
+    legalActionsByObject: { [String(COMMANDER_ID)]: actions },
+    spellCosts: {},
+  });
+  useUiStore.setState({
+    inspectedObjectId: null,
+    pendingAbilityChoice: null,
+    debugInteractionMode: false,
+  });
+}
+
+describe("CommanderCardZone pending ability choice ring (441)", () => {
+  beforeEach(() => {
+    vi.mocked(dispatchAction).mockClear();
+    usePreferencesStore.setState({ confirmActivations: false });
+  });
+
+  afterEach(() => {
+    cleanup();
+    usePreferencesStore.setState({ confirmActivations: false });
+    useUiStore.setState({ pendingAbilityChoice: null });
+  });
+
+  function commanderFace(): HTMLElement {
+    const face = screen.getByRole("button").querySelector<HTMLElement>("[data-card-carry]");
+    expect(face).not.toBeNull();
+    return face!;
+  }
+
+  it("rings exactly one tile when Yuriko's commander ninjutsu offers two returnable attackers", () => {
+    // CR 702.49d: one ActivateNinjutsu per unblocked attacker the player
+    // controls, so the click is a real choice.
+    const actions = [ninjutsuAction(MERFOLK_ID), ninjutsuAction(WALKING_CORPSE_ID)];
+    usePreferencesStore.setState({ confirmActivations: true });
+    seedYuriko(actions, { attackers: [merfolkOfThePearlTrident(), walkingCorpse()] });
+
+    const { container } = render(<CommanderCardZone playerId={0} />);
+    const tile = screen.getByRole("button");
+    const face = commanderFace();
+
+    fireEvent.click(tile);
+
+    expect(dispatchAction).not.toHaveBeenCalled();
+    expect(useUiStore.getState().pendingAbilityChoice).toEqual({
+      objectId: COMMANDER_ID,
+      actions,
+    });
+    const cyanRings = container.querySelectorAll('[class*="ring-cyan-300"]');
+    expect(cyanRings).toHaveLength(1);
+    expect(cyanRings[0]).toBe(face);
+    expect(container.querySelector('[class*="ring-amber"]')).toBeNull();
+    expect(face.className).toContain("transition-shadow");
+    expect(face.querySelector('[class*="ring-cyan-400/60"]')).toBeNull();
+    expect(tile.className).not.toContain("ring-cyan-300");
+
+    act(() => useUiStore.setState({ pendingAbilityChoice: null }));
+    expect(face.className).not.toContain("ring-cyan-300");
+    expect(face.querySelectorAll('[class*="ring-cyan-400/60"]')).toHaveLength(1);
+  });
+
+  it("gives the pending ring precedence over the cyan actionable ring", () => {
+    // Commander ninjutsu makes the tile actionable until the click opens the
+    // chooser; the stronger pending ring replaces that shared cyan affordance.
+    // Casting Yuriko is not offered in the same step.
+    const actions = [ninjutsuAction(MERFOLK_ID), ninjutsuAction(WALKING_CORPSE_ID)];
+    seedYuriko(actions, { attackers: [merfolkOfThePearlTrident(), walkingCorpse()] });
+
+    const { container } = render(<CommanderCardZone playerId={0} />);
+    const tile = screen.getByRole("button");
+    const face = commanderFace();
+    expect(
+      face.querySelector('[class*="ring-cyan-400/60"]'),
+    ).not.toBeNull();
+
+    fireEvent.click(tile);
+
+    expect(useUiStore.getState().pendingAbilityChoice).toEqual({
+      objectId: COMMANDER_ID,
+      actions,
+    });
+    expect(face.className).toContain("ring-cyan-300");
+    expect(container.querySelectorAll('[class*="ring-cyan-300"]')).toHaveLength(1);
+    expect(tile.className).not.toContain("ring-cyan-300");
+    // The ordinary actionable ring is gone, not layered under the pending one.
+    expect(
+      face.querySelector('[class*="ring-cyan-400/60"]'),
+    ).toBeNull();
+    expect(tile.getAttribute("title")).toContain("Commander ninjutsu: Yuriko, the Tiger's Shadow");
+  });
+
+  it("keeps the cyan actionable ring when no chooser is pending", () => {
+    // Main phase, Yuriko castable from the command zone for {1}{U}{B}.
+    seedYuriko([castAction()], { scene: "main" });
+
+    render(<CommanderCardZone playerId={0} />);
+    const face = commanderFace();
+
+    expect(
+      face.querySelector('[class*="ring-cyan-400/60"]'),
+    ).not.toBeNull();
+    expect(face.className).not.toContain("ring-cyan-300");
+  });
+
+  it("opens the chooser without dispatching lone commander ninjutsu when confirmation is on", () => {
+    const action = ninjutsuAction(MERFOLK_ID);
+    usePreferencesStore.setState({ confirmActivations: true });
+    seedYuriko([action], { attackers: [merfolkOfThePearlTrident()] });
+
+    render(<CommanderCardZone playerId={0} />);
+    const tile = screen.getByRole("button");
+    fireEvent.click(tile);
+
+    expect(dispatchAction).not.toHaveBeenCalled();
+    expect(useUiStore.getState().pendingAbilityChoice).toEqual({
+      objectId: COMMANDER_ID,
+      actions: [action],
+    });
+    expect(commanderFace().className).toContain("ring-cyan-300");
+  });
+
+  it("dispatches the same lone commander ninjutsu when confirmation is off", () => {
+    const action = ninjutsuAction(MERFOLK_ID);
+    seedYuriko([action], { attackers: [merfolkOfThePearlTrident()] });
+
+    render(<CommanderCardZone playerId={0} />);
+    fireEvent.click(screen.getByRole("button"));
+
+    expect(dispatchAction).toHaveBeenCalledTimes(1);
+    expect(dispatchAction).toHaveBeenCalledWith(action);
+    expect(useUiStore.getState().pendingAbilityChoice).toBeNull();
+  });
 });

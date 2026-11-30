@@ -24,7 +24,12 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { MotionGlobalConfig } from "framer-motion";
 
 import { GamePage } from "../GamePage";
-import type { FormatConfig, TakebackEvent, TakebackResolution } from "../../adapter/types";
+import type {
+  FormatConfig,
+  GameAction,
+  TakebackEvent,
+  TakebackResolution,
+} from "../../adapter/types";
 import type { WsAdapterEvent } from "../../adapter/ws-adapter";
 import type { P2PAdapterEvent } from "../../adapter/p2p-adapter";
 import { P2PGuestAdapter, P2PHostAdapter } from "../../adapter/p2p-adapter";
@@ -831,7 +836,12 @@ describe("GamePage — CR 118.3 unaffordable-ability rows in the ability picker"
   // `components/modal/__tests__/ChoiceModal.test.tsx` (rows 15/16).
 
   /** Seed a board whose picker is open on `ENGINE_ID` with one offered ability. */
-  function seedPicker(activationBlockReasons: Record<string, Array<{ ability_index: number; type: string }>>) {
+  function seedPicker(
+    activationBlockReasons: Record<string, Array<{ ability_index: number; type: string }>>,
+    actions: GameAction[] = [
+      { type: "ActivateAbility", data: { source_id: ENGINE_ID, ability_index: 0 } },
+    ],
+  ) {
     const engine = gameObjectFactory
       .creature(2, 2)
       .onBattlefield()
@@ -853,12 +863,7 @@ describe("GamePage — CR 118.3 unaffordable-ability rows in the ability picker"
     storeOverrides.waitingFor = gameState.waiting_for;
     storeOverrides.activationBlockReasons = activationBlockReasons;
     useUiStore.setState({
-      pendingAbilityChoice: {
-        objectId: ENGINE_ID,
-        actions: [
-          { type: "ActivateAbility", data: { source_id: ENGINE_ID, ability_index: 0 } },
-        ],
-      },
+      pendingAbilityChoice: { objectId: ENGINE_ID, actions },
     });
     renderGamePage();
   }
@@ -918,6 +923,20 @@ describe("GamePage — CR 118.3 unaffordable-ability rows in the ability picker"
     // PAIRED POSITIVE, mandatory: the offered row is NOT disabled, so a modal
     // that disabled everything cannot satisfy the assertion above.
     expect(optionButton("0")).not.toHaveAttribute("data-option-disabled");
+  });
+
+  it("does not invent a label for an undescribed ActivateAbility forced into the picker", () => {
+    // Plot from the top of the library (CR 702.170f) is runtime-granted: its
+    // index is past `obj.abilities`. The production path never opens this picker
+    // for it as a lone action (`requiresConfirmation` keeps it auto-dispatching);
+    // this direct seed pins the raw fallback now that the special label branch
+    // and its locale key are gone. No kind or cost is inferred here.
+    seedPicker({}, [
+      { type: "ActivateAbility", data: { source_id: ENGINE_ID, ability_index: 5 } },
+    ]);
+
+    expect(optionLabels()[0]).toBe("0");
+    expect(optionLabels()[0]).not.toBe("Activate ability");
   });
 
   // Row 17 (b) — the empty-read-out control. With no withheld abilities the

@@ -5,6 +5,10 @@ import type { GameObject, PlayerId } from "../../adapter/types.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
+import {
+  useIsPendingChoiceSource,
+  usePendingChoiceRingClass,
+} from "../../hooks/useIsPendingChoiceSource.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -192,6 +196,11 @@ function EmblemCard({ group, label }: { group: GroupedEmblem; label: string }) {
         || affordances.manaTappableObjectIds.has(member.id),
     ) ?? null;
   const isActivatable = activeMember !== null;
+  // 441: the chooser marks its source; any member of an emblem group can be the
+  // one the engine published an action for, so the chip answers for all of them.
+  const coveredIds = group.members.map((member) => member.id);
+  const isPendingChoiceSource = useIsPendingChoiceSource(emblem.id, coveredIds);
+  const pendingChoiceRingClass = usePendingChoiceRingClass(emblem.id, coveredIds);
 
   const handleActivate = useCallback(() => {
     // Re-checked rather than assumed: the DOM only wires this when a member is
@@ -230,10 +239,12 @@ function EmblemCard({ group, label }: { group: GroupedEmblem; label: string }) {
     <div
       // `hover:z-50` lifts the chip above later DOM siblings (the commander
       // column) within the support column so its tooltip paints on top.
-      className={`group relative select-none drop-shadow-[0_3px_5px_rgba(0,0,0,0.6)] hover:z-50 ${
-        isActivatable
-          ? `cursor-pointer rounded-[6px] hover:ring-2 hover:ring-amber-200 ${priorityPauseLit ? "ring-1 ring-amber-300/70" : ""}`
-          : ""
+      className={`group relative select-none drop-shadow-[0_3px_5px_rgba(0,0,0,0.6)] hover:z-50 ${pendingChoiceRingClass} ${
+        isPendingChoiceSource
+          ? `rounded-[6px] ${isActivatable ? "cursor-pointer" : ""}`
+          : isActivatable
+            ? `cursor-pointer rounded-[6px] hover:ring-2 hover:ring-amber-200 ${priorityPauseLit ? "ring-1 ring-amber-300/70" : ""}`
+            : ""
       }`}
       style={{
         width: `calc(var(--art-crop-w) * ${EMBLEM_CHIP_SCALE})`,
