@@ -193,6 +193,17 @@ describe("CommanderCardZone commander ninjutsu (issue #5239)", () => {
     expect(useUiStore.getState().inspectedObjectId).toBe(COMMANDER_ID);
   });
 
+  it("keeps the double-click cast path beside the upward drag", () => {
+    seedStores([castAction()]);
+
+    render(<CommanderCardZone playerId={0} />);
+    fireEvent.doubleClick(screen.getByRole("button"));
+
+    expect(dispatchAction).toHaveBeenCalledTimes(1);
+    expect(dispatchAction).toHaveBeenCalledWith(castAction());
+    expect(useUiStore.getState().inspectedObjectId).toBeNull();
+  });
+
   it("renders an Oathbreaker signature spell from the command zone", () => {
     const spell = signatureSpell();
     const gameState = makeState(spell);

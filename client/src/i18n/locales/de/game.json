@@ -1,4 +1,8 @@
 {
+  "drag": {
+    "aim": "Auf eine markierte Auswahl ziehen oder sie anklicken.",
+    "reorder": "{{card}} zum Umsortieren ziehen"
+  },
   "playerLatency": {
     "host": "Host",
     "waiting": "Warten",
@@ -700,6 +704,10 @@
     "signatureSpellTitleTax": "Signaturzauber: {{name}} (Steuer: +{{tax}})",
     "castSignatureSpell": "{{name}} wirken — Doppelklick oder ziehen zum Spielen",
     "castSignatureSpellTax": "{{name}} wirken (Steuer: +{{tax}}) — Doppelklick oder ziehen zum Spielen",
+    "releaseToCast": "Zum Wirken loslassen",
+    "dragUpToCast": "Nach oben ziehen zum Wirken",
+    "withCommanderTax": "mit Kommandantensteuer",
+    "withCommandTax": "mit Kommandosteuer",
     "tax": "Steuer: +{{tax}}",
     "companion": "Gefährte",
     "companionTitle": "Gefährte: {{name}}",

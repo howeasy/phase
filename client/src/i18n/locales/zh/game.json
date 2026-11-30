@@ -1,4 +1,8 @@
 {
+  "drag": {
+    "aim": "拖到高亮选项上，或点击它。",
+    "reorder": "拖动{{card}}来调整顺序"
+  },
   "abilityBlock": {
     "badge": "已阻止",
     "cantActivateDuring": "现在无法起动",
@@ -2934,6 +2938,10 @@
     "castFromZone": "从{{zone}}施放：{{name}}",
     "castSignatureSpell": "施放{{name}}——双击或拖动以使用",
     "castSignatureSpellTax": "施放{{name}}（税：+{{tax}}）——双击或拖动以使用",
+    "releaseToCast": "松开以施放",
+    "dragUpToCast": "向上拖动以施放",
+    "withCommanderTax": "含指挥官税",
+    "withCommandTax": "含指挥税",
     "castableCount": "{{zone}}——{{count}}张可施放牌",
     "commandZone": "统帅区",
     "commander": "指挥官",

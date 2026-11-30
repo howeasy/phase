@@ -470,6 +470,7 @@ export function PlayerArea({
       }`}
       data-testid={`player-area-${playerId}`}
       data-turn-active={turnMarker.active ? "true" : undefined}
+      data-play-surface={playerId}
       data-phased-out={isPhasedOut ? "true" : undefined}
       // Turn mark style 1: a 4px inset frame in the seat's own colour, with an
       // inner glow. Shadow-only, so the frame never eats a card click; the

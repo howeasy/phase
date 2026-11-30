@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type {
+  AttackTarget,
   ObjectAction,
   ObjectId,
   PlayerId,
@@ -272,6 +273,8 @@ interface UiStoreState {
   autoPass: boolean;
   combatMode: "attackers" | "blockers" | null;
   selectedAttackers: ObjectId[];
+  /** Unsubmitted defender choices made by drag; omitted entries use the picker. */
+  attackTargetAssignments: ReadonlyMap<ObjectId, AttackTarget>;
   /** The blocker awaiting its next assignment (two-click assignment flow).
    *  Lifted out of `ActionButton`'s local state so the collapsed-pile picker
    *  can also read it (`GroupedPermanent.tsx::pickerContext`), which local
@@ -428,11 +431,13 @@ interface UiStoreActions {
   toggleAutoPass: () => void;
   setCombatMode: (mode: "attackers" | "blockers" | null) => void;
   toggleAttacker: (id: ObjectId) => void;
+  stageAttacker: (id: ObjectId, target?: AttackTarget) => void;
   setGroupSelectedAttackers: (groupIds: ObjectId[], selectedIds: ObjectId[]) => void;
   selectAllAttackers: (ids: ObjectId[]) => void;
   setAttackerBands: (bands: ObjectId[][]) => void;
   setPendingBlocker: (id: ObjectId | null) => void;
   assignBlocker: (blockerId: ObjectId, attackerId: ObjectId) => void;
+  toggleBlockerAssignment: (blockerId: ObjectId, attackerId: ObjectId) => void;
   removeBlockerAssignment: (blockerId: ObjectId, attackerId?: ObjectId) => void;
   /** Replace one blocker's assignments that lie within `groupIds` with
    *  `attackerIds`, keeping its assignments outside the group untouched, and
@@ -550,6 +555,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   autoPass: false,
   combatMode: null,
   selectedAttackers: [],
+  attackTargetAssignments: new Map(),
   pendingBlocker: null,
   attackerBands: [],
   blockerAssignments: new Map(),
@@ -792,24 +798,43 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   setCombatMode: (mode) => set({ combatMode: mode }),
 
   toggleAttacker: (id) =>
-    set((state) => ({
-      selectedAttackers: state.selectedAttackers.includes(id)
-        ? state.selectedAttackers.filter((a) => a !== id)
-        : [...state.selectedAttackers, id],
-    })),
+    set((state) => {
+      const targets = new Map(state.attackTargetAssignments);
+      targets.delete(id);
+      return {
+        selectedAttackers: state.selectedAttackers.includes(id)
+          ? state.selectedAttackers.filter((a) => a !== id)
+          : [...state.selectedAttackers, id],
+        attackTargetAssignments: targets,
+      };
+    }),
+
+  stageAttacker: (id, target) =>
+    set((state) => {
+      const next = new Map(state.attackTargetAssignments);
+      if (target) next.set(id, target);
+      return {
+        selectedAttackers: state.selectedAttackers.includes(id)
+          ? state.selectedAttackers : [...state.selectedAttackers, id],
+        attackTargetAssignments: next,
+      };
+    }),
 
   setGroupSelectedAttackers: (groupIds, selectedIds) =>
     set((state) => {
       const groupIdSet = new Set(groupIds);
+      const targets = new Map(state.attackTargetAssignments);
+      for (const id of groupIds) targets.delete(id);
       return {
         selectedAttackers: [
           ...state.selectedAttackers.filter((id) => !groupIdSet.has(id)),
           ...selectedIds,
         ],
+        attackTargetAssignments: targets,
       };
     }),
 
-  selectAllAttackers: (ids) => set({ selectedAttackers: ids }),
+  selectAllAttackers: (ids) => set({ selectedAttackers: ids, attackTargetAssignments: new Map() }),
 
   setAttackerBands: (bands) => set({ attackerBands: bands }),
 
@@ -821,6 +846,17 @@ export const useUiStore = create<UiStore>()((set, get) => ({
       const attackerIds = new Set(next.get(blockerId));
       attackerIds.add(attackerId);
       next.set(blockerId, attackerIds);
+      return { blockerAssignments: next };
+    }),
+
+  toggleBlockerAssignment: (blockerId, attackerId) =>
+    set((state) => {
+      const next = new Map(state.blockerAssignments);
+      const targets = new Set(next.get(blockerId));
+      if (targets.has(attackerId)) targets.delete(attackerId);
+      else targets.add(attackerId);
+      if (targets.size === 0) next.delete(blockerId);
+      else next.set(blockerId, targets);
       return { blockerAssignments: next };
     }),
 
@@ -863,6 +899,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
     set({
       combatMode: null,
       selectedAttackers: [],
+      attackTargetAssignments: new Map(),
       pendingBlocker: null,
       attackerBands: [],
       blockerAssignments: new Map(),

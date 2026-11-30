@@ -437,7 +437,9 @@ describe("GroupedPermanentDisplay collapsed creature groups", () => {
     await vi.waitFor(() => expect(picker.style.top).toBe("63px"));
   });
 
-  it("dispatches a concrete target choice from the picker", () => {
+  it.each([null, "attackers", "blockers"] as const)("dispatches a concrete target choice with combat mode %s", (combatMode) => {
+    const staleCombatHandler = vi.fn();
+    useUiStore.setState({ combatMode, combatClickHandler: staleCombatHandler });
     const waitingFor = buildTargetSelectionWaitingFor({
       data: {
         player: 0,
@@ -465,6 +467,7 @@ describe("GroupedPermanentDisplay collapsed creature groups", () => {
       type: "ChooseTarget",
       data: { target: { Object: 3 } },
     });
+    expect(staleCombatHandler).not.toHaveBeenCalled();
   });
 
   // CR 608.2d + CR 115.10a: a single-pick resolution choice is answered by one

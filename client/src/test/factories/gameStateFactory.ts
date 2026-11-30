@@ -33,6 +33,9 @@ type TriggerTargetSelectionWaitingFor = Extract<
   { type: "TriggerTargetSelection" }
 >;
 type HeroEventChoiceWaitingFor = Extract<WaitingFor, { type: "HeroEventChoice" }>;
+type DeclareAttackersWaitingFor = Extract<WaitingFor, { type: "DeclareAttackers" }>;
+type DeclareBlockersWaitingFor = Extract<WaitingFor, { type: "DeclareBlockers" }>;
+type EquipTargetWaitingFor = Extract<WaitingFor, { type: "EquipTarget" }>;
 type DiscardToHandSizeWaitingFor = Extract<WaitingFor, { type: "DiscardToHandSize" }>;
 type DiscardChoiceWaitingFor = Extract<WaitingFor, { type: "DiscardChoice" }>;
 type ConniveDiscardWaitingFor = Extract<WaitingFor, { type: "ConniveDiscard" }>;
@@ -437,6 +440,22 @@ export const targetSelectionWaitingForFactory =
       selection: buildTargetSelectionProgress(),
     },
   }));
+
+class DeclareAttackersWaitingForFactory extends PlayerWaitingForFactory<DeclareAttackersWaitingFor> {}
+const declareAttackersWaitingForFactory = DeclareAttackersWaitingForFactory.define((): DeclareAttackersWaitingFor => ({
+  type: "DeclareAttackers",
+  data: { player: 0, valid_attacker_ids: [], valid_attack_targets: [], valid_attack_targets_by_attacker: {} },
+}));
+class DeclareBlockersWaitingForFactory extends PlayerWaitingForFactory<DeclareBlockersWaitingFor> {}
+const declareBlockersWaitingForFactory = DeclareBlockersWaitingForFactory.define((): DeclareBlockersWaitingFor => ({
+  type: "DeclareBlockers",
+  data: { player: 0, valid_blocker_ids: [], valid_block_targets: {} },
+}));
+class EquipTargetWaitingForFactory extends PlayerWaitingForFactory<EquipTargetWaitingFor> {}
+const equipTargetWaitingForFactory = EquipTargetWaitingForFactory.define((): EquipTargetWaitingFor => ({
+  type: "EquipTarget",
+  data: { player: 0, equipment_id: 1, valid_targets: [] },
+}));
 
 export const buildTargetSelectionWaitingFor = (
   overrides: Partial<TargetSelectionWaitingFor> = {},
@@ -926,6 +945,18 @@ export class WaitingForVariantFactory extends Factory<WaitingFor, WaitingForTran
     return this.variant(targetSelectionWaitingForFactory.withData(data).build());
   }
 
+  declareAttackers(data: Partial<DeclareAttackersWaitingFor["data"]> = {}) {
+    return this.variant(declareAttackersWaitingForFactory.withData(data).build());
+  }
+
+  declareBlockers(data: Partial<DeclareBlockersWaitingFor["data"]> = {}) {
+    return this.variant(declareBlockersWaitingForFactory.withData(data).build());
+  }
+
+  equipTarget(data: Partial<EquipTargetWaitingFor["data"]> = {}) {
+    return this.variant(equipTargetWaitingForFactory.withData(data).build());
+  }
+
   heroEventChoice(data: Partial<HeroEventChoiceWaitingFor["data"]> = {}) {
     return this.variant(heroEventChoiceWaitingForFactory.withData(data).build());
   }
@@ -1253,6 +1284,18 @@ export class GameStateFactory extends Factory<GameState> {
 
   targetSelection(data: Partial<TargetSelectionWaitingFor["data"]> = {}) {
     return this.waitingFor(waitingForFactory.targetSelection(data).build());
+  }
+
+  declareAttackers(data: Partial<DeclareAttackersWaitingFor["data"]> = {}) {
+    return this.waitingFor(waitingForFactory.declareAttackers(data).build());
+  }
+
+  declareBlockers(data: Partial<DeclareBlockersWaitingFor["data"]> = {}) {
+    return this.waitingFor(waitingForFactory.declareBlockers(data).build());
+  }
+
+  equipTarget(data: Partial<EquipTargetWaitingFor["data"]> = {}) {
+    return this.waitingFor(waitingForFactory.equipTarget(data).build());
   }
 
   heroEventChoice(data: Partial<HeroEventChoiceWaitingFor["data"]> = {}) {

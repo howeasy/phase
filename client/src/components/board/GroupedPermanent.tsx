@@ -16,6 +16,7 @@ import type { AttackerInfo, GameObject, ObjectId, WaitingFor } from "../../adapt
 import { dispatchAction } from "../../game/dispatch.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
+import { submissionForPrompt } from "../../viewmodel/promptSubmission.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import type { GroupedPermanent as GroupedPermanentType } from "../../viewmodel/battlefieldProps";
 import {
@@ -123,7 +124,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
     // would refuse a prompt the engine addressed to the piloted player.
     if (!canActForWaitingState) return null;
 
-    if (combatMode === "attackers") {
+    if (combatMode === "attackers" && waitingFor?.type === "DeclareAttackers") {
       const eligibleIds = group.ids.filter((id) => validAttackerIds.has(id));
       return eligibleIds.length > 0 ? { mode: "attackers", eligibleIds } : null;
     }
@@ -875,13 +876,8 @@ function CollapsedGroupPicker({
         <ObjectChoiceList
           eligibleIds={context.eligibleIds}
           onChoose={(id) => {
-            dispatchAction({
-              type: "Equip",
-              data: {
-                equipment_id: waitingFor.data.equipment_id,
-                target_id: id,
-              },
-            });
+            const action = submissionForPrompt(waitingFor, { Object: id });
+            if (action) dispatchAction(action);
             onClose();
           }}
         />
@@ -890,7 +886,8 @@ function CollapsedGroupPicker({
         <ObjectChoiceList
           eligibleIds={context.eligibleIds}
           onChoose={(id) => {
-            dispatchAction({ type: "ChooseTarget", data: { target: { Object: id } } });
+            const action = submissionForPrompt(waitingFor, { Object: id });
+            if (action) dispatchAction(action);
             onClose();
           }}
         />

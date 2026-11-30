@@ -1136,6 +1136,7 @@ const HandCard = memo(function HandCard({
     objectId,
     draggable: true,
     disabled,
+    playable: isPlayable,
     restY: () => restingY + arcOffset,
     decide: ({ offset, point }) => onDecideRelease(objectId, offset, point),
     commitPlay: () => commitPlay(objectId),
@@ -1450,6 +1451,7 @@ const ZoneFanCard = memo(function ZoneFanCard({
     objectId,
     draggable: true,
     disabled,
+    playable: hasPriority,
     restY: () => restingY + arcOffset,
     decide: ({ offset }) => decideCardRelease({
       source: "wing",
