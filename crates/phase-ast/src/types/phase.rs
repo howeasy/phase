@@ -1,4 +1,3 @@
-use super::player::PlayerId;
 use serde::{Deserialize, Serialize};
 
 /// Represents the phases and steps of a turn (CR 500.1).
@@ -246,13 +245,11 @@ pub struct PhaseStop {
 }
 
 impl PhaseStop {
-    /// CR 102.1: `active_player` is the player whose turn it is. Scope compares
-    /// the stop's `owner` against that to decide whether this stop fires.
-    pub fn applies(&self, owner: PlayerId, active_player: PlayerId) -> bool {
+    pub fn applies_to_turn(&self, own_turn: bool) -> bool {
         match self.scope {
             PhaseStopScope::AllTurns => true,
-            PhaseStopScope::OwnTurn => owner == active_player,
-            PhaseStopScope::OpponentsTurns => owner != active_player,
+            PhaseStopScope::OwnTurn => own_turn,
+            PhaseStopScope::OpponentsTurns => !own_turn,
         }
     }
 }
@@ -503,29 +500,25 @@ mod tests {
 
     #[test]
     fn phase_stop_applies_matrix() {
-        let owner = PlayerId(0);
-        let same = PlayerId(0);
-        let other = PlayerId(1);
-
         let all = PhaseStop {
             phase: Phase::Upkeep,
             scope: PhaseStopScope::AllTurns,
         };
-        assert!(all.applies(owner, same));
-        assert!(all.applies(owner, other));
+        assert!(all.applies_to_turn(true));
+        assert!(all.applies_to_turn(false));
 
         let own = PhaseStop {
             phase: Phase::Upkeep,
             scope: PhaseStopScope::OwnTurn,
         };
-        assert!(own.applies(owner, same));
-        assert!(!own.applies(owner, other));
+        assert!(own.applies_to_turn(true));
+        assert!(!own.applies_to_turn(false));
 
         let opp = PhaseStop {
             phase: Phase::Upkeep,
             scope: PhaseStopScope::OpponentsTurns,
         };
-        assert!(!opp.applies(owner, same));
-        assert!(opp.applies(owner, other));
+        assert!(!opp.applies_to_turn(true));
+        assert!(opp.applies_to_turn(false));
     }
 }

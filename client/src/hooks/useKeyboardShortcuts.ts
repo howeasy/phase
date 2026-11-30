@@ -146,7 +146,7 @@ export function useKeyboardShortcuts({
           } else {
             dispatchAction({
               type: "SetAutoPass",
-              data: { mode: { type: "UntilTurnBoundary", until: "EndOfCurrentTurn" } },
+              data: { mode: { type: "ArmTurnBoundary", until: "EndOfCurrentTurn" } },
             });
           }
           break;

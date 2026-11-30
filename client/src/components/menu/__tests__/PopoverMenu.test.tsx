@@ -72,7 +72,7 @@ describe("PopoverMenu", () => {
       if (key === "Enter") {
         expect(dispatchActionMock).toHaveBeenCalledWith({
           type: "SetAutoPass",
-          data: { mode: { type: "UntilTurnBoundary", until: "EndOfCurrentTurn" } },
+          data: { mode: { type: "ArmTurnBoundary", until: "EndOfCurrentTurn" } },
         });
       } else {
         expect(dispatchActionMock).toHaveBeenCalledWith({ type: "PassPriority" });
@@ -147,7 +147,7 @@ describe("PopoverMenu", () => {
 
       expect(dispatchActionMock).toHaveBeenCalledWith({
         type: "SetAutoPass",
-        data: { mode: { type: "UntilTurnBoundary", until: "EndOfCurrentTurn" } },
+        data: { mode: { type: "ArmTurnBoundary", until: "EndOfCurrentTurn" } },
       });
       expect(dispatchActionMock).toHaveBeenCalledWith({ type: "PassPriority" });
       expect(dispatch).not.toHaveBeenCalled();

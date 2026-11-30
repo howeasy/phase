@@ -1607,17 +1607,24 @@ fn apply_action_boundary_core(
     // CR 117.5 + CR 603.3b: constructing and ordering triggers comes before
     // priority. Only an actual priority decision or explicit consent to pass
     // acknowledges the opposing object; required choices don't answer it.
-    if (matches!(state.waiting_for, WaitingFor::Priority { .. })
-        && !action.is_submitter_scoped()
-        && !matches!(action, GameAction::RevokeResolveAllConsent { .. }))
-        || matches!(
-            action,
-            GameAction::SetAutoPass { .. }
-                | GameAction::RespondResolveAllConsent {
-                    decision: ResolveAllConsentDecision::Grant,
-                    ..
-                }
-        )
+    let arms_turn = matches!(
+        action,
+        GameAction::SetAutoPass {
+            mode: AutoPassRequest::ArmTurnBoundary { .. }
+        }
+    );
+    if !arms_turn
+        && ((matches!(state.waiting_for, WaitingFor::Priority { .. })
+            && !action.is_submitter_scoped()
+            && !matches!(action, GameAction::RevokeResolveAllConsent { .. }))
+            || matches!(
+                action,
+                GameAction::SetAutoPass { .. }
+                    | GameAction::RespondResolveAllConsent {
+                        decision: ResolveAllConsentDecision::Grant,
+                        ..
+                    }
+            ))
     {
         state
             .priority_passing_interrupted
@@ -11979,8 +11986,8 @@ fn materialize_live_resolve_all_session(
     })
 }
 
-/// Installs the acting seat's request and passes its current priority window.
-/// The bounded policy decides subsequent automatic passes, not this explicit one.
+/// Install the acting seat's request. An arm-only request lets the runner
+/// evaluate the current window; an explicit request includes the first pass.
 ///
 /// Direct `SetAutoPass` owns its own live session producer. Resolve All uses
 /// the same session type after its separate unanimous-consent handshake.
@@ -11998,7 +12005,8 @@ fn install_auto_pass_and_pass_priority(
     // when the owner holds the window; a teammate's install stores under the
     // teammate and the boundary runner drives that seat from its own
     // preference instead.
-    let pass_immediately = player == auto_pass_owner;
+    let pass_immediately = player == auto_pass_owner
+        && !matches!(mode, AutoPassRequest::ArmTurnBoundary { .. });
     if pass_immediately && super::precast_copy_shortcut::blocks_pass(state, auto_pass_owner) {
         return Err(EngineError::ActionNotAllowed(
             "A shortened shortcut requires a different meaningful action before passing"
@@ -12064,7 +12072,9 @@ fn store_legacy_auto_pass_request(
             initial_stack_len: state.stack.len(),
             policy: StackResolutionPolicy::Committed,
         },
-        AutoPassRequest::UntilTurnBoundary { until } => AutoPassMode::UntilTurnBoundary { until },
+        AutoPassRequest::UntilTurnBoundary { until } | AutoPassRequest::ArmTurnBoundary { until } => {
+            AutoPassMode::UntilTurnBoundary { until }
+        }
     };
     state.auto_pass.insert(auto_pass_owner, stored_mode);
 }
@@ -16367,7 +16377,7 @@ fn apply_non_priority_pass_action(
         (
             WaitingFor::DeclareAttackers { player, .. },
             GameAction::SetAutoPass {
-                mode: AutoPassRequest::UntilTurnBoundary { until },
+                mode: AutoPassRequest::UntilTurnBoundary { until } | AutoPassRequest::ArmTurnBoundary { until },
             },
         ) => {
             store_direct_auto_pass_request(
@@ -16392,7 +16402,7 @@ fn apply_non_priority_pass_action(
         (
             WaitingFor::DeclareBlockers { player, .. },
             GameAction::SetAutoPass {
-                mode: AutoPassRequest::UntilTurnBoundary { until },
+                mode: AutoPassRequest::UntilTurnBoundary { until } | AutoPassRequest::ArmTurnBoundary { until },
             },
         ) => {
             store_direct_auto_pass_request(

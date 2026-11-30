@@ -31,7 +31,7 @@ import {
   saveCheckpoints,
 } from "../stores/gameStore";
 import { getOpponentDisplayName } from "../stores/multiplayerStore";
-import { usePreferencesStore } from "../stores/preferencesStore";
+import { holdsFullControl, usePreferencesStore } from "../stores/preferencesStore";
 import { isCardGestureHeld, useUiStore } from "../stores/uiStore";
 import { applySpellPaymentPreference } from "./castPaymentMode";
 
@@ -81,6 +81,8 @@ export type DispatchOutcome =
   | { readonly status: "refused"; readonly error: unknown }
   | { readonly status: "superseded"; readonly cause: DispatchSupersededCause };
 
+type PassBinding = InteractionSubmission | { seq: number; prompt: WaitingFor };
+
 interface PendingLocalAction {
   kind: "local";
   action: GameAction;
@@ -92,7 +94,7 @@ interface PendingLocalAction {
   proposalOutcome?: (outcome: "applied" | "stale") => void;
   /** Loop-issued (auto-pass) rather than player-initiated: no undo checkpoint. */
   automated: boolean;
-  pass?: InteractionSubmission;
+  pass?: PassBinding;
   /** The one settlement of this action. Called exactly once, by `processQueue`. */
   settle: (outcome: DispatchOutcome) => void;
   /** The submitting gesture owns its own refusal feedback: no generic toast. */
@@ -400,9 +402,9 @@ function waitingForActorMatches(
   );
 }
 
-function currentRecommendedPass(actor: number): InteractionSubmission | undefined {
-  const { autoPassRecommended, viewerInteraction } = useGameStore.getState();
-  if (!autoPassRecommended || !viewerInteraction?.authorizedSubmitters.includes(actor)) return;
+function currentPass(actor: number): InteractionSubmission | undefined {
+  const { viewerInteraction } = useGameStore.getState();
+  if (!viewerInteraction?.canSubmit || !viewerInteraction.authorizedSubmitters.includes(actor)) return;
   for (const slot of viewerInteraction.opportunities) {
     if (slot.response.type !== "exactChoices") continue;
     const pass = slot.response.data.choices.find(choice => choice.status.type === "available"
@@ -411,18 +413,21 @@ function currentRecommendedPass(actor: number): InteractionSubmission | undefine
   }
 }
 
+function passStillApplies(pass: PassBinding, actor: number, automated: boolean): boolean {
+  const store = useGameStore.getState();
+  if (automated && (!store.autoPassRecommended || !store.viewerInteraction?.autoPassRecommended
+    || actor !== getPlayerId() || holdsFullControl(usePreferencesStore.getState())
+    || isCardGestureHeld(useUiStore.getState()))) return false;
+  if (store.waitingFor?.type !== "Priority" || store.gameState?.derived?.pass_destination === null) return false;
+  if ("seq" in pass) return store.lastCommittedSeq === pass.seq && store.waitingFor === pass.prompt;
+  const live = currentPass(actor);
+  return live?.interactionId === pass.interactionId && live.response.type === "choose"
+    && pass.response.type === "choose" && live.response.data.choiceId === pass.response.data.choiceId;
+}
+
 function queuedLocalActionStillApplies(next: PendingLocalAction): boolean {
   if (!isBoundGameSessionCurrent(next.session)) return false;
-  // Auto-pass is held while a card gesture is held. The loop clears its timer
-  // when a gesture starts, but a pass already queued behind the mutex must be
-  // dropped here too, or it would fire the moment the mutex frees.
-  if (next.automated) {
-    if (!next.pass || isCardGestureHeld(useUiStore.getState()) || next.actor !== getPlayerId()) return false;
-    const live = currentRecommendedPass(next.actor);
-    return !!live && live.interactionId === next.pass.interactionId
-      && live.response.type === "choose" && next.pass.response.type === "choose"
-      && next.pass.response.data.choiceId === live.response.data.choiceId;
-  }
+  if (next.pass) return passStillApplies(next.pass, next.actor, next.automated);
   if (
     next.action.type === "SetPhaseStops"
     || next.action.type === "SetPriorityPassingMode"
@@ -448,12 +453,14 @@ function queuedLocalActionStillApplies(next: PendingLocalAction): boolean {
   }
   const { gameState, legalActions, waitingFor } = useGameStore.getState();
   if (Object.is(next.waitingFor, waitingFor)) return true;
+  if (next.action.type === "PassPriority" && next.waitingFor?.type === "ManaPayment"
+    && waitingFor?.type !== "ManaPayment") return false;
   if (!waitingForActorMatches(waitingFor, gameState, next.actor)) return false;
   if (legalActions.some((action) => actionsEqual(action, next.action))) return true;
   // Resolve All begins from Priority but is deliberately absent from normal
   // legal actions: it opens its own engine-authored consent protocol.
   return (
-    (next.action.type === "PassPriority" || next.action.type === "BeginResolveAll") &&
+    next.action.type === "BeginResolveAll" &&
     waitingFor?.type === "Priority" &&
     gameState != null
   );
@@ -523,7 +530,7 @@ async function processAction(
   proposal?: AiActionProposal,
   proposalOutcome?: (outcome: "applied" | "stale") => void,
   automated = false,
-  pass?: InteractionSubmission,
+  pass?: PassBinding,
 ): Promise<DispatchOutcome> {
   if (!isDispatchContextCurrent(generation, session)) {
     return { status: "superseded", cause: lostContextCause(generation) };
@@ -532,12 +539,6 @@ async function processAction(
   if (!adapter || !gameState) {
     debugLog("processAction called with no adapter or gameState");
     throw new Error("Game not initialized");
-  }
-  // An auto-pass must not fire under a held card gesture. The loop clears its
-  // timer and drops a queued pass, but a gesture can begin after this call was
-  // entered and before the submit below.
-  if (automated && isCardGestureHeld(useUiStore.getState())) {
-    return { status: "superseded", cause: "abandoned" };
   }
 
   // 1. Capture snapshot before WASM call
@@ -582,9 +583,9 @@ async function processAction(
   // the store snapshot and retry once. Safe because submitAction fails
   // before mutating any engine state when the cell is None.
   const submit = async () => {
-    if (automated) {
-      if (!pass || !adapter.submitInteraction) return null;
-      return adapter.submitInteraction(pass, actor);
+    if (pass) {
+      if (!passStillApplies(pass, actor, automated)) return null;
+      if ("interactionId" in pass) return adapter.submitInteraction?.(pass, actor) ?? null;
     }
     if (!proposal) return adapter.submitAction(action, actor);
     if (!adapter.submitAiActionProposal) {
@@ -652,10 +653,6 @@ async function processAction(
     // that explicitly and surface via Layer 3 rather than letting the error
     // escape uncaught.
     try {
-      // A gesture may have lifted during the rehydrate await.
-      if (automated && isCardGestureHeld(useUiStore.getState())) {
-        return { status: "superseded", cause: "abandoned" };
-      }
       result = await submit();
       if (result === null) {
         proposalOutcome?.("stale");
@@ -1011,9 +1008,19 @@ async function dispatchActionInternal(
   const submittedAction = actor === getPlayerId() ? applySpellPaymentPreference(action) : action;
   // Snapshot the prompt object that caused this action. The same action from
   // the same actor is a duplicate only while it answers the same prompt.
-  const currentWaitingFor = useGameStore.getState().waitingFor;
-  const pass = automated && action.type === "PassPriority" ? currentRecommendedPass(actor) : undefined;
-  if (automated && !pass) return { status: "superseded", cause: "abandoned" };
+  const store = useGameStore.getState();
+  const currentWaitingFor = store.waitingFor;
+  let pass: PassBinding | undefined;
+  if (!proposal && action.type === "PassPriority" && currentWaitingFor?.type === "Priority") {
+    pass = store.viewerInteraction && store.adapter?.submitInteraction
+      ? currentPass(actor)
+      : { seq: store.lastCommittedSeq, prompt: currentWaitingFor };
+    if (!pass || (automated && !("interactionId" in pass))) {
+      return { status: "superseded", cause: "abandoned" };
+    }
+  } else if (automated) {
+    return { status: "superseded", cause: "abandoned" };
+  }
 
   if (isAnimating) {
     // Same action + same actor + same prompt is a duplicate. A changed prompt

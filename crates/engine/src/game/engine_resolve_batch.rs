@@ -311,9 +311,13 @@ fn resolve_all_ready_prefix_with_inner(
             }
         };
 
-        // A restore cannot cross a stack-growing checkpoint. A live, unanimous
-        // pass can finish the original top, but cannot authorize the new work.
-        let new_work = proof.stack.len() >= stack_before;
+        // CR 117.4: only the consented top resolves. A counter-and-draw
+        // spell can replace a lower entry with a trigger at unchanged net depth.
+        let new_work = !state
+            .stack
+            .iter()
+            .take(stack_before - 1)
+            .eq(proof.stack.iter());
         let live_remainder = new_work
             && continuation == ResolveAllContinuation::AutoPassRemainder
             && run.scope == crate::types::actions::ResolveAllScope::Shared
@@ -323,7 +327,7 @@ fn resolve_all_ready_prefix_with_inner(
                 })
             });
         if stack_resolved_count(&boundary.events) != 1
-            || (proof.stack.len().saturating_add(1) != stack_before && !live_remainder)
+            || (new_work && !live_remainder)
             || !matches!(proof.waiting_for, WaitingFor::Priority { .. })
             || !stack::priority_checkpoint_is_settled(&proof)
             || !consent_authorization_matches(&proof, &run)

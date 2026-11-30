@@ -137,7 +137,7 @@ describe("PreferencesModal keyboard boundary", () => {
         .map(([action]) => action),
     ).toEqual([{
       type: "SetAutoPass",
-      data: { mode: { type: "UntilTurnBoundary", until: "EndOfCurrentTurn" } },
+      data: { mode: { type: "ArmTurnBoundary", until: "EndOfCurrentTurn" } },
     }]);
   });
 

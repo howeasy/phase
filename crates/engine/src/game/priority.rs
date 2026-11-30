@@ -149,6 +149,9 @@ pub(crate) fn handle_priority_pass_with_limit(
                 // CR 514.3a: "another cleanup step begins", re-running the cleanup arm
                 // directly rather than through the turn machine's step entry.
                 turns::record_step_begin(state, crate::types::phase::Phase::Cleanup);
+                events.push(GameEvent::PhaseChanged {
+                    phase: crate::types::phase::Phase::Cleanup,
+                });
                 let (waiting_for, transition_deferred) =
                     turns::auto_advance_reporting_deferral(state, events);
                 PriorityPassOutcome {

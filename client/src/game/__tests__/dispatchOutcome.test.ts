@@ -13,6 +13,7 @@ import { abandonPendingDispatches, dispatchAction, dispatchActionWithOutcome } f
 import { useAppNotificationStore } from "../../stores/appToastStore";
 import { nextGameSessionGeneration, useGameStore } from "../../stores/gameStore";
 import { useUiStore } from "../../stores/uiStore";
+import { usePreferencesStore } from "../../stores/preferencesStore";
 import {
   buildGameState,
   buildLegalActionsResult,
@@ -53,6 +54,7 @@ function seed(overrides: {
     gameState: STATE,
     waitingFor: PRIORITY,
     legalActions: LEGAL.actions,
+    viewerInteraction: null,
     gameSessionGeneration: nextGameSessionGeneration(),
     events: [],
     eventHistory: [],
@@ -224,25 +226,46 @@ describe("dispatchActionWithOutcome", () => {
     useUiStore.getState().releaseCardGestureHold(hold);
   });
 
-  it.each([false, true])("binds the queued pass to its published decision (replaced=%s)", async replaced => {
+  it.each([
+    [false, false, false], [false, true, false],
+    [true, false, false], [true, true, false], [true, false, true],
+  ])("queued pass: automated=%s, decision replaced=%s, local hold=%s", async (automated, replaced, hold) => {
     let release!: (result: SubmitResult) => void;
     const gate = new Promise<SubmitResult>((resolve) => { release = resolve; });
     const adapter = seed({
       submitAction: () => gate,
       getSnapshot: async () => ({
         ...snapshot(),
-        legalResult: { ...LEGAL, autoPassRecommended: !replaced,
+        legalResult: { ...LEGAL, autoPassRecommended: automated,
           viewerInteraction: recommendedPassView(replaced ? "new" : "old") },
       }),
     });
-    useGameStore.setState({ autoPassRecommended: true, viewerInteraction: recommendedPassView("old") });
+    useGameStore.setState({ autoPassRecommended: automated, viewerInteraction: recommendedPassView("old") });
     const inFlight = dispatchActionWithOutcome({ type: "ReorderHand", data: { order: [1] } }, 0);
-    const queued = dispatchAction({ type: "PassPriority" }, 0, { automated: true });
-    release({ events: [], log_entries: [] });
-    await Promise.all([inFlight, queued]);
-    if (replaced) expect(adapter.submitInteraction).not.toHaveBeenCalled();
+    const queued = dispatchAction({ type: "PassPriority" }, 0, { automated });
+    const previous = usePreferencesStore.getState().priorityPassingMode;
+    try {
+      if (hold) usePreferencesStore.setState({ priorityPassingMode: "FullControl" });
+      release({ events: [], log_entries: [] });
+      await Promise.all([inFlight, queued]);
+    } finally {
+      usePreferencesStore.setState({ priorityPassingMode: previous });
+    }
+    if (replaced || hold) expect(adapter.submitInteraction).not.toHaveBeenCalled();
     else expect(adapter.submitInteraction).toHaveBeenCalledExactlyOnceWith({
       interactionId: "priority", response: { type: "choose", data: { choiceId: "old" } },
     }, 0);
+  });
+  it("drops a legacy priority click when a new snapshot offers the same bare pass", async () => {
+    let release!: (result: SubmitResult) => void;
+    const gate = new Promise<SubmitResult>(resolve => { release = resolve; });
+    const submitAction = vi.fn(() => gate);
+    seed({ submitAction });
+    const first = dispatchActionWithOutcome({ type: "ReorderHand", data: { order: [1] } }, 0);
+    const click = dispatchActionWithOutcome({ type: "PassPriority" }, 0);
+    release({ events: [], log_entries: [] });
+    await first;
+    expect(await click).toEqual({ status: "superseded", cause: "queue-dropped" });
+    expect(submitAction).toHaveBeenCalledTimes(1);
   });
 });

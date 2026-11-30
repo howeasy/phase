@@ -91,7 +91,7 @@ describe("ActionRailColumn", () => {
       fireEvent.click(auto);
       fireEvent.keyDown(window, { key: "Enter" });
       expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({
-        type: "SetAutoPass", data: { mode: { type: "UntilTurnBoundary", until: "EndOfCurrentTurn" } },
+        type: "SetAutoPass", data: { mode: { type: "ArmTurnBoundary", until: "EndOfCurrentTurn" } },
       });
       expect(auto).toHaveAttribute("aria-pressed", "true");
       fireEvent.keyDown(window, { key: "F" });
@@ -103,7 +103,7 @@ describe("ActionRailColumn", () => {
     }
   });
 
-  it("passes from the local seat with a click, Space, Enter or F on the legacy Pass button", async () => {
+  it("keeps native pass activation and the board's Full Control key after clicking Pass", async () => {
     const user = userEvent.setup();
     const waitingFor = buildPriorityWaitingFor({ data: { player: 0 } });
     useGameStore.setState({
@@ -118,11 +118,21 @@ describe("ActionRailColumn", () => {
     expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({ type: "PassPriority" });
     expect(pass).toHaveFocus();
     const mode = usePreferencesStore.getState().priorityPassingMode;
-    for (const key of [" ", "{Enter}", "f"]) {
+    for (const key of [" ", "{Enter}"]) {
       vi.mocked(dispatchAction).mockClear();
       await user.keyboard(key);
       expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({ type: "PassPriority" });
       expect(usePreferencesStore.getState().priorityPassingMode).toBe(mode);
+    }
+    try {
+      vi.mocked(dispatchAction).mockClear();
+      await user.keyboard("f");
+      expect(dispatchAction).not.toHaveBeenCalled();
+      expect(usePreferencesStore.getState().priorityPassingMode).toBe(
+        mode === "FullControl" ? "Standard" : "FullControl",
+      );
+    } finally {
+      usePreferencesStore.getState().setPriorityPassingMode(mode);
     }
   });
 

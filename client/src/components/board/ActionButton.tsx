@@ -453,7 +453,7 @@ export function ActionButton() {
                 onClick={() =>
                   dispatchAction({
                     type: "SetAutoPass",
-                    data: { mode: { type: "UntilTurnBoundary", until: "EndOfCurrentTurn" } },
+                    data: { mode: { type: "ArmTurnBoundary", until: "EndOfCurrentTurn" } },
                   })
                 }
                 aria-describedby={passToEndTooltipId}
@@ -485,21 +485,15 @@ export function ActionButton() {
                 </GameplayTooltip>
               </button>
             )}
-            {/* Space is the board shortcut. On the focused Pass control Enter
-                and Space activate natively; F passes rather than changing mode. */}
+            {/* Enter and Space activate natively; F belongs to the board. */}
             <button
               disabled={actionBlocked || !canPass}
               onClick={() => dispatchAction({ type: "PassPriority" })}
               onKeyDown={(event) => {
                 if (event.key === "Enter" || event.key === " ") event.stopPropagation();
-                if (event.key.toLowerCase() === "f") {
-                  event.stopPropagation();
-                  event.preventDefault();
-                  if (!event.repeat) event.currentTarget.click();
-                }
               }}
               aria-describedby={priorityTooltipId}
-              aria-keyshortcuts="Space Enter F"
+              aria-keyshortcuts="Space Enter"
               className={gameButtonClass({
                 tone: !destination || destination.type === "Unknown" || resolves ? "emerald" : destination.type === "NextTurn" ? "amber" : "blue",
                 size: "lg", solid: true, disabled: actionBlocked || !canPass,

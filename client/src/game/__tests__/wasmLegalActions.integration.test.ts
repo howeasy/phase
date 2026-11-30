@@ -9,6 +9,7 @@ import init, {
 } from "@wasm/engine";
 import * as engine from "@wasm/engine";
 import { runEngineQuery } from "../../adapter/engine-queries";
+import { manualPassOffered } from "../../viewmodel/passAdmission";
 
 /**
  * Integration test using the real WASM binary.
@@ -38,6 +39,16 @@ describe("WASM legal actions integration", () => {
       3: Uint32Array.of(3, 2, 1),
     });
     expect(engine.blockDraftRooms(undefined, 3)).toEqual(new Uint32Array());
+  });
+
+  it("does not admit a legacy flat pass when Rust withholds the viewer's destination", () => {
+    initialize_game(null, undefined, null, null, 2, 0);
+    const holder = get_game_state().state.priority_player;
+    const { state, derived } = engine.get_filtered_game_state(1 - holder);
+    expect(state.waiting_for.type).toBe("Priority");
+    expect(derived.pass_destination).toBeNull();
+    expect(manualPassOffered({ gameState: { ...state, derived }, waitingFor: state.waiting_for,
+      legalActions: [{ type: "PassPriority" }] })).toBe(false);
   });
 
   it("get_legal_actions_js returns actions with correct shape after game init", () => {

@@ -28047,6 +28047,9 @@ pub enum AutoPassRequest {
         #[serde(default)]
         until: TurnBoundary,
     },
+    /// Install the shortcut; the current window is subject to the same holds
+    /// as subsequent windows. UntilTurnBoundary includes an explicit first pass.
+    ArmTurnBoundary { until: TurnBoundary },
 }
 
 /// Per-window continuation rule for a stack-resolution session.
@@ -35956,24 +35959,29 @@ impl GameStateDecode {
         value: serde_json::Value,
         mode: GameStateDecodeMode,
     ) -> Result<GameState, String> {
-        Self::decode_at_boundary(value, mode, None)
+        Self::decode_at_boundary(value, mode, None, None)
     }
 
     /// CR 608.2g + CR 733.1: a cast inverse can name the point *inside*
     /// resolution after accepting the cast but before installing PendingCast.
     /// The caller still owns that parent; this is not a restorable priority window.
     pub(crate) fn decode_cast_inverse(
-        value: serde_json::Value,
+        mut value: serde_json::Value,
         parent: Option<ObjectId>,
     ) -> Result<GameState, String> {
         validate_serialized_tap_x_payments(&value)?;
-        Self::decode_at_boundary(value, GameStateDecodeMode::DirectCurrentRaw, parent)
+        // Undo fragments are stored in their original writer's shape. Applying
+        // an old inverse can reinstate its scalar even after the outer game
+        // has migrated. A direct current transport read gets no such migration.
+        let report = super::resolution::take_legacy_stack_report(&mut value)?;
+        Self::decode_at_boundary(value, GameStateDecodeMode::DirectCurrentRaw, parent, report)
     }
 
     fn decode_at_boundary(
         mut value: serde_json::Value,
         mode: GameStateDecodeMode,
         casting_parent: Option<ObjectId>,
+        legacy_report: Option<super::events::StackResolutionOutcome>,
     ) -> Result<GameState, String> {
         // Like the CR 732.2a bound check below, hosted on both entry points.
         let state_handles = collect_serialized_state_handles(&value);
@@ -36000,6 +36008,7 @@ impl GameStateDecode {
         migrate_legacy_replacement_library_placement(&mut value, &[])?;
         migrate_legacy_shortcut_repetition_bound(&mut value)?;
         let mut state = Self::materialize_prepared(value)?;
+        super::resolution::restore_legacy_stack_report(&mut state, legacy_report)?;
         normalize_delayed_trigger_allocators(&mut state)?;
         normalize_resolution_cast_offer_allocator(&mut state)?;
         normalize_damage_delivery_owners(&mut state)?;
@@ -42158,13 +42167,18 @@ impl GameState {
     /// on the current turn. Consulted at every engine-driven auto-pass site so the
     /// user's preference is respected whether or not an auto-pass session is active.
     ///
-    /// CR 102.1: scope (`AllTurns` / `OwnTurn` / `OpponentsTurns`) is resolved
-    /// against `active_player` (the player whose turn it is).
+    /// CR 723.5: the decision maker owns the preference. CR 805.4: each
+    /// member of the active team takes the turn.
     pub fn phase_stop_hit(&self, player: PlayerId) -> bool {
-        self.phase_stops.get(&player).is_some_and(|stops| {
+        let owner = crate::game::turn_control::authorized_submitter_for_player(self, player);
+        self.phase_stops.get(&owner).is_some_and(|stops| {
             stops
                 .iter()
-                .any(|stop| stop.phase == self.phase && stop.applies(player, self.active_player))
+                .any(|stop| stop.phase == self.phase && stop.applies_to_turn(
+                    owner == self.active_player
+                        || (crate::game::topology::side_takes_shared_turn(self, owner)
+                            && crate::game::players::is_turn_player(self, owner)),
+                ))
         })
     }
 

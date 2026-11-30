@@ -540,7 +540,7 @@ describe("StackDisplay real grouped surfaces", () => {
     expect(dispatchAction).toHaveBeenNthCalledWith(1, { type: "PassPriority" });
     expect(dispatchAction).toHaveBeenNthCalledWith(2, {
       type: "SetAutoPass",
-      data: { mode: { type: "UntilTurnBoundary", until: "EndOfCurrentTurn" } },
+      data: { mode: { type: "ArmTurnBoundary", until: "EndOfCurrentTurn" } },
     });
   });
 

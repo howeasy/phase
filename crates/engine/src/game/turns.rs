@@ -3463,6 +3463,29 @@ fn cleanup_discard_requirements(state: &GameState) -> impl Iterator<Item = (Play
         })
 }
 
+/// Before the team discard transaction existed, the saved prompt named only
+/// the active head. No hand had moved yet. Keep that offered choice first.
+pub(crate) fn restore_legacy_cleanup_choices(state: &mut GameState) {
+    let WaitingFor::DiscardToHandSize { player, count, .. } = state.waiting_for else {
+        return;
+    };
+    if state.pending_cleanup_discards.is_some()
+        || state.phase != Phase::Cleanup
+        || !super::topology::side_takes_shared_turn(state, player)
+    {
+        return;
+    }
+    let mut choices: VecDeque<_> =
+        cleanup_discard_requirements(state).filter(|(seat, _)| *seat != player).collect();
+    if !choices.is_empty() {
+        choices.push_front((player, count));
+        state.pending_cleanup_discards = Some(Box::new(PendingCleanupDiscards {
+            choices,
+            selected: VecDeque::new(),
+        }));
+    }
+}
+
 /// Validate the private collection before constructing a prompt from an
 /// untrusted save. Delivery can only start once this queue is exhausted.
 pub(super) fn validate_cleanup_selection(
@@ -3638,6 +3661,13 @@ pub(super) fn reconcile_cleanup_order(state: &mut GameState) {
 /// waiting for this cleanup step (collected with them), and any batch parked
 /// before cleanup, settled together at the tail of this function.
 pub fn execute_cleanup(state: &mut GameState, events: &mut Vec<GameEvent>) -> Option<WaitingFor> {
+    // CR 514.3a: beginning-of-cleanup triggers wait through discards and
+    // expiry, whether or not anyone needs to choose a discard.
+    if let Some(start) = events.iter().rposition(|event| {
+        matches!(event, GameEvent::PhaseChanged { phase: Phase::Cleanup })
+    }) {
+        defer_cleanup_observers(state, events, start);
+    }
     let first = {
         let mut owed = cleanup_discard_requirements(state);
         owed.next()
@@ -3655,21 +3685,9 @@ pub fn execute_cleanup(state: &mut GameState, events: &mut Vec<GameEvent>) -> Op
         } else {
             cleanup_prompt(state, player, count)
         };
-        // The step-begin event will no longer be in the discard answer's buffer.
-        if let Some(start) = events.iter().rposition(|event| {
-            matches!(
-                event,
-                GameEvent::PhaseChanged {
-                    phase: Phase::Cleanup
-                }
-            )
-        }) {
-            defer_cleanup_observers(state, events, start);
-        }
         return Some(prompt);
     }
-    finish_cleanup_actions(state, events);
-    stack_cleanup_triggers(state, events)
+    settle_cleanup(state, events)
 }
 
 /// CR 514.2: run once per cleanup, after every required discard.
@@ -3846,30 +3864,7 @@ fn finish_cleanup_actions(state: &mut GameState, events: &mut Vec<GameEvent>) {
             reversion_start,
             None,
         );
-        // CR 603.7 + CR 514.3a: a delayed ability waiting to be put on the
-        // stack "at the beginning of the next cleanup step" triggers on THIS
-        // step's own `PhaseChanged { Cleanup }` event, which precedes the
-        // reversion's published events above. The reversion block is where a
-        // cleanup step without a pipeline settles these abilities, so scan the
-        // whole action buffer for delayed abilities here. CR 603.2c: each
-        // matched occurrence is claimed for every collector, so the pipeline's
-        // later scans cannot collect it a second time.
-        let consumed = state.consumed_before_priority_trigger_events.clone();
-        let unclaimed_delayed = super::triggers::unclaimed_trigger_events_from(
-            events,
-            0,
-            super::triggers::TriggerCollectionRequester::Delayed,
-            &consumed,
-        );
-        super::triggers::collect_unclaimed_delayed_triggers_into_deferred(
-            state,
-            events,
-            &unclaimed_delayed,
-        );
-        // CR 603.2c: an ability triggers only once per occurrence. The
-        // post-action pipeline scans this action's whole buffer, so claim
-        // the collected occurrences from its ordinary collector (delayed
-        // occurrences were claimed by the collector above).
+        // CR 603.2c: don't collect the reversion again in the outer pipeline.
         super::triggers::claim_events_for_ordinary_collection(state, events, reversion_start);
     }
     // CR 514.2 + CR 611.2a: Expire `PlayFromExile` permissions whose duration
@@ -3949,90 +3944,25 @@ fn finish_cleanup_actions(state: &mut GameState, events: &mut Vec<GameEvent>) {
     clear_saddled_designations(state);
 }
 
-fn stack_cleanup_triggers(
+fn settle_cleanup(
     state: &mut GameState,
     events: &mut Vec<GameEvent>,
 ) -> Option<WaitingFor> {
-    // CR 514.3a: "At this point, the game checks to see if any state-based
-    // actions would be performed and/or ANY TRIGGERED ABILITIES ARE WAITING TO
-    // BE PUT ONTO THE STACK (including those that trigger 'at the beginning of
-    // the next cleanup step'). If so, those state-based actions are performed,
-    // THEN those triggered abilities are put on the stack, then the active
-    // player gets priority. ... Once the stack is empty and all players pass in
-    // succession, another cleanup step begins."
-    //
-    // SCOPE — this block implements ONLY the triggered-ability half of CR 514.3a.
-    // The rule orders an SBA pass FIRST ("those state-based actions are
-    // performed, then those triggered abilities are put on the stack"); this
-    // block performs no SBA pass. SBAs are instead performed at the priority
-    // boundary this block routes to, by `sba::check_state_based_actions` inside
-    // `engine_priority::run_post_action_pipeline_from_with_policy` (reached from
-    // `engine_priority::run_post_action_pipeline` via
-    // `run_post_action_pipeline_from`), i.e. AFTER the
-    // abilities are stacked rather than before. Whether cleanup
-    // should perform a full CR 704 pass at CR 514.3a's exact instant is a
-    // separate question, deliberately not answered here.
-    //
-    // REACHABILITY — this is the live settlement for the abilities the control
-    // reversion above triggers (CR 514.2 + CR 603.2) and for the delayed
-    // abilities waiting for this cleanup step that the same block collects.
-    // They wait in `deferred_triggers` from the moment of the reversion until
-    // here. A batch parked before cleanup joins them, as CR 603.3b requires.
-    // When cleanup instead pauses for discard to maximum hand size, the resume
-    // runs `finish_cleanup_discard` and then the pipeline, which settles the
-    // same queue in this step.
-    //
-    // A parked `deferred_triggers` batch IS "a triggered ability waiting to be
-    // put onto the stack", so it must settle HERE, during cleanup — not survive
-    // `advance_phase_once`'s Cleanup -> Untap wrap (which runs `start_next_turn`)
-    // and land on the next turn's upkeep. CR 514.3 (the parent rule) says no
-    // player normally receives priority during cleanup and then states that this
-    // is the exception; returning `Some(Priority { .. })` is that exception, not
-    // a violation of it.
-    //
-    // POPULATION — this checks `deferred_triggers` only, unlike the CR 603.3b +
-    // issue #1350 guard in `auto_advance_once`'s `Phase::CombatDamage` arm
-    // (grep `issue #1350` in this file), which checks
-    // `!deferred_triggers.is_empty() || pending_trigger.is_some()`. The
-    // `pending_trigger` disjunct is deliberately excluded, not overlooked: a live
-    // `pending_trigger` means a trigger is mid-construction and owns the open
-    // prompt, so `current_trigger_prompt` still echoes for it (that disjunct is
-    // retained by the CR 603.3d narrowing) and the game would be sitting at that
-    // trigger's own target/mode choice rather than passing priority into cleanup.
-    // If that assumption is ever falsified, the fix is to widen this condition to
-    // match that `Phase::CombatDamage` guard, not to add a second block.
-    //
-    // The second half of CR 514.3a — "another cleanup step begins" — is ALREADY
-    // implemented: `priority.rs:79-90` re-enters `auto_advance` when all players
-    // pass with an empty stack at `Phase::Cleanup`, which re-runs this function.
-    // On that repeat the queue is empty, `can_drain_deferred_triggers` refuses,
-    // the stack does not grow, and cleanup advances normally.
-    //
-    // TERMINATION, in two parts. (1) No in-process loop is possible: this block
-    // returns only `Some(..)` — which the `Phase::Cleanup` arm converts to
-    // `AutoAdvanceStep::Waiting`, exiting `auto_advance`'s UNBOUNDED loop (no
-    // iteration cap) — or `None`, which advances the phase. It can never yield
-    // `Continue`, so it cannot spin that loop. Part (1) is what carries
-    // termination; it is sufficient on its own. (2) An unbounded REPEAT would
-    // still not be a freeze: each repeat cleanup step costs a real
-    // `PassPriority` from every living seat before `priority.rs:79-90` re-enters,
-    // so the game remains answerable throughout and any seat may act instead of
-    // passing. No CR draw rule is claimed for that case — CR 104.4b's draw is
-    // for loops of MANDATORY actions and expressly excludes loops containing an
-    // optional action, so it is not the authority here.
-    // NOTE: the control-reversion population cannot repeat on its own. Its
-    // until-end-of-turn effects are pruned in the first cleanup step, so a
-    // repeated step publishes no new reversion. Only a newly created
-    // until-end-of-turn control effect starts another.
-    //
-    // `drain_deferred_trigger_queue` (gate
-    // `can_drain_deferred_triggers(state, AdmitsAnnouncedCasts)`) is the right
-    // authority: cleanup is reached only after the end step's stack
-    // emptied (CR 500.2), so the guard passes on every normal entry, and a
-    // refusal is inert — the stack does not grow, this returns `None`, and
-    // cleanup advances exactly as it does today.
-    let stack_before = state.stack.len();
-    // CR 603.2c: the drain's windows run on the action buffer; claim them.
+    // CR 514.2 + CR 514.3a: remove damage and expire effects, perform SBAs,
+    // then place everything waiting, including triggers of those SBAs.
+    finish_cleanup_actions(state, events);
+    let priority = active_player_priority(state);
+    super::public_state::sync_waiting_for(state, &priority);
+    let start = events.len();
+    let performed = super::sba::perform_cleanup_sbas(state, events);
+    if matches!(state.waiting_for, WaitingFor::GameOver { .. }) {
+        return Some(state.waiting_for.clone());
+    }
+    defer_cleanup_observers(state, events, start);
+    if !matches!(state.waiting_for, WaitingFor::Priority { .. }) {
+        return Some(state.waiting_for.clone());
+    }
+    let waiting = !state.deferred_triggers.is_empty();
     if let Some(prompt) = super::triggers::drain_on_action_buffer(
         state,
         events,
@@ -4040,13 +3970,7 @@ fn stack_cleanup_triggers(
     ) {
         return Some(prompt);
     }
-    if state.stack.len() > stack_before {
-        return Some(WaitingFor::Priority {
-            player: state.active_player,
-        });
-    }
-
-    None
+    (performed || waiting || !state.stack.is_empty()).then(|| active_player_priority(state))
 }
 
 /// Removes, from every object's live `replacement_definitions` and from its
@@ -4251,7 +4175,10 @@ pub(super) fn deliver_cleanup_discards(
     }
 
     defer_cleanup_observers(state, events, start);
-    finish_cleanup_actions(state, events);
+    if let Some(waiting) = settle_cleanup(state, events) {
+        super::public_state::sync_waiting_for(state, &waiting);
+        return true;
+    }
     false
 }
 
@@ -4629,12 +4556,7 @@ fn check_state_based_actions_before_step_batch(
 /// `Phase::CombatDamage` guard in `auto_advance_once` (issue #1350) predates
 /// this and is retained because it also covers `pending_trigger`.
 ///
-/// The CLEANUP step does not reach this function. On the non-discard path,
-/// CR 514.3a is handled by the deferred-trigger block in `execute_cleanup`. When
-/// cleanup instead pauses for discard to maximum hand size, the resume runs
-/// `finish_cleanup_discard` and then the post-action pipeline — it does not
-/// re-enter `execute_cleanup` — so on that path CR 514.3a settles at the
-/// pipeline's drain rather than in `execute_cleanup`.
+/// Cleanup uses `settle_cleanup` after the last required discard.
 fn process_phase_triggers(
     state: &mut GameState,
     events: &[GameEvent],

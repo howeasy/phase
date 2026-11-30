@@ -361,6 +361,67 @@ fn saved_ready_stops_at_the_same_single_feeder_gain_as_the_ordinary_pass() {
 }
 
 #[test]
+fn ready_does_not_inherit_consent_for_a_same_depth_substitution() {
+    let db = shared_card_db().unwrap();
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let crawler = sc.add_real_card(P0, "Psychosis Crawler", Zone::Battlefield, db);
+    let bear = sc.add_real_card(P0, "Grizzly Bears", Zone::Hand, db);
+    let remand = sc.add_real_card(P0, "Remand", Zone::Hand, db);
+    sc.add_real_card(P0, "Forest", Zone::Hand, db);
+    let draw = sc.add_real_card(P0, "Island", Zone::Library, db);
+    sc.with_mana_pool(P0, [ManaType::Green, ManaType::Green, ManaType::Blue, ManaType::Blue]
+        .map(|color| ManaUnit::new(color, crawler, false, Vec::new())).to_vec());
+    let mut runner = sc.build();
+    runner.cast(bear).commit();
+    runner.cast(remand).target_object(bear).commit();
+    let state = runner.state_mut();
+    assert_eq!(state.stack.iter().map(|entry| entry.id).collect::<Vec<_>>(), [bear, remand]);
+    let epoch = begin(state);
+    state.resolve_all_consent_run.as_mut().unwrap().auto_pass_baseline = None;
+    grant_resolve_all(state, epoch).unwrap();
+    let saved = serde_json::to_vec(&PersistedGameState::capture(state.clone())).unwrap();
+    for policy in [ResolveAllContinuation::StopAtPriority, ResolveAllContinuation::AutoPassRemainder] {
+        let mut board = serde_json::from_slice::<PersistedGameState>(&saved).unwrap().into_game_state().unwrap();
+        let batch = resolve_all_ready_prefix_with(&mut board, P0, policy).unwrap();
+        if policy == ResolveAllContinuation::StopAtPriority {
+            assert_eq!(batch.items_resolved, 0);
+            assert_eq!(board.stack, state.stack);
+            assert_eq!(board.objects[&draw].zone, Zone::Library);
+        } else {
+            assert_eq!(batch.items_resolved, 1);
+            assert_eq!(board.objects[&draw].zone, Zone::Hand);
+            assert_eq!(board.objects[&bear].zone, Zone::Hand);
+            assert_eq!(board.stack.len(), 1);
+            assert_eq!(board.stack.back().unwrap().source_id, crawler);
+            assert_eq!(board.players[1].life, 20);
+        }
+        assert!(matches!(board.waiting_for, WaitingFor::Priority { .. }));
+    }
+}
+
+#[test]
+fn arming_a_team_turn_stop_uses_the_nonrepresentative_heads_scope() {
+    use engine::types::game_state::AutoPassRequest;
+
+    for scope in [PhaseStopScope::OwnTurn, PhaseStopScope::OpponentsTurns] {
+        let mut state = GameState::new(FormatConfig::two_headed_giant(), 4, 7);
+        state.active_player = P0;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+        state.phase = Phase::Upkeep;
+        apply(&mut state, P1, GameAction::SetPhaseStops {
+            stops: vec![PhaseStop { phase: Phase::Upkeep, scope }],
+        }).unwrap();
+        apply(&mut state, P1, GameAction::SetAutoPass {
+            mode: AutoPassRequest::ArmTurnBoundary { until: TurnBoundary::EndOfCurrentTurn },
+        }).unwrap();
+        assert_eq!(state.priority_passes.contains(&P1), scope == PhaseStopScope::OpponentsTurns);
+        assert!(!state.priority_passes.contains(&P0));
+    }
+}
+
+#[test]
 fn standing_pass_does_not_override_a_turn_request_paused_on_an_existing_feeder() {
     use engine::ai_support::{auto_pass_recommended_for_viewer, legal_actions_full};
     use engine::types::game_state::AutoPassRequest;
@@ -371,14 +432,23 @@ fn standing_pass_does_not_override_a_turn_request_paused_on_an_existing_feeder()
         &mut state,
         P1,
         GameAction::SetAutoPass {
+            mode: AutoPassRequest::ArmTurnBoundary { until: TurnBoundary::EndOfCurrentTurn },
+        },
+    ).unwrap();
+    assert_eq!(state.waiting_for, WaitingFor::Priority { player: P1 });
+    assert_eq!(state.players[0].life, 20);
+    assert_eq!(state.stack.len(), 2);
+    apply(
+        &mut state,
+        P1,
+        GameAction::SetAutoPass {
             mode: AutoPassRequest::UntilTurnBoundary {
                 until: TurnBoundary::EndOfCurrentTurn,
             },
         },
     )
     .unwrap();
-    // Installation passes this window. The remaining Feeder activation is the
-    // first opposing top that P1's installed policy must evaluate on its own.
+    // The explicit request still passes this window, as in the loop driver.
     assert_eq!(state.players[0].life, 22);
     assert_eq!(state.stack.len(), 1);
     apply(&mut state, P0, GameAction::PassPriority).unwrap();

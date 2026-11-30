@@ -6218,7 +6218,9 @@ impl ResolutionStack {
 /// payloads migrate the event shared set into key-less appended batches.
 /// Version 17 lets a draw frame hold `this_way_antecedent_ledger`, omitted when
 /// absent; earlier versions decode it as absent.
-pub const RESOLUTION_STATE_WIRE_VERSION: u64 = 17;
+/// Version 18 records which operation owes a terminal report, including on
+/// the typed mutate frame, and saves outstanding shared-turn discard choices.
+pub const RESOLUTION_STATE_WIRE_VERSION: u64 = 18;
 
 /// Historical full-state resolution wire version accepted only for migration.
 ///
@@ -7461,6 +7463,72 @@ mod replacement_library_placement_versioned_tests {
     }
 }
 
+/// A previous writer reported mutate when it opened the prompt. Preserve that
+/// prefix: the merge still happens, but must not report the spell a second time.
+fn migrate_legacy_merge_reports(value: &mut Value) {
+    if let Some(frames) = value
+        .pointer_mut("/resolution_frames/frames")
+        .and_then(Value::as_array_mut)
+    {
+        for data in frames
+            .iter_mut()
+            .filter(|frame| frame["type"] == "MutateMerge")
+            .filter_map(|frame| frame.get_mut("data")?.as_object_mut())
+        {
+            data.entry("report").or_insert_with(|| Value::from("Published"));
+        }
+    }
+}
+
+pub(super) fn take_legacy_stack_report(
+    value: &mut Value,
+) -> Result<Option<crate::types::events::StackResolutionOutcome>, String> {
+    value
+        .get_mut("resolving_stack_outcome")
+        .filter(|slot| slot.is_string())
+        .map(|slot| serde_json::from_value(slot.take()))
+        .transpose()
+        .map_err(|error| error.to_string())
+}
+
+pub(super) fn restore_legacy_stack_report(
+    state: &mut GameState,
+    outcome: Option<crate::types::events::StackResolutionOutcome>,
+) -> Result<(), String> {
+    use crate::types::events::StackResolutionOutcome;
+    use crate::types::game_state::{StackEntryKind, StackReportDebt};
+    use crate::types::zones::Zone;
+    let Some(outcome) = outcome else {
+        return Ok(());
+    };
+    let entry = state
+        .resolving_stack_entry
+        .as_ref()
+        .filter(|entry| matches!(entry.kind, StackEntryKind::Spell { .. }))
+        .ok_or("legacy stack report has no resolving spell")?
+        .id;
+    // The old Resolved marker covered both an as-enters choice and an Aura
+    // leaving the stack. Only a final exit, not an entry proposal, owns delivery.
+    if let Some(pending) = state.pending_replacement.as_mut() {
+        if let ProposedEvent::ZoneChange { object_id, from: Zone::Stack, to: destination @ (Zone::Graveyard | Zone::Exile), .. } =
+            pending.delivery_boundary_event()
+        {
+            if *object_id == entry {
+                let destination = *destination;
+                let spell = state.resolving_stack_object.ok_or("legacy final move has no pinned spell")?;
+                pending.bind_terminal_spell_report(outcome);
+                state.resolving_stack_outcome = Some(StackReportDebt::SpellDelivery { spell, destination, outcome });
+                return Ok(());
+            }
+        }
+    }
+    if outcome != StackResolutionOutcome::Resolved {
+        return Err("legacy fizzle has no pending final move".into());
+    }
+    state.resolving_stack_outcome = Some(StackReportDebt::Instructions { entry });
+    Ok(())
+}
+
 impl ResolutionStateWire {
     pub fn from_game_state(state: GameState) -> Self {
         Self { state }
@@ -7522,6 +7590,7 @@ impl ResolutionStateWire {
             | 14
             | LEGACY_SHARED_TOKEN_BATCH_APPLIED_RESOLUTION_STATE_WIRE_VERSION
             | 16
+            | 17
             | RESOLUTION_STATE_WIRE_VERSION
                 if version <= latest_supported_version =>
             {
@@ -7570,6 +7639,12 @@ impl ResolutionStateWire {
         };
 
         let decode_mode = Self::decode_mode_for_version(version, RESOLUTION_STATE_WIRE_VERSION)?;
+        let legacy_report = if version <= 17 {
+            migrate_legacy_merge_reports(&mut value);
+            take_legacy_stack_report(&mut value)?
+        } else {
+            None
+        };
         migrate_legacy_prospective_entrants(&mut value, version);
         if version != LEGACY_RESOLUTION_STATE_WIRE_VERSION {
             validate_draw_sequence_delivery_owner_fields(&value, version, None)?;
@@ -7778,6 +7853,7 @@ impl ResolutionStateWire {
                 legacy_object.remove("post_replacement_event_source");
                 legacy_object.remove("post_replacement_event_target");
                 let mut legacy = GameStateDecode::materialize_prepared(legacy_value)?;
+                restore_legacy_stack_report(&mut legacy, legacy_report)?;
                 if let Some(frame) = legacy_ability.into_frame()? {
                     legacy.push_ability_continuation(frame);
                 }
@@ -7917,7 +7993,8 @@ impl ResolutionStateWire {
                             .to_string(),
                     );
                 }
-                let state = GameStateDecode::materialize_prepared(state_value)?;
+                let mut state = GameStateDecode::materialize_prepared(state_value)?;
+                restore_legacy_stack_report(&mut state, legacy_report)?;
                 frames.upgrade_pre_scheduler_staged_owners(
                     state.pending_replacement.is_some()
                         || !matches!(state.waiting_for, WaitingFor::Priority { .. }),
@@ -7952,7 +8029,10 @@ impl ResolutionStateWire {
             }
         })();
         decoded
-            .and_then(|wire: Self| {
+            .and_then(|mut wire: Self| {
+                if version <= 17 {
+                    crate::game::turns::restore_legacy_cleanup_choices(&mut wire.state);
+                }
                 crate::types::game_state::validate_restored_event_context_pins(&wire.state)?;
                 Ok(wire)
             })
@@ -14091,20 +14171,22 @@ mod tests {
     }
 
     #[test]
-    fn the_current_wire_declares_17_and_v16_still_decodes() {
+    fn current_wire_version_and_supported_predecessors() {
         let wire = serde_json::to_value(ResolutionStateWire::from_game_state(
             GameState::new_two_player(42),
         ))
         .expect("wire serializes");
-        assert_eq!(RESOLUTION_STATE_WIRE_VERSION, 17);
+        assert_eq!(RESOLUTION_STATE_WIRE_VERSION, 18);
         assert_eq!(
             wire["resolution_state_version"],
             Value::from(RESOLUTION_STATE_WIRE_VERSION)
         );
-        let mut legacy = wire.clone();
-        legacy["resolution_state_version"] = Value::from(16);
-        serde_json::from_value::<ResolutionStateWire>(legacy)
-            .expect("a declared-16 payload still decodes");
+        for version in [16, 17] {
+            let mut legacy = wire.clone();
+            legacy["resolution_state_version"] = Value::from(version);
+            serde_json::from_value::<ResolutionStateWire>(legacy)
+                .expect("previous wire versions still decode");
+        }
         let mut future = wire;
         future["resolution_state_version"] = Value::from(RESOLUTION_STATE_WIRE_VERSION + 1);
         let error = serde_json::from_value::<ResolutionStateWire>(future)

@@ -223,6 +223,17 @@ fn parked_fizzle_is_reported_with_its_replaced_stack_exit() {
     wrong_wait["state"]["waiting_for"] =
         serde_json::to_value(WaitingFor::Priority { player: P0 }).unwrap();
     assert!(restore_archive(wrong_wait).is_err());
+    let mut old = archive.clone();
+    old["state"]["resolution_state_version"] = 17.into();
+    old["state"]["resolving_stack_outcome"] = "AllTargetsIllegal".into();
+    let boundary = &mut old["state"]["pending_replacement"]["delivery_boundary"];
+    *boundary = boundary.get_mut("event").expect("pinned final move").take();
+    let mut restored = restore_archive(old).expect("previous writer's parked Lightning Bolt");
+    let answer = engine::game::engine::apply(
+        &mut restored, P0, GameAction::ChooseReplacement { index: 1 },
+    ).unwrap();
+    assert_exit_then_report(&answer.events, bolt, Zone::Exile, StackResolutionOutcome::AllTargetsIllegal);
+    assert!(matches!(answer.waiting_for, WaitingFor::Priority { .. }));
     let mut two_owners = archive;
     two_owners["state"]["resolving_spell_final_part"] = serde_json::json!({ "spell": bolt });
     assert!(restore_archive(two_owners).is_err());
@@ -274,6 +285,16 @@ fn mutate_is_reported_only_after_the_merge() {
     assert!(stack_outcomes(prompt.events(), spell).is_empty());
     use engine::game::merge::MergeSide;
     let archive = serde_json::to_vec(&PersistedGameState::capture(runner.state().clone())).unwrap();
+    let mut old: serde_json::Value = serde_json::from_slice(&archive).unwrap();
+    let frame = old.pointer_mut("/state/resolution_frames/frames").unwrap().as_array_mut().unwrap()
+        .iter_mut().find(|frame| frame["type"] == "MutateMerge").unwrap();
+    assert_eq!(frame["data"].as_object_mut().unwrap().remove("report"), Some("Owed".into()));
+    old["state"]["resolution_state_version"] = 17.into();
+    let mut previous = restore_archive(old).expect("previous writer's typed Gemrazer prompt");
+    let answer = engine::game::engine::apply(&mut previous, P0,
+        GameAction::ChooseMutateMergeSide { side: MergeSide::Bottom }).unwrap();
+    assert_eq!(previous.objects[&host].merged_components, [host, spell]);
+    assert!(stack_outcomes(&answer.events, spell).is_empty(), "previous writer already reported");
     for (side, expected) in [
         (MergeSide::Bottom, [host, spell]),
         (MergeSide::Top, [spell, host]),
@@ -323,6 +344,10 @@ fn clone_is_reported_only_after_its_last_entry_choice() {
         WaitingFor::ReplacementChoice { player: P0, .. }
     ));
     assert!(stack_outcomes(&prompt.events, spell).is_empty());
+    let mut old = serde_json::to_value(PersistedGameState::capture(runner.state().clone())).unwrap();
+    old["state"]["resolution_state_version"] = 17.into();
+    old["state"]["resolving_stack_outcome"] = "Resolved".into();
+    *runner.state_mut() = restore_archive(old).expect("previous writer's unfinished Clone instructions");
     let copy = runner
         .act(GameAction::ChooseReplacement { index: 0 })
         .unwrap();
@@ -683,6 +708,19 @@ fn successful_bolt_reports_after_its_replaced_exit_not_after_damage() {
         Zone::Exile,
         StackResolutionOutcome::Resolved,
     );
+    // The pre-branch writer reported a successful spell before a replaced
+    // final exit. It had neither the debt nor the final-move boundary tag.
+    let mut old = archive.clone();
+    old["state"]["resolution_state_version"] = 17.into();
+    old["state"].as_object_mut().unwrap().remove("resolving_stack_outcome");
+    let boundary = &mut old["state"]["pending_replacement"]["delivery_boundary"];
+    *boundary = boundary.get_mut("event").unwrap().take();
+    *runner.state_mut() = restore_archive(old).unwrap();
+    let answer = runner.act(GameAction::ChooseReplacement { index: 0 }).unwrap();
+    assert_eq!(runner.state().objects[&bolt].zone, Zone::Exile);
+    assert_eq!(runner.life(P1), 17);
+    assert!(stack_outcomes(&answer.events, bolt).is_empty());
+    assert!(matches!(answer.waiting_for, WaitingFor::Priority { .. }));
     *runner.state_mut() = restore_archive(archive).unwrap();
     let restored = runner
         .act(GameAction::ChooseReplacement { index: 0 })
@@ -712,6 +750,20 @@ fn cipher_accept_and_decline_report_with_the_move_not_the_offer() {
         ));
         assert_eq!(runner.state().objects[&drawn].zone, Zone::Hand);
         assert!(stack_outcomes(&offer.events, spell).is_empty());
+        let mut old =
+            serde_json::to_value(PersistedGameState::capture(runner.state().clone())).unwrap();
+        old["state"]["resolution_state_version"] = 17.into();
+        old["state"].as_object_mut().unwrap().remove("resolving_stack_outcome");
+        let mut previous = restore_archive(old).expect("previous writer's cipher offer");
+        let answer = engine::game::engine::apply(
+            &mut previous,
+            P0,
+            GameAction::CipherEncode { creature: encode.then_some(host) },
+        ).unwrap();
+        assert_eq!(previous.objects[&spell].zone, if encode { Zone::Exile } else { Zone::Graveyard });
+        assert_eq!(engine::game::cipher::encoded_cards_on_creature(&previous, host).contains(&spell), encode);
+        assert_eq!(previous.objects[&drawn].zone, Zone::Hand);
+        assert!(stack_outcomes(&answer.events, spell).is_empty());
         let result = runner
             .act(GameAction::CipherEncode {
                 creature: encode.then_some(host),
@@ -945,6 +997,22 @@ fn station_reports_only_after_the_counter_replacement() {
         .iter()
         .any(|event| matches!(event, GameEvent::Stationed { .. })));
     let waiting = runner.state().clone();
+    let mut old = serde_json::to_value(PersistedGameState::capture(waiting.clone())).unwrap();
+    old["state"]["resolution_state_version"] = 17.into();
+    // That writer retired the keyword carrier when opening the replacement.
+    for key in ["resolving_stack_outcome", "resolving_stack_entry", "resolving_stack_object"] {
+        old["state"].as_object_mut().unwrap().remove(key);
+    }
+    let mut previous = restore_archive(old).expect("previous writer's Station counter choice");
+    let answer = engine::game::engine::apply(
+        &mut previous,
+        P0,
+        GameAction::ChooseReplacement { index: 0 },
+    ).unwrap();
+    assert!(stack_outcomes(&answer.events, entry).is_empty());
+    assert_eq!(answer.events.iter().filter(|event| matches!(event,
+        GameEvent::Stationed { spacecraft_id, creature_id, .. }
+            if *spacecraft_id == ship && *creature_id == bear)).count(), 1);
     let mut totals = [0; 2];
     for (index, total) in totals.iter_mut().enumerate() {
         *runner.state_mut() = waiting.clone();

@@ -3920,7 +3920,7 @@ export type GameAction =
       data: {
         mode:
           | { type: "UntilStackEmpty" }
-          | { type: "UntilTurnBoundary"; until: TurnBoundary };
+          | { type: "UntilTurnBoundary" | "ArmTurnBoundary"; until: TurnBoundary };
       };
     }
   | { type: "CancelAutoPass" }

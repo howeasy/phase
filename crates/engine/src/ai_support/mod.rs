@@ -2060,7 +2060,7 @@ pub fn auto_pass_recommended(state: &GameState, actions: &[GameAction]) -> bool 
     // same authorized submitter as `PriorityPassingMode`; consulting the
     // controlled seat here would both honor the wrong user's preference and
     // reveal it through the viewer-scoped recommendation bit.
-    if state.stack.is_empty() && state.phase_stop_hit(mode_owner) {
+    if state.stack.is_empty() && state.phase_stop_hit(player) {
         return false;
     }
 
