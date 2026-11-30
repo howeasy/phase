@@ -488,7 +488,7 @@ export function ActionButton() {
             {/* Enter and Space activate natively; F belongs to the board. */}
             <button
               disabled={actionBlocked || !canPass}
-              onClick={() => dispatchAction({ type: "PassPriority" })}
+              onClick={() => void dispatchAction({ type: "PassPriority" }).catch(() => undefined)}
               onKeyDown={(event) => {
                 if (event.key === "Enter" || event.key === " ") event.stopPropagation();
               }}

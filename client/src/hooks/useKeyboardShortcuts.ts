@@ -130,7 +130,7 @@ export function useKeyboardShortcuts({
         case " ":
           if (manualPassOffered(store) && getCanActForWaitingState()) {
             e.preventDefault();
-            dispatchAction({ type: "PassPriority" });
+            void dispatchAction({ type: "PassPriority" }).catch(() => undefined);
           }
           break;
 

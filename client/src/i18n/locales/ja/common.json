@@ -339,6 +339,7 @@
     "reconnectSubmissionNotSent": "接続を再確立しています。この操作は送信されませんでした。"
   },
   "actionError": {
+    "passNotOffered": "優先権はパスされませんでした。この選択ではパスできません。",
     "title": "{{action}}に失敗しました",
     "skipTarget": "対象をスキップ",
     "genericAction": "操作",

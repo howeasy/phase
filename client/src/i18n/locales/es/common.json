@@ -339,6 +339,7 @@
     "reconnectSubmissionNotSent": "Se está restableciendo la conexión; esta acción no se ha enviado."
   },
   "actionError": {
+    "passNotOffered": "No se cedió la prioridad. No es posible pasar en esta decisión.",
     "title": "{{action}} falló",
     "skipTarget": "Omitir objetivo",
     "genericAction": "Acción",

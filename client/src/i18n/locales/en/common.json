@@ -339,6 +339,7 @@
     "reconnectSubmissionNotSent": "The connection is being re-established; this action was not sent."
   },
   "actionError": {
+    "passNotOffered": "Priority was not passed. No pass is available for this decision.",
     "title": "{{action}} failed",
     "skipTarget": "Skip target",
     "genericAction": "Action",

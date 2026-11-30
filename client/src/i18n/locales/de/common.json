@@ -339,6 +339,7 @@
     "reconnectSubmissionNotSent": "Die Verbindung wird wiederhergestellt; diese Aktion wurde nicht gesendet."
   },
   "actionError": {
+    "passNotOffered": "Die Priorität wurde nicht abgegeben. Bei dieser Entscheidung ist Passen nicht möglich.",
     "title": "{{action}} fehlgeschlagen",
     "skipTarget": "Ziel überspringen",
     "genericAction": "Aktion",

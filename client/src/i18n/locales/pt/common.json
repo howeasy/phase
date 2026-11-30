@@ -339,6 +339,7 @@
     "reconnectSubmissionNotSent": "A conexão está sendo restabelecida; esta ação não foi enviada."
   },
   "actionError": {
+    "passNotOffered": "A prioridade não foi passada. Não é possível passar nesta decisão.",
     "title": "{{action}} falhou",
     "skipTarget": "Pular alvo",
     "genericAction": "Ação",

@@ -237,7 +237,11 @@ describe("dispatchActionWithOutcome", () => {
     useGameStore.setState({ gameMode: "online", viewerInteraction: { ...view, opportunities: [] },
       gameState: { ...STATE, derived: { pass_destination: { type: "Unknown" } } } });
     expect(manualPassOffered(useGameStore.getState())).toBe(false);
-    await dispatchAction({ type: "PassPriority" }, 0);
+    await expect(dispatchAction({ type: "PassPriority" }, 0)).rejects.toMatchObject({
+      code: AdapterErrorCode.ACTION_NOT_SENT,
+    });
+    expect(useAppNotificationStore.getState().notification?.description)
+      .toBe("Priority was not passed. No pass is available for this decision.");
     expect(adapter.submitInteraction).not.toHaveBeenCalled();
     useGameStore.setState({ gameState: { ...STATE, derived: {
       pass_destination: { type: "Unknown" }, pass_submission: submission,
@@ -269,7 +273,11 @@ describe("dispatchActionWithOutcome", () => {
     try {
       if (hold) usePreferencesStore.setState({ priorityPassingMode: "FullControl" });
       release({ events: [], log_entries: [] });
-      await Promise.all([inFlight, queued]);
+      if (replaced && !automated) {
+        await Promise.all([inFlight, expect(queued).rejects.toMatchObject({ code: AdapterErrorCode.ACTION_NOT_SENT })]);
+      } else {
+        await Promise.all([inFlight, queued]);
+      }
     } finally {
       usePreferencesStore.setState({ priorityPassingMode: previous });
     }

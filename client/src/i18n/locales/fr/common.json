@@ -339,6 +339,7 @@
     "reconnectSubmissionNotSent": "La connexion est en cours de rétablissement ; cette action n’a pas été envoyée."
   },
   "actionError": {
+    "passNotOffered": "La priorité n’a pas été cédée. Il n’est pas possible de passer pour cette décision.",
     "title": "Échec de {{action}}",
     "skipTarget": "Ignorer la cible",
     "genericAction": "Action",

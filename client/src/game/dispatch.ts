@@ -482,6 +482,10 @@ function isStaleAction(err: unknown): boolean {
   return err instanceof AdapterError && err.code === AdapterErrorCode.STALE_ACTION;
 }
 
+function passNotSentError(): AdapterError {
+  return new AdapterError(AdapterErrorCode.ACTION_NOT_SENT, i18n.t("actionError.passNotOffered"), true);
+}
+
 function actionErrorMessage(err: unknown): string {
   if (err instanceof AdapterError && err.rejection) return err.rejection.message;
   if (err instanceof Error && err.message) return err.message;
@@ -574,8 +578,14 @@ async function processAction(
   // before mutating any engine state when the cell is None.
   const submit = async () => {
     if (pass) {
-      if (!passStillApplies(pass, actor, automated)) return null;
-      if ("interactionId" in pass) return adapter.submitInteraction?.(pass, actor) ?? null;
+      if (!passStillApplies(pass, actor, automated)) {
+        if (automated) return null;
+        throw passNotSentError();
+      }
+      if ("interactionId" in pass) {
+        if (!adapter.submitInteraction) throw passNotSentError();
+        return adapter.submitInteraction(pass, actor);
+      }
     }
     if (!proposal) return adapter.submitAction(action, actor);
     if (!adapter.submitAiActionProposal) {
@@ -888,9 +898,6 @@ async function processQueue(generation: number): Promise<void> {
           throw error;
         }
         if (isCurrentDispatchGeneration(generation)) inFlightLocalAction = null;
-        if (outcome.status === "refused" && !next.quiet) {
-          reportActionError(outcome.error, next.action);
-        }
         next.settle(outcome);
       } else {
         await processRemoteUpdateInner(
@@ -982,6 +989,9 @@ async function dispatchActionInternal(
   }
   const { gameMode, pendingUndoId } = useGameStore.getState();
   if (gameMode === "spectate" || actor === SPECTATOR_PLAYER_ID) {
+    if (action.type === "PassPriority" && !automated && !proposal) {
+      return { status: "refused", error: passNotSentError() };
+    }
     return { status: "superseded", cause: "abandoned" };
   }
   // An action chosen on the board an undo is taking back must not reach the
@@ -1005,6 +1015,7 @@ async function dispatchActionInternal(
     pass = needsBoundPass(store)
       ? currentPass(store, actor)
       : { seq: store.lastCommittedSeq, prompt: currentWaitingFor };
+    if (!pass && !automated) return { status: "refused", error: passNotSentError() };
     if (!pass || (automated && !("interactionId" in pass))) {
       return { status: "superseded", cause: "abandoned" };
     }
@@ -1070,7 +1081,7 @@ async function dispatchActionInternal(
     automated,
   };
   try {
-    const outcome = await processAction(
+    return await processAction(
       submittedAction,
       actor,
       generation,
@@ -1080,10 +1091,6 @@ async function dispatchActionInternal(
       automated,
       pass,
     );
-    // A refusal is an outcome, not a thrown error: report it here for every
-    // caller that did not ask for a quiet settlement.
-    if (outcome.status === "refused" && !quiet) reportActionError(outcome.error, submittedAction);
-    return outcome;
   } catch (e) {
     if (!isDispatchContextCurrent(generation, session)) {
       return { status: "superseded", cause: lostContextCause(generation) };
@@ -1109,7 +1116,16 @@ export function dispatchAction(
       // after priority moved), abandonment resolves, and only a real refusal
       // rejects. `dispatchActionWithOutcome` reports the stale refusal to a
       // gesture, which owns its own return.
-      if (outcome.status === "refused" && !isStaleAction(outcome.error)) throw outcome.error;
+      if (outcome.status === "superseded" && outcome.cause === "queue-dropped"
+        && action.type === "PassPriority" && !opts?.automated) {
+        const error = passNotSentError();
+        reportActionError(error, action);
+        throw error;
+      }
+      if (outcome.status === "refused" && !isStaleAction(outcome.error)) {
+        reportActionError(outcome.error, action);
+        throw outcome.error;
+      }
     });
 }
 

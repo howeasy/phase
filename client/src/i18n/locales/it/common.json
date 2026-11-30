@@ -339,6 +339,7 @@
     "reconnectSubmissionNotSent": "La connessione è in fase di ripristino; questa azione non è stata inviata."
   },
   "actionError": {
+    "passNotOffered": "La priorità non è stata ceduta. Non è possibile passare per questa decisione.",
     "title": "{{action}} non riuscita",
     "skipTarget": "Salta bersaglio",
     "genericAction": "Azione",

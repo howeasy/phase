@@ -339,6 +339,7 @@
     "reconnectSubmissionNotSent": "正在重新建立连接；此次操作尚未发送。"
   },
   "actionError": {
+    "passNotOffered": "未让过优先权。当前决定不允许让过。",
     "title": "{{action}}失败",
     "skipTarget": "跳过目标",
     "genericAction": "操作",

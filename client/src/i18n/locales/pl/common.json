@@ -339,6 +339,7 @@
     "reconnectSubmissionNotSent": "Trwa przywracanie połączenia; ta akcja nie została wysłana."
   },
   "actionError": {
+    "passNotOffered": "Nie przekazano priorytetu. Przy tej decyzji nie można spasować.",
     "title": "{{action}} nie powiodła się",
     "skipTarget": "Pomiń cel",
     "genericAction": "Akcja",

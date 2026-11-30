@@ -20,7 +20,7 @@ import { ActionButton } from "../ActionButton";
 import { seedBlockRooms } from "../../../test/helpers/gameStoreHelpers";
 
 vi.mock("../../../game/dispatch.ts", () => ({
-  dispatchAction: vi.fn(),
+  dispatchAction: vi.fn().mockResolvedValue(undefined),
   dispatchResolveAll: vi.fn(),
 }));
 
