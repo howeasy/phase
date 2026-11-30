@@ -1,10 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import {
-  AnimatePresence,
-  motion,
-  useAnimationControls,
-  useReducedMotion,
-} from "framer-motion";
+import { AnimatePresence, motion, useAnimationControls, useReducedMotion, useIsPresent } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
 import type { AttackTarget, ChosenAttribute, GameObject, Keyword, ManaCost, PlayerId, Zone } from "../../adapter/types.ts";
@@ -244,7 +239,10 @@ export function CardPreview({
   // across adjacent cards prevents AnimatePresence from leaving a trail of
   // full-size previews that shrink onto previously scrubbed hand slots. The
   // initial appearance and final dismissal still mount/unmount normally.
-  const previewKey = handSourceObjectId != null
+  // Only a preview growing out of the resting fan is one continuous session. A
+  // hand card previewed elsewhere (the opening hand) keys by card, so hovering
+  // along it never revives a preview that is already fading out.
+  const previewKey = handOrigin != null
     ? "hand-preview"
     : `${objectId ?? cardName}:${faceIndex ?? 0}:${scryfallId ?? ""}`;
 
@@ -307,6 +305,7 @@ function CardPreviewInner({
   handOrigin: HandPreviewOrigin | null;
   mobileHandGesture: MobileHandGesture | null;
 }) {
+  const isPresent = useIsPresent();
   const { t } = useTranslation("game");
   const inspectedObjectId = useUiStore((s) => s.inspectedObjectId);
   const previewObjectId = objectId === undefined ? inspectedObjectId : objectId;
@@ -752,6 +751,8 @@ function CardPreviewInner({
     && !shouldReduceMotion;
 
   useLayoutEffect(() => {
+    // A leaving preview belongs to its exit animation.
+    if (!isPresent) return;
     if (activeMobileHandDragObjectId != null) {
       const duration = (
         shouldReduceMotion ? 0.06 : 0.12
@@ -812,6 +813,8 @@ function CardPreviewInner({
   }, [
     activeMobileHandDragObjectId,
     animationSpeedMultiplier,
+    // A preview brought back while still fading out must fade in again.
+    isPresent,
     handOrigin,
     handPreview,
     handPreviewLeft,
