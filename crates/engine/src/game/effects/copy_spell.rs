@@ -816,9 +816,9 @@ fn copy_source_entry(state: &GameState, ability: &ResolvedAbility) -> CopySource
     // by its entry id, through the same on-stack/departed/gone authority as
     // the `TriggeringSource` arm above. Never `source_id`: sibling firings
     // share it (see the CR 608.2h comment above for the same trap). `None`
-    // (the observed occurrence was removed during placement, CR 603.3d) and
-    // an entry with no departed record both resolve to `Gone`, the clean
-    // no-op; a countered observed trigger copies from its record (CR 608.2h).
+    // (no entry named) and an entry with no departed record both resolve to
+    // `Gone`, the clean no-op; a countered observed trigger copies from its
+    // record (CR 608.2h).
     if let Some(source) = crate::game::targeting::triggering_observed_ability(state) {
         return copy_source_from_triggering_observed_ability(source);
     }

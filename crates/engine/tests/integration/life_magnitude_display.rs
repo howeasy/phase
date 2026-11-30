@@ -121,7 +121,12 @@ fn blood_artist_loop_counts_the_signed_change_to_the_shared_pool() {
                 break;
             }
         }
-        let WaitingFor::LoopShortcut { certificate, .. } = &runner.state().waiting_for else {
+        let WaitingFor::LoopShortcut {
+            certificate,
+            declaration,
+            ..
+        } = &runner.state().waiting_for
+        else {
             panic!("no Artist loop offer")
         };
         assert!(certificate.unbounded.contains(&ResourceAxis::Life(P0)));
@@ -144,12 +149,19 @@ fn blood_artist_loop_counts_the_signed_change_to_the_shared_pool() {
             [P0, P2].map(|seat| engine::game::players::team_life_total(state, seat))
         };
         let [ours, theirs] = totals(runner.state());
+        // Replay the recorded victim, not the suggested schedule, which is
+        // allowed to re-aim Blood Artist to extend the loop.
+        let template = declaration.clone();
         runner
             .act(GameAction::DeclareShortcut {
                 count: IterationCount::Fixed(3),
-                template: None,
+                template,
             })
             .unwrap();
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::RespondToShortcut { .. }
+        ));
         accept_every_responder(&mut runner);
         let saved =
             serde_json::to_vec(&PersistedGameState::capture(runner.state().clone())).unwrap();

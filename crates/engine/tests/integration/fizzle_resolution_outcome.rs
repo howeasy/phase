@@ -797,21 +797,19 @@ fn vandal_with_no_artifact_has_one_placement_identity_but_no_resolving_trigger()
     })
     .unwrap();
     assert_eq!(batch.items_resolved, 1);
-    assert_eq!(batch.events.iter().filter(|event| matches!(event,
-        GameEvent::AbilityTriggered { source_id, stack_entry: None, .. } if *source_id == vandal
-    )).count(), 1);
     let triggers: Vec<_> = batch
         .events
         .iter()
         .filter_map(|event| match event {
-            GameEvent::StackResolved {
-                object_id,
-                outcome: StackResolutionOutcome::NoLegalTarget,
-            } => Some(*object_id),
+            GameEvent::AbilityTriggered {
+                source_id,
+                stack_entry,
+                ..
+            } if *source_id == vandal => Some(*stack_entry),
             _ => None,
         })
         .collect();
-    let [entry] = triggers.as_slice() else {
+    let [Some(entry)] = triggers.as_slice() else {
         panic!("expected one placement, got {triggers:?}")
     };
     assert_ne!(*entry, vandal);

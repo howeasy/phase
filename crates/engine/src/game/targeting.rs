@@ -1094,10 +1094,9 @@ pub(crate) enum TriggeringObservedAbility<'a> {
 /// once that object has left the stack without resolving (countered,
 /// CR 701.6a) the answer is its departed record (CR 113.1c + CR 608.2h), and
 /// `Gone` only when no record exists — never another object that merely shares
-/// its source. `None` when the trigger event is not an observed ability that
-/// reached the stack (an occurrence removed during placement names no stack
-/// object, CR 603.3d). The single lookup of the named observed entry, beside
-/// its activation analog [`triggering_activation`].
+/// its source. A required-target removal has an entry id but no departed
+/// record, so returns `Gone`. `None` means the event names no entry. See
+/// [`triggering_activation`] for the activation lookup.
 pub(crate) fn triggering_observed_ability(
     state: &GameState,
 ) -> Option<TriggeringObservedAbility<'_>> {

@@ -9492,6 +9492,15 @@ pub(super) fn finish_trigger_construction_at_priority_boundary(
     state.waiting_for = triggers::finish_trigger_construction_action(state, events, produced);
     if construction_held_completed_payment_frame {
         resume_pending_continuation_if_priority(state, events)?;
+        // The payment frame kept its count live through construction. Once it
+        // drains, publish the parent's instruction report before settling it.
+        if matches!(
+            state.resolving_stack_outcome,
+            Some(crate::types::game_state::StackReportDebt::Instructions { .. })
+        ) {
+            run_spell_final_part_if_due(state, events);
+            settle_resolving_stack_entry_after_continuation_resume(state);
+        }
     }
     Ok(state.waiting_for.clone())
 }
@@ -11970,8 +11979,8 @@ fn materialize_live_resolve_all_session(
     })
 }
 
-/// Installs one player's requested auto-pass mode and, when that player holds
-/// the current Priority window, consumes it through the ordinary pipeline.
+/// Installs the acting seat's request. A newly armed turn request can pause
+/// on the current object; repeating that request explicitly passes the window.
 ///
 /// Direct `SetAutoPass` owns its own live session producer. Resolve All uses
 /// the same session type after its separate unanimous-consent handshake.
@@ -11996,10 +12005,13 @@ fn install_auto_pass_and_pass_priority(
                 .to_string(),
         ));
     }
-    let turn_bounded = matches!(mode, AutoPassRequest::UntilTurnBoundary { .. });
+    let installing_turn_request = matches!(mode, AutoPassRequest::UntilTurnBoundary { until }
+        if state.auto_pass.get(&auto_pass_owner) != Some(&AutoPassMode::UntilTurnBoundary { until }));
     store_direct_auto_pass_request(state, auto_pass_owner, mode);
     if !pass_immediately
-        || (turn_bounded
+        || (installing_turn_request
+            // A surviving cohort owns the resolution limit for this pass.
+            && state.stack_resolution_session.is_none()
             && matches!(
                 priority_auto_pass_decision(state, auto_pass_owner),
                 AutoPassDecision::Break
