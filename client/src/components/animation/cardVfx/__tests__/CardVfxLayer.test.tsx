@@ -1863,7 +1863,7 @@ describe("CardVfxLayer counter ripple", () => {
     expect(classic).not.toHaveBeenCalled();
   });
 
-  it("V14-6: a countered spell's wait and wash count from its presentation, however long its face takes", async () => {
+  it.each([80, 130])("starts the whole counter wash even when the face takes %i ms", async (loadMs) => {
     const { present } = await readyLayer();
     anchor({ "data-stack-entry": String(X) }, 700, 200);
     addFace(anchor({ "data-graveyard-pile": "0", "data-grouped-ids": String(X) }, 40, 700));
@@ -1873,7 +1873,7 @@ describe("CardVfxLayer counter ripple", () => {
       wash: { atMs: 100, durationMs: 100, look: "water" as const },
     };
     present(leaving);
-    await advance(80);
+    await advance(loadMs);
     const loader = faceLoader();
     await act(async () => {
       if (loader) fireEvent.load(loader);
@@ -1881,13 +1881,14 @@ describe("CardVfxLayer counter ripple", () => {
     await frames(2);
     const flight = () => last(flightRenders())?.children?.find((child) => child.name === "card-flight");
     const resting = flight()?.position;
-    // Half way through its wash, 150 ms after it was presented.
-    await advance(150 - 80 - 2 * FRAME_MS);
+    // A face that arrives after the scheduled wash cannot spend it offscreen.
+    const startMs = Math.max(100, loadMs);
+    await advance(startMs + 50 - loadMs - 2 * FRAME_MS);
     const uniforms = (flight()?.object as Mesh<never, ShaderMaterial>).material.uniforms;
     expect(uniforms.uWash.value).toBeGreaterThan(0.2);
     expect(uniforms.uWash.value).toBeLessThan(0.8);
-    // Still resting just before 300 ms; on its way just after.
-    await advance(300 - 150 - 2 * FRAME_MS);
+    // A 100 ms wash and 100 ms rest still separate first wash from travel.
+    await advance(150 - 2 * FRAME_MS);
     expect(flight()?.position).toEqual(resting);
     await advance(5 * FRAME_MS);
     expect(flight()?.position).not.toEqual(resting);

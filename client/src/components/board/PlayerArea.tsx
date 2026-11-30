@@ -298,7 +298,7 @@ export function PlayerArea({
             groups={partitioned?.lands ?? []}
             zone="lands"
             side="left"
-            className="justify-start px-0"
+            className="justify-start pl-[calc(var(--art-crop-w)*0.08)] pr-0"
             showCollapseControl={isOwnArea}
             splitOverview={splitOverview}
           />
@@ -322,7 +322,7 @@ export function PlayerArea({
           zone="support"
           side="right"
           dividerBeforeIndex={supportDividerIndex}
-          className="justify-end px-0"
+          className="justify-end pl-0 pr-[calc(var(--art-crop-w)*0.08)]"
           showCollapseControl={isOwnArea}
           splitOverview={splitOverview}
         />

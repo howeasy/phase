@@ -75,6 +75,9 @@ export function applyCardSlam(
   start: number,
   strike?: CombatStrikeBand,
 ): boolean {
+  // Translate the pile itself, not a child whose coordinate system has
+  // already been rotated by the pile's tap transform.
+  element = element.closest<HTMLElement>("[data-group-visual]") ?? element;
   if (activeSlams.has(element)) return false;
   activeSlams.add(element);
 
@@ -127,8 +130,10 @@ export function applyCardSlam(
   const frame = (now: number) => {
     const elapsed = now - start;
 
-    // A swing already over (a hidden tab) rests without replaying its hit.
+    // A stalled visible frame must still deliver the hit. A hidden document
+    // has no audience for a late damage marker.
     if (elapsed >= totalMs) {
+      if (!impactFired && document.visibilityState !== "hidden") onImpact();
       restore();
       return;
     }
@@ -178,6 +183,7 @@ export function applyCardKnockback(
   amount: number,
   speedMultiplier: number,
 ): boolean {
+  element = element.closest<HTMLElement>("[data-group-visual]") ?? element;
   if (activeSlams.has(element)) return false;
   activeSlams.add(element);
 

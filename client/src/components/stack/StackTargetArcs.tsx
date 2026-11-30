@@ -1,6 +1,5 @@
 import { useId, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
-import { useReducedMotion } from "framer-motion";
 
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -9,7 +8,7 @@ import {
   playerAnchorSelectors,
 } from "../../utils/objectAnchorSelector.ts";
 import { useArrowFocusTarget } from "../../hooks/useArrowFocusTarget.ts";
-import { useArrowGrowth } from "../../hooks/useArrowGrowth.ts";
+import { useArrowGrowth, useArrowMotionScale } from "../../hooks/useArrowGrowth.ts";
 import {
   useLiveElementRects,
   type AnchorSelectors,
@@ -78,7 +77,7 @@ export function StackTargetArcs({
   const vfxQuality = usePreferencesStore((s) => s.vfxQuality);
   const objects = useGameStore((s) => s.gameState?.objects);
   const isMinimal = vfxQuality === "minimal";
-  const reducedMotion = useReducedMotion() === true;
+  const motionScale = useArrowMotionScale();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const focus = useArrowFocusTarget();
 
@@ -172,7 +171,7 @@ export function StackTargetArcs({
   const growing = useArrowGrowth(
     svgRef,
     declarationKeys,
-    !reducedMotion && !isCollapsed,
+    isCollapsed ? 0 : motionScale,
   );
 
   if (isCollapsed || arcData.length === 0) return null;
@@ -214,7 +213,7 @@ export function StackTargetArcs({
             })}
             growing={growing.has(arc.key)}
             minimal={isMinimal}
-            reducedMotion={reducedMotion}
+            reducedMotion={motionScale === 0}
           />
         );
       })}

@@ -322,7 +322,7 @@ describe("GamePage corner column", () => {
     expect(body).toContain("--corner-hand-reserve: calc(var(--corner-column-width) + 1rem)");
     // Three piles, two 0.5rem gaps, 0.75rem padding both sides, at the widget scale.
     expect(body).toMatch(
-      /--hand-piles-reserve: calc\( \(3 \* clamp\(45px, 4\.5vw, 70px\) \+ 2\.5rem\) \* var\(--player-piles-widget-scale, 1\) \)/,
+      /--hand-piles-reserve: calc\( \(3 \* max\(clamp\(45px, 4\.5vw, 70px\), min\(6\.48vh, 3\.65vw\)\) \+ 2\.5rem\) \* var\(--player-piles-widget-scale, 1\) \)/,
     );
     // The piles and the log come out of the budget, with a 12rem floor.
     expect(body).toMatch(

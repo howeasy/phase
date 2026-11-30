@@ -7,6 +7,7 @@ import type {
   StepEffect,
 } from "./types";
 import { planCardDrawFlights } from "./cardDrawFlights";
+import { FETCH_READ_MS, FETCH_TRAVEL_MS } from "./boardMotion";
 import {
   ALL_TARGETS_FIZZLE_TOTAL_MS,
   allTargetsIllegalFizzles,
@@ -340,7 +341,7 @@ const CARD_DRAW_TIMINGS: Record<
   CardDrawPresentation,
   { durationMs: number; staggerMs: number }
 > = {
-  new: { durationMs: EVENT_DURATIONS.ZoneChanged, staggerMs: 0 },
+  new: { durationMs: EVENT_DURATIONS.ZoneChanged, staggerMs: CARD_DRAW_FLIGHT_STAGGER_MS },
   flight: { durationMs: CARD_DRAW_FLIGHT_MS, staggerMs: CARD_DRAW_FLIGHT_STAGGER_MS },
   fade: { durationMs: CARD_DRAW_FADE_MS, staggerMs: CARD_DRAW_FLIGHT_STAGGER_MS },
 };
@@ -371,12 +372,13 @@ function toEffect(
               event.data.card_names.length,
               REVEAL_FAN_FLIGHT_MS + REVEAL_FAN_HOLD_MS,
             )
+          : event.type === "SpellCountered" ? COUNTER_FIZZLE_MS
           : EVENT_DURATIONS[event.type] ?? DEFAULT_DURATION;
   const multiplier = pacingMultipliers[eventCategory(event.type)];
   const pacedMs = Math.round(baseDuration * multiplier);
   const effect: StepEffect = {
     event,
-    duration: event.type === "DamageDealt" ? combatStrikeStepMs(strikeBand ?? FIXED_SLAM, pacedMs) : pacedMs,
+    duration: event.type === "DamageDealt" ? combatStrikeStepMs(strikeBand ?? FIXED_SLAM, baseDuration, multiplier) : pacedMs,
     pacing: multiplier,
   };
   if (drawTiming) effect.drawStaggerMs = drawTiming.staggerMs;
@@ -444,28 +446,24 @@ function stepDuration(
     if (presentation === "new" && (effect.pacing ?? 1) > 0) {
       duration = Math.max(
         duration,
-        flight.slotIndex * FLIGHT_STAGGER_MS + (cardFlightMs("Library", "Hand") ?? DRAW_FLIGHT_MS),
+        (flight.slotIndex * FLIGHT_STAGGER_MS + (cardFlightMs("Library", "Hand") ?? DRAW_FLIGHT_MS)) * (effect.pacing ?? 1),
       );
     }
   }
   // The New style presents its card flights in route batches, each gap at the
   // base 90 ms. A mill also has the Classic reveal plan, which is the fallback
   // whenever the layer declines; both keep their full stagger.
-  const flightBatches = new Map<string, { size: number; positive: number }>();
+  const flightBatches = new Map<string, { size: number; pacing: number }>();
   for (const effect of effects) {
     const event = effect.event;
-    if (event.type !== "ZoneChanged" || event.data.from === null) continue;
+    if (event.type !== "ZoneChanged" || event.data.from === null || effect.leavesAfterTokens) continue;
     const key = `${event.data.from}>${event.data.to}`;
-    const batch = flightBatches.get(key) ?? { size: 0, positive: 0 };
+    const batch = flightBatches.get(key) ?? { size: 0, pacing: effect.pacing ?? 1 };
     batch.size += 1;
-    // Zero effects pacing presents nothing; it still takes its place in the
-    // batch, so the others keep the same gaps. A batch with none presented
-    // covers nothing.
-    if ((effect.pacing ?? 1) > 0) batch.positive += 1;
     flightBatches.set(key, batch);
   }
   for (const [key, batch] of flightBatches) {
-    if (batch.positive === 0) continue;
+    if (batch.pacing <= 0) continue;
     const size = batch.size;
     const [from, to] = key.split(">") as [Zone, Zone];
     // Draws are already covered per hand above, just as their specs launch.
@@ -479,14 +477,14 @@ function stepDuration(
         const fallback = from === "Library" && to === "Graveyard" ? 0 : CARD_VFX_FALLBACK_MAX_MS;
         duration = Math.max(
           duration,
-          batchRunMs(FLIGHT_STAGGER_MS, size, flightMs) + fallback,
+          batchRunMs(FLIGHT_STAGGER_MS, size, flightMs) * batch.pacing + fallback,
         );
       }
     }
     if (from === "Library" && to === "Graveyard") {
       duration = Math.max(
         duration,
-        batchRunMs(MILL_REVEAL_STAGGER_MS, size, MILL_REVEAL_FLIGHT_MS) + CARD_VFX_FALLBACK_MAX_MS,
+        batchRunMs(MILL_REVEAL_STAGGER_MS, size, MILL_REVEAL_FLIGHT_MS) * batch.pacing + CARD_VFX_FALLBACK_MAX_MS,
       );
     }
   }
@@ -503,10 +501,6 @@ function stepDuration(
   // A player leaving adds no budget here: how long the seat closes depends on
   // the surfaces actually drawn, so the presenter reports the motion it started
   // and the step is held for exactly that (`holdStepFor`).
-  // A countered spell's fizzle outlives its own event's beat.
-  if (effects.some((effect) => effect.event.type === "SpellCountered")) {
-    duration = Math.max(duration, COUNTER_FIZZLE_MS);
-  }
   // A token batch's entrance is timed from the card mount, which is after this
   // action commits; stretching the step for its stagger would only make the
   // player wait through the step and then through the fade again.
@@ -603,6 +597,10 @@ export function normalizeEvents(
     if (band) strikeBands.set(event, band);
   }
   const steps: AnimationStep[] = [];
+  // Index incoming routes by card so a large draw batch isn't rescanned for
+  // each move. Only two consecutive legs of the same card must run in series.
+  const arrivals = new Map<number, { zone: Zone; step: AnimationStep }>();
+  const tokenSources = new Set<number>();
   let destructionTail: { step: AnimationStep; until: number } | null = null;
   const skipIndices = meldPresentedZoneChanges(events);
   // CR 608.2b: the spell's stack exit is reported before the outcome that says
@@ -632,6 +630,9 @@ export function normalizeEvents(
       cardDrawPresentation,
     );
     if (tokenRun) {
+      for (const { event } of tokenRun.step.effects) {
+        if (event.type === "TokenCreated") tokenSources.add(event.data.source_id);
+      }
       steps.push(tokenRun.step);
       index = tokenRun.nextIndex - 1;
       continue;
@@ -642,6 +643,11 @@ export function normalizeEvents(
     if (isNonVisualEvent(event) && !isAnnouncement) continue;
 
     const effect = toEffect(event, pacingMultipliers, cardDrawPresentation, strikeBands.get(event));
+    if (event.type === "ZoneChanged" && event.data.from === "Stack" && event.data.to === "Graveyard" &&
+        tokenSources.delete(event.data.object_id)) {
+      effect.leavesAfterTokens = true;
+      effect.duration = TOKEN_MOUNT_STEP_MS * (effect.pacing ?? 1);
+    }
     if (event.type === "StackResolved" && event.data.outcome === "AllTargetsIllegal") {
       effect.fizzleDestination = fizzleDestinations.get(event.data.object_id) ?? null;
     }
@@ -653,7 +659,11 @@ export function normalizeEvents(
     destructionTail = null;
 
     if (OWN_STEP_TYPES.has(event.type) || isAnnouncement) {
-      steps.push({ effects: [effect], duration: effect.duration });
+      const step = { effects: [effect], duration: effect.duration };
+      steps.push(step);
+      if (event.type === "SpellCast" || event.type === "StackPushed") {
+        arrivals.set(event.data.object_id, { zone: "Stack", step });
+      }
       continue;
     }
 
@@ -674,6 +684,19 @@ export function normalizeEvents(
 
     if (MERGE_TYPES.has(event.type) && steps.length > 0) {
       const lastStep = steps[steps.length - 1];
+      // A card cannot leave a zone it is still flying into. Do not hand
+      // the second route to the layer in the first route's presentation.
+      if (event.type === "ZoneChanged") {
+        const { object_id, from, to } = event.data;
+        const prior = arrivals.get(object_id);
+        if (prior?.step === lastStep && prior.zone === from) {
+          const step = { effects: [effect], duration: effect.duration };
+          steps.push(step);
+          arrivals.set(object_id, { zone: to, step });
+          continue;
+        }
+        arrivals.set(object_id, { zone: to, step: lastStep });
+      }
       lastStep.effects.push(effect);
       continue;
     }
@@ -698,10 +721,27 @@ export function normalizeEvents(
       continue;
     }
 
-    steps.push({ effects: [effect], duration: effect.duration });
+    const step = { effects: [effect], duration: effect.duration };
+    steps.push(step);
+    if (event.type === "ZoneChanged") arrivals.set(event.data.object_id, { zone: event.data.to, step });
   }
 
   // Budget complete batches once, not each growing prefix of a wipe.
-  for (const step of steps) step.duration = stepDuration(step.effects, ownerOfDraw, cardDrawPresentation);
+  for (const [index, step] of steps.entries()) {
+    step.duration = stepDuration(step.effects, ownerOfDraw, cardDrawPresentation);
+    if (!steps[index + 1]?.effects.some(({ event }) => libraryShuffle(event))) continue;
+    const fetched = step.effects.filter(({ event }) =>
+      event.type === "ZoneChanged" && event.data.from === "Library" && event.data.to === "Battlefield");
+    if (fetched.length) {
+      const ids = fetched.flatMap(({ event }) => event.type === "ZoneChanged" ? [event.data.object_id] : []);
+      for (const shuffle of steps[index + 1].effects) {
+        if (libraryShuffle(shuffle.event)) shuffle.fetchedIds = ids;
+      }
+    }
+    for (const [slot, effect] of fetched.entries()) {
+      const stagger = cardDrawPresentation === "new" ? slot * FLIGHT_STAGGER_MS : 0;
+      step.duration = Math.max(step.duration, (stagger + FETCH_TRAVEL_MS + FETCH_READ_MS) * (effect.pacing ?? 1));
+    }
+  }
   return steps;
 }

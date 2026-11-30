@@ -66,12 +66,11 @@ export function combatStrikeBandForEvent(
 }
 
 /**
- * A strike's beat covers its complete swing. The slam uses presentation pace,
- * not combat-category pacing, and its element stays busy through the return;
- * ending at contact makes a later hit from that element lose its slam.
+ * A strike's beat covers its complete paced swing. Ending at contact makes a
+ * later hit from the same element lose its slam.
  */
-export function combatStrikeStepMs(band: CombatStrikeBand, pacedBaseMs: number): number {
-  return Math.max(pacedBaseMs + combatStrikeDurationBonusMs(band), band.flightMs + band.returnMs);
+export function combatStrikeStepMs(band: CombatStrikeBand, baseMs: number, pacing: number): number {
+  return Math.round(Math.max(baseMs + combatStrikeDurationBonusMs(band), band.flightMs + band.returnMs) * pacing);
 }
 
 /** The extra step duration a band adds, before pace: how much longer its

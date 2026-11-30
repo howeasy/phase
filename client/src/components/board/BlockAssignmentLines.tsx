@@ -1,6 +1,5 @@
 import { useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
-import { useReducedMotion } from "framer-motion";
 
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { blockerAssignmentPairs, useUiStore } from "../../stores/uiStore.ts";
@@ -8,7 +7,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { useRafPositions, type ArrowLine } from "../../hooks/useRafPositions.ts";
 import { useArrowFocusTarget } from "../../hooks/useArrowFocusTarget.ts";
-import { useArrowGrowth } from "../../hooks/useArrowGrowth.ts";
+import { useArrowGrowth, useArrowMotionScale } from "../../hooks/useArrowGrowth.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import {
   objectAnchorSelectors,
@@ -41,7 +40,7 @@ export function BlockAssignmentLines() {
   // differ, and the arrow must agree with the board. No click or dispatch
   // decision is made here, so the real seat is irrelevant.
   const perspectivePlayerId = usePerspectivePlayerId();
-  const reducedMotion = useReducedMotion() === true;
+  const motionScale = useArrowMotionScale();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const focus = useArrowFocusTarget();
 
@@ -98,7 +97,7 @@ export function BlockAssignmentLines() {
     () => pairs.map(([blockerId, attackerId]) => `${blockerId}:${attackerId}`),
     [pairs],
   );
-  const growing = useArrowGrowth(svgRef, declarationKeys, !reducedMotion);
+  const growing = useArrowGrowth(svgRef, declarationKeys, motionScale);
 
   if (!showArrows) return null;
 
@@ -134,7 +133,7 @@ export function BlockAssignmentLines() {
             })}
             growing={growing.has(pairKey)}
             minimal={isMinimal}
-            reducedMotion={reducedMotion}
+            reducedMotion={motionScale === 0}
           />
         );
       })}

@@ -6,6 +6,7 @@
 // the `full` tier. The target is re-measured every frame; the flight lands
 // only on the object's own node, once that node has stopped moving.
 
+import { cubicBezier } from "framer-motion";
 import {
   DataTexture,
   DoubleSide,
@@ -20,7 +21,12 @@ import {
 } from "three";
 
 import type { ObjectId } from "../../../adapter/types.ts";
+import { flightOwnsLanding } from "../../../animation/cardLanding.ts";
 import {
+  BOARD_CAST_ARC_TILT_DEG,
+  BOARD_LAND_ARC_LIFT_PX,
+  BOARD_LAND_ARC_TILT_DEG,
+  boardArcFrame,
   BOARD_LAND_PRESS_MS,
   BOARD_SPELL_FADE_SCALE,
   landPressFrame,
@@ -66,7 +72,6 @@ export const LAND_STATIONARY_OPACITY = 0.002;
  *  the node's face image loads. Not scaled by pace: image fetch and decode
  *  latency does not change with animation speed. */
 export const LAND_REVEAL_WAIT_MAX_MS = 400;
-export const CARD_FLIGHT_MAX_AWAIT_MS = 4000;
 export const ABANDON_FADE_MS = 150;
 export const LANDING_CROSSFADE_MS = 150;
 /** Frames after the engine commit on which a missing own node abandons. */
@@ -134,6 +139,8 @@ const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2
 const easeOutCubic = (t: number) => 1 - (1 - t) ** 3;
 const easeOutQuad = (t: number) => 1 - (1 - t) ** 2;
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const spellFadeEase = cubicBezier(0.45, 0, 0.35, 1);
+const fetchEase = cubicBezier(.22, .8, .3, 1);
 
 function flipAngle(flip: FlightFlip, end: boolean): number {
   switch (flip) {
@@ -168,7 +175,26 @@ export function flightPose(
   to: CardPose,
   targetFlip: number,
   liftPx: number | null = null,
+  path?: "removal" | "fetch",
 ): FlightFrame {
+  if (liftPx !== null || path) {
+    const progress = path === "fetch" ? fetchEase(t) : path === "removal" ? easeInOutCubic(t) :
+      liftPx === 0 ? spellFadeEase(t) : smooth(0, 1, t);
+    const arc = liftPx && !path ? boardArcFrame(from, to, t, liftPx, curve === "land" ? BOARD_LAND_ARC_TILT_DEG : BOARD_CAST_ARC_TILT_DEG) : null;
+    const angleDeg = lerp(from.angleDeg, to.angleDeg, progress) + (arc?.rotateDeg ?? 0);
+    const planar = new Quaternion().setFromAxisAngle(Z_AXIS, -MathUtils.degToRad(angleDeg));
+    const flip = lerp(from.flip, targetFlip, smooth(FLIP_FROM, FLIP_TO, t));
+    const scale = arc?.scale ?? 1;
+    return {
+      x: arc?.x ?? lerp(from.x, to.x, progress),
+      y: arc?.y ?? lerp(from.y, to.y, progress) - (path === "removal" ? 46 * Math.sin(Math.PI * progress) : 0),
+      z: from.z * (1 - progress),
+      w: lerp(from.w, to.w, progress) * scale,
+      h: lerp(from.h, to.h, progress) * scale,
+      angleDeg, flip, bump: 0, planar,
+      quaternion: planar.clone().multiply(new Quaternion().setFromAxisAngle(Y_AXIS, flip)),
+    };
+  }
   // The path bows toward the top of the screen, like a card lifted and tossed.
   const dx = to.x - from.x;
   const dy = to.y - from.y;
@@ -186,7 +212,7 @@ export function flightPose(
     const u = 1 - e;
     return [u * u * from.x + 2 * u * e * cx + e * e * to.x, u * u * from.y + 2 * u * e * cy + e * e * to.y];
   };
-  const peak = liftPx ?? PEAK_PX * (curve === "land" ? 1 : PANEL_PEAK_FRACTION) * Math.min(1, 0.35 + dist / 500);
+  const peak = PEAK_PX * (curve === "land" ? 1 : PANEL_PEAK_FRACTION) * Math.min(1, 0.35 + dist / 500);
   let exy: number;
   let lift: number;
   switch (curve) {
@@ -213,10 +239,7 @@ export function flightPose(
   const angleDeg = lerp(from.angleDeg, to.angleDeg, exy);
 
   const planar = new Quaternion().setFromAxisAngle(Z_AXIS, -MathUtils.degToRad(angleDeg));
-  // The board motion's casts, lands and spell fades are flat cards: no 3D tilt
-  // or lean (the mock-up draws them as 2D glides). Other flights keep theirs.
-  const flat = liftPx !== null;
-  const tilt = new Quaternion().setFromAxisAngle(X_AXIS, flat ? 0 : TILT_RAD * bump);
+  const tilt = new Quaternion().setFromAxisAngle(X_AXIS, TILT_RAD * bump);
   const turn = new Quaternion().setFromAxisAngle(Y_AXIS, flip);
   // Lean the leading edge down along the direction of travel (world is y-up).
   const vx = x2 - x;
@@ -224,7 +247,7 @@ export function flightPose(
   const vl = Math.hypot(vx, vy);
   const leanAxis = vl > 1e-4 ? new Vector3(-vy / vl, vx / vl, 0) : Y_AXIS;
   const quaternion = new Quaternion()
-    .setFromAxisAngle(leanAxis, flat ? 0 : LEAN_RAD * bump)
+    .setFromAxisAngle(leanAxis, LEAN_RAD * bump)
     .multiply(planar)
     .multiply(tilt)
     .multiply(turn);
@@ -419,8 +442,8 @@ export interface CardFlightParams {
   /** Whether a provisional destination finishes the flight, once the engine
    *  has committed, when the object never gets an own node there. */
   landProvisional: boolean;
-  /** The snapshot's remaining presentation may exceed the commit watchdog. */
-  awaitCommitMs?: number;
+  /** An explicit session/dispatch boundary, not an estimate of queue latency. */
+  abandoned?: () => boolean;
   /** The board surface of the permanent it leaves, owned by the flight: the
    *  card rests as that copy until it leaves. `null` rests as the card. */
   rest: BoardSurface | null;
@@ -428,6 +451,7 @@ export interface CardFlightParams {
   aim: (origin: DOMRectReadOnly) => Aim;
   /** Whether the engine has committed the state this flight moves to. */
   committed: () => boolean;
+  snapshotSeq?: number;
   onRelease: (reason: FlightRelease) => void;
 }
 
@@ -656,8 +680,8 @@ class CardFlightEffect implements CardFlight {
     } else if (key !== this.leg.aimKey) {
       // A measured fan slot becoming the real card is the same destination.
       // Do not lift it into a second arc at commit when the prediction matches.
-      const predictedLanding = this.params.route.to === "Hand"
-        && this.previousAim?.key === "remembered"
+      const predictedLanding = (this.params.route.to === "Hand" || this.params.route.to === "Stack")
+        && this.previousAim !== null
         && aim.kind === "own"
         && poseMoved(this.previousAim.pose, aim.pose) < LAND_STATIONARY_PX
         && Math.abs(this.previousAim.pose.angleDeg - aim.pose.angleDeg) < 0.5;
@@ -665,7 +689,10 @@ class CardFlightEffect implements CardFlight {
         this.leg.aimKey = key;
       } else {
         const elapsed = (nowMs - flightStartMs) / pace;
-        const legMs = Math.max(REBASE_MIN_FRACTION * flightMs, flightMs - elapsed) * pace;
+        // Hovering without a slot isn't travel towards it. Allow the whole
+        // crossing when the committed battlefield first supplies a target.
+        const legMs = this.leg.aimKey === "hold" ? flightMs * pace
+          : Math.max(REBASE_MIN_FRACTION * flightMs, flightMs - elapsed) * pace;
         this.leg = { start: this.state, startMs: nowMs, durationMs: legMs, aimKey: key };
       }
     }
@@ -679,6 +706,7 @@ class CardFlightEffect implements CardFlight {
         target,
         this.targetFlip,
         this.params.flightLiftPx ?? null,
+        this.params.drainMs > 0 ? "removal" : this.params.route.from === "Library" && this.params.route.to === "Battlefield" ? "fetch" : undefined,
       ),
       nowMs,
       progress,
@@ -686,9 +714,19 @@ class CardFlightEffect implements CardFlight {
     this.state = frame;
     // A resolving spell fades and shrinks away as it travels (mock-up
     // `opacity: 0`, `scale(.7)` over its 260 ms).
-    const fade = this.params.fadeOut ? 1 - progress : 1;
-    const shrink = this.params.fadeOut ? 1 - (1 - BOARD_SPELL_FADE_SCALE) * progress : 1;
+    const fadeProgress = this.params.fadeOut ? spellFadeEase(progress) : 0;
+    const fade = 1 - fadeProgress;
+    const shrink = 1 - (1 - BOARD_SPELL_FADE_SCALE) * fadeProgress;
     this.draw(frame, shrink, fade);
+    if (this.shadow && this.params.flightLiftPx === BOARD_LAND_ARC_LIFT_PX && this.params.route.to === "Battlefield") {
+      // The landing shadow lies in the destination slot, not under the
+      // moving card. Its offset and alpha have a linear keyframe at 60%.
+      const before = t < 0.6;
+      const k = before ? t / 0.6 : (t - 0.6) / 0.4;
+      this.shadow.position.set(target.x + (before ? lerp(8, 5, k) : lerp(5, 0, k)),
+        -target.y - (before ? lerp(12, 8, k) : lerp(8, 0, k)), 0);
+      this.shadow.material.uniforms.uAlpha.value = 0.3 * (before ? k : 1 - k);
+    }
 
     const previous = this.previousAim;
     this.previousAim =
@@ -700,12 +738,12 @@ class CardFlightEffect implements CardFlight {
     const committed = this.params.committed();
     const landOnStandIn =
       this.params.landProvisional && committed && aim.kind === "provisional";
-    this.absentAfterCommit = committed && aim.kind !== "own" && !landOnStandIn
+    this.absentAfterCommit = t >= 1 && committed && aim.kind !== "own" && !landOnStandIn
       ? this.absentAfterCommit + 1
       : 0;
     if (
       this.absentAfterCommit >= ABSENT_FRAMES_AFTER_COMMIT ||
-      nowMs - flightStartMs >= (this.params.awaitCommitMs ?? 0) + CARD_FLIGHT_MAX_AWAIT_MS * pace
+      (t >= 1 && aim.kind !== "own" && this.params.abandoned?.())
     ) {
       this.release("abandon", {
         kind: "fading",
@@ -744,6 +782,11 @@ class CardFlightEffect implements CardFlight {
       this.release("land", { kind: "fading", startMs: nowMs, durationMs: 0, frame });
       return;
     }
+    if (this.params.route.from === "Library" && this.params.route.to === "Battlefield") {
+      if (this.params.snapshotSeq !== undefined) flightOwnsLanding(this.objectId, this.params.snapshotSeq);
+      this.release("land", { kind: "revealing", sinceMs: nowMs, then: "dispose", baseOpacity: null });
+      return;
+    }
     const fullCard = Math.abs(slot.w / slot.h - CARD_ASPECT) <= FULL_CARD_ASPECT_TOLERANCE;
     if (!fullCard) {
       // The GL card cannot cover a differently shaped slot, so it releases
@@ -753,6 +796,7 @@ class CardFlightEffect implements CardFlight {
     }
     switch (this.profile.curve) {
       case "land":
+        if (this.params.snapshotSeq !== undefined) flightOwnsLanding(this.objectId, this.params.snapshotSeq);
         this.phase = { kind: "settling", startMs: nowMs, frame };
         return;
       case "panel":

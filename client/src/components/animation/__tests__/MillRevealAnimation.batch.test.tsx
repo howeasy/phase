@@ -8,6 +8,7 @@ import { type MillCard, MillRevealAnimation } from "../MillRevealAnimation.tsx";
 interface CardMotion {
   children?: ReactNode;
   transition?: { duration: number; delay: number; times: number[] };
+  onAnimationComplete?: () => void;
 }
 
 /** Every motion.div transition, recorded instead of animated. */
@@ -111,18 +112,11 @@ describe("MillRevealAnimation batch timing", () => {
     expect(delays()).toEqual([0.16, 0.16]);
   });
 
-  it("finishes the safety deadline at the full delay, not a compressed one", () => {
-    const onComplete = reveal({ index: 23 });
-
-    // 1840 ms delay + 350 ms flight + 500 ms buffer, plus rounding slack.
-    act(() => {
-      vi.advanceTimersByTime(2_689);
-    });
-    expect(onComplete).not.toHaveBeenCalled();
-
-    act(() => {
-      vi.advanceTimersByTime(2);
-    });
-    expect(onComplete).toHaveBeenCalledTimes(1);
+  it("keeps the reveal mounted through a late final frame", () => {
+    const done = reveal({ index: 23 });
+    act(() => { vi.advanceTimersByTime(4000); });
+    expect(done).not.toHaveBeenCalled();
+    act(() => motions.cards[0]!.onAnimationComplete!());
+    expect(done).toHaveBeenCalledOnce();
   });
 });

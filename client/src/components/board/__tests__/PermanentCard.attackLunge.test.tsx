@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GameObject, GameState } from "../../../adapter/types.ts";
 import { ATTACK_LUNGE_BANDS, lungeEase, sampleLunge } from "../../../animation/attackLunge.ts";
 import { resetLungeLedger } from "../../../animation/attackLungeLedger.ts";
+import { registerTokenArrival, clearTokenArrivals } from "../../../animation/tokenArrival.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
@@ -155,7 +156,8 @@ function frames(value: unknown): number[] {
 
 function useMatchMedia() {
   window.matchMedia = ((query: string) => ({
-    matches: query === "(hover: hover)" || query === "(any-hover: hover)",
+    matches: query === "(prefers-reduced-motion: reduce)" ? motionState.reduced
+      : query === "(hover: hover)" || query === "(any-hover: hover)",
     media: query,
     onchange: null,
     addEventListener: vi.fn(),
@@ -202,6 +204,29 @@ afterEach(() => {
   useGameStore.getState().reset();
   if (innerHeightDescriptor) Object.defineProperty(window, "innerHeight", innerHeightDescriptor);
   else Reflect.deleteProperty(window, "innerHeight");
+});
+
+it.each(["reduced motion", "rewind", "unmount"])("cancels a queued pile arrival on %s", reason => {
+  const rep = gameObjectFactory.creature(1, 1).onBattlefield().withId(OBJECT)
+    .named("Soldier").params({ is_token: true }).build();
+  useGameStore.setState({ gameState: gameStateFactory.withObjects(rep).build() });
+  const card = (covered: number[]) => <PermanentCard objectId={OBJECT} coveredIds={covered} />;
+  const mounted = render(card([OBJECT]));
+  const element = mounted.container.querySelector<HTMLElement>(`[data-object-id="${OBJECT}"]`)!;
+  const cancel = vi.fn();
+  element.animate = vi.fn(() => ({ cancel })) as unknown as HTMLElement["animate"];
+  try {
+    registerTokenArrival(2, 6930, 300, 0);
+    mounted.rerender(card([OBJECT, 2]));
+    expect(element.animate).toHaveBeenCalledOnce();
+    if (reason === "rewind") act(() => useGameStore.setState(s => ({ rewindCount: s.rewindCount + 1 })));
+    else if (reason === "unmount") mounted.unmount();
+    else {
+      motionState.reduced = true;
+      mounted.rerender(card([OBJECT, 2]));
+    }
+    expect(cancel).toHaveBeenCalledOnce();
+  } finally { clearTokenArrivals(); }
 });
 
 describe("the drawn lunge curve", () => {
@@ -472,13 +497,13 @@ describe("PermanentCard committed-attacker lunge", () => {
     computed.mockRestore();
   });
 
-  it("never lengthens the lunge past the multiplier 1 duration", () => {
+  it("takes twice as long to declare the attack at the slower 2× duration", () => {
     usePreferencesStore.setState({ animationSpeedMultiplier: 2 });
     const { rerender } = render(view([]));
 
     rerender(view([OBJECT]));
 
-    expect(yTransition(lastCard()).duration).toBeCloseTo(ATTACK_LUNGE_BANDS[1].durationMs / 1000);
+    expect(yTransition(lastCard()).duration).toBeCloseTo(2 * ATTACK_LUNGE_BANDS[1].durationMs / 1000);
   });
 
   const choose = (ids: number[]) =>

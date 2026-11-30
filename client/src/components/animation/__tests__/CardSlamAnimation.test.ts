@@ -50,6 +50,19 @@ describe("applyCardSlam", () => {
     expect(cancel).toHaveBeenCalledOnce();
   });
 
+  it("moves a tapped pile toward the HUD in viewport axes", () => {
+    const pile = card();
+    pile.dataset.groupVisual = "true";
+    pile.style.transform = "rotate(90deg)";
+    const rep = card();
+    pile.append(rep);
+    applyCardSlam(rep, 231.5, 44, 1, vi.fn(), performance.now());
+    vi.advanceTimersByTime(CARD_SLAM_FLIGHT_MS + FRAME_MS);
+    expect(offset(pile)[0]).toBeGreaterThan(180);
+    expect(Math.abs(offset(pile)[1])).toBeLessThan(10);
+    expect(rep.style.translate).toBe("");
+  });
+
   it("winds back, lands on the shared impact clock, and returns to rest", () => {
     const el = card();
     el.style.zIndex = "50";
@@ -125,7 +138,8 @@ describe("applyCardSlam", () => {
     vi.advanceTimersByTime((band.flightMs + band.returnMs) * 2);
   });
 
-  it("cleans up an expired slam without replaying its damage feedback", () => {
+  it.each(["visible", "hidden"] as const)("delivers an overdue impact only with a visible board (%s)", visibility => {
+    const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue(visibility);
     const frames: FrameRequestCallback[] = [];
     const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
       frames.push(callback);
@@ -136,9 +150,10 @@ describe("applyCardSlam", () => {
     const start = performance.now();
     applyCardSlam(el, 400, 0, 1, impact, start);
     frames.shift()!(start + 1000);
-    expect(impact).not.toHaveBeenCalled();
+    expect(impact).toHaveBeenCalledTimes(visibility === "visible" ? 1 : 0);
     expect(el.style.translate).toBe("");
     raf.mockRestore();
+    state.mockRestore();
   });
 });
 

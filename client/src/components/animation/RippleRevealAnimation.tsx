@@ -1,5 +1,6 @@
 import { motion } from "framer-motion";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { trackFlight } from "../../animation/presentationTail.ts";
 
 import {
   REVEAL_FAN_FLIGHT_MS,
@@ -15,6 +16,7 @@ interface RippleRevealAnimationProps {
   from: { x: number; y: number };
   /** Compresses the stagger, flight and hold with the step when presentation runs faster than 1. */
   timeScale?: number;
+  snapshotSeq?: number;
   onComplete: () => void;
 }
 
@@ -140,33 +142,21 @@ export function RippleRevealAnimation({
   cards,
   from,
   timeScale = 1,
+  snapshotSeq,
   onComplete,
 }: RippleRevealAnimationProps) {
   const completedRef = useRef(false);
+  useLayoutEffect(() => snapshotSeq ? trackFlight(snapshotSeq) : undefined, [snapshotSeq]);
   // A non-positive scale is instant: there is no wall-clock duration to divide
   // by, and no frame worth presenting.
-  const instant = timeScale <= 0;
+  const instant = timeScale <= 0 || cards.length === 0;
 
   useEffect(() => {
-    if (instant) {
-      if (!completedRef.current) {
-        completedRef.current = true;
-        onComplete();
-      }
-      return;
+    if (instant && !completedRef.current) {
+      completedRef.current = true;
+      onComplete();
     }
-    // Every part of the fan — stagger, flight, hold and the safety buffer —
-    // scales together, so the picture is the same, only sooner.
-    const expectedMs =
-      ((cards.length - 1) * REVEAL_FAN_STAGGER_MS + REVEAL_FAN_FLIGHT_MS + REVEAL_FAN_HOLD_MS + 500) * timeScale;
-    const timer = setTimeout(() => {
-      if (!completedRef.current) {
-        completedRef.current = true;
-        onComplete();
-      }
-    }, expectedMs);
-    return () => clearTimeout(timer);
-  }, [cards.length, instant, onComplete, timeScale]);
+  }, [instant, onComplete]);
 
   const handleComplete = () => {
     if (!completedRef.current) {

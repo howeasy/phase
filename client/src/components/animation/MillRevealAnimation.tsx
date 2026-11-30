@@ -1,5 +1,6 @@
 import { motion } from "framer-motion";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { trackFlight } from "../../animation/presentationTail.ts";
 
 import { batchGapMs, type BatchTiming } from "../../animation/batchTiming.ts";
 import { MILL_REVEAL_FLIGHT_MS, MILL_REVEAL_STAGGER_MS } from "../../animation/types.ts";
@@ -22,6 +23,7 @@ interface MillRevealAnimationProps {
   to: { x: number; y: number };
   /** Scales the flight, and the stagger's base, when presentation runs faster than 1. */
   timeScale?: number;
+  snapshotSeq?: number;
   onComplete: () => void;
 }
 
@@ -159,13 +161,14 @@ export function MillRevealAnimation({
   from,
   to,
   timeScale = 1,
+  snapshotSeq,
   onComplete,
 }: MillRevealAnimationProps) {
   const completedRef = useRef(false);
+  useLayoutEffect(() => snapshotSeq ? trackFlight(snapshotSeq) : undefined, [snapshotSeq]);
   // One gap for the batch: every card keeps the base 80 ms, and the step
   // lasts until the last card lands. Nothing is compressed to fit.
   const gapMs = batchGapMs(MILL_REVEAL_STAGGER_MS, timeScale);
-  const lastIndex = Math.max(0, timing.index + cards.length - 1);
   // Departures count from the step's start. A card presented after its turn
   // leaves at once but still flies its whole length; the step covers the delay.
   const elapsedMs = timing.elapsedMs ?? 0;
@@ -176,19 +179,12 @@ export function MillRevealAnimation({
       flightMs: MILL_REVEAL_FLIGHT_MS * timeScale,
     };
   };
-  const last = movementOf(lastIndex);
-  const expectedMs = last.delayMs + last.flightMs + 500;
-
-  // Safety timeout: if onAnimationComplete never fires, clean up after expected duration + buffer
   useEffect(() => {
-    const timer = setTimeout(() => {
-      if (!completedRef.current) {
-        completedRef.current = true;
-        onComplete();
-      }
-    }, expectedMs);
-    return () => clearTimeout(timer);
-  }, [onComplete, expectedMs]);
+    if ((!cards.length || timeScale <= 0) && !completedRef.current) {
+      completedRef.current = true;
+      onComplete();
+    }
+  }, [cards.length, timeScale, onComplete]);
 
   const handleComplete = () => {
     if (!completedRef.current) {

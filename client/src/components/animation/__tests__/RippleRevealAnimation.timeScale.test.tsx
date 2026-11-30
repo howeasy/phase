@@ -8,6 +8,7 @@ import { RippleRevealAnimation } from "../RippleRevealAnimation.tsx";
 interface CardMotion {
   children?: ReactNode;
   transition?: { duration: number; delay: number; times: number[] };
+  onAnimationComplete?: () => void;
 }
 
 /** The fan's own motion transitions, recorded instead of animated. */
@@ -73,19 +74,12 @@ describe("RippleRevealAnimation timeScale", () => {
     expect(transitions[0].times).toEqual([0, 0.32 / (0.32 + 1.2), 0.9, 1]);
   });
 
-  it("scales the safety timeout, so the fan cannot outlive its step", () => {
-    const { onComplete } = ripple(CARDS.slice(0, 2), 0.5);
-
-    // The safety deadline is (70 + 320 + 1200 + 500) × 0.5 = 1045 ms.
-    act(() => {
-      vi.advanceTimersByTime(1000);
-    });
+  it("doesn't clear the fan before its last visible card completes", () => {
+    const { onComplete } = ripple(CARDS, 2);
+    act(() => { vi.advanceTimersByTime(6000); });
     expect(onComplete).not.toHaveBeenCalled();
-
-    act(() => {
-      vi.advanceTimersByTime(50);
-    });
-    expect(onComplete).toHaveBeenCalledTimes(1);
+    act(() => motions.cards.find(card => card.onAnimationComplete)!.onAnimationComplete!());
+    expect(onComplete).toHaveBeenCalledOnce();
   });
 
   it("completes at once at timeScale 0 and renders nothing", () => {

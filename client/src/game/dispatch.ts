@@ -10,6 +10,7 @@ import { attemptStateRehydrate, isEnginePanic, notifyEngineLost, routePanic } fr
 import { normalizeEvents } from "../animation/eventNormalizer";
 import type { CardDrawPresentation } from "../animation/types";
 import { director } from "../animation/director";
+import { cancelPresentationTails, discardPresentationTail, expectBoardCommit, waitForPresentationTail } from "../animation/presentationTail";
 import { SPECTATOR_PLAYER_ID } from "../constants/game";
 import { getPlayerId } from "../hooks/usePlayerId";
 import { audioManager } from "../audio/AudioManager";
@@ -106,11 +107,11 @@ interface PendingRemoteUpdate {
   /** See `processRemoteUpdateInner`: `undefined` and `[]` mean different things. */
   rewindTargets?: RewindOption[];
   /**
-   * How many remote updates this entry stands for (1 + the number coalesced
-   * into it while it waited). A large count means the client is far behind
-   * the table, so the entry commits without replaying animations.
+   * Hidden updates may share a snapshot. Such a batch has no intermediate
+   * positions to animate if the tab becomes visible again before it drains.
    */
   coalesced: number;
+  hiddenAtArrival: boolean;
   /** Every caller merged into this entry; settled together, in arrival order. */
   waiters: RemoteWaiter[];
   resolve: () => void;
@@ -157,21 +158,11 @@ let isAnimating = false;
 /**
  * Unified queue for local actions and remote state updates.
  *
- * Bounded: adjacent remote updates are coalesced (see `enqueueRemoteUpdate`),
- * so it retains at most one engine snapshot per run of consecutive remote
- * updates. Without that, a backgrounded tab (timers throttled to >= 1 s, far
- * slower when intensively throttled) accumulates every update the server
- * pushes, each holding a full multi-MB snapshot, until the tab is discarded.
+ * Visible updates retain their own snapshots so their motion plays in order.
+ * A hidden tab coalesces adjacent updates instead of retaining full snapshots
+ * behind throttled timers.
  */
 const pendingQueue: PendingWork[] = [];
-
-/**
- * Remote updates replay their animations only while the client is caught up.
- * Once more than this many entries wait behind the one being processed (or the
- * entry itself stands for more than this many coalesced updates), animating
- * each would only stretch the lag, so the update commits immediately.
- */
-const MAX_ANIMATED_BACKLOG = 2;
 
 /** True while the tab is in the background, where timers are throttled and nobody watches. */
 function isDocumentHidden(): boolean {
@@ -293,6 +284,7 @@ export function abandonPendingDispatches({
   cause?: Extract<DispatchSupersededCause, "abandoned" | "undo">;
 } = {}): void {
   dispatchGeneration += 1;
+  cancelPresentationTails();
   abandonCause = cause;
   // After the bump: settling the presentation resumes any in-flight `play()`,
   // whose continuation must see the new generation and decline to commit. A game
@@ -794,6 +786,7 @@ async function processAction(
   if (!isDispatchContextCurrent(generation, session)) {
     return { status: "superseded", cause: lostContextCause(generation) };
   }
+  if (!skipPresentation) expectBoardCommit(snapshotResult.seq, gameState?.phase, newState.phase, events);
   const committed = useGameStore.getState().commitEngineSnapshot(snapshotResult, {
     events,
     logEntries: result.log_entries ?? [],
@@ -801,6 +794,7 @@ async function processAction(
     extraState: { restoredStackAutomation: null },
   });
   if (!committed) {
+    discardPresentationTail(snapshotResult.seq);
     // The engine applied this action, but a newer pair won the gate while the
     // presentation ran. A submitting gesture must not play its flight off a
     // pair it did not commit.
@@ -820,6 +814,7 @@ async function processAction(
       audioManager.playStinger(winner === myId ? "victory" : "defeat");
     }
   }
+  await waitForPresentationTail(snapshotResult.seq);
   return { status: "applied" };
 }
 
@@ -866,7 +861,7 @@ async function processQueue(generation: number): Promise<void> {
           next.logEntries,
           generation,
           next.rewindTargets,
-          next.coalesced,
+          next.hiddenAtArrival,
         );
         next.resolve();
       }
@@ -1190,27 +1185,18 @@ async function processRemoteUpdateInner(
   logEntries: GameLogEntry[] = [],
   generation: number,
   rewindTargets?: RewindOption[],
-  coalesced = 1,
+  hiddenAtArrival = false,
 ): Promise<void> {
   if (!isCurrentDispatchGeneration(generation)) return;
   const state = snapshot.state;
-  // Hidden tab or a deep backlog: skip the animation wait entirely (the same
-  // effect as a zero speed multiplier), and stay silent — an SFX burst for a
-  // board nobody is looking at, or for updates already stale, is noise.
-  const skipAnimation =
-    isDocumentHidden()
-    || pendingQueue.length > MAX_ANIMATED_BACKLOG
-    // A merged batch carries only its latest snapshot, so animating earlier
-    // updates' events against it can misplace their objects (e.g. a token the
-    // later update already removed). Any merge commits without animation.
-    || coalesced > 1;
+  const skipAnimation = isDocumentHidden() || hiddenAtArrival || snapshot.seq < useGameStore.getState().lastCommittedSeq;
 
   // 1. Capture positions before updating state (for lookups during animation)
   currentSnapshot = useAnimationStore.getState().captureSnapshot();
 
   // 2. Flash turn banner (the latest turn start: a coalesced batch can span several)
   const turnEvent = [...events].reverse().find((e) => e.type === "TurnStarted");
-  if (turnEvent && "data" in turnEvent) {
+  if (!skipAnimation && turnEvent && "data" in turnEvent) {
     const turnPlayerId = (turnEvent.data as { player_id: number }).player_id;
     const isYourTurn = turnPlayerId === getPlayerId();
     const bannerText = turnBannerText(turnPlayerId, isYourTurn);
@@ -1219,7 +1205,7 @@ async function processRemoteUpdateInner(
     useUiStore.getState().flashTurnBanner(bannerText, turnNumber, isYourTurn);
   }
 
-  // A skipped (hidden or catch-up) batch queues no per-event notices: they would
+  // A hidden or superseded batch queues no per-event notices: they would
   // replay one by one long after the board caught up. The log still has them.
   if (!skipAnimation) {
     flashInGameRolls(events);
@@ -1242,8 +1228,7 @@ async function processRemoteUpdateInner(
         postEventState: state,
       });
 
-  // 4. Play animations through the Director (the one clock, paced by speed ×
-  //    on this remote path too).
+  // 4. Use the same presentation clock as a local action.
   if (steps.length > 0) {
     await director.play({
       steps,
@@ -1257,7 +1242,8 @@ async function processRemoteUpdateInner(
   //    update that was superseded while its animation played is dropped rather
   //    than clobbering the newer state.
   if (!isCurrentDispatchGeneration(generation)) return;
-  useGameStore.getState().commitEngineSnapshot(snapshot, {
+  if (!skipAnimation) expectBoardCommit(snapshot.seq, preEventState?.phase, state.phase, events);
+  const committed = useGameStore.getState().commitEngineSnapshot(snapshot, {
     events,
     logEntries,
     extraState: { restoredStackAutomation: null },
@@ -1267,7 +1253,7 @@ async function processRemoteUpdateInner(
   // `undefined` means "this transport does not publish rollback targets" (p2p,
   // draft) and leaves the store alone; `[]` means "the server published none"
   // and clears it. The two are deliberately not collapsed.
-  if (rewindTargets) {
+  if (committed && rewindTargets) {
     useGameStore.getState().setRewindTargets(rewindTargets);
   }
 
@@ -1282,6 +1268,8 @@ async function processRemoteUpdateInner(
       audioManager.playStinger(winner === myId ? "victory" : "defeat");
     }
   }
+  if (committed) await waitForPresentationTail(snapshot.seq);
+  else discardPresentationTail(snapshot.seq);
 }
 
 /**
@@ -1310,7 +1298,7 @@ export async function processRemoteUpdate(
 
 /**
  * Queue a remote update behind the work in flight, coalescing it into the
- * queue's last entry when that entry is also a remote update.
+ * queue's last remote entry only while the tab is hidden.
  *
  * Remote updates are full engine snapshots, so only the newest one matters for
  * state; the older ones contribute history. The merged entry therefore keeps
@@ -1331,7 +1319,8 @@ function enqueueRemoteUpdate(
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     const last = pendingQueue[pendingQueue.length - 1];
-    if (last?.kind !== "remote") {
+    const hiddenAtArrival = isDocumentHidden();
+    if (last?.kind !== "remote" || !hiddenAtArrival || !last.hiddenAtArrival) {
       const waiters: RemoteWaiter[] = [{ resolve, reject }];
       pendingQueue.push({
         kind: "remote",
@@ -1340,6 +1329,7 @@ function enqueueRemoteUpdate(
         logEntries,
         rewindTargets,
         coalesced: 1,
+        hiddenAtArrival,
         waiters,
         ...sharedRemoteSettlement(waiters),
       });
@@ -1382,7 +1372,6 @@ export async function restoreGameState(
   if (!adapter) return "No adapter available";
 
   abandonPendingDispatches();
-  useGameStore.setState((s) => ({ rewindCount: s.rewindCount + 1 }));
   try {
     await adapter.restoreState(state);
   } catch (err) {
@@ -1396,6 +1385,7 @@ export async function restoreGameState(
     : [];
   useGameStore.getState().commitEngineSnapshot(snapshot, {
     extraState: {
+      rewindCount: useGameStore.getState().rewindCount + 1,
       // A restore that keeps this game's checkpoints rewinds the same game; any
       // other restore (an import) replaces it, so it starts a new game session
       // and session-bound work (e.g. the Show AI Hand request) re-binds to it.
@@ -1469,6 +1459,7 @@ export async function undoLastAction(): Promise<void> {
     const { commitEngineSnapshot, logHistory } = useGameStore.getState();
     commitEngineSnapshot(snapshot, {
       extraState: {
+        rewindCount: useGameStore.getState().rewindCount + 1,
         events: [],
         logHistory: logHistory.filter((entry) => entry.seq < previous.logSeq),
         stateHistory: stateHistory.slice(0, -1),
@@ -1482,7 +1473,7 @@ export async function undoLastAction(): Promise<void> {
   // restored state while the store still shows the one being undone.
   latestUndoId += 1;
   const undoId = latestUndoId;
-  useGameStore.setState((s) => ({ pendingUndoId: undoId, rewindCount: s.rewindCount + 1 }));
+  useGameStore.setState({ pendingUndoId: undoId });
   try {
     try {
       await adapter.restoreState(previous.state);

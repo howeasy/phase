@@ -114,6 +114,7 @@ export interface MobileHandGesture {
 // Clears are deferred — if the cursor is still over a card/preview element
 // when the timer fires, the clear is suppressed.
 let pendingClearTimer: ReturnType<typeof setTimeout> | null = null;
+let turnBannerTimer: number | undefined;
 // Deferred show for the configurable hover latency (cardPreviewHoverDelayMs).
 // A leave is verified after the existing 50ms layout-shift grace period before
 // this is cancelled. That distinction matters for animated card surfaces: a
@@ -186,7 +187,7 @@ function scheduleDiceAdvance(payload: DiceRollPayload): void {
   if (!autoAdvances(payload)) return;
   diceRollAwaitingLanding = payload;
   diceRollShownAt = performance.now();
-  diceAdvanceTimer = setTimeout(stallDiceRoll, DICE_ROLL_LANDING_TIMEOUT_MS);
+  diceAdvanceTimer = setTimeout(stallDiceRoll, DICE_ROLL_LANDING_TIMEOUT_MS * Math.max(1, usePreferencesStore.getState().animationSpeedMultiplier));
 }
 
 // The landing never arrived (a 3D chunk that never loads, or a renderer that
@@ -235,7 +236,7 @@ function scheduleScryOutcomeAdvance(): void {
   if (scryOutcomeTimer) {
     clearTimeout(scryOutcomeTimer);
   }
-  scryOutcomeTimer = setTimeout(advanceScryOutcomeQueue, 4_000);
+  scryOutcomeTimer = setTimeout(advanceScryOutcomeQueue, 4_000 * usePreferencesStore.getState().animationSpeedMultiplier);
 }
 
 function advanceScryOutcomeQueue(): void {
@@ -954,16 +955,23 @@ export const useUiStore = create<UiStore>()((set, get) => ({
     // ("instant"), skip the banner entirely so it never lingers.
     const prefs = usePreferencesStore.getState();
     const speed = prefs.animationSpeedMultiplier;
-    if (speed <= 0) return;
+    window.clearTimeout(turnBannerTimer);
     const banner = prefs.pacingMultipliers.banners;
     const duration = TURN_BANNER_DURATION_MS * speed * banner;
+    if (!(duration > 0)) {
+      set({ showTurnBanner: false });
+      return;
+    }
     set({
       showTurnBanner: true,
       turnBannerText: text,
       turnBannerNumber: turnNumber,
       turnBannerIsYours: isYourTurn,
     });
-    setTimeout(() => set({ showTurnBanner: false }), duration);
+    turnBannerTimer = window.setTimeout(() => {
+      turnBannerTimer = undefined;
+      set({ showTurnBanner: false });
+    }, duration);
   },
   flashDiceRoll: (payload) => {
     // Instant speed (0) skips the overlay entirely. When a roll is already

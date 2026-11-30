@@ -1,3 +1,4 @@
+import { screenScale } from "../../utils/screenScale.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useAnimationControls, useReducedMotion, useIsPresent } from "framer-motion";
 import { useTranslation } from "react-i18next";
@@ -524,7 +525,7 @@ function CardPreviewInner({
       ? handPreview ? 300 : 472
       : handPreview
         ? Math.min(Math.max(window.innerWidth * 0.18, 190), 300)
-        : Math.min(Math.max(window.innerWidth * 0.26, 220), 472);
+        : Math.min(Math.max(window.innerWidth * 0.26, 220), 472 * screenScale());
   const previewWidth = activeRotated ? portraitPreviewWidth * 1.4 : portraitPreviewWidth;
   const previewHeight =
     (activeRotated
@@ -1222,8 +1223,8 @@ function CardImagePreview({
         ? "h-[clamp(190px,18vw,300px)] w-[clamp(266px,25.2vw,420px)] max-h-[36vw] max-w-[66vh]"
         : "max-h-[66vh] max-w-[36vw] w-[clamp(190px,18vw,300px)]"
       : isRotated
-        ? "h-[clamp(220px,26vw,472px)] w-[clamp(308px,36.4vw,661px)] max-h-[45vw] max-w-[80vh]"
-        : "max-h-[80vh] max-w-[42vw] w-[clamp(220px,26vw,472px)] md:max-w-[45vw]";
+        ? "h-[max(clamp(220px,26vw,472px),min(43.7vh,24.6vw))] w-[max(clamp(308px,36.4vw,661px),min(61.2vh,34.4vw))] max-h-[45vw] max-w-[80vh]"
+        : "max-h-[80vh] max-w-[42vw] w-[max(clamp(220px,26vw,472px),min(43.7vh,24.6vw))] md:max-w-[45vw]";
   const renderInfoPanel = showFooter && showInfoPanel;
   const containerClass = renderInfoPanel
     ? mobileMode
@@ -1235,15 +1236,15 @@ function CardImagePreview({
           ? "w-[clamp(266px,25.2vw,420px)] max-w-[66vh]"
           : "max-w-[36vw] w-[clamp(190px,18vw,300px)]"
         : isRotated
-          ? "w-[clamp(308px,36.4vw,661px)] max-w-[80vh]"
-          : "max-w-[42vw] w-[clamp(220px,26vw,472px)] md:max-w-[45vw]"
+          ? "w-[max(clamp(308px,36.4vw,661px),min(61.2vh,34.4vw))] max-w-[80vh]"
+          : "max-w-[42vw] w-[max(clamp(220px,26vw,472px),min(43.7vh,24.6vw))] md:max-w-[45vw]"
     : frameClass;
   const imageClass = isRotated
     ? mobileMode
       ? "absolute left-1/2 top-1/2 h-[min(56vw,420px)] w-[min(40vw,300px)] -translate-x-1/2 -translate-y-1/2 rotate-90 object-cover"
       : compactDesktop
         ? "absolute left-1/2 top-1/2 h-[clamp(266px,25.2vw,420px)] w-[clamp(190px,18vw,300px)] max-h-[66vh] max-w-[36vw] -translate-x-1/2 -translate-y-1/2 rotate-90 object-cover"
-        : "absolute left-1/2 top-1/2 h-[clamp(308px,36.4vw,661px)] w-[clamp(220px,26vw,472px)] max-h-[80vh] max-w-[42vw] -translate-x-1/2 -translate-y-1/2 rotate-90 object-cover"
+        : "absolute left-1/2 top-1/2 h-[max(clamp(308px,36.4vw,661px),min(61.2vh,34.4vw))] w-[max(clamp(220px,26vw,472px),min(43.7vh,24.6vw))] max-h-[80vh] max-w-[42vw] -translate-x-1/2 -translate-y-1/2 rotate-90 object-cover"
     : `h-full w-full object-cover transition-transform duration-200${flip180 ? " rotate-180" : ""}`;
 
   // Use effective spell cost from engine if available (reflects alt costs, reductions),
@@ -1506,7 +1507,7 @@ function ParsedAbilitiesPanel({
 
   return (
     <div
-      className="w-[clamp(220px,26vw,472px)] overflow-y-auto pointer-events-auto rounded-[3.5%] border border-gray-600 bg-gray-950/95 shadow-2xl backdrop-blur-sm"
+      className="w-[max(clamp(220px,26vw,472px),min(43.7vh,24.6vw))] overflow-y-auto pointer-events-auto rounded-[3.5%] border border-gray-600 bg-gray-950/95 shadow-2xl backdrop-blur-sm"
       style={{ maxHeight: maxHeight ?? "80vh" }}
       data-card-hover
     >

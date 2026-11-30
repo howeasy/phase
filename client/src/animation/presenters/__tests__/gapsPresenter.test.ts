@@ -77,11 +77,11 @@ describe("the missing moments in the Classic presenter", () => {
         stubAnimate(card);
         stubAnimate(hud);
         const { presenter } = presenterFactory();
-        presenter.landDamageHit({ x: 100, y: 100 }, amount, { Object: 1 }, false);
+        presenter.landDamageHit({ x: 100, y: 100 }, amount, { Object: 1 }, false, 2);
         expect(animateOf(card)).toHaveBeenCalledWith(
-          expect.arrayContaining([{ translate: `${-nudge}px 0` }]), { duration },
+          expect.arrayContaining([{ translate: `${-nudge}px 0` }]), { duration: duration * 2 },
         );
-        presenter.landDamageHit({ x: 10, y: 50 }, amount, { Player: 0 }, true);
+        presenter.landDamageHit({ x: 10, y: 50 }, amount, { Player: 0 }, true, 2);
         expect(animateOf(hud)).not.toHaveBeenCalled();
         expect(sound).toHaveBeenCalledTimes(2);
       } finally {

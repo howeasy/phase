@@ -537,6 +537,35 @@ describe("TriggerTagLayer", () => {
     expect(new Set(tops).size).toBe(2);
   });
 
+  it("clears published and staggered tags on same-game rewind and baselines restored entries", () => {
+    const entries = fiveTriggers();
+    renderLayer(visionaries);
+    visionaries.forEach((id, i) => measure(id, 100 + i * 150, 100));
+    commit(fiveOnBoard(entries), entries.map(entry => push(entry.id)));
+    expect(document.querySelectorAll("[data-trigger-tag]")).toHaveLength(entries.length);
+    act(() => useGameStore.setState(s => ({
+      rewindCount: s.rewindCount + 1, gameState: fiveOnBoard(entries.slice(0, 1)), events: [],
+    })));
+    expect(document.querySelector("[data-trigger-tag]")).toBeNull();
+    commit(fiveOnBoard(entries.slice(0, 1)), [push(entries[0].id)]);
+    expect(document.querySelector("[data-trigger-tag]")).toBeNull();
+  });
+
+  it("retains no resolution IDs when there is no announcement waiting", () => {
+    renderLayer();
+    const id = 987654;
+    const holders: Set<unknown>[] = [];
+    const add = Set.prototype.add;
+    const observe = vi.spyOn(Set.prototype, "add").mockImplementation(function (this: Set<unknown>, value) {
+      if (value === id) holders.push(this);
+      return add.call(this, value);
+    });
+    try {
+      commit(buildGameState({ stack: [] }), [{ type: "StackResolved", data: { object_id: id } }]);
+      expect(holders.some(set => set.has(id))).toBe(false);
+    } finally { observe.mockRestore(); }
+  });
+
   it("clears tags and timers on a session change", () => {
     const entry = triggerEntry();
     const state = stateWith(entry);
