@@ -168,16 +168,10 @@ export const DEFAULT_MIDDLE_ROW_ORDER: readonly MiddleCell[] = ["lands", "suppor
 /** Table sizes the opponent HUD position is keyed by: 1v1 renders a single pill,
  *  multiplayer a tab strip, so a shared offset wouldn't fit both. */
 export type FlexTableSize = "oneVsOne" | "multiplayer";
-/** A board grid row capped at `min(pct%, pxCap px)` — mirrors today's
- *  `minmax(0,min(12%,100px))` track. The middle (battlefield) row is always
- *  `1fr` and absorbs the remainder, so only the top/bottom bands are stored. */
-export interface CappedTrack {
-  pct: number;
-  pxCap: number;
-}
+/** Percent of playable grid height. The battlefield takes the remainder. */
 export interface GridBands {
-  top: CappedTrack;
-  bottom: CappedTrack;
+  top: number;
+  bottom: number;
 }
 /** Preset ids are intentionally neutral ("Layout N"): the alternative layouts
  *  carry no principled design rationale, so naming them by use-case ("Streamer")
@@ -234,7 +228,7 @@ export const DEFAULT_LAND_SUPPORT_RATIO = 0.5;
  *  never shared between the store and the defaults snapshot. */
 export function defaultFlexLayout(): FlexLayoutConfig {
   return {
-    gridBands: { top: { pct: 12, pxCap: 100 }, bottom: { pct: 18, pxCap: 150 } },
+    gridBands: { top: 12, bottom: 18 },
     landSupportRatio: DEFAULT_LAND_SUPPORT_RATIO,
     middleRowOrder: [...DEFAULT_MIDDLE_ROW_ORDER],
     scales: {},
@@ -249,10 +243,7 @@ export function defaultFlexLayout(): FlexLayoutConfig {
  *  later in-store mutation corrupt the shared preset object. */
 function cloneFlexLayout(config: FlexLayoutConfig): FlexLayoutConfig {
   return {
-    gridBands: {
-      top: { ...config.gridBands.top },
-      bottom: { ...config.gridBands.bottom },
-    },
+    gridBands: { ...config.gridBands },
     landSupportRatio: config.landSupportRatio,
     middleRowOrder: config.middleRowOrder ? [...config.middleRowOrder] : undefined,
     scales: { ...config.scales },
@@ -612,7 +603,7 @@ interface PreferencesActions {
   clearAllArtOverrides: () => void;
   /** Resize one board grid band (top or bottom); the `1fr` middle absorbs the
    *  change. Flips `activePreset` to "custom". */
-  setFlexBand: (side: "top" | "bottom", track: CappedTrack) => void;
+  setFlexBand: (side: keyof GridBands, percent: number) => void;
   /** Reposition a shared-global widget. Flips `activePreset` to "custom". */
   setFlexWidgetOffset: (key: FlexWidgetKey, offset: WidgetOffset) => void;
   /** Reposition the opponent HUD for the current table size only (so 1v1 and
@@ -919,7 +910,7 @@ export const usePreferencesStore = create<PreferencesState & PreferencesActions>
     }),
     {
       name: "phase-preferences",
-      version: 41,
+      version: 42,
       // v0 → v1: flat aiDifficulty + aiDeckName become aiSeats[0].
       // v1 → v2: discrete animationSpeed/combatPacing enums become numeric
       //          animationSpeedMultiplier/combatPacingMultiplier.
@@ -1253,6 +1244,21 @@ export const usePreferencesStore = create<PreferencesState & PreferencesActions>
 
         if (version < 40 && isMemoryConstrainedDevice()) {
           migrated = { ...migrated, cardAnimationStyle: "classic" };
+        }
+
+        if (version < 42) {
+          const layout = migrated.flexLayout as FlexLayoutConfig | undefined;
+          if (layout?.gridBands) {
+            // Legacy custom tracks stored both demand and a hard stop. Keep
+            // their effective share at reference 1080p; stock presets retain
+            // their selected shares without importing the old pixel ceiling.
+            const percent = (track: number | { pct: number; pxCap: number }) =>
+              typeof track === "number" ? track : layout.activePreset === "custom"
+                ? Math.max(6, Math.min(track.pct, track.pxCap / 10.8, 35)) : track.pct;
+            migrated = { ...migrated, flexLayout: { ...layout, gridBands: {
+              top: percent(layout.gridBands.top), bottom: percent(layout.gridBands.bottom),
+            } } };
+          }
         }
 
         return {

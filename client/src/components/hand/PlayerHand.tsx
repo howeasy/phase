@@ -653,7 +653,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
         // front of it. The carry has its own per-element transformPerspective,
         // so nothing loses depth.
         perspective: slimBar ? undefined : "800px",
-        ...playerHandFanSizingStyle(totalFanCards),
+        ...playerHandFanSizingStyle(totalFanCards, [exileCount, handSize, graveyardCards.length, companionCount].filter(Boolean).length),
         // With the slim bar the container never takes a layer of its own. A
         // container at the bar's level would trap hovered, selected and carried
         // cards beneath it, and dropping that layer when a drag starts would
@@ -1250,6 +1250,8 @@ const HandCard = memo(function HandCard({
         isMobile ? "pointer-events-none" : ""
       }`}
       style={{
+        width: isMobileDragged && !isMobileReturning ? 0 : "var(--hand-card-w)",
+        flexShrink: 0,
         marginLeft: isMobileDragged && !isMobileReturning ? 0 : marginLeft,
         // Selected card sits above every non-selected hand card. Offset by
         // handSize (not a fixed 20) so it still wins in a Commander-sized hand
@@ -1541,6 +1543,8 @@ const ZoneFanCard = memo(function ZoneFanCard({
       onMouseLeave={onMouseLeave}
       className="relative cursor-grab active:cursor-grabbing leading-[0] select-none"
       style={{
+        width: "var(--hand-card-w)",
+        flexShrink: 0,
         marginLeft,
         // A resting wing sits under the slim bar like every resting card; a
         // hover or carry raises its own layer above the bar (see HandCard).

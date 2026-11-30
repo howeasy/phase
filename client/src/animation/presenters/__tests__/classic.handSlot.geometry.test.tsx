@@ -619,7 +619,7 @@ describe("a draw's whole-row geometry at the committed count", () => {
     const narrow = (container: HTMLElement) => {
       const hand = container.querySelector<HTMLElement>("[data-player-hand]");
       if (!hand) throw new Error("hand missing");
-      hand.style.setProperty("--hand-card-width-budget", "60vw");
+      hand.style.setProperty("--hand-fan-width-budget", "60vw");
     };
     setViewportSizing(400, 120, DEFAULT_HAND_SCALE);
     useGameStore.setState({ gameState: handOnlyState([...CAP_HAND]) });

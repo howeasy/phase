@@ -48,6 +48,8 @@ import { useDraftStore } from "../stores/draftStore";
 import { loadActiveQuickDraft } from "../services/quickDraftPersistence";
 import type { DraftMatchResult } from "../services/quickDraftPersistence";
 import { useResolvedGridRows, useResolvedSplitGridRows } from "../hooks/useResolvedGridRows.ts";
+import { useBoardGeometry } from "../hooks/useBoardGeometry.ts";
+import { HAND_FAN_RESTING_Y } from "../components/hand/handFanPresentation.ts";
 import { useDebugHandReveal } from "../hooks/useDebugHandReveal";
 import { isValidFinalView } from "../services/fullTerminalResult";
 import { useIsMobile } from "../hooks/useIsMobile.ts";
@@ -1522,17 +1524,7 @@ function GamePageContent({
     [dispatch, draftMatchPairing, submitIntergameCommand],
   );
 
-
-
-  // The action rail's Flex Layout box scale. The rail is a fixed 300px column
-  // scaled inward from its docked corner, so its on-screen width is
-  // 300 × scale; the hand reserve (and the plate shift and fan budget derived
-  // from it, see index.css) must follow it or a scaled-up rail covers the fan.
-  const actionRailScale = usePreferencesStore((s) => s.flexLayout.scales?.actionRail ?? 1);
-  // The bottom-left pile cluster's Flex Layout box scale, which widens it
-  // inward from its docked corner. The hand's left reserve and the fan budget
-  // (index.css) derive from it, so a scaled-up cluster cannot cover the fan.
-  const playerPilesScale = usePreferencesStore((s) => s.flexLayout.scales?.playerPiles ?? 1);
+  useBoardGeometry(tableWashHost?.parentElement ?? null, !isMobile, isSpectatorMode, splitBoardActive);
 
   const isReconnecting = reconnectState.status !== "idle";
   const topOverlayOffsetPx = reconnectState.status === "idle" ? 0 : 56;
@@ -1547,50 +1539,9 @@ function GamePageContent({
     "--game-targeting-prompt-top": splitBoardActive
       ? isMobile ? "4.25rem" : "4.75rem"
       : "0.25rem",
-    // The desktop corner column: its width follows the rail's stored box scale.
-    // Only the width is set here; index.css's `[data-corner-column]` desktop
-    // rule re-derives the reserve and the fan budget from it on this same
-    // element. Below `lg` the `:root` zeroes stand (the rail is not a column
-    // there), so a portrait phone keeps today's geometry. A rail the user
-    // dragged elsewhere keeps this reserve: the dock stays reserved, and the
-    // moved rail is their own placement.
-    //
-    // A spectator has no corner column (no action buttons), so the hand does
-    // not reserve its width on the right. It still shows the pile cluster, so
-    // the scale it publishes keeps the left reserve and the budget's
-    // subtraction from the desktop rule in index.css.
-    ...(isSpectatorMode
-      ? isMobile
-        ? {
-            "--corner-column-width": "0px",
-            "--corner-hand-reserve": "0px",
-            "--hand-piles-reserve": "0px",
-            "--hand-fan-width-budget": "92vw",
-          }
-        : {
-            "--corner-column-width": "0px",
-            "--corner-hand-reserve": "0px",
-            "--player-piles-widget-scale": `${playerPilesScale}`,
-            "--game-log-width": logPanelOpen ? "20rem" : "0px",
-          }
-      : isMobile
-        // Below `lg` the pile cluster keeps its previous geometry: only the
-        // desktop hand row and fan budget reserve it.
-        ? { "--hand-piles-reserve": "0px" }
-        : {
-            "--corner-column-width": `calc(300px * ${actionRailScale})`,
-            "--player-piles-widget-scale": `${playerPilesScale}`,
-            // The desktop game log docks beside the board (`lg:w-80`), so the
-            // fan's budget gives up its width too.
-            "--game-log-width": logPanelOpen ? "20rem" : "0px",
-          }),
   } as CSSProperties & Record<`--${string}`, string>;
-  const playerZoneRailStyle: ZoneRailStyle = isMobile
-    ? { "--card-w": "28px", "--card-h": "39px" }
-    : { "--card-w": "clamp(45px, 4.5vw, 70px)", "--card-h": "clamp(63px, 6.3vw, 98px)" };
-  const pileSize = isMobile
-    ? { width: "38px", height: "53px" }
-    : { width: "clamp(45px, 4.5vw, 70px)", height: "clamp(63px, 6.3vw, 98px)" };
+  const playerZoneRailStyle: ZoneRailStyle = { "--card-w": "var(--pile-w)", "--card-h": "var(--pile-h)" };
+  const pileSize = { width: "var(--pile-w)", height: "var(--pile-h)" };
   const handleViewZone = useCallback(
     (
       zone: "graveyard" | "exile" | "library",
@@ -1760,7 +1711,10 @@ function GamePageContent({
       <div
         className={`relative ${boardChoiceLayerActive && !isReconnecting ? GAME_Z_LAYER.boardChoiceGrid : GAME_Z_LAYER.board} grid min-w-0 h-full${isReconnecting ? " pointer-events-none" : ""}`}
         style={{
-          paddingTop: "var(--game-top-overlay-offset, 0px)",
+          paddingTop: "calc(env(safe-area-inset-top) + var(--game-top-overlay-offset, 0px))",
+          paddingBottom: "env(safe-area-inset-bottom)",
+          paddingLeft: "env(safe-area-inset-left)",
+          paddingRight: "env(safe-area-inset-right)",
           gridTemplateRows,
           gridTemplateColumns: "1fr",
         }}
@@ -1840,51 +1794,17 @@ function GamePageContent({
           />
         </div>
 
-        {/* Row 3: Player hand + zones. The hand is top-anchored in this row, so
-            if the row stretched with its (resizable) band track, resizing the
-            band would drag the hand vertically. Instead we give the row a
-            CONSTANT height equal to the DEFAULT band and pin it to the track's
-            bottom (`self-end`, the viewport edge, which never moves). The height
-            uses the shared `--game-player-row-height` contract (also consumed by
-            board-choice controls) to mirror the resolver's default track. It is
-            computed in viewport units so it ignores the LIVE (resized) track,
-            which a plain percentage on a grid item would track instead. The hand
-            thus keeps its default resting position and stays put on resize; a
-            grown band opens empty space ABOVE the row (trading with the
-            battlefield) rather than shoving the hand up. */}
+        {/* The hand occupies its actual grid track. Only a deliberately lifted
+            card leaves it; a larger resting card does not move into the lands. */}
         <div
-          className={`relative min-w-0 self-end overflow-visible ${slimBar ? "pointer-events-none z-[31]" : ""}`}
-          style={{ height: "var(--game-player-row-height)" }}
+          className={`relative min-h-0 min-w-0 overflow-visible ${slimBar ? "pointer-events-none z-[31]" : ""}`}
           data-flex-zone="player-row"
         >
-          {/* The fan reserves the desktop corner column on its right and the
-              bottom-left pile cluster on its left, so it never runs under
-              either. Both tokens are zero below `lg`, so mobile geometry is
-              unchanged.
-
-              With the slim bar the hand band is lifted so its bottom edge is the
-              bar's top edge; cards keep their resting geometry and simply run
-              on behind the bar, so the part of every resting card visible above
-              the bar is exactly what was visible on screen before the bar. The
-              band is NOT clipped: a card the bar does not cover horizontally
-              stays whole down to the screen edge, and the bar (drawn above the
-              band) covers only the lower part of the cards under it. A hovered,
-              selected or carried card draws itself above the bar through its
-              own stacking layer (see PlayerHand); resting cards stay below it.
-              Nothing here reacts to a drag, so a commander drag leaves the hand
-              untouched. */}
           <div
             // The row lifts both the hand and HUD above the board. Don't give
             // the band its own layer: card z-indices must interleave with the HUD.
-            className={slimBar ? "absolute inset-x-0" : undefined}
-            style={slimBar
-              ? {
-                  // A quarter of a card more than the bar's own height, so
-                  // most of each resting card shows above it.
-                  bottom: "calc(var(--player-bar-clearance, 0px) + var(--hand-card-h, 0px) * 0.25)",
-                  height: "var(--game-player-row-height)",
-                }
-              : undefined}
+            className={slimBar ? "absolute inset-0" : undefined}
+            style={slimBar ? { top: -HAND_FAN_RESTING_Y } : undefined}
           >
             <div
               className="flex items-end justify-center"
@@ -3030,7 +2950,7 @@ function MulliganDecisionPrompt({
                   ownerPrinting={obj.printing}
                   ownerPrintedRef={obj.printed_ref}
                   size="normal"
-                  className="h-[clamp(200px,40vh,360px)] w-[clamp(143px,28.6vh,257px)]"
+                  className="h-[clamp(200px,40vh,360px)] w-[clamp(143px,28.6vh,257px)] lg:h-[min(clamp(200px,40vh,360px),calc((100vw-11rem)/5))] lg:w-[min(clamp(143px,28.6vh,257px),calc((100vw-11rem)/7))]"
                 />
               </motion.div>
             ))}
@@ -3127,7 +3047,7 @@ function CompanionRevealPrompt({
                 <CardImage
                   cardName={choice.name}
                   size="normal"
-                  className="h-[clamp(200px,40vh,360px)] w-[clamp(143px,28.6vh,257px)]"
+                  className="h-[clamp(200px,40vh,360px)] w-[clamp(143px,28.6vh,257px)] lg:h-[min(clamp(200px,40vh,360px),calc((100vw-11rem)/5))] lg:w-[min(clamp(143px,28.6vh,257px),calc((100vw-11rem)/7))]"
                 />
               </motion.div>
             ))}
@@ -3263,7 +3183,7 @@ function MulliganBottomCardsPrompt({
                     ownerPrinting={obj.printing}
                     ownerPrintedRef={obj.printed_ref}
                     size="normal"
-                    className="h-[clamp(200px,40vh,360px)] w-[clamp(143px,28.6vh,257px)]"
+                    className="h-[clamp(200px,40vh,360px)] w-[clamp(143px,28.6vh,257px)] lg:h-[min(clamp(200px,40vh,360px),calc((100vw-11rem)/5))] lg:w-[min(clamp(143px,28.6vh,257px),calc((100vw-11rem)/7))]"
                   />
                 </motion.button>
               );

@@ -69,7 +69,7 @@ export function OpponentHand({ playerId, layout = "default" }: OpponentHandProps
       style={
         {
           perspective: "800px",
-          ...opponentHandFanSizingStyle(),
+          ...opponentHandFanSizingStyle(cardCount),
         } as React.CSSProperties
       }
     >
@@ -127,7 +127,7 @@ function OpponentHandCard({ id, index, rotation, arcOffset, y, marginLeft, card 
       animate={{ opacity: 1, y, rotate: rotation }}
       exit={{ opacity: 0, y: -60 }}
       transition={{ delay: index * 0.03, duration: 0.25 }}
-      style={{ marginLeft, zIndex: index, visibility: flightHidden ? "hidden" : undefined }}
+      style={{ width: "var(--opponent-hand-card-w)", flexShrink: 0, marginLeft, zIndex: index, visibility: flightHidden ? "hidden" : undefined }}
       data-opponent-hand-card={id}
       data-hand-rotation={rotation}
       data-hand-arc={arcOffset}
