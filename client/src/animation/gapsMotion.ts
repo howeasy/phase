@@ -164,28 +164,9 @@ export function pacedMs(baseMs: number, scale: number): number {
   return Math.max(0, Math.round(baseMs * Math.max(0, scale)));
 }
 
-/** The slice of a presentation context a moment's clock needs. */
-export interface MomentClock {
-  /** The Director's presentation pace (the speed preference). */
-  pace: number;
-  /** The whole step, already multiplied by this effect's category pacing. */
-  owningStepMs: number;
-}
-
-/**
- * A moment's own clock: the presentation pace times the effect's category
- * pacing (which the step's duration already carries), never longer than the
- * step the Director owns. Zero pacing or zero pace leaves nothing to present.
- */
-export function momentScale(
-  clock: MomentClock,
-  effectPacing: number,
-  nominalMs: number,
-): number {
-  const scale = clock.pace * effectPacing;
-  if (!(scale > 0) || nominalMs <= 0) return 0;
-  if (clock.owningStepMs <= 0) return scale;
-  return Math.min(scale, clock.owningStepMs / nominalMs);
+/** A beat follows its presentation, never the other way around. */
+export function momentScale(clock: { pace: number }, effectPacing: number): number {
+  return Math.max(0, clock.pace * effectPacing);
 }
 
 /** The source's dip while its ability's copy sets out: still, 5 px up, still,

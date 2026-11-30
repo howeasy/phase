@@ -24,5 +24,5 @@ export const presentCardsRevealed: Choreography = (effect, context) => {
   const fromPos = libRect
     ? classic.center(libRect)
     : classic.playerHudPosition(player);
-  classic.spawnRippleReveal(revealCards, fromPos, pace * (effect.pacing ?? 1));
+  classic.spawnRippleReveal(revealCards, fromPos, pace * (effect.pacing ?? 1), context.snapshotSeq);
 };

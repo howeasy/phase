@@ -48,6 +48,8 @@ interface GameBoardProps {
   /** Layout B: the local command dock renders in the desktop corner column
    *  instead of this board's middle row. */
   commandZoneInCorner?: boolean;
+  /** The page draws the focused opponent's command dock under their piles. */
+  commandUnderPiles?: boolean;
   /** The page's background layer that the table wash is painted into, so the
    *  wash sits behind the hand, the slim bar and every control (the board row
    *  itself stacks above the hand row). Absent — a bare board in a test or a
@@ -62,6 +64,7 @@ export const GameBoard = memo(function GameBoard({
   onKickPlayer,
   onViewZone = () => {},
   commandZoneInCorner = false,
+  commandUnderPiles = false,
   tableWashHost = null,
 }: GameBoardProps) {
   const { t } = useTranslation("game");
@@ -336,6 +339,7 @@ export const GameBoard = memo(function GameBoard({
                 // on the local slim bar now; the shown board keeps the rose
                 // outline while they are the active player.
                 hud={oppHud}
+                commandUnderPiles={commandUnderPiles}
               />
             </>
           ) : (
@@ -413,6 +417,7 @@ export const GameBoard = memo(function GameBoard({
                 battlefieldView={focusedBattlefieldView ?? undefined}
                 playerId={focusedId}
                 mode="focused"
+                commandUnderPiles={commandUnderPiles}
               />
             ) : (
               <div className="flex flex-1 items-center justify-center">

@@ -2,6 +2,7 @@ import { useRef } from "react";
 import type { CSSProperties } from "react";
 
 import type { Act, LightSide, LightTone } from "../../viewmodel/stateDisplay.ts";
+import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 
 interface StateLightProps {
   /** The wash to show, or `null` when nothing is lit. The element stays
@@ -44,6 +45,7 @@ function ToneWash({ tone, lit, side, act, className }: {
   tone: LightTone; lit: boolean; side: LightSide; act: Act; className: string;
 }) {
   const lastShown = useRef({ side, act });
+  const pace = usePreferencesStore(s => s.animationSpeedMultiplier);
   if (lit) lastShown.current = { side, act };
   const shown = lastShown.current;
 
@@ -55,7 +57,13 @@ function ToneWash({ tone, lit, side, act, className }: {
       data-state-lit={lit ? "true" : "false"}
       data-state-tone={tone}
       data-state-side={shown.side}
-      style={{ "--state-who": TONE_COLOR[tone] } as CSSProperties}
+      style={{
+        "--state-who": TONE_COLOR[tone],
+        transitionDuration: `${(lit ? 900 : 350) * pace}ms, ${550 * pace}ms, ${400 * pace}ms`,
+        animationDelay: `${900 * pace}ms`,
+        animationDuration: `${2400 * pace}ms`,
+        animationIterationCount: pace > 0 ? undefined : 0,
+      } as CSSProperties}
     />
   );
 }

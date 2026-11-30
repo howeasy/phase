@@ -167,6 +167,9 @@ interface PlayerAreaProps {
    *  this area's command cell renders empty. The Flex Layout middle row keeps
    *  all three cells and its stored order; only the content moves. */
   commandZoneInCorner?: boolean;
+  /** The focused opponent's command dock is drawn under their piles in the top
+   *  row, mirroring the viewer's corner, so this area's command cell is empty. */
+  commandUnderPiles?: boolean;
 }
 
 export function PlayerArea({
@@ -179,6 +182,7 @@ export function PlayerArea({
   hud,
   splitOverview = false,
   commandZoneInCorner = false,
+  commandUnderPiles = false,
 }: PlayerAreaProps) {
   const { t } = useTranslation("game");
   const gameState = useGameStore((s) => s.gameState);
@@ -339,7 +343,7 @@ export function PlayerArea({
       labelKey: "zone.commandZone",
       editClass: "ring-2 ring-amber-400/70 bg-amber-400/10",
       badgeClass: "bg-amber-400",
-      content: commandZoneInCorner ? null : (
+      content: commandZoneInCorner || commandUnderPiles ? null : (
         <CommandDock
           playerId={playerId}
           isMirrored={isMirrored}
@@ -370,11 +374,15 @@ export function PlayerArea({
   // stay tappable.
   // The corner column's command card floats over the right end of this row, so
   // the row stops short of it rather than putting permanents underneath.
+  const cornerDockCardPadding = `calc(var(--card-base) * var(--card-size-scale) * ${COMMAND_DOCK_INLINE_SCALE} + 1.25rem)`;
   const cornerDockReserve = commandZoneInCorner ? {
     paddingRight: hasCommandCard
-      ? `max(var(--occupied-corner, 0px), calc(var(--card-base) * var(--card-size-scale) * ${COMMAND_DOCK_INLINE_SCALE} + 1.25rem))`
+      ? `max(var(--occupied-corner, 0px), ${cornerDockCardPadding})`
       : "var(--occupied-corner, 0px)",
-  } : undefined;
+  } : commandUnderPiles && hasCommandCard
+    // The opponent's command card, under their piles, can reach into this row.
+    ? { paddingRight: cornerDockCardPadding }
+    : undefined;
   const middleRow =
     isOwnArea && flexEditMode ? (
       <Reorder.Group

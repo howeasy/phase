@@ -85,6 +85,12 @@ export interface StepEffect {
    *  `ZoneChanged` moved it, or `null` for an ability (no card, no drop). Read
    *  by the fizzle presentation; absent on every other effect. */
   fizzleDestination?: Zone | null;
+  /** A shuffle following a library→battlefield leg must not precede the
+   * committed slot that the fetched card actually lands on. */
+  fetchedIds?: number[];
+  /** This stack exit belongs to the spell whose tokens mount at commit. Its
+   * source stays on screen through the creation cue, then departs. */
+  leavesAfterTokens?: true;
 }
 
 export interface AnimationStep {
@@ -101,6 +107,8 @@ export const COMBAT_ENGAGEMENT_DURATION_MS = 900;
  *  cards. Every card keeps the gap; the step lasts until the last one lands. */
 export const MILL_REVEAL_FLIGHT_MS = 350;
 export const MILL_REVEAL_STAGGER_MS = 80;
+/** Classic shatter plays after its source face is ready. */
+export const DEATH_SHATTER_MS = 600;
 
 /** A revealed fan keeps every card's flight, reading hold and stagger. */
 export const REVEAL_FAN_FLIGHT_MS = 320;
@@ -249,7 +257,7 @@ export function lifeChangeImpactDelayMs(
     (effect) => isPlayerDamageAnimationEvent(effect.event, playerId),
   );
   return playerDamageEffect
-    ? impactDelayMsForAnimationEvent(playerDamageEffect.event, causeState, playerDamageEffect.strikeBand)
+    ? impactDelayMsForAnimationEvent(playerDamageEffect.event, causeState, playerDamageEffect.strikeBand) * (playerDamageEffect.pacing ?? 1)
     : 0;
 }
 

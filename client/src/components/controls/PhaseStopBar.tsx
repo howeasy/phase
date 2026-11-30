@@ -1,10 +1,11 @@
 import type { ParseKeys, TFunction } from "i18next";
 import type { Phase, PhaseStop, PhaseStopScope } from "../../adapter/types";
-import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useGameStore } from "../../stores/gameStore";
 import { usePreferencesStore } from "../../stores/preferencesStore";
+import { trackFlight } from "../../animation/presentationTail.ts";
 import { GameplayTooltip } from "../ui/GameplayTooltip.tsx";
 import { PhaseIconFor } from "./phaseIcons.tsx";
 
@@ -113,13 +114,12 @@ const PHASE_FLASH_MS = 600;
  * flashes, and speed 0 suppresses it; the CSS media query suppresses the
  * animation itself under reduced motion.
  */
-function usePhaseFlash(isActive: boolean): boolean {
+function usePhaseFlash(isActive: boolean, speed: number): boolean {
   const currentPhase = useGameStore((s) => s.gameState?.phase);
-  const speed = usePreferencesStore((s) => s.animationSpeedMultiplier);
   const seenPhase = useRef<Phase | undefined>(undefined);
   const [flash, setFlash] = useState(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const previous = seenPhase.current;
     seenPhase.current = currentPhase;
     if (!isActive || !(speed > 0) || previous === undefined || previous === currentPhase) {
@@ -127,8 +127,10 @@ function usePhaseFlash(isActive: boolean): boolean {
       return;
     }
     setFlash(true);
-    const timer = window.setTimeout(() => setFlash(false), PHASE_FLASH_MS);
-    return () => window.clearTimeout(timer);
+    const seq = useGameStore.getState().lastCommittedSeq;
+    const done = seq && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? trackFlight(seq) : undefined;
+    const timer = window.setTimeout(() => { setFlash(false); done?.(); }, PHASE_FLASH_MS * speed);
+    return () => { window.clearTimeout(timer); done?.(); };
   }, [currentPhase, isActive, speed]);
 
   return flash;
@@ -233,7 +235,8 @@ function PhaseDot({
     && tileIndex >= 0
     && currentPhase !== undefined
     && tileIndex > currentIndex;
-  const flash = usePhaseFlash(isActive);
+  const speed = usePreferencesStore(s => s.animationSpeedMultiplier);
+  const flash = usePhaseFlash(isActive, speed);
   const tooltip = getPhaseTooltip(t, phase, stop?.scope, isActive);
 
   // The slim bar uses 28px tiles (mock-up `.tile`); the row density stays the
@@ -271,6 +274,7 @@ function PhaseDot({
       data-phase-dimmed={isLater && !hasStop ? "true" : undefined}
       data-phase-stop={stop?.scope}
       className={`group relative flex items-center justify-center border transition-colors duration-150 ${sizing} ${border} ${fill} ${dimmed} ${flash ? "phase-tile-flash" : ""}`}
+      style={flash ? { animationDuration: `${PHASE_FLASH_MS * speed}ms` } : undefined}
     >
       <PhaseIconFor phase={phase} className={iconClass} />
       {isActive && (
@@ -389,18 +393,20 @@ export function CombatPhaseIndicator() {
  * One amber tick that glides between the three phase groups. The groups live
  * in different widgets (left of the plate, beside the action dock, right of
  * the plate), so the mark is measured from whichever tile carries
- * `data-phase-current`. Polling is deliberately coarse: the tick's CSS
- * transition carries the slide, and this only picks up layout moves the HUD's
- * drag/resize observers cannot see.
+ * `data-phase-current`. The measured arc plays once per phase; the coarse
+ * poll only picks up geometry changes the HUD's observers cannot see.
  */
 export function PhaseTick() {
   const phase = useGameStore((s) => s.gameState?.phase);
   const speed = usePreferencesStore((s) => s.animationSpeedMultiplier);
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+  const marker = useRef<HTMLDivElement>(null);
+  const prior = useRef<{ phase: Phase; left: number; top: number } | null>(null);
 
   useEffect(() => {
     if (!phase) {
       setPosition(null);
+      prior.current = null;
       return;
     }
     const measure = () => {
@@ -423,6 +429,16 @@ export function PhaseTick() {
       }
       const box = rect;
       const next = { left: box.left + box.width / 2, top: box.top - 5 };
+      const previous = prior.current;
+      prior.current = { phase, ...next };
+      if (previous && previous.phase !== phase && speed > 0 &&
+        !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+        marker.current?.animate?.([
+          { left: `${previous.left}px`, top: `${previous.top}px` },
+          { left: `${(previous.left + next.left) / 2}px`, top: `${Math.min(previous.top, next.top) - 26}px`, offset: 0.5 },
+          { left: `${next.left}px`, top: `${next.top}px` },
+        ], { duration: 420 * speed, easing: "cubic-bezier(.3,.7,.3,1)" });
+      }
       setPosition((previous) =>
         previous
         && Math.abs(previous.left - next.left) < 0.5
@@ -441,19 +457,17 @@ export function PhaseTick() {
       clearInterval(interval);
       window.removeEventListener("resize", measure);
     };
-  }, [phase]);
+  }, [phase, speed]);
 
   if (!position) return null;
   return (
     <div
       aria-hidden
+      ref={marker}
       className="phase-tick"
-      // The slide is 420ms by default; speed 0 removes the travel entirely,
-      // and the reduced-motion media query removes it in CSS.
       style={{
         left: `${position.left}px`,
         top: `${position.top}px`,
-        transition: speed > 0 ? undefined : "none",
       }}
     />
   );

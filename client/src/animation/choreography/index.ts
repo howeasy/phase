@@ -7,7 +7,7 @@ import { cardVfxSpecFor } from "../../components/animation/cardVfx/cardVfxSpecs.
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { rememberCardLanding } from "../cardLanding.ts";
-import { eventCategory } from "../types.ts";
+import { expectArrivalMount } from "../presentationTail.ts";
 import type { AnimationEvent, StepEffect } from "../types.ts";
 import type { Choreography, ChoreographyContext } from "../presenters/types.ts";
 import { presentAttached } from "./attached.ts";
@@ -63,13 +63,10 @@ function presentClassicEffect(effect: StepEffect, context: ChoreographyContext):
 export function presentEffect(effect: StepEffect, context: ChoreographyContext): void {
   const { event } = effect;
   // The effect's own paced clock: the presentation's pace times the category
-  // multiplier normalization baked into its duration. A zero effects-pacing
-  // leaves nothing on screen, so a draw does not fly; combat keeps its slam
-  // because a strike's step still covers the blow (see combatStrike). The
-  // presentation pace itself (speed 0) is the Director's to skip; a direct
-  // enqueue still presents, at pace 0.
+  // multiplier normalization baked into its duration. Disabled categories
+  // present nothing; global instant speed is handled by the director.
   const effectPacing = effect.pacing ?? 1;
-  if (!(effectPacing > 0) && eventCategory(event.type) === "effects") return;
+  if (!(effectPacing > 0)) return;
   // Register before either presenter consumes the flight. The permanent's
   // committed surface owns the final set-down, in both animation styles.
   if (event.type === "ZoneChanged" && event.data.to === "Battlefield" && event.data.from !== null) {
@@ -79,6 +76,9 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
       useGameStore.getState().gameSessionGeneration,
       context.snapshotSeq,
     );
+    if (event.data.record?.entered_incarnation != null && !context.reduceMotion && context.snapshotSeq > 0) {
+      expectArrivalMount(context.snapshotSeq);
+    }
   }
   // The Classic fallback can run later (the card VFX layer gives up on a face),
   // so its context carries how long ago the effect was offered; its step was
@@ -91,7 +91,7 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
       elapsedMs,
     });
   };
-  const spec = context.cardVfx.available && !context.reduceMotion
+  const spec = context.cardVfx.available && !context.reduceMotion && !effect.leavesAfterTokens
     ? cardVfxSpecFor(event, {
         pre: useGameStore.getState().gameState,
         post: useAnimationStore.getState().animationNewState,
@@ -109,6 +109,7 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
           event.data.amount,
           event.data.target,
           false,
+          context.pace * effectPacing,
         )
       : undefined;
   if (spec) context.cardVfx.present(spec, classic, onImpact);

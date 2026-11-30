@@ -1,4 +1,4 @@
-import { motion, useReducedMotion, type Easing } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion, type Easing } from "framer-motion";
 import type React from "react";
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -15,6 +15,7 @@ import { usePermanentAim } from "../../hooks/usePermanentAim.ts";
 import { AimDragArrow } from "../targeting/AimDragArrow.tsx";
 import { submissionForPrompt } from "../../viewmodel/promptSubmission.ts";
 import { playCardLanding, takeCardLanding } from "../../animation/cardLanding.ts";
+import { trackFlight, trackMountedAnimation } from "../../animation/presentationTail.ts";
 import {
   ATTACHMENT_CONTROL_ATTRIBUTE,
   retainTouchTracking,
@@ -39,6 +40,7 @@ import { TOKEN_ENTER_SCALE, TOKEN_SOURCE_GLOW_BRIGHTNESS } from "../../animation
 import {
   claimTokenArrivalGlow,
   peekTokenArrival,
+  trackTokenMount,
   type TokenArrival,
 } from "../../animation/tokenArrival.ts";
 import {
@@ -395,6 +397,7 @@ export const PermanentCard = memo(function PermanentCard({
   });
   const battlefieldCardDisplay = usePreferencesStore((s) => s.battlefieldCardDisplay);
   const tapRotation = usePreferencesStore((s) => s.tapRotation);
+  const effectPace = usePreferencesStore(s => s.animationSpeedMultiplier * s.pacingMultipliers.effects);
   const isCompactHeight = useIsCompactHeight();
   const showKeywordStrip = usePreferencesStore((s) => s.showKeywordStrip) ?? true;
   // Narrow subscriptions so a non-attribution state change (mana pool, phase,
@@ -511,6 +514,7 @@ export const PermanentCard = memo(function PermanentCard({
     : [];
 
   const setPendingAbilityChoice = useUiStore((s) => s.setPendingAbilityChoice);
+  const confirmingAbility = useUiStore(s => s.pendingAbilityChoice?.objectId === objectId);
   const setAttachmentFanHost = useUiStore((s) => s.setAttachmentFanHost);
   const dismissPreview = useUiStore((s) => s.dismissPreview);
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -637,13 +641,16 @@ export const PermanentCard = memo(function PermanentCard({
         ], timing)
       : card.animate?.([{ rotate: `${-tapAngle}deg` }, { rotate: "5deg", offset: .7 }, { rotate: "0deg" }], timing);
     const flash = tapFlash.current?.animate?.([{ opacity: .75 }, { opacity: 0 }], { duration: 300 * pace });
+    const seq = useGameStore.getState().lastCommittedSeq;
+    trackMountedAnimation(seq, turn);
+    trackMountedAnimation(seq, flash);
     return () => { turn?.cancel(); flash?.cancel(); };
   }, [objectId, tapped, tapAngle, tapRotationHandledByParent, reduceMotion, fanPreview]);
   // A token's first mount fades in from 92% (the board-motion mock-up); the
   // arrival's schedule was registered when the engine's TokenCreated
   // presented, but its clock starts here, at the mount the commit produces.
   const [tokenArrival, setTokenArrival] = useState<TokenArrival | null>(() =>
-    reduceMotion ? null : peekTokenArrival(objectId),
+    reduceMotion ? null : peekTokenArrival(objectId, performance.now(), !!coveredIds?.length),
   );
   // The entrance is an entrance, not a state: after its delay and fade the
   // card must obey its ordinary opacity and scale (tap/phasing, attack lunge).
@@ -670,6 +677,7 @@ export const PermanentCard = memo(function PermanentCard({
       ],
       { duration: arrival.fadeMs, delay: arrival.delayMs, easing: "ease-out", fill: "backwards" },
     );
+    trackTokenMount(objectId, entrance);
     return () => entrance.cancel();
   }, []);
   // The source glows once per batch as the tokens land. Tokens mount only at
@@ -680,7 +688,7 @@ export const PermanentCard = memo(function PermanentCard({
     const glow = claimTokenArrivalGlow(
       coveredIds && coveredIds.length > 0 ? coveredIds : [objectId],
     );
-    if (!glow) return;
+    if (!glow || document.querySelector(`[data-token-source-copy="${glow.sourceId}"]`)) return;
     const source =
       document.querySelector<HTMLElement>(`[data-object-id="${glow.sourceId}"]`)
       ?? document.querySelector<HTMLElement>(`[data-grouped-ids~="${glow.sourceId}"]`);
@@ -691,7 +699,7 @@ export const PermanentCard = memo(function PermanentCard({
         { filter: `brightness(${TOKEN_SOURCE_GLOW_BRIGHTNESS})`, offset: 0.5 },
         { filter: "brightness(1)" },
       ],
-      { duration: glow.durationMs, easing: "ease-in-out" },
+      { duration: glow.durationMs, easing: "cubic-bezier(.3,.7,.25,1)" },
     );
   }, [coveredIds, objectId, obj, reduceMotion]);
   // A token joining a stack that is already on the board mounts no card of its
@@ -711,15 +719,15 @@ export const PermanentCard = memo(function PermanentCard({
     const covered = coveredIds ?? [];
     const seen = joinedRef.current;
     joinedRef.current = new Set(covered);
-    if (seen === null || reduceMotion) return;
+    if (reduceMotion) return;
     const arrivals = covered
-      .filter((id) => id !== objectId && !seen.has(id))
-      .map((id) => peekTokenArrival(id))
-      .filter((arrival): arrival is TokenArrival => arrival !== null);
+      .filter((id) => id !== objectId && !seen?.has(id))
+      .map((id) => ({ id, arrival: peekTokenArrival(id, performance.now(), true) }));
     if (arrivals.length === 0) return;
     const card = document.querySelector<HTMLElement>(`[data-object-id="${objectId}"]`);
     if (!card || typeof card.animate !== "function") return;
-    for (const arrival of arrivals) {
+    for (const { id, arrival } of arrivals) {
+      if (!arrival) continue;
       const animation = card.animate(
         [
           { opacity: 0.35, scale: String(TOKEN_ENTER_SCALE) },
@@ -729,6 +737,7 @@ export const PermanentCard = memo(function PermanentCard({
       );
       joinedAnimations.current.add(animation);
       animation.onfinish = animation.oncancel = () => joinedAnimations.current.delete(animation);
+      trackTokenMount(id, animation);
     }
   }, [coveredIds, objectId, reduceMotion, rewind]);
   const attackingNow =
@@ -746,14 +755,16 @@ export const PermanentCard = memo(function PermanentCard({
     let landing = false;
     for (const id of coveredIds ?? [objectId]) {
       const entrant = gameObjects?.[id];
-      if (entrant && takeCardLanding(id, entrant.incarnation, sessionGeneration, committedSeq)) landing = true;
+      if (entrant && takeCardLanding(id, entrant.incarnation, sessionGeneration, committedSeq, performance.now(), reduceMotion ? null : cardRef.current)) landing = true;
     }
     if (!landing) return;
     const element = cardRef.current;
-    const pace = usePreferencesStore.getState().animationSpeedMultiplier;
+    const prefs = usePreferencesStore.getState();
+    const pace = prefs.animationSpeedMultiplier * prefs.pacingMultipliers.effects;
     if (!element || reduceMotion || tokenArrival) return;
     landingAnimation.current?.cancel();
     landingAnimation.current = playCardLanding(element, pace);
+    trackMountedAnimation(committedSeq, landingAnimation.current);
   }, [objectId, obj, gameObjects, coveredIds, sessionGeneration, committedSeq, isVeiledByAnimation, flightHidden, reduceMotion, tokenArrival]);
 
   useLayoutEffect(() => {
@@ -770,7 +781,8 @@ export const PermanentCard = memo(function PermanentCard({
         return;
       }
       if (seen?.attacking) return;
-      const multiplier = usePreferencesStore.getState().animationSpeedMultiplier;
+      const prefs = usePreferencesStore.getState();
+      const multiplier = prefs.animationSpeedMultiplier * prefs.pacingMultipliers.combat;
       const still = reduceMotion || !(multiplier > 0);
       const played = lungeRecord(objectId, sessionGeneration);
       if (played) {
@@ -819,7 +831,7 @@ export const PermanentCard = memo(function PermanentCard({
               ...sampleLunge([from, windUp, thrust, rest], [1, band.windUpScale, band.peakScale, 1]),
               ease: "linear" as const,
             }),
-        durationMs: band.durationMs * Math.min(multiplier, 1),
+        durationMs: band.durationMs * multiplier,
         elapsedMs: 0,
       };
       recordLunge(objectId, { generation: sessionGeneration, startedAt: performance.now(), lunge: next });
@@ -837,16 +849,19 @@ export const PermanentCard = memo(function PermanentCard({
   }, [attackingNow, combatMode, committedAttackerIds, coveredIds, objectId, obj, isCompactHeight, perspectivePlayerId, reduceMotion, selectedAttackers, sessionGeneration]);
 
   // The lunge is a finite keyframe run; after it, y is the resting slide again.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!lunge) return;
-    const timer = window.setTimeout(() => setLunge(null), lunge.durationMs - lunge.elapsedMs);
-    return () => window.clearTimeout(timer);
-  }, [lunge]);
+    const seq = useGameStore.getState().lastCommittedSeq;
+    const done = seq && declaredNow(objectId) ? trackFlight(seq) : undefined;
+    const timer = window.setTimeout(() => { setLunge(null); done?.(); }, lunge.durationMs - lunge.elapsedMs);
+    return () => { window.clearTimeout(timer); done?.(); };
+  }, [lunge, objectId]);
 
   const lungeY = lunge?.yKeyframes ?? null;
   const lungeScale = lunge?.scaleKeyframes ?? null;
   const cardTransition = useMemo(() => {
-    const spring = { type: "spring" as const, stiffness: 300, damping: 20 };
+    const spring = !effectPace || reduceMotion ? { duration: 0 } :
+      { type: "spring" as const, stiffness: 300 / (effectPace * effectPace), damping: 20 / effectPace };
     const rotate = tapped || reduceMotion ? { duration: 0 } : spring;
     if (!lunge) return { rotate, opacity: spring, y: spring, scale: spring };
     const keyframes = {
@@ -857,7 +872,7 @@ export const PermanentCard = memo(function PermanentCard({
       delay: -lunge.elapsedMs / 1000,
     };
     return { rotate, opacity: spring, y: keyframes, scale: keyframes };
-  }, [lunge, tapped, reduceMotion]);
+  }, [lunge, tapped, reduceMotion, effectPace]);
 
   if (!obj) return null;
 
@@ -1487,8 +1502,10 @@ export const PermanentCard = memo(function PermanentCard({
       {/* Tapped indicator: a light wash + a centered tap glyph. The glyph
           counter-rotates by the card's tap angle so it reads upright even when
           the whole card is turned 90°. */}
+      <AnimatePresence initial={false}>
       {obj.tapped && !obj.face_down && (
-        <div
+        <motion.div key="tap-indicator" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+          transition={{ duration: reduceMotion ? 0 : .16 * effectPace, ease: "easeOut" }}
           aria-hidden
           className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-lg bg-white/20"
         >
@@ -1503,9 +1520,16 @@ export const PermanentCard = memo(function PermanentCard({
               transform: `rotate(${-tapAngle}deg)`,
             }}
           />
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
+      {confirmingAbility && (
+        <motion.div aria-hidden className={`pointer-events-none absolute inset-0 z-30 ${highlightRadiusClass}`}
+          initial={{ opacity: 0 }} animate={{ opacity: 1 }}
+          transition={{ duration: reduceMotion ? 0 : .15 * effectPace, ease: "easeOut" }}
+          style={{ boxShadow: "0 0 0 2px #67e8f9, 0 0 14px 4px rgb(103 232 249 / .55)" }} />
+      )}
       {glowClass && (
         <div
           aria-hidden

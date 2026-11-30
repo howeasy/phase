@@ -107,13 +107,10 @@ describe("gaps motion: the mock-up's numbers", () => {
 });
 
 describe("gaps motion: a moment's clock", () => {
-  it("multiplies speed and category pacing, then fits the step", () => {
-    expect(momentScale({ pace: 1, owningStepMs: 260 }, 1, 260)).toBe(1);
-    expect(momentScale({ pace: 0.5, owningStepMs: 130 }, 1, 260)).toBe(0.5);
-    // A step already shortened by category pacing wins over a longer base.
-    expect(momentScale({ pace: 2, owningStepMs: 130 }, 0.5, 260)).toBe(0.5);
-    // Pacing 0 or speed 0 shows nothing.
-    expect(momentScale({ pace: 1, owningStepMs: 0 }, 0, 260)).toBe(0);
-    expect(momentScale({ pace: 0, owningStepMs: 0 }, 1, 260)).toBe(0);
+  it("multiplies speed and category pacing independently of any queue budget", () => {
+    expect(momentScale({ pace: 2 }, 1.5)).toBe(3);
+    expect(momentScale({ pace: 0.5 }, 1)).toBe(0.5);
+    expect(momentScale({ pace: 1 }, 0)).toBe(0);
+    expect(momentScale({ pace: 0 }, 1)).toBe(0);
   });
 });

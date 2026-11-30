@@ -214,7 +214,8 @@ export function TriggerTagLayer() {
     }
     if (typeof document === "undefined" || document.visibilityState === "hidden") return;
 
-    const speed = usePreferencesStore.getState().animationSpeedMultiplier;
+    const prefs = usePreferencesStore.getState();
+    const speed = prefs.animationSpeedMultiplier * prefs.pacingMultipliers.effects;
     if (!(speed > 0)) return;
 
     const { gameState } = useGameStore.getState();
@@ -331,7 +332,8 @@ export function TriggerTagLayer() {
     const cancel = whenCardsSettle(find, () => {
       waits.current.delete(cancel);
       // The game may have moved on during the wait, so everything is asked again.
-      const speedNow = usePreferencesStore.getState().animationSpeedMultiplier;
+      const prefs = usePreferencesStore.getState();
+      const speedNow = prefs.animationSpeedMultiplier * prefs.pacingMultipliers.effects;
       const now = useGameStore.getState().gameState;
       const landed = find();
       const present = candidates.flatMap((candidate, index): TagCandidate[] => {

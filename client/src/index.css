@@ -1050,6 +1050,27 @@ select.select-dark option {
   inset: 8% 10%;
 }
 
+/* Grouped fresh tokens use the linear pass from token-groups, not the
+   pulsing underwater rings on individual permanents. */
+[data-token-sheen-ms] .summoning-sickness-underwater {
+  inset: 0;
+  clip-path: none;
+  border-radius: inherit;
+  opacity: 1;
+  background: linear-gradient(115deg, transparent 30%, rgb(124 196 255 / .75) 48%, transparent 66%) 0 0 / 260% 100%, rgb(60 130 220 / .28);
+  animation: token-group-sheen var(--token-group-sheen, 2600ms) linear infinite;
+}
+[data-token-sheen-ms] .summoning-sickness-underwater::before,
+[data-token-sheen-ms] .summoning-sickness-underwater::after { content: none; }
+@keyframes token-group-sheen {
+  from { background-position: 130% 0; }
+  to { background-position: -130% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-token-sheen-ms] .summoning-sickness-underwater { animation: none; }
+}
+[data-token-sheen-ms="0"] .summoning-sickness-underwater { animation: none; }
+
 @keyframes summoning-sickness-underwater {
   0% {
     transform: translate(0, 0) scale(1);
@@ -1326,9 +1347,6 @@ select.select-dark option {
   border-radius: 2px;
   background: #fcd34d;
   pointer-events: none;
-  /* 420ms is the mock-up's hop between two step tiles. */
-  transition: left 0.42s cubic-bezier(0.3, 0.8, 0.3, 1),
-    top 0.42s cubic-bezier(0.3, 0.8, 0.3, 1);
 }
 
 /* A phase tile that has just become current flashes once (mock-up `.flash`). */

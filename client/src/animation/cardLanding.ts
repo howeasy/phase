@@ -1,10 +1,12 @@
 import type { ObjectId } from "../adapter/types.ts";
+import { BOARD_LAND_PRESS_MS, BOARD_LAND_PRESS_SCALE_X, BOARD_LAND_PRESS_SCALE_Y } from "./boardMotion.ts";
 
 interface Landing {
   readonly incarnation: number;
   readonly generation: number;
   readonly snapshotSeq: number;
   readyAt: number | null;
+  arrive?: (surface: HTMLElement) => void;
 }
 const landings = new Map<ObjectId, Landing>();
 const LANDING_TTL_MS = 12_000;
@@ -22,6 +24,19 @@ export function rememberCardLanding(objectId: ObjectId, incarnation: number | nu
   landings.set(objectId, { incarnation, generation, snapshotSeq, readyAt: null });
 }
 
+/** Preserve the launch point until the matching permanent supplies a real
+ * destination. Never mistake its outgoing hand or stack node for the slot. */
+export function deferLandingFlight(objectId: ObjectId, seq: number, arrive: (surface: HTMLElement) => void) {
+  const landing = landings.get(objectId);
+  if (landing?.snapshotSeq === seq) landing.arrive = arrive;
+}
+
+/** The airborne card supplies the press. Don't replay it when the real
+ * surface is unveiled, or consume a newer incarnation's arrival. */
+export function flightOwnsLanding(objectId: ObjectId, snapshotSeq: number): void {
+  if (landings.get(objectId)?.snapshotSeq === snapshotSeq) landings.delete(objectId);
+}
+
 /** Start the expiry clock at the final board commit, not at the earlier
  * presentation: a long action queue must not expire an entry before it mounts. */
 export function commitCardLandings(committedSeq: number, generation: number, now = performance.now()): void {
@@ -30,13 +45,18 @@ export function commitCardLandings(committedSeq: number, generation: number, now
   }
 }
 
-export function takeCardLanding(objectId: ObjectId, incarnation: number | undefined, generation: number, committedSeq: number, now = performance.now()): boolean {
+export function takeCardLanding(objectId: ObjectId, incarnation: number | undefined, generation: number, committedSeq: number, now = performance.now(), surface?: HTMLElement | null): boolean {
   const landing = landings.get(objectId);
   if (!landing) return false;
   if (landing.generation === generation && landing.snapshotSeq > committedSeq) return false;
   landings.delete(objectId);
-  return landing.generation === generation && landing.incarnation === incarnation
-    && (landing.readyAt === null || now - landing.readyAt <= LANDING_TTL_MS);
+  if (landing.generation !== generation || landing.incarnation !== incarnation ||
+      (landing.readyAt !== null && now - landing.readyAt > LANDING_TTL_MS)) return false;
+  if (surface && landing.arrive && surface.getBoundingClientRect().width > 0) {
+    landing.arrive(surface);
+    return false; // The arriving arc owns its press.
+  }
+  return true;
 }
 
 export function clearCardLandings(): void {
@@ -48,9 +68,8 @@ export function clearCardLandings(): void {
 export function playCardLanding(element: HTMLElement, pace: number): Animation | null {
   if (!(pace > 0) || typeof element.animate !== "function") return null;
   return element.animate([
-    { scale: "1.04 .96", translate: "0 -4px" },
-    { scale: "1.07 .93", translate: "0 1px", offset: 0.3 },
-    { scale: ".99 1.02", translate: "0 0", offset: 0.65 },
-    { scale: "1 1", translate: "0 0" },
-  ], { duration: 240 * pace, easing: "ease-out" });
+    { scale: "1 1" },
+    { scale: `${BOARD_LAND_PRESS_SCALE_X} ${BOARD_LAND_PRESS_SCALE_Y}`, offset: 0.5 },
+    { scale: "1 1" },
+  ], { duration: BOARD_LAND_PRESS_MS * pace, easing: "linear" });
 }
