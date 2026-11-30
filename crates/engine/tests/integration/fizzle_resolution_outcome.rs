@@ -804,7 +804,10 @@ fn vandal_with_no_artifact_has_one_placement_identity_but_no_resolving_trigger()
         .events
         .iter()
         .filter_map(|event| match event {
-            GameEvent::StackResolved { object_id, outcome: StackResolutionOutcome::NoLegalTarget } => Some(*object_id),
+            GameEvent::StackResolved {
+                object_id,
+                outcome: StackResolutionOutcome::NoLegalTarget,
+            } => Some(*object_id),
             _ => None,
         })
         .collect();
@@ -945,10 +948,14 @@ fn station_reports_only_after_the_counter_replacement() {
         let result = runner.act(GameAction::ChooseReplacement { index }).unwrap();
         *total = runner.state().objects[&ship].counters[&CounterType::Generic("charge".into())];
         assert_eq!(
-            result.events.iter().filter(|e| matches!(
-                e, GameEvent::Stationed { spacecraft_id, creature_id, .. }
-                    if *spacecraft_id == ship && *creature_id == bear
-            )).count(),
+            result
+                .events
+                .iter()
+                .filter(|e| matches!(
+                    e, GameEvent::Stationed { spacecraft_id, creature_id, .. }
+                        if *spacecraft_id == ship && *creature_id == bear
+                ))
+                .count(),
             1
         );
         assert_eq!(

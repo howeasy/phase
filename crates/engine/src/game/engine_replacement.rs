@@ -1027,7 +1027,9 @@ fn finish_abandoned_replacement(
     // CR 800.4a: abandoning the spell's final move is not delivery. Retire
     // its report with that incarnation, not with the chooser's priority wait.
     if let Some(crate::types::game_state::StackReportDebt::SpellDelivery {
-        spell, destination, ..
+        spell,
+        destination,
+        ..
     }) = state.resolving_stack_outcome
     {
         if matches!(boundary, ProposedEvent::ZoneChange { object_id, from: Zone::Stack, to, .. }

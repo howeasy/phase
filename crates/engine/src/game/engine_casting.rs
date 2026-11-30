@@ -522,8 +522,10 @@ fn restore_sparse_cast_fields(
             ))
         })
         .collect::<Result<Vec<_>, EngineError>>()?;
-    let mut restored = crate::types::game_state::GameStateDecode::decode_cast_inverse(value, parent)
-        .map_err(|error| EngineError::InvalidAction(format!("Invalid cast undo state: {error}")))?;
+    let mut restored = crate::types::game_state::GameStateDecode::decode_cast_inverse(
+        value, parent,
+    )
+    .map_err(|error| EngineError::InvalidAction(format!("Invalid cast undo state: {error}")))?;
     for (id, rules) in carried {
         restored
             .objects
@@ -608,7 +610,9 @@ pub(super) fn record_spell_cast_undo(
     if state.spell_cast_reversal.is_none() {
         return Ok(());
     }
-    if before.spell_cast_reversal.is_none() && matches!(before.waiting_for, WaitingFor::Priority { .. }) {
+    if before.spell_cast_reversal.is_none()
+        && matches!(before.waiting_for, WaitingFor::Priority { .. })
+    {
         let root = state.spell_cast_reversal.as_mut().expect("checked above");
         let actor = super::turn_control::authorized_submitter_for_player(before, root.player);
         if before.priority_passing_interrupted(actor) {
@@ -742,10 +746,13 @@ pub(super) fn preserve_independent_cast_action(
         let index = cast.casting_permission_index?;
         (cast.object_id == root.object_id
             && casting::current_resolution_cast_permission_index(
-                before, root.player, cast.object_id, cast.card_id,
+                before,
+                root.player,
+                cast.object_id,
+                cast.card_id,
             ) == Some(index))
-            .then(|| before.resolving_stack_entry.as_ref().map(|entry| entry.id))
-            .flatten()
+        .then(|| before.resolving_stack_entry.as_ref().map(|entry| entry.id))
+        .flatten()
     });
     restore_sparse_cast_fields(&mut retained, root, parent)?;
     super::engine::apply_admitted_recorded_action(
