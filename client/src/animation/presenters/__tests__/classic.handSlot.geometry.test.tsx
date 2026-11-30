@@ -645,9 +645,9 @@ describe("a draw's whole-row geometry at the committed count", () => {
     const before = render(<OpponentHand playerId={1} />);
 
     const predicted = measureHandSlot(1, 0, 1);
-    // The badge is a measurement-only node: the live hand keeps five cards and
-    // no badge.
-    expect(before.container.querySelectorAll("span")).toHaveLength(0);
+    // Only a direct flex child is the badge; decoded card surfaces also contain
+    // spans. The live hand keeps five cards and no measurement-only badge.
+    expect(before.container.querySelectorAll("[data-opponent-hand] > span")).toHaveLength(0);
     before.unmount();
 
     usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
@@ -656,7 +656,7 @@ describe("a draw's whole-row geometry at the committed count", () => {
     const selector = `[data-opponent-hand-card="${OPPONENT_BADGE_HAND[5]}"]`;
     await committedAtRest(committed.container, selector);
 
-    expect(committed.container.querySelector("span")?.textContent).toBe("6");
+    expect(committed.container.querySelector("[data-opponent-hand] > span")?.textContent).toBe("6");
     expect(predicted).toEqual(committedRect(committed.container, selector));
   });
 
@@ -664,7 +664,7 @@ describe("a draw's whole-row geometry at the committed count", () => {
     const nine = Array.from({ length: 9 }, (_, index) => 700 + index);
     useGameStore.setState({ gameState: opponentState(nine) });
     const view = render(<OpponentHand playerId={1} />);
-    const badge = view.container.querySelector("span");
+    const badge = view.container.querySelector("[data-opponent-hand] > span");
     if (!badge) throw new Error("badge not rendered");
     const text = badge.firstChild;
     const expectUnchanged = () => {

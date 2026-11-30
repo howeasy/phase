@@ -2881,7 +2881,7 @@ function MulliganCard({ object, index, selected = false, onSelect }: {
     >
       <div data-card-face className="leading-[0]">
         <CardImage cardName={object.name} ownerPrinting={object.printing}
-          ownerPrintedRef={object.printed_ref} size="normal" />
+          ownerPrintedRef={object.printed_ref} size="normal" loading="eager" />
       </div>
     </motion.button>
   );

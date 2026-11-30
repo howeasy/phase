@@ -10,12 +10,15 @@ import { CardArtFallback } from "./CardArtFallback.tsx";
 import { CardBackFallback } from "./CardBackFallback.tsx";
 import { UnimplementedMechanicsBadge } from "./UnimplementedMechanicsBadge.tsx";
 import { ManaSymbol } from "../mana/ManaSymbol.tsx";
+import { DecodedCardImage } from "./DecodedCardImage.tsx";
 
 interface CardImageProps {
   cardName: string;
   size?: "small" | "normal" | "large";
   faceIndex?: number;
   className?: string;
+  /** Veiled destinations must load before they become visible. */
+  loading?: "lazy" | "eager";
   tapped?: boolean;
   unimplementedMechanics?: string[];
   colors?: string[];
@@ -58,6 +61,7 @@ export function CardImage({
   size = "normal",
   faceIndex,
   className = "",
+  loading,
   tapped = false,
   unimplementedMechanics,
   colors,
@@ -111,6 +115,13 @@ export function CardImage({
   // card re-resolving its art (a reload of the same card elsewhere, a printings
   // fetch) keeps showing its last good image, which the hook hands back as `src`.
   if (!faceDown && isLoading && !src) {
+    if (loading === "eager") {
+      return (
+        <div data-card-image-pending className="relative inline-block w-fit">
+          <CardArtFallback name={cardName} className={baseClasses} style={borderStyle} />
+        </div>
+      );
+    }
     return (
       <div
         className={`${baseClasses} bg-gray-700 shadow-md animate-pulse`}
@@ -135,19 +146,23 @@ export function CardImage({
         // Swapped in place of the `<img>` rather than early-returned, so the
         // overlay badges below stay on screen: an artless card must not also
         // lose its unimplemented-mechanics warning.
-        <CardArtFallback
-          name={fallbackData?.name ?? cardName}
-          oracleText={resolvedOracleText}
-          className={baseClasses}
-          style={borderStyle ?? { border: "1px solid #4b5563" }}
-        />
+        <span data-card-image-fallback style={{ display: "contents" }}>
+          <CardArtFallback
+            name={fallbackData?.name ?? cardName}
+            oracleText={resolvedOracleText}
+            className={baseClasses}
+            style={borderStyle ?? { border: "1px solid #4b5563" }}
+          />
+        </span>
       ) : (
-        <img
+        <DecodedCardImage
           src={src!}
           {...getCardImageSrcSetProps(src, rungs)}
+          {...(loading === "eager" ? { loading, sizes: "200px" } : undefined)}
+          fallback={<CardArtFallback name={renderedAlt} className={baseClasses} style={borderStyle} />}
           alt={renderedAlt}
           draggable={false}
-          onError={() => advanceFailedSource?.(src!)}
+          onFailure={() => advanceFailedSource?.(src!)}
           className={`${baseClasses} shadow-lg object-cover`}
           style={borderStyle ?? { border: "1px solid #4b5563" }}
         />

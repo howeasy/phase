@@ -59,6 +59,7 @@ import { ResolvedAnimationImage } from "./ResolvedAnimationImage.tsx";
 import { CardVfxLayer, type CardVfxLayerHandle, cardVfxSupported } from "./cardVfx/CardVfxLayer.tsx";
 import { PendingCastHoldCard } from "../board/PendingCastHoldCard.tsx";
 import { faceImagesSettled } from "./cardVfx/cardAnchors.ts";
+import { CARD_IMAGE_REVEAL_MAX_MS } from "../card/DecodedCardImage.tsx";
 
 type DeathReadinessOutcome =
   | { type: "ready"; image: HTMLImageElement }
@@ -733,15 +734,14 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       if (!handDrawsRef.current.some((other) => other.objectId === objectId && other.id > draw.id)) {
         useAnimationStore.getState().unveilFlight(objectId);
       }
-      // Cover the first unveiled paint too (image decode can trail `complete`).
+      // Cover the first unveiled paint before removing the replacement.
       frameRequest = requestAnimationFrame(() => {
         frameRequest = null;
         onReleased();
       });
     };
     const waitForMount = () => {
-      let frames = 0;
-      const faceDeadline = performance.now() + 400;
+      const faceDeadline = performance.now() + CARD_IMAGE_REVEAL_MAX_MS;
       const check = () => {
         if (settled) return;
         frameRequest = null;
@@ -751,10 +751,11 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
           `[data-hand-card][data-object-id="${objectId}"], [data-opponent-hand-card="${objectId}"]`,
         );
         const ready = mounted && (faceImagesSettled(mounted) ||
-          (!mounted.querySelector("img") && !mounted.querySelector(".animate-pulse")) ||
+          (!mounted.querySelector("img") && !mounted.querySelector(".animate-pulse") &&
+            !mounted.querySelector("[data-card-image-pending]")) ||
           performance.now() >= faceDeadline);
         // A return has no hand destination; a hidden/offscreen hand is bounded.
-        if (draw.destination === "Library" || ready || frames++ >= 60) finish();
+        if (draw.destination === "Library" || ready) finish();
         else frameRequest = requestAnimationFrame(check);
       };
       frameRequest = requestAnimationFrame(check);
@@ -763,7 +764,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       if (settled) return;
       if (useGameStore.getState().lastCommittedSeq >= snapshotSeq) {
         stopWatching();
-        if (mountDeadline === null) mountDeadline = setTimeout(finish, 5000);
+        if (mountDeadline === null) mountDeadline = setTimeout(finish, CARD_IMAGE_REVEAL_MAX_MS);
         waitForMount();
         return;
       }

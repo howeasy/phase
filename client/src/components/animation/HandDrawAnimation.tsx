@@ -9,8 +9,8 @@ import {
   CARD_DRAW_FLIGHT_MS,
 } from "../../animation/types.ts";
 import { GAME_Z } from "../../constants/ui.ts";
-import { useCardBackImage } from "../../hooks/useCardImage.ts";
-import { CARD_BACK_URL } from "../../services/scryfall.ts";
+import { CardBackFallback } from "../card/CardBackFallback.tsx";
+import { DecodedCardImage } from "../card/DecodedCardImage.tsx";
 import {
   ResolvedAnimationImage,
   type AnimationImageSnapshot,
@@ -56,7 +56,7 @@ function CardTileFallback({ cardName }: { cardName: string | null }) {
       style={{
         width: "100%",
         height: "100%",
-        backgroundColor: "rgba(0,0,0,0.7)",
+        background: "linear-gradient(135deg, #334155, #0f172a)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -75,7 +75,8 @@ function DrawnCardFace({ snapshot, width, sourceImage }: {
   snapshot: AnimationImageSnapshot; width: number; sourceImage?: string;
 }) {
   if (sourceImage) return (
-    <img src={sourceImage} alt={snapshot.cardName}
+    <DecodedCardImage src={sourceImage} alt={snapshot.cardName}
+      fallback={<CardBackFace />}
       style={{ width: "100%", height: "100%", objectFit: "cover" }} />
   );
   return (
@@ -85,17 +86,16 @@ function DrawnCardFace({ snapshot, width, sourceImage }: {
       sizes={`${width}px`}
       alt={snapshot.cardName}
       fallback={<CardTileFallback cardName={snapshot.cardName} />}
+      loadingFallback={<CardBackFace />}
+      loading="eager"
       style={{ width: "100%", height: "100%", objectFit: "cover" }}
     />
   );
 }
 
 function CardBackFace() {
-  const { src } = useCardBackImage();
   return (
-    <img
-      src={src ?? CARD_BACK_URL}
-      alt=""
+    <CardBackFallback
       style={{ width: "100%", height: "100%", objectFit: "cover" }}
     />
   );

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../hooks/useCardImage.ts", () => ({
@@ -65,8 +65,10 @@ describe("ArchenemyPanel", () => {
 
     render(<ArchenemyPanel />);
 
-    expect(screen.getByText("Active scheme")).toBeInTheDocument();
-    expect(screen.getByText("Your Puny Minds Cannot Fathom")).toBeInTheDocument();
+    const activeScheme = screen.getByText("Active scheme");
+    expect(activeScheme).toBeInTheDocument();
+    // Check the panel's label, not the aria-hidden thumbnail fallback's copy.
+    expect(within(activeScheme.parentElement!).getByText("Your Puny Minds Cannot Fathom")).toBeInTheDocument();
     expect(screen.getByText("19 in deck")).toBeInTheDocument();
     expect(screen.getByText("2 heroes")).toBeInTheDocument();
   });

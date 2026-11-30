@@ -439,8 +439,11 @@ describe("visual-pack animation consumers", () => {
       isToken: true,
       tokenImageRef: expect.objectContaining({ scryfall_id: "mill-token-printing" }),
     }));
-    const lastCard = screen.getAllByAltText("Shared Name")[1].parentElement;
-    const finalFlight = animate.mock.results[animate.mock.contexts.indexOf(lastCard!)].value as Animation;
+    const lastImage = screen.getAllByAltText("Shared Name")[1];
+    // Playback belongs to the card frame, not the decode wrapper around its image.
+    const finalFlightIndex = animate.mock.contexts.findIndex((element) => (element as Element).contains(lastImage));
+    expect(finalFlightIndex).toBeGreaterThanOrEqual(0);
+    const finalFlight = animate.mock.results[finalFlightIndex].value as Animation;
     finalFlight.pause();
     await act(async () => {
       for (const result of animate.mock.results) {

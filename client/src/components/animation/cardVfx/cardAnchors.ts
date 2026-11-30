@@ -5,6 +5,7 @@ import { stackArrivalPoint } from "../../../animation/stackAnchor.ts";
 import type { CardFlightRoute } from "./cardFlightSpecs.ts";
 import type { FlightDestination } from "../../../animation/cardFlightTiming.ts";
 import type { HandSlotRect } from "../../../animation/presenters/classic.ts";
+import { cardImageDecoded } from "../../card/DecodedCardImage.tsx";
 
 /** A card's on-screen pose in canvas-local CSS px: centre, laid-out size with
  *  every ancestor scale applied, and clockwise rotation in degrees. */
@@ -120,14 +121,13 @@ export function measureCardPose(el: HTMLElement, origin: DOMRectReadOnly): CardP
   return measureSurface(el, origin).pose;
 }
 
-/** Whether `el` shows its face: it holds at least one face `<img>` (one whose
- *  layout box covers `FACE_IMAGE_MIN_AREA_FRACTION` of `el`'s) and every face
- *  `<img>` is `complete`. Layout boxes ignore transforms, so the image and its
- *  node compare in the same untransformed frame. `complete` is not painted: the
- *  first paint of a newly available image may trail it by about one decode. */
+/** Every face-sized image must have decoded its selected responsive/pack
+ * source. Pips, broken images and resolving text placeholders are not faces. */
 export function faceImagesSettled(el: HTMLElement): boolean {
   const faces = faceImages(el);
-  return faces.length > 0 && faces.every((img) => img.complete);
+  return faces.length > 0
+    ? faces.every(cardImageDecoded)
+    : el.querySelector("[data-card-image-fallback]") !== null;
 }
 
 /** Card surfaces that can nest inside another: a permanent's attachments and

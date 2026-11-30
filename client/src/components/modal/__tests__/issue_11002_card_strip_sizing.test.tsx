@@ -207,7 +207,15 @@ const CARD_STATES: CardState[] = [
     isLoading: false,
     cardBackSrc: "https://example.invalid/card-back.png",
     faceDown: true,
-    findCard: () => screen.getByAltText("Card back"),
+    findCard: () => {
+      const image = screen.getByAltText("Card back");
+      // The sized frame contains both the decoded art and its pending pattern.
+      // The art must fill that frame rather than carrying a second card size.
+      expect(image).toHaveStyle({ width: "100%", height: "100%", objectFit: "cover" });
+      const frame = image.closest("div");
+      if (!frame) throw new Error("Card back frame missing");
+      return frame;
+    },
   },
   {
     state: "face-down marker art",

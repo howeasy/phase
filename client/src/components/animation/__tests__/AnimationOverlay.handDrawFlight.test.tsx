@@ -12,6 +12,7 @@ import { usePreferencesStore } from "../../../stores/preferencesStore";
 import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory";
 import { buildGameState, buildPlayers } from "../../../test/factories/gameStateFactory";
 import { AnimationOverlay } from "../AnimationOverlay.tsx";
+import { CARD_IMAGE_REVEAL_MAX_MS } from "../../card/DecodedCardImage.tsx";
 
 vi.mock("../ParticleCanvas.tsx", async () => {
   // Hoisted above this file's imports, so React is only reachable dynamically.
@@ -282,13 +283,23 @@ describe("AnimationOverlay Classic hand draw across the table", () => {
 });
 
 describe("AnimationOverlay Classic hand draw awaiting the commit", () => {
-  it("keeps the landed copy until the committed face finishes loading", async () => {
+  it.each([
+    ["classic", false], ["classic", true], ["webgl", true],
+  ] as const)("keeps the landed copy through destination decode (%s; reduced: %s)", async (style, reduced) => {
+    motionPreference.reduced = reduced;
+    usePreferencesStore.setState({ cardAnimationStyle: style });
     seedDraws([DRAWN]);
     const node = document.querySelector<HTMLElement>(`[data-hand-card][data-object-id="${DRAWN}"]`)!;
     const img = document.createElement("img");
     let loaded = false;
+    // This client's ES2020 library predates Promise.withResolvers.
+    let finishDecode!: () => void;
+    const decoded = new Promise<void>((resolve) => { finishDecode = resolve; });
+    img.src = "/uncached-hand-rung.png";
+    img.decode = vi.fn(() => decoded);
     Object.defineProperties(img, {
       offsetWidth: { value: 80 }, offsetHeight: { value: 112 },
+      naturalWidth: { get: () => loaded ? 80 : 0 },
       complete: { get: () => loaded },
     });
     node.append(img);
@@ -297,7 +308,35 @@ describe("AnimationOverlay Classic hand draw awaiting the commit", () => {
     expect(veiled(DRAWN)).toBe(true);
     expect(flights()).toBe(1);
     loaded = true;
+    await advancePainted(800);
+    // complete is not decode; the old 400 ms deadline must not expose it.
+    expect(veiled(DRAWN)).toBe(true);
+    expect(flights()).toBe(1);
+    await act(async () => finishDecode());
     await advancePainted(32);
+    expect(veiled(DRAWN)).toBe(false);
+    expect(flights()).toBe(0);
+  });
+
+  it.each(["pending", "rejected", "broken"] as const)("bounds a %s destination without stranding the veil", async (failure) => {
+    seedDraws([DRAWN]);
+    const node = document.querySelector<HTMLElement>(`[data-hand-card][data-object-id="${DRAWN}"]`)!;
+    const img = document.createElement("img");
+    img.src = "/failed-hand.png";
+    Object.defineProperties(img, {
+      offsetWidth: { value: 80 }, offsetHeight: { value: 112 },
+      complete: { value: true },
+      naturalWidth: { value: failure === "broken" ? 0 : 80 },
+    });
+    img.decode = vi.fn(() => failure === "rejected"
+      ? Promise.reject(new Error("decode failed"))
+      : new Promise<void>(() => {}));
+    node.append(img);
+    render(<AnimationOverlay containerRef={containerRef} />);
+    await advancePainted(1000);
+    expect(veiled(DRAWN)).toBe(true);
+    expect(flights()).toBe(1);
+    await advancePainted(CARD_IMAGE_REVEAL_MAX_MS);
     expect(veiled(DRAWN)).toBe(false);
     expect(flights()).toBe(0);
   });

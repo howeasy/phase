@@ -12,15 +12,6 @@ function HoverPropsHarness() {
   return <div data-testid="card" {...hoverProps(OBJECT_ID)} />;
 }
 
-function ModalHoverPropsHarness() {
-  const hoverProps = useInspectHoverProps();
-  return (
-    <div data-card-preview-dock="side">
-      <div data-testid="card" {...hoverProps(OBJECT_ID)} />
-    </div>
-  );
-}
-
 function TwoCardHoverPropsHarness() {
   const hoverProps = useInspectHoverProps();
   return (
@@ -76,12 +67,14 @@ describe("useInspectHoverProps", () => {
     expect(useUiStore.getState().inspectedObjectId).toBe(OBJECT_ID);
   });
 
-  it("docks previews opened from a modal", () => {
-    render(<ModalHoverPropsHarness />);
+  it("opens a list preview beside the pointer, as the board does", () => {
+    useUiStore.setState({ previewPlacement: "side" });
+    render(<HoverPropsHarness />);
 
     fireEvent.pointerEnter(screen.getByTestId("card"), { pointerType: "mouse" });
 
-    expect(useUiStore.getState().previewPlacement).toBe("side");
+    expect(useUiStore.getState().previewPlacement).toBe("cursor");
+    expect(useUiStore.getState().previewSource).toBe("pointerHover");
   });
 
   // A pen genuinely hovers, so it is deliberately treated like a mouse; only

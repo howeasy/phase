@@ -32,6 +32,7 @@ import {
   PIXEL_RATIO_CAP,
 } from "../CardVfxLayer.tsx";
 import { SHATTER_CRACK_S, SHATTER_FALL_S } from "../cardShatter.ts";
+import { CARD_IMAGE_REVEAL_MAX_MS } from "../../../card/DecodedCardImage.tsx";
 import { type CardVfxScene, SCENE_EFFECT_KINDS } from "../cardVfxScene.ts";
 import type {
   CardShatterSpec,
@@ -206,6 +207,8 @@ function addImg(parent: HTMLElement, width: number, height: number, complete: bo
   const img = document.createElement("img");
   stubBox(img, width, height);
   Object.defineProperty(img, "complete", { configurable: true, get: () => complete });
+  img.src = "/destination.png";
+  Object.defineProperty(img, "naturalWidth", { configurable: true, value: complete ? width : 0 });
   parent.appendChild(img);
   return img;
 }
@@ -831,6 +834,34 @@ describe("CardVfxLayer present contract", () => {
     expect(image.getAttribute("srcset")).toBe("/small.jpg 146w, /normal.jpg 488w");
     expect(image.getAttribute("sizes")).toBe("135px");
     expect(image.getAttribute("loading")).toBe("eager");
+  });
+
+  it.each([false, true])("retains a landed draw until destination decode or failure bound (failed: %s)", async (failed) => {
+    const { present } = await readyLayer();
+    anchor({ "data-library-pile": "0" }, 40, 100);
+    present(spec(X, { from: "Library", to: "Hand", ownerId: 0 }, { startFace: null, endFace: face(X) }));
+    await act(async () => { fireEvent.load(faceLoader()!); });
+    const image = addFace(anchor({ "data-hand-card": "", "data-object-id": String(X) }, 200, 760));
+    let finishDecode!: () => void;
+    let failDecode!: (error: Error) => void;
+    image.decode = vi.fn(() => new Promise<void>((resolve, reject) => {
+      finishDecode = resolve;
+      failDecode = reject;
+    }));
+    commitEngine();
+    await advance(DRAW_FLIGHT_MS + 1000);
+    const surface = () => last(calls("render"))?.children?.find(child => child.name === "card-flight");
+    expect(surface()).toBeDefined();
+    expect(((surface()!.object as Mesh).material as ShaderMaterial).uniforms.uAlpha.value).toBe(1);
+    if (failed) {
+      await act(async () => failDecode(new Error("destination decode failed")));
+      await advance(CARD_IMAGE_REVEAL_MAX_MS);
+    } else {
+      await act(async () => finishDecode());
+      await advance(250);
+    }
+    expect(canvas().style.visibility).toBe("hidden");
+    expect(veiled(X)).toBe(false);
   });
 
   it.each([0, 1])("keeps player %s's draw in its predicted slot through later beats, then unveils in place", async (ownerId) => {

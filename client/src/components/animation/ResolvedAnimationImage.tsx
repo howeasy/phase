@@ -6,6 +6,7 @@ import { useCardImage } from "../../hooks/useCardImage.ts";
 import { objectImageProps } from "../../services/cardImageLookup.ts";
 import type { TokenSearchFilters } from "../../services/scryfall.ts";
 import { getCardImageSrcSetProps } from "../card/cardImageSrcSet.ts";
+import { DecodedCardImage } from "../card/DecodedCardImage.tsx";
 
 export interface AnimationImageSnapshot {
   objectId: number;
@@ -58,6 +59,8 @@ interface ResolvedAnimationImageProps extends AnimationImageAttributes {
   size: "small" | "normal" | "art_crop";
   alt: string;
   fallback: ReactNode;
+  /** Public card back while a flight's front is still fetching/decoding. */
+  loadingFallback?: ReactNode;
   /** Explicit landing width for a hidden WebGL loader's responsive image. */
   displayWidth?: number;
   onReady?: (image: HTMLImageElement, capturedSrc: string) => void;
@@ -69,6 +72,7 @@ export function ResolvedAnimationImage({
   size,
   alt,
   fallback,
+  loadingFallback = fallback,
   onReady,
   onExhausted,
   displayWidth,
@@ -92,22 +96,23 @@ export function ResolvedAnimationImage({
     onExhausted?.();
   }, [isLoading, onExhausted, src]);
 
-  if (!src) return fallback;
+  if (!src) return isLoading ? loadingFallback : fallback;
 
   const capturedSrc = src;
   return (
-    <img
+    <DecodedCardImage
       {...(!onReady || displayWidth !== undefined ? getCardImageSrcSetProps(src, rungs) : undefined)}
       {...(displayWidth !== undefined ? { sizes: `${displayWidth}px`, loading: "eager" as const } : undefined)}
       {...imageAttributes}
       src={capturedSrc}
       alt={alt}
-      onLoad={(event) => {
+      fallback={loadingFallback}
+      onReady={(image) => {
         if (settledRef.current) return;
         settledRef.current = true;
-        onReady?.(event.currentTarget, capturedSrc);
+        onReady?.(image, capturedSrc);
       }}
-      onError={() => advanceFailedSource?.(capturedSrc)}
+      onFailure={() => advanceFailedSource?.(capturedSrc)}
     />
   );
 }

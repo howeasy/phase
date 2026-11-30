@@ -68,7 +68,10 @@ function ZonePreviewHarness({
   );
 }
 
-async function renderInspectedZone(hasBackFace = true) {
+async function renderInspectedZone(
+  hasBackFace = true,
+  gesture: "hover" | "longPress" = "hover",
+) {
   const backFace: NonNullable<GameObject["back_face"]> = {
     name: "Preview Back",
     power: 3,
@@ -112,9 +115,24 @@ async function renderInspectedZone(hasBackFace = true) {
       ? source
       : querySelector(selector)
   );
-  fireEvent.pointerEnter(source, { pointerType: "mouse" });
+  if (gesture === "longPress") {
+    fireEvent.pointerEnter(source, { pointerType: "touch" });
+    expect(useUiStore.getState().inspectedObjectId).toBeNull();
+    fireEvent.pointerDown(source, {
+      pointerType: "touch",
+      pointerId: 1,
+      isPrimary: true,
+      button: 0,
+      clientX: 10,
+      clientY: 10,
+    });
+    await waitFor(() => expect(useUiStore.getState().previewSticky).toBe(true));
+    fireEvent.pointerUp(source, { pointerType: "touch", pointerId: 1 });
+  } else {
+    fireEvent.pointerEnter(source, { pointerType: "mouse" });
+  }
   expect(useUiStore.getState().inspectedObjectId).toBe(object.id);
-  expect(useUiStore.getState().previewSticky).toBe(false);
+  expect(useUiStore.getState().previewSticky).toBe(gesture === "longPress");
   expect(source).toBeInTheDocument();
   const control = within(dialog).getByRole("button", { name: /Close/ });
   control.focus();
@@ -300,7 +318,12 @@ describe("ZoneViewer preview keyboard modifiers", () => {
     expect(bubbleProbe).not.toHaveBeenCalled();
   });
 
-  it("shows the projected back face with modal Control and restores the front on keyup", async () => {
+  it.each([1280, 500])("shows the projected back face with modal Control and restores the front on keyup at %ipx", async (width) => {
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: width,
+    });
     const { control, object, previewHost } = await renderInspectedZone();
     expect(await within(previewHost).findByRole("img", { name: object.name }))
       .toBeInTheDocument();
@@ -346,13 +369,13 @@ describe("ZoneViewer preview keyboard modifiers", () => {
       .toBeInTheDocument();
   });
 
-  it("keeps the front preview on a genuine mobile viewport when modal Control is held", async () => {
+  it("keeps the front preview after a mobile touch long press when modal Control is held", async () => {
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
       writable: true,
       value: 500,
     });
-    const { control, object, previewHost } = await renderInspectedZone();
+    const { control, object, previewHost } = await renderInspectedZone(true, "longPress");
     expect(await within(previewHost).findByRole("img", { name: object.name }))
       .toBeInTheDocument();
     fireEvent.keyDown(control, { key: "Control" });
