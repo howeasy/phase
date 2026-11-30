@@ -13,7 +13,6 @@ import {
   type BoardSurface,
   CARD_ASPECT,
   CARD_FLIGHT_MAX_AWAIT_MS,
-  CAST_FLIGHT_MS,
   createCardFlight,
   FLIGHT_PROFILES,
   flightPose,
@@ -24,10 +23,13 @@ import {
   LAND_REVEAL_WAIT_MAX_MS,
   LAND_STATIONARY_WAIT_MAX_MS,
   LANDING_CROSSFADE_MS,
-  RESOLVE_FLIGHT_MS,
   restingState,
   SETTLE_MS,
 } from "../cardFlight.ts";
+import {
+  CAST_FLIGHT_MS,
+  RESOLVE_FLIGHT_MS,
+} from "../../../../animation/cardFlightTiming.ts";
 import type { CardFlightRoute, LaunchLift } from "../cardFlightSpecs.ts";
 import { type EffectHost, fitPixelCamera } from "../cardVfxScene.ts";
 

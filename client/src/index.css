@@ -1234,6 +1234,45 @@ select.select-dark option {
   transform: translateY(-55%) scaleY(1.7);
 }
 
+/* Your priority (emerald) has to read over a moving battlefield: a bright core
+   over a dark backing, a solid edge, and a slow breath (mock-up "1. Dark-backed
+   glow and edge"). The other tones keep the plain wash. */
+.state-light[data-state-tone="emerald"] {
+  bottom: 0;
+  background: radial-gradient(
+    75% 100% at 50% 100%,
+    color-mix(in srgb, var(--state-who) 85%, transparent),
+    rgb(2 20 14 / 0.7) 45%,
+    transparent 78%
+  );
+}
+
+.state-light[data-state-tone="emerald"]::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 6px;
+  background: #34d399;
+  box-shadow: 0 -2px 12px rgb(52 211 153 / 0.8);
+}
+
+/* A shared turn lights the whole table; an edge across it would mean nothing. */
+.state-light[data-state-tone="emerald"][data-state-side="both"]::after {
+  display: none;
+}
+
+.state-light[data-state-tone="emerald"][data-state-lit="true"] {
+  animation: state-light-breathe 2.4s ease-in-out 0.9s infinite;
+}
+
+@keyframes state-light-breathe {
+  50% {
+    opacity: 0.55;
+  }
+}
+
 .state-plate-pulse {
   animation: state-plate-pulse 1.6s ease-in-out infinite;
 }
@@ -1295,6 +1334,10 @@ select.select-dark option {
 @media (prefers-reduced-motion: reduce) {
   .state-light {
     transition: none;
+  }
+
+  .state-light[data-state-tone="emerald"][data-state-lit="true"] {
+    animation: none;
   }
 
   .state-plate-pulse {

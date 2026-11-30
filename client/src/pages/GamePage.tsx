@@ -1874,7 +1874,12 @@ function GamePageContent({
               Nothing here reacts to a drag, so a commander drag leaves the hand
               untouched. */}
           <div
-            className={slimBar ? "absolute inset-x-0" : undefined}
+            // The lifted cards reach into the board's layer, which would take
+            // their hover: the band paints above it and only its cards and
+            // buttons take the pointer.
+            className={slimBar
+              ? "pointer-events-none absolute inset-x-0 z-[31] [&_[data-object-id]]:pointer-events-auto [&_button]:pointer-events-auto"
+              : undefined}
             style={slimBar
               ? {
                   // A quarter of a card more than the bar's own height, so

@@ -65,66 +65,58 @@ afterEach(() => {
 });
 
 describe("MillRevealAnimation batch timing", () => {
-  it("compresses a large mill's last card into the step's first half", () => {
-    reveal({ index: 23, size: 24, stepMs: 400 });
+  it("keeps every card's 80 ms gap, however many are milled", () => {
+    reveal({ index: 23 });
 
-    // 200 ms into the step, not the 1840 ms an unbounded 80 ms stagger gives.
-    expect(delays()[0]).toBeCloseTo(0.2, 8);
-    expect(delays()[1]).toBeCloseTo(0.2, 8);
-    // And it lands by the step's end.
-    expect(motions.cards[0]?.transition?.duration).toBeCloseTo(0.2, 8);
+    // 23 gaps of 80 ms, then the whole 350 ms flight; never compressed.
+    expect(delays()[0]).toBeCloseTo(1.84, 8);
+    expect(delays()[1]).toBeCloseTo(1.84, 8);
+    expect(motions.cards[0]?.transition?.duration).toBeCloseTo(0.35, 8);
   });
 
   it("keeps a lone card's flight as it was", () => {
-    reveal({ index: 0, size: 1, stepMs: 400 });
+    reveal({ index: 0 });
 
-    expect(motions.cards[0]?.transition?.duration).toBe(0.35);
+    expect(delays()[0]).toBe(0);
+    expect(motions.cards[0]?.transition?.duration).toBeCloseTo(0.35, 8);
   });
 
-  it("keeps its place in the step when presented after waiting 120 ms", () => {
-    reveal({ index: 11, size: 24, stepMs: 400, elapsedMs: 120 });
+  it("waits only the rest of its turn when a fallback starts late", () => {
+    reveal({ index: 11, elapsedMs: 120 });
 
-    // Its turn (about 96 ms) has passed: it leaves at once, ahead of the last
-    // card's 200 ms departure, and still lands by the step's end.
+    const { delay, duration } = motions.cards[0]!.transition!;
+    expect(delay).toBeCloseTo(0.76, 8);
+    // The whole flight still plays.
+    expect(duration).toBeCloseTo(0.35, 8);
+  });
+
+  it("starts at once but still flies in full when its turn has passed", () => {
+    reveal({ index: 23, elapsedMs: 2_000 });
+
     const { delay, duration } = motions.cards[0]!.transition!;
     expect(delay).toBe(0);
-    expect(duration).toBeCloseTo(0.28, 8);
-  });
-
-  it("waits only the rest of its turn when that has not passed", () => {
-    reveal({ index: 23, size: 24, stepMs: 400, elapsedMs: 120 });
-
-    const { delay, duration } = motions.cards[0]!.transition!;
-    expect(delay).toBeCloseTo(0.08, 8);
-    expect(duration).toBeCloseTo(0.2, 8);
-  });
-
-  it.each([40, 0])("lands inside a %i ms step", (stepMs) => {
-    reveal({ index: 23, size: 24, stepMs });
-
-    const { delay, duration } = motions.cards[0]!.transition!;
-    expect(delay + duration).toBeCloseTo(stepMs / 1000, 8);
+    expect(duration).toBeCloseTo(0.35, 8);
   });
 
   it("places each card by its own index in the batch", () => {
-    reveal({ index: 11, size: 24, stepMs: 400 });
+    reveal({ index: 11 });
 
-    // 11 gaps of 200 / 23 ms each.
-    expect(delays()[0]).toBeCloseTo((11 * 200) / 23 / 1000, 8);
+    // 11 gaps of 80 ms.
+    expect(delays()[0]).toBeCloseTo(0.88, 8);
   });
 
   it("leaves a small batch on the same stagger as before", () => {
-    reveal({ index: 2, size: 3, stepMs: 400 });
+    reveal({ index: 2 });
 
     expect(delays()).toEqual([0.16, 0.16]);
   });
 
-  it("finishes the safety deadline at the compressed delay, not the raw index stagger", () => {
-    const onComplete = reveal({ index: 23, size: 24, stepMs: 400 });
+  it("finishes the safety deadline at the full delay, not a compressed one", () => {
+    const onComplete = reveal({ index: 23 });
 
-    // 200 ms delay + 200 ms flight + 500 ms buffer, plus rounding slack.
+    // 1840 ms delay + 350 ms flight + 500 ms buffer, plus rounding slack.
     act(() => {
-      vi.advanceTimersByTime(899);
+      vi.advanceTimersByTime(2_689);
     });
     expect(onComplete).not.toHaveBeenCalled();
 

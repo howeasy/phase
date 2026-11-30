@@ -181,22 +181,17 @@ describe("useGameDispatch", () => {
     expect(useGameStore.getState().events).toEqual(mockEvents);
   });
 
-  it("does not play immediate scheduled SFX for grouped flurry or displayOnly life effects", async () => {
+  it("does not play immediate scheduled SFX for slam-deferred damage", async () => {
     vi.mocked(normalizeEvents).mockReturnValueOnce([
       {
         duration: 100,
         effects: [
           {
             event: {
-              type: "GroupedDamageFlurry",
-              data: { player_id: 0, source_ids: [1, 2], total_damage: 2, hit_count: 2 },
+              type: "DamageDealt",
+              data: { source_id: 1, target: { Player: 0 }, amount: 2, is_combat: true },
             },
             duration: 100,
-          },
-          {
-            event: { type: "LifeChanged", data: { player_id: 0, amount: -2 } },
-            duration: 100,
-            displayOnly: true,
           },
         ],
       },

@@ -38,10 +38,8 @@ export const SEAT_DIM_MS = 120;
 export const SEAT_LIFT_MS = 120;
 /** The first card's lift delay (mock-up `80 + i * 40`). */
 export const SEAT_LIFT_FIRST_MS = 80;
+/** The mock-up's per-card lift stagger, kept at every board width. */
 export const SEAT_LIFT_STAGGER_MS = 40;
-/** The lift stagger never spends more than this, so a wide board still closes
- *  inside the mock-up's 380 ms. */
-export const SEAT_LIFT_STAGGER_BUDGET_MS = 100;
 /** How far a card rises while it fades (mock-up `-12px`). */
 export const SEAT_LIFT_PX = 12;
 /** The seat starts narrowing after the board dims (mock-up `220`). */
@@ -99,26 +97,34 @@ export interface SeatCloseTiming {
 }
 
 /**
- * The seat-close clock. `cardCount` widens the per-card stagger only until the
- * shared budget is spent, so the last card is always airborne by the reflow's
- * start on a 30-permanent board; the mock-up's 40 ms is used whenever it fits.
+ * The seat-close clock. Every card keeps the mock-up's 40 ms stagger; when the
+ * last lift ends after the mock-up's 380 ms, the reflow waits for it and the
+ * total grows, rather than shortening the stagger.
  */
 export function seatCloseTiming(scale: number, cardCount: number): SeatCloseTiming {
   const count = Math.max(0, Math.floor(cardCount));
-  const stagger = count <= 1
-    ? 0
-    : Math.min(SEAT_LIFT_STAGGER_MS, SEAT_LIFT_STAGGER_BUDGET_MS / (count - 1));
+  const liftMs = pacedMs(SEAT_LIFT_MS, scale);
   const liftDelaysMs = Array.from(
     { length: count },
-    (_, index) => pacedMs(SEAT_LIFT_FIRST_MS + index * stagger, scale),
+    (_, index) => pacedMs(SEAT_LIFT_FIRST_MS + index * SEAT_LIFT_STAGGER_MS, scale),
+  );
+  const lastLiftEndMs = (liftDelaysMs[liftDelaysMs.length - 1] ?? 0) + liftMs;
+  const mockupTotalMs = pacedMs(SEAT_CLOSE_TOTAL_MS, scale);
+  const reflowMs = pacedMs(SEAT_REFLOW_MS, scale);
+  // The mock-up's own seat can overlap its last lift (three cards end at
+  // 280 ms, inside the 380 ms close). Only a board whose last lift outlasts
+  // that total makes the reflow and the close wait for it.
+  const reflowDelayMs = Math.max(
+    pacedMs(SEAT_REFLOW_DELAY_MS, scale),
+    lastLiftEndMs > mockupTotalMs ? lastLiftEndMs : 0,
   );
   return {
     dimMs: pacedMs(SEAT_DIM_MS, scale),
-    liftMs: pacedMs(SEAT_LIFT_MS, scale),
+    liftMs,
     liftDelaysMs,
-    reflowDelayMs: pacedMs(SEAT_REFLOW_DELAY_MS, scale),
-    reflowMs: pacedMs(SEAT_REFLOW_MS, scale),
-    totalMs: pacedMs(SEAT_CLOSE_TOTAL_MS, scale),
+    reflowDelayMs,
+    reflowMs,
+    totalMs: Math.max(mockupTotalMs, lastLiftEndMs, reflowDelayMs + reflowMs),
   };
 }
 

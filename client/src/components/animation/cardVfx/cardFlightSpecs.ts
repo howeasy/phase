@@ -1,6 +1,11 @@
 import type { GameState, ManaColor, ObjectId, PlayerId, Zone } from "../../../adapter/types.ts";
 import { batchDelayMs } from "../../../animation/batchTiming.ts";
 import { boardFlightFades, boardFlightLiftPx, boardFlightMs } from "../../../animation/boardMotion.ts";
+import {
+  FLIGHT_STAGGER_MS,
+  FLIGHT_ZONE_CHANGES,
+  type FlightDestination,
+} from "../../../animation/cardFlightTiming.ts";
 import { isCounterFizzleMove } from "../../../animation/counterFizzle.ts";
 import { resolvingEntry } from "../../../animation/damageCause.ts";
 import {
@@ -19,10 +24,6 @@ import {
   visibleAnimationImageSnapshot,
 } from "../ResolvedAnimationImage.tsx";
 
-/** The zones a card flight can land in. Every per-destination table is keyed
- *  by this, so a new destination is a compile error until each has its entry. */
-export type FlightDestination = Extract<Zone, "Stack" | "Battlefield" | "Graveyard" | "Hand" | "Library" | "Exile">;
-
 /** Where a card flight goes: from the card's surface in one zone to its own
  *  surface in another. `ownerId` locates per-player surfaces (hand, exile; library and
  *  graveyard unless the format shares them), which belong to the card's owner whoever controls it. */
@@ -30,32 +31,6 @@ export interface CardFlightRoute {
   from: Zone;
   to: FlightDestination;
   ownerId: PlayerId;
-}
-
-/** The zone changes a card flight presents, by origin. A move between zones
- *  that already have surfaces needs only its entry here. Casting is not a zone
- *  change event: `castOf` routes it. A permanent leaving the battlefield for a
- *  graveyard is not here: a destruction breaks it where it lies and a
- *  sacrifice dissolves, while an uncovered move (a quiet removal) flies through
- *  `cardFlightSpecFor`'s own path. An exile move dissolves instead. */
-const FLIGHT_ZONE_CHANGES: { readonly [From in Zone]?: readonly FlightDestination[] } = {
-  // CR 608.2n / CR 608.3: a resolving spell goes to the battlefield or its
-  // owner's graveyard; a countered or bounced one to its hand, library or exile.
-  Stack: ["Battlefield", "Graveyard", "Hand", "Library", "Exile"],
-  // CR 121.1: a drawn card moves from the library to the hand; CR 701.17a: a
-  // milled one to the graveyard. Effects also exile or put cards onto the battlefield.
-  Library: ["Hand", "Graveyard", "Exile", "Battlefield"],
-  // CR 305.1: a played land (or a card an effect puts onto the battlefield)
-  // moves from the hand to the battlefield; CR 701.9a: a discarded card to the graveyard.
-  Hand: ["Battlefield", "Graveyard", "Library", "Exile"],
-  Graveyard: ["Hand", "Battlefield", "Library", "Exile"],
-  Exile: ["Hand", "Battlefield", "Graveyard", "Library"],
-  Battlefield: ["Hand", "Library"],
-};
-
-/** Whether a card flight presents a move from `from` to `to`. */
-export function flightPresents(from: Zone, to: Zone): boolean {
-  return FLIGHT_ZONE_CHANGES[from]?.some((destination) => destination === to) ?? false;
 }
 
 /** How a counter's ripple looks: water from a blue source, otherwise a pale
@@ -174,9 +149,9 @@ export interface CardFlightSpec {
   owningStepMs: number;
   /** The snapshot the owning step animates (`QueuedStep.snapshotSeq`). */
   snapshotSeq: number;
-  /** How long after it is presented this flight leaves. Draws in one step
-   *  leave one after another inside the step's first half; a quiet removal
-   *  keeps the approved mock-up's 90 ms stagger, which the step does not cap. */
+  /** The flight's own delay; a quiet removal keeps the approved mock-up's
+   *  90 ms stagger, which the step does not cap. Draws keep the card-flight
+   *  batch's 90 ms gap. */
   delayMs: number;
   /** A countered spell's wash before it leaves; `null` for any other flight. */
   wash: WashSpec | null;
@@ -215,9 +190,6 @@ export interface CardFlightSpecContext {
    *  clock includes. Absent (as in hand-built specs) means neutral pacing. */
   effectPacing?: number;
 }
-
-/** The gap between consecutive flights of one zone change in a step, before pace. */
-export const FLIGHT_STAGGER_MS = 90;
 
 interface RoutedObject {
   objectId: ObjectId;
@@ -277,19 +249,19 @@ function batchKey(event: AnimationEvent): string | null {
 }
 
 /** Where `event` falls in its step's batch of flights (see `batchKey`). */
-function batchIndex(event: AnimationEvent, stepEvents: readonly AnimationEvent[]): { index: number; size: number } {
+function batchIndex(event: AnimationEvent, stepEvents: readonly AnimationEvent[]): number {
   const key = batchKey(event);
   const batch = key === null ? [event] : stepEvents.filter((other) => batchKey(other) === key);
-  return { index: Math.max(batch.indexOf(event), 0), size: batch.length };
+  return Math.max(batch.indexOf(event), 0);
 }
 
 /** When a flight leaves after its step starts. Flights of one batch in a step
  *  (a multi-card draw) leave one after another: the nth leaves n gaps in, and
- *  the gaps shrink so the last still leaves within the step's first half. The
- *  whole batch counts, including any past `FLIGHT_BATCH_MAX` that present
- *  Classic, so both presenters place their cards in the same order. */
-function delayFor({ index, size }: { index: number; size: number }, pace: number, owningStepMs: number) {
-  return batchDelayMs(FLIGHT_STAGGER_MS, { index, size, stepMs: owningStepMs }, pace);
+ *  every gap stays at the base stagger. The whole batch counts, including any
+ *  past `FLIGHT_BATCH_MAX` that present Classic, so both presenters place their
+ *  cards in the same order and the step covers the last one. */
+function delayFor(index: number, pace: number) {
+  return batchDelayMs(FLIGHT_STAGGER_MS, { index }, pace);
 }
 
 /** CR 704.5f/j/i/m: a quiet removal flies to its owner's graveyard: colour
@@ -376,8 +348,8 @@ export function cardFlightSpecFor(event: AnimationEvent, context: CardFlightSpec
   }
   const routed = routedObjectFor(event, pre, post);
   if (!routed) return null;
-  const batch = batchIndex(event, stepEvents);
-  if (batch.index >= FLIGHT_BATCH_MAX) return null;
+  const batchIndexInStep = batchIndex(event, stepEvents);
+  if (batchIndexInStep >= FLIGHT_BATCH_MAX) return null;
   const { objectId } = routed;
   const endObject = post?.objects[objectId];
   const endFace = visibleAnimationImageSnapshot(endObject);
@@ -397,7 +369,7 @@ export function cardFlightSpecFor(event: AnimationEvent, context: CardFlightSpec
     owningStepMs,
     snapshotSeq,
     // A swept card leaves when the front reaches it, not in its batch's turn.
-    delayMs: sweep ? 0 : delayFor(batch, pace, owningStepMs),
+    delayMs: sweep ? 0 : delayFor(batchIndexInStep, pace),
     wash: null,
     // Only a quiet removal drains; every other flight shows its colours, lifts
     // and lands on a stand-in.

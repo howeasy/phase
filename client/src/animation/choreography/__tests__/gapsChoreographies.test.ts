@@ -102,7 +102,6 @@ function recordingClassic(
       slamImpact: () => {},
       forgeStrike: () => {},
       forgeHeat: () => {},
-      damageFlurry: () => {},
     },
     screenShake: () => {},
     objectRect: options.objectRect ?? (() => rect()),
@@ -140,7 +139,6 @@ function contextFor(
   return {
     stepEffects: options.stepEffects ?? [effect],
     owningStepMs,
-    remainingStepMs: owningStepMs,
     snapshotSeq: 5,
     pace: options.speed ?? 1,
     vfxQuality: "full",

@@ -25,7 +25,6 @@ const particles = vi.hoisted(() => ({
   slamImpact: vi.fn(),
   forgeStrike: vi.fn(),
   forgeHeat: vi.fn(),
-  damageFlurry: vi.fn(),
 }) satisfies ParticleCanvasHandle);
 
 vi.mock("../ParticleCanvas.tsx", async () => {

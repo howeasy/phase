@@ -13,13 +13,15 @@ import { usePreferencesStore } from "../../../../stores/preferencesStore.ts";
 import type { AnimationImageSnapshot } from "../../ResolvedAnimationImage.tsx";
 import {
   ABANDON_FADE_MS,
-  CAST_FLIGHT_MS,
-  DRAW_FLIGHT_MS,
   LAND_REVEAL_WAIT_MAX_MS,
   LAND_STATIONARY_WAIT_MAX_MS,
-  RESOLVE_FLIGHT_MS,
   SETTLE_MS,
 } from "../cardFlight.ts";
+import {
+  CAST_FLIGHT_MS,
+  DRAW_FLIGHT_MS,
+  RESOLVE_FLIGHT_MS,
+} from "../../../../animation/cardFlightTiming.ts";
 import type { CardFlightRoute, CardFlightSpec, SweepSpec } from "../cardFlightSpecs.ts";
 import {
   CARD_FLIGHT_FACE_READY_MAX_MS,

@@ -18,7 +18,6 @@ import { presentLibraryShuffle } from "./libraryShuffle.ts";
 import { presentPlayerLost } from "./playerLost.ts";
 import { presentTransformed } from "./transformed.ts";
 import { presentDestruction } from "./destruction.ts";
-import { presentGroupedDamageFlurry } from "./groupedDamageFlurry.ts";
 import { presentLifeChanged } from "./lifeChanged.ts";
 import { presentMelded } from "./melded.ts";
 import { presentPowerToughnessChanged } from "./powerToughnessChanged.ts";
@@ -30,7 +29,6 @@ import { presentTurnStarted } from "./turnStarted.ts";
 import { presentZoneChanged } from "./zoneChanged.ts";
 
 const CHOREOGRAPHIES: Partial<Record<AnimationEvent["type"], Choreography>> = {
-  GroupedDamageFlurry: presentGroupedDamageFlurry,
   DamageDealt: presentDamageDealt,
   LifeChanged: presentLifeChanged,
   CreatureDestroyed: presentDestruction,
@@ -72,17 +70,14 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
   const effectPacing = effect.pacing ?? 1;
   if (!(effectPacing > 0) && eventCategory(event.type) === "effects") return;
   // The Classic fallback can run later (the card VFX layer gives up on a face),
-  // so its context carries how long ago the effect was offered and what is left
-  // of the step at that moment, not the step's original duration. Step durations
-  // are whole milliseconds, so a same-beat presentation rounds up to the whole
-  // one it was given and Classic keeps its own exact timing.
+  // so its context carries how long ago the effect was offered; its step was
+  // lengthened to cover that deferral instead of squeezing the effect.
   const offeredAtMs = performance.now();
   const classic = () => {
     const elapsedMs = performance.now() - offeredAtMs;
     return presentClassicEffect(effect, {
       ...context,
       elapsedMs,
-      remainingStepMs: Math.max(0, Math.ceil(context.owningStepMs - elapsedMs)),
     });
   };
   const spec = context.cardVfx.available

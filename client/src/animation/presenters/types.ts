@@ -287,13 +287,6 @@ export interface ParticleEffectsPresenter {
   slamImpact(x: number, y: number, amount: number): void;
   forgeStrike(x: number, y: number, strength: number): void;
   forgeHeat(x: number, y: number, durationMs: number): void;
-  damageFlurry(
-    fromPoints: Point[],
-    to: Point,
-    hitCount: number,
-    totalDamage: number,
-    durationMs: number,
-  ): void;
 }
 
 /** The Classic presentation: DOM elements, framer-style sprites, the particle
@@ -418,11 +411,6 @@ export interface CardVfxPresenter {
 export interface ChoreographyContext {
   readonly stepEffects: readonly StepEffect[];
   readonly owningStepMs: number;
-  /** What is left of `owningStepMs` when this presentation runs. The host
-   *  presents a step's effects with the whole duration; a card VFX layer that
-   *  hands an effect back to Classic later passes only the remainder, so the
-   *  Classic fallback still lands before its step ends. */
-  readonly remainingStepMs: number;
   /** Time since the effect was offered, when a presenter declined it late and
    *  Classic presents it afterwards. */
   readonly elapsedMs?: number;

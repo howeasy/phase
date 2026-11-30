@@ -48,8 +48,8 @@ export function planCardDrawFlights(
       ownerId,
       slotIndex,
       // The resolved presentation decides whether its draw staggers at all
-      // (the New style times its own flights inside today's beat). A caller
-      // that built the effect by hand gets the Classic gap.
+      // (the New style batches its own flights by route). A caller that built
+      // the effect by hand gets the Classic gap.
       staggerMs: effect.drawStaggerMs ?? CARD_DRAW_FLIGHT_STAGGER_MS,
     });
   }

@@ -134,7 +134,7 @@ describe("cardFlightSpecFor", () => {
     expect(cardFlightSpecFor(zoneChanged("Library", "Hand"), context(pre, stateWith()))).toBeNull();
   });
 
-  it.each([3, 7])("V5-2: %i draws in one step leave one after another inside the step's first half", (count) => {
+  it.each([3, 7])("V5-2: %i draws in one step keep the full 90 ms between them", (count) => {
     const draws = Array.from({ length: count }, (_, i): AnimationEvent => ({
       type: "ZoneChanged",
       data: { object_id: 100 + i, from: "Library", to: "Hand" },
@@ -148,7 +148,7 @@ describe("cardFlightSpecFor", () => {
       );
       expect(delays[0]).toBe(0);
       for (let i = 1; i < count; i += 1) expect(delays[i]).toBeGreaterThan(delays[i - 1]);
-      expect(delays[count - 1]).toBeLessThanOrEqual(500 / 2);
+      expect(delays[count - 1]).toBe((count - 1) * 90 * pace);
     }
   });
 
@@ -269,7 +269,7 @@ describe("cardFlightSpecFor zone moves", () => {
     }
   });
 
-  it("V11-4: a batch past the cap presents Classic; the rest leave inside the step's first half", () => {
+  it("V11-4: a batch past the cap presents Classic; the rest keep the full stagger", () => {
     const count = FLIGHT_BATCH_MAX + 2;
     const mills = Array.from({ length: count }, (_, i): AnimationEvent => ({
       type: "ZoneChanged",
@@ -280,13 +280,9 @@ describe("cardFlightSpecFor zone moves", () => {
 
     expect(specs.slice(0, FLIGHT_BATCH_MAX).every((spec) => spec !== null)).toBe(true);
     expect(specs.slice(FLIGHT_BATCH_MAX)).toEqual([null, null]);
-    expect(specs[FLIGHT_BATCH_MAX - 1]?.delayMs).toBeLessThanOrEqual(500 / 2);
     // The gap counts the whole batch, including the cards that present
     // Classic, so a mixed batch keeps one order from first card to last.
-    expect(specs[FLIGHT_BATCH_MAX - 1]?.delayMs).toBeCloseTo(
-      ((FLIGHT_BATCH_MAX - 1) * (500 / 2)) / (count - 1),
-      8,
-    );
+    expect(specs[FLIGHT_BATCH_MAX - 1]?.delayMs).toBeCloseTo((FLIGHT_BATCH_MAX - 1) * 90, 8);
   });
 });
 

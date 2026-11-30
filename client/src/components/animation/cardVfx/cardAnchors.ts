@@ -1,7 +1,8 @@
 import type { ObjectId, PlayerId, Zone } from "../../../adapter/types.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { resolvePileSeat } from "../../../viewmodel/gameStateView.ts";
-import type { CardFlightRoute, FlightDestination } from "./cardFlightSpecs.ts";
+import type { CardFlightRoute } from "./cardFlightSpecs.ts";
+import type { FlightDestination } from "../../../animation/cardFlightTiming.ts";
 
 /** A card's on-screen pose in canvas-local CSS px: centre, laid-out size with
  *  every ancestor scale applied, and clockwise rotation in degrees. */

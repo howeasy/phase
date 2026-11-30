@@ -26,10 +26,15 @@ import {
   landPressFrame,
 } from "../../../animation/boardMotion.ts";
 import type { VfxQuality } from "../../../animation/types.ts";
+import {
+  CAST_FLIGHT_MS,
+  DRAW_FLIGHT_MS,
+  RESOLVE_FLIGHT_MS,
+} from "../../../animation/cardFlightTiming.ts";
+import type { FlightDestination } from "../../../animation/cardFlightTiming.ts";
 import type { Aim, CardPose } from "./cardAnchors.ts";
 import type {
   CardFlightRoute,
-  FlightDestination,
   LaunchLift,
   RippleLook,
 } from "./cardFlightSpecs.ts";
@@ -44,9 +49,6 @@ export type FlightFlip = "none" | "toFront" | "toBack";
 
 export type FlightRelease = "land" | "abandon";
 
-export const CAST_FLIGHT_MS = 440;
-export const RESOLVE_FLIGHT_MS = 420;
-export const DRAW_FLIGHT_MS = 340;
 /** The landing press's length: the board-motion mock-up's 110 ms. */
 export const SETTLE_MS = BOARD_LAND_PRESS_MS;
 /** A rebased leg lasts at least this fraction of the route's flight time. */

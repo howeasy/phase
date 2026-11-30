@@ -20,6 +20,7 @@ import type { Texture } from "three";
 
 import type { ObjectId } from "../../../adapter/types.ts";
 import { clearReleaseOrigin, peekReleaseOrigin } from "../../../animation/releaseOrigin.ts";
+import { CARD_VFX_FALLBACK_MAX_MS } from "../../../animation/types.ts";
 import { useCardBackImage } from "../../../hooks/useCardImage.ts";
 import type { CardImageSource } from "../../../services/visualPacks/types.ts";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
@@ -79,7 +80,7 @@ function pulseGraveyardPile(route: CardFlightRoute, objectId: ObjectId, pace: nu
 }
 
 /** An effect whose face has not loaded by this deadline presents Classic. */
-export const CARD_FLIGHT_FACE_READY_MAX_MS = 150;
+export const CARD_FLIGHT_FACE_READY_MAX_MS = CARD_VFX_FALLBACK_MAX_MS;
 /** The face deadline never exceeds this fraction of the owning step. */
 const FACE_READY_STEP_FRACTION = 0.3;
 /** Device-pixel-ratio caps: `full` by pointer, `reduced` under either. */

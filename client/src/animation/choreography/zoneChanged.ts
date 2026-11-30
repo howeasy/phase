@@ -4,12 +4,11 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { resolvePileSeat } from "../../viewmodel/gameStateView.ts";
 import { planCardDrawFlights } from "../cardDrawFlights.ts";
 import {
-  QUIET_REMOVAL_BOX_MS,
   isQuietGraveyardMove,
   isUncoveredExileMove,
   quietRemovalDelayMs,
 } from "../quietRemoval.ts";
-import { CARD_DRAW_FADE_MS, CARD_DRAW_FLIGHT_MS, type AnimationEvent } from "../types.ts";
+import { type AnimationEvent } from "../types.ts";
 import { clearCounterFizzle, isCounterFizzleMove } from "../counterFizzle.ts";
 import { takeReleaseOrigin } from "../releaseOrigin.ts";
 import { getCardColors } from "../wubrgColors.ts";
@@ -23,25 +22,21 @@ function cardBoxAt(point: Point): CardRect {
 
 /** The Classic box's clock at presentation time. A card VFX layer may hand the
  *  effect back later, after part of the box's pause was already spent; that
- *  elapsed time still counts, and the rest of the box is squeezed into what is
- *  left of the step, the way the draw branch fits its flight. Without the
- *  squeeze a deferred fallback adds its whole stagger again and ends after its
- *  step. */
+ *  elapsed time still counts, so the box does not wait its whole stagger
+ *  again. It still plays at the full paced scale: the step was lengthened to
+ *  cover the deferred fallback, rather than the box being sped up. */
 function quietRemovalClock(
   event: AnimationEvent,
   stepEvents: readonly AnimationEvent[],
   quietPace: number,
   elapsedMs: number | undefined,
-  remainingStepMs: number,
 ): { delayMs: number; timeScale: number } {
   const nominalDelayMs = quietRemovalDelayMs(event, stepEvents, quietPace);
   const elapsed = Math.max(0, elapsedMs ?? 0);
-  const delayMs = Math.min(
-    Math.max(0, nominalDelayMs - elapsed),
-    Math.max(0, remainingStepMs),
-  );
-  const fitted = Math.max(0, remainingStepMs - delayMs) / QUIET_REMOVAL_BOX_MS;
-  return { delayMs, timeScale: Math.max(0, Math.min(quietPace, fitted)) };
+  return {
+    delayMs: Math.max(0, nominalDelayMs - elapsed),
+    timeScale: quietPace,
+  };
 }
 
 export const presentZoneChanged: Choreography = (effect, context) => {
@@ -50,10 +45,8 @@ export const presentZoneChanged: Choreography = (effect, context) => {
   const {
     classic,
     elapsedMs,
-    owningStepMs,
     pace,
     reduceMotion,
-    remainingStepMs,
     stepEffects,
     vfxQuality,
   } = context;
@@ -215,13 +208,10 @@ export const presentZoneChanged: Choreography = (effect, context) => {
       (id) => drawnObject(id)?.owner ?? 0,
     ).get(effect) ?? { ownerId, slotIndex: 0, drawCount: 1, delayMs: 0 };
     const drawOwnerId = flight.ownerId;
-    // The Classic flight may run inside a New-style step, whose duration covers
-    // the layer's own (shorter) flight instead of this one. Fit the Classic
-    // clock — delay included — into what is left of the step so the card still
-    // lands before the beat ends.
-    const flightMs = reduceMotion === true ? CARD_DRAW_FADE_MS : CARD_DRAW_FLIGHT_MS;
-    const fittedScale = remainingStepMs / (flightMs + flight.delayMs);
-    const timeScale = Math.max(0, Math.min(drawPace, fittedScale));
+    // The flight runs at its own paced clock (presentation pace times the
+    // effect's category multiplier). The step was lengthened to cover the last
+    // flight, so the flight is never squeezed into a shorter remainder.
+    const timeScale = drawPace;
     const libRect = classic.pileRect(
       "library",
       resolvePileSeat(useGameStore.getState().gameState, "library", drawOwnerId),
@@ -245,9 +235,8 @@ export const presentZoneChanged: Choreography = (effect, context) => {
     // CR 701.17a: each milled card goes from its owner's library to
     // their graveyard. Every event presents its own card, in its place in
     // the step's batch, so a card whose flight presents it is never shown
-    // twice and one that falls back is never dropped. The batch's gap
-    // compresses so even a table-wide mill's last card leaves inside the
-    // step's first half.
+    // twice and one that falls back is never dropped. Every card keeps the
+    // mock-up's 80 ms gap; the step lasts until the last one lands.
     if (vfxQuality !== "minimal") {
       const object = useAnimationStore.getState().animationNewState?.objects[object_id];
       const snapshot = visiblePostEventSnapshot(object_id);
@@ -273,8 +262,6 @@ export const presentZoneChanged: Choreography = (effect, context) => {
         [card],
         {
           index: Math.max(millBatch.indexOf(effect), 0),
-          size: millBatch.length,
-          stepMs: owningStepMs,
           elapsedMs,
         },
         libRect ? classic.center(libRect) : hudFallback,
@@ -302,7 +289,7 @@ export const presentZoneChanged: Choreography = (effect, context) => {
           ? cardBoxAt(classic.center(hud))
           : null;
     if (box) {
-      const clock = quietRemovalClock(event, stepEvents, quietPace, elapsedMs, remainingStepMs);
+      const clock = quietRemovalClock(event, stepEvents, quietPace, elapsedMs);
       classic.spawnQuietRemoval({
         objectId: object_id,
         look: "graveyard",
@@ -341,7 +328,7 @@ export const presentZoneChanged: Choreography = (effect, context) => {
               ? cardBoxAt(classic.center(hud))
               : null;
     if (box) {
-      const clock = quietRemovalClock(event, stepEvents, quietPace, elapsedMs, remainingStepMs);
+      const clock = quietRemovalClock(event, stepEvents, quietPace, elapsedMs);
       classic.spawnQuietRemoval({
         objectId: object_id,
         look: "exile",

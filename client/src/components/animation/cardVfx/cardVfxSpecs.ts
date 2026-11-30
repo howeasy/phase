@@ -5,6 +5,7 @@ import {
   type ResolvingOrigin,
 } from "../../../animation/damageCause.ts";
 import type { AnimationEvent } from "../../../animation/types.ts";
+import { flightPresents } from "../../../animation/cardFlightTiming.ts";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { type AnimationImageSnapshot, visibleAnimationImageSnapshot } from "../ResolvedAnimationImage.tsx";
@@ -12,7 +13,6 @@ import {
   type CardFlightSpec,
   type CardFlightSpecContext,
   cardFlightSpecFor,
-  flightPresents,
   type RippleLook,
   type SweepLook,
   type SweepSpec,
@@ -75,7 +75,7 @@ export interface DamageStrikeSpec {
  *  DOM's, and a struck permanent's knockback is a `DamageKnockbackSpec`. */
 export interface DamageBlowSpec {
   kind: "blow";
-  /** The striking creature; `null` for a flurry of hits from many. */
+  /** The striking creature; `null` when a hit has no one source surface. */
   sourceId: ObjectId | null;
   target: TargetRef;
   amount: number;

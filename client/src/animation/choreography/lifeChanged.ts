@@ -2,7 +2,6 @@ import { damageCauseState } from "../../components/animation/cardVfx/cardVfxSpec
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import {
-  impactDelayMsForAnimationEvent,
   isPlayerDamageAnimationEvent,
   lifeChangeImpactDelayMs,
 } from "../types.ts";
@@ -33,7 +32,7 @@ export const presentLifeChanged: Choreography = (effect, context) => {
           useAnimationStore.getState().recordDisplayedLife(seat, new_total, impactEpoch);
         }
       },
-      lifeChangeImpactDelayMs(effect, stepEffects, player_id, damageCauseState()) * pace,
+      lifeChangeImpactDelayMs(stepEffects, player_id, damageCauseState()) * pace,
     );
   }
 
@@ -42,9 +41,6 @@ export const presentLifeChanged: Choreography = (effect, context) => {
   const hasDamageDealt = stepEffects.some(
     (e) => isPlayerDamageAnimationEvent(e.event, player_id),
   );
-  const groupedDamageEvent = effect.displayOnly
-    ? stepEffects.find((e) => e.event.type === "GroupedDamageFlurry")
-    : undefined;
   const showLifeChange = () => {
     const { x, y } = classic.playerHudPosition(player_id);
     if (!hasDamageDealt) {
@@ -58,7 +54,7 @@ export const presentLifeChanged: Choreography = (effect, context) => {
     // this step already shows the loss it causes (CR 120.3a: damage
     // to a player makes them lose that much life). A gain is never
     // damage's, so it always shows.
-    const lossShownByDamage = amount < 0 && (hasDamageDealt || groupedDamageEvent !== undefined);
+    const lossShownByDamage = amount < 0 && hasDamageDealt;
     if (cardVfx.available && !lossShownByDamage) {
       cardVfx.present({ kind: "life", playerId: player_id, amount, pace }, heal);
     } else {
@@ -66,12 +62,5 @@ export const presentLifeChanged: Choreography = (effect, context) => {
     }
   };
 
-  if (groupedDamageEvent) {
-    classic.scheduleStepTimeout(
-      showLifeChange,
-      impactDelayMsForAnimationEvent(groupedDamageEvent.event) * pace,
-    );
-  } else {
-    showLifeChange();
-  }
+  showLifeChange();
 };

@@ -15,7 +15,7 @@ import {
   gameStateFactory,
 } from "../../../test/factories/gameStateFactory.ts";
 import type { AnimationEvent, StepEffect } from "../../types.ts";
-import { CARD_DRAW_FLIGHT_MS, EVENT_DURATIONS } from "../../types.ts";
+import { EVENT_DURATIONS } from "../../types.ts";
 import type { BatchTiming } from "../../batchTiming.ts";
 import { FLIGHT_BATCH_MAX } from "../../../components/animation/cardVfx/cardFlightSpecs.ts";
 import { clearCounterFizzles } from "../../counterFizzle.ts";
@@ -154,7 +154,6 @@ function recordingClassic(
       slamImpact: () => calls.push("particles.slamImpact"),
       forgeStrike: () => calls.push("particles.forgeStrike"),
       forgeHeat: () => calls.push("particles.forgeHeat"),
-      damageFlurry: () => calls.push("particles.damageFlurry"),
     },
     screenShake: (intensity) => calls.push(`shake:${intensity}`),
     objectRect: rects.object ?? (() => rect()),
@@ -220,7 +219,6 @@ function run(effect: StepEffect, mode: "none" | "decline" | "accept", options: R
   const context: ChoreographyContext = {
     stepEffects: options.stepEffects ?? [effect],
     owningStepMs,
-    remainingStepMs: owningStepMs,
     snapshotSeq: 1,
     pace: options.pace ?? 1,
     vfxQuality: "full",
@@ -257,11 +255,6 @@ interface Case {
 function effectFor(event: StepEffect["event"]): StepEffect {
   return { event, duration: 500 };
 }
-
-const flurry = effectFor({
-  type: "GroupedDamageFlurry",
-  data: { player_id: 1, source_ids: [X], total_damage: 9, hit_count: 3 },
-});
 
 const damageSource = boardObject(X);
 const damageTarget = boardObject(Y);
@@ -337,29 +330,6 @@ const meldCalls = [
 ];
 
 const cases: Case[] = [
-  {
-    name: "GroupedDamageFlurry",
-    effect: flurry,
-    seed: () => seed(gameState(damageSource), gameState(damageSource)),
-    specKinds: ["blow"],
-    none: [
-      "particles.damageFlurry",
-      "sfx:DamageDealt:1",
-      "float:-9:#ef4444",
-      "particles.playerDamage",
-      "vignette:9",
-      "shake:light",
-      "clearVignette",
-    ],
-    accept: [
-      "particles.damageFlurry",
-      "sfx:DamageDealt:1",
-      "float:-9:#ef4444",
-      "vignette:9",
-      "shake:light",
-      "clearVignette",
-    ],
-  },
   {
     name: "DamageDealt (damage cause)",
     effect: damageDealt,
@@ -543,7 +513,6 @@ describe("a token's arrival", () => {
     const context: ChoreographyContext = {
       stepEffects: [first, second],
       owningStepMs: 500,
-      remainingStepMs: 500,
       snapshotSeq: 1,
       pace: 1,
       vfxQuality: "full",
@@ -581,7 +550,6 @@ describe("a drawn card's presentation pacing", () => {
     const context: ChoreographyContext = {
       stepEffects: [first, second],
       owningStepMs: 1140,
-      remainingStepMs: 1140,
       snapshotSeq: 1,
       pace: 1,
       vfxQuality: "full",
@@ -607,7 +575,6 @@ describe("a drawn card's presentation pacing", () => {
     const context: ChoreographyContext = {
       stepEffects: [still],
       owningStepMs: 0,
-      remainingStepMs: 0,
       snapshotSeq: 1,
       pace: 1,
       vfxQuality: "full",
@@ -623,18 +590,16 @@ describe("a drawn card's presentation pacing", () => {
 });
 
 describe("a drawn card's Classic fallback inside the New style's beat", () => {
-  // The New style's draw step is today's ZoneChanged beat; its layer times its
-  // own shorter flight inside it. When the layer hands the draw back to Classic
-  // (a three-seat focused layout shows only one opponent's library pile, so a
-  // non-focused owner's pile is not on screen), the 450 ms Classic flight must
-  // still land before that beat ends.
+  // The New style's draw step covers its own flight and a deferred Classic
+  // fallback. When the layer hands the draw back to Classic, the 450 ms flight
+  // keeps its full paced clock: the longer step covers it, not a squeeze.
   const newStyleDraw: StepEffect = {
     ...drawn,
     duration: EVENT_DURATIONS.ZoneChanged,
     drawStaggerMs: 0,
   };
 
-  it("fits the Classic flight into the step the New style timed", () => {
+  it("plays the Classic flight at its full pace", () => {
     seed(gameState(boardObject(DRAWN, "Library")), gameState(boardObject(DRAWN, "Hand")));
 
     const { calls } = run(newStyleDraw, "decline", { owningStepMs: EVENT_DURATIONS.ZoneChanged });
@@ -642,12 +607,10 @@ describe("a drawn card's Classic fallback inside the New style's beat", () => {
     const drawCall = calls.find((call) => call.startsWith("handDraw"));
     if (!drawCall) throw new Error("no Classic draw presented");
     const timeScale = Number(drawCall.split(":")[4]);
-    // The fallback lands when the step ends, not 50 ms later.
-    expect(CARD_DRAW_FLIGHT_MS * timeScale).toBeLessThanOrEqual(EVENT_DURATIONS.ZoneChanged + 1e-9);
-    expect(timeScale).toBeCloseTo(EVENT_DURATIONS.ZoneChanged / CARD_DRAW_FLIGHT_MS, 10);
+    expect(timeScale).toBe(1);
   });
 
-  it("fits a fallback the layer hands back late into what is left of the step", () => {
+  it("keeps a fallback the layer hands back late at its full pace", () => {
     seed(gameState(boardObject(DRAWN, "Library")), gameState(boardObject(DRAWN, "Hand")));
     const calls: string[] = [];
     const classicCalls: (() => void)[] = [];
@@ -660,7 +623,6 @@ describe("a drawn card's Classic fallback inside the New style's beat", () => {
     const context: ChoreographyContext = {
       stepEffects: [newStyleDraw],
       owningStepMs: EVENT_DURATIONS.ZoneChanged,
-      remainingStepMs: EVENT_DURATIONS.ZoneChanged,
       snapshotSeq: 1,
       pace: 1,
       vfxQuality: "full",
@@ -671,7 +633,7 @@ describe("a drawn card's Classic fallback inside the New style's beat", () => {
     const sfx = vi.spyOn(audioManager, "playSfx").mockImplementation(() => {});
     try {
       presentEffect(newStyleDraw, context);
-      // The layer gives up on the face 120 ms in: only 280 ms of the beat is left.
+      // The layer gives up on the face 120 ms in.
       now.mockReturnValue(1_120);
       classicCalls.forEach((classic) => classic());
     } finally {
@@ -681,9 +643,7 @@ describe("a drawn card's Classic fallback inside the New style's beat", () => {
 
     const drawCall = calls.find((call) => call.startsWith("handDraw"));
     if (!drawCall) throw new Error("no Classic draw presented");
-    const timeScale = Number(drawCall.split(":")[4]);
-    expect(CARD_DRAW_FLIGHT_MS * timeScale).toBeLessThanOrEqual(280 + 1e-9);
-    expect(timeScale).toBeCloseTo(280 / CARD_DRAW_FLIGHT_MS, 10);
+    expect(Number(drawCall.split(":")[4])).toBe(1);
   });
 });
 
@@ -739,7 +699,6 @@ describe("a drawn card's flight plan is per hand", () => {
     const context: ChoreographyContext = {
       stepEffects: effects,
       owningStepMs: 690,
-      remainingStepMs: 690,
       snapshotSeq: 1,
       pace: 1,
       vfxQuality: "full",
@@ -809,7 +768,6 @@ describe("a combat pair's returning hit", () => {
     const context: ChoreographyContext = {
       stepEffects: [out, back],
       owningStepMs: 900,
-      remainingStepMs: 900,
       snapshotSeq: 1,
       pace: 0.5,
       vfxQuality: "full",
@@ -873,7 +831,6 @@ describe("a shared-life side's landed total", () => {
     const context: ChoreographyContext = {
       stepEffects: [effect],
       owningStepMs: 300,
-      remainingStepMs: 300,
       snapshotSeq: 1,
       pace: 1,
       vfxQuality: "minimal",
@@ -1022,7 +979,7 @@ describe("a quiet removal's Classic box", () => {
     expect(two.calls).toEqual(["quietRemoval:graveyard:Card 8:1:false:10:20:63:88:90"]);
   });
 
-  it("fits a box the layer hands back late into what is left of the step", () => {
+  it("keeps a box the layer hands back late at its full pace", () => {
     seed(
       gameState(boardObject(X), boardObject(Y)),
       gameState(boardObject(X, "Graveyard"), boardObject(Y, "Graveyard")),
@@ -1042,7 +999,6 @@ describe("a quiet removal's Classic box", () => {
     const context: ChoreographyContext = {
       stepEffects: [first, second],
       owningStepMs: stepMs,
-      remainingStepMs: stepMs,
       snapshotSeq: 1,
       pace: 1,
       vfxQuality: "full",
@@ -1058,16 +1014,15 @@ describe("a quiet removal's Classic box", () => {
     };
     try {
       presentEffect(second, context);
-      // The layer gives up 120 ms in: the second box's 90 ms stagger is spent,
-      // and only 370 ms of the step remains.
+      // The layer gives up 120 ms in: the second box's 90 ms stagger is spent.
       now.mockReturnValue(1_120);
       handedBack[0]!();
     } finally {
       now.mockRestore();
     }
 
-    // 370 ms left of the 400 ms box, starting at once.
-    expect(calls).toEqual(["quietRemoval:graveyard:Card 8:0.925:false:10:20:63:88:0"]);
+    // The box still runs its whole 400 ms at pace 1; the step covers it.
+    expect(calls).toEqual(["quietRemoval:graveyard:Card 8:1:false:10:20:63:88:0"]);
   });
 
   it("V18-30: the box's clock follows the effect's pacing, and zero pacing shows nothing", () => {
@@ -1142,7 +1097,6 @@ describe("a step's mill batch", () => {
     const context: ChoreographyContext = {
       stepEffects: events.map(effectFor),
       owningStepMs: STEP_MS,
-      remainingStepMs: STEP_MS,
       snapshotSeq: 1,
       pace: 1,
       vfxQuality: "full",
@@ -1165,7 +1119,6 @@ describe("a step's mill batch", () => {
     const context: ChoreographyContext = {
       stepEffects: millEvents(1).map(effectFor),
       owningStepMs: STEP_MS,
-      remainingStepMs: STEP_MS,
       snapshotSeq: 1,
       pace: 1,
       vfxQuality: "full",
@@ -1194,31 +1147,26 @@ describe("a step's mill batch", () => {
     now.mockRestore();
   });
 
-  it("gives 8 players' three-card mills one table-wide batch to stagger inside the step", () => {
+  it("gives 8 players' three-card mills one table-wide batch to stagger", () => {
     const { timings } = presentMills(millEvents(24), "none");
 
     expect(timings.map((timing) => timing.index)).toEqual(Array.from({ length: 24 }, (_, i) => i));
-    expect(timings.every((timing) => timing.size === 24)).toBe(true);
-    expect(timings.every((timing) => timing.stepMs === STEP_MS)).toBe(true);
   });
 
-  it("gives the New style's Classic overflow the same batch, so its last cards leave inside the step", () => {
+  it("gives the New style's Classic overflow the same batch, at the full stagger", () => {
     const count = FLIGHT_BATCH_MAX + 2;
     const { specs, timings } = presentMills(millEvents(count), "accept");
 
     // The first 12 fly in the WebGL layer; the rest present Classic.
     expect(specs).toHaveLength(FLIGHT_BATCH_MAX);
     expect(timings.map((timing) => timing.index)).toEqual([FLIGHT_BATCH_MAX, FLIGHT_BATCH_MAX + 1]);
-    expect(timings.every((timing) => timing.size === count)).toBe(true);
-    expect(timings.every((timing) => timing.stepMs === STEP_MS)).toBe(true);
 
-    // Every WebGL flight, and the Classic cards after the cap, leaves inside
-    // the step's first half; none inherits an uncapped index * stagger.
+    // Every WebGL flight, and the Classic cards after the cap, keeps the full
+    // 90 ms per place; the step is long enough to cover the last one.
     const lastFlightIndex = FLIGHT_BATCH_MAX - 1;
     const lastFlight = specs[lastFlightIndex];
     const lastFlightDelay = lastFlight?.kind === "flight" ? lastFlight.delayMs : Number.NaN;
-    expect(lastFlightDelay).toBeCloseTo((lastFlightIndex * (STEP_MS / 2)) / (count - 1), 8);
-    expect(lastFlightDelay).toBeLessThanOrEqual(STEP_MS / 2);
+    expect(lastFlightDelay).toBeCloseTo(lastFlightIndex * 90, 8);
     expect(timings[timings.length - 1]?.index).toBe(count - 1);
   });
 });

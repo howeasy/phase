@@ -86,12 +86,6 @@ describe("combat strike bands", () => {
     // 2-3 band, not today's fixed 200.
     expect(combatStrikeBandForEvent(combatHit(99, { Player: PLAYER }), state))
       .toEqual(COMBAT_STRIKE_BANDS.medium);
-    expect(
-      combatStrikeBandForEvent(
-        { type: "GroupedDamageFlurry", data: { player_id: PLAYER, source_ids: [ATTACKER], total_damage: 2, hit_count: 1 } },
-        state,
-      ),
-    ).toBeNull();
   });
 });
 
@@ -194,18 +188,6 @@ describe("normalizeEvents combat strike timing", () => {
     const effects = steps[0].effects;
     const lifeEffect = effects.find((effect) => effect.event.type === "LifeChanged");
     expect(lifeEffect).toBeDefined();
-    expect(lifeChangeImpactDelayMs(lifeEffect!, effects, PLAYER)).toBe(COMBAT_STRIKE_BANDS.colossal.flightMs);
-  });
-
-  it("keeps the flurry's own impact timing (it does not use applyCardSlam)", () => {
-    const sources = Array.from({ length: 12 }, (_, index) => index + 1);
-    const steps = normalizeEvents(
-      sources.flatMap((sourceId) => [combatHit(sourceId, { Player: PLAYER }), lifeChanged()]),
-      { preEventState: preState(8) },
-    );
-
-    expect(steps).toHaveLength(1);
-    expect(steps[0].effects[0].event.type).toBe("GroupedDamageFlurry");
-    expect(steps[0].effects[0].strikeBand).toBeUndefined();
+    expect(lifeChangeImpactDelayMs(effects, PLAYER)).toBe(COMBAT_STRIKE_BANDS.colossal.flightMs);
   });
 });

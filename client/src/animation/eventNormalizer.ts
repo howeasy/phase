@@ -1,4 +1,4 @@
-import type { GameEvent, GameState } from "../adapter/types";
+import type { GameEvent, GameState, Zone } from "../adapter/types";
 import type {
   AnimationEvent,
   AnimationStep,
@@ -24,18 +24,21 @@ import {
   combatStrikeBandForEvent,
   combatStrikeStepMs,
 } from "./combatStrike";
-import { shuffleRiffleTiming } from "./gapsMotion";
+import { seatCloseTiming, shuffleRiffleTiming } from "./gapsMotion";
+import { batchRunMs } from "./batchTiming";
+import {
+  FLIGHT_STAGGER_MS,
+  cardFlightMs,
+} from "./cardFlightTiming";
 import {
   CARD_DRAW_FADE_MS,
   CARD_DRAW_FLIGHT_MS,
   CARD_DRAW_FLIGHT_STAGGER_MS,
+  CARD_VFX_FALLBACK_MAX_MS,
   DEFAULT_DURATION,
   EVENT_DURATIONS,
-  GROUPED_COMBAT_DAMAGE_DURATION_MS,
-  GROUPED_COMBAT_DAMAGE_THRESHOLD,
-  GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS,
-  GROUPED_EVENT_RUN_THRESHOLD,
-  GROUPED_TOKEN_CREATION_THRESHOLD,
+  MILL_REVEAL_FLIGHT_MS,
+  MILL_REVEAL_STAGGER_MS,
   TOKEN_MOUNT_STEP_MS,
   defaultPacingMultipliers,
   eventCategory,
@@ -322,10 +325,11 @@ function isCardDraw(
     && event.data.to === "Hand";
 }
 
-/** What a drawn card's step must cover for each resolved presentation. The New
- *  style's layer times its own flights inside today's `ZoneChanged` beat, so its
- *  draw adds no coverage. Classic covers its DOM flight and the stagger before
- *  the last draw into each hand; reduced motion covers only its in-place fade. */
+/** What a drawn card's effect carries for each resolved presentation. The New
+ *  style's layer batches its own flights by route, so its draw adds no Classic
+ *  stagger here; stepDuration adds that batch and the deferred Classic
+ *  fallback. Classic covers its DOM flight and the stagger before the last draw
+ *  into each hand; reduced motion covers only its in-place fade. */
 const CARD_DRAW_TIMINGS: Record<
   CardDrawPresentation,
   { durationMs: number; staggerMs: number }
@@ -368,13 +372,16 @@ function toEffect(
   return effect;
 }
 
-function groupedCombatDamageDuration(
-  pacingMultipliers: Record<PacingCategory, number>,
-): number {
-  return Math.max(
-    GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS,
-    Math.round(GROUPED_COMBAT_DAMAGE_DURATION_MS * pacingMultipliers.combat),
-  );
+/** How many permanents a player controls on the battlefield in `state`. The
+ *  seat-close plan counts the cards it lifts, and those are fixed before the
+ *  action commits. */
+function battlefieldPermanentCount(state: GameState | null, playerId: number): number {
+  if (!state) return 0;
+  let count = 0;
+  for (const object of Object.values(state.objects)) {
+    if (object.zone === "Battlefield" && object.controller === playerId) count++;
+  }
+  return count;
 }
 
 /** How long after its step starts a quiet removal's effect ends, at the resolved
@@ -404,21 +411,74 @@ function quietRemovalDurationMs(
   return Math.round((QUIET_REMOVAL_BOX_MS + exilePlace * QUIET_REMOVAL_STAGGER_MS) * pacing);
 }
 
+/**
+ * The step's duration: the longest single effect, the last landing of every
+ * staggered batch, and the last moment a deferred Classic fallback can start.
+ * Every batch keeps its base stagger; a bigger batch makes the step longer, so
+ * nothing is cut off at commit.
+ */
 function stepDuration(
   effects: StepEffect[],
   ownerOf: (objectId: number) => number = () => 0,
   presentation: CardDrawPresentation = "flight",
+  preEventState: GameState | null = null,
 ): number {
   let duration = Math.max(...effects.map((e) => e.duration));
   // Every hand is its own fan, so draws into different hands leave at once:
   // the step must outlast only the last flight of each hand, from the same
-  // plan the presentation launches (cardDrawFlights). The New style's draws
-  // carry no stagger and leave the beat untouched.
+  // plan the presentation launches (cardDrawFlights). A New-style draw can
+  // still be handed back to Classic after the layer's face-readiness wait, so
+  // its coverage includes that fallback's full flight.
   for (const [effect, flight] of planCardDrawFlights(effects, ownerOf)) {
     // `effect.duration` already carries the effects pacing multiplier; the gap
     // before the flight follows it so the whole draw stays one beat.
     const gap = flight.delayMs * (effect.pacing ?? 1);
-    duration = Math.max(duration, effect.duration + gap);
+    const fallback = presentation === "new" && (effect.pacing ?? 1) > 0
+      ? CARD_VFX_FALLBACK_MAX_MS + CARD_DRAW_FLIGHT_MS * (effect.pacing ?? 1)
+      : 0;
+    duration = Math.max(duration, effect.duration + gap, fallback + gap);
+  }
+  // The New style presents its card flights in route batches, each gap at the
+  // base 90 ms. A mill also has the Classic reveal plan, which is the fallback
+  // whenever the layer declines; both keep their full stagger.
+  const flightBatches = new Map<string, { size: number; positive: number }>();
+  for (const effect of effects) {
+    const event = effect.event;
+    if (event.type !== "ZoneChanged" || event.data.from === null) continue;
+    const key = `${event.data.from}>${event.data.to}`;
+    const batch = flightBatches.get(key) ?? { size: 0, positive: 0 };
+    batch.size += 1;
+    // Zero effects pacing presents nothing; it still takes its place in the
+    // batch, so the others keep the same gaps. A batch with none presented
+    // covers nothing.
+    if ((effect.pacing ?? 1) > 0) batch.positive += 1;
+    flightBatches.set(key, batch);
+  }
+  for (const [key, batch] of flightBatches) {
+    if (batch.positive === 0) continue;
+    const size = batch.size;
+    const [from, to] = key.split(">") as [Zone, Zone];
+    if (presentation === "new") {
+      const flightMs = cardFlightMs(from, to);
+      if (flightMs !== null) {
+        // The layer may hand this back to Classic after its face deadline;
+        // the Classic branch then plays in full. A mill or a draw has its own
+        // Classic plan below/above, already with the same allowance.
+        const hasClassicPlan = (from === "Library" && to === "Graveyard")
+          || (from === "Library" && to === "Hand");
+        const fallback = hasClassicPlan ? 0 : CARD_VFX_FALLBACK_MAX_MS;
+        duration = Math.max(
+          duration,
+          batchRunMs(FLIGHT_STAGGER_MS, size, flightMs) + fallback,
+        );
+      }
+    }
+    if (from === "Library" && to === "Graveyard") {
+      duration = Math.max(
+        duration,
+        batchRunMs(MILL_REVEAL_STAGGER_MS, size, MILL_REVEAL_FLIGHT_MS) + CARD_VFX_FALLBACK_MAX_MS,
+      );
+    }
   }
   // A quiet removal's box or flight outlives the ZoneChanged beat, so the step
   // lasts until the last one in it ends — on the same paced clock the
@@ -430,6 +490,19 @@ function stepDuration(
   for (const effect of effects) {
     duration = Math.max(duration, quietRemovalDurationMs(effect, quiet, presentation));
   }
+  // A player leaving lifts their whole board 40 ms apart; the step follows the
+  // last card on a wide board instead of shortening the stagger.
+  const boardCounts = new Map<number, number>();
+  for (const effect of effects) {
+    if (effect.event.type !== "PlayerLost") continue;
+    const playerId = effect.event.data.player_id;
+    let count = boardCounts.get(playerId);
+    if (count === undefined) {
+      count = battlefieldPermanentCount(preEventState, playerId);
+      boardCounts.set(playerId, count);
+    }
+    duration = Math.max(duration, seatCloseTiming(effect.pacing ?? 1, count).totalMs);
+  }
   // A countered spell's fizzle outlives its own event's beat.
   if (effects.some((effect) => effect.event.type === "SpellCountered")) {
     duration = Math.max(duration, COUNTER_FIZZLE_MS);
@@ -440,416 +513,10 @@ function stepDuration(
   return duration;
 }
 
-function isCombatPlayerDamage(
-  event: GameEvent,
-  playerId?: number,
-): event is Extract<GameEvent, { type: "DamageDealt" }> {
-  if (event.type !== "DamageDealt") return false;
-  if (!event.data.is_combat || !("Player" in event.data.target)) return false;
-  return playerId === undefined || event.data.target.Player === playerId;
-}
-
-function isDamageLifeLoss(
-  event: GameEvent,
-  playerId: number,
-): event is Extract<GameEvent, { type: "LifeChanged" }> {
-  return event.type === "LifeChanged" && event.data.player_id === playerId && event.data.amount < 0;
-}
-
-function playerDamageTarget(
-  event: Extract<GameEvent, { type: "DamageDealt" }>,
-): number {
-  if (!("Player" in event.data.target)) {
-    throw new Error("Expected player-targeted damage event");
-  }
-  return event.data.target.Player;
-}
-
-interface GroupedReplacement {
-  aggregateIndex: number;
-  maxMatchedDamageIndex: number;
-  skipIndices: Set<number>;
-  steps: AnimationStep[];
-}
-
-interface AggregateReplacements {
-  replacements: GroupedReplacement[];
-  fallbackBlockedIndices: Set<number>;
-}
-
-type CombatPlayerDamageEvent = Extract<GameEvent, { type: "DamageDealt" }>;
-
-interface DamageIndexEntry {
-  index: number;
-  event: CombatPlayerDamageEvent;
-}
-
-function sourceAmountMap(sourceAmounts: [number, number][]): Map<number, number> {
-  const amounts = new Map<number, number>();
-  for (const [sourceId, amount] of sourceAmounts) {
-    amounts.set(sourceId, (amounts.get(sourceId) ?? 0) + amount);
-  }
-  return amounts;
-}
-
-function isCombatDamageSideEffect(event: GameEvent | undefined): boolean {
-  return event?.type === "PlayerCounterChanged";
-}
-
-function damageIndexKey(playerId: number, sourceId: number, amount: number): string {
-  return `${playerId}:${sourceId}:${amount}`;
-}
-
-function buildCombatDamageIndex(
-  events: GameEvent[],
-  segmentStart: number,
-  segmentEnd: number,
-): Map<string, DamageIndexEntry[]> {
-  const index = new Map<string, DamageIndexEntry[]>();
-  for (let eventIndex = segmentStart; eventIndex <= segmentEnd; eventIndex++) {
-    const event = events[eventIndex];
-    if (!isCombatPlayerDamage(event)) continue;
-    const playerId = playerDamageTarget(event);
-    const key = damageIndexKey(playerId, event.data.source_id, event.data.amount);
-    const entries = index.get(key) ?? [];
-    entries.push({ index: eventIndex, event });
-    index.set(key, entries);
-  }
-  return index;
-}
-
-function findAdjacentLifeChange(
-  events: GameEvent[],
-  damageIndex: number,
-  segmentStart: number,
-  segmentEnd: number,
-  consumed: Set<number>,
-  playerId: number,
-): { lifeIndex: number; sideEffectIndices: number[] } | null {
-  const previousSideEffects: number[] = [];
-  for (let index = damageIndex - 1; index >= segmentStart; index--) {
-    if (consumed.has(index)) continue;
-    const event = events[index];
-    if (isCombatDamageSideEffect(event)) {
-      previousSideEffects.push(index);
-      continue;
-    }
-    if (isDamageLifeLoss(event, playerId)) {
-      return { lifeIndex: index, sideEffectIndices: previousSideEffects };
-    }
-    break;
-  }
-
-  const nextSideEffects: number[] = [];
-  for (let index = damageIndex + 1; index <= segmentEnd; index++) {
-    if (consumed.has(index)) continue;
-    const event = events[index];
-    if (isCombatDamageSideEffect(event)) {
-      nextSideEffects.push(index);
-      continue;
-    }
-    if (isDamageLifeLoss(event, playerId)) {
-      return { lifeIndex: index, sideEffectIndices: nextSideEffects };
-    }
-    break;
-  }
-
-  return null;
-}
-
-function adjacentCombatSideEffects(
-  events: GameEvent[],
-  damageIndex: number,
-  segmentStart: number,
-  segmentEnd: number,
-  consumed: Set<number>,
-): number[] {
-  const sideEffects: number[] = [];
-  for (let index = damageIndex - 1; index >= segmentStart; index--) {
-    if (consumed.has(index)) continue;
-    if (!isCombatDamageSideEffect(events[index])) break;
-    sideEffects.push(index);
-  }
-  for (let index = damageIndex + 1; index <= segmentEnd; index++) {
-    if (consumed.has(index)) continue;
-    if (!isCombatDamageSideEffect(events[index])) break;
-    sideEffects.push(index);
-  }
-  return sideEffects;
-}
-
-/**
- * One collapsed run of combat damage to a player. It is presented as a flurry,
- * not card slams, so it carries no strike band and keeps the flurry's own fixed
- * impact delay (`GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS`).
- */
-function buildGroupedStep(
-  playerId: number,
-  sourceIds: number[],
-  totalDamage: number,
-  hitCount: number,
-  lifeChanges: Map<number, AggregatedLifeChange>,
-  duration: number,
-): AnimationStep {
-  const effects: StepEffect[] = [
-    {
-      event: {
-        type: "GroupedDamageFlurry",
-        data: { player_id: playerId, source_ids: sourceIds, total_damage: totalDamage, hit_count: hitCount },
-      },
-      duration,
-    },
-  ];
-
-  for (const [lifePlayerId, change] of lifeChanges) {
-    if (change.amount === 0) continue;
-    effects.push({
-      event: {
-        type: "LifeChanged",
-        data: { player_id: lifePlayerId, amount: change.amount, new_total: change.newTotal },
-      },
-      duration: EVENT_DURATIONS.LifeChanged,
-      displayOnly: true,
-    });
-  }
-
-  return { effects, duration: stepDuration(effects) };
-}
-
-/** One collapsed run's net life change for a player, plus the total carried by
- *  its final consumed `LifeChanged` event. A collapsed run replaces N events
- *  with one synthesized event, so it uses that final event's report — never a
- *  sum of amounts, which replacement effects can make diverge from the real
- *  sequence, or an earlier total when the final event came from a pre-field peer. */
-interface AggregatedLifeChange {
-  amount: number;
-  /** `undefined` when the final consumed event came from a pre-field peer. */
-  newTotal: number | undefined;
-}
-
-function addLifeChange(
-  changes: Map<number, AggregatedLifeChange>,
-  playerId: number,
-  amount: number,
-  newTotal: number | undefined,
-): void {
-  const previous = changes.get(playerId);
-  changes.set(playerId, {
-    amount: (previous?.amount ?? 0) + amount,
-    newTotal,
-  });
-}
-
-function buildLifeChangeStep(lifeChanges: Map<number, AggregatedLifeChange>): AnimationStep {
-  const effects: StepEffect[] = [];
-  for (const [playerId, change] of lifeChanges) {
-    if (change.amount === 0) continue;
-    effects.push({
-      event: {
-        type: "LifeChanged",
-        data: { player_id: playerId, amount: change.amount, new_total: change.newTotal },
-      },
-      duration: EVENT_DURATIONS.LifeChanged,
-      displayOnly: true,
-    });
-  }
-  return { effects, duration: stepDuration(effects) };
-}
-
-function contiguousAggregateRunStart(aggregateIndices: number[], aggregatePosition: number): number {
-  let runStart = aggregatePosition;
-  while (
-    runStart > 0 &&
-    aggregateIndices[runStart - 1] + 1 === aggregateIndices[runStart]
-  ) {
-    runStart--;
-  }
-  return runStart;
-}
-
-function findPositiveLifeChanges(
-  events: GameEvent[],
-  segmentStart: number,
-  segmentEnd: number,
-  consumed: Set<number>,
-): { indices: Set<number>; changes: Map<number, AggregatedLifeChange> } {
-  const indices = new Set<number>();
-  const changes = new Map<number, AggregatedLifeChange>();
-  for (let index = segmentStart; index <= segmentEnd; index++) {
-    const event = events[index];
-    if (consumed.has(index) || event.type !== "LifeChanged" || event.data.amount <= 0) continue;
-    indices.add(index);
-    addLifeChange(changes, event.data.player_id, event.data.amount, event.data.new_total);
-  }
-  return { indices, changes };
-}
-
-function findAggregateReplacements(
-  events: GameEvent[],
-  pacingMultipliers: Record<PacingCategory, number>,
-): AggregateReplacements {
-  const aggregateIndices = events.reduce<number[]>((indices, event, index) => {
-    if (event.type === "CombatDamageDealtToPlayer") indices.push(index);
-    return indices;
-  }, []);
-  const replacements: GroupedReplacement[] = [];
-  const fallbackBlockedIndices = new Set<number>();
-  const duration = groupedCombatDamageDuration(pacingMultipliers);
-
-  for (let aggregatePosition = 0; aggregatePosition < aggregateIndices.length; aggregatePosition++) {
-    const aggregateIndex = aggregateIndices[aggregatePosition];
-    const event = events[aggregateIndex];
-    if (event.type !== "CombatDamageDealtToPlayer") continue;
-
-    const sourceAmounts = (event.data.source_amounts ?? []).filter(([, amount]) => amount > 0);
-    if (sourceAmounts.length < GROUPED_COMBAT_DAMAGE_THRESHOLD) continue;
-
-    const playerId = event.data.player_id;
-    const expectedAmounts = sourceAmountMap(sourceAmounts);
-    const matchedDamageIndices = new Set<number>();
-    const matchedLifeIndices = new Set<number>();
-    const consumedLifeChanges = new Map<number, AggregatedLifeChange>();
-    const runStartPosition = contiguousAggregateRunStart(aggregateIndices, aggregatePosition);
-    const previousAggregateIndex = aggregateIndices[runStartPosition - 1] ?? -1;
-    const segmentStart = previousAggregateIndex + 1;
-    const segmentEnd = aggregateIndex - 1;
-    const damageIndex = buildCombatDamageIndex(events, segmentStart, segmentEnd);
-
-    for (const [sourceId, amount] of expectedAmounts) {
-      const entries = damageIndex.get(damageIndexKey(playerId, sourceId, amount));
-      const matched = entries?.shift();
-      if (!matched) {
-        matchedDamageIndices.clear();
-        break;
-      }
-
-      const matchedIndex = matched.index;
-      matchedDamageIndices.add(matchedIndex);
-      const sideEffectIndices = adjacentCombatSideEffects(
-        events,
-        matchedIndex,
-        segmentStart,
-        segmentEnd,
-        matchedLifeIndices,
-      );
-      const lifeChange = findAdjacentLifeChange(
-        events,
-        matchedIndex,
-        segmentStart,
-        segmentEnd,
-        matchedLifeIndices,
-        playerId,
-      );
-      for (const sideEffectIndex of sideEffectIndices) matchedLifeIndices.add(sideEffectIndex);
-      if (lifeChange !== null) {
-        matchedLifeIndices.add(lifeChange.lifeIndex);
-        for (const sideEffectIndex of lifeChange.sideEffectIndices) matchedLifeIndices.add(sideEffectIndex);
-        const lifeEvent = events[lifeChange.lifeIndex];
-        if (lifeEvent.type === "LifeChanged") {
-          addLifeChange(
-            consumedLifeChanges,
-            lifeEvent.data.player_id,
-            lifeEvent.data.amount,
-            lifeEvent.data.new_total,
-          );
-        }
-      }
-    }
-
-    if (matchedDamageIndices.size !== expectedAmounts.size) {
-      for (let index = segmentStart; index < aggregateIndex; index++) {
-        fallbackBlockedIndices.add(index);
-      }
-      continue;
-    }
-
-    const skipIndices = new Set<number>([aggregateIndex, ...matchedDamageIndices, ...matchedLifeIndices]);
-    replacements.push({
-      aggregateIndex,
-      maxMatchedDamageIndex: Math.max(...matchedDamageIndices),
-      skipIndices,
-      steps: [
-        buildGroupedStep(
-          playerId,
-          [...expectedAmounts.keys()],
-          event.data.total_damage,
-          sourceAmounts.length,
-          consumedLifeChanges,
-          duration,
-        ),
-      ],
-    });
-  }
-
-  const replacementsByAggregate = new Map(replacements.map((replacement) => [replacement.aggregateIndex, replacement]));
-  for (let aggregatePosition = 0; aggregatePosition < aggregateIndices.length;) {
-    const runStartPosition = aggregatePosition;
-    let runEndPosition = aggregatePosition;
-    while (
-      runEndPosition + 1 < aggregateIndices.length &&
-      aggregateIndices[runEndPosition] + 1 === aggregateIndices[runEndPosition + 1]
-    ) {
-      runEndPosition++;
-    }
-
-    const runReplacements = aggregateIndices
-      .slice(runStartPosition, runEndPosition + 1)
-      .map((index) => replacementsByAggregate.get(index))
-      .filter((replacement): replacement is GroupedReplacement => replacement !== undefined);
-
-    if (runReplacements.length > 0) {
-      const previousAggregateIndex = aggregateIndices[runStartPosition - 1] ?? -1;
-      const segmentStart = previousAggregateIndex + 1;
-      const segmentEnd = aggregateIndices[runStartPosition] - 1;
-      const lifeWindowStart = Math.max(
-        segmentStart,
-        Math.max(...runReplacements.map((replacement) => replacement.maxMatchedDamageIndex)) + 1,
-      );
-      const consumed = new Set<number>();
-      for (const replacement of runReplacements) {
-        for (const index of replacement.skipIndices) consumed.add(index);
-      }
-      const positiveLife = findPositiveLifeChanges(events, lifeWindowStart, segmentEnd, consumed);
-      if (positiveLife.indices.size > 0) {
-        const targetReplacement = runReplacements.length === 1
-          ? runReplacements[0]
-          : runReplacements[runReplacements.length - 1];
-        for (const index of positiveLife.indices) targetReplacement.skipIndices.add(index);
-        if (runReplacements.length === 1) {
-          const groupedStep = targetReplacement.steps[0];
-          for (const [playerId, change] of positiveLife.changes) {
-            if (change.amount === 0) continue;
-            groupedStep.effects.push({
-              event: {
-                type: "LifeChanged",
-                data: { player_id: playerId, amount: change.amount, new_total: change.newTotal },
-              },
-              duration: EVENT_DURATIONS.LifeChanged,
-              displayOnly: true,
-            });
-          }
-          groupedStep.duration = stepDuration(groupedStep.effects);
-        } else {
-          targetReplacement.steps.push(buildLifeChangeStep(positiveLife.changes));
-        }
-      }
-    }
-
-    aggregatePosition = runEndPosition + 1;
-  }
-
-  return { replacements, fallbackBlockedIndices };
-}
 
 interface FallbackRun {
   nextIndex: number;
   step: AnimationStep;
-}
-
-interface EventRunCollapseRule {
-  threshold: number;
-  maxAnimatedUnits: number;
-  unitLength: (events: GameEvent[], index: number) => number;
 }
 
 function tokenCreationUnitLength(events: GameEvent[], index: number): number {
@@ -867,55 +534,27 @@ function tokenCreationUnitLength(events: GameEvent[], index: number): number {
   return 0;
 }
 
-function sameTypeUnitLength(eventType: GameEvent["type"]): EventRunCollapseRule["unitLength"] {
-  return (events, index) => (events[index]?.type === eventType ? 1 : 0);
-}
-
-const EVENT_RUN_COLLAPSE_RULES: EventRunCollapseRule[] = [
-  {
-    threshold: GROUPED_TOKEN_CREATION_THRESHOLD,
-    maxAnimatedUnits: GROUPED_TOKEN_CREATION_THRESHOLD,
-    unitLength: tokenCreationUnitLength,
-  },
-  {
-    threshold: GROUPED_EVENT_RUN_THRESHOLD,
-    maxAnimatedUnits: GROUPED_EVENT_RUN_THRESHOLD,
-    unitLength: sameTypeUnitLength("CounterAdded"),
-  },
-  {
-    threshold: GROUPED_EVENT_RUN_THRESHOLD,
-    maxAnimatedUnits: GROUPED_EVENT_RUN_THRESHOLD,
-    unitLength: sameTypeUnitLength("CounterRemoved"),
-  },
-];
-
-function findCollapsedEventRun(
+/** Every token a single action creates stays in one step, at any count: the
+ *  mock-up's stagger needs the whole batch, and dropping the tail would hide
+ *  tokens. A ZoneChanged that mounts a token stays with that token. */
+function findTokenCreationRun(
   events: GameEvent[],
   startIndex: number,
   pacingMultipliers: Record<PacingCategory, number>,
   cardDrawPresentation: CardDrawPresentation,
-  rule: EventRunCollapseRule,
 ): FallbackRun | null {
+  if (tokenCreationUnitLength(events, startIndex) === 0) return null;
+
   const effects: StepEffect[] = [];
-  let unitCount = 0;
   let index = startIndex;
-
   while (index < events.length) {
-    const unitLength = rule.unitLength(events, index);
+    const unitLength = tokenCreationUnitLength(events, index);
     if (unitLength === 0) break;
-
-    unitCount++;
-    if (unitCount <= rule.maxAnimatedUnits) {
-      for (let offset = 0; offset < unitLength; offset++) {
-        effects.push(
-          toEffect(events[index + offset], pacingMultipliers, cardDrawPresentation),
-        );
-      }
+    for (let offset = 0; offset < unitLength; offset++) {
+      effects.push(toEffect(events[index + offset], pacingMultipliers, cardDrawPresentation));
     }
     index += unitLength;
   }
-
-  if (unitCount <= rule.threshold) return null;
 
   return {
     nextIndex: index,
@@ -923,141 +562,6 @@ function findCollapsedEventRun(
   };
 }
 
-function findCollapsedEventRunByRule(
-  events: GameEvent[],
-  startIndex: number,
-  pacingMultipliers: Record<PacingCategory, number>,
-  cardDrawPresentation: CardDrawPresentation,
-): FallbackRun | null {
-  for (const rule of EVENT_RUN_COLLAPSE_RULES) {
-    const run = findCollapsedEventRun(
-      events,
-      startIndex,
-      pacingMultipliers,
-      cardDrawPresentation,
-      rule,
-    );
-    if (run) return run;
-  }
-  return null;
-}
-
-function matchingAdjacentDamageUnit(
-  events: GameEvent[],
-  index: number,
-  playerId: number | null,
-): {
-  damage: Extract<GameEvent, { type: "DamageDealt" }>;
-  consumed: number[];
-  lifeDelta: number;
-  lifeNewTotal: number | undefined;
-} | null {
-  const leadingSideEffects: number[] = [];
-  let firstIndex = index;
-
-  while (isCombatDamageSideEffect(events[firstIndex])) {
-    leadingSideEffects.push(firstIndex);
-    firstIndex++;
-  }
-
-  const first = events[firstIndex];
-  const interveningSideEffects: number[] = [];
-  let nextIndex = firstIndex + 1;
-  while (isCombatDamageSideEffect(events[nextIndex])) {
-    interveningSideEffects.push(nextIndex);
-    nextIndex++;
-  }
-  const next = events[nextIndex];
-
-  if (first?.type === "LifeChanged" && next && isCombatPlayerDamage(next, playerId ?? undefined)) {
-    const targetPlayer = playerDamageTarget(next);
-    if (isDamageLifeLoss(first, targetPlayer)) {
-      return {
-        damage: next,
-        consumed: [...leadingSideEffects, firstIndex, ...interveningSideEffects, nextIndex],
-        lifeDelta: first.data.amount,
-        lifeNewTotal: first.data.new_total,
-      };
-    }
-  }
-
-  if (first && isCombatPlayerDamage(first, playerId ?? undefined)) {
-    const targetPlayer = playerDamageTarget(first);
-    const trailingSideEffects: number[] = [];
-    let lifeIndex = firstIndex + 1;
-    while (
-      isCombatDamageSideEffect(events[lifeIndex]) &&
-      !isCombatPlayerDamage(events[lifeIndex + 1], playerId ?? undefined)
-    ) {
-      trailingSideEffects.push(lifeIndex);
-      lifeIndex++;
-    }
-    const lifeEvent = events[lifeIndex];
-    const consumed = [...leadingSideEffects, firstIndex, ...trailingSideEffects];
-    if (lifeEvent && isDamageLifeLoss(lifeEvent, targetPlayer)) {
-      return {
-        damage: first,
-        consumed: [...consumed, lifeIndex],
-        lifeDelta: lifeEvent.data.amount,
-        lifeNewTotal: lifeEvent.data.new_total,
-      };
-    }
-    return { damage: first, consumed, lifeDelta: 0, lifeNewTotal: undefined };
-  }
-
-  return null;
-}
-
-function findFallbackRun(
-  events: GameEvent[],
-  startIndex: number,
-  pacingMultipliers: Record<PacingCategory, number>,
-): FallbackRun | null {
-  const firstUnit = matchingAdjacentDamageUnit(events, startIndex, null);
-  if (!firstUnit) return null;
-
-  const playerId = playerDamageTarget(firstUnit.damage);
-  const sourceIds: number[] = [];
-  let totalDamage = 0;
-  const lifeChanges = new Map<number, AggregatedLifeChange>();
-  let hitCount = 0;
-  let index = startIndex;
-
-  while (index < events.length) {
-    const unit = matchingAdjacentDamageUnit(events, index, playerId);
-    if (!unit) break;
-    sourceIds.push(unit.damage.data.source_id);
-    totalDamage += unit.damage.data.amount;
-    if (unit.lifeDelta !== 0) {
-      addLifeChange(lifeChanges, playerId, unit.lifeDelta, unit.lifeNewTotal);
-    }
-    hitCount++;
-    index += unit.consumed.length;
-  }
-
-  if (hitCount < GROUPED_COMBAT_DAMAGE_THRESHOLD) return null;
-
-  const aggregateIndex = events.findIndex(
-    (event, eventIndex) => eventIndex >= index && event.type === "CombatDamageDealtToPlayer",
-  );
-  const segmentEnd = aggregateIndex === -1 ? index - 1 : aggregateIndex - 1;
-  const positiveLife = findPositiveLifeChanges(events, index, segmentEnd, new Set());
-  for (const [lifePlayerId, change] of positiveLife.changes) {
-    addLifeChange(lifeChanges, lifePlayerId, change.amount, change.newTotal);
-  }
-
-  return {
-    nextIndex: positiveLife.indices.size > 0 ? segmentEnd + 1 : index,
-    step: buildGroupedStep(
-      playerId,
-      sourceIds,
-      totalDamage,
-      hitCount,
-      lifeChanges,
-      groupedCombatDamageDuration(pacingMultipliers),
-    ),
-  };
-}
 
 /** The spells announced in `events` whose cast is still pending after them. */
 function pausedSpellAnnouncements(events: GameEvent[], state: AnnouncementState | null | undefined): Set<number> {
@@ -1100,10 +604,6 @@ export function normalizeEvents(
   }
   const steps: AnimationStep[] = [];
   let destructionTail: { step: AnimationStep; until: number } | null = null;
-  const { replacements: aggregateReplacements, fallbackBlockedIndices } = findAggregateReplacements(events, pacingMultipliers);
-  const replacementByAggregateIndex = new Map(
-    aggregateReplacements.map((replacement) => [replacement.aggregateIndex, replacement]),
-  );
   const skipIndices = meldPresentedZoneChanges(events);
   // CR 608.2b: the spell's stack exit is reported before the outcome that says
   // why. Pre-scan the batch so the move stands down (the fizzle owns the card)
@@ -1120,36 +620,20 @@ export function normalizeEvents(
     });
   }
   const announcements = pausedSpellAnnouncements(events, options?.announcementState);
-  for (const replacement of aggregateReplacements) {
-    for (const index of replacement.skipIndices) skipIndices.add(index);
-  }
 
   for (let index = 0; index < events.length; index++) {
-    if (skipIndices.has(index)) {
-      const replacement = replacementByAggregateIndex.get(index);
-      if (replacement) steps.push(...replacement.steps);
-      continue;
-    }
+    if (skipIndices.has(index)) continue;
     if (fizzleMoveIndices.has(index)) continue;
 
-    const collapsedRun = findCollapsedEventRunByRule(
+    const tokenRun = findTokenCreationRun(
       events,
       index,
       pacingMultipliers,
       cardDrawPresentation,
     );
-    if (collapsedRun) {
-      steps.push(collapsedRun.step);
-      index = collapsedRun.nextIndex - 1;
-      continue;
-    }
-
-    const fallbackRun = fallbackBlockedIndices.has(index)
-      ? null
-      : findFallbackRun(events, index, pacingMultipliers);
-    if (fallbackRun) {
-      steps.push(fallbackRun.step);
-      index = fallbackRun.nextIndex - 1;
+    if (tokenRun) {
+      steps.push(tokenRun.step);
+      index = tokenRun.nextIndex - 1;
       continue;
     }
 
@@ -1168,6 +652,7 @@ export function normalizeEvents(
         destructionTail.step.effects,
         ownerOfDraw,
         cardDrawPresentation,
+        options?.preEventState,
       );
       continue;
     }
@@ -1186,7 +671,12 @@ export function normalizeEvents(
         && lastStep.effects.every(({ event: other }) => other.type === destruction.type || leavesBattlefield(other) || libraryShuffle(other));
       if (lastStep && run) {
         lastStep.effects.push(effect);
-        lastStep.duration = stepDuration(lastStep.effects, ownerOfDraw, cardDrawPresentation);
+        lastStep.duration = stepDuration(
+          lastStep.effects,
+          ownerOfDraw,
+          cardDrawPresentation,
+          options?.preEventState,
+        );
       } else {
         steps.push({ effects: [effect], duration: effect.duration });
       }
@@ -1197,7 +687,12 @@ export function normalizeEvents(
     if (MERGE_TYPES.has(event.type) && steps.length > 0) {
       const lastStep = steps[steps.length - 1];
       lastStep.effects.push(effect);
-      lastStep.duration = stepDuration(lastStep.effects, ownerOfDraw, cardDrawPresentation);
+      lastStep.duration = stepDuration(
+        lastStep.effects,
+        ownerOfDraw,
+        cardDrawPresentation,
+        options?.preEventState,
+      );
       continue;
     }
 
@@ -1211,7 +706,12 @@ export function normalizeEvents(
       else delete effect.strikeBand;
       effect.duration = pair.slamming.duration;
       pair.step.effects.push(effect);
-      pair.step.duration = stepDuration(pair.step.effects, ownerOfDraw, cardDrawPresentation);
+      pair.step.duration = stepDuration(
+        pair.step.effects,
+        ownerOfDraw,
+        cardDrawPresentation,
+        options?.preEventState,
+      );
       continue;
     }
 
@@ -1219,7 +719,12 @@ export function normalizeEvents(
     if (grouping && steps.length > 0 && grouping(effect, steps[steps.length - 1])) {
       const lastStep = steps[steps.length - 1];
       lastStep.effects.push(effect);
-      lastStep.duration = stepDuration(lastStep.effects, ownerOfDraw, cardDrawPresentation);
+      lastStep.duration = stepDuration(
+        lastStep.effects,
+        ownerOfDraw,
+        cardDrawPresentation,
+        options?.preEventState,
+      );
       continue;
     }
 
@@ -1228,7 +733,7 @@ export function normalizeEvents(
     // merge paths above use. Every other single effect keeps its duration.
     steps.push({
       effects: [effect],
-      duration: stepDuration([effect], ownerOfDraw, cardDrawPresentation),
+      duration: stepDuration([effect], ownerOfDraw, cardDrawPresentation, options?.preEventState),
     });
   }
 

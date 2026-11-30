@@ -306,7 +306,6 @@ class AudioManager {
   playSfxForStep(effects: readonly StepEffect[], localSeat?: PlayerId): void {
     const typeCounts = new Map<string, number>();
     for (const effect of effects) {
-      if (effect.displayOnly) continue;
       const sfxKey = this.resolveSfxKey(effect.event);
       // Only this client's own draws are heard; a spectator's seat owns none.
       if (sfxKey === "CardDrawn" && (localSeat === undefined || effect.drawOwner !== localSeat)) continue;
@@ -639,7 +638,6 @@ class AudioManager {
    * hand is what gets presented, so that move carries the draw sound.
    */
   private resolveSfxKey(event: { type: string; data?: unknown }): string {
-    if (event.type === "GroupedDamageFlurry") return "DamageDealt";
     if (event.type === "ZoneChanged") {
       const data = event.data as { from?: string; to?: string } | undefined;
       if (data?.from === "Library" && data.to === "Hand") return "CardDrawn";

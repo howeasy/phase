@@ -2,6 +2,7 @@ import { motion } from "framer-motion";
 import { useEffect, useRef } from "react";
 
 import { batchGapMs, type BatchTiming } from "../../animation/batchTiming.ts";
+import { MILL_REVEAL_FLIGHT_MS, MILL_REVEAL_STAGGER_MS } from "../../animation/types.ts";
 import {
   ResolvedAnimationImage,
   type AnimationImageSnapshot,
@@ -26,9 +27,6 @@ interface MillRevealAnimationProps {
 
 const CARD_WIDTH = 80;
 const CARD_HEIGHT = 112;
-/** The gap between consecutive milled cards, before the step compresses it. */
-const MILL_STAGGER_MS = 80;
-const FLIGHT_DURATION = 0.35;
 
 function MillCardElement({
   card,
@@ -165,22 +163,18 @@ export function MillRevealAnimation({
 }: MillRevealAnimationProps) {
   const completedRef = useRef(false);
   const displayedCards = cards;
-  // One gap, compressed so this batch's last card still leaves inside the
-  // step's first half; the rule itself lives in batchTiming.
-  const gapMs = batchGapMs(MILL_STAGGER_MS, timing, timeScale);
+  // One gap for the batch: every card keeps the base 80 ms, and the step
+  // lasts until the last card lands. Nothing is compressed to fit.
+  const gapMs = batchGapMs(MILL_REVEAL_STAGGER_MS, timeScale);
   const lastIndex = Math.max(0, timing.index + displayedCards.length - 1);
   // Departures count from the step's start. A card presented after its turn
-  // leaves at once; one that leaves late flies faster, so it also lands inside
-  // the step.
+  // leaves at once but still flies its whole length; the step covers the delay.
   const elapsedMs = timing.elapsedMs ?? 0;
   const movementOf = (index: number) => {
     const departureMs = Math.max(index * gapMs, elapsedMs);
     return {
       delayMs: departureMs - elapsedMs,
-      flightMs: Math.max(
-        0,
-        Math.min(FLIGHT_DURATION * 1000 * timeScale, timing.stepMs - departureMs),
-      ),
+      flightMs: MILL_REVEAL_FLIGHT_MS * timeScale,
     };
   };
   const last = movementOf(lastIndex);

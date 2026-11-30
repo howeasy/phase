@@ -13,7 +13,6 @@ import {
   emitBlockClash,
   emitAttackBurst,
   emitSlamImpact,
-  emitDamageFlurry,
   emitForgeHeat,
   emitForgeStrike,
 } from "./particleEffects";
@@ -31,7 +30,6 @@ export interface ParticleCanvasHandle {
   slamImpact: (x: number, y: number, amount: number) => void;
   forgeStrike: (x: number, y: number, strength: number) => void;
   forgeHeat: (x: number, y: number, durationMs: number) => void;
-  damageFlurry: (fromPoints: { x: number; y: number }[], to: { x: number; y: number }, hitCount: number, totalDamage: number, durationMs: number) => void;
 }
 
 export const ParticleCanvas = forwardRef<ParticleCanvasHandle>(
@@ -109,10 +107,6 @@ export const ParticleCanvas = forwardRef<ParticleCanvasHandle>(
         forgeHeat(x, y, durationMs) {
           const s = getSystem();
           if (s) emitForgeHeat(s, x, y, durationMs);
-        },
-        damageFlurry(fromPoints, to, hitCount, totalDamage, durationMs) {
-          const s = getSystem();
-          if (s) emitDamageFlurry(s, fromPoints, to, hitCount, totalDamage, durationMs);
         },
       }),
       [getSystem],

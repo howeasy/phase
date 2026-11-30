@@ -52,29 +52,19 @@ export function defaultPacingMultipliers(): Record<PacingCategory, number> {
  *  category appear here. */
 const EVENT_PACING_CATEGORY: Record<string, PacingCategory> = {
   DamageDealt: "combat",
-  GroupedDamageFlurry: "combat",
 };
 
 export function eventCategory(eventType: string): PacingCategory {
   return EVENT_PACING_CATEGORY[eventType] ?? "effects";
 }
 
-export type GroupedDamageFlurryEvent = {
-  type: "GroupedDamageFlurry";
-  data: {
-    player_id: number;
-    source_ids: number[];
-    total_damage: number;
-    hit_count: number;
-  };
-};
-
-export type AnimationEvent = GameEvent | GroupedDamageFlurryEvent;
+/** The events a choreography can be asked to present. It is the engine's
+ *  event union; presentation never synthesizes an event of its own. */
+export type AnimationEvent = GameEvent;
 
 export interface StepEffect {
   event: AnimationEvent;
   duration: number;
-  displayOnly?: true;
   /** This effect's combat strike band, decided once by `normalizeEvents` from
    *  the pre-event state. Absent for non-combat damage and for calls with no
    *  pre-event state (today's fixed slam). */
@@ -85,8 +75,8 @@ export interface StepEffect {
    *  Absent (as in hand-built test steps) means neutral pacing. */
   pacing?: number;
   /** For a drawn card: the gap before the next draw into the same hand, before
-   *  pacing. Absent when the presented flight needs no per-draw stagger covered
-   *  by the step (the New style times its own flights inside today's beat). */
+   *  pacing. Absent when the presented plan needs no per-draw stagger covered
+   *  by the step (the New style batches its own flights by route). */
   drawStaggerMs?: number;
   /** For a drawn card: the player whose hand it joins, so the draw sound can be
    *  limited to this client's own draws. Absent when neither state lists it. */
@@ -106,15 +96,16 @@ export type PositionSnapshot = Map<number, DOMRect>;
 
 /** Combat pacing defaults (normal speed). */
 export const COMBAT_ENGAGEMENT_DURATION_MS = 900;
-export const GROUPED_COMBAT_DAMAGE_THRESHOLD = 12;
-export const GROUPED_COMBAT_DAMAGE_DURATION_MS = 1800;
-export const GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS = 520;
-export const DAMAGE_FLURRY_SOURCE_SAMPLE_LIMIT = 16;
-export const DAMAGE_FLURRY_PROJECTILE_MIN = 8;
-export const DAMAGE_FLURRY_PROJECTILE_MAX = 32;
-export const DAMAGE_FLURRY_TRAIL_PARTICLE_MAX = 96;
-export const GROUPED_EVENT_RUN_THRESHOLD = 8;
-export const GROUPED_TOKEN_CREATION_THRESHOLD = GROUPED_EVENT_RUN_THRESHOLD;
+
+/** One milled card's flight, before pace, and the gap between consecutive
+ *  cards. Every card keeps the gap; the step lasts until the last one lands. */
+export const MILL_REVEAL_FLIGHT_MS = 350;
+export const MILL_REVEAL_STAGGER_MS = 80;
+
+/** How long a card VFX layer may hold an effect before handing it back to
+ *  Classic (its face-readiness deadline). A step that covers a deferred
+ *  fallback must include this, so the fallback is not squeezed to fit. */
+export const CARD_VFX_FALLBACK_MAX_MS = 150;
 
 /** Base duration of the meld forge-and-flip animation, before pacing. */
 export const MELD_FORGE_DURATION_MS = 3200;
@@ -176,8 +167,8 @@ export const DEFAULT_DURATION = 200;
  * in this long (before the animation-speed multiplier), and two draws into the
  * same hand in one step leave this far apart. The step's duration covers the
  * last flight of each hand, so a draw never adds a second timed step. The New
- * style's layer times its own flights inside today's `ZoneChanged` beat
- * instead — see {@link CardDrawPresentation}.
+ * style's layer batches its own flights by route instead — see
+ * {@link CardDrawPresentation}.
  */
 export const CARD_DRAW_FLIGHT_MS = 450;
 export const CARD_DRAW_FLIGHT_STAGGER_MS = 120;
@@ -186,8 +177,8 @@ export const CARD_DRAW_FADE_MS = 250;
 
 /** How the resolved presentation draws a card, which decides what the drawn
  *  card's step must cover:
- *  - `new`: the card VFX layer's own flight, timed inside today's ZoneChanged
- *    beat (no extra coverage).
+ *  - `new`: the card VFX layer's own flight, batched by route with the full
+ *    90 ms gap, plus a deferred Classic fallback.
  *  - `flight`: the Classic DOM flight and its per-draw stagger.
  *  - `fade`: reduced motion's in-place fade and its per-draw stagger. */
 export type CardDrawPresentation = "new" | "flight" | "fade";
@@ -206,9 +197,6 @@ export const CARD_SLAM_TOTAL_MS = 500;
 export const CARD_SLAM_RETURN_MS = CARD_SLAM_TOTAL_MS - CARD_SLAM_FLIGHT_MS;
 
 export function isPlayerDamageAnimationEvent(event: AnimationEvent, playerId: number): boolean {
-  if (event.type === "GroupedDamageFlurry") {
-    return event.data.player_id === playerId;
-  }
   return event.type === "DamageDealt" && "Player" in event.data.target && event.data.target.Player === playerId;
 }
 
@@ -225,7 +213,6 @@ export function impactDelayMsForAnimationEvent(
   causeState: GameState | null = null,
   strikeBand?: CombatStrikeBand,
 ): number {
-  if (event.type === "GroupedDamageFlurry") return GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS;
   if (event.type === "DamageDealt") {
     if ("Player" in event.data.target) {
       return damageCauseOf(event, causeState)
@@ -244,14 +231,13 @@ export function impactDelayMsForAnimationEvent(
  * before the speed multiplier.
  *
  * A life change is presented by whatever hit caused it — a card slam or damage
- * cause for direct player damage, the flurry for a collapsed swarm — so the delay comes from that
- * impact event, and is zero when the change has no hit behind it (a drain, a
- * paid cost). The displayed total, its flash, and the impact VFX must land
- * together, so every one of them resolves the delay here rather than each
- * picking its own impact event out of the step.
+ * cause for direct player damage — so the delay comes from that impact event,
+ * and is zero when the change has no hit behind it (a drain, a paid cost). The
+ * displayed total, its flash, and the impact VFX must land together, so every
+ * one of them resolves the delay here rather than each picking its own impact
+ * event out of the step.
  */
 export function lifeChangeImpactDelayMs(
-  lifeEffect: StepEffect,
   effects: readonly StepEffect[],
   playerId: number,
   causeState: GameState | null = null,
@@ -259,12 +245,8 @@ export function lifeChangeImpactDelayMs(
   const playerDamageEffect = effects.find(
     (effect) => isPlayerDamageAnimationEvent(effect.event, playerId),
   );
-  const groupedDamageEffect = lifeEffect.displayOnly
-    ? effects.find((effect) => effect.event.type === "GroupedDamageFlurry")
-    : undefined;
-  const impactEvent = playerDamageEffect?.event ?? groupedDamageEffect?.event;
-  return impactEvent
-    ? impactDelayMsForAnimationEvent(impactEvent, causeState, playerDamageEffect?.strikeBand)
+  return playerDamageEffect
+    ? impactDelayMsForAnimationEvent(playerDamageEffect.event, causeState, playerDamageEffect.strikeBand)
     : 0;
 }
 

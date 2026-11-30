@@ -382,9 +382,6 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     () => ({
       stepEffects: activeStep?.effects ?? NO_STEP_EFFECTS,
       owningStepMs: (activeStep?.duration ?? 0) * speedMultiplier,
-      // The effects below are presented as the step starts, so the whole
-      // duration is still ahead of them.
-      remainingStepMs: (activeStep?.duration ?? 0) * speedMultiplier,
       snapshotSeq: activeStep?.snapshotSeq ?? 0,
       pace: speedMultiplier,
       vfxQuality,

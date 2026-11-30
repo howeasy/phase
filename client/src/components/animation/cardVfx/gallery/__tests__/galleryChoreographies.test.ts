@@ -19,7 +19,6 @@ describe("gallery stories reach their choreography", () => {
   it.each([
     ["meld", "Melded"],
     ["cardsRevealed", "CardsRevealed"],
-    ["damageFlurry", "GroupedDamageFlurry"],
   ])("%s presents %s", (name, kind) => {
     expect(presentedKinds(name)).toContain(kind);
   });

@@ -61,7 +61,7 @@ export function LifeTotal({ playerId, size = "default", hideLabel = false }: Lif
 
       // Same delay the overlay records the new total on, so the flash and the
       // number it is flashing about land together.
-      const impactDelay = lifeChangeImpactDelayMs(effect, activeStep.effects, playerId, damageCauseState());
+      const impactDelay = lifeChangeImpactDelayMs(activeStep.effects, playerId, damageCauseState());
       if (impactDelay > 0) {
         impactTimerRef.current = setTimeout(flashLifeChange, impactDelay * pace);
       } else {

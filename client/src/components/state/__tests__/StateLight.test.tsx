@@ -67,10 +67,17 @@ describe("StateLight", () => {
     expect(lit.get("opacity")).toBe("1");
     expect(lit.get("transition-duration")).toBe("0.9s, 0.55s, 0.4s");
 
-    // The wash weight is shared: no tone overrides the subtle strength.
+    // Rose and amber keep the subtle strength. Emerald, your priority, has the
+    // approved dark-backed glow and edge, which breathes while lit.
     expect(declarationsOf('.state-light[data-state-tone="rose"]')).toHaveLength(0);
-    expect(declarationsOf('.state-light[data-state-tone="emerald"]')).toHaveLength(0);
     expect(declarationsOf('.state-light[data-state-tone="amber"]')).toHaveLength(0);
+    expect(
+      declarations('.state-light[data-state-tone="emerald"]').get("background"),
+    ).toContain("rgb(2 20 14 / 0.7)");
+    expect(
+      declarations('.state-light[data-state-tone="emerald"][data-state-lit="true"]')
+        .get("animation"),
+    ).toContain("state-light-breathe");
   });
 
   it("gives rose a still border and glow instead of the plate pulse", () => {

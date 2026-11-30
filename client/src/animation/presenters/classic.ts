@@ -615,14 +615,6 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
     slamImpact: (x, y, amount) => deps.particleRef.current?.slamImpact(x, y, amount),
     forgeStrike: (x, y, strength) => deps.particleRef.current?.forgeStrike(x, y, strength),
     forgeHeat: (x, y, durationMs) => deps.particleRef.current?.forgeHeat(x, y, durationMs),
-    damageFlurry: (fromPoints, to, hitCount, totalDamage, durationMs) =>
-      deps.particleRef.current?.damageFlurry(
-        fromPoints,
-        to,
-        hitCount,
-        totalDamage,
-        durationMs,
-      ),
   };
 
   return {

@@ -792,7 +792,7 @@ const GRIT: Vec3 = [0.19, 0.16, 0.13];
 
 interface BlowContext extends EffectParts {
   T: Vec2;
-  /** The blow's direction, or `null` (a flurry of hits) to throw dust all round. */
+  /** The blow's direction, or `null` (a hit with no one direction) to throw dust all round. */
   dir: Vec2 | null;
   span: number;
   scale: number;
@@ -889,7 +889,7 @@ export function createDamageStrike(
 }
 
 export interface DamageBlowParams {
-  /** The striking creature's surface; `null` (a flurry of hits) has no one direction. */
+  /** The striking creature's surface; `null` when a hit has no one direction. */
   from: CardPose | null;
   /** The struck surface: the creature, or the player's HUD. */
   to: CardPose;

@@ -15,7 +15,7 @@ import { buildGameState, buildLegalActionsResult } from "../../test/factories/ga
 import {
   CARD_DRAW_FADE_MS,
   CARD_DRAW_FLIGHT_MS,
-  EVENT_DURATIONS,
+  CARD_VFX_FALLBACK_MAX_MS,
 } from "../../animation/types";
 
 const DRAWN = 50;
@@ -83,11 +83,13 @@ afterEach(() => {
 });
 
 describe("a drawn card's step follows the resolved presentation", () => {
-  it("keeps the New style's today timing while its layer presents the flight", () => {
+  it("covers the New style's flight and a deferred Classic fallback", () => {
     useAnimationStore.getState().setCardVfxReady(true);
     expect(resolvedCardDrawPresentation()).toBe("new");
 
-    return expect(presentedDraw()).resolves.toBe(EVENT_DURATIONS.ZoneChanged);
+    return expect(presentedDraw()).resolves.toBe(
+      CARD_VFX_FALLBACK_MAX_MS + CARD_DRAW_FLIGHT_MS,
+    );
   });
 
   it("covers the Classic flight when the New style's layer does not present", () => {

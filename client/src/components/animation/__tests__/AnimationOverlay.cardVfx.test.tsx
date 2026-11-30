@@ -4,10 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameObject, GameState } from "../../../adapter/types.ts";
 import {
-  type AnimationEvent,
   type AnimationStep,
   CARD_SLAM_FLIGHT_MS,
-  impactDelayMsForAnimationEvent,
 } from "../../../animation/types.ts";
 import { currentSnapshot } from "../../../hooks/useGameDispatch.ts";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
@@ -64,7 +62,6 @@ const particles = vi.hoisted(() => ({
   slamImpact: vi.fn(),
   forgeStrike: vi.fn(),
   forgeHeat: vi.fn(),
-  damageFlurry: vi.fn(),
 }) satisfies ParticleCanvasHandle);
 
 vi.mock("../ParticleCanvas.tsx", async () => {
@@ -391,28 +388,6 @@ describe("AnimationOverlay combat blows", () => {
     act(() => giveUp());
     advance(60);
     expect(struck.style.rotate).not.toBe("");
-  });
-
-  it("V12-4: a flurry of hits on a player lands one blow with no one direction, else its Classic burst", () => {
-    layer.supported = true;
-    layer.present.mockImplementation((_spec, classic) => classic());
-    const flurry: AnimationEvent = {
-      type: "GroupedDamageFlurry",
-      data: { player_id: 1, source_ids: [X], total_damage: 9, hit_count: 3 },
-    };
-    act(() => {
-      useGameStore.setState({ gameState: buildGameState({ objects: buildObjectMap(elves.onBattlefield().build()) }) });
-      useAnimationStore.getState().enqueueSteps([{ effects: [{ event: flurry, duration: 500 }], duration: 500 }], 1);
-    });
-
-    renderOverlay();
-
-    const impactDelayMs = impactDelayMsForAnimationEvent(flurry);
-    expect(layer.present.mock.calls.map(([spec]) => spec)).toEqual([
-      { kind: "blow", sourceId: null, target: { Player: 1 }, amount: 9, pace: 1, startMs: expect.any(Number), impactDelayMs },
-    ]);
-    advance(impactDelayMs + 10);
-    expect(particles.playerDamage).toHaveBeenCalledTimes(1);
   });
 
   it("V12-4: the Classic style keeps today's slam: particles at the impact, no blow and no knockback", () => {

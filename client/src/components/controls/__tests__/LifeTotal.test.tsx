@@ -2,10 +2,7 @@ import { act } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS,
-  type AnimationStep,
-} from "../../../animation/types.ts";
+import type { AnimationStep } from "../../../animation/types.ts";
 import { type QueuedStep, useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
@@ -42,29 +39,6 @@ function combatDamageStep(playerId: number, amount: number): QueuedStep {
         },
         duration: 900,
       } as AnimationStep["effects"][number],
-    ],
-  };
-}
-
-function groupedDamageStep(playerId: number, lifeAmount?: number, lifePlayerId = playerId): QueuedStep {
-  return {
-    duration: 900,
-    snapshotSeq: 1,
-    effects: [
-      {
-        event: {
-          type: "GroupedDamageFlurry",
-          data: { player_id: playerId, source_ids: [1, 2, 3], total_damage: 3, hit_count: 3 },
-        },
-        duration: 900,
-      },
-      ...(lifeAmount == null
-        ? []
-        : [{
-            event: { type: "LifeChanged" as const, data: { player_id: lifePlayerId, amount: lifeAmount } },
-            duration: 300,
-            displayOnly: true as const,
-          }]),
     ],
   };
 }
@@ -119,31 +93,6 @@ describe("LifeTotal", () => {
     expect(screen.getByText("15")).toBeInTheDocument();
   });
 
-  it("does not derive a grouped flurry life total from its display event", () => {
-    render(<LifeTotal playerId={0} />);
-    expect(screen.getByText("20")).toBeInTheDocument();
-
-    act(() => {
-      useAnimationStore.setState({ activeStep: groupedDamageStep(0, -3) });
-    });
-
-    act(() => {
-      vi.advanceTimersByTime(GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS);
-    });
-    expect(screen.getByText("20")).toBeInTheDocument();
-  });
-
-  it("does not move life for grouped flurry without a consumed LifeChanged effect", () => {
-    render(<LifeTotal playerId={0} />);
-
-    act(() => {
-      useAnimationStore.setState({ activeStep: groupedDamageStep(0) });
-      vi.advanceTimersByTime(GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS);
-    });
-
-    expect(screen.getByText("20")).toBeInTheDocument();
-  });
-
   it("renders the engine's unbounded life as ∞ and still flashes a life change", () => {
     useGameStore.setState({
       gameState: buildGameState({ derived: { life_magnitude: { 1: "Unbounded" } } }),
@@ -171,20 +120,6 @@ describe("LifeTotal", () => {
       });
     });
     expect(screen.getByText("∞")).toHaveClass("bg-green-500/30");
-  });
-
-  it("does not derive a lifelink gain from a grouped flurry display event", () => {
-    render(<LifeTotal playerId={1} />);
-    expect(screen.getByText("20")).toBeInTheDocument();
-
-    act(() => {
-      useAnimationStore.setState({ activeStep: groupedDamageStep(0, 3, 1) });
-    });
-
-    act(() => {
-      vi.advanceTimersByTime(GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS);
-    });
-    expect(screen.getByText("20")).toBeInTheDocument();
   });
 
   describe("a seat with no life total (the Horde)", () => {

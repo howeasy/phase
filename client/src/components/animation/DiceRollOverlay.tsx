@@ -191,7 +191,9 @@ export function DiceRollOverlay() {
               it describes on every screen instead of pinned to the viewport
               edge. The hint's size follows the viewport: fixed `text-xs` was
               unreadable on 1440p and 4K displays. */}
-          <div className="flex w-full flex-col items-center gap-4">
+          {/* `relative`: without it the blurred backdrop button, being
+              positioned, paints over the hint. */}
+          <div className="relative flex w-full flex-col items-center gap-4">
             <DiceRollBoundary
               key={`${diceRollKey(diceRoll)}:${animate ? "animated" : "static"}`}
               fallback={<DiceRollContent payload={diceRoll} animate={false} />}

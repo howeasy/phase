@@ -65,13 +65,16 @@ describe("gaps motion: the mock-up's numbers", () => {
     expect(timing.totalMs).toBe(SEAT_CLOSE_TOTAL_MS);
   });
 
-  it("spends the lift stagger budget on a wide board instead of overrunning", () => {
+  it("keeps the 40 ms lift stagger on a wide board and closes after the last lift", () => {
     const timing = seatCloseTiming(1, 20);
     const lastStart = timing.liftDelaysMs[timing.liftDelaysMs.length - 1] ?? 0;
-    // 100 ms of stagger maximum, so the last card is airborne before 380 ms.
-    expect(lastStart).toBeLessThanOrEqual(180);
-    expect(lastStart + timing.liftMs).toBeLessThanOrEqual(SEAT_CLOSE_TOTAL_MS);
-    expect(timing.totalMs).toBe(SEAT_CLOSE_TOTAL_MS);
+    // Never compressed: the 20th card starts 19 × 40 ms after the first.
+    expect(lastStart).toBe(80 + 19 * 40);
+    expect(timing.liftMs).toBe(120);
+    expect(lastStart + timing.liftMs).toBe(960);
+    // The reflow and the whole close follow the last lift.
+    expect(timing.reflowDelayMs).toBe(960);
+    expect(timing.totalMs).toBe(960 + 160);
   });
 
   it("riffles five cards 12 ms apart and covers the last start", () => {
