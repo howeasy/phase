@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameAction, GameObject, GameState, WaitingFor } from "../../../adapter/types.ts";
@@ -14,6 +14,8 @@ import {
   buildPriorityWaitingFor,
 } from "../../../test/factories/gameStateFactory.ts";
 import { DialogAttachmentCard } from "../DialogAttachmentCard.tsx";
+import { resetPriorityPauseClock } from "../../../hooks/useRosePriorityLight.ts";
+import { PRIORITY_PAUSE_MS } from "../../../viewmodel/stateDisplay.ts";
 
 /**
  * `DialogAttachmentCard` adoption of the shared activation authority
@@ -205,6 +207,27 @@ describe("DialogAttachmentCard activation gate", () => {
 
     seed({ legalActionsByObject: bucket });
     expect(interactiveCard()).not.toBeNull();
+  });
+
+  // R69: the same activation ring must wait out the shared priority pause, like
+  // every battlefield ring. Same bucket on both arms; only the clock has
+  // advanced. A quick automatic pass can therefore never flash this dialog.
+  it("paints its activation ring only after the ordinary priority pause", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    resetPriorityPauseClock();
+    try {
+      seed({ legalActionsByObject: { [String(CURSE_ID)]: [CURSE_TAP] } });
+      // Interactive immediately — only the decoration waits.
+      expect(interactiveCard()).not.toBeNull();
+      expect(interactiveCard()!.className).not.toContain("ring-cyan-400");
+
+      act(() => { vi.advanceTimersByTime(PRIORITY_PAUSE_MS); });
+      expect(interactiveCard()!.className).toContain("ring-cyan-400");
+    } finally {
+      act(() => { resetPriorityPauseClock(); });
+      vi.useRealTimers();
+    }
   });
 
   // The seat axis of the same gate: at a Priority prompt this viewer cannot act

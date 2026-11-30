@@ -82,11 +82,16 @@ function renderOverflow(options: {
   zone?: "lands" | "support" | "creatures";
   opponent?: boolean;
   splitOverview?: boolean;
+  /** Tile-oriented tests force the explicit mode; the measured-fit tests pass
+   *  "auto" and drive the pane geometry themselves. */
+  collapseMode?: "auto" | "on" | "off";
 } = {}) {
   const groups = options.groups ?? makeGroups(9);
   const objects = options.objects ?? buildObjectMap(
     ...groups.flatMap((group) => group.ids).map((id) => makeObject(id)),
   );
+  const collapseMode = options.collapseMode ?? "on";
+  usePreferencesStore.setState({ collapseLands: collapseMode, collapseSupport: collapseMode });
   useGameStore.setState({ gameState: makeState(objects) });
   return render(
     <BoardInteractionContext.Provider
@@ -147,13 +152,16 @@ describe("BattlefieldZoneOverflow", () => {
     cleanup();
     useGameStore.setState({ gameState: null, spellCosts: {} });
     useUiStore.setState({ inspectedObjectId: null, inspectedFaceIndex: 0, previewSticky: false });
+    usePreferencesStore.setState({ collapseLands: "auto", collapseSupport: "auto" });
   });
 
   it("a split land can grow with demand but cannot shrink below the pane's shipped front", () => {
     const { cardSize, battlefieldCardDisplay } = usePreferencesStore.getState();
     try {
       usePreferencesStore.setState({ cardSize: "small", battlefieldCardDisplay: "art_crop" });
-      const { container } = renderOverflow({ groups: makeGroups(1), opponent: true, splitOverview: true });
+      const { container } = renderOverflow({
+        groups: makeGroups(1), opponent: true, splitOverview: true, collapseMode: "auto",
+      });
       vi.spyOn(container.querySelector("[data-row-ruler]")!, "getBoundingClientRect")
         .mockReturnValue(new DOMRect(0, 0, 100, 85));
       Object.defineProperties(container, { clientWidth: { configurable: true, value: 400 }, clientHeight: { value: 200 } });
@@ -182,30 +190,77 @@ describe("BattlefieldZoneOverflow", () => {
     expect(container.querySelector('[data-grouped-ids~="9"]')).toBe(summary);
   });
 
-  it("collapses by distinct stack count, not body count", () => {
-    // 7 Forests + 2 duals reads as 2 visible stacks — far under the threshold —
-    // so a big-but-uniform land row must NOT collapse into the summary tile even
-    // though its body count (9) is high. The crowding metric tracks distinct
-    // stacks (what the player actually sees), not raw object count.
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: 500 });
-    const groups: GroupedPermanentType[] = [
-      { name: "Forest", ids: [1, 2, 3, 4, 5, 6, 7], count: 7, representative: {} as GroupedPermanentType["representative"], isUnboundedPile: false },
-      { name: "Vernal Fen", ids: [8, 9], count: 2, representative: {} as GroupedPermanentType["representative"], isUnboundedPile: false },
-    ];
+  it("sizes a split summary tile from the pane, not a fixed minimum width", () => {
+    renderOverflow({ groups: makeGroups(9), opponent: true, splitOverview: true });
 
-    renderOverflow({ groups });
+    const tile = screen.getByRole("button", { name: /open lands drawer/i });
+    expect(tile.className).toContain("min-w-0");
+    expect(tile.className).toContain("w-full");
+    expect(tile.className).not.toContain("min-w-[6.5rem]");
+    expect(tile.parentElement?.className).toContain("w-full");
+    expect(tile.parentElement?.className).toContain("max-w-[9rem]");
+  });
 
+  /** Drive the row's measured lane: the ruler is the natural face and the
+   *  test container is the pane whose width/height the row measures. */
+  function measurePane(
+    container: HTMLElement,
+    pane: { width: number; height: number },
+    face = { width: 100, height: 100 },
+  ) {
+    vi.spyOn(container.querySelector("[data-row-ruler]")!, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 0, face.width, face.height));
+    Object.defineProperties(container, {
+      clientWidth: { configurable: true, value: pane.width },
+      clientHeight: { configurable: true, value: pane.height },
+    });
+    act(() => { window.dispatchEvent(new Event("resize")); });
+  }
+
+  it("keeps a land row inline while the measured pane fits, however many stacks it holds", () => {
+    // The old Auto behaviour collapsed at eight distinct stacks. Measurement
+    // now decides: nine stacks fit a wide pane at their natural face, so the
+    // row stays and the summary tile never appears.
+    const { container } = renderOverflow({ groups: makeGroups(9), collapseMode: "auto" });
+    measurePane(container, { width: 1800, height: 400 });
+
+    expect(screen.queryByRole("button", { name: /open lands drawer/i })).toBeNull();
+    expect(container.querySelectorAll("[data-permanent-card]").length).toBeGreaterThan(0);
+  });
+
+  it("collapses by measured fit when the pane cannot hold the row at its shrink floor", () => {
+    const { container } = renderOverflow({ groups: makeGroups(9), collapseMode: "auto" });
+    // 40px cannot hold one 100px face even shrunk to auto's 45% floor
+    // (0.45 × 100 × 1.176 ≈ 53px wide).
+    measurePane(container, { width: 40, height: 400 });
+
+    expect(screen.getByRole("button", { name: /open lands drawer/i })).toBeInTheDocument();
+  });
+
+  it("keeps explicit On and Off working over the measured row", () => {
+    const { container } = renderOverflow({ groups: makeGroups(2), collapseMode: "auto" });
+    measurePane(container, { width: 900, height: 300 });
+    expect(screen.queryByRole("button", { name: /open lands drawer/i })).toBeNull();
+
+    act(() => usePreferencesStore.setState({ collapseLands: "on" }));
+    expect(screen.getByRole("button", { name: /open lands drawer/i })).toBeInTheDocument();
+
+    act(() => usePreferencesStore.setState({ collapseLands: "off" }));
+    // The row remounts for the explicit mode; measure it again before judging.
+    measurePane(container, { width: 900, height: 300 });
     expect(screen.queryByRole("button", { name: /open lands drawer/i })).toBeNull();
   });
 
-  it("collapses once distinct stacks exceed the threshold", () => {
-    // Nine distinct single-card stacks clear the desktop threshold (8), so the
-    // row collapses into the summary tile — the aggregate-space signal the
-    // stack-count metric is meant to catch.
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1400 });
-    renderOverflow({ groups: makeGroups(9) });
-
+  it("keeps the row under explicit Off when it only fits below Auto's floor", () => {
+    const { container } = renderOverflow({ groups: makeGroups(1), collapseMode: "auto" });
+    // One face needs ~53px at auto's 45% floor, but ~24px at Off's 20% floor.
+    measurePane(container, { width: 40, height: 300 });
     expect(screen.getByRole("button", { name: /open lands drawer/i })).toBeInTheDocument();
+
+    act(() => usePreferencesStore.setState({ collapseLands: "off" }));
+    measurePane(container, { width: 40, height: 300 });
+    expect(screen.queryByRole("button", { name: /open lands drawer/i })).toBeNull();
+    expect(container.querySelector("[data-permanent-card]")).not.toBeNull();
   });
 
   it("summarizes available land mana with counted pips", () => {
@@ -228,21 +283,21 @@ describe("BattlefieldZoneOverflow", () => {
     expect(screen.queryByRole("dialog", { name: /lands/i })).not.toBeInTheDocument();
   });
 
-  it("releases the scroll lock and does not reopen after crossing the threshold twice", () => {
+  it("releases the scroll lock and does not reopen when the mode stops collapsing", () => {
     const groups = makeGroups(9);
     const before = document.body.style.overflow;
-    const zone = (count: number) => (
-      <BattlefieldZoneOverflow groups={groups.slice(0, count)} zone="support" side="right" />
-    );
+    usePreferencesStore.setState({ collapseSupport: "on" });
     useGameStore.setState({ gameState: makeState(buildObjectMap(...groups.map((g) => makeObject(g.ids[0])))) });
-    const { rerender } = render(zone(9));
+    render(<BattlefieldZoneOverflow groups={groups} zone="support" side="right" />);
     fireEvent.click(screen.getByRole("button", { name: /open support drawer/i }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(document.body.style.overflow).toBe("hidden");
-    rerender(zone(8));
+
+    act(() => usePreferencesStore.setState({ collapseSupport: "off" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.body.style.overflow).toBe(before);
-    rerender(zone(9));
+
+    act(() => usePreferencesStore.setState({ collapseSupport: "on" }));
     expect(screen.getByRole("button", { name: /open support drawer/i })).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -496,8 +551,9 @@ describe("BattlefieldZoneOverflow", () => {
       expect(fan).toHaveFocus();
     });
 
-    it("keeps a moderate creature count inline (does not reuse the lower land threshold)", () => {
-      // 9 groups would collapse a lands zone, but creatures get more room.
+    it("keeps a moderate creature count inline (no count-based collapse)", () => {
+      // Creatures are never pre-collapsed from a stack count; only measured fit
+      // or the explicit mode can trade the row for the drawer.
       renderCreatures(9);
       expect(screen.queryByRole("button", { name: /open creatures drawer/i })).not.toBeInTheDocument();
     });

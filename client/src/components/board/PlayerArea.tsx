@@ -33,16 +33,16 @@ import { ColumnEdgeHandle } from "../flexlayout/ColumnEdgeHandle.tsx";
 import { CellAlignControl } from "../flexlayout/CellAlignControl.tsx";
 import type { DraggableTarget } from "../../hooks/useDraggableWidget.ts";
 
-/** Base scales — used when few cards; shrinks as more are added.
- *  On compact-height (landscape phones), lands shrink hard so creatures
+/** Base scales — the row's requested face. Crowding is resolved by the row's
+ *  own measured fit (`BattlefieldRow`), never by a count here, so four lands
+ *  keep their natural size until the pane actually runs out of room.
+ *  On compact-height (landscape phones), lands start smaller so creatures
  *  (which players actually interact with — attack, block, P/T, abilities)
  *  get vertical breathing room. */
 const LAND_BASE_SCALE = 0.82;
 const LAND_BASE_SCALE_COMPACT = 0.42;
 const OTHER_BASE_SCALE = 0.92;
 const OTHER_BASE_SCALE_COMPACT = 0.42;
-/** Minimum scale floor */
-const MIN_ZONE_SCALE = 0.35;
 
 /**
  * A focused opponent's board is measured against the lane its creature row
@@ -62,14 +62,6 @@ const FOCUSED_OPPONENT_SCALE_STYLE = {
   "--art-crop-w": "calc(var(--art-crop-base) * var(--art-crop-viewport-scale))",
   "--art-crop-h": "calc(var(--art-crop-w) * 0.75)",
 } as CSSProperties;
-
-/** Compute dynamic scale that shrinks as group count increases */
-function zoneScale(baseScale: number, groupCount: number): number {
-  if (groupCount <= 3) return baseScale;
-  // Inverse-sqrt decay past threshold, floored at MIN_ZONE_SCALE
-  const excess = groupCount - 3;
-  return Math.max(MIN_ZONE_SCALE, baseScale / Math.sqrt(1 + excess * 0.2));
-}
 
 function zoneStyle(scale: number): React.CSSProperties {
   return {
@@ -289,20 +281,19 @@ export function PlayerArea({
     ? `flex-nowrap items-center ${supportJustify}`
     : `flex-wrap items-center content-center ${supportJustify}`;
 
-  const landCount = partitioned?.lands.length ?? 0;
-  // Count the full support cluster (enchantments/artifacts + planeswalkers) so
-  // zoneScale shrinks the cards as it fills — mirroring lands. Counting only
-  // `support` left the planeswalkers unscaled and overflowing the column.
   const supportLen = partitioned?.support.length ?? 0;
   const planeswalkerLen = partitioned?.planeswalkers.length ?? 0;
-  const supportCount = supportLen + planeswalkerLen;
   // Divider sits at the enchantment/artifact → planeswalker boundary within the
   // single combined support row, but only when both sub-clusters are present.
   const supportDividerIndex = supportLen > 0 && planeswalkerLen > 0 ? supportLen : undefined;
   const landBase = isCompactHeight ? LAND_BASE_SCALE_COMPACT : LAND_BASE_SCALE;
   const supportBase = isCompactHeight ? OTHER_BASE_SCALE_COMPACT : OTHER_BASE_SCALE;
-  const landStyle = zoneStyle(zoneScale(landBase, landCount));
-  const supportStyle = zoneStyle(zoneScale(supportBase, supportCount));
+  // The base is the row's *requested* size, never a count-based pre-shrink.
+  // `BattlefieldZoneOverflow` → `BattlefieldRow` measures the actual lane and
+  // shrinks or collapses to its summary tile from that measurement (R216), so
+  // four lands no longer shrink before the room is known.
+  const landStyle = zoneStyle(landBase);
+  const supportStyle = zoneStyle(supportBase);
 
   // Middle row of three reorderable cells — lands, support, command. The lands
   // and support tracks split the row by `landSupportRatio` (flexGrow); command
@@ -513,7 +504,11 @@ export function PlayerArea({
 
   return (
     <div
-      className={`relative flex min-h-0 min-w-0 flex-1 overflow-visible transition-[box-shadow,opacity] duration-300 motion-reduce:transition-none ${
+      // Split panes are bounded seats: their battlefield cards stop at the
+      // pane's own edge highlight instead of spilling into a neighbour (R186).
+      // Other roles keep `overflow-visible` so hover lift and attachments can
+      // leave the area they are measured in.
+      className={`relative flex min-h-0 min-w-0 flex-1 transition-[box-shadow,opacity] duration-300 motion-reduce:transition-none ${splitOverview ? "overflow-hidden" : "overflow-visible"} ${
         isEliminated
           ? "opacity-40 grayscale"
           : isPhasedOut

@@ -340,6 +340,28 @@ describe("GameBoard multiplayer layout", () => {
     expect(useGameStore.getState().gameState).toBe(state);
     expect(useUiStore.getState().selectedAttackers).toEqual([2]);
   });
+
+  it("contains every split pane's battlefield and pile rail (R183/R186)", () => {
+    useGameStore.setState({ gameState: createFourPlayerState() });
+    render(<GameBoard effectiveMultiplayerBoardLayout="split" />);
+
+    for (const seat of [1, 2, 3]) {
+      // Cards stop at the seat's own edge highlight instead of spilling into a
+      // neighbouring pane.
+      expect(screen.getByTestId(`player-area-${seat}`).className).toContain("overflow-hidden");
+    }
+
+    const rails = document.querySelectorAll("[data-seat-pile-rail]");
+    expect(rails.length).toBeGreaterThan(0);
+    for (const rail of rails) {
+      // No fixed three-card minimum: the rail takes the pane's inline size and
+      // wraps, and each pile derives its width from that container (`cqw`).
+      expect(rail.className).toContain("min-w-0");
+      expect(rail.className).toContain("[container-type:inline-size]");
+      expect(rail.className).toContain("flex-wrap");
+      expect(rail.className).not.toContain("min-w-[calc(var(--card-w)*3");
+    }
+  });
 });
 
 describe("GameBoard state light", () => {

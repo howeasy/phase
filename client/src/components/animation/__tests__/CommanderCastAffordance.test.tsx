@@ -1,5 +1,5 @@
 import { cleanup, render } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ManaCost } from "../../../adapter/types.ts";
 import { CommanderCastAffordance } from "../CommanderCastAffordance.tsx";
@@ -95,6 +95,23 @@ describe("CommanderCastAffordance", () => {
     expect(
       container.querySelectorAll('[data-testid="commander-cast-chevrons"] i')[0],
     ).not.toHaveClass("commander-cast-rise");
+  });
+
+  it("bounds its hint to the board even when the card sits inside a portal (R232)", () => {
+    // A compact command popover renders into document.body, so the affordance's
+    // frame has no `[data-corner-column]` ancestor. The helper must still find
+    // the board and clamp the hint to it, not to the viewport (which includes
+    // the docked game log).
+    const board = document.createElement("div");
+    board.setAttribute("data-corner-column", "");
+    vi.spyOn(board, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 600));
+    document.body.appendChild(board);
+    try {
+      const { getByTestId } = renderAffordance();
+      expect(getByTestId("commander-cast-hint").style.maxWidth).toBe("284px");
+    } finally {
+      board.remove();
+    }
   });
 
   it("keeps the release line visible when an armed card uses reduced motion", () => {

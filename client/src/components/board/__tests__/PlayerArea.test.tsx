@@ -206,4 +206,17 @@ describe("PlayerArea", () => {
     ).toBeInTheDocument();
     expect(container.querySelector('[data-testid="commander-damage-1"]')).toBeNull();
   });
+
+  it("clips a split pane to its seat edge but leaves the focused role overflowing (R186)", () => {
+    const split = render(<PlayerArea playerId={1} mode="focused" splitOverview />);
+    expect(
+      split.container.querySelector<HTMLElement>('[data-testid="player-area-1"]')?.className,
+    ).toContain("overflow-hidden");
+    cleanup();
+
+    const focused = render(<PlayerArea playerId={1} mode="focused" />);
+    expect(
+      focused.container.querySelector<HTMLElement>('[data-testid="player-area-1"]')?.className,
+    ).toContain("overflow-visible");
+  });
 });

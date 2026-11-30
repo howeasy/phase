@@ -118,11 +118,13 @@ export type BattlefieldCardDisplay = "art_crop" | "full_card";
  *  "auto-wubrg" resolve-at-use-site precedent. */
 export type CommandZoneDisplay = "compact" | "inline" | "auto";
 /** Whether a battlefield sub-row (lands / support) collapses into its summary
- *  tile. "auto" = collapse once the row exceeds the crowding threshold (the
- *  prior fixed behavior); "on" = always collapse into the tile; "off" = never
- *  collapse (always show the full row). Resolved at the use-site in
- *  {@link BattlefieldZoneOverflow}, mirroring the `commandZoneDisplay`
- *  tri-state "auto" precedent. Lands and support each carry their own value. */
+ *  tile. "auto" = let the measured row decide: it collapses only when even its
+ *  shrink floor cannot fit the pane (never from a stack count alone); "on" =
+ *  always collapse into the tile; "off" = never collapse while a smaller face
+ *  still fits (the row shrinks past auto's floor first). Resolved at the
+ *  use-site in {@link BattlefieldZoneOverflow}, mirroring the
+ *  `commandZoneDisplay` tri-state "auto" precedent. Lands and support each
+ *  carry their own value. */
 export type ZoneCollapseMode = "auto" | "on" | "off";
 export type TapRotation = "mtga" | "classic";
 export type SpellPaymentMode = "auto" | "autoExceptSacrificialMana" | "manual";

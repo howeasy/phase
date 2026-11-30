@@ -38,6 +38,7 @@ import { commandZoneBosses, commandZoneConspiracies, commandZoneLeaders } from "
 import { CardArtFallback } from "../card/CardArtFallback.tsx";
 import { getCardImageSrcSetProps } from "../card/cardImageSrcSet.ts";
 import { ManaCostPips } from "../mana/ManaCostPips.tsx";
+import { boardBoundsFor } from "../../utils/boardBounds.ts";
 
 interface CommanderCardZoneProps {
   playerId: PlayerId;
@@ -295,7 +296,7 @@ function CommanderCard({
         if (rect.width > 0 && typeof window !== "undefined") {
           // The board ends where the game log begins, and it stops clipping
           // while a card is carried, so the guide has to stay inside it.
-          const board = frame.closest("[data-corner-column]")?.getBoundingClientRect();
+          const board = boardBoundsFor(frame);
           const room = Math.min(
             rect.left - (board?.left ?? 0),
             (board?.right ?? window.innerWidth) - rect.right,

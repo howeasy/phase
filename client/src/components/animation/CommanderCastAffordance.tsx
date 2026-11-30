@@ -13,6 +13,7 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useCommanderCastStore, type CommanderCastLook, type CommanderCastBurstState } from "../../stores/commanderCastStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
+import { boardBoundsFor } from "../../utils/boardBounds.ts";
 
 /**
  * The command-zone cast identity, ported from
@@ -121,10 +122,12 @@ export function CommanderCastAffordance({
       const rect = frame.getBoundingClientRect();
       const viewport = window.visualViewport;
       // Inside the board as well as the screen: the game log sits beside it.
-      const board = frame.closest("[data-corner-column]")?.getBoundingClientRect();
+      // The helper also finds the board through a compact command popover's
+      // portal (R232), where `closest` stops at the portal root.
+      const board = boardBoundsFor(frame);
       const viewLeft = viewport?.offsetLeft ?? 0;
       const viewRight = viewLeft + (viewport?.width ?? window.innerWidth);
-      const bounded = board !== undefined && board.width > 0;
+      const bounded = board !== undefined;
       const left = Math.max(viewLeft, bounded ? board.left : viewLeft) + 8;
       const top = (viewport?.offsetTop ?? 0) + 8;
       const width = Math.min(viewRight, bounded ? board.right : viewRight) - left + 8;

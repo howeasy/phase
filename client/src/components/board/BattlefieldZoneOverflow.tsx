@@ -7,8 +7,6 @@ import { useTranslation } from "react-i18next";
 import type { GameObject, ManaColor, ObjectId } from "../../adapter/types.ts";
 import { manaPipToDisplayColors } from "../card/cardFrame.ts";
 import { ManaSymbol } from "../mana/ManaSymbol.tsx";
-import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
-import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import type { ZoneCollapseMode } from "../../stores/preferencesStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
@@ -35,23 +33,13 @@ interface BattlefieldZoneOverflowProps {
   showCollapseControl?: boolean;
   /** Split multiplayer overview pane: the container is a third of the board
    *  width, so the summary tile wraps its mana pips into a squarish block
-   *  instead of one long strip. Shape-only — collapse thresholds unchanged. */
+   *  instead of one long strip. Shape-only. */
   splitOverview?: boolean;
   opponent?: boolean;
 }
 
 const ZONE_COLLAPSE_MODES: ZoneCollapseMode[] = ["auto", "on", "off"];
 
-const MOBILE_COLLAPSE_GROUPS = 4;
-const DESKTOP_COLLAPSE_GROUPS = 8;
-// Split panes are a third of the board width, so loose lands/support crowd
-// ~3× sooner than the full-width desktop threshold assumes. Creatures are
-// exempt — they're the pane's primary content and size-to-fit instead.
-const SPLIT_COLLAPSE_GROUPS = 4;
-// Creatures own the full board width (lands/support each share a half-row), so
-// they tolerate more cards before crowding. Identical tokens already stack into
-// one group, so the creature threshold counts GROUPS (distinct stacks), not
-// bodies — a lone 20-token Saproling swarm shouldn't trip the overflow.
 const MANA_COLOR_ORDER: Array<ManaColor | "Colorless"> = [
   "White",
   "Blue",
@@ -80,28 +68,26 @@ export function BattlefieldZoneOverflow({
   splitOverview = false,
   opponent = false,
 }: BattlefieldZoneOverflowProps) {
-  const isMobile = useIsMobile();
-  const isCompactHeight = useIsCompactHeight();
-  const compact = isMobile || isCompactHeight;
-  const threshold = splitOverview
-    ? SPLIT_COLLAPSE_GROUPS
-    : (compact ? MOBILE_COLLAPSE_GROUPS : DESKTOP_COLLAPSE_GROUPS);
   const objectIds = useMemo(() => groups.flatMap((group) => group.ids), [groups]);
   const presentation = useRowPresentation(groups, zone);
   const collapseLands = usePreferencesStore((s) => s.collapseLands);
   const collapseSupport = usePreferencesStore((s) => s.collapseSupport);
   const collapseMode: ZoneCollapseMode =
     zone === "lands" ? collapseLands : zone === "support" ? collapseSupport : "auto";
-  const collapsed =
-    zone !== "creatures"
-    && (collapseMode === "on" || (collapseMode !== "off" && groups.length > threshold));
+  // Auto no longer guesses from a stack count: the row measures the pane and
+  // only trades itself for the summary tile when even its shrink floor cannot
+  // fit (PresentedBattlefieldRow's `!fit` fallback). "on" forces the tile and
+  // "off" keeps shrinking past the auto floor before that same fallback.
+  const collapsed = zone !== "creatures" && collapseMode === "on";
+  const creatureZone = zone === "creatures";
 
-  const launcher = <ZoneLauncher compactLabel={!collapsed} groups={groups} zone={zone} side={side} objectIds={objectIds}
+  const launcher = <ZoneLauncher compactLabel={creatureZone} groups={groups} zone={zone} side={side} objectIds={objectIds}
     className={className} dividerBeforeIndex={dividerBeforeIndex}
     showCollapseControl={showCollapseControl} splitOverview={splitOverview} />;
   return collapsed ? launcher : <PresentedBattlefieldRow presentation={presentation}
     rowType={zone} className={className} dividerBeforeIndex={dividerBeforeIndex}
-    splitOverview={splitOverview} opponent={opponent} overflow={launcher} />;
+    splitOverview={splitOverview} opponent={opponent} overflow={launcher}
+    neverCollapse={!creatureZone && collapseMode === "off"} />;
 }
 
 function ZoneLauncher({ groups, zone, side, objectIds, className, dividerBeforeIndex,
@@ -213,10 +199,10 @@ function ZoneSummaryTile({
   // The collapsed pill's min footprint scales with `--card-base` (see the
   // *_TILE_MIN consts above) instead of a fixed desktop width, so it shrinks
   // continuously on smaller screens rather than snapping at one breakpoint. Only
-  // padding stays in the class here. Split panes keep their capped Tailwind
-  // sizing so the pip row wraps into a squarish block (~2 pips per line) instead
-  // of one long strip eating the pane width.
-  const splitSizeClass = "min-h-[3.25rem] min-w-[6.5rem] max-w-[9rem] px-2 py-1.5";
+  // padding stays in the class here. Split panes take the pane's own width (up
+  // to 9rem) with no fixed minimum: a third-width seat can be narrower than the
+  // old 6.5rem floor, and the pip row wraps rather than overflowing the pane.
+  const splitSizeClass = "min-h-[3.25rem] w-full min-w-0 max-w-[9rem] px-2 py-1.5";
   const sizeClass = splitOverview
     ? splitSizeClass
     : zone === "support"
@@ -355,7 +341,7 @@ function ZoneSummaryTile({
     // button — scales and moves WITH the tile. (transform is visual-only, so a
     // handle outside the scaled node would stay at the unscaled corner.)
     <span
-      className={`relative inline-flex flex-col gap-0.5 ${zone === "support" ? "items-end" : "items-start"}`}
+      className={`relative inline-flex flex-col gap-0.5 ${splitOverview ? "w-full max-w-[9rem]" : ""} ${zone === "support" ? "items-end" : "items-start"}`}
       style={
         summaryScale !== 1
           ? {

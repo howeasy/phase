@@ -33,7 +33,12 @@ const zoneRailStyle = {
   "--card-h": "clamp(36px, 3.1vw, 53px)",
 } as CSSProperties;
 
-const pileSize = { width: "var(--card-w)", height: "var(--card-h)" };
+/** Piles never ask for more than half the pane's inline size, so two always
+ *  share a line and the third wraps instead of spilling outside the seat. On a
+ *  wide pane `--card-w` is the smaller term and the normal three-across row is
+ *  unchanged. */
+const PILE_RAIL_SIZE = "min(var(--card-w), calc((100cqw - 0.25rem) / 2))";
+const pileSize = { width: PILE_RAIL_SIZE, height: `calc(${PILE_RAIL_SIZE} * 1.39)` };
 
 export function OpponentSeatPane({
   playerId,
@@ -143,8 +148,12 @@ export function OpponentSeatPane({
       </div>
       <div className="relative z-30 flex min-h-0 min-w-0 flex-col px-1 pb-1 pt-[calc(var(--game-seat-header-height,2.25rem)+0.45rem)]">
         <div className="flex min-w-0 items-start justify-end gap-1">
+          {/* The rail is its own inline-size container: each pile reads the
+              pane's real budget through `cqw`, so a narrow split seat wraps to
+              two rows instead of forcing a three-card minimum past its edge. */}
           <div
-            className="flex min-w-[calc(var(--card-w)*3+0.5rem)] shrink-0 items-start justify-end gap-1 overflow-visible"
+            data-seat-pile-rail=""
+            className="flex w-full min-w-0 flex-wrap items-start justify-end gap-1 overflow-visible [container-type:inline-size]"
             style={zoneRailStyle}
           >
             <ExilePile

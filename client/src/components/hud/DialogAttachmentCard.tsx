@@ -5,6 +5,7 @@ import type { ObjectId } from "../../adapter/types.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
 import { submissionForPrompt } from "../../viewmodel/promptSubmission.ts";
 import { useCardHover } from "../../hooks/useCardHover.ts";
+import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { isUnbounded, pillsOf, useCounterDisplay } from "../../hooks/useCounterDisplay.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { cardImageLookup } from "../../services/cardImageLookup.ts";
@@ -111,6 +112,11 @@ export function DialogAttachmentCard({ objectId, widthPx, onDismiss }: Props) {
     || affordances.manaTappableObjectIds.has(objectId);
 
   const setPendingAbilityChoice = useUiStore((s) => s.setPendingAbilityChoice);
+  // R69: the dialog rings with the board, not ahead of it. `priorityPauseLit`
+  // is the same gate `GameBoard` feeds to every battlefield activation ring, so
+  // an automatic pass cannot flash this one either. The click gate above is
+  // unchanged — only the decoration waits.
+  const { priorityPauseLit } = useStateDisplay();
 
   const { handlers, firedRef } = useCardHover(objectId);
 
@@ -180,7 +186,7 @@ export function DialogAttachmentCard({ objectId, widthPx, onDismiss }: Props) {
   // reads visually consistent with the battlefield.
   const glowClass = isValidTarget
     ? TARGET_MARK
-    : isActivatable
+    : isActivatable && priorityPauseLit
       ? "ring-2 ring-cyan-400 shadow-[0_0_14px_4px_rgba(34,211,238,0.55)]"
       : "";
 

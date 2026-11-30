@@ -51,6 +51,10 @@ interface BattlefieldRowProps {
   /** Only inline zones have a finite budget. The explicit drawer wraps at
    * its own card size and remains scrollable. */
   overflow?: ReactNode;
+  /** Explicit "off" for a collapsible sub-row (lands/support): never trade the
+   *  row for its summary tile while a smaller face still fits. The row shrinks
+   *  to a hard minimum instead of collapsing at the ordinary floor. */
+  neverCollapse?: boolean;
 }
 
 const ROW_JUSTIFY: Record<string, string> = {
@@ -62,6 +66,9 @@ const ROW_JUSTIFY: Record<string, string> = {
 };
 
 const SUPPORT_SHRINK_FLOOR = 0.45;
+/** Explicit "off" keeps the row down to this share of its natural face before
+ *  the physically-impossible fallback. */
+const HARD_SHRINK_FLOOR = 0.2;
 /** The smallest face, in px, the viewer's own creatures shrink to before they
  *  give way to the drawer. */
 const CROWDED_CREATURE_FLOOR = 44;
@@ -245,7 +252,7 @@ export function BattlefieldRow({ groups, ...props }: BattlefieldRowProps) {
 }
 
 export function PresentedBattlefieldRow({
-  presentation, rowType, className, dividerBeforeIndex, splitOverview = false, opponent = false, overflow,
+  presentation, rowType, className, dividerBeforeIndex, splitOverview = false, opponent = false, overflow, neverCollapse = false,
 }: Omit<BattlefieldRowProps, "groups"> & { presentation: RowPresentation }) {
   const { renderedGroups } = presentation;
   const battlefieldCardDisplay = usePreferencesStore((s) => s.battlefieldCardDisplay);
@@ -454,10 +461,12 @@ export function PresentedBattlefieldRow({
   // 80/56/44 were wrap thresholds, not minimum opponent face sizes. Retain
   // the shipped 32px dense cutoff; one sparse front need not wrap at all.
   // Lands and support cards give up size before they give up their place: only
-  // below this share of their natural height does a crowded row collapse.
+  // below this share of their natural height does a crowded row collapse. The
+  // explicit "off" mode shrinks past the auto floor first, so a row that still
+  // physically fits never becomes its summary tile.
   const floor = isCreature
     ? Math.min(heightLimit, opponent ? singleFront ? 0 : 32 : CROWDED_CREATURE_FLOOR)
-    : Math.min(heightLimit, base * SUPPORT_SHRINK_FLOOR);
+    : Math.min(heightLimit, base * (neverCollapse ? HARD_SHRINK_FLOOR : SUPPORT_SHRINK_FLOOR));
   const gapY = isCreature ? 12 : 8;
   // Spend the real attack-side padding once. A turned front can use it
   // while stationary; a committed/picked attacker reserves its advance.
