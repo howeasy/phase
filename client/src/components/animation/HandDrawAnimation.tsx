@@ -1,4 +1,6 @@
 import { motion, type Transition } from "framer-motion";
+import { useLayoutEffect } from "react";
+import { trackFlight } from "../../animation/presentationTail.ts";
 
 import type { HandSlotLanding, Point } from "../../animation/presenters/types.ts";
 import {
@@ -31,6 +33,7 @@ interface HandDrawAnimationProps {
   /** Delay after the step starts, before pace. */
   delayMs: number;
   reduceMotion: boolean;
+  snapshotSeq?: number;
   onComplete: () => void;
 }
 
@@ -93,8 +96,10 @@ export function HandDrawAnimation({
   timeScale,
   delayMs,
   reduceMotion,
+  snapshotSeq,
   onComplete,
 }: HandDrawAnimationProps) {
+  useLayoutEffect(() => snapshotSeq ? trackFlight(snapshotSeq) : undefined, [snapshotSeq]);
   const delaySeconds = (delayMs * timeScale) / 1000;
   const durationSeconds =
     ((reduceMotion ? CARD_DRAW_FADE_MS : CARD_DRAW_FLIGHT_MS) * timeScale) / 1000;

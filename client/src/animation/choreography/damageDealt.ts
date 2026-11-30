@@ -12,11 +12,12 @@ const slammedHits = new WeakSet<StepEffect>();
 export const presentDamageDealt: Choreography = (effect, context) => {
   const { event } = effect;
   if (event.type !== "DamageDealt") return;
-  const { classic, cardVfx, owningStepMs, pace, stepEffects, vfxQuality } = context;
+  const { classic, cardVfx, owningStepMs, stepEffects, vfxQuality } = context;
+  const pace = context.pace * (effect.pacing ?? 1);
 
   const { source_id, target, amount } = event.data;
   const pos = classic.damageTargetPosition(target);
-  const hit = () => classic.landDamageHit(pos, amount, target, context.reduceMotion === true);
+  const hit = () => classic.landDamageHit(pos, amount, target, context.reduceMotion === true, pace);
   if (context.reduceMotion) {
     // No slam or knockback. The number and sound still land on the same
     // frame as the HUD's engine-reported life total.

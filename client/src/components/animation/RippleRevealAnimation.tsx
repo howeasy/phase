@@ -1,5 +1,5 @@
-import { motion } from "framer-motion";
-import { useEffect, useRef } from "react";
+import { useCallback } from "react";
+import { revealPose, useRevealBatch, type RevealCardPlayback } from "./useRevealBatch.ts";
 
 import {
   REVEAL_FAN_FLIGHT_MS,
@@ -15,6 +15,7 @@ interface RippleRevealAnimationProps {
   from: { x: number; y: number };
   /** Compresses the stagger, flight and hold with the step when presentation runs faster than 1. */
   timeScale?: number;
+  snapshotSeq?: number;
   onComplete: () => void;
 }
 
@@ -22,59 +23,11 @@ const CARD_WIDTH = 88;
 const CARD_HEIGHT = 123;
 const CARD_GAP = 12;
 
-function RippleCardElement({
-  card,
-  from,
-  target,
-  index,
-  isLast,
-  timeScale,
-  onComplete,
-}: {
-  card: MillCard;
-  from: { x: number; y: number };
-  target: { x: number; y: number };
-  index: number;
-  isLast: boolean;
-  timeScale: number;
-  onComplete: () => void;
-}) {
+function RippleCardElement({ card }: { card: MillCard }) {
   const glowColor = card.colors.length > 0 ? card.colors[0] : "#f59e0b";
-  const delay = index * (REVEAL_FAN_STAGGER_MS / 1000) * timeScale;
-  const totalMs = REVEAL_FAN_FLIGHT_MS + REVEAL_FAN_HOLD_MS;
-  const totalSeconds = (totalMs / 1000) * timeScale;
 
   return (
-    <motion.div
-      initial={{
-        x: from.x - CARD_WIDTH / 2,
-        y: from.y - CARD_HEIGHT / 2,
-        scale: 0.5,
-        opacity: 0,
-      }}
-      animate={{
-        x: [
-          from.x - CARD_WIDTH / 2,
-          target.x - CARD_WIDTH / 2,
-          target.x - CARD_WIDTH / 2,
-          target.x - CARD_WIDTH / 2,
-        ],
-        y: [
-          from.y - CARD_HEIGHT / 2,
-          target.y - CARD_HEIGHT / 2,
-          target.y - CARD_HEIGHT / 2,
-          target.y - CARD_HEIGHT / 2,
-        ],
-        scale: [0.5, 1, 1, 0.85],
-        opacity: [0, 1, 1, 0],
-      }}
-      transition={{
-        duration: totalSeconds,
-        delay,
-        ease: "easeInOut",
-        times: [0, REVEAL_FAN_FLIGHT_MS / totalMs, 0.9, 1],
-      }}
-      onAnimationComplete={isLast ? onComplete : undefined}
+    <div
       style={{
         position: "fixed",
         left: 0,
@@ -122,7 +75,7 @@ function RippleCardElement({
           }}
         />
       )}
-    </motion.div>
+    </div>
   );
 }
 
@@ -140,63 +93,35 @@ export function RippleRevealAnimation({
   cards,
   from,
   timeScale = 1,
+  snapshotSeq,
   onComplete,
 }: RippleRevealAnimationProps) {
-  const completedRef = useRef(false);
   // A non-positive scale is instant: there is no wall-clock duration to divide
   // by, and no frame worth presenting.
-  const instant = timeScale <= 0;
-
-  useEffect(() => {
-    if (instant) {
-      if (!completedRef.current) {
-        completedRef.current = true;
-        onComplete();
-      }
-      return;
-    }
-    // Every part of the fan — stagger, flight, hold and the safety buffer —
-    // scales together, so the picture is the same, only sooner.
-    const expectedMs =
-      ((cards.length - 1) * REVEAL_FAN_STAGGER_MS + REVEAL_FAN_FLIGHT_MS + REVEAL_FAN_HOLD_MS + 500) * timeScale;
-    const timer = setTimeout(() => {
-      if (!completedRef.current) {
-        completedRef.current = true;
-        onComplete();
-      }
-    }, expectedMs);
-    return () => clearTimeout(timer);
-  }, [cards.length, instant, onComplete, timeScale]);
-
-  const handleComplete = () => {
-    if (!completedRef.current) {
-      completedRef.current = true;
-      onComplete();
-    }
-  };
-
-  if (instant) return null;
+  const instant = timeScale <= 0 || cards.length === 0;
 
   const spanWidth =
     cards.length * CARD_WIDTH + (cards.length - 1) * CARD_GAP;
   const centerX = typeof window !== "undefined" ? window.innerWidth / 2 : 640;
   const rowY = typeof window !== "undefined" ? window.innerHeight * 0.3 : 240;
   const startX = centerX - spanWidth / 2 + CARD_WIDTH / 2;
+  const playCard = useCallback<RevealCardPlayback>((element, index, start) => {
+    const total = REVEAL_FAN_FLIGHT_MS + REVEAL_FAN_HOLD_MS;
+    const x = startX + index * (CARD_WIDTH + CARD_GAP) - CARD_WIDTH / 2;
+    const y = rowY - CARD_HEIGHT / 2;
+    start(element, [
+      revealPose(from.x - CARD_WIDTH / 2, from.y - CARD_HEIGHT / 2, 0.5, 0, 0),
+      revealPose(x, y, 1, 1, REVEAL_FAN_FLIGHT_MS / total),
+      revealPose(x, y, 1, 1, 0.9),
+      revealPose(x, y, 0.85, 0, 1),
+    ], { duration: total * timeScale, delay: index * REVEAL_FAN_STAGGER_MS * timeScale, fill: "both" });
+  }, [from.x, from.y, startX, rowY, timeScale]);
+  const root = useRevealBatch(playCard, cards.length, snapshotSeq, onComplete);
+  if (instant) return null;
 
   return (
-    <>
-      {cards.map((card, i) => (
-        <RippleCardElement
-          key={`ripple-${card.objectId}`}
-          card={card}
-          from={from}
-          target={{ x: startX + i * (CARD_WIDTH + CARD_GAP), y: rowY }}
-          index={i}
-          isLast={i === cards.length - 1}
-          timeScale={timeScale}
-          onComplete={handleComplete}
-        />
-      ))}
-    </>
+    <div ref={root} style={{ display: "contents" }}>
+      {cards.map(card => <RippleCardElement key={card.objectId} card={card} />)}
+    </div>
   );
 }

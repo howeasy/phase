@@ -254,6 +254,17 @@ describe("an activated ability's copy", () => {
     expect(calls.values).toEqual([`abilityCopy:${X}:${Y}:0.5:face`]);
   });
 
+  it("holds a short beat for the full copy instead of squeezing the flight", () => {
+    seed(state(boardObject(X)), state(boardObject(X)));
+    const calls: Calls = { values: [], slideEdges: [], held: [] };
+    const effect = effectFor(
+      { type: "AbilityActivated", data: { player_id: 0, source_id: X, stack_entry: Y } }, 220,
+    );
+    presentEffect(effect, contextFor(effect, calls, { speed: 2, owningStepMs: 100 }));
+    expect(calls.values).toEqual([`abilityCopy:${X}:${Y}:2:face`]);
+    expect(calls.held).toEqual([440]);
+  });
+
   it("shows the committed entry at once without a stack entry, a board surface or motion", () => {
     seed(state(boardObject(X)), state(boardObject(X)));
     const legacy: Calls = { values: [], slideEdges: [] };

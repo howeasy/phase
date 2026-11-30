@@ -44,7 +44,7 @@ export const presentLifeChanged: Choreography = (effect, context) => {
   const showLifeChange = () => {
     const { x, y } = classic.playerHudPosition(player_id);
     if (!hasDamageDealt) {
-      classic.spawnFloat({ x, y }, amount, amount > 0 ? "#22c55e" : "#ef4444");
+      classic.spawnFloat({ x, y }, amount, amount > 0 ? "#22c55e" : "#ef4444", pace * (effect.pacing ?? 1));
     }
 
     const heal = () => {
@@ -56,7 +56,7 @@ export const presentLifeChanged: Choreography = (effect, context) => {
     // damage's, so it always shows.
     const lossShownByDamage = amount < 0 && hasDamageDealt;
     if (cardVfx.available && !lossShownByDamage) {
-      cardVfx.present({ kind: "life", playerId: player_id, amount, pace }, heal);
+      cardVfx.present({ kind: "life", playerId: player_id, amount, pace: pace * (effect.pacing ?? 1) }, heal);
     } else {
       heal();
     }

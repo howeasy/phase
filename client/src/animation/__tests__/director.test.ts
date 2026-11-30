@@ -5,8 +5,9 @@ import { useAnimationStore } from "../../stores/animationStore";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { buildGameState, buildStackEntry } from "../../test/factories/gameStateFactory";
 import { abandonPendingDispatches } from "../../game/dispatch";
-import { director, PRESENT_GRACE_MS } from "../director";
+import { director } from "../director";
 import type { AnimationStep } from "../types";
+import { afterLanding, discardPresentationTail, trackFlight, waitForPresentationTail } from "../presentationTail";
 
 /** One presentation step as `normalizeEvents` produces it: a life change, 1 SFX. */
 function step(duration: number): AnimationStep {
@@ -217,6 +218,50 @@ describe("director", () => {
     detach();
   });
 
+  it("waits for a late fallback from its actual start without shrinking a longer hold", async () => {
+    const run = director.play({ steps: [step(300)], snapshotSeq: 1, state: stateWithStack() });
+    const active = useAnimationStore.getState().activeStep!;
+    director.presented(active);
+    await vi.advanceTimersByTimeAsync(120);
+    director.holdFor(active, 450);
+    director.holdFor(active, 200);
+    await vi.advanceTimersByTimeAsync(449);
+    expect(useAnimationStore.getState().activeStep).toBe(active);
+    await vi.advanceTimersByTimeAsync(1);
+    await run;
+    expect(useAnimationStore.getState().activeStep).toBeNull();
+  });
+
+  it("waits for the fetched card to land, its reading pause, and the last riffle before another action", async () => {
+    const landed = trackFlight(41);
+    const riffle = vi.fn();
+    afterLanding(41, 260, 308, riffle);
+    const queued = track(waitForPresentationTail(41)!);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(riffle).not.toHaveBeenCalled();
+    landed();
+    await vi.advanceTimersByTimeAsync(259);
+    expect(riffle).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(riffle).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(307);
+    expect(queued.done()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(queued.done()).toBe(true);
+  });
+
+  it("doesn't play the delayed shuffle of an abandoned snapshot on a replacement board", async () => {
+    const landed = trackFlight(42);
+    const riffle = vi.fn();
+    afterLanding(42, 260, 308, riffle);
+    const finished = waitForPresentationTail(42);
+    landed();
+    discardPresentationTail(42);
+    await finished;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(riffle).not.toHaveBeenCalled();
+  });
+
   it("never holds a presented step shorter than its own duration, or at all by default", async () => {
     const detach = director.attachPresenter();
     const run = director.play({ steps: [step(300)], snapshotSeq: 1, state: stateWithStack() });
@@ -236,17 +281,17 @@ describe("director", () => {
     detach();
   });
 
-  it("still settles when an attached presenter never reports the step", async () => {
+  it("does not spend an unseen beat under load; detaching releases the clock", async () => {
     const detach = director.attachPresenter();
     const run = director.play({ steps: [step(300)], snapshotSeq: 1, state: stateWithStack() });
     const settlement = track(run);
 
-    await vi.advanceTimersByTimeAsync(300 + PRESENT_GRACE_MS - 1);
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(settlement.done()).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
+    detach();
+    await vi.advanceTimersByTimeAsync(300);
     await run;
     expect(settlement.done()).toBe(true);
-    detach();
   });
 
   it("hiding an idle tab keeps a flight veil", () => {
@@ -293,7 +338,7 @@ describe("director", () => {
     const run = director.play({ steps: [step(200)], snapshotSeq: 7, state: stateWithStack() });
     // The step drains first; its flights may still be drawing when the game
     // ends, so the abandoned snapshot must be remembered past the queue.
-    await vi.advanceTimersByTimeAsync(200 + PRESENT_GRACE_MS);
+    await vi.advanceTimersByTimeAsync(200);
     await run;
     expect(useAnimationStore.getState().activeStep).toBeNull();
 

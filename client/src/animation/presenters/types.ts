@@ -48,6 +48,7 @@ export interface ActiveFloat {
   value: number;
   position: Point;
   color: string;
+  pace: number;
   damage?: { width: number; height: number; still: boolean };
 }
 
@@ -93,13 +94,14 @@ export interface ActiveReveal {
 
 export interface ActiveShatter {
   id: number;
+  snapshotSeq: number;
   position: CardRect;
   image: HTMLImageElement;
   /** Fixed when the death was presented, so a later pace change cannot retime it. */
   timeScale: number;
 }
 
-export type CastArcMode = "cast" | "resolve-permanent" | "resolve-spell";
+export type CastArcMode = "cast" | "fetch" | "resolve-permanent" | "resolve-spell" | "token-source";
 
 export interface ActiveCastArc {
   id: number;
@@ -119,6 +121,7 @@ export interface ActiveCastArc {
 
 export interface ActiveMillReveal {
   id: number;
+  snapshotSeq: number;
   cards: MillCard[];
   timing: BatchTiming;
   from: Point;
@@ -240,6 +243,7 @@ export type HandDrawRequest = Omit<ActiveHandDraw, "id">;
 
 export interface ActiveRippleReveal {
   id: number;
+  snapshotSeq: number;
   cards: MillCard[];
   from: Point;
   /** Fixed when the reveal spawns, so a later pace change cannot retime it. */
@@ -259,6 +263,7 @@ export interface ActiveMeldForge {
 export interface PendingDeath {
   id: number;
   generation: number;
+  snapshotSeq: number;
   snapshot: AnimationImageSnapshot;
   position: CardRect;
   readinessDeadlineMs: number;
@@ -269,13 +274,7 @@ export interface PendingDeath {
 
 /** What a choreography asks the Classic presenter to queue, before it is
  *  stamped with the pending image's id. */
-export interface PendingDeathRequest {
-  generation: number;
-  snapshot: AnimationImageSnapshot;
-  position: CardRect;
-  readinessDeadlineMs: number;
-  timeScale: number;
-}
+export type PendingDeathRequest = Omit<PendingDeath, "id">;
 
 /** One forge-and-flip, as the Classic presenter stores it. */
 export interface MeldForgeRequest {
@@ -304,7 +303,7 @@ export interface ParticleEffectsPresenter {
 /** The Classic presentation: DOM elements, framer-style sprites, the particle
  *  canvas, screen shake, positions and the step's own timers. */
 export interface ClassicPresenter {
-  spawnFloat(position: Point, value: number, color: string): void;
+  spawnFloat(position: Point, value: number, color: string, pace: number): void;
   spawnDeathClone(position: CardRect, cardName: string | null): void;
   /** A quiet removal's box, where the card lay or at its origin pile. */
   spawnQuietRemoval(box: QuietRemovalRequest): void;
@@ -324,6 +323,7 @@ export interface ClassicPresenter {
     from: Point,
     to: Point,
     timeScale: number,
+    snapshotSeq: number,
   ): void;
   /** An activated ability's card-sized copy: dip its source, veil the arriving
    *  stack entry, and glide the copy from the source to that entry's slot. */
@@ -342,7 +342,7 @@ export interface ClassicPresenter {
     drawCount: number,
     drawnObjectId?: ObjectId,
   ): HandSlotLanding;
-  spawnRippleReveal(cards: MillCard[], from: Point, timeScale: number): void;
+  spawnRippleReveal(cards: MillCard[], from: Point, timeScale: number, snapshotSeq: number): void;
   /** A countered spell's fizzle where it sits on the stack. */
   spawnFizzle(fizzle: FizzleRequest): void;
   /** CR 608.2b: a spell or ability whose every target was illegal. */
@@ -391,7 +391,7 @@ export interface ClassicPresenter {
   clearVignette(): void;
   /** A damage hit landing: its sound, number and shake, and for a player the
    *  vignette. The presenter adds its own particles. */
-  landDamageHit(position: Point, amount: number, target: TargetRef, still: boolean): void;
+  landDamageHit(position: Point, amount: number, target: TargetRef, still: boolean, pace: number): void;
 
   readonly particles: ParticleEffectsPresenter;
   screenShake(intensity: ScreenShakeIntensity): void;
