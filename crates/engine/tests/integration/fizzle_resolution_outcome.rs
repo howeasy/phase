@@ -14,11 +14,12 @@
 //!   going to the graveyard (CR 702.34a).
 
 use engine::game::scenario::{CastOutcome, GameRunner, GameScenario, P0, P1};
+use engine::game::scenario_db::GameScenarioDbExt;
 use engine::game::zones;
 use engine::types::ability::{EffectKind, TargetRef};
 use engine::types::actions::GameAction;
 use engine::types::events::{GameEvent, StackResolutionOutcome};
-use engine::types::game_state::{CastPaymentMode, CastingVariant, WaitingFor};
+use engine::types::game_state::{CastPaymentMode, CastingVariant, PersistedGameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
@@ -115,6 +116,95 @@ fn spell_fizzle_reports_all_targets_illegal() {
         Zone::Graveyard,
         "CR 608.2n: the fizzled spell is still put into its owner's graveyard"
     );
+}
+
+#[test]
+fn parked_fizzle_is_reported_with_its_replaced_stack_exit() {
+    let db = crate::support::shared_card_db().unwrap();
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for _ in 0..2 {
+        scenario.add_real_card(P1, "Rest in Peace", Zone::Battlefield, db);
+    }
+    let bear = scenario.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    let bolt = scenario.add_real_card(P0, "Lightning Bolt", Zone::Hand, db);
+    scenario.with_mana_pool(P0, mana(1, ManaType::Red));
+    let mut runner = scenario.build();
+    let mut cast = runner.cast(bolt).target_object(bear).commit();
+    zones::move_to_zone(cast.state_mut(), bear, Zone::Hand, &mut Vec::new());
+    cast.act(GameAction::PassPriority).unwrap();
+    let prompt = cast.act(GameAction::PassPriority).unwrap();
+    assert!(matches!(prompt.waiting_for, WaitingFor::ReplacementChoice {
+        player: P0, candidate_count: 2, ..
+    }));
+    assert_eq!(cast.state().objects[&bolt].zone, Zone::Stack);
+    assert!(stack_outcomes(&prompt.events, bolt).is_empty());
+
+    let saved = serde_json::to_vec(&PersistedGameState::capture(cast.state().clone())).unwrap();
+    *cast.state_mut() = serde_json::from_slice::<PersistedGameState>(&saved)
+        .unwrap()
+        .into_game_state()
+        .unwrap();
+    let delivered = cast.act(GameAction::ChooseReplacement { index: 1 }).unwrap();
+    assert!(matches!(delivered.waiting_for, WaitingFor::Priority { .. }));
+    assert!(delivered.events.iter().any(|event| matches!(
+        event, GameEvent::ZoneChanged { object_id, from: Some(Zone::Stack), to: Zone::Exile, .. }
+            if *object_id == bolt
+    )));
+    assert_eq!(stack_outcomes(&delivered.events, bolt), [StackResolutionOutcome::AllTargetsIllegal]);
+}
+
+#[test]
+fn mutate_is_reported_only_after_the_merge() {
+    let db = crate::support::shared_card_db().unwrap();
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let host = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
+    let spell = scenario.add_real_card(P0, "Gemrazer", Zone::Hand, db);
+    scenario.with_mana_pool(P0, mana(3, ManaType::Green));
+    let mut runner = scenario.build();
+    let prompt = runner.cast(spell)
+        .alternative_cast(engine::types::actions::AlternativeCastDecision::Alternative)
+        .casting_variant(CastingVariant::Mutate)
+        .target_object(host)
+        .resolve();
+    assert!(matches!(prompt.final_waiting_for(),
+        WaitingFor::MutateMergeChoice { player: P0, merging_id, target_id }
+            if *merging_id == spell && *target_id == host
+    ));
+    assert!(stack_outcomes(prompt.events(), spell).is_empty());
+    let merged = runner.act(GameAction::ChooseMutateMergeSide {
+        side: engine::game::merge::MergeSide::Bottom,
+    }).unwrap();
+    assert_eq!(runner.state().objects[&host].merged_components, [host, spell]);
+    assert_eq!(stack_outcomes(&merged.events, spell), [StackResolutionOutcome::Resolved]);
+}
+
+#[test]
+fn clone_is_reported_only_after_its_last_entry_choice() {
+    let db = crate::support::shared_card_db().unwrap();
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let host = scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
+    scenario.add_creature(P0, "Runeclaw Bear", 2, 2);
+    let spell = scenario.add_real_card(P0, "Clone", Zone::Hand, db);
+    scenario.with_mana_pool(P0, mana(4, ManaType::Blue));
+    let mut runner = scenario.build();
+    runner.cast(spell).commit();
+    runner.act(GameAction::PassPriority).unwrap();
+    let prompt = runner.act(GameAction::PassPriority).unwrap();
+    assert!(matches!(prompt.waiting_for, WaitingFor::ReplacementChoice { player: P0, .. }));
+    assert!(stack_outcomes(&prompt.events, spell).is_empty());
+    let copy = runner.act(GameAction::ChooseReplacement { index: 0 }).unwrap();
+    assert!(matches!(copy.waiting_for, WaitingFor::CopyTargetChoice {
+        player: P0, source_id, ref valid_targets, ..
+    } if source_id == spell && valid_targets.contains(&host)));
+    assert!(stack_outcomes(&copy.events, spell).is_empty());
+    let entered = runner.act(GameAction::ChooseTarget { target: Some(TargetRef::Object(host)) }).unwrap();
+    assert!(matches!(entered.waiting_for, WaitingFor::Priority { .. }));
+    assert_eq!(runner.state().objects[&spell].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&spell].name, "Grizzly Bears");
+    assert_eq!(stack_outcomes(&entered.events, spell), [StackResolutionOutcome::Resolved]);
 }
 
 /// CR 608.2b positive control: a target that stays legal resolves normally and

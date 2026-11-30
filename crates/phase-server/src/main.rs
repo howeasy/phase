@@ -936,7 +936,7 @@ fn build_state_update_message(
         full_key: Some(full_key.clone()),
         state_revision: source.revision,
         state: filtered,
-        events: server_core::filter_events_for_player(source.events, raw_state, player),
+        events: server_core::filter_events_for_player(&source.events, raw_state, player),
         legal_actions: player_legals,
         auto_pass_recommended: source.decision.is_some()
             && engine_auto_pass_for_viewer(raw_state, player, legal_actions),
@@ -10981,7 +10981,7 @@ async fn broadcast_takeback_approved(
             let source = game_executor::StateUpdateSource {
                 revision: state_revision,
                 state: &state,
-                events: &[],
+                events: std::borrow::Cow::Borrowed(&[]),
                 log_entries: &[],
                 decision: Some(game_executor::DecisionInputs {
                     legal_actions: &legal_actions,
@@ -12565,7 +12565,7 @@ fn build_resync_state_message(
             let source = game_executor::StateUpdateSource {
                 revision: session.state_revision,
                 state: &session.state,
-                events: &[],
+                events: std::borrow::Cow::Borrowed(&[]),
                 log_entries: &[],
                 decision: decision.as_ref().map(Into::into),
             };

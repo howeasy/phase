@@ -10542,7 +10542,7 @@ pub(crate) fn process_triggers_observing(
     // CR 603.3 + CR 117.2e: likewise while a choose-all-then-act unless poll holds
     // its resolution open (Rottenmouth Viper): no player receives priority until it
     // is delivered.
-    if super::stack::resolving_spell_owes_final_part(state)
+    if super::stack::resolving_spell_owes_completion(state)
         || super::effects::simultaneous_unless::holds_resolution(state)
     {
         collect_triggers_into_deferred_observing(state, events, action_departures);
@@ -16656,7 +16656,7 @@ pub(super) fn can_drain_deferred_triggers(
     // stack before that part runs, so the whole batch is placed together afterwards.
     // Not part of `resolution_completion_can_settle`: that predicate feeds
     // `engine::resolution_instructions_are_done`, which gates the final part itself.
-    if super::stack::resolving_spell_owes_final_part(state) {
+    if super::stack::resolving_spell_owes_completion(state) {
         return false;
     }
     // CR 405.5 + CR 608.1: a spell waiting below has not begun to resolve, so it

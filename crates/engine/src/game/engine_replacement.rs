@@ -2360,6 +2360,7 @@ fn handle_replacement_choice_inner(
                             );
                         }
                     }
+                    super::stack::publish_delivered_fizzle(state, events, delivery_start);
                     match delivery {
                         crate::game::zone_pipeline::ZoneDeliveryResult::Done => {}
                         // CR 614.1c / CR 614.12a: the delivery tail parked a

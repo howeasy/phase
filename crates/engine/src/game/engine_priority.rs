@@ -1054,7 +1054,7 @@ fn hold_pass_triggers(
 
 /// A resolving spell that still owes its final part owns their placement.
 fn pass_hold_origin(state: &GameState) -> triggers::DeferredTriggerBatchOrigin {
-    if super::stack::resolving_spell_owes_final_part(state) {
+    if super::stack::resolving_spell_owes_completion(state) {
         triggers::DeferredTriggerBatchOrigin::Ordinary
     } else {
         triggers::DeferredTriggerBatchOrigin::PriorityBoundary
@@ -1200,7 +1200,7 @@ pub(super) fn settle_pending_resolution_completion(
     // carrier stays and the parked triggers wait for the ordinary
     // priority-boundary drain instead of the post-announcement one. A carrier
     // that owes no final part is retired here as at any completed resolution.
-    if super::stack::resolving_spell_owes_final_part(state) {
+    if super::stack::resolving_spell_owes_completion(state) {
         super::engine::run_spell_final_part_if_due(state, events);
     } else {
         super::engine::settle_resolving_stack_entry_after_continuation_resume(state);

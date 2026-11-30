@@ -4,12 +4,13 @@
 //! guard through blocking work, then retain it until the resulting messages and
 //! persistence work have been queued. No worker waits for socket delivery.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use engine::types::actions::GameAction;
-use engine::types::events::GameEvent;
+use engine::types::events::{GameEvent, PowerToughnessChangeKind};
 use engine::types::game_state::GameState;
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::ManaCost;
@@ -351,7 +352,7 @@ impl<'a> From<&'a DecisionSnapshot> for DecisionInputs<'a> {
 pub(crate) struct StateUpdateSource<'a> {
     pub(crate) revision: u64,
     pub(crate) state: &'a GameState,
-    pub(crate) events: &'a [GameEvent],
+    pub(crate) events: Cow<'a, [GameEvent]>,
     pub(crate) log_entries: &'a [GameLogEntry],
     pub(crate) decision: Option<DecisionInputs<'a>>,
 }
@@ -361,7 +362,7 @@ impl<'a> StateUpdateSource<'a> {
         Self {
             revision,
             state: &result.0,
-            events: &result.1,
+            events: Cow::Borrowed(&result.1),
             log_entries: &result.3,
             decision: Some(DecisionInputs {
                 legal_actions: &result.2,
@@ -375,7 +376,7 @@ impl<'a> StateUpdateSource<'a> {
         Self {
             revision: transition.state_revision,
             state: &transition.state,
-            events: &transition.events,
+            events: Cow::Borrowed(&transition.events),
             log_entries: &transition.log_entries,
             decision: transition.decision.as_ref().map(DecisionInputs::from),
         }
@@ -384,7 +385,7 @@ impl<'a> StateUpdateSource<'a> {
     /// Checks every bound except events and log, which `guarded` trims.
     pub(crate) fn admissible(&self) -> Result<(), String> {
         Self {
-            events: &[],
+            events: Cow::Borrowed(&[]),
             log_entries: &[],
             ..*self
         }
@@ -394,13 +395,14 @@ impl<'a> StateUpdateSource<'a> {
     /// Trims events and log to their broadcast bounds, warning when it drops
     /// any, then checks the bounds it cannot trim.
     pub(crate) fn guarded(mut self, game_code: &str) -> Result<Self, String> {
-        // Newest entries are kept: the state is authoritative, events and log are presentation.
         let events_dropped = self.events.len().saturating_sub(MAX_SNAPSHOT_EVENTS);
         let log_dropped = self
             .log_entries
             .len()
             .saturating_sub(MAX_SNAPSHOT_LOG_ENTRIES);
-        self.events = &self.events[events_dropped..];
+        if events_dropped != 0 {
+            self.events = bound_snapshot_events(self.events);
+        }
         self.log_entries = &self.log_entries[log_dropped..];
         if events_dropped > 0 || log_dropped > 0 {
             warn!(
@@ -420,7 +422,7 @@ impl<'a> StateUpdateSource<'a> {
         let empty_by_object = HashMap::new();
         guard_state_snapshot_broadcast(StateSnapshotParts {
             state: self.state,
-            events: self.events,
+            events: &self.events,
             log_entries: self.log_entries,
             legal_actions: self
                 .decision
@@ -443,6 +445,56 @@ impl<'a> StateUpdateSource<'a> {
     pub(crate) fn without_decision(mut self) -> Self {
         self.decision = None;
         self
+    }
+}
+
+/// Keep the newest rules events; boundary glows use only the remaining slots.
+/// The reducer appends glows, so a single action normally needs only a slice.
+fn bound_snapshot_events(events: Cow<'_, [GameEvent]>) -> Cow<'_, [GameEvent]> {
+    let is_rule = |event: &GameEvent| !matches!(event, GameEvent::PowerToughnessChanged {
+        kind: PowerToughnessChangeKind::BoundaryPresentation, ..
+    });
+    let cap = MAX_SNAPSHOT_EVENTS;
+    debug_assert!(events.len() > cap);
+    let end = events.iter().rposition(is_rule).map_or(cap, |i| cap.max(i + 1));
+    let start = end - cap;
+    if !events[..start].iter().any(is_rule) || events[start..end].iter().all(is_rule) {
+        return match events {
+            Cow::Borrowed(slice) => Cow::Borrowed(&slice[start..end]),
+            Cow::Owned(mut vec) => {
+                vec.truncate(end);
+                vec.drain(..start);
+                Cow::Owned(vec)
+            }
+        };
+    }
+
+    // Multiple action boundaries can interleave glows and rules. Preserve
+    // source order even when the retained events aren't a contiguous slice.
+    let rules = events.iter().filter(|event| is_rule(event)).count();
+    let mut skip_rules = rules.saturating_sub(cap);
+    let mut take_glows = cap.saturating_sub(rules);
+    let mut keep = |event: &GameEvent| {
+        if is_rule(event) {
+            let keep = skip_rules == 0;
+            skip_rules = skip_rules.saturating_sub(1);
+            keep
+        } else {
+            let keep = take_glows != 0;
+            take_glows = take_glows.saturating_sub(1);
+            keep
+        }
+    };
+    match events {
+        Cow::Borrowed(slice) => {
+            let mut selected = Vec::with_capacity(cap);
+            selected.extend(slice.iter().filter(|e| keep(e)).cloned());
+            Cow::Owned(selected)
+        }
+        Cow::Owned(mut vec) => {
+            vec.retain(keep);
+            Cow::Owned(vec)
+        }
     }
 }
 
@@ -702,7 +754,7 @@ impl StateUpdatePublisher {
         let Ok(message) = build_spectator_state_update_message(
             &self.full_key,
             source.state,
-            source.events,
+            &source.events,
             source.log_entries,
             source.revision,
         ) else {
@@ -787,6 +839,39 @@ mod tests {
         release.send(()).unwrap();
         running.await.unwrap();
         second.await.unwrap();
+    }
+
+    #[test]
+    fn mixed_boundary_glows_use_only_free_snapshot_slots() {
+        let glow = GameEvent::PowerToughnessChanged {
+            object_id: ObjectId(7),
+            incarnation: 1,
+            power: 4,
+            toughness: 4,
+            power_delta: 3,
+            toughness_delta: 3,
+            kind: PowerToughnessChangeKind::BoundaryPresentation,
+        };
+        let layer = GameEvent::PowerToughnessChanged {
+            object_id: ObjectId(8),
+            incarnation: 1,
+            power: 2,
+            toughness: 2,
+            power_delta: 1,
+            toughness_delta: 1,
+            kind: PowerToughnessChangeKind::LayerReevaluation,
+        };
+        let mut events = vec![layer.clone()];
+        events.resize(MAX_SNAPSHOT_EVENTS + 2, glow.clone());
+        events.push(GameEvent::StackResolved {
+            object_id: ObjectId(9),
+            outcome: engine::types::events::StackResolutionOutcome::Resolved,
+        });
+        let bounded = bound_snapshot_events(Cow::Borrowed(&events));
+        assert_eq!(bounded.len(), MAX_SNAPSHOT_EVENTS);
+        assert_eq!(bounded.first(), Some(&layer));
+        assert_eq!(bounded.last(), events.last());
+        assert!(bounded[1..bounded.len() - 1].iter().all(|event| event == &glow));
     }
 
     #[test]
@@ -1334,11 +1419,23 @@ mod tests {
                 log_entries: Vec::new(),
                 decision: None,
             };
+            let mut crowded_events = events(MAX_SNAPSHOT_EVENTS as i32 + 500);
+            crowded_events.extend((0..=MAX_SNAPSHOT_EVENTS).map(|index| {
+                GameEvent::PowerToughnessChanged {
+                    object_id: ObjectId(index as u64),
+                    incarnation: 0,
+                    power: 4,
+                    toughness: 4,
+                    power_delta: 3,
+                    toughness_delta: 3,
+                    kind: PowerToughnessChangeKind::BoundaryPresentation,
+                }
+            }));
             let oversized = AiTransition {
                 state_revision: 3,
                 decision: Some(DecisionSnapshot::from_state(&state)),
                 state,
-                events: events(MAX_SNAPSHOT_EVENTS as i32 + 500),
+                events: crowded_events,
                 log_entries: log(MAX_SNAPSHOT_LOG_ENTRIES as u32 + 500),
             };
             let full_key = FullSessionKey {
@@ -1402,6 +1499,7 @@ mod tests {
             assert_eq!(*state_revision, 3);
             assert!(!legal_actions.is_empty());
             assert_eq!(events.len(), MAX_SNAPSHOT_EVENTS);
+            assert!(matches!(events.first(), Some(GameEvent::LifeChanged { amount: 501, .. })));
             assert!(matches!(
                 events.last(),
                 Some(GameEvent::LifeChanged { amount, .. })
