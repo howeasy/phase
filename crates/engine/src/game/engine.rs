@@ -12005,8 +12005,8 @@ fn install_auto_pass_and_pass_priority(
     // when the owner holds the window; a teammate's install stores under the
     // teammate and the boundary runner drives that seat from its own
     // preference instead.
-    let pass_immediately = player == auto_pass_owner
-        && !matches!(mode, AutoPassRequest::ArmTurnBoundary { .. });
+    let pass_immediately =
+        player == auto_pass_owner && !matches!(mode, AutoPassRequest::ArmTurnBoundary { .. });
     if pass_immediately && super::precast_copy_shortcut::blocks_pass(state, auto_pass_owner) {
         return Err(EngineError::ActionNotAllowed(
             "A shortened shortcut requires a different meaningful action before passing"
@@ -12072,9 +12072,8 @@ fn store_legacy_auto_pass_request(
             initial_stack_len: state.stack.len(),
             policy: StackResolutionPolicy::Committed,
         },
-        AutoPassRequest::UntilTurnBoundary { until } | AutoPassRequest::ArmTurnBoundary { until } => {
-            AutoPassMode::UntilTurnBoundary { until }
-        }
+        AutoPassRequest::UntilTurnBoundary { until }
+        | AutoPassRequest::ArmTurnBoundary { until } => AutoPassMode::UntilTurnBoundary { until },
     };
     state.auto_pass.insert(auto_pass_owner, stored_mode);
 }
@@ -16377,7 +16376,9 @@ fn apply_non_priority_pass_action(
         (
             WaitingFor::DeclareAttackers { player, .. },
             GameAction::SetAutoPass {
-                mode: AutoPassRequest::UntilTurnBoundary { until } | AutoPassRequest::ArmTurnBoundary { until },
+                mode:
+                    AutoPassRequest::UntilTurnBoundary { until }
+                    | AutoPassRequest::ArmTurnBoundary { until },
             },
         ) => {
             store_direct_auto_pass_request(
@@ -16402,7 +16403,9 @@ fn apply_non_priority_pass_action(
         (
             WaitingFor::DeclareBlockers { player, .. },
             GameAction::SetAutoPass {
-                mode: AutoPassRequest::UntilTurnBoundary { until } | AutoPassRequest::ArmTurnBoundary { until },
+                mode:
+                    AutoPassRequest::UntilTurnBoundary { until }
+                    | AutoPassRequest::ArmTurnBoundary { until },
             },
         ) => {
             store_direct_auto_pass_request(

@@ -28049,7 +28049,9 @@ pub enum AutoPassRequest {
     },
     /// Install the shortcut; the current window is subject to the same holds
     /// as subsequent windows. UntilTurnBoundary includes an explicit first pass.
-    ArmTurnBoundary { until: TurnBoundary },
+    ArmTurnBoundary {
+        until: TurnBoundary,
+    },
 }
 
 /// Per-window continuation rule for a stack-resolution session.
@@ -42172,13 +42174,14 @@ impl GameState {
     pub fn phase_stop_hit(&self, player: PlayerId) -> bool {
         let owner = crate::game::turn_control::authorized_submitter_for_player(self, player);
         self.phase_stops.get(&owner).is_some_and(|stops| {
-            stops
-                .iter()
-                .any(|stop| stop.phase == self.phase && stop.applies_to_turn(
-                    owner == self.active_player
-                        || (crate::game::topology::side_takes_shared_turn(self, owner)
-                            && crate::game::players::is_turn_player(self, owner)),
-                ))
+            stops.iter().any(|stop| {
+                stop.phase == self.phase
+                    && stop.applies_to_turn(
+                        owner == self.active_player
+                            || (crate::game::topology::side_takes_shared_turn(self, owner)
+                                && crate::game::players::is_turn_player(self, owner)),
+                    )
+            })
         })
     }
 

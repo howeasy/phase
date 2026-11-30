@@ -7475,7 +7475,8 @@ fn migrate_legacy_merge_reports(value: &mut Value) {
             .filter(|frame| frame["type"] == "MutateMerge")
             .filter_map(|frame| frame.get_mut("data")?.as_object_mut())
         {
-            data.entry("report").or_insert_with(|| Value::from("Published"));
+            data.entry("report")
+                .or_insert_with(|| Value::from("Published"));
         }
     }
 }
@@ -7510,14 +7511,24 @@ pub(super) fn restore_legacy_stack_report(
     // The old Resolved marker covered both an as-enters choice and an Aura
     // leaving the stack. Only a final exit, not an entry proposal, owns delivery.
     if let Some(pending) = state.pending_replacement.as_mut() {
-        if let ProposedEvent::ZoneChange { object_id, from: Zone::Stack, to: destination @ (Zone::Graveyard | Zone::Exile), .. } =
-            pending.delivery_boundary_event()
+        if let ProposedEvent::ZoneChange {
+            object_id,
+            from: Zone::Stack,
+            to: destination @ (Zone::Graveyard | Zone::Exile),
+            ..
+        } = pending.delivery_boundary_event()
         {
             if *object_id == entry {
                 let destination = *destination;
-                let spell = state.resolving_stack_object.ok_or("legacy final move has no pinned spell")?;
+                let spell = state
+                    .resolving_stack_object
+                    .ok_or("legacy final move has no pinned spell")?;
                 pending.bind_terminal_spell_report(outcome);
-                state.resolving_stack_outcome = Some(StackReportDebt::SpellDelivery { spell, destination, outcome });
+                state.resolving_stack_outcome = Some(StackReportDebt::SpellDelivery {
+                    spell,
+                    destination,
+                    outcome,
+                });
                 return Ok(());
             }
         }

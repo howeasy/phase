@@ -370,19 +370,41 @@ fn ready_does_not_inherit_consent_for_a_same_depth_substitution() {
     let remand = sc.add_real_card(P0, "Remand", Zone::Hand, db);
     sc.add_real_card(P0, "Forest", Zone::Hand, db);
     let draw = sc.add_real_card(P0, "Island", Zone::Library, db);
-    sc.with_mana_pool(P0, [ManaType::Green, ManaType::Green, ManaType::Blue, ManaType::Blue]
-        .map(|color| ManaUnit::new(color, crawler, false, Vec::new())).to_vec());
+    sc.with_mana_pool(
+        P0,
+        [
+            ManaType::Green,
+            ManaType::Green,
+            ManaType::Blue,
+            ManaType::Blue,
+        ]
+        .map(|color| ManaUnit::new(color, crawler, false, Vec::new()))
+        .to_vec(),
+    );
     let mut runner = sc.build();
     runner.cast(bear).commit();
     runner.cast(remand).target_object(bear).commit();
     let state = runner.state_mut();
-    assert_eq!(state.stack.iter().map(|entry| entry.id).collect::<Vec<_>>(), [bear, remand]);
+    assert_eq!(
+        state.stack.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+        [bear, remand]
+    );
     let epoch = begin(state);
-    state.resolve_all_consent_run.as_mut().unwrap().auto_pass_baseline = None;
+    state
+        .resolve_all_consent_run
+        .as_mut()
+        .unwrap()
+        .auto_pass_baseline = None;
     grant_resolve_all(state, epoch).unwrap();
     let saved = serde_json::to_vec(&PersistedGameState::capture(state.clone())).unwrap();
-    for policy in [ResolveAllContinuation::StopAtPriority, ResolveAllContinuation::AutoPassRemainder] {
-        let mut board = serde_json::from_slice::<PersistedGameState>(&saved).unwrap().into_game_state().unwrap();
+    for policy in [
+        ResolveAllContinuation::StopAtPriority,
+        ResolveAllContinuation::AutoPassRemainder,
+    ] {
+        let mut board = serde_json::from_slice::<PersistedGameState>(&saved)
+            .unwrap()
+            .into_game_state()
+            .unwrap();
         let batch = resolve_all_ready_prefix_with(&mut board, P0, policy).unwrap();
         if policy == ResolveAllContinuation::StopAtPriority {
             assert_eq!(batch.items_resolved, 0);
@@ -410,13 +432,31 @@ fn arming_a_team_turn_stop_uses_the_nonrepresentative_heads_scope() {
         state.priority_player = P0;
         state.waiting_for = WaitingFor::Priority { player: P0 };
         state.phase = Phase::Upkeep;
-        apply(&mut state, P1, GameAction::SetPhaseStops {
-            stops: vec![PhaseStop { phase: Phase::Upkeep, scope }],
-        }).unwrap();
-        apply(&mut state, P1, GameAction::SetAutoPass {
-            mode: AutoPassRequest::ArmTurnBoundary { until: TurnBoundary::EndOfCurrentTurn },
-        }).unwrap();
-        assert_eq!(state.priority_passes.contains(&P1), scope == PhaseStopScope::OpponentsTurns);
+        apply(
+            &mut state,
+            P1,
+            GameAction::SetPhaseStops {
+                stops: vec![PhaseStop {
+                    phase: Phase::Upkeep,
+                    scope,
+                }],
+            },
+        )
+        .unwrap();
+        apply(
+            &mut state,
+            P1,
+            GameAction::SetAutoPass {
+                mode: AutoPassRequest::ArmTurnBoundary {
+                    until: TurnBoundary::EndOfCurrentTurn,
+                },
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            state.priority_passes.contains(&P1),
+            scope == PhaseStopScope::OpponentsTurns
+        );
         assert!(!state.priority_passes.contains(&P0));
     }
 }
@@ -432,9 +472,12 @@ fn standing_pass_does_not_override_a_turn_request_paused_on_an_existing_feeder()
         &mut state,
         P1,
         GameAction::SetAutoPass {
-            mode: AutoPassRequest::ArmTurnBoundary { until: TurnBoundary::EndOfCurrentTurn },
+            mode: AutoPassRequest::ArmTurnBoundary {
+                until: TurnBoundary::EndOfCurrentTurn,
+            },
         },
-    ).unwrap();
+    )
+    .unwrap();
     assert_eq!(state.waiting_for, WaitingFor::Priority { player: P1 });
     assert_eq!(state.players[0].life, 20);
     assert_eq!(state.stack.len(), 2);

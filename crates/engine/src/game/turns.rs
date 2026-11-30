@@ -3475,8 +3475,9 @@ pub(crate) fn restore_legacy_cleanup_choices(state: &mut GameState) {
     {
         return;
     }
-    let mut choices: VecDeque<_> =
-        cleanup_discard_requirements(state).filter(|(seat, _)| *seat != player).collect();
+    let mut choices: VecDeque<_> = cleanup_discard_requirements(state)
+        .filter(|(seat, _)| *seat != player)
+        .collect();
     if !choices.is_empty() {
         choices.push_front((player, count));
         state.pending_cleanup_discards = Some(Box::new(PendingCleanupDiscards {
@@ -3664,7 +3665,12 @@ pub fn execute_cleanup(state: &mut GameState, events: &mut Vec<GameEvent>) -> Op
     // CR 514.3a: beginning-of-cleanup triggers wait through discards and
     // expiry, whether or not anyone needs to choose a discard.
     if let Some(start) = events.iter().rposition(|event| {
-        matches!(event, GameEvent::PhaseChanged { phase: Phase::Cleanup })
+        matches!(
+            event,
+            GameEvent::PhaseChanged {
+                phase: Phase::Cleanup
+            }
+        )
     }) {
         defer_cleanup_observers(state, events, start);
     }
@@ -3944,10 +3950,7 @@ fn finish_cleanup_actions(state: &mut GameState, events: &mut Vec<GameEvent>) {
     clear_saddled_designations(state);
 }
 
-fn settle_cleanup(
-    state: &mut GameState,
-    events: &mut Vec<GameEvent>,
-) -> Option<WaitingFor> {
+fn settle_cleanup(state: &mut GameState, events: &mut Vec<GameEvent>) -> Option<WaitingFor> {
     // CR 514.2 + CR 514.3a: remove damage and expire effects, perform SBAs,
     // then place everything waiting, including triggers of those SBAs.
     finish_cleanup_actions(state, events);

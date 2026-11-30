@@ -99,11 +99,18 @@ fn shared_cleanup_uses_each_heads_maximum_and_waits_for_all_choices() {
         if !tower {
             choose_head(runner.state_mut(), P0);
             check_discard(&runner, P0, &first, 2);
-            let mut old = serde_json::to_value(PersistedGameState::capture(runner.state().clone())).unwrap();
+            let mut old =
+                serde_json::to_value(PersistedGameState::capture(runner.state().clone())).unwrap();
             old["state"]["resolution_state_version"] = 17.into();
-            assert!(old["state"].as_object_mut().unwrap().remove("pending_cleanup_discards").is_some());
+            assert!(old["state"]
+                .as_object_mut()
+                .unwrap()
+                .remove("pending_cleanup_discards")
+                .is_some());
             *runner.state_mut() = serde_json::from_value::<PersistedGameState>(old)
-                .unwrap().into_game_state().expect("previous representative-only cleanup prompt");
+                .unwrap()
+                .into_game_state()
+                .expect("previous representative-only cleanup prompt");
             apply(
                 runner.state_mut(),
                 P0,
@@ -155,9 +162,15 @@ fn cleanup_sba_without_a_trigger_opens_priority_with_or_without_discard() {
         let elves = sc.add_real_card(P0, "Llanowar Elves", Zone::Battlefield, db);
         let growth = sc.add_real_card(P0, "Giant Growth", Zone::Hand, db);
         let scar = sc.add_real_card(P0, "Scar", Zone::Hand, db);
-        let hand: Vec<_> = (0..hand_size).map(|_| sc.add_real_card(P0, "Forest", Zone::Hand, db)).collect();
-        sc.with_mana_pool(P0, [ManaType::Green, ManaType::Black].map(|color|
-            ManaUnit::new(color, elves, false, Vec::new())).to_vec());
+        let hand: Vec<_> = (0..hand_size)
+            .map(|_| sc.add_real_card(P0, "Forest", Zone::Hand, db))
+            .collect();
+        sc.with_mana_pool(
+            P0,
+            [ManaType::Green, ManaType::Black]
+                .map(|color| ManaUnit::new(color, elves, false, Vec::new()))
+                .to_vec(),
+        );
         let mut runner = sc.build();
         for seat in [P0, P1] {
             passing_mode(&mut runner, seat, PriorityPassingMode::FullControl);
@@ -172,13 +185,20 @@ fn cleanup_sba_without_a_trigger_opens_priority_with_or_without_discard() {
         }
         if !hand.is_empty() {
             check_discard(&runner, P0, &hand, 1);
-            runner.act(GameAction::SelectCards { cards: vec![hand[0]] }).unwrap();
+            runner
+                .act(GameAction::SelectCards {
+                    cards: vec![hand[0]],
+                })
+                .unwrap();
         }
         assert_eq!(runner.state().phase, Phase::Cleanup);
         assert_eq!(runner.state().turn_number, turn);
         assert_eq!(runner.state().objects[&elves].zone, Zone::Graveyard);
         assert!(runner.state().stack.is_empty());
-        assert_eq!(runner.state().waiting_for, WaitingFor::Priority { player: P0 });
+        assert_eq!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { player: P0 }
+        );
         for seat in [P0, P1] {
             apply(runner.state_mut(), seat, GameAction::PassPriority).unwrap();
         }
