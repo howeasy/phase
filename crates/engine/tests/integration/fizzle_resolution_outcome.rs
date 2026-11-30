@@ -134,9 +134,14 @@ fn parked_fizzle_is_reported_with_its_replaced_stack_exit() {
     zones::move_to_zone(cast.state_mut(), bear, Zone::Hand, &mut Vec::new());
     cast.act(GameAction::PassPriority).unwrap();
     let prompt = cast.act(GameAction::PassPriority).unwrap();
-    assert!(matches!(prompt.waiting_for, WaitingFor::ReplacementChoice {
-        player: P0, candidate_count: 2, ..
-    }));
+    assert!(matches!(
+        prompt.waiting_for,
+        WaitingFor::ReplacementChoice {
+            player: P0,
+            candidate_count: 2,
+            ..
+        }
+    ));
     assert_eq!(cast.state().objects[&bolt].zone, Zone::Stack);
     assert!(stack_outcomes(&prompt.events, bolt).is_empty());
 
@@ -145,13 +150,18 @@ fn parked_fizzle_is_reported_with_its_replaced_stack_exit() {
         .unwrap()
         .into_game_state()
         .unwrap();
-    let delivered = cast.act(GameAction::ChooseReplacement { index: 1 }).unwrap();
+    let delivered = cast
+        .act(GameAction::ChooseReplacement { index: 1 })
+        .unwrap();
     assert!(matches!(delivered.waiting_for, WaitingFor::Priority { .. }));
     assert!(delivered.events.iter().any(|event| matches!(
         event, GameEvent::ZoneChanged { object_id, from: Some(Zone::Stack), to: Zone::Exile, .. }
             if *object_id == bolt
     )));
-    assert_eq!(stack_outcomes(&delivered.events, bolt), [StackResolutionOutcome::AllTargetsIllegal]);
+    assert_eq!(
+        stack_outcomes(&delivered.events, bolt),
+        [StackResolutionOutcome::AllTargetsIllegal]
+    );
 }
 
 #[test]
@@ -163,7 +173,8 @@ fn mutate_is_reported_only_after_the_merge() {
     let spell = scenario.add_real_card(P0, "Gemrazer", Zone::Hand, db);
     scenario.with_mana_pool(P0, mana(3, ManaType::Green));
     let mut runner = scenario.build();
-    let prompt = runner.cast(spell)
+    let prompt = runner
+        .cast(spell)
         .alternative_cast(engine::types::actions::AlternativeCastDecision::Alternative)
         .casting_variant(CastingVariant::Mutate)
         .target_object(host)
@@ -173,11 +184,19 @@ fn mutate_is_reported_only_after_the_merge() {
             if *merging_id == spell && *target_id == host
     ));
     assert!(stack_outcomes(prompt.events(), spell).is_empty());
-    let merged = runner.act(GameAction::ChooseMutateMergeSide {
-        side: engine::game::merge::MergeSide::Bottom,
-    }).unwrap();
-    assert_eq!(runner.state().objects[&host].merged_components, [host, spell]);
-    assert_eq!(stack_outcomes(&merged.events, spell), [StackResolutionOutcome::Resolved]);
+    let merged = runner
+        .act(GameAction::ChooseMutateMergeSide {
+            side: engine::game::merge::MergeSide::Bottom,
+        })
+        .unwrap();
+    assert_eq!(
+        runner.state().objects[&host].merged_components,
+        [host, spell]
+    );
+    assert_eq!(
+        stack_outcomes(&merged.events, spell),
+        [StackResolutionOutcome::Resolved]
+    );
 }
 
 #[test]
@@ -193,18 +212,30 @@ fn clone_is_reported_only_after_its_last_entry_choice() {
     runner.cast(spell).commit();
     runner.act(GameAction::PassPriority).unwrap();
     let prompt = runner.act(GameAction::PassPriority).unwrap();
-    assert!(matches!(prompt.waiting_for, WaitingFor::ReplacementChoice { player: P0, .. }));
+    assert!(matches!(
+        prompt.waiting_for,
+        WaitingFor::ReplacementChoice { player: P0, .. }
+    ));
     assert!(stack_outcomes(&prompt.events, spell).is_empty());
-    let copy = runner.act(GameAction::ChooseReplacement { index: 0 }).unwrap();
+    let copy = runner
+        .act(GameAction::ChooseReplacement { index: 0 })
+        .unwrap();
     assert!(matches!(copy.waiting_for, WaitingFor::CopyTargetChoice {
         player: P0, source_id, ref valid_targets, ..
     } if source_id == spell && valid_targets.contains(&host)));
     assert!(stack_outcomes(&copy.events, spell).is_empty());
-    let entered = runner.act(GameAction::ChooseTarget { target: Some(TargetRef::Object(host)) }).unwrap();
+    let entered = runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(host)),
+        })
+        .unwrap();
     assert!(matches!(entered.waiting_for, WaitingFor::Priority { .. }));
     assert_eq!(runner.state().objects[&spell].zone, Zone::Battlefield);
     assert_eq!(runner.state().objects[&spell].name, "Grizzly Bears");
-    assert_eq!(stack_outcomes(&entered.events, spell), [StackResolutionOutcome::Resolved]);
+    assert_eq!(
+        stack_outcomes(&entered.events, spell),
+        [StackResolutionOutcome::Resolved]
+    );
 }
 
 /// CR 608.2b positive control: a target that stays legal resolves normally and

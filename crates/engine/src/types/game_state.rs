@@ -19975,9 +19975,14 @@ pub(crate) fn validate_trigger_firing_coherence(state: &GameState) -> Result<(),
 pub(crate) fn validate_owed_spell_final_part_coherence(state: &GameState) -> Result<(), String> {
     if let Some(outcome) = state.resolving_stack_outcome {
         use crate::types::events::StackResolutionOutcome;
-        if !matches!(outcome, StackResolutionOutcome::Resolved | StackResolutionOutcome::AllTargetsIllegal)
-            || state.resolving_spell_final_part.is_some()
-            || !state.resolving_stack_entry.as_ref().is_some_and(|entry| matches!(entry.kind, StackEntryKind::Spell { .. }))
+        if !matches!(
+            outcome,
+            StackResolutionOutcome::Resolved | StackResolutionOutcome::AllTargetsIllegal
+        ) || state.resolving_spell_final_part.is_some()
+            || !state
+                .resolving_stack_entry
+                .as_ref()
+                .is_some_and(|entry| matches!(entry.kind, StackEntryKind::Spell { .. }))
         {
             return Err("a parked stack outcome must belong to a spell finishing its move".into());
         }

@@ -451,12 +451,21 @@ impl<'a> StateUpdateSource<'a> {
 /// Keep the newest rules events; boundary glows use only the remaining slots.
 /// The reducer appends glows, so a single action normally needs only a slice.
 fn bound_snapshot_events(events: Cow<'_, [GameEvent]>) -> Cow<'_, [GameEvent]> {
-    let is_rule = |event: &GameEvent| !matches!(event, GameEvent::PowerToughnessChanged {
-        kind: PowerToughnessChangeKind::BoundaryPresentation, ..
-    });
+    let is_rule = |event: &GameEvent| {
+        !matches!(
+            event,
+            GameEvent::PowerToughnessChanged {
+                kind: PowerToughnessChangeKind::BoundaryPresentation,
+                ..
+            }
+        )
+    };
     let cap = MAX_SNAPSHOT_EVENTS;
     debug_assert!(events.len() > cap);
-    let end = events.iter().rposition(is_rule).map_or(cap, |i| cap.max(i + 1));
+    let end = events
+        .iter()
+        .rposition(is_rule)
+        .map_or(cap, |i| cap.max(i + 1));
     let start = end - cap;
     if !events[..start].iter().any(is_rule) || events[start..end].iter().all(is_rule) {
         return match events {
@@ -871,7 +880,9 @@ mod tests {
         assert_eq!(bounded.len(), MAX_SNAPSHOT_EVENTS);
         assert_eq!(bounded.first(), Some(&layer));
         assert_eq!(bounded.last(), events.last());
-        assert!(bounded[1..bounded.len() - 1].iter().all(|event| event == &glow));
+        assert!(bounded[1..bounded.len() - 1]
+            .iter()
+            .all(|event| event == &glow));
     }
 
     #[test]
@@ -1499,7 +1510,10 @@ mod tests {
             assert_eq!(*state_revision, 3);
             assert!(!legal_actions.is_empty());
             assert_eq!(events.len(), MAX_SNAPSHOT_EVENTS);
-            assert!(matches!(events.first(), Some(GameEvent::LifeChanged { amount: 501, .. })));
+            assert!(matches!(
+                events.first(),
+                Some(GameEvent::LifeChanged { amount: 501, .. })
+            ));
             assert!(matches!(
                 events.last(),
                 Some(GameEvent::LifeChanged { amount, .. })

@@ -1900,7 +1900,12 @@ fn a_concession_is_published_when_its_auto_pass_tail_overflows() {
     let mut scenario = GameScenario::new_n_player(3, 42);
     scenario.at_phase(Phase::PreCombatMain);
     let db = crate::support::shared_card_db().unwrap();
-    scenario.add_real_card(PlayerId(2), "Elesh Norn, Grand Cenobite", Zone::Battlefield, db);
+    scenario.add_real_card(
+        PlayerId(2),
+        "Elesh Norn, Grand Cenobite",
+        Zone::Battlefield,
+        db,
+    );
     let survivor = scenario.add_creature(P1, "Rumbling Baloth", 4, 4).id();
     let mut runner = auto_pass_board(
         scenario,
@@ -1932,12 +1937,19 @@ fn a_concession_is_published_when_its_auto_pass_tail_overflows() {
     let state = runner.state();
     assert!(state.players[2].is_eliminated, "P2 left the game");
     assert_eq!(state.objects[&survivor].power, Some(4));
-    assert_eq!(published.events.iter().filter(|event| matches!(
-        event, GameEvent::PowerToughnessChanged {
-            object_id, power: 4, toughness: 4, power_delta: 2, toughness_delta: 2,
-            kind: engine::types::events::PowerToughnessChangeKind::BoundaryPresentation, ..
-        } if *object_id == survivor
-    )).count(), 1);
+    assert_eq!(
+        published
+            .events
+            .iter()
+            .filter(|event| matches!(
+                event, GameEvent::PowerToughnessChanged {
+                    object_id, power: 4, toughness: 4, power_delta: 2, toughness_delta: 2,
+                    kind: engine::types::events::PowerToughnessChangeKind::BoundaryPresentation, ..
+                } if *object_id == survivor
+            ))
+            .count(),
+        1
+    );
     assert_eq!(
         state.stack, stack_before,
         "the failed auto-pass tail is discarded whole, not kept half-run"

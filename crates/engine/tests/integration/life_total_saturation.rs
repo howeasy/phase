@@ -726,7 +726,7 @@ fn exchanging_life_with_toughness_from_i32_min_lands_exactly() {
 /// amount. A team whose total reaches 0 or less loses (CR 810.8c).
 #[test]
 fn two_headed_giant_life_changes_cap_at_the_team_total() {
-    // (P0, P1, gain?, amount, fields after, event new_total, team lost?)
+    // (P0, P1, gain?, amount, fields after, shared total on event, team lost?)
     type Row = (i32, i32, bool, u32, (i32, i32), i32, bool);
     let rows: [Row; 5] = [
         (
@@ -735,7 +735,7 @@ fn two_headed_giant_life_changes_cap_at_the_team_total() {
             true,
             100,
             (i32::MAX - 5, 5),
-            i32::MAX - 5,
+            i32::MAX,
             false,
         ),
         (
@@ -744,7 +744,7 @@ fn two_headed_giant_life_changes_cap_at_the_team_total() {
             true,
             50,
             (i32::MAX, -51),
-            i32::MAX,
+            i32::MAX - 51,
             false,
         ),
         (
@@ -753,11 +753,11 @@ fn two_headed_giant_life_changes_cap_at_the_team_total() {
             false,
             100,
             (i32::MIN + 5, -5),
-            i32::MIN + 5,
+            i32::MIN,
             true,
         ),
-        (i32::MIN + 1, 100, false, 50, (i32::MIN, 51), i32::MIN, true),
-        (15, 15, true, 5, (20, 15), 20, false),
+        (i32::MIN + 1, 100, false, 50, (i32::MIN, 51), i32::MIN + 51, true),
+        (15, 15, true, 5, (20, 15), 35, false),
     ];
     for (p0, p1, gain, amount, fields_after, new_total, team_lost) in rows {
         let label = format!("({p0}, {p1}) {} {amount}", if gain { "+" } else { "-" });
@@ -1023,7 +1023,7 @@ fn two_headed_giant_set_life_lands_the_team_on_its_target() {
             i32::MAX,
             i32::MIN + 5,
             (i32::MAX, i32::MIN + 11),
-            (P0, 6, Some(i32::MAX)),
+            (P0, 6, Some(10)),
             6,
             0,
         ),
@@ -1031,11 +1031,11 @@ fn two_headed_giant_set_life_lands_the_team_on_its_target() {
             i32::MAX,
             i32::MAX,
             (i32::MIN + 11, i32::MAX),
-            (P0, -i32::MAX, Some(i32::MIN + 11)),
+            (P0, -i32::MAX, Some(10)),
             0,
             4_294_967_284,
         ),
-        (15, 15, (-5, 15), (P0, -20, Some(-5)), 0, 20),
+        (15, 15, (-5, 15), (P0, -20, Some(10)), 0, 20),
     ];
     for (p0, p1, fields_after, change, gained, lost) in rows {
         let mut scenario = two_headed_giant();
@@ -1103,7 +1103,7 @@ fn doubling_a_life_total_at_i32_min_reports_the_clamped_loss() {
 }
 
 /// A Two-Headed Giant cap row: team A's fields before, team A's fields after,
-/// and P0's `LifeChanged` new total.
+/// and the shared total reported on P0's `LifeChanged`.
 type TeamCapRow = ((i32, i32), (i32, i32), i32);
 
 /// CR 810.4 + CR 810.9: a Two-Headed Giant team's shared total caps as one
@@ -1118,11 +1118,10 @@ fn a_two_headed_giant_team_caps_as_one_total_when_a_member_gains() {
     let Some(db) = crate::support::shared_card_db() else {
         return;
     };
-    // (team A fields before, team A fields after, P0's LifeChanged new total)
     let rows: [TeamCapRow; 3] = [
-        ((i32::MAX - 16, 15), (i32::MAX - 15, 15), i32::MAX - 15),
-        ((i32::MAX, -5), (i32::MAX, -2), i32::MAX),
-        ((15, 15), (18, 15), 18),
+        ((i32::MAX - 16, 15), (i32::MAX - 15, 15), i32::MAX),
+        ((i32::MAX, -5), (i32::MAX, -2), i32::MAX - 2),
+        ((15, 15), (18, 15), 33),
     ];
     for (before, after, new_total) in rows {
         let mut scenario = two_headed_giant();
