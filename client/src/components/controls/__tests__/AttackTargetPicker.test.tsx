@@ -12,8 +12,10 @@ import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import {
   buildGameObjectWithCoreTypes,
   buildObjectMap,
+  gameObjectFactory,
 } from "../../../test/factories/gameObjectFactory.ts";
-import { buildGameState, buildPlayers } from "../../../test/factories/gameStateFactory.ts";
+import { buildGameState, buildPlayers, gameStateFactory } from "../../../test/factories/gameStateFactory.ts";
+import { setGameStoreForTest } from "../../../test/helpers/gameStoreHelpers.ts";
 
 const P1: AttackTarget = { type: "Player", data: 1 };
 const P2: AttackTarget = { type: "Player", data: 2 };
@@ -94,6 +96,8 @@ describe("AttackTargetPicker", () => {
 
   afterEach(() => {
     cleanup();
+    useGameStore.getState().reset();
+    useMultiplayerStore.setState({ isSpectator: false });
     usePreferencesStore.setState(usePreferencesStore.getInitialState());
   });
 
@@ -114,6 +118,97 @@ describe("AttackTargetPicker", () => {
       onConfirm={onConfirm} onCancel={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: /Declare 3 Attackers/ }));
     expect(onConfirm).toHaveBeenCalledWith([[101, P2], [102, P1], [103, P2]]);
+  });
+
+  it.each(["click", "drag"] as const)("assigns a specific attacker by %s without changing its identical stack mates", (interaction) => {
+    const creatures = ATTACKERS.map((id) =>
+      gameObjectFactory.creature(1, 1).withId(id).named("Goblin").onBattlefield().build(),
+    );
+    const gameState = gameStateFactory.withPlayers(0, 1, 2).withObjects(...creatures)
+      .declareAttackers({ valid_attacker_ids: ATTACKERS, valid_attack_targets: TARGETS }).build();
+    setGameStoreForTest({ gameState, gameMode: "local", pendingUndoId: null });
+    useMultiplayerStore.setState({ isSpectator: false });
+    const onConfirm = vi.fn();
+    render(
+      <AttackTargetPicker validTargets={TARGETS} selectedAttackers={ATTACKERS}
+        initialAssignments={new Map(ATTACKERS.map((id) => [id, P1] as const))}
+        onConfirm={onConfirm} onCancel={vi.fn()} />,
+    );
+
+    const chip = screen.getByRole("button", { name: "Goblin #103" });
+    const target = screen.getByRole("button", { name: "Opp 3 (Player — 20 life)" });
+    if (interaction === "click") {
+      fireEvent.click(chip);
+      fireEvent.click(target);
+    } else {
+      const hitTest = vi.spyOn(document, "elementFromPoint").mockReturnValue(target);
+      const pointer = { pointerId: 1, isPrimary: true, button: 0, clientX: 100, clientY: 200 };
+      try {
+        fireEvent.pointerDown(chip, pointer);
+        fireEvent.pointerMove(window, { ...pointer, clientX: 200, clientY: 100 });
+        fireEvent.pointerUp(window, { ...pointer, clientX: 200, clientY: 100 });
+        fireEvent.click(chip);
+      } finally {
+        hitTest.mockRestore();
+      }
+    }
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+    expect(onConfirm).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /Declare 3 Attackers/ }));
+
+    expect(onConfirm).toHaveBeenCalledExactlyOnceWith([[101, P1], [102, P1], [103, P2]]);
+  });
+
+  it("offers only the selected chip's engine-provided defenders on the click path", () => {
+    const creatures = [101, 103].map((id) =>
+      gameObjectFactory.creature(1, 1).withId(id).named("Goblin").onBattlefield().build(),
+    );
+    const byAttacker = { "101": TARGETS, "103": [P2] };
+    const gameState = gameStateFactory.withPlayers(0, 1, 2).withObjects(...creatures)
+      .declareAttackers({ valid_attacker_ids: [101, 103], valid_attack_targets_by_attacker: byAttacker }).build();
+    setGameStoreForTest({ gameState, gameMode: "local", pendingUndoId: null });
+    useMultiplayerStore.setState({ isSpectator: false });
+    const onConfirm = vi.fn();
+    render(
+      <AttackTargetPicker validTargets={TARGETS} validTargetsByAttacker={byAttacker}
+        selectedAttackers={[101, 103]} onConfirm={onConfirm} onCancel={vi.fn()} />,
+    );
+    enterDistribute();
+
+    fireEvent.click(screen.getByRole("button", { name: "Goblin #103" }));
+    const otherDefender = screen.getByRole("button", { name: "Opp 2 (Player — 20 life)" });
+    expect(otherDefender).toBeDisabled();
+    fireEvent.click(otherDefender);
+    expect(onConfirm).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Opp 3 (Player — 20 life)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Goblin #101" }));
+    expect(otherDefender).toBeEnabled();
+    fireEvent.click(otherDefender);
+    fireEvent.click(screen.getByRole("button", { name: /Declare 2 Attackers/ }));
+
+    expect(onConfirm).toHaveBeenCalledExactlyOnceWith([[101, P1], [103, P2]]);
+  });
+
+  it.each(["spectator", "prompt"] as const)("does not select an aim chip for a blocked %s", (blocked) => {
+    const creature = gameObjectFactory.creature(1, 1).withId(103).named("Goblin").onBattlefield().build();
+    const factory = gameStateFactory.withPlayers(0, 1, 2).withObjects(creature);
+    const gameState = (blocked === "prompt"
+      ? factory.priority()
+      : factory.declareAttackers({ valid_attacker_ids: [103], valid_attack_targets: TARGETS })).build();
+    setGameStoreForTest({ gameState, gameMode: "local", pendingUndoId: null });
+    useMultiplayerStore.setState({ isSpectator: blocked === "spectator" });
+    const onConfirm = vi.fn();
+    render(
+      <AttackTargetPicker validTargets={TARGETS} selectedAttackers={[103]}
+        initialAssignments={new Map([[103, P1]])} onConfirm={onConfirm} onCancel={vi.fn()} />,
+    );
+
+    const chip = screen.getByRole("button", { name: "Goblin #103" });
+    fireEvent.click(chip);
+
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Opp 3 (Player — 20 life)" })).toBeDisabled();
+    expect(onConfirm).not.toHaveBeenCalled();
   });
 
   it("updates player names after mount while preserving the live life total", () => {

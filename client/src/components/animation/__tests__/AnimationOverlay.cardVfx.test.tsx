@@ -150,7 +150,8 @@ describe("AnimationOverlay card VFX seam", () => {
     expect(overlayCanvas()).toBeNull();
   });
 
-  it("V3-2b: the minimal tier mounts no layer and keeps today's minimal output", () => {
+  it.each([false, true])("V3-2b: minimal mounts no layer and preserves the reveal unless reduced motion is enabled (%s)", (reduced) => {
+    motion.reduced = reduced;
     usePreferencesStore.setState({ vfxQuality: "minimal" });
     layer.supported = true;
     seed(
@@ -163,7 +164,24 @@ describe("AnimationOverlay card VFX seam", () => {
 
     expect(overlayCanvas()).toBeNull();
     expect(layer.present).not.toHaveBeenCalled();
-    expect(CardRevealBurst).toHaveBeenCalled();
+    if (reduced) {
+      expect(CardRevealBurst).not.toHaveBeenCalled();
+    } else {
+      expect(CardRevealBurst).toHaveBeenCalled();
+    }
+  });
+
+  it("shows the real lightweight reveal at minimal quality, not an empty presenter record", async () => {
+    usePreferencesStore.setState({ vfxQuality: "minimal" });
+    const { CardRevealBurst: Reveal } = await vi.importActual<{ CardRevealBurst: typeof CardRevealBurst }>(
+      "../CardRevealBurst.tsx",
+    );
+    const { container } = render(
+      <Reveal position={{ x: 100, y: 100 }} colors={["#22c55e"]} speedMultiplier={1} onComplete={vi.fn()} />,
+    );
+
+    expect(container.firstElementChild).toBeVisible();
+    expect(container.firstElementChild).toHaveStyle({ borderColor: "#22c55e" });
   });
 
   it("V3-2c: reduced motion under the New style runs the Classic cast arc and mounts no layer", () => {

@@ -100,6 +100,7 @@ export function AttackTargetPicker({
     })),
   );
   const [expandedStack, setExpandedStack] = useState<string | null>(null);
+  const [aimedAttacker, setAimedAttacker] = useState<ObjectId | null>(null);
   const shouldReduceMotion = useReducedMotion();
 
   const gameState = useGameStore((s) => s.gameState);
@@ -356,6 +357,9 @@ export function AttackTargetPicker({
     : { x: 0 };
 
   const sidePadding = mode === "all" ? "px-8" : "px-4 sm:px-6";
+  const aimedTargets = aimedAttacker !== null && selectedAttackers.includes(aimedAttacker)
+    ? targetsFor(aimedAttacker)
+    : [];
 
   return (
     <>
@@ -425,22 +429,33 @@ export function AttackTargetPicker({
                       <AttackerAimChip key={id} objectId={id}
                         name={gameState?.objects[id]?.name ?? String(id)}
                         targets={targetsFor(id)}
-                        onAssign={(target) => mutate((next) => { next.set(id, target); })}
+                        selected={aimedAttacker === id}
+                        onSelect={() => setAimedAttacker((current) => current === id ? null : id)}
+                        onAssign={(target) => {
+                          mutate((next) => { next.set(id, target); });
+                          setAimedAttacker(null);
+                        }}
                       />
                     ))}
                   </div>
                   <div className="flex flex-wrap gap-1">
                     {distributeColumns.map((target) => (
-                      <div key={attackTargetKey(target)}
+                      <button key={attackTargetKey(target)} type="button"
                         data-attack-drop-type={target.type} data-attack-drop-id={target.data}
-                        className="min-h-11 rounded border border-red-400/60 px-3 py-2 text-sm text-red-200">
+                        disabled={!aimedTargets.some((offered) => attackTargetKey(offered) === attackTargetKey(target))}
+                        onClick={() => {
+                          if (aimedAttacker === null) return;
+                          mutate((next) => { next.set(aimedAttacker, target); });
+                          setAimedAttacker(null);
+                        }}
+                        className="min-h-11 rounded border border-red-400/60 px-3 py-2 text-sm text-red-200 disabled:opacity-40">
                         {getTargetLabel(target)}
-                      </div>
+                      </button>
                     ))}
                   </div>
                 </div>
               )}
-              {/* Each chip changes one draft entry; steppers below are its tap path. */}
+              {/* Select an individual chip then a target, or use stack steppers below. */}
               {mode === "all" ? (
                 /* Attack All mode: one button per target every selected attacker
                    can legally attack (the engine-provided intersection). */
@@ -748,12 +763,14 @@ export function AttackTargetPicker({
   );
 }
 
-function AttackerAimChip({ objectId, name, targets, onAssign }: {
-  objectId: ObjectId; name: string; targets: AttackTarget[]; onAssign: (target: AttackTarget) => void;
+function AttackerAimChip({ objectId, name, targets, selected, onSelect, onAssign }: {
+  objectId: ObjectId; name: string; targets: AttackTarget[]; selected: boolean;
+  onSelect: () => void; onAssign: (target: AttackTarget) => void;
 }) {
   const { t } = useTranslation("game");
   const prompt = useGameStore((s) => s.waitingFor);
   const canAct = useCanActForWaitingState();
+  const enabled = canAct && prompt?.type === "DeclareAttackers";
   const resolve = (point: { x: number; y: number }) => {
     if (useGameStore.getState().waitingFor !== prompt || !getCanActForWaitingState()) return undefined;
     const element = document.elementFromPoint(point.x, point.y);
@@ -766,7 +783,7 @@ function AttackerAimChip({ objectId, name, targets, onAssign }: {
       ? "Player" in ref && ref.Player === target.data : "Object" in ref && ref.Object === target.data));
   };
   const aim = useAimDrag({
-    enabled: canAct && prompt?.type === "DeclareAttackers",
+    enabled,
     identity: prompt,
     accepts: (point) => resolve(point) !== undefined,
     drop: (point) => { const target = resolve(point); if (target) onAssign(target); },
@@ -774,8 +791,11 @@ function AttackerAimChip({ objectId, name, targets, onAssign }: {
   return (
     <>
       <button type="button" data-attacker-aim={objectId}
-        title={t("drag.aim")} className="min-h-11 touch-none rounded bg-slate-800 px-3 text-sm text-white"
-        onPointerDown={aim.onPointerDown} onClick={() => { aim.consumeClick(); }}>{name}</button>
+        title={t("drag.aim")} aria-pressed={selected}
+        className={`min-h-11 touch-none rounded bg-slate-800 px-3 text-sm text-white ${selected ? "ring-2 ring-lime-300" : ""}`}
+        onPointerDown={aim.onPointerDown} onClick={() => {
+          if (!aim.consumeClick() && enabled) onSelect();
+        }}>{name} #{objectId}</button>
       <AimDragArrow line={aim.line} />
     </>
   );

@@ -1058,8 +1058,9 @@ export const PermanentCard = memo(function PermanentCard({
       const action = submissionForPrompt(waitingFor, { Object: objectId });
       if (action) dispatchAction(action);
     } else if (isValidTarget) {
-      const action = submissionForPrompt(waitingFor, { Object: objectId });
-      if (action) dispatchAction(action);
+      // The board affordance already authorizes this click; the drag resolver
+      // must not impose a second eligibility gate on the click path.
+      dispatchAction({ type: "ChooseTarget", data: { target: { Object: objectId } } });
     } else if (isActivatable) {
       // THE single authority for "what does a click on this bucket do"
       // (viewmodel/cardActionChoice.ts). Owns the CR 605.1a mana/non-mana

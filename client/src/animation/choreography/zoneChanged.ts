@@ -115,6 +115,11 @@ export const presentZoneChanged: Choreography = (effect, context) => {
             );
           }
         }
+      } else if (reduceMotion !== true) {
+        // Minimal keeps the lightweight reveal instead of a card flight.
+        const object = useAnimationStore.getState().animationNewState?.objects[object_id]
+          ?? state?.objects[object_id];
+        classic.spawnReveal(pos, getCardColors(object?.color ?? []));
       }
     }
   } else if (fromZone === "Stack" && toZone === "Graveyard") {

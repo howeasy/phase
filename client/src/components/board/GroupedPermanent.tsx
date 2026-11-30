@@ -124,7 +124,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
     // would refuse a prompt the engine addressed to the piloted player.
     if (!canActForWaitingState) return null;
 
-    if (combatMode === "attackers") {
+    if (combatMode === "attackers" && waitingFor?.type === "DeclareAttackers") {
       const eligibleIds = group.ids.filter((id) => validAttackerIds.has(id));
       return eligibleIds.length > 0 ? { mode: "attackers", eligibleIds } : null;
     }
