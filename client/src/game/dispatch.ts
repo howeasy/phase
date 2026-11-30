@@ -91,6 +91,7 @@ interface PendingLocalAction {
   proposalOutcome?: (outcome: "applied" | "stale") => void;
   /** Loop-issued (auto-pass) rather than player-initiated: no undo checkpoint. */
   automated: boolean;
+  pass?: InteractionSubmission;
   /** The one settlement of this action. Called exactly once, by `processQueue`. */
   settle: (outcome: DispatchOutcome) => void;
   /** The submitting gesture owns its own refusal feedback: no generic toast. */
@@ -218,6 +219,7 @@ let inFlightLocalAction: {
   actor: number;
   session: BoundGameSession | null;
   waitingFor: WaitingFor | null;
+  automated: boolean;
 } | null = null;
 
 /** The post-event state the normalizer reads spell announcements from, when a
@@ -379,12 +381,29 @@ function waitingForActorMatches(
   );
 }
 
+function currentRecommendedPass(actor: number): InteractionSubmission | undefined {
+  const { autoPassRecommended, viewerInteraction } = useGameStore.getState();
+  if (!autoPassRecommended || !viewerInteraction?.authorizedSubmitters.includes(actor)) return;
+  for (const slot of viewerInteraction.opportunities) {
+    if (slot.response.type !== "exactChoices") continue;
+    const pass = slot.response.data.choices.find(choice => choice.status.type === "available"
+      && choice.surfaces.some(s => s.type === "action" && s.data.code === "passPriority"));
+    if (pass) return { interactionId: slot.interactionId, response: { type: "choose", data: { choiceId: pass.id } } };
+  }
+}
+
 function queuedLocalActionStillApplies(next: PendingLocalAction): boolean {
   if (!isBoundGameSessionCurrent(next.session)) return false;
   // Auto-pass is held while a card gesture is held. The loop clears its timer
   // when a gesture starts, but a pass already queued behind the mutex must be
   // dropped here too, or it would fire the moment the mutex frees.
-  if (next.automated && isCardGestureHeld(useUiStore.getState())) return false;
+  if (next.automated) {
+    if (!next.pass || isCardGestureHeld(useUiStore.getState()) || next.actor !== getPlayerId()) return false;
+    const live = currentRecommendedPass(next.actor);
+    return !!live && live.interactionId === next.pass.interactionId
+      && live.response.type === "choose" && next.pass.response.type === "choose"
+      && next.pass.response.data.choiceId === live.response.data.choiceId;
+  }
   if (
     next.action.type === "SetPhaseStops"
     || next.action.type === "SetPriorityPassingMode"
@@ -485,6 +504,7 @@ async function processAction(
   proposal?: AiActionProposal,
   proposalOutcome?: (outcome: "applied" | "stale") => void,
   automated = false,
+  pass?: InteractionSubmission,
 ): Promise<DispatchOutcome> {
   if (!isDispatchContextCurrent(generation, session)) {
     return { status: "superseded", cause: lostContextCause(generation) };
@@ -543,6 +563,10 @@ async function processAction(
   // the store snapshot and retry once. Safe because submitAction fails
   // before mutating any engine state when the cell is None.
   const submit = async () => {
+    if (automated) {
+      if (!pass || !adapter.submitInteraction) return null;
+      return adapter.submitInteraction(pass, actor);
+    }
     if (!proposal) return adapter.submitAction(action, actor);
     if (!adapter.submitAiActionProposal) {
       throw new Error("Current adapter cannot submit engine-issued AI proposals");
@@ -838,6 +862,7 @@ async function processQueue(generation: number): Promise<void> {
           actor: next.actor,
           session: next.session,
           waitingFor: next.waitingFor,
+          automated: next.automated,
         };
         let outcome: DispatchOutcome;
         try {
@@ -849,6 +874,7 @@ async function processQueue(generation: number): Promise<void> {
             next.proposal,
             next.proposalOutcome,
             next.automated,
+            next.pass,
           );
         } catch (error) {
           if (isCurrentDispatchGeneration(generation)) inFlightLocalAction = null;
@@ -966,6 +992,8 @@ async function dispatchActionInternal(
   // Snapshot the prompt object that caused this action. The same action from
   // the same actor is a duplicate only while it answers the same prompt.
   const currentWaitingFor = useGameStore.getState().waitingFor;
+  const pass = automated && action.type === "PassPriority" ? currentRecommendedPass(actor) : undefined;
+  if (automated && !pass) return { status: "superseded", cause: "abandoned" };
 
   if (isAnimating) {
     // Same action + same actor + same prompt is a duplicate. A changed prompt
@@ -977,6 +1005,7 @@ async function dispatchActionInternal(
       !repeatable &&
       inFlightLocalAction &&
       inFlightLocalAction.actor === actor &&
+      inFlightLocalAction.automated === automated &&
       sameBoundGameSession(inFlightLocalAction.session, session) &&
       actionsEqual(inFlightLocalAction.action, submittedAction) &&
       Object.is(inFlightLocalAction.waitingFor, currentWaitingFor)
@@ -987,6 +1016,7 @@ async function dispatchActionInternal(
       if (
         pending.kind === "local" &&
         pending.actor === actor &&
+        pending.automated === automated &&
         sameBoundGameSession(pending.session, session) &&
         actionsEqual(pending.action, submittedAction) &&
         Object.is(pending.waitingFor, currentWaitingFor)
@@ -1005,6 +1035,7 @@ async function dispatchActionInternal(
         proposal,
         proposalOutcome,
         automated,
+        pass,
         quiet,
         settle,
         reject,
@@ -1019,6 +1050,7 @@ async function dispatchActionInternal(
     actor,
     session,
     waitingFor: currentWaitingFor,
+    automated,
   };
   try {
     const outcome = await processAction(
@@ -1029,6 +1061,7 @@ async function dispatchActionInternal(
       proposal,
       proposalOutcome,
       automated,
+      pass,
     );
     // A refusal is an outcome, not a thrown error: report it here for every
     // caller that did not ask for a quiet settlement.
@@ -1174,10 +1207,11 @@ export function dispatchActionForGameSession(
   adapter: EngineAdapter,
   generation: number,
   actor: number = getPlayerId(),
-): Promise<void> {
+): Promise<boolean> {
   return dispatchActionInternal(action, actor, { adapter, generation })
     .then((outcome) => {
       if (outcome.status === "refused" && !isStaleAction(outcome.error)) throw outcome.error;
+      return outcome.status === "applied";
     });
 }
 

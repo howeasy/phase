@@ -147,7 +147,7 @@ fn cr733_authority_matrix_covers_the_fresh_write_census() {
             .as_str()
             .expect("each CR733 authority-matrix entry must have a classification")
         {
-            "proposed_authority" => {
+            "recorded_authority" | "proposed_authority" => {
                 assert!(
                     entry["final_authority"].as_str().is_some(),
                     "proposed authority {field:?} must name its final P2 seam"

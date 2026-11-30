@@ -10254,15 +10254,9 @@ fn drop_auto_inert_noop_trigger(state: &mut GameState, ctx: &PendingTriggerConte
     let Some(origin) = pending.may_trigger_origin.clone() else {
         return false;
     };
-    // CR 603.2 + CR 603.5 + CR 603.3d: an optional trigger with no legal target has
-    // triggered; a remembered accept does not change that. While an ability-triggering
-    // observer is on the battlefield, keep the occurrence for placement, where dispatch
-    // pushes it or removes it (CR 603.3d), and `GameEvent::AbilityTriggered` is emitted
-    // once either way. A context without a cause record can
-    // match no observer (charter D4, fail closed), so it keeps the early drop.
-    if !ctx.causes.is_empty()
-        && super::trigger_index::has_keyed_trigger_source(state, &TriggerEventKey::AbilityTriggered)
-    {
+    // A recorded occurrence must reach placement: even with no observer it
+    // receives an entry identity and a no-legal-target disposition there.
+    if !ctx.causes.is_empty() {
         return false;
     }
     let key = MayTriggerAutoChoiceKey {
@@ -10525,7 +10519,7 @@ fn ring_level_four_ability(source_id: ObjectId, controller: PlayerId) -> Resolve
 /// Process events and place triggered abilities on the stack in APNAP order.
 /// CR 603.3b: Process triggered abilities waiting to be put on the stack.
 pub fn process_triggers(state: &mut GameState, events: &[GameEvent]) {
-    process_triggers_observing(state, events, None);
+    process_triggers_observing(state, events, None, &mut Vec::new());
 }
 
 /// [`process_triggers`] with the action's battlefield departures discovered
@@ -10535,6 +10529,7 @@ pub(crate) fn process_triggers_observing(
     state: &mut GameState,
     events: &[GameEvent],
     action_departures: Option<ActionDepartures>,
+    events_out: &mut Vec<GameEvent>,
 ) {
     // CR 603.3 + CR 603.3b + CR 608.2n: while an instant or sorcery owes its final
     // part, what triggers waits in the queue for the resolution's batch instead
@@ -10549,8 +10544,7 @@ pub(crate) fn process_triggers_observing(
         return;
     }
     let pending = collect_pending_triggers_observing(state, events, action_departures);
-    let mut events_out = Vec::new();
-    process_collected_triggers_with_delayed_phase_events(state, pending, &[], &mut events_out);
+    process_collected_triggers_with_delayed_phase_events(state, pending, &[], events_out);
 }
 
 /// CR 700.13 + CR 601.2c + CR 603.3b: Target-lock events (`BecomesTarget`,
@@ -10768,24 +10762,23 @@ fn collect_dispatch_side_effects_into_deferred(state: &mut GameState, events: &[
 /// they reach the stack once the active `pending_trigger` is resolved by
 /// its dispatcher. Without this, every queued trigger after the first
 /// input-requiring one would be silently dropped (issue #416).
-fn dispatch_collected_triggers(state: &mut GameState, pending: Vec<PendingTriggerContext>) {
-    let mut events_out = Vec::new();
+fn dispatch_collected_triggers(state: &mut GameState, pending: Vec<PendingTriggerContext>, events_out: &mut Vec<GameEvent>) {
     let mut iter = pending.into_iter();
     while let Some(trigger_context) = iter.next() {
         let events_before = events_out.len();
-        if dispatch_pending_trigger_context_with_origin(state, trigger_context, &mut events_out)
+        if dispatch_pending_trigger_context_with_origin(state, trigger_context, events_out)
             .paused()
         {
-            collect_target_lock_side_effects(state, &events_out, events_before);
+            collect_target_lock_side_effects(state, events_out, events_before);
             // Active trigger paused on player input. Stash the remaining
             // contexts to be drained by `drain_deferred_trigger_queue` after
             // the active trigger is finalized.
             state.deferred_triggers.extend(iter);
             return;
         }
-        collect_target_lock_side_effects(state, &events_out, events_before);
+        collect_target_lock_side_effects(state, events_out, events_before);
     }
-    let _ = drain_deferred_triggers_after_trigger_construction(state, &mut events_out);
+    let _ = drain_deferred_triggers_after_trigger_construction(state, events_out);
 }
 
 /// Clear the transient `mana_spent_to_cast` boolean on all objects after
@@ -12047,6 +12040,7 @@ pub(crate) fn is_valid_permutation(order: &[usize], len: usize) -> bool {
 pub(crate) fn handle_order_triggers(
     state: &mut GameState,
     order: Vec<usize>,
+    events: &mut Vec<GameEvent>,
 ) -> Result<crate::types::game_state::WaitingFor, super::engine::EngineError> {
     use crate::types::game_state::WaitingFor;
 
@@ -12138,7 +12132,7 @@ pub(crate) fn handle_order_triggers(
         .into_iter()
         .flat_map(|g| g.triggers)
         .collect();
-    dispatch_collected_triggers(state, pending);
+    dispatch_collected_triggers(state, pending, events);
 
     // After dispatch, `state.pending_trigger` and/or `state.waiting_for` may
     // have been set by `dispatch_pending_trigger_context` (target-selection,
@@ -12150,7 +12144,7 @@ pub(crate) fn handle_order_triggers(
             WaitingFor::DistributeAmong { .. } | WaitingFor::TriggerTargetSelection { .. }
         )
     {
-        if let Some(wf) = super::engine::begin_pending_trigger_target_selection(state)? {
+        if let Some(wf) = super::engine::begin_pending_trigger_target_selection_with_events(state, events)? {
             return Ok(wf);
         }
     }
@@ -14542,6 +14536,17 @@ fn emit_ability_triggered(
     {
         return;
     }
+    record_trigger_occurrence(events_out, stack_entry, source_id, controller, firing, causes);
+}
+
+fn record_trigger_occurrence(
+    events_out: &mut Vec<GameEvent>,
+    stack_entry: Option<ObjectId>,
+    source_id: ObjectId,
+    controller: PlayerId,
+    firing: TriggerFiring,
+    causes: Vec<GameEvent>,
+) {
     // CR 603.7: a delayed triggered ability is not an ability its source has.
     let origin = if firing.is_delayed() {
         TriggeredAbilityOrigin::Delayed
@@ -14555,6 +14560,12 @@ fn emit_ability_triggered(
         origin,
         causes,
     });
+}
+
+fn allocate_trigger_entry(state: &mut GameState) -> ObjectId {
+    let id = ObjectId(state.next_object_id);
+    state.next_object_id += 1;
+    id
 }
 
 /// The one constructor of a non-copy triggered stack entry on the live stack
@@ -14609,8 +14620,7 @@ fn push_pending_trigger_to_stack_with_firing_and_duration_events(
     );
     seed_event_referent_pins(state, &mut ability, trigger_event.as_ref(), 0);
 
-    let entry_id = ObjectId(state.next_object_id);
-    state.next_object_id += 1;
+    let entry_id = allocate_trigger_entry(state);
     if trigger_events.len() > 1 {
         state
             .stack_trigger_event_batches
@@ -15809,15 +15819,19 @@ fn dispatch_pending_trigger_context_core(
             restore_trigger_event_context(state, context_snapshot);
             // CR 603.2 + CR 603.3d: no legal choice for a required target, so
             // the ability is removed during placement; it triggered, so it emits.
-            emit_ability_triggered(
-                state,
+            let entry = allocate_trigger_entry(state);
+            record_trigger_occurrence(
                 events_out,
-                None,
+                Some(entry),
                 trigger.source_id,
                 trigger.controller,
                 firing,
                 causes,
             );
+            events_out.push(GameEvent::StackResolved {
+                object_id: entry,
+                outcome: crate::types::events::StackResolutionOutcome::NoLegalTarget,
+            });
             TriggerDispatchDisposition::DroppedNoLegalRequiredTarget
         }
         PreparedTriggerTargets::NeedsFallbackPush => {
@@ -17028,7 +17042,7 @@ fn dispatch_deferred_triggers_in_order(
             ) {
                 return Some(state.waiting_for.clone());
             }
-            return super::engine::begin_pending_trigger_target_selection(state)
+            return super::engine::begin_pending_trigger_target_selection_with_events(state, events_out)
                 .ok()
                 .flatten();
         }
@@ -25500,13 +25514,9 @@ pub mod tests {
         PendingTriggerContext::single_caused(pending, causes)
     }
 
-    /// Row U1, building block: the auto-inert gate's truth table (CR 603.2 +
-    /// CR 603.5 + CR 603.3d). The early drop is skipped only when an
-    /// `AbilityTriggered` observer is indexed AND the context carries a cause
-    /// record; a Prowess-only board (`unclassified`, never the keyed bucket)
-    /// keeps today's drop.
+    /// An observer is not required to publish placement removal.
     #[test]
-    fn auto_inert_gate_skips_drop_only_for_recorded_context_with_indexed_observer() {
+    fn auto_inert_gate_preserves_recorded_occurrences() {
         // Reach guard: without the remembered accept the drop's own precondition
         // fails, so it never drops; the cells below exercise the accept branch.
         let mut state = auto_inert_gate_board(AutoInertBoard::Empty, false);
@@ -25514,11 +25524,11 @@ pub mod tests {
         assert!(!drop_auto_inert_noop_trigger(&mut state, &ctx));
 
         for (board, with_causes, expected_drop) in [
-            (AutoInertBoard::Empty, true, true),
+            (AutoInertBoard::Empty, true, false),
             (AutoInertBoard::Empty, false, true),
             (AutoInertBoard::Observer, true, false),
             (AutoInertBoard::Observer, false, true),
-            (AutoInertBoard::ProwessOnly, true, true),
+            (AutoInertBoard::ProwessOnly, true, false),
         ] {
             let mut state = auto_inert_gate_board(board, true);
             let ctx = auto_inert_gate_context(&state, with_causes);
@@ -34190,6 +34200,7 @@ pub mod tests {
                 PendingTriggerContext::single(desert_pending),
                 PendingTriggerContext::single(draw_pending),
             ],
+            &mut Vec::new(),
         );
 
         assert_eq!(

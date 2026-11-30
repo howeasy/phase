@@ -270,7 +270,6 @@ interface UiStoreState {
    *  keydown/keyup (unlike altHeld, which press-toggles). */
   shiftHeld: boolean;
   selectedCardIds: ObjectId[];
-  autoPass: boolean;
   combatMode: "attackers" | "blockers" | null;
   selectedAttackers: ObjectId[];
   /** Unsubmitted defender choices made by drag; omitted entries use the picker. */
@@ -428,7 +427,6 @@ interface UiStoreActions {
   cycleSelectedCard: (cardId: ObjectId, max: number) => void;
   setGroupSelectedCards: (groupIds: ObjectId[], selectedIds: ObjectId[]) => void;
   clearSelectedCards: () => void;
-  toggleAutoPass: () => void;
   setCombatMode: (mode: "attackers" | "blockers" | null) => void;
   toggleAttacker: (id: ObjectId) => void;
   stageAttacker: (id: ObjectId, target?: AttackTarget) => void;
@@ -543,7 +541,6 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   altHeld: false,
   shiftHeld: false,
   selectedCardIds: [],
-  autoPass: false,
   combatMode: null,
   selectedAttackers: [],
   attackTargetAssignments: new Map(),
@@ -780,9 +777,6 @@ export const useUiStore = create<UiStore>()((set, get) => ({
     set({
       selectedCardIds: [],
     }),
-
-  toggleAutoPass: () =>
-    set((state) => ({ autoPass: !state.autoPass })),
 
   setCombatMode: (mode) => set({ combatMode: mode }),
 

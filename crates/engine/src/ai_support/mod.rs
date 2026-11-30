@@ -2041,15 +2041,12 @@ pub fn auto_pass_recommended(state: &GameState, actions: &[GameAction]) -> bool 
     let mut object_mana_actions: Option<Vec<GameAction>> = None;
     let mut grouped_mana_priority: Option<bool> = None;
 
-    // CR 117.3d: a standing AutoPass preference is decided by the one authority
-    // the engine's auto-pass runner also executes, so the recommendation can
-    // never pass through a window the runner is holding — an interruption by
-    // new opposing stack activity above all, which outranks every rung below.
-    // The engine clears that latch when the actor acts or changes mode, not on
-    // a preference re-sync. The frontend still submits an ordinary PassPriority.
-    if let Some(standing) = crate::game::priority::auto_pass_standing(state, player) {
-        return standing == crate::game::priority::StandingAutoPass::Passes;
+    if let Some(pass) = crate::game::engine::automatic_pass_authorization(state, player) {
+        return pass;
     }
+    let own_turn = state.active_player == player
+        || (crate::game::topology::side_takes_shared_turn(state, player)
+            && crate::game::players::is_turn_player(state, player));
 
     // A phase stop on the current phase (empty stack = initial priority window)
     // means the authorized decision maker asked to pause here — never recommend
@@ -2092,7 +2089,7 @@ pub fn auto_pass_recommended(state: &GameState, actions: &[GameAction]) -> bool 
         // meaningful instant-speed action exists. CR 117.3d/117.4 remain
         // authoritative because the frontend still submits PassPriority.
         if state.stack.is_empty()
-            && player == state.active_player
+            && own_turn
             && matches!(state.phase, Phase::Upkeep | Phase::Draw | Phase::End)
         {
             return true;
@@ -2109,7 +2106,7 @@ pub fn auto_pass_recommended(state: &GameState, actions: &[GameAction]) -> bool 
     // stops). Stage 1 is a clone-free AST gate (§C.2); the mana-action sweep is
     // computed lazily only past the gate and shared with the rung-9 sac check.
     if state.stack.is_empty()
-        && state.active_player == player
+        && own_turn
         && matches!(state.phase, Phase::PreCombatMain | Phase::PostCombatMain)
     {
         let beneficial_sources =
@@ -2140,7 +2137,7 @@ pub fn auto_pass_recommended(state: &GameState, actions: &[GameAction]) -> bool 
     // Meaningful non-mana activated abilities, grouped mana that would queue
     // non-mana triggers, and issue #544 sac-for-mana on an opponent's turn are
     // held below by the same engine-authoritative legality predicates.
-    if state.active_player != player {
+    if !own_turn {
         let probe: &_ = cast_probe.get_or_insert_with(|| {
             crate::game::casting::PriorityCastProbe::from_flushed_state(state.clone(), player)
         });
@@ -2175,14 +2172,14 @@ pub fn auto_pass_recommended(state: &GameState, actions: &[GameAction]) -> bool 
     //    regression). The distinct noncast predicate is used (not
     //    `flat_actions_have_meaningful_priority`) precisely so casts pass while
     //    the CR 732.5 loop-firewall primitive stays byte-identical.
-    if state.active_player == player
+    if own_turn
         && auto_passes_initial_priority_by_default(state)
         && !flat_actions_have_meaningful_noncast_priority(state, actions)
     {
         return true;
     }
 
-    if state.active_player == player {
+    if own_turn {
         let probe: &_ = cast_probe.get_or_insert_with(|| {
             crate::game::casting::PriorityCastProbe::from_flushed_state(state.clone(), player)
         });
@@ -2226,15 +2223,17 @@ pub fn auto_pass_recommended_for_viewer(
     viewer: PlayerId,
     actions: &[GameAction],
 ) -> bool {
-    use crate::game::{priority, topology, turn_control};
+    viewer_pass_recommendation(state, viewer, Some(actions))
+}
+
+pub(crate) fn viewer_pass_recommendation(
+    state: &GameState, viewer: PlayerId, holder_actions: Option<&[GameAction]>,
+) -> bool {
+    use crate::game::turn_control;
 
     let WaitingFor::Priority { player } = state.waiting_for else {
         return false;
     };
-    if !topology::side_takes_shared_turn(state, player) {
-        return turn_control::authorized_submitter_for_player(state, player) == viewer
-            && auto_pass_recommended(state, actions);
-    }
 
     // CR 805.5b: the representative's action list and recommendation do not
     // authorize a teammate's pass. A viewer submitting for multiple seats
@@ -2246,13 +2245,23 @@ pub fn auto_pass_recommended_for_viewer(
     let Some(first) = owned.next() else {
         return false;
     };
-    if first.semantic_owner == player && owned.clone().next().is_none() {
-        return auto_pass_recommended(state, actions);
-    }
     std::iter::once(first).chain(owned).all(|binding| {
-        priority::pass_priority_legality(state, binding.semantic_owner).is_ok()
-            && priority::auto_pass_standing(state, binding.semantic_owner)
-                == Some(priority::StandingAutoPass::Passes)
+        let owner = binding.semantic_owner;
+        if let Some(pass) = crate::game::engine::automatic_pass_authorization(state, owner) {
+            return pass;
+        }
+        if owner == player {
+            return match holder_actions {
+                Some(actions) => auto_pass_recommended(state, actions),
+                None => auto_pass_recommended(state, &flat_priority_actions(state)),
+            };
+        }
+        // Both flat and grouped action queries need this head's hand,
+        // permanents and costs, never the representative's private list.
+        let mut window = state.clone();
+        window.waiting_for = WaitingFor::Priority { player: owner };
+        window.priority_player = viewer;
+        auto_pass_recommended(&window, &flat_priority_actions(&window))
     })
 }
 

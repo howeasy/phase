@@ -291,7 +291,10 @@ pub(crate) fn handle_encode_choice(
     let controller = state.objects.get(&card_id).map(|o| o.controller);
     let chosen = creature
         .filter(|id| controller.is_some_and(|c| legal_encode_creatures(state, c).contains(id)));
-    match chosen {
+    let owes_encode = matches!(state.resolving_stack_outcome,
+        Some(crate::types::game_state::StackReportDebt::Instructions { entry }) if entry == card_id);
+    let start = events.len();
+    let result = match chosen {
         // CR 702.99a–b: the encode self-exile is normally non-pausing (no
         // Exile-targeting `Moved` redirect exists today), but a future redirect
         // could surface a CR 616.1 ordering choice — propagate `finish_encode`'s
@@ -313,7 +316,19 @@ pub(crate) fn handle_encode_choice(
             ZoneMoveRequest::spell_resolution_default(card_id, Zone::Graveyard),
             events,
         ),
+    };
+    if owes_encode {
+        super::stack::owe_spell_delivery(state, if chosen.is_some() { Zone::Exile } else { Zone::Graveyard },
+            crate::types::events::StackResolutionOutcome::Resolved);
+        if matches!(result, ZoneMoveResult::Done) {
+            if let Some(spell) = state.resolving_stack_object {
+                super::stack::complete_parked_spell_delivery(state, spell, events);
+            }
+        } else {
+            super::stack::publish_delivered_stack_report(state, events, start);
+        }
     }
+    result
 }
 
 /// CR 702.99c: "Whenever this creature deals combat damage to a player, its

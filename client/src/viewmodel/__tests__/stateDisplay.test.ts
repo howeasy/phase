@@ -275,6 +275,16 @@ describe("stateDisplay", () => {
     expect(state.turnPlayer).toBe(2);
   });
 
+  it("lights no seat before the opening chooser names the starting team", () => {
+    const state = display(PRIORITY_MINE, {
+      gameState: buildGameState({ turn_number: 0, active_player: 0, players: buildPlayers([0, 1, 2, 3]) }),
+    });
+    expect(state.turn).toBe("beforeGame");
+    expect(state.turnPlayer).toBeNull();
+    expect(state.turnSeats).toEqual([]);
+    expect(turnMarkerFor(state, 0, 0)).toEqual({ active: false, tag: null });
+  });
+
   it("falls back to active_player when the wire carries no turn owner", () => {
     const state = display(PRIORITY_MINE);
     expect(state.turn).toBe("mine");

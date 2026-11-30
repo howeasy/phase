@@ -737,6 +737,10 @@ fn should_exclude_event(event: &GameEvent) -> bool {
         // card; this event exists for mill triggers, so narrating it would duplicate
         // that line.
         GameEvent::Milled { .. } => true,
+        GameEvent::PowerToughnessChanged {
+            kind: crate::types::events::PowerToughnessChangeKind::BoundaryPresentation,
+            ..
+        } => true,
         GameEvent::ZoneChanged {
             from: Some(from),
             to,
@@ -3432,7 +3436,7 @@ mod tests {
             },
             GameEvent::PowerToughnessChanged {
                 object_id: ObjectId(1),
-                incarnation: 1,
+                incarnation: Some(1),
                 power: 4,
                 toughness: 5,
                 power_delta: 2,
@@ -3442,6 +3446,12 @@ mod tests {
         ];
         let entries = resolve_log_entries(&events, &state, &state);
         assert_eq!(entries.len(), events.len());
+        let mut mixed = events.clone();
+        mixed.push(GameEvent::power_toughness_change(
+            ObjectId(1), 1, (2, 3), (4, 5),
+            crate::types::events::PowerToughnessChangeKind::BoundaryPresentation,
+        ));
+        assert_eq!(resolve_log_entries(&mixed, &state, &state), entries);
         for entry in &entries {
             assert!(
                 !entry.segments.is_empty(),

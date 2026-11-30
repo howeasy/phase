@@ -18,7 +18,6 @@ describe("uiStore", () => {
         inspectedFaceIndex: 0,
         altHeld: false,
         selectedCardIds: [],
-        autoPass: false,
         blockerAssignments: new Map(),
       });
     });
@@ -132,12 +131,6 @@ describe("uiStore", () => {
   it("holds no Full Control flag: the Priority control selection is a persisted preference", () => {
     expect(useUiStore.getState()).not.toHaveProperty("fullControl");
     expect(useUiStore.getState()).not.toHaveProperty("toggleFullControl");
-  });
-
-  it("toggleAutoPass flips autoPass boolean", () => {
-    expect(useUiStore.getState().autoPass).toBe(false);
-    act(() => useUiStore.getState().toggleAutoPass());
-    expect(useUiStore.getState().autoPass).toBe(true);
   });
 
   it("Foriysian Brigade keeps an outside pin and refuses a whole oversized replacement", () => {

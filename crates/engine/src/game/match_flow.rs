@@ -635,6 +635,9 @@ fn restart_between_games_with_starting_player(
     if let Some(db) = next_state.card_db.clone() {
         hydrate_loaded_game_from_card_db(&mut next_state, &db);
     }
+    // Standing preferences belong to the match's actors; interruption
+    // latches and pending pass cycles belong only to the replaced game.
+    next_state.priority_passing_modes = std::mem::take(&mut state.priority_passing_modes);
     let start = super::engine::start_game_with_starting_player(&mut next_state, starting_player);
     events.extend(start.events);
 

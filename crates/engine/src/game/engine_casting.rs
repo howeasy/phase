@@ -432,6 +432,10 @@ pub(super) fn restore_spell_cast_before_cancel(
     if !reversal.cost_mutations {
         // No earlier non-mana payment needs undoing. Keep legal mana
         // activations and let the ordinary cancellation remove the declaration.
+        // CR 733.1: the announcement's push did not survive cancellation.
+        // Undo only its insertions; a latch already set by an earlier push
+        // was not recorded in this delta.
+        undo_announcement_interruptions(state, &reversal);
         return Ok(());
     }
     // CR 733.1: a library disclosure, shuffle or non-stack transfer cannot
@@ -443,7 +447,34 @@ pub(super) fn restore_spell_cast_before_cancel(
         ));
     }
     super::play_trace::cast_mana_abilities_reversed(state);
-    restore_sparse_cast_fields(state, &reversal)
+    restore_sparse_cast_fields(state, &reversal)?;
+    undo_announcement_interruptions(state, &reversal);
+    Ok(())
+}
+
+fn undo_announcement_interruptions(
+    state: &mut GameState,
+    reversal: &crate::types::game_state::SpellCastReversal,
+) {
+    use crate::types::resolved_commands::ResolvedRulesCommand;
+
+    for entry in state.resolved_rules_journal.entries().iter().skip(reversal.journal_start) {
+        if let Some(ResolvedRulesCommand::StackPush(push)) = entry.command.as_ref() {
+            if push.entry.id == reversal.object_id {
+                for actor in &push.interrupted_actors {
+                    state.priority_passing_interrupted.remove(actor);
+                }
+                break;
+            }
+        }
+    }
+    if let Some(actor) = reversal.acknowledged_actor {
+        if state.priority_passing_mode(actor) == crate::types::game_state::PriorityPassingMode::AutoPass
+            && super::players::is_alive(state, actor)
+        {
+            state.priority_passing_interrupted.insert(actor);
+        }
+    }
 }
 
 fn restore_sparse_cast_fields(
@@ -568,6 +599,13 @@ pub(super) fn record_spell_cast_undo(
 ) -> Result<(), EngineError> {
     if state.spell_cast_reversal.is_none() {
         return Ok(());
+    }
+    if cast_start.is_some() && matches!(before.waiting_for, WaitingFor::Priority { .. }) {
+        let root = state.spell_cast_reversal.as_mut().expect("checked above");
+        let actor = super::turn_control::authorized_submitter_for_player(before, root.player);
+        if before.priority_passing_interrupted(actor) {
+            std::sync::Arc::make_mut(root).acknowledged_actor = Some(actor);
+        }
     }
     let action_start = cast_start.map_or(action_start, |boundary| boundary.journal_start);
     match role {
@@ -2790,6 +2828,7 @@ mod tests {
             object_id: ids[0],
             player: PlayerId(0),
             journal_start: 0,
+            acknowledged_actor: None,
             undo: vec![untap_edit(ids[0])],
             comparison_undo: Some(Vec::new()),
             cost_mutations: true,

@@ -910,8 +910,12 @@ fn build_state_update_message(
     let raw_state = source.state;
     let is_actor = server_core::is_acting(raw_state, player);
     let filtered = server_core::filter_state_for_player(raw_state, player);
-    let derived = derive_transport_views(raw_state, &filtered, Some(player));
-    let viewer_interaction = derive_viewer_interaction(raw_state, &filtered, player);
+    let mut derived = derive_transport_views(raw_state, &filtered, Some(player));
+    let mut viewer_interaction = derive_viewer_interaction(raw_state, &filtered, player);
+    if source.decision.is_none() {
+        derived.pass_destination = None;
+        viewer_interaction.auto_pass_recommended = false;
+    }
     let legal_actions = source
         .decision
         .as_ref()
@@ -16155,6 +16159,16 @@ mod state_transport_derived_tests {
             assert_printing(&wire["data"]["state"]["objects"][&key]);
         }
 
+        // An intermediate frame has the same board and holder as the playable
+        // frame, but intentionally carries no decision inputs.
+        let mut intermediate = game_executor::StateUpdateSource::from_result(&result, session.state_revision);
+        intermediate.decision = None;
+        let ServerMessage::StateUpdate { derived, viewer_interaction, auto_pass_recommended, legal_actions, .. } =
+            build_state_update_message(&intermediate, &full_key, host, Vec::new(), &[])
+        else { panic!("expected an intermediate land-play frame") };
+        assert!(derived.pass_destination.is_none());
+        assert!(!auto_pass_recommended && !viewer_interaction.auto_pass_recommended);
+        assert!(legal_actions.is_empty());
         let disconnected_at = Instant::now();
         session.mark_disconnected_at(guest, disconnected_at);
         shared
@@ -16177,6 +16191,288 @@ mod state_transport_derived_tests {
         .unwrap();
         assert_eq!(wire["type"], "GameStarted");
         assert_printing(&wire["data"]["state"]["objects"][&key]);
+    }
+
+    #[tokio::test]
+    async fn shared_priority_frames_keep_the_response_window_private_across_reconnect() {
+        use engine::game::scenario::{GameScenario, P0, P1};
+        use engine::types::format::FormatConfig;
+        const P2: PlayerId = PlayerId(2);
+        const P3: PlayerId = PlayerId(3);
+
+        let mut public_decisions = Vec::new();
+        for has_response in [false, true] {
+            let format = FormatConfig::two_headed_giant();
+            let mut manager = SessionManager::new();
+            let (code, host) = manager.create_game_n_players(Default::default(), None,
+                "Host".into(), None, 4, Default::default(), Some(format.clone())).unwrap();
+            let handle = manager.session(&code).unwrap();
+            let shared = Arc::new(Mutex::new(manager));
+            let mut session = handle.lock().await;
+            let mut tokens = vec![host];
+            for i in 1..4 {
+                tokens.push(session.join_with_reservation(Default::default(), None,
+                    format!("Seat {i}"), None).unwrap().0);
+            }
+            let mut scenario = GameScenario::new_with_format(format, 4, 42);
+            scenario.at_phase(Phase::PreCombatMain);
+            let land = scenario.add_land_to_hand(P0, "Island").id();
+            let ankh = scenario.add_artifact_from_oracle(P0, "Ankh of Mishra",
+                "Whenever a land enters, this artifact deals 2 damage to that land's controller.").id();
+            scenario.add_basic_land(P2, engine::types::mana::ManaColor::White);
+            scenario.add_basic_land(P2, engine::types::mana::ManaColor::White);
+            if has_response {
+                use engine::types::mana::{ManaCost, ManaCostShard};
+                scenario.add_spell_to_hand_from_oracle(P2, "Revitalize", true, "You gain 3 life.\nDraw a card.")
+                    .with_mana_cost(ManaCost::Cost { generic: 1, shards: vec![ManaCostShard::White] });
+            } else {
+                scenario.add_land_to_hand(P2, "Plains");
+            }
+            session.state = scenario.build().state().clone();
+            // The active team is controlled by its primary seat; P1 does not
+            // become an independent submitter just because this is a team turn.
+            session.state.turn_decision_controller = Some(P0);
+            session.handle_action(&tokens[0], GameAction::SetPriorityPassingMode {
+                mode: PriorityPassingMode::FullControl,
+            }).unwrap();
+            session.handle_action(&tokens[2], GameAction::SetPriorityPassingMode {
+                mode: PriorityPassingMode::AutoPass,
+            }).unwrap();
+
+            let mut unauthorized = Vec::new();
+            let mut inspect = |message, viewer, put| {
+                let (state, recommended, interaction, derived) = match message {
+                    ServerMessage::StateUpdate { state, auto_pass_recommended, viewer_interaction, derived, .. }
+                    | ServerMessage::GameStarted { state, auto_pass_recommended, viewer_interaction, derived, .. }
+                        => (state, auto_pass_recommended, viewer_interaction, derived),
+                    _ => panic!("expected a game frame"),
+                };
+                assert_eq!(state.priority_passing_interrupted(P2), viewer == P2 && put);
+                assert_eq!(recommended, interaction.auto_pass_recommended);
+                if viewer != P2 {
+                    assert_eq!(state.priority_passing_mode(P2), PriorityPassingMode::Standard);
+                    unauthorized.push((viewer, recommended, derived.pass_destination));
+                }
+                if viewer == SPECTATOR_PLAYER_ID || viewer == P1 {
+                    assert!(!recommended);
+                    assert!(derived.pass_destination.is_none());
+                }
+            };
+            let decision = DecisionSnapshot::from_state(&session.state);
+            for viewer in [P0, P1, P2, P3] {
+                inspect(build_game_started_message(&session, &decision, viewer, None, vec![]), viewer, false);
+            }
+            inspect(build_spectator_game_started_message(&session).unwrap(), SPECTATOR_PLAYER_ID, false);
+            let card_id = session.state.objects[&land].card_id;
+            let result = session.handle_action(&tokens[0], GameAction::PlayLand { object_id: land, card_id }).unwrap();
+            assert_eq!(session.state.stack.back().unwrap().source_id, ankh);
+            let key = server_core::FullSessionKey { game_code: code.clone(), generation: 1 };
+            let source = game_executor::StateUpdateSource::from_result(&result, session.state_revision);
+            for viewer in [P0, P1, P2, P3] {
+                inspect(build_state_update_message(&source, &key, viewer, vec![], &[]), viewer, true);
+            }
+            inspect(build_spectator_state_update_message(&key, &session.state, &result.1, &[],
+                session.state_revision).unwrap(), SPECTATOR_PLAYER_ID, true);
+            for viewer in [P0, P1, P2, P3] {
+                let when = Instant::now();
+                session.mark_disconnected_at(viewer, when);
+                shared.lock().await.record_disconnect(&code, viewer, when);
+                reconnect_seat_while_session_locked(&shared, &mut session, &tokens[usize::from(viewer.0)],
+                    Instant::now()).await.unwrap();
+                let decision = DecisionSnapshot::from_state(&session.state);
+                inspect(build_game_started_message(&session, &decision, viewer, None, vec![]), viewer, true);
+            }
+            inspect(build_spectator_game_started_message(&session).unwrap(), SPECTATOR_PLAYER_ID, true);
+            session.handle_action(&tokens[2], GameAction::Concede { player_id: P2 }).unwrap();
+            assert!(!session.state.priority_passing_interrupted(P2));
+            assert!(matches!(session.state.waiting_for, WaitingFor::GameOver { .. }));
+            public_decisions.push(unauthorized);
+        }
+        assert_eq!(public_decisions[0], public_decisions[1]);
+    }
+
+    #[tokio::test]
+    async fn parked_fizzle_is_private_until_delivery_on_every_shared_turn_frame() {
+        use engine::game::{scenario::{GameScenario, P0, P1}, scenario_db::GameScenarioDbExt};
+        use engine::types::{
+            events::{GameEvent, StackResolutionOutcome},
+            format::FormatConfig,
+            game_state::PersistedGameState,
+            mana::ManaColor,
+            zones::Zone,
+        };
+        let db = CardDatabase::from_integration_fixture().unwrap();
+        let format = FormatConfig::two_headed_giant();
+        let mut manager = SessionManager::new();
+        let (code, host) = manager.create_game_n_players(Default::default(), None, "Host".into(),
+            None, 4, Default::default(), Some(format.clone())).unwrap();
+        let handle = manager.session(&code).unwrap();
+        let mut session = handle.lock().await;
+        let seats = [P0, P1, PlayerId(2), PlayerId(3)];
+        let mut tokens = vec![host];
+        for seat in &seats[1..] {
+            tokens.push(session.join_with_reservation(Default::default(), None, format!("Seat {}", seat.0), None).unwrap().0);
+        }
+        let mut s = GameScenario::new_with_format(format, 4, 7);
+        s.at_phase(Phase::PreCombatMain);
+        let bolt = s.add_real_card(P0, "Lightning Bolt", Zone::Hand, &db);
+        let blink = s.add_real_card(P0, "Ephemerate", Zone::Hand, &db);
+        let bear = s.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, &db);
+        for _ in 0..2 { s.add_real_card(P1, "Rest in Peace", Zone::Battlefield, &db); }
+        s.add_basic_land(P0, ManaColor::Red);
+        s.add_basic_land(P0, ManaColor::White);
+        let mut runner = s.build();
+        runner.cast(bolt).target_object(bear).commit();
+        runner.cast(blink).target_object(bear).commit();
+        for _ in 0..12 {
+            match runner.state().waiting_for {
+                WaitingFor::Priority { .. } => { runner.pass_holding_team().unwrap(); }
+                WaitingFor::ReplacementChoice { .. } if runner.state().objects[&blink].zone == Zone::Stack => {
+                    runner.act(GameAction::ChooseReplacement { index: 0 }).unwrap();
+                }
+                WaitingFor::ReplacementChoice { .. } => break,
+                ref unexpected => panic!("unexpected Bolt/blink decision: {unexpected:?}"),
+            }
+        }
+        let WaitingFor::ReplacementChoice { player, .. } = runner.state().waiting_for else { panic!("no Bolt final move") };
+        let archive = serde_json::to_value(PersistedGameState::capture(runner.state().clone())).unwrap();
+        assert_eq!(archive["state"]["resolving_stack_outcome"]["SpellDelivery"]["outcome"], "AllTargetsIllegal");
+        session.state = serde_json::from_value::<PersistedGameState>(archive).unwrap().into_game_state().unwrap();
+        let decision = DecisionSnapshot::from_state(&session.state);
+        for viewer in seats.into_iter().chain([SPECTATOR_PLAYER_ID]) {
+            let frame = if viewer == SPECTATOR_PLAYER_ID { build_spectator_game_started_message(&session).unwrap() }
+                else { build_game_started_message(&session, &decision, viewer, None, vec![]) };
+            let frame = serde_json::to_value(frame).unwrap();
+            assert_eq!(frame["data"]["state"]["objects"][bolt.0.to_string()]["zone"], "Stack");
+            let json = frame.to_string();
+            for private in ["resolving_stack_outcome", "terminal_spell_report", "AllTargetsIllegal"] {
+                assert!(!json.contains(private), "viewer {viewer:?} learned {private}");
+            }
+        }
+        let result = session.handle_action(&tokens[usize::from(player.0)], GameAction::ChooseReplacement { index: 0 }).unwrap();
+        let source = game_executor::StateUpdateSource::from_result(&result, session.state_revision).guarded(&code).unwrap();
+        let key = server_core::FullSessionKey { game_code: code, generation: 1 };
+        for viewer in seats.into_iter().chain([SPECTATOR_PLAYER_ID]) {
+            let frame = if viewer == SPECTATOR_PLAYER_ID {
+                build_spectator_state_update_message(&key, &session.state, &result.1, &[], session.state_revision).unwrap()
+            } else { build_state_update_message(&source, &key, viewer, vec![], &[]) };
+            let ServerMessage::StateUpdate { events, .. } = frame else { panic!("not an action update") };
+            let exit = events.iter().position(|e| matches!(e, GameEvent::ZoneChanged {
+                object_id, from: Some(Zone::Stack), to: Zone::Exile, .. } if *object_id == bolt)).unwrap();
+            let reports: Vec<_> = events.iter().enumerate().filter_map(|(i, e)| match e {
+                GameEvent::StackResolved { object_id, outcome } if *object_id == bolt => Some((i, *outcome)),
+                _ => None,
+            }).collect();
+            assert!(matches!(reports.as_slice(), [(i, StackResolutionOutcome::AllTargetsIllegal)] if *i > exit));
+        }
+    }
+
+    #[tokio::test]
+    async fn shared_life_update_and_reconnect_read_the_damaged_side_not_the_seat_share() {
+        use engine::game::{scenario::{GameScenario, P0, P1}, scenario_db::GameScenarioDbExt};
+        use engine::types::{events::GameEvent, format::FormatConfig, mana::ManaColor, zones::Zone};
+        const P2: PlayerId = PlayerId(2);
+        const P3: PlayerId = PlayerId(3);
+        let db = CardDatabase::from_integration_fixture().unwrap();
+        let format = FormatConfig::two_headed_giant();
+        let mut manager = SessionManager::new();
+        let (code, host) = manager.create_game_n_players(Default::default(), None, "Host".into(),
+            None, 4, Default::default(), Some(format.clone())).unwrap();
+        let handle = manager.session(&code).unwrap();
+        let shared = Arc::new(Mutex::new(manager));
+        let mut session = handle.lock().await;
+        let mut tokens = vec![host];
+        for i in 1..4 {
+            tokens.push(session.join_with_reservation(Default::default(), None, format!("Seat {i}"), None).unwrap().0);
+        }
+        let mut s = GameScenario::new_with_format(format, 4, 42);
+        s.at_phase(Phase::PreCombatMain);
+        let bolt = s.add_real_card(P0, "Lightning Bolt", Zone::Hand, &db);
+        let secret = s.add_real_card(P3, "Island", Zone::Hand, &db);
+        s.add_basic_land(P0, ManaColor::Red);
+        let mut runner = s.build();
+        runner.cast(bolt).target_player(P3).commit();
+        session.state = runner.state().clone();
+        for token in &tokens {
+            session.handle_action(token, GameAction::SetPriorityPassingMode { mode: PriorityPassingMode::FullControl }).unwrap();
+        }
+        for token in &tokens[..3] { session.handle_action(token, GameAction::PassPriority).unwrap(); }
+        let result = session.handle_action(&tokens[3], GameAction::PassPriority).unwrap();
+        let source = game_executor::StateUpdateSource::from_result(&result, session.state_revision).guarded(&code).unwrap();
+        let key = server_core::FullSessionKey { game_code: code.clone(), generation: 1 };
+        let inspect = |frame, viewer| {
+            let (state, derived) = match frame {
+                ServerMessage::StateUpdate { state, derived, events, .. } => {
+                    let totals: Vec<_> = events.iter().filter_map(|e| match e {
+                        GameEvent::LifeChanged { player_id, amount, new_total } => Some((*player_id, *amount, new_total.0)),
+                        _ => None,
+                    }).collect();
+                    assert_eq!(totals, [(P3, -3, Some(27))]);
+                    (state, derived)
+                }
+                ServerMessage::GameStarted { state, derived, .. } => (state, derived),
+                _ => panic!("not a state frame"),
+            };
+            for (members, expected) in [([P0, P1], 30), ([P2, P3], 27)] {
+                let side = derived.shared_life.iter().find(|s| s.members == members).unwrap();
+                assert_eq!((side.current, side.starting), (expected, 30));
+            }
+            if matches!(viewer, P0 | P1 | SPECTATOR_PLAYER_ID) {
+                assert!(state.objects.get(&secret).is_none_or(|card| card.name != "Island"));
+            }
+        };
+        for seat in [P0, P1, P2, P3] {
+            inspect(build_state_update_message(&source, &key, seat, vec![], &[]), seat);
+        }
+        inspect(build_spectator_state_update_message(&key, &session.state, &source.events, &[], session.state_revision).unwrap(), SPECTATOR_PLAYER_ID);
+        for seat in [P0, P1, P2, P3] {
+            let when = Instant::now();
+            session.mark_disconnected_at(seat, when);
+            shared.lock().await.record_disconnect(&code, seat, when);
+            reconnect_seat_while_session_locked(&shared, &mut session, &tokens[usize::from(seat.0)], Instant::now()).await.unwrap();
+            inspect(build_game_started_message(&session, &DecisionSnapshot::from_state(&session.state), seat, None, vec![]), seat);
+        }
+        inspect(build_spectator_game_started_message(&session).unwrap(), SPECTATOR_PLAYER_ID);
+    }
+
+    #[test]
+    fn player_and_spectator_frames_keep_the_same_newest_rules_and_residual_glows() {
+        use engine::game::scenario::{GameScenario, P0, P1};
+        use engine::types::events::{GameEvent, PowerToughnessChangeKind};
+        use server_core::game_state_snapshot_wire_guard::MAX_SNAPSHOT_EVENTS as CAP;
+        let mut s = GameScenario::new_with_format(engine::types::format::FormatConfig::two_headed_giant(), 4, 42);
+        s.at_phase(Phase::PreCombatMain);
+        let bear = s.add_creature(P0, "Grizzly Bears", 2, 2).id();
+        let runner = s.build();
+        let state = runner.state();
+        let rule = |n| GameEvent::TurnStarted { player_id: P0, turn_number: n as u32 };
+        let glow = |n| GameEvent::PowerToughnessChanged {
+            object_id: bear, incarnation: Some(state.objects[&bear].incarnation),
+            power: n as i32, toughness: 2, power_delta: 1, toughness_delta: 0,
+            kind: PowerToughnessChangeKind::BoundaryPresentation,
+        };
+        let key = server_core::FullSessionKey { game_code: "boundary".into(), generation: 1 };
+        for len in [CAP - 1, CAP, CAP + 1] {
+            for layout in 0..4 {
+                let is_rule = |i| match layout { 0 => false, 1 => true, 2 => i < len - 1, _ => i % 2 == 0 };
+                let events: Vec<_> = (0..len).map(|i| if is_rule(i) { rule(i) } else { glow(i) }).collect();
+                // These boundary rows overflow by at most one. Drop the
+                // oldest glow wherever it lies; only all-rules may lose a rule.
+                let omit = (len > CAP).then(|| (0..len).find(|&i| !is_rule(i)).unwrap_or(0));
+                let wanted: Vec<_> = events.iter().enumerate().filter(|(i, _)| Some(*i) != omit)
+                    .map(|(_, event)| event.clone()).collect();
+                let source = game_executor::StateUpdateSource {
+                    state, events: std::borrow::Cow::Borrowed(&events), log_entries: &[], decision: None, revision: 1,
+                }.guarded("boundary").unwrap();
+                for viewer in [P0, P1, PlayerId(2), PlayerId(3), SPECTATOR_PLAYER_ID] {
+                    let message = if viewer == SPECTATOR_PLAYER_ID {
+                        build_spectator_state_update_message(&key, state, &source.events, &[], 1).unwrap()
+                    } else { build_state_update_message(&source, &key, viewer, vec![], &[]) };
+                    let ServerMessage::StateUpdate { events: received, .. } = message else { panic!("no update") };
+                    assert_eq!(received, wanted, "{len}/{layout}/{viewer:?}");
+                }
+            }
+        }
     }
 
     fn low_use_window_priority_result(

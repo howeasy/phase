@@ -461,13 +461,19 @@ fn bound_snapshot_events(events: Cow<'_, [GameEvent]>) -> Cow<'_, [GameEvent]> {
         )
     };
     let cap = MAX_SNAPSHOT_EVENTS;
-    debug_assert!(events.len() > cap);
-    let end = events
-        .iter()
-        .rposition(is_rule)
-        .map_or(cap, |i| cap.max(i + 1));
-    let start = end - cap;
-    if !events[..start].iter().any(is_rule) || events[start..end].iter().all(is_rule) {
+    if events.len() <= cap {
+        return events;
+    }
+    let tail = events.len() - cap;
+    let end = if !events[..tail].iter().any(is_rule) {
+        events.len()
+    } else {
+        events.iter().rposition(is_rule).expect("prefix contains a rule") + 1
+    };
+    let start = end.saturating_sub(cap);
+    if end == events.len() && !events[..start].iter().any(is_rule)
+        || end - start == cap && events[start..end].iter().all(is_rule)
+    {
         return match events {
             Cow::Borrowed(slice) => Cow::Borrowed(&slice[start..end]),
             Cow::Owned(mut vec) => {
@@ -482,15 +488,15 @@ fn bound_snapshot_events(events: Cow<'_, [GameEvent]>) -> Cow<'_, [GameEvent]> {
     // source order even when the retained events aren't a contiguous slice.
     let rules = events.iter().filter(|event| is_rule(event)).count();
     let mut skip_rules = rules.saturating_sub(cap);
-    let mut take_glows = cap.saturating_sub(rules);
+    let mut skip_glows = events.len() - cap - skip_rules;
     let mut keep = |event: &GameEvent| {
         if is_rule(event) {
             let keep = skip_rules == 0;
             skip_rules = skip_rules.saturating_sub(1);
             keep
         } else {
-            let keep = take_glows != 0;
-            take_glows = take_glows.saturating_sub(1);
+            let keep = skip_glows == 0;
+            skip_glows = skip_glows.saturating_sub(1);
             keep
         }
     };
@@ -854,7 +860,7 @@ mod tests {
     fn mixed_boundary_glows_use_only_free_snapshot_slots() {
         let glow = GameEvent::PowerToughnessChanged {
             object_id: ObjectId(7),
-            incarnation: 1,
+            incarnation: Some(1),
             power: 4,
             toughness: 4,
             power_delta: 3,
@@ -863,7 +869,7 @@ mod tests {
         };
         let layer = GameEvent::PowerToughnessChanged {
             object_id: ObjectId(8),
-            incarnation: 1,
+            incarnation: Some(1),
             power: 2,
             toughness: 2,
             power_delta: 1,
@@ -872,10 +878,7 @@ mod tests {
         };
         let mut events = vec![layer.clone()];
         events.resize(MAX_SNAPSHOT_EVENTS + 2, glow.clone());
-        events.push(GameEvent::StackResolved {
-            object_id: ObjectId(9),
-            outcome: engine::types::events::StackResolutionOutcome::Resolved,
-        });
+        events.push(layer.clone());
         let bounded = bound_snapshot_events(Cow::Borrowed(&events));
         assert_eq!(bounded.len(), MAX_SNAPSHOT_EVENTS);
         assert_eq!(bounded.first(), Some(&layer));
@@ -883,6 +886,21 @@ mod tests {
         assert!(bounded[1..bounded.len() - 1]
             .iter()
             .all(|event| event == &glow));
+        let numbered: Vec<_> = (0..MAX_SNAPSHOT_EVENTS + 3).map(|id|
+            GameEvent::PowerToughnessChanged {
+                object_id: ObjectId(id as u64), incarnation: Some(0), power: 2, toughness: 2,
+                power_delta: 1, toughness_delta: 1, kind: PowerToughnessChangeKind::BoundaryPresentation,
+            }
+        ).collect();
+        for len in [MAX_SNAPSHOT_EVENTS - 1, MAX_SNAPSHOT_EVENTS, MAX_SNAPSHOT_EVENTS + 1] {
+            let start = len.saturating_sub(MAX_SNAPSHOT_EVENTS);
+            assert_eq!(&*bound_snapshot_events(Cow::Borrowed(&numbered[..len])), &numbered[start..len]);
+        }
+        let mut mixed = numbered;
+        mixed[1] = layer;
+        let expected = [&mixed[1..2], &mixed[4..]].concat();
+        assert_eq!(&*bound_snapshot_events(Cow::Borrowed(&mixed)), &expected);
+        assert_eq!(bound_snapshot_events(Cow::Owned(mixed)).as_ref(), expected.as_slice());
     }
 
     #[test]
@@ -1434,7 +1452,7 @@ mod tests {
             crowded_events.extend((0..=MAX_SNAPSHOT_EVENTS).map(|index| {
                 GameEvent::PowerToughnessChanged {
                     object_id: ObjectId(index as u64),
-                    incarnation: 0,
+                    incarnation: Some(0),
                     power: 4,
                     toughness: 4,
                     power_delta: 3,

@@ -530,9 +530,9 @@ fn v4_exalted_counts_only_when_its_source_attacks_alone() {
 }
 
 /// V5: Iroh's mentor with no legal target is removed during placement
-/// (CR 603.3d, D-15) and observed there with `stack_entry: None`.
+/// (CR 603.3d) and observed under its own entry identity.
 #[test]
-fn v5_mentor_removed_for_no_legal_target_is_observed_with_none() {
+fn v5_mentor_removed_for_no_legal_target_retains_its_entry_identity() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let ascension = add_observer(&mut scenario, P0, Observer::FirebenderAscension);
@@ -552,7 +552,9 @@ fn v5_mentor_removed_for_no_legal_target_is_observed_with_none() {
     let firings = observer_firings(runner.state(), ascension);
     assert_eq!(firings.len(), 1, "{firings:?}");
     assert_eq!(source_of(&firings[0]), iroh);
-    assert_eq!(stack_entry_of(&firings[0]), None);
+    let removed = stack_entry_of(&firings[0]).expect("the removed ability had an identity");
+    assert_ne!(removed, iroh);
+    assert!(runner.state().stack.iter().all(|entry| entry.id != removed));
 }
 
 /// V8: the collection refusal keeps a drained sibling's occurrence to one

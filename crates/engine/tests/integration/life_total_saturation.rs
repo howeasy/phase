@@ -142,6 +142,60 @@ fn two_headed_giant() -> GameScenario {
     scenario
 }
 
+#[test]
+fn exsanguinate_reports_each_loss_before_the_combined_gain_and_restores_its_denominators() {
+    let db = crate::support::shared_card_db().unwrap();
+    let mut scenario = two_headed_giant();
+    let spell = scenario.add_real_card(P0, "Exsanguinate", Zone::Hand, db);
+    let own_secret = scenario.add_real_card(P0, "Giant Growth", Zone::Hand, db);
+    let opposing_secret = scenario.add_real_card(P2, "Lightning Bolt", Zone::Hand, db);
+    scenario.with_library_top(P0, &["Island", "Forest"]);
+    scenario.with_library_top(P2, &["Mountain", "Swamp"]);
+    scenario.with_mana_pool(P0, mana_pool(ManaType::Black, 4));
+    let mut runner = scenario.build();
+    let outcome = runner.cast(spell).x(2).resolve();
+    assert_eq!(life_changes(outcome.events()), [(P2, -2, Some(28)), (PlayerId(3), -2, Some(26)), (P0, 4, Some(34))]);
+    assert!(is_priority(runner.state()) && runner.state().stack.is_empty());
+    let saved = serde_json::to_vec(&engine::types::game_state::PersistedGameState::capture(runner.state().clone())).unwrap();
+    let restored = serde_json::from_slice::<engine::types::game_state::PersistedGameState>(&saved).unwrap().into_game_state().unwrap();
+    for state in [runner.state(), &restored] {
+        for viewer in [Some(P0), Some(P1), Some(P2), Some(PlayerId(3)), None] {
+            let wire = serde_json::to_value(engine::game::derived_views::ClientGameStateRef::wrap(state, viewer)).unwrap();
+            assert_eq!(wire["derived"]["shared_life"], serde_json::json!([
+                {"current":34,"starting":30,"members":[0,1]}, {"current":26,"starting":30,"members":[2,3]}
+            ]));
+            let objects = &wire["state"]["objects"];
+            for (card, owner, name) in [(own_secret, P0, "Giant Growth"), (opposing_secret, P2, "Lightning Bolt")] {
+                let shown = objects[card.0.to_string()]["name"].as_str() == Some(name);
+                if viewer == Some(owner) { assert!(shown); }
+                else if viewer.is_none_or(|seat| seat.0 / 2 != owner.0 / 2) { assert!(!shown); }
+            }
+        }
+    }
+}
+
+#[test]
+fn elenda_uses_the_horde_survivors_dealt_total_for_her_first_threshold() {
+    let db = crate::support::shared_card_db().unwrap();
+    let config = FormatConfig::horde(engine::types::format::ChallengeDeck::CybermanHorde.default_ruleset());
+    let mut scenario = GameScenario::new_with_format(config, 4, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["Swamp", "Swamp", "Swamp", "Swamp"]);
+    let elenda = scenario.add_real_card(P1, "Elenda, Saint of Dusk", Zone::Battlefield, db);
+    scenario.add_real_card(P1, "Ajani's Welcome", Zone::Battlefield, db);
+    let elves = scenario.add_real_card(P1, "Llanowar Elves", Zone::Hand, db);
+    scenario.with_mana_pool(P1, mana_pool(ManaType::Green, 1));
+    let mut runner = scenario.build();
+    engine::game::layers::flush_layers(runner.state_mut());
+    assert_eq!(runner.state().objects[&elenda].power, Some(4));
+    assert_eq!(runner.state().starting_life_total(P1), 70);
+    let outcome = runner.cast(elves).resolve();
+    assert_eq!(life_changes(outcome.events()), [(P1, 1, Some(71))]);
+    assert_eq!(runner.state().objects[&elenda].power, Some(5));
+    let views = engine::game::derived_views::derive_views(runner.state(), None);
+    assert_eq!((views.shared_life[0].current, views.shared_life[0].starting), (71, 70));
+}
+
 /// The `(P0, P1)` stored life fields.
 fn team_a_fields(state: &GameState) -> (i32, i32) {
     (state.players[0].life, state.players[1].life)

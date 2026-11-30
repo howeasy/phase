@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Shared cleanup discard carrier, bound automatic passes, stack outcome ownership, power/toughness presentation events and shared-life totals"
+}

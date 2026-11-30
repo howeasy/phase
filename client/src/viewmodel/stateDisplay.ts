@@ -450,8 +450,8 @@ export function stateDisplayFor({
   const engineTurn = gameState?.derived?.turn ?? null;
   const turnWithoutOwner = engineTurn !== null && engineTurn.owner === null;
   const turnOwner = engineTurn?.owner ?? null;
-  const turnPlayer = turnWithoutOwner ? null : activePlayer;
-  const turnSeats = turnWithoutOwner
+  const turnPlayer = turnWithoutOwner || turnNumber === 0 ? null : activePlayer;
+  const turnSeats = turnWithoutOwner || turnNumber === 0
     ? []
     : turnOwner
       ? turnOwner.type === "Team" ? turnOwner.data : [turnOwner.data]

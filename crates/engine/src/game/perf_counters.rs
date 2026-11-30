@@ -19,6 +19,7 @@ pub struct PerfCounterSnapshot {
     pub post_apply_auto_payment_core_calls: u64,
     pub post_apply_uncached_source_collections: u64,
     pub static_full_scans: u64,
+    pub pt_publication_scans: u64,
     pub spell_keyword_grant_scans: u64,
     pub layers_full_eval: u64,
     pub layers_incremental: u64,
@@ -600,6 +601,7 @@ thread_local! {
         post_apply_auto_payment_core_calls: 0,
         post_apply_uncached_source_collections: 0,
         static_full_scans: 0,
+        pt_publication_scans: 0,
         spell_keyword_grant_scans: 0,
         layers_full_eval: 0,
         layers_incremental: 0,
@@ -1024,6 +1026,11 @@ pub(crate) fn record_post_apply_uncached_source_collection() {
 /// 0 across the whole enumeration instead of reaching 2N.
 pub fn record_static_full_scan() {
     with_mut(|s| s.static_full_scans += 1);
+}
+
+#[cfg(feature = "test-support")]
+pub(super) fn record_pt_publication_scan() {
+    with_mut(|s| s.pt_publication_scans += 1);
 }
 
 /// Counts full `game_active_statics` scans for `CastWithKeyword` and `CastWithFlash` spell grants.

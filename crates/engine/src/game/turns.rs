@@ -240,18 +240,19 @@ pub(super) fn regular_damage_pending(state: &GameState) -> bool {
             .is_some_and(|c| !c.regular_damage_done)
 }
 
-/// CR 117.4: destination if all remaining seats pass an empty stack. `None`
-/// denotes a turn boundary, not any particular next player or team.
-pub(super) fn projected_pass_step(state: &GameState) -> Option<Phase> {
+use super::derived_views::PassDestination;
+
+/// CR 117.4: classify the next scheduled boundary, without performing a choice.
+pub(super) fn projected_pass_step(state: &GameState) -> PassDestination {
     if regular_damage_pending(state) || state.phase == Phase::Cleanup {
         // CR 514.3a: priority in cleanup is followed by another cleanup.
-        return Some(state.phase);
+        return PassDestination::Step(state.phase);
     }
     let mut leaving = state.phase;
     loop {
         let successor = ScheduledSuccessor::plan(state, leaving);
         if successor.ends_turn() {
-            return None;
+            return PassDestination::NextTurn;
         }
         let (next, added) = match successor {
             ScheduledSuccessor::Insert { index, .. } => {
@@ -285,22 +286,37 @@ pub(super) fn projected_pass_step(state: &GameState) -> Option<Phase> {
             if added || !state.extra_phases.is_empty() || !state.extra_phase_resume.is_empty() {
                 return projected_replaced_step(state);
             }
-            return cleanup_discard_requirements(state).next().map(|_| next);
+            return cleanup_pass_destination(state);
         }
-        return Some(next);
+        return PassDestination::Step(next);
+    }
+}
+
+fn cleanup_pass_destination(state: &GameState) -> PassDestination {
+    if cleanup_discard_requirements(state).next().is_some() {
+        return PassDestination::Step(Phase::Cleanup);
+    }
+    // CR 514.3a: ending continuous effects can cause an SBA or trigger;
+    // a pending or delayed trigger may also require priority in cleanup.
+    if !state.transient_continuous_effects.is_empty() || !state.delayed_triggers.is_empty()
+        || !state.deferred_triggers.is_empty()
+    {
+        PassDestination::Unknown
+    } else {
+        PassDestination::NextTurn
     }
 }
 
 /// A replaced step can consume a one-shot skip or unwind a nested inserted
 /// phase. Walk those transitions with the real replacement and schedule state
 /// on an isolated copy. Never execute a step, draw a card or start a turn.
-fn projected_replaced_step(state: &GameState) -> Option<Phase> {
+fn projected_replaced_step(state: &GameState) -> PassDestination {
     let mut cursor = state.clone();
     let mut events = Vec::new();
     loop {
         let successor = ScheduledSuccessor::plan(&cursor, cursor.phase);
         if successor.ends_turn() {
-            return None;
+            return PassDestination::NextTurn;
         }
         let (_, next) = leave_scheduled_step(&mut cursor, successor);
         match propose_step_begin(&mut cursor, next, &mut events) {
@@ -308,7 +324,7 @@ fn projected_replaced_step(state: &GameState) -> Option<Phase> {
                 skip_past_prevented_step(&mut cursor, next);
                 continue;
             }
-            ReplacementResult::NeedsChoice(_) => return Some(next),
+            ReplacementResult::NeedsChoice(_) => return PassDestination::Unknown,
             ReplacementResult::Execute(_) => {}
         }
         cursor.phase = next;
@@ -317,11 +333,12 @@ fn projected_replaced_step(state: &GameState) -> Option<Phase> {
         {
             continue;
         }
-        if next != Phase::Cleanup
-            || in_added_unit(&cursor)
-            || cleanup_discard_requirements(&cursor).next().is_some()
-        {
-            return Some(next);
+        if next != Phase::Cleanup || in_added_unit(&cursor) {
+            return PassDestination::Step(next);
+        }
+        let cleanup = cleanup_pass_destination(&cursor);
+        if cleanup != PassDestination::NextTurn {
+            return cleanup;
         }
         // Natural cleanup normally names the turn boundary. An inserted unit
         // after it still belongs to this turn; follow the scheduler to it.
@@ -3445,6 +3462,53 @@ fn cleanup_discard_requirements(state: &GameState) -> impl Iterator<Item = (Play
         })
 }
 
+/// Validate the private collection before constructing a prompt from an
+/// untrusted save. Delivery can only start once this queue is exhausted.
+pub(super) fn validate_cleanup_selection(state: &GameState, batch: &PendingCleanupDiscards) -> Result<(), String> {
+    if batch.choices.is_empty() {
+        // A parked delivery transferred every pick to the staged owner.
+        let owns_discards = state.resolution_stack.staged_batch_owners().any(|owner| {
+            owner.staged.as_ref().is_some_and(|staged| staged.members.iter().any(|member| {
+                member.request.cause == crate::types::game_state::PendingBatchZoneChangeCause::CleanupDiscard
+            }))
+        });
+        return if batch.selected.is_empty() && owns_discards {
+            Ok(())
+        } else {
+            Err("cleanup delivery does not own a simultaneous discard batch".into())
+        };
+    }
+    let mut remaining: std::collections::BTreeMap<_, _> = cleanup_discard_requirements(state).collect();
+    for (seat, count) in &batch.choices {
+        if remaining.remove(seat) != Some(*count) {
+            return Err("invalid or repeated outstanding cleanup hand".into());
+        }
+    }
+    let mut cards = std::collections::HashSet::new();
+    for (seat, card) in &batch.selected {
+        let count = remaining.get_mut(seat).ok_or("invalid selected cleanup hand")?;
+        if *count == 0 || !cards.insert(card.object_id) || !card.is_current(state)
+            || !state.players.iter().any(|p| p.id == *seat && p.hand.contains(&card.object_id))
+        {
+            return Err("invalid selected cleanup occurrence".into());
+        }
+        *count -= 1;
+    }
+    if remaining.values().any(|count| *count != 0) {
+        return Err("incomplete selected cleanup hand".into());
+    }
+    let &(seat, count) = batch.choices.front().expect("nonempty");
+    let expected = if matches!(state.waiting_for, WaitingFor::NamedChoice { .. }) {
+        next_cleanup_prompt(state, &batch.choices)
+    } else {
+        cleanup_prompt(state, seat, count)
+    };
+    if expected != state.waiting_for {
+        return Err("cleanup prompt does not name the outstanding choice".into());
+    }
+    Ok(())
+}
+
 fn cleanup_prompt(state: &GameState, player: PlayerId, count: usize) -> WaitingFor {
     let seat = state
         .players
@@ -3456,6 +3520,65 @@ fn cleanup_prompt(state: &GameState, player: PlayerId, count: usize) -> WaitingF
         count,
         cards: seat.hand.iter().copied().collect(),
     }
+}
+
+/// CR 805.6: the team decides whose private selection comes next. Only
+/// player IDs, not the previously selected cards, belong to the order prompt.
+pub(super) fn next_cleanup_prompt(state: &GameState, choices: &VecDeque<(PlayerId, usize)>) -> WaitingFor {
+    let &(player, count) = choices.front().expect("at least one required discard");
+    if choices.len() == 1 {
+        return cleanup_prompt(state, player, count);
+    }
+    team_order_prompt(state, player, choices.iter().map(|(seat, _)| *seat))
+}
+
+pub(super) fn team_order_prompt(
+    state: &GameState,
+    member: PlayerId,
+    choices: impl Iterator<Item = PlayerId>,
+) -> WaitingFor {
+    WaitingFor::NamedChoice {
+        player: super::topology::normalize_shared_turn_recipient(state, member),
+        choice_type: crate::types::ability::ChoiceType::player(),
+        options: choices.map(|seat| seat.0.to_string()).collect(),
+        source: None,
+        persist_player: None,
+        free_entry: None,
+        decision_subject_id: None,
+    }
+}
+
+pub(super) fn choose_cleanup_discarder(state: &mut GameState, seat: PlayerId) -> Option<WaitingFor> {
+    let batch = state.pending_cleanup_discards.as_mut()?;
+    let index = batch.choices.iter().position(|(owed, _)| *owed == seat)?;
+    let pick = batch.choices.remove(index)?;
+    batch.choices.push_front(pick);
+    Some(cleanup_prompt(state, seat, pick.1))
+}
+
+/// CR 800.4a: remove departed heads from a team ordering prompt. If none
+/// remain, the normal departed-discard settlement finishes this step.
+pub(super) fn reconcile_cleanup_order(state: &mut GameState) {
+    if !matches!(state.waiting_for, WaitingFor::NamedChoice { .. } | WaitingFor::DiscardToHandSize { .. })
+        || !state.pending_cleanup_discards.as_ref().is_some_and(|batch| !batch.choices.is_empty() && (
+            batch.choices.iter().any(|(seat, _)| !super::players::is_alive(state, *seat))
+            || batch.selected.iter().any(|(seat, _)| !super::players::is_alive(state, *seat))))
+    {
+        return;
+    }
+    let mut batch = state.pending_cleanup_discards.take().expect("outstanding choices");
+    let departed = batch.choices[0].0;
+    batch.selected.retain(|(seat, _)| super::players::is_alive(state, *seat));
+    batch.choices.retain(|(seat, _)| super::players::is_alive(state, *seat));
+    state.waiting_for = if batch.choices.is_empty() {
+        WaitingFor::DiscardToHandSize { player: departed, count: 0, cards: Vec::new() }
+    } else if matches!(state.waiting_for, WaitingFor::DiscardToHandSize { player, .. } if super::players::is_alive(state, player)) {
+        let (seat, count) = batch.choices[0];
+        cleanup_prompt(state, seat, count)
+    } else {
+        next_cleanup_prompt(state, &batch.choices)
+    };
+    state.pending_cleanup_discards = Some(batch);
 }
 
 /// Execute the cleanup step. Returns `Some(WaitingFor)` if the player must
@@ -3475,13 +3598,17 @@ pub fn execute_cleanup(state: &mut GameState, events: &mut Vec<GameEvent>) -> Op
             .map(|first| (first, owed.collect::<VecDeque<_>>()))
     };
     if let Some(((player, count), mut rest)) = first {
-        if !rest.is_empty() {
+        let prompt = if !rest.is_empty() {
             rest.push_front((player, count));
+            let prompt = next_cleanup_prompt(state, &rest);
             state.pending_cleanup_discards = Some(Box::new(PendingCleanupDiscards {
                 choices: rest,
                 selected: VecDeque::new(),
             }));
-        }
+            prompt
+        } else {
+            cleanup_prompt(state, player, count)
+        };
         // The step-begin event will no longer be in the discard answer's buffer.
         if let Some(start) = events.iter().rposition(|event| {
             matches!(
@@ -3493,7 +3620,7 @@ pub fn execute_cleanup(state: &mut GameState, events: &mut Vec<GameEvent>) -> Op
         }) {
             defer_cleanup_observers(state, events, start);
         }
-        return Some(cleanup_prompt(state, player, count));
+        return Some(prompt);
     }
     finish_cleanup_actions(state, events);
     stack_cleanup_triggers(state, events)
@@ -4025,9 +4152,9 @@ pub fn finish_cleanup_discard(
         let card = super::effects::discard::pin_paused_occurrence(state, id);
         (player, card)
     }));
-    while let Some(&(next, count)) = batch.choices.front() {
+    while let Some(&(next, _)) = batch.choices.front() {
         if super::players::is_alive(state, next) {
-            state.waiting_for = cleanup_prompt(state, next, count);
+            state.waiting_for = next_cleanup_prompt(state, &batch.choices);
             state.pending_cleanup_discards = Some(Box::new(batch));
             return true;
         }
@@ -4047,24 +4174,23 @@ fn defer_cleanup_observers(state: &mut GameState, events: &[GameEvent], start: u
 
 pub(super) fn deliver_cleanup_discards(
     state: &mut GameState,
-    mut batch: PendingCleanupDiscards,
+    batch: PendingCleanupDiscards,
     start: usize,
     events: &mut Vec<GameEvent>,
 ) -> bool {
-    while let Some((player, card)) = batch.selected.pop_front() {
-        // CR 400.7: a replacement must not discard a new incarnation of a pick.
-        if !card.is_current(state) {
-            continue;
-        }
-        if let super::effects::discard::DiscardOutcome::NeedsReplacementChoice(choice_player) =
-            super::effects::discard::discard_as_cost(state, card.object_id, player, events)
-        {
-            // CR 701.9c: a replaced discard can move the card outside the graveyard.
-            super::effects::discard::park_single_discard(state, card, player, None);
-            state.waiting_for =
-                super::replacement::replacement_choice_waiting_for(choice_player, state);
-            state.pending_cleanup_discards = Some(Box::new(batch));
-            defer_cleanup_observers(state, events, start);
+    // CR 805.6 + CR 616.1: approve all discard and move replacements on
+    // the intact hands. Only the staged batch may deliver an approved move.
+    use super::zone_pipeline::{move_objects_simultaneously_then, BatchMoveResult, ZoneMoveRequest};
+    let requests: Vec<_> = batch.selected.into_iter()
+        .filter(|(_, card)| card.is_current(state))
+        .map(|(_, card)| ZoneMoveRequest::cleanup_discard(card.object_id))
+        .collect();
+    if !requests.is_empty() {
+        state.waiting_for = WaitingFor::Priority { player: state.active_player };
+        if matches!(move_objects_simultaneously_then(state, requests, None, events), BatchMoveResult::NeedsChoice) {
+            // The zone batch owns all cards and decisions. Only the rest
+            // of the cleanup step is owed after its final replacement.
+            state.pending_cleanup_discards = Some(Box::default());
             return true;
         }
     }
@@ -5732,14 +5858,14 @@ mod tests {
         let mut state = setup();
         state.phase = Phase::DeclareAttackers;
         state.combat = Some(combat::CombatState::default());
-        assert_eq!(projected_pass_step(&state), Some(Phase::EndCombat));
+        assert_eq!(projected_pass_step(&state), PassDestination::Step(Phase::EndCombat));
         advance_phase(&mut state, &mut Vec::new());
         assert_eq!(state.phase, Phase::EndCombat);
         state.extra_phases.push(scheduled(
             Phase::EndCombat,
             TurnSegment::Phase(PhaseGroup::Combat),
         ));
-        assert_eq!(projected_pass_step(&state), Some(Phase::BeginCombat));
+        assert_eq!(projected_pass_step(&state), PassDestination::Step(Phase::BeginCombat));
         advance_phase(&mut state, &mut Vec::new());
         assert_eq!(state.phase, Phase::BeginCombat);
     }
@@ -5750,9 +5876,9 @@ mod tests {
         state.phase = Phase::PreCombatMain;
         state.combat_phase_skip_next_turn[state.active_player.0 as usize].active = true;
         let destination = projected_pass_step(&state);
-        assert_eq!(destination, Some(Phase::PostCombatMain));
+        assert_eq!(destination, PassDestination::Step(Phase::PostCombatMain));
         advance_phase(&mut state, &mut Vec::new());
-        assert_eq!(Some(state.phase), destination);
+        assert_eq!(PassDestination::Step(state.phase), destination);
     }
 
     #[test]
@@ -5763,23 +5889,23 @@ mod tests {
             Phase::Cleanup,
             TurnSegment::Phase(PhaseGroup::Beginning),
         ));
-        assert_eq!(projected_pass_step(&state), Some(Phase::Untap));
+        assert_eq!(projected_pass_step(&state), PassDestination::Step(Phase::Untap));
     }
 
     #[test]
     fn projected_pass_distinguishes_a_skipped_draw_and_a_repeated_step() {
         let mut state = setup();
         state.phase = Phase::Upkeep;
-        assert_eq!(projected_pass_step(&state), Some(Phase::PreCombatMain));
+        assert_eq!(projected_pass_step(&state), PassDestination::Step(Phase::PreCombatMain));
         state.turn_number = 2;
-        assert_eq!(projected_pass_step(&state), Some(Phase::Draw));
+        assert_eq!(projected_pass_step(&state), PassDestination::Step(Phase::Draw));
         state.phase = Phase::CombatDamage;
         state.combat = Some(combat::CombatState::default());
-        assert_eq!(projected_pass_step(&state), Some(Phase::CombatDamage));
+        assert_eq!(projected_pass_step(&state), PassDestination::Step(Phase::CombatDamage));
         state.combat.as_mut().unwrap().regular_damage_done = true;
-        assert_eq!(projected_pass_step(&state), Some(Phase::EndCombat));
+        assert_eq!(projected_pass_step(&state), PassDestination::Step(Phase::EndCombat));
         state.phase = Phase::Cleanup;
-        assert_eq!(projected_pass_step(&state), Some(Phase::Cleanup));
+        assert_eq!(projected_pass_step(&state), PassDestination::Step(Phase::Cleanup));
     }
 
     #[test]
@@ -5788,11 +5914,11 @@ mod tests {
         state.phase = Phase::End;
         let active = state.active_player;
         enqueue_extra_turn(&mut state, active, active, &mut Vec::new());
-        assert_eq!(projected_pass_step(&state), None);
+        assert_eq!(projected_pass_step(&state), PassDestination::NextTurn);
         state
             .extra_phases
             .push(scheduled(Phase::End, TurnSegment::Step(Phase::Upkeep)));
-        assert_eq!(projected_pass_step(&state), Some(Phase::Upkeep));
+        assert_eq!(projected_pass_step(&state), PassDestination::Step(Phase::Upkeep));
     }
 
     #[test]

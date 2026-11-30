@@ -8,40 +8,29 @@
 //! non-ordinary boundaries the engine owns (restored stack session, committed
 //! Resolve All prefix, Resolve All auto-pass remainder).
 //!
-//! Oracle text and costs come from the card database (`add_real_card`); the
-//! only synthetic objects are stack entries built with typed `Effect`s, as in
-//! `resolve_all_consent.rs`.
-
-use std::collections::{BTreeMap, BTreeSet};
+//! Legacy Ready is reader-only. Its tests explicitly downgrade the consent shape;
+//! current writer/reader and live consent coverage below do not use that seam.
 
 use engine::database::card_db::CardDatabase;
 use engine::game::engine::{
     apply, resolve_all_ready_prefix_with, resume_restored_stack_automation, ResolveAllContinuation,
-    RestoredStackAutomationOutcome,
 };
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
-use engine::types::ability::{
-    Effect, PtValue, QuantityExpr, ResolvedAbility, TargetFilter, TargetRef,
-};
+use engine::types::game_state::PersistedGameState;
 use engine::types::actions::{GameAction, ResolveAllConsentDecision, ResolveAllScope};
 use engine::types::events::{GameEvent, PowerToughnessChangeKind};
-use engine::types::game_state::{
-    AutoPassMode, GameState, StackEntry, StackEntryKind, StackResolutionAutoPassOverlay,
-    StackResolutionBudget, StackResolutionEntryFence, StackResolutionPolicy,
-    StackResolutionSession, WaitingFor,
-};
+use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::log::{GameLogEntry, LogSegment};
 use engine::types::mana::{ManaType, ManaUnit};
 use engine::types::phase::Phase;
-use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 
 use crate::support::shared_card_db;
 
-fn db() -> Option<&'static CardDatabase> {
-    shared_card_db()
+fn db() -> &'static CardDatabase {
+    shared_card_db().expect("pump-glow coverage requires the committed integration fixture")
 }
 
 fn pool(kinds: &[(ManaType, usize)]) -> Vec<ManaUnit> {
@@ -94,7 +83,7 @@ fn presentations(events: &[GameEvent]) -> Vec<Presentation> {
                 kind,
             } if *kind == PowerToughnessChangeKind::BoundaryPresentation => Some(Presentation {
                 object_id: *object_id,
-                incarnation: *incarnation,
+                incarnation: incarnation.expect("boundary occurrences must be stamped"),
                 power: *power,
                 toughness: *toughness,
                 power_delta: *power_delta,
@@ -178,7 +167,7 @@ fn log_entries_with_pt_text(entries: &[GameLogEntry]) -> usize {
 
 #[test]
 fn a1_giant_growth_presents_one_pump() {
-    let Some(db) = db() else { return };
+    let db = db();
     let mut s = scenario();
     let elves = s.add_real_card(P0, "Llanowar Elves", Zone::Battlefield, db);
     let growth = s.add_real_card(P0, "Giant Growth", Zone::Hand, db);
@@ -202,9 +191,13 @@ fn a1_giant_growth_presents_one_pump() {
 
 #[test]
 fn a2_anthem_then_pump_presents_only_the_pump() {
-    let Some(db) = db() else { return };
-    let mut s = scenario();
+    let db = db();
+    let mut s = GameScenario::new_with_format(engine::types::format::FormatConfig::two_headed_giant(), 4, 42);
+    s.at_phase(Phase::PreCombatMain);
     let bears = s.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
+    let elves = s.add_real_card(P0, "Llanowar Elves", Zone::Battlefield, db);
+    let teammate = s.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
+    let opposing = s.add_real_card(engine::types::player::PlayerId(2), "Grizzly Bears", Zone::Battlefield, db);
     s.add_real_card(P0, "Glorious Anthem", Zone::Battlefield, db);
     let shield_wall = s.add_real_card(P0, "Shield Wall", Zone::Hand, db);
     s.with_mana_pool(P0, pool(&[(ManaType::White, 1), (ManaType::Colorless, 1)]));
@@ -216,14 +209,22 @@ fn a2_anthem_then_pump_presents_only_the_pump() {
         "the anthem is already settled before the action"
     );
 
-    let outcome = runner.cast(shield_wall).target_objects(&[bears]).resolve();
+    runner.cast(shield_wall).commit();
+    let mut events = runner.pass_holding_team().unwrap();
+    events.extend(runner.pass_holding_team().unwrap());
+    assert!(runner.state().stack.is_empty());
 
-    only_presentation(outcome.events(), outcome.state(), bears, (3, 5, 0, 2));
+    let mut all = presentations(&events);
+    all.sort_by_key(|p| p.object_id);
+    assert_eq!(all.iter().map(|p| (p.object_id, p.power, p.toughness, p.power_delta, p.toughness_delta)).collect::<Vec<_>>(),
+        [(bears, 3, 5, 0, 2), (elves, 2, 4, 0, 2)]);
+    assert_eq!(runner.state().objects[&teammate].toughness, Some(2));
+    assert_eq!(runner.state().objects[&opposing].toughness, Some(2));
 }
 
 #[test]
 fn a3_overrun_presents_one_event_per_creature_in_one_client_step() {
-    let Some(db) = db() else { return };
+    let db = db();
     let mut s = scenario();
     let elves = s.add_real_card(P0, "Llanowar Elves", Zone::Battlefield, db);
     let bears = s.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
@@ -253,7 +254,7 @@ fn a3_overrun_presents_one_event_per_creature_in_one_client_step() {
 
 #[test]
 fn a4_infest_presents_a_shrink_that_leaves_the_creature_alive() {
-    let Some(db) = db() else { return };
+    let db = db();
     let mut s = scenario();
     let carp = s.add_real_card(P1, "Ancient Carp", Zone::Battlefield, db);
     let infest = s.add_real_card(P0, "Infest", Zone::Hand, db);
@@ -273,7 +274,7 @@ fn a4_infest_presents_a_shrink_that_leaves_the_creature_alive() {
 
 #[test]
 fn a5_inside_out_on_a_2_2_changes_nothing_and_presents_nothing() {
-    let Some(db) = db() else { return };
+    let db = db();
     let mut s = scenario();
     let bears = s.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
     let inside_out = s.add_real_card(P0, "Inside Out", Zone::Hand, db);
@@ -282,6 +283,7 @@ fn a5_inside_out_on_a_2_2_changes_nothing_and_presents_nothing() {
     settle(&mut runner);
 
     let outcome = runner.cast(inside_out).target_objects(&[bears]).resolve();
+    assert_eq!(outcome.state().players[0].hand.len(), 1, "Inside Out drew its replacement");
 
     assert_eq!(
         outcome.zone_of(inside_out),
@@ -300,7 +302,7 @@ fn a5_inside_out_on_a_2_2_changes_nothing_and_presents_nothing() {
 
 #[test]
 fn a6_inside_out_switches_an_asymmetric_creature_and_presents_the_swap() {
-    let Some(db) = db() else { return };
+    let db = db();
     let mut s = scenario();
     let carp = s.add_real_card(P0, "Ancient Carp", Zone::Battlefield, db);
     let inside_out = s.add_real_card(P0, "Inside Out", Zone::Hand, db);
@@ -319,7 +321,7 @@ fn a6_inside_out_switches_an_asymmetric_creature_and_presents_the_swap() {
 
 #[test]
 fn a7_triskelion_entry_presents_nothing_and_the_pump_presents_the_settled_base() {
-    let Some(db) = db() else { return };
+    let db = db();
     let mut s = scenario();
     let triskelion = s.add_real_card(P0, "Triskelion", Zone::Hand, db);
     let growth = s.add_real_card(P0, "Giant Growth", Zone::Hand, db);
@@ -345,7 +347,7 @@ fn a7_triskelion_entry_presents_nothing_and_the_pump_presents_the_settled_base()
 
 #[test]
 fn a8_hardened_scales_adds_a_counter_and_the_pump_presents_8_8() {
-    let Some(db) = db() else { return };
+    let db = db();
     let mut s = scenario();
     s.add_real_card(P0, "Hardened Scales", Zone::Battlefield, db);
     let triskelion = s.add_real_card(P0, "Triskelion", Zone::Hand, db);
@@ -368,7 +370,7 @@ fn a8_hardened_scales_adds_a_counter_and_the_pump_presents_8_8() {
 
 #[test]
 fn a9_karns_touch_presents_no_animation_and_the_later_pump_does() {
-    let Some(db) = db() else { return };
+    let db = db();
     let mut s = scenario();
     let sol_ring = s.add_real_card(P0, "Sol Ring", Zone::Battlefield, db);
     let karns_touch = s.add_real_card(P0, "Karn's Touch", Zone::Hand, db);
@@ -397,7 +399,7 @@ fn a9_karns_touch_presents_no_animation_and_the_later_pump_does() {
 
 #[test]
 fn a10_cyber_conversion_presents_the_face_down_2_2() {
-    let Some(db) = db() else { return };
+    let db = db();
     let mut s = scenario();
     let willbender = s.add_real_card(P0, "Willbender", Zone::Battlefield, db);
     let conversion = s.add_real_card(P0, "Cyber Conversion", Zone::Hand, db);
@@ -415,7 +417,7 @@ fn a10_cyber_conversion_presents_the_face_down_2_2() {
 
 #[test]
 fn a11_cyber_conversion_on_an_already_face_down_creature_is_a_no_op() {
-    let Some(db) = db() else { return };
+    let db = db();
     let mut s = scenario();
     let willbender = s.add_real_card(P0, "Willbender", Zone::Battlefield, db);
     let first = s.add_real_card(P0, "Cyber Conversion", Zone::Hand, db);
@@ -427,6 +429,9 @@ fn a11_cyber_conversion_on_an_already_face_down_creature_is_a_no_op() {
     runner.cast(first).target_objects(&[willbender]).resolve();
     let outcome = runner.cast(second).target_objects(&[willbender]).resolve();
 
+    assert!(outcome.events().iter().any(|event| matches!(event,
+        GameEvent::StackResolved { object_id, outcome: engine::types::events::StackResolutionOutcome::Resolved }
+        if *object_id == second)));
     assert_eq!(
         outcome.zone_of(second),
         Zone::Graveyard,
@@ -445,7 +450,7 @@ fn a11_cyber_conversion_on_an_already_face_down_creature_is_a_no_op() {
 
 #[test]
 fn a12_giant_growth_on_a_face_down_creature_presents_public_values() {
-    let Some(db) = db() else { return };
+    let db = db();
     let mut s = scenario();
     let willbender = s.add_real_card(P0, "Willbender", Zone::Battlefield, db);
     let conversion = s.add_real_card(P0, "Cyber Conversion", Zone::Hand, db);
@@ -468,7 +473,7 @@ fn a12_giant_growth_on_a_face_down_creature_presents_public_values() {
 // the card cannot exercise a face-down P/T decrease yet.
 #[test]
 fn a13_turning_a_4_4_face_down_presents_the_decrease_and_no_bystander() {
-    let Some(db) = db() else { return };
+    let db = db();
     let mut s = scenario();
     let bears = s.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
     let packleader = s.add_real_card(P0, "Garruk's Packleader", Zone::Battlefield, db);
@@ -497,9 +502,10 @@ fn a13_turning_a_4_4_face_down_presents_the_decrease_and_no_bystander() {
 
 #[test]
 fn a14_phasing_out_is_not_a_power_toughness_change() {
-    let Some(db) = db() else { return };
+    let db = db();
     let mut s = scenario();
     let bears = s.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
+    let still_in = s.add_real_card(P0, "Llanowar Elves", Zone::Battlefield, db);
     let growth = s.add_real_card(P0, "Giant Growth", Zone::Hand, db);
     let ripple = s.add_real_card(P0, "Reality Ripple", Zone::Hand, db);
     let protection = s.add_real_card(P0, "Teferi's Protection", Zone::Hand, db);
@@ -526,6 +532,7 @@ fn a14_phasing_out_is_not_a_power_toughness_change() {
     assert!(!runner.state().objects[&bears].is_phased_in());
 
     let protection_outcome = runner.cast(protection).resolve();
+    assert!(!protection_outcome.state().objects[&still_in].is_phased_in());
     assert!(
         presentations(protection_outcome.events()).is_empty(),
         "Teferi's Protection phasing the already phased-out bear out changes no P/T"
@@ -534,7 +541,7 @@ fn a14_phasing_out_is_not_a_power_toughness_change() {
 
 #[test]
 fn a15_unsummon_after_a_pump_presents_only_the_pump() {
-    let Some(db) = db() else { return };
+    let db = db();
     let mut s = scenario();
     let bears = s.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
     let growth = s.add_real_card(P0, "Giant Growth", Zone::Hand, db);
@@ -556,7 +563,7 @@ fn a15_unsummon_after_a_pump_presents_only_the_pump() {
 
 #[test]
 fn a16_maro_presents_the_announce_read_and_the_counter_read() {
-    let Some(db) = db() else { return };
+    let db = db();
     let mut s = scenario();
     let maro = s.add_real_card(P0, "Maro", Zone::Battlefield, db);
     s.with_cards_in_hand(P0, &["Hand 1", "Hand 2"]);
@@ -595,7 +602,7 @@ fn a16_maro_presents_the_announce_read_and_the_counter_read() {
 
 #[test]
 fn a17_tarmogoyf_grows_when_lightning_bolt_reaches_the_graveyard() {
-    let Some(db) = db() else { return };
+    let db = db();
     let mut s = scenario();
     let goyf = s.add_real_card(P0, "Tarmogoyf", Zone::Battlefield, db);
     s.add_real_card(P0, "Duress", Zone::Graveyard, db);
@@ -616,7 +623,7 @@ fn a17_tarmogoyf_grows_when_lightning_bolt_reaches_the_graveyard() {
 
 #[test]
 fn a19_mass_pump_reports_every_creature_without_halting_on_the_event_ceiling() {
-    let Some(db) = db() else { return };
+    let db = db();
     let mut s = scenario();
     let creatures: Vec<ObjectId> = (0..30)
         .map(|_| s.add_real_card(P0, "Llanowar Elves", Zone::Battlefield, db))
@@ -630,6 +637,9 @@ fn a19_mass_pump_reports_every_creature_without_halting_on_the_event_ceiling() {
 
     let events = presentations(outcome.events());
     assert_eq!(events.len(), creatures.len(), "one event per creature");
+    let mut occurrences: Vec<_> = events.iter().map(|e| (e.object_id, e.incarnation)).collect();
+    occurrences.sort_unstable();
+    assert_eq!(occurrences, creatures.iter().map(|id| (*id, outcome.state().objects[id].incarnation)).collect::<Vec<_>>());
     assert!(
         events.iter().all(|event| (
             event.power,
@@ -648,197 +658,120 @@ fn a19_mass_pump_reports_every_creature_without_halting_on_the_event_ceiling() {
     );
 }
 
-/// Plan §7.6: the presentation diff has no persisted baseline, so the same
-/// action replayed from the same snapshot must publish the identical list.
+/// The saved input can be clean while the sustaining condition of a printed
+/// effect has just lapsed. Read the baseline without retiring its records.
 #[test]
-fn replaying_the_same_action_presents_identical_events() {
-    let Some(db) = db() else { return };
+fn already_lapsed_rubinia_control_does_not_present_a_second_anthem_loss() {
     let mut s = scenario();
-    let elves = s.add_real_card(P0, "Llanowar Elves", Zone::Battlefield, db);
-    let growth = s.add_real_card(P0, "Giant Growth", Zone::Hand, db);
-    s.with_mana_pool(P0, pool(&[(ManaType::Green, 1)]));
+    let rubinia = s.add_real_card(P0, "Rubinia Soulsinger", Zone::Battlefield, db());
+    s.add_real_card(P0, "Glorious Anthem", Zone::Battlefield, db());
+    let bear = s.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db());
     let mut runner = s.build();
-    settle(&mut runner);
-    let pre = runner.state().clone();
-
-    let first = GameRunner::from_state(pre.clone())
-        .cast(growth)
-        .target_objects(&[elves])
-        .resolve();
-    let second = GameRunner::from_state(pre)
-        .cast(growth)
-        .target_objects(&[elves])
-        .resolve();
-
-    only_presentation(first.events(), first.state(), elves, (4, 4, 3, 3));
-    assert_eq!(
-        presentations(first.events()),
-        presentations(second.events())
-    );
-    assert_eq!(
-        settled_power_toughness(first.state(), elves),
-        settled_power_toughness(second.state(), elves)
-    );
+    runner.activate(rubinia, 0).target_object(bear).resolve();
+    assert!(runner.state().objects[&rubinia].tapped);
+    assert_eq!(settled_power_toughness(runner.state(), bear), (Some(3), Some(3)));
+    let mut saved = runner.state().clone();
+    // Construct just the pre-flush instant; the control effect, its subject
+    // pin and the anthem reading were all installed by normal activation.
+    saved.objects.get_mut(&rubinia).unwrap().tapped = false;
+    assert!(!saved.layers_dirty.is_dirty());
+    let preserved = serde_json::to_value(&saved).unwrap();
+    let mut live = saved.clone();
+    let result = apply(&mut live, P0, GameAction::PassPriority).unwrap();
+    assert_eq!(live.objects[&bear].controller, P1);
+    assert_eq!(settled_power_toughness(&live, bear), (Some(2), Some(2)));
+    assert!(presentations(&result.events).is_empty());
+    assert_eq!(serde_json::to_value(&saved).unwrap(), preserved);
 }
 
 // ---------------------------------------------------------------------------
 // Route tests: the three boundaries that bypass `finish_action_boundary`
 // ---------------------------------------------------------------------------
 
-fn no_op_entry(id: u64, controller: PlayerId) -> StackEntry {
-    StackEntry {
-        id: ObjectId(id),
-        source_id: ObjectId(id),
-        controller,
-        kind: StackEntryKind::ActivatedAbility {
-            source_id: ObjectId(id),
-            ability: Box::new(ResolvedAbility::new(
-                Effect::NoOp,
-                vec![],
-                ObjectId(id),
-                controller,
-            )),
-        },
-    }
+fn checked_save(state: &GameState) -> GameState {
+    let bytes = serde_json::to_vec(&PersistedGameState::capture(state.clone())).unwrap();
+    serde_json::from_slice::<PersistedGameState>(&bytes).unwrap().into_game_state().unwrap()
 }
 
-fn pump_entry(
-    id: u64,
-    controller: PlayerId,
-    source: ObjectId,
-    target: ObjectId,
-    power: i32,
-    toughness: i32,
-) -> StackEntry {
-    StackEntry {
-        id: ObjectId(id),
-        source_id: source,
-        controller,
-        kind: StackEntryKind::ActivatedAbility {
-            source_id: source,
-            ability: Box::new(ResolvedAbility::new(
-                Effect::Pump {
-                    power: PtValue::Fixed(power),
-                    toughness: PtValue::Fixed(toughness),
-                    target: TargetFilter::SpecificObject { id: target },
-                },
-                vec![TargetRef::Object(target)],
-                source,
-                controller,
-            )),
-        },
-    }
-}
-
-/// A +3/+3 pump followed by an optional instruction. CR 608.2d: the optional
-/// instruction pauses resolution for its prompt, a non-priority wait.
-fn pump_then_optional_gain_life_entry(
-    id: u64,
-    controller: PlayerId,
-    target: ObjectId,
-) -> StackEntry {
-    let mut follow_up = ResolvedAbility::new(
-        Effect::GainLife {
-            amount: QuantityExpr::Fixed { value: 1 },
-            player: TargetFilter::Controller,
-        },
-        vec![],
-        target,
-        controller,
-    );
-    follow_up.optional = true;
-    let mut entry = pump_entry(id, controller, target, target, 3, 3);
-    let StackEntryKind::ActivatedAbility { ability, .. } = &mut entry.kind else {
-        unreachable!("pump_entry builds an activated ability");
-    };
-    ability.sub_ability = Some(Box::new(follow_up));
-    entry
-}
-
-fn creature_and_state(db: &CardDatabase) -> (ObjectId, GameState) {
+fn pump_stack() -> (ObjectId, GameState) {
     let mut s = scenario();
-    let bears = s.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
-    let runner = s.build();
-    let mut state = runner.state().clone();
-    engine::game::layers::flush_layers(&mut state);
-    assert_eq!(
-        state.objects[&bears].power,
-        Some(2),
-        "the pre-action snapshot must already be settled"
-    );
-    (bears, state)
+    let bears = s.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db());
+    let growth = s.add_real_card(P0, "Giant Growth", Zone::Hand, db());
+    s.with_mana_pool(P0, pool(&[(ManaType::Green, 1)]));
+    let mut runner = s.build();
+    runner.cast(growth).target_objects(&[bears]).commit();
+    (bears, runner.state().clone())
+}
+
+#[test]
+fn speculative_growth_does_not_scan_or_publish_but_the_live_pass_does() {
+    use engine::game::{engine::apply_for_simulation, perf_counters};
+    let (bears, mut live) = pump_stack();
+    apply(&mut live, P0, GameAction::PassPriority).unwrap();
+    let mut probe = live.clone();
+    perf_counters::reset();
+    let simulated = apply_for_simulation(&mut probe, P1, GameAction::PassPriority).unwrap();
+    assert_eq!(perf_counters::snapshot().pt_publication_scans, 0);
+    assert!(presentations(&simulated.events).is_empty());
+    assert_eq!(probe.objects[&bears].power, Some(5));
+    let committed = apply(&mut live, P1, GameAction::PassPriority).unwrap();
+    assert_eq!(perf_counters::snapshot().pt_publication_scans, 1);
+    only_presentation(&committed.events, &live, bears, (5, 5, 3, 3));
+}
+
+#[test]
+fn debug_creating_an_anthem_presents_the_preexisting_bear() {
+    use engine::game::{create_debug_cards, debug_card_entry_source, DebugCardCreateRequest};
+    let mut s = scenario();
+    let bears = s.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db());
+    let mut runner = s.build();
+    let state = runner.state_mut();
+    state.format_config = state.format_config.clone().with_sandbox();
+    state.debug_mode = true;
+    let result = create_debug_cards(state, DebugCardCreateRequest {
+        actor: P0, owner: P0, zone: Zone::Battlefield, count: 1,
+        source: debug_card_entry_source(db(), db().get_face_by_name("Glorious Anthem").unwrap()),
+        attach_to: None, run_etb: true, nonlegendary: false,
+        creation_kind: engine::types::actions::DebugCardCreationKind::Card,
+    }).unwrap();
+    only_presentation(&result.events, state, bears, (3, 3, 1, 1));
+}
+
+#[test]
+fn blink_does_not_publish_the_loss_of_a_pump_across_occurrences() {
+    let mut s = scenario();
+    let bears = s.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db());
+    let growth = s.add_real_card(P0, "Giant Growth", Zone::Hand, db());
+    let blink = s.add_spell_to_hand_from_oracle(P0, "Momentary Blink", true,
+        "Exile target creature you control, then return it to the battlefield under its owner's control.\nFlashback {3}{U}")
+        .with_mana_cost(engine::types::mana::ManaCost::Cost { generic: 1, shards: vec![engine::types::mana::ManaCostShard::White] }).id();
+    s.with_mana_pool(P0, pool(&[(ManaType::Green, 1), (ManaType::White, 2)]));
+    let mut runner = s.build();
+    runner.cast(growth).target_objects(&[bears]).resolve();
+    let old = runner.state().objects[&bears].incarnation;
+    assert_eq!(runner.state().objects[&bears].power, Some(5));
+    let result = runner.cast(blink).target_objects(&[bears]).resolve();
+    assert_eq!(result.state().objects[&bears].zone, Zone::Battlefield);
+    assert_eq!(result.state().objects[&bears].power, Some(2));
+    assert_ne!(result.state().objects[&bears].incarnation, old);
+    assert!(presentations(result.events()).is_empty());
 }
 
 /// `resume_restored_stack_automation` -> `resume_stack_resolution_session_runner`.
 #[test]
 fn restored_stack_session_route_presents_the_settled_pump() {
-    let Some(db) = db() else { return };
-    let (bears, mut state) = creature_and_state(db);
-    state.stack.clear();
-    state.stack.push_back(no_op_entry(1, P0));
-    state.stack.push_back(pump_entry(2, P1, bears, bears, 3, 3));
-
-    let baseline: BTreeMap<_, _> = BTreeSet::from([P0])
-        .into_iter()
-        .map(|player| {
-            (
-                player,
-                AutoPassMode::UntilTurnBoundary {
-                    until: Default::default(),
-                },
-            )
-        })
-        .collect();
-    let representatives = BTreeSet::from([P0, P1]);
-    let entries = state
-        .stack
-        .iter()
-        .rev()
-        .map(StackResolutionEntryFence::capture)
-        .collect();
-    state.stack_resolution_session = Some(StackResolutionSession {
-        entries,
-        cursor: 0,
-        representatives: representatives.clone(),
-        verified_pass_owners: BTreeSet::new(),
-        budget: StackResolutionBudget::from_legacy_max_resolutions(1),
-        policy: StackResolutionPolicy::Committed,
-        auto_pass_overlay: StackResolutionAutoPassOverlay { baseline },
-    });
-    for representative in representatives {
-        state.auto_pass.insert(
-            representative,
-            AutoPassMode::UntilStackEmpty {
-                initial_stack_len: state.stack.len(),
-                policy: StackResolutionPolicy::Committed,
-            },
-        );
-    }
-    state
-        .stack_resolution_session
-        .as_mut()
-        .expect("fixture has a session")
-        .auto_pass_overlay
-        .baseline
-        .clear();
-
+    let (bears, mut live) = pump_stack();
+    apply(&mut live, P0, GameAction::BeginResolveAll { max_resolutions: 1, scope: ResolveAllScope::Own }).unwrap();
+    assert!(live.stack_resolution_session.is_some());
+    let mut state = checked_save(&live);
+    assert_eq!(state.stack, live.stack);
     let resumed = resume_restored_stack_automation(&mut state)
         .expect("the fixture's restore resume is representable");
-    assert_eq!(
-        resumed.presentation.outcome,
-        RestoredStackAutomationOutcome::Progressed,
-        "a coherent session must enter the ordinary runner"
-    );
-    let result = resumed.action_result();
-    assert_eq!(
-        result
-            .events
-            .iter()
-            .filter(|event| matches!(event, GameEvent::StackResolved { .. }))
-            .count(),
-        1,
-        "the saved budget limits ordinary runner resolution"
-    );
+    assert!(presentations(&resumed.action_result().events).is_empty(), "P1 has not passed");
+    let result = apply(&mut state, P1, GameAction::PassPriority).unwrap();
+    let replayed = apply(&mut live, P1, GameAction::PassPriority).unwrap();
+    assert_eq!(presentations(&result.events), presentations(&replayed.events));
+    assert!(state.stack.is_empty());
     only_presentation(&result.events, &state, bears, (5, 5, 3, 3));
     assert_eq!(
         settled_power_toughness(&state, bears),
@@ -856,14 +789,15 @@ fn restored_stack_session_route_presents_the_settled_pump() {
 /// `apply_action_boundary_with_stack_limit`.
 #[test]
 fn committed_resolve_all_prefix_presents_each_settled_item() {
-    let Some(db) = db() else { return };
-    let (bears, mut state) = creature_and_state(db);
-    state.waiting_for = WaitingFor::Priority { player: P0 };
-    state.priority_player = P0;
-    state.stack.clear();
-    state.stack.push_back(no_op_entry(1, P0));
-    state.stack.push_back(pump_entry(2, P0, bears, bears, 3, 3));
-    state.stack.push_back(no_op_entry(3, P0));
+    let mut s = scenario();
+    let bears = s.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db());
+    let growth = s.add_real_card(P0, "Giant Growth", Zone::Hand, db());
+    let bolt = s.add_real_card(P0, "Lightning Bolt", Zone::Hand, db());
+    s.with_mana_pool(P0, pool(&[(ManaType::Green, 1), (ManaType::Red, 1)]));
+    let mut runner = s.build();
+    runner.cast(growth).target_objects(&[bears]).commit();
+    runner.cast(bolt).target_player(P1).commit();
+    let mut state = runner.state().clone();
 
     apply(
         &mut state,
@@ -917,10 +851,8 @@ fn committed_resolve_all_prefix_presents_each_settled_item() {
         layer_reports(&result.events),
         "the prefix's per-item presentation events add no log entries"
     );
-    assert!(
-        state.stack.len() == 1,
-        "the prefix leaves the entry below the pump live"
-    );
+    assert!(state.stack.is_empty());
+    assert_eq!(state.players[1].life, 17);
     assert!(
         matches!(state.waiting_for, WaitingFor::Priority { .. }),
         "StopAtPriority hands the remainder back at ordinary priority, found {:?}",
@@ -937,15 +869,16 @@ fn committed_resolve_all_prefix_presents_each_settled_item() {
 /// the remainder's presentation emission is removed.
 #[test]
 fn resolve_all_remainder_presents_the_pump_before_its_non_priority_exit() {
-    let Some(db) = db() else { return };
-    let (bears, mut state) = creature_and_state(db);
-    state.waiting_for = WaitingFor::Priority { player: P0 };
-    state.priority_player = P0;
-    state.stack.clear();
-    state
-        .stack
-        .push_back(pump_then_optional_gain_life_entry(1, P0, bears));
-    state.stack.push_back(no_op_entry(2, P0));
+    let mut s = scenario();
+    let bears = s.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db());
+    let firm = s.add_spell_to_hand_from_oracle(P0, "Stand Firm", true, "Target creature gets +1/+1 until end of turn.\nScry 2.")
+        .with_mana_cost(engine::types::mana::ManaCost::Cost { generic: 0, shards: vec![engine::types::mana::ManaCostShard::White] }).id();
+    let bolt = s.add_real_card(P0, "Lightning Bolt", Zone::Hand, db());
+    s.with_mana_pool(P0, pool(&[(ManaType::White, 1), (ManaType::Red, 1)]));
+    let mut runner = s.build();
+    runner.cast(firm).target_objects(&[bears]).commit();
+    runner.cast(bolt).target_player(P1).commit();
+    let mut state = runner.state().clone();
 
     apply(
         &mut state,
@@ -994,17 +927,19 @@ fn resolve_all_remainder_presents_the_pump_before_its_non_priority_exit() {
         resolve_all_ready_prefix_with(&mut state, P0, ResolveAllContinuation::AutoPassRemainder)
             .expect("the fixture's remainder is representable");
 
-    assert!(
-        matches!(state.waiting_for, WaitingFor::OptionalEffectChoice { .. }),
-        "the remainder must end on the non-priority prompt, found {:?}",
-        state.waiting_for
-    );
-    only_presentation(&result.events, &state, bears, (5, 5, 3, 3));
-    assert_eq!(
-        settled_power_toughness(&state, bears),
-        (Some(5), Some(5)),
-        "the pump is materialized when the remainder returns on the prompt"
-    );
+    let WaitingFor::ScryChoice { player, cards } = state.waiting_for.clone() else {
+        panic!("Stand Firm must stop at Scry 2, got {:?}", state.waiting_for);
+    };
+    assert_eq!(cards.len(), 2);
+    only_presentation(&result.events, &state, bears, (3, 3, 1, 1));
+    let mut restored = checked_save(&state);
+    let action = GameAction::SelectCards { cards };
+    for board in [&mut state, &mut restored] {
+        let finished = apply(board, player, action.clone()).unwrap();
+        assert!(presentations(&finished.events).is_empty());
+        assert_eq!(board.objects[&firm].zone, Zone::Graveyard);
+        assert!(board.stack.is_empty());
+    }
     assert_eq!(
         log_entries_with_pt_text(&result.log_entries),
         layer_reports(&result.events),
@@ -1018,39 +953,24 @@ fn resolve_all_remainder_presents_the_pump_before_its_non_priority_exit() {
 /// removed.
 #[test]
 fn resolve_all_remainder_presents_the_change_a_game_ending_loss_causes() {
-    let Some(db) = db() else { return };
+    let db = db();
     let mut s = scenario();
     let packleader = s.add_real_card(P0, "Garruk's Packleader", Zone::Battlefield, db);
     s.add_real_card(P1, "Elesh Norn, Grand Cenobite", Zone::Battlefield, db);
+    s.with_life(P1, 3);
+    let bolt = s.add_real_card(P0, "Lightning Bolt", Zone::Hand, db);
+    let draw = s.add_spell_to_hand_from_oracle(P0, "Reach Through Mists", true, "Draw a card.").id();
+    s.with_mana_pool(P0, pool(&[(ManaType::Red, 1)]));
     let mut runner = s.build();
     settle(&mut runner);
+    runner.cast(bolt).target_player(P1).commit();
+    runner.cast(draw).commit();
     let mut state = runner.state().clone();
     assert_eq!(
         settled_power_toughness(&state, packleader),
         (Some(2), Some(2)),
         "reach guard: the opposing Elesh Norn shrinks the 4/4"
     );
-    state.waiting_for = WaitingFor::Priority { player: P0 };
-    state.priority_player = P0;
-    state.stack.clear();
-    state.stack.push_back(StackEntry {
-        id: ObjectId(1),
-        source_id: packleader,
-        controller: P0,
-        kind: StackEntryKind::ActivatedAbility {
-            source_id: packleader,
-            ability: Box::new(ResolvedAbility::new(
-                Effect::LoseLife {
-                    amount: QuantityExpr::Fixed { value: 20 },
-                    target: Some(TargetFilter::Player),
-                },
-                vec![TargetRef::Player(P1)],
-                packleader,
-                P0,
-            )),
-        },
-    });
-    state.stack.push_back(no_op_entry(2, P0));
 
     apply(
         &mut state,
@@ -1101,4 +1021,53 @@ fn resolve_all_remainder_presents_the_change_a_game_ending_loss_causes() {
         settled_power_toughness(&state, packleader),
         (Some(4), Some(4))
     );
+}
+
+#[test]
+fn horde_late_counter_cost_is_settled_in_the_remainder_and_on_the_wire() {
+    use engine::types::format::{ChallengeDeck, FormatConfig, HordePostCombatActivation};
+    use engine::game::derived_views::ClientGameStateRef;
+    let mut rules = ChallengeDeck::CybermanHorde.default_ruleset();
+    rules.post_combat_activation = HordePostCombatActivation::OncePerPermanent;
+    let mut s = GameScenario::new_with_format(FormatConfig::horde(rules), 2, 42);
+    s.at_phase(Phase::EndCombat);
+    let gnomes = s.add_real_card(P0, "Bottle Gnomes", Zone::Battlefield, db());
+    let feeder = s.add_real_card(P0, "Spike Feeder", Zone::Battlefield, db());
+    s.with_library_top(P0, &["Forest", "Island"]);
+    let mut runner = s.build();
+    {
+        let state = runner.state_mut();
+        state.active_player = P0;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+    }
+    // Entering the main phase queues both printed permanents. Gnomes is the
+    // first ability; resolving it opens the late automatic Spike Feeder cost.
+    for _ in 0..4 {
+        if !runner.state().stack.is_empty() { break; }
+        runner.pass_holding_team().unwrap();
+    }
+    let state = runner.state_mut();
+    assert_eq!(state.phase, Phase::PostCombatMain);
+    assert_eq!(state.stack.back().unwrap().source_id, gnomes);
+    assert_eq!(settled_power_toughness(state, feeder), (Some(2), Some(2)));
+    let WaitingFor::Priority { player: requester } = state.waiting_for else { panic!("gnomes priority") };
+    apply(state, requester, GameAction::BeginResolveAll { max_resolutions: 1, scope: ResolveAllScope::Shared }).unwrap();
+    let WaitingFor::ResolveAllConsent { epoch, .. } = state.waiting_for else { panic!("expected shared consent") };
+    state.resolve_all_consent_run.as_mut().unwrap().auto_pass_baseline = None;
+    let other = if requester == P0 { P1 } else { P0 };
+    apply(state, other, GameAction::RespondResolveAllConsent { epoch, decision: ResolveAllConsentDecision::Grant }).unwrap();
+    let mut stopped = state.clone();
+    let prefix = resolve_all_ready_prefix_with(&mut stopped, requester, ResolveAllContinuation::StopAtPriority).unwrap();
+    assert_eq!(prefix.items_resolved, 0, "the new ability precludes collapsing the old entry");
+    assert_eq!(settled_power_toughness(&stopped, feeder), (Some(2), Some(2)));
+    let result = resolve_all_ready_prefix_with(state, requester, ResolveAllContinuation::AutoPassRemainder).unwrap();
+    only_presentation(&result.events, state, feeder, (1, 1, -1, -1));
+    assert_eq!(settled_power_toughness(state, feeder), (Some(1), Some(1)));
+    let wire = serde_json::to_value(ClientGameStateRef::wrap(state, Some(P1))).unwrap();
+    let visible = &wire["state"]["objects"][feeder.0.to_string()];
+    assert_eq!(visible["power"], 1);
+    assert_eq!(visible["toughness"], 1);
+    let next = apply(state, P1, GameAction::SetPhaseStops { stops: Vec::new() }).unwrap();
+    assert!(presentations(&next.events).is_empty());
 }

@@ -28,15 +28,6 @@ pub struct ResolveAllFastForwardResult {
     /// Stack depth at this chunk's entry. The frontend latches the first
     /// chunk's `total` as the storm-origin denominator for progress display.
     pub total: u32,
-    /// Every action applied during the legacy callback batch (including priority
-    /// passes fast-forwarded by `seed_remaining_priority_cycle_passes`, which
-    /// are semantically equivalent to — but bypass — an explicit
-    /// `PassPriority` through `apply`), in submission order. `#[serde(skip)]`:
-    /// this never reaches the JS-visible result shape. Ready-consumer Resolve
-    /// All is replayed atomically by the transport-owned replay boundary rather
-    /// than by appending these internal actions individually.
-    #[serde(skip)]
-    pub recorded_actions: Vec<(PlayerId, GameAction)>,
 }
 
 #[derive(Debug, Clone)]
@@ -152,13 +143,7 @@ impl RestoredStackAutomationResume {
             RestoredStackAutomationResult::Noop(_) => (RestoredStackAutomationOutcome::Noop, 0),
             RestoredStackAutomationResult::Progressed(action_result) => (
                 RestoredStackAutomationOutcome::Progressed,
-                action_result
-                    .events
-                    .iter()
-                    .filter(|event| matches!(event, GameEvent::StackResolved { .. }))
-                    .count()
-                    .try_into()
-                    .unwrap_or(u32::MAX),
+                stack_resolved_count(&action_result.events),
             ),
             RestoredStackAutomationResult::ZeroResolutionRepair(_) => {
                 (RestoredStackAutomationOutcome::ZeroResolutionRepair, 0)
@@ -274,7 +259,6 @@ fn resolve_all_ready_prefix_with_inner(
     let total = state.stack.len() as u32;
     let mut events = Vec::new();
     let mut log_entries = Vec::new();
-    let mut recorded_actions = Vec::new();
     let mut items_resolved = 0;
     let mut proof_stopped = false;
 
@@ -290,7 +274,6 @@ fn resolve_all_ready_prefix_with_inner(
             log_entries,
             items_resolved,
             total,
-            recorded_actions,
         });
     };
 
@@ -306,26 +289,25 @@ fn resolve_all_ready_prefix_with_inner(
     while items_resolved < resolution_cap && !state.stack.is_empty() {
         let mut proof = state.clone();
         let stack_before = proof.stack.len();
-        // Durable auto-pass intent remains live while Resolve All is asking
-        // for consent, but the clone may materialize exactly one consented
-        // resolution. Suspend the whole clone-local map: an UntilStackEmpty
-        // entry could otherwise run beyond this proof's one-entry limit.
-        let suspended_auto_passes = std::mem::take(&mut proof.auto_pass);
         // Each proof owns its own frame: a proof this loop later refuses must not
         // leave its observations behind, even though its apply call succeeded.
         let proof_lifecycle = super::lifecycle::enter_action_frame();
         let materialized = materialize_one_consented_resolution(&mut proof, &run);
-        proof.auto_pass = suspended_auto_passes;
-        let (boundary, mut actions) = match materialized {
+        let boundary = match materialized {
             Ok(Some(materialized)) => materialized,
             Ok(None) => {
                 proof_lifecycle.discard();
                 proof_stopped = true;
                 break;
             }
-            Err(error) => {
+            Err(error @ EngineError::LifeChangeUnrepresentable { .. }) => {
                 proof_lifecycle.discard();
                 return Err(error);
+            }
+            Err(_) => {
+                proof_lifecycle.discard();
+                proof_stopped = true;
+                break;
             }
         };
 
@@ -348,7 +330,6 @@ fn resolve_all_ready_prefix_with_inner(
         items_resolved += 1;
         events.extend(boundary.events);
         log_entries.extend(boundary.log_entries);
-        recorded_actions.append(&mut actions);
         *state = proof;
     }
 
@@ -357,12 +338,8 @@ fn resolve_all_ready_prefix_with_inner(
     // requested cap: it only rejects collapsing this sequence, not the
     // requester's durable intent to avoid manual priority passes.
     turn_control::invalidate_resolve_all_consent(state);
-    if continuation == ResolveAllContinuation::AutoPassRemainder {
-        if proof_stopped
-            && !state
-                .auto_pass
-                .contains_key(&run.priority_snapshot.waiting_player)
-        {
+    if continuation == ResolveAllContinuation::AutoPassRemainder && proof_stopped {
+        if !state.auto_pass.contains_key(&run.priority_snapshot.waiting_player) {
             // Keep the previous fallback for a requester without a retained
             // turn-boundary preference. The ordinary loop below also preserves
             // its pre-cast guard: it leaves this request armed until an allowed
@@ -378,13 +355,11 @@ fn resolve_all_ready_prefix_with_inner(
             log_entries,
             items_resolved,
             total,
-            recorded_actions,
         };
         super::engine::resume_auto_pass_after_resolve_all(state, &mut resumed)?;
         events = resumed.events;
         log_entries = resumed.log_entries;
         items_resolved = resumed.items_resolved;
-        recorded_actions = resumed.recorded_actions;
     }
     finalize_display_state(state);
     interaction::ensure_interaction_authority(state);
@@ -395,7 +370,6 @@ fn resolve_all_ready_prefix_with_inner(
         log_entries,
         items_resolved,
         total,
-        recorded_actions,
     })
 }
 
@@ -486,7 +460,7 @@ pub fn resolve_all_ready_access(state: &GameState, requester: PlayerId) -> Resol
 /// submitters, which the initiator always satisfies. Every seat-bearing
 /// decision downstream reads the run instead — the Priority restore and the
 /// proof-stopped auto-pass both use `run.priority_snapshot.waiting_player`, and
-/// the proof loop seeds passes for all participants. So which participant is
+/// the proof applies one bounded pass per outstanding seat. Which participant is
 /// handed in cannot change the outcome.
 ///
 /// That is NOT true everywhere. In [`resolve_all_fast_forward`] the requester
@@ -770,18 +744,12 @@ fn consent_authorization_matches(state: &GameState, run: &ResolveAllConsentRun) 
     turn_control::resolve_all_consent_authority_matches_live(state, run)
 }
 
-/// Performs exactly one actual priority cycle on a proof clone. Every seeded
-/// pass is recorded in application order so replay can submit the same normal
-/// `PassPriority` actions without a hidden batch-only transition.
-type MaterializedConsentedResolution = (
-    crate::types::game_state::ActionResult,
-    Vec<(PlayerId, GameAction)>,
-);
-
+/// Materialize one consented cycle on the proof state. Replay consumes the
+/// Ready boundary atomically; there is no synthetic ordinary-action log.
 fn materialize_one_consented_resolution(
     state: &mut GameState,
     run: &ResolveAllConsentRun,
-) -> Result<Option<MaterializedConsentedResolution>, EngineError> {
+) -> Result<Option<ActionResult>, EngineError> {
     let WaitingFor::Priority { player } = &state.waiting_for else {
         return Ok(None);
     };
@@ -789,71 +757,55 @@ fn materialize_one_consented_resolution(
     if !consent_authorization_matches(state, run) {
         return Ok(None);
     }
-    let actor = turn_control::authorized_submitter_for_player(state, player);
-    let mut recorded = Vec::new();
-    if seed_remaining_consented_priority_passes(state, player, &mut recorded).is_none() {
+    let Some(seats) = remaining_priority_cycle(state, player) else {
         return Ok(None);
-    }
-    let boundary = match apply_action_boundary_with_stack_limit(
-        state,
-        actor,
-        player,
-        GameAction::PassPriority,
-        PublicFinalizeMode::DeferredDisplay,
-        Some(1),
-    ) {
-        Ok(boundary) => boundary,
-        Err(error @ EngineError::LifeChangeUnrepresentable { .. }) => return Err(error),
-        Err(_) => return Ok(None),
     };
-    recorded.insert(0, (actor, GameAction::PassPriority));
-    Ok(Some((boundary, recorded)))
+    apply_bounded_pass_cycle(state, &seats).map(Some)
 }
 
-fn seed_remaining_consented_priority_passes(
-    state: &mut GameState,
-    current_seat: PlayerId,
-    recorded: &mut Vec<(PlayerId, GameAction)>,
-) -> Option<()> {
-    let current_rep = topology::priority_pass_representative(state, current_seat);
+fn remaining_priority_cycle(state: &GameState, holder: PlayerId) -> Option<Vec<PlayerId>> {
+    let representative = topology::priority_pass_representative(state, holder);
     let participants = topology::priority_pass_participants(state);
-    let current_idx = participants.iter().position(|seat| *seat == current_rep)?;
-    // CR 805.5b: seed the current team's own unpassed living members first —
-    // one holder pass never passes the team. No callback: consent covers them.
-    // The current seat is excluded: its own pass goes through the boundary
-    // `apply` below.
-    for member in topology::team_members(state, current_rep) {
-        if member == current_seat || state.priority_passes.contains(&member) {
-            continue;
-        }
-        let actor = turn_control::authorized_submitter_for_player(state, member);
-        state.priority_passes.insert(member);
-        recorded.push((actor, GameAction::PassPriority));
+    let start = participants.iter().position(|seat| *seat == representative)?;
+    let mut seats = Vec::with_capacity(state.players.len());
+    if !state.priority_passes.contains(&holder) {
+        seats.push(holder);
     }
-    for offset in 1..participants.len() {
-        let representative = participants[(current_idx + offset) % participants.len()];
-        // CR 805.5b: seed every unpassed living member of the remaining team,
-        // not just its representative - one teammate pass never passes the team.
-        for member in topology::team_members(state, representative) {
-            if !state.priority_passes.contains(&member) {
-                let actor = turn_control::authorized_submitter_for_player(state, member);
-                state.priority_passes.insert(member);
-                recorded.push((actor, GameAction::PassPriority));
-            }
-        }
+    // CR 805.5b: every still-unpassed member answers on their own seat;
+    // none of these decisions is a separate authorization of future windows.
+    for &rep in participants[start..].iter().chain(&participants[..start]) {
+        seats.extend(topology::team_members(state, rep).into_iter().filter(|seat| {
+            *seat != holder && !state.priority_passes.contains(seat)
+        }));
     }
-    Some(())
+    Some(seats)
 }
 
-enum PriorityCycleFastForward {
-    Seeded,
-    /// A consulted member vetoed the fast-forward with a non-pass action
-    /// (or the `Stop` decision): the teammate's window must survive, so the
-    /// batch stops without applying anything. Structural lookup failure keeps
-    /// returning `CannotSeed`, which falls through instead.
-    Vetoed,
-    CannotSeed,
-    Stop,
+fn apply_bounded_pass_cycle(
+    state: &mut GameState,
+    seats: &[PlayerId],
+) -> Result<ActionResult, EngineError> {
+    let mut result = ActionResult::applied(Vec::new(), state.waiting_for.clone());
+    for &seat in seats {
+        let actor = turn_control::authorized_submitter_for_player(state, seat);
+        let beat = apply_action_boundary_with_stack_limit(
+            state,
+            actor,
+            seat,
+            GameAction::PassPriority,
+            PublicFinalizeMode::DeferredDisplay,
+            Some(1),
+        )?;
+        let settled = stack_resolved_count(&beat.events) != 0
+            || !matches!(beat.waiting_for, WaitingFor::Priority { .. });
+        result.waiting_for = beat.waiting_for;
+        result.events.extend(beat.events);
+        result.log_entries.extend(beat.log_entries);
+        if settled {
+            break;
+        }
+    }
+    Ok(result)
 }
 
 pub fn resolve_all_fast_forward<F>(
@@ -891,7 +843,6 @@ where
     let mut log_entries = Vec::new();
     let mut items_resolved = 0u32;
     let mut deferred_display_pending = false;
-    let mut recorded_actions: Vec<(PlayerId, GameAction)> = Vec::new();
 
     for _ in 0..max_iterations {
         let semantic_priority_seat = match &state.waiting_for {
@@ -943,32 +894,34 @@ where
             }
         };
 
-        let mut seeded_actions: Vec<(PlayerId, GameAction)> = Vec::new();
-        if matches!(action, GameAction::PassPriority) && !state.stack.is_empty() {
-            match seed_remaining_priority_cycle_passes(
-                state,
-                semantic_priority_seat,
-                requester,
-                &mut choose_non_requester_action,
-                &mut seeded_actions,
-            ) {
-                PriorityCycleFastForward::Seeded | PriorityCycleFastForward::CannotSeed => {}
-                PriorityCycleFastForward::Vetoed | PriorityCycleFastForward::Stop => break,
+        let applied = if matches!(action, GameAction::PassPriority) {
+            let Some(seats) = remaining_priority_cycle(state, semantic_owner) else {
+                break;
+            };
+            // Consult before mutation: a future seat may veto the whole shortcut.
+            if seats.iter().copied().any(|seat| {
+                let submitter = turn_control::authorized_submitter_for_player(state, seat);
+                seat != semantic_owner && submitter != requester && !matches!(
+                    choose_non_requester_action(state, submitter),
+                    ResolveAllCallbackDecision::Action(GameAction::PassPriority)
+                )
+            }) {
+                break;
             }
-        }
-
-        let remaining_resolution_cap = resolution_cap.saturating_sub(items_resolved).max(1);
-        let stack_resolution_limit =
-            matches!(action, GameAction::PassPriority).then_some(remaining_resolution_cap);
-        let action_for_record = action.clone();
-        let boundary = match apply_action_boundary_with_stack_limit(
-            state,
-            actor,
-            semantic_owner,
-            action,
-            mode,
-            stack_resolution_limit,
-        ) {
+            let mut proof = state.clone();
+            let frame = super::lifecycle::enter_action_frame();
+            let result = apply_bounded_pass_cycle(&mut proof, &seats);
+            if result.is_ok() {
+                frame.commit_into_parent();
+                *state = proof;
+            } else {
+                frame.discard();
+            }
+            result
+        } else {
+            apply_action_boundary_with_stack_limit(state, actor, semantic_owner, action, mode, None)
+        };
+        let boundary = match applied {
             Ok(boundary) => boundary,
             Err(error @ EngineError::LifeChangeUnrepresentable { .. }) => {
                 *state = entry;
@@ -977,20 +930,6 @@ where
             }
             Err(_) => break,
         };
-        // `actor` holds priority right now (per `WaitingFor::Priority`), so a
-        // legal replay must submit its action before any of the seeded
-        // passes below — those represent *later* seats in the priority
-        // rotation. Seeding mutates `state.priority_passes` directly ahead
-        // of this `apply` call (see `seed_remaining_priority_cycle_passes`)
-        // so the engine's own full-cycle-resolved check fires correctly,
-        // but that internal mutation order must not leak into the recorded
-        // order: `apply` rejects an action from any actor other than the
-        // current `WaitingFor` seat, so recording the seeded entries first
-        // would make the exported replay un-submittable from the original
-        // state.
-        recorded_actions.push((actor, action_for_record));
-        recorded_actions.extend(seeded_actions);
-
         if matches!(mode, PublicFinalizeMode::DeferredDisplay) {
             deferred_display_pending = true;
         }
@@ -1022,99 +961,16 @@ where
         log_entries,
         items_resolved,
         total: total as u32,
-        recorded_actions,
     })
 }
 
-fn seed_remaining_priority_cycle_passes<F>(
-    state: &mut GameState,
-    current_seat: PlayerId,
-    requester: PlayerId,
-    choose_non_requester_action: &mut F,
-    seeded_actions: &mut Vec<(PlayerId, GameAction)>,
-) -> PriorityCycleFastForward
-where
-    F: FnMut(&GameState, PlayerId) -> ResolveAllCallbackDecision,
-{
-    let current_rep = topology::priority_pass_representative(state, current_seat);
-    let participants = topology::priority_pass_participants(state);
-    let Some(current_idx) = participants.iter().position(|&seat| seat == current_rep) else {
-        return PriorityCycleFastForward::CannotSeed;
-    };
-    let mut seeded = Vec::new();
 
-    // CR 805.5b: the requester passes via the boundary `apply` below and the
-    // current seat's own decision belongs to the batch loop below — but the
-    // other living teammates still owe individual passes. Seed them first
-    // (consulting each via callback) before the other teams in rotation.
-    for member in topology::team_members(state, current_rep) {
-        if member == current_seat || state.priority_passes.contains(&member) {
-            continue;
-        }
-        let actor = turn_control::authorized_submitter_for_player(state, member);
-        // CR 805.5b: the requester-teammate is seeded without consultation —
-        // its pass is the request itself. Other members are consulted.
-        if actor != requester {
-            match choose_non_requester_action(state, actor) {
-                ResolveAllCallbackDecision::Action(GameAction::PassPriority) => {}
-                ResolveAllCallbackDecision::Action(_)
-                | ResolveAllCallbackDecision::Proposal { .. } => {
-                    return PriorityCycleFastForward::Vetoed;
-                }
-                ResolveAllCallbackDecision::Stop => return PriorityCycleFastForward::Stop,
-            }
-        }
-        seeded.push((member, actor));
-    }
-
-    for offset in 1..participants.len() {
-        let seat = participants[(current_idx + offset) % participants.len()];
-        let representative = topology::priority_pass_representative(state, seat);
-
-        // CR 805.5b: consult and seed every unpassed living member of the
-        // remaining team. Any member choosing a non-pass action vetoes the
-        // fast-forward, exactly as a representative veto does.
-        for member in topology::team_members(state, representative) {
-            if state.priority_passes.contains(&member) {
-                continue;
-            }
-            let actor = turn_control::authorized_submitter_for_player(state, member);
-            if actor != requester {
-                match choose_non_requester_action(state, actor) {
-                    ResolveAllCallbackDecision::Action(GameAction::PassPriority) => {}
-                    ResolveAllCallbackDecision::Action(_)
-                    | ResolveAllCallbackDecision::Proposal { .. } => {
-                        return PriorityCycleFastForward::Vetoed;
-                    }
-                    ResolveAllCallbackDecision::Stop => return PriorityCycleFastForward::Stop,
-                }
-            }
-            seeded.push((member, actor));
-        }
-    }
-
-    // These representatives never went through `apply` — they're the
-    // documented fast-forward shortcut over an explicit `PassPriority` each
-    // (see the module doc comment). Recorded as if they had been, so replay
-    // reconstruction (which only knows how to replay via `apply`) reproduces
-    // the same end state. Appended to a caller-local scratch buffer, not
-    // directly to the batch's `recorded_actions` — the caller must record
-    // `current_seat`'s own pass *before* these (it holds priority right
-    // now), even though the state mutation below necessarily happens before
-    // `current_seat`'s actual `apply` call. See the call site.
-    for (seat, actor) in seeded {
-        state.priority_passes.insert(seat);
-        seeded_actions.push((actor, GameAction::PassPriority));
-    }
-
-    PriorityCycleFastForward::Seeded
-}
-
-fn stack_resolved_count(events: &[GameEvent]) -> u32 {
+pub(super) fn stack_resolved_count(events: &[GameEvent]) -> u32 {
     events
         .iter()
-        .filter(|event| matches!(event, GameEvent::StackResolved { .. }))
-        .count() as u32
+        .filter(|event| matches!(event, GameEvent::StackResolved { outcome, .. }
+            if *outcome != crate::types::events::StackResolutionOutcome::NoLegalTarget))
+        .count().try_into().unwrap_or(u32::MAX)
 }
 
 fn has_resolution_halted(events: &[GameEvent]) -> bool {
@@ -1414,7 +1270,7 @@ mod tests {
     }
 
     #[test]
-    fn all_pass_cycle_resolves_without_intermediate_priority_events() {
+    fn all_pass_cycle_publishes_the_ordinary_priority_handoff() {
         let mut state = priority_state(PlayerId(0), vec![no_op_entry(1, PlayerId(0))]);
         let calls = Cell::new(0);
 
@@ -1427,35 +1283,14 @@ mod tests {
         assert_eq!(calls.get(), 1);
         assert_eq!(result.items_resolved, 1);
         assert!(state.stack.is_empty());
-        assert!(
-            !result
-                .events
-                .iter()
-                .any(|event| matches!(event, GameEvent::PriorityPassed { .. })),
-            "Resolve All seeds accepted priority passes instead of emitting every intermediate pass"
-        );
-        // Both the requester's own pass (which does go through `apply`) and
-        // the fast-forward-seeded pass (PlayerId(1), bypassing `apply`
-        // entirely — see `seed_remaining_priority_cycle_passes`) must be
-        // captured so an exported replay of a Resolve-All-driven game
-        // doesn't silently omit real state transitions. The requester must
-        // be recorded *first*: it holds priority in the original state, and
-        // a replay reconstructing from that state can only legally submit
-        // PlayerId(1)'s pass after PlayerId(0)'s — `apply` rejects an
-        // action from any actor that isn't the current `WaitingFor` seat.
-        assert_eq!(
-            result.recorded_actions,
-            vec![
-                (PlayerId(0), GameAction::PassPriority),
-                (PlayerId(1), GameAction::PassPriority),
-            ],
-            "every action applied (or fast-forward-equivalent pass) during the batch must be \
-             recorded in an order a fresh replay reconstruction can legally submit through apply"
-        );
+        assert_eq!(result.events.iter().filter_map(|event| match event {
+            GameEvent::PriorityPassed { player_id } => Some(*player_id),
+            _ => None,
+        }).collect::<Vec<_>>(), vec![PlayerId(1)]);
     }
 
     #[test]
-    fn two_hg_resolve_all_seeds_every_unpassed_teammate() {
+    fn two_hg_resolve_all_records_every_unpassed_teammate() {
         let mut state = two_hg_priority_state(PlayerId(0), vec![no_op_entry(1, PlayerId(0))]);
         let calls = Cell::new(Vec::new());
 
@@ -1478,13 +1313,10 @@ mod tests {
         );
         assert_eq!(result.items_resolved, 1);
         assert!(state.stack.is_empty());
-        assert!(
-            !result
-                .events
-                .iter()
-                .any(|event| matches!(event, GameEvent::PriorityPassed { .. })),
-            "Resolve All should seed all remaining passes instead of prompting"
-        );
+        assert_eq!(result.events.iter().filter_map(|event| match event {
+            GameEvent::PriorityPassed { player_id } => Some(*player_id),
+            _ => None,
+        }).collect::<Vec<_>>(), vec![PlayerId(0), PlayerId(2), PlayerId(2)]);
     }
 
     #[test]
@@ -1549,18 +1381,6 @@ mod tests {
         );
         assert_eq!(result.items_resolved, 1);
         assert!(state.stack.is_empty());
-        // The requester's pass is recorded right after the current seat's own
-        // pass — a replay can submit them in this order through `apply`.
-        assert_eq!(
-            result.recorded_actions,
-            vec![
-                (PlayerId(0), GameAction::PassPriority),
-                (PlayerId(1), GameAction::PassPriority),
-                (PlayerId(2), GameAction::PassPriority),
-                (PlayerId(3), GameAction::PassPriority),
-            ],
-            "every seeded pass must be recorded in replay-submittable order"
-        );
     }
 
     #[test]
@@ -1603,7 +1423,7 @@ mod tests {
     }
 
     #[test]
-    fn departed_side_lookup_failure_still_returns_cannot_seed() {
+    fn departed_side_cannot_authorize_a_priority_cycle() {
         // Team A fully departed: the current seat's side has no living
         // members, so its representative is absent from the rotation. The
         // structural failure must keep returning `CannotSeed` — never a veto.
@@ -1616,18 +1436,7 @@ mod tests {
             &mut events,
         );
 
-        let mut seeded = Vec::new();
-        let outcome = seed_remaining_priority_cycle_passes(
-            &mut state,
-            PlayerId(0),
-            PlayerId(2),
-            &mut |_, _| -> ResolveAllCallbackDecision {
-                panic!("a lookup failure must not consult any member")
-            },
-            &mut seeded,
-        );
-        assert!(matches!(outcome, PriorityCycleFastForward::CannotSeed));
-        assert!(seeded.is_empty());
+        assert!(remaining_priority_cycle(&state, PlayerId(0)).is_none());
     }
 
     #[test]
@@ -1869,7 +1678,7 @@ mod tests {
     }
 
     #[test]
-    fn ready_consent_commits_the_greatest_settled_prefix_and_records_passes() {
+    fn ready_consent_commits_only_the_greatest_settled_prefix() {
         // The lower self-copy creates a new stack object. It is deliberately
         // left for ordinary priority, while both safe entries above it commit.
         let mut state = ready_state(vec![
@@ -1884,7 +1693,7 @@ mod tests {
         proof.waiting_for = WaitingFor::Priority {
             player: PlayerId(0),
         };
-        let (boundary, _) = materialize_one_consented_resolution(&mut proof, &run)
+        let boundary = materialize_one_consented_resolution(&mut proof, &run)
             .expect("the fixture's consent run is representable")
             .expect("a full consent run materializes one ordinary priority cycle");
         assert_eq!(stack_resolved_count(&boundary.events), 1);
@@ -1910,16 +1719,6 @@ mod tests {
         assert_eq!(state.stack.len(), 1, "unsafe item remains on the stack");
         assert!(matches!(state.waiting_for, WaitingFor::Priority { .. }));
         assert!(state.resolve_all_consent_run.is_none());
-        assert_eq!(
-            result.recorded_actions,
-            vec![
-                (PlayerId(0), GameAction::PassPriority),
-                (PlayerId(1), GameAction::PassPriority),
-                (PlayerId(0), GameAction::PassPriority),
-                (PlayerId(1), GameAction::PassPriority),
-            ],
-            "the collapsed prefix remains reproducible through ordinary actions"
-        );
     }
 
     fn assert_no_delayed_installation(

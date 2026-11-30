@@ -125,7 +125,8 @@ function isNonVisualEvent(event: GameEvent): boolean {
     // report (and every legacy event without a `kind`) keeps its log-only
     // behavior, so one action cannot produce a second glow or a duplicate
     // visual step.
-    return event.data.kind !== "BoundaryPresentation";
+    return event.data.kind !== "BoundaryPresentation" || !Number.isSafeInteger(event.data.incarnation)
+      || (event.data.incarnation ?? -1) < 0;
   }
   return NON_VISUAL_EVENTS.has(event.type)
     || (event.type === "AbilityActivated" && event.data.kind === "Mana");
@@ -263,7 +264,7 @@ const GROUPING_STRATEGIES: Map<string, GroupingStrategy> = new Map([
   ["PermanentSacrificed", sameTypeGrouping],
   // A mass pump (Overrun, Infest) reports one boundary event per creature;
   // they are one action and must glow in one step.
-  ["PowerToughnessChanged", sameTypeGrouping],
+  ["PowerToughnessChanged", sameEventTypeGrouping],
   // A mass transform turns every reported permanent in one step.
   ["Transformed", sameEventTypeGrouping],
   ["TurnedFaceUp", sameEventTypeGrouping],

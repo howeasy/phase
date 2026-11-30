@@ -2072,6 +2072,7 @@ fn handle_replacement_choice_inner(
     // pre-move incarnation and the exact proposed event. Capture this before
     // `continue_replacement` consumes the pending record.
     let parked_zone_change_delivery = state.pending_zone_change_delivery_from_replacement();
+    let parked_spell_report = state.pending_replacement.as_ref().and_then(PendingReplacement::terminal_spell_report);
     // CR 730.3: the batch or ChangeZone owner that parked this member is the
     // announcing owner of its resumed delivery, so a merged member's component
     // batch links back to it.
@@ -2095,15 +2096,14 @@ fn handle_replacement_choice_inner(
     let staged_approval_owner = parked_zone_change_delivery
         .as_ref()
         .and_then(|parked| crate::game::zone_pipeline::staged_approval_owner(state, parked));
-    // CR 701.8a: an outer Destroy pause has no `PendingZoneChangeDelivery`; its
-    // exact boundary is the parked `Destroy` proposal itself.
-    let staged_destroy_approval_owner = state
+    // An outer operation may have parked before lowering to its zone change.
+    let staged_outer_owner = state
         .pending_staged_approval_boundary()
-        .filter(|(_, expected)| matches!(expected, ProposedEvent::Destroy { .. }))
+        .filter(|(_, expected)| matches!(expected, ProposedEvent::Destroy { .. } | ProposedEvent::Discard { .. }))
         .and_then(|(identity, expected)| {
             crate::game::zone_pipeline::staged_approval_owner_for(state, identity, &expected)
         });
-    let staged_consult_owner = staged_approval_owner.or(staged_destroy_approval_owner);
+    let staged_consult_owner = staged_approval_owner.or(staged_outer_owner);
     // CR 701.9a + CR 614.6: the paused frameless single-card discard this
     // replacement answer owns, if any (paused by a CR 616.1 choice or by a
     // single optional replacement's apply-or-decline choice).
@@ -2208,6 +2208,30 @@ fn handle_replacement_choice_inner(
             let mut zone_change_object_id = None;
             let mut enters_battlefield = false;
             match event {
+                event @ (ProposedEvent::ZoneChange { .. } | ProposedEvent::Destroy { .. } | ProposedEvent::Discard { .. })
+                    if staged_consult_owner.is_some() =>
+                {
+                    let (group, fresh) = staged_consult_owner.expect("matched staged consultation");
+                    if !fresh {
+                        return Ok(state.waiting_for.clone());
+                    }
+                    return match crate::game::zone_pipeline::record_staged_batch_consultation_result(
+                        state, group, StagedMemberOutcome::Approved(event), events, replacement_action_event_start,
+                    ) {
+                        crate::game::zone_pipeline::StagedConsultationHandback::NotOwned => Ok(state.waiting_for.clone()),
+                        crate::game::zone_pipeline::StagedConsultationHandback::Parked(waiting) => Ok(*waiting),
+                        crate::game::zone_pipeline::StagedConsultationHandback::Settled =>
+                            finish_replacement_execute_epilogue(state, ReplacementExecuteEpilogue {
+                                zone_change_object_id: None,
+                                enters_battlefield: false,
+                                parked_single_discard,
+                                parked_affected_object_id,
+                                pending_phase_drain_life_loser,
+                                action_event_start: replacement_action_event_start,
+                                boundary: ReplacementEpilogueBoundary::Answer,
+                            }, events),
+                    };
+                }
                 // The post-choice event is a
                 // `ReplacementResult::Execute` payload, so it is sealed through
                 // the third mint path (`approve_post_replacement`) and
@@ -2237,41 +2261,6 @@ fn handle_replacement_choice_inner(
                 //     is restored structurally inside the shared delivery for
                 //     `Stack → Battlefield` events (`CastLinkSnapshot`).
                 event @ ProposedEvent::ZoneChange { .. } => {
-                    // CR 101.4 + CR 616.1: staged approval retains the exact
-                    // final event; delivery happens only after every member has
-                    // been consulted.
-                    if let Some((group, fresh)) = staged_consult_owner {
-                        if !fresh {
-                            return Ok(state.waiting_for.clone());
-                        }
-                        return match crate::game::zone_pipeline::record_staged_batch_consultation_result(
-                            state,
-                            group,
-                            StagedMemberOutcome::Approved(event),
-                            events,
-                            replacement_action_event_start,
-                        ) {
-                            crate::game::zone_pipeline::StagedConsultationHandback::NotOwned => {
-                                Ok(state.waiting_for.clone())
-                            }
-                            crate::game::zone_pipeline::StagedConsultationHandback::Parked(waiting) => Ok(*waiting),
-                            crate::game::zone_pipeline::StagedConsultationHandback::Settled => {
-                                finish_replacement_execute_epilogue(
-                                    state,
-                                    ReplacementExecuteEpilogue {
-                                        zone_change_object_id: None,
-                                        enters_battlefield: false,
-                                        parked_single_discard,
-                                        parked_affected_object_id,
-                                        pending_phase_drain_life_loser,
-                                        action_event_start: replacement_action_event_start,
-                                        boundary: ReplacementEpilogueBoundary::Answer,
-                                    },
-                                    events,
-                                )
-                            }
-                        };
-                    }
                     let (object_id, to, cause, discard_frame) = match &event {
                         ProposedEvent::ZoneChange {
                             object_id,
@@ -2360,7 +2349,13 @@ fn handle_replacement_choice_inner(
                             );
                         }
                     }
-                    super::stack::publish_delivered_fizzle(state, events, delivery_start);
+                    if let Some(paused) = &parked_zone_change_delivery {
+                        if matches!(delivery, crate::game::zone_pipeline::ZoneDeliveryResult::Done) {
+                            super::stack::complete_parked_spell_delivery(state, paused.member, events);
+                        } else {
+                            super::stack::publish_delivered_stack_report(state, events, delivery_start);
+                        }
+                    }
                     match delivery {
                         crate::game::zone_pipeline::ZoneDeliveryResult::Done => {}
                         // CR 614.1c / CR 614.12a: the delivery tail parked a
@@ -3013,38 +3008,6 @@ fn handle_replacement_choice_inner(
                 // inner ZoneChange itself needs a choice, the helper sets
                 // `state.waiting_for` and we propagate it back below.
                 destroy @ ProposedEvent::Destroy { .. } => {
-                    if let Some((group, fresh)) = staged_destroy_approval_owner {
-                        if !fresh {
-                            return Ok(state.waiting_for.clone());
-                        }
-                        return match crate::game::zone_pipeline::record_staged_batch_consultation_result(
-                            state,
-                            group,
-                            StagedMemberOutcome::Approved(destroy),
-                            events,
-                            replacement_action_event_start,
-                        ) {
-                            crate::game::zone_pipeline::StagedConsultationHandback::NotOwned => {
-                                Ok(state.waiting_for.clone())
-                            }
-                            crate::game::zone_pipeline::StagedConsultationHandback::Parked(waiting) => Ok(*waiting),
-                            crate::game::zone_pipeline::StagedConsultationHandback::Settled => {
-                                finish_replacement_execute_epilogue(
-                                    state,
-                                    ReplacementExecuteEpilogue {
-                                        zone_change_object_id: None,
-                                        enters_battlefield: false,
-                                        parked_single_discard,
-                                        parked_affected_object_id,
-                                        pending_phase_drain_life_loser,
-                                        action_event_start: replacement_action_event_start,
-                                        boundary: ReplacementEpilogueBoundary::Answer,
-                                    },
-                                    events,
-                                )
-                            }
-                        };
-                    }
                     if !apply_destroy_after_replacement(state, destroy, events) {
                         return Ok(state.waiting_for.clone());
                     }
@@ -3204,7 +3167,7 @@ fn handle_replacement_choice_inner(
                                 (&pending.proposed, boundary),
                                 (
                                     ProposedEvent::ZoneChange { .. },
-                                    ProposedEvent::Destroy { .. }
+                                    ProposedEvent::Destroy { .. } | ProposedEvent::Discard { .. }
                                 )
                             ))
                         && (boundary.affected_object_id().is_some()
@@ -3256,6 +3219,9 @@ fn handle_replacement_choice_inner(
                 // current proposal has become a ZoneChange.
                 if let Some(boundary) = parked_delivery_boundary {
                     pending.inherit_delivery_boundary(boundary);
+                    if let Some(outcome) = parked_spell_report {
+                        pending.bind_terminal_spell_report(outcome);
+                    }
                 }
             }
             // CR 616.1 + CR 101.4: a choice handed to a later player waits
@@ -3312,6 +3278,9 @@ fn handle_replacement_choice_inner(
             Ok(state.waiting_for.clone())
         }
         super::replacement::ReplacementResult::Prevented => {
+            if let Some(paused) = &parked_zone_change_delivery {
+                super::stack::complete_parked_spell_delivery(state, paused.member, events);
+            }
             if let Some(entry_ref) = parked_outside_game_entry {
                 super::zone_pipeline::prevent_outside_game_card_entry(state, entry_ref, events);
             }
@@ -6170,7 +6139,7 @@ pub(super) fn replay_deferred_entry_events(
     if matches!(state.waiting_for, WaitingFor::OrderTriggers { .. }) {
         return Ok(Some(state.waiting_for.clone()));
     }
-    if let Some(waiting_for) = super::engine::begin_pending_trigger_target_selection(state)? {
+    if let Some(waiting_for) = super::engine::begin_pending_trigger_target_selection_with_events(state, events)? {
         return Ok(Some(waiting_for));
     }
     Ok(None)

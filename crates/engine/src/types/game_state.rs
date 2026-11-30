@@ -9554,6 +9554,13 @@ impl PendingBatchDeliveries {
     }
 
     fn validate_staged_member(member: &StagedBatchMember) -> Result<(), String> {
+        let cleanup = member.request.cause == PendingBatchZoneChangeCause::CleanupDiscard;
+        if cleanup && (member.expected_origin != Some(Zone::Hand)
+            || member.request.destination != Zone::Graveyard
+            || member.operation != StagedMemberOperation::ZoneMove)
+        {
+            return Err("cleanup discard does not describe a hand-to-graveyard proposal".into());
+        }
         if member.merged_departure.is_some()
             && (member.request.cause != PendingBatchZoneChangeCause::MergedComponentRouting
                 || member.request.destination != Zone::Library)
@@ -9572,6 +9579,8 @@ impl PendingBatchDeliveries {
                     && (merged_departure.is_none() || *from == Zone::Battlefield)
             }
             ProposedEvent::Destroy { object_id, .. } => *object_id == member.identity.object_id,
+            ProposedEvent::Discard { object_id, player_id, caused_by_effect: false, source_id: None, .. } =>
+                cleanup && *object_id == member.identity.object_id && *player_id == member.owner,
             _ => false,
         };
         if let Some(drains) = &member.approved_post_replacement {
@@ -9594,7 +9603,7 @@ impl PendingBatchDeliveries {
                                 outer: StagedDestroyOuterApproval::Approved,
                                 ..
                             })
-                        ) || member.request.cause
+                        ) || cleanup || member.request.cause
                             == PendingBatchZoneChangeCause::MergedComponentRouting))
                 }
                 StagedBatchMemberState::Unconsulted => {
@@ -9648,8 +9657,7 @@ impl PendingBatchDeliveries {
                 }
             }
             StagedBatchMemberState::OuterConsulting => {
-                // CR 701.8a: only the later Destroy adapter has an outer event.
-                if !is_destroy {
+                if !is_destroy && !cleanup {
                     return Err(
                         "a zone-move staged member is in the outer-consulting state".to_string()
                     );
@@ -9664,7 +9672,8 @@ impl PendingBatchDeliveries {
                     match outcome {
                         StagedMemberOutcome::Approved(event)
                             if approved_object(event)
-                                && matches!(event, ProposedEvent::Destroy { .. }) => {}
+                                && (matches!(event, ProposedEvent::Destroy { .. }) && is_destroy
+                                    || cleanup && matches!(event, ProposedEvent::Discard { .. } | ProposedEvent::ZoneChange { .. })) => {}
                         StagedMemberOutcome::Prevented => {}
                         StagedMemberOutcome::Approved(_) => {
                             return Err("an outer-consulting staged member approved another event"
@@ -10098,6 +10107,7 @@ pub enum PendingBatchZoneChangeCause {
     },
     SpellResolutionDefault,
     StateBasedAction,
+    CleanupDiscard,
     CommanderRuleReturn,
     Draw {
         #[serde(
@@ -11402,6 +11412,19 @@ pub struct OwedSpellFinalPart {
     pub spell: ObjectId,
 }
 
+/// CR 608.2n: an incidental zone change cannot discharge the obligation to
+/// finish a stack entry's instructions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) enum StackReportDebt {
+    Instructions { entry: ObjectId },
+    SpellDelivery {
+        spell: ObjectIncarnationRef,
+        destination: Zone,
+        outcome: crate::types::events::StackResolutionOutcome,
+    },
+}
+
 /// CR 603.3b + CR 608.2g: terminal settlement that must wait until the
 /// resolution-cast spell has completed its announcement. `source_id` proves
 /// the terminal batch belongs to the still-stashed resolving Ripple ability;
@@ -12608,6 +12631,9 @@ pub(crate) struct SpellCastReversal {
     pub object_id: ObjectId,
     pub player: PlayerId,
     pub journal_start: usize,
+    /// The stack response this announcement acknowledged, if it is cancelled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acknowledged_actor: Option<PlayerId>,
     /// CR 733.1: only values changed by admitted casting actions are retained.
     /// No nested GameState or complete players/zones collection is retained;
     /// the descriptor stores inverse edits for changed members.
@@ -12631,6 +12657,7 @@ impl SpellCastReversal {
             object_id,
             player,
             journal_start,
+            acknowledged_actor: None,
             undo: Vec::new(),
             comparison_undo: Some(Vec::new()),
             cost_mutations: false,
@@ -12650,6 +12677,7 @@ impl PartialEq for SpellCastReversal {
             object_id,
             player,
             journal_start,
+            acknowledged_actor,
             undo,
             comparison_undo,
             cost_mutations,
@@ -12658,6 +12686,7 @@ impl PartialEq for SpellCastReversal {
         *object_id == other.object_id
             && *player == other.player
             && *journal_start == other.journal_start
+            && *acknowledged_actor == other.acknowledged_actor
             && *cost_mutations == other.cost_mutations
             && *library_undo_forbidden == other.library_undo_forbidden
             && match (comparison_undo, &other.comparison_undo) {
@@ -19981,18 +20010,34 @@ pub(crate) fn validate_trigger_firing_coherence(state: &GameState) -> Result<(),
 /// spell (CR 608.3: its resolution is not the instant/sorcery path) is rejected
 /// rather than published.
 pub(crate) fn validate_owed_spell_final_part_coherence(state: &GameState) -> Result<(), String> {
-    if let Some(outcome) = state.resolving_stack_outcome {
+    if let Some(outcome) = state.pending_replacement.as_ref().and_then(PendingReplacement::terminal_spell_report) {
+        if !matches!(state.resolving_stack_outcome, Some(StackReportDebt::SpellDelivery { outcome: owed, .. }) if owed == outcome) {
+            return Err("final spell move has no matching report obligation".into());
+        }
+    }
+    if let Some(debt) = state.resolving_stack_outcome {
         use crate::types::events::StackResolutionOutcome;
-        if !matches!(
-            outcome,
-            StackResolutionOutcome::Resolved | StackResolutionOutcome::AllTargetsIllegal
-        ) || state.resolving_spell_final_part.is_some()
-            || !state
-                .resolving_stack_entry
-                .as_ref()
-                .is_some_and(|entry| matches!(entry.kind, StackEntryKind::Spell { .. }))
-        {
-            return Err("a parked stack outcome must belong to a spell finishing its move".into());
+        let entry = state.resolving_stack_entry.as_ref().ok_or("stack report has no carrier")?;
+        if state.resolving_spell_final_part.is_some() {
+            return Err("final instructions and a terminal report cannot both be owed".into());
+        }
+        match debt {
+            StackReportDebt::Instructions { entry: id }
+                if entry.id == id && !crate::game::engine::resolution_instructions_are_done(state) => {}
+            StackReportDebt::SpellDelivery { spell, destination, outcome }
+                if entry.id == spell.object_id && state.resolving_stack_object == Some(spell)
+                    && state.objects.get(&spell.object_id).is_some_and(|obj|
+                        obj.zone == Zone::Stack && obj.incarnation == spell.incarnation)
+                    && matches!(state.waiting_for, WaitingFor::ReplacementChoice { .. })
+                    && matches!(entry.kind, StackEntryKind::Spell { .. })
+                    && state.pending_replacement.as_ref().and_then(PendingReplacement::terminal_spell_report) == Some(outcome)
+                    && matches!(outcome, StackResolutionOutcome::Resolved | StackResolutionOutcome::AllTargetsIllegal)
+                    && state.pending_replacement.as_ref().is_some_and(|p| matches!(
+                        p.delivery_boundary_event(),
+                        ProposedEvent::ZoneChange { object_id, from: Zone::Stack, to, .. }
+                            if *object_id == spell.object_id && *to == destination
+                    )) => {}
+            _ => return Err("stack report does not match its suspended operation".into()),
         }
     }
     let Some(owed) = state.resolving_spell_final_part else {
@@ -22308,6 +22353,8 @@ pub enum PersistedRestoreError {
     UnsupportedFormat(String),
     #[error("persisted state contains an unsupported stack object: {0}")]
     UnsupportedStackObject(&'static str),
+    #[error("persisted stack completion does not match its resolving operation: {0}")]
+    InvalidStackCompletion(String),
     #[error("persisted payment transaction is invalid: {0}")]
     InvalidPaymentTransaction(String),
     #[error("persisted restore finalization policy mismatch: {0}")]
@@ -22725,6 +22772,8 @@ impl PersistedGameState {
         finalization: PersistedRestoreFinalization,
     ) -> Result<PreparedPersistedGameState, PersistedRestoreError> {
         let mut state = self.into_game_state_unchecked();
+        state.validate_restored_life_setup().map_err(PersistedRestoreError::UnsupportedFormat)?;
+        validate_owed_spell_final_part_coherence(&state).map_err(PersistedRestoreError::InvalidStackCompletion)?;
         state
             .validate_payment_transaction()
             .map_err(PersistedRestoreError::InvalidPaymentTransaction)?;
@@ -22739,6 +22788,8 @@ impl PersistedGameState {
             .as_deref_mut()
             .and_then(|transaction| transaction.recovered.as_deref_mut())
         {
+            checkpoint.state.validate_restored_life_setup().map_err(PersistedRestoreError::UnsupportedFormat)?;
+            validate_owed_spell_final_part_coherence(&checkpoint.state).map_err(PersistedRestoreError::InvalidStackCompletion)?;
             checkpoint
                 .state
                 .restore_legacy_battlefield_entry_token_status()?;
@@ -31033,6 +31084,10 @@ declare_game_state! {
     pub seat_order: Vec<PlayerId>,
     #[serde(default = "FormatConfig::standard")]
     pub format_config: FormatConfig,
+    /// Old fixed-team deals dropped the remainder. Only a game which actually
+    /// dealt one includes it in the effective starting total.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed_team_seed_remainder: Option<std::num::NonZeroU8>,
     #[serde(default)]
     pub eliminated_players: Vec<PlayerId>,
     #[serde(default)]
@@ -32862,10 +32917,9 @@ declare_game_state! {
     /// `resolving_stack_entry` like `resolving_trigger_firing`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) resolving_spell_final_part: Option<OwedSpellFinalPart>,
-    /// Outcome of the resolving spell whose final zone change is waiting for
-    /// a decision. The carrier owns the report, not a copy of its ability.
+    /// Private terminal obligation of the resolving carrier.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) resolving_stack_outcome: Option<crate::types::events::StackResolutionOutcome>,
+    pub(crate) resolving_stack_outcome: Option<StackReportDebt>,
     /// CR 400.7 + CR 608.2h: the exact object — storage id and incarnation —
     /// the resolution carrier (`resolving_stack_entry`) resolves, pinned by
     /// `stack::begin_resolving_stack_entry` while it is still on the stack and
@@ -33940,7 +33994,9 @@ pub(crate) mod replacement_library_placement_wire_tests {
                 // Isolate the proposed event from the pinned delivery copy.
                 parked.pin_delivery_boundary();
                 let event = if in_boundary {
-                    parked.delivery_boundary.as_deref_mut().unwrap()
+                    match parked.delivery_boundary.as_deref_mut().unwrap() {
+                        ReplacementBoundary::Event(event) | ReplacementBoundary::FinalSpellMove { event, .. } => event,
+                    }
                 } else {
                     &mut parked.proposed
                 };
@@ -35820,6 +35876,7 @@ impl GameStateDecode {
         let mut state = serde_json::from_value::<ResolutionStateWire>(value)
             .map(ResolutionStateWire::into_game_state)
             .map_err(|error| error.to_string())?;
+        state.validate_restored_life_setup()?;
         validate_restored_attack_authority(&state, attack_map_present, &departure_targets_present)?;
         validate_restored_zone_change_replay_keys(&state)?;
         validate_restored_entry_hold(&state)?;
@@ -37328,6 +37385,16 @@ pub struct PendingSimultaneousTokenClause {
     pub accumulated: Vec<GameEvent>,
 }
 
+/// The original proposal across replacement re-parks. A final spell move
+/// carries the disposition of the operation that initiated that proposal.
+/// Older ordinary pins serialize as the proposal itself.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ReplacementBoundary {
+    FinalSpellMove { event: ProposedEvent, terminal_spell_report: crate::types::events::StackResolutionOutcome },
+    Event(ProposedEvent),
+}
+
 /// A replacement-ordering pause. A zone change's library placement lives on
 /// `proposed` (`ProposedEvent::ZoneChange.library_placement`). Older saves also
 /// carried a carrier-level `library_placement` key;
@@ -37432,7 +37499,7 @@ pub struct PendingReplacement {
     /// boundary. Read and written only through the `PendingReplacement`
     /// boundary methods below.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delivery_boundary: Option<Box<ProposedEvent>>,
+    pub delivery_boundary: Option<Box<ReplacementBoundary>>,
     /// Whether an engine-unrepresentable player-counter or energy settlement on
     /// resume (including one a resumed life event's substitute or continuation
     /// reaches; a life change saturates instead) rejects the
@@ -37589,7 +37656,34 @@ impl PendingReplacement {
     /// settlement, and CR 800.4a abandonment — so none of them compares the
     /// mutable `proposed` directly.
     pub fn delivery_boundary_event(&self) -> &ProposedEvent {
-        self.delivery_boundary.as_deref().unwrap_or(&self.proposed)
+        match self.delivery_boundary.as_deref() {
+            Some(ReplacementBoundary::Event(event) | ReplacementBoundary::FinalSpellMove { event, .. }) => event,
+            None => &self.proposed,
+        }
+    }
+
+    pub(crate) fn terminal_spell_report(&self) -> Option<crate::types::events::StackResolutionOutcome> {
+        match self.delivery_boundary.as_deref()? {
+            ReplacementBoundary::FinalSpellMove { terminal_spell_report, .. } => Some(*terminal_spell_report),
+            ReplacementBoundary::Event(_) => None,
+        }
+    }
+
+    pub(crate) fn bind_terminal_spell_report(&mut self, outcome: crate::types::events::StackResolutionOutcome) {
+        if self.terminal_spell_report() == Some(outcome) {
+            return;
+        }
+        let event = match self.delivery_boundary.take().map(|pin| *pin) {
+            Some(ReplacementBoundary::Event(event) | ReplacementBoundary::FinalSpellMove { event, .. }) => event,
+            None => self.proposed.clone(),
+        };
+        self.delivery_boundary = Some(Box::new(ReplacementBoundary::FinalSpellMove { event, terminal_spell_report: outcome }));
+    }
+
+    pub(crate) fn redact_terminal_spell_report(&mut self) {
+        if self.terminal_spell_report().is_some() {
+            self.delivery_boundary = None;
+        }
     }
 
     /// CR 730.3c: the mutable proposal or its pinned boundary can name a
@@ -37618,7 +37712,7 @@ impl PendingReplacement {
     /// 614.12a pre-entry choice, CR 616.1b entry-controller choice).
     pub fn pin_delivery_boundary(&mut self) {
         if self.delivery_boundary.is_none() {
-            self.delivery_boundary = Some(Box::new(self.proposed.clone()));
+            self.delivery_boundary = Some(Box::new(ReplacementBoundary::Event(self.proposed.clone())));
         }
     }
 
@@ -37628,19 +37722,19 @@ impl PendingReplacement {
         let same_subject = self.proposed.affected_object_id() == predecessor.affected_object_id();
         let same_event =
             std::mem::discriminant(&self.proposed) == std::mem::discriminant(predecessor);
-        let destroy_move = matches!(
+        let replaced_move = matches!(
             (&self.proposed, predecessor),
             (
                 ProposedEvent::ZoneChange { .. },
-                ProposedEvent::Destroy { .. }
+                ProposedEvent::Destroy { .. } | ProposedEvent::Discard { .. }
             )
         );
         if self.delivery_boundary.is_none()
             && same_subject
-            && (same_event || destroy_move)
+            && (same_event || replaced_move)
             && self.proposed != *predecessor
         {
-            self.delivery_boundary = Some(Box::new(predecessor.clone()));
+            self.delivery_boundary = Some(Box::new(ReplacementBoundary::Event(predecessor.clone())));
         }
     }
 }
@@ -42193,6 +42287,30 @@ impl GameState {
         }
     }
 
+    fn validate_restored_life_setup(&self) -> Result<(), String> {
+        if self.format_config.format == crate::types::format::GameFormat::Horde {
+            self.format_config.validate_restored_for_player_count(
+                u8::try_from(self.players.len()).map_err(|_| "Horde roster exceeds the seat range")?,
+            )?;
+        }
+        if self.fixed_team_seed_remainder.is_some()
+            && self.fixed_team_seed_remainder != self.format_config.fixed_team_seed_remainder()
+        {
+            return Err("fixed-team dealt remainder does not match its configuration".into());
+        }
+        Ok(())
+    }
+
+    pub fn starting_life_total(&self, player: PlayerId) -> i32 {
+        let config = &self.format_config;
+        let total = config.starting_life_total_for_player(player, self.players.len());
+        if self.fixed_team_seed_remainder.is_none() {
+            total - config.fixed_team_seed_remainder().map_or(0, |n| i32::from(n.get()))
+        } else {
+            total
+        }
+    }
+
     /// Create a new game with the given format configuration and player count.
     pub fn new(config: FormatConfig, player_count: u8, seed: u64) -> Self {
         // Single authority for the start-of-game life total:
@@ -42206,19 +42324,11 @@ impl GameState {
             .zip(starting_lives)
             .map(|(seat, starting_life)| {
                 let id = PlayerId(seat);
-                let mut player = Player {
-                    id,
-                    // The pre-split per-seat value. A classic-Horde seat keeps it
-                    // as the stored placeholder — its `life` is never consulted —
-                    // while every Life seed overwrites it below.
-                    life: config.starting_life_for_player(id, usize::from(player_count)),
-                    ..Player::default()
+                let (life, has_no_life_total) = match starting_life {
+                    SeatStartingLife::Life(life) => (life, false),
+                    SeatStartingLife::NoLifeTotal => (config.starting_life_for_player(id, usize::from(player_count)), true),
                 };
-                match starting_life {
-                    SeatStartingLife::Life(life) => player.life = life,
-                    SeatStartingLife::NoLifeTotal => player.has_no_life_total = true,
-                }
-                player
+                Player { id, life, has_no_life_total, ..Player::default() }
             })
             .collect();
         let seat_order: Vec<PlayerId> = (0..player_count).map(PlayerId).collect();
@@ -42402,6 +42512,7 @@ impl GameState {
             current_combat_attacker_restriction: None,
             current_combat_attacker_restriction_source: None,
             seat_order,
+            fixed_team_seed_remainder: config.fixed_team_seed_remainder(),
             format_config: config,
             eliminated_players: Vec::new(),
             commander_damage: Vec::new(),

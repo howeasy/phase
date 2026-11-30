@@ -22,8 +22,26 @@ import type {
   TargetSelectionProgress,
   TargetSelectionSlot,
   WaitingFor,
+  ViewerInteraction,
 } from "../../adapter/types.ts";
 import { buildObjectMap } from "./gameObjectFactory.ts";
+import type { InteractionId, InteractionChoiceId } from "../../adapter/generated/interaction";
+
+export function recommendedPassView(token: string, actor = 0): ViewerInteraction {
+  return {
+    waitingForKind: { code: "choose", terminal: false, simultaneous: null },
+    authorizedSubmitters: [actor], canSubmit: true, autoPassRecommended: true,
+    attachmentFans: {}, attachmentViews: {}, availability: { type: "inputRequired" },
+    opportunities: [{
+      interactionId: "priority" as InteractionId, surfaces: [],
+      progress: { selected: 0, minimum: 1, maximum: 1, aggregate: null, confirmable: true },
+      response: { type: "exactChoices", data: { choices: [{
+        id: token as InteractionChoiceId, status: { type: "available" },
+        surfaces: [{ type: "action", data: { code: "passPriority", actionId: null } }],
+      }] } },
+    }],
+  };
+}
 
 type PriorityWaitingFor = Extract<WaitingFor, { type: "Priority" }>;
 type ManaPaymentWaitingFor = Extract<WaitingFor, { type: "ManaPayment" }>;

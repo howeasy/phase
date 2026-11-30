@@ -1,29 +1,30 @@
 [
   {
-    "authority_status": "proposed_p2_seam",
-    "census_site_count": 7,
-    "classification": "proposed_authority",
-    "command_family": "Turn/combat/game outcome",
+    "authority_status": "push_recorded_other_writes_action_scoped",
+    "classification": "recorded_authority",
+    "command_family": "StackPush",
     "command_scopes": [
       {
-        "family": "Turn/combat/game outcome",
-        "scope": "Latch an AutoPass submitter on a new opposing stack push. Clear only that actor's latch on a non-preference action, a change of mode, or elimination."
+        "family": "StackPush",
+        "scope": "Record only actors newly interrupted by this put. Selective replay reapplies the recorded insertions without consulting current preferences."
+      },
+      {
+        "family": "Action ingress / player departure",
+        "scope": "A priority decision, fresh explicit consent, change of mode or elimination clears only that actor. Compulsory choices and unchanged preferences do not acknowledge a put. An undone announcement removes only its own insertions."
       }
     ],
     "composition_policy": "Apply idempotent insertions and removals by actor in command order. Preserve other actors' latches and the standing mode; an unchanged preference sync is not an acknowledgement.",
-    "excluded_clone_site_ids": [
-      "crates/engine/src/game/visibility.rs:3862:filter_state_for_scope:mut_method:retain"
-    ],
-    "excluded_non_gamestate_site_ids": [],
     "field": "priority_passing_interrupted",
-    "final_authority": "crate::game::turns::apply_resolved_turn_transition (P2, new)",
-    "owning_module": "crates/engine/src/game/turns.rs",
-    "reachable_site_count": 5,
-    "reroute_site_ids": [
-      "crates/engine/src/game/elimination.rs:2510:do_eliminate:mut_method:remove",
-      "crates/engine/src/game/engine.rs:1612:apply_action_boundary_core:mut_method:remove",
-      "crates/engine/src/game/engine.rs:12606:apply_action:mut_method:remove",
-      "crates/engine/src/game/priority.rs:421:latch_auto_pass_interruptions:mut_method:insert"
-    ]
+    "final_authority": "crate::game::stack::apply_resolved_stack_push",
+    "owning_module": "crates/engine/src/game/stack.rs",
+    "excluded_projection": "visibility::filter_state_for_scope retains only the viewing actor's latch."
+  },
+  {
+    "field": "pending_cleanup_discards",
+    "classification": "proposed_authority",
+    "command_family": "Cleanup turn-based action",
+    "final_authority": "crate::game::turns::finish_cleanup_discard",
+    "command_scopes": [{"family":"Turn transition","scope":"Track required hands and exact selected occurrences; hand off the completed selection to staged zone delivery."}],
+    "composition_policy": "Collect without moving; consume only once, after all heads select. Elimination removes departed choosers and client projection removes the private selection."
   }
 ]

@@ -126,7 +126,7 @@ export function useKeyboardShortcuts({
           break;
 
         case " ":
-          if (waitingFor?.type === "Priority" && getCanActForWaitingState()) {
+          if (waitingFor?.type === "Priority" && gameState?.derived?.pass_destination && getCanActForWaitingState()) {
             e.preventDefault();
             dispatchAction({ type: "PassPriority" });
           }

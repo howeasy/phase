@@ -377,6 +377,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     [],
   );
 
+  const presentationLifetime = useRef<AbortController | null>(null);
   const context = useMemo<ChoreographyContext>(
     () => ({
       stepEffects: activeStep?.effects ?? NO_STEP_EFFECTS,
@@ -407,7 +408,8 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     if (!activeStep) return;
 
     let heldMs = 0;
-    const playback = { ...context, holdStepFor: (ms: number) => { heldMs = Math.max(heldMs, ms); } };
+    presentationLifetime.current ??= new AbortController();
+    const playback = { ...context, presentationLifetime: presentationLifetime.current.signal, holdStepFor: (ms: number) => { heldMs = Math.max(heldMs, ms); } };
     const board = presentBoardMoments(activeStep.effects, playback);
     for (const effect of activeStep.effects) {
       if (!board.handled.has(effect)) presentEffect(effect, playback);
@@ -814,6 +816,8 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   useEffect(() => {
     const stopAnimation = useAnimationStore.subscribe((state, previous) => {
       if (state.abandonedSnapshotSeq === previous.abandonedSnapshotSeq) return;
+      presentationLifetime.current?.abort();
+      presentationLifetime.current = null;
       // A finished game keeps its presentation (`abandonPendingSnapshotCommits`)
       // rather than going through `director.abandon`, so the flights it strands
       // are discarded here too.
@@ -827,6 +831,8 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     const stopGame = useGameStore.subscribe((state, previous) => {
       if (state.gameSessionGeneration !== previous.gameSessionGeneration
         || (state.pendingUndoId !== previous.pendingUndoId && state.pendingUndoId !== null)) {
+        presentationLifetime.current?.abort();
+        presentationLifetime.current = null;
         clearCardLandings();
       }
       if (state.lastCommittedSeq !== previous.lastCommittedSeq) {
@@ -863,6 +869,8 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       clearTokenArrivals();
     });
     return () => {
+      presentationLifetime.current?.abort();
+      presentationLifetime.current = null;
       stopAnimation();
       stopGame();
     };

@@ -37,7 +37,7 @@ describe("useDisplayedLife", () => {
     render(<Readout playerId={0} />);
 
     act(() => {
-      useAnimationStore.getState().recordDisplayedLife(0, 18, 4);
+      useAnimationStore.getState().recordDisplayedLife([0], 18, 4);
     });
 
     expect(screen.getByTestId("life-0")).toHaveTextContent("18");
@@ -47,13 +47,13 @@ describe("useDisplayedLife", () => {
     render(<Readout playerId={1} />);
 
     act(() => {
-      useAnimationStore.getState().recordDisplayedLife(0, 18, 4);
+      useAnimationStore.getState().recordDisplayedLife([0], 18, 4);
     });
 
     expect(screen.getByTestId("life-1")).toHaveTextContent("20");
 
     act(() => {
-      useAnimationStore.getState().recordDisplayedLife(1, 23, 4);
+      useAnimationStore.getState().recordDisplayedLife([1], 23, 4);
     });
 
     expect(screen.getByTestId("life-1")).toHaveTextContent("23");
@@ -63,7 +63,7 @@ describe("useDisplayedLife", () => {
     render(<Readout playerId={0} />);
 
     act(() => {
-      useAnimationStore.getState().recordDisplayedLife(0, 18, 4);
+      useAnimationStore.getState().recordDisplayedLife([0], 18, 4);
     });
     expect(screen.getByTestId("life-0")).toHaveTextContent("18");
 
@@ -78,9 +78,9 @@ describe("useDisplayedLife", () => {
     render(<Readout playerId={0} />);
 
     act(() => {
-      useAnimationStore.getState().recordDisplayedLife(0, 18, 4);
+      useAnimationStore.getState().recordDisplayedLife([0], 18, 4);
       useGameStore.setState({ engineCommitEpoch: 5 });
-      useAnimationStore.getState().recordDisplayedLife(1, 19, 5);
+      useAnimationStore.getState().recordDisplayedLife([1], 19, 5);
     });
 
     expect(screen.getByTestId("life-0")).toHaveTextContent("20");
@@ -97,8 +97,8 @@ describe("useDisplayedLife", () => {
     );
 
     act(() => {
-      useAnimationStore.getState().recordDisplayedLife(0, 18, 4);
-      useAnimationStore.getState().recordDisplayedLife(1, 17, 4);
+      useAnimationStore.getState().recordDisplayedLife([0], 18, 4);
+      useAnimationStore.getState().recordDisplayedLife([1], 17, 4);
     });
 
     expect(screen.getByTestId("life-0")).toHaveTextContent("∞");
@@ -126,7 +126,7 @@ describe("lifeReadout", () => {
     // team's total. The engine publishes that total; the client reads it.
     const state = buildGameState({
       players: buildPlayers([
-        { id: 0, life: 15 },
+        { id: 0, life: 12 },
         { id: 1, life: 15 },
       ]),
       derived: {

@@ -414,3 +414,33 @@ fn a_final_chapter_triggers_observer_fires_on_the_lore_crossing() {
         "the lore crossing onto the final chapter must fire a `triggers` observer exactly once"
     );
 }
+
+#[test]
+fn final_chapter_does_not_trigger_narci_at_its_search_prompt() {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    use engine::types::events::{GameEvent, StackResolutionOutcome};
+    let db = crate::support::shared_card_db().unwrap();
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::Draw);
+    let narci = scenario.add_real_card(P0, "Narci, Fable Singer", Zone::Battlefield, db);
+    let saga = scenario.add_real_card(P0, "Urza's Saga", Zone::Battlefield, db);
+    let counters = scenario.state.objects[&saga].counters.get(&CounterType::Lore).copied().unwrap_or(0);
+    scenario.with_counter(saga, CounterType::Lore, 2 - counters);
+    let ring = scenario.add_real_card(P0, "Sol Ring", Zone::Library, db);
+    scenario.add_real_card(P0, "Shuko", Zone::Library, db);
+    let mut runner = scenario.build();
+    runner.advance_to_phase(Phase::PreCombatMain);
+    let chapter = runner.state().stack.back().unwrap();
+    assert_eq!(chapter.source_id, saga);
+    let entry = chapter.id;
+    runner.act(GameAction::PassPriority).unwrap();
+    let prompt = runner.act(GameAction::PassPriority).unwrap();
+    assert!(matches!(prompt.waiting_for, WaitingFor::SearchChoice { .. }));
+    assert!(!prompt.events.iter().any(|e| matches!(e, GameEvent::SagaChapterAbilityResolved { .. })
+        || matches!(e, GameEvent::StackResolved { object_id, .. } if *object_id == entry)));
+    assert!(!runner.state().stack.iter().any(|trigger| trigger.source_id == narci));
+    let done = runner.act(GameAction::SelectCards { cards: vec![ring] }).unwrap();
+    assert_eq!(runner.state().objects[&ring].zone, Zone::Battlefield);
+    assert_eq!(done.events.iter().filter(|e| matches!(e, GameEvent::SagaChapterAbilityResolved { final_chapter: true, .. })).count(), 1);
+    assert_eq!(done.events.iter().filter(|e| matches!(e, GameEvent::StackResolved { object_id, outcome: StackResolutionOutcome::Resolved } if *object_id == entry)).count(), 1);
+}

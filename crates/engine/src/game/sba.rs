@@ -234,15 +234,10 @@ fn run_state_based_action_iterations(
             if let Some(obj) = state.objects.get(id) {
                 if let (Some(new_p), Some(new_t)) = (obj.power, obj.toughness) {
                     if new_p != *old_p || new_t != *old_t {
-                        events.push(GameEvent::PowerToughnessChanged {
-                            object_id: *id,
-                            incarnation: obj.incarnation,
-                            power: new_p,
-                            toughness: new_t,
-                            power_delta: i64::from(new_p) - i64::from(*old_p),
-                            toughness_delta: i64::from(new_t) - i64::from(*old_t),
-                            kind: crate::types::events::PowerToughnessChangeKind::LayerReevaluation,
-                        });
+                        events.push(GameEvent::power_toughness_change(
+                            *id, obj.incarnation, (*old_p, *old_t), (new_p, new_t),
+                            crate::types::events::PowerToughnessChangeKind::LayerReevaluation,
+                        ));
                     }
                 }
                 // If P/T became None (lost creature type), skip — not meaningful for log.

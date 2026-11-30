@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { EngineAdapter, GameState } from "../../adapter/types";
 import { useGameStore } from "../../stores/gameStore";
 import { buildEngineAdapterMock } from "../../test/factories/engineAdapterFactory";
-import { buildGameState } from "../../test/factories/gameStateFactory";
+import { buildGameState, recommendedPassView } from "../../test/factories/gameStateFactory";
 import { dispatchAction } from "../dispatch";
 
 /**
@@ -58,10 +58,12 @@ describe("undo checkpoints", () => {
     const exportPersistenceState = vi.fn().mockResolvedValue("{}");
     const adapter = buildEngineAdapterMock(state, { exportPersistenceState });
     seedStore(state, adapter);
+    useGameStore.setState({ autoPassRecommended: true, viewerInteraction: recommendedPassView("before") });
 
     await dispatchAction({ type: "PassPriority" }, 0, { automated: true });
 
-    expect(adapter.submitAction).toHaveBeenCalledOnce();
+    expect(adapter.submitInteraction).toHaveBeenCalledOnce();
+    expect(adapter.submitAction).not.toHaveBeenCalled();
     expect(exportPersistenceState).not.toHaveBeenCalled();
     expect(useGameStore.getState().stateHistory).toHaveLength(0);
   });

@@ -5428,11 +5428,7 @@ fn resolve_ref(
         QuantityRef::LifeAboveStarting => player.map_or(0, |p| {
             i64_to_i32_saturating(
                 crate::game::players::team_life_sum(state, p.id)
-                    - i64::from(
-                        state
-                            .format_config
-                            .starting_life_total_for_player(p.id, state.players.len()),
-                    ),
+                    - i64::from(state.starting_life_total(p.id)),
             )
         }),
         // CR 103.4 + CR 904.5: the rules starting total for the referenced
@@ -5440,9 +5436,7 @@ fn resolve_ref(
         // 40-life baseline.
         QuantityRef::StartingLifeTotal { player: scope } => {
             resolve_per_player_scalar(state, scope, controller, ctx, targets, ability, |p| {
-                state
-                    .format_config
-                    .starting_life_total_for_player(p.id, state.players.len())
+                state.starting_life_total(p.id)
             })
         }
         // CR 103.2a + CR 702.139b: the latched submitted-starting-deck count

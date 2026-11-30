@@ -30,14 +30,15 @@
 //! them, never to relax this applier's precondition.
 
 use engine::game::game_object::ObjectIncarnationRefExt;
-use engine::game::scenario::{GameRunner, GameScenario, P0};
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::game::scenario_db::GameScenarioDbExt;
 use engine::game::stack::apply_resolved_stack_push;
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
-use engine::types::game_state::{CastPaymentMode, GameState, StackEntryKind, WaitingFor};
+use engine::types::game_state::{CastPaymentMode, GameState, PersistedGameState, PriorityPassingMode, StackEntryKind, WaitingFor};
 use engine::types::identifiers::{ObjectId, ObjectIncarnationRef};
-use engine::types::mana::{ManaColor, ManaCost};
+use engine::types::mana::ManaColor;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::resolved_commands::{
@@ -52,12 +53,6 @@ const AURIOK_SIEGE_SLED: &str = "{1}: Target artifact creature blocks this creat
                                  able.\n{1}: Target artifact creature can't block this creature \
                                  this turn.";
 
-// Real Twincast (M19 etc.), verbatim.
-const TWINCAST: &str = "Copy target instant or sorcery spell. You may choose new targets for the \
-                        copy.";
-
-// A no-target sorcery so the copy pipeline never has to retarget anything.
-const ELVISH_TOKEN_SPELL: &str = "Create a 1/1 green Elf Warrior creature token.";
 
 /// Every stack-push command journaled after `from`, in journal order.
 fn stack_pushes(state: &GameState, from: usize) -> Vec<ResolvedStackPushCommand> {
@@ -74,6 +69,27 @@ fn stack_pushes(state: &GameState, from: usize) -> Vec<ResolvedStackPushCommand>
         .collect()
 }
 
+fn restored_response_window(state: &GameState, responder: PlayerId, top: ObjectId) {
+    let bytes = serde_json::to_vec(&PersistedGameState::capture(state.clone())).unwrap();
+    let mut resumed = serde_json::from_slice::<PersistedGameState>(&bytes).unwrap()
+        .into_game_state().expect("checked restore of the put");
+    assert_eq!(resumed.stack, state.stack);
+    assert_eq!(resumed.waiting_for, state.waiting_for);
+    assert!(resumed.priority_passing_interrupted(responder));
+    assert_eq!(resumed.stack.back().unwrap().id, top);
+    let WaitingFor::Priority { player } = resumed.waiting_for else {
+        panic!("the cast or activation is complete");
+    };
+    if player != responder {
+        engine::game::engine::apply(&mut resumed, player, GameAction::PassPriority).unwrap();
+    }
+    assert_eq!(resumed.waiting_for, WaitingFor::Priority { player: responder });
+    assert_eq!(resumed.stack.back().unwrap().id, top);
+    engine::game::engine::apply(&mut resumed, responder, GameAction::PassPriority).unwrap();
+    assert!(!resumed.priority_passing_interrupted(responder));
+    assert!(resumed.stack.iter().all(|entry| entry.id != top));
+}
+
 fn make_artifact_creature(runner: &mut GameRunner, id: ObjectId) {
     let object = runner.state_mut().objects.get_mut(&id).unwrap();
     object.card_types.core_types = vec![CoreType::Artifact, CoreType::Creature];
@@ -87,13 +103,20 @@ fn make_artifact_creature(runner: &mut GameRunner, id: ObjectId) {
 fn real_cast_journals_an_exact_put_stack_push() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    let spell = scenario
-        .add_spell_to_hand_from_oracle(P0, "Raise the Alarm", true, ELVISH_TOKEN_SPELL)
-        .with_mana_cost(ManaCost::zero())
-        .id();
+    use engine::types::mana::{ManaType, ManaUnit};
+    let spell = scenario.add_real_card(P0, "Revitalize", engine::types::zones::Zone::Hand,
+        crate::support::shared_card_db().unwrap());
+    scenario.add_card_to_library_top(P0, "Plains");
+    scenario.with_mana_pool(P0, vec![ManaUnit::new(ManaType::White, ObjectId(0), false, vec![]); 2]);
 
+    let reply = scenario.add_real_card(P1, "Revitalize", engine::types::zones::Zone::Hand,
+        crate::support::shared_card_db().unwrap());
+    scenario.with_mana_pool(P1, vec![ManaUnit::new(ManaType::White, ObjectId(0), false, vec![]); 2]);
     let mut runner = scenario.build();
     let pre_state = runner.state().clone();
+    engine::game::engine::apply(runner.state_mut(), P1, GameAction::SetPriorityPassingMode {
+        mode: PriorityPassingMode::AutoPass,
+    }).unwrap();
     let journal_start = pre_state.resolved_rules_journal.entries().len();
     assert!(
         pre_state.stack.is_empty(),
@@ -101,6 +124,16 @@ fn real_cast_journals_an_exact_put_stack_push() {
     );
 
     let card_id = runner.state().objects[&spell].card_id;
+    let mut cancelled = runner.state().clone();
+    engine::game::engine::apply(&mut cancelled, P0, GameAction::CastSpell {
+        object_id: spell, card_id, targets: vec![], payment_mode: CastPaymentMode::Manual,
+    }).expect("announce Revitalize without completing payment");
+    assert!(cancelled.priority_passing_interrupted(P1));
+    engine::game::engine::apply(&mut cancelled, P0, GameAction::CancelCast)
+        .expect("cancel before payment");
+    assert!(cancelled.stack.is_empty());
+    assert_eq!(cancelled.objects[&spell].zone, engine::types::zones::Zone::Hand);
+    assert_eq!(cancelled.priority_passing_interrupted, pre_state.priority_passing_interrupted);
     runner
         .act(GameAction::CastSpell {
             object_id: spell,
@@ -109,6 +142,29 @@ fn real_cast_journals_an_exact_put_stack_push() {
             payment_mode: CastPaymentMode::Auto,
         })
         .expect("the real cast must put the spell on the stack");
+    let mut answering = runner.state().clone();
+    engine::game::engine::apply(&mut answering, P0, GameAction::PassPriority).unwrap();
+    let response_card = answering.objects[&reply].card_id;
+    engine::game::engine::apply(&mut answering, P1, GameAction::CastSpell {
+        object_id: reply, card_id: response_card, targets: vec![], payment_mode: CastPaymentMode::Manual,
+    }).expect("begin a response to the first spell");
+    engine::game::engine::apply(&mut answering, P1, GameAction::CancelCast).unwrap();
+    assert_eq!(answering.waiting_for, WaitingFor::Priority { player: P1 });
+    assert_eq!(answering.stack.back().unwrap().id, spell);
+    assert!(answering.priority_passing_interrupted(P1));
+
+    let mut legacy = serde_json::to_value(PersistedGameState::capture(answering.clone())).unwrap();
+    let fields = legacy["state"].as_object_mut().unwrap();
+    assert!(fields.remove("priority_passing_modes").is_some());
+    assert!(fields.remove("priority_passing_interrupted").is_some());
+    let mut old = serde_json::from_value::<PersistedGameState>(legacy).unwrap().into_game_state().unwrap();
+    assert_eq!(old.stack, answering.stack);
+    assert_eq!(old.priority_passing_mode(P1), PriorityPassingMode::Standard);
+    assert!(!old.priority_passing_interrupted(P1));
+    engine::game::engine::apply(&mut old, P1, GameAction::PassPriority).unwrap();
+    assert_eq!(old.players[0].life, 23);
+    assert!(runner.state().priority_passing_interrupted(P1));
+    restored_response_window(runner.state(), P1, spell);
 
     // CR 405.1 reach guard: the spell genuinely landed on the stack, so the
     // journal assertion below cannot pass vacuously.
@@ -183,8 +239,11 @@ fn real_cast_journals_an_exact_put_stack_push() {
     // Replay-exactness: the recorded push installs the entry verbatim against
     // the captured predecessor state, with no restamp and no rescan.
     let mut replay = pre_state;
+    assert_eq!(replay.priority_passing_mode(P1), PriorityPassingMode::Standard);
     apply_resolved_stack_push(&mut replay, push)
         .expect("the recorded push must replay against its captured predecessor");
+    assert!(replay.priority_passing_interrupted(P1));
+    assert!(!replay.priority_passing_interrupted(P0));
     assert_eq!(
         replay.stack.len(),
         1,
@@ -262,6 +321,14 @@ fn recorded_push_carries_the_bound_force_block_source() {
     make_artifact_creature(&mut runner, sled);
     make_artifact_creature(&mut runner, blocker);
 
+    engine::game::engine::apply(runner.state_mut(), P1, GameAction::SetPriorityPassingMode {
+        mode: PriorityPassingMode::AutoPass,
+    }).unwrap();
+    let tap = engine::ai_support::flat_priority_actions(runner.state()).into_iter()
+        .find(|action| matches!(action, GameAction::TapLandForMana { .. }))
+        .expect("the Plains has an activatable mana ability");
+    runner.act(tap).expect("float the generic activation cost");
+    assert!(!runner.state().priority_passing_interrupted(P1));
     let pre_state = runner.state().clone();
     let journal_start = pre_state.resolved_rules_journal.entries().len();
     let sled_ref = ObjectIncarnationRef::from_object(&pre_state.objects[&sled]);
@@ -290,6 +357,7 @@ fn recorded_push_carries_the_bound_force_block_source() {
         .last()
         .expect("CR 602.2a: the activated ability is on the stack")
         .clone();
+    restored_response_window(runner.state(), P1, entry.id);
     let ability = entry
         .ability()
         .expect("an activated ability entry carries its resolved ability");
@@ -351,15 +419,17 @@ fn recorded_push_carries_the_bound_force_block_source() {
 fn twincast_copy_journals_a_copy_origin_push() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    let mut tokens =
-        scenario.add_spell_to_hand_from_oracle(P0, "Raise the Alarm", false, ELVISH_TOKEN_SPELL);
-    tokens.with_mana_cost(ManaCost::generic(0));
-    let sorcery = tokens.id();
-    let mut tw = scenario.add_spell_to_hand_from_oracle(P0, "Twincast", true, TWINCAST);
-    tw.with_mana_cost(ManaCost::generic(0));
-    let twincast = tw.id();
+    use engine::types::mana::{ManaType, ManaUnit};
+    let db = crate::support::shared_card_db().unwrap();
+    let sorcery = scenario.add_real_card(P0, "Raise the Alarm", engine::types::zones::Zone::Hand, db);
+    let twincast = scenario.add_real_card(P0, "Twincast", engine::types::zones::Zone::Hand, db);
+    scenario.with_mana_pool(P0, [ManaType::White, ManaType::White, ManaType::Blue, ManaType::Blue]
+        .into_iter().map(|color| ManaUnit::new(color, ObjectId(0), false, vec![])).collect());
 
     let mut runner = scenario.build();
+    engine::game::engine::apply(runner.state_mut(), P1, GameAction::SetPriorityPassingMode {
+        mode: PriorityPassingMode::AutoPass,
+    }).unwrap();
     let journal_start = runner.state().resolved_rules_journal.entries().len();
 
     let sorcery_card = runner.state().objects[&sorcery].card_id;
@@ -434,6 +504,7 @@ fn twincast_copy_journals_a_copy_origin_push() {
         }
     }
     let copy = copy.expect("CR 707.10: Twincast's resolution must journal a Copy-origin push");
+    restored_response_window(runner.state(), P1, copy.entry.id);
 
     assert_ne!(
         copy.entry.id, sorcery,

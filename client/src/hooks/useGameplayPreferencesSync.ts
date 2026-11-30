@@ -7,6 +7,7 @@ import type {
 } from "../adapter/types";
 import { dispatchActionForGameSession } from "../game/dispatch";
 import { useGameStore } from "../stores/gameStore";
+import { useMultiplayerStore } from "../stores/multiplayerStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
 import { getPlayerId } from "./usePlayerId";
 
@@ -29,6 +30,8 @@ type LastSent = {
   adapter: EngineAdapter;
   generation: number;
   rewind: number;
+  actor: number;
+  game: number | undefined;
   stops?: readonly PhaseStop[];
   mode?: PriorityPassingMode;
   /** Un-card actions opt-in last sent; absent means the engine default (off). */
@@ -50,30 +53,33 @@ function phaseStopsEqual(a: readonly PhaseStop[], b: readonly PhaseStop[]): bool
     );
 }
 
-function isCurrentSession(adapter: EngineAdapter, generation: number): boolean {
+function isCurrentSession(sent: LastSent): boolean {
   const game = useGameStore.getState();
   return (
-    game.adapter === adapter
-    && game.gameSessionGeneration === generation
-    && game.gameState !== null
+    game.adapter === sent.adapter
+    && game.gameSessionGeneration === sent.generation
+    && game.rewindCount === sent.rewind
+    && game.gameState !== null && game.gameState.game_number === sent.game
+    && getPlayerId() === sent.actor
   );
 }
 
 function successfulSendFor(adapter: EngineAdapter, generation: number): LastSent {
   const { rewindCount: rewind, gameState } = useGameStore.getState();
+  const actor = getPlayerId();
+  const game = gameState?.game_number;
   if (lastSent?.adapter === adapter && lastSent.generation === generation) {
-    if (lastSent.rewind === rewind) return lastSent;
+    if (lastSent.rewind === rewind && lastSent.actor === actor && lastSent.game === game) return lastSent;
     // Same engine, different timeline. Its snapshot, not a receipt from
     // the abandoned timeline, says which standing preferences it holds.
-    const actor = getPlayerId();
     lastSent = {
-      adapter, generation, rewind,
+      adapter, generation, rewind, actor, game,
       mode: gameState?.priority_passing_modes?.[actor] ?? "Standard",
       stops: gameState?.phase_stops?.[actor] ?? [],
       unCardActions: gameState?.un_actions?.enabled_players?.includes(actor) ?? false,
     };
   } else {
-    lastSent = { adapter, generation, rewind };
+    lastSent = { adapter, generation, rewind, actor, game };
   }
   return lastSent;
 }
@@ -105,11 +111,11 @@ async function drainGameplayPreferenceSync(): Promise<void> {
       const modeFirst = sent.mode !== undefined && sent.mode !== mode;
       if (!modeFirst && (!sent.stops || !phaseStopsEqual(sent.stops, stops))) {
         try {
-          await dispatchActionForGameSession(
+          if (!await dispatchActionForGameSession(
             { type: "SetPhaseStops", data: { stops: [...stops] } },
             adapter,
             generation,
-          );
+          )) continue;
         } catch {
           // dispatchAction reports engine failures. Leave this value unsent so
           // the next store notification can retry it.
@@ -117,7 +123,7 @@ async function drainGameplayPreferenceSync(): Promise<void> {
         }
 
         const currentStops = usePreferencesStore.getState().phaseStops;
-        if (isCurrentSession(adapter, generation) && phaseStopsEqual(currentStops, stops)) {
+        if (isCurrentSession(sent) && phaseStopsEqual(currentStops, stops)) {
           sent.stops = stops.slice();
         } else {
           syncRequested = true;
@@ -125,7 +131,7 @@ async function drainGameplayPreferenceSync(): Promise<void> {
         }
       }
 
-      if (!isCurrentSession(adapter, generation)) {
+      if (!isCurrentSession(sent)) {
         syncRequested = true;
         continue;
       }
@@ -138,24 +144,25 @@ async function drainGameplayPreferenceSync(): Promise<void> {
 
       if (sent.mode !== mode) {
         try {
-          await dispatchActionForGameSession(
+          if (!await dispatchActionForGameSession(
             { type: "SetPriorityPassingMode", data: { mode } },
             adapter,
             generation,
-          );
+          )) continue;
         } catch {
           // As above, a rejected dispatch must remain retryable.
           continue;
         }
 
         if (
-          isCurrentSession(adapter, generation)
+          isCurrentSession(sent)
           && effectivePriorityPassingMode() === mode
         ) {
           sent.mode = mode;
           if (modeFirst) syncRequested = true;
         } else {
           syncRequested = true;
+          continue;
         }
       }
 
@@ -167,18 +174,18 @@ async function drainGameplayPreferenceSync(): Promise<void> {
       const unCardActions = usePreferencesStore.getState().unCardActionsEnabled;
       if (unCardActions !== sent.unCardActions) {
         try {
-          await dispatchActionForGameSession(
+          if (!await dispatchActionForGameSession(
             { type: "UnAction", data: { action: { type: "SetEnabled", data: { enabled: unCardActions } } } },
             adapter,
             generation,
-          );
+          )) continue;
         } catch {
           // As above, a rejected dispatch must remain retryable.
           continue;
         }
 
         if (
-          isCurrentSession(adapter, generation)
+          isCurrentSession(sent)
           && usePreferencesStore.getState().unCardActionsEnabled === unCardActions
         ) {
           sent.unCardActions = unCardActions;
@@ -215,10 +222,14 @@ export function useGameplayPreferencesSync(): void {
       { fireImmediately: true },
     );
     const unsubPreferences = usePreferencesStore.subscribe(sendGameplayPreferences);
+    const unsubSeat = useMultiplayerStore.subscribe((state, previous) => {
+      if (state.activePlayerId !== previous.activePlayerId) sendGameplayPreferences();
+    });
 
     return () => {
       unsubGame();
       unsubPreferences();
+      unsubSeat();
     };
   }, []);
 }

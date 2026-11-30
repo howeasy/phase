@@ -18,6 +18,7 @@ export const buildEngineAdapterMock = (
     initialize: vi.fn().mockResolvedValue(undefined),
     initializeGame: vi.fn().mockResolvedValue({ events: [] }),
     submitAction: vi.fn().mockResolvedValue({ events: [] }),
+    submitInteraction: vi.fn().mockResolvedValue({ events: [] }),
     getState: vi.fn().mockResolvedValue(state),
     getLegalActions: vi.fn().mockResolvedValue(buildLegalActionsResult()),
     /**

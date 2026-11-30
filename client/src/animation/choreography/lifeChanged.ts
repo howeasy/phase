@@ -28,9 +28,8 @@ export const presentLifeChanged: Choreography = (effect, context) => {
     const seats = members && members.length > 0 ? members : [player_id];
     classic.scheduleStepTimeout(
       () => {
-        for (const seat of seats) {
-          useAnimationStore.getState().recordDisplayedLife(seat, new_total, impactEpoch);
-        }
+        if (useGameStore.getState().engineCommitEpoch !== impactEpoch) return;
+        useAnimationStore.getState().recordDisplayedLife(seats, new_total, impactEpoch);
       },
       lifeChangeImpactDelayMs(stepEffects, player_id, damageCauseState()) * pace,
     );

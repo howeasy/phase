@@ -26293,14 +26293,11 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(
-            outcomes,
-            vec![StackResolutionOutcome::Resolved],
-            "a parked normal resolution reports Resolved, never a fizzle"
-        );
-
-        apply_as_current(&mut state, GameAction::ChooseReplacement { index: 0 })
+        assert!(outcomes.is_empty(), "the final move has not happened yet");
+        let result = apply_as_current(&mut state, GameAction::ChooseReplacement { index: 0 })
             .expect("replacement-ordering choice must be acceptable");
+        assert_eq!(result.events.iter().filter(|event| matches!(event,
+            GameEvent::StackResolved { object_id, outcome: StackResolutionOutcome::Resolved } if *object_id == spell)).count(), 1);
         assert_eq!(
             state.objects[&spell].zone,
             Zone::Exile,

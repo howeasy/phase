@@ -1201,6 +1201,9 @@ export const PermanentCard = memo(function PermanentCard({
       data-tap-angle={isRotatedFull ? tapAngle : undefined}
       {...(touchableRef && !fanPreview ? { [UN_TOUCH_ATTRIBUTE]: objectId, [UN_TOUCH_INCARNATION_ATTRIBUTE]: touchableRef.incarnation } : {})}
       data-grouped-ids={!fanPreview && coveredIds && coveredIds.length > 1 ? coveredIds.join(" ") : undefined}
+      data-grouped-occurrences={!fanPreview && coveredIds && coveredIds.length > 1
+        ? coveredIds.flatMap(id => gameObjects?.[id] ? [`${id}:${gameObjects[id].incarnation ?? 0}`] : []).join(" ")
+        : undefined}
       data-card-hover
       data-token-arrival={tokenArrival ? Math.round(tokenArrival.delayMs) : undefined}
       layoutId={fanPreview ? undefined : `permanent-${objectId}`}

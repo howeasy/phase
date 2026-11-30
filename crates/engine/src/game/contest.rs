@@ -429,8 +429,10 @@ fn drive<R>(
     let changed = visible_signature(contest) != before;
     let moved = **contest != before_contest;
     if terminal {
+        let before_settlement = state.clone();
         settle(state, events);
         publish_state(state);
+        super::engine::emit_power_toughness_presentation(&before_settlement, state, events);
         (Some(output), ContestStep::Settled)
     } else if changed {
         publish_state(state);

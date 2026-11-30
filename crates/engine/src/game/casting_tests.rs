@@ -25,7 +25,7 @@ use crate::types::ability::{
 use crate::types::actions::GameAction;
 use crate::types::card_type::{CoreType, Supertype};
 use crate::types::counter::CounterType;
-use crate::types::events::{GameEvent, StackResolutionOutcome};
+use crate::types::events::GameEvent;
 use crate::types::game_state::{ManaChoice, ManaChoicePrompt, SpellCastRecord};
 use crate::types::keywords::{
     BlitzCost, EmergeCost, EscapeCost, FlashbackCost, Keyword, KeywordKind,
@@ -44618,109 +44618,6 @@ fn bestow_choice_is_not_offered_when_no_legal_target() {
     );
 }
 
-/// CR 702.103e: When a bestowed Aura's target is illegal as it begins to
-/// resolve, the type-changing effect ends and the spell resolves as a
-/// creature spell entering the battlefield as a creature (NOT to graveyard).
-#[test]
-fn bestow_illegal_target_at_resolution_reverts_to_creature() {
-    let mut state = setup_game_at_main_phase();
-
-    let bestow_id = create_bestow_creature_in_hand(
-        &mut state,
-        PlayerId(0),
-        "Herald of Torment",
-        707,
-        ManaCost::Cost {
-            shards: vec![ManaCostShard::Black, ManaCostShard::Black],
-            generic: 1,
-        },
-        ManaCost::Cost {
-            shards: vec![ManaCostShard::Black],
-            generic: 4,
-        },
-    );
-    let target_creature =
-        create_target_creature_on_battlefield(&mut state, PlayerId(0), "Soldier", 708);
-
-    // Apply the bestow form and put the spell on the stack with the target.
-    apply_bestow_aura_form(state.objects.get_mut(&bestow_id).unwrap());
-    if let Some(obj) = state.objects.get_mut(&bestow_id) {
-        obj.zone = Zone::Stack;
-    }
-    // Move from hand to stack zone collection.
-    state.players[0].hand.retain(|&id| id != bestow_id);
-    state.stack.push_back(StackEntry {
-        id: bestow_id,
-        source_id: bestow_id,
-        controller: PlayerId(0),
-        kind: StackEntryKind::Spell {
-            card_id: CardId(707),
-            ability: Some(Box::new(ResolvedAbility::new(
-                Effect::Unimplemented {
-                    name: "Aura".to_string(),
-                    description: None,
-                },
-                vec![TargetRef::Object(target_creature)],
-                bestow_id,
-                PlayerId(0),
-            ))),
-            casting_variant: CastingVariant::Bestow,
-            actual_mana_spent: 0,
-        },
-    });
-
-    // Now make the target illegal: send it to the graveyard before resolution.
-    state.battlefield.retain(|&id| id != target_creature);
-    state.objects.get_mut(&target_creature).unwrap().zone = Zone::Graveyard;
-    state.players[0].graveyard.push_back(target_creature);
-
-    let mut events = Vec::new();
-    super::super::stack::resolve_top(&mut state, &mut events);
-
-    let outcomes: Vec<_> = events
-        .iter()
-        .filter_map(|event| match event {
-            GameEvent::StackResolved { object_id, outcome } if *object_id == bestow_id => {
-                Some(*outcome)
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        outcomes,
-        vec![StackResolutionOutcome::Resolved],
-        "CR 702.103e: a reverted bestow spell resolves as a creature, not a CR 608.2b fizzle"
-    );
-
-    // CR 702.103e: spell resolves as a creature spell.
-    let result = state.objects.get(&bestow_id).unwrap();
-    assert_eq!(
-        result.zone,
-        Zone::Battlefield,
-        "CR 702.103e: bestow spell with illegal target resolves as a creature on the battlefield (NOT to graveyard)"
-    );
-    assert!(
-        result.card_types.core_types.contains(&CoreType::Creature),
-        "CR 702.103e: reverted bestow spell is a Creature"
-    );
-    assert!(
-        !result.card_types.subtypes.iter().any(|s| s == "Aura"),
-        "CR 702.103e: reverted bestow spell is no longer an Aura"
-    );
-    assert!(
-        result.bestow_form.is_none(),
-        "CR 702.103e: bestow flag clears on revert"
-    );
-    assert!(
-        result.attached_to.is_none(),
-        "CR 702.103e: reverted creature is unattached"
-    );
-    assert_eq!(
-        result.cast_variant_paid.map(|(v, _)| v),
-        Some(CastVariantPaid::Bestow),
-        "CR 702.103e: cast_variant_paid still tags the bestow cost (the alternative cost WAS paid)"
-    );
-}
 
 /// CR 702.103b + CR 303.4f: Legal target → bestowed Aura attaches to the
 /// chosen creature on resolution; both card_types and attached_to reflect

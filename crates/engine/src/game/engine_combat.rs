@@ -9,7 +9,7 @@ use crate::types::identifiers::ObjectId;
 use crate::types::player::PlayerId;
 use crate::types::zones::Zone;
 
-use super::engine::{begin_pending_trigger_target_selection, EngineError};
+use super::engine::{begin_pending_trigger_target_selection_with_events, EngineError};
 use super::priority;
 use super::triggers;
 use super::turns;
@@ -383,7 +383,7 @@ pub(super) fn finish_declare_attackers(
     if matches!(state.waiting_for, WaitingFor::OrderTriggers { .. }) {
         return Ok(state.waiting_for.clone());
     }
-    if let Some(waiting_for) = begin_pending_trigger_target_selection(state)? {
+    if let Some(waiting_for) = begin_pending_trigger_target_selection_with_events(state, events)? {
         return Ok(waiting_for);
     }
 
@@ -956,7 +956,7 @@ pub(super) fn handle_empty_attackers(
     if matches!(state.waiting_for, WaitingFor::OrderTriggers { .. }) {
         return Ok(state.waiting_for.clone());
     }
-    if let Some(waiting_for) = begin_pending_trigger_target_selection(state)? {
+    if let Some(waiting_for) = begin_pending_trigger_target_selection_with_events(state, events)? {
         return Ok(waiting_for);
     }
 
@@ -976,7 +976,7 @@ pub(super) fn handle_empty_blockers(
 
 pub(super) fn next_blocker_or_finish_declaration(
     state: &mut GameState,
-    _events: &mut Vec<GameEvent>,
+    events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
     if let Some(player) = super::combat::next_defending_player_to_declare_blockers(state) {
         return Ok(super::combat::build_declare_blockers_waiting_for(
@@ -993,7 +993,7 @@ pub(super) fn next_blocker_or_finish_declaration(
         .map(|combat| std::mem::take(&mut combat.pending_blocker_declaration_events))
         .unwrap_or_default();
     if let Some(prompt) =
-        process_declaration_triggers_with_delayed_phase(state, &blocker_events, _events)
+        process_declaration_triggers_with_delayed_phase(state, &blocker_events, events)
     {
         return Ok(prompt);
     }
@@ -1003,7 +1003,7 @@ pub(super) fn next_blocker_or_finish_declaration(
     if matches!(state.waiting_for, WaitingFor::OrderTriggers { .. }) {
         return Ok(state.waiting_for.clone());
     }
-    if let Some(waiting_for) = begin_pending_trigger_target_selection(state)? {
+    if let Some(waiting_for) = begin_pending_trigger_target_selection_with_events(state, events)? {
         return Ok(waiting_for);
     }
 

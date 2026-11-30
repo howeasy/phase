@@ -223,7 +223,7 @@ fn push_first_resolver_refuses_in_construction_entry() {
 /// target-requiring trigger with zero legal targets is dropped without
 /// pushing to the stack or leaving a cursor.
 #[test]
-fn push_first_no_legal_targets_drops_trigger_silently() {
+fn push_first_no_legal_targets_retires_the_placement_without_priority() {
     let mut state = setup();
     state.active_player = PlayerId(0);
     state.priority_player = PlayerId(0);
@@ -232,10 +232,21 @@ fn push_first_no_legal_targets_drops_trigger_silently() {
     // opponent creature.
     let source = make_source_with_trigger(&mut state);
     let stack_before = state.stack.len();
-    process_triggers(
+    let mut events = Vec::new();
+    super::process_triggers_observing(
         &mut state,
         &[zone_changed_event(source, Zone::Hand, Zone::Battlefield)],
+        None,
+        &mut events,
     );
+    let entry = events.iter().find_map(|e| match e {
+        GameEvent::AbilityTriggered { source_id, stack_entry, .. } if *source_id == source => *stack_entry,
+        _ => None,
+    }).expect("a removed trigger keeps its placement identity");
+    assert_ne!(entry, source);
+    assert_eq!(events.iter().filter(|e| matches!(e, GameEvent::StackResolved {
+        object_id, outcome: crate::types::events::StackResolutionOutcome::NoLegalTarget
+    } if *object_id == entry)).count(), 1);
 
     assert_eq!(
         state.stack.len(),

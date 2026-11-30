@@ -3,8 +3,8 @@
 //! from the production entry points (`GameRunner` casts, real activations) and
 //! the negatives the CR makes easy to get wrong:
 //!
-//! - a spell whose every target is illegal reports `AllTargetsIllegal` and only
-//!   then moves to its graveyard (CR 608.2b);
+//! - a spell whose every target is illegal reports `AllTargetsIllegal` when
+//!   its final move is delivered (CR 608.2b);
 //! - a normal resolution reports `Resolved` (the positive control);
 //! - an activated ability fizzles the same way;
 //! - some-but-not-all illegal targets still resolve (CR 608.2b's Plague Spores
@@ -13,9 +13,8 @@
 //! - a fizzled flashback spell reports the fizzle but still exiles instead of
 //!   going to the graveyard (CR 702.34a).
 
-use engine::game::scenario::{CastOutcome, GameRunner, GameScenario, P0, P1};
+use engine::game::scenario::{CastCommit, GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
-use engine::game::zones;
 use engine::types::ability::{EffectKind, TargetRef};
 use engine::types::actions::GameAction;
 use engine::types::events::{GameEvent, StackResolutionOutcome};
@@ -71,7 +70,7 @@ fn all_stack_outcomes(events: &[GameEvent]) -> Vec<StackResolutionOutcome> {
 }
 
 /// A Lightning Bolt at a P1 Grizzly Bears, with the mana to cast it.
-fn bolt_board() -> (GameRunner, ObjectId, ObjectId) {
+fn bolt_board() -> (GameRunner, ObjectId, ObjectId, ObjectId) {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let bear = scenario.add_creature(P1, "Grizzly Bears", 2, 2).id();
@@ -80,16 +79,40 @@ fn bolt_board() -> (GameRunner, ObjectId, ObjectId) {
         .with_mana_cost(cost(&[ManaCostShard::Red], 0))
         .id();
     scenario.with_mana_pool(P0, mana(1, ManaType::Red));
-    let runner = scenario.build();
-    (runner, bolt, bear)
+    let unsummon = add_response(&mut scenario, "Unsummon", ManaType::Blue);
+    (scenario.build(), bolt, bear, unsummon)
+}
+
+fn add_response(scenario: &mut GameScenario, name: &str, color: ManaType) -> ObjectId {
+    scenario.with_mana_pool(P1, mana(1, color));
+    scenario.add_real_card(P1, name, Zone::Hand, crate::support::shared_card_db().unwrap())
+}
+
+fn respond(commit: &mut CastCommit<'_>, spell: ObjectId, target: ObjectId) {
+    if matches!(commit.state().waiting_for, WaitingFor::Priority { player: P0 }) {
+        commit.act(GameAction::PassPriority).unwrap();
+    }
+    assert!(matches!(commit.state().waiting_for, WaitingFor::Priority { player: P1 }));
+    commit.cast(spell).target_object(target).commit();
+    commit.act(GameAction::PassPriority).unwrap();
+    let resolved = commit.act(GameAction::PassPriority).unwrap();
+    assert_eq!(stack_outcomes(&resolved.events, spell), [StackResolutionOutcome::Resolved]);
+}
+
+fn assert_exit_then_report(events: &[GameEvent], spell: ObjectId, zone: Zone, outcome: StackResolutionOutcome) {
+    let exit = events.iter().position(|event| matches!(event,
+        GameEvent::ZoneChanged { object_id, from: Some(Zone::Stack), to, .. }
+        if *object_id == spell && *to == zone)).expect("the final move was delivered");
+    assert!(stack_outcomes(&events[..exit], spell).is_empty());
+    assert_eq!(stack_outcomes(&events[exit + 1..], spell), [outcome]);
 }
 
 /// CR 608.2b: with every target illegal the spell doesn't resolve. Exactly one
 /// `StackResolved` carries `AllTargetsIllegal`, and the spell still reaches the
-/// graveyard (its default destination, CR 608.2n).
+/// graveyard under CR 608.2b.
 #[test]
 fn spell_fizzle_reports_all_targets_illegal() {
-    let (mut runner, bolt, bear) = bolt_board();
+    let (mut runner, bolt, bear, unsummon) = bolt_board();
 
     let mut commit = runner.cast(bolt).target_object(bear).commit();
     let entry = commit
@@ -98,7 +121,8 @@ fn spell_fizzle_reports_all_targets_illegal() {
         .back()
         .expect("the bolt is on the stack")
         .id;
-    zones::move_to_zone(commit.state_mut(), bear, Zone::Graveyard, &mut Vec::new());
+    respond(&mut commit, unsummon, bear);
+    assert_eq!(commit.state().objects[&bear].zone, Zone::Hand);
     let outcome = commit.resolve();
 
     assert_eq!(
@@ -114,7 +138,7 @@ fn spell_fizzle_reports_all_targets_illegal() {
     assert_eq!(
         outcome.zone_of(bolt),
         Zone::Graveyard,
-        "CR 608.2n: the fizzled spell is still put into its owner's graveyard"
+        "CR 608.2b: the fizzled spell is put into its owner's graveyard"
     );
 }
 
@@ -129,9 +153,11 @@ fn parked_fizzle_is_reported_with_its_replaced_stack_exit() {
     let bear = scenario.add_creature(P1, "Grizzly Bears", 2, 2).id();
     let bolt = scenario.add_real_card(P0, "Lightning Bolt", Zone::Hand, db);
     scenario.with_mana_pool(P0, mana(1, ManaType::Red));
+    let blink = add_response(&mut scenario, "Ephemerate", ManaType::White);
     let mut runner = scenario.build();
     let mut cast = runner.cast(bolt).target_object(bear).commit();
-    zones::move_to_zone(cast.state_mut(), bear, Zone::Hand, &mut Vec::new());
+    respond(&mut cast, blink, bear);
+    assert_eq!(cast.state().objects[&bear].zone, Zone::Battlefield);
     cast.act(GameAction::PassPriority).unwrap();
     let prompt = cast.act(GameAction::PassPriority).unwrap();
     assert!(matches!(
@@ -144,8 +170,31 @@ fn parked_fizzle_is_reported_with_its_replaced_stack_exit() {
     ));
     assert_eq!(cast.state().objects[&bolt].zone, Zone::Stack);
     assert!(stack_outcomes(&prompt.events, bolt).is_empty());
+    for viewer in [Some(P0), Some(P1), None] {
+        let wire = serde_json::to_value(engine::game::derived_views::ClientGameStateRef::wrap(cast.state(), viewer)).unwrap();
+        assert!(wire["state"].get("resolving_stack_outcome").is_none());
+        assert!(!wire.to_string().contains("\"terminal_spell_report\""));
+    }
 
     let saved = serde_json::to_vec(&PersistedGameState::capture(cast.state().clone())).unwrap();
+    let archive: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    assert!(archive["state"]["resolving_stack_outcome"].is_object());
+    let path = "/state/resolving_stack_outcome/SpellDelivery";
+    for (suffix, bad) in [
+        ("/outcome", serde_json::json!("Resolved")),
+        ("/destination", serde_json::json!("Hand")),
+        ("/spell/incarnation", serde_json::json!(u64::MAX)),
+    ] {
+        let mut corrupt = archive.clone();
+        *corrupt.pointer_mut(&format!("{path}{suffix}")).expect("current writer obligation") = bad;
+        assert!(restore_archive(corrupt).is_err(), "{suffix}");
+    }
+    let mut wrong_wait = archive.clone();
+    wrong_wait["state"]["waiting_for"] = serde_json::to_value(WaitingFor::Priority { player: P0 }).unwrap();
+    assert!(restore_archive(wrong_wait).is_err());
+    let mut two_owners = archive;
+    two_owners["state"]["resolving_spell_final_part"] = serde_json::json!({ "spell": bolt });
+    assert!(restore_archive(two_owners).is_err());
     *cast.state_mut() = serde_json::from_slice::<PersistedGameState>(&saved)
         .unwrap()
         .into_game_state()
@@ -154,14 +203,13 @@ fn parked_fizzle_is_reported_with_its_replaced_stack_exit() {
         .act(GameAction::ChooseReplacement { index: 1 })
         .unwrap();
     assert!(matches!(delivered.waiting_for, WaitingFor::Priority { .. }));
-    assert!(delivered.events.iter().any(|event| matches!(
-        event, GameEvent::ZoneChanged { object_id, from: Some(Zone::Stack), to: Zone::Exile, .. }
-            if *object_id == bolt
-    )));
-    assert_eq!(
-        stack_outcomes(&delivered.events, bolt),
-        [StackResolutionOutcome::AllTargetsIllegal]
-    );
+    assert_exit_then_report(&delivered.events, bolt, Zone::Exile, StackResolutionOutcome::AllTargetsIllegal);
+    assert!(stack_outcomes(&cast.act(GameAction::PassPriority).unwrap().events, bolt).is_empty());
+}
+
+fn restore_archive(value: serde_json::Value) -> Result<engine::types::game_state::GameState, String> {
+    serde_json::from_value::<PersistedGameState>(value).map_err(|e| e.to_string())?
+        .into_game_state().map_err(|e| e.to_string())
 }
 
 #[test]
@@ -184,19 +232,18 @@ fn mutate_is_reported_only_after_the_merge() {
             if *merging_id == spell && *target_id == host
     ));
     assert!(stack_outcomes(prompt.events(), spell).is_empty());
-    let merged = runner
-        .act(GameAction::ChooseMutateMergeSide {
-            side: engine::game::merge::MergeSide::Bottom,
-        })
-        .unwrap();
-    assert_eq!(
-        runner.state().objects[&host].merged_components,
-        [host, spell]
-    );
-    assert_eq!(
-        stack_outcomes(&merged.events, spell),
-        [StackResolutionOutcome::Resolved]
-    );
+    use engine::game::merge::MergeSide;
+    let archive = serde_json::to_vec(&PersistedGameState::capture(runner.state().clone())).unwrap();
+    for (side, expected) in [(MergeSide::Bottom, [host, spell]), (MergeSide::Top, [spell, host])] {
+        *runner.state_mut() = serde_json::from_slice::<PersistedGameState>(&archive).unwrap().into_game_state().unwrap();
+        let merged = runner.act(GameAction::ChooseMutateMergeSide { side }).unwrap();
+        assert_eq!(runner.state().objects[&host].merged_components, expected);
+        let mutation = merged.events.iter().position(|e| matches!(e, GameEvent::Mutated { merged_id, merging_id, .. }
+            if *merged_id == host && *merging_id == spell)).unwrap();
+        assert!(stack_outcomes(&merged.events[..mutation], spell).is_empty());
+        assert_eq!(stack_outcomes(&merged.events[mutation+1..], spell), [StackResolutionOutcome::Resolved]);
+        assert!(runner.act(GameAction::ChooseMutateMergeSide { side }).is_err());
+    }
 }
 
 #[test]
@@ -242,7 +289,7 @@ fn clone_is_reported_only_after_its_last_entry_choice() {
 /// the bolt's 3 damage kills the 2/2.
 #[test]
 fn normal_spell_resolution_reports_resolved() {
-    let (mut runner, bolt, bear) = bolt_board();
+    let (mut runner, bolt, bear, _) = bolt_board();
 
     let commit = runner.cast(bolt).target_object(bear).commit();
     let entry = commit
@@ -282,6 +329,7 @@ fn activated_ability_fizzle_reports_all_targets_illegal() {
     let sorcerer = scenario
         .add_creature_from_oracle(P0, "Prodigal Sorcerer", 1, 1, PRODIGAL_SORCERER)
         .id();
+    let unsummon = add_response(&mut scenario, "Unsummon", ManaType::Blue);
     let mut runner = scenario.build();
 
     runner
@@ -311,7 +359,13 @@ fn activated_ability_fizzle_reports_all_targets_illegal() {
         .expect("the ability is on the stack")
         .id;
 
-    zones::move_to_zone(runner.state_mut(), bear, Zone::Graveyard, &mut Vec::new());
+    if matches!(runner.state().waiting_for, WaitingFor::Priority { player: P0 }) {
+        runner.act(GameAction::PassPriority).unwrap();
+    }
+    runner.cast(unsummon).target_object(bear).commit();
+    runner.act(GameAction::PassPriority).unwrap();
+    runner.act(GameAction::PassPriority).unwrap();
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Hand);
     runner.act(GameAction::PassPriority).expect("P0 passes");
     let resolved = runner.act(GameAction::PassPriority).expect("P1 passes");
 
@@ -374,6 +428,7 @@ fn some_of_several_targets_illegal_still_resolves() {
         .with_mana_cost(cost(&[ManaCostShard::Red], 0))
         .id();
     scenario.with_mana_pool(P0, mana(1, ManaType::Red));
+    let unsummon = add_response(&mut scenario, "Unsummon", ManaType::Blue);
     let mut runner = scenario.build();
 
     let mut commit = runner
@@ -390,7 +445,7 @@ fn some_of_several_targets_illegal_still_resolves() {
         .back()
         .expect("Forked Bolt is on the stack")
         .id;
-    zones::move_to_zone(commit.state_mut(), first, Zone::Graveyard, &mut Vec::new());
+    respond(&mut commit, unsummon, first);
     let outcome = commit.resolve();
 
     assert_eq!(
@@ -494,6 +549,7 @@ fn flashback_fizzle_reports_fizzle_and_exiles() {
         P0,
         [mana(1, ManaType::Red), mana(4, ManaType::Colorless)].concat(),
     );
+    let unsummon = add_response(&mut scenario, "Unsummon", ManaType::Blue);
     let mut runner = scenario.build();
 
     let mut commit = runner
@@ -507,7 +563,7 @@ fn flashback_fizzle_reports_fizzle_and_exiles() {
         .back()
         .expect("Firebolt is on the stack")
         .id;
-    zones::move_to_zone(commit.state_mut(), bear, Zone::Graveyard, &mut Vec::new());
+    respond(&mut commit, unsummon, bear);
     let outcome = commit.resolve();
 
     assert_eq!(
@@ -534,24 +590,232 @@ fn flashback_fizzle_reports_fizzle_and_exiles() {
     );
 }
 
-/// The destination is not assumed: the non-flashback sibling of the flashback
-/// row goes to the graveyard with the same fizzle outcome.
 #[test]
-fn non_flashback_fizzle_goes_to_graveyard() {
-    let (mut runner, bolt, bear) = bolt_board();
-    let mut commit = runner.cast(bolt).target_object(bear).commit();
-    let entry = commit
-        .state()
-        .stack
-        .back()
-        .expect("the bolt is on the stack")
-        .id;
-    zones::move_to_zone(commit.state_mut(), bear, Zone::Graveyard, &mut Vec::new());
-    let outcome: CastOutcome = commit.resolve();
+fn successful_bolt_reports_after_its_replaced_exit_not_after_damage() {
+    let db = crate::support::shared_card_db().unwrap();
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for _ in 0..2 { scenario.add_real_card(P1, "Rest in Peace", Zone::Battlefield, db); }
+    let bolt = scenario.add_real_card(P0, "Lightning Bolt", Zone::Hand, db);
+    scenario.with_mana_pool(P0, mana(1, ManaType::Red));
+    let mut runner = scenario.build();
+    runner.cast(bolt).target_player(P1).commit();
+    runner.act(GameAction::PassPriority).unwrap();
+    let prompt = runner.act(GameAction::PassPriority).unwrap();
+    assert!(matches!(prompt.waiting_for, WaitingFor::ReplacementChoice { .. }));
+    assert_eq!(runner.life(P1), 17);
+    assert!(stack_outcomes(&prompt.events, bolt).is_empty());
+    let archive = serde_json::to_value(PersistedGameState::capture(runner.state().clone())).unwrap();
+    let delivered = runner.act(GameAction::ChooseReplacement { index: 0 }).unwrap();
+    assert_exit_then_report(&delivered.events, bolt, Zone::Exile, StackResolutionOutcome::Resolved);
+    *runner.state_mut() = restore_archive(archive).unwrap();
+    let restored = runner.act(GameAction::ChooseReplacement { index: 0 }).unwrap();
+    assert_eq!(restored.events, delivered.events);
+    assert_eq!(restored.waiting_for, delivered.waiting_for);
+    assert!(stack_outcomes(&runner.act(GameAction::PassPriority).unwrap().events, bolt).is_empty());
+}
 
-    assert_eq!(
-        stack_outcomes(outcome.events(), entry),
-        vec![StackResolutionOutcome::AllTargetsIllegal]
-    );
-    assert_eq!(outcome.zone_of(bolt), Zone::Graveyard);
+#[test]
+fn cipher_accept_and_decline_report_with_the_move_not_the_offer() {
+    let db = crate::support::shared_card_db().unwrap();
+    for encode in [false, true] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let host = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
+        let spell = scenario.add_real_card(P0, "Last Thoughts", Zone::Hand, db);
+        let drawn = scenario.add_real_card(P0, "Island", Zone::Library, db);
+        scenario.with_mana_pool(P0, mana(4, ManaType::Blue));
+        let mut runner = scenario.build();
+        runner.cast(spell).commit();
+        runner.act(GameAction::PassPriority).unwrap();
+        let offer = runner.act(GameAction::PassPriority).unwrap();
+        assert!(matches!(offer.waiting_for, WaitingFor::CipherEncodeChoice { .. }));
+        assert_eq!(runner.state().objects[&drawn].zone, Zone::Hand);
+        assert!(stack_outcomes(&offer.events, spell).is_empty());
+        let result = runner.act(GameAction::CipherEncode { creature: encode.then_some(host) }).unwrap();
+        assert_exit_then_report(&result.events, spell, if encode { Zone::Exile } else { Zone::Graveyard }, StackResolutionOutcome::Resolved);
+        assert_eq!(engine::game::cipher::encoded_cards_on_creature(runner.state(), host).contains(&spell), encode);
+    }
+}
+
+#[test]
+fn looters_activation_reports_after_the_discard() {
+    let db = crate::support::shared_card_db().unwrap();
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let looter = scenario.add_real_card(P0, "Merfolk Looter", Zone::Battlefield, db);
+    let retained = scenario.add_real_card(P0, "Island", Zone::Library, db);
+    let discard = scenario.add_real_card(P0, "Plains", Zone::Hand, db);
+    let mut runner = scenario.build();
+    runner.act(GameAction::ActivateAbility { source_id: looter, ability_index: 0, payment_mode: CastPaymentMode::Auto }).unwrap();
+    let entry = runner.state().stack.back().unwrap().id;
+    runner.act(GameAction::PassPriority).unwrap();
+    let prompt = runner.act(GameAction::PassPriority).unwrap();
+    assert!(matches!(prompt.waiting_for, WaitingFor::DiscardChoice { .. }));
+    assert!(stack_outcomes(&prompt.events, entry).is_empty());
+    let done = runner.act(GameAction::SelectCards { cards: vec![discard] }).unwrap();
+    assert_eq!(runner.state().objects[&retained].zone, Zone::Hand);
+    assert_eq!(runner.state().objects[&discard].zone, Zone::Graveyard);
+    assert_eq!(stack_outcomes(&done.events, entry), [StackResolutionOutcome::Resolved]);
+}
+
+fn vandal_in_hand(scenario: &mut GameScenario) -> ObjectId {
+    scenario.add_creature_to_hand_from_oracle(P0, "Manic Vandal", 2, 2, "When this creature enters, destroy target artifact.")
+        .with_subtypes(vec!["Human", "Warrior"])
+        .with_mana_cost(cost(&[ManaCostShard::Red], 2)).id()
+}
+
+#[test]
+fn vandal_with_no_artifact_has_one_placement_identity_but_no_resolving_trigger() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let vandal = vandal_in_hand(&mut scenario);
+    scenario.with_mana_pool(P0, mana(3, ManaType::Red));
+    let mut runner = scenario.build();
+    runner.cast(vandal).commit();
+    use engine::game::engine_resolve_batch::{resolve_all_fast_forward, ResolveAllCallbackDecision};
+    let batch = resolve_all_fast_forward(runner.state_mut(), P0, 0, |_, _| ResolveAllCallbackDecision::Action(GameAction::PassPriority)).unwrap();
+    assert_eq!(batch.items_resolved, 1);
+    let triggers: Vec<_> = batch.events.iter().filter_map(|event| match event {
+        GameEvent::AbilityTriggered { source_id, stack_entry, .. } if *source_id == vandal => *stack_entry,
+        _ => None,
+    }).collect();
+    let [entry] = triggers.as_slice() else { panic!("expected one placement, got {triggers:?}") };
+    assert_ne!(*entry, vandal);
+    assert_eq!(stack_outcomes(&batch.events, vandal), [StackResolutionOutcome::Resolved]);
+    assert_eq!(stack_outcomes(&batch.events, *entry), [StackResolutionOutcome::NoLegalTarget]);
+    assert!(runner.state().stack.is_empty() && runner.state().pending_trigger.is_none());
+    assert!(stack_outcomes(&runner.act(GameAction::PassPriority).unwrap().events, *entry).is_empty());
+}
+
+#[test]
+fn blink_invalidates_mutate_without_countering_the_creature_spell() {
+    let db = crate::support::shared_card_db().unwrap();
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let host = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
+    let spell = scenario.add_real_card(P0, "Gemrazer", Zone::Hand, db);
+    let blink = scenario.add_real_card(P0, "Ephemerate", Zone::Hand, db);
+    scenario.with_mana_pool(P0, [mana(3, ManaType::Green), mana(1, ManaType::White)].concat());
+    let mut runner = scenario.build();
+    let mut cast = runner.cast(spell).alternative_cast(engine::types::actions::AlternativeCastDecision::Alternative)
+        .casting_variant(CastingVariant::Mutate).target_object(host).commit();
+    let original = cast.state().objects[&host].incarnation;
+    cast.cast(blink).target_object(host).commit();
+    let outcome = cast.resolve();
+    assert_ne!(outcome.state().objects[&host].incarnation, original);
+    assert_eq!(outcome.zone_of(host), Zone::Battlefield);
+    assert_eq!(outcome.zone_of(spell), Zone::Battlefield);
+    assert!(outcome.state().objects[&host].merged_components.is_empty());
+    assert!(!outcome.events().iter().any(|e| matches!(e, GameEvent::Mutated { .. })));
+    assert_eq!(stack_outcomes(outcome.events(), spell), [StackResolutionOutcome::Resolved]);
+}
+
+#[test]
+fn bestow_resolves_as_a_creature_after_unsummon() {
+    let db = crate::support::shared_card_db().unwrap();
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let host = scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
+    let herald = scenario.add_real_card(P0, "Herald of Torment", Zone::Hand, db);
+    scenario.with_mana_pool(P0, [mana(3, ManaType::Colorless), mana(2, ManaType::Black)].concat());
+    let bounce = add_response(&mut scenario, "Unsummon", ManaType::Blue);
+    let mut runner = scenario.build();
+    let mut cast = runner.cast(herald).alternative_cast(engine::types::actions::AlternativeCastDecision::Alternative)
+        .casting_variant(CastingVariant::Bestow).target_object(host).commit();
+    respond(&mut cast, bounce, host);
+    let outcome = cast.resolve();
+    let permanent = &outcome.state().objects[&herald];
+    assert_eq!(permanent.zone, Zone::Battlefield);
+    assert!(permanent.card_types.core_types.contains(&engine::types::card_type::CoreType::Creature));
+    assert!(!permanent.card_types.subtypes.iter().any(|ty| ty == "Aura"));
+    assert!(permanent.attached_to.is_none() && permanent.bestow_form.is_none());
+    assert_eq!(permanent.cast_variant_paid.map(|(v, _)| v), Some(engine::types::ability::CastVariantPaid::Bestow));
+    assert_eq!(stack_outcomes(outcome.events(), herald), [StackResolutionOutcome::Resolved]);
+}
+
+#[test]
+fn station_reports_only_after_the_counter_replacement() {
+    use engine::types::counter::CounterType;
+    let db = crate::support::shared_card_db().unwrap();
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let ship = scenario.add_real_card(P0, "The Seriema", Zone::Battlefield, db);
+    let bear = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
+    for _ in 0..2 { scenario.add_real_card(P0, "Doubling Season", Zone::Battlefield, db); }
+    let mut runner = scenario.build();
+    runner.act(GameAction::ActivateStation { spacecraft_id: ship, creature_id: None }).unwrap();
+    runner.act(GameAction::ActivateStation { spacecraft_id: ship, creature_id: Some(bear) }).unwrap();
+    let entry = runner.state().stack.back().unwrap().id;
+    runner.act(GameAction::PassPriority).unwrap();
+    let prompt = runner.act(GameAction::PassPriority).unwrap();
+    assert!(matches!(prompt.waiting_for, WaitingFor::ReplacementChoice { .. }));
+    assert!(stack_outcomes(&prompt.events, entry).is_empty());
+    assert!(!prompt.events.iter().any(|event| matches!(event, GameEvent::Stationed { .. })));
+    let result = runner.act(GameAction::ChooseReplacement { index: 0 }).unwrap();
+    assert_eq!(runner.state().objects[&ship].counters.get(&CounterType::Generic("charge".into())), Some(&8));
+    assert_eq!(result.events.iter().filter(|e| matches!(e, GameEvent::Stationed { spacecraft_id, creature_id, .. } if *spacecraft_id == ship && *creature_id == bear)).count(), 1);
+    assert_eq!(stack_outcomes(&result.events, entry), [StackResolutionOutcome::Resolved]);
+}
+
+#[test]
+fn placed_vandal_trigger_fizzles_only_after_its_artifact_leaves() {
+    let db = crate::support::shared_card_db().unwrap();
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let vandal = vandal_in_hand(&mut scenario);
+    let thopter = scenario.add_real_card(P1, "Ornithopter", Zone::Battlefield, db);
+    let bounce = add_response(&mut scenario, "Unsummon", ManaType::Blue);
+    scenario.with_mana_pool(P0, mana(3, ManaType::Red));
+    let mut runner = scenario.build();
+    let mut cast = runner.cast(vandal).commit();
+    cast.act(GameAction::PassPriority).unwrap();
+    let entered = cast.act(GameAction::PassPriority).unwrap();
+    assert_eq!(stack_outcomes(&entered.events, vandal), [StackResolutionOutcome::Resolved]);
+    let trigger = cast.state().stack.back().expect("placed artifact destruction trigger");
+    assert_eq!(trigger.source_id, vandal);
+    let id = trigger.id;
+    respond(&mut cast, bounce, thopter);
+    let outcome = cast.resolve();
+    assert_eq!(outcome.zone_of(thopter), Zone::Hand);
+    assert_eq!(stack_outcomes(outcome.events(), id), [StackResolutionOutcome::AllTargetsIllegal]);
+}
+
+#[test]
+fn invoke_calamity_and_rest_in_peace_order_the_free_bolts_final_move() {
+    let db = crate::support::shared_card_db().unwrap();
+    for fizzle in [false, true] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        scenario.add_real_card(P1, "Rest in Peace", Zone::Battlefield, db);
+        let invoke = scenario.add_real_card(P0, "Invoke Calamity", Zone::Hand, db);
+        let bolt = scenario.add_real_card(P0, "Lightning Bolt", Zone::Hand, db);
+        let bear = scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
+        let bounce = add_response(&mut scenario, "Unsummon", ManaType::Blue);
+        scenario.with_mana_pool(P0, mana(5, ManaType::Red));
+        let mut runner = scenario.build();
+        let mut cast = runner.cast(invoke).commit();
+        for _ in 0..12 {
+            let action = match &cast.state().waiting_for {
+                WaitingFor::Priority { .. } if cast.state().objects[&invoke].zone == Zone::Exile => break,
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect { accept: true },
+                WaitingFor::CastOffer { .. } => GameAction::FreeCastWindowChoice { selection: (cast.state().objects[&bolt].zone == Zone::Hand).then_some(bolt) },
+                WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget { target: Some(if fizzle { TargetRef::Object(bear) } else { TargetRef::Player(P1) }) },
+                wait => panic!("unexpected Invoke Calamity prompt: {wait:?}"),
+            };
+            cast.act(action).unwrap();
+        }
+        assert_eq!(cast.state().objects[&invoke].zone, Zone::Exile);
+        assert_eq!(cast.state().stack.back().unwrap().id, bolt);
+        if fizzle { respond(&mut cast, bounce, bear); }
+        cast.act(GameAction::PassPriority).unwrap();
+        let order = cast.act(GameAction::PassPriority).unwrap();
+        assert!(matches!(order.waiting_for, WaitingFor::ReplacementChoice { candidate_count: 2, .. }));
+        assert_eq!(cast.state().objects[&bolt].zone, Zone::Stack);
+        assert_eq!(cast.state().players[1].life, if fizzle { 20 } else { 17 });
+        assert!(stack_outcomes(&order.events, bolt).is_empty());
+        let terminal = cast.act(GameAction::ChooseReplacement { index: 0 }).unwrap();
+        assert_exit_then_report(&terminal.events, bolt, Zone::Exile, if fizzle { StackResolutionOutcome::AllTargetsIllegal } else { StackResolutionOutcome::Resolved });
+    }
 }

@@ -4173,16 +4173,13 @@ impl FormatConfig {
         }
     }
 
-    /// Per-seat starting life for a session being built with `player_count`
-    /// seats. The count only matters for Archenemy Commander heroes (see
-    /// below); every other format ignores it, and [`Self::starting_life_seeds`]
-    /// — the sole production caller, through `GameState::new` — always passes
-    /// the session's seat count.
+    /// Ordinary seat share; classic Horde retains its historical placeholder.
     pub fn starting_life_for_player(&self, player: PlayerId, player_count: usize) -> i32 {
         match self.topology() {
             FormatTopology::IndividualSeats => self.starting_life,
             FormatTopology::FixedTeams { team_size, .. } => {
                 self.starting_life / i32::from(team_size)
+                    + if player.0 % team_size == 0 { self.starting_life % i32::from(team_size) } else { 0 }
             }
             // Horde and Archenemy both map to OneVsMany, so the format must be
             // distinguished here.
@@ -4239,82 +4236,50 @@ impl FormatConfig {
     /// the first survivor), a Boss Horde seat's per-stage life, and the classic
     /// Horde seat's lack of a life total.
     ///
-    /// Setup-time variations that change a starting total belong HERE, as an
-    /// input to the seed, so the seeded `Player::life` and the published value
-    /// change together. The engine currently runs none: the whole Vanguard
-    /// variant (CR 902) is unimplemented, not merely its ±5 life adjustment
-    /// (`coverage::VANGUARD_RUNTIME_GAP`), and no card or format hook edits a
-    /// starting total during setup. Publication is recomputed from this
-    /// function, never from `Player::life`, so a future rule that bypassed it
-    /// would leave a display drawing the stale bar.
+    /// Setup-time modifiers belong here, not in the viewer projection.
     pub fn starting_life_seeds(&self, player_count: usize) -> Vec<SeatStartingLife> {
         // `GameState::new` takes the seat count as `u8`, so this is the whole
         // representable range; a longer roster cannot be addressed by `PlayerId`.
         debug_assert!(player_count <= usize::from(u8::MAX));
-        let mut seeds: Vec<SeatStartingLife> = (0..player_count)
-            .map(|seat| {
-                SeatStartingLife::Life(
-                    self.starting_life_for_player(PlayerId(seat as u8), player_count),
-                )
-            })
-            .collect();
         if self.format != GameFormat::Horde {
-            return seeds;
+            return (0..player_count).map(|seat|
+                SeatStartingLife::Life(self.starting_life_for_player(PlayerId(seat as u8), player_count))
+            ).collect();
         }
-
-        // The Horde designates the primary archenemy seat plus one seat per
-        // co-Horde deck. Filter to seats that exist in this roster, exactly as
-        // `GameState::new` does for the published `horde_seats`.
-        let horde_seats: Vec<usize> = self
-            .horde_designated_seats()
-            .into_iter()
-            .map(|id| usize::from(id.0))
-            .filter(|seat| *seat < player_count)
-            .collect();
-        let survivors: Vec<usize> = (0..player_count)
-            .filter(|seat| !horde_seats.contains(seat))
-            .collect();
-
-        if !survivors.is_empty() {
-            // The survivors share ONE combined total (CR 810.8/810.9a, pooled
-            // via `topology::has_shared_life`): base plus a delta per survivor
-            // beyond the first. The ruleset owns both halves (community 100,
-            // −15; Theros 20, 0); the format-wide `starting_life` is the
-            // fallback for a config built without a ruleset.
-            let (base_life, delta) =
-                self.horde_ruleset
-                    .as_ref()
-                    .map_or((self.starting_life, 0), |ruleset| {
-                        (
-                            ruleset.combined_base_life,
-                            ruleset.per_extra_survivor_life_delta,
-                        )
-                    });
-            let survivor_count = survivors.len() as i32;
-            let combined_total = base_life + delta * (survivor_count - 1);
-            let base = combined_total / survivor_count;
-            let remainder = combined_total - base * survivor_count;
-            for (idx, &seat) in survivors.iter().enumerate() {
-                // Any remainder from an uneven split lands on the first survivor.
-                let extra = if idx == 0 { remainder } else { 0 };
-                seeds[seat] = SeatStartingLife::Life(base + extra);
+        let horde = self.horde_seat_range(player_count);
+        let survivors = player_count - horde.len();
+        if survivors == 0 {
+            return vec![SeatStartingLife::NoLifeTotal; player_count];
+        }
+        let (total, boss) = self.horde_life_totals(survivors)
+            .expect("Horde roster must be admitted before game construction");
+        let share = total / survivors as i32;
+        let mut remainder = total % survivors as i32;
+        (0..player_count).map(|seat| {
+            if horde.contains(&seat) {
+                boss.map_or(SeatStartingLife::NoLifeTotal, SeatStartingLife::Life)
+            } else {
+                SeatStartingLife::Life(share + std::mem::take(&mut remainder))
             }
-        }
+        }).collect()
+    }
 
-        // Boss-deck games (Turtle Team-Up) are the exception to the Horde's
-        // no-life-total rule: the Boss seat keeps a real per-stage life total.
-        let boss_life = self
-            .horde_ruleset
-            .as_ref()
-            .and_then(|ruleset| ruleset.boss_stages.as_ref())
-            .map(|stages| stages.life_for_survivor_count(survivors.len()));
-        for seat in horde_seats {
-            seeds[seat] = match boss_life {
-                Some(life) => SeatStartingLife::Life(life),
-                None => SeatStartingLife::NoLifeTotal,
-            };
+    fn horde_life_totals(&self, survivors: usize) -> Result<(i32, Option<i32>), String> {
+        let (base, delta) = self.horde_ruleset.as_ref().map_or((self.starting_life, 0), |r|
+            (r.combined_base_life, r.per_extra_survivor_life_delta));
+        let pool = i64::from(base) + i64::from(delta) * (survivors as i64 - 1);
+        let boss = self.horde_ruleset.as_ref().and_then(|r| r.boss_stages.as_ref())
+            .map(|stages| stages.life_for_survivor_count(survivors));
+        if !(1..=i64::from(MAX_STARTING_LIFE)).contains(&pool)
+            || boss.is_some_and(|life| !(1..=MAX_STARTING_LIFE).contains(&life)) {
+            return Err(format!("invalid Horde starting totals for {survivors} survivors: pool {pool}, boss {boss:?}"));
         }
-        seeds
+        Ok((pool as i32, boss))
+    }
+
+    pub(crate) fn fixed_team_seed_remainder(&self) -> Option<std::num::NonZeroU8> {
+        let FormatTopology::FixedTeams { team_size, .. } = self.topology() else { return None };
+        std::num::NonZeroU8::new((self.starting_life % i32::from(team_size)) as u8)
     }
 
     /// CR 103.4 + CR 810.4 + CR 904.5 + CR 904.13b: Starting-life quantities
@@ -4325,6 +4290,13 @@ impl FormatConfig {
     /// Commander, 60 for the archenemy and the heroes' shared 60 for each
     /// hero — the team total, not the per-seat split.
     pub fn starting_life_total_for_player(&self, player: PlayerId, player_count: usize) -> i32 {
+        if self.format == GameFormat::Horde {
+            let seats = self.horde_seat_range(player_count);
+            let survivors = player_count - seats.len();
+            let (pool, boss) = self.horde_life_totals(survivors)
+                .expect("validated Horde starting totals");
+            return if seats.contains(&usize::from(player.0)) { boss.unwrap_or(0) } else { pool };
+        }
         match self.topology() {
             FormatTopology::IndividualSeats | FormatTopology::FixedTeams { .. } => {
                 self.starting_life
@@ -4355,19 +4327,17 @@ impl FormatConfig {
     /// designation rule in `GameState::new`. Single authority for the
     /// primary+offsets rule so validation and allocation cannot drift.
     pub fn horde_designated_seats(&self) -> Vec<PlayerId> {
-        if self.format != GameFormat::Horde {
-            return Vec::new();
-        }
-        let Some(primary) = self.archenemy_player() else {
-            return Vec::new();
-        };
-        let deck_count = self
-            .horde_ruleset
-            .as_ref()
-            .map_or(1, |r| r.horde_decks().len());
-        (0..deck_count)
-            .map(|offset| PlayerId(primary.0.saturating_add(offset as u8)))
+        self.horde_seat_range(usize::MAX)
+            .map(|seat| PlayerId(u8::try_from(seat).unwrap_or(u8::MAX)))
             .collect()
+    }
+
+    fn horde_seat_range(&self, roster_len: usize) -> std::ops::Range<usize> {
+        if self.format != GameFormat::Horde { return 0..0; }
+        let Some(primary) = self.archenemy_player() else { return 0..0 };
+        let first = usize::from(primary.0);
+        let end = first + 1 + self.horde_ruleset.as_ref().map_or(0, |rules| rules.co_horde_decks.len());
+        first.min(roster_len)..end.min(roster_len)
     }
 
     /// Bounds a runtime seat count against this format's registry range. Owns
@@ -4545,6 +4515,7 @@ impl FormatConfig {
                     designated.len(),
                 ));
             }
+            self.horde_life_totals(usize::from(player_count) - designated.len())?;
         }
         if let Some(range) = &self.range_of_influence {
             let max_radius = player_count / 2;

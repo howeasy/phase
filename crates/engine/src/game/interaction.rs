@@ -5478,6 +5478,18 @@ fn interaction_choice_id(
     InteractionChoiceId(format!("{}.{}{}", interaction_id.0, namespace, index))
 }
 
+// A pass remains structurally legal after an opposing put. A client acting
+// on a recommendation must answer this revision's decision, not its successor.
+fn exact_choice_id(
+    interaction: &InteractionId, index: usize, action: &GameAction, state: &GameState,
+) -> InteractionChoiceId {
+    if matches!(action, GameAction::PassPriority) {
+        InteractionChoiceId(format!("{}.pass.{}", interaction.0, state.state_revision))
+    } else {
+        interaction_choice_id(interaction, 'c', index)
+    }
+}
+
 /// Stable, opaque identity for an exact serialized action. The interaction
 /// projection and per-object action payload both use this, so consumers never
 /// need to correlate semantic rows by array position.
@@ -7342,7 +7354,7 @@ fn exact_choices(
         .iter()
         .enumerate()
         .map(|(index, candidate)| InteractionChoice {
-            id: interaction_choice_id(interaction_id, 'c', index),
+            id: exact_choice_id(interaction_id, index, &candidate.action, filtered_state),
             surfaces: action_surfaces(&candidate.action, filtered_state),
             status: InteractionChoiceStatus::Available,
         })
@@ -9374,7 +9386,7 @@ fn opportunity_for_slot(
                     .iter()
                     .position(|item| item.action == candidate.action)
                     .map(|index| InteractionResponse::Choose {
-                        choice_id: interaction_choice_id(&slot.interaction_id, 'c', index),
+                        choice_id: exact_choice_id(&slot.interaction_id, index, &candidate.action, authoritative_state),
                     })
             });
             let availability = availability_for_candidates(
@@ -9566,10 +9578,7 @@ pub fn derive_viewer_interaction(
                 .map(|player| player.0)
                 .collect(),
             can_submit: true,
-            auto_pass_recommended: matches!(
-                authoritative_state.waiting_for,
-                WaitingFor::Priority { .. }
-            ) && authoritative_state.auto_pass.contains_key(&viewer),
+            auto_pass_recommended: crate::ai_support::viewer_pass_recommendation(authoritative_state, viewer, None),
             opportunities,
             attachment_fans,
             attachment_views: BTreeMap::new(),
@@ -9679,7 +9688,7 @@ fn attachment_fans_for_slot(
                     candidate.action.source_object().map(|object_id| {
                         (
                             object_id,
-                            interaction_choice_id(&slot.interaction_id, 'c', index),
+                            exact_choice_id(&slot.interaction_id, index, &candidate.action, authoritative_state),
                         )
                     })
                 })
@@ -11954,7 +11963,7 @@ fn materialize_response(
     let action = candidates
         .iter()
         .enumerate()
-        .find(|(index, _)| interaction_choice_id(interaction_id, 'c', *index) == *choice_id)
+        .find(|(index, candidate)| exact_choice_id(interaction_id, *index, &candidate.action, authoritative_state) == *choice_id)
         .map(|(_, candidate)| candidate.action.clone())
         .ok_or(InteractionReasonCode::UnknownChoice)?;
     Ok((action, InteractionProgress::default()))

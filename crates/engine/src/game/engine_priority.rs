@@ -3,7 +3,7 @@ use crate::types::game_state::{GameState, WaitingFor};
 use crate::types::identifiers::ObjectId;
 use crate::types::player::PlayerId;
 
-use super::engine::{begin_pending_trigger_target_selection, check_exile_returns, EngineError};
+use super::engine::{begin_pending_trigger_target_selection_with_events, check_exile_returns, EngineError};
 use super::match_flow;
 use super::players;
 use super::sba;
@@ -518,6 +518,7 @@ fn run_post_action_pipeline_core(
                     state,
                     &filtered_events,
                     Some(action_departures),
+                    events,
                 );
             }
         }
@@ -857,7 +858,7 @@ fn run_post_action_pipeline_core(
         if !players::is_alive(state, player) {
             state.consumed_before_priority_trigger_events.clear();
             // CR 603.3c + CR 603.3d: a trigger this pass placed still announces its choices.
-            if let Some(waiting_for) = begin_pending_trigger_target_selection(state)? {
+            if let Some(waiting_for) = begin_pending_trigger_target_selection_with_events(state, events)? {
                 state.waiting_for = waiting_for;
                 persist_carried_recipient_across_prompt(
                     state,
@@ -899,7 +900,7 @@ fn run_post_action_pipeline_core(
         return Ok(state.waiting_for.clone());
     }
 
-    if let Some(waiting_for) = begin_pending_trigger_target_selection(state)? {
+    if let Some(waiting_for) = begin_pending_trigger_target_selection_with_events(state, events)? {
         state.waiting_for = waiting_for.clone();
         persist_carried_recipient_across_prompt(
             state,

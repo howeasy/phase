@@ -655,6 +655,14 @@ describe("normalizeEvents", () => {
       expect(steps[0].duration).toBe(EVENT_DURATIONS.PowerToughnessChanged);
     });
 
+    it("keeps the departure separate from both surviving creatures' glows", () => {
+      const departed: GameEvent = { type: "ZoneChanged", data: { object_id: 3, from: "Battlefield", to: "Graveyard" } };
+      const first = glow(1, 4, 4);
+      const second = glow(2, 5, 5);
+      expect(normalizeEvents([departed, first, second]).map(step => step.effects.map(({ event }) => event)))
+        .toEqual([[departed], [first, second]]);
+    });
+
     it("collapses a mass pump into one step", () => {
       const steps = normalizeEvents([glow(1, 4, 4), glow(2, 5, 5), glow(3, 6, 6)]);
 

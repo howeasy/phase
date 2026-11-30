@@ -124,9 +124,9 @@ fn stage_faithless_looting() -> LootingBoard {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let looting = scenario.add_real_card(P0, "Faithless Looting", Zone::Hand, db());
-    let discard_a = scenario.add_card_to_hand(P0, "Discard A");
-    let discard_b = scenario.add_card_to_hand(P0, "Discard B");
-    scenario.with_library_top(P0, &["Draw One", "Draw Two", "Pad A", "Pad B"]);
+    let discard_a = scenario.add_real_card(P0, "Plains", Zone::Hand, db());
+    let discard_b = scenario.add_real_card(P0, "Forest", Zone::Hand, db());
+    scenario.with_library_top(P0, &["Island", "Mountain", "Swamp", "Forest"]);
     scenario.add_basic_land(P0, ManaColor::Red);
     let runner = scenario.build();
     LootingBoard {
@@ -2889,20 +2889,18 @@ fn an_exile_return_in_the_final_parts_pass_joins_the_resolutions_batch() {
 // CR 800.4a: a spell whose final part ran and parked its own question.
 // ---------------------------------------------------------------------------
 
-/// "Plain Draw" ("Draw a card.") cast by P0 in a three-player game where P1
+/// Reach Through Mists ("Draw a card.") cast by P0 in a three-player game where P1
 /// controls Rest in Peace and Leyline of the Void: its move off the stack asks
-/// P0 to order the two replacements (CR 616.1). The final part has run (the
-/// spell is reported resolved), but the spell is still on the stack and its
-/// carrier installed.
+/// P0 to order the two replacements. The instructions have finished but the
+/// final move and its report are both outstanding.
 fn plain_draw_parked_on_its_own_moves_ordering() -> (GameRunner, ObjectId, Vec<GameEvent>) {
     let mut scenario = GameScenario::new_n_player(3, 42);
     scenario.at_phase(Phase::PreCombatMain);
     scenario.add_real_card(P1, "Rest in Peace", Zone::Battlefield, db());
     scenario.add_real_card(P1, "Leyline of the Void", Zone::Battlefield, db());
-    let spell = scenario
-        .add_spell_to_hand_from_oracle(P0, "Plain Draw", false, "Draw a card.")
-        .id();
-    scenario.with_library_top(P0, &["Draw One", "Pad"]);
+    let spell = scenario.add_real_card(P0, "Reach Through Mists", Zone::Hand, db());
+    scenario.with_mana_pool(P0, mana(ManaType::Blue, 1));
+    scenario.with_library_top(P0, &["Island", "Forest"]);
     let mut runner = scenario.build();
 
     runner.cast(spell).commit();
@@ -2915,6 +2913,7 @@ fn plain_draw_parked_on_its_own_moves_ordering() -> (GameRunner, ObjectId, Vec<G
     );
     assert_eq!(state.objects[&spell].zone, Zone::Stack);
     assert!(state.stack.is_empty());
+    assert_eq!(stack_resolved_count(&events, spell), 0);
     assert!(
         state.owed_spell_final_part().is_none(),
         "the final part ran and parked its own question"
@@ -2927,8 +2926,7 @@ fn plain_draw_parked_on_its_own_moves_ordering() -> (GameRunner, ObjectId, Vec<G
 }
 
 /// CR 800.4a: the spell is still an object on the stack, owned by P0, so it
-/// leaves the game with P0 rather than being stranded in the stack zone. It
-/// was reported resolved once, when its final part ran.
+/// leaves the game with P0 rather than completing its pending move.
 #[test]
 fn a_spell_whose_final_part_parked_its_own_question_leaves_the_game_with_its_owner() {
     let (mut runner, spell, mut events) = plain_draw_parked_on_its_own_moves_ordering();
@@ -2944,7 +2942,7 @@ fn a_spell_whose_final_part_parked_its_own_question_leaves_the_game_with_its_own
 
     events.extend(run_until_settled(&mut runner, |_| None));
     assert_settled(runner.state());
-    assert_eq!(stack_resolved_count(&events, spell), 1);
+    assert_eq!(stack_resolved_count(&events, spell), 0);
 }
 
 /// CR 800.4a affects only the departing player's objects: P0's question
@@ -2954,6 +2952,7 @@ fn an_unrelated_departure_leaves_a_parked_final_part_to_its_question() {
     let (mut runner, spell, mut events) = plain_draw_parked_on_its_own_moves_ordering();
 
     events.extend(concede(&mut runner, PlayerId(2)));
+    assert_eq!(stack_resolved_count(&events, spell), 0);
     let state = runner.state();
     assert!(
         matches!(state.waiting_for, WaitingFor::ReplacementChoice { player, .. } if player == P0),
@@ -2962,18 +2961,50 @@ fn an_unrelated_departure_leaves_a_parked_final_part_to_its_question() {
     );
     assert_eq!(state.objects[&spell].zone, Zone::Stack);
 
-    events.extend(
-        runner
-            .act(GameAction::ChooseReplacement { index: 0 })
-            .expect("P0 orders the replacements")
-            .events,
-    );
-    events.extend(run_until_settled(&mut runner, |_| None));
+    let answer = runner.act(GameAction::ChooseReplacement { index: 0 }).expect("P0 orders the replacements");
+    assert_eq!(stack_resolved_count(&answer.events, spell), 1);
+    events.extend(answer.events);
+    assert_eq!(stack_resolved_count(&run_until_settled(&mut runner, |_| None), spell), 0);
     let state = runner.state();
     assert_eq!(state.objects[&spell].zone, Zone::Exile);
     assert!(state.resolving_stack_entry.is_none());
     assert_eq!(stack_resolved_count(&events, spell), 1);
     assert_settled(state);
+}
+
+/// CR 805.5b + CR 810.8b: team priority does not transfer the owner's
+/// replacement choice to the representative. Concession removes the team;
+/// it is not an answer to the spell's final move.
+#[test]
+fn nonrepresentative_owns_the_final_move_but_not_a_report_on_team_concession() {
+    let mut s = GameScenario::new_with_format(FormatConfig::two_headed_giant(), 4, 42);
+    s.at_phase(Phase::PreCombatMain);
+    for _ in 0..2 { s.add_real_card(PlayerId(2), "Rest in Peace", Zone::Battlefield, db()); }
+    let spell = s.add_real_card(P1, "Reach Through Mists", Zone::Hand, db());
+    let drawn = s.add_real_card(P1, "Island", Zone::Library, db());
+    s.with_mana_pool(P1, mana(ManaType::Blue, 1));
+    let mut runner = s.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    apply(runner.state_mut(), P1, GameAction::CastSpell {
+        object_id: spell, card_id, targets: vec![], payment_mode: CastPaymentMode::Auto,
+    }).unwrap();
+    let mut prefix = runner.pass_holding_team().unwrap();
+    prefix.extend(runner.pass_holding_team().unwrap());
+    assert_eq!(runner.state().objects[&drawn].zone, Zone::Hand);
+    assert!(matches!(runner.state().waiting_for, WaitingFor::ReplacementChoice { player: P1, .. }));
+    assert_eq!(stack_resolved_count(&prefix, spell), 0);
+    let bytes = serde_json::to_vec(&PersistedGameState::capture(runner.state().clone())).unwrap();
+    let mut restored = serde_json::from_slice::<PersistedGameState>(&bytes).unwrap().into_game_state().unwrap();
+    assert!(apply(&mut restored, P0, GameAction::ChooseReplacement { index: 0 }).is_err());
+    let delivered = apply(&mut restored, P1, GameAction::ChooseReplacement { index: 0 }).unwrap();
+    assert_eq!(restored.objects[&spell].zone, Zone::Exile);
+    assert_eq!(stack_resolved_count(&delivered.events, spell), 1);
+    assert!(matches!(delivered.waiting_for, WaitingFor::Priority { player: P0 }));
+    let after = apply(&mut restored, P1, GameAction::Concede { player_id: P1 }).unwrap();
+    assert_eq!(stack_resolved_count(&after.events, spell), 0);
+    let abandoned = concede(&mut runner, P1);
+    assert!(matches!(runner.state().waiting_for, WaitingFor::GameOver { .. }));
+    assert_eq!(stack_resolved_count(&abandoned, spell), 0);
 }
 
 /// Quest for Ancient Secrets: "Whenever a card is put into your graveyard from
@@ -4087,4 +4118,30 @@ fn a_commandeered_paused_spell_whose_thief_leaves_reverts_to_its_owner_and_finis
     assert_eq!(graveyard(state, P0), vec![mercy]);
     assert_eq!(stack_resolved_count(&events, mercy), 1);
     assert_settled(state);
+}
+
+#[test]
+fn mutate_uses_the_exiled_cards_owner_not_the_siphon_insight_caster() {
+    use engine::game::merge::MergeSide;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let insight = scenario.add_real_card(P0, "Siphon Insight", Zone::Hand, db());
+    let gemrazer = scenario.add_real_card(P1, "Gemrazer", Zone::Library, db());
+    scenario.with_library_top(P1, &["Island"]);
+    let host = scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db());
+    let own = scenario.add_real_card(P0, "Runeclaw Bear", Zone::Battlefield, db());
+    scenario.with_mana_pool(P0, [mana(ManaType::Black, 1), mana(ManaType::Blue, 1), mana(ManaType::Green, 3)].concat());
+    let mut runner = scenario.build();
+    runner.cast(insight).target_player(P1).commit();
+    run_until_settled(&mut runner, |s| matches!(s.waiting_for, WaitingFor::DigChoice { .. })
+        .then(|| GameAction::SelectCards { cards: vec![gemrazer] }));
+    assert_eq!(runner.state().objects[&gemrazer].zone, Zone::Exile);
+    runner.cast(gemrazer).alternative_cast(engine::types::actions::AlternativeCastDecision::Alternative)
+        .casting_variant(engine::types::game_state::CastingVariant::Mutate).target_object(host).commit();
+    pass_until_a_prompt(&mut runner);
+    assert!(matches!(runner.state().waiting_for, WaitingFor::MutateMergeChoice { player: P0, merging_id, target_id } if merging_id == gemrazer && target_id == host));
+    let done = runner.act(GameAction::ChooseMutateMergeSide { side: MergeSide::Bottom }).unwrap();
+    assert_eq!(runner.state().objects[&host].merged_components, [host, gemrazer]);
+    assert!(runner.state().objects[&own].merged_components.is_empty());
+    assert_eq!(stack_resolved_count(&done.events, gemrazer), 1);
 }

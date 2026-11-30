@@ -9919,7 +9919,7 @@ fn hand_alternative_cost_keyword_candidates(
         .keywords
         .iter()
         .any(|k| matches!(k, crate::types::keywords::Keyword::Mutate(_)))
-        && !targeting::find_legal_targets(state, &mutate_target_filter(), player, object_id)
+        && !targeting::find_legal_targets(state, &mutate_target_filter(obj.owner), player, object_id)
             .is_empty()
     {
         out.push(CastingVariant::Mutate);
@@ -18030,15 +18030,9 @@ pub(crate) fn revert_bestow_aura_form(obj: &mut crate::game::game_object::GameOb
     obj.restore_token_art_baseline();
 }
 
-/// CR 702.140a + CR 108.3 (B1): The mutate spell's target — "a non-Human creature
-/// with the same owner as this spell." For a cast spell the owner is the caster,
-/// so this is a non-Human creature the caster owns. Built from existing typed
-/// primitives (no new `FilterProp`/variant): `Creature`, `Non(Subtype("Human"))`,
-/// and `Owned { controller: You }`. Single authority used by both the cast-offer
-/// gate and the target-attachment branch in `continue_with_prepared`. Also reused
-/// by the CR 608.2b resolution-time re-validation in `stack::resolve_top` so the
-/// cast-time and resolution-time legality predicates cannot drift.
-pub(crate) fn mutate_target_filter() -> TargetFilter {
+/// CR 702.140a: the target must share the spell's owner. Targeting protections
+/// still use the spell's controller, independently of this ownership predicate.
+pub(crate) fn mutate_target_filter(owner: PlayerId) -> TargetFilter {
     use crate::types::ability::{ControllerRef, FilterProp, TypeFilter, TypedFilter};
     TargetFilter::Typed(
         TypedFilter::creature()
@@ -18046,7 +18040,7 @@ pub(crate) fn mutate_target_filter() -> TargetFilter {
                 "Human".to_string(),
             ))))
             .properties(vec![FilterProp::Owned {
-                controller: ControllerRef::You,
+                controller: ControllerRef::SpecificPlayer { id: owner },
             }]),
     )
 }
@@ -21249,17 +21243,13 @@ pub fn handle_cast_spell_with_payment_mode(
     // command zone (CR 903.9 cast permission applies; commander tax is added by
     // the normal cost pipeline).
     //
-    // CR 702.140a + CR 108.3: "a non-Human creature with the same owner as this
-    // spell" == a non-Human creature the caster owns (for a cast spell the owner
-    // is the caster). B1: `TypeFilter::Non(Subtype("Human"))` +
-    // `FilterProp::Owned { controller: You }` — no new filter prop / variant.
     if let Some(obj) = state.objects.get(&object_id) {
         if matches!(obj.zone, Zone::Hand | Zone::Command) {
             if let Some(mutate_cost) = obj.keywords.iter().find_map(|k| match k {
                 crate::types::keywords::Keyword::Mutate(cost) => Some(cost.clone()),
                 _ => None,
             }) {
-                let mutate_target_filter = mutate_target_filter();
+                let mutate_target_filter = mutate_target_filter(obj.owner);
                 let has_legal_mutate_target =
                     !targeting::find_legal_targets(state, &mutate_target_filter, player, object_id)
                         .is_empty();
@@ -22087,7 +22077,7 @@ fn continue_with_prepared(
     }
 
     // CR 702.140a: Mutate — a mutating creature spell targets a non-Human creature
-    // the caster owns (B1). The spell is NOT an Aura, so it doesn't go through the
+    // with the same owner as the spell. It is not an Aura and does not use the
     // Enchant branch above; instead it carries a single object target which the
     // resolution divert in `stack::resolve_top` reads. Mirrors the Aura
     // target-slot path: build the legal-target slot, auto-select or pause for
@@ -22096,7 +22086,7 @@ fn continue_with_prepared(
     // `ability.targets`).
     let obj = state.objects.get(&prepared.object_id).unwrap();
     if obj.mutate_form.is_some() {
-        let filter = mutate_target_filter();
+        let filter = mutate_target_filter(obj.owner);
         let legal = targeting::find_legal_targets(state, &filter, player, prepared.object_id);
         if legal.is_empty() {
             // CR 702.140a: a mutating creature spell requires a legal target; if
@@ -22959,7 +22949,7 @@ fn legal_target_slots_for_castable_spell_in_flushed_state(
     if obj.mutate_form.is_some() {
         let legal = targeting::find_legal_targets(
             state,
-            &mutate_target_filter(),
+            &mutate_target_filter(obj.owner),
             player,
             prepared.object_id,
         );
@@ -25956,7 +25946,7 @@ fn exact_mana_ability_successors(
         &mut state,
         player,
         action,
-        PublicFinalizeMode::DeferredDisplay,
+        PublicFinalizeMode::RulesOnly,
     )
     .is_err()
     {
@@ -26024,7 +26014,7 @@ fn settle_exact_mana_ability_prompts(
                 &mut next,
                 player,
                 action,
-                PublicFinalizeMode::DeferredDisplay,
+                PublicFinalizeMode::RulesOnly,
             )
             .ok()
             .map(|_| settle_exact_mana_ability_prompts(next, player, remaining_steps - 1))

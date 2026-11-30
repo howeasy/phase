@@ -802,6 +802,7 @@ pub(crate) enum TargetSlotBuildOutcome {
 
 enum TargetSlotBuildError {
     Engine(EngineError),
+    NoLegalTargets,
     RequiresChosenX,
 }
 
@@ -821,6 +822,7 @@ impl From<TargetSlotBuildError> for EngineError {
     fn from(error: TargetSlotBuildError) -> Self {
         match error {
             TargetSlotBuildError::Engine(error) => error,
+            TargetSlotBuildError::NoLegalTargets => EngineError::ActionNotAllowed("No legal targets available".into()),
             TargetSlotBuildError::RequiresChosenX => unresolved_x_target_construction_error(),
         }
     }
@@ -836,7 +838,21 @@ pub(crate) fn build_target_slots_for_announcement(
     match collect_target_slots(state, ability, &mut acc) {
         Ok(()) => Ok(TargetSlotBuildOutcome::Slots(acc.slots)),
         Err(TargetSlotBuildError::RequiresChosenX) => Ok(TargetSlotBuildOutcome::RequiresChosenX),
-        Err(TargetSlotBuildError::Engine(error)) => Err(error),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// A missing required target removes a trigger during placement. An
+/// unannounced X or other construction error does not prove that disposition.
+pub(super) fn build_trigger_target_slots(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> Result<Option<Vec<TargetSelectionSlot>>, EngineError> {
+    let mut acc = SlotAccumulator::for_ability(ability);
+    match collect_target_slots(state, ability, &mut acc) {
+        Ok(()) => Ok(Some(acc.slots)),
+        Err(TargetSlotBuildError::NoLegalTargets) => Ok(None),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -5917,7 +5933,7 @@ fn collect_sub_chain_slots(
 }
 
 fn no_legal_target_slots() -> TargetSlotBuildError {
-    EngineError::ActionNotAllowed("No legal targets available".to_string()).into()
+    TargetSlotBuildError::NoLegalTargets
 }
 
 fn legal_choices_for_ability_filter(

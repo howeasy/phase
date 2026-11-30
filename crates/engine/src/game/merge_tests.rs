@@ -1456,8 +1456,8 @@ mod cast_pipeline {
         }
     }
 
-    /// A mutate creature card in `player`'s hand: printed creature cost {1}{G},
-    /// mutate cost {2}{G}, 4/4 with Trample. Mirrors `create_bestow_creature_in_hand`.
+    /// Cost/keyword fixture for the merge primitive. The integration test
+    /// exercises the entire printed Gemrazer through cast and response.
     fn mutate_creature_in_hand(
         state: &mut GameState,
         player: PlayerId,
@@ -1468,16 +1468,15 @@ mod cast_pipeline {
         let obj = state.objects.get_mut(&id).unwrap();
         obj.card_types.core_types.push(CoreType::Creature);
         obj.base_card_types.core_types.push(CoreType::Creature);
-        obj.mana_cost = green_cost(1);
-        obj.base_mana_cost = green_cost(1);
+        obj.mana_cost = green_cost(3);
+        obj.base_mana_cost = green_cost(3);
         obj.power = Some(4);
         obj.toughness = Some(4);
         obj.base_power = Some(4);
         obj.base_toughness = Some(4);
-        obj.keywords.push(Keyword::Trample);
-        obj.base_keywords.push(Keyword::Trample);
-        obj.keywords.push(Keyword::Mutate(green_cost(2)));
-        obj.base_keywords.push(Keyword::Mutate(green_cost(2)));
+        let mutate = ManaCost::Cost { generic: 1, shards: vec![ManaCostShard::Green; 2] };
+        obj.keywords.extend([Keyword::Reach, Keyword::Trample, Keyword::Mutate(mutate)]);
+        obj.base_keywords.clone_from(&obj.keywords);
         obj.base_characteristics_initialized = true;
         id
     }
@@ -1529,21 +1528,17 @@ mod cast_pipeline {
             obj.mutate_form = Some(crate::game::game_object::MutateFormState);
         }
         state.players[0].hand.retain(|&id| id != spell);
+        let mut ability = ResolvedAbility::new(
+            Effect::NoOp, vec![TargetRef::Object(target)], spell, controller,
+        );
+        ability.announce_target_pins(state);
         state.stack.push_back(StackEntry {
             id: spell,
             source_id: spell,
             controller,
             kind: StackEntryKind::Spell {
                 card_id: CardId(card_id),
-                ability: Some(Box::new(ResolvedAbility::new(
-                    Effect::Unimplemented {
-                        name: "Mutate creature".to_string(),
-                        description: None,
-                    },
-                    vec![TargetRef::Object(target)],
-                    spell,
-                    controller,
-                ))),
+                ability: Some(Box::new(ability)),
                 casting_variant: CastingVariant::Mutate,
                 actual_mana_spent: 0,
             },

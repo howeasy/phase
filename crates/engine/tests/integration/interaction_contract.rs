@@ -301,6 +301,49 @@ fn bottom_card_opportunities_use_and_only_materialize_select_responses() {
 }
 
 #[test]
+fn ankh_trigger_invalidates_the_land_players_queued_pass_but_not_a_fresh_pass() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let db = load_db().expect("card database");
+    let island = scenario.add_real_card(P0, "Island", Zone::Hand, db);
+    let ankh = scenario.add_real_card(P1, "Ankh of Mishra", Zone::Battlefield, db);
+    let mut runner = scenario.build();
+    let state = runner.state_mut();
+    bind(state, "ankh-pass");
+    apply(state, P0, GameAction::SetPriorityPassingMode {
+        mode: engine::types::game_state::PriorityPassingMode::AutoPass,
+    }).unwrap();
+    let pass = |state: &GameState| {
+        let view = priority_view(state);
+        let opportunity = &view.opportunities[0];
+        let InteractionOpportunityResponse::ExactChoices { choices } = &opportunity.response else {
+            panic!("priority offers exact actions");
+        };
+        let choice = choices.iter().find(|candidate| candidate.surfaces.iter().any(|surface|
+            matches!(surface, InteractionPresentationSurface::Action {
+                code: InteractionActionCode::PassPriority, ..
+            }))).expect("a manual pass remains legal");
+        InteractionSubmission { interaction_id: opportunity.interaction_id.clone(),
+            response: InteractionResponse::Choose { choice_id: choice.id.clone() } }
+    };
+    assert!(priority_view(state).auto_pass_recommended);
+    let queued = pass(state);
+    let card_id = state.objects[&island].card_id;
+    apply(state, P0, GameAction::PlayLand { object_id: island, card_id }).unwrap();
+    assert_eq!(state.stack.back().unwrap().source_id, ankh);
+    assert_eq!(state.waiting_for, WaitingFor::Priority { player: P0 });
+    assert!(!priority_view(state).auto_pass_recommended);
+    let fresh = pass(state);
+    assert!(submit_interaction(state, P0, queued).is_err());
+    assert!(state.priority_passing_interrupted(P0));
+    assert!(state.priority_passes.is_empty());
+    submit_interaction(state, P0, fresh).expect("the player explicitly passes on the trigger");
+    assert!(!state.priority_passing_interrupted(P0));
+    assert!(state.priority_passes.contains(&P0));
+    assert_eq!(state.stack.back().unwrap().source_id, ankh);
+}
+
+#[test]
 fn resolving_a_response_materializes_the_advertised_action_under_the_same_authorization() {
     let mut state = GameState::new_two_player(42);
     bind(&mut state, "resolve-seam");
@@ -11315,4 +11358,23 @@ fn p10_row_7_a_restored_multi_entry_ranking_still_loads_and_still_drives_head_on
         "SAME-CALL POSITIVE: that declaration truncated to its head. It is what tells this \
          refusal from the others this ingress can produce. got {truncated:?}"
     );
+}
+
+#[test]
+fn pre_preference_four_player_capture_does_not_invent_standing_consent() {
+    use crate::loop_shortcut::{gunzip_dump, restore_dump};
+    use engine::types::game_state::PriorityPassingMode;
+    let json = gunzip_dump(include_bytes!("../fixtures/tenacity_exquisite_blood_4p.json.gz"));
+    let envelope: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let raw = &envelope["gameState"];
+    assert!(raw.get("priority_passing_modes").is_none());
+    assert!(raw.get("priority_passing_interrupted").is_none());
+    let state = restore_dump(&json);
+    assert_eq!((state.players.len(), state.turn_number), (4, 36));
+    for p in &state.players {
+        assert_eq!(state.priority_passing_mode(p.id), PriorityPassingMode::Standard);
+        assert!(!state.priority_passing_interrupted(p.id));
+        let view = viewer_interaction(&state, p.id);
+        assert!(!view.auto_pass_recommended, "a captured loop choice is not priority");
+    }
 }

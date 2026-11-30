@@ -15,6 +15,7 @@ use engine::game::contest::{
     ContestStep,
 };
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::actions::GameAction;
 use engine::types::contest::{
     ClickDisposition, ClickRejection, ContestCancelReason, ContestConfig, ContestKind,
@@ -187,6 +188,32 @@ fn eye_to_eye_winner_destroys_the_creature() {
         Zone::Graveyard,
         "P0 outlasted P1, so the creature is destroyed"
     );
+}
+
+#[test]
+fn terminal_contest_publishes_only_the_survivors_settled_change() {
+    for quitter in [P0, P1] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let db = crate::support::shared_card_db().unwrap();
+        let survivor = scenario.add_real_card(P0, "Garruk's Packleader", Zone::Battlefield, db);
+        let victim = scenario.add_real_card(P1, "Elesh Norn, Grand Cenobite", Zone::Battlefield, db);
+        let spell = scenario.add_spell_to_hand_from_oracle(P0, "Eye to Eye", true, EYE_TO_EYE).id();
+        let mut runner = scenario.build();
+        runner.cast(spell).target_objects(&[victim]).resolve();
+        assert_eq!(runner.state().objects[&survivor].power, Some(2));
+        let mut table = Table { runner, victim, events: Vec::new() };
+        table.start();
+        table.rally(10_000, Some((quitter, 1_500)));
+        let glows: Vec<_> = table.events.iter().filter_map(|event| match event {
+            GameEvent::PowerToughnessChanged { object_id, power_delta, toughness_delta,
+                kind: engine::types::events::PowerToughnessChangeKind::BoundaryPresentation, .. }
+                => Some((*object_id, *power_delta, *toughness_delta)),
+            _ => None,
+        }).collect();
+        if quitter == P1 { assert_eq!(glows, [(survivor, 2, 2)]); }
+        else { assert!(glows.is_empty()); }
+    }
 }
 
 #[test]

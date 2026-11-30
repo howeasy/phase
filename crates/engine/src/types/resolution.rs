@@ -802,6 +802,15 @@ pub struct PendingMutateMerge {
     /// The mutate spell's controller — the player who chooses top/bottom
     /// (CR 702.140c).
     pub controller: PlayerId,
+    /// Current frames must say whether a successful merge owes a report.
+    /// A missing marker on an unversioned current frame is ambiguous.
+    pub(crate) report: MergeReport,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum MergeReport {
+    Owed,
+    Published,
 }
 
 /// CR 702.99a: Context stored when a Cipher spell has finished its own effects
@@ -8442,7 +8451,14 @@ impl LegacyProliferateWire {
 #[derive(Deserialize)]
 struct LegacyMutateMergeWire {
     #[serde(default)]
-    pending_mutate_merge: Option<PendingMutateMerge>,
+    pending_mutate_merge: Option<LegacyMutateMerge>,
+}
+
+#[derive(Deserialize)]
+struct LegacyMutateMerge {
+    merging_id: ObjectId,
+    target_id: ObjectId,
+    controller: PlayerId,
 }
 
 impl LegacyMutateMergeWire {
@@ -8451,7 +8467,12 @@ impl LegacyMutateMergeWire {
     }
 
     fn into_frame(self) -> Option<PendingMutateMerge> {
-        self.pending_mutate_merge
+        self.pending_mutate_merge.map(|old| PendingMutateMerge {
+            merging_id: old.merging_id,
+            target_id: old.target_id,
+            controller: old.controller,
+            report: MergeReport::Published,
+        })
     }
 }
 
@@ -10679,6 +10700,7 @@ mod tests {
         let mut v1 = serde_json::to_value(state).expect("legacy fixture serializes");
         v1["pending_mutate_merge"] =
             serde_json::to_value(pending).expect("legacy mutate-merge serializes");
+        v1["pending_mutate_merge"].as_object_mut().unwrap().remove("report");
         v1["resolution_state_version"] = Value::from(LEGACY_RESOLUTION_STATE_WIRE_VERSION);
 
         let wire: ResolutionStateWire =
@@ -12101,15 +12123,18 @@ mod tests {
                 merging_id,
                 target_id,
                 controller: PlayerId(0),
+                report: MergeReport::Published,
             },
         );
-        apply_as_current(
+        let suffix = apply_as_current(
             &mut mutate,
             GameAction::ChooseMutateMergeSide {
                 side: MergeSide::Top,
             },
         )
         .expect("mutate fixture resumes through the real merge-choice action");
+        assert!(!suffix.events.iter().any(|event| matches!(event,
+            crate::types::events::GameEvent::StackResolved { object_id, .. } if *object_id == merging_id)));
         assert!(mutate.active_mutate_merge_frame().is_none());
         assert_eq!(
             mutate

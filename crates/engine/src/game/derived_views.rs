@@ -44,7 +44,7 @@ use crate::types::card_type::CoreType;
 use crate::types::counter::{positive_counter_entries, CounterType};
 use crate::types::display_only::{CanonicalDigest, DisplayOnly};
 use crate::types::events::GameEvent;
-use crate::types::format::{GameFormat, SeatStartingLife, TurnStructure};
+use crate::types::format::{GameFormat, TurnStructure};
 use crate::types::game_state::{
     CastingVariant, CombatDamageSplit, CombatDamageSubStep, GameState, PendingManaAbility,
     StackEntry, StackEntryKind, StackPaidSnapshot, SyntheticTriggerProvenance, TriggerSourceRead,
@@ -767,6 +767,8 @@ pub enum PassDestination {
     Resolve,
     Step(crate::types::phase::Phase),
     NextTurn,
+    /// Passing is legal, but a choice or cleanup settlement can intervene.
+    Unknown,
 }
 
 /// Engine-authored projections used by the display layer. Keep this struct
@@ -1254,8 +1256,7 @@ pub struct DerivedViews {
 
     /// CR 805.4a + CR 800.4j: the live turn's owner, individual or team, or an
     /// explicit `owner: null` while the turn continues without an active
-    /// player. Absent only when `active_player` names no existing seat (a
-    /// pre-game placeholder) or on a legacy wire path.
+    /// player. Absent until the first turn has been established, or on a legacy wire.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<TurnView>,
 
@@ -1320,6 +1321,9 @@ impl Serialize for ClientGameStateRef<'_> {
 /// remain shared with [`delivered_prompt_identity`].
 fn client_state_wire_value(state: &GameState) -> serde_json::Result<serde_json::Value> {
     let mut projected_state = crate::game::visibility::project_paid_cast_cleanup_authority(state);
+    if let Some(pending) = &mut projected_state.pending_replacement {
+        pending.redact_terminal_spell_report();
+    }
     crate::game::visibility::redact_waiting_for_iteration_members(&mut projected_state.waiting_for);
     let mut value = serde_json::to_value(&projected_state)?;
     let Some(root) = value.as_object_mut() else {
@@ -1340,6 +1344,7 @@ fn client_state_wire_value(state: &GameState) -> serde_json::Result<serde_json::
     root.remove("pending_trigger_firing");
     root.remove("stack_trigger_firings");
     root.remove("resolving_trigger_firing");
+    root.remove("resolving_stack_outcome");
     root.remove("resolved_rules_journal");
     root.remove("stack_resolution_session");
     // CR 605.4a + CR 117.3c: Defense in depth. Both are trusted persistence
@@ -1684,105 +1689,40 @@ fn poison_loss(state: &GameState) -> BTreeMap<PlayerId, PoisonLossView> {
         .collect()
 }
 
-/// Every seat's seed, projected from the single seeding authority
-/// (`FormatConfig::starting_life_seeds`) — the same call `GameState::new` seeds
-/// `Player::life` from. Internal: this keeps a shared-life side's seats so the
-/// side denominator can be summed; the wire publication filters them out.
-fn starting_life_seeds(state: &GameState) -> BTreeMap<PlayerId, i32> {
-    state
-        .players
-        .iter()
-        .zip(state.format_config.starting_life_seeds(state.players.len()))
-        .filter_map(|(player, seed)| match seed {
-            SeatStartingLife::Life(life) => Some((player.id, life)),
-            SeatStartingLife::NoLifeTotal => None,
-        })
-        .collect()
-}
-
-/// The per-seat starting life a plate draws a bar against: individual seats
-/// only. A shared-life seat's number and bar read the side's
-/// `shared_life.starting` (CR 810.9a), so its own share is not published — no
-/// consumer reads it and it is not what the plate shows. Classic-Horde seats
-/// have no life total and are omitted, which is the wire contract for "draw no
-/// bar".
-fn published_starting_life(
-    state: &GameState,
-    seeds: &BTreeMap<PlayerId, i32>,
-) -> BTreeMap<PlayerId, i32> {
-    seeds
-        .iter()
-        .filter(|&(&seat, _)| !topology::has_shared_life(state, seat))
-        .map(|(&seat, &life)| (seat, life))
-        .collect()
-}
-
-/// CR 810.9a: each shared-life side's current and starting totals, ONE entry
-/// per side, in seat order of its first living member. Both halves come from
-/// the rules authorities (`players::team_life_total`, `starting_life_seeds`);
-/// the side grouping comes from `topology::shared_life_dedup_key`, so a Horde
-/// seat never collapses into the survivor pool and an Archenemy Commander
-/// archenemy stays individual. Repeating the totals under every member was
-/// payload no consumer read: a plate finds its side through `members`.
-fn shared_life(state: &GameState, seeds: &BTreeMap<PlayerId, i32>) -> Vec<SharedLifeView> {
-    // Group the fixed starting seeds by side. Seeds never depend on who is
-    // still alive, so this denominator survives a teammate leaving.
-    let mut starting_by_side: BTreeMap<topology::SharedLifeKey, i32> = BTreeMap::new();
-    for (&seat, &seed) in seeds {
-        *starting_by_side
-            .entry(topology::shared_life_dedup_key(state, seat))
-            .or_default() += seed;
+/// CR 810.9a: shared seats read one side total, never an internal storage share.
+fn life_views(state: &GameState) -> (BTreeMap<PlayerId, i32>, Vec<SharedLifeView>) {
+    let mut individual = BTreeMap::new();
+    let mut shared = Vec::<SharedLifeView>::new();
+    for player in &state.players {
+        if player.has_no_life_total { continue; }
+        if !topology::has_shared_life(state, player.id) {
+            individual.insert(player.id, state.starting_life_total(player.id));
+        } else if crate::game::players::is_alive(state, player.id)
+            && !shared.iter().any(|side| side.members.contains(&player.id)) {
+            let members = topology::shared_life_members(state, player.id);
+            let current = crate::game::arithmetic::i64_to_i32_saturating(
+                crate::game::players::life_fields_total(state, &members));
+            shared.push(SharedLifeView { current, starting: state.starting_life_total(player.id), members });
+        }
     }
-
-    let mut emitted: BTreeSet<topology::SharedLifeKey> = BTreeSet::new();
-    state
-        .players
-        .iter()
-        .filter(|player| {
-            !player.has_no_life_total
-                && crate::game::players::is_alive(state, player.id)
-                && topology::has_shared_life(state, player.id)
-        })
-        .filter_map(|player| {
-            let key = topology::shared_life_dedup_key(state, player.id);
-            // The first living member of a side publishes the side's totals;
-            // every other member reads them through `members`.
-            if !emitted.insert(key) {
-                return None;
-            }
-            starting_by_side.get(&key).map(|&starting| SharedLifeView {
-                current: crate::game::players::team_life_total(state, player.id),
-                starting,
-                members: topology::shared_life_members(state, player.id),
-            })
-        })
-        .collect()
+    (individual, shared)
 }
 
-/// CR 805.4a + CR 800.4j: the live turn's owner. A side that takes one shared
-/// team turn is named as a team only while it has more than one living member;
-/// a lone survivor (or an individual-turn format) is named as that player.
-/// `owner` is `None` when the seat `GameState::active_player` names has left
-/// the game: CR 800.4j keeps the turn running without an active player.
+/// CR 805.4a + CR 800.4j: shared turns belong to the team, even a team of
+/// one. A departed active player without a successor leaves the turn ownerless.
 fn turn_view(state: &GameState) -> Option<TurnView> {
-    // A pre-game placeholder seat has no turn to describe, so the channel is
-    // absent. Once a real seat exists the view is always published, with an
-    // explicit null owner when that seat has left and no teammate took over.
-    if !state
-        .players
-        .iter()
-        .any(|player| player.id == state.active_player)
-    {
-        return None;
-    }
-    // The one authority for "whose turn it is": every living member of the
-    // active side on a shared turn, the active seat otherwise, and nobody once
-    // that seat has left the game (CR 800.4j).
-    let owner = match crate::game::players::turn_players(state).as_slice() {
-        [] => None,
-        [seat] => Some(TurnOwner::Individual(*seat)),
-        side => Some(TurnOwner::Team(side.to_vec())),
-    };
+    // CR 103.1 + CR 103.8: a starting-player contest has not established a turn.
+    determined_starting_player(state)?;
+    let owner = crate::game::players::active_player(state).map(|active| {
+        if let Some(mut side) = topology::side_of(state, active)
+            .filter(|side| side.turn_structure == crate::types::format::TurnStructure::SharedTeamTurns)
+        {
+            side.seats.retain(|&seat| crate::game::players::is_alive(state, seat));
+            TurnOwner::Team(side.seats)
+        } else {
+            TurnOwner::Individual(active)
+        }
+    });
     Some(TurnView { owner })
 }
 
@@ -2047,9 +1987,7 @@ fn derive_views_with_authority(
     authority: &GameState,
     viewer: Option<PlayerId>,
 ) -> DerivedViews {
-    // One seeding pass: the published per-seat map and the side denominators
-    // both read it.
-    let seeds = starting_life_seeds(state);
+    let (starting_life, shared_life) = life_views(state);
     let (priority_decision_bindings, pass_destination) = priority_window_view(authority, viewer);
     let mut views = DerivedViews {
         unique_authorized_submitter: unique_authorized_submitter(authority),
@@ -2064,8 +2002,8 @@ fn derive_views_with_authority(
         current_target_kind: current_target_kind(state),
         dungeon_rooms: dungeon_rooms(state),
         poison_loss: poison_loss(state),
-        starting_life: published_starting_life(state, &seeds),
-        shared_life: shared_life(state, &seeds),
+        starting_life,
+        shared_life,
         turn: turn_view(state),
         storm_count: storm_count(state),
         unblocked_attack_previews: unblocked_attack_previews(state),
@@ -3073,14 +3011,13 @@ fn priority_window_view(
     let mut bindings = crate::game::turn_control::pending_decision_bindings(state);
     let destination = viewer
         .filter(|actor| {
-            bindings
-                .iter()
-                .any(|binding| binding.authorized_actor == *actor)
+            let mut owned = bindings.iter().filter(|binding| binding.authorized_actor == *actor).peekable();
+            owned.peek().is_some() && owned.all(|binding|
+                super::priority::pass_priority_legality(state, binding.semantic_owner).is_ok())
         })
         .map(|_| {
             if state.stack.is_empty() {
                 super::turns::projected_pass_step(state)
-                    .map_or(PassDestination::NextTurn, PassDestination::Step)
             } else {
                 PassDestination::Resolve
             }
@@ -8845,7 +8782,7 @@ mod tests {
         state.mark_unbounded_loop(
             PlayerId(0),
             &cert_axes,
-            &delta.rising_unbounded_axes_for(PlayerId(0)),
+            &delta.rising_unbounded_axes_for(PlayerId(0), &state),
         );
         let views = derive_views(&state, None);
         assert!(

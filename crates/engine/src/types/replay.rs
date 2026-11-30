@@ -17,7 +17,9 @@ use crate::game::deck_loading::DeckList;
 /// stack empty, as one action that dealt both steps; `ReplayPlayer` rejects a pre-5 recording that reaches that window
 /// (see `COMBAT_DAMAGE_WINDOW_FORMAT_VERSION`) instead of replaying it into a
 /// different combat state.
-pub const REPLAY_FORMAT_VERSION: u32 = 5;
+/// Version 6 deals the entire configured shared starting total on odd fixed-team deals.
+pub const REPLAY_FORMAT_VERSION: u32 = 6;
+pub const EXACT_TEAM_DEAL_VERSION: u32 = 6;
 
 /// First format version recorded with the CR 510.3 priority window between the
 /// two combat damage steps of a first-strike or double-strike combat.

@@ -1502,7 +1502,8 @@ pub fn create_debug_cards(
         player_id: actor,
         description,
     });
-    result.log_entries = super::log::resolve_log_entries(&result.events, &before, state);
+    super::engine::finalize_action_rules_state(state, &mut result.events);
+    super::engine::publish_applied_boundary(&before, state, &mut result, super::engine::PublicFinalizeMode::Immediate);
     Ok(result)
 }
 

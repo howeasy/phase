@@ -126,18 +126,26 @@ describe("PowerToughnessChanged presentation", () => {
     expect(card.animate).not.toHaveBeenCalled();
   });
 
-  it("falls back to the id-only lookup for a legacy event with unknown incarnation", () => {
+  it("does not animate an unstamped boundary or treat zero as a wildcard", () => {
     seedPre(object(7, 9));
     const card = mountCard(7, 9);
 
     presentEffect(effect(glowEvent(7, { incarnation: undefined })), context());
 
+    presentEffect(effect(glowEvent(7, { incarnation: 0 })), context());
+    expect(card.animate).not.toHaveBeenCalled();
+  });
+
+  it("matches an explicit initial epoch", () => {
+    seedPre(object(7, 0));
+    const card = mountCard(7, 0);
+    presentEffect(effect(glowEvent(7, { incarnation: 0 })), context());
     expect(card.animate).toHaveBeenCalledTimes(1);
   });
 
   it("glows the collapsed group's representative for a matching member", () => {
     seedPre(object(7, 1), object(8, 1));
-    const representative = mountCard(7, 1, { "data-grouped-ids": "7 8" });
+    const representative = mountCard(7, 1, { "data-grouped-occurrences": "7:1 8:1" });
 
     presentEffect(effect(glowEvent(8, { incarnation: 1 })), context());
 
@@ -146,11 +154,34 @@ describe("PowerToughnessChanged presentation", () => {
 
   it("does not glow a collapsed group whose represented member is stale", () => {
     seedPre(object(7, 1), object(8, 2));
-    const representative = mountCard(7, 1, { "data-grouped-ids": "7 8" });
+    const representative = mountCard(7, 0, { "data-grouped-occurrences": "7:1 8:1" });
 
-    presentEffect(effect(glowEvent(8, { incarnation: 1 })), context());
+    presentEffect(effect(glowEvent(8, { incarnation: 2 })), context());
+    presentEffect(effect(glowEvent(7, { incarnation: 1 })), context());
 
     expect(representative.animate).not.toHaveBeenCalled();
+  });
+
+  it("removes the float and cancels both animations when the presentation is abandoned", () => {
+    seedPre(object(7, 5));
+    const card = mountCard(7, 5);
+    const lifetime = new AbortController();
+    const halo = { cancel: vi.fn() };
+    const floating = { cancel: vi.fn() };
+    card.animate.mockReturnValue(halo);
+    const prior = Object.getOwnPropertyDescriptor(HTMLSpanElement.prototype, "animate");
+    Object.defineProperty(HTMLSpanElement.prototype, "animate", { configurable: true, value: () => floating });
+    try {
+      presentEffect(effect(glowEvent(7, { incarnation: 5 })), context({ presentationLifetime: lifetime.signal }));
+      expect(document.querySelector("[data-pt-float]")?.textContent).toBe("+3/+3");
+      lifetime.abort();
+      expect(halo.cancel).toHaveBeenCalledTimes(1);
+      expect(floating.cancel).toHaveBeenCalledTimes(1);
+      expect(document.querySelector("[data-pt-float]")).toBeNull();
+    } finally {
+      if (prior) Object.defineProperty(HTMLSpanElement.prototype, "animate", prior);
+      else Reflect.deleteProperty(HTMLSpanElement.prototype, "animate");
+    }
   });
 
   it("uses the cold halo for a net shrink", () => {

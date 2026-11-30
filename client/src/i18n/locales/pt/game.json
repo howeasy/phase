@@ -237,7 +237,7 @@
     "resolveAllTooltip": "Continue passando a prioridade enquanto a pilha resolve. Uma escolha obrigatória ou parada pode interrompê-la.",
     "priorityTooltip": "Passe a prioridade. Se a pilha estiver vazia, isso avança pela janela de prioridade atual. Atalho: Espaço.",
     "pass": "Passar",
-    "passToEndTooltip": "Continue passando a prioridade até seu próximo turno, a menos que uma escolha, parada ou o Controle Total interrompa. Atalho: Enter.",
+    "passToEndTooltip": "Continue passando a prioridade até o fim do turno atual, a menos que uma escolha, parada ou o Controle Total interrompa. Atalho: Enter.",
     "passTurn": "Passar turno",
     "stopPassing": "Parar de passar",
     "waiting": "Aguardando",

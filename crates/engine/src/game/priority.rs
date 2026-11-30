@@ -396,13 +396,14 @@ pub(crate) fn auto_pass_interrupted(state: &GameState, player: PlayerId) -> bool
 /// objects (including those of a seat they control, CR 723.5), their
 /// teammates' and objects already on the stack never interrupt. This is driven
 /// by the push itself, never inferred from stack depth or object ids.
-pub(crate) fn latch_auto_pass_interruptions(state: &mut GameState, controller: PlayerId) {
+pub(crate) fn latch_auto_pass_interruptions(state: &mut GameState, controller: PlayerId) -> Vec<PlayerId> {
+    let mut added = Vec::new();
     if !state
         .priority_passing_modes
         .values()
         .any(|&mode| mode == PriorityPassingMode::AutoPass)
     {
-        return;
+        return added;
     }
     // The controller's own submitter: an actor equal to it submits for the
     // controller's seat, so that object is the actor's own.
@@ -417,10 +418,11 @@ pub(crate) fn latch_auto_pass_interruptions(state: &mut GameState, controller: P
         let interrupts = actor != controller_submitter
             && state.priority_passing_mode(actor) == PriorityPassingMode::AutoPass
             && super::topology::is_opponent(state, seat, controller);
-        if interrupts {
-            state.priority_passing_interrupted.insert(actor);
+        if interrupts && state.priority_passing_interrupted.insert(actor) {
+            added.push(actor);
         }
     }
+    added
 }
 
 /// The standing `AutoPass` answer for one priority window.

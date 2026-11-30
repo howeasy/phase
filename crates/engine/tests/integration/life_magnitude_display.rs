@@ -89,6 +89,41 @@ fn altar_offer(p0_warden: bool, p1_warden: bool) -> (GameRunner, LoopCertificate
     (runner, certificate)
 }
 
+#[test]
+fn blood_artist_loop_counts_the_signed_change_to_the_shared_pool() {
+    use engine::game::scenario::GameScenario;
+    use engine::types::ability::TargetRef;
+    use engine::types::game_state::PersistedGameState;
+    for victim in [P1, P2] {
+        let scenario = GameScenario::new_with_format(FormatConfig::two_headed_giant(), 4, 7);
+        let (mut runner, altar, crawler) = crate::play_trace::altar_board_in(scenario, Some("Blood Artist"), shared_card_db().unwrap());
+        let score = |a: &GameAction| 2 * names(&[crawler])(a) + chooses_color(ManaType::Black)(a)
+            + 4 * i32::from(matches!(a, GameAction::ChooseTarget { target: Some(TargetRef::Player(p)) } if *p == victim));
+        for _ in 0..6 {
+            cast(&mut runner, crawler, vec![], CastPaymentMode::Auto);
+            settle(&mut runner, &score);
+            if is_offer(runner.state()) { break; }
+            let index = ability(runner.state(), altar, true);
+            activate(&mut runner, altar, index);
+            settle(&mut runner, &score);
+            if is_offer(runner.state()) { break; }
+        }
+        let WaitingFor::LoopShortcut { certificate, .. } = &runner.state().waiting_for else { panic!("no Artist loop offer") };
+        assert!(certificate.unbounded.contains(&ResourceAxis::Life(P0)));
+        assert_eq!(certificate.rising.contains(&ResourceAxis::Life(P0)), victim == P2);
+        runner.act(GameAction::DeclareShortcut { count: IterationCount::Fixed(3), template: None }).unwrap();
+        accept_every_responder(&mut runner);
+        let saved = serde_json::to_vec(&PersistedGameState::capture(runner.state().clone())).unwrap();
+        let restored = serde_json::from_slice::<PersistedGameState>(&saved).unwrap().into_game_state().unwrap();
+        let expected = if victim == P2 { unbounded(&[P0, P1]) } else { BTreeMap::new() };
+        for state in [runner.state(), &restored] {
+            assert_eq!(derive_views(state, None).life_magnitude, expected);
+        }
+        pass_to_boundary(&mut runner);
+        assert!(derive_views(runner.state(), None).life_magnitude.is_empty());
+    }
+}
+
 fn pass_to_boundary(runner: &mut GameRunner) {
     let take_phase = runner.state().phase;
     for _ in 0..50 {
@@ -96,7 +131,7 @@ fn pass_to_boundary(runner: &mut GameRunner) {
         if state.phase != take_phase || !matches!(state.waiting_for, WaitingFor::Priority { .. }) {
             break;
         }
-        runner.act(GameAction::PassPriority).expect("pass priority");
+        runner.pass_holding_team().expect("pass the holding team's priority");
     }
 }
 
@@ -254,6 +289,20 @@ fn both_wardens_gains_read_unbounded_under_one_mark() {
     warden_gains_read_unbounded(true, &[P0, P1]);
 }
 
+#[test]
+fn archived_four_player_game_projects_its_established_turn_and_life() {
+    let state = restore_dump(&gunzip_dump(include_bytes!("../fixtures/tenacity_exquisite_blood_4p.json.gz")));
+    assert_eq!(state.players.len(), 4);
+    assert_eq!((state.turn_number, state.active_player), (36, P0));
+    for viewer in state.players.iter().map(|p| Some(p.id)).chain([None]) {
+        let wire = serde_json::to_value(engine::game::derived_views::ClientGameStateRef::wrap(&state, viewer)).unwrap();
+        assert_eq!(wire["derived"]["turn"]["owner"], serde_json::json!({"type":"Individual","data":0}));
+        for player in &state.players {
+            assert_eq!(wire["derived"]["starting_life"][player.id.0.to_string()], 40);
+        }
+    }
+}
+
 /// A certificate saved before `rising` existed loads with an empty subset.
 #[test]
 fn a_pre_field_certificate_loads_with_no_rising_seat() {
@@ -329,7 +378,8 @@ fn rising_axes_are_the_unbounded_axes_the_delta_drives_up() {
         ..Default::default()
     };
     let all: BTreeSet<ResourceAxis> = delta.unbounded_axes_for(P0).into_iter().collect();
-    let rising: BTreeSet<ResourceAxis> = delta.rising_unbounded_axes_for(P0).into_iter().collect();
+    let individual = GameState::new(FormatConfig::free_for_all(), 3, 42);
+    let rising: BTreeSet<ResourceAxis> = delta.rising_unbounded_axes_for(P0, &individual).into_iter().collect();
     assert_eq!(
         all,
         BTreeSet::from([
@@ -362,7 +412,7 @@ fn rising_axes_are_the_unbounded_axes_the_delta_drives_up() {
         vec![ResourceAxis::Life(P1)]
     );
     assert_eq!(
-        own_loss.rising_unbounded_axes_for(P0),
+        own_loss.rising_unbounded_axes_for(P0, &individual),
         vec![ResourceAxis::Life(P1)]
     );
 }

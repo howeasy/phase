@@ -483,21 +483,21 @@ export function ActionButton() {
                 </GameplayTooltip>
               </button>
             )}
-            {/* The button never disappears: without a destination it passes under
-                its plain name. */}
+            {/* Unknown is a legal pass with no predictable destination.
+                Absence means this seat cannot pass this snapshot. */}
             <button
-              disabled={actionBlocked}
+              disabled={actionBlocked || !destination}
               onClick={() => dispatchAction({ type: "PassPriority" })}
               aria-describedby={priorityTooltipId}
               aria-keyshortcuts="Space"
               className={gameButtonClass({
-                tone: !destination || resolves ? "emerald" : destination.type === "NextTurn" ? "amber" : "blue",
-                size: "lg", solid: true, disabled: actionBlocked,
+                tone: !destination || destination.type === "Unknown" || resolves ? "emerald" : destination.type === "NextTurn" ? "amber" : "blue",
+                size: "lg", solid: true, disabled: actionBlocked || !destination,
                 className: `${primaryButtonClass} group relative ${attentionClass}`,
               })}
             >
               <span className="flex flex-col items-center">
-                <span>{!destination
+                <span>{!destination || destination.type === "Unknown"
                   ? t("actionButton.pass")
                   : destination.type === "Resolve"
                     ? t("actionButton.resolve")

@@ -21,6 +21,7 @@ use crate::types::game_state::{
     WaitingFor, ZoneOpponentChooserPurpose,
 };
 use crate::types::identifiers::{ObjectId, TrackedSetId};
+use crate::types::player::PlayerId;
 use crate::types::resolved_commands::{
     ResolvedInformationAudience, ResolvedInformationEdit, ResolvedInformationLifetime,
 };
@@ -449,6 +450,7 @@ pub(crate) fn settle_player_scope_choice_after_departure(
 ) -> Result<DepartureSettlement, EngineError> {
     // CR 800.4a + CR 805.6: a departing head cannot answer. Leave surviving
     // hands and their prior selections intact and continue the same cleanup.
+    turns::reconcile_cleanup_order(state);
     if let WaitingFor::DiscardToHandSize { player, .. } = state.waiting_for {
         if !super::players::is_alive(state, player) {
             let outcome = handle_resolution_choice(
@@ -9377,6 +9379,23 @@ pub(super) fn handle_resolution_choice(
         }
         (
             WaitingFor::NamedChoice {
+                choice_type: ChoiceType::Player { .. }, source: None, options, ..
+            },
+            GameAction::ChooseOption { choice },
+        ) if state.pending_cleanup_discards.is_some()
+            && (state.pending_cleanup_discards.as_ref().is_some_and(|batch| !batch.choices.is_empty())
+                || zone_pipeline::cleanup_replacement_order_pending(state)) => {
+            let seat = choice.parse::<u8>().ok()
+                .filter(|_| options.contains(&choice)).map(PlayerId)
+                .ok_or_else(|| EngineError::InvalidAction("Choose a player with an outstanding decision".into()))?;
+            let next = turns::choose_cleanup_discarder(state, seat)
+                .or_else(|| zone_pipeline::choose_cleanup_replacement_player(state, seat, events))
+                .ok_or_else(|| EngineError::InvalidAction("No cleanup decision for that player".into()))?;
+            public_state::sync_waiting_for(state, &next);
+            ResolutionChoiceOutcome::WaitingFor(next)
+        }
+        (
+            WaitingFor::NamedChoice {
                 decision_subject_id: _,
                 player,
                 options,
@@ -9830,7 +9849,7 @@ pub(super) fn handle_resolution_choice(
             }
             let events_before_venture = events.len();
             effects::venture::handle_choose_dungeon(state, player, dungeon, events);
-            if let Some(waiting_for) = super::engine::begin_pending_trigger_target_selection(state)?
+            if let Some(waiting_for) = super::engine::begin_pending_trigger_target_selection_with_events(state, events)?
             {
                 state.waiting_for = waiting_for.clone();
             }
@@ -9869,7 +9888,7 @@ pub(super) fn handle_resolution_choice(
             }
             let events_before_venture = events.len();
             effects::venture::handle_choose_room(state, player, dungeon, room_index, events);
-            if let Some(waiting_for) = super::engine::begin_pending_trigger_target_selection(state)?
+            if let Some(waiting_for) = super::engine::begin_pending_trigger_target_selection_with_events(state, events)?
             {
                 state.waiting_for = waiting_for.clone();
             }

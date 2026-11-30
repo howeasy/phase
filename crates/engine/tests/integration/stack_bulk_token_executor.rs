@@ -240,24 +240,24 @@ fn without_boundary_events(events: &[GameEvent]) -> Vec<&GameEvent> {
         .collect()
 }
 
-/// Net presented (power, toughness) delta per object over a whole drive.
-fn net_presented_deltas(events: &[GameEvent]) -> BTreeMap<ObjectId, (i64, i64)> {
-    let mut net = BTreeMap::new();
+type PresentedReadings = BTreeMap<(ObjectId, u64), Vec<(i32, i32, i64, i64)>>;
+fn presented_readings(events: &[GameEvent]) -> PresentedReadings {
+    let mut readings = PresentedReadings::new();
     for event in events {
         if let GameEvent::PowerToughnessChanged {
             object_id,
+            incarnation, power, toughness,
             power_delta,
             toughness_delta,
             kind: PowerToughnessChangeKind::BoundaryPresentation,
             ..
         } = event
         {
-            let entry: &mut (i64, i64) = net.entry(*object_id).or_default();
-            entry.0 += power_delta;
-            entry.1 += toughness_delta;
+            readings.entry((*object_id, incarnation.expect("published occurrence"))).or_default()
+                .push((*power, *toughness, *power_delta, *toughness_delta));
         }
     }
-    net
+    readings
 }
 
 /// C5.5: the whole serialized state, the event sequence without per-boundary
@@ -269,8 +269,8 @@ fn assert_equals_sequential(row: &str, bulk: &Drive, reference: &Drive) {
         "{row}: events differ from the sequential reference"
     );
     assert_eq!(
-        net_presented_deltas(&bulk.events),
-        net_presented_deltas(&reference.events),
+        presented_readings(&bulk.events),
+        presented_readings(&reference.events),
         "{row}: net presented P/T differs from the sequential reference"
     );
     let bulk_state = serde_json::to_value(&bulk.state).expect("state serializes");
@@ -1106,9 +1106,10 @@ fn run_beside_a_completed_targeted_trigger() {
         let (bulk, reference) = parity("A9", s0);
         // Equal empty maps would satisfy parity: the counter must be presented.
         for drive in [&bulk, &reference] {
+            let object = &drive.state.objects[&countered];
             assert_eq!(
-                net_presented_deltas(&drive.events),
-                BTreeMap::from([(countered, (1, 1))])
+                presented_readings(&drive.events),
+                BTreeMap::from([((countered, object.incarnation), vec![(object.power.unwrap(), object.toughness.unwrap(), 1, 1)])])
             );
         }
         assert_eq!(tokens_named(&reference.state, "Insect"), RUN);

@@ -2428,9 +2428,9 @@ pub enum GameEvent {
         object_id: ObjectId,
         /// CR 400.7: storage-identity epoch of the reported object, so a
         /// consumer holding this event can reject an id later reused by a new
-        /// incarnation. `0` on events serialized before the field existed.
-        #[serde(default)]
-        incarnation: u64,
+        /// incarnation. Legacy layer reports have no stamp; zero is a real epoch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        incarnation: Option<u64>,
         power: i32,
         toughness: i32,
         /// Exact `new - old`, so `old = new - delta` holds for every pair of
@@ -2470,6 +2470,17 @@ pub enum GameEvent {
 }
 
 impl GameEvent {
+    pub(crate) fn power_toughness_change(
+        object_id: ObjectId, incarnation: u64, old: (i32, i32), new: (i32, i32),
+        kind: PowerToughnessChangeKind,
+    ) -> Self {
+        Self::PowerToughnessChanged {
+            object_id, incarnation: Some(incarnation), power: new.0, toughness: new.1,
+            power_delta: i64::from(new.0) - i64::from(old.0),
+            toughness_delta: i64::from(new.1) - i64::from(old.1), kind,
+        }
+    }
+
     /// CR 601.2h + CR 601.2i: Capture the completed cast from its stack object.
     pub(crate) fn spell_cast(
         spell: &crate::game::game_object::GameObject,
@@ -2917,7 +2928,7 @@ mod tests {
     fn power_toughness_changed_roundtrips() {
         let event = GameEvent::PowerToughnessChanged {
             object_id: ObjectId(7),
-            incarnation: 3,
+            incarnation: Some(3),
             power: 5,
             toughness: 6,
             power_delta: 2,
@@ -2930,9 +2941,7 @@ mod tests {
     }
 
     /// A `PowerToughnessChanged` written before `incarnation`/`kind` existed
-    /// must decode as a non-visual layer report at unknown incarnation: an old
-    /// event must never start the client pump glow, and `0` must fall back to
-    /// an id-only element lookup rather than rejecting the event.
+    /// must decode as a nonvisual layer report without an occurrence stamp.
     #[test]
     fn power_toughness_changed_legacy_json_defaults_to_layer_reevaluation() {
         let legacy = r#"{"type":"PowerToughnessChanged","data":{"object_id":7,"power":5,"toughness":6,"power_delta":2,"toughness_delta":2}}"#;
@@ -2941,7 +2950,7 @@ mod tests {
             event,
             GameEvent::PowerToughnessChanged {
                 object_id: ObjectId(7),
-                incarnation: 0,
+                incarnation: None,
                 power: 5,
                 toughness: 6,
                 power_delta: 2,

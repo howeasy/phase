@@ -110,7 +110,7 @@ interface AnimationStoreActions {
     legalActionsByObject?: Record<string, ObjectAction[]> | null,
   ) => void;
   /** Record an engine-reported life total whose hit has just landed on screen. */
-  recordDisplayedLife: (playerId: number, life: number, engineCommitEpoch: number) => void;
+  recordDisplayedLife: (members: readonly number[], life: number, engineCommitEpoch: number) => void;
   /** Hide these objects' board cards for the rest of the active step. */
   veilObjects: (objectIds: readonly number[]) => void;
   /** Hide this object's card surfaces until its flight releases it. */
@@ -227,15 +227,16 @@ export const useAnimationStore = create<AnimationStore>()((set, get) => ({
     animationLegalActionsByObject: state ? legalActionsByObject ?? null : null,
   }),
 
-  recordDisplayedLife: (playerId, life, engineCommitEpoch) => {
+  recordDisplayedLife: (members, life, engineCommitEpoch) => {
     set((state) => {
+      if (state.displayedLife && state.displayedLife.epoch > engineCommitEpoch) return state;
       // A commit landed since the last record, so those totals describe an older
       // snapshot and must not be carried forward beside this one.
       const previous = state.displayedLife?.epoch === engineCommitEpoch
         ? state.displayedLife.totals
         : undefined;
       const totals = new Map(previous);
-      totals.set(playerId, life);
+      for (const seat of members) totals.set(seat, life);
       return { displayedLife: { epoch: engineCommitEpoch, totals } };
     });
   },

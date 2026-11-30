@@ -407,6 +407,19 @@ fn printed_and_delayed_reversion_triggers_share_one_ordering_choice() {
     );
     assert_eq!(hand_size(&runner, P1), 7, "seven cards at cleanup start");
 
+    for _ in 0..4 {
+        if runner.state().phase == Phase::End {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("advance to end step");
+    }
+    assert_eq!(runner.state().phase, Phase::End);
+    let WaitingFor::Priority { player } = runner.state().waiting_for else {
+        panic!("expected an end-step priority window");
+    };
+    use engine::game::derived_views::{derive_views, PassDestination};
+    assert_eq!(derive_views(runner.state(), Some(player)).pass_destination,
+        Some(PassDestination::Unknown), "the cleanup trigger batch can interrupt the turn transition");
     let turn_before = pass_into_cleanup(&mut runner);
     let state = runner.state();
     assert_eq!(
