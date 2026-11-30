@@ -8,7 +8,7 @@ import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { gameStateFactory } from "../../test/factories/gameStateFactory.ts";
-import { buildGameObject } from "../../test/factories/gameObjectFactory.ts";
+import { buildGameObject, gameObjectFactory } from "../../test/factories/gameObjectFactory.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { GamePage } from "../GamePage.tsx";
 
@@ -185,6 +185,33 @@ describe("GamePage free-reveal mulligan", () => {
     expect(reviewCard.style.visibility).toBe("hidden");
     act(() => useAnimationStore.getState().unveilFlight(50));
     expect(reviewCard.style.visibility).not.toBe("hidden");
+  });
+
+  it("keeps opening-card hover working while busy, without allowing a bottom-card selection", () => {
+    const bottom: WaitingFor = {
+      type: "MulliganDecision",
+      data: { pending: [{ player: 0, mulligan_count: 1,
+        phase: { type: "BottomCards", count: 1, then: { type: "Keep" } } }],
+        free_first_mulligan: false },
+    };
+    const card = gameObjectFactory.land().withId(50).inHand().named("Island").build();
+    const state = gameStateFactory.withPlayers({ id: 0, hand: [50] }, 1)
+      .withObjects(card).waitingFor(bottom).build();
+    act(() => useGameStore.setState({ gameId: "free-reveal", gameMode: "online",
+      gameState: state, waitingFor: bottom, legalActions: [] }));
+    renderGamePage();
+    const reviewCard = document.querySelector<HTMLElement>('[data-mulligan-card="50"]')!;
+    expect(reviewCard).not.toBeNull();
+    act(() => useAnimationStore.setState({ isPlaying: true }));
+    fireEvent.pointerEnter(reviewCard, { pointerType: "mouse" });
+    expect(useUiStore.getState().inspectedObjectId).toBe(50);
+    expect(reviewCard).not.toBeDisabled();
+    fireEvent.click(reviewCard);
+    expect(useUiStore.getState().selectedCardIds).toEqual([]);
+    act(() => useAnimationStore.setState({ isPlaying: false }));
+    fireEvent.click(reviewCard);
+    expect(useUiStore.getState().selectedCardIds).toEqual([50]);
+    expect(dispatchMock).not.toHaveBeenCalled();
   });
 
   it("shows the free-reveal button for an engine-issued action and dispatches it", async () => {

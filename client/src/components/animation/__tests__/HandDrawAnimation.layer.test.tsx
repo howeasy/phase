@@ -7,9 +7,10 @@ vi.mock("../../../hooks/useCardImage.ts", () => ({
   useCardBackImage: () => ({ src: "/back.png" }),
 }));
 
-function draw(facingDeg: number, y: number) {
+function draw(facingDeg: number, y: number, ownerId?: number) {
   return render(
     <HandDrawAnimation
+      ownerId={ownerId}
       from={{ x: 900, y: 20 }}
       to={{ x: 400, y, width: 80, height: 112, angleDeg: 0, facingDeg }}
       snapshot={null}
@@ -69,5 +70,41 @@ describe("HandDrawAnimation layer", () => {
     const row = topRow(0);
     draw(180, 300);
     expect(row.contains(flight())).toBe(false);
+  });
+
+  it("keeps a split-seat draw beneath that seat's header instead of the global overlay", () => {
+    const row = topRow(100);
+    const seatHost = document.createElement("div");
+    seatHost.dataset.opponentDrawHost = "3";
+    document.body.append(seatHost);
+    draw(180, 300, 3);
+    expect(seatHost.contains(flight())).toBe(true);
+    expect(row.contains(flight())).toBe(false);
+  });
+
+  it("keeps split-seat returns in the same protected layer", () => {
+    const seatHost = document.createElement("div");
+    seatHost.dataset.opponentDrawHost = "3";
+    document.body.append(seatHost);
+    render(<HandDrawAnimation ownerId={3}
+      from={{ x: 440, y: 360 }}
+      fromPose={{ x: 400, y: 300, width: 80, height: 112, facingDeg: 180 }}
+      to={{ x: 900, y: 400, width: 80, height: 112 }}
+      destination="Library" snapshot={null} showBack timeScale={2}
+      delayMs={0} reduceMotion onComplete={() => {}} />);
+    expect(seatHost.contains(flight())).toBe(true);
+  });
+
+  it("leaves an opening-review flight above the modal, even when that owner has a split pane", () => {
+    const seatHost = document.createElement("div");
+    seatHost.dataset.opponentDrawHost = "3";
+    const panel = document.createElement("div");
+    panel.dataset.mulliganPanel = "open";
+    const review = document.createElement("div");
+    review.dataset.mulliganHand = "3";
+    panel.append(review);
+    document.body.append(seatHost, panel);
+    draw(0, 300, 3);
+    expect(seatHost.contains(flight())).toBe(false);
   });
 });

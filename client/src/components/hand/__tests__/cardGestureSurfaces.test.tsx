@@ -20,6 +20,7 @@ const dragDouble = vi.hoisted(() => {
       onDragStart?: Handler;
       onDrag?: Handler;
       onDragEnd?: Handler;
+      hover?: unknown;
     }>(),
     animate: vi.fn(async () => undefined),
     scope: { current: null as Element | null },
@@ -72,8 +73,9 @@ vi.mock("framer-motion", async (importOriginal) => {
           onDragStart: onDragStart as DragHandler | undefined,
           onDrag: onDrag as DragHandler | undefined,
           onDragEnd: onDragEnd as DragHandler,
+          hover: rest.whileHover,
         });
-      }, [onDragStart, onDrag, onDragEnd]);
+      }, [onDragStart, onDrag, onDragEnd, rest.whileHover]);
       return createElement(
         tag,
         {
@@ -235,18 +237,20 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  usePreferencesStore.setState({ animationSpeedMultiplier: 1 });
   useCommanderCastStore.getState().clear();
   dragDouble.handlers.clear();
 });
 
 describe("hand card surface", () => {
-  function setup({ disabled = false } = {}): Element {
+  function setup({ disabled = false, offered = true } = {}): Element {
     const handCard = gameObjectFactory.withId(HAND_CARD).inHand().named("Hand Card").build();
     const state = gameStateFactory
       .withPlayers({ id: 0, hand: [HAND_CARD], graveyard: [] }, 1)
       .withObjects(handCard)
       .build();
-    seed({ state, legalActions: [castSpell(HAND_CARD)], legalActionsByObject: { [String(HAND_CARD)]: [castSpell(HAND_CARD)] } });
+    seed({ state, legalActions: offered ? [castSpell(HAND_CARD)] : [],
+      legalActionsByObject: offered ? { [String(HAND_CARD)]: [castSpell(HAND_CARD)] } : {} });
     const { container } = render(<PlayerHand interactionDisabled={disabled} />);
     return container.querySelector(`[data-hand-card][data-object-id="${HAND_CARD}"]`)!;
   }
@@ -284,6 +288,41 @@ describe("hand card surface", () => {
     drive(card, { x: 0, y: -120 });
     await waitFor(() => expect(adapter.submitAction).toHaveBeenCalledTimes(1));
     expect(adapter.submitAction).toHaveBeenCalledWith(castSpell(HAND_CARD), 0);
+  });
+
+  it("refuses a card without an engine offer through the paced shake and glide, without hover zoom", async () => {
+    usePreferencesStore.setState({ animationSpeedMultiplier: 2 });
+    const card = setup({ offered: false });
+    let finishShake!: () => void;
+    const finished = new Promise<void>((resolve) => { finishShake = resolve; });
+    const shake = vi.fn(() => ({ finished, cancel: vi.fn() }));
+    Object.defineProperty(card, "animate", { configurable: true, value: shake });
+    const handlers = handlersFor(card);
+    act(() => handlers.onDragStart(pointer("pointerdown"), pan({ x: 0, y: 0 })));
+    expect(dragDouble.handlers.get(card)?.hover).toBeUndefined();
+    act(() => handlers.onDrag(pointer("pointermove"), pan({ x: 0, y: -120 })));
+    act(() => handlers.onDragEnd(pointer("pointerup"), pan({ x: 0, y: -120 })));
+    expect(shake).toHaveBeenCalledWith(expect.anything(), { duration: 480, easing: "linear" });
+    expect(dragDouble.animate).not.toHaveBeenCalled();
+    expect(dragDouble.handlers.get(card)?.hover).toBeUndefined();
+    expect(adapter.submitAction).not.toHaveBeenCalled();
+    await act(async () => { finishShake(); await finished; });
+    await settle();
+    expect(dragDouble.animate).toHaveBeenCalledWith(card, expect.objectContaining({ x: 0 }),
+      expect.objectContaining({ duration: 0.9 }));
+    expect(adapter.submitAction).not.toHaveBeenCalled();
+    usePreferencesStore.setState({ animationSpeedMultiplier: 1 });
+  });
+
+  it("keeps sideways reordering separate from an unplayable card's refusal", async () => {
+    const card = setup({ offered: false });
+    const shake = vi.fn();
+    Object.defineProperty(card, "animate", { configurable: true, value: shake });
+    drive(card, { x: 120, y: -10 });
+    await settle();
+    expect(shake).not.toHaveBeenCalled();
+    expect(dragDouble.animate).toHaveBeenCalledTimes(1);
+    expect(adapter.submitAction).not.toHaveBeenCalled();
   });
 
   it("swallows the click after a drag but keeps a plain click", async () => {

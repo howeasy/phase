@@ -4,7 +4,7 @@ import { useGameStore } from "../stores/gameStore.ts";
 import { newCardGestureHoldOwner, useUiStore } from "../stores/uiStore.ts";
 
 export interface AimPoint { readonly x: number; readonly y: number }
-export interface AimLine { readonly from: AimPoint; readonly to: AimPoint; readonly valid: boolean }
+export interface AimLine { readonly from: AimPoint; readonly to: AimPoint; readonly valid: boolean; readonly source?: HTMLElement }
 interface AimOptions {
   readonly enabled: boolean;
   /** Identity of the prompt/layout this gesture answers. */
@@ -35,6 +35,7 @@ export function useAimDrag(options: AimOptions) {
     swallow.current = false;
     event.stopPropagation();
     const from = { x: event.clientX, y: event.clientY };
+    const source = event.currentTarget;
     const pointerId = event.pointerId;
     const identity = latest.current.identity;
     const game = useGameStore.getState();
@@ -105,7 +106,7 @@ export function useAimDrag(options: AimOptions) {
       }
       swallow.current = true;
       if (e.cancelable) e.preventDefault();
-      setLine({ from, to, valid: latest.current.accepts(to, offset) });
+      setLine({ from, to, source, valid: latest.current.accepts(to, offset) });
     };
     const up = (e: PointerEvent) => {
       if (e.pointerId !== pointerId) return;

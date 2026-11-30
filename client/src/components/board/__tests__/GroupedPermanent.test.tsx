@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AttackerInfo, GameObject, GameState, WaitingFor } from "../../../adapter/types.ts";
@@ -197,6 +197,32 @@ describe("GroupedPermanentDisplay collapsed creature groups", () => {
 
     expect(container.querySelectorAll("[data-object-id]")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Expand Saproling group" })).toHaveTextContent("×5");
+  });
+
+  it.each([12, 17, 90])("keeps upright picking controls beside the moving %s-degree pile", async (angle) => {
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    const height = 112 * Math.abs(Math.cos(angle * Math.PI / 180))
+      + 80 * Math.abs(Math.sin(angle * Math.PI / 180));
+    let top = 300 + (112 - height) / 2 - 30;
+    const measure = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-group-root")) return new DOMRect(100, 300, 80, 112);
+      if (this.hasAttribute("data-group-anchor")) return new DOMRect(90, top, 112, height);
+      return original.call(this);
+    });
+    try {
+      useUiStore.setState({ combatMode: "attackers", selectedAttackers: [1] });
+      const { container } = renderGroup({ validAttackerIds: new Set([1, 2, 3, 4, 5]) });
+      const controls = screen.getByRole("group", { name: "Choose Saproling token" })
+        .closest<HTMLElement>("[data-row-overlay]")!;
+      await waitFor(() => expect(parseFloat(controls.style.top)).toBeCloseTo(top + height - 300 + 4));
+      top -= 18;
+      container.querySelector<HTMLElement>("[data-group-visual]")!.style.transform = `translateY(-48px) rotate(${angle}deg)`;
+      await waitFor(() => expect(parseFloat(controls.style.top)).toBeCloseTo(top + height - 300 + 4));
+      fireEvent.click(screen.getByRole("button", { name: "+1" }));
+      expect(useUiStore.getState().selectedAttackers).toEqual([1, 2]);
+    } finally {
+      measure.mockRestore();
+    }
   });
 
   it("marks a collapsed pile that may be declared as attackers with a dashed orange outline", () => {

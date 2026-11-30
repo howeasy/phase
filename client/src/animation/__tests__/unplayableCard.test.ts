@@ -1,10 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   UNPLAYABLE_HOP_PX,
   UNPLAYABLE_SHAKE_PX,
   unplayableHopFrames,
   unplayableShakeFrames,
+  animateUnplayableNudge,
+  playUnplayableShake,
 } from "../unplayableCard.ts";
 
 /** The x/y offsets of a sample string like "-2.5px 3px". */
@@ -40,5 +42,20 @@ describe("unplayable card refusal frames", () => {
     expect(Math.max(...frames.map((frame) => Math.abs(frame.x)))).toBeLessThanOrEqual(
       UNPLAYABLE_SHAKE_PX,
     );
+  });
+
+  it.each([0.5, 1, 2])("paces both refusal gestures without changing their travel at speed %s", (pace) => {
+    const element = document.createElement("div");
+    const animate = vi.fn(() => ({ finished: Promise.resolve(), cancel: vi.fn() }));
+    Object.defineProperty(element, "animate", { value: animate });
+    playUnplayableShake(element, false, pace);
+    expect(animate).toHaveBeenLastCalledWith(expect.anything(), { duration: 240 * pace, easing: "linear" });
+    animateUnplayableNudge(element, false, pace);
+    expect(animate).toHaveBeenLastCalledWith(expect.anything(), { duration: 260 * pace, easing: "linear" });
+    animate.mockClear();
+    playUnplayableShake(element, true, pace);
+    animateUnplayableNudge(element, true, pace);
+    playUnplayableShake(element, false, 0);
+    expect(animate).not.toHaveBeenCalled();
   });
 });

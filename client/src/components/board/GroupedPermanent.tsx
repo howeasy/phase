@@ -8,6 +8,7 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -19,6 +20,7 @@ import { dispatchAction } from "../../game/dispatch.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useIsPendingChoiceSource } from "../../hooks/useIsPendingChoiceSource.ts";
 import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
+import { useLiveElementRects } from "../../hooks/useLiveElementRects.ts";
 import { submissionForPrompt } from "../../viewmodel/promptSubmission.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import type { GroupedPermanent as GroupedPermanentType } from "../../viewmodel/battlefieldProps";
@@ -397,6 +399,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
     return (
       <div
         data-group-stack="true"
+        data-group-root={group.ids[0]}
         data-token-sheen-ms={sheen && 2600 * pace}
         style={sheen}
         data-group-tapped={isStackTapped ? "true" : undefined}
@@ -408,6 +411,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
         <div
           ref={collapsedAnchorRef}
           data-group-visual="true"
+          data-group-anchor={group.ids[0]}
           className="relative inline-flex flex-col items-center transition-[transform,filter] motion-reduce:transition-none"
           style={{
             transitionDuration: `${reduceMotion ? 0 : 220 * combatPace}ms`,
@@ -522,7 +526,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
           </button>
 
         {showStackControls && (
-          <div data-row-overlay="" className="absolute left-1/2 top-full z-[75] mt-1 flex -translate-x-1/2 items-center gap-1">
+          <PileControls objectId={group.ids[0]}>
             {inlinePicker && (
               <div
                 role="group"
@@ -583,7 +587,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
                 {t("permanent.pick")}
               </button>
             )}
-          </div>
+          </PileControls>
         )}
 
         {pickerOpen && pickerContext && !fanOpen && (
@@ -734,6 +738,45 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
     </div>
   );
 });
+
+/** Follow the pile's painted bounds without rotating controls or reserving row space. */
+function PileControls({ objectId, children }: { objectId: ObjectId; children: ReactNode }) {
+  const anchors = useMemo(() => new Map([
+    ["pile", [`[data-group-anchor="${objectId}"]`]],
+    ["root", [`[data-group-root="${objectId}"]`]],
+  ]), [objectId]);
+  const rects = useLiveElementRects(anchors);
+  const pile = rects.get("pile");
+  const root = rects.get("root");
+  const ref = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const measure = () => {
+      const { width, height } = element.getBoundingClientRect();
+      setSize((previous) => previous.width === width && previous.height === height ? previous : { width, height });
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const center = pile ? pile.left + pile.width / 2 : 0;
+  const left = Math.max(8 + size.width / 2, Math.min(center, window.innerWidth - 8 - size.width / 2));
+  const below = pile ? pile.top + pile.height + 4 : 0;
+  const top = pile && below + size.height > window.innerHeight - 8
+    ? Math.max(8, pile.top - size.height - 4) : below;
+  return (
+    <div ref={ref} data-row-overlay="" data-arrow-overlay=""
+      className="absolute z-[75] flex max-h-[calc(100dvh-16px)] max-w-[calc(100vw-16px)] -translate-x-1/2 flex-wrap items-center justify-center gap-1 overflow-y-auto"
+      style={{ top: pile && root ? top - root.top : "calc(100% + 4px)",
+        left: pile && root ? left - root.left : "50%", width: "max-content" }}>
+      {children}
+    </div>
+  );
+}
 
 interface CollapsedGroupPickerProps {
   anchorEl: HTMLElement | null;

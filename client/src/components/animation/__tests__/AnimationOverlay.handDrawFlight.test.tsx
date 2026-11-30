@@ -83,9 +83,9 @@ function rectNode(attr: string, value: number | string, x: number, y: number): v
 
 /** A draw as the engine reports it: the dropped `CardDrawn` still arrives
  *  beside the Library-to-hand move. */
-function drawEvents(ids: number[]): GameEvent[] {
-  return ids.flatMap((id) => [
-    { type: "CardDrawn" as const, data: { player_id: 0, object_id: id, nth_in_turn: 1, nth_in_step: 1 } },
+function drawEvents(ids: number[], owners = ids.map(() => 0)): GameEvent[] {
+  return ids.flatMap((id, index) => [
+    { type: "CardDrawn" as const, data: { player_id: owners[index], object_id: id, nth_in_turn: 1, nth_in_step: 1 } },
     { type: "ZoneChanged" as const, data: { object_id: id, from: "Library" as const, to: "Hand" as const } },
   ]);
 }
@@ -112,7 +112,7 @@ function seedDraws(
   );
   const players = buildPlayers([...new Set([0, 1, ...owners])]);
   const state = buildGameState({ objects: buildObjectMap(...objects), players });
-  const steps = normalizeEvents(drawEvents(ids), {
+  const steps = normalizeEvents(drawEvents(ids, owners), {
     pacingMultipliers: { effects: effectsPacing, combat: 1, banners: 1 },
     cardDrawPresentation: presentation,
     postEventState: state,
@@ -123,10 +123,14 @@ function seedDraws(
     useAnimationStore.getState().enqueueSteps(steps, 1);
   });
   // The committed card's hand surface: the veil waits for this node.
-  for (const id of ids) {
+  for (const [index, id] of ids.entries()) {
     const el = document.createElement("div");
-    el.setAttribute("data-hand-card", "");
-    el.setAttribute("data-object-id", String(id));
+    if (owners[index] === 0) {
+      el.setAttribute("data-hand-card", "");
+      el.setAttribute("data-object-id", String(id));
+    } else {
+      el.setAttribute("data-opponent-hand-card", String(id));
+    }
     el.getBoundingClientRect = () => new DOMRect(100, 700, 80, 112);
     Object.defineProperty(el, "offsetWidth", { configurable: true, value: 80 });
     Object.defineProperty(el, "offsetHeight", { configurable: true, value: 112 });
@@ -269,15 +273,22 @@ describe("AnimationOverlay Classic hand draw reduced motion", () => {
 describe("AnimationOverlay Classic hand draw across the table", () => {
   it("flies one card per hand at once and lands them inside the step", async () => {
     const ids = [DRAWN, DRAWN + 1, DRAWN + 2];
+    // Offscreen opponents intentionally get no flight. Give both seats visible
+    // library surfaces, as on the board, instead of relying on the removed
+    // fallback to a nonexistent life plate.
+    rectNode("data-library-pile", 1, 210, 20);
+    rectNode("data-library-pile", 2, 410, 20);
     const steps = seedDraws(ids, 1, { owners: [0, 1, 2] });
     // Three hands, one card each: every flight leaves at once, so the step is
     // one flight long, not the table-wide queue the old timing built.
     expect(steps[0].duration).toBe(CARD_DRAW_FLIGHT_MS);
     render(<AnimationOverlay containerRef={containerRef} />);
     expect(flights()).toBe(3);
+    for (const id of ids) expect(veiled(id)).toBe(true);
 
     await advancePainted(CARD_DRAW_FLIGHT_MS + 70);
     expect(flights()).toBe(0);
+    for (const id of ids) expect(veiled(id)).toBe(false);
   });
 });
 

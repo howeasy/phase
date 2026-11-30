@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { usePermanentAim } from "../usePermanentAim.ts";
 import { useBlockDraft } from "../../game/choiceDraft";
@@ -45,6 +45,28 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("live prompt aiming", () => {
+  it("draws from the live card centre, not the grabbed edge, and follows later movement", async () => {
+    render(<Source />);
+    const source = screen.getByRole("button", { name: "Source" });
+    let top = 160;
+    vi.spyOn(source, "getBoundingClientRect").mockImplementation(() => new DOMRect(60, top, 112, 80));
+    vi.spyOn(document, "elementFromPoint").mockReturnValue(screen.getByText("Object"));
+    fireEvent.pointerDown(source, { ...pointer, clientX: 165, clientY: 165 });
+    fireEvent.pointerMove(window, { ...pointer, clientX: 300, clientY: 100 });
+    await waitFor(() => {
+      const line = document.querySelector("[data-aim-drag-arrow] line")!;
+      expect(line).toHaveAttribute("x1", "116");
+      expect(line).toHaveAttribute("y1", "200");
+      expect(line).toHaveAttribute("x2", "300");
+      expect(line).toHaveAttribute("y2", "100");
+    });
+    top = 130;
+    source.style.transform = "matrix(0, 1, -1, 0, 0, -30)";
+    await waitFor(() => expect(document.querySelector("[data-aim-drag-arrow] line")).toHaveAttribute("y1", "170"));
+    fireEvent.pointerCancel(window, pointer);
+    expect(dispatchActionWithOutcome).not.toHaveBeenCalled();
+  });
+
   it("dispatches exactly one Equip, not ChooseTarget, and swallows the synthetic click", async () => {
     render(<Source />);
     dragTo(screen.getByText("Object"));
