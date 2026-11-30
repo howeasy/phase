@@ -115,6 +115,7 @@ describe("measureHandSlot", () => {
       y: PROBE_Y,
       width: CARD_W,
       height: CARD_H,
+      angleDeg: 0,
     });
     // The fan keeps exactly its two live cards.
     expect(fan.children).toHaveLength(2);

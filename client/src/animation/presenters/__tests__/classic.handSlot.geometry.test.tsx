@@ -338,6 +338,7 @@ function committedRect(container: HTMLElement, selector: string) {
     y: rect.y + rect.height / 2 - node.offsetHeight / 2,
     width: node.offsetWidth,
     height: node.offsetHeight,
+    angleDeg: Number(node.getAttribute("data-hand-rotation")),
   };
 }
 
@@ -514,6 +515,31 @@ describe("a draw's destination in the committed hand fan", () => {
     expect(first).toEqual(committedFirst);
     expect(second).toEqual(committedSecond);
     expect(first!.x).not.toBe(second!.x);
+  });
+
+  it.each([0, 1])("matches every slot of a twenty-card draw into player %s's final fan", async (ownerId) => {
+    const initial = [901, 902];
+    const drawn = Array.from({ length: 20 }, (_, i) => 910 + i);
+    // A card also leaves the hand in this snapshot: using today's count plus
+    // draws would put every opponent slot one place too far to the right.
+    const finalHand = [initial[1]!, ...drawn];
+    const state = ownerId === 0 ? handOnlyState : opponentState;
+    usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
+    useGameStore.setState({ gameState: state(initial) });
+    const before = render(ownerId === 0 ? <PlayerHand /> : <OpponentHand playerId={1} />);
+    useAnimationStore.getState().setAnimationNewState(state(finalHand));
+    const predicted = drawn.map((id, index) => measureHandSlot(ownerId, index, drawn.length, id));
+    before.unmount();
+    useAnimationStore.getState().setAnimationNewState(null);
+    useGameStore.setState({ gameState: state(finalHand) });
+    const committed = render(ownerId === 0 ? <PlayerHand /> : <OpponentHand playerId={1} />);
+    for (const [index, id] of drawn.entries()) {
+      const selector = ownerId === 0
+        ? `[data-hand-card][data-object-id="${id}"]`
+        : `[data-opponent-hand-card="${id}"]`;
+      await committedAtRest(committed.container, selector);
+      expect(predicted[index]).toEqual(committedRect(committed.container, selector));
+    }
   });
 });
 

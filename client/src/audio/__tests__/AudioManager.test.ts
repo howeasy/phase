@@ -445,28 +445,26 @@ describe("AudioManager", () => {
     mockCreateGain.mockClear();
 
     audioManager.playSfxForStep([
-      { event: { type: "ZoneChanged", data: { object_id: 1, from: "Library", to: "Hand" } }, duration: 400, drawOwner: 1 },
-      { event: { type: "ZoneChanged", data: { object_id: 2, from: "Library", to: "Hand" } }, duration: 400, drawOwner: 1 },
-    ] as unknown as Parameters<typeof audioManager.playSfxForStep>[0], 1);
+      { event: { type: "ZoneChanged", data: { object_id: 1, from: "Library", to: "Hand" } }, duration: 400 },
+      { event: { type: "ZoneChanged", data: { object_id: 2, from: "Library", to: "Hand" } }, duration: 400 },
+    ]);
 
     expect(mockCreateBufferSource).toHaveBeenCalledTimes(1);
     expect(mockCreateGain).not.toHaveBeenCalled();
   });
 
-  it("playSfxForStep stays silent for another player's draw, a spectator and an unknown owner", async () => {
+  it("plays draws without a local seat or owner metadata, including spectator playback", async () => {
     audioManager.warmUp();
     await audioManager.preloadSfx();
     mockCreateBufferSource.mockClear();
-    const draw = (drawOwner?: number) => [
-      { event: { type: "ZoneChanged", data: { object_id: 1, from: "Library", to: "Hand" } }, duration: 400, drawOwner },
-    ] as unknown as Parameters<typeof audioManager.playSfxForStep>[0];
 
-    audioManager.playSfxForStep(draw(2), 0);
-    audioManager.playSfxForStep(draw(0), 255);
-    audioManager.playSfxForStep(draw(undefined), 0);
-    audioManager.playSfxForStep(draw(0));
+    for (const objectId of [1, 2, 3, 4]) {
+      audioManager.playSfxForStep([
+        { event: { type: "ZoneChanged", data: { object_id: objectId, from: "Library", to: "Hand" } }, duration: 400 },
+      ]);
+    }
 
-    expect(mockCreateBufferSource).not.toHaveBeenCalled();
+    expect(mockCreateBufferSource).toHaveBeenCalledTimes(4);
   });
 
   it("playSfxForStep stays silent for other zone moves", async () => {
@@ -477,7 +475,7 @@ describe("AudioManager", () => {
     audioManager.playSfxForStep([
       { event: { type: "ZoneChanged", data: { object_id: 1, from: "Library", to: "Graveyard" } }, duration: 400 },
       { event: { type: "ZoneChanged", data: { object_id: 2, from: "Graveyard", to: "Hand" } }, duration: 400 },
-    ] as unknown as Parameters<typeof audioManager.playSfxForStep>[0], 0);
+    ]);
 
     expect(mockCreateBufferSource).not.toHaveBeenCalled();
   });

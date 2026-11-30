@@ -1,6 +1,5 @@
 import type { GameState, ObjectAction } from "../adapter/types";
 import { audioManager } from "../audio/AudioManager";
-import { getPlayerId } from "../hooks/usePlayerId";
 import { useAnimationStore, type AnimationStore } from "../stores/animationStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
 import { compileBeat } from "./compileStepsToBeats";
@@ -49,7 +48,7 @@ export function directorPace(speedMultiplier: number): number {
   return Math.max(0, speedMultiplier);
 }
 
-/**
+/*
  * The Director owns the only clock. The animation store holds the queue and
  * the active step; this module subscribes to it once and arms the single
  * `setTimeout` for the active beat's duration at the applied pace. The overlay
@@ -112,7 +111,7 @@ function handleStepChange(): void {
   const beat = compileBeat(step);
   // Only a play() run is audible; a direct enqueue is a test or a preview.
   if (step.runId !== undefined && beat.sfx.length > 0) {
-    audioManager.playSfxForStep(beat.sfx, getPlayerId());
+    audioManager.playSfxForStep(beat.sfx);
   }
 }
 
@@ -196,7 +195,7 @@ async function play(input: DirectorInput): Promise<void> {
   if (pace <= 0) {
     // Instant speed: no queue, every SFX at once (the legacy behavior). Pace is
     // not published: nothing is presented, so there is no run to pace.
-    for (const step of steps) audioManager.playSfxForStep(step.effects, getPlayerId());
+    for (const step of steps) audioManager.playSfxForStep(step.effects);
     return;
   }
 

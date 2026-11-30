@@ -4,6 +4,7 @@ import type { GameObject, GameEvent, GameState, StackEntry } from "../../adapter
 import { buildGameState, buildPlayers, buildStackEntry } from "../../test/factories/gameStateFactory";
 import { buildGameObject, buildObjectMap } from "../../test/factories/gameObjectFactory";
 import { normalizeEvents } from "../eventNormalizer";
+import { DRAW_FLIGHT_MS, FLIGHT_STAGGER_MS } from "../cardFlightTiming";
 import { seatCloseTiming } from "../gapsMotion";
 import { ALL_TARGETS_FIZZLE_TOTAL_MS } from "../allTargetsFizzle";
 import { COUNTER_FIZZLE_MS } from "../counterFizzle";
@@ -20,6 +21,9 @@ import {
   EVENT_DURATIONS,
   MILL_REVEAL_FLIGHT_MS,
   MILL_REVEAL_STAGGER_MS,
+  REVEAL_FAN_FLIGHT_MS,
+  REVEAL_FAN_HOLD_MS,
+  REVEAL_FAN_STAGGER_MS,
 } from "../types";
 
 function combatPlayerDamage(sourceId: number, playerId = 0, amount = 1): GameEvent {
@@ -710,17 +714,6 @@ describe("normalizeEvents", () => {
       expect(steps[0].duration).toBe(CARD_DRAW_FLIGHT_MS);
     });
 
-    it("marks each drawn card with the hand it joins", () => {
-      const { events, state } = tableDraws([1, 2]);
-
-      const owners = normalizeEvents(events, { postEventState: state })
-        .flatMap((step) => step.effects.map((effect) => effect.drawOwner));
-
-      expect(owners).toEqual([0, 1, 1]);
-      expect(normalizeEvents(events).flatMap((step) => step.effects.map((effect) => effect.drawOwner)))
-        .toEqual([undefined, undefined, undefined]);
-    });
-
     it("covers each hand's own stagger, not one queue across the table", () => {
       const { events, state } = tableDraws([3, 1, 1]);
 
@@ -806,6 +799,17 @@ describe("normalizeEvents", () => {
       expect(steps[0].duration).toBeGreaterThanOrEqual(340 + 19 * 90);
     });
 
+    it("covers New-style draws per hand instead of queueing the table", () => {
+      for (const counts of [[20, 20], [20, 3]]) {
+        const { events, state } = tableDraws(counts);
+        const [step] = normalizeEvents(events, {
+          postEventState: state,
+          cardDrawPresentation: "new",
+        });
+        expect(step.duration).toBe(DRAW_FLIGHT_MS + 19 * FLIGHT_STAGGER_MS);
+      }
+    });
+
     it("covers only reduced motion's fade when the card fades in place", () => {
       const single = normalizeEvents([draw(1)], { cardDrawPresentation: "fade" });
       expect(single[0].duration).toBe(CARD_DRAW_FADE_MS);
@@ -815,6 +819,19 @@ describe("normalizeEvents", () => {
       });
       expect(staggered[0].duration).toBe(CARD_DRAW_FADE_MS + CARD_DRAW_FLIGHT_STAGGER_MS);
     });
+  });
+
+  it.each([0.5, 1, 2])("covers every reveal's flight and hold at effects pacing %s", (effects) => {
+    const event: GameEvent = {
+      type: "CardsRevealed",
+      data: { player: 0, card_ids: [], card_names: Array.from({ length: 20 }, (_, i) => `Card ${i}`) },
+    };
+    const steps = normalizeEvents([event], {
+      pacingMultipliers: { effects, combat: 1, banners: 1 },
+    });
+    expect(steps[0].duration).toBe(Math.round(
+      (19 * REVEAL_FAN_STAGGER_MS + REVEAL_FAN_FLIGHT_MS + REVEAL_FAN_HOLD_MS) * effects,
+    ));
   });
 
   describe("quiet removal step timing", () => {

@@ -17,7 +17,6 @@ import {
 import type { AnimationEvent, StepEffect } from "../../types.ts";
 import { EVENT_DURATIONS } from "../../types.ts";
 import type { BatchTiming } from "../../batchTiming.ts";
-import { FLIGHT_BATCH_MAX } from "../../../components/animation/cardVfx/cardFlightSpecs.ts";
 import { clearCounterFizzles } from "../../counterFizzle.ts";
 import { TOKEN_FADE_MS, TOKEN_STAGGER_MS } from "../../boardMotion.ts";
 import { clearTokenArrivals, peekTokenArrival } from "../../tokenArrival.ts";
@@ -545,7 +544,8 @@ describe("a drawn card's presentation pacing", () => {
   it("paces the Classic flight and stagger by the effect's category multiplier", () => {
     seed(gameState(boardObject(DRAWN, "Library")), gameState(boardObject(DRAWN, "Hand")));
     const first: StepEffect = { ...drawn, pacing: 2 };
-    const second: StepEffect = { ...drawn, pacing: 2 };
+    // Its own event object, as two draws from the engine are.
+    const second: StepEffect = { ...drawn, event: structuredClone(drawn.event), pacing: 2 };
     const calls: string[] = [];
     const context: ChoreographyContext = {
       stepEffects: [first, second],
@@ -1153,20 +1153,14 @@ describe("a step's mill batch", () => {
     expect(timings.map((timing) => timing.index)).toEqual(Array.from({ length: 24 }, (_, i) => i));
   });
 
-  it("gives the New style's Classic overflow the same batch, at the full stagger", () => {
-    const count = FLIGHT_BATCH_MAX + 2;
+  it("presents the whole New-style mill batch at the full stagger", () => {
+    const count = 24;
     const { specs, timings } = presentMills(millEvents(count), "accept");
 
-    // The first 12 fly in the WebGL layer; the rest present Classic.
-    expect(specs).toHaveLength(FLIGHT_BATCH_MAX);
-    expect(timings.map((timing) => timing.index)).toEqual([FLIGHT_BATCH_MAX, FLIGHT_BATCH_MAX + 1]);
-
-    // Every WebGL flight, and the Classic cards after the cap, keeps the full
-    // 90 ms per place; the step is long enough to cover the last one.
-    const lastFlightIndex = FLIGHT_BATCH_MAX - 1;
-    const lastFlight = specs[lastFlightIndex];
-    const lastFlightDelay = lastFlight?.kind === "flight" ? lastFlight.delayMs : Number.NaN;
-    expect(lastFlightDelay).toBeCloseTo(lastFlightIndex * 90, 8);
-    expect(timings[timings.length - 1]?.index).toBe(count - 1);
+    expect(specs).toHaveLength(count);
+    expect(timings).toEqual([]);
+    const lastFlight = specs[count - 1];
+    expect(lastFlight?.kind === "flight" ? lastFlight.delayMs : Number.NaN)
+      .toBeCloseTo((count - 1) * 90, 8);
   });
 });

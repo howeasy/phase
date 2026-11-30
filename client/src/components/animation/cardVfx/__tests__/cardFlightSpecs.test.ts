@@ -15,7 +15,6 @@ import {
 import {
   cardFlightSpecFor,
   type CardFlightSpecContext,
-  FLIGHT_BATCH_MAX,
 } from "../cardFlightSpecs.ts";
 import { cardVfxSpecFor } from "../cardVfxSpecs.ts";
 
@@ -269,20 +268,32 @@ describe("cardFlightSpecFor zone moves", () => {
     }
   });
 
-  it("V11-4: a batch past the cap presents Classic; the rest keep the full stagger", () => {
-    const count = FLIGHT_BATCH_MAX + 2;
+  it.each(["Library", "Battlefield"] as const)("presents every card in a large %s batch", (from) => {
+    const count = 24;
     const mills = Array.from({ length: count }, (_, i): AnimationEvent => ({
       type: "ZoneChanged",
-      data: { object_id: 100 + i, from: "Library", to: "Graveyard" },
+      data: { object_id: 100 + i, from, to: "Hand" },
     }));
-    const post = stateWith(...mills.map((_, i) => visible(gameObjectFactory.withId(100 + i).inGraveyard().build())));
+    const post = stateWith(...mills.map((_, i) => visible(gameObjectFactory.withId(100 + i).inHand().build())));
     const specs = mills.map((mill) => cardFlightSpecFor(mill, context(null, post, 1, mills)));
 
-    expect(specs.slice(0, FLIGHT_BATCH_MAX).every((spec) => spec !== null)).toBe(true);
-    expect(specs.slice(FLIGHT_BATCH_MAX)).toEqual([null, null]);
-    // The gap counts the whole batch, including the cards that present
-    // Classic, so a mixed batch keeps one order from first card to last.
-    expect(specs[FLIGHT_BATCH_MAX - 1]?.delayMs).toBeCloseTo((FLIGHT_BATCH_MAX - 1) * 90, 8);
+    expect(specs.every((spec) => spec !== null)).toBe(true);
+    expect(specs[count - 1]?.delayMs).toBeCloseTo((count - 1) * 90, 8);
+  });
+
+  it("plans each drawing player's final fan independently, beyond twelve draws", () => {
+    const events: AnimationEvent[] = Array.from({ length: 40 }, (_, i) => ({
+      type: "ZoneChanged",
+      data: { object_id: 100 + i, from: "Library", to: "Hand" },
+    }));
+    const post = stateWith(...events.map((_, i) =>
+      gameObjectFactory.withId(100 + i).ownedBy(i % 2).inHand().build(),
+    ));
+    const specs = events.map((event) => cardFlightSpecFor(event, context(null, post, 1, events)));
+    for (let i = 0; i < specs.length; i++) {
+      expect(specs[i]?.drawSlot).toEqual({ ownerId: i % 2, slotIndex: Math.floor(i / 2), drawCount: 20 });
+      expect(specs[i]?.delayMs).toBe(Math.floor(i / 2) * 90);
+    }
   });
 });
 
@@ -355,8 +366,8 @@ describe("a quiet removal", () => {
     expect(spec?.endFace).toEqual(spec?.startFace);
   });
 
-  it("V18-4: past the batch cap the rest present Classic, and each keeps its stagger", () => {
-    const count = FLIGHT_BATCH_MAX + 2;
+  it("presents every quiet removal and keeps the full stagger", () => {
+    const count = 24;
     const moves = Array.from({ length: count }, (_, i): AnimationEvent => ({
       type: "ZoneChanged",
       data: { object_id: 100 + i, from: "Battlefield", to: "Graveyard" },
@@ -370,8 +381,8 @@ describe("a quiet removal", () => {
 
     const specs = moves.map((move) => cardFlightSpecFor(move, context(pre, post, 1, moves)));
 
-    expect(specs.slice(0, FLIGHT_BATCH_MAX).every((spec) => spec !== null)).toBe(true);
-    expect(specs.slice(FLIGHT_BATCH_MAX)).toEqual([null, null]);
+    expect(specs.every((spec) => spec !== null)).toBe(true);
+    expect(specs[count - 1]?.delayMs).toBe(QUIET_REMOVAL_LEAD_MS + (count - 1) * QUIET_REMOVAL_STAGGER_MS);
     expect(specs[0]?.delayMs).toBe(QUIET_REMOVAL_LEAD_MS);
     expect(specs[1]?.delayMs).toBe(QUIET_REMOVAL_LEAD_MS + QUIET_REMOVAL_STAGGER_MS);
     expect(specs[1]?.drainDelayMs).toBe(QUIET_REMOVAL_STAGGER_MS);

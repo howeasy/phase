@@ -1,4 +1,3 @@
-import type { PlayerId } from "../adapter/types";
 import type { StepEffect } from "../animation/types";
 import { usePreferencesStore } from "../stores/preferencesStore";
 
@@ -303,12 +302,10 @@ class AudioManager {
    * Play SFX for an animation step, consolidating same-type effects
    * into a single slightly louder sound.
    */
-  playSfxForStep(effects: readonly StepEffect[], localSeat?: PlayerId): void {
+  playSfxForStep(effects: readonly StepEffect[]): void {
     const typeCounts = new Map<string, number>();
     for (const effect of effects) {
       const sfxKey = this.resolveSfxKey(effect.event);
-      // Only this client's own draws are heard; a spectator's seat owns none.
-      if (sfxKey === "CardDrawn" && (localSeat === undefined || effect.drawOwner !== localSeat)) continue;
       typeCounts.set(sfxKey, (typeCounts.get(sfxKey) ?? 0) + 1);
     }
 

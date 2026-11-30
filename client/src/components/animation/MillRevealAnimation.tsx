@@ -162,11 +162,10 @@ export function MillRevealAnimation({
   onComplete,
 }: MillRevealAnimationProps) {
   const completedRef = useRef(false);
-  const displayedCards = cards;
   // One gap for the batch: every card keeps the base 80 ms, and the step
   // lasts until the last card lands. Nothing is compressed to fit.
   const gapMs = batchGapMs(MILL_REVEAL_STAGGER_MS, timeScale);
-  const lastIndex = Math.max(0, timing.index + displayedCards.length - 1);
+  const lastIndex = Math.max(0, timing.index + cards.length - 1);
   // Departures count from the step's start. A card presented after its turn
   // leaves at once but still flies its whole length; the step covers the delay.
   const elapsedMs = timing.elapsedMs ?? 0;
@@ -200,14 +199,14 @@ export function MillRevealAnimation({
 
   return (
     <>
-      {displayedCards.map((card, i) => (
+      {cards.map((card, i) => (
         <MillCardElement
           key={`mill-${card.objectId}`}
           card={card}
           from={from}
           to={to}
           {...movementOf(timing.index + i)}
-          isLast={i === displayedCards.length - 1}
+          isLast={i === cards.length - 1}
           onComplete={handleComplete}
         />
       ))}

@@ -419,6 +419,8 @@ export interface CardFlightParams {
   /** Whether a provisional destination finishes the flight, once the engine
    *  has committed, when the object never gets an own node there. */
   landProvisional: boolean;
+  /** The snapshot's remaining presentation may exceed the commit watchdog. */
+  awaitCommitMs?: number;
   /** The board surface of the permanent it leaves, owned by the flight: the
    *  card rests as that copy until it leaves. `null` rests as the card. */
   rest: BoardSurface | null;
@@ -652,10 +654,20 @@ class CardFlightEffect implements CardFlight {
     if (!this.leg) {
       this.leg = { start: this.state, startMs: nowMs, durationMs: flightMs * pace, aimKey: key };
     } else if (key !== this.leg.aimKey) {
-      // A new target element: a fresh leg from where the card is now.
-      const elapsed = (nowMs - flightStartMs) / pace;
-      const legMs = Math.max(REBASE_MIN_FRACTION * flightMs, flightMs - elapsed) * pace;
-      this.leg = { start: this.state, startMs: nowMs, durationMs: legMs, aimKey: key };
+      // A measured fan slot becoming the real card is the same destination.
+      // Do not lift it into a second arc at commit when the prediction matches.
+      const predictedLanding = this.params.route.to === "Hand"
+        && this.previousAim?.key === "remembered"
+        && aim.kind === "own"
+        && poseMoved(this.previousAim.pose, aim.pose) < LAND_STATIONARY_PX
+        && Math.abs(this.previousAim.pose.angleDeg - aim.pose.angleDeg) < 0.5;
+      if (predictedLanding) {
+        this.leg.aimKey = key;
+      } else {
+        const elapsed = (nowMs - flightStartMs) / pace;
+        const legMs = Math.max(REBASE_MIN_FRACTION * flightMs, flightMs - elapsed) * pace;
+        this.leg = { start: this.state, startMs: nowMs, durationMs: legMs, aimKey: key };
+      }
     }
     const t = clamp01((nowMs - this.leg.startMs) / this.leg.durationMs);
     const progress = clamp01((nowMs - flightStartMs) / Math.max(1, flightMs * pace));
@@ -693,7 +705,7 @@ class CardFlightEffect implements CardFlight {
       : 0;
     if (
       this.absentAfterCommit >= ABSENT_FRAMES_AFTER_COMMIT ||
-      nowMs - flightStartMs >= CARD_FLIGHT_MAX_AWAIT_MS * pace
+      nowMs - flightStartMs >= (this.params.awaitCommitMs ?? 0) + CARD_FLIGHT_MAX_AWAIT_MS * pace
     ) {
       this.release("abandon", {
         kind: "fading",

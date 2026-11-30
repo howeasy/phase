@@ -20,6 +20,7 @@ import type { Texture } from "three";
 
 import type { ObjectId } from "../../../adapter/types.ts";
 import { clearReleaseOrigin, peekReleaseOrigin } from "../../../animation/releaseOrigin.ts";
+import { type HandSlotRect, measureHandSlot } from "../../../animation/presenters/classic.ts";
 import { CARD_VFX_FALLBACK_MAX_MS } from "../../../animation/types.ts";
 import { useCardBackImage } from "../../../hooks/useCardImage.ts";
 import type { CardImageSource } from "../../../services/visualPacks/types.ts";
@@ -833,6 +834,20 @@ class CardVfxController {
     const { objectId, route, snapshotSeq, wash } = spec;
     const holder = this.nextToken++;
     const now = performance.now();
+    // Measure once, not once per card per frame: the incoming snapshot already
+    // fixes the final fan's membership, size, order and resting rotation.
+    const draw = spec.drawSlot;
+    const handSlot = draw
+      ? measureHandSlot(draw.ownerId, draw.slotIndex, draw.drawCount, objectId)
+      : null;
+    // The engine commits after every beat of this snapshot, not just this one.
+    // An early draw must remain visible through a later long presentation.
+    const animation = useAnimationStore.getState();
+    const pace = animation.pace ?? usePreferencesStore.getState().animationSpeedMultiplier;
+    let awaitCommitMs = spec.owningStepMs;
+    for (const step of animation.queue) {
+      if (step.snapshotSeq === snapshotSeq) awaitCommitMs += step.duration * pace;
+    }
     const started = scene.startCardFlight({
       objectId,
       route,
@@ -851,9 +866,10 @@ class CardVfxController {
       drainDelayMs: Math.max(0, presentedMs + spec.drainDelayMs - now),
       lift: spec.lift,
       landProvisional: spec.landProvisional,
+      awaitCommitMs,
       rest,
       tier: this.tier,
-      aim: (origin) => this.aim(route, objectId, origin),
+      aim: (origin) => this.aim(route, objectId, origin, handSlot),
       committed: () => committed(snapshotSeq),
       // A pile stands in for its card before the commit moves it there, so
       // the card's old surface stays veiled until then.
@@ -961,8 +977,13 @@ class CardVfxController {
     return pose;
   }
 
-  private aim(route: CardFlightRoute, objectId: ObjectId, origin: DOMRectReadOnly): Aim {
-    const aim = resolveAim(route, objectId, origin, this.lastStackPose);
+  private aim(
+    route: CardFlightRoute,
+    objectId: ObjectId,
+    origin: DOMRectReadOnly,
+    handSlot: HandSlotRect | null,
+  ): Aim {
+    const aim = resolveAim(route, objectId, origin, this.lastStackPose, handSlot);
     if (route.to === "Stack" && aim.kind !== "hold" && aim.el) this.lastStackPose = aim.pose;
     return aim;
   }

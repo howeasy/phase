@@ -1,4 +1,4 @@
-import type { GameEvent, GameState, PlayerId, Zone } from "../adapter/types";
+import type { GameEvent, GameState, Zone } from "../adapter/types";
 import type { CombatStrikeBand } from "./combatStrike";
 import { damageCauseOf } from "./damageCause";
 
@@ -78,9 +78,6 @@ export interface StepEffect {
    *  pacing. Absent when the presented plan needs no per-draw stagger covered
    *  by the step (the New style batches its own flights by route). */
   drawStaggerMs?: number;
-  /** For a drawn card: the player whose hand it joins, so the draw sound can be
-   *  limited to this client's own draws. Absent when neither state lists it. */
-  drawOwner?: PlayerId;
   /** On an `AllTargetsIllegal` `StackResolved`: where the spell's paired
    *  `ZoneChanged` moved it, or `null` for an ability (no card, no drop). Read
    *  by the fizzle presentation; absent on every other effect. */
@@ -101,6 +98,11 @@ export const COMBAT_ENGAGEMENT_DURATION_MS = 900;
  *  cards. Every card keeps the gap; the step lasts until the last one lands. */
 export const MILL_REVEAL_FLIGHT_MS = 350;
 export const MILL_REVEAL_STAGGER_MS = 80;
+
+/** A revealed fan keeps every card's flight, reading hold and stagger. */
+export const REVEAL_FAN_FLIGHT_MS = 320;
+export const REVEAL_FAN_HOLD_MS = 1200;
+export const REVEAL_FAN_STAGGER_MS = 70;
 
 /** How long a card VFX layer may hold an effect before handing it back to
  *  Classic (its face-readiness deadline). A step that covers a deferred

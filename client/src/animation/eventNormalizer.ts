@@ -21,12 +21,14 @@ import {
 } from "./quietRemoval";
 import {
   type CombatStrikeBand,
+  FIXED_SLAM,
   combatStrikeBandForEvent,
   combatStrikeStepMs,
 } from "./combatStrike";
 import { seatCloseTiming, shuffleRiffleTiming } from "./gapsMotion";
 import { batchRunMs } from "./batchTiming";
 import {
+  DRAW_FLIGHT_MS,
   FLIGHT_STAGGER_MS,
   cardFlightMs,
 } from "./cardFlightTiming";
@@ -40,6 +42,9 @@ import {
   MILL_REVEAL_FLIGHT_MS,
   MILL_REVEAL_STAGGER_MS,
   TOKEN_MOUNT_STEP_MS,
+  REVEAL_FAN_FLIGHT_MS,
+  REVEAL_FAN_HOLD_MS,
+  REVEAL_FAN_STAGGER_MS,
   defaultPacingMultipliers,
   eventCategory,
 } from "./types";
@@ -359,12 +364,18 @@ function toEffect(
       ? shuffleTiming.totalMs
       : event.type === "StackResolved" && event.data.outcome === "AllTargetsIllegal"
         ? ALL_TARGETS_FIZZLE_TOTAL_MS
-        : EVENT_DURATIONS[event.type] ?? DEFAULT_DURATION;
+        : event.type === "CardsRevealed"
+          ? batchRunMs(
+              REVEAL_FAN_STAGGER_MS,
+              event.data.card_names.length,
+              REVEAL_FAN_FLIGHT_MS + REVEAL_FAN_HOLD_MS,
+            )
+          : EVENT_DURATIONS[event.type] ?? DEFAULT_DURATION;
   const multiplier = pacingMultipliers[eventCategory(event.type)];
   const pacedMs = Math.round(baseDuration * multiplier);
   const effect: StepEffect = {
     event,
-    duration: strikeBand ? combatStrikeStepMs(strikeBand, pacedMs) : pacedMs,
+    duration: event.type === "DamageDealt" ? combatStrikeStepMs(strikeBand ?? FIXED_SLAM, pacedMs) : pacedMs,
     pacing: multiplier,
   };
   if (drawTiming) effect.drawStaggerMs = drawTiming.staggerMs;
@@ -437,6 +448,12 @@ function stepDuration(
       ? CARD_VFX_FALLBACK_MAX_MS + CARD_DRAW_FLIGHT_MS * (effect.pacing ?? 1)
       : 0;
     duration = Math.max(duration, effect.duration + gap, fallback + gap);
+    if (presentation === "new" && (effect.pacing ?? 1) > 0) {
+      duration = Math.max(
+        duration,
+        flight.slotIndex * FLIGHT_STAGGER_MS + (cardFlightMs("Library", "Hand") ?? DRAW_FLIGHT_MS),
+      );
+    }
   }
   // The New style presents its card flights in route batches, each gap at the
   // base 90 ms. A mill also has the Classic reveal plan, which is the fallback
@@ -458,15 +475,15 @@ function stepDuration(
     if (batch.positive === 0) continue;
     const size = batch.size;
     const [from, to] = key.split(">") as [Zone, Zone];
+    // Draws are already covered per hand above, just as their specs launch.
+    if (presentation === "new" && from === "Library" && to === "Hand") continue;
     if (presentation === "new") {
       const flightMs = cardFlightMs(from, to);
       if (flightMs !== null) {
         // The layer may hand this back to Classic after its face deadline;
-        // the Classic branch then plays in full. A mill or a draw has its own
-        // Classic plan below/above, already with the same allowance.
-        const hasClassicPlan = (from === "Library" && to === "Graveyard")
-          || (from === "Library" && to === "Hand");
-        const fallback = hasClassicPlan ? 0 : CARD_VFX_FALLBACK_MAX_MS;
+        // the Classic branch then plays in full. A mill has its own Classic
+        // plan below, already with the same allowance.
+        const fallback = from === "Library" && to === "Graveyard" ? 0 : CARD_VFX_FALLBACK_MAX_MS;
         duration = Math.max(
           duration,
           batchRunMs(FLIGHT_STAGGER_MS, size, flightMs) + fallback,
@@ -735,16 +752,6 @@ export function normalizeEvents(
       effects: [effect],
       duration: stepDuration([effect], ownerOfDraw, cardDrawPresentation, options?.preEventState),
     });
-  }
-
-  for (const step of steps) {
-    for (const effect of step.effects) {
-      if (!isCardDraw(effect.event)) continue;
-      const id = effect.event.data.object_id;
-      const owner = options?.postEventState?.objects[id]?.owner
-        ?? options?.preEventState?.objects[id]?.owner;
-      if (owner !== undefined) effect.drawOwner = owner;
-    }
   }
 
   return steps;

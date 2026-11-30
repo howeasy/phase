@@ -104,12 +104,12 @@ describe("AnimationOverlay effect timeScale", () => {
     expect(vi.mocked(DeathShatter).mock.calls[0]?.[0].timeScale).toBe(0.4);
   });
 
-  it("caps a ripple reveal at timeScale 1 when the speed preference exceeds 1", () => {
+  it("stretches a ripple reveal with a slower speed preference", () => {
     usePreferencesStore.setState({ animationSpeedMultiplier: 1.5 });
     seed({ type: "CardsRevealed", data: { player: 0, card_names: ["Opt"] } });
     render(<AnimationOverlay containerRef={containerRef} />);
 
     const scales = vi.mocked(RippleRevealAnimation).mock.calls.map(([props]) => props.timeScale);
-    expect(scales).toEqual([1]);
+    expect(scales).toEqual([1.5]);
   });
 });

@@ -166,6 +166,11 @@ interface CommittedFanCounts {
   companion: number;
 }
 
+/** A hand slot's unrotated box and resting fan rotation, in viewport pixels. */
+export interface HandSlotRect extends CardRect {
+  angleDeg: number;
+}
+
 /**
  * The castable exile/graveyard wings and the companion the pending commit will
  * show. Wings come from the incoming snapshot's state and legal result through
@@ -233,7 +238,7 @@ export function measureHandSlot(
   slotIndex: number,
   drawCount: number,
   drawnObjectId?: number,
-): CardRect | null {
+): HandSlotRect | null {
   let clone: HTMLElement | null = null;
   try {
     const local = ownerId === getPerspectivePlayerId();
@@ -251,11 +256,12 @@ export function measureHandSlot(
     const handCards = fan.querySelectorAll<HTMLElement>(
       local ? "[data-hand-card]" : "[data-opponent-hand-card]",
     ).length;
-    // The hand the commit will display, from the organizer's own pipeline. Only
-    // the player's own hand is organized; an opponent's hand is engine order,
-    // which is already what its fan renders.
-    const displayed = local && drawnObjectId !== undefined
-      ? committedDisplayedHand(ownerId)
+    // Match each hand's committed membership, including departures in the same
+    // snapshot. Only the local hand runs through the organizer.
+    const displayed = drawnObjectId !== undefined
+      ? local
+        ? committedDisplayedHand(ownerId)
+        : useAnimationStore.getState().animationNewState?.players[ownerId]?.hand ?? null
       : null;
     if (displayed && displayed.length === 0) return null;
     // The committed hand decides the fan's real count: a draw the hide-filter
@@ -440,6 +446,7 @@ export function measureHandSlot(
       y: rect.y + rect.height / 2 - height / 2,
       width,
       height,
+      angleDeg: (local ? fanGeometry.rotation(exileCount + targetIndex) : -fanGeometry.rotation(targetIndex)) || 0,
     };
   } catch {
     // A measurement must never cost the draw: the caller falls back to the HUD.

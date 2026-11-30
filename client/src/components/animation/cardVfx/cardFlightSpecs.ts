@@ -1,5 +1,6 @@
 import type { GameState, ManaColor, ObjectId, PlayerId, Zone } from "../../../adapter/types.ts";
 import { batchDelayMs } from "../../../animation/batchTiming.ts";
+import { type CardDrawSlot, planCardDrawSlots } from "../../../animation/cardDrawFlights.ts";
 import { boardFlightFades, boardFlightLiftPx, boardFlightMs } from "../../../animation/boardMotion.ts";
 import {
   FLIGHT_STAGGER_MS,
@@ -16,7 +17,6 @@ import {
   QUIET_REMOVAL_LIFT_MS,
   QUIET_REMOVAL_LIFT_PX,
   quietRemovalDelayMs,
-  quietRemovalPlace,
 } from "../../../animation/quietRemoval.ts";
 import type { AnimationEvent } from "../../../animation/types.ts";
 import {
@@ -104,10 +104,6 @@ function tsunamiOf(route: CardFlightRoute, { pre, stepEvents }: CardFlightSpecCo
   return sweepOf(members, tsunamiLook, pre);
 }
 
-/** The most flights one batch sends (a mass mill or graveyard exile); the
- *  rest present Classic. */
-export const FLIGHT_BATCH_MAX = 12;
-
 /** A quiet removal's small lift and slight enlargement before it sets off, as
  *  the approved mock-up draws it. */
 export interface LaunchLift {
@@ -126,6 +122,8 @@ export interface CardFlightSpec {
    *  source a token comes out of. */
   sourceId: ObjectId;
   route: CardFlightRoute;
+  /** The draw's place in its owner's final fan, before the hand mounts. */
+  drawSlot?: CardDrawSlot;
   /** The face the viewer may see before the event, from the engine's
    *  per-viewer visibility; `null` shows the card back. */
   startFace: AnimationImageSnapshot | null;
@@ -255,11 +253,8 @@ function batchIndex(event: AnimationEvent, stepEvents: readonly AnimationEvent[]
   return Math.max(batch.indexOf(event), 0);
 }
 
-/** When a flight leaves after its step starts. Flights of one batch in a step
- *  (a multi-card draw) leave one after another: the nth leaves n gaps in, and
- *  every gap stays at the base stagger. The whole batch counts, including any
- *  past `FLIGHT_BATCH_MAX` that present Classic, so both presenters place their
- *  cards in the same order and the step covers the last one. */
+/** When a flight leaves after its step starts. Every card keeps the base gap;
+ *  the step grows to cover the whole batch instead of dropping its tail. */
 function delayFor(index: number, pace: number) {
   return batchDelayMs(FLIGHT_STAGGER_MS, { index }, pace);
 }
@@ -279,8 +274,6 @@ function quietGraveyardFlight(
   // it: presentation speed times the effect's category multiplier.
   const quietPace = pace * (effectPacing ?? 1);
   if (!(quietPace > 0)) return null;
-  const place = quietRemovalPlace(event, stepEvents);
-  if (place >= FLIGHT_BATCH_MAX) return null;
   const after = post?.objects[objectId];
   const startFace = visibleAnimationImageSnapshot(before);
   // CR 111.7: the object a token left behind no longer exists; the face it
@@ -349,16 +342,22 @@ export function cardFlightSpecFor(event: AnimationEvent, context: CardFlightSpec
   const routed = routedObjectFor(event, pre, post);
   if (!routed) return null;
   const batchIndexInStep = batchIndex(event, stepEvents);
-  if (batchIndexInStep >= FLIGHT_BATCH_MAX) return null;
   const { objectId } = routed;
   const endObject = post?.objects[objectId];
   const endFace = visibleAnimationImageSnapshot(endObject);
   // A token has no face before it exists; it comes out of its source already showing it.
   const startFace = routed.sourceId === objectId ? visibleAnimationImageSnapshot(pre?.objects[objectId]) : endFace;
   const sweep = tsunamiOf(routed.route, context);
+  const drawSlot = routed.route.from === "Library" && routed.route.to === "Hand"
+    ? planCardDrawSlots(
+        stepEvents.length > 0 ? stepEvents : [event],
+        (id) => post?.objects[id]?.owner ?? pre?.objects[id]?.owner ?? 0,
+      ).get(event)
+    : undefined;
   return {
     kind: "flight",
     ...routed,
+    drawSlot,
     startFace,
     endFace,
     endColors: endFace && endObject ? endObject.color : null,
@@ -369,7 +368,7 @@ export function cardFlightSpecFor(event: AnimationEvent, context: CardFlightSpec
     owningStepMs,
     snapshotSeq,
     // A swept card leaves when the front reaches it, not in its batch's turn.
-    delayMs: sweep ? 0 : delayFor(batchIndexInStep, pace),
+    delayMs: sweep ? 0 : delayFor(drawSlot?.slotIndex ?? batchIndexInStep, pace),
     wash: null,
     // Only a quiet removal drains; every other flight shows its colours, lifts
     // and lands on a stand-in.

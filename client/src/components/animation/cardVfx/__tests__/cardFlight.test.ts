@@ -76,6 +76,7 @@ function fly(
     aim,
     committed = () => false,
     pace = 1,
+    awaitCommitMs = 0,
     delayMs = 0,
     wash = null,
     drainMs = 0,
@@ -87,6 +88,7 @@ function fly(
     aim: () => Aim;
     committed?: () => boolean;
     pace?: number;
+    awaitCommitMs?: number;
     delayMs?: number;
     wash?: FlightWash | null;
     drainMs?: number;
@@ -106,6 +108,7 @@ function fly(
     back: effectHost.backTexture,
     flip: "none",
     pace,
+    awaitCommitMs,
     delayMs,
     wash,
     drainMs,
@@ -387,6 +390,27 @@ describe("card flight effect", () => {
     expect(harness.releases).toEqual([]);
     harness.frame(ms + FRAME_MS);
     expect(harness.releases).toEqual(["land"]);
+  });
+
+  it.each([0, 1])("lands a predicted hand slot for player %s without a second arc, even in a long batch", (ownerId) => {
+    const slot = { ...TO, w: CARD_W, h: CARD_H, angleDeg: -6 };
+    let aim: Aim = { kind: "provisional", el: null, pose: slot };
+    const harness = fly({ from: "Library", to: "Hand", ownerId }, {
+      aim: () => aim,
+      awaitCommitMs: 10_000,
+    });
+    harness.frame(0);
+    harness.frame(1000);
+    expectPose(harness.flight.currentState(), slot);
+    harness.frame(6000);
+    expect(harness.releases).toEqual([]);
+    aim = own(slot);
+    harness.frame(6016);
+    expectPose(harness.flight.currentState(), slot);
+    expect(harness.flight.currentState().z).toBeCloseTo(0, 6);
+    harness.frame(6032);
+    expect(harness.releases).toEqual(["land"]);
+    expectPose(harness.flight.currentState(), slot);
   });
 
   it("V3-6d (i): a hold that reaches its end keeps hovering rather than landing", () => {

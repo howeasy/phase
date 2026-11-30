@@ -7,6 +7,7 @@ import { useCardBackImage, useCardImage } from "../../../../hooks/useCardImage.t
 import { CARD_BACK_URL } from "../../../../services/scryfall.ts";
 import { assetKey, catalogRoot, packId } from "../../../../services/visualPacks/types.ts";
 import { DAMAGE_CAUSE_IMPACT_MS } from "../../../../animation/types.ts";
+import * as classicPresenter from "../../../../animation/presenters/classic.ts";
 import { useAnimationStore } from "../../../../stores/animationStore.ts";
 import { useGameStore } from "../../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../../stores/preferencesStore.ts";
@@ -792,6 +793,42 @@ describe("CardVfxLayer present contract", () => {
     await advance(DRAW_FLIGHT_MS + LAND_STATIONARY_WAIT_MAX_MS + 10 * FRAME_MS);
     expect(veiled(X)).toBe(false);
     expect(unveilSpy).toHaveBeenCalledWith(X);
+  });
+
+  it.each([0, 1])("keeps player %s's draw in its predicted slot through later beats, then unveils in place", async (ownerId) => {
+    const measure = vi.spyOn(classicPresenter, "measureHandSlot").mockReturnValue({
+      x: 250, y: 500, width: CARD_W, height: CARD_H, angleDeg: 0,
+    });
+    const { present } = await readyLayer();
+    anchor({ "data-library-pile": String(ownerId) }, 40, 100);
+    act(() => {
+      useAnimationStore.setState({
+        queue: [{ effects: [], duration: 6000, snapshotSeq: queuedSeq() }],
+      });
+    });
+    present({
+      ...spec(X, { from: "Library", to: "Hand", ownerId }),
+      drawSlot: { ownerId, slotIndex: 19, drawCount: 20 },
+    });
+    await advance(DRAW_FLIGHT_MS + 5 * FRAME_MS);
+    expect(measure).toHaveBeenCalledWith(ownerId, 19, 20, X);
+    const position = () => last(flightRenders())?.children?.find((child) => child.name === "card-flight")?.position;
+    expect(position()?.[0]).toBeCloseTo(250 + CARD_W / 2, 6);
+    expect(position()?.[1]).toBeCloseTo(-(500 + CARD_H / 2), 6);
+    expect(veiled(X)).toBe(true);
+    await advance(4500);
+    expect(veiled(X)).toBe(true);
+    addFace(anchor(
+      ownerId === 0
+        ? { "data-hand-card": "", "data-object-id": String(X) }
+        : { "data-opponent-hand-card": String(X) },
+      250, 500,
+    ));
+    commitEngine();
+    await frames(3);
+    expect(veiled(X)).toBe(false);
+    expect(position()?.[0]).toBeCloseTo(250 + CARD_W / 2, 6);
+    expect(position()?.[1]).toBeCloseTo(-(500 + CARD_H / 2), 6);
   });
 
   it("V5-4: a draw whose owner's library pile is not on screen (focused three-seat layout) presents Classic", async () => {

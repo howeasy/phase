@@ -3,6 +3,7 @@ import { useGameStore } from "../../../stores/gameStore.ts";
 import { resolvePileSeat } from "../../../viewmodel/gameStateView.ts";
 import type { CardFlightRoute } from "./cardFlightSpecs.ts";
 import type { FlightDestination } from "../../../animation/cardFlightTiming.ts";
+import type { HandSlotRect } from "../../../animation/presenters/classic.ts";
 
 /** A card's on-screen pose in canvas-local CSS px: centre, laid-out size with
  *  every ancestor scale applied, and clockwise rotation in degrees. */
@@ -267,16 +268,30 @@ export function provisionalNode(route: CardFlightRoute): HTMLElement | null {
   return PROVISIONAL_SURFACES[route.to](route.ownerId);
 }
 
-/** This frame's aim for object `id` on `route`: its own node, else a
- *  provisional node, else — onto the stack — the last stack pose measured, else hold. */
+/** This frame's aim: the card's own node, its predicted hand slot or a
+ *  provisional surface, the remembered stack pose, else hold. */
 export function resolveAim(
   route: CardFlightRoute,
   id: ObjectId,
   origin: DOMRectReadOnly,
   lastStackPose: CardPose | null,
+  handSlot: HandSlotRect | null = null,
 ): Aim {
   const own = ownNode(route, id);
   if (own) return { kind: "own", el: own, ...measureSurface(own, origin), faceImagesSettled: faceImagesSettled(own) };
+  if (route.to === "Hand" && handSlot) {
+    return {
+      kind: "provisional",
+      el: null,
+      pose: {
+        x: handSlot.x + handSlot.width / 2 - origin.left,
+        y: handSlot.y + handSlot.height / 2 - origin.top,
+        w: handSlot.width,
+        h: handSlot.height,
+        angleDeg: handSlot.angleDeg,
+      },
+    };
+  }
   const provisional = provisionalNode(route);
   if (provisional) {
     return { kind: "provisional", el: provisional, pose: measureCardPose(provisional, origin) };
