@@ -29101,12 +29101,12 @@ mod power_toughness_presentation_tests {
     /// CR 732.2a: a recorded action is replayed inside an outer boundary that
     /// publishes the settled result, so the replay itself must not emit the
     /// per-action presentation diff. Shivan Dragon's `{R}: This creature gets
-    /// +1/+0 until end of turn.` changes power; the replay publishes nothing
-    /// even though the action's settled reading does change.
+    /// +1/+0 until end of turn.` changes power only after resolution. Replay the
+    /// activation, then a priority pass with both seats consenting to resolution.
     #[test]
     fn a_recorded_action_replay_publishes_no_nested_presentation() {
         use crate::database::card_db::CardDatabase;
-        use crate::game::scenario::{GameScenario, P0};
+        use crate::game::scenario::{GameScenario, P0, P1};
         use crate::game::scenario_db::GameScenarioDbExt;
         use crate::types::game_state::CastPaymentMode;
         use crate::types::mana::{ManaType, ManaUnit};
@@ -29127,7 +29127,7 @@ mod power_toughness_presentation_tests {
             .iter()
             .position(|ability| ability.kind == crate::types::ability::AbilityKind::Activated)
             .expect("Shivan Dragon's pump ability");
-        let result = apply_admitted_recorded_action(
+        let mut result = apply_admitted_recorded_action(
             &mut state,
             P0,
             P0,
@@ -29138,6 +29138,25 @@ mod power_toughness_presentation_tests {
             },
         )
         .expect("the recorded activation replays");
+        // CR 602.2a + CR 117.3c: activation puts the ability on the stack and
+        // returns priority to its controller; it does not apply the pump yet.
+        assert_eq!(state.objects[&dragon].power, Some(5));
+        assert_eq!(state.stack.len(), 1);
+        // CR 117.4: both players must pass before the ability resolves. Bound
+        // their consent to this stack so the pump cannot expire at cleanup.
+        for seat in [P0, P1] {
+            state.auto_pass.insert(
+                seat,
+                AutoPassMode::UntilStackEmpty {
+                    initial_stack_len: state.stack.len(),
+                    policy: StackResolutionPolicy::Committed,
+                },
+            );
+        }
+        let resolution =
+            apply_admitted_recorded_action(&mut state, P0, P0, GameAction::PassPriority)
+                .expect("the recorded pass resolves the consented pump");
+        result.events.extend(resolution.events);
         assert!(
             !result.events.iter().any(|event| matches!(
                 event,
@@ -29150,6 +29169,8 @@ mod power_toughness_presentation_tests {
             result.events
         );
         assert_eq!(state.objects[&dragon].power, Some(6));
+        assert!(state.stack.is_empty());
+        assert!(matches!(state.waiting_for, WaitingFor::Priority { .. }));
     }
 
     /// CR 732.2a: the restored runner owns its own boundary, so when its

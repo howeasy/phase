@@ -16363,7 +16363,9 @@ mod state_transport_derived_tests {
                 session
                     .handle_interaction(
                         &tokens[0],
-                        derived.pass_submission.expect("the controller's seat-bound pass"),
+                        derived
+                            .pass_submission
+                            .expect("the controller's seat-bound pass"),
                     )
                     .unwrap();
                 assert!(session.state.priority_passes.contains(&owner));
@@ -16448,7 +16450,9 @@ mod state_transport_derived_tests {
                 session
                     .handle_interaction(
                         &tokens[0],
-                        derived.pass_submission.expect("the controller's seat-bound pass"),
+                        derived
+                            .pass_submission
+                            .expect("the controller's seat-bound pass"),
                     )
                     .unwrap();
                 assert!(session.state.priority_passes.contains(&owner));

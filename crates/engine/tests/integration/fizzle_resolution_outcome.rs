@@ -356,12 +356,15 @@ fn mutate_is_reported_only_after_the_merge() {
             stack_outcomes(&merged.events[mutation + 1..], spell),
             [StackResolutionOutcome::Resolved]
         );
-        let mut across_boundary = historical_prefix.to_vec();
+        // This archive is from the current writer: the prompt has not reported
+        // resolution. Pair its suffix with that prompt, not the old writer's
+        // already-published historical prefix checked above.
+        let mut across_boundary = prompt.events().to_vec();
         across_boundary.extend(merged.events.iter().cloned());
         assert_eq!(
             stack_outcomes(&across_boundary, spell),
             [StackResolutionOutcome::Resolved],
-            "the historical prefix plus the restored suffix reports exactly once"
+            "the current prompt plus the restored suffix reports exactly once"
         );
         assert!(runner
             .act(GameAction::ChooseMutateMergeSide { side })
