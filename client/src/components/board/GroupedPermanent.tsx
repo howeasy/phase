@@ -91,6 +91,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   const fanTriggerRef = useRef<HTMLButtonElement | null>(null);
   const fanCloseRef = useRef<HTMLButtonElement | null>(null);
   const { offer, assignments: blockerAssignments, canAct: canActForWaitingState } = useBlockDraft();
+  const { assignments: blockEditAssignments } = useBlockDraft(true);
   const battlefieldCardDisplay = usePreferencesStore((s) => s.battlefieldCardDisplay);
   const tapRotation = usePreferencesStore((s) => s.tapRotation);
   const pace = usePreferencesStore(s => s.animationSpeedMultiplier * s.pacingMultipliers.effects);
@@ -157,8 +158,8 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
       // matches the same group as the own-blockers branch below — a group is
       // per controller, and attackers and this defender's blockers belong to
       // different controllers.
-      const validTargetsForPending = new Set(blockEditTargets(offer, blockerAssignments, pendingBlocker));
-      const held = blockerAssignments.get(pendingBlocker);
+      const validTargetsForPending = new Set(blockEditTargets(offer, blockEditAssignments, pendingBlocker));
+      const held = blockEditAssignments.get(pendingBlocker);
       const eligibleIds = group.ids.filter((id) => validTargetsForPending.has(id) || held?.has(id));
       // CR 509.1d-f: an editable candidate is one the engine offers this
       // blocker; a paid block is still a proposal, and the exact preview decides
@@ -170,7 +171,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
     }
 
     if (combatMode === "blockers" && waitingFor?.type === "DeclareBlockers" && combatClickHandler) {
-      const eligibleIds = group.ids.filter((id) => canPickBlocker(offer, blockerAssignments, id));
+      const eligibleIds = group.ids.filter((id) => canPickBlocker(offer, blockEditAssignments, id));
       return eligibleIds.length > 0 ? { mode: "blockers", eligibleIds } : null;
     }
 
@@ -198,7 +199,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
 
     return null;
   }, [
-    blockerAssignments,
+    blockEditAssignments,
     offer,
     boardChoiceObjectIds,
     canActForWaitingState,
@@ -1119,7 +1120,7 @@ function BlockTargetGroupControls({
   objects,
 }: BlockTargetGroupControlsProps) {
   const { t } = useTranslation("game");
-  const { offer, assignments: blockerAssignments } = useBlockDraft();
+  const { offer, assignments: blockerAssignments } = useBlockDraft(true);
   const perspective = usePerspectivePlayerId();
 
   const stacks = useMemo(

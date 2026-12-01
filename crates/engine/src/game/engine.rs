@@ -29108,7 +29108,7 @@ mod power_toughness_presentation_tests {
         use crate::database::card_db::CardDatabase;
         use crate::game::scenario::{GameScenario, P0};
         use crate::game::scenario_db::GameScenarioDbExt;
-        use crate::types::actions::CastPaymentMode;
+        use crate::types::game_state::CastPaymentMode;
         use crate::types::mana::{ManaType, ManaUnit};
         let db = CardDatabase::from_integration_fixture().unwrap();
         let mut scenario = GameScenario::new();

@@ -597,9 +597,10 @@ mod tests {
         assert_eq!(state.starting_life_total(PlayerId(0)), 31);
         assert!(format_facts(&state, PlayerId(0)).contains("31 shared team starting life"));
 
-        let mut wire =
-            serde_json::to_value(engine::types::game_state::PersistedGameState::capture(state))
-                .expect("the game serializes");
+        let mut wire = serde_json::to_value(
+            engine::types::game_state::PersistedGameState::capture(state),
+        )
+        .expect("the game serializes");
         wire["state"]
             .as_object_mut()
             .expect("the game state is an object")

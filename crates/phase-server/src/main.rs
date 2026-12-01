@@ -16205,8 +16205,10 @@ mod state_transport_derived_tests {
 
     #[tokio::test]
     async fn shared_priority_frames_keep_the_response_window_private_across_reconnect() {
+        use engine::game::interaction::bind_interaction_authority;
         use engine::game::scenario::{GameScenario, P0, P1};
         use engine::types::format::FormatConfig;
+        use engine::types::interaction::InteractionSessionId;
         const P2: PlayerId = PlayerId(2);
         const P3: PlayerId = PlayerId(3);
 
@@ -16261,9 +16263,14 @@ mod state_transport_derived_tests {
                 scenario.add_land_to_hand(P2, "Plains");
             }
             session.state = scenario.build().state().clone();
-            // The active team is controlled by its primary seat; P1 does not
-            // become an independent submitter just because this is a team turn.
+            // P0 controls the active team's decisions, including P1's.
+            // Bind separate semantic slots so P0 can explicitly answer each.
             session.state.turn_decision_controller = Some(P0);
+            bind_interaction_authority(
+                &mut session.state,
+                InteractionSessionId("shared-priority-privacy".into()),
+            )
+            .unwrap();
             session
                 .handle_action(
                     &tokens[0],
@@ -16344,10 +16351,22 @@ mod state_transport_derived_tests {
                     },
                 )
                 .unwrap();
-            for _ in 0..2 {
+            // CR 805.5b: each member must pass. An unscoped P0 pass only
+            // records P0; the opaque submission names the unpassed owner.
+            for owner in [P0, P1] {
+                let decision = DecisionSnapshot::from_state(&session.state);
+                let ServerMessage::GameStarted { derived, .. } =
+                    build_game_started_message(&session, &decision, P0, None, vec![])
+                else {
+                    panic!("expected a game frame");
+                };
                 session
-                    .handle_action(&tokens[0], GameAction::PassPriority)
+                    .handle_interaction(
+                        &tokens[0],
+                        derived.pass_submission.expect("the controller's seat-bound pass"),
+                    )
                     .unwrap();
+                assert!(session.state.priority_passes.contains(&owner));
             }
             assert!(
                 matches!(
@@ -16371,7 +16390,10 @@ mod state_transport_derived_tests {
                 "P2's own window: recommend passing only when its private hand \
                  holds no answer"
             );
-            assert_eq!(viewer_interaction.auto_pass_recommended, auto_pass_recommended);
+            assert_eq!(
+                viewer_interaction.auto_pass_recommended,
+                auto_pass_recommended
+            );
             session.state = quiet_state;
             session.state_revision = quiet_revision;
             let card_id = session.state.objects[&land].card_id;
@@ -16415,10 +16437,21 @@ mod state_transport_derived_tests {
             // auto-pass the response window it interrupted.
             let interrupted_state = session.state.clone();
             let interrupted_revision = session.state_revision;
-            for _ in 0..2 {
+            // CR 805.5b: answer both controlled seats, not P0 twice.
+            for owner in [P0, P1] {
+                let decision = DecisionSnapshot::from_state(&session.state);
+                let ServerMessage::GameStarted { derived, .. } =
+                    build_game_started_message(&session, &decision, P0, None, vec![])
+                else {
+                    panic!("expected a game frame");
+                };
                 session
-                    .handle_action(&tokens[0], GameAction::PassPriority)
+                    .handle_interaction(
+                        &tokens[0],
+                        derived.pass_submission.expect("the controller's seat-bound pass"),
+                    )
                     .unwrap();
+                assert!(session.state.priority_passes.contains(&owner));
             }
             assert!(
                 matches!(
