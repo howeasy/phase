@@ -993,12 +993,14 @@ describe("collapsed attacker pile blocker-assignment picker (integration)", () =
       payable?: (declaration: readonly (readonly [number, number])[]) => boolean;
       synchronous?: boolean;
       deferPreview?: Promise<void>;
+      additionalObjects?: GameObject[];
     } = {}) {
     const objects = buildObjectMap(
       ...PILE_IDS.map(attackerObject),
       blockerObject(100, "Grizzly Bears"),
       blockerObject(101, groupBears ? "Grizzly Bears" : "Runeclaw Bear"),
       ...(groupBears ? [{ ...blockerObject(18, "Runeclaw Bear"), owner: 1, controller: 1 }] : []),
+      ...(options.additionalObjects ?? []),
     );
     const gameState = buildGameState({
       objects,
@@ -1133,6 +1135,78 @@ describe("collapsed attacker pile blocker-assignment picker (integration)", () =
     });
   });
 
+  it.each(["paid", "pending"] as const)("composes and removes %s collapsed block proposals before acceptance", async (previewState) => {
+    // Archangel of Tithes (Scryfall):
+    // "Flying"
+    // "As long as this creature is untapped, creatures can't attack you or
+    // planeswalkers you control unless their controller pays {1} for each of
+    // those creatures."
+    // "As long as this creature is attacking, creatures can't block unless
+    // their controller pays {1} for each of those creatures."
+    // CR 509.1d-f: these Bears' blocks remain payable proposals, not free edges.
+    const archangel = gameObjectFactory.creature(3, 5).withId(200)
+      .named("Archangel of Tithes").ownedBy(1).onBattlefield().tapped().build();
+    declarations = [[], [[100, 11]], [[101, 12]], [[100, 11], [101, 12]]];
+    const release = Promise.withResolvers<void>();
+    const { container } = renderBoard(
+      blockersPrompt({
+        valid_block_targets: { 100: [11, 12], 101: [11, 12] },
+        block_capacities: { 100: 1, 101: 1 },
+        block_requirements: {},
+        must_be_blocked_targets: {},
+      }),
+      [...DEFAULT_ATTACKERS, {
+        object_id: archangel.id, defending_player: 0, attack_target: { type: "Player", data: 0 },
+      }],
+      false, { 100: [1], 101: [1] },
+      {
+        additionalObjects: [archangel],
+        payable: (pairs) => pairs.length > 0,
+        synchronous: false,
+        deferPreview: previewState === "pending" ? release.promise : undefined,
+      },
+    );
+    try {
+      clickPermanent(container, 100);
+      fireEvent.click(screen.getByRole("button", { name: "Choose Scute Swarm token" }));
+      await act(async () => {
+        fireEvent.click(within(groupWhere(() => true)).getByRole("button", { name: "+1" }));
+      });
+      expect(within(groupWhere(() => true)).getByText("1 / 1")).toBeInTheDocument();
+      expect(blockerAssignmentPairs(useUiStore.getState().blockerAssignments)).toEqual([]);
+      expect(useUiStore.getState().blockDraftPreviewState).toBe(previewState === "pending" ? "pending" : "ready");
+      if (previewState === "paid") {
+        expect(useUiStore.getState().blockDraftSupport?.verdict).toBe("payableUnproved");
+      }
+
+      clickPermanent(container, 101);
+      expect(within(groupWhere((label) => label.includes("Blocked by Grizzly Bears"))).getByText("0 / 1")).toBeInTheDocument();
+      await act(async () => {
+        fireEvent.click(within(groupWhere((label) => label.includes("Unblocked"))).getByRole("button", { name: "+1" }));
+      });
+      expect(blockerAssignmentPairs(useUiStore.getState().blockDraftProposal!)).toEqual([[100, 11], [101, 12]]);
+      expect(within(groupWhere((label) => !label.includes("Blocked by"))).getByText("1 / 1")).toBeInTheDocument();
+
+      clickPermanent(container, 100);
+      await act(async () => {
+        fireEvent.click(within(groupWhere((label) => !label.includes("Blocked by"))).getByRole("button", { name: "-1" }));
+      });
+      expect(within(groupWhere((label) => !label.includes("Blocked by"))).getByText("0 / 1")).toBeInTheDocument();
+      expect(blockerAssignmentPairs(useUiStore.getState().blockDraftProposal!)).toEqual([[101, 12]]);
+      expect(blockerAssignmentPairs(useUiStore.getState().blockerAssignments)).toEqual([]);
+      expect(dispatchAction).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => { release.resolve(); });
+    }
+
+    const submit = await screen.findByRole("button", { name: "Submit Blockers for Validation" });
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+    expect(dispatchAction).toHaveBeenLastCalledWith({
+      type: "DeclareBlockers", data: { assignments: [[101, 12]] },
+    });
+  });
+
   it("shows the block-target picker while the frontier reply is still pending", async () => {
     declarations = [[], [[100, 14]]];
     const release = Promise.withResolvers<void>();
@@ -1209,6 +1283,10 @@ describe("collapsed attacker pile blocker-assignment picker (integration)", () =
     await act(async () => { fireEvent.click(within(plainYou).getByRole("button", { name: "+1" })); });
     expect(blockerAssignmentPairs(useUiStore.getState().blockerAssignments)).toEqual([]);
     expect(screen.getByRole("button", { name: /Confirm Blockers/ })).toBeDisabled();
+
+    // The rejected edge remains editable; remove it before using this Bear's
+    // slot for the required block rather than silently overwriting the proposal.
+    await act(async () => { fireEvent.click(within(plainYou).getByRole("button", { name: "-1" })); });
 
     const mustBeBlockedGroup = groupWhere((label) => label.includes("Must be blocked"));
     await act(async () => { fireEvent.click(within(mustBeBlockedGroup).getByRole("button", { name: "+1" })); });

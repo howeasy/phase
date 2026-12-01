@@ -171,11 +171,10 @@ export function AttackTargetPicker({
     [sortTargets, validTargetsByAttacker, validTargets],
   );
 
-  // Editing candidates are the engine's own per-attacker targets. The free
-  // frontier only proves a placement needs no payment; a paid one (Propaganda)
-  // is still an editable proposal, and exact authoritative validation decides
-  // it on Confirm. Offering the frontier alone made every taxed target inert.
-  const supportedTargets = (id: ObjectId) => {
+  // Click/count candidates are the engine's own per-attacker targets. A paid
+  // placement (Propaganda) stays editable for exact authoritative validation.
+  // Drag destinations use only the proved editTargets frontier, never this union.
+  const editableTargets = (id: ObjectId) => {
     if (!liveSupport) return [];
     const free = editTargets.get(id) ?? [];
     const engine = targetsFor(id);
@@ -188,7 +187,7 @@ export function AttackTargetPicker({
     // CR 508.1b: the engine's map offers each attachable defender; an
     // exhaustion verdict leaves the proposal editable for explicit validation.
     return liveSupport?.verdict === "unavailable"
-      || supportedTargets(id).some((offered) => attackTargetKey(offered) === attackTargetKey(target));
+      || editableTargets(id).some((offered) => attackTargetKey(offered) === attackTargetKey(target));
   };
 
   // This intersection supplies batch proposals, not joint legality. Each
@@ -415,7 +414,7 @@ export function AttackTargetPicker({
 
   const sidePadding = mode === "all" ? "px-8" : "px-4 sm:px-6";
   const aimedTargets = aimedAttacker !== null && selectedAttackers.includes(aimedAttacker)
-    ? supportedTargets(aimedAttacker)
+    ? editableTargets(aimedAttacker)
     : [];
 
   return (
@@ -486,7 +485,7 @@ export function AttackTargetPicker({
                     {selectedAttackers.map((id) => (
                       <AttackerAimChip key={id} objectId={id}
                         name={gameState?.objects[id]?.name ?? String(id)}
-                        targets={supportedTargets(id)}
+                        targets={liveSupport ? editTargets.get(id) ?? [] : []}
                         identity={assignments}
                         selected={aimedAttacker === id}
                         onSelect={() => setAimedAttacker((current) => current === id ? null : id)}

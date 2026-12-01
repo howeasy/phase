@@ -656,7 +656,7 @@ describe("AttackTargetPicker", () => {
     ]);
   });
 
-  it("retains a taxed distributed batch as a paid proposal and confirms it", async () => {
+  it.each(["click", "count"] as const)("retains a taxed distributed batch as a paid %s proposal and confirms it", async (path) => {
     // Propaganda: "Creatures can't attack you unless their controller pays {2}
     // for each creature they control that's attacking you." Opp 2 controls it;
     // Opp 3 is untaxed. The exact mixed batch is legal but payable, so it must
@@ -671,10 +671,17 @@ describe("AttackTargetPicker", () => {
     await act(async () => {});
     enterDistribute();
 
-    const toPropaganda = screen.getByRole("button", { name: /Assign one to Opp 2/ });
-    expect(toPropaganda).toBeEnabled();
-    await act(async () => { fireEvent.click(toPropaganda); });
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 3/ })); });
+    if (path === "click") {
+      fireEvent.click(screen.getByRole("button", { name: "Goblin #101" }));
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Opp 2 (Player — 20 life)" })); });
+      fireEvent.click(screen.getByRole("button", { name: "Goblin #102" }));
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Opp 3 (Player — 20 life)" })); });
+    } else {
+      const toPropaganda = screen.getByRole("button", { name: /Assign one to Opp 2/ });
+      expect(toPropaganda).toBeEnabled();
+      await act(async () => { fireEvent.click(toPropaganda); });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Assign one to Opp 3/ })); });
+    }
 
     const confirm = screen.getByRole("button", { name: "Declare 2 Attackers" });
     expect(confirm).toBeEnabled();
@@ -867,5 +874,66 @@ describe("AttackTargetPicker — joint engine draft admission", () => {
     expect(onConfirm).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /Declare 2 Attackers/ }));
     expect(onConfirm).toHaveBeenCalledExactlyOnceWith([[101, P1], [102, P1]]);
+  });
+
+  it.each(["bucket", "board"] as const)("does not advertise an occupied Eternal Wanderer as a legal chip drag onto its %s", async (surface) => {
+    useUiStore.setState(useUiStore.getInitialState());
+    useMultiplayerStore.setState({ isSpectator: false, activePlayerId: 0, playerNames: new Map() });
+    const target: AttackTarget = { type: "Planeswalker", data: 201 };
+    const creatures = [101, 102].map((id) => gameObjectFactory.creature(2, 2)
+      .withId(id).named("Grizzly Bears").onBattlefield().build());
+    const wanderer = gameObjectFactory.planeswalker(5).legendary().withId(201)
+      .named("The Eternal Wanderer").ownedBy(1).onBattlefield().build();
+    const gameState = gameStateFactory.withPlayers(0, 1).withObjects(...creatures, wanderer)
+      .declareAttackers({ valid_attacker_ids: [101, 102], valid_attack_targets: [P1, target],
+        valid_attack_targets_by_attacker: { 101: [P1, target], 102: [P1, target] } }).build();
+    setGameStoreForTest({ gameState, gameMode: "local", pendingUndoId: null });
+    // The Eternal Wanderer: "No more than one creature can attack The Eternal
+    // Wanderer each combat." CR 508.1c: retaining Bear 101's pin excludes this
+    // destination for Bear 102, even though both individual offers include it.
+    const { previewInteraction } = seedAttackDraftScenario([
+      [], [[101, P1]], [[102, P1]], [[101, target]], [[102, target]],
+      [[101, P1], [102, P1]], [[101, target], [102, P1]], [[101, P1], [102, target]],
+    ]);
+    const onConfirm = vi.fn();
+    await act(async () => { renderComponent(<AttackTargetPicker
+      validTargets={[P1, target]} validTargetsByAttacker={{ 101: [P1, target], 102: [P1, target] }}
+      selectedAttackers={[101, 102]} initialAssignments={new Map([[101, target]])}
+      onConfirm={onConfirm} onCancel={vi.fn()} />); });
+    const board = renderComponent(<div data-object-id={201}>The Eternal Wanderer</div>);
+    const occupied = surface === "bucket"
+      ? screen.getByRole("button", { name: "The Eternal Wanderer (Planeswalker)" })
+      : board.container.firstElementChild!;
+    const player = screen.getByRole("button", { name: "Opp 2 (Player — 20 life)" });
+    const chip = screen.getByRole("button", { name: "Grizzly Bears #102" });
+    const hitTest = vi.spyOn(document, "elementFromPoint").mockReturnValue(player);
+    const pointer = { pointerId: 1, isPrimary: true, button: 0, clientX: 100, clientY: 200 };
+    previewInteraction.mockClear();
+    try {
+      fireEvent.pointerDown(chip, pointer);
+      fireEvent.pointerMove(window, { ...pointer, clientX: 200, clientY: 100 });
+      // Positive reach guard: this same chip has a proved free destination.
+      expect(document.querySelector("[data-aim-drag-arrow] line")).toHaveAttribute("stroke", "#a3e635");
+      hitTest.mockReturnValue(occupied);
+      fireEvent.pointerMove(window, { ...pointer, clientX: 250, clientY: 100 });
+      expect(document.querySelector("[data-aim-drag-arrow] line")).toHaveAttribute("stroke", "#94a3b8");
+      expect(document.querySelector("[data-aim-drag-arrow] line")).toHaveAttribute("stroke-dasharray", "6 5");
+      await act(async () => {
+        fireEvent.pointerUp(window, { ...pointer, clientX: 250, clientY: 100 });
+      });
+      expect(previewInteraction).not.toHaveBeenCalled();
+      expect(onConfirm).not.toHaveBeenCalled();
+
+      hitTest.mockReturnValue(player);
+      fireEvent.pointerDown(chip, pointer);
+      fireEvent.pointerMove(window, { ...pointer, clientX: 200, clientY: 100 });
+      await act(async () => {
+        fireEvent.pointerUp(window, { ...pointer, clientX: 200, clientY: 100 });
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Declare 2 Attackers" }));
+      expect(onConfirm).toHaveBeenCalledExactlyOnceWith([[101, target], [102, P1]]);
+    } finally {
+      hitTest.mockRestore();
+    }
   });
 });
